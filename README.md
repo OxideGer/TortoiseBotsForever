@@ -64,11 +64,13 @@ cmake --install build
   applies them once their folder is listed in `updates_include`; [`forever/sql/README.md`](forever/sql/README.md) has the
   steps.
 
-## For developers
+## Documentation
 
-- [`forever/docs/PORT-PLAN.md`](forever/docs/PORT-PLAN.md): how the port works (one repository, two cores, vertical
-  slices) and its rules.
-- [`forever/docs/CENSUS.md`](forever/docs/CENSUS.md): how much of the bot brain compiles on ForeverCore.
+| Area | Topics |
+|---|---|
+| [Knowledge index](knowledge/index.md) | [Port Status & Architecture](knowledge/port/overview.md), [Build & SQL Setup](knowledge/operations/build-and-setup.md), [Developer Rules & Census](knowledge/developers/port-rules.md) |
+| [Forever docs](forever/docs/PORT-PLAN.md) | [`.tb` Commands](forever/docs/TB-COMMANDS.md), [Unported Parts](forever/docs/UNPORTED.md), [Port Plan](forever/docs/PORT-PLAN.md), [Census](forever/docs/CENSUS.md), [SQL Setup](forever/sql/README.md) |
+
 - The Tortoise WoW 1.18.1 build (`TortoiseBots.cmake`) must stay green: a change that breaks it is not finished.
 
 ## Credit and licence
