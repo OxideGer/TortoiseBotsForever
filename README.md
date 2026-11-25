@@ -66,10 +66,14 @@ cmake --install build
 
 ## Documentation
 
-| Area | Topics |
+| Guide / Reference | Description |
 |---|---|
-| [Knowledge index](knowledge/index.md) | [Port Status & Architecture](knowledge/port/overview.md), [Build & SQL Setup](knowledge/operations/build-and-setup.md), [Developer Rules & Census](knowledge/developers/port-rules.md) |
-| [Forever docs](forever/docs/PORT-PLAN.md) | [`.tb` Commands](forever/docs/TB-COMMANDS.md), [Unported Parts](forever/docs/UNPORTED.md), [Port Plan](forever/docs/PORT-PLAN.md), [Census](forever/docs/CENSUS.md), [SQL Setup](forever/sql/README.md) |
+| [`.tb` Commands](forever/docs/TB-COMMANDS.md) | GM chat and worldserver console commands with reply formats |
+| [Unported Parts](forever/docs/UNPORTED.md) | Open list of engine parts not ported to ForeverCore yet |
+| [Port Plan](forever/docs/PORT-PLAN.md) | One repository, two cores, vertical slices, and port rules |
+| [Compile Census](forever/docs/CENSUS.md) | How much of the bot brain currently compiles on ForeverCore |
+| [World SQL Setup](forever/sql/README.md) | Registering `forever/sql/world` in `updates_include` |
+| [TortoiseBots Guides (`docs/`)](docs/README.md) | Full Tortoise WoW 1.18.1 documentation (target feature set) |
 
 - The Tortoise WoW 1.18.1 build (`TortoiseBots.cmake`) must stay green: a change that breaks it is not finished.
 
