@@ -237,6 +237,49 @@ void TestTheReaper()
     CHECK(T::SlotReapable(false, false, 120000));
     CHECK(T::SlotReapable(false, false, -1));
 }
+
+void TestCollectionIsCheapAndBounded()
+{
+    // Review of 439867098, high 1.
+    using T::ProbeStep;
+    // A finished search waits when the shared window is full.
+    CHECK(T::NextProbeStep(false, 0, true, true, 0, T::kGatherProbeBudget, false) == ProbeStep::UseAnswer);
+    CHECK(T::NextProbeStep(false, 0, true, true, 0, T::kGatherProbeBudget, true) == ProbeStep::Collect);
+    // The window: four collections per 100 ms over all bots.
+    T::CollectWindow w;
+    CHECK(T::TakeCollectSlot(w, 1000));
+    CHECK(T::TakeCollectSlot(w, 1010));
+    CHECK(T::TakeCollectSlot(w, 1020));
+    CHECK(T::TakeCollectSlot(w, 1030));
+    CHECK(!T::TakeCollectSlot(w, 1050));
+    CHECK(!T::TakeCollectSlot(w, 1099));
+    CHECK(T::TakeCollectSlot(w, 1100));    // a new window
+    CHECK(T::TakeCollectSlot(w, 500));     // the clock went back: a new window, never stuck
+    // Stop at the first pass; never look past the budget.
+    std::size_t asked = 0, looked = 0;
+    CHECK(T::FirstLivePass(10, [&](std::size_t i) { ++asked; return i == 2; }, &looked));
+    CHECK(asked == 3 && looked == 3);
+    asked = 0;
+    CHECK(!T::FirstLivePass(100, [&](std::size_t) { ++asked; return false; }, &looked));
+    CHECK(asked == T::kGatherCollectPointBudget && looked == T::kGatherCollectPointBudget);
+    CHECK(T::kGatherCollectPointBudget == 16);
+    // The live check.
+    CHECK(T::LiveSpawnPasses(false, false, false, false));   // far: the worker's static verdict stands
+    CHECK(T::LiveSpawnPasses(false, false, true, true));     // near and seen
+    CHECK(!T::LiveSpawnPasses(false, false, true, false));   // near, not there (picked)
+    CHECK(!T::LiveSpawnPasses(true, false, false, false));   // the errand the bot died on
+    CHECK(!T::LiveSpawnPasses(false, true, false, false));   // remembered empty
+}
+
+void TestAChosenTripIsNotCancelledByWalking()
+{
+    // Review of 439867098, high 2: on the trip, the probe (origin-scoped, false once the bot walked off) does not matter.
+    CHECK(T::GatherNeedAnswer(true, true, false));
+    CHECK(T::GatherNeedAnswer(true, false, true));
+    CHECK(!T::GatherNeedAnswer(true, false, false));
+    // Eligibility still ends it (skill capped, key off, owned...).
+    CHECK(!T::GatherNeedAnswer(false, true, true));
+}
 } // namespace
 
 int main()
@@ -259,6 +302,8 @@ int main()
     TestSpawnPickIsNearestFirstAndBounded();
     TestAResultBelongsToWhereItWasAsked();
     TestTheReaper();
+    TestCollectionIsCheapAndBounded();
+    TestAChosenTripIsNotCancelledByWalking();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

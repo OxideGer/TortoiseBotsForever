@@ -6,6 +6,7 @@
 #include "host/travel/TbTrainerTripPlan.h"
 
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/policy/rpg/LocalPickPolicy.h"
@@ -108,6 +109,28 @@ std::atomic<uint32_t>& GatherProbesInFlight()
 {
     static std::atomic<uint32_t> count{ 0 };
     return count;
+}
+
+// Under GatherProbeLock: the shared collection window (TbGatherTripPlan.h TakeCollectSlot).
+CollectWindow& GatherCollectWindow()
+{
+    static CollectWindow window;
+    return window;
+}
+
+// The bot is on a selected trip of this gather purpose (ready, travelling or working): the chooser picked it, so its
+// continuing condition asks for eligibility, not for the probe's origin (TbGatherTripPlan.h GatherNeedAnswer).
+bool OnSelectedGatherTrip(PlayerbotAI* ai, uint32_t purpose)
+{
+    ai::AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    ai::Value<ai::TravelTarget*>* value = context ? context->GetValue<ai::TravelTarget*>("travel target") : nullptr;
+    ai::TravelTarget* target = value ? value->Get() : nullptr;
+    ai::TravelDestination* destination = target ? target->GetDestination() : nullptr;
+    if (!destination || uint32_t(destination->GetPurpose()) != purpose)
+        return false;
+    ai::TravelStatus const status = target->GetStatus();
+    return status == ai::TravelStatus::TRAVEL_STATUS_READY || status == ai::TravelStatus::TRAVEL_STATUS_TRAVEL ||
+        status == ai::TravelStatus::TRAVEL_STATUS_WORK;
 }
 
 bool FutureDone(std::future<ai::PartitionedTravelList> const& f)
@@ -477,10 +500,15 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     if (!GatherTripWorthProbing(facts))
         return false;
 
-    // Reach, as the Turtle need asked (activeNodeProbe), through the chooser's own search (GatherNodeSearch: the same
-    // window, partitions and area rules) and the pick's own-memory gates (GatherProbePointAccepted). The search never runs
-    // on this thread (NextProbeStep): it is started in the background under kGatherProbeBudget, and its points are
-    // judged here on a later ask, when it is done. Until then the bot keeps its last answer (none yet: no trip).
+    // On a chosen trip of this purpose the need is the bot's own eligibility (above); the location-scoped probe below only
+    // admits a trip (TbGatherTripPlan.h GatherNeedAnswer, review of 439867098 high 2).
+    if (OnSelectedGatherTrip(ai, purpose))
+        return GatherNeedAnswer(true, true, false);
+
+    // Reach, as the Turtle need asked (activeNodeProbe): the shared node search runs in the background (never on this
+    // thread, at most kGatherProbeBudget at a time), and its finished result is collected on a later ask with the cheap
+    // live checks only (LiveSpawnPasses, nearest first, stop at the first pass), under the shared collection window.
+    // Until then the bot keeps its last answer (none yet: no trip).
     float const window = GatherRequestWindow(facts.freeBot && !facts.realPlayerMaster);
     std::pair<uint64_t, uint32_t> const key{ bot->GetGUID().GetCounter(), purpose };
     long long const nowMs = SteadyMs();
@@ -496,8 +524,11 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
         slot.candidates.clear();
     }
     bool const pending = slot.pending.valid();
-    switch (NextProbeStep(slot.answeredMs != 0, nowMs - slot.answeredMs, pending, pending && FutureDone(slot.pending),
-        GatherProbesInFlight().load()))
+    bool const done = pending && FutureDone(slot.pending);
+    // A finished search is collected only when the shared window has room (high 1): otherwise it keeps for a later ask.
+    bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);
+    switch (NextProbeStep(slot.answeredMs != 0, nowMs - slot.answeredMs, pending, done,
+        GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))
     {
         case ProbeStep::Collect:
         {
@@ -509,23 +540,41 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
             bool const held = OriginStillHolds(bot, origin, requestedMs, nowMs);
             if (held)
             {
-                ai::PlayerTravelInfo const info(bot);
+                // The worker decided the static rules; here only the cheap live ones, nearest first (the partition map is
+                // ordered by distance), stopping at the first pass and after kGatherCollectPointBudget points (high 1).
+                std::vector<ai::TravelPoint const*> points;
+                for (auto const& [partition, list] : found)
+                    for (ai::TravelPoint const& point : list)
+                        points.push_back(&point);
                 uint32 const nowWorldMs = WorldTimer::getMSTime();
-                std::vector<ProbePoint> verdicts;
-                for (auto const& [partition, points] : found)
-                    for (ai::TravelPoint const& point : points)
+                float const sight = sPlayerbotAIConfig.sightDistance;
+                std::list<ObjectGuid> seen;
+                bool seenRead = false;
+                answer = FirstLivePass(points.size(), [&](std::size_t i)
+                {
+                    ai::TravelDestination* node = std::get<0>(*points[i]);
+                    ai::WorldPosition const* position = std::get<1>(*points[i]);
+                    if (!node || !position)
+                        return false;
+                    bool const withinSight = position->GetMapId() == bot->GetMapId() &&
+                        bot->GetExactDist(position->getX(), position->getY(), position->getZ()) <= sight;
+                    bool nodeSeen = false;
+                    if (withinSight)
                     {
-                        ai::TravelDestination* node = std::get<0>(point);
-                        ai::WorldPosition const* position = std::get<1>(point);
-                        if (!node || !position)
-                            continue;
-                        ProbePoint v;
-                        v.active = node->IsActive(bot, info);
-                        v.emptySpotRemembered = ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowWorldMs);
-                        v.errandParked = ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs);
-                        verdicts.push_back(v);
+                        if (!seenRead)
+                        {
+                            // The sight scan the destination's own activity reads, once per collection, only when needed.
+                            seen = ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get();
+                            seenRead = true;
+                        }
+                        uint32 const goEntry = uint32(-node->GetEntry());
+                        nodeSeen = std::any_of(seen.begin(), seen.end(),
+                            [&](ObjectGuid const& g) { return g.IsGameObject() && g.GetEntry() == goEntry; });
                     }
-                answer = AnyProbePointAccepted(verdicts);
+                    return LiveSpawnPasses(ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs),
+                        ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowWorldMs),
+                        withinSight, nodeSeen);
+                });
             }
             else
                 found.clear();   // asked from elsewhere: dropped, the next ask searches again

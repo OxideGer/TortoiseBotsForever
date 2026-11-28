@@ -94,11 +94,9 @@ class TravelGatherWiring(unittest.TestCase):
         fd = function(HOST, "bool FutureDone(std::future<ai::PartitionedTravelList> const& f)")
         self.assertIn("f.wait_for(std::chrono::seconds(0)) == std::future_status::ready", fd)
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
-        self.assertLess(collect.index("guard.unlock();"), collect.index("node->IsActive(bot, info)"))
-        self.assertIn("v.active = node->IsActive(bot, info);", collect)
+        self.assertLess(collect.index("guard.unlock();"), collect.index("FirstLivePass("))
         self.assertIn("ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowWorldMs)", collect)
         self.assertIn("ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs)", collect)
-        self.assertIn("answer = AnyProbePointAccepted(verdicts);", collect)
         self.assertIn("constexpr uint32_t kGatherProbeBudget = 2;", PLAN)
 
     def test_results_are_tied_to_place_session_and_time_and_reaped(self):
@@ -151,6 +149,37 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("found[key].emplace_back(node, spawns[i], candidates[i].distance);", search)
         window = function(HOST, "float GatherRequestWindow(bool masterless)")
         self.assertIn("return masterless ? kGatherRequestWindowYd : 10000.0f;", window)
+
+    def test_collection_runs_cheap_live_checks_only(self):
+        # Review of 439867098 (high 1): no destination rule (IsActive / IsPossible: closest spawn, area, terrain) on the bot's
+        # thread; nearest first, stop at the first pass, bounded points, and a shared collection window.
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
+        for forbidden in ("IsActive(", "IsPossible(", "GetDestinations(", "GetPartitions(", "IsLocationLevelValid(",
+                          "GatherNodeSearch(", "GetAreaLevel(", "GetArea("):
+            self.assertNotIn(forbidden, collect)
+        self.assertIn("answer = FirstLivePass(points.size(), [&](std::size_t i)", collect)
+        self.assertIn("return LiveSpawnPasses(ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs),", collect)
+        self.assertIn('GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get();', collect)
+        self.assertIn("if (!seenRead)", collect)
+        self.assertIn("bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);", need)
+        self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))", need)
+        self.assertIn("constexpr std::size_t kGatherCollectPointBudget = 16;", PLAN)
+        self.assertIn("constexpr uint32_t kGatherCollectsPerWindow = 4;", PLAN)
+
+    def test_a_chosen_trip_is_judged_on_eligibility_not_the_probe_origin(self):
+        # Review of 439867098 (high 2).
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        trip = need.index("if (OnSelectedGatherTrip(ai, purpose))")
+        self.assertLess(need.index("if (!GatherTripWorthProbing(facts))"), trip)
+        self.assertLess(trip, need.index("std::unique_lock<std::mutex> guard(GatherProbeLock());"))
+        self.assertIn("return GatherNeedAnswer(true, true, false);", need)
+        sel = function(HOST, "bool OnSelectedGatherTrip(PlayerbotAI* ai, uint32_t purpose)")
+        self.assertIn('GetValue<ai::TravelTarget*>("travel target")', sel)
+        self.assertIn("uint32_t(destination->GetPurpose()) != purpose", sel)
+        for status in ("TRAVEL_STATUS_READY", "TRAVEL_STATUS_TRAVEL", "TRAVEL_STATUS_WORK"):
+            self.assertIn(status, sel)
+        self.assertNotIn("TRAVEL_STATUS_PREPARE", sel)   # the chooser's own admission still asks the probe
 
     def test_value_reads_the_host_first(self):
         body = function(VALUES, "bool NeedTravelPurposeValue::Calculate()")

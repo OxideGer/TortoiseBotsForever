@@ -121,17 +121,88 @@ enum class ProbeStep
     Defer,       // the budget is full: keep the old answer and ask again on a later tick
 };
 
-// One ask of the probe. Never "wait": a pending search is either collected (done) or left running.
+// One ask of the probe. Never "wait": a pending search is either collected (done, and the collection budget allows it)
+// or left running.
 inline ProbeStep NextProbeStep(bool haveAnswer, long long answerAgeMs, bool pending, bool pendingDone, uint32_t inFlight,
-    uint32_t budget = kGatherProbeBudget)
+    uint32_t budget = kGatherProbeBudget, bool collectAllowed = true)
 {
     if (pending)
-        return pendingDone ? ProbeStep::Collect : ProbeStep::UseAnswer;
+        return pendingDone && collectAllowed ? ProbeStep::Collect : ProbeStep::UseAnswer;
     if (haveAnswer && answerAgeMs >= 0 && answerAgeMs < kGatherProbeTtlMs)
         return ProbeStep::UseAnswer;
     if (inFlight >= budget)
         return ProbeStep::Defer;
     return ProbeStep::Launch;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Collecting a finished search on the bot's thread (review of 439867098, high 1). The worker already decided everything
+// static: the node's skill, grey, area and outgrown rules (GetDestinations, onlyPossible) and every spawn's own gates.
+// The bot's thread only adds what changes from moment to moment and costs nothing: the errand park, the empty-spot
+// memory, and - for a spawn within sight - whether the node is there. Nearest first, stop at the first pass, at most
+// kGatherCollectPointBudget points, and at most kGatherCollectsPerWindow collections per kGatherCollectWindowMs over all
+// bots (a collection that does not fit waits for a later ask; the search result keeps).
+// ---------------------------------------------------------------------------------------------------------------------
+constexpr std::size_t kGatherCollectPointBudget = 16;
+constexpr uint32_t kGatherCollectsPerWindow = 4;
+constexpr long long kGatherCollectWindowMs = 100;
+
+struct CollectWindow
+{
+    long long startMs = 0;
+    uint32_t used = 0;
+};
+
+// Takes one collection from the shared window when it allows one (and opens a new window when the old one ran out).
+inline bool TakeCollectSlot(CollectWindow& w, long long nowMs)
+{
+    if (w.startMs == 0 || nowMs - w.startMs >= kGatherCollectWindowMs || nowMs < w.startMs)
+    {
+        w.startMs = nowMs;
+        w.used = 0;
+    }
+    if (w.used >= kGatherCollectsPerWindow)
+        return false;
+    ++w.used;
+    return true;
+}
+
+// The cheap live check of one collected spawn: not parked, not remembered empty, and - within sight - seen standing.
+inline bool LiveSpawnPasses(bool errandParked, bool emptySpotRemembered, bool withinSight, bool nodeSeen)
+{
+    return !errandParked && !emptySpotRemembered && (!withinSight || nodeSeen);
+}
+
+// Over the collected points, nearest first: the first that passes ends the walk; at most kGatherCollectPointBudget looked
+// at. `pass(i)` is asked lazily, so nothing past the first pass (or the budget) is evaluated.
+template <typename Pass>
+inline bool FirstLivePass(std::size_t count, Pass&& pass, std::size_t* looked = nullptr)
+{
+    std::size_t const limit = std::min(count, kGatherCollectPointBudget);
+    for (std::size_t i = 0; i < limit; ++i)
+        if (pass(i))
+        {
+            if (looked)
+                *looked = i + 1;
+            return true;
+        }
+    if (looked)
+        *looked = limit;
+    return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The need on a chosen trip (review of 439867098, high 2): the chooser keeps "need travel purpose::<gather>" as the trip's
+// continuing condition. The location-scoped probe only admits a trip; once the bot is on a selected trip of that purpose
+// (ready, travelling or working), the need is the bot's own eligibility (Professions on, free, level, skill headroom),
+// so walking away from the probe's origin never cancels the walk to the node it chose. The destination's own activity is
+// judged separately by the travel target.
+// ---------------------------------------------------------------------------------------------------------------------
+inline bool GatherNeedAnswer(bool worthProbing, bool onSelectedTripOfPurpose, bool probeAnswer)
+{
+    if (!worthProbing)
+        return false;
+    return onSelectedTripOfPurpose || probeAnswer;
 }
 
 // A search result (and the answer built from it) belongs to the place and session it was asked from (review of
