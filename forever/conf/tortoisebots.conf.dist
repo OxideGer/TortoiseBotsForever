@@ -304,7 +304,9 @@ TortoiseBots.Dashboard.Behaviour = 1
 
 #
 #    TortoiseBots.World.Professions
-#        Description: Allow free bots (`free`) to gather herb/ore nodes within 150 yd in the current zone.
+#        Description: Allow free bots (`free`) to gather herb/ore nodes within 150 yd in the current zone. With it on,
+#                     a free bot of level 10+ with Mining or Herbalism (and room to skill up) may also travel to a
+#                     node up to 2500 yd away (read at start for the node destinations).
 #        Default:     0
 #
 
