@@ -1,6 +1,8 @@
 #include "host/TbCoreGlue.h"
 #include "host/TbHostTravelPurposes.h"
 #include "host/travel/TbClassTrainerSearch.h"
+#include "host/travel/TbGatherNodeSearch.h"
+#include "host/travel/TbGatherTripPlan.h"
 #include "host/travel/TbTrainerTripPlan.h"
 
 #include "playerbot/PlayerbotAI.h"
@@ -13,7 +15,9 @@
 #include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/policy/town/TownErrandPolicy.h"
 
+#include "Config.h"
 #include "CreatureData.h"
+#include "GameObjectData.h"
 #include "DB2Stores.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -40,6 +44,16 @@ namespace
 
 constexpr uint32_t kTrainerPurpose = 1u << 7;
 static_assert(kTrainerPurpose == uint32_t(ai::TravelDestinationPurpose::Trainer), "TravelValues.h: Trainer purpose bit");
+static_assert(kGatherMiningPurpose == uint32_t(ai::TravelDestinationPurpose::GatherMining), "TravelValues.h: GatherMining bit");
+static_assert(kGatherHerbalismPurpose == uint32_t(ai::TravelDestinationPurpose::GatherHerbalism),
+    "TravelValues.h: GatherHerbalism bit");
+static_assert(kSkillMining == uint32_t(SKILL_MINING) && kSkillHerbalism == uint32_t(SKILL_HERBALISM), "SharedDefines: node skills");
+
+// The host gathers on arrival only with this key on (TbBotMgr reads the same key for the free gather tick).
+bool ProfessionsOn()
+{
+    return sConfigMgr->GetBoolDefault("TortoiseBots.World.Professions", false);
+}
 
 // Every creature entry with the trainer npc flag and a class trainer (Trainer::Type::None, the type IsTrainerOf reads with
 // the class mask) of its own, read once from ObjectMgr: entry -> trainer id.
@@ -264,6 +278,23 @@ uint32_t CreaturePurposes(CreatureTemplate const& info)
     return trainerId && ObjectMgr::instance()->GetTrainer(trainerId) ? kTrainerPurpose : 0;
 }
 
+uint32_t GameObjectPurposes(GameObjectTemplate const& info)
+{
+    // Off by default: without the host's gather errand the trip would end at a node nobody can loot, and the guild-order
+    // farm search (GetOrderZonePartitions) reads these destinations too. The map is built once at boot.
+    static bool const on = ProfessionsOn();
+    if (!on || info.type != GAMEOBJECT_TYPE_CHEST)
+        return 0;
+    // The lock as the host errand reads it (TbHostProfession BuildGoNodeFacts): the first skill key names the skill.
+    LockEntry const* lock = sLockStore.LookupEntry(info.GetLockId());
+    if (!lock)
+        return 0;
+    for (uint32 i = 0; i < MAX_LOCK_CASE; ++i)
+        if (lock->Type[i] == LOCK_KEY_SKILL)
+            return GatherPurposeForLockSkill(uint32_t(SkillByLockType(LockType(lock->Index[i]))));
+    return 0;
+}
+
 std::vector<int32_t> AvailableClassTrainers(Player const* bot, uint32_t spendable)
 {
     std::set<int32_t> entries;
@@ -286,6 +317,63 @@ ai::PartitionedTravelList ClassTrainerSearch(ai::WorldPosition const& center, ai
     std::vector<int32> const& entries, float window)
 {
     return sTravelMgr.GetPartitions(center, ai::travelPartitions, info, kTrainerPurpose, entries, false, window);
+}
+
+float GatherRequestWindow(bool masterless)
+{
+    return masterless ? kGatherRequestWindowYd : 10000.0f;
+}
+
+ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
+    uint32 purpose, float window)
+{
+    return sTravelMgr.GetPartitions(center, ai::travelPartitions, info, purpose, {}, true, window);
+}
+
+bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose, ai::TravelProbeCache& nodeProbe)
+{
+    if (!ai || !bot || !GatherSkillForPurpose(purpose))
+        return false;
+
+    GatherTripFacts facts;
+    facts.purpose = purpose;
+    facts.freeBot = sRandomBotFacade.IsFreeBot(bot);
+    facts.realPlayerMaster = ai->HasRealPlayerMaster();
+    facts.level = bot->GetLevel();
+    if (!facts.freeBot || facts.realPlayerMaster || facts.level < kGatherTripMinLevel)
+        return false;
+    facts.professionsOn = ProfessionsOn();
+    uint16 const skill = uint16(GatherSkillForPurpose(purpose));
+    facts.hasSkill = bot->HasSkill(skill);
+    facts.skill = bot->GetSkillValue(skill);
+    facts.skillCap = std::min<uint32_t>(bot->GetMaxSkillValue(skill), bot->GetMaxSkillValueForLevel());
+    if (!GatherTripWorthProbing(facts))
+        return false;
+
+    // Reach, as the Turtle need asked (activeNodeProbe), through the chooser's own search (GatherNodeSearch: the same
+    // window, partitions and area rules) and the pick's own-memory gates (GatherProbePointAccepted). Kept for
+    // TravelProbeCache::kTtlSec.
+    facts.nodeInReach = nodeProbe.Get([&]()
+    {
+        ai::PlayerTravelInfo const info(bot);
+        uint32 const now = WorldTimer::getMSTime();
+        ai::PartitionedTravelList const found = GatherNodeSearch(ai::WorldPosition(bot), info, purpose,
+            GatherRequestWindow(facts.freeBot && !facts.realPlayerMaster));
+        for (auto const& [partition, points] : found)
+            for (ai::TravelPoint const& point : points)
+            {
+                ai::TravelDestination* node = std::get<0>(point);
+                ai::WorldPosition const* position = std::get<1>(point);
+                if (!node || !position)
+                    continue;
+                if (GatherProbePointAccepted(node->IsActive(bot, info),
+                        ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), now),
+                        ai->IsErrandParked(purpose, node->GetEntry(), now)))
+                    return true;
+            }
+        return false;
+    });
+    return GatherTripNeeded(facts);
 }
 
 bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifier, ai::TravelProbeCache& reachProbe)
