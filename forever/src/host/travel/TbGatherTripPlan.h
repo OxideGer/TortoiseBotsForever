@@ -68,6 +68,15 @@ struct GatherTripFacts
 };
 
 // Everything but the reach: the reach probe (a destination search) is the costly part, so it only runs when this holds.
+// The trip's on switch (#511, review of 439867098): the node index is built once at start from
+// TortoiseBots.World.Professions, while the host's gather errand follows a config reload. A trip is offered only when
+// both say on: turning the key on after start needs a restart (the index is empty until then, so no probe is wasted);
+// turning it off takes effect on reload (no trip to a node nobody gathers).
+inline bool GatherTravelOn(bool indexBuiltOn, bool keyNow)
+{
+    return indexBuiltOn && keyNow;
+}
+
 inline bool GatherTripWorthProbing(GatherTripFacts const& f)
 {
     if (!GatherSkillForPurpose(f.purpose))

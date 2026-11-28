@@ -1042,6 +1042,11 @@ std::string BossTravelDestination::GetTitle() const
 
 bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
 {
+    return IsPossibleAt(info, GetClosestPoint(info.getPosition()));
+}
+
+bool GatherTravelDestination::IsPossibleAt(const PlayerTravelInfo& info, WorldPosition const* point) const
+{
     if (GetPurpose() == TravelDestinationPurpose::SpellFocus)
     {
         // Anvils, forges and cooking fires need no skill: the recipe's own
@@ -1051,7 +1056,7 @@ bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
         if (!goInfo || goInfo->type != GAMEOBJECT_TYPE_SPELL_FOCUS)
             return false;
 
-        WorldPosition* focusPoint = GetClosestPoint(info.getPosition());
+        WorldPosition const* focusPoint = point;
         if (focusPoint)
         {
             int32 destAreaLevel = focusPoint->GetAreaLevel();
@@ -1168,7 +1173,6 @@ bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
     if (GetPurpose() != TravelDestinationPurpose::GatherFishing && reqSkillValue + 100 < skillValue) //Gray level = no skillup
         return false;
 
-    WorldPosition* point = GetClosestPoint(info.getPosition());
     if (point)
     {
         int32 destAreaLevel = point->GetAreaLevel();

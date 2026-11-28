@@ -352,6 +352,9 @@ namespace ai
 		GatherTravelDestination(TravelDestinationPurpose purpose, uint32 /*id*/, int32 entry) : EntryTravelDestination(purpose, entry) {}
 
 		virtual bool IsPossible(const PlayerTravelInfo& info) const override;
+		// IsPossible judged at one spawn instead of the closest one: the skill, grey and lock rules, then the area
+		// ceiling, outgrown-zone and low-level distance rules at `point`. A null point runs the node rules only.
+		bool IsPossibleAt(const PlayerTravelInfo& info, WorldPosition const* point) const;
 		virtual bool IsActive(Player* bot, const PlayerTravelInfo& info) const override;
 		virtual std::string GetTitle() const override;
 	};

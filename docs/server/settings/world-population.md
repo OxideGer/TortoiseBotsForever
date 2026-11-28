@@ -306,7 +306,7 @@ These switch the host-side life of free bots. `.reload config` re-reads them.
 | `TortoiseBots.AutoTools` | `1` | Missing profession tools are granted in a free bag slot. |
 | `TortoiseBots.AutoFood` | `1` | Level-fitting vendor food and water are granted on login and level-up. |
 | `TortoiseBots.AutoHunterPet` | `1` | Level-10 hunters receive their race's starter pet and its spells. |
-| `TortoiseBots.World.Professions` | `0` | Free bots gather herb and ore within 150 yards in their zone. With it on, a free bot of level 10 or more with Mining or Herbalism that can still skill up also travels to a node up to 2500 yards away. Read at start. |
+| `TortoiseBots.World.Professions` | `0` | Free bots gather herb and ore within 150 yards in their zone. With it on, a free bot of level 10 or more with Mining or Herbalism that can still skill up also travels to a node up to 2500 yards away. The nearby gathering follows a config reload; the node trips need a restart to turn on, and stop on reload when it is turned off. |
 | `TortoiseBots.World.Fishing` | `1` | Free bots fish near where they stand, one session an hour, at most five casts in five minutes. |
 | `TortoiseBots.World.GroupQuests` | `1` | Free bots with the same group quest form a party nearby and disband when done. |
 | `TortoiseBots.World.PoolShareMobs` | `0` | Pool bots keep out of the camps and quest mobs of real players who are actually working them: no new fight next to a working player, no quest mob he needs, no grind spot he works, and a cap on bots at one quest spot. Off by default (see below). |

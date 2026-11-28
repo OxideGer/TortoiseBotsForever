@@ -59,6 +59,14 @@ bool ProfessionsOn()
     return sConfigMgr->GetBoolDefault("TortoiseBots.World.Professions", false);
 }
 
+// The key as it was when the node index was built (GameObjectPurposes, once at boot). Latched on first use, which is the
+// boot-time purpose map build.
+bool GatherIndexOn()
+{
+    static bool const on = ProfessionsOn();
+    return on;
+}
+
 // The gather need's background probe, one slot per bot and purpose (review of 4eba29dd5, medium 1): each request is
 // tagged with where and in which session it was asked, and its result is used only while ResultUsable holds. The reaper
 // drops slots nobody asked for (SlotReapable); a logout forgets the bot's slots at once (ForgetGatherProbes); a search
@@ -404,8 +412,7 @@ uint32_t GameObjectPurposes(GameObjectTemplate const& info)
 {
     // Off by default: without the host's gather errand the trip would end at a node nobody can loot, and the guild-order
     // farm search (GetOrderZonePartitions) reads these destinations too. The map is built once at boot.
-    static bool const on = ProfessionsOn();
-    if (!on || info.type != GAMEOBJECT_TYPE_CHEST)
+    if (!GatherIndexOn() || info.type != GAMEOBJECT_TYPE_CHEST)
         return 0;
     // The lock as the host errand reads it (TbHostProfession BuildGoNodeFacts): the first skill key names the skill.
     LockEntry const* lock = sLockStore.LookupEntry(info.GetLockId());
@@ -449,16 +456,19 @@ float GatherRequestWindow(bool masterless)
 ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
     uint32 purpose, float window)
 {
-    // The destinations GetPartitions starts from (GetDestinations, onlyPossible: the node's skill, grey and area rules), under
-    // the same shared worker slot. Then every spawn of each node is gated (TbGatherTripPlan.h PickSpawns: the bot's map,
-    // the window, IsLocationLevelValid for the purpose) before the nearest kGatherSpawnsPerEntry are kept, each under its
-    // own distance partition, so no template is lost because its closest partition held no passing spawn (review of
-    // 4eba29dd5, medium 2). Reads only the snapshot and TravelMgr's static destination data: no world object.
+    // The destinations GetPartitions starts from (GetDestinations), under the same shared worker slot, but not filtered by
+    // IsPossible: that judges the node at its closest spawn only, so its area ceiling or outgrown-zone rule could drop a
+    // whole node although a farther spawn in the window passes (#511, review of 439867098). The node rules (skill, grey,
+    // lock) run once per node (IsPossibleAt with no point); the location rules run per spawn (IsPossibleAt at the spawn),
+    // then IsLocationLevelValid for the purpose (TbGatherTripPlan.h PickSpawns: the bot's map, the window). The nearest
+    // kGatherSpawnsPerEntry passing spawns are kept, each under its own distance partition (review of 4eba29dd5,
+    // medium 2). Reads only the snapshot and TravelMgr's static destination data: no world object.
     ai::PartitionedTravelList found;
     sTravelMgr.GetPartitionsLock();
-    for (ai::TravelDestination* node : sTravelMgr.GetDestinations(info, purpose, {}, true, window))
+    for (ai::TravelDestination* dest : sTravelMgr.GetDestinations(info, purpose, {}, false, window))
     {
-        if (!node)
+        auto const* node = dynamic_cast<ai::GatherTravelDestination const*>(dest);
+        if (!node || !node->IsPossibleAt(info, nullptr))
             continue;
         std::vector<ai::WorldPosition*> const spawns = node->GetPoints();
         std::vector<SpawnCandidate> candidates(spawns.size());
@@ -470,11 +480,11 @@ ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::
             c.distance = c.sameMap ? spawn->distance(center) : 0.0f;
             // The area rule only for a spawn that could still pass: it is the costly gate.
             c.levelValid = c.sameMap && (window <= 0.0f || c.distance <= window) &&
-                ai::TravelMgr::IsLocationLevelValid(*spawn, info, purpose);
+                node->IsPossibleAt(info, spawn) && ai::TravelMgr::IsLocationLevelValid(*spawn, info, purpose);
         }
         for (std::size_t i : PickSpawns(candidates, window))
             if (uint32_t const key = PartitionKeyFor(candidates[i].distance, ai::travelPartitions))
-                found[key].emplace_back(node, spawns[i], candidates[i].distance);
+                found[key].emplace_back(dest, spawns[i], candidates[i].distance);
     }
     sTravelMgr.GetPartitionsLock(false);
     return found;
@@ -492,7 +502,7 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     facts.level = bot->GetLevel();
     if (!facts.freeBot || facts.realPlayerMaster || facts.level < kGatherTripMinLevel)
         return false;
-    facts.professionsOn = ProfessionsOn();
+    facts.professionsOn = GatherTravelOn(GatherIndexOn(), ProfessionsOn());
     uint16 const skill = uint16(GatherSkillForPurpose(purpose));
     facts.hasSkill = bot->HasSkill(skill);
     facts.skill = bot->GetSkillValue(skill);

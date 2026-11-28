@@ -280,6 +280,16 @@ void TestAChosenTripIsNotCancelledByWalking()
     // Eligibility still ends it (skill capped, key off, owned...).
     CHECK(!T::GatherNeedAnswer(false, true, true));
 }
+
+void TestTheTripFollowsTheIndexAndTheLiveKey()
+{
+    // #511: the node index is built once at start; a reload alone cannot turn the trip on (no index to probe), and a
+    // reload to off stops it (the host no longer gathers on arrival).
+    CHECK(T::GatherTravelOn(true, true));
+    CHECK(!T::GatherTravelOn(false, true));   // turned on by reload after start: restart needed
+    CHECK(!T::GatherTravelOn(true, false));   // turned off by reload
+    CHECK(!T::GatherTravelOn(false, false));
+}
 } // namespace
 
 int main()
@@ -304,6 +314,7 @@ int main()
     TestTheReaper();
     TestCollectionIsCheapAndBounded();
     TestAChosenTripIsNotCancelledByWalking();
+    TestTheTripFollowsTheIndexAndTheLiveKey();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
