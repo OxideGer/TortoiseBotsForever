@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <vector>
 
 namespace T = tbhost::travel;
 
@@ -135,17 +136,12 @@ void TestLocalWindow()
 void TestTheProbeNeverWaits()
 {
     using T::ProbeStep;
-    // No answer yet, room in the budget: start a background search.
     CHECK(T::NextProbeStep(false, 0, false, false, 0) == ProbeStep::Launch);
-    // A search runs: keep the old answer, never block on it.
     CHECK(T::NextProbeStep(false, 0, true, false, 0) == ProbeStep::UseAnswer);
-    CHECK(T::NextProbeStep(true, 999, true, false, 5) == ProbeStep::UseAnswer);
-    // Done: collect it.
+    CHECK(T::NextProbeStep(true, 999999, true, false, 5) == ProbeStep::UseAnswer);
     CHECK(T::NextProbeStep(false, 0, true, true, 0) == ProbeStep::Collect);
-    // A fresh answer stands for 30 s, then the next search starts.
-    CHECK(T::NextProbeStep(true, 29, false, false, 0) == ProbeStep::UseAnswer);
-    CHECK(T::NextProbeStep(true, 30, false, false, 0) == ProbeStep::Launch);
-    // A clock step back does not freeze the answer forever.
+    CHECK(T::NextProbeStep(true, 29999, false, false, 0) == ProbeStep::UseAnswer);
+    CHECK(T::NextProbeStep(true, 30000, false, false, 0) == ProbeStep::Launch);
     CHECK(T::NextProbeStep(true, -5, false, false, 0) == ProbeStep::Launch);
 }
 
@@ -155,15 +151,12 @@ void TestTheProbeBudget()
     CHECK(T::kGatherProbeBudget == 2);
     CHECK(T::NextProbeStep(false, 0, false, false, 1) == ProbeStep::Launch);
     CHECK(T::NextProbeStep(false, 0, false, false, 2) == ProbeStep::Defer);
-    CHECK(T::NextProbeStep(true, 60, false, false, 7) == ProbeStep::Defer);
-    // A fresh answer needs no search, budget or not.
+    CHECK(T::NextProbeStep(true, 60000, false, false, 7) == ProbeStep::Defer);
     CHECK(T::NextProbeStep(true, 1, false, false, 99) == ProbeStep::UseAnswer);
 }
 
 void TestASecondSpawnOfTheSameNodeCounts()
 {
-    // Two spawns of one Copper Vein: the nearer one is remembered empty, the second is fine. With one point per node (the
-    // old search) the probe saw only the first and said no; with the extra spawns it says yes.
     T::ProbePoint nearEmpty;
     nearEmpty.active = true;
     nearEmpty.emptySpotRemembered = true;
@@ -173,7 +166,6 @@ void TestASecondSpawnOfTheSameNodeCounts()
     T::ProbePoint const both[] = { nearEmpty, second };
     CHECK(!T::AnyProbePointAccepted(onlyFirst));
     CHECK(T::AnyProbePointAccepted(both));
-    // The same when the nearer one is the errand the bot died on.
     T::ProbePoint parked;
     parked.active = true;
     parked.errandParked = true;
@@ -181,13 +173,69 @@ void TestASecondSpawnOfTheSameNodeCounts()
     CHECK(T::AnyProbePointAccepted(parkedThenGood));
 }
 
-void TestExtraSpawnsAreBounded()
+T::SpawnCandidate Spawn(float distance, bool valid = true, bool sameMap = true)
+{
+    T::SpawnCandidate c;
+    c.distance = distance;
+    c.levelValid = valid;
+    c.sameMap = sameMap;
+    return c;
+}
+
+void TestAnInvalidNearestSpawnDoesNotHideAValidFartherOne()
+{
+    // Review of 4eba29dd5, medium 2: the nearest spawn (60 yd, the 100 yd partition) fails the area gate; a farther one
+    // of the same node at 1400 yd (the 2000 yd partition) passes and is inside the 2500 yd window. It must be offered.
+    std::vector<T::SpawnCandidate> const c = { Spawn(60.0f, false), Spawn(1400.0f), Spawn(3000.0f) };
+    std::vector<std::size_t> const picked = T::PickSpawns(c, 2500.0f);
+    CHECK(picked.size() == 1);
+    CHECK(!picked.empty() && picked[0] == 1);
+    // Filed under its own partition, not the nearest spawn's.
+    std::vector<uint32_t> const parts = { 100, 250, 500, 1000, 2000, 3000 };
+    CHECK(T::PartitionKeyFor(1400.0f, parts) == 2000u * 2000u);
+    CHECK(T::PartitionKeyFor(60.0f, parts) == 100u * 100u);
+    CHECK(T::PartitionKeyFor(99.9f, parts) == 100u * 100u);
+    CHECK(T::PartitionKeyFor(100.0f, parts) == 250u * 250u);
+    CHECK(T::PartitionKeyFor(5000.0f, parts) == 0u);
+}
+
+void TestSpawnPickIsNearestFirstAndBounded()
 {
     CHECK(T::kGatherSpawnsPerEntry == 4);
-    CHECK(T::ExtraSpawnCount(0) == 0);
-    CHECK(T::ExtraSpawnCount(1) == 1);
-    CHECK(T::ExtraSpawnCount(3) == 3);
-    CHECK(T::ExtraSpawnCount(500) == 3);
+    std::vector<T::SpawnCandidate> const c = { Spawn(900), Spawn(100), Spawn(50, true, false), Spawn(300), Spawn(700),
+        Spawn(200), Spawn(2600), Spawn(400, false) };
+    std::vector<std::size_t> const picked = T::PickSpawns(c, 2500.0f);
+    CHECK(picked.size() == 4);
+    if (picked.size() == 4)
+    {
+        CHECK(picked[0] == 1);   // 100
+        CHECK(picked[1] == 5);   // 200
+        CHECK(picked[2] == 3);   // 300
+        CHECK(picked[3] == 4);   // 700 (the other map, the invalid one and the one past the window are out)
+    }
+    CHECK(T::PickSpawns({}, 2500.0f).empty());
+}
+
+void TestAResultBelongsToWhereItWasAsked()
+{
+    // Review of 4eba29dd5, medium 1.
+    CHECK(T::ResultUsable(true, true, true, 0.0f, 0));
+    CHECK(T::ResultUsable(true, true, true, 50.0f, 60000));
+    CHECK(!T::ResultUsable(false, true, true, 0.0f, 0));        // another map
+    CHECK(!T::ResultUsable(true, false, true, 0.0f, 0));        // another instance
+    CHECK(!T::ResultUsable(true, true, false, 0.0f, 0));        // a relog: another session
+    CHECK(!T::ResultUsable(true, true, true, 50.5f, 0));        // walked off
+    CHECK(!T::ResultUsable(true, true, true, 0.0f, 60001));     // too old
+    CHECK(!T::ResultUsable(true, true, true, 0.0f, -1));        // clock went back
+}
+
+void TestTheReaper()
+{
+    CHECK(!T::SlotReapable(true, false, 999999));   // a running search is never dropped
+    CHECK(T::SlotReapable(true, true, 120000));
+    CHECK(!T::SlotReapable(false, false, 119999));
+    CHECK(T::SlotReapable(false, false, 120000));
+    CHECK(T::SlotReapable(false, false, -1));
 }
 } // namespace
 
@@ -207,7 +255,10 @@ int main()
     TestTheProbeNeverWaits();
     TestTheProbeBudget();
     TestASecondSpawnOfTheSameNodeCounts();
-    TestExtraSpawnsAreBounded();
+    TestAnInvalidNearestSpawnDoesNotHideAValidFartherOne();
+    TestSpawnPickIsNearestFirstAndBounded();
+    TestAResultBelongsToWhereItWasAsked();
+    TestTheReaper();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

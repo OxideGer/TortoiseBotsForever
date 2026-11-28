@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace tbhost
 {
@@ -101,11 +102,15 @@ inline bool GatherProbePointAccepted(bool active, bool emptySpotRemembered, bool
 // is in and is collected on a later ask.
 // ---------------------------------------------------------------------------------------------------------------------
 
-// How long a collected answer stands (as TravelProbeCache::kTtlSec).
-constexpr long long kGatherProbeTtlSec = 30;
+// Times are monotonic milliseconds (steady clock), never the wall clock.
+constexpr long long kGatherProbeTtlMs = 30000;        // a collected answer stands this long (as TravelProbeCache::kTtlSec)
+constexpr long long kGatherResultMaxAgeMs = 60000;    // a search result older than this (from its request) is never used
+constexpr float kGatherOriginDriftYd = 50.0f;         // nor once the bot is this far from where it was asked
+constexpr long long kGatherSweepEveryMs = 10000;      // the reaper runs at most this often
+constexpr long long kGatherReapAfterMs = 120000;      // a slot nobody asked for this long is dropped
 
-// Background node searches allowed in flight over all bots. The chooser's own requests keep their own std::async; this
-// only bounds the need's probes, so a pool of eligible bots cannot fill the shared destination workers with probes.
+// Background node searches allowed in flight over all bots. They bound the need's probes; the chooser never searches
+// for a gather trip at all (it takes the probe's own validated candidates).
 constexpr uint32_t kGatherProbeBudget = 2;
 
 enum class ProbeStep
@@ -117,30 +122,80 @@ enum class ProbeStep
 };
 
 // One ask of the probe. Never "wait": a pending search is either collected (done) or left running.
-inline ProbeStep NextProbeStep(bool haveAnswer, long long answerAgeSec, bool pending, bool pendingDone, uint32_t inFlight,
+inline ProbeStep NextProbeStep(bool haveAnswer, long long answerAgeMs, bool pending, bool pendingDone, uint32_t inFlight,
     uint32_t budget = kGatherProbeBudget)
 {
     if (pending)
         return pendingDone ? ProbeStep::Collect : ProbeStep::UseAnswer;
-    if (haveAnswer && answerAgeSec >= 0 && answerAgeSec < kGatherProbeTtlSec)
+    if (haveAnswer && answerAgeMs >= 0 && answerAgeMs < kGatherProbeTtlMs)
         return ProbeStep::UseAnswer;
     if (inFlight >= budget)
         return ProbeStep::Defer;
     return ProbeStep::Launch;
 }
 
+// A search result (and the answer built from it) belongs to the place and session it was asked from (review of
+// 4eba29dd5, medium 1): a bot that changed map or instance, relogged (another session), walked off, or whose result is
+// old gets nothing from it.
+inline bool ResultUsable(bool sameMap, bool sameInstance, bool sameSession, float driftYd, long long ageMs)
+{
+    return sameMap && sameInstance && sameSession && driftYd <= kGatherOriginDriftYd && ageMs >= 0 &&
+        ageMs <= kGatherResultMaxAgeMs;
+}
+
+// A slot the reaper drops: nothing running (or the run is done) and nobody asked for kGatherReapAfterMs.
+inline bool SlotReapable(bool pending, bool pendingDone, long long idleMs)
+{
+    if (pending && !pendingDone)
+        return false;
+    return idleMs < 0 || idleMs >= kGatherReapAfterMs;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
-// More than one spawn per node (review of 1f1b0a71a, medium): GetPartitions keeps one point per destination, and a node
-// destination is one template with all its spawns, so a nearest spawn the bot remembers as empty (or the pick refuses)
-// hid every other spawn of that node. The shared search adds the next nearest spawns of the same template that pass the
-// same window and area gates, up to kGatherSpawnsPerEntry in all, so both the probe and the pick can try the next one.
+// The node search's candidates (reviews of 1f1b0a71a and 4eba29dd5): a node destination is one template with all its
+// spawns. GetPartitions keeps one point per destination and drops the whole template when its CLOSEST partition holds no
+// spawn that passes the gates, so a nearer empty, refused or invalid spawn hid every other one. The search gates every
+// spawn of the template first, keeps the nearest kGatherSpawnsPerEntry that pass, and files each under its own distance
+// partition (the key GetCurrentPartition uses: the square of the first partition the distance fits under).
 // ---------------------------------------------------------------------------------------------------------------------
 constexpr std::size_t kGatherSpawnsPerEntry = 4;
 
-// How many extra spawns to add next to the one GetPartitions chose, from `available` candidates that passed the gates.
-inline std::size_t ExtraSpawnCount(std::size_t available)
+struct SpawnCandidate
 {
-    return std::min(available, kGatherSpawnsPerEntry - 1);
+    float distance = 0.0f;   // from the search centre
+    bool sameMap = false;
+    bool levelValid = false; // TravelMgr::IsLocationLevelValid for the purpose
+};
+
+inline bool SpawnPasses(SpawnCandidate const& c, float window)
+{
+    return c.sameMap && c.levelValid && (window <= 0.0f || c.distance <= window);
+}
+
+// The indices of the nearest passing spawns, nearest first, at most kGatherSpawnsPerEntry.
+inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& candidates, float window)
+{
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < candidates.size(); ++i)
+        if (SpawnPasses(candidates[i], window))
+            out.push_back(i);
+    std::sort(out.begin(), out.end(), [&](std::size_t a, std::size_t b)
+    {
+        return candidates[a].distance < candidates[b].distance || (candidates[a].distance == candidates[b].distance && a < b);
+    });
+    if (out.size() > kGatherSpawnsPerEntry)
+        out.resize(kGatherSpawnsPerEntry);
+    return out;
+}
+
+// The partition key of a distance: partition * partition of the first partition above it; 0 past the last one.
+template <typename Partitions>
+inline uint32_t PartitionKeyFor(float distance, Partitions const& partitions)
+{
+    for (auto partition : partitions)
+        if (distance < float(partition))
+            return uint32_t(partition) * uint32_t(partition);
+    return 0;
 }
 
 // The probe's answer over the points the search returned, in order: any point the pick would take.

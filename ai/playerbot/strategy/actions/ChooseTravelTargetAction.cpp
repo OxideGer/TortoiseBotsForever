@@ -2272,15 +2272,13 @@ bool RequestTravelTargetAction::Execute(Event& event)
     else if (actionPurpose == TravelDestinationPurpose::GenericRpg)
         requestMaxDistance = CampRequestMaxDistance(masterless, bot->GetLevel(), requestMaxDistance);
 
-    // #302: a herb or ore node trip runs the search the gather need's probe runs (GatherNodeSearch, its window), so the
-    // need is never raised for a search that comes back empty here.
+    // #302: a herb or ore node trip walks from the gather need's own collected result (GatherCandidates): no search here,
+    // deferred or not, so nothing of it runs on this thread; the need was raised from exactly these candidates.
     if (actionPurpose == TravelDestinationPurpose::GatherMining || actionPurpose == TravelDestinationPurpose::GatherHerbalism)
     {
-        float const gatherWindow = tbhost::travel::GatherRequestWindow(masterless);
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [travelInfo = PlayerTravelInfo(bot), center, purpose = actionPurpose, gatherWindow]()
-            {
-                return tbhost::travel::GatherNodeSearch(center, travelInfo, (uint32)purpose, gatherWindow);
-            });
+        std::promise<PartitionedTravelList> collected;
+        collected.set_value(tbhost::travel::GatherCandidates(bot, (uint32)actionPurpose));
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = collected.get_future();
     }
     else
     {

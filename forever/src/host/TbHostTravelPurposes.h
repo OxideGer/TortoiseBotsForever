@@ -57,5 +57,11 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
 // Every other purpose: false here (the caller falls back to its own answer).
 bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose);
 
+// Logout: the bot's gather probe slots go; a search still running is kept until it ends (it is never waited for here).
+void ForgetGatherProbes(uint64_t botGuidCounter);
+
+// Shutdown: waits for every gather probe search still running, before TravelMgr goes.
+void DrainGatherProbes();
+
 } // namespace travel
 } // namespace tbhost

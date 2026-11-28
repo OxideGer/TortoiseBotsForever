@@ -21,6 +21,7 @@
 #include "host/run/TbRunCommands.h"
 #include "host/hire/TbHireWorldBuffs.h"
 #include "host/TbPet.h"
+#include "host/TbHostTravelPurposes.h"
 #include "host/TbAddonAi.h"
 #include "host/hire/TbHireRecruiter.h"
 #include "host/TbItemTemplateHelpers.h"
@@ -552,6 +553,7 @@ public:
     void OnShutdown() override
     {
 #ifdef TORTOISEBOTS_SLICE1
+        tbhost::travel::DrainGatherProbes();   // #302: no gather probe search outlives the travel data
         TortoiseBots::RunTraceService::Instance().Shutdown();
         TortoiseBots::WhyTraceService::Instance().Shutdown();
         TortoiseBots::DecisionCaptureService::Instance().Shutdown();
