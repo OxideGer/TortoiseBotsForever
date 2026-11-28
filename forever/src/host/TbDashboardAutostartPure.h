@@ -308,10 +308,19 @@ inline bool LooksLikeDashboardMetrics(std::string const& response)
     return response.find("tortoisebots_snapshots_total") != std::string::npos;
 }
 
+// A probe that never asks to stop: the two-argument ChooseHttpPort below.
+struct NeverStop
+{
+    bool operator()() const { return false; }
+};
+
 // A dashboard already running anywhere in the span wins over a free port: a copy left on a fallback port (after a
 // crash) still holds the telemetry UDP port, so a second copy could not start there.
-template <typename Probe>
-PortChoice ChooseHttpPort(uint16_t configured, Probe&& probe)
+// ShouldStop is checked before each port (Stop() sets it while the worker probes): aborting returns port 0, so the
+// worker returns without logging a clash. Each probe still runs to its own timeout, bounding Stop()'s wait to one
+// in-flight probe instead of the whole ten-port span.
+template <typename Probe, typename ShouldStop = NeverStop>
+PortChoice ChooseHttpPort(uint16_t configured, Probe&& probe, ShouldStop&& shouldStop = ShouldStop{})
 {
     if (configured == 0)
         configured = 8095;
@@ -320,6 +329,8 @@ PortChoice ChooseHttpPort(uint16_t configured, Probe&& probe)
     uint16_t firstFree = 0;
     for (uint32_t i = 0; i < kHttpPortSpan; ++i)
     {
+        if (shouldStop())
+            return PortChoice{};
         uint32_t const candidate = uint32_t(configured) + i;
         if (candidate > 65535)
             break;

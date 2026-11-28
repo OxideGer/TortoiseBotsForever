@@ -237,6 +237,33 @@ void TestChooseHttpPort()
     CHECK(probed == 10);
 }
 
+void TestChooseHttpPortStop()
+{
+    using dash::PortState;
+    // Stop() during the scan: the flag trips after the third probe, so the rest of the span never runs.
+    int probed = 0;
+    bool stopping = false;
+    auto slowForeign = [&](uint16_t) { ++probed; if (probed == 3) stopping = true; return PortState::Foreign; };
+    auto aborted = dash::ChooseHttpPort(8095, slowForeign, [&] { return stopping; });
+    CHECK(aborted.port == 0);
+    CHECK(!aborted.alreadyRunning);
+    CHECK(probed == 3);
+
+    // Without the flag the same scan probes the whole span.
+    int full = 0;
+    auto allForeign = [&](uint16_t) { ++full; return PortState::Foreign; };
+    auto none = dash::ChooseHttpPort(8095, allForeign);
+    CHECK(none.port == 0);
+    CHECK(full == 10);
+
+    // The default two-argument call still works: no stop requested, full span probed.
+    int plain = 0;
+    auto counting = [&](uint16_t) { ++plain; return PortState::Free; };
+    auto free = dash::ChooseHttpPort(8095, counting);
+    CHECK(free.port == 8095);
+    CHECK(plain == 10);
+}
+
 void TestLooksLikeDashboardMetrics()
 {
     CHECK(dash::LooksLikeDashboardMetrics("# HELP tortoisebots_snapshots_total snapshots\n# TYPE tortoisebots_snapshots_total counter\n"));
@@ -433,6 +460,7 @@ int main()
     TestNormalizeBindHost();
     TestProbeHost();
     TestChooseHttpPort();
+    TestChooseHttpPortStop();
     TestLooksLikeDashboardMetrics();
     TestLaunchPlan();
     TestDataPaths();

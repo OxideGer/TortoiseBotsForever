@@ -125,6 +125,17 @@ std::string GetExecutableDir()
 #endif
 }
 
+// Stop() closes the write end of the pipe feeding the child's stdin: with NUL the child never noticed, so the pipe
+// gives Stop a real EOF to send. The daemon ignores stdin today (it shuts down on SIGTERM / console control events),
+// so this is best-effort only; the Ctrl+Break attempt and the TerminateProcess fallback below stay.
+#ifdef _WIN32
+void* g_childProcess = nullptr;
+void* g_jobObject = nullptr;
+void* g_childStdinWrite = nullptr;
+#else
+int g_childPid = -1;
+#endif
+
 // ForeverCore's config spells the same setting two ways; either name works.
 std::string ReadConfigPair(char const* dottedKey, char const* plainKey)
 {
@@ -198,6 +209,43 @@ std::vector<char> BuildWindowsEnvBlock(std::vector<dashboard_autostart::LaunchEn
 }
 #endif
 
+// The worker watches the child it spawned until Stop() or the child's death: Running() gates the GM login line, so
+// a dashboard that dies mid-run must clear it (Stop() joins this worker first, so the handles below stay valid while
+// the monitor polls).
+#ifdef _WIN32
+void MonitorChild(void* proc)
+{
+    HANDLE const child = static_cast<HANDLE>(proc);
+    while (!g_stopping.load())
+    {
+        if (WaitForSingleObject(child, DWORD(kStopPollMs)) == WAIT_OBJECT_0)
+        {
+            g_running.store(false);
+            return;
+        }
+    }
+}
+#else
+void MonitorChild(pid_t pid)
+{
+    // No lock: Stop() joins this worker before touching g_childPid, so the write below cannot race it.
+    while (!g_stopping.load())
+    {
+        int status = 0;
+        pid_t const reaped = waitpid(pid, &status, WNOHANG);
+        if (reaped == pid || (reaped == -1 && errno == ECHILD))
+        {
+            if (g_childPid == int(pid))
+                g_childPid = -1;
+            g_running.store(false);
+            return;
+        }
+        if (reaped == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(kStopPollMs));
+    }
+}
+#endif
+
 void Worker(LaunchConfig cfg)
 {
     std::string const exeDir = GetExecutableDir();
@@ -214,9 +262,12 @@ void Worker(LaunchConfig cfg)
         return;
 
     auto const choice = dashboard_autostart::ChooseHttpPort(cfg.httpPort,
-        [&cfg](uint16_t port) { return dashboard_probe::Probe(cfg.httpHost, port); });
+        [&cfg](uint16_t port) { return dashboard_probe::Probe(cfg.httpHost, port); },
+        [] { return g_stopping.load(); });
     if (choice.port == 0)
     {
+        if (g_stopping.load())
+            return; // Stop() during the scan: no clash to report.
         TC_LOG_ERROR("server.loading", "TortoiseBots: ports {}-{} are all used by other programs; the dashboard was not started. "
             "Set TortoiseBots.Dashboard.HttpPort to a free port.",
             cfg.httpPort, uint32(cfg.httpPort) + dashboard_autostart::kHttpPortSpan - 1);
@@ -233,7 +284,6 @@ void Worker(LaunchConfig cfg)
     if (choice.port != cfg.httpPort)
         TC_LOG_INFO("server.loading", "TortoiseBots: port {} is used by another program; the dashboard uses port {} instead",
             cfg.httpPort, choice.port);
-
     if (g_stopping.load())
         return;
 
@@ -281,14 +331,26 @@ void Worker(LaunchConfig cfg)
         hLog = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
             &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 
-    HANDLE hNullIn = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    // A pipe, not the old NUL handle: closing NUL delivered nothing, while closing the pipe's write end hands the
+    // child an EOF. The daemon ignores stdin today, so this is best-effort only.
+    HANDLE hChildStdin = INVALID_HANDLE_VALUE;
+    HANDLE hStdinWrite = INVALID_HANDLE_VALUE;
+    if (!CreatePipe(&hChildStdin, &hStdinWrite, &sa, 0) ||
+        !SetHandleInformation(hStdinWrite, HANDLE_FLAG_INHERIT, 0))
+    {
+        if (hChildStdin != INVALID_HANDLE_VALUE)
+            CloseHandle(hChildStdin);
+        if (hStdinWrite != INVALID_HANDLE_VALUE)
+            CloseHandle(hStdinWrite);
+        hChildStdin = INVALID_HANDLE_VALUE;
+        hStdinWrite = INVALID_HANDLE_VALUE;
+    }
 
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
-    si.hStdInput = (hNullIn != INVALID_HANDLE_VALUE) ? hNullIn : GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdInput = (hChildStdin != INVALID_HANDLE_VALUE) ? hChildStdin : GetStdHandle(STD_INPUT_HANDLE);
     si.hStdOutput = (hLog != INVALID_HANDLE_VALUE) ? hLog : GetStdHandle(STD_OUTPUT_HANDLE);
     si.hStdError = si.hStdOutput;
 
@@ -310,13 +372,17 @@ void Worker(LaunchConfig cfg)
 
     if (hLog != INVALID_HANDLE_VALUE)
         CloseHandle(hLog);
-    if (hNullIn != INVALID_HANDLE_VALUE)
-        CloseHandle(hNullIn);
+    // The child keeps its own read end; the parent's copy would hold the pipe open after Stop() closes the write
+    // end, so the child would never see EOF.
+    if (hChildStdin != INVALID_HANDLE_VALUE)
+        CloseHandle(hChildStdin);
 
     if (!ok)
     {
         TC_LOG_ERROR("server.loading", "TortoiseBots: failed to start the observability dashboard '{}' (error={})", binPath,
             uint32(createError));
+        if (hStdinWrite != INVALID_HANDLE_VALUE)
+            CloseHandle(hStdinWrite);
         return;
     }
 
@@ -339,7 +405,11 @@ void Worker(LaunchConfig cfg)
         std::lock_guard<std::mutex> lock(g_procMutex);
         g_childProcess = pi.hProcess;
         g_jobObject = hJob;
+        g_childStdinWrite = (hStdinWrite != INVALID_HANDLE_VALUE) ? hStdinWrite : nullptr;
+        hStdinWrite = INVALID_HANDLE_VALUE;
     }
+    if (hStdinWrite != INVALID_HANDLE_VALUE)
+        CloseHandle(hStdinWrite);
 #else
     // Prepare argv and envp before the spawn, so the child never runs the C++ allocator.
     std::vector<std::string> envStorage;
@@ -410,6 +480,11 @@ void Worker(LaunchConfig cfg)
     g_running.store(true);
     TC_LOG_INFO("server.loading", "TortoiseBots: started the observability dashboard ({}, bind {}) -> http://localhost:{}/dashboard (log: {})",
         binPath, cfg.httpHost, choice.port, logPath);
+#ifdef _WIN32
+    MonitorChild(pi.hProcess);
+#else
+    MonitorChild(pid);
+#endif
 }
 
 } // namespace
@@ -483,14 +558,24 @@ void Stop()
 
     std::lock_guard<std::mutex> lock(g_procMutex);
 #ifdef _WIN32
+    if (g_childStdinWrite)
+    {
+        // First, an EOF on the child's stdin: harmless if the daemon ignores it, and enough if a later daemon
+        // treats it as a stop request.
+        CloseHandle(static_cast<HANDLE>(g_childStdinWrite));
+        g_childStdinWrite = nullptr;
+    }
     if (g_childProcess)
     {
         HANDLE proc = static_cast<HANDLE>(g_childProcess);
         DWORD const pid = GetProcessId(proc);
-        // Ctrl+Break reaches the daemon's own signal handler; without a console it is not delivered, so there is
-        // nothing to wait for.
-        bool const asked = pid != 0 && GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) != FALSE;
-        if (!asked || WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0)
+        // CREATE_NO_WINDOW leaves the child without a console, so Ctrl+Break may never arrive; it stays because
+        // when it does arrive it reaches only this child's process group. pid 0 would broadcast to the whole
+        // console, so it is skipped. stdin EOF above is the best-effort path, the graceful wait is bounded by the
+        // daemon's 5 s HTTP drain plus 10 s history flush, and TerminateProcess only fires when the child outlives both.
+        if (pid != 0)
+            GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid);
+        if (WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0)
             TerminateProcess(proc, 0);
         WaitForSingleObject(proc, 1000);
         CloseHandle(proc);
@@ -528,6 +613,7 @@ void Stop()
         g_childPid = -1;
     }
 #endif
+    g_running.store(false);
 }
 
 } // namespace TortoiseBots::dashboard_launch

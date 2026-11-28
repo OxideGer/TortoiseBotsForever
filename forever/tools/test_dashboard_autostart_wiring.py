@@ -80,12 +80,33 @@ class DashboardAutostartWiring(unittest.TestCase):
         cpp = text(LAUNCHER_CPP)
         self.assertIn("constexpr int kStopGraceMs = 15000;", cpp)
         self.assertIn("CREATE_NEW_PROCESS_GROUP", cpp)
-        stop = re.search(r"void Stop\(\)\s*\{(.*?)\n\}", cpp, re.S).group(1)
+        stop = re.search(r"void Stop\(\)\s*\{(.*)\n\}", cpp, re.S).group(1)  # greedy: Stop is the last function; a lazy match ends at the first inner block
+        self.assertIn("g_childStdinWrite", stop)
         self.assertIn("GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)", stop)
         self.assertIn("WaitForSingleObject(proc, kStopGraceMs)", stop)
         self.assertIn("waited < kStopGraceMs", stop)
-        self.assertLess(stop.index("GenerateConsoleCtrlEvent"), stop.index("TerminateProcess"),
+        self.assertLess(stop.index("GenerateConsoleCtrlEvent"), stop.index("TerminateProcess(proc, 0)"),
                         "the child is asked to stop before it is killed")
+        # CREATE_NO_WINDOW may drop the Ctrl+Break, so stdin EOF goes first and TerminateProcess stays last.
+        self.assertLess(stop.index("g_childStdinWrite"), stop.index("GenerateConsoleCtrlEvent"))
+        self.assertIn("CreatePipe(&hChildStdin, &hStdinWrite", cpp)
+
+    def test_stop_aborts_the_port_scan(self):
+        # Stop() joins the worker, which may sit in the ten-port probe loop; the flag check keeps the join short.
+        cpp = text(LAUNCHER_CPP)
+        self.assertIn("ChooseHttpPort(cfg.httpPort,", cpp)
+        self.assertIn("[] { return g_stopping.load(); }", cpp)
+        policy = text(POLICY)
+        self.assertIn("if (shouldStop())", policy)
+        self.assertIn("return PortChoice{};", policy)
+
+    def test_child_death_clears_running(self):
+        # Running() gates the GM login line; a dashboard that dies mid-run must stop advertising its URL.
+        cpp = text(LAUNCHER_CPP)
+        self.assertIn("MonitorChild(", cpp)
+        self.assertIn("g_running.store(false);", cpp)
+        stop = re.search(r"void Stop\(\)\s*\{(.*)\n\}", cpp, re.S).group(1)  # greedy: Stop is the file's last function
+        self.assertIn("g_running.store(false);", stop)
 
     def test_catalog_filenames_are_forwarded(self):
         # The module can write its catalogs anywhere; the daemon must read those files, not fixed names in -data-dir.
