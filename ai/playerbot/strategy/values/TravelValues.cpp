@@ -25,7 +25,7 @@ bool NeedTravelPurposeValue::Calculate()
     // #302: the herb and ore node trips are answered by the native host (tbhost::travel::PurposeNeeded); every other
     // purpose keeps its answer below.
     uint32 const purpose = uint32(std::strtoul(getQualifier().c_str(), nullptr, 10));
-    if (tbhost::travel::PurposeNeeded(ai, bot, purpose, activeNodeProbe))
+    if (tbhost::travel::PurposeNeeded(ai, bot, purpose))
         return true;
     return TravelPurposeNeedCompat(ai, getQualifier(), activeNodeProbe);
 }

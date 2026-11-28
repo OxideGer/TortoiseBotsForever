@@ -27,6 +27,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <ctime>
 #include <map>
 #include <mutex>
@@ -53,6 +56,33 @@ static_assert(kSkillMining == uint32_t(SKILL_MINING) && kSkillHerbalism == uint3
 bool ProfessionsOn()
 {
     return sConfigMgr->GetBoolDefault("TortoiseBots.World.Professions", false);
+}
+
+// The gather need's background probe, one slot per bot and purpose. A slot whose search still runs is never dropped
+// (a std::async future would wait in its destructor), so the map only grows by the free bots that ever asked.
+struct GatherProbeSlot
+{
+    std::future<ai::PartitionedTravelList> pending;
+    time_t answeredAt = 0;
+    bool answer = false;
+};
+
+std::mutex& GatherProbeLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+
+std::map<std::pair<uint64_t, uint32_t>, GatherProbeSlot>& GatherProbeSlots()
+{
+    static std::map<std::pair<uint64_t, uint32_t>, GatherProbeSlot> slots;
+    return slots;
+}
+
+std::atomic<uint32_t>& GatherProbesInFlight()
+{
+    static std::atomic<uint32_t> count{ 0 };
+    return count;
 }
 
 // Every creature entry with the trainer npc flag and a class trainer (Trainer::Type::None, the type IsTrainerOf reads with
@@ -327,10 +357,43 @@ float GatherRequestWindow(bool masterless)
 ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
     uint32 purpose, float window)
 {
-    return sTravelMgr.GetPartitions(center, ai::travelPartitions, info, purpose, {}, true, window);
+    ai::PartitionedTravelList found = sTravelMgr.GetPartitions(center, ai::travelPartitions, info, purpose, {}, true, window);
+
+    // GetPartitions keeps one point per destination (the nearest valid spawn of the template). Add the next nearest spawns
+    // of the same node that pass the same gates (the window, the bot's map, IsLocationLevelValid for this purpose), so a
+    // spawn the pick refuses does not hide the others (TbGatherTripPlan.h, kGatherSpawnsPerEntry).
+    for (auto& [partition, points] : found)
+    {
+        std::size_t const chosen = points.size();
+        for (std::size_t i = 0; i < chosen; ++i)
+        {
+            ai::TravelDestination* node = std::get<0>(points[i]);
+            ai::WorldPosition const* picked = std::get<1>(points[i]);
+            if (!node)
+                continue;
+            std::vector<std::pair<float, ai::WorldPosition*>> more;
+            for (ai::WorldPosition* spawn : node->GetPoints())
+            {
+                if (!spawn || spawn == picked || spawn->GetMapId() != center.GetMapId())
+                    continue;
+                float const distance = spawn->distance(center);
+                if (window > 0.0f && distance > window)
+                    continue;
+                if (!ai::TravelMgr::IsLocationLevelValid(*spawn, info, purpose))
+                    continue;
+                more.emplace_back(distance, spawn);
+            }
+            std::size_t const extra = ExtraSpawnCount(more.size());
+            std::partial_sort(more.begin(), more.begin() + extra, more.end(),
+                [](auto const& a, auto const& b) { return a.first < b.first; });
+            for (std::size_t k = 0; k < extra; ++k)
+                points.emplace_back(node, more[k].second, more[k].first);
+        }
+    }
+    return found;
 }
 
-bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose, ai::TravelProbeCache& nodeProbe)
+bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
 {
     if (!ai || !bot || !GatherSkillForPurpose(purpose))
         return false;
@@ -351,28 +414,71 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose, ai::TravelPro
         return false;
 
     // Reach, as the Turtle need asked (activeNodeProbe), through the chooser's own search (GatherNodeSearch: the same
-    // window, partitions and area rules) and the pick's own-memory gates (GatherProbePointAccepted). Kept for
-    // TravelProbeCache::kTtlSec.
-    facts.nodeInReach = nodeProbe.Get([&]()
+    // window, partitions and area rules) and the pick's own-memory gates (GatherProbePointAccepted). The search never runs
+    // on this thread (NextProbeStep): it is started in the background under kGatherProbeBudget, and its points are
+    // judged here on a later ask, when it is done. Until then the bot keeps its last answer (none yet: no trip).
+    float const window = GatherRequestWindow(facts.freeBot && !facts.realPlayerMaster);
+    std::pair<uint64_t, uint32_t> const key{ bot->GetGUID().GetCounter(), purpose };
+    time_t const now = time(nullptr);
+    std::unique_lock<std::mutex> guard(GatherProbeLock());
+    GatherProbeSlot& slot = GatherProbeSlots()[key];
+    bool const pending = slot.pending.valid();
+    bool const done = pending && slot.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    switch (NextProbeStep(slot.answeredAt != 0, (long long)(now - slot.answeredAt), pending, done,
+        GatherProbesInFlight().load()))
     {
-        ai::PlayerTravelInfo const info(bot);
-        uint32 const now = WorldTimer::getMSTime();
-        ai::PartitionedTravelList const found = GatherNodeSearch(ai::WorldPosition(bot), info, purpose,
-            GatherRequestWindow(facts.freeBot && !facts.realPlayerMaster));
-        for (auto const& [partition, points] : found)
-            for (ai::TravelPoint const& point : points)
+        case ProbeStep::Collect:
+        {
+            ai::PartitionedTravelList const found = slot.pending.get();
+            guard.unlock();
+            ai::PlayerTravelInfo const info(bot);
+            uint32 const nowMs = WorldTimer::getMSTime();
+            std::vector<ProbePoint> verdicts;
+            for (auto const& [partition, points] : found)
+                for (ai::TravelPoint const& point : points)
+                {
+                    ai::TravelDestination* node = std::get<0>(point);
+                    ai::WorldPosition const* position = std::get<1>(point);
+                    if (!node || !position)
+                        continue;
+                    ProbePoint v;
+                    v.active = node->IsActive(bot, info);
+                    v.emptySpotRemembered = ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowMs);
+                    v.errandParked = ai->IsErrandParked(purpose, node->GetEntry(), nowMs);
+                    verdicts.push_back(v);
+                }
+            bool const answer = AnyProbePointAccepted(verdicts);
+            guard.lock();
+            slot.answer = answer;
+            slot.answeredAt = now;
+            facts.nodeInReach = answer;
+            break;
+        }
+        case ProbeStep::Launch:
+        {
+            GatherProbesInFlight().fetch_add(1);
+            try
             {
-                ai::TravelDestination* node = std::get<0>(point);
-                ai::WorldPosition const* position = std::get<1>(point);
-                if (!node || !position)
-                    continue;
-                if (GatherProbePointAccepted(node->IsActive(bot, info),
-                        ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), now),
-                        ai->IsErrandParked(purpose, node->GetEntry(), now)))
-                    return true;
+                slot.pending = std::async(std::launch::async,
+                    [info = ai::PlayerTravelInfo(bot), center = ai::WorldPosition(bot), purpose, window]()
+                    {
+                        struct Done { ~Done() { GatherProbesInFlight().fetch_sub(1); } } done;
+                        return GatherNodeSearch(center, info, purpose, window);
+                    });
             }
-        return false;
-    });
+            catch (std::exception const&)
+            {
+                GatherProbesInFlight().fetch_sub(1);   // no thread: ask again on a later tick
+            }
+            facts.nodeInReach = slot.answer;
+            break;
+        }
+        case ProbeStep::UseAnswer:
+        case ProbeStep::Defer:
+            facts.nodeInReach = slot.answer;
+            break;
+    }
+    guard.unlock();
     return GatherTripNeeded(facts);
 }
 

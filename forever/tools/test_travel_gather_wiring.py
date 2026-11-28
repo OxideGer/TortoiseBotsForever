@@ -52,7 +52,7 @@ class TravelGatherWiring(unittest.TestCase):
 
     def test_need_and_chooser_run_the_same_node_search(self):
         search = function(HOST, "ai::PartitionedTravelList GatherNodeSearch(")
-        self.assertIn("sTravelMgr.GetPartitions(center, ai::travelPartitions, info, purpose, {}, true, window)", search)
+        self.assertIn("sTravelMgr.GetPartitions(center, ai::travelPartitions, info, purpose, {}, true, window);", search)
         window = function(HOST, "float GatherRequestWindow(bool masterless)")
         self.assertIn("return masterless ? kGatherRequestWindowYd : 10000.0f;", window)
         execute = CHOOSER[CHOOSER.index("bool RequestTravelTargetAction::Execute(Event& event)"):]
@@ -64,28 +64,28 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertNotIn("GetPartitions(", branch)
         self.assertIn("WorldPosition center = event.GetOwner() ? event.GetOwner() : (GetMaster() ? GetMaster() : bot);", execute)
         self.assertIn("bool const masterless = sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster();", execute)
-        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose, ai::TravelProbeCache& nodeProbe)")
-        probe = need[need.index("nodeProbe.Get("):]
-        self.assertIn("GatherNodeSearch(ai::WorldPosition(bot), info, purpose,", probe)
-        self.assertIn("GatherRequestWindow(facts.freeBot && !facts.realPlayerMaster)", probe)
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        self.assertIn("return GatherNodeSearch(center, info, purpose, window);", need)
+        self.assertIn("float const window = GatherRequestWindow(facts.freeBot && !facts.realPlayerMaster);", need)
         self.assertNotIn("GetDestinations(", need)
         self.assertNotIn("GetPartitions(", need)
 
     def test_probe_counts_only_nodes_the_pick_takes(self):
         # Issue #460 (1): the probe uses the pick's own-memory gates, so it never approves a node the pick then drops.
-        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose, ai::TravelProbeCache& nodeProbe)")
-        self.assertIn("GatherProbePointAccepted(node->IsActive(bot, info),", need)
-        self.assertIn("ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), now)", need)
-        self.assertIn("ai->IsErrandParked(purpose, node->GetEntry(), now)", need)
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        self.assertIn("v.active = node->IsActive(bot, info);", need)
+        self.assertIn("ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowMs)", need)
+        self.assertIn("ai->IsErrandParked(purpose, node->GetEntry(), nowMs)", need)
+        self.assertIn("bool const answer = AnyProbePointAccepted(verdicts);", need)
         self.assertIn("return active && !emptySpotRemembered && !errandParked;", PLAN)
         pick = CHOOSER[CHOOSER.index("ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), WorldTimer::getMSTime())") - 600:]
         self.assertIn("ai->IsErrandParked((uint32)destination->GetPurpose(),", CHOOSER)
         self.assertIn("IsEmptyGatherSpot", pick[:800])
 
     def test_need_order_and_facts(self):
-        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose, ai::TravelProbeCache& nodeProbe)")
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
         cheap = need.index("if (!GatherTripWorthProbing(facts))")
-        probe = need.index("facts.nodeInReach = nodeProbe.Get(")
+        probe = need.index("switch (NextProbeStep(")
         self.assertLess(cheap, probe)
         self.assertIn("facts.freeBot = sRandomBotFacade.IsFreeBot(bot);", need)
         self.assertIn("facts.realPlayerMaster = ai->HasRealPlayerMaster();", need)
@@ -94,9 +94,40 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("return GatherTripNeeded(facts);", need)
         self.assertIn("return GatherTripWorthProbing(f) && f.nodeInReach;", PLAN)
 
+    def test_probe_never_searches_on_the_callers_thread(self):
+        # Review of 1f1b0a71a (high): the probe ran GetPartitions inline (it waits for a shared destination worker). The
+        # search now runs only inside a std::async under the in-flight budget; the caller never waits for it.
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
+        self.assertIn("slot.pending = std::async(std::launch::async,", launch)
+        self.assertIn("GatherProbesInFlight().fetch_add(1);", launch)
+        self.assertIn("~Done() { GatherProbesInFlight().fetch_sub(1); }", launch)
+        # GatherNodeSearch appears once in the need, inside that lambda; nothing else in the need searches.
+        self.assertEqual(need.count("GatherNodeSearch("), 1)
+        self.assertNotIn("nodeProbe", need)
+        self.assertNotIn("reachProbe.Get(", need)
+        self.assertIn("slot.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready", need)
+        self.assertNotIn(".wait()", need)
+        self.assertRegex(need, r"switch \(NextProbeStep\(slot\.answeredAt != 0, \(long long\)\(now - slot\.answeredAt\), pending, done,\s*GatherProbesInFlight\(\)\.load\(\)\)\)")
+        self.assertIn("constexpr uint32_t kGatherProbeBudget = 2;", PLAN)
+        # The evaluation of a finished search runs without the slot lock held.
+        collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
+        self.assertLess(collect.index("guard.unlock();"), collect.index("node->IsActive(bot, info)"))
+
+    def test_search_returns_more_than_one_spawn_per_node(self):
+        # Review of 1f1b0a71a (medium): one point per destination hid the other spawns of a node.
+        search = function(HOST, "ai::PartitionedTravelList GatherNodeSearch(")
+        self.assertIn("for (ai::WorldPosition* spawn : node->GetPoints())", search)
+        self.assertIn("if (!spawn || spawn == picked || spawn->GetMapId() != center.GetMapId())", search)
+        self.assertIn("if (window > 0.0f && distance > window)", search)
+        self.assertIn("if (!ai::TravelMgr::IsLocationLevelValid(*spawn, info, purpose))", search)
+        self.assertIn("std::size_t const extra = ExtraSpawnCount(more.size());", search)
+        self.assertIn("points.emplace_back(node, more[k].second, more[k].first);", search)
+        self.assertIn("constexpr std::size_t kGatherSpawnsPerEntry = 4;", PLAN)
+
     def test_value_reads_the_host_first(self):
         body = function(VALUES, "bool NeedTravelPurposeValue::Calculate()")
-        host = body.index("tbhost::travel::PurposeNeeded(ai, bot, purpose, activeNodeProbe)")
+        host = body.index("tbhost::travel::PurposeNeeded(ai, bot, purpose)")
         compat = body.index("return TravelPurposeNeedCompat(ai, getQualifier(), activeNodeProbe);")
         self.assertLess(host, compat)
         self.assertIn("std::strtoul(getQualifier().c_str(), nullptr, 10)", body)

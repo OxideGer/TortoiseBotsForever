@@ -131,6 +131,64 @@ void TestLocalWindow()
 {
     CHECK(T::kGatherRequestWindowYd == 2500.0f);
 }
+
+void TestTheProbeNeverWaits()
+{
+    using T::ProbeStep;
+    // No answer yet, room in the budget: start a background search.
+    CHECK(T::NextProbeStep(false, 0, false, false, 0) == ProbeStep::Launch);
+    // A search runs: keep the old answer, never block on it.
+    CHECK(T::NextProbeStep(false, 0, true, false, 0) == ProbeStep::UseAnswer);
+    CHECK(T::NextProbeStep(true, 999, true, false, 5) == ProbeStep::UseAnswer);
+    // Done: collect it.
+    CHECK(T::NextProbeStep(false, 0, true, true, 0) == ProbeStep::Collect);
+    // A fresh answer stands for 30 s, then the next search starts.
+    CHECK(T::NextProbeStep(true, 29, false, false, 0) == ProbeStep::UseAnswer);
+    CHECK(T::NextProbeStep(true, 30, false, false, 0) == ProbeStep::Launch);
+    // A clock step back does not freeze the answer forever.
+    CHECK(T::NextProbeStep(true, -5, false, false, 0) == ProbeStep::Launch);
+}
+
+void TestTheProbeBudget()
+{
+    using T::ProbeStep;
+    CHECK(T::kGatherProbeBudget == 2);
+    CHECK(T::NextProbeStep(false, 0, false, false, 1) == ProbeStep::Launch);
+    CHECK(T::NextProbeStep(false, 0, false, false, 2) == ProbeStep::Defer);
+    CHECK(T::NextProbeStep(true, 60, false, false, 7) == ProbeStep::Defer);
+    // A fresh answer needs no search, budget or not.
+    CHECK(T::NextProbeStep(true, 1, false, false, 99) == ProbeStep::UseAnswer);
+}
+
+void TestASecondSpawnOfTheSameNodeCounts()
+{
+    // Two spawns of one Copper Vein: the nearer one is remembered empty, the second is fine. With one point per node (the
+    // old search) the probe saw only the first and said no; with the extra spawns it says yes.
+    T::ProbePoint nearEmpty;
+    nearEmpty.active = true;
+    nearEmpty.emptySpotRemembered = true;
+    T::ProbePoint second;
+    second.active = true;
+    T::ProbePoint const onlyFirst[] = { nearEmpty };
+    T::ProbePoint const both[] = { nearEmpty, second };
+    CHECK(!T::AnyProbePointAccepted(onlyFirst));
+    CHECK(T::AnyProbePointAccepted(both));
+    // The same when the nearer one is the errand the bot died on.
+    T::ProbePoint parked;
+    parked.active = true;
+    parked.errandParked = true;
+    T::ProbePoint const parkedThenGood[] = { parked, second };
+    CHECK(T::AnyProbePointAccepted(parkedThenGood));
+}
+
+void TestExtraSpawnsAreBounded()
+{
+    CHECK(T::kGatherSpawnsPerEntry == 4);
+    CHECK(T::ExtraSpawnCount(0) == 0);
+    CHECK(T::ExtraSpawnCount(1) == 1);
+    CHECK(T::ExtraSpawnCount(3) == 3);
+    CHECK(T::ExtraSpawnCount(500) == 3);
+}
 } // namespace
 
 int main()
@@ -146,6 +204,10 @@ int main()
     TestNodePurposeFromTheLockSkill();
     TestTheProbeCountsOnlyWhatThePickTakes();
     TestLocalWindow();
+    TestTheProbeNeverWaits();
+    TestTheProbeBudget();
+    TestASecondSpawnOfTheSameNodeCounts();
+    TestExtraSpawnsAreBounded();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

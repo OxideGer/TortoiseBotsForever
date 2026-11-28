@@ -7,6 +7,8 @@
 // gathers instead (tbhost::prof::TickFreeGather: a free bot standing still takes the best node within 150 yd) and only
 // when TortoiseBots.World.Professions = 1. So the trip is offered only with that key on; with it off nothing changes.
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace tbhost
@@ -89,6 +91,73 @@ inline bool GatherTripNeeded(GatherTripFacts const& f)
 inline bool GatherProbePointAccepted(bool active, bool emptySpotRemembered, bool errandParked)
 {
     return active && !emptySpotRemembered && !errandParked;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The probe never searches on the bot's own thread (review of 1f1b0a71a, high: GetPartitions waits for one of the shared
+// destination workers, GetPartitionsLock, and then walks every node destination; asked inline by every eligible bot
+// whose 30 s answer ran out, that stalled the world update the way #387's stalls did). The search runs in the
+// background instead, at most kGatherProbeBudget at a time over all bots; the bot keeps its last answer until the result
+// is in and is collected on a later ask.
+// ---------------------------------------------------------------------------------------------------------------------
+
+// How long a collected answer stands (as TravelProbeCache::kTtlSec).
+constexpr long long kGatherProbeTtlSec = 30;
+
+// Background node searches allowed in flight over all bots. The chooser's own requests keep their own std::async; this
+// only bounds the need's probes, so a pool of eligible bots cannot fill the shared destination workers with probes.
+constexpr uint32_t kGatherProbeBudget = 2;
+
+enum class ProbeStep
+{
+    UseAnswer,   // keep the answer the bot has (or false when it has none): fresh, or a search is still running
+    Collect,     // the background search is done: evaluate its points now (on the bot's thread, cheap) and store the answer
+    Launch,      // start a background search; the bot keeps its old answer meanwhile
+    Defer,       // the budget is full: keep the old answer and ask again on a later tick
+};
+
+// One ask of the probe. Never "wait": a pending search is either collected (done) or left running.
+inline ProbeStep NextProbeStep(bool haveAnswer, long long answerAgeSec, bool pending, bool pendingDone, uint32_t inFlight,
+    uint32_t budget = kGatherProbeBudget)
+{
+    if (pending)
+        return pendingDone ? ProbeStep::Collect : ProbeStep::UseAnswer;
+    if (haveAnswer && answerAgeSec >= 0 && answerAgeSec < kGatherProbeTtlSec)
+        return ProbeStep::UseAnswer;
+    if (inFlight >= budget)
+        return ProbeStep::Defer;
+    return ProbeStep::Launch;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// More than one spawn per node (review of 1f1b0a71a, medium): GetPartitions keeps one point per destination, and a node
+// destination is one template with all its spawns, so a nearest spawn the bot remembers as empty (or the pick refuses)
+// hid every other spawn of that node. The shared search adds the next nearest spawns of the same template that pass the
+// same window and area gates, up to kGatherSpawnsPerEntry in all, so both the probe and the pick can try the next one.
+// ---------------------------------------------------------------------------------------------------------------------
+constexpr std::size_t kGatherSpawnsPerEntry = 4;
+
+// How many extra spawns to add next to the one GetPartitions chose, from `available` candidates that passed the gates.
+inline std::size_t ExtraSpawnCount(std::size_t available)
+{
+    return std::min(available, kGatherSpawnsPerEntry - 1);
+}
+
+// The probe's answer over the points the search returned, in order: any point the pick would take.
+struct ProbePoint
+{
+    bool active = false;
+    bool emptySpotRemembered = false;
+    bool errandParked = false;
+};
+
+template <typename Points>
+inline bool AnyProbePointAccepted(Points const& points)
+{
+    for (ProbePoint const& p : points)
+        if (GatherProbePointAccepted(p.active, p.emptySpotRemembered, p.errandParked))
+            return true;
+    return false;
 }
 
 } // namespace travel

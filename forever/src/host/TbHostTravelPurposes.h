@@ -52,9 +52,10 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
 
 // The numeric travel need ("need travel purpose::<purpose>") for the purposes the host answers: GatherMining and
 // GatherHerbalism (host/travel/TbGatherTripPlan.h: Professions on, a free bot level 10+, skill headroom, and a node the
-// chooser's own GatherNodeSearch returns and its pick would accept, asked through `nodeProbe`, the value's 30 s cache).
+// chooser's own GatherNodeSearch returns and its pick would accept). The search runs in the background under a small
+// budget and is never waited for on the caller's thread; the bot keeps its last answer (30 s) until a new one is in.
 // Every other purpose: false here (the caller falls back to its own answer).
-bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose, ai::TravelProbeCache& nodeProbe);
+bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose);
 
 } // namespace travel
 } // namespace tbhost
