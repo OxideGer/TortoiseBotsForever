@@ -129,11 +129,7 @@ std::string GetExecutableDir()
 // gives Stop a real EOF to send. The daemon ignores stdin today (it shuts down on SIGTERM / console control events),
 // so this is best-effort only; the Ctrl+Break attempt and the TerminateProcess fallback below stay.
 #ifdef _WIN32
-void* g_childProcess = nullptr;
-void* g_jobObject = nullptr;
 void* g_childStdinWrite = nullptr;
-#else
-int g_childPid = -1;
 #endif
 
 // ForeverCore's config spells the same setting two ways; either name works.
@@ -570,12 +566,14 @@ void Stop()
         HANDLE proc = static_cast<HANDLE>(g_childProcess);
         DWORD const pid = GetProcessId(proc);
         // CREATE_NO_WINDOW leaves the child without a console, so Ctrl+Break may never arrive; it stays because
-        // when it does arrive it reaches only this child's process group. pid 0 would broadcast to the whole
-        // console, so it is skipped. stdin EOF above is the best-effort path, the graceful wait is bounded by the
-        // daemon's 5 s HTTP drain plus 10 s history flush, and TerminateProcess only fires when the child outlives both.
-        if (pid != 0)
-            GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid);
-        if (WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0)
+        // when it does arrive it reaches only this child's process group, and pid 0 would broadcast to the whole
+        // console, so it is skipped.
+        // The daemon only handles SIGTERM / console control events and ignores stdin, and CREATE_NO_WINDOW means
+        // there may be no console for Ctrl+Break to reach: when GenerateConsoleCtrlEvent reports failure there is
+        // no stop request in flight, so waiting the full grace period only stalls shutdown — go straight to
+        // TerminateProcess, which the job object (KILL_ON_JOB_CLOSE) would deliver anyway.
+        bool const asked = (pid != 0) && (GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) != FALSE);
+        if ((asked && WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0) || !asked)
             TerminateProcess(proc, 0);
         WaitForSingleObject(proc, 1000);
         CloseHandle(proc);

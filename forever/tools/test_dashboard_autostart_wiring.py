@@ -87,6 +87,8 @@ class DashboardAutostartWiring(unittest.TestCase):
         self.assertIn("waited < kStopGraceMs", stop)
         self.assertLess(stop.index("GenerateConsoleCtrlEvent"), stop.index("TerminateProcess(proc, 0)"),
                         "the child is asked to stop before it is killed")
+        # A failed Ctrl+Break (CREATE_NO_WINDOW) must not burn the full grace period with nothing in flight.
+        self.assertIn("|| !asked", stop)
         # CREATE_NO_WINDOW may drop the Ctrl+Break, so stdin EOF goes first and TerminateProcess stays last.
         self.assertLess(stop.index("g_childStdinWrite"), stop.index("GenerateConsoleCtrlEvent"))
         self.assertIn("CreatePipe(&hChildStdin, &hStdinWrite", cpp)
