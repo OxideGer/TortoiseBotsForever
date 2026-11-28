@@ -1924,7 +1924,7 @@ void OnBotActivity(std::string const& event, std::string const& info1, std::stri
         "QuestRewarded", "AcceptQuestAction", "AcceptQuestShareAction", "TalkToQuestGiverAction", "QuestUpdateCompleteAction",
         "QuestCompleted", "QuestDropped",
         // loot & money
-        "StoreLootAction", "GatherLoot", "LootMoney", "RollWon",
+        "StoreLootAction", "GatherLoot", "LootMoney", "RollWon", "RollWonPending",
         // vendor / trainer / repair / auction
         "SellAction", "BuyAction", "RepairAllAction", "TrainerAction", "NearbyService", "AhAction", "AhBidAction",
         // guild orders: auction buys and relists for the guild, mail taken
@@ -1945,7 +1945,7 @@ void OnBotActivity(std::string const& event, std::string const& info1, std::stri
         return;
 
     static std::set<std::string> const itemEvents = {
-        "StoreLootAction", "GatherLoot", "SellAction", "BuyAction", "AhAction", "AhBidAction", "RollWon",
+        "StoreLootAction", "GatherLoot", "SellAction", "BuyAction", "AhAction", "AhBidAction", "RollWon", "RollWonPending",
     };
     std::string extra;
     if (itemEvents.count(event))

@@ -6,6 +6,7 @@
 #include "host/player/TbChoiceCmd.h"
 #include "host/player/TbPlayerAuthPure.h"
 #include "host/player/TbPlayerCommander.h"
+#include "host/player/TbPlayerCommanderPure.h"
 #include "host/player/TbPlayerGotoPure.h"
 #include "host/player/TbPlayerGotoRefund.h"
 #include "host/player/TbPlayerOps.h"
@@ -46,6 +47,7 @@
 #include "World.h"
 #include "WorldSession.h"
 #include "host/TbAddonInfo.h"
+#include "host/TbArmory.h"
 #include "host/TbHostAhBot.h"
 #include "host/TbText.h"
 #include "host/TbHostRaidChat.h"
@@ -247,6 +249,7 @@ bool HandleHelp(Player* player, Caller const& caller)
 {
     Say(player, "TortoiseBots: help: .bot help - this list");
     Say(player, "TortoiseBots: help: .bot who [all] - the bots you may order, one line each");
+    Say(player, "TortoiseBots: help: .bot armory [botName] - spec, hit and defense progress and the equipped slots of your bots");
     if (caller.gm)
     {
         Say(player, "TortoiseBots: help: .bot who all - every bot in the world (GameMasters)");
@@ -299,7 +302,8 @@ bool HandleHelp(Player* player, Caller const& caller)
         Say(player, "TortoiseBots: help: .bot commander bind <LeadBot> [<Bot> ...] [inparty] - command your own bots from outside their party, or from inside it");
         Say(player, "TortoiseBots: help: .bot commander unbind - release them; they keep you as master and hold where they stand");
         Say(player, "TortoiseBots: help: .bot commander status - the group you command");
-        Say(player, "TortoiseBots: help: .bot cmd <order> [arguments] - order the group you command (the .tb cmd orders; tokens are for .tb)");
+        Say(player, "TortoiseBots: help: .bot cmd <order> [arguments] - order the group you command (tokens and cursor are for .tb)");
+        Say(player, "TortoiseBots: help: .bot cmd orders: " + cmdr::PlayerCmdVerbList());
     }
     return true;
 }
@@ -1638,6 +1642,21 @@ void LoadConfig()
     s_summonCooldown = static_cast<std::uint32_t>(std::clamp<int32>(sConfigMgr->GetIntDefault("AiPlayerbot.OwnedBotSummonCooldown", 300), 0, 3600));
 }
 
+bool VisibleToCaller(Player* requester, Player* bot)
+{
+    if (!requester || !bot)
+        return false;
+    WorldSession* session = requester->GetSession();
+    if (!session)
+        return false;
+    OwnerScope const scope = ScopeOf(requester);
+    Caller caller;
+    caller.gm = session->HasPermission(rbac::RBAC_PERM_COMMAND_GM);
+    caller.account = scope.bnet;
+    caller.guid = requester->GetGUID().GetCounter();
+    return Visible(caller, FactsOf(requester, bot, scope));
+}
+
 bool Dispatch(Player* player, std::string_view rest)
 {
     if (!player)
@@ -1671,8 +1690,6 @@ bool Dispatch(Player* player, std::string_view rest)
         Refuse(player, verb.empty() ? "bot" : verb, "players-off", "player commands are off (TortoiseBots.Player.Commands = 0)");
         return true;
     }
-    if (verb == "cmd" && !cmdr::AllowOrderDispatch(player, AfterFirstWord(rest)))
-        return true;
 
     // Revive and summon judge only logged-in bots, whose Battle.net account their own sessions carry: they take the caller's
     // session id as is, so no blocking login-DB read runs on the world thread for them (a sweep can meet a crowd of strangers).
@@ -1735,6 +1752,8 @@ bool Dispatch(Player* player, std::string_view rest)
         return HandleGoto(player, caller, scope, AfterFirstWord(rest));
     if (verb == "stats")
         return HandleStats(player, caller, scope, AfterFirstWord(rest));
+    if (verb == "armory")
+        return armory::HandleArmory(player, AfterFirstWord(rest));
     if (verb == "ah" || verb == "ahbot")
         return HandleAhBot(player, caller, AfterFirstWord(rest));
     if (verb == "hire")

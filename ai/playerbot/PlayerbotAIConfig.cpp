@@ -349,6 +349,8 @@ void PlayerbotAIConfig::LoadAhBotServiceKeys()
     ahBotBuyerAlwaysBidMaxCalculatedPrice = config.GetBoolDefault("AiPlayerbot.AhBot.Buyer.AlwaysBidMaxCalculatedPrice", false);
     ahBotBuyerPreventOverpayingForVendorItems = config.GetBoolDefault("AiPlayerbot.AhBot.Buyer.PreventOverpayingForVendorItems", true);
     ahBotBuyerBidAgainstPlayers = config.GetBoolDefault("AiPlayerbot.AhBot.Buyer.BidAgainstPlayers", false);
+    ahBotBuyerIncludeBotListings = config.GetBoolDefault("AiPlayerbot.AhBot.Buyer.IncludeBotListings", false);
+    ahBotBuyerMinListingAgeSeconds = (uint32)std::clamp(config.GetIntDefault("AiPlayerbot.AhBot.Buyer.MinListingAgeSeconds", 300), 0, 86400);
     ahBotTickBudgetUs = (uint32)config.GetIntDefault("AiPlayerbot.AhBot.TickBudgetUs", 2000);
     if (ahBotTickBudgetUs < 100)
         ahBotTickBudgetUs = 100;
@@ -1540,6 +1542,7 @@ bool PlayerbotAIConfig::Initialize()
     autoDoQuests = config.GetBoolDefault("AiPlayerbot.AutoDoQuests", true);
     autoShareConjuredOnTrade = config.GetBoolDefault("AiPlayerbot.AutoShareConjuredOnTrade", true);
     generateTravelNodes = config.GetBoolDefault("AiPlayerbot.GenerateTravelNodes", true);
+    travelGraphBuildPause = static_cast<uint32>(std::min(1000, std::max(0, config.GetIntDefault("AiPlayerbot.TravelGraphBuildPause", 5))));
     generateFishLocations = config.GetBoolDefault("AiPlayerbot.GenerateFishLocations", false);
     asyncTravelPartitions = config.GetBoolDefault("AiPlayerbot.AsyncTravelPartitions", false); // false = travel/terrain lookups on main thread only (crash-safe on cores without concurrent terrain load)
     if (generateFishLocations)
