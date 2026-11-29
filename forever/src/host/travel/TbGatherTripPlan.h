@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -258,6 +259,12 @@ inline std::vector<T> NearestFirst(std::vector<T> items, std::size_t limit, Dist
 // The boot fill of the gather spawn areas frees the grids it released every this many grids (review of b7b5392f0): at
 // most this many terrain grids it loaded stay in memory at once.
 constexpr std::size_t kBootFillCleanupEvery = 16;
+// The elapsed time the boot fill hands TerrainInfo::CleanUpGrids to make its timer pass now (review of b9c09a130, high):
+// CleanUpGrids(uint32) feeds TimeTracker::Update(int32), so the value must be a positive int32. UINT32_MAX became -1 and
+// pushed the timer back: nothing was freed until the fill ended.
+constexpr uint32_t kBootFillCleanupElapsedMs = uint32_t(std::numeric_limits<int32_t>::max());
+static_assert(kBootFillCleanupElapsedMs <= uint32_t(std::numeric_limits<int32_t>::max()), "TimeTracker::Update takes int32");
+static_assert(kBootFillCleanupElapsedMs > 60000u, "must pass TerrainInfo::CleanupInterval (1 min) at once");
 
 // The spawns handed back for an area read (review of 80aa4eb3b): only those whose grid the bot's map had loaded when the
 // bot asked (`loadedGrids`, sorted ids), nearest first, at most `limit`. The nearest missing spawns alone could all sit

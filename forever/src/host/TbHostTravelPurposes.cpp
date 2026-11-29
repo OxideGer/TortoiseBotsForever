@@ -556,11 +556,11 @@ void FillGatherSpawnAreasAtBoot()
             ++grids;
             if (++sinceCleanup >= kBootFillCleanupEvery)
             {
-                terrain->CleanUpGrids(std::numeric_limits<uint32>::max());   // frees the released grids now
+                terrain->CleanUpGrids(kBootFillCleanupElapsedMs);   // frees the released grids now
                 sinceCleanup = 0;
             }
         }
-        terrain->CleanUpGrids(std::numeric_limits<uint32>::max());
+        terrain->CleanUpGrids(kBootFillCleanupElapsedMs);
     }
     uint32 const ms = uint32(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
     TC_LOG_INFO("server.loading", "TortoiseBots: gather spawn areas read at boot: {} spawns over {} grids in {} ms", spawns,

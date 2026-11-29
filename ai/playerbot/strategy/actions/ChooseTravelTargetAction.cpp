@@ -49,6 +49,7 @@
 #include "playerbot/RandomBotFacade.h"
 #include "runtime/HireLifecycle.h"
 #include "GuildMgr.h"
+#include <optional>
 #include <iomanip>
 #include <mutex>
 #include "Globals/ObjectMgr.h"
@@ -1579,12 +1580,16 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
             // closest spawn, which could refuse the farther one the probe found passing. Not cached per template; the
             // spawn's area is its kept key (this is the bot's own update thread).
             GatherTravelDestination const* gatherNode = GatherTravelDestination::AsNode(destination);
+            // Every area-dependent check of a herb or ore pick reads the spawn through its kept area (review of b9c09a130,
+            // medium): the raw position's GetArea, GetAreaLevel, HasAreaFlag and IsEnemyHomeZoneFor read the terrain,
+            // which can load a cold tile on this thread. Distances and spawn-data checks keep the raw position.
+            std::optional<tbhost::travel::KeptAreaPosition> keptAt;
+            if (gatherNode && position)
+                keptAt.emplace(tbhost::travel::SpawnWithKeptArea(position, bot->GetMap()));
+            WorldPosition const* areaAt = keptAt ? &*keptAt : position;
             bool active = target->IsForced();
             if (!active && gatherNode && position)
-            {
-                tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(position, bot->GetMap());
-                active = gatherNode->IsActiveAt(bot, travelInfo, &at);
-            }
+                active = gatherNode->IsActiveAt(bot, travelInfo, &*keptAt);
             else if (!active)
                 active = isActive[destination] = destination->IsActive(bot, travelInfo);
             if (active)
@@ -1631,7 +1636,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
-                    if (position->IsEnemyHomeZoneFor(bot->GetTeam()))
+                    if (areaAt->IsEnemyHomeZoneFor(bot->GetTeam()))
                     {
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - enemy home zone", "debug travel");
                         ++rejects["enemyzone"];
@@ -1664,7 +1669,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                     // vendors/trainers/AH/bank run through other purposes.
                     if (destination->GetPurpose() == TravelDestinationPurpose::Grind &&
                         !ai->HasRealPlayerMaster() && sRandomBotFacade.IsFreeBot(bot) &&
-                        position->HasAreaFlag(AreaFlags::LinkedChat))
+                        areaAt->HasAreaFlag(AreaFlags::LinkedChat))
                     {
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - capital grind spot", "debug travel");
                         ++rejects["capital"];
@@ -1672,7 +1677,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
-                    AreaTableEntry const* area = position->GetArea();
+                    AreaTableEntry const* area = areaAt->GetArea();
                     uint32 zoneId = AreaZoneOrSelf(area);
                     if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
                         (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
@@ -1683,7 +1688,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
-                    int32 posAreaLevel = position->GetAreaLevel();
+                    int32 posAreaLevel = areaAt->GetAreaLevel();
                     // Starter-valley exemption for the grind pick (GrindSpotPolicy.h):
                     // the valley average sits far above a level 1-4 bot while its
                     // mobs are vetted in-cap by the destination band, so the

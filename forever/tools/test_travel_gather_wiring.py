@@ -262,8 +262,8 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertNotIn("tDestination->IsPossible(", dest)
         pick = CHOOSER[CHOOSER.index("GatherTravelDestination const* gatherNode = GatherTravelDestination::AsNode(destination);"):]
         pick = pick[:pick.index("if (active)")]
-        self.assertIn("tbhost::travel::SpawnWithKeptArea(position, bot->GetMap())", pick)
-        self.assertIn("active = gatherNode->IsActiveAt(bot, travelInfo, &at);", pick)
+        self.assertIn("keptAt.emplace(tbhost::travel::SpawnWithKeptArea(position, bot->GetMap()));", pick)
+        self.assertIn("active = gatherNode->IsActiveAt(bot, travelInfo, &*keptAt);", pick)
         self.assertIn("active = isActive[destination] = destination->IsActive(bot, travelInfo);", pick)
 
 
@@ -397,7 +397,10 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertLess(fill.index("terrain->LoadMapAndVMap(cell.first, cell.second);"), fill.index("spawn->getAreaFlag()"))
         self.assertLess(fill.index("spawn->getAreaFlag()"), fill.index("terrain->UnloadMap(cell.first, cell.second);"))
         self.assertIn("if (++sinceCleanup >= kBootFillCleanupEvery)", fill)
-        self.assertIn("terrain->CleanUpGrids(std::numeric_limits<uint32>::max());", fill)
+        # Review of b9c09a130 (high): a positive int32 elapsed time (CleanUpGrids feeds TimeTracker::Update(int32)).
+        self.assertIn("terrain->CleanUpGrids(kBootFillCleanupElapsedMs);", fill)
+        self.assertNotIn("numeric_limits<uint32>::max()", fill)
+        self.assertIn("constexpr uint32_t kBootFillCleanupElapsedMs = uint32_t(std::numeric_limits<int32_t>::max());", PLAN)
         self.assertIn("gather spawn areas read at boot", fill)
         scripts = (ROOT / "forever/src/TbScripts.cpp").read_text()
         start = scripts[scripts.index("void OnWorldInitialized() override"):]
@@ -412,6 +415,22 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("possibleHere = node->IsPossibleAt(PlayerTravelInfo(bot), &at);", expire)
         self.assertIn("ai::ShouldMarkGatherSpotEmpty(inSight, possibleHere,", expire)
         self.assertNotIn("tDestination->IsPossible(", expire)
+
+    def test_review_of_b9c09a130_chooser_area_checks(self):
+        # Medium: every area-dependent check of the pick reads a herb or ore spawn through its kept area, never the raw
+        # position (whose area read can load a cold tile on the bot's thread).
+        pick = CHOOSER[CHOOSER.index("GatherTravelDestination const* gatherNode = GatherTravelDestination::AsNode(destination);"):]
+        pick = pick[:pick.index('"Skipping " + destination->GetTitle() + " - area level too high"')]
+        self.assertIn("WorldPosition const* areaAt = keptAt ? &*keptAt : position;", pick)
+        for call in ("IsEnemyHomeZoneFor(", "HasAreaFlag(", "GetArea()", "GetAreaLevel()"):
+            self.assertIn("areaAt->" + call, pick)
+            self.assertNotIn("position->" + call, pick)
+        # The wrapper's area is the kept key: every one of those reads goes through getAreaFlag, which it overrides.
+        wp = (ROOT / "ai/playerbot/WorldPosition.cpp").read_text()
+        self.assertIn("AreaTableEntry const* area = sAreaTableStore.LookupEntry(getAreaFlag());", function(wp, "bool WorldPosition::isEnemyHomeZoneFor(Team team) const"))
+        self.assertIn("AreaTableEntry const* areaEntry = GetArea();", function(wp, "bool WorldPosition::HasAreaFlag(const AreaFlags flag) const"))
+        self.assertIn("if(GetArea())", function(wp, "int32 WorldPosition::getAreaLevel() const"))
+        self.assertIn("return sAreaTableStore.LookupEntry(getAreaFlag());", function(wp, "AreaTableEntry const* WorldPosition::GetArea() const"))
 
 
 if __name__ == "__main__":
