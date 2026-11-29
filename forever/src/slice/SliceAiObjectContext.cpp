@@ -148,6 +148,7 @@
 #include "playerbot/strategy/generic/TravelStrategy.h"
 #include "playerbot/strategy/generic/UseFoodStrategy.h"
 #include "playerbot/strategy/generic/UsePotionsStrategy.h"
+#include "playerbot/strategy/generic/WanderStrategy.h"
 #include "playerbot/strategy/generic/WorldPacketHandlerStrategy.h"
 #include "playerbot/strategy/generic/WorldPvpStrategy.h"
 #include "playerbot/strategy/triggers/BossTacticsTriggers.h"
@@ -365,7 +366,7 @@ namespace slice
         }
     };
 
-    // the registry of MovementStrategyContext (6 of its keys)
+    // the registry of MovementStrategyContext (7 of its keys)
     class SliceMovementStrategyContext : public NamedObjectContext<Strategy>
     {
     public:
@@ -377,6 +378,7 @@ namespace slice
             creators["free"] = [](PlayerbotAI* ai) { return new FreeStrategy(ai); };
             creators["flee from adds"] = [](PlayerbotAI* ai) { return new FleeFromAddsStrategy(ai); };
             creators["runaway"] = [](PlayerbotAI* ai) { return new RunawayStrategy(ai); };
+            creators["wander"] = [](PlayerbotAI* ai) { return new WanderStrategy(ai); };
         }
     };
 
@@ -686,7 +688,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (194 of its keys)
+    // the registry of TriggerContext (197 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -832,6 +834,9 @@ namespace slice
             creators["should pull"] = [](PlayerbotAI* ai) { return new ShouldPullTrigger(ai); };
             creators["collision"] = [](PlayerbotAI* ai) { return new CollisionTrigger(ai); };
             creators["sit"] = [](PlayerbotAI* ai) { return new SitTrigger(ai); };
+            creators["wander far"] = [](PlayerbotAI* ai) { return new WanderFarTrigger(ai); };
+            creators["wander medium"] = [](PlayerbotAI* ai) { return new WanderMediumTrigger(ai); };
+            creators["wander near"] = [](PlayerbotAI* ai) { return new WanderNearTrigger(ai); };
             creators["move stuck"] = [](PlayerbotAI* ai) { return new MoveStuckTrigger(ai); };
             creators["move long stuck"] = [](PlayerbotAI* ai) { return new MoveLongStuckTrigger(ai); };
             creators["combat stuck"] = [](PlayerbotAI* ai) { return new CombatStuckTrigger(ai); };
@@ -1277,7 +1282,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 99, kActions = 255, kTriggers = 277, kValues = 277;
+    constexpr unsigned kStrategies = 100, kActions = 255, kTriggers = 280, kValues = 277;
 }
 }
 
