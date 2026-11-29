@@ -41,18 +41,17 @@ inline constexpr Step kSteps[] = {
 
 inline constexpr std::size_t kStepCount = sizeof(kSteps) / sizeof(kSteps[0]);
 
-// Which steps run on ForeverCore. Reagents, potions, food, bandages and thrown all have a host body now
-// (host/TbFieldKit.cpp). Weapon oils/stones and poisons (TB's AddConsumables) stay out: they need the legacy
-// consumable tables and their use actions, which the raid-consumables feature owns on ForeverCore.
+// Which steps run on ForeverCore. Every one has a host body: the field kit (host/TbFieldKit.cpp) for reagents,
+// potions, rations, bandages and thrown, the class-consumable lines for TB's AddConsumables, InitAmmo for ammo, and
+// the core's own repair and save.
 inline constexpr bool RunsOnForever(Step step)
 {
     switch (step)
     {
-        case Step::Consumes:
-            return false;
         case Step::Reagents:
         case Step::Potions:
         case Step::Food:
+        case Step::Consumes:
         case Step::Bandages:
         case Step::Ammo:
         case Step::Thrown:

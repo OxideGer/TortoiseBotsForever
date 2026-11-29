@@ -9,6 +9,10 @@
 #include "Player.h"
 #include "SharedDefines.h"
 
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+#include "playerbot/AiFactory.h"
+#endif
+
 #include <cstdint>
 
 namespace TortoiseBots
@@ -112,6 +116,23 @@ std::uint32_t StockBandages(Player* bot)
 std::uint32_t StockThrown(Player* bot)
 {
     return StockKinds(bot, [](KitKind kind) { return kind == KitKind::Thrown; });
+}
+
+std::uint32_t StockConsumables(Player* bot)
+{
+    if (!bot)
+        return 0;
+    // A shadow priest imbues spellpower (wizard oil); the other priest specs imbue mana. The tab is the engine's
+    // (AiFactory::GetPlayerSpecTab, 2 = shadow), so a build without the engine seeds the mana line.
+    bool shadowPriest = false;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    shadowPriest = bot->GetClass() == CLASS_PRIEST && AiFactory::GetPlayerSpecTab(bot) == 2;
+#endif
+    ConsumablePlan const plan = BuildConsumables(bot->GetClass(), bot->GetLevel(), shadowPriest, MaxStackOf);
+    std::uint32_t granted = 0;
+    for (std::size_t i = 0; i < plan.count; ++i)
+        granted += Grant(bot, plan.slots[i]);
+    return granted;
 }
 
 std::uint32_t StockRations(Player* bot)

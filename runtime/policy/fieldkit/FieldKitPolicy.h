@@ -1,10 +1,11 @@
 #pragma once
 
 // The companion field kit without the core: the per-class reagent table, the level potion ladder, First Aid
-// bandages, the rogue/warrior thrown ladder, the bounded stack targets and the hourly top-up interval. TortoiseBots
-// restocks a hire from PlayerbotFactory::RestockCompanion and seeds the same kit in ProvisionSpellsAndGear; this is
-// the Forever catalog both paths share, so the hire provisioner, the hourly hire sweep and `.bot maintenance` can
-// never drift apart.
+// bandages, the rogue/warrior thrown ladder, the class-consumable lines `.bot maintenance` stocks (weapon oils by
+// class and spec, sharpening stones and weightstones, the rogue poisons), the bounded stack targets and the hourly
+// top-up interval. TortoiseBots restocks a hire from PlayerbotFactory::RestockCompanion and seeds the same kit in
+// ProvisionSpellsAndGear; this is the Forever catalog both paths share, so the hire provisioner, the hourly hire
+// sweep and `.bot maintenance` can never drift apart.
 //
 // Ids are server data verified against the ForeverCore effect DB2 (ItemSparse.db2: required level, stack size and
 // inventory type) and, for the potion ladder, the Classic healing/mana potion families. The plan is pure: the caller
@@ -190,6 +191,71 @@ inline bool WantsThrown(std::uint8_t classId)
     return classId == kClassRogue || classId == kClassWarrior;
 }
 
+// Weapon imbues and poisons: TB's AddConsumables lines, by class and (for a priest) by spec. Oils are one item per
+// stack (two kept), stones and poisons are counted in items like TB's TopUpConsumableFamily. The gates are TB's own
+// brackets and match the ids' required levels in ItemSparse.db2.
+inline constexpr std::uint32_t kOilKeepCount = 2;
+inline constexpr std::uint32_t kStoneKeepCount = 5;
+inline constexpr std::uint32_t kPoisonKeepCount = 5;
+
+inline constexpr LevelItem kWizardOils[] = {
+    { 5, 20744 },    // Minor Wizard Oil
+    { 30, 20746 },   // Lesser Wizard Oil
+    { 40, 20750 },   // Wizard Oil
+    { 45, 20749 },   // Brilliant Wizard Oil
+};
+
+inline constexpr LevelItem kManaOils[] = {
+    { 20, 20745 },   // Minor Mana Oil
+    { 40, 20747 },   // Lesser Mana Oil
+    { 45, 20748 },   // Brilliant Mana Oil
+};
+
+inline constexpr LevelItem kSharpeningStones[] = {
+    { 1, 2862 },     // Rough Sharpening Stone
+    { 5, 2863 },     // Coarse Sharpening Stone
+    { 15, 2871 },    // Heavy Sharpening Stone
+    { 25, 7964 },    // Solid Sharpening Stone
+    { 35, 12404 },   // Dense Sharpening Stone
+};
+
+inline constexpr LevelItem kWeightstones[] = {
+    { 1, 3239 },     // Rough Weightstone
+    { 5, 3240 },     // Coarse Weightstone
+    { 15, 3241 },    // Heavy Weightstone
+    { 25, 7965 },    // Solid Weightstone
+    { 35, 12643 },   // Dense Weightstone
+};
+
+// The rogue's four lines, each rung the rank TB's bracket table names.
+inline constexpr LevelItem kInstantPoisons[] = {
+    { 20, 6947 },    // Instant Poison
+    { 28, 6949 },    // Instant Poison II
+    { 36, 6950 },    // Instant Poison III
+    { 44, 8926 },    // Instant Poison IV
+    { 52, 8927 },    // Instant Poison V
+    { 60, 8928 },    // Instant Poison VI
+};
+
+inline constexpr LevelItem kDeadlyPoisons[] = {
+    { 30, 2892 },    // Deadly Poison
+    { 38, 2893 },    // Deadly Poison II
+    { 46, 8984 },    // Deadly Poison III
+    { 54, 8985 },    // Deadly Poison IV
+    { 60, 20844 },   // Deadly Poison V
+};
+
+inline constexpr LevelItem kCripplingPoisons[] = {
+    { 20, 3775 },    // Crippling Poison
+    { 52, 3776 },    // Crippling Poison II
+};
+
+inline constexpr LevelItem kMindPoisons[] = {
+    { 28, 5237 },    // Mind-numbing Poison
+    { 38, 6951 },    // Mind-numbing Poison II
+    { 52, 9186 },    // Mind-numbing Poison III
+};
+
 // The reagent applies to this class and level. A row with an upper gate belongs to one bracket only (the druid seed
 // families and the Holy Candle, which a level-60 priest no longer uses).
 inline bool ReagentApplies(ReagentRow const& row, std::uint8_t classId, std::uint8_t level)
@@ -240,6 +306,7 @@ enum class KitKind : std::uint8_t
     Bandage,
     Thrown,
     DarkRune,
+    ClassConsumable,
 };
 
 // One bounded top-up: grant up to `want`, and only while the held count is below `threshold`. A full kit and an hourly
@@ -270,7 +337,8 @@ struct KitPlan
 
 namespace detail
 {
-inline void AddSlot(KitPlan& plan, KitSlot slot)
+template <typename Plan>
+inline void AddSlot(Plan& plan, KitSlot slot)
 {
     if (plan.count < plan.slots.size() && slot.itemId && slot.want)
         plan.slots[plan.count++] = slot;
@@ -320,6 +388,55 @@ inline KitPlan BuildKit(KitFacts const& facts, MaxStackFn&& maxStackOf)
         if (std::uint32_t const maxStack = maxStackOf(kDarkRuneItemId))
             detail::AddSlot(plan, KitSlot{ KitKind::DarkRune, kDarkRuneItemId, DarkRuneWant(maxStack), 1 });
 
+    return plan;
+}
+
+// The class-consumable lines for one bot (TB's AddConsumables): wizard oil for mages, warlocks and shadow priests,
+// mana oil for the other priests, sharpening stones and weightstones for warriors and paladins, and the rogue's four
+// poison lines. A class with no line plans nothing. `maxStack(itemId)` prunes an id the core does not carry, as in
+// BuildKit. `.bot maintenance` stocks this; a hire's field kit does not (TB seeded these for maintained bots only).
+inline constexpr std::size_t kConsumablePlanSlots = 4;
+
+struct ConsumablePlan
+{
+    std::array<KitSlot, kConsumablePlanSlots> slots{};
+    std::size_t count = 0;
+};
+
+template <typename MaxStackFn>
+inline ConsumablePlan BuildConsumables(std::uint8_t classId, std::uint8_t level, bool shadowPriest, MaxStackFn&& maxStackOf)
+{
+    ConsumablePlan plan;
+    auto add = [&plan, &maxStackOf](std::uint32_t itemId, std::uint32_t want)
+    {
+        if (!itemId || !maxStackOf(itemId))
+            return;
+        detail::AddSlot(plan, KitSlot{ KitKind::ClassConsumable, itemId, want, want });
+    };
+
+    switch (classId)
+    {
+        case kClassMage:
+        case kClassWarlock:
+            add(BestForLevel(kWizardOils, level), kOilKeepCount);
+            break;
+        case kClassPriest:
+            add(shadowPriest ? BestForLevel(kWizardOils, level) : BestForLevel(kManaOils, level), kOilKeepCount);
+            break;
+        case kClassPaladin:
+        case kClassWarrior:
+            add(BestForLevel(kSharpeningStones, level), kStoneKeepCount);
+            add(BestForLevel(kWeightstones, level), kStoneKeepCount);
+            break;
+        case kClassRogue:
+            add(BestForLevel(kInstantPoisons, level), kPoisonKeepCount);
+            add(BestForLevel(kDeadlyPoisons, level), kPoisonKeepCount);
+            add(BestForLevel(kCripplingPoisons, level), kPoisonKeepCount);
+            add(BestForLevel(kMindPoisons, level), kPoisonKeepCount);
+            break;
+        default:
+            break;
+    }
     return plan;
 }
 

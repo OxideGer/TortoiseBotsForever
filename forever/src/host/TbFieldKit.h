@@ -1,8 +1,9 @@
 // The shared field kit for hires and owned bots: class reagents, a healing potion, a mana potion for mana users, food
 // and drink, First Aid bandages, one thrown weapon for rogues and warriors, and the dark rune for mana users at 45+.
-// The catalog and the bounded targets are runtime/policy/fieldkit/FieldKitPolicy.h; this file is the world work. Used
-// by the hire provisioner (a fresh companion arrives with the kit), the hourly hire sweep and `.bot maintenance`, so
-// there is one top-up path, not three.
+// `.bot maintenance` also stocks the class-consumable lines (weapon oils by class and spec, sharpening stones and
+// weightstones, the rogue poisons); a hire's kit does not. The catalog and the bounded targets are
+// runtime/policy/fieldkit/FieldKitPolicy.h; this file is the world work. Used by the hire provisioner (a fresh
+// companion arrives with the kit), the hourly hire sweep and `.bot maintenance`, so there is one top-up path, not three.
 #pragma once
 
 #include "runtime/policy/fieldkit/FieldKitPolicy.h"
@@ -31,6 +32,10 @@ std::uint32_t StockReagents(Player* bot);
 std::uint32_t StockPotions(Player* bot);
 std::uint32_t StockBandages(Player* bot);
 std::uint32_t StockThrown(Player* bot);
+
+// The class-consumable step (TB's AddConsumables): weapon oils for the casters by spec, sharpening stones and
+// weightstones for warriors and paladins, the four rogue poison lines. Not part of a hire's kit.
+std::uint32_t StockConsumables(Player* bot);
 
 // Food and drink live in the automatic food service (one ladder and one stale-tier clean-up).
 std::uint32_t StockRations(Player* bot);

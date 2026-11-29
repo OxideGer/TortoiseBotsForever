@@ -1,7 +1,8 @@
 // Standalone regression test for the shared field kit (runtime/policy/fieldkit/FieldKitPolicy.h):
 // the per-class reagent brackets, the level potion ladder, First Aid bandages, the rogue/warrior thrown ladder,
-// the bounded stack targets and the fact that a fresh hire of every reagent-using class plans a full kit.
-// Ids and stack sizes were checked against ForeverCore's ItemSparse.db2.
+// the class-consumable lines `.bot maintenance` stocks, the bounded stack targets and the fact that a fresh hire
+// of every reagent-using class plans a full kit. Ids and stack sizes were checked against ForeverCore's
+// ItemSparse.db2.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra -pedantic -I. tools/test_field_kit_policy.cpp -o /tmp/test_field_kit
@@ -52,6 +53,14 @@ constexpr StackRow kStacks[] = {
     { 6451, 20 }, { 8544, 20 }, { 8545, 20 }, { 14529, 20 }, { 14530, 20 },
     { 20520, 20 },
     { 2947, 1 }, { 2946, 1 }, { 3135, 1 }, { 3108, 1 }, { 15326, 1 }, { 20814, 1 },
+    // Class-consumable lines (oils stack one at a time, stones and poisons by the score).
+    { 20744, 1 }, { 20746, 1 }, { 20750, 1 }, { 20749, 1 },
+    { 20745, 1 }, { 20747, 1 }, { 20748, 1 },
+    { 2862, 20 }, { 2863, 20 }, { 2871, 20 }, { 7964, 20 }, { 12404, 20 },
+    { 3239, 20 }, { 3240, 20 }, { 3241, 20 }, { 7965, 20 }, { 12643, 20 },
+    { 6947, 20 }, { 6949, 20 }, { 6950, 20 }, { 8926, 20 }, { 8927, 20 }, { 8928, 20 },
+    { 2892, 20 }, { 2893, 20 }, { 8984, 20 }, { 8985, 20 }, { 20844, 20 },
+    { 3775, 20 }, { 3776, 20 }, { 5237, 20 }, { 6951, 20 }, { 9186, 20 },
 };
 
 std::uint32_t MaxStack(std::uint32_t itemId)
@@ -198,6 +207,47 @@ void TestBoundedTargets()
     CHECK(thrown && thrown->want == 1 && thrown->threshold == 1);
 }
 
+std::vector<std::uint32_t> ConsumablesOf(ConsumablePlan const& plan)
+{
+    std::vector<std::uint32_t> items;
+    for (std::size_t i = 0; i < plan.count; ++i)
+        items.push_back(plan.slots[i].itemId);
+    return items;
+}
+
+// `.bot maintenance`'s class-consumable step: TB's AddConsumables lines by class and (for a priest) by spec, each
+// line at the tier the level allows, kept at TB's count.
+void TestClassConsumables()
+{
+    CHECK(ConsumablesOf(BuildConsumables(kClassMage, 1, false, MaxStack)).empty());   // no oil before level 5
+    CHECK(ConsumablesOf(BuildConsumables(kClassMage, 45, false, MaxStack)) == (std::vector<std::uint32_t>{ 20749 }));
+    CHECK(ConsumablesOf(BuildConsumables(kClassWarlock, 30, false, MaxStack)) == (std::vector<std::uint32_t>{ 20746 }));
+    CHECK(ConsumablesOf(BuildConsumables(kClassPriest, 45, false, MaxStack)) == (std::vector<std::uint32_t>{ 20748 }));
+    CHECK(ConsumablesOf(BuildConsumables(kClassPriest, 45, true, MaxStack)) == (std::vector<std::uint32_t>{ 20749 }));
+    CHECK(ConsumablesOf(BuildConsumables(kClassPriest, 19, false, MaxStack)).empty());   // minor mana oil needs 20
+
+    ConsumablePlan const warrior = BuildConsumables(kClassWarrior, 35, false, MaxStack);
+    CHECK(ConsumablesOf(warrior) == (std::vector<std::uint32_t>{ 12404, 12643 }));
+    CHECK(warrior.slots[0].want == 5 && warrior.slots[0].threshold == 5);
+    CHECK(warrior.slots[1].want == 5 && warrior.slots[1].threshold == 5);
+    CHECK(ConsumablesOf(BuildConsumables(kClassPaladin, 14, false, MaxStack)) ==
+        (std::vector<std::uint32_t>{ 2863, 3240 }));
+
+    ConsumablePlan const rogue = BuildConsumables(kClassRogue, 60, false, MaxStack);
+    CHECK(ConsumablesOf(rogue) == (std::vector<std::uint32_t>{ 8928, 20844, 3776, 9186 }));
+    CHECK(rogue.slots[0].want == 5);
+    CHECK(ConsumablesOf(BuildConsumables(kClassRogue, 20, false, MaxStack)) ==
+        (std::vector<std::uint32_t>{ 6947, 3775 }));
+    CHECK(ConsumablesOf(BuildConsumables(kClassRogue, 19, false, MaxStack)).empty());   // poison starts at 20
+
+    CHECK(ConsumablesOf(BuildConsumables(kClassHunter, 60, false, MaxStack)).empty());
+    CHECK(ConsumablesOf(BuildConsumables(kClassShaman, 60, false, MaxStack)).empty());
+    CHECK(ConsumablesOf(BuildConsumables(kClassDruid, 60, false, MaxStack)).empty());
+
+    // An id the core does not carry is pruned, never planned as a zero-count slot.
+    CHECK(ConsumablesOf(BuildConsumables(kClassMage, 45, false, [](std::uint32_t) { return 0u; })).empty());
+}
+
 } // namespace
 
 int main()
@@ -211,6 +261,8 @@ int main()
     std::printf("  [PASS] potion, bandage and thrown ladders\n");
     TestBoundedTargets();
     std::printf("  [PASS] bounded top-up targets\n");
+    TestClassConsumables();
+    std::printf("  [PASS] class consumable lines\n");
     std::printf("All field kit policy tests passed (%d checks).\n", checks);
     return 0;
 }

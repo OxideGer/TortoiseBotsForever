@@ -41,12 +41,12 @@ int main()
         CHECK(kSteps[8] == Step::Save, "save last");
     }
 
-    // 2. The Forever subset: every step but the weapon oils/stones/poisons (TB's AddConsumables) has a host body.
+    // 2. Every step has a host body on ForeverCore, the class-consumable lines included.
     {
         CHECK(RunsOnForever(Step::Reagents), "reagents run");
         CHECK(RunsOnForever(Step::Potions), "potions run");
         CHECK(RunsOnForever(Step::Food), "food runs");
-        CHECK(!RunsOnForever(Step::Consumes), "consumes skipped");
+        CHECK(RunsOnForever(Step::Consumes), "consumes run");
         CHECK(RunsOnForever(Step::Bandages), "bandages run");
         CHECK(RunsOnForever(Step::Ammo), "ammo runs");
         CHECK(RunsOnForever(Step::Thrown), "thrown runs");

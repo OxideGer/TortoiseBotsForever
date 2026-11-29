@@ -46,4 +46,4 @@ A companion arrives with the field kit: class reagents, one healing potion (a ma
 ## Not on ForeverCore Yet
 
 - Raid hiring (`.bot hire raid`, whole-composition hires) is a later issue.
-- Weapon oils, stones and poisons are not part of the companion field kit; the raid-consumables feature owns them.
+- Weapon oils, stones and poisons are not part of the companion field kit: `.bot maintenance` seeds them for owned bots, and the raid-consumables feature uses whatever a bot holds.

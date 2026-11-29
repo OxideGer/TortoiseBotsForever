@@ -193,7 +193,7 @@ raid needs the bot to be in your group and the instance's own entry rule to pass
 
 Set `AiPlayerbot.OwnedBotMaintenanceEnabled = 1` first; it is off by default and answers `disabled` otherwise. An owner or GameMaster may run it on a live owned bot; pool bots are refused.
 
-It tops up the class reagent table, a healing potion (a mana potion and dark rune for mana users), level-fitting food and drink, First Aid bandages, hunter ammo and a thrown weapon for rogues and warriors, repairs all durability for free, and saves the character. Weapon oils, stones and poisons are not topped up; the raid-consumables feature owns those.
+It tops up the class reagent table, a healing potion (a mana potion and dark rune for mana users), the class consumable — wizard oil for mages, warlocks and shadow priests, mana oil for the other priests, sharpening stones and weightstones for warriors and paladins, and the best poison of each of the four rogue lines — level-fitting food and drink (no drink for warriors and rogues), First Aid bandages, hunter ammo and a thrown weapon for rogues and warriors, repairs all durability for free, and saves the character. A potion already at half a stack or more is left alone, and a thrown weapon is only added to an empty ranged slot, so one the bot was given or won is never replaced. The pass grants items rather than buying them, and removes nothing from the bot's bags.
 
 ## Gearing
 
