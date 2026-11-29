@@ -29,8 +29,24 @@ inline bool FiveManKind(BossTacticKind kind)
     return kind==BossTacticKind::Interrupt || kind==BossTacticKind::KillFirst ||
         kind==BossTacticKind::Behind || kind==BossTacticKind::AvoidCast;
 }
-// Kinds that run on a raid map: the five-man four plus the kinds below that have their action and trigger in the module.
-inline bool RaidKind(BossTacticKind kind) { return FiveManKind(kind); }
+// Kinds that run on a raid map: the five-man four plus every raid kind whose action and trigger are in the slice. Pull
+// gates, seek pulls and add crews stay out until the raids that use them bring their own actions.
+inline bool RaidKind(BossTacticKind kind)
+{
+    switch(kind)
+    {
+        case BossTacticKind::Interrupt: case BossTacticKind::KillFirst: case BossTacticKind::Behind:
+        case BossTacticKind::AvoidCast: case BossTacticKind::TankHold: case BossTacticKind::HoldKill:
+        case BossTacticKind::OneAtATime: case BossTacticKind::LinkedDeath: case BossTacticKind::DpsHoldAfter:
+        case BossTacticKind::DispelPriority: case BossTacticKind::FleeOnAura: case BossTacticKind::FreezeOnAura:
+        case BossTacticKind::TauntAfterCast: case BossTacticKind::SwapOnAura: case BossTacticKind::UseObject:
+        case BossTacticKind::SeekAura: case BossTacticKind::Spread: case BossTacticKind::NeedsAura:
+        case BossTacticKind::BurnMana: case BossTacticKind::RangedOnly: case BossTacticKind::ThreatSuccessor:
+        case BossTacticKind::Anchor: case BossTacticKind::TankIgnore: case BossTacticKind::GateHold:
+        case BossTacticKind::TankPost: case BossTacticKind::HealReserve: return true;
+        default: return false;
+    }
+}
 inline bool TacticKindRuns(uint32_t map,BossTacticKind kind)
 {
     return FiveManMap(map)?FiveManKind(kind):RaidTacticsMap(map)&&RaidKind(kind);

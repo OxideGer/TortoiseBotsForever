@@ -7,8 +7,13 @@
 #include "playerbot/strategy/generic/DungeonStrategy.h"
 #include "playerbot/strategy/triggers/BossTacticsTriggers.h"
 #include "playerbot/strategy/AiObjectContext.h"
+#include "playerbot/strategy/values/PartyMemberToHeal.h"
+#include "playerbot/GroupMembers.h"
+#include "playerbot/ProtectionPotionPolicy.h"
+#include "playerbot/HealReservePolicy.h"
 #include "runtime/CommandedGroupQuery.h"
 #include "Creature.h"
+#include "GameObject.h"
 #include "Group.h"
 #include "Map.h"
 #include "MoveSpline.h"
@@ -16,7 +21,18 @@
 #include "PathGenerator.h"
 #include "Spell.h"
 #include "SpellInfo.h"
+#include "SpellAuras.h"
+#include "SpellMgr.h"
+#include "Timer.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
+#include "CellImpl.h"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <mutex>
 #include <set>
+#include <vector>
 
 namespace ai
 {
@@ -52,6 +68,8 @@ struct ScanCache
 {
     unsigned depth=0;
     PlayerbotAI* ai=nullptr;
+    Player* bot=nullptr;
+    uint32 tick=0;
     BossTacticTable const* table=nullptr;
     BossTacticsFight fight;
 };
@@ -100,20 +118,47 @@ public:
     }
 };
 }
-BossTacticsScanScope::BossTacticsScanScope() { if (!cache.depth++) { cache.ai=nullptr;cache.fight={}; } }
-BossTacticsScanScope::~BossTacticsScanScope() { if (cache.depth && !--cache.depth) { cache.ai=nullptr;cache.fight={}; } }
+namespace
+{
+// Whether a kind's own opt-in key is off. Every gated kind keeps its own key so a server that never turned one on
+// behaves exactly as before that kind existed.
+bool RowKindKeyOff(BossTacticKind kind)
+{
+    switch(kind)
+    {
+        case BossTacticKind::DpsHoldAfter: case BossTacticKind::DispelPriority: case BossTacticKind::FleeOnAura:
+        case BossTacticKind::FreezeOnAura: case BossTacticKind::TauntAfterCast: case BossTacticKind::SwapOnAura:
+            return !sPlayerbotAIConfig.dungeonRunAuraTactics;
+        case BossTacticKind::UseObject: return !sPlayerbotAIConfig.dungeonRunUseObject;
+        case BossTacticKind::BurnMana: return !sPlayerbotAIConfig.dungeonRunBurnMana;
+        case BossTacticKind::RangedOnly: return !sPlayerbotAIConfig.dungeonRunRangedOnly;
+        case BossTacticKind::GateHold: return !sPlayerbotAIConfig.dungeonRunGateHold;
+        case BossTacticKind::TankPost: return !sPlayerbotAIConfig.dungeonRunTankPost;
+        default: return false;
+    }
+}
+}
+BossTacticsScanScope::BossTacticsScanScope() { if (!cache.depth++) { cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
+BossTacticsScanScope::~BossTacticsScanScope() { if (cache.depth && !--cache.depth) { cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
 BossTacticsFight ScanBossTactics(PlayerbotAI* ai,Player* bot)
 {
     BossTacticsFight fight;
     if (!Ready(ai,bot)) return fight;
     auto const& table=GetBossTactics();
-    if (cache.depth && cache.ai==ai && cache.table==&table) return cache.fight;
+    uint32 const tick=ai->UpdateTick();
+    if (cache.depth && cache.ai==ai && cache.bot==bot && cache.tick==tick && cache.table==&table) return cache.fight;
     std::set<ObjectGuid> seen;
+    std::vector<uint32> entries;
+    std::vector<std::vector<Unit*>> entryUnits;
     for (char const* key:{"attackers","possible targets no los"})
         for (ObjectGuid guid:ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>(key)->Get())
         {
             Unit* unit=ai->GetUnit(guid);
-            if (seen.insert(guid).second && Engaged(bot,unit)) fight.units.push_back(unit);
+            if (!unit || !seen.insert(guid).second || !Engaged(bot,unit)) continue;
+            fight.units.push_back(unit);
+            auto it=std::find(entries.begin(),entries.end(),unit->GetEntry());
+            if (it==entries.end()) { entries.push_back(unit->GetEntry());entryUnits.push_back({unit}); }
+            else entryUnits[it-entries.begin()].push_back(unit);
         }
     std::set<uint32> entries;
     for (Unit* unit:fight.units)
@@ -187,7 +232,7 @@ BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
     }
     return {};
 }
-bool BossTacticsInterruptAction::Execute(Event&)
+namespace
 {
     auto pick=FindBossInterrupt(ai,bot,ScanBossTactics(ai,bot));
     if (!pick.caster || !ai->CanCastSpell(std::string(pick.spell),pick.caster) || !ai->CastSpell(std::string(pick.spell),pick.caster)) return false;
