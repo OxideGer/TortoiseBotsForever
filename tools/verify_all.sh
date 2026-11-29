@@ -144,6 +144,11 @@ python3 -m unittest forever/tools/test_spell_targeting_wiring.py
 echo "✓ Cast-gate targeting override verified."
 
 echo ""
+echo "=== 8e. Verifying the 40/60 Mount Grant ==="
+python3 -m unittest forever/tools/test_mount_grant_wiring.py
+echo "✓ Mount grant wiring verified."
+
+echo ""
 echo "=========================================="
 echo "🎉 ALL TORTOISEBOTS CHECKS PASSED CLEANLY!"
 echo "=========================================="
