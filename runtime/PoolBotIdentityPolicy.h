@@ -1,9 +1,12 @@
 #pragma once
 
+#include <cstdint>
+
 // Which bot a host bot is, for the engine's pool-membership question (`RandomBotFacade::IsRandomBot`,
 // `BotManager::IsRandomBot`). The legacy engine treats a pool bot specially: it triages its quest log, hands finished
-// quests in at one instead of five, buys a vendor weapon upgrade, and refuses grey and war-effort quests. A hire, an
-// owner's alt, a console `.tb login` and a free bot that is not the pool's keep the normal rules.
+// quests in at one instead of five, buys a vendor weapon upgrade, refuses grey and war-effort quests, and earns
+// `AiPlayerbot.XPRate` times a kill's experience. A hire, an owner's alt, a console `.tb login` and a free bot that is
+// not the pool's keep the normal rules.
 //
 // Pure functions, unit-tested in tools/test_pool_bot_identity_policy.cpp. The host fills the flags from its own table
 // (forever/src/TbBotMgr.h: IsBot, IsPoolBot, IsOwnedBot, IsFreeBot, MasterOf) and the hire ledger.
@@ -25,5 +28,23 @@ struct BotIdentityFlags
 inline bool EngineAnswersPoolBot(BotIdentityFlags const& flags)
 {
     return flags.bot && flags.pool;
+}
+
+// Whether a kill's experience takes `AiPlayerbot.XPRate`: a free, masterless pool bot, never a hire or an alt (also
+// when the alt plays on its own), and nothing at the default of 1.0. The legacy action adds
+// `xpgain * (XPRate - 1)` to the kill's amount.
+inline bool PoolXpMultiplierApplies(BotIdentityFlags const& flags, float rate)
+{
+    return EngineAnswersPoolBot(flags) && flags.free && !flags.owned && !flags.master && !flags.hired &&
+        rate > 1.0f;
+}
+
+// The amount after the multiplier, with the legacy action's integer truncation. Rate 1 or below changes nothing.
+inline std::uint32_t BoostedKillXp(std::uint32_t amount, float rate)
+{
+    if (rate <= 1.0f)
+        return amount;
+    double const total = double(amount) * double(rate);
+    return total >= double(UINT32_MAX) ? UINT32_MAX : std::uint32_t(total);
 }
 }

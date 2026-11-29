@@ -205,6 +205,12 @@ The start level of a fresh pool bot, rolled uniformly on its first login.
 
 A bot is raised to the rolled level, never lowered, before its level-bound spells, talents and professions are synced. From then on it levels by playing. A bot that spawns below level 5 keeps the core's starter outfit for good; from level 5 it receives the one-time spawn kit of [`TortoiseBots.Pool.GearOnCreate`](../configuration.md#forevercore-module-keys-tortoisebotsconf) (default on). Every pool bot and hired companion also gets all four bag slots filled (16-slot plain bags as the baseline, a hunter's matching quiver or ammo pouch in one of them) and the level's bag tier, independent of the gear kit.
 
+### `AiPlayerbot.XPRate`
+How much more experience a free pool bot earns for a kill than a player would.
+**Default:** `3.0` · **Values:** float, `1` (or below) leaves the server rate · **Restart:** needed
+
+Only a free, masterless pool bot gets it: an owned alt (also when it plays on its own), a hired companion, a bot with a player master and a `.tb login` bot gain the server amount. The dashboard shows the value in use.
+
 ## Gear
 
 ### `AiPlayerbot.AutoEquipUpgradeLoot`
@@ -413,7 +419,6 @@ The generated [key census](../config-keys.md) lists every advertised key and whe
 | `AiPlayerbot.RandomGearProgression` | Nothing acts on it. |
 | `AiPlayerbot.RandomGearSeedEpicChance` | The spawn kit never includes epics. |
 | `AiPlayerbot.AutoPickTalents` | Talents are `TortoiseBots.AutoTalentsOnLevel`. |
-| `AiPlayerbot.XPRate` | Nothing acts on it: the experience bonus action is not part of the build. Bots level at the server's own rate. |
 | `AiPlayerbot.RndBotCheats` | The cheat mask is compiled as a stub that always answers "no cheats", so no bot receives a repair, breath or item cheat. |
 | `AiPlayerbot.CampEnabled` | Nothing acts on it: the camp action is not part of the build. The "stay at an inn hub" leisure trip still exists. |
 | `AiPlayerbot.CampChancePct` | See `CampEnabled`. |

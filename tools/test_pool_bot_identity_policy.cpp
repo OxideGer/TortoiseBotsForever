@@ -11,7 +11,9 @@
 } while (0)
 
 using TortoiseBots::BotIdentityFlags;
+using TortoiseBots::BoostedKillXp;
 using TortoiseBots::EngineAnswersPoolBot;
+using TortoiseBots::PoolXpMultiplierApplies;
 
 namespace
 {
@@ -49,6 +51,29 @@ int main()
     CHECK(!EngineAnswersPoolBot(Flags(false, true)));
 
     std::cout << "  [PASS] only a pool-scheduled bot is a pool bot\n";
+
+    // The experience multiplier: a free masterless pool bot at a rate above 1.
+    BotIdentityFlags freePool = Flags(true, true, false, true);
+    CHECK(PoolXpMultiplierApplies(freePool, 3.0f));
+    CHECK(PoolXpMultiplierApplies(freePool, 1.5f));
+    CHECK(!PoolXpMultiplierApplies(freePool, 1.0f));            // the default changes nothing
+    CHECK(!PoolXpMultiplierApplies(Flags(true, true, false, false, false, false), 3.0f)); // a pool bot with a master
+    CHECK(!PoolXpMultiplierApplies(Flags(true, true, false, true, true, false), 3.0f));   // bound
+    CHECK(!PoolXpMultiplierApplies(Flags(true, true, true, true), 3.0f));                 // alt playing on its own
+    CHECK(!PoolXpMultiplierApplies(Flags(true, true, false, true, false, true), 3.0f));   // a hire
+    CHECK(!PoolXpMultiplierApplies(Flags(true, false, false, true), 3.0f));               // free bot, not the pool's
+    CHECK(!PoolXpMultiplierApplies(Flags(false, false), 3.0f));                           // a real player
+    CHECK(!PoolXpMultiplierApplies(freePool, 0.5f));                                      // below the server rate
+    std::cout << "  [PASS] the multiplier is the free pool bot's only\n";
+
+    // The amount: three times by default, unchanged at 1, truncated as the legacy action did.
+    CHECK(BoostedKillXp(7, 3.0f) == 21);
+    CHECK(BoostedKillXp(100, 1.0f) == 100);
+    CHECK(BoostedKillXp(100, 0.5f) == 100);
+    CHECK(BoostedKillXp(3, 1.5f) == 4);   // 4.5 truncated
+    CHECK(BoostedKillXp(0, 3.0f) == 0);
+    std::cout << "  [PASS] the multiplier and its truncation\n";
+
     std::cout << "All pool-bot identity checks PASSED!\n";
     return 0;
 }
