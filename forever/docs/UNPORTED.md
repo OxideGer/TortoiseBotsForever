@@ -63,7 +63,7 @@ Text is not an unported service: the engine's reply lines come from `ai_playerbo
 | item use on a game object, openable items and a cast with no bot session | using an item on a game object, opening a bag item that holds loot (CMSG_OPEN_ITEM), an item whose only effect the core will not cast on use (a LEGACY item), and a use from a session that is not a bot. An owned item used from the bags (potions, healthstones, mana consumables, bandages, scrolls, elixirs, flasks, food buffs, weapon stones, poison on a weapon) casts through the core's own Player::CastItemUseSpell (slice 2, I2; the item families on ForeverCore) |
 | battleground release aura | the Waiting to Resurrect aura (spell 2584) a bot casts on itself when it releases inside a battleground (ReleaseSpiritAction); on ForeverCore the core puts it on a player itself when the spirit guide is chosen (Player::SetAreaSpiritHealer), and the host queues a dead bot at the nearest area spirit healer (BG1, forever/src/host/bg/TbBgQueue.cpp), so the helper stays a no-op and nothing is cast by the engine |
 
-## In the table but no longer called (5)
+## In the table but no longer called (4)
 
 These rows stay in `UnportedFeatures.h`, but no code reaches them on this core: a host seam replaced the legacy call,
 the feature was ported, or its code left the build. Each row's wording says what, if anything, is still missing;
