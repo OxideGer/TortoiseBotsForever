@@ -30,6 +30,24 @@ int main()
     { assert(TacticKindRuns(389,kind)); assert(TacticKindRuns(409,kind)); assert(!TacticKindRuns(1,kind)); assert(!TacticKindRuns(807,kind)); }
     assert(!TacticKindRuns(389,BossTacticKind::SwapOnAura));
     assert(!TacticKindRuns(0,BossTacticKind::None));
+    // Every raid rule kind the slice implements runs on a raid map and none of them leaks onto a five-man map. Pull
+    // gates, seek pulls and add crews stay out until the raids that use them bring their own actions.
+    for (auto kind:{BossTacticKind::TankHold,BossTacticKind::HoldKill,BossTacticKind::OneAtATime,
+            BossTacticKind::LinkedDeath,BossTacticKind::DpsHoldAfter,BossTacticKind::DispelPriority,
+            BossTacticKind::FleeOnAura,BossTacticKind::FreezeOnAura,BossTacticKind::TauntAfterCast,
+            BossTacticKind::SwapOnAura,BossTacticKind::UseObject,BossTacticKind::SeekAura,BossTacticKind::Spread,
+            BossTacticKind::NeedsAura,BossTacticKind::BurnMana,BossTacticKind::RangedOnly,
+            BossTacticKind::ThreatSuccessor,BossTacticKind::Anchor,BossTacticKind::TankIgnore,
+            BossTacticKind::GateHold,BossTacticKind::TankPost,BossTacticKind::HealReserve})
+    {
+        assert(RaidKind(kind));
+        assert(TacticKindRuns(409,kind));
+        assert(TacticKindRuns(249,kind));
+        assert(!TacticKindRuns(389,kind));
+        assert(!TacticKindRuns(1,kind));
+    }
+    for (auto kind:{BossTacticKind::PullGate,BossTacticKind::SeekPull,BossTacticKind::AddCrew})
+    { assert(!RaidKind(kind)); assert(!TacticKindRuns(409,kind)); }
     assert(!BossTacticsWanted(false,false,true));
     assert(!BossTacticsWanted(true,true,false));
     assert(BossTacticsWanted(false,true,true));
@@ -39,5 +57,5 @@ int main()
     assert(!IsInterruptListed(rows,11519,20800));
     assert(!IsInterruptListed(rows,11518,18267));
     assert(!IsInterruptListed(rows,11518,0));
-    std::cout<<"PASS: five-man scope, supported mechanics, pull movement boundary and exact interrupt binding\n";
+    std::cout<<"PASS: five-man and raid scope, supported mechanics, pull movement boundary and exact interrupt binding\n";
 }
