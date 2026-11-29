@@ -22,6 +22,14 @@ int main()
     assert(!FiveManPullWaitAllowed("boss tactics kill first"));
     assert(!FiveManPullWaitAllowed("melee"));
     assert(!FiveManSafetyAction("boss tactics interrupt"));   // the kill-first multiplier still treats it as its own action
+    // The raid gate: seven classic raid maps join the five-man ones, the five-man kind filter stays exactly as it was.
+    for (uint32_t map:{249u,309u,409u,469u,509u,531u,533u}) { assert(RaidTacticsMap(map)); assert(BossTacticsMap(map)); }
+    for (uint32_t map:{0u,1u,532u,807u}) { assert(!RaidTacticsMap(map)); assert(!BossTacticsMap(map)); }
+    for (uint32_t map:{33u,389u,429u}) { assert(!RaidTacticsMap(map)); assert(BossTacticsMap(map)); }
+    for (auto kind:{BossTacticKind::Interrupt,BossTacticKind::KillFirst,BossTacticKind::Behind,BossTacticKind::AvoidCast})
+    { assert(TacticKindRuns(389,kind)); assert(TacticKindRuns(409,kind)); assert(!TacticKindRuns(1,kind)); assert(!TacticKindRuns(807,kind)); }
+    assert(!TacticKindRuns(389,BossTacticKind::SwapOnAura));
+    assert(!TacticKindRuns(0,BossTacticKind::None));
     assert(!BossTacticsWanted(false,false,true));
     assert(!BossTacticsWanted(true,true,false));
     assert(BossTacticsWanted(false,true,true));

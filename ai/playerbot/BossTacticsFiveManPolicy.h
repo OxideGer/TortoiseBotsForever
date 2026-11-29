@@ -12,10 +12,28 @@ inline bool FiveManMap(uint32_t map)
         default: return false;
     }
 }
+// The seven classic raid maps whose bosses carry rows: Onyxia's Lair, Zul'Gurub, Molten Core, Blackwing Lair, the Ruins and the
+// Temple of Ahn'Qiraj and Naxxramas. The custom raids (Emerald Sanctum, Lower Karazhan) stay out until their own tickets.
+inline bool RaidTacticsMap(uint32_t map)
+{
+    switch(map)
+    {
+        case 249: case 309: case 409: case 469: case 509: case 531: case 533: return true;
+        default: return false;
+    }
+}
+// A map whose boss rows may run: the five-man subset keeps its own mechanics, a raid map takes every ported kind.
+inline bool BossTacticsMap(uint32_t map) { return FiveManMap(map) || RaidTacticsMap(map); }
 inline bool FiveManKind(BossTacticKind kind)
 {
     return kind==BossTacticKind::Interrupt || kind==BossTacticKind::KillFirst ||
         kind==BossTacticKind::Behind || kind==BossTacticKind::AvoidCast;
+}
+// Kinds that run on a raid map: the five-man four plus the kinds below that have their action and trigger in the module.
+inline bool RaidKind(BossTacticKind kind) { return FiveManKind(kind); }
+inline bool TacticKindRuns(uint32_t map,BossTacticKind kind)
+{
+    return FiveManMap(map)?FiveManKind(kind):RaidTacticsMap(map)&&RaidKind(kind);
 }
 inline bool FiveManSafetyAction(std::string const& name)
 {

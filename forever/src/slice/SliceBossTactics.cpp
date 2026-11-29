@@ -24,7 +24,7 @@ namespace
 {
 bool Wanted(Player* bot)
 {
-    return bot && bot->IsInWorld() && !bot->IsBeingTeleported() && FiveManMap(bot->GetMapId()) &&
+    return bot && bot->IsInWorld() && !bot->IsBeingTeleported() && BossTacticsMap(bot->GetMapId()) &&
         BossTacticsWanted(sPlayerbotAIConfig.dungeonTactics,TortoiseBots::BotCommands::IsInCommandedGroup(bot),
             GetBossTactics().HasMap(bot->GetMapId()) || GetBossStands().HasMap(bot->GetMapId()));
 }
@@ -120,7 +120,7 @@ BossTacticsFight ScanBossTactics(PlayerbotAI* ai,Player* bot)
         if (entries.insert(unit->GetEntry()).second)
             if (auto* rows=table.Rows(bot->GetMapId(),unit->GetEntry()))
                 for (auto const& row:*rows)
-                    if (FiveManKind(row.kind) && row.mode==TacticMode::Default && RowGateOpen(row,false,int(unit->GetHealthPct()),row.botAura && bot->HasAura(row.botAura)))
+                    if (TacticKindRuns(bot->GetMapId(),row.kind) && row.mode==TacticMode::Default && RowGateOpen(row,false,int(unit->GetHealthPct()),row.botAura && bot->HasAura(row.botAura)))
                         fight.rows.push_back(&row);
     if (cache.depth) { cache.ai=ai;cache.table=&table;cache.fight=fight; }
     return fight;
