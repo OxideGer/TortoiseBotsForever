@@ -15,6 +15,18 @@ int main()
 {
     std::cout << "Starting TortoiseBots named combat item policy tests...\n";
 
+    // The catalog's server ids (ItemSparse.db2): the rows must point at the real items.
+    CHECK(kThistleTeaItemId == 7676);
+    CHECK(kGoblinSapperChargeItemId == 10646);
+    CHECK(kStoneshieldPotionItemId == 13455);
+    CHECK(kFreeActionPotionItemId == 5634);
+    CHECK(kGoblinRocketBootsItemId == 7189);
+    CHECK(kAllianceBattleStandardItemId == 18606);
+    CHECK(kHordeBattleStandardItemId == 18607);
+    CHECK(kAllianceBannerNpcEntry == 14465);
+    CHECK(kHordeBannerNpcEntry == 14466);
+    std::cout << "  [PASS] catalog ids match the core's items\n";
+
     // Thistle Tea is the rogue kit's energy row and only fires at the cap.
     CHECK(ThistleTeaUseful(true, 60));
     CHECK(!ThistleTeaUseful(true, 59));

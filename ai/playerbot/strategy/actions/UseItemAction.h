@@ -388,7 +388,7 @@ namespace ai
         virtual bool isUseful() override
         {
             return UseItemIdAction::isUseful() && nameditem::GoblinSapperChargeUseful(
-                ai->IsHeal(bot), bot->GetSkillValue(202), bot->GetHealth());
+                ai->IsHeal(bot), bot->GetSkillValue(SKILL_ENGINEERING), bot->GetHealth());
         }
 
         virtual uint32 GetItemId() override

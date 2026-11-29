@@ -304,8 +304,9 @@ COMBAT_ITEMS_KEYS = {
 # The named class and battleground item rows: a rogue's Thistle Tea, an engineer's Goblin Sapper Charge, the tanks'
 # Stoneshield Potion, the PvP Free Action Potion, and the battleground Goblin Rocket Boots and Battle Standard.
 # `protection potion` is not a key in either build: the boss and fire potions are their own `boss protection potion` /
-# `fire protection potion` rows. An unowned item needs the item cheat, which the slice build never grants
-# (CheatAction::GetCheatMask answers 0), so a row fires only when the bot carries the item.
+# `fire protection potion` rows. A pool bot's item cheat covers a non-equipment row it carries no item for; the field
+# kit (host/TbFieldKit) stocks the real item for the bots without the cheat, so the row fires either way. The
+# battleground rows fire only where their tactics are compiled.
 NAMED_COMBAT_ITEMS_KEYS = {
     "strategy": "",
     "action": "thistle tea, goblin sapper, stoneshield potion, free action potion, rocket boots, bg banner",

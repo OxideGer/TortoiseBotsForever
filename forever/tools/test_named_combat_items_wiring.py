@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wiring pins for the named combat items the class and battleground kits carry (#566).
+"""Wiring pins for the named combat items the class and battleground kits carry.
 
 The action classes and the kit rows were always there, but the slice never registered the six keys, so the engine
 skipped every row. The pins prove they stay registered through the generator, with the full build's own creator:
@@ -8,7 +8,8 @@ skipped every row. The pins prove they stay registered through the generator, wi
   * slice_registry_check.py has (a) empty and none of these keys left in (b);
   * the source the actions live in is on the list the slice build reads;
   * a bare `protection potion` key is not invented: neither build has one (the boss and fire potion rows are
-    `boss protection potion` and `fire protection potion`).
+    `boss protection potion` and `fire protection potion`);
+  * each class and battleground kit still names its key under the trigger that fires it.
 
 Run: python3 -m unittest forever/tools/test_named_combat_items_wiring.py
 """
@@ -37,6 +38,21 @@ ROWS = [
 ]
 
 INVENTED = "protection potion"
+
+# The triggers behind those rows, all registered since earlier slices.
+TRIGGERS = ["no energy available", "melee very high aoe", "random", "often", "very often"]
+
+# (source that names the row, trigger, action)
+KIT_ROWS = [
+    ("ai/playerbot/strategy/rogue/RogueStrategy.cpp", "no energy available", "thistle tea"),
+    ("ai/playerbot/strategy/generic/ClassStrategy.cpp", "melee very high aoe", "goblin sapper"),
+    ("ai/playerbot/strategy/generic/ClassStrategy.cpp", "random", "free action potion"),
+    ("ai/playerbot/strategy/warrior/ProtectionWarriorStrategy.cpp", "often", "stoneshield potion"),
+    ("ai/playerbot/strategy/paladin/ProtectionPaladinStrategy.cpp", "often", "stoneshield potion"),
+    ("ai/playerbot/strategy/druid/TankFeralDruidStrategy.cpp", "often", "stoneshield potion"),
+    ("ai/playerbot/strategy/generic/BattlegroundStrategy.cpp", "player has flag", "rocket boots"),
+    ("ai/playerbot/strategy/generic/BattlegroundStrategy.cpp", "very often", "bg banner"),
+]
 
 
 class Registered(unittest.TestCase):
@@ -72,6 +88,19 @@ class Registered(unittest.TestCase):
         with open(os.path.join(ROOT, LIST), encoding="utf-8") as f:
             paths = {line.strip() for line in f if line.strip() and not line.startswith("#")}
         self.assertIn("ai/playerbot/strategy/actions/UseItemAction.cpp", paths, "UseItemAction.cpp is not in %s" % LIST)
+
+    def test_the_rows_keep_their_trigger_and_action(self):
+        for path, trigger, action in KIT_ROWS:
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                text = f.read()
+            pattern = r'TriggerNode\(\s*"%s"\s*,\s*NextAction::array\([^;]*?"%s"' % (
+                re.escape(trigger), re.escape(action))
+            self.assertRegex(text, pattern, "%s: '%s' no longer fires '%s'" % (path, trigger, action))
+
+    def test_the_trigger_keys_are_registered(self):
+        slice_reg = chk.slice_registry()
+        for trigger in TRIGGERS:
+            self.assertIn(trigger, slice_reg["trigger"], "trigger '%s' is not in SliceAiObjectContext.cpp" % trigger)
 
     def test_no_bare_protection_potion_key(self):
         self.assertNotIn(INVENTED, gen.KEYS["action"], "no build has a '%s' key" % INVENTED)
