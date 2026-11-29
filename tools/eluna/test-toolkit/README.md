@@ -8,7 +8,7 @@ instance binds, and they print run telemetry to the server log.
 They need a core built with Eluna (`-DBUILD_ELUNA=ON`, tortoise-wow branch
 `feat/eluna`, Eluna pinned to `1b06f28` on `cmangos-spell-update`, backend
 `ELUNA_VMANGOS`; see the core's `docs/ELUNA.md`). Every Eluna function used is
-listed with its source file in `~/TortoiseBots-audit/ELUNA-TOOLKIT-2026-10-22.md`.
+listed with its source file in `ELUNA-TOOLKIT-2026-10-22.md`.
 
 ## Files
 
@@ -113,4 +113,4 @@ player and map hooks plus bounded polls by guid instead.
 
 ## Test plan
 
-See `~/TortoiseBots-audit/ELUNA-TOOLKIT-2026-10-22.md`, section "Test plan".
+See `ELUNA-TOOLKIT-2026-10-22.md`, section "Test plan".

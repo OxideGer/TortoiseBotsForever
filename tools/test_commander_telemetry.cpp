@@ -686,7 +686,7 @@ void TestAuraNameEscaping()
 void TestPosPayload()
 {
     PosRef ref;
-    ref.commander = "Glacienne";
+    ref.commander = "Auralyn";
     ref.commanderGuid = 12;
     ref.combat = true;
     PosBot bot;
@@ -717,7 +717,7 @@ void TestPosPayload()
     Check(Has(json, "\"v\":12") && Has(json, "\"fmt\":1") && Has(json, "\"session\":77") && Has(json, "\"seq\":4412"),
         "carries the protocol version, fmt, session and seq");
     Check(Has(json, "\"ts\":1793210001") && Has(json, "\"ts_ms\":1793210001500"), "unix seconds and milliseconds");
-    Check(Has(json, "\"type\":\"COMMANDER_POS\"") && Has(json, "\"commander\":\"Glacienne\"") &&
+    Check(Has(json, "\"type\":\"COMMANDER_POS\"") && Has(json, "\"commander\":\"Auralyn\"") &&
               Has(json, "\"commander_guid\":12"), "its type and commander");
     Check(Has(json, "\"combat\":true"), "the combat flag");
     Check(Has(json, "{\"g\":4021,\"m\":249,\"x\":-12.3,\"y\":45.7,\"z\":-80.1,\"o\":3.14,\"hp\":5321,\"mhp\":6000,\"a\":1}"),
@@ -729,7 +729,7 @@ void TestPosPayload()
     Check(json.find('\n') == std::string::npos, "the datagram is one line");
 
     PosRef plain;
-    plain.commander = "Glacienne";
+    plain.commander = "Auralyn";
     PosMob ordinary;
     ordinary.id = 5;
     ordinary.x = 1.0f;
@@ -783,7 +783,7 @@ void TestPosCapsAndSize()
 void TestRunInfo()
 {
     BindingInfo b;
-    b.commander = "Glacienne";
+    b.commander = "Auralyn";
     b.bots.push_back(Bot("Worwusorl", true));
     std::string const none = BuildPayload(9, 1, 1, 1, {b});
     Check(!Has(none, "\"run\""), "a binding without a run keeps the old shape");
@@ -835,7 +835,7 @@ void TestPathData()
     Check(w.first == 40 && w.second == 40 + kMaxRunSteps, "a step before the section clamps to its start");
 
     BindingInfo b;
-    b.commander = "Glacienne";
+    b.commander = "Auralyn";
     BotInfo healer = Bot("Healer", false);
     healer.hasExtra = true;
     healer.extra.cast = "Flash Heal";
@@ -1298,7 +1298,7 @@ void TestControlCharacters()
 void TestDashLayoutAndLabel()
 {
     BindingInfo b;
-    b.commander = "Glacienne";
+    b.commander = "Auralyn";
     b.run.present = true;
     b.run.plan = "onyxias_lair";
     b.run.step = 28;
@@ -1315,19 +1315,19 @@ void TestDashLayoutAndLabel()
     Check(!Has(json, "\"layout\""), "no layout: no layout key");
 
     b.layout.present = true;
-    b.layout.mainTank = "Ragemeister";
+    b.layout.mainTank = "Brandr";
     b.layout.offTanks = {"Irelanthe", "Brun"};
-    b.layout.tankHealers = {{"Sera", "Ragemeister"}};
+    b.layout.tankHealers = {{"Sera", "Brandr"}};
     b.layout.raidHealers = {"Prayer"};
     std::string const laid = BuildPayload(9, 1, 1, 1, {b});
-    Check(Has(laid, "\"layout\":{\"mt\":\"Ragemeister\",\"ot\":[\"Irelanthe\",\"Brun\"],\"th\":[{\"h\":\"Sera\",\"t\":\"Ragemeister\"}],\"rh\":[\"Prayer\"]}"),
+    Check(Has(laid, "\"layout\":{\"mt\":\"Brandr\",\"ot\":[\"Irelanthe\",\"Brun\"],\"th\":[{\"h\":\"Sera\",\"t\":\"Brandr\"}],\"rh\":[\"Prayer\"]}"),
         "the raid layout, with its tank healer pairs");
 
     // F5: the layout follows the group. Off-tank Brun left, so the next datagram no longer names it.
     BindingInfo departed = b;
-    departed.layout = CurrentRaidLayout(b.layout, {"Ragemeister", "Irelanthe", "Sera", "Prayer"});
+    departed.layout = CurrentRaidLayout(b.layout, {"Brandr", "Irelanthe", "Sera", "Prayer"});
     std::string const shrunk = BuildPayload(9, 1, 1, 1, {departed});
-    Check(Has(shrunk, "\"layout\":{\"mt\":\"Ragemeister\",\"ot\":[\"Irelanthe\"],\"th\":[{\"h\":\"Sera\",\"t\":\"Ragemeister\"}],\"rh\":[\"Prayer\"]}"),
+    Check(Has(shrunk, "\"layout\":{\"mt\":\"Brandr\",\"ot\":[\"Irelanthe\"],\"th\":[{\"h\":\"Sera\",\"t\":\"Brandr\"}],\"rh\":[\"Prayer\"]}"),
         "a departed off-tank is gone from the next layout");
     Check(!Has(shrunk, "Brun"), "the departed off-tank's name is nowhere in the datagram");
 }
@@ -1337,7 +1337,7 @@ void TestDashLayoutAndLabel()
 void TestPayloadTsMs()
 {
     BindingInfo b;
-    b.commander = "Glacienne";
+    b.commander = "Auralyn";
     b.commanderGuid = 12;
     b.bots.push_back(Bot("Forthur", true));
     std::string const json = BuildPayload(9, 77, 5, 1791990010, {b}, 1791990010123);

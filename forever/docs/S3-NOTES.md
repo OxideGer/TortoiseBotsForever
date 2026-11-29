@@ -84,7 +84,7 @@ Gate lines (build VM, slots 6 and 7, core d02645dd21). First round (head `768365
 
 Fix round (this head):
 
-* ON module (`tar -C ~/wt-s3 --exclude=.git -cf - . | ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 6 tortoisebots -DTORTOISEBOTS_SLICE1=ON"`):
+* ON module (`tar -C ~/wt-s3 --exclude=.git -cf - . | ssh <build-host> "~/forever-build/slot-sync-build.sh 6 tortoisebots -DTORTOISEBOTS_SLICE1=ON"`):
   `combined build: slot 6 key core-9b88bd2d6584-opt-85c8cb4e` / `build token 1 of 3 (slot 6)` / `module sync: 324 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=131`
 * OFF module (`slot-sync-build.sh 7 tortoisebots`): `combined build: slot 7 key core-9b88bd2d6584-opt-78bf025f` / `build token 3 of 3 (slot 7)` / `module sync: 284 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=34`
 * generator: `python3 forever/tools/slice_gen_context.py --check` -> `SliceAiObjectContext.cpp is up to date` (rc 0)

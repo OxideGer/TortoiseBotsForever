@@ -1,6 +1,6 @@
 # Slice 9, package L9: item loot, group-loot rolls, the item usage value
 
-Branch `s9/l` (from `port/forever`), worktree `~/wt-s9-l`, build slot 2. Spec: `~/TortoiseBots-audit/FOREVER-SLICE9-SPEC.md` section 6 row L9 and the lead decisions of 2026-11-20:
+Branch `s9/l` (from `port/forever`), worktree `~/wt-s9-l`, build slot 2. Spec: `FOREVER-SLICE9-SPEC.md` section 6 row L9 and the lead decisions of 2026-11-20:
 **group loot, greed only, no auto-equip, at least 12 free bag slots**. Core pin 6517af0, `~/ForeverCore` untouched (zero core changes). No server was started.
 Owner decision 2026-11-22 retires greed-only (TB parity, `feat/f-rollvote`): TB's need/greed/pass votes reach the wire, constrained only by the roll's own vote mask.
 
@@ -61,7 +61,7 @@ Their roll vote is `p->GetLootRoll(loot_object, loot_list_id)` then `roll->Playe
 
 ## 6. Gates
 
-All in build slot 2 of `yulon-ubuntu2`; Turtle gates ran with `docker ps | grep -c forever-world` = 0.
+All in build slot 2 of `<build-host>`; Turtle gates ran with `docker ps | grep -c forever-world` = 0.
 
 | Gate | Result |
 |---|---|

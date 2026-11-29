@@ -11,6 +11,7 @@
 #include "playerbot/policy/combat/SpellSchoolChoicePolicy.h"
 // #include "playerbot/PerformanceMonitor.h" // E2E green
 #include "playerbot/BotActionLog.h"
+#include "host/TbPerfGuard.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "../../../runtime/ObservabilityEmitter.h"
 #include "../../../runtime/WhyTrace.h"
@@ -304,13 +305,18 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     bool const wasInDoNextAction = inDoNextAction;
     inDoNextAction = true;
 
+    // A stall inside this tick is a stall in one of the engine's own phases: name the phase the action follows below belongs to.
+    TortoiseBots::perfguard::Work("engine", "tick", BotStateName(state));
+
     time_t currentTime = time(0);
+    TortoiseBots::perfguard::Work("engine", "values", "");
     aiObjectContext->Update();
     // Force-rebuff cycle roll (donor RollBuffPendingCycle): the per-tick
     // "buff proposed / buff pending" flags clear at tick start so each tick
     // re-derives them from its own trigger evaluations and casts.
     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff proposed")->Set(false);
     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff pending")->Set(false);
+    TortoiseBots::perfguard::Work("engine", "triggers", "");
     ProcessTriggers(minimal);
     PushDefaultActions();
 
@@ -370,6 +376,11 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
             }
             // NOTE: queue.Pop() deletes basket
             ActionNode* actionNode = queue.Pop();
+            // The candidate is the unit the timing names: its construction, usefulness check, multipliers,
+            // prerequisites and possibility check all run under it, not under the action the loop ran
+            // before. The name is only built while the guard records (ActionNode::getName returns a copy).
+            if (TortoiseBots::perfguard::Recording())
+                TortoiseBots::perfguard::Work("engine", "check", actionNode->getName().c_str());
             Action* action = InitializeAction(actionNode);
 
             std::string actionName = (action ? action->getName() : "unknown");
@@ -788,6 +799,9 @@ ActionResult Engine::ExecuteAction(const std::string& name, Event& event)
     ActionNode* actionNode = CreateActionNode(name);
     if (actionNode)
     {
+        // An explicit action runs inside whatever step asked for it: its own name is the mark for the
+        // length of the call, and the caller's mark comes back when it returns.
+        TortoiseBots::perfguard::ScopedWork perfWork("engine", "check", name.c_str());
         // E2E green: PerformanceMonitor stub
         Action* action = InitializeAction(actionNode);
         if (action)
@@ -1108,6 +1122,10 @@ Action* Engine::InitializeAction(ActionNode* actionNode)
 
 bool Engine::ListenAndExecute(Action* action, Event& event)
 {
+    // The mark a BOTSLOW/BOTHANG line carries while the action runs: its name, kept until the next phase sets one.
+    // getName() returns a copy, so the name is only built while the guard records.
+    if (TortoiseBots::perfguard::Recording())
+        TortoiseBots::perfguard::Work("engine", "action", action->getName().c_str());
     bool actionExecuted = false;
     Action* prevExecutedAction = lastExecutedAction;
     std::string lastActionName = prevExecutedAction ? prevExecutedAction->getName() : "";

@@ -3,7 +3,7 @@
   "reset": "2026-10-02 12:54",
   "end": "2026-10-02T15:38:34+00:00",
   "window_hours": 2.743,
-  "source": "/mnt/pny-ssd/tortoise-snapshots/2026-10-02-1540/logs"
+  "source": "<log-archive>/2026-10-02-1540/logs"
  },
  "kpis": {
   "deaths/min (pool)": {

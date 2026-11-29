@@ -44,6 +44,8 @@ The bot population is the main driver of CPU and memory use. When hosting hundre
 | [`AiPlayerbot.FailedActionCacheTtl`](#aiplayerbotfailedactioncachettl) | `30000` | Milliseconds a failed-action record is kept. |
 | [`AiPlayerbot.FailedActionCacheMaxEntries`](#aiplayerbotfailedactioncachemaxentries) | `64` | Failed actions remembered per bot. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging to grouped bots. |
+| [`AiPlayerbot.PerfSlowStepMs`](#aiplayerbotperfslowstepms) | `250` | Writes one line when a single bot's update step takes longer than this. |
+| [`AiPlayerbot.PerfWatchdogMs`](#aiplayerbotperfwatchdogms) | `5000` | Names the work a stalled module pass is in, every 5 s while it lasts. |
 
 ### Core settings (`worldserver.conf`)
 
@@ -364,5 +366,61 @@ TortoiseBots: BOTPERF passUs=<us> maxUs=<us> ticks=<n> coreMs=<ms> bots=<n> engi
 - `pool`: bots counted as the pool.
 
 **Reading it:** a high `passUs` with a lot of `pool` bots means the module is doing a lot of AI work; a high `coreMs` means the bottleneck is elsewhere in the server. If bots feel slow, raise `PoolTickBudgetUs` first, or run fewer bots.
+
+</details>
+
+## Naming the step behind a stall
+
+`BOTPERF` says a window was slow, not what made it slow. One world-thread window of several seconds inside the module pass is usually a few single huge bot steps. Two lines name them:
+
+```text
+TortoiseBots: BOTSLOW ms=4210 bot=Karg guid=1234 map=389 phase=engine step=action detail=reach_melee
+TortoiseBots: BOTHANG ms=8120 bot=Karg guid=1234 map=389 phase=engine step=pathfind detail=follow
+```
+
+- **`BOTSLOW`**: one bot's update step, or one piece of work inside it, took more than `AiPlayerbot.PerfSlowStepMs`. At most one line per bot per 10 seconds, so a bot repeating the same slow step does not flood the log.
+- **`BOTHANG`**: the module's whole pass has been running longer than `AiPlayerbot.PerfWatchdogMs`. One line as soon as it is seen, another every 5 seconds while the pass lasts. The watchdog is the module's own thread and reads only the published marker, so it still answers while the world thread is stuck; the core's own freeze detector (60 seconds) is then never the first thing to report the stall.
+
+The fields are the same in both lines:
+
+| Field | Meaning |
+| :--- | :--- |
+| `ms` | The time the named work took (`BOTSLOW`) or the pass's elapsed time (`BOTHANG`). A `BOTSLOW` line with `step=total` names no work: `phase`, `step` and `detail` are `-` because it is the whole step's time, its pieces each having stayed under the threshold. |
+| `bot`, `guid`, `map` | The bot the world thread was in. `-` when the stall is between bots. |
+| `phase` | `session`, `login`, `master-away`, `entry`, `think`, `errands`, `engine` or `pass`; `-` on a `step=total` line, which names no work. |
+| `step` | What was running: `session`, `ai`, `deliver`, `values`, `triggers`, `check`, `action`, `pathfind`, `travel`, `movement`, `walk`, `tick`, `total`, or `botmgr`/`services` for the parts of the pass outside a bot. |
+| `detail` | What the named work was doing: the action the engine ran (spaces become `_`), the bot state at the tick (`combat`, `non_combat`, `dead`, `reaction`), the entry phase, or `tick` for a session's own bookkeeping. |
+
+So `phase=engine step=action detail=follow` is an engine action walking the bot, and `step=pathfind` inside it is the navigation-mesh query that action made. A stall in the login burst of a cold start reads `phase=login`.
+
+Work inside a step is nested, not spliced: a navigation-mesh query made by an action is timed as part of that action, so a slow action with a quick query in the middle is still named with its whole duration. A query that is itself slow is named as `pathfind` when it ends, and the action around it keeps its own time.
+
+Both lines go to the `tortoisebots` log category (see [Logging](logging.md)). Keep them while investigating a stall, then set the keys to `0` to stop them.
+
+### `AiPlayerbot.PerfSlowStepMs`
+Milliseconds above which one bot's update step writes a `BOTSLOW` line.
+**Default:** `250` · **Values:** milliseconds (`0` off) · **Restart:** not needed (`.reload config` applies it)
+
+<details>
+<summary>How it works in detail</summary>
+
+Each bot's update step is timed on the world thread. The threshold applies to that one bot, not to the pass: a pass with sixty lively bots stays quiet while one bot that spent 4 seconds in a path query writes one line. The line names the piece of work that was running while the time went: every change of work closes the previous span, and a span over the threshold writes its line there, so a long action followed by cheap bookkeeping still names the action instead of the bookkeeping. Work done inside a span (a navigation-mesh query inside an action) is timing of that span, so a quick query cannot hide a slow action behind two short halves. A step whose pieces each stayed under the threshold but together went over writes one line at its end with `step=total`: the step's time, not the cheap work it ended in. A bot writes at most one line per 10 seconds.
+
+`0` stops the timing and the line.
+
+</details>
+
+### `AiPlayerbot.PerfWatchdogMs`
+Milliseconds the module's pass may run before the watchdog writes a `BOTHANG` line.
+**Default:** `5000` · **Values:** milliseconds (`0` off) · **Restart:** not needed (`.reload config` applies it)
+
+<details>
+<summary>How it works in detail</summary>
+
+The pass is one world-tick call of the module: the bot updates and the module's other world services. A module-owned thread checks it every half second. Once it has run past this threshold the watchdog writes one line with the published marker (the bot and the work the world thread was in), then one more every 5 seconds until the pass returns. The defaults leave eleven lines before the core's 60-second freeze detector ends the server, which is the point: the log names the stuck step instead of only the hang.
+
+The watchdog reads atomics and the marker (a seqlock) only. It takes no lock, reads no container and touches no world state, so it keeps reporting while the world thread is stuck.
+
+`0` stops the watchdog; the thread is started with the world either way and stays idle.
 
 </details>

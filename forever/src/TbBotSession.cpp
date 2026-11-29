@@ -1,4 +1,7 @@
 #include "TbBotSession.h"
+#include "host/TbHostAltGuild.h"
+#include "host/TbPerfGuard.h"
+#include "host/TbQuestShareOfferPure.h"
 #include "BattlenetAccountMgr.h"
 #include "ByteBuffer.h"
 #include "ClientBuildInfo.h"
@@ -78,6 +81,18 @@ bool BotSession::BeginLogin(ObjectGuid characterGuid)
 
 void BotSession::SendPacket(WorldPacket const* packet, bool /*forced*/)
 {
+    // The guild offers are copied before the engine test, in both builds: an owned alt may have no brain yet (the
+    // login is still loading) or run without the engine, and its invite must not be lost. Only the copy happens
+    // here; the world tick decides and acts.
+    if (packet && _guildOfferSink.load(std::memory_order_relaxed))
+    {
+        uint32 const opcode = packet->GetOpcode();
+        if (opcode == SMSG_GUILD_INVITE)
+            tbhost::altguild::NoteGuildInvite(_characterGuid, *packet);
+        else if (opcode == SMSG_PETITION_SHOW_SIGNATURES)
+            tbhost::altguild::NotePetitionOffer(_characterGuid, *packet);
+    }
+
     // A pending quest share's offer is not a cast result and is needed by a build without the engine too (the quest helpers are
     // compiled in both): record it before the slice-only cast capture below.
     if (packet && (packet->GetOpcode() == SMSG_QUEST_CONFIRM_ACCEPT || packet->GetOpcode() == SMSG_QUEST_GIVER_QUEST_DETAILS))
@@ -284,38 +299,23 @@ void BotSession::CaptureSpellDelay(WorldPacket const& packet)
 // InformUnit is the player whose share the details page belongs to; a quest giver's own details page leaves it empty, so it is not a share.
 void BotSession::CaptureQuestShareOffer(WorldPacket const& packet)
 {
-    uint32 const opcode = packet.GetOpcode();
-    uint32 questId = 0;
-    try
-    {
-        WorldPacket in(packet);
-        in.rpos(0);
-        if (opcode == SMSG_QUEST_CONFIRM_ACCEPT)
-            in >> questId;
-        else
-        {
-            ObjectGuid inform;
-            int32 id = 0;
-            in >> inform;                       // QuestGiverGUID: not needed
-            in >> inform >> id;                 // InformUnit, then QuestID
-            if (inform.IsEmpty() || id <= 0)
-                return;
-            questId = uint32(id);
-        }
-    }
-    catch (ByteBufferException const&)
-    {
-        return;
-    }
+    namespace sp = tbhost::quest::share_packet;
+    sp::ParsedOffer const parsed = sp::Parse(packet.GetOpcode() == SMSG_QUEST_GIVER_QUEST_DETAILS, packet.data(), packet.size());
     std::lock_guard<std::mutex> lock(_questShareOfferLock);
-    _questShareOfferOpcode = opcode;
-    _questShareOfferQuestId = questId;
+    _questShareOffer = sp::AfterPacket(_questShareOffer, parsed);
 }
 
-uint32 BotSession::QuestShareOfferOpcode(uint32 questId) const
+uint32 BotSession::TakeQuestShareOffer(uint32 questId, ObjectGuid const& sharer)
 {
+    namespace sp = tbhost::quest::share_packet;
     std::lock_guard<std::mutex> lock(_questShareOfferLock);
-    return _questShareOfferQuestId == questId ? _questShareOfferOpcode : 0;
+    sp::Offer const kind = sp::Match(_questShareOffer, questId, sharer.GetRawValue(0), sharer.GetRawValue(1));
+    _questShareOffer = sp::Captured();   // consumed: the next share is judged on its own packet only
+    if (kind == sp::Offer::PartyConfirm)
+        return SMSG_QUEST_CONFIRM_ACCEPT;
+    if (kind == sp::Offer::Manual)
+        return SMSG_QUEST_GIVER_QUEST_DETAILS;
+    return 0;
 }
 
 void BotSession::PushCastResult(CastResult const& result)
@@ -488,6 +488,9 @@ void BotSession::AcknowledgeTeleports()
 
 bool BotSession::Tick(uint32 diff)
 {
+    // A cold start spends its time here: the mark says login while this session has no Player yet.
+    perfguard::Work(_loginPending || !GetPlayer() ? "login" : "session", "session", "tick");
+
     // A kick (a GM's `.kick`, a ban, the account owner taking the character over) is a forceExit in the core and was invisible to a
     // session without a socket; IsKickRequested() is the public read (WorldSession.h:1104). The reason is not kept, so the log line
     // names the request only. The kick poll normally wins: the core sets the kick flag at once, so this sees it first. The account-owner

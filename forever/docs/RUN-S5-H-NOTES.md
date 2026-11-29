@@ -1,7 +1,7 @@
 # Slice S5, package H5 (host): plan tables, step units, `.tb plan`, the run header
 
 Branch `run/h5` (worktree `~/wt-run-h5`), build slot 2 (`FOREVER_SLOT=2`), on top of slice 4's host package (`slice4/h`, 3b1e59c84). Core read only at the pin 6517af05 (zero core changes). No server was started, no SQL was applied anywhere; the only database access was read-only SELECTs on forever-test1 (below).
-Spec: `~/TortoiseBots-audit/FOREVER-RUN-S5S6-SPEC.md` sections 4.1, 4.4, 4.5 and H5's row of the rounds table; rules `SLICE4-COMMON.md` (C1-C5) and `TB-STATE-GRAMMAR-V2.md` with addendum 1. P5 (loader port) is in `~/wt-run-p5` and was not touched; A5 (client export) and S6 are not part of this package.
+Spec: `FOREVER-RUN-S5S6-SPEC.md` sections 4.1, 4.4, 4.5 and H5's row of the rounds table; rules `SLICE4-COMMON.md` (C1-C5) and `TB-STATE-GRAMMAR-V2.md` with addendum 1. P5 (loader port) is in `~/wt-run-p5` and was not touched; A5 (client export) and S6 are not part of this package.
 
 ## 1. Files
 

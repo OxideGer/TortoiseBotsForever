@@ -57,21 +57,21 @@ const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) =
   // ---- 1. the list: newest first, one row per commander, escaping and percent-encoded names ---------------------------
   const EVIL = '<img src=x onerror=alert(1)>"&';
   answer({ commanders: [
-    { commander: "Glacienne", fights: 60, days: 2, last: 1761800000 },
+    { commander: "Auralyn", fights: 60, days: 2, last: 1761800000 },
     { commander: EVIL, fights: 1, days: 1, last: 1761700000 },
   ] });
-  assert.strictEqual(run("fdHistNamed('Glacienne')"), false, "nothing is named before the list answers");
+  assert.strictEqual(run("fdHistNamed('Auralyn')"), false, "nothing is named before the list answers");
   run("fdHistCmdLoad()");
   await settle();
   assert.strictEqual(calls(), 1, "one request");
-  assert.deepStrictEqual(plain(run("fdHistCmd.list.map(r => r.commander)")), ["Glacienne", EVIL], "the daemon's order is kept");
+  assert.deepStrictEqual(plain(run("fdHistCmd.list.map(r => r.commander)")), ["Auralyn", EVIL], "the daemon's order is kept");
 
   const list = run("fdHistoryListHtml()");
   assert.ok(list.includes('<h3 class="cmd-h">Saved fights</h3>'), list.slice(0, 200));
-  assert.ok(list.includes('data-fdtab="Glacienne"'), "a name opens its history");
+  assert.ok(list.includes('data-fdtab="Auralyn"'), "a name opens its history");
   assert.ok(list.includes("60 fights · 2 nights · last "), "the fight and night counts and the newest fight: " + list);
   assert.ok(list.includes('data-fdtab="' + encodeURIComponent(EVIL) + '"') && !/<img/i.test(list), "a name is percent-encoded, never markup");
-  assert.ok(list.indexOf("Glacienne") < list.indexOf("&lt;"), "newest first");
+  assert.ok(list.indexOf("Auralyn") < list.indexOf("&lt;"), "newest first");
 
   // ---- 2. the overview: the note, then the list when nothing is bound; the bound raids keep the grid ----------------
   const none = run("fdOverviewHtml([], [])");
@@ -82,7 +82,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) =
   assert.ok(run("fdOverviewHtml([], []).includes('Loading the saved fights')") === false, "a loaded list needs no placeholder");
 
   // ---- 3. a history binding: no party, no run, the counts the header prints ------------------------------------------
-  const bind = plain(run("cmdHistoryBind('Glacienne')"));
+  const bind = plain(run("cmdHistoryBind('Auralyn')"));
   assert.deepStrictEqual(bind.bots, []);
   assert.strictEqual(bind.history, true);
   assert.strictEqual(bind.run, null);
@@ -108,12 +108,12 @@ const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) =
   run("fetchFail = false; fetchPayload = []; fetchUrls.length = 0");
   const fd = { hist: {}, histPending: {} };
   let got = "unset";
-  run("fdDayFights(fd, { commander: 'Glacienne' }, '', (l) => { got = l; })", { fd, got: null });
+  run("fdDayFights(fd, { commander: 'Auralyn' }, '', (l) => { got = l; })", { fd, got: null });
   await settle();
   assert.deepStrictEqual(plain(run("fetchUrls")), [], "an empty day asks nothing");
-  run("fdDayFights(fd, { commander: 'Glacienne' }, '2026-10-30', () => {})", { fd });
+  run("fdDayFights(fd, { commander: 'Auralyn' }, '2026-10-30', () => {})", { fd });
   await settle();
-  assert.deepStrictEqual(plain(run("fetchUrls")), ["/api/v1/combat/history?commander=Glacienne&day=2026-10-30"]);
+  assert.deepStrictEqual(plain(run("fetchUrls")), ["/api/v1/combat/history?commander=Auralyn&day=2026-10-30"]);
   assert.ok(!/day=(&|$)/.test(run("fetchUrls[0]")), "no empty day param");
   run("fetchUrls.length = 0");
   assert.ok(/fdNightParams\(\)/.test(src), "the night paths carry the zone");

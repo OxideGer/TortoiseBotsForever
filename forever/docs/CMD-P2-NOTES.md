@@ -1,6 +1,6 @@
 # Commander port, package P2: binding lifecycle and persistence
 
-Spec: `~/TortoiseBots-audit/FOREVER-COMMANDER-PORT-SPEC.md` (P2 row in section 5; sections 4, 7 and 10, decisions D2 and D3); P1's "P2 needs"
+Spec: `FOREVER-COMMANDER-PORT-SPEC.md` (P2 row in section 5; sections 4, 7 and 10, decisions D2 and D3); P1's "P2 needs"
 (`CMD-P1-NOTES.md`). Branch `cmd/p2` from `tbf/main` (P1 merged there).
 
 ## What it is

@@ -3,7 +3,7 @@
 // each forwarding to the call the bot always made). The notes forever/docs/SLICE1-R4V-NOTES.md hold the two definitions side
 // by side and the list of places where the cores answer differently.
 //
-// T = the Turtle core ~/playerbots-references/penqle-tortoise-wow-modsys/src/game, F = the pinned ForeverCore src/server/game.
+// T = the Turtle core (`tortoise-wow`) src/game, F = the pinned ForeverCore src/server/game.
 #pragma once
 
 #include "Containers.h"   // Trinity::Containers::RandomShuffle

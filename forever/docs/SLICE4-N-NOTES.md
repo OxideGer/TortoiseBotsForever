@@ -20,7 +20,7 @@ $ git -C ~/ForeverCore rev-parse --short HEAD ; git -C ~/ForeverCore status --sh
 6517af0
 ?? src/modules/TortoiseBots          (the module link, the only allowed untracked entry)
 (empty diff stat)
-$ rsync -anci --delete --exclude .git --exclude src/modules/TortoiseBots ~/ForeverCore/ yulon-ubuntu2:forever-build/src-1/
+$ rsync -anci --delete --exclude .git --exclude src/modules/TortoiseBots ~/ForeverCore/ <build-host>:forever-build/src-1/
 (0 lines: the core copy every ForeverCore build in slot 1 compiles is byte-identical to ~/ForeverCore; build.sh and vm-census.sh make it with that same rsync, it has no .git)
 ```
 `FindGroupHumanInstance` is a `static` function of the CORE (`src/server/game/Maps/MapManager.cpp:214`, called at :266 and :379), part of the pinned commit's own tree (`git blame`: `^6517af0 Karrz1`, the fork's root commit), not a module function and not an edit of ours: nothing under `forever/` or `ai/` defines or calls it (`grep -rn FindGroupHumanInstance forever ai` is empty). The slice-4 spec only reads it (section 1: a commander outside the group stays out of `FindGroupHumanInstance` so the bots' group owns the instance); a reviewer who saw it in a diff saw the spec's text or the core file, not a change.

@@ -68,6 +68,7 @@ The switch `AiPlayerbot.AhBot.Enabled = 0` stops new work: existing listings sta
 | `.tb logout <character>` | Log a bot out. |
 | `.tb free <bot> on\|off` | Let a logged-in masterless bot play on its own, or make it stand still. |
 | `.tb group <bot> <leader>` / `.tb ungroup <bot>` | Put a bot in a group, or take it out. |
+| `.tb guildinvite <inviter> <target>` | The online inviter sends its guild's invite to the target, as `/ginvite` would (a test helper; a pool bot that accepts a real player's invite becomes a guild bot). |
 | `.tb master <bot\|party [leader]> <commander\|none>` | Bind a bot or a party to a commander. A run needs the party bound first. |
 | `.tb engine <bot> on\|off` | Turn the real bot engine on for one bot, or back to the spike's follow/assist behaviour. |
 
@@ -139,7 +140,7 @@ Decision capture is not a command: it starts with a run when `AiPlayerbot.Decisi
 | `.tb unported` | Every `not ported yet` feature and how many times the engine reached it. |
 | `.tb perf` | Reset and print the module's per-tick timings. |
 | `.tb spells <bot>`, `.tb spell <id>`, `.tb spellscan`, `.tb castlog <bot>`, `.tb castfail <bot>` | Spell book, spell data, cast log and cast failures. |
-| `.tb item <item id>`, `.tb itemscan`, `.tb gear <bot>`, `.tb equip <bot> <item id> [replace]`, `.tb additem <bot> <item id>`, `.tb removeitem <bot> <item id>`, `.tb unequip <bot> guid <guid>` | Item templates, bot gear and bags. |
+| `.tb item <item id>`, `.tb itemscan`, `.tb gear <bot>`, `.tb equip <bot> <item id> [replace]`, `.tb equip <bot> guid <guid>`, `.tb additem <bot> <item id>`, `.tb removeitem <bot> <item id>`, `.tb unequip <bot> guid <guid>` | Item templates, bot gear and bags. |
 | `.tb level <bot> <level>`, `.tb train <bot>`, `.tb mount <bot>`, `.tb hurt <bot> <damage>`, `.tb power <bot> <type> <amount>` | Test-kit state changes. |
 | `.tb onyxia <bot> observe <boss-guid>\|ground <boss-guid> <tank>\|status\|off` | The Onyxia ground/observer test kit. |
 | `.tb los <a> <b> [map=<id>]` | The server's own line of sight between two units, a unit and a position, or two positions, with the distance. Read-only; see [Line of Sight Query](../play/commands/los-query.md). |
@@ -154,4 +155,4 @@ See [Configuration](configuration.md) for the files and their install rules.
 
 ## Commands from the Turtle build that do not exist here
 
-`.bot pool ...`, `.bot ah ...`, `.ahbot ...`, `.bot camp ...`, `.bot command ...`, `.bot hire ...`, `.bot run ...` and `.bot trace ...` are not registered on ForeverCore. Use the `.tb` commands above; player commands are `.bot` and are listed by `.bot help`.
+`.bot pool ...`, `.bot ah ...`, `.ahbot ...`, `.bot camp ...`, `.bot command ...`, `.bot hire ...` and `.bot trace ...` are not registered on ForeverCore. Use the `.tb` commands above; player commands are `.bot` and are listed by `.bot help`.

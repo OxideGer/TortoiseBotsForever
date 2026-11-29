@@ -159,8 +159,8 @@ express as a value):
 
 ## Field table
 
-T = `~/playerbots-references/penqle-tortoise-wow-modsys/src/game/Spells/SpellEntry.h` (Tortoise core);
-F = `~/ForeverCore/src/server/game/Spells/SpellInfo.h` / `.cpp` at the pinned core.
+T = the Turtle core (`tortoise-wow`, <https://github.com/tortoise-wow/tortoise-wow>) `src/game/Spells/SpellEntry.h`;
+F = the pinned ForeverCore `src/server/game/Spells/SpellInfo.h` / `.cpp`.
 
 | old field (T line) | ForeverCore source | same meaning because |
 |---|---|---|

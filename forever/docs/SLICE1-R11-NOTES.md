@@ -43,7 +43,7 @@ On Turtle a bot of a real player follows its master through a map change by thes
 
 `Think` now asks `Map::PlayerCannotEnter(masterMap, bot)` (the check `Player::TeleportTo` makes, `Entities/Player/Player.cpp:1432`; `Maps/Map.cpp:1829-1875`) before the teleport, and passes `master->GetInstanceId()` for an instance. When the core refuses (or `TeleportTo` returns false): the bot stays where it is, its engine is taken down (live, with the engine running the follow action asked for a path to a point on another map at every tick: 395 `[BOT PATH BUG]` error lines a minute for two bots; with the engine down: 0), `BotMgr: <bot> cannot follow its master ...: <reason>` is logged once per (map, instance, reason), and `.tb where` prints `follow: blocked, the master is on map N (instance I) and the bot cannot go there: <reason>; asks again in S s or when the master changes map`. It asks again after 30 s (`FollowRetryMs`) or at once when the master is on another map or instance; it clears when the master is on the bot's map again. Test helper `.tb enter <character> <mapid>` prints the core's answer and the difficulty it used.
 
-## 6. Live evidence (VM `yulon-ubuntu2`, `~/forever-run`)
+## 6. Live evidence (VM `<build-host>`, `~/forever-run`)
 
 Boots: the shared server was in use by the other worker at several moments; I waited for a free window each time with a script that boots only after `forever-world` has been absent for 20 s and installed my binary first (`bin/worldserver` is my build as I leave; the other worker installs its own before its boots). All runs under gdb (`-batch`, bt on a fault). Characters as before: Tbbeta = master (bot session), Tbalpha and Tbgamma = engine warriors, party formed by `tb login <bot> Tbbeta`.
 

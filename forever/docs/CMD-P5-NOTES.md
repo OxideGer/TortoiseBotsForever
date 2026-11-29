@@ -1,6 +1,6 @@
 # Commander port, package P5: the fight debugger
 
-Spec: `~/TortoiseBots-audit/FOREVER-COMMANDER-PORT-SPEC.md` (P5 row in section 5; sections 6, 7 and 8; decisions D2 and D6). Branch `cmd/p5` from
+Spec: `FOREVER-COMMANDER-PORT-SPEC.md` (P5 row in section 5; sections 6, 7 and 8; decisions D2 and D6). Branch `cmd/p5` from
 `tbf/main` 6e8e0494a (core pin 25fc7ca; P1 and P2 merged). The fight tab reads the same v12 datagrams the Turtle dashboard does: nothing on the
 dashboard side was edited.
 
@@ -164,7 +164,7 @@ Install: run2 stopped, the four databases dumped first (`/mnt/forever/p5-dump/ru
 
 Config for the test: `AiPlayerbot.CombatMonitor = 1`, `AiPlayerbot.CombatTimeline = 1`, `TortoiseBots.Dashboard.Host = "172.22.0.1"` (the
 docker gateway: the world container reaches the dashboard's UDP listener on the host), `Dashboard.Runs = 1`, `RunSummaryDir =
-/home/pk/p5-dash-runs`; certs copied and `docker restart forever-bnet2`. The dashboard is this branch's Go daemon (`go build ./cmd/server`),
+$HOME/p5-dash-runs`; certs copied and `docker restart forever-bnet2`. The dashboard is this branch's Go daemon (`go build ./cmd/server`),
 run on the VM as `bin/tortoise-observability.p5 -core forever -dev-no-auth`, UDP `0.0.0.0:9195`, HTTP `127.0.0.1:8095`, DB `127.0.0.1:3317`.
 
 | Check | Result |

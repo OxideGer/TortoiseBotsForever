@@ -46,7 +46,7 @@ func TestTrackWalk2MatchesFixture(t *testing.T) {
 	if !s.ApplyCommanders(trackPayload(1, snap.UpdatedAt, snap.Commanders...)) {
 		t.Fatal("payload refused")
 	}
-	frames, names, tracked := s.TrackWindow("Glacienne", snap.UpdatedAt, snap.UpdatedAt)
+	frames, names, tracked := s.TrackWindow("Auralyn", snap.UpdatedAt, snap.UpdatedAt)
 	if len(frames) != 1 {
 		t.Fatalf("frames = %d, want 1", len(frames))
 	}
@@ -63,7 +63,7 @@ func TestTrackWalk2MatchesFixture(t *testing.T) {
 	if f.Step != 20 {
 		t.Fatalf("step = %d, want 20", f.Step)
 	}
-	got, err := json.Marshal(TrackJSON("Glacienne", frames, names, true))
+	got, err := json.Marshal(TrackJSON("Auralyn", frames, names, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,9 +286,9 @@ func TestTrackCopies(t *testing.T) {
 }
 
 func TestParseTrackWindow(t *testing.T) {
-	ok := url.Values{"commander": {"Glacienne"}, "from": {"1793210000"}, "to": {"1793211800"}}
+	ok := url.Values{"commander": {"Auralyn"}, "from": {"1793210000"}, "to": {"1793211800"}}
 	c, from, to, err := ParseTrackWindow(ok)
-	if err != nil || c != "Glacienne" || from != 1793210000 || to != 1793211800 {
+	if err != nil || c != "Auralyn" || from != 1793210000 || to != 1793211800 {
 		t.Fatalf("ok window = %q %d %d %v", c, from, to, err)
 	}
 	bad := []url.Values{
