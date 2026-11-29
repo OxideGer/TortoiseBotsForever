@@ -12,6 +12,7 @@
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
 #include "host/pool/TbPoolScheduler.h"
+#include "host/pool/TbPoolScatter.h"
 #include "host/pool/TbPoolSpawn.h"
 #include "host/cmd/TbCmdOrders.h"
 #include "host/cmd/TbPlace.h"
@@ -792,6 +793,8 @@ public:
             TortoiseBots::p11::EnsureHunterStarterAmmo(player);
             // Four bag slots (16-slot baseline), a hunter's matching quiver/pouch and the level's bag tier.
             TortoiseBots::poolbags::Sync(player, "login");
+            // A spawn of level 10+ moves once to a zone that fits its level, after every bit of the spawn kit is on.
+            TortoiseBots::poolspawn::ScatterFreshBot(player);
 #endif
         }
         TortoiseBots::cmd::NoteLogin(player);     // P2: a commander back inside the grace, or the last member of a stored binding

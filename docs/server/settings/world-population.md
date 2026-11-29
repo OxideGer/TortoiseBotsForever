@@ -205,6 +205,12 @@ The start level of a fresh pool bot, rolled uniformly on its first login.
 
 A bot is raised to the rolled level, never lowered, before its level-bound spells, talents and professions are synced. From then on it levels by playing. A bot that spawns below level 5 keeps the core's starter outfit for good; from level 5 it receives the one-time spawn kit of [`TortoiseBots.Pool.GearOnCreate`](../configuration.md#forevercore-module-keys-tortoisebotsconf) (default on). Every pool bot and hired companion also gets all four bag slots filled (16-slot plain bags as the baseline, a hunter's matching quiver or ammo pouch in one of them) and the level's bag tier, independent of the gear kit.
 
+### `AiPlayerbot.EnableRandomTeleports`
+Scatters a fresh pool bot of level 10 or more to a zone that fits its level.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
+
+On its first login, after the start level, the level-bound spells and the spawn kit are applied, a pool bot rolled at level 10 or above is moved once to a random generic role-play destination whose validated zone level is within five levels of its own. Capitals, isolated custom starting zones, enemy home zones, no-levelling zones and points inside a hostile guarded town are skipped; the destination must be on an overworld map with loaded terrain and navmesh and a ground or water height the point sits within. On any miss the bot stays at its race's start position and one log line says why. A relog never scatters it again, and a bot below level 10, a hired or owned bot, a grouped bot, a dead or ghost bot, a bot already being teleported and a pinned bot stay where they are.
+
 ## Gear
 
 ### `AiPlayerbot.AutoEquipUpgradeLoot`
@@ -381,7 +387,6 @@ The generated [key census](../config-keys.md) lists every advertised key and whe
 | `AiPlayerbot.RandomBotStallRelogMinutes` | There is no experience-stall relog. |
 | `AiPlayerbot.RandomBotMaxLevel` | The gear tables are capped by `RandomGearMaxLevel`. |
 | `AiPlayerbot.minEnchantingBotLevel` | Gear enchanting comes from the profession upkeep (`TortoiseBots.World.EnchantGear`), not from a seed roll. |
-| `AiPlayerbot.EnableRandomTeleports` | New pool characters are not scattered; they start at their race's start position. |
 | `AiPlayerbot.RandomBotEvenStartZones` | The pool's character composition decides race and start zone. |
 | `AiPlayerbot.RandomBotStartZoneWeights` | See `RandomBotEvenStartZones`. |
 | `AiPlayerbot.RandomBotFactionRatio` | Pool composition balances the factions. |
