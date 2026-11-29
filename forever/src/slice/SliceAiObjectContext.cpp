@@ -54,6 +54,7 @@
 #include "playerbot/strategy/actions/MoveToRpgTargetAction.h"
 #include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
 #include "playerbot/strategy/actions/MovementActions.h"
+#include "playerbot/strategy/actions/OutfitAction.h"
 #include "playerbot/strategy/actions/PoolGearTopUpAction.h"
 #include "playerbot/strategy/actions/PositionAction.h"
 #include "playerbot/strategy/actions/PullActions.h"
@@ -222,6 +223,7 @@
 #include "playerbot/strategy/values/NearestUnitsValue.h"
 #include "playerbot/strategy/values/NewPlayerNearbyValue.h"
 #include "playerbot/strategy/values/OperatorValues.h"
+#include "playerbot/strategy/values/OutfitListValue.h"
 #include "playerbot/strategy/values/PartyMemberToDispel.h"
 #include "playerbot/strategy/values/PartyMemberToHeal.h"
 #include "playerbot/strategy/values/PartyMemberToResurrect.h"
@@ -389,7 +391,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (146 of its keys)
+    // the registry of ActionContext (147 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -541,10 +543,11 @@ namespace slice
             creators["boss tactics avoid cast"] = [](PlayerbotAI* ai) { return new BossTacticsAvoidCastAction(ai); };
             creators["boss tactics stand"] = [](PlayerbotAI* ai) { return new BossTacticsStandAction(ai); };
             creators["raid consumable"] = [](PlayerbotAI* ai) { return new RaidConsumableAction(ai); };
+            creators["outfit"] = [](PlayerbotAI* ai) { return new OutfitAction(ai); };
         }
     };
 
-    // the registry of ChatActionContext (70 of its keys)
+    // the registry of ChatActionContext (72 of its keys)
     class SliceChatActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -620,6 +623,8 @@ namespace slice
             creators["set value"] = [](PlayerbotAI* ai) { return new SetValueAction(ai); };
             creators["repop"] = [](PlayerbotAI* ai) { return new RepopAction(ai); };
             creators["speak"] = [](PlayerbotAI* ai) { return new SpeakAction(ai); };
+            creators["destroy"] = [](PlayerbotAI* ai) { return new DestroyItemAction(ai); };
+            creators["reward"] = [](PlayerbotAI* ai) { return new QuestRewardAction(ai, "reward"); };
         }
     };
 
@@ -827,7 +832,7 @@ namespace slice
         }
     };
 
-    // the registry of ChatTriggerContext (72 of its keys)
+    // the registry of ChatTriggerContext (76 of its keys)
     class SliceChatTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -905,6 +910,10 @@ namespace slice
             creators["log"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "log"); };
             creators["set value"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "set value"); };
             creators["speak"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "speak"); };
+            creators["outfit"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "outfit"); };
+            creators["destroy"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "destroy"); };
+            creators["reward"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "reward"); };
+            creators["r"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "r"); };
         }
     };
 
@@ -927,7 +936,7 @@ namespace slice
         }
     };
 
-    // the registry of ValueContext (277 of its keys)
+    // the registry of ValueContext (278 of its keys)
     class SliceValueContext : public NamedObjectContext<UntypedValue>
     {
     public:
@@ -1210,11 +1219,12 @@ namespace slice
             creators["has enemy player targets"] = [](PlayerbotAI* ai) { return new HasEnemyPlayersValue(ai); };
             creators["enemy flag carrier"] = [](PlayerbotAI* ai) { return new FlagCarrierValue(ai, false, true); };
             creators["team flag carrier"] = [](PlayerbotAI* ai) { return new FlagCarrierValue(ai, true, true); };
+            creators["outfit list"] = [](PlayerbotAI* ai) { return new OutfitListValue(ai); };
         }
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 90, kActions = 231, kTriggers = 253, kValues = 277;
+    constexpr unsigned kStrategies = 90, kActions = 234, kTriggers = 257, kValues = 278;
 }
 }
 
