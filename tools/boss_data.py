@@ -53,7 +53,7 @@ detonate delay). Script paths are relative to the core checkout (--core-dir,
 default $TORTOISE_CORE_DIR or ~/tortoise-wow); a path starting `data/` is
 relative to this repository (its SQL migrations are not in the core). A
 knowledge-base citation is `kb:<file>#<heading-slug>` under --kb-dir (default
-$TURTLE_KB_DIR or ~/TortoiseBots-audit/turtle-kb).
+$TURTLE_KB_DIR or $HOME/turtle-kb).
 
 `ok` reasons are a closed list (see data/boss/README.md): tank, heal, phase,
 script, and the DB-verified nokick/nodispel/nopurge, which are only valid on
@@ -115,7 +115,7 @@ DEFAULT_RAIDS = ROOT / "data" / "boss" / "raids.csv"
 DEFAULT_CODE_ANSWERS = ROOT / "data" / "boss" / "code_answers.csv"
 DEFAULT_CORE = Path(os.environ.get("TORTOISE_CORE_DIR", Path.home() / "tortoise-wow"))
 DEFAULT_KB = Path(
-    os.environ.get("TURTLE_KB_DIR", Path.home() / "TortoiseBots-audit" / "turtle-kb")
+    os.environ.get("TURTLE_KB_DIR", Path.home() / "turtle-kb")
 )
 
 CSV_COLUMNS = ["map", "boss", "row", "key", "a", "b", "c", "d", "source"]

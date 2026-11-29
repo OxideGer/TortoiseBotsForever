@@ -12,8 +12,10 @@ is mapped only when ForeverCore has the same name with TEXT_EMOTE_ and the same 
 import json, os, re, subprocess, sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-T_ENUM = os.path.expanduser("~/playerbots-references/penqle-tortoise-wow-modsys/src/game/SharedDefines.h")
-F_ENUM = os.path.expanduser("~/ForeverCore/src/server/game/Miscellaneous/SharedDefines.h")
+T_ENUM = os.path.join(os.environ.get("TORTOISE_CORE_DIR", os.path.expanduser("~/tortoise-wow")),
+                      "src/game/SharedDefines.h")
+F_ENUM = os.path.join(os.environ.get("FOREVER_CORE_DIR", os.path.expanduser("~/ForeverCore")),
+                      "src/server/game/Miscellaneous/SharedDefines.h")
 ALREADY = {"TEXTEMOTE_CHEER", "TEXTEMOTE_NOD", "TEXTEMOTE_NO", "TEXTEMOTE_OPENFIRE"}   # TbLootActionHelpers.h / TbCoreNames.h
 
 # Other names, each verified by hand: same meaning, same number in both cores (the table with file:line is in

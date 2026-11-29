@@ -5,7 +5,7 @@ Package R4A of the four parallel R4 packages. List: `forever/SLICE1-R4A.txt` (33
 (Turtle, each helper forwards to the call the bot always made). Branch `slice1/r4a`, build slot 3.
 Measure: `FOREVER_SLOT=3 FOREVER_CENSUS_LIST=forever/SLICE1-R4A.txt forever/tools/vm-census.sh "" 14`.
 
-T = the Turtle core `~/playerbots-references/penqle-tortoise-wow-modsys/src/game`, F = the pinned ForeverCore `~/ForeverCore/src/server/game`
+T = the Turtle core (`tortoise-wow`) `src/game`, F = the pinned ForeverCore `src/server/game`
 (unless the path says `common/` or `shared/`).
 
 ## Numbers
@@ -169,7 +169,7 @@ Code tree `5e9ab8b37` (later commits: notes, comment line references, wiring-tes
 | Gate | Command | Result |
 |---|---|---|
 | Slice census (final) | `FOREVER_SLOT=3 FOREVER_CENSUS_LIST=forever/SLICE1-R4A.txt forever/tools/vm-census.sh "" 14` | `files 33 compile clean 1 with errors 32 error places 159 (in 17 files)`; 128 of them in files this package owns (baseline 504 in 24 files, 473 owned) |
-| ForeverCore module, slice option off | `ssh yulon-ubuntu2 'FOREVER_SLOT=3 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` (4 s: the module target had nothing to rebuild; the census, which compiles every file through the same pre-include, is the real compile check) |
+| ForeverCore module, slice option off | `ssh <build-host> 'FOREVER_SLOT=3 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` (4 s: the module target had nothing to rebuild; the census, which compiles every file through the same pre-include, is the real compile check) |
 | Turtle build | `vm-build ~/wt-slice-r4a --wait` at `5e9ab8b37` | `MAKE_RC=0`, `QUEUE_RC=0`, `QUEUE_RUN_SECONDS=2547`, job rc=0 |
 | Turtle unit tests | `vm-test tb ~/wt-slice-r4a` (tree at `53f4ef738` minus one comment) | `ALL TORTOISEBOTS CHECKS PASSED CLEANLY`, `VM-TEST-END rc=0 seconds=1104` |
 

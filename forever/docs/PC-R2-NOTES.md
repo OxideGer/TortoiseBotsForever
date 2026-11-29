@@ -1,6 +1,6 @@
 # Player commands, round R2: `add`, `logout`, `follow`, `stay`, `attack`, `flee`, owned login
 
-Spec: `~/TortoiseBots-audit/PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R2 of section 6. Branch `feat/player-commands-r2`
+Spec: `PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R2 of section 6. Branch `feat/player-commands-r2`
 from `tbf/main` (R1 merged as PR #195). No pin move; no ForeverCore core change.
 
 ## What the round adds

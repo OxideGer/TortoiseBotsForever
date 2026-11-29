@@ -48,13 +48,13 @@ The slice-4 trainer file (`2026_11_19_00_warrior_trainer_spells.sql`) was remove
 | `characters/2026_11_27_02_tb_guild_order_giver_withdraw.sql` | the order's `giver_can_withdraw` column: whether the giver held the guild withdraw-gold rank right when the order was created, so guild bank gold funds only orders its giver may spend; existing rows default to `0` (own gold only), idempotent (the ALTER runs only when the column is missing) | 0 (column only) |
 
 
-## Applying one file BY HAND on the build VM's test server (a server without the `updates_include` row) (`~/forever-run`, containers `forever-db`)
+## Applying one file BY HAND on the build VM's test server (a server without the `updates_include` row) (`$HOME/forever-run`, the database container)
 
 ```
-docker exec -i forever-db mysql -utrinity -p"$(cat ~/forever-run/.db_pass)" world < forever/sql/world/2026_11_20_02_tortoisebots_plan_ragefire_chasm.sql
+docker exec -i forever-db mysql -utrinity -p"$(cat $HOME/forever-run/.db_pass)" world < forever/sql/world/2026_11_20_02_tortoisebots_plan_ragefire_chasm.sql
 ```
 
-(Run on the build VM, from the module folder. The user `trinity` and the password in `~/forever-run/.db_pass` are the ones `~/forever-run/setup.sh` writes into `WorldDatabaseInfo` (`forever-db;3306;trinity;<password>;world`): use the file, never type or print the password. The command above names the Ragefire Chasm plan; any file of the table goes the same way.)
+(Run on the build VM, from the module folder. The user `trinity` and the password in `$HOME/forever-run/.db_pass` are the ones `$HOME/forever-run/setup.sh` writes into `WorldDatabaseInfo` (`forever-db;3306;trinity;<password>;world`): use the file, never type or print the password. The command above names the Ragefire Chasm plan; any file of the table goes the same way.)
 Then restart the worldserver where the table is read at start (the trainer table, the plan loader) and check the rows (`.tb plan ragefire_chasm check <bot>`, `.tb train <bot>`).
 No file here names its database (no `` `world`. `` prefix): the updater connects to the database of the folder it reads, and a file can be piped into a client already connected to the server's MySQL.
 

@@ -6,7 +6,7 @@ what decides what, why, and what has to be checked live.
 
 * Corpus: TortoiseBots on ForeverCore d02645dd21, module only — **no core change** (the ping is read through `ServerScript::OnPacketReceive`, the chat
   form through `PlayerScript::OnChat`/`OnChatSent`; nothing in `src/` of the core was touched).
-* Source: issue #15 (`~/TortoiseBots-audit/notes/issue15.md`, ForeverCore parity analysis, 2026-11-18). The original Turtle `dev` has no `place`/`fallback`
+* Source: issue #15 (`notes/issue15.md`, ForeverCore parity analysis, 2026-11-18). The original Turtle `dev` has no `place`/`fallback`
   command of its own, so nothing was harvested from a donor tree; the built-on parts are the module's own: `.tb cmd` (P3), the order queue (`come`,
   `follow`), the stay/formation machinery and the `run` judge's ground/path helpers.
 

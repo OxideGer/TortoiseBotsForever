@@ -1,6 +1,6 @@
 "use strict";
 // Run by commandersjs_test.go under node: the Fight debugger's pure logic (web/static/js/fightdebug.js).
-// The fixture is walk 2 (Onyxia's Lair, commander Glacienne), newest fight first like GET /api/v1/combat/fights.
+// The fixture is walk 2 (Onyxia's Lair, commander Auralyn), newest fight first like GET /api/v1/combat/fights.
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -9,7 +9,7 @@ const F = require(path.resolve(process.argv[2]));
 const fights = JSON.parse(fs.readFileSync(path.join(__dirname, "testdata", "walk2-fights.json"), "utf8"));
 const byId = (id) => fights.find((f) => f.id === id);
 const detail = (id, warnings) => ({ fight: byId(id), warnings: warnings || [] });
-const LAYOUT = { mt: "Ragemeister", ot: ["Brun", "Irelanthe"] };
+const LAYOUT = { mt: "Brandr", ot: ["Brun", "Irelanthe"] };
 
 // ---- exports and small helpers -------------------------------------------------------------------------------------
 assert.deepStrictEqual(F.DEBUFF_CHECKS.map((d) => d.key), ["faerie_fire", "coe", "expose_armor"]);
@@ -28,7 +28,7 @@ assert.strictEqual(F.spellCount({ spells: [{ n: "Taunt", c: 2 }, { n: "Growl", c
 assert.strictEqual(F.spellCount(null, "Taunt"), 0);
 
 // ---- main tank and off-tanks: the layout, else the fight's own tanks -----------------------------------------------
-assert.strictEqual(F.mainTank(byId("5-4"), LAYOUT).name, "Ragemeister");
+assert.strictEqual(F.mainTank(byId("5-4"), LAYOUT).name, "Brandr");
 assert.deepStrictEqual(F.offTanks(byId("5-4"), LAYOUT).map((b) => b.name), ["Brun", "Irelanthe"]);
 const noLayoutFight = {
   bots: [
@@ -63,7 +63,7 @@ assert.strictEqual(one("mt_sunder").title, "Main tank Sunder rate");
 assert.strictEqual(one("mt_sunder").num, "2.0/10 s");
 assert.strictEqual(one("mt_sunder").lvl, "ok");
 assert.strictEqual(one("mt_sunder").ev,
-  "Ragemeister cast Sunder Armor 8× in 39 s (Shield Slam 4×). Under 0.8 per 10 s the stack never reaches 5.");
+  "Brandr cast Sunder Armor 8× in 39 s (Shield Slam 4×). Under 0.8 per 10 s the stack never reaches 5.");
 
 assert.strictEqual(one("tank_death").title, "Tank died: Irelanthe (2×)");
 assert.strictEqual(one("tank_death").num, 2);
@@ -221,7 +221,7 @@ assert.strictEqual(F.timeline({ dur_ms: 10000, log: [{ k: "cast", t: 1000, e: 5,
 
 // ---- role tables ----------------------------------------------------------------------------------------------------
 const rt = F.roleTables(byId("5-4"), LAYOUT);
-assert.deepStrictEqual(rt.tanks.map((r) => r.name), ["Ragemeister", "Brun", "Irelanthe"]);
+assert.deepStrictEqual(rt.tanks.map((r) => r.name), ["Brandr", "Brun", "Irelanthe"]);
 assert.strictEqual(rt.tanks[0].main, true);
 assert.strictEqual(rt.tanks[1].main, false);
 assert.strictEqual(rt.tanks[0].sunder, 8);
@@ -299,8 +299,8 @@ assert.strictEqual(F.runRoleTables({ bots: [
 ] }, null).tanks[0].name, "TB");
 
 // ---- one bot --------------------------------------------------------------------------------------------------------
-const bp = F.botPanel(byId("5-4"), "Ragemeister");
-assert.strictEqual(bp.name, "Ragemeister");
+const bp = F.botPanel(byId("5-4"), "Brandr");
+assert.strictEqual(bp.name, "Brandr");
 assert.strictEqual(bp.cls, "warrior");
 assert.strictEqual(bp.sub, 0);
 assert.strictEqual(bp.casts, 16);

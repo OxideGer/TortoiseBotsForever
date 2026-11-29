@@ -9,7 +9,7 @@ const R = require(path.resolve(process.argv[2]));
 const bot = (guid, x, y, hp, alive, map) => [guid, x, y, hp === undefined ? 100 : hp, alive === undefined ? 1 : alive, map === undefined ? 249 : map];
 
 const synthetic = {
-  commander: "Glacienne",
+  commander: "Auralyn",
   frames: [
     { t: 100, map: 249, step: 20, fight: false, bots: [bot(813, 0, 0, 100), bot(814, 0, 0, 100), bot(901, 1, 1, 100)], mobs: [{ id: "m1", e: 7, x: 5, y: 5, hp: 100, v: 813 }] },
     { t: 102, map: 249, step: 20, fight: true, bots: [bot(813, 10, 0, 50), bot(814, 200, 0, 100), bot(900, 3, 3, 100)], mobs: [{ id: "m1", e: 7, x: 6, y: 5, hp: 80, v: 814 }] },

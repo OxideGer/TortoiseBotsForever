@@ -161,8 +161,8 @@ the second meaningless, but neither occurs.
 
 ## The mirror: field -> core source
 
-T = `~/playerbots-references/penqle-tortoise-wow-modsys/src/game/Objects/ItemPrototype.h` (Tortoise core);
-F = `~/ForeverCore/src/server/game/Entities/Item/ItemTemplate.h` (+ `Item.cpp`, `DB2Structure.h`) at the pinned core.
+T = the Turtle core (`tortoise-wow`, <https://github.com/tortoise-wow/tortoise-wow>) `src/game/Objects/ItemPrototype.h`;
+F = the pinned ForeverCore `src/server/game/Entities/Item/ItemTemplate.h` (+ `Item.cpp`, `DB2Structure.h`).
 
 | old field (T line) | ForeverCore source | same meaning because |
 |---|---|---|

@@ -15,7 +15,7 @@ func TestCommandersCarriesUnixLast(t *testing.T) {
 	clock := &fakeClock{t: t0}
 	s := open(t, Config{Dir: t.TempDir(), Now: clock.Now})
 	start := t0.Unix() - 60
-	deliver(t, s, clock, Item{Session: 1, Fight: mkFight("f1", "Glacienne", start), At: clock.Now()})
+	deliver(t, s, clock, Item{Session: 1, Fight: mkFight("f1", "Auralyn", start), At: clock.Now()})
 
 	got := s.Commanders()
 	if len(got) != 1 || got[0].Last != start {

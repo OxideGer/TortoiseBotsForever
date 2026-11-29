@@ -53,7 +53,7 @@ func TestShutdownFlushesQueuedFight(t *testing.T) {
 	go func() { done <- serve(ctx, server, ln, listener, fights) }()
 
 	start := time.Now().Unix() - 60
-	fight := combat.Fight{ID: "f1", Commander: "Glacienne", Group: 1, Map: 249, Kind: "commander", Start: start, DurMS: 60000, Outcome: "kill"}
+	fight := combat.Fight{ID: "f1", Commander: "Auralyn", Group: 1, Map: 249, Kind: "commander", Start: start, DurMS: 60000, Outcome: "kill"}
 	if !fights.Enqueue(history.Item{Session: 3, Fight: fight, At: time.Now()}) {
 		t.Fatal("Enqueue refused the fight")
 	}
@@ -68,7 +68,7 @@ func TestShutdownFlushesQueuedFight(t *testing.T) {
 	}
 
 	day := time.Unix(start, 0).UTC().Format("2006-01-02")
-	data, err := os.ReadFile(filepath.Join(dir, history.DirName("Glacienne"), day+".jsonl"))
+	data, err := os.ReadFile(filepath.Join(dir, history.DirName("Auralyn"), day+".jsonl"))
 	if err != nil {
 		t.Fatalf("the queued fight was not flushed: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestShutdownFlushesQueuedFight(t *testing.T) {
 	if err := json.Unmarshal(data, &stored); err != nil {
 		t.Fatalf("stored line: %v", err)
 	}
-	if stored.Key != combat.Key("Glacienne", 3, "f1") || stored.Fight.ID != "f1" {
+	if stored.Key != combat.Key("Auralyn", 3, "f1") || stored.Fight.ID != "f1" {
 		t.Fatalf("stored line = %+v", stored)
 	}
 	if fights.Enqueue(history.Item{Session: 3, Fight: fight, At: time.Now()}) {

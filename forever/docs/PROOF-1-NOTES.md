@@ -1,6 +1,6 @@
 # PROOF-1 notes: the GM observer and the run's self-recover
 
-Spec: `~/TortoiseBots-audit/specs/SPEC-TortoiseBotsForever-proof-1.md` (RFC milestone proof, problems 1 and 2). Branch `run/proof-1`, based on `tbf/dev`
+Spec: `specs/SPEC-TortoiseBotsForever-proof-1.md` (RFC milestone proof, problems 1 and 2). Branch `run/proof-1`, based on `tbf/dev`
 (016bf53a2) with `tbf/run/wc-r9` merged in (clean; brings the healer gate and the walk back that pulls respawned packs, which the self-recover reuses).
 
 ## Part A: a GM observer may start/pause/resume/stop a `.tb run`

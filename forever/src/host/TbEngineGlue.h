@@ -3,7 +3,7 @@
 //
 // Included from forever-compat-shim.h after the R3 files, so `WorldLocation` still means the core's class in here.
 // Same names and signatures as the Turtle file; there each one forwards to the call the bot always made.
-// T = the Turtle core (~/playerbots-references/penqle-tortoise-wow-modsys/src), F = the pinned ForeverCore (~/ForeverCore/src).
+// T = the Turtle core (`tortoise-wow` src), F = the pinned ForeverCore (`src`).
 #pragma once
 
 #include "ReputationMgr.h"   // the reputation manager is only forward-declared by the pre-included set

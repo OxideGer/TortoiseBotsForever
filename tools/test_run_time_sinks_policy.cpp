@@ -1,5 +1,5 @@
 // Standalone check for the run leader's time-sink fixes of 2026-10-23 (runtime/DungeonRunPolicy.h; the evidence is
-// TortoiseBots-audit WASTED-TIME-2026-10-23.md sinks 2, 3 and 5 and RUN-LESSONS r26/r27 gnomeregan slot 4):
+// WASTED-TIME-2026-10-23.md sinks 2, 3 and 5 and RUN-LESSONS r26/r27 gnomeregan slot 4):
 //   (A) the walk back after a wipe or a resume: never before the run's start step, a straight target out of every
 //       live pack's reach, a target moved back when the straight path passes an uncleared pack, and the replay
 //       leaving out a stretch of the route that comes back by the point just reached;

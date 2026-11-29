@@ -222,7 +222,7 @@ func TestCommandersCarryUnitInfo(t *testing.T) {
 // The run leader's run rides in the binding; a binding without one has none.
 func TestCommandersCarryTheRun(t *testing.T) {
 	raw := `{"v":9,"session":3,"seq":1,"ts":50,"type":"COMMANDERS","commanders":[
-{"commander":"Glacienne","online":true,"group":1,"lead":"W","bots":[],"orders":[],"run":{"plan":"uldaman","state":"paused","step":78,"steps":205,"leg":"ancient_stone_keeper","kind":"pull","phase":"rest","note":"a unit survived 3 pulls","changed":40}},
+{"commander":"Auralyn","online":true,"group":1,"lead":"W","bots":[],"orders":[],"run":{"plan":"uldaman","state":"paused","step":78,"steps":205,"leg":"ancient_stone_keeper","kind":"pull","phase":"rest","note":"a unit survived 3 pulls","changed":40}},
 {"commander":"Other","online":true,"group":2,"lead":"X","bots":[],"orders":[]}]}`
 	var p model.CommandersPayload
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
@@ -328,8 +328,8 @@ func TestCommandersCarryRaidNotes(t *testing.T) {
 // current step label; the dashboard would drop both without the model fields, so they must survive the store and reach the view.
 func TestCommandersCarryLayoutAndLabel(t *testing.T) {
 	raw := `{"v":9,"session":3,"seq":1,"ts":50,"type":"COMMANDERS","commanders":[
-{"commander":"Gbraid","online":true,"group":1,"lead":"Ragemeister","bots":[{"name":"Ragemeister","guid":1,"lead":true,"sub":0}],"orders":[],
- "layout":{"mt":"Ragemeister","ot":["Irelanthe","Brun"],"th":[{"h":"Sera","t":"Ragemeister"}],"rh":["Prayer"]},
+{"commander":"Gbraid","online":true,"group":1,"lead":"Brandr","bots":[{"name":"Brandr","guid":1,"lead":true,"sub":0}],"orders":[],
+ "layout":{"mt":"Brandr","ot":["Irelanthe","Brun"],"th":[{"h":"Sera","t":"Brandr"}],"rh":["Prayer"]},
  "run":{"plan":"onyxias_lair","state":"running","step":28,"steps":40,"leg":"onyxia","kind":"move","phase":"walk","label":"boss stand outside her wake radius",
   "plan_steps":[{"i":28,"k":"move","x":-80,"y":-211.4,"c":"boss stand outside her wake radius"}]}},
 {"commander":"P","online":true,"group":2,"lead":"S","bots":[{"name":"Solo","alive":true}],"orders":[]}]}`
@@ -341,9 +341,9 @@ func TestCommandersCarryLayoutAndLabel(t *testing.T) {
 	s.ApplyCommanders(&p)
 	v := s.Commanders().Commanders
 	raid := v[0]
-	if raid.Layout == nil || raid.Layout.MainTank != "Ragemeister" || len(raid.Layout.OffTanks) != 2 ||
+	if raid.Layout == nil || raid.Layout.MainTank != "Brandr" || len(raid.Layout.OffTanks) != 2 ||
 		len(raid.Layout.TankHealers) != 1 || raid.Layout.TankHealers[0].Healer != "Sera" ||
-		raid.Layout.TankHealers[0].Tank != "Ragemeister" || len(raid.Layout.RaidHealers) != 1 {
+		raid.Layout.TankHealers[0].Tank != "Brandr" || len(raid.Layout.RaidHealers) != 1 {
 		t.Fatalf("layout lost: %+v", raid.Layout)
 	}
 	if raid.Run == nil || raid.Run.Label != "boss stand outside her wake radius" || len(raid.Run.PlanSteps) != 1 ||
@@ -351,8 +351,8 @@ func TestCommandersCarryLayoutAndLabel(t *testing.T) {
 		t.Fatalf("run label lost: %+v", raid.Run)
 	}
 	out, _ := json.Marshal(raid)
-	if !strings.Contains(string(out), `"layout":{"mt":"Ragemeister","ot":["Irelanthe","Brun"]`) ||
-		!strings.Contains(string(out), `"th":[{"h":"Sera","t":"Ragemeister"}]`) ||
+	if !strings.Contains(string(out), `"layout":{"mt":"Brandr","ot":["Irelanthe","Brun"]`) ||
+		!strings.Contains(string(out), `"th":[{"h":"Sera","t":"Brandr"}]`) ||
 		!strings.Contains(string(out), `"label":"boss stand outside her wake radius"`) {
 		t.Fatalf("layout or label not in the view: %s", out)
 	}
@@ -474,7 +474,7 @@ func TestCommandersTrailDeathAndRelease(t *testing.T) {
 // the fight as it happens; a binding outside a fight carries none, and an older module sends none at all.
 func TestCommandersCarryLiveCombat(t *testing.T) {
 	raw := `{"v":12,"session":3,"seq":1,"ts":50,"type":"COMMANDERS","commanders":[
-{"commander":"Glacienne","online":true,"group":1,"lead":"Ragemeister","bots":[],"orders":[],
+{"commander":"Auralyn","online":true,"group":1,"lead":"Brandr","bots":[],"orders":[],
  "combat":{"win_s":10,"fight_ms":23000,"bots":[{"g":814,"dps":120,"hps":0,"c":3,"ls":"Maul"}]}},
 {"commander":"Other","online":true,"group":2,"lead":"X","bots":[],"orders":[]}]}`
 	var p model.CommandersPayload

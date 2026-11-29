@@ -1,6 +1,6 @@
 # Player commands, round R5: chat grammar B (small legacy action files)
 
-Spec: `~/TortoiseBots-audit/PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R5 of section 6. Branch `feat/player-commands-r5`,
+Spec: `PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R5 of section 6. Branch `feat/player-commands-r5`,
 stacked on `feat/player-commands-r4` (draft PR #204), which is stacked on R2 (PR #197). No pin move, no ForeverCore core change.
 
 ## What the round adds

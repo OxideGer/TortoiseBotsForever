@@ -1,6 +1,6 @@
 # REVFIX-PORT-1: review-fix round on the merged run glue (branch fix/run-review-1)
 
-Input: the Gemini review of `55dff9543..tbf/main` (`~/TortoiseBots-audit/reviews/gemini-port-merged.md`). Every finding was read against the code first.
+Input: the Gemini review of `55dff9543..tbf/main` (`reviews/gemini-port-merged.md`). Every finding was read against the code first.
 Tests: `forever/tools/test_run_revfix1_wiring.py` (8 cases; 7 of them fail on the commit before the fixes) and a new block in `forever/tools/test_run_orders.cpp`.
 
 | # | Verdict | Where | Fix |
