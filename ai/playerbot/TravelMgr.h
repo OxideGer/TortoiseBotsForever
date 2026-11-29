@@ -159,7 +159,7 @@ namespace ai
 		uint32 GetExpireDelay() { return expireDelay; }
 		uint32 GetCooldownDelay() { return cooldownDelay; }
 
-		virtual bool IsIn(const WorldPosition& pos, float radius = 0) const { return OnMap(pos) && DistanceTo(pos) <= (radius ? radius : radiusMin); }
+		using WorldWpSquare::IsIn;
 		float DistanceTo(const WorldPosition& pos) const { return sqrt(sqDistance(pos)); }
 
 		float GetRadiusMin() { return radiusMin; }
