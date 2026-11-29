@@ -289,7 +289,7 @@ void ExpectKeys(Value const& value, std::initializer_list<char const*> keys, std
 PosRef SampleRef()
 {
     PosRef ref;
-    ref.commander = "Glacienne";
+    ref.commander = "Auralyn";
     ref.commanderGuid = 12;
     ref.combat = true;
 
@@ -402,7 +402,7 @@ void TestWireContract()
 void TestEmptyLists()
 {
     PosRef ref;
-    ref.commander = "Glacienne";
+    ref.commander = "Auralyn";
     std::string const json = BuildPosPayload(12, 1, 2, 3, 4, ref);
     Value const root = Parser(json).Parse();
     Value const* const bots = Field(root, "bots");

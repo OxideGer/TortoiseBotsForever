@@ -65,8 +65,10 @@ sibling tier.
 
 ## Sources & licences
 
-- BestInSlotClassic data: GPLv2, (c) Warkdev + class-Discord authors; see
-  `sources/bisclassic/LICENSE.txt`. Facts (rankings) parsed into JSON.
+- BestInSlotClassic data: GPL-2.0 (the licence file states version 2 with no "or any later version" clause),
+  (c) Warkdev + class-Discord authors; see `sources/bisclassic/LICENSE.txt`. Facts (rankings) parsed into JSON. The
+  donor entry and the open question are in [`NOTICE.md`](../../NOTICE.md) and
+  [`docs/developers/licensing-audit.md`](../../docs/developers/licensing-audit.md).
 - wowisclassic.com pages: cross-check snapshot (item/enchant ids per slot);
   not vendored, generated locally by `scrape.py`.
 - Turtle WoW class gear sheets (community theorycraft, "Created by Ash of

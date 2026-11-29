@@ -1,7 +1,7 @@
 # Slice 5, package P5 (plan loader port) and round R0: notes
 
 Worker: S5 R0 + P5, branch `run/p5` (off port/forever, slices 1-3 merged), build slot 3 (`FOREVER_SLOT=3`), 2026-11-19.
-Spec: `~/TortoiseBots-audit/FOREVER-RUN-S5S6-SPEC.md` section 4.2 and the rounds table. Facts list (R0): `RUN-S5-FACTS-RFC.md`.
+Spec: `FOREVER-RUN-S5S6-SPEC.md` section 4.2 and the rounds table. Facts list (R0): `RUN-S5-FACTS-RFC.md`.
 
 ## 1. R0
 

@@ -245,7 +245,7 @@ Classified by the file:line ranges the four notes name and by the message; the "
 | Census, merged tree, before any dedupe edit | `FOREVER_CENSUS_LIST=forever/SLICE1.txt forever/tools/vm-census.sh "" 14` | `compile clean 0, error places 493 (in 33 files)`: every file fails on the redefinitions of the four compat headers |
 | Census, after the dedupe | same | `files 127  compile clean 4  with errors 123  error places 466 (in 30 files)` |
 | Census, final (NEEDS satisfied, items 11 and 14) | same | `files 127  compile clean 4  with errors 123  error places 460 (in 27 files)` |
-| ForeverCore module, slice option off | `ssh yulon-ubuntu2 '~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` |
+| ForeverCore module, slice option off | `ssh <build-host> '~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` |
 | Turtle build | `vm-build ~/wt-slice-integ --wait` at `1bf8246bf` (code identical to `ec4018173`; later commits are notes only) | `COMPILE_SECONDS=2078 CMAKE_RC=0 MAKE_RC=0`, `QUEUE_RC=0 QUEUE_RUN_SECONDS=2082`, job rc=0 |
 | Turtle unit tests | `vm-test tb ~/wt-slice-integ` at `1bf8246bf` | `ALL TORTOISEBOTS CHECKS PASSED CLEANLY`, `VM-TEST-END rc=0 seconds=847` |
 

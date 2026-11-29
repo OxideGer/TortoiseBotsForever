@@ -1,10 +1,10 @@
 # ForeverCore port, slice 1, round R4V: the values (58 files, `strategy/values/`)
 
 Package R4V owns the 58 `.cpp` files of `forever/SLICE1-R4V.txt`, the headers beside them, `forever/src/compat/TbCompat_V.h` and its
-Turtle twin `ai/cmangos-compat-r4v.h`. T = the Turtle core (`~/playerbots-references/penqle-tortoise-wow-modsys/src/game`; the
+Turtle twin `ai/cmangos-compat-r4v.h`. T = the Turtle core (`tortoise-wow` `src/game`; the
 copy there is older than the build image, so a few Turtle members cited below, for example `Group::GetTargetIcon`,
 `DynamicObject::IsAffecting`, `Player::GetHomeBindLocation`, are only known from the bot's own calls), F = the pinned ForeverCore
-(`~/ForeverCore/src/server/game`).
+(`src/server/game`).
 
 ## Numbers
 
@@ -190,7 +190,7 @@ the same of `PathFinder`), `HomeBindLocationCompat` (`TravelMgr.cpp:40`, `Unstuc
 | Gate | Command | Result |
 |---|---|---|
 | Census, this package | `FOREVER_SLOT=2 FOREVER_CENSUS_LIST=forever/SLICE1-R4V.txt forever/tools/vm-census.sh "" 14` | `files 58 ... error places 35 (in 11 files)`; in files R4V owns 5 (baseline 220) |
-| ForeverCore module, slice option off | `ssh yulon-ubuntu2 'FOREVER_SLOT=2 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` |
+| ForeverCore module, slice option off | `ssh <build-host> 'FOREVER_SLOT=2 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` |
 | Turtle build | `vm-build ~/wt-slice-r4v --wait` at `2ab6fa372` | `COMPILE_SECONDS=2521 CMAKE_RC=0 MAKE_RC=0`, `QUEUE_RC=0`. A first run at `4a8d3c5c2` failed: the path helpers named `PathFinder` in a header that not every file includes; `cmangos-compat-r4v.h` now includes `Maps/PathFinder.h` |
 | Turtle unit tests | `vm-test tb ~/wt-slice-r4v` at `07c8b7893` | `RESULT: PASS rc=0 vm_duration=1389s`. The one later commit (`2ab6fa372`) adds an include to the Turtle compat header; the four wiring tests that read that header were re-run on the laptop and pass |
 

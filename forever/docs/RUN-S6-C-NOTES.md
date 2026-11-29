@@ -1,7 +1,7 @@
 # Slice S6, package C6 (the run tick and `.tb run`): the tank bot leads a dungeon run by itself
 
 Branch `run/c6` (worktree `~/wt-run-c6`), the DEFAULT build slot (no `FOREVER_SLOT`), on `run/f6` (slices 1-4 + S5's halves + F6's facts). Core read only at the pin 6517af05 (zero core changes). No server was started and no SQL was applied: the proof is the builds, the census, the generator checks and two standalone tests.
-Spec: `~/TortoiseBots-audit/FOREVER-RUN-S5S6-SPEC.md` 5.1-5.4 (C6's row), D1 and D3; common brief `RUN-S6-COMMON.md`; F6's "Needs from C6" (`RUN-S6-F-NOTES.md` section 8) is implemented item by item (section 3).
+Spec: `FOREVER-RUN-S5S6-SPEC.md` 5.1-5.4 (C6's row), D1 and D3; common brief `RUN-S6-COMMON.md`; F6's "Needs from C6" (`RUN-S6-F-NOTES.md` section 8) is implemented item by item (section 3).
 
 ## 1. Files
 

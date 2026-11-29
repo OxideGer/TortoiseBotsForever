@@ -229,7 +229,7 @@ class Audit:
         import pathlib
         out = {}
         base = pathlib.Path(
-            "/mnt/pny-ssd/Tortoise WoW Projects/tortoise-wow/"
+            os.environ.get("TORTOISE_CORE_DIR", pathlib.Path.home() / "tortoise-wow"),
             "src/scripts/dungeons")
         if not base.is_dir():
             return out

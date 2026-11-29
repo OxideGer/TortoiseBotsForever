@@ -1,6 +1,6 @@
 #pragma once
 
-// Player-led (hybrid) dungeon runs (owner 2026-10-23, ~/TortoiseBots-audit/PLAYER-LED-HYBRID-DESIGN-2026-10-23.md):
+// Player-led (hybrid) dungeon runs (owner 2026-10-23; design notes: PLAYER-LED-HYBRID-DESIGN-2026-10-23.md):
 // a real player leads his own party of bots (and up to three other players) and walks wherever he wants; the run
 // leader (runtime/DungeonRunPolicy.h) follows where he stands and does the pulls, raid marks, crowd control, boss
 // tactics, rests and revives. Started with `.bot run start [plan] player [tank <Bot>]`, behind

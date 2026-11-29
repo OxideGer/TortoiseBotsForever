@@ -1,6 +1,6 @@
 "use strict";
 // Run by commandersjs_test.go under node: the aggro lanes of a fight (web/static/js/aggrolanes.js).
-// The fixture is walk 2 (Onyxia's Lair, commander Glacienne), the same track the replay reads.
+// The fixture is walk 2 (Onyxia's Lair, commander Auralyn), the same track the replay reads.
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");

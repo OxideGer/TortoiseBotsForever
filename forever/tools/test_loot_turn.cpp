@@ -1,6 +1,6 @@
 // Standalone test of the group-loot turn decision behind party corpse looting
 // (task fx-loot; ticket TBF #134 acceptance "lootlog shows the last kill's loot"):
-//   g++ -std=c++20 -O1 -Wall -Wextra -I/mnt/pny-ssd/Tortoise\ WoW\ Projects/TrinityCore/src/server/game/Groups forever/tools/test_loot_turn.cpp -o /tmp/test_loot_turn && /tmp/test_loot_turn
+//   g++ -std=c++20 -O1 -Wall -Wextra -I<core>/src/server/game/Groups forever/tools/test_loot_turn.cpp -o /tmp/test_loot_turn && /tmp/test_loot_turn
 //
 // What it pins (proven by code reading, see the fx-loot report):
 // - Open-world grouped kills give every tapper (and, with a bot in the group,

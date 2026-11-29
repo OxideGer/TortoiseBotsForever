@@ -1,6 +1,6 @@
 # Slice 8, package K8 (rounds R0 and K8): the mage and rogue class code
 
-Branch `s8/k` (worktree `~/wt-s8-k`), build slot 2 (`FOREVER_SLOT=2`), off the port branch (slices 1-4 + the wide pass). Spec: `~/TortoiseBots-audit/FOREVER-SLICE-MAGE-ROGUE-SPEC.md` (decisions D1-D6 accepted: no Sap, no stealth openers, no poisons, the mage gives water to the priest). Core read only at the pin 6517af05. Not pushed. H8 (host: factory, keys, `.tb cc`, `.tb strategy`), G8 (run CC facts) and the merge are NOT in this package.
+Branch `s8/k` (worktree `~/wt-s8-k`), build slot 2 (`FOREVER_SLOT=2`), off the port branch (slices 1-4 + the wide pass). Spec: `FOREVER-SLICE-MAGE-ROGUE-SPEC.md` (decisions D1-D6 accepted: no Sap, no stealth openers, no poisons, the mage gives water to the priest). Core read only at the pin 6517af05. Not pushed. H8 (host: factory, keys, `.tb cc`, `.tb strategy`), G8 (run CC facts) and the merge are NOT in this package.
 
 ## 1. R0: the list and the baseline
 
@@ -104,7 +104,7 @@ Tested tree: `6b2eba616` (all code commits are before it; the notes commit after
 | `slice_registry_check.py` (SLICE4.txt as committed) | `(a)=0  (b)=215`, unchanged |
 | module build, slice option OFF, slot 2 | `CMAKE_RC=0 MAKE_RC=0` (10 objects, ccache) |
 | Turtle `vm-build ~/wt-s8-k --wait` | `COMPILE_SECONDS=99 CMAKE_RC=0 MAKE_RC=0`, `/mnt/tb` had 15 GB free |
-| Turtle `vm-test tb ~/wt-s8-k` | `RESULT: PASS  kind=tb wt=wt-s8-k sha=6b2eba616 dirty=0` (log `~/TortoiseBots-audit/vm-test-logs/wt-s8-k-20261119-163422-2922923-6381.log`) |
+| Turtle `vm-test tb ~/wt-s8-k` | `RESULT: PASS  kind=tb wt=wt-s8-k sha=6b2eba616 dirty=0` (log `vm-test-logs/wt-s8-k-20261119-163422-2922923-6381.log`) |
 | option-ON `worldserver` link | not a K8 gate (merge package) |
 
 Commits: `b23b4f736` R0 list; `ac217d267` K8 port + compat pair; `56be667b2` wrapper header, no edit of the shims, interrupt-state helper; `98a2a11d0` notes; `6b2eba616` UNPORTED.md.

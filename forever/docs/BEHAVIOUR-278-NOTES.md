@@ -1,6 +1,6 @@
 # Behaviour baselines (#278): bot deaths, trips and items next to the players' shares
 
-Spec: `~/TortoiseBots-audit/specs/SPEC-tbf-278-behaviour-baselines.md`. Branch `feat/278-behaviour-baselines` from `tbf/dev` 30b5943df.
+Spec: `specs/SPEC-tbf-278-behaviour-baselines.md`. Branch `feat/278-behaviour-baselines` from `tbf/dev` 30b5943df.
 The player side is the published aotc data set already in the repo (`forever/data/aotc/behaviour-stats.csv`, PR #271).
 
 ## What it is

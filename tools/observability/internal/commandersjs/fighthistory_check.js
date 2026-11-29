@@ -99,10 +99,10 @@ assert.ok(/fdNightFights\(fd, bind, tonight, l => \{ hist = l; both\(\); \}\)/.t
 assert.ok(fs.readFileSync(path.resolve(process.argv[2]), "utf8").includes('"Tonight · " +'), "the picker labels tonight as Tonight with its count");
 
 const PACK = { pack_key: "onyxias_lair#12", rows: [
-  { key: "wipe", commander: "Glacienne", start: at(2026, 10, 25, 21, 5), dur: 60000, outcome: "wipe", deaths: 0, nontank_ms: null },
-  { key: "a", commander: "Glacienne", start: at(2026, 10, 26, 22, 0), dur: 400000, outcome: "kill", deaths: 1, nontank_ms: 23000 },
-  { key: "b", commander: "Glacienne", start: at(2026, 10, 28, 22, 14), dur: 400000, outcome: "kill", deaths: 1, nontank_ms: 12000 },
-  { key: "c", commander: "Glacienne", start: at(2026, 10, 28, 23, 40), dur: 450000, outcome: "end", deaths: 1, nontank_ms: null },
+  { key: "wipe", commander: "Auralyn", start: at(2026, 10, 25, 21, 5), dur: 60000, outcome: "wipe", deaths: 0, nontank_ms: null },
+  { key: "a", commander: "Auralyn", start: at(2026, 10, 26, 22, 0), dur: 400000, outcome: "kill", deaths: 1, nontank_ms: 23000 },
+  { key: "b", commander: "Auralyn", start: at(2026, 10, 28, 22, 14), dur: 400000, outcome: "kill", deaths: 1, nontank_ms: 12000 },
+  { key: "c", commander: "Auralyn", start: at(2026, 10, 28, 23, 40), dur: 450000, outcome: "end", deaths: 1, nontank_ms: null },
 ] };
 const table = plain(FH.packTable(PACK, "c"));
 assert.strictEqual(table.rows.length, 4);
@@ -110,7 +110,7 @@ const rowOf = (k) => table.rows.find((r) => r.key === k);
 assert.deepStrictEqual(rowOf("b").day, FH.nightOf(at(2026, 10, 28, 22, 14) * 1000), "the pack row's night is local");
 assert.deepStrictEqual(rowOf("b").when, FH.whenLabel(at(2026, 10, 28, 22, 14)), "the pack row's time is local");
 assert.deepStrictEqual(({ key: rowOf("b").key, commander: rowOf("b").commander, start: rowOf("b").start, durS: rowOf("b").durS, deaths: rowOf("b").deaths, ntS: rowOf("b").ntS, outcome: rowOf("b").outcome, sel: rowOf("b").sel, best: rowOf("b").best }), {
-  key: "b", commander: "Glacienne", start: at(2026, 10, 28, 22, 14),
+  key: "b", commander: "Auralyn", start: at(2026, 10, 28, 22, 14),
   durS: 400, deaths: 1, ntS: 12, outcome: "kill", sel: false, best: true,
 }, "the pack row's fields");
 assert.strictEqual(rowOf("wipe").ntS, null, "no stored non-tank seconds stays null");
@@ -163,9 +163,9 @@ for (const m of evilPack.matchAll(/="([^"]*)"/g)) assert.ok(!/[<>]/.test(m[1]), 
 
 // A fight key can hold a NUL (combat.Key joins with it): the HTML parser rewrites a raw NUL to U+FFFD, so the open button
 // carries the key percent-encoded and fdDecodeKey gives the exact key back.
-const NUL_KEY = "5-5\u0000pack\u0000Glacienne";
+const NUL_KEY = "5-5\u0000pack\u0000Auralyn";
 const nulHtml = run("fdPackHtml(FightHistory.packTable(json, null), false, 'p')", { json: { rows: [
-  { key: NUL_KEY, commander: "Glacienne", start: at(2026, 10, 28, 22, 14), dur: 1000, outcome: "kill", deaths: 0 },
+  { key: NUL_KEY, commander: "Auralyn", start: at(2026, 10, 28, 22, 14), dur: 1000, outcome: "kill", deaths: 0 },
 ] } });
 const nulAttr = /data-fd-open="([^"]*)"/.exec(nulHtml);
 assert.ok(nulAttr, "the open button is in the table");

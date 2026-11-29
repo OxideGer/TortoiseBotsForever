@@ -92,7 +92,7 @@ core fingerprint, so the second option set reuses the core objects.
 | policy tests (`policy-tests.sh` copy on `tb-pin2`/`pt-pin2`) | `472 PASS, 4 COMPILE_FAIL, 2 RUN_FAIL` = the baseline (the four need extra sources/flags, the two extra arguments; the same ones `verify_all.sh` compiles separately) |
 | `bash tools/verify_all.sh` (steps 1-6) | 482 standalone policy tests verified; decision trail self-test passed; `verify_okf.py` `PASSED (60 nodes)`. Step 7 (host contract) fails on `required core file is missing: src/game/SessionTransport.h`: the local `../tortoise-wow` checkout is stale. Not a new failure and not from this branch: `tools/` is unchanged and the checker reads only that core checkout |
 | Turtle `vm-build ~/wt-pin2 --wait` | rc 0, `COMPILE_SECONDS=23 CMAKE_RC=0 MAKE_RC=0`, `mangosd`/`realmd` linked, `module-tree-hash=01e7fbb68710fa22` |
-| Turtle `vm-test tb ~/wt-pin2` | `RESULT: PASS kind=tb sha=af4269456 dirty=0 files=4016`, rc 0, `vm_duration=1827s` (log `TortoiseBots-audit/vm-test-logs/wt-pin2-20261120-210316-1554814-86fc.log`) |
+| Turtle `vm-test tb ~/wt-pin2` | `RESULT: PASS kind=tb sha=af4269456 dirty=0 files=4016`, rc 0, `vm_duration=1827s` (log `vm-test-logs/wt-pin2-20261120-210316-1554814-86fc.log`) |
 | nothing outside `forever/` changed | `git diff --name-only tbf/main...HEAD -- . ':!forever'` empty (the branch base is af248eff2; `tbf/main` itself moved on to 9753dcf9e during the work and is not merged here) |
 
 

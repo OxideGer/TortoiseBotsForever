@@ -11,9 +11,9 @@ Branch `slice4/integ` (worktree `~/wt-slice4-integ`), build slot 1, off `port/fo
 
 ## 2. Server setup (build VM test server `~/forever-run`, container `forever-db`; nothing on `forever-test1`)
 Gates before the first boot (slot 1, commit f78702bf8): option-ON `worldserver` `CMAKE_RC=0 MAKE_RC=0 TOTAL_SECONDS=379`, 0 `undefined` in `make.log`; option-OFF `tortoisebots` `CMAKE_RC=0 MAKE_RC=0`, `ar t libtortoisebots.a` = 8 objects (`TbBotMgr TbBotSession TbScripts TbItemPrototype TbSpellEntry TbEngineBrain TbH3Off TbH4`); census SLICE4 `files 174 compile clean 174 error places 0`, SLICE3/2/1 `170/160/133` clean, 0 error places.
-SQL, exactly what ran (on the VM, from the module folder `~/forever-build/src-1/src/modules/TortoiseBots`; the password comes from `~/forever-run/.db_pass`, never printed):
+SQL, exactly what ran (on the VM, from the module folder `~/forever-build/src-1/src/modules/TortoiseBots`; the password comes from `$HOME/forever-run/.db_pass`, never printed):
 ```
-docker exec -i forever-db mysql -utrinity -p"$(cat ~/forever-run/.db_pass)" world < forever/sql/world/2026_11_19_00_warrior_trainer_spells.sql
+docker exec -i forever-db mysql -utrinity -p"$(cat $HOME/forever-run/.db_pass)" world < forever/sql/world/2026_11_19_00_warrior_trainer_spells.sql
 ```
 **The file was removed at integration batch 3** (wrong in Classic: Defensive Stance, Taunt and Sunder Armor come from the level-10 warrior quest chain via Path of Defense 8121; the module teaches them with `.tb learn` and the class skill-line pass of `.tb train` below). The command above is the record of what ran then; the file is not in the tree any more.
 Before: `SELECT COUNT(*) FROM trainer_spell WHERE SpellId IN (71,355,7386,20252)` = 0; the 27 warrior trainers (`COUNT(DISTINCT TrainerId) ... SpellId IN (2687,2565)`) = 27. After: 108 rows; per spell `SELECT SpellId, COUNT(DISTINCT TrainerId) ... GROUP BY SpellId` = 27 / 27 / 27 / 27 for 71 / 355 / 7386 / 20252, and 27 trainers have all four. The trainer table is read at start, so the server was booted after the SQL.

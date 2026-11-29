@@ -1,6 +1,6 @@
 # Slice 10, package H10 (host side of "druid, paladin, shaman")
 
-Branch `s10/h` (worktree `~/wt-s10-h`), build slot 5 (`FOREVER_SLOT=5`, `src-5` / `build-5` on `/mnt/forever`), base = `s10/k` (the class code, notes `SLICE10-K-NOTES.md`) with `tbf/main` (feab6c882, the self-led run) merged: no conflict. Spec: `~/TortoiseBots-audit/FOREVER-SLICE10-HYBRIDS-SPEC.md` with "Lead decisions" (D1-D6). Core read only at the pin 6517af05. Not pushed to a PR.
+Branch `s10/h` (worktree `~/wt-s10-h`), build slot 5 (`FOREVER_SLOT=5`, `src-5` / `build-5` on `/mnt/forever`), base = `s10/k` (the class code, notes `SLICE10-K-NOTES.md`) with `tbf/main` (feab6c882, the self-led run) merged: no conflict. Spec: `FOREVER-SLICE10-HYBRIDS-SPEC.md` with "Lead decisions" (D1-D6). Core read only at the pin 6517af05. Not pushed to a PR.
 
 `tbf/main` does NOT hold slice 8 (`s8/h`, `s8/k`, `s8/m` are separate branches): the factory here knows warrior, priest, druid, paladin, shaman. The merge with S8 touches the same lines (class-context `if` chain, `GetPlayerSpecTab`, `GetPlayerRoles`, the three `AddDefault*` functions, `slice_gen_context.py` KEYS, `CLASS_CONTEXTS`, the list name in CMake and the registry check): see "Needs at merge".
 

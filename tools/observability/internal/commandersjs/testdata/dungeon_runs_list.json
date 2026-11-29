@@ -344,7 +344,7 @@
  "hint": "Set AiPlayerbot.RunTrace.Enabled = 1, then a GM starts a run with `.bot trace start \u003crun_id\u003e` and ends it with `.bot trace stop`.",
  "meta": {
   "corrupt": 1,
-  "dir": "/home/pk/tb-ci/tmp/TestDumpAPIForNode2177142338/001",
+  "dir": "/tmp/tbf-dump/001",
   "dir_configured": true,
   "dir_found": true,
   "files": 11,
