@@ -507,3 +507,9 @@ ai/playerbot/strategy/actions/WorldBuffAction.cpp
 # The player talent command and the whisper `talents` word: the action runs the module's own talent
 # build table (host/TbTalents.cpp). Registered keys: TALENTS_KEYS in forever/tools/slice_gen_context.py.
 ai/playerbot/strategy/actions/ChangeTalentsAction.cpp
+# Queue formation and the group-leader dungeon gate: the "line target" value QueueFormation::GetTargetName names,
+# which `follow target` reads, so each follower in `.bot formation queue` walks behind the party member ahead of
+# it. The order is pure (ai/playerbot/policy/group/LineTargetPolicy.h). LINE_KEYS in
+# forever/tools/slice_gen_context.py registers it together with "near leader" (IsNearLeaderValue in
+# GroupValues.cpp, already on this list).
+ai/playerbot/strategy/values/LineTargetValue.cpp
