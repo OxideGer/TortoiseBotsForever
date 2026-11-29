@@ -647,7 +647,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (171 of its keys)
+    // the registry of TriggerContext (172 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -824,6 +824,7 @@ namespace slice
             creators["boss tactics avoid cast"] = [](PlayerbotAI* ai) { return new BossTacticsAvoidCastTrigger(ai); };
             creators["boss tactics stand"] = [](PlayerbotAI* ai) { return new BossTacticsStandTrigger(ai); };
             creators["raid consumable due"] = [](PlayerbotAI* ai) { return new RaidConsumableDueTrigger(ai); };
+            creators["out of react range"] = [](PlayerbotAI* ai) { return new OutOfReactRangeTrigger(ai); };
         }
     };
 
@@ -1214,7 +1215,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 90, kActions = 231, kTriggers = 253, kValues = 277;
+    constexpr unsigned kStrategies = 90, kActions = 231, kTriggers = 254, kValues = 277;
 }
 }
 
