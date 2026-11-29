@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <initializer_list>
 #include <utility>
 #include <vector>
@@ -72,7 +73,7 @@ void TestSkillKnownAndBelowItsCap()
     f.hasSkill = false;
     CHECK(!T::GatherTripNeeded(f));
     f = Ready();
-    f.skill = f.skillCap;      // no skill-up left at this level
+    f.skill = f.skillCap;      // no skill-up left in this rank
     CHECK(!T::GatherTripNeeded(f));
     f.skill = f.skillCap - 1;
     CHECK(T::GatherTripNeeded(f));
@@ -382,6 +383,36 @@ void TestTheStarterNodeFloorFollowsTheSkill()
 }
 } // namespace
 
+void TestEveryRefusalHasItsReason()
+{
+    // The need's log line names why it refused (live check of 5fed5a8ea: nothing said whether it ran or refused).
+    T::GatherTripFacts f = Ready();
+    CHECK(T::GatherNeedRefusal(f) == nullptr);
+    auto reason = [](T::GatherTripFacts g) { char const* r = T::GatherNeedRefusal(g); return std::string(r ? r : ""); };
+    f = Ready(); f.purpose = 1u << 17;           CHECK(reason(f) == "not-a-gather-purpose");
+    f = Ready(); f.professionsOn = false;        CHECK(reason(f) == "professions-off");
+    f = Ready(); f.freeBot = false;              CHECK(reason(f) == "not-a-free-bot");
+    f = Ready(); f.realPlayerMaster = true;      CHECK(reason(f) == "real-player-master");
+    f = Ready(); f.level = 9;                    CHECK(reason(f) == "below-level-10");
+    f = Ready(); f.hasSkill = false;             CHECK(reason(f) == "no-skill");
+    f = Ready(); f.skill = f.skillCap;           CHECK(reason(f) == "skill-at-cap");
+    // The probe gate and the reason never disagree.
+    for (T::GatherTripFacts g : { Ready(), [] { auto h = Ready(); h.level = 9; return h; }() })
+        CHECK(T::GatherTripWorthProbing(g) == (T::GatherNeedRefusal(g) == nullptr));
+}
+
+void TestTheCapIsTheRanksNotTheLevels()
+{
+    // forever-test5, 5fed5a8ea: Fenwinkum, level 11, Herbalism 55/75 (Apprentice). The need read min(75, level x 5) = 55
+    // and refused every herb trip while its own nearby gathering took it to 57. The cap is the rank's: 75.
+    T::GatherTripFacts f = Ready(T::kGatherHerbalismPurpose);
+    f.level = 11;
+    f.skill = 55;
+    f.skillCap = 75;
+    CHECK(T::GatherNeedRefusal(f) == nullptr);
+    CHECK(T::GatherTripNeeded(f));
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -410,6 +441,8 @@ int main()
     TestRememberedOrUnseenNearSpawnsDoNotHideAFifth();
     TestTheWalkKeepsRoomForSpawnsBeyondSight();
     TestTheStarterNodeFloorFollowsTheSkill();
+    TestEveryRefusalHasItsReason();
+    TestTheCapIsTheRanksNotTheLevels();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

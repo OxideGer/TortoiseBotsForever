@@ -20,6 +20,7 @@
 #include "Config.h"
 #include "CreatureData.h"
 #include "GameObjectData.h"
+#include "Log.h"
 #include "DB2Stores.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -37,8 +38,14 @@
 #include <mutex>
 #include <set>
 #include <shared_mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
+
+// The prelude's sLog is its printf proxy, which TC_LOG_*'s `Log* logInstance = sLog;` cannot take; put the core's
+// logger back for this file's own lines (as TbHostAhBot.cpp).
+#undef sLog
+#define sLog Log::instance()
 
 namespace tbhost
 {
@@ -95,6 +102,7 @@ struct GatherProbeSlot
     long long touchedMs = 0;     // the last ask, for the reaper
     bool answer = false;
     ai::PartitionedTravelList candidates;   // the collected result the answer was built from (the chooser takes it)
+    std::string lastNeedLog;                // the need's last logged state (NoteGatherNeed)
 };
 
 std::mutex& GatherProbeLock()
@@ -576,6 +584,20 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
     return result;
 }
 
+// The need's log line (live check of 5fed5a8ea: a herb trip never showed and nothing said whether the need refused or
+// found no node). Under GatherProbeLock. A collection is always written (at most one per bot and purpose every
+// kGatherProbeTtlMs, or one per area fill); any other state only when it changes, so a bot that keeps asking with the
+// same answer writes one line.
+void NoteGatherNeed(GatherProbeSlot& slot, Player const* bot, GatherTripFacts const& facts, std::string const& state,
+    bool always)
+{
+    if (!always && slot.lastNeedLog == state)
+        return;
+    slot.lastNeedLog = state;
+    TC_LOG_INFO("tortoisebots", "[W7] gather-need bot={} purpose={} level={} skill={}/{} {}", bot->GetName(),
+        facts.purpose == kGatherMiningPurpose ? "mining" : "herbalism", facts.level, facts.skill, facts.skillCap, state);
+}
+
 bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
 {
     if (!ai || !bot || !GatherSkillForPurpose(purpose))
@@ -586,15 +608,26 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     facts.freeBot = sRandomBotFacade.IsFreeBot(bot);
     facts.realPlayerMaster = ai->HasRealPlayerMaster();
     facts.level = bot->GetLevel();
+    // Owned bots and bots below level 10 never take a node trip: answered before the lock, and not logged.
     if (!facts.freeBot || facts.realPlayerMaster || facts.level < kGatherTripMinLevel)
         return false;
     facts.professionsOn = GatherTravelOn(GatherIndexOn(), ProfessionsOn());
     uint16 const skill = uint16(GatherSkillForPurpose(purpose));
     facts.hasSkill = bot->HasSkill(skill);
     facts.skill = bot->GetSkillValue(skill);
-    facts.skillCap = std::min<uint32_t>(bot->GetMaxSkillValue(skill), bot->GetMaxSkillValueForLevel());
-    if (!GatherTripWorthProbing(facts))
+    facts.skillCap = bot->GetPureMaxSkillValue(skill);   // the rank's maximum, not level x 5 (GatherTripFacts::skillCap)
+    if (char const* refusal = GatherNeedRefusal(facts))
+    {
+        // A bot without the skill asks for it too (every free bot asks for both purposes): only a known skill is logged.
+        if (facts.hasSkill)
+        {
+            std::lock_guard<std::mutex> guard(GatherProbeLock());
+            GatherProbeSlot& slot = GatherProbeSlots()[{ bot->GetGUID().GetCounter(), purpose }];
+            slot.touchedMs = SteadyMs();
+            NoteGatherNeed(slot, bot, facts, std::string("answer=no reason=") + refusal, false);
+        }
         return false;
+    }
 
     // On a chosen trip of this purpose the need is the bot's own eligibility (above); the location-scoped probe below only
     // admits a trip (TbGatherTripPlan.h GatherNeedAnswer, review of 439867098 high 2).
@@ -694,8 +727,14 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
             // one asked from elsewhere is dropped and the next ask searches again, and so is one whose collection read
             // area keys its search lacked (ReaskAfterAreaFill).
             slot.answeredMs = held && !ReaskAfterAreaFill(answer, areaKeysRead) ? nowMs : 0;
+            std::size_t found = 0;
+            for (auto const& [partition, points] : result.found)
+                found += points.size();
             slot.candidates = answer ? std::move(result.found) : ai::PartitionedTravelList();
             facts.nodeInReach = answer;
+            NoteGatherNeed(slot, bot, facts, fmt::format("answer={} step=collect held={} spawns-kept={} walk={} "
+                "area-missing={} area-read={}", answer ? "yes" : "no", held ? "yes" : "no", found, result.nearest.size(),
+                result.missingArea.size(), areaKeysRead), true);
             break;
         }
         case ProbeStep::Launch:
@@ -722,11 +761,16 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 GatherProbesInFlight().fetch_sub(1);   // no thread: ask again on a later tick
             }
             facts.nodeInReach = slot.answer;
+            NoteGatherNeed(slot, bot, facts, std::string("answer=") + (slot.answer ? "yes" : "no") + " step=search-started",
+                false);
             break;
         }
         case ProbeStep::UseAnswer:
         case ProbeStep::Defer:
             facts.nodeInReach = slot.answer;
+            // A bot waiting for a search slot says so once (kGatherProbeBudget searches over all bots).
+            if (!slot.pending.valid() && !slot.answeredMs)
+                NoteGatherNeed(slot, bot, facts, "answer=no step=waiting-for-a-search-slot", false);
             break;
     }
     guard.unlock();

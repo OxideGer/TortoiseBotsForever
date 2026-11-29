@@ -64,7 +64,11 @@ struct GatherTripFacts
     uint32_t level = 0;
     bool hasSkill = false;         // the purpose's skill is known
     uint32_t skill = 0;            // its value
-    uint32_t skillCap = 0;         // min(skill max, max for the bot's level): no skill-up past it
+    // The rank's own maximum (Apprentice 75, Journeyman 150, ...), as the node rule reads it (IsPossibleAt,
+    // GetPureMaxSkillValue): no skill-up past it. Not level x 5 (Unit::GetMaxSkillValueForLevel, the weapon and defense
+    // cap): gathering rises past that. Live check of 5fed5a8ea on forever-test5: a level-11 herbalist at 55/75 was
+    // refused every trip (cap 55) while its own nearby gathering took it to 57.
+    uint32_t skillCap = 0;
     bool nodeInReach = false;      // the shared search returns a node the pick would accept (see GatherProbePointAccepted)
 };
 
@@ -78,15 +82,29 @@ inline bool GatherTravelOn(bool indexBuiltOn, bool keyNow)
     return indexBuiltOn && keyNow;
 }
 
-inline bool GatherTripWorthProbing(GatherTripFacts const& f)
+// Why the need refuses before any probe, or nullptr when it may probe (the reason the need's log line names).
+inline char const* GatherNeedRefusal(GatherTripFacts const& f)
 {
     if (!GatherSkillForPurpose(f.purpose))
-        return false;
-    if (!f.professionsOn || !f.freeBot || f.realPlayerMaster)
-        return false;
+        return "not-a-gather-purpose";
+    if (!f.professionsOn)
+        return "professions-off";
+    if (!f.freeBot)
+        return "not-a-free-bot";
+    if (f.realPlayerMaster)
+        return "real-player-master";
     if (f.level < kGatherTripMinLevel)
-        return false;
-    return f.hasSkill && f.skill < f.skillCap;
+        return "below-level-10";
+    if (!f.hasSkill)
+        return "no-skill";
+    if (f.skill >= f.skillCap)
+        return "skill-at-cap";
+    return nullptr;
+}
+
+inline bool GatherTripWorthProbing(GatherTripFacts const& f)
+{
+    return GatherNeedRefusal(f) == nullptr;
 }
 
 // "need travel purpose::32768/65536".

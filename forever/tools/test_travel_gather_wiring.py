@@ -53,7 +53,7 @@ class TravelGatherWiring(unittest.TestCase):
 
     def test_need_order_and_facts(self):
         need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
-        cheap = need.index("if (!GatherTripWorthProbing(facts))")
+        cheap = need.index("if (char const* refusal = GatherNeedRefusal(facts))")
         probe = need.index("switch (NextProbeStep(")
         self.assertLess(cheap, probe)
         self.assertIn("facts.freeBot = sRandomBotFacade.IsFreeBot(bot);", need)
@@ -62,7 +62,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("facts.professionsOn = GatherTravelOn(GatherIndexOn(), ProfessionsOn());", need)
         self.assertIn("return indexBuiltOn && keyNow;", PLAN)
         self.assertIn("need a restart to turn on", CONF)
-        self.assertIn("std::min<uint32_t>(bot->GetMaxSkillValue(skill), bot->GetMaxSkillValueForLevel())", need)
+        self.assertIn("facts.skillCap = bot->GetPureMaxSkillValue(skill);", need)   # the rank cap (live check of 5fed5a8ea)
         self.assertIn("return GatherTripNeeded(facts);", need)
         self.assertIn("return GatherTripWorthProbing(f) && f.nodeInReach;", PLAN)
 
@@ -201,7 +201,7 @@ class TravelGatherWiring(unittest.TestCase):
         # Review of 439867098 (high 2).
         need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
         trip = need.index("if (OnSelectedGatherTrip(ai, purpose))")
-        self.assertLess(need.index("if (!GatherTripWorthProbing(facts))"), trip)
+        self.assertLess(need.index("if (char const* refusal = GatherNeedRefusal(facts))"), trip)
         self.assertLess(trip, need.index("std::unique_lock<std::mutex> guard(GatherProbeLock());"))
         self.assertIn("return GatherNeedAnswer(true, true, false);", need)
         sel = function(HOST, "bool OnSelectedGatherTrip(PlayerbotAI* ai, uint32_t purpose)")
@@ -291,6 +291,29 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_MINING))", level)
         self.assertIn("ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_HERBALISM))", level)
         self.assertIn("if ((purposeFlag & outgrownXPPurposes) && outgrownFloorPurpose && !grindZoneFloor &&", level)
+
+    def test_live_check_of_5fed5a8ea_herbalism(self):
+        # forever-test5: no herb trip in 19 min, and nothing said whether the need refused or found no node.
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        # The cap is the rank's own maximum, as the node rule reads it, never level x 5 (the weapon/defense cap): a
+        # level-11 herbalist at 55/75 was refused every trip.
+        self.assertIn("facts.skillCap = bot->GetPureMaxSkillValue(skill);", need)
+        self.assertNotIn("GetMaxSkillValueForLevel", need)
+        possible = function(MGR, "bool GatherTravelDestination::IsPossibleAt(const PlayerTravelInfo& info, WorldPosition const* point) const")
+        self.assertIn("if (info.GetSkillMax((SkillType)skillId) <= skillValue)", possible)
+        self.assertIn("skillMax[SKILL_HERBALISM] = player->GetPureMaxSkillValue(SKILL_HERBALISM);", MGR)
+        # Every outcome of a known skill is logged: the refusal and its reason, a search started, waiting for a search
+        # slot, and each collection with what it held.
+        self.assertIn('"[W7] gather-need bot={} purpose={} level={} skill={}/{} {}"', HOST)
+        self.assertIn('NoteGatherNeed(slot, bot, facts, std::string("answer=no reason=") + refusal, false);', need)
+        self.assertIn("step=search-started", need)
+        self.assertIn("step=waiting-for-a-search-slot", need)
+        collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
+        for field in ("held={}", "spawns-kept={}", "walk={}", "area-missing={}", "area-read={}"):
+            self.assertIn(field, collect)
+        self.assertIn("result.missingArea.size(), areaKeysRead), true);", collect)
+        # The log line goes under the probe lock and only on a change (or a collection): no line per ask.
+        self.assertIn("if (!always && slot.lastNeedLog == state)", HOST)
 
 
 if __name__ == "__main__":
