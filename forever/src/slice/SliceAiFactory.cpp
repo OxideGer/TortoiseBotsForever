@@ -585,6 +585,10 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
     // Commanded bots greet a real player; a free bot gets the strategy from its own kit, and GreetAction gates pool-like
     // bots behind AiPlayerbot.RandomBotGreet.
     nonCombatEngine->addStrategy("emote");
+    // The full factory gives every bot outside a battleground the node sweep too (AiFactory.cpp:1492-1497), on top of the
+    // class kit's own "loot" rows: a herb or ore node the party passes goes on the loot list. TortoiseBots.World.Professions
+    // gates the row, not the kit.
+    nonCombatEngine->addStrategy("gather");
     int const tab = KitSpecTab(player, facade);
 
     switch (player->GetClass())
