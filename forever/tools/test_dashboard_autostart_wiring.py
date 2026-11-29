@@ -82,25 +82,46 @@ class DashboardAutostartWiring(unittest.TestCase):
         self.assertIn("CREATE_NEW_PROCESS_GROUP", cpp)
         stop = re.search(r"void Stop\(\)\s*\{(.*)\n\}", cpp, re.S).group(1)  # greedy: Stop is the last function; a lazy match ends at the first inner block
         self.assertIn("g_childStdinWrite", stop)
-        self.assertIn("GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)", stop)
-        self.assertIn("WaitForSingleObject(proc, kStopGraceMs)", stop)
+        # Linux: SIGTERM, then up to the grace period for the daemon's own shutdown.
         self.assertIn("waited < kStopGraceMs", stop)
-        self.assertLess(stop.index("GenerateConsoleCtrlEvent"), stop.index("TerminateProcess(proc, 0)"),
-                        "the child is asked to stop before it is killed")
-        # A failed Ctrl+Break (CREATE_NO_WINDOW) must not burn the full grace period with nothing in flight.
-        self.assertIn("|| !asked", stop)
-        # CREATE_NO_WINDOW may drop the Ctrl+Break, so stdin EOF goes first and TerminateProcess stays last.
-        self.assertLess(stop.index("g_childStdinWrite"), stop.index("GenerateConsoleCtrlEvent"))
         self.assertIn("CreatePipe(&hChildStdin, &hStdinWrite", cpp)
+
+    def test_windows_stop_terminates_at_once(self):
+        # Windows live check of 55e74e901: the stop took 17 s instead of 2 s. A CREATE_NO_WINDOW child runs on a hidden
+        # console of its own, GenerateConsoleCtrlEvent reaches only the caller's console yet reported success, and Stop()
+        # waited the whole grace period for a Ctrl+Break that never arrived. Nothing can ask the child to stop today (#510).
+        cpp = text(LAUNCHER_CPP)
+        stop = re.search(r"void Stop\(\)\s*\{(.*)\n\}", cpp, re.S).group(1)
+        win = stop[stop.index("#ifdef _WIN32"):stop.index("#else")]
+        self.assertNotIn("GenerateConsoleCtrlEvent(", win)
+        self.assertNotIn("kStopGraceMs", win)
+        self.assertIn("TerminateProcess(proc, 0);", win)
+        self.assertIn("#510", win)
+        # stdin EOF still goes first, then the kill.
+        self.assertLess(win.index("g_childStdinWrite"), win.index("TerminateProcess(proc, 0)"))
 
     def test_stop_aborts_the_port_scan(self):
         # Stop() joins the worker, which may sit in the ten-port probe loop; the flag check keeps the join short.
         cpp = text(LAUNCHER_CPP)
-        self.assertIn("ChooseHttpPort(cfg.httpPort,", cpp)
+        self.assertIn("ChooseHttpPortAvoiding(cfg.httpPort, cfg.serverPorts,", cpp)
         self.assertIn("[] { return g_stopping.load(); }", cpp)
         policy = text(POLICY)
         self.assertIn("if (shouldStop())", policy)
         self.assertIn("return PortChoice{};", policy)
+
+    def test_the_dashboard_never_takes_a_port_of_the_server(self):
+        # Windows live check of 55e74e901: with WorldServerPort = 8095 (the dashboard's default port) the dashboard took
+        # 8095 in OnWorldInitialized, before the world network started, and the world stopped ("Failed to initialize
+        # network"). The server's own ports are read at Start() and kept out of the choice.
+        cpp = text(LAUNCHER_CPP)
+        ports = cpp[cpp.index("dashboard_autostart::ServerPorts ServerTcpPorts()"):cpp.index("uint16_t ConfiguredHttpPort()")]
+        for key, default in (("WorldServerPort", 8085), ("Ra.Port", 3443), ("SOAP.Port", 7878), ("StatusServer.Port", 8087)):
+            self.assertIn('{ "%s", %d }' % (key, default), ports)
+        start = re.search(r"void Start\(\)\s*\{(.*?)\n\}", cpp, re.S).group(1)
+        self.assertIn("cfg.serverPorts = ServerTcpPorts();", start)
+        self.assertNotIn("ServerTcpPorts()", cpp[cpp.index("void Worker(LaunchConfig cfg)"):cpp.index("uint16_t HttpPort()")])
+        self.assertIn("is one this server opens itself", cpp)
+        self.assertNotIn("dashboard_autostart::ChooseHttpPort(", cpp)
 
     def test_child_death_clears_running(self):
         # Running() gates the GM login line; a dashboard that dies mid-run must stop advertising its URL.

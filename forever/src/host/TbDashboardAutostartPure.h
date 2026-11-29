@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace TortoiseBots::dashboard_autostart {
@@ -347,6 +348,33 @@ PortChoice ChooseHttpPort(uint16_t configured, Probe&& probe, ShouldStop&& shoul
     }
     choice.port = firstFree;
     return choice;
+}
+
+// The TCP ports this worldserver opens itself (Windows live check of 55e74e901): the dashboard picks its port in
+// OnWorldInitialized, before the world network starts, so a probe finds the world's own port still free. With
+// WorldServerPort = 8095 (the dashboard's default) the dashboard took it and the world stopped with "Failed to initialize
+// network". These ports are never offered to the dashboard, the configured one included. The optional services (RA, SOAP,
+// the status endpoint) are kept out whether they are on or not, so turning one on later cannot clash either.
+struct ServerPorts
+{
+    std::vector<uint16_t> ports;
+    bool Has(uint16_t port) const
+    {
+        for (uint16_t p : ports)
+            if (p == port)
+                return true;
+        return false;
+    }
+};
+
+// ChooseHttpPort with the server's own ports taken: such a port is never probed and counts as held by another program.
+template <typename Probe, typename ShouldStop = NeverStop>
+PortChoice ChooseHttpPortAvoiding(uint16_t configured, ServerPorts const& server, Probe&& probe,
+    ShouldStop&& shouldStop = ShouldStop{})
+{
+    return ChooseHttpPort(configured,
+        [&](uint16_t port) { return server.Has(port) ? PortState::Foreign : probe(port); },
+        std::forward<ShouldStop>(shouldStop));
 }
 
 // Every value-setting flag is explicit (an empty value included): the dashboard reads the environment first, and an

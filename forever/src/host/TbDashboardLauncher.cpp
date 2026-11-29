@@ -34,9 +34,11 @@ extern char** environ;
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace TortoiseBots::dashboard_launch
@@ -47,7 +49,8 @@ constexpr uint16_t kDefaultHttpPort = 8095;
 constexpr uint16_t kDefaultUdpPort = 9195;
 // The daemon stops its HTTP server with a 5 s budget and then flushes queued fights with a 10 s budget
 // (tools/observability/cmd/server/main.go shutdownTimeout/historyShutdownTimeout), so it needs the full 15 s after a
-// stop request; killing it earlier loses the fights it was trying to save.
+// stop request (SIGTERM; Linux only: on Windows nothing can ask it to stop yet, #510); killing it earlier loses the
+// fights it was trying to save.
 constexpr int kStopGraceMs = 15000;
 constexpr int kStopPollMs = 50;
 
@@ -72,6 +75,7 @@ struct LaunchConfig
     uint16_t httpPort = kDefaultHttpPort;
     uint16_t udpPort = kDefaultUdpPort;
     bool ui3d = true;
+    dashboard_autostart::ServerPorts serverPorts; // the TCP ports this worldserver opens itself (never the dashboard's)
 };
 
 std::atomic<bool> g_started{false};
@@ -139,6 +143,21 @@ std::string ReadConfigPair(char const* dottedKey, char const* plainKey)
     if (val.empty() && plainKey)
         val = sConfigMgr->GetStringDefault(plainKey, "");
     return val;
+}
+
+// The TCP ports this worldserver opens itself, with the core's own defaults (World.cpp WorldServerPort, worldserver/Main.cpp
+// Ra.Port and SOAP.Port, the status endpoint's StatusServer.Port), whether the optional ones are on or not.
+dashboard_autostart::ServerPorts ServerTcpPorts()
+{
+    dashboard_autostart::ServerPorts out;
+    for (auto const& [key, fallback] : { std::pair<char const*, int>{ "WorldServerPort", 8085 }, { "Ra.Port", 3443 },
+             { "SOAP.Port", 7878 }, { "StatusServer.Port", 8087 } })
+    {
+        int const port = sConfigMgr->GetIntDefault(key, fallback);
+        if (port > 0 && port <= 65535)
+            out.ports.push_back(uint16_t(port));
+    }
+    return out;
 }
 
 uint16_t ConfiguredHttpPort()
@@ -257,14 +276,14 @@ void Worker(LaunchConfig cfg)
     if (g_stopping.load())
         return;
 
-    auto const choice = dashboard_autostart::ChooseHttpPort(cfg.httpPort,
+    auto const choice = dashboard_autostart::ChooseHttpPortAvoiding(cfg.httpPort, cfg.serverPorts,
         [&cfg](uint16_t port) { return dashboard_probe::Probe(cfg.httpHost, port); },
         [] { return g_stopping.load(); });
     if (choice.port == 0)
     {
         if (g_stopping.load())
             return; // Stop() during the scan: no clash to report.
-        TC_LOG_ERROR("server.loading", "TortoiseBots: ports {}-{} are all used by other programs; the dashboard was not started. "
+        TC_LOG_ERROR("server.loading", "TortoiseBots: ports {}-{} are all used by other programs or by this server; the dashboard was not started. "
             "Set TortoiseBots.Dashboard.HttpPort to a free port.",
             cfg.httpPort, uint32(cfg.httpPort) + dashboard_autostart::kHttpPortSpan - 1);
         return;
@@ -277,7 +296,10 @@ void Worker(LaunchConfig cfg)
             choice.port);
         return;
     }
-    if (choice.port != cfg.httpPort)
+    if (choice.port != cfg.httpPort && cfg.serverPorts.Has(cfg.httpPort))
+        TC_LOG_INFO("server.loading", "TortoiseBots: port {} is one this server opens itself (WorldServerPort, Ra.Port, SOAP.Port "
+            "or StatusServer.Port); the dashboard uses port {} instead", cfg.httpPort, choice.port);
+    else if (choice.port != cfg.httpPort)
         TC_LOG_INFO("server.loading", "TortoiseBots: port {} is used by another program; the dashboard uses port {} instead",
             cfg.httpPort, choice.port);
     if (g_stopping.load())
@@ -361,7 +383,8 @@ void Worker(LaunchConfig cfg)
     PROCESS_INFORMATION pi{};
     // No explicit working directory: the child inherits the server's, so a relative LogsDir or catalog setting names
     // the same folder the module wrote to. The program path is always absolute, so the dashboard's own folder is
-    // not needed to find it. Its own process group lets Stop send Ctrl+Break to it alone for a graceful shutdown.
+    // not needed to find it. Its own process group keeps a Ctrl+C typed into the server console from reaching it; Stop()
+    // ends it with TerminateProcess (no stop request reaches a CREATE_NO_WINDOW child, #510).
     BOOL ok = CreateProcessA(binPath.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE,
         CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, envBlock.data(), nullptr, &si, &pi);
     DWORD const createError = ok ? 0 : GetLastError();
@@ -515,6 +538,8 @@ void Start()
     cfg.bin = sConfigMgr->GetStringDefault("TortoiseBots.Dashboard.Bin", "");
     cfg.httpHost = sConfigMgr->GetStringDefault("TortoiseBots.Dashboard.HttpHost", "");
     cfg.httpPort = ConfiguredHttpPort();
+    // Read here, on the thread that runs the server's startup: the worker only reads the copy.
+    cfg.serverPorts = ServerTcpPorts();
     cfg.artDir = sConfigMgr->GetStringDefault("TortoiseBots.Dashboard.ArtDir", "");
     cfg.ui3d = sConfigMgr->GetBoolDefault("TortoiseBots.Dashboard.Ui3D", true);
     int udpPort = sConfigMgr->GetIntDefault("TortoiseBots.Dashboard.Port", kDefaultUdpPort);
@@ -564,17 +589,13 @@ void Stop()
     if (g_childProcess)
     {
         HANDLE proc = static_cast<HANDLE>(g_childProcess);
-        DWORD const pid = GetProcessId(proc);
-        // CREATE_NO_WINDOW leaves the child without a console, so Ctrl+Break may never arrive; it stays because
-        // when it does arrive it reaches only this child's process group, and pid 0 would broadcast to the whole
-        // console, so it is skipped.
-        // The daemon only handles SIGTERM / console control events and ignores stdin, and CREATE_NO_WINDOW means
-        // there may be no console for Ctrl+Break to reach: when GenerateConsoleCtrlEvent reports failure there is
-        // no stop request in flight, so waiting the full grace period only stalls shutdown — go straight to
-        // TerminateProcess, which the job object (KILL_ON_JOB_CLOSE) would deliver anyway.
-        bool const asked = (pid != 0) && (GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) != FALSE);
-        if ((asked && WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0) || !asked)
-            TerminateProcess(proc, 0);
+        // Terminated at once (Windows live check of 55e74e901: the stop took 17 s instead of 2 s). The child was started
+        // with CREATE_NO_WINDOW, so it runs on a hidden console of its own; GenerateConsoleCtrlEvent reaches only the
+        // caller's console, yet it reported success, and Stop() then waited the full grace period for a Ctrl+Break that
+        // never arrived. There is no stop request the child can receive today, so the dashboard is stopped without a
+        // flush; a graceful stop needs the daemon to accept one (#510). The job object (KILL_ON_JOB_CLOSE) would end it
+        // anyway when the server exits.
+        TerminateProcess(proc, 0);
         WaitForSingleObject(proc, 1000);
         CloseHandle(proc);
         g_childProcess = nullptr;

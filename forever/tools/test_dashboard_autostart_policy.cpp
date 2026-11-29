@@ -237,6 +237,39 @@ void TestChooseHttpPort()
     CHECK(probed == 10);
 }
 
+void TestTheServersOwnPortsAreNeverTaken()
+{
+    // Windows live check of 55e74e901: the dashboard chooses before the world opens WorldServerPort, so the world's port
+    // still probes Free. With WorldServerPort = 8095 (the dashboard's default) it took 8095 and the world could not start.
+    using dash::PortState;
+    dash::ServerPorts const server{ { 8095, 3443, 7878, 8087 } };
+    std::vector<uint16_t> probed;
+    auto allFree = [&probed](uint16_t port) { probed.push_back(port); return PortState::Free; };
+    auto c = dash::ChooseHttpPortAvoiding(8095, server, allFree);
+    CHECK(c.port == 8096);
+    CHECK(!c.alreadyRunning);
+    bool probedServerPort = false;
+    for (uint16_t p : probed)
+        probedServerPort = probedServerPort || server.Has(p);
+    CHECK(!probedServerPort);   // never probed, so never taken and never mistaken for a dashboard
+    // A server port inside the span is skipped too, not only the configured one.
+    dash::ServerPorts const mid{ { 8097 } };
+    auto foreignFirst = [](uint16_t port) { return port <= 8096 ? PortState::Foreign : PortState::Free; };
+    CHECK(dash::ChooseHttpPortAvoiding(8095, mid, foreignFirst).port == 8098);
+    // A port the server owns is not "our dashboard already running", whatever answers there.
+    auto dashboardOn8095 = [](uint16_t port) { return port == 8095 ? PortState::Dashboard : PortState::Free; };
+    auto r = dash::ChooseHttpPortAvoiding(8095, server, dashboardOn8095);
+    CHECK(r.port == 8096 && !r.alreadyRunning);
+    // Every other port of the span held: no dashboard rather than the server's port.
+    auto othersForeign = [](uint16_t) { return PortState::Foreign; };
+    CHECK(dash::ChooseHttpPortAvoiding(8095, server, othersForeign).port == 0);
+    // No server port in the span: the same choice as before.
+    dash::ServerPorts const elsewhere{ { 8085, 3443, 7878, 8087 } };
+    CHECK(dash::ChooseHttpPortAvoiding(8095, elsewhere, [](uint16_t) { return PortState::Free; }).port == 8095);
+    // A stop during the scan still aborts it.
+    CHECK(dash::ChooseHttpPortAvoiding(8095, server, [](uint16_t) { return PortState::Free; }, [] { return true; }).port == 0);
+}
+
 void TestChooseHttpPortStop()
 {
     using dash::PortState;
@@ -461,6 +494,7 @@ int main()
     TestProbeHost();
     TestChooseHttpPort();
     TestChooseHttpPortStop();
+    TestTheServersOwnPortsAreNeverTaken();
     TestLooksLikeDashboardMetrics();
     TestLaunchPlan();
     TestDataPaths();
