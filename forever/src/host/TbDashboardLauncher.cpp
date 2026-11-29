@@ -26,6 +26,7 @@ extern char** environ;
 #include "TbBotMgr.h"
 #include "Config.h"
 #include "Log.h"
+#include "World.h"
 
 #include <algorithm>
 #include <atomic>
@@ -145,19 +146,14 @@ std::string ReadConfigPair(char const* dottedKey, char const* plainKey)
     return val;
 }
 
-// The TCP ports this worldserver opens itself, with the core's own defaults (World.cpp WorldServerPort, worldserver/Main.cpp
-// Ra.Port and SOAP.Port, the status endpoint's StatusServer.Port), whether the optional ones are on or not.
+// The TCP ports this worldserver opens itself, with the core's own defaults, whether the optional ones are on or not.
+// WorldServerPort is the core's own loaded value (already clamped); the rest go through the core's conversions
+// (ServerPortsFromConfig), so an out-of-range setting is reserved where the core will really listen.
 dashboard_autostart::ServerPorts ServerTcpPorts()
 {
-    dashboard_autostart::ServerPorts out;
-    for (auto const& [key, fallback] : { std::pair<char const*, int>{ "WorldServerPort", 8085 }, { "Ra.Port", 3443 },
-             { "SOAP.Port", 7878 }, { "StatusServer.Port", 8087 } })
-    {
-        int const port = sConfigMgr->GetIntDefault(key, fallback);
-        if (port > 0 && port <= 65535)
-            out.ports.push_back(uint16_t(port));
-    }
-    return out;
+    return dashboard_autostart::ServerPortsFromConfig(int32_t(sWorld->getIntConfig(CONFIG_PORT_WORLD)),
+        sConfigMgr->GetIntDefault("Ra.Port", 3443), sConfigMgr->GetIntDefault("SOAP.Port", 7878),
+        sConfigMgr->GetIntDefault("StatusServer.Port", 8087));
 }
 
 uint16_t ConfiguredHttpPort()

@@ -115,8 +115,13 @@ class DashboardAutostartWiring(unittest.TestCase):
         # network"). The server's own ports are read at Start() and kept out of the choice.
         cpp = text(LAUNCHER_CPP)
         ports = cpp[cpp.index("dashboard_autostart::ServerPorts ServerTcpPorts()"):cpp.index("uint16_t ConfiguredHttpPort()")]
-        for key, default in (("WorldServerPort", 8085), ("Ra.Port", 3443), ("SOAP.Port", 7878), ("StatusServer.Port", 8087)):
-            self.assertIn('{ "%s", %d }' % (key, default), ports)
+        # The world port is the core's own loaded (clamped) value; the others go through the core's conversions
+        # (review of 4238895f1: an out-of-range setting was dropped while the core still listened on it).
+        self.assertIn("sWorld->getIntConfig(CONFIG_PORT_WORLD)", ports)
+        self.assertIn("ServerPortsFromConfig(", ports)
+        for key, default in (("Ra.Port", 3443), ("SOAP.Port", 7878), ("StatusServer.Port", 8087)):
+            self.assertIn('GetIntDefault("%s", %d)' % (key, default), ports)
+        self.assertNotIn("port <= 65535", ports)
         start = re.search(r"void Start\(\)\s*\{(.*?)\n\}", cpp, re.S).group(1)
         self.assertIn("cfg.serverPorts = ServerTcpPorts();", start)
         self.assertNotIn("ServerTcpPorts()", cpp[cpp.index("void Worker(LaunchConfig cfg)"):cpp.index("uint16_t HttpPort()")])

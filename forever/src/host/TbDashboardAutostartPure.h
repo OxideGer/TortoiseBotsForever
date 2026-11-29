@@ -10,6 +10,8 @@
 
 #include <cstdint>
 #include <string>
+#include <algorithm>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -366,6 +368,23 @@ struct ServerPorts
         return false;
     }
 };
+
+// The ports the pinned core really listens on for these settings, converted the way the core converts them:
+// - WorldServerPort is clamped to 1..65535 (World.cpp's load definition, Min 1, Max uint16 max);
+// - Ra.Port and SOAP.Port are cast to uint16 (worldserver/Main.cpp), so an out-of-range value wraps;
+// - StatusServer.Port outside 1..65535 is refused, and no status server starts (ServerStatusService.cpp).
+// A port that wraps to 0 is left out: a listener on port 0 gets a port the system picks.
+inline ServerPorts ServerPortsFromConfig(int32_t worldPort, int32_t raPort, int32_t soapPort, int32_t statusPort)
+{
+    ServerPorts out;
+    out.ports.push_back(uint16_t(std::clamp<int32_t>(worldPort, 1, 65535)));
+    for (int32_t const wrapped : { raPort, soapPort })
+        if (uint16_t const port = uint16_t(wrapped))
+            out.ports.push_back(port);
+    if (statusPort > 0 && statusPort <= 65535)
+        out.ports.push_back(uint16_t(statusPort));
+    return out;
+}
 
 // ChooseHttpPort with the server's own ports taken: such a port is never probed and counts as held by another program.
 template <typename Probe, typename ShouldStop = NeverStop>

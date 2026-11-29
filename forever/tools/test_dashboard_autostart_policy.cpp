@@ -237,6 +237,32 @@ void TestChooseHttpPort()
     CHECK(probed == 10);
 }
 
+void TestServerPortsAreTheOnesTheCoreOpens()
+{
+    // Review of 4238895f1: the list must hold the ports the pinned core really listens on, converted as the core
+    // converts them, not drop an out-of-range setting.
+    using dash::PortState;
+    auto ports = [](int32_t world, int32_t ra, int32_t soap, int32_t status) { return dash::ServerPortsFromConfig(world, ra, soap, status); };
+    // The defaults.
+    auto d = ports(8085, 3443, 7878, 8087);
+    CHECK(d.Has(8085) && d.Has(3443) && d.Has(7878) && d.Has(8087) && d.ports.size() == 4);
+    // WorldServerPort is clamped to 1..65535 (World.cpp): 65536 listens on 65535, 0 on 1.
+    CHECK(ports(65536, 3443, 7878, 8087).Has(65535));
+    CHECK(ports(0, 3443, 7878, 8087).Has(1));
+    // Ra.Port and SOAP.Port wrap (uint16 cast in Main.cpp): 73631 is 8095, -1 is 65535; a wrap to 0 is left out.
+    CHECK(ports(8085, 3443, 73631, 8087).Has(8095));
+    CHECK(ports(8085, -1, 7878, 8087).Has(65535));
+    auto wrapsToZero = ports(8085, 65536, 7878, 8087);
+    CHECK(!wrapsToZero.Has(0) && wrapsToZero.ports.size() == 3);
+    // StatusServer.Port out of range: no status server starts, so nothing is reserved for it.
+    auto badStatus = ports(8085, 3443, 7878, 70000);
+    CHECK(badStatus.ports.size() == 3 && !badStatus.Has(uint16_t(70000)));
+    // The review's two cases end on a free port, never on the core's.
+    auto allFree = [](uint16_t) { return PortState::Free; };
+    CHECK(dash::ChooseHttpPortAvoiding(65535, ports(65536, 3443, 7878, 8087), allFree).port != 65535);
+    CHECK(dash::ChooseHttpPortAvoiding(8095, ports(8085, 3443, 73631, 8087), allFree).port == 8096);
+}
+
 void TestTheServersOwnPortsAreNeverTaken()
 {
     // Windows live check of 55e74e901: the dashboard chooses before the world opens WorldServerPort, so the world's port
@@ -495,6 +521,7 @@ int main()
     TestChooseHttpPort();
     TestChooseHttpPortStop();
     TestTheServersOwnPortsAreNeverTaken();
+    TestServerPortsAreTheOnesTheCoreOpens();
     TestLooksLikeDashboardMetrics();
     TestLaunchPlan();
     TestDataPaths();
