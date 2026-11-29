@@ -190,7 +190,7 @@ inline BindDecision JudgeBind(BindFacts const& facts)
         return fixed(BindRefusal::Usage, "usage", ".bot commander bind <LeadBot> [<Bot> ...] [inparty]");
     if (facts.raidWord)
         return fixed(BindRefusal::Unsupported, "unsupported",
-            "raid binds are not ported; a GameMaster uses .tb master and .tb layout");
+            "the player surface binds a party, not a raid; a GameMaster uses .tb master and .tb layout");
     RC::BindingKind const kind = facts.inPartyWord ? RC::BindingKind::InParty : RC::BindingKind::Remote;
     if (!RC::BindingKindEnabled(kind, facts.gates))
         return fixed(BindRefusal::Disabled, "disabled", facts.inPartyWord
@@ -1035,6 +1035,66 @@ inline OrderBudgetVerdict JudgeOrderBudget(bool playerRateOk, bool tickBudgetOk)
     if (!tickBudgetOk)
         return { false, "busy", "the server's commander queue is busy this tick; try again in a moment" };
     return {};
+}
+
+// ---- R4: the perception feed (`.bot commander view on|off`) ----
+
+enum class ViewRefusal : uint8_t
+{
+    None,
+    Usage,
+    NotBound,
+    Disabled,
+};
+
+// `on` and `off` are the only modes; the word arrives lower case. The switch is read after the binding: the feed belongs to one
+// binding, and a player with none is told that first.
+inline bool ParseViewMode(std::string const& word, bool& on)
+{
+    if (word == "on")
+    {
+        on = true;
+        return true;
+    }
+    if (word == "off")
+    {
+        on = false;
+        return true;
+    }
+    return false;
+}
+
+inline ViewRefusal JudgeView(bool modeValid, bool bound, RC::FeatureGates const& gates)
+{
+    if (!modeValid)
+        return ViewRefusal::Usage;
+    if (!bound)
+        return ViewRefusal::NotBound;
+    if (!RC::ViewAllowed(gates))
+        return ViewRefusal::Disabled;
+    return ViewRefusal::None;
+}
+
+inline char const* ViewRefusalCode(ViewRefusal refusal)
+{
+    switch (refusal)
+    {
+        case ViewRefusal::Usage: return "usage";
+        case ViewRefusal::NotBound: return "not-bound";
+        case ViewRefusal::Disabled: return "disabled";
+        default: return "";
+    }
+}
+
+inline std::string ViewRefusalText(ViewRefusal refusal)
+{
+    switch (refusal)
+    {
+        case ViewRefusal::Usage: return ".bot commander view on|off";
+        case ViewRefusal::NotBound: return "you command no group; use .bot commander bind <LeadBot> [<Bot> ...] [inparty]";
+        case ViewRefusal::Disabled: return "the view is the remote commander's feed (AiPlayerbot.RemoteCommander = 1 turns it on)";
+        default: return {};
+    }
 }
 }
 }

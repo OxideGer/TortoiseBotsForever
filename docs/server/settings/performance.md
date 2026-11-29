@@ -304,7 +304,7 @@ With this on, the engine's per-action detail log lines are written only for bots
 
 The GameMaster surface needs no setting: a GameMaster binds a party of up to five bots to a commander with `.tb master <bot|party> <commander>` and then gives orders with `.tb cmd` from anywhere: `move`, `walk`, `pull`, `pullback`, `attack`, `interrupt`, `focus`, `stay`, `follow`, `hold`, `loot`, `open`, `use`, `place`, `rally`, `fallback`, `resume`, `flee`, `guard` and the tactical toggles. The orders name their target by GUID or a 3D point, so the commander needs neither the group nor the bots in sight.
 
-A player binds its own characters with `.bot commander bind` (see [Commander](../../play/commands/commander.md#player-commander-bot)). That surface is gated: the Remote shape needs `AiPlayerbot.RemoteCommander = 1` (default `0`), and the in-party shape needs `RemoteCommander` or `AiPlayerbot.DungeonSelfClear = 1`. `AiPlayerbot.RemoteCommanderViewMs` still does nothing: the perception view feed is not ported.
+A player binds its own characters with `.bot commander bind` (see [Commander](../../play/commands/commander.md#player-commander-bot)). That surface is gated: the Remote shape needs `AiPlayerbot.RemoteCommander = 1` (default `0`), and the in-party shape needs `RemoteCommander` or `AiPlayerbot.DungeonSelfClear = 1`. `.bot commander view on` adds the perception feed: one `TBM:VIEW` frame every `AiPlayerbot.RemoteCommanderViewMs` (250 to 60000, default `1000`), read from the bots' own cached values and sent to that one commander, so it costs nothing while no binding has the view on.
 
 ## Core server settings (`worldserver.conf`)
 

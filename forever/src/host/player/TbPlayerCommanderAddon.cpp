@@ -1,7 +1,7 @@
 // The addon channel's player-commander verbs (TBF #300): the TBFM addon sends `commander bind <LeadBot> [<Bot> ...] inparty`,
-// `commander unbind`, `commander status` (BotRun.lua) and the orders as `cmd <order>`. Each is a dedicated verb, never the
-// generic passthrough: the handler answers its own intent (`commander bind`, `cmd stay`, ...), so the passthrough's bare-verb
-// summary would answer the wrong stream.
+// `commander unbind`, `commander status`, `commander view on|off` (BotRun.lua) and the orders as `cmd <order>`. Each is a dedicated
+// verb, never the generic passthrough: the handler answers its own intent (`commander bind`, `cmd stay`, ...), so the passthrough's
+// bare-verb summary would answer the wrong stream.
 //
 // A verb runs the same player handler with the reply sink set and sends every captured line — the human ones, then the one
 // ACK/ERR — as addon messages, so one builder answers both transports.
@@ -63,6 +63,7 @@ void RegisterAddonVerbsCommander()
     addon::Advertise("commander:bind");
     addon::Advertise("commander:unbind");
     addon::Advertise("commander:status");
+    addon::Advertise("commander:view");
     addon::RegisterVerb("cmd", &HandleCmdVerb);               // advertises the bare `cmd` verb
     addon::Advertise("cmd");
 }

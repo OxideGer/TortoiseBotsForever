@@ -581,7 +581,7 @@ relates_to:
 | `AiPlayerbot.PlayerGotoOwnBotCooldown` | `0` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/player/TbPlayerCmd.cpp` |
 | `AiPlayerbot.PlayerGotoOwnBotCostCopper` | `0` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/player/TbPlayerCmd.cpp` |
 | `AiPlayerbot.RemoteCommander` | `0` | bool | yes | `forever/src/host/TbEngineBrain.cpp`, `forever/src/host/TbOrders.cpp`, `runtime/RemoteCommanderPolicy.h` |
-| `AiPlayerbot.RemoteCommanderViewMs` | `static_cast<int>(TortoiseBots::RemoteCommander::View::kDefaultIntervalMs)` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
+| `AiPlayerbot.RemoteCommanderViewMs` | `static_cast<int>(TortoiseBots::RemoteCommander::View::kDefaultIntervalMs)` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/cmd/TbCmdFeeds.cpp` |
 | `AiPlayerbot.RaidEntryByCommander` | `1` | bool | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.RunTrace.Enabled` | `0` | bool | yes | `forever/src/host/cmd/TbCmdTrace.cpp`, `runtime/RunTrace.cpp` |
 | `AiPlayerbot.RunTrace.IntervalMs` | `static_cast<int>(TortoiseBots::RunTrace::kDefaultIntervalMs)` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `runtime/RunTrace.cpp` |

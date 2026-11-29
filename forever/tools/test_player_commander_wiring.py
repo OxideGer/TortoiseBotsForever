@@ -71,6 +71,7 @@ class Wiring(unittest.TestCase):
         self.scripts = read(SRC / "TbScripts.cpp")
         self.binding = read(SRC / "host" / "cmd" / "TbCmdBinding.cpp")
         self.binding_hdr = read(SRC / "host" / "cmd" / "TbCmdBinding.h")
+        self.binding_pure = read(SRC / "host" / "cmd" / "TbCmdBindingPure.h")
         self.life = read(SRC / "host" / "cmd" / "TbCmdBindingLifePure.h")
         self.unit = read(TEST)
 
@@ -85,7 +86,7 @@ class Wiring(unittest.TestCase):
     def test_help_rows_are_gated_by_the_gates(self):
         help_body = function_body(self.cmd, r"bool HandleHelp\(Player\* player, Caller const& caller\)\s*\{")
         self.assertIn("cmdr::SurfaceOn()", help_body)
-        for row in (".bot commander bind <LeadBot>", ".bot commander unbind", ".bot commander status"):
+        for row in (".bot commander bind <LeadBot>", ".bot commander unbind", ".bot commander status", ".bot commander view on|off"):
             self.assertIn(row, help_body)
         surface = function_body(self.handler, r"bool SurfaceOn\(\)\s*\{")
         self.assertIn("CommanderSurfaceOn(Gates())", surface)
@@ -319,7 +320,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('"tokens are for .tb"', commander)
         self.assertLess(commander.index("HasToken(words)"), commander.index('verb == "bind"'))
         self.assertIn('verb == "view"', commander)
-        self.assertIn('"unsupported"', commander)                       # view arrives in R4
+        self.assertIn("Emit(player, View(player, args))", commander)    # view arrives in R4
+        self.assertNotIn("not ported yet", commander)
         bg = function_body(self.handler, r"bool InBattleground\(Player const\* player\)\s*\{")
         self.assertIn("GetBattlegroundId() != 0", bg)
         self.assertIn("IsBattlegroundOrArena()", bg)
@@ -355,7 +357,7 @@ class Wiring(unittest.TestCase):
 
     def test_addon_verb_and_tokens(self):
         self.assertIn("addon::RegisterVerb(\"commander\", &HandleCommanderVerb)", self.addon)
-        for token in ("commander:bind", "commander:unbind", "commander:status"):
+        for token in ("commander:bind", "commander:unbind", "commander:status", "commander:view"):
             self.assertIn(f'addon::Advertise("{token}")', self.addon)
         run = function_body(self.addon, r"void HandleCapturedVerb\(Player\* requester, std::string_view word, std::string_view args\)\s*\{")
         self.assertIn("SetReplySink(&lines)", run)
@@ -528,12 +530,12 @@ class Wiring(unittest.TestCase):
     def test_docs_list_the_round(self):
         doc = read(ROOT / "docs" / "play" / "commands" / "commander.md")
         self.assertIn("## Player Commander", doc)
-        for needle in (".bot commander bind", ".bot commander unbind", ".bot commander status", ".bot cmd", "not-yours",
+        for needle in (".bot commander bind", ".bot commander unbind", ".bot commander status", ".bot commander view on|off", ".bot cmd", "not-yours",
                        "already-bound", "unnamed-bot", "hire-ending", "hire-in-party", "AiPlayerbot.RemoteCommander"):
             self.assertIn(needle, doc)
         commands = read(ROOT / "forever" / "docs" / "TB-COMMANDS.md")
         section = commands.split("## 1a. `.bot` (players)", 1)[1].split("\n## ", 1)[0]
-        for needle in (".bot commander bind", ".bot commander unbind", ".bot commander status", ".bot cmd <order>"):
+        for needle in (".bot commander bind", ".bot commander unbind", ".bot commander status", ".bot commander view on\\|off", ".bot cmd <order>"):
             self.assertIn(needle, section)
         addon = read(ROOT / "docs" / "play" / "commands" / "addon.md")
         self.assertIn("`commander", addon)
@@ -655,6 +657,48 @@ class Wiring(unittest.TestCase):
         self.assertIn("### Player Runs (`.bot run`)", docs)
         self.assertIn(".bot run start [<plan>]", docs)
         self.assertIn("TBM:ACTION_ACK|run <verb>", docs)
+
+    def test_view_is_one_binding_flag_and_the_cached_perception(self):
+        # The verb runs the shared rule, then sets the flag of the caller's binding; every new binding starts off.
+        view = function_body(self.handler, r"Outcome View\(Player\* player, std::string_view tail\)\s*\{")
+        self.assertIn("cmd::ResolveBinding(player->GetGUID(), lead, members)", view)
+        self.assertIn("JudgeView(modeValid, bound, Gates())", view)
+        self.assertIn("ParseViewMode(", view)
+        self.assertIn("cmd::SetCommanderView(player->GetGUID(), on)", view)
+        dispatch = function_body(self.handler, r"bool HandleCommander\([^)]*\)\s*\{")
+        self.assertIn("Emit(player, View(player, args))", dispatch)
+        self.assertNotIn("not ported yet", self.handler)
+
+        # The flag lives on the binding record (never in the saved row), the card and the telemetry carry it.
+        self.assertIn("bool viewOn = false;", self.binding)
+        self.assertIn("it->second.viewOn = on;", self.binding)
+        self.assertIn("v.viewOn = meta->second.viewOn;", self.binding)
+        self.assertIn("bool viewOn = false;", self.binding_pure)
+        self.assertIn("b.viewOn = v.viewOn;", self.binding_pure)
+        row = function_body(self.binding, r"L::Stored RowOf\(ObjectGuid commander, Meta const& m\)\s*\{")
+        self.assertNotIn("viewOn", row)
+
+        # The clock builds one frame per view-on binding from the cached values and sends it on the addon channel.
+        feeds = read(SRC / "host" / "cmd" / "TbCmdFeeds.cpp")
+        update = function_body(feeds, r"void UpdateView\(uint32 diff\)\s*\{")
+        self.assertIn("ViewCommanders()", update)
+        self.assertIn("sPlayerbotAIConfig.remoteCommanderViewMs", update)
+        self.assertIn("cmd::ResolveBinding(commanderGuid, leadGuid, members)", update)
+        self.assertIn("CV::BuildFrame(", update)
+        self.assertIn("addon::Send(commander,", update)
+        collect = function_body(feeds, r"void Collect\(Player\* lead, std::vector<Player\*> const& bots, CV::Snapshot& snapshot\)\s*\{")
+        self.assertIn("ReadCachedGuidList(", collect)
+        self.assertIn("GetLastOutcomeName()", collect)
+        self.assertIn("HasCachedValue()", feeds)
+        # ForeverCore's guid is 128 bits: the frame carries the module's 64-bit unit id, never a raw-guid call.
+        self.assertIn("RawOf(guid)", feeds)
+        self.assertNotIn("GetRawValue", feeds)
+        self.assertIn("void UpdateView(uint32 diff);", read(SRC / "host" / "cmd" / "TbCmdFeeds.h"))
+        self.assertIn("void UpdateView(uint32) {}", feeds)
+        self.assertIn("TortoiseBots::cmd::UpdateView(diff);", self.scripts)
+        self.assertIn("bool SetCommanderView(ObjectGuid commander, bool on);", self.binding_hdr)
+        self.assertIn("std::vector<ObjectGuid> ViewCommanders();", self.binding_hdr)
+        self.assertIn("bool SetCommanderView(ObjectGuid, bool) { return false; }", self.binding)
 
 
 MUTANTS = [

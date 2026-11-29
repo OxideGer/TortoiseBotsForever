@@ -131,10 +131,12 @@ class Wiring(unittest.TestCase):
         self.assertIn("constexpr size_t kMobVisitBound = 512;", self.pure)
 
     def test_the_wire_id_is_the_type_and_the_counter(self):
-        # Cold review finding 3: the id is no longer the counter alone.
+        # Cold review finding 3: the id is no longer the counter alone. The TBM:VIEW frame is its own wire with TB's grammar (raw
+        # 64-bit guids), so the dashboard rule is pinned on the code before that feed.
         raw = function_body(self.cpp, r"uint64 RawOf\(ObjectGuid guid\)")
         self.assertIn("FD::WireId(uint32(guid.GetHigh()), uint64(guid.GetCounter()))", raw)
-        self.assertNotIn("GetRawValue", code(self.cpp))
+        dashboard = self.cpp.split("---- `.bot commander view", 1)[0]
+        self.assertNotIn("GetRawValue", code(dashboard))
 
     def test_the_cooldowns_go_out_in_seconds(self):
         # SpellHistory::Duration counts milliseconds; the wire's cl is whole seconds, so the collector converts through the pure half's

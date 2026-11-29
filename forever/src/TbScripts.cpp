@@ -583,6 +583,7 @@ public:
         TortoiseBots::place::Update();          // #15: the minimap-ping timeouts and the walk back of a placed bot that lost its slot
         TortoiseBots::player::cmdr::ResetOrderTickBudget();
         TortoiseBots::cmd::UpdateFeeds(diff);   // P4: the live position report (TortoiseBots.Commander.PosMs, 100 ms)
+        TortoiseBots::cmd::UpdateView(diff);    // the `.bot commander view on|off` TBM:VIEW feed (AiPlayerbot.RemoteCommanderViewMs)
         TortoiseBots::cmd::combat::Update(diff);   // P5: the fight monitor's 1 Hz sample, 250 ms cast poll and COMBAT_FIGHT/EVENTS
         TortoiseBots::RunTraceService::Instance().Update(diff);   // run trace: the frame, the end poll, listener detach
         TortoiseBots::WhyTraceService::Instance().Update(diff);   // why trace: the timeout, a bot gone, strategy lines

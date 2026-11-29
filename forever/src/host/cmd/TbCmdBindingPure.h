@@ -335,6 +335,7 @@ struct CardView
     uint32_t groupId = 0;           // GroupIdW2: the session counter, 0 = the lead is in no group
     std::string leadName;
     int64_t boundAt = 0;
+    bool viewOn = false;            // the TBM:VIEW perception feed of this binding
     std::vector<BotView> bots;      // the lead first
     std::vector<CT::OrderRecord> orders;   // oldest first
 };
@@ -347,6 +348,7 @@ inline CT::BindingInfo BindingOf(CardView const& v)
     b.commander = v.commanderName;
     b.commanderGuid = v.commanderGuid;
     b.commanderOnline = v.commanderOnline;
+    b.viewOn = v.viewOn;
     b.groupId = v.groupId;
     b.lead = v.leadName;
     b.orders = v.orders;

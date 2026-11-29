@@ -29,6 +29,9 @@ namespace cmd
 void LoadFeeds();
 // OnBeforeMapsUpdate, after the dash-runs cycle: the position clock.
 void UpdateFeeds(uint32 diff);
+// The `.bot commander view on|off` clock (AiPlayerbot.RemoteCommanderViewMs, 250..60000 ms): one TBM:VIEW frame per view-on binding,
+// at most kLinesPerTick lines per world tick, to the commander's own addon channel. Off while no binding has the feed on.
+void UpdateView(uint32 diff);
 // The dash-runs collector, before it sends its COMMANDERS datagram: fills the map layers of every binding that has a lead in the world.
 void FillFeeds(std::vector<::TortoiseBots::CommanderTelemetry::BindingInfo>& out);
 // Whether the feed is on (config, engine build) - the position clock's gate.

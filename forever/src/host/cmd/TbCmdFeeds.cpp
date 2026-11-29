@@ -10,13 +10,19 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "TbBotMgr.h"
+#include "host/TbAddonChannel.h"
 #include "host/TbUnitHelpers.h"
+#include "host/TbValueHelpers.h"
 #include "dash/TbDashLink.h"
 #include "host/TbH3.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRun.h"
 
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/strategy/Value.h"
+
+#include "runtime/RemoteCommanderView.h"
 
 #include "Config.h"
 #include "Creature.h"
@@ -36,6 +42,7 @@
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "ThreatManager.h"
 #include "Unit.h"
 #include "Util.h"
 
@@ -49,6 +56,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <list>
 #include <map>
 #include <tuple>
 #include <type_traits>
@@ -69,6 +77,7 @@ namespace RC = ::TortoiseBots::ReadyCheck;
 namespace BW = ::TortoiseBots::BossWindow;
 namespace SS = ::TortoiseBots::SpellShape;
 namespace DashLink = ::TortoiseBots::DashRuns::link;
+namespace CV = ::TortoiseBots::RemoteCommander::View;
 
 constexpr uint32 kCostLogMs = 60000;
 
@@ -996,6 +1005,295 @@ void UpdateFeeds(uint32 diff)
         s.fillMaxUs = s.posMaxUs = 0;
     }
 }
+
+// ---- `.bot commander view on|off`: the TBM:VIEW perception feed (runtime/RemoteCommanderView.h) ----
+//
+// Every AiPlayerbot.RemoteCommanderViewMs a bound commander whose feed is on gets one frame, built from what the bound bots already hold:
+// their unit fields, their cached "attackers" and "possible targets" lists (read only when already calculated: LazyGet never calculates
+// here), the units attacking them, their victim and selection, and each hostile's own threat list. Nothing scans the world or the database,
+// and no frame is built while no binding has the feed on.
+namespace ViewFeed
+{
+struct Feed
+{
+    uint32 seq = 0;
+    CV::Pacer pacer;
+    CV::Frame frame;
+    std::string scratch;
+};
+
+std::map<ObjectGuid, Feed>& Feeds()
+{
+    static std::map<ObjectGuid, Feed> feeds;
+    return feeds;
+}
+
+CV::Snapshot& Snapshot()
+{
+    static CV::Snapshot snapshot;
+    return snapshot;
+}
+
+uint32 CurrentSpellId(Unit* unit)
+{
+    for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
+        if (Spell* spell = unit->GetCurrentSpell(type))
+            if (SpellInfo const* info = spell->GetSpellInfo())
+                return info->Id;
+    return 0;
+}
+
+char StateLetter(PlayerbotAI* ai, Player* bot)
+{
+    if (!bot->IsAlive())
+        return 'd';
+    if (!ai)
+        return 'n';
+    switch (ai->GetState())
+    {
+        case BotState::BOT_STATE_COMBAT: return 'c';
+        case BotState::BOT_STATE_DEAD: return 'd';
+        case BotState::BOT_STATE_REACTION: return 'r';
+        default: return 'n';
+    }
+}
+
+// The short failure code of the party record (grammar: runtime/RemoteCommanderView.h) for the SpellCastResult the engine kept from the
+// failed action's last cast check; nullptr when it has no code.
+char const* FailReason(uint32 castFail)
+{
+    switch (static_cast<SpellCastResult>(castFail))
+    {
+        case SPELL_FAILED_NO_POWER: return "oom";
+        case SPELL_FAILED_OUT_OF_RANGE:
+        case SPELL_FAILED_TOO_CLOSE: return "range";
+        case SPELL_FAILED_LINE_OF_SIGHT: return "los";
+        case SPELL_FAILED_NOT_READY:
+        case SPELL_FAILED_ITEM_NOT_READY: return "cd";
+        case SPELL_FAILED_MOVING: return "moving";
+        case SPELL_FAILED_SPELL_IN_PROGRESS: return "casting";
+        case SPELL_FAILED_REAGENTS:
+        case SPELL_FAILED_EQUIPPED_ITEM: return "no-item";
+        case SPELL_FAILED_BAD_TARGETS:
+        case SPELL_FAILED_BAD_IMPLICIT_TARGETS:
+        case SPELL_FAILED_TARGETS_DEAD:
+        case SPELL_FAILED_TARGET_ENEMY:
+        case SPELL_FAILED_TARGET_FRIENDLY: return "no-target";
+        default: return nullptr;
+    }
+}
+
+// One of the bot's guid-list values, only when it already holds a calculated list; otherwise nothing (the bot calculates it on its own
+// schedule).
+void ReadCachedGuidList(PlayerbotAI* ai, char const* name, std::list<ObjectGuid>& out)
+{
+    out.clear();
+    ai::AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context || !context->HasValue(name))
+        return;
+    auto* value = dynamic_cast<ai::CalculatedValue<std::list<ObjectGuid>>*>(context->GetValue<std::list<ObjectGuid>>(name));
+    if (value && value->HasCachedValue())
+        out = value->LazyGet();
+}
+
+// A hostile the bot sees: in the world, alive, not friendly, and seen (stealth and invisibility detection, as the order targets check it).
+Unit* SeenHostile(Player* bot, ObjectGuid guid)
+{
+    if (guid.IsEmpty() || guid == bot->GetGUID())
+        return nullptr;
+    Unit* unit = ObjectAccessor::GetUnit(*bot, guid);
+    if (!unit || !unit->IsInWorld() || !unit->IsAlive())
+        return nullptr;
+    if (BotMgr::Instance().IsBot(unit->GetGUID()) || bot->IsFriendlyTo(unit))
+        return nullptr;
+    if (!CanSeeOrDetectCompat(bot, unit))
+        return nullptr;
+    return unit;
+}
+
+void AddHostile(CV::Snapshot& snapshot, CV::HostileSet& taken, Player* bot, ObjectGuid guid)
+{
+    if (taken.Full() || guid.IsEmpty() || taken.Contains(RawOf(guid)))
+        return;
+    Unit* unit = SeenHostile(bot, guid);
+    if (!unit || !taken.Add(RawOf(guid)))
+        return;
+    CV::Hostile* hostile = snapshot.AddHostile();
+    if (!hostile)
+        return;
+    hostile->guid = RawOf(guid);
+    hostile->entry = unit->GetEntry();
+    hostile->x = unit->GetPositionX();
+    hostile->y = unit->GetPositionY();
+    hostile->z = unit->GetPositionZ();
+    hostile->hpPct = uint32(unit->GetHealthPct());
+    hostile->target = RawOf(unit->GetTarget());
+    hostile->casting = CurrentSpellId(unit);
+    hostile->stealthed = unit->HasStealthAura();
+    Creature* creature = unit->ToCreature();
+    hostile->evading = creature && creature->IsInEvadeMode();
+    hostile->crowdControlled = unit->HasUnitState(UNIT_STATE_STUNNED | UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING | UNIT_STATE_ROOT);
+    hostile->reaction = bot->IsHostileTo(unit) ? 'h' : bot->IsFriendlyTo(unit) ? 'f' : 'n';
+    hostile->critter = unit->IsCritter();
+    hostile->civilian = creature && creature->IsCivilian();
+    hostile->guard = creature && creature->IsGuard();
+    hostile->unattackable = unit->HasUnitFlag(UNIT_FLAG_UNINTERACTIBLE) ||
+        unit->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC);
+
+    // Engaged: the top of its own threat list, in % of the top entry.
+    if (!unit->IsInCombat() || !unit->CanHaveThreatList())
+        return;
+    CV::ThreatTop* top = nullptr;
+    for (ThreatReference const* ref : unit->GetThreatManager().GetUnsortedThreatList())
+    {
+        if (!ref || !ref->GetVictim())
+            continue;
+        if (!top)
+        {
+            top = snapshot.AddThreat(hostile->guid);
+            if (!top)
+                return;
+        }
+        top->Push(RawOf(ref->GetVictim()->GetGUID()), ref->GetThreat());
+    }
+    if (top && !top->count)
+        snapshot.DropLastThreat();
+}
+
+void Collect(Player* lead, std::vector<Player*> const& bots, CV::Snapshot& snapshot)
+{
+    static std::list<ObjectGuid> cached;
+    snapshot.Clear();
+    snapshot.lead = RawOf(lead->GetGUID());
+
+    for (Player* bot : bots)
+    {
+        CV::PartyMember& member = snapshot.AddPartyMember();
+        member.guid = RawOf(bot->GetGUID());
+        member.name = bot->GetName();
+        member.hp = uint32(bot->GetHealth());
+        member.maxHp = uint32(bot->GetMaxHealth());
+        Powers const powerType = bot->GetPowerType();
+        member.powerType = uint8(powerType);
+        member.power = bot->GetPower(powerType);
+        member.maxPower = bot->GetMaxPower(powerType);
+        member.x = bot->GetPositionX();
+        member.y = bot->GetPositionY();
+        member.z = bot->GetPositionZ();
+        member.o = bot->GetOrientation();
+        member.map = bot->GetMapId();
+        member.instance = bot->GetInstanceId();
+        ObjectGuid target = bot->GetTarget();
+        if (target.IsEmpty())
+            if (Unit* victim = bot->GetVictim())
+                target = victim->GetGUID();
+        member.target = RawOf(target);
+        member.casting = CurrentSpellId(bot);
+        member.dead = !bot->IsAlive();
+        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot->GetGUID());
+        member.state = StateLetter(ai, bot);
+        if (ai)
+            if (ai::Engine* engine = ai->GetCurrentEngine())
+            {
+                member.action = engine->GetLastOutcomeName();
+                member.result = engine->GetLastOutcomeResult();
+                if (char const* reason = FailReason(engine->GetLastOutcomeCastFail()))
+                    member.reason = reason;
+            }
+    }
+
+    CV::HostileSet taken;
+    for (Player* bot : bots)
+    {
+        if (taken.Full() || !bot->IsInWorld() || !bot->IsAlive())
+            continue;
+        // What it fights first, then what it merely sees.
+        if (Unit* victim = bot->GetVictim())
+            AddHostile(snapshot, taken, bot, victim->GetGUID());
+        AddHostile(snapshot, taken, bot, bot->GetTarget());
+        for (Unit* attacker : bot->getAttackers())
+            if (attacker)
+                AddHostile(snapshot, taken, bot, attacker->GetGUID());
+        ReadCachedGuidList(PlayerbotAIStorage::Instance().GetAI(bot->GetGUID()), "attackers", cached);
+        for (ObjectGuid const& guid : cached)
+            AddHostile(snapshot, taken, bot, guid);
+    }
+    // Then everything the bots' own sight lists hold, up to the cap.
+    for (Player* bot : bots)
+    {
+        if (taken.Full() || !bot->IsInWorld() || !bot->IsAlive())
+            continue;
+        ReadCachedGuidList(PlayerbotAIStorage::Instance().GetAI(bot->GetGUID()), "possible targets", cached);
+        for (ObjectGuid const& guid : cached)
+            AddHostile(snapshot, taken, bot, guid);
+    }
+}
+} // namespace ViewFeed
+
+void UpdateView(uint32 diff)
+{
+    std::map<ObjectGuid, ViewFeed::Feed>& feeds = ViewFeed::Feeds();
+    std::vector<ObjectGuid> const on = ViewCommanders();
+    if (on.empty())
+    {
+        feeds.clear();
+        return;
+    }
+    std::unordered_set<uint64> standing;
+    for (ObjectGuid commander : on)
+        standing.insert(commander.GetCounter());
+    for (auto it = feeds.begin(); it != feeds.end();)
+    {
+        if (standing.count(it->first.GetCounter()))
+            ++it;
+        else
+            it = feeds.erase(it);
+    }
+
+    uint32 const interval = sPlayerbotAIConfig.remoteCommanderViewMs;
+    for (ObjectGuid commanderGuid : on)
+    {
+        ViewFeed::Feed& feed = feeds[commanderGuid];
+        Player* commander = ObjectAccessor::FindPlayer(commanderGuid);
+        bool const reachable = commander && commander->IsInWorld() && commander->GetSession();
+        bool const due = feed.pacer.Due(diff, interval);
+        if (!reachable)
+        {
+            feed.pacer.Abandon();
+            continue;
+        }
+        if (due)
+        {
+            ObjectGuid leadGuid;
+            std::vector<ObjectGuid> members;
+            Player* lead = nullptr;
+            std::vector<Player*> bots;
+            if (cmd::ResolveBinding(commanderGuid, leadGuid, members))
+            {
+                lead = ObjectAccessor::FindPlayer(leadGuid);
+                if (lead && lead->IsInWorld())
+                    bots.push_back(lead);
+                for (ObjectGuid guid : members)
+                    if (guid != leadGuid)
+                        if (Player* bot = ObjectAccessor::FindPlayer(guid); bot && bot->IsInWorld())
+                            bots.push_back(bot);
+            }
+            if (lead && !bots.empty())
+            {
+                ViewFeed::Collect(lead, bots, ViewFeed::Snapshot());
+                feed.pacer.Start(CV::BuildFrame(ViewFeed::Snapshot(), ++feed.seq, feed.frame, feed.scratch));
+            }
+            else
+                feed.pacer.Abandon();
+        }
+        if (!feed.pacer.Pending())
+            continue;
+        size_t first = 0;
+        size_t const count = feed.pacer.NextBatch(first);
+        for (size_t i = 0; i < count; ++i)
+            addon::Send(commander, feed.frame.lines[first + i]);
+    }
+}
 }
 }
 
@@ -1007,6 +1305,7 @@ namespace cmd
 {
 void LoadFeeds() {}
 void UpdateFeeds(uint32) {}
+void UpdateView(uint32) {}
 void FillFeeds(std::vector<::TortoiseBots::CommanderTelemetry::BindingInfo>&) {}
 bool FeedsActive() { return false; }
 }

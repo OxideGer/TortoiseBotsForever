@@ -1102,6 +1102,35 @@ int main()
         CHECK(budgets.TryBegin(cmdA));
     }
 
+    // R4: `.bot commander view on|off`. Only `on` and `off` parse; the first refusal is usage, then the binding, then the feed's
+    // switch (an in-party binding that only DungeonSelfClear switched on answers disabled).
+    // case: view_mode_and_refusal_order
+    {
+        bool on = false;
+        CHECK(c::ParseViewMode("on", on) && on);
+        CHECK(c::ParseViewMode("off", on) && !on);
+        CHECK(!c::ParseViewMode("ON", on));       // the handler lower-cases the word
+        CHECK(!c::ParseViewMode("", on));
+        CHECK(!c::ParseViewMode("status", on));
+        c::RC::FeatureGates gates;
+        gates.remoteCommander = true;
+        CHECK(c::JudgeView(true, true, gates) == c::ViewRefusal::None);
+        CHECK(c::JudgeView(false, true, gates) == c::ViewRefusal::Usage);
+        CHECK(c::JudgeView(true, false, gates) == c::ViewRefusal::NotBound);
+        c::RC::FeatureGates off;
+        off.dungeonSelfClear = true;             // a binding the in-party switch allows, without the remote commander
+        CHECK(c::JudgeView(true, true, off) == c::ViewRefusal::Disabled);
+        CHECK(c::JudgeView(false, false, off) == c::ViewRefusal::Usage);      // usage first
+        CHECK(c::JudgeView(true, false, off) == c::ViewRefusal::NotBound);    // the binding before the switch
+        CHECK(std::string(c::ViewRefusalCode(c::ViewRefusal::None)).empty());
+        CHECK(std::string(c::ViewRefusalCode(c::ViewRefusal::Usage)) == "usage");
+        CHECK(std::string(c::ViewRefusalCode(c::ViewRefusal::NotBound)) == "not-bound");
+        CHECK(std::string(c::ViewRefusalCode(c::ViewRefusal::Disabled)) == "disabled");
+        CHECK(c::ViewRefusalText(c::ViewRefusal::Usage) == ".bot commander view on|off");
+        CHECK(c::ViewRefusalText(c::ViewRefusal::NotBound).find("bind") != std::string::npos);
+        CHECK(c::ViewRefusalText(c::ViewRefusal::Disabled).find("AiPlayerbot.RemoteCommander") != std::string::npos);
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

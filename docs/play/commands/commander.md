@@ -120,6 +120,7 @@ A player binds its **own** characters, and the companions it hired, without a Ga
 .bot commander bind <LeadBot> [<Bot> ...] [inparty]
 .bot commander unbind
 .bot commander status
+.bot commander view on|off
 ```
 
 `bind` prints `TortoiseBots: commander bind <Lead>: ok you command <n> bots: A, B, C; orders: .bot cmd <order>`, `status` prints `TortoiseBots: commander status: you command <Lead>'s group: A, B (dead), C`, and each answer ends with one wire line, `TBM:ACTION_ACK|commander bind|party|<n>|<Lead>` or `TBM:ACTION_ERR|commander bind|<code>|<text>`. The addon's `commander` verb sends the same lines.
@@ -166,6 +167,34 @@ The first that applies, in this order:
 | `foreign-bot`, `foreign-lead` | the first member another commander already binds |
 
 A bot inside a running dungeon run refuses the bind (`in-run`); `unbind` with no binding answers `not-bound`, and an `unbind` whose saved row's delete is not confirmed answers `release-incomplete`. A GameMaster's GM pass covers the ownership rows, but `.tb master` remains the way to bind other players' bots and pool bots.
+
+### Perception Feed (`.bot commander view on|off`)
+
+```text
+.bot commander view on|off
+```
+
+`view on` starts the binding's perception feed; `view off` stops it. The answer is `TortoiseBots: commander view <Lead>: on` (or `off`) and one wire line, `TBM:ACTION_ACK|commander view|party|<n>|on` (or `off`), or `TBM:ACTION_ERR|commander view|<code>|<text>`. The addon's `commander view` verb sends the same lines; the advertised capability is `commander:view`.
+
+A new binding starts with the feed off. The switch belongs to the binding and goes with it (unbind, a release the lifecycle makes, a logout that ends it), and it is never saved. The feed needs `AiPlayerbot.RemoteCommander = 1`: an in-party binding that only `AiPlayerbot.DungeonSelfClear` switched on can be commanded, but not watched. The first refusal that applies:
+
+| Code | When |
+| :--- | :--- |
+| `usage` | not `on` or `off` |
+| `not-bound` | you command no group |
+| `disabled` | `AiPlayerbot.RemoteCommander = 0` |
+
+While it is on, every `AiPlayerbot.RemoteCommanderViewMs` (250 to 60000, default 1000) the commander gets one frame of what the bound bots perceive, read from what they already hold (no new world scan): each bot's health, power, position, target, cast, AI state and newest action verdict, the hostiles they see (at most 24, deduplicated across the party, with reaction and unit kind), and the top three threat holders of each engaged hostile. The frame is version `v1`, at most 250 bytes per line and eight lines per world tick; every line of one frame shares its `<seq>`:
+
+```text
+TBM:VIEW|v1|<seq>|B|<lead>,<party>,<hostiles>,<threats>,<truncated>
+TBM:VIEW|v1|<seq>|P|<party record>[;<party record>...]
+TBM:VIEW|v1|<seq>|H|<hostile record>[;<hostile record>...]
+TBM:VIEW|v1|<seq>|T|<threat record>[;<threat record>...]
+TBM:VIEW|v1|<seq>|E|<lines>
+```
+
+A `party record` is `guid,name,hp,maxhp,power,maxpower,powertype,x,y,z,o,map,instance,target,spell,dead,state,action,result,reason`; a `hostile record` is `guid,entry,x,y,z,hp%,target,spell,flags,reaction,kind`; a `threat record` is `hostile,guid:pct[,guid:pct...]`. Fields never contain `|`, `;`, `,` or `:`; a guid is `0x` plus the module's opaque 64-bit unit id (`0` for none), not the 128-bit character guid, so a hostile is ordered by its `entry` (`entry:<id>`) rather than by that id. `B` comes first and `E` last, and the count on `E` is every line of the frame; `truncated` is `1` when a cap left a record out. The frame's source is [`runtime/RemoteCommanderView.h`](../../../runtime/RemoteCommanderView.h), and the addon decodes the same grammar as the GameMaster server's TBM.
 
 ### Orders (`.bot cmd`)
 
@@ -229,4 +258,4 @@ A running run refuses every `.bot cmd` order (`in-run`); `pause` makes them reac
 
 ## Not on ForeverCore Yet
 
-`.bot commander view on|off` (the `TBM:VIEW` perception feed) is not ported yet; the GameMaster's `.tb commander status` is the current read. Raid binds (`.bot commander bind <LeadBot> raid`) answer `unsupported`, and the GameMaster `.bot scout` path tool is not implemented.
+Raid binds (`.bot commander bind <LeadBot> raid`) answer `unsupported`, and the GameMaster `.bot scout` path tool is not implemented.
