@@ -5,11 +5,15 @@
 // map threads have joined), so a read from a worker thread could use a grid being freed. A bot's own update runs on a
 // map thread, which never overlaps that cleanup: the area key is read there, kept per spawn for the life of the server
 // (spawns are static, owned by TravelMgr), and the worker judges a spawn only through its kept key
-// (TbGatherTripPlan.h kGatherAreaMissMax and ReaskAfterAreaFill).
+// (TbGatherTripPlan.h kGatherAreaMissMax and ReaskAfterAreaFill). The read happens only where the bot's own map has the
+// spawn's grid loaded (review of 789d83666): no terrain file is loaded on the bot's thread, and the kept area is the
+// loaded tile's real one, WMO included (TbGatherTripPlan.h AreaReadAllowed).
 
 #include "playerbot/WorldPosition.h"
 
 #include <cstdint>
+
+class Map;
 
 namespace tbhost
 {
@@ -31,11 +35,18 @@ private:
 // The kept key of a spawn, if any. Any thread.
 bool KeptAreaKey(ai::WorldPosition const* spawn, uint16_t& key);
 
-// Reads the spawn's area from the terrain and keeps it. A bot's update thread only (a map thread), never a worker.
-uint16_t KeepAreaKey(ai::WorldPosition const* spawn);
+// Reads the spawn's area and keeps it, only where the bot's own map has the spawn's grid loaded (review of 789d83666):
+// a loaded map grid holds its terrain tile, map and vmap, so the read loads no file (TerrainInfo::GetGrid would, on
+// this thread) and sees the WMO area (TerrainInfo::GetAreaId asks the vmap before it loads a missing tile, so a cold
+// read could keep the outdoor area for good). Returns false, keeping nothing, anywhere else: the spawn stays missing
+// and a later collection reads it once a bot or player has its grid loaded. A bot's update thread only, never a worker.
+bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& key);
 
-// The spawn with its kept area, reading and keeping it first when there is none. A bot's update thread only.
-KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn);
+// The spawn with its kept area, reading and keeping it first when there is none and its grid is loaded. With neither,
+// the area is unknown (key 0, not kept): the level and zone rules treat an unknown area as passing, as they do for
+// any point without one. The node search proposes only spawns with a kept key, so a trip normally has one. A bot's
+// update thread only.
+KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* botMap);
 
 } // namespace travel
 } // namespace tbhost

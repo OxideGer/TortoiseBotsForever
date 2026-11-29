@@ -1440,7 +1440,7 @@ bool TravelTarget::IsDestinationActive()
     {
         bool const sameMap = wPosition->GetMapId() == player->GetMapId();
         WorldPosition const playerPos(player);
-        tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(wPosition);
+        tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(wPosition, player->GetMap());
         PlayerTravelInfo const info(player);
         if (!ai::GatherPointInSight(sameMap, sameMap ? wPosition->distance(playerPos) : 0.0f, sPlayerbotAIConfig.sightDistance))
             return node->IsPossibleAt(info, &at);

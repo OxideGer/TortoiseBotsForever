@@ -450,6 +450,17 @@ void TestParkedNodesDoNotFillTheWalk()
     CHECK(!ai::IsErrandParked(herb, -1000, now + 60001, parks, ai::kErrandParkSlots));
 }
 
+void TestAreasAreReadOnLoadedGridsOnly()
+{
+    // Review of 789d83666: no terrain file is loaded by an area read, and a cold tile's first answer is never kept.
+    CHECK(T::AreaReadAllowed(true, true));
+    CHECK(!T::AreaReadAllowed(true, false));    // not loaded: stays missing, read later
+    CHECK(!T::AreaReadAllowed(false, true));    // another map than the bot's
+    CHECK(!T::AreaReadAllowed(false, false));
+    // A collection that could read nothing does not ask again at once (no busy loop on unloaded grids).
+    CHECK(!T::ReaskAfterAreaFill(false, 0));
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -481,6 +492,7 @@ int main()
     TestEveryRefusalHasItsReason();
     TestTheCapIsTheRanksNotTheLevels();
     TestParkedNodesDoNotFillTheWalk();
+    TestAreasAreReadOnLoadedGridsOnly();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

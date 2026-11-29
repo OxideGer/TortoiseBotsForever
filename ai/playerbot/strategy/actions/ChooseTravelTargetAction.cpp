@@ -1582,7 +1582,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
             bool active = target->IsForced();
             if (!active && gatherNode && position)
             {
-                tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(position);
+                tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(position, bot->GetMap());
                 active = gatherNode->IsActiveAt(bot, travelInfo, &at);
             }
             else if (!active)

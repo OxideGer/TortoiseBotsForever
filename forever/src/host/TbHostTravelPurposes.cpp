@@ -21,6 +21,7 @@
 #include "CreatureData.h"
 #include "GameObjectData.h"
 #include "Log.h"
+#include "Map.h"
 #include "DB2Stores.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -495,22 +496,23 @@ bool KeptAreaKey(ai::WorldPosition const* spawn, uint16_t& key)
     return true;
 }
 
-uint16_t KeepAreaKey(ai::WorldPosition const* spawn)
+bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& key)
 {
-    if (!spawn)
-        return 0;
-    // The terrain read, outside the lock: the caller is a bot's update thread (a map thread), never a worker.
-    uint16_t const key = spawn->getAreaFlag();
+    if (!spawn || !AreaReadAllowed(botMap && botMap->GetId() == spawn->GetMapId(),
+            botMap && botMap->IsGridLoaded(spawn->getX(), spawn->getY())))
+        return false;
+    // The terrain read, outside the lock, on a loaded grid only (see the header): the caller is a bot's update thread.
+    key = spawn->getAreaFlag();
     std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());
     SpawnAreaKeys().emplace(spawn, key);
-    return key;
+    return true;
 }
 
-KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn)
+KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* botMap)
 {
     uint16_t key = 0;
-    if (!KeptAreaKey(spawn, key))
-        key = KeepAreaKey(spawn);
+    if (!KeptAreaKey(spawn, key) && !KeepAreaKey(spawn, botMap, key))
+        key = 0;   // unknown, not kept (see the header)
     return KeptAreaPosition(*spawn, key);
 }
 
@@ -714,14 +716,14 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 });
                 // The spawns the worker could not judge: their area is read here, on the bot's own thread (high), within
                 // the shared allowance, so the next search can judge them.
+                // Only where the bot's map has the spawn's grid loaded (review of 789d83666): no terrain file is read
+                // here, and the area is the loaded tile's own (WMO included). The others stay missing for a later ask.
+                Map const* botMap = bot->GetMap();
                 for (std::size_t i = 0; i < areaReadsAllowed; ++i)
                 {
                     uint16_t key = 0;
-                    if (!KeptAreaKey(result.missingArea[i], key))
-                    {
-                        KeepAreaKey(result.missingArea[i]);
+                    if (!KeptAreaKey(result.missingArea[i], key) && KeepAreaKey(result.missingArea[i], botMap, key))
                         ++areaKeysRead;
-                    }
                 }
             }
             else

@@ -234,16 +234,16 @@ class TravelGatherWiring(unittest.TestCase):
 
     def test_area_keys_are_read_on_the_bots_thread_only(self):
         # Review of 64145bd1f (high): the terrain read lives in KeepAreaKey; only bot-thread code calls it.
-        keep = function(HOST, "uint16_t KeepAreaKey(ai::WorldPosition const* spawn)")
-        self.assertIn("uint16_t const key = spawn->getAreaFlag();", keep)
+        keep = function(HOST, "bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& key)")
+        self.assertIn("key = spawn->getAreaFlag();", keep)
         self.assertIn("std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());", keep)
         kept = function(HOST, "bool KeptAreaKey(ai::WorldPosition const* spawn, uint16_t& key)")
         self.assertIn("std::shared_lock<std::shared_mutex> guard(SpawnAreaLock());", kept)
         need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertIn("TakeWindowSlot(GatherAreaFillWindow(), nowMs, kGatherAreaFillsPerWindow)", collect)
-        self.assertIn("KeepAreaKey(result.missingArea[i]);", collect)
-        self.assertLess(collect.index("guard.unlock();"), collect.index("KeepAreaKey(result.missingArea[i]);"))
+        self.assertIn("KeepAreaKey(result.missingArea[i], botMap, key)", collect)
+        self.assertLess(collect.index("guard.unlock();"), collect.index("KeepAreaKey(result.missingArea[i], botMap, key)"))
         keys = (ROOT / "forever/src/host/travel/TbSpawnAreaKeys.h").read_text()
         self.assertIn("uint16 getAreaFlag() const override { return _areaKey; }", keys)
         self.assertIn("virtual uint16 getAreaFlag() const {", (ROOT / "ai/playerbot/WorldPosition.h").read_text())
@@ -256,13 +256,13 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("if (!IsPossibleAt(info, point))", at)
         dest = function(MGR, "bool TravelTarget::IsDestinationActive()")
         self.assertIn("GatherTravelDestination::AsNode(tDestination)", dest)
-        self.assertIn("tbhost::travel::SpawnWithKeptArea(wPosition)", dest)
+        self.assertIn("tbhost::travel::SpawnWithKeptArea(wPosition, player->GetMap())", dest)
         self.assertIn("return node->IsPossibleAt(info, &at);", dest)
         self.assertIn("return node->IsActiveAt(player, info, &at);", dest)
         self.assertNotIn("tDestination->IsPossible(", dest)
         pick = CHOOSER[CHOOSER.index("GatherTravelDestination const* gatherNode = GatherTravelDestination::AsNode(destination);"):]
         pick = pick[:pick.index("if (active)")]
-        self.assertIn("tbhost::travel::SpawnWithKeptArea(position)", pick)
+        self.assertIn("tbhost::travel::SpawnWithKeptArea(position, bot->GetMap())", pick)
         self.assertIn("active = gatherNode->IsActiveAt(bot, travelInfo, &at);", pick)
         self.assertIn("active = isActive[destination] = destination->IsActive(bot, travelInfo);", pick)
 
@@ -329,6 +329,27 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertLess(search.index("ai::IsErrandParked("), search.index("NearestFirst(std::move(walk), kGatherCollectPointBudget"))
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertIn("ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs)", collect)
+
+    def test_review_of_789d83666_area_reads_on_loaded_grids_only(self):
+        # High: an area read could load terrain files on the bot's thread (TerrainInfo::GetGrid loads a missing tile).
+        # Medium: on a cold tile GetAreaId asks the vmap before loading it, so the first answer could miss the WMO area and
+        # was kept for good. The read now happens only where the bot's own map has the spawn's grid loaded (a loaded map
+        # grid holds its terrain tile, map and vmap), and nothing is kept anywhere else.
+        keep = function(HOST, "bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& key)")
+        self.assertIn("botMap->GetId() == spawn->GetMapId()", keep)
+        self.assertIn("botMap->IsGridLoaded(spawn->getX(), spawn->getY())", keep)
+        self.assertIn("AreaReadAllowed(", keep)
+        self.assertLess(keep.index("IsGridLoaded("), keep.index("spawn->getAreaFlag()"))
+        self.assertLess(keep.index("return false;"), keep.index("SpawnAreaKeys().emplace(spawn, key);"))
+        self.assertIn("return onBotsMap && gridLoaded;", PLAN)
+        # The only area read of this file is that one.
+        self.assertEqual(HOST.count("getAreaFlag()"), 1)
+        # Without a key or a loaded grid, the spawn's area is unknown and not kept.
+        spawn_at = function(HOST, "KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* botMap)")
+        self.assertIn("if (!KeptAreaKey(spawn, key) && !KeepAreaKey(spawn, botMap, key))", spawn_at)
+        self.assertNotIn("SpawnAreaKeys()", spawn_at)
+        # No lookup was read without the grid check: nothing else keeps a key.
+        self.assertEqual(HOST.count("SpawnAreaKeys().emplace("), 1)
 
 
 if __name__ == "__main__":

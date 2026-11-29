@@ -216,6 +216,14 @@ inline bool TakeWindowSlot(CollectWindow& w, long long nowMs, uint32_t limit, lo
 
 // After a collection: search again on the next ask (instead of keeping the answer kGatherProbeTtlMs) only when no point
 // passed and this collection read area keys the last search lacked, so the new search can judge them.
+// A spawn's area is read on the bot's thread only when the bot's own map has the spawn's grid loaded (review of
+// 789d83666): such a grid holds its terrain tile (map and vmap), so the read loads no file and returns the tile's real
+// area, WMO included. Any other spawn stays missing, unkept, for a later collection.
+inline bool AreaReadAllowed(bool onBotsMap, bool gridLoaded)
+{
+    return onBotsMap && gridLoaded;
+}
+
 inline bool ReaskAfterAreaFill(bool answer, std::size_t areaKeysRead)
 {
     return !answer && areaKeysRead > 0;
