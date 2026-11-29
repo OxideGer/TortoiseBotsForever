@@ -1,6 +1,6 @@
 # Slice S6, package O6 (orders): the executor of the run leader's order strings
 
-Branch `run/o6` (worktree `~/wt-run-o6`), build slot 3 (`FOREVER_SLOT=3`), on `run/f6` (slices 1-4 + S5's halves + F6). Core read only at the pin 6517af05 (zero core changes). No server was started and no SQL was applied. Spec: `~/TortoiseBots-audit/FOREVER-RUN-S5S6-SPEC.md` 5.2 (orders and F executor), 5.3, decisions D1 and D3; facts' needs: `RUN-S6-F-NOTES.md` section 8 ("O6").
+Branch `run/o6` (worktree `~/wt-run-o6`), build slot 3 (`FOREVER_SLOT=3`), on `run/f6` (slices 1-4 + S5's halves + F6). Core read only at the pin 6517af05 (zero core changes). No server was started and no SQL was applied. Spec: `FOREVER-RUN-S5S6-SPEC.md` 5.2 (orders and F executor), 5.3, decisions D1 and D3; facts' needs: `RUN-S6-F-NOTES.md` section 8 ("O6").
 
 ## 1. Files
 

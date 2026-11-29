@@ -1,6 +1,6 @@
 # Commander port, package P4: the card's map layers and the live position report
 
-Spec: `~/TortoiseBots-audit/FOREVER-COMMANDER-PORT-SPEC.md`, the P4 row of section 5, its tests (section 7) and its live row (section 8); decisions D5
+Spec: `FOREVER-COMMANDER-PORT-SPEC.md`, the P4 row of section 5, its tests (section 7) and its live row (section 8); decisions D5
 and D6 of "Lead decisions". Branch `cmd/p4` from `tbf/main` (P1 and P2 merged). Core pin 25fc7ca.
 
 ## What it is

@@ -2,7 +2,7 @@
 
 Branch `slice3/p` (worktree `~/wt-slice3-p`), build slot 2 (`FOREVER_SLOT=2`). Spec: `FOREVER-SLICE3-SPEC.md` (sections 3, 4, 5 and the lead's decisions D1-D6). One worker did the three
 porting packages (lead's decision D5) in the order threat/tank, pull, orders. Core read only at the pin 6517af05; Turtle source at
-`~/playerbots-references/penqle-tortoise-wow-modsys/src`. T = Turtle, F = ForeverCore. Not pushed. No live boot (the test server belongs to slice 2's live test).
+the `tortoise-wow` checkout (<https://github.com/tortoise-wow/tortoise-wow>) `src`. T = Turtle, F = ForeverCore. Not pushed. No live boot (the test server belongs to slice 2's live test).
 
 ## 1. Census
 

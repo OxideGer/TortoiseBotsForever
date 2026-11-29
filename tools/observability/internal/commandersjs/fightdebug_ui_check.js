@@ -39,7 +39,7 @@ const run = (expr, vars) => { if (vars) Object.assign(ctx, vars); return vm.runI
 const fights = JSON.parse(fs.readFileSync(path.join(__dirname, "testdata", "walk2-fights.json"), "utf8"));
 const byId = (id) => fights.find((f) => f.id === id);
 const F54 = byId("5-4");
-const LAYOUT = { mt: "Ragemeister", ot: ["Brun", "Irelanthe"] };
+const LAYOUT = { mt: "Brandr", ot: ["Brun", "Irelanthe"] };
 const ROWS = fights.map((f) => ({ key: f.id, dur: f.dur_ms, step: f.step, deaths: (f.deaths || []).length, boss_name: f.boss_name }));
 const DETAILS = {};
 fights.forEach((f) => { DETAILS[f.id] = { fight: f, warnings: [] }; });
@@ -150,9 +150,9 @@ assert.ok(railLive.indexOf('data-fd-fight="live"') < railLive.indexOf('data-fd-f
 assert.ok(railLive.includes("Now · 1:05 · 4,321 dps"), railLive.slice(0, 220));
 assert.strictEqual((railLive.match(/aria-pressed="true"/g) || []).length, 1);
 // A real fight key is commander, session and id joined by NUL: only a percent-encoded key survives an HTML attribute.
-const NUL_KEY = "Glacienne\u000017\u00005-5";
+const NUL_KEY = "Auralyn\u000017\u00005-5";
 const nulHtml = run("fdRailHtml(cards, null, null)", { cards: run("FightDebug.railCards(rows, null, null)", { rows: [{ key: NUL_KEY, dur: 9000, step: 1, deaths: 0, boss_name: "Naxx" }] }) });
-assert.ok(nulHtml.includes('data-fd-fight="Glacienne%0017%005-5"'), "the key is percent-encoded: " + nulHtml.slice(0, 140));
+assert.ok(nulHtml.includes('data-fd-fight="Auralyn%0017%005-5"'), "the key is percent-encoded: " + nulHtml.slice(0, 140));
 assert.ok(!nulHtml.includes("\u0000"), "no raw NUL in the markup");
 // A card whose detail has not arrived must say why, never "loading" for ever: the second failure, an unasked older row and
 // the one detail still on its way each read differently.
@@ -192,11 +192,11 @@ assert.strictEqual((rolesHtml.match(/class="fd-botbtn"/g) || []).length, 39);
 assert.strictEqual((rolesHtml.match(/<tr class="sel">/g) || []).length, 1);
 // A name is a profile button carrying its guid and whether that bot is the selected one.
 assert.strictEqual((rolesHtml.match(/class="fd-botbtn" data-fd-profile="\d+" aria-pressed="(true|false)">/g) || []).length, 39);
-assert.ok(roles[0].includes('data-fd-profile="813" aria-pressed="false">★ Ragemeister</button>'), roles[0].slice(0, 300));
+assert.ok(roles[0].includes('data-fd-profile="813" aria-pressed="false">★ Brandr</button>'), roles[0].slice(0, 300));
 assert.ok(roles[2].includes('data-fd-profile="828" aria-pressed="true">Dawnfist</button>'), roles[2].slice(0, 300));
 assert.strictEqual((rolesHtml.match(/aria-pressed="true"/g) || []).length, 1);
 assert.ok(roles[0].includes("<caption>Tanks</caption>") && roles[1].includes("<caption>Healers</caption>") && roles[2].includes("<caption>Damage</caption>"));
-assert.ok(roles[0].indexOf("Ragemeister") < roles[0].indexOf("Brun"), "the main tank comes first");
+assert.ok(roles[0].indexOf("Brandr") < roles[0].indexOf("Brun"), "the main tank comes first");
 assert.ok(roles[1].indexOf("Magnarr") > 0, "the top healer is in the healers table");
 assert.ok(roles[2].indexOf("Dawnfist") > 0, "the top damage is in the damage table");
 assert.strictEqual((roles[0].match(/class="fd-botbtn"/g) || []).length, 3, "three tank rows");
@@ -204,9 +204,9 @@ assert.strictEqual((roles[1].match(/class="fd-botbtn"/g) || []).length, 10, "ten
 assert.strictEqual((roles[2].match(/class="fd-botbtn"/g) || []).length, 26, "26 damage rows");
 
 // ---- the bot panel and the live table ------------------------------------------------------------------------------
-const panel = run("FightDebug.botPanel(f, 'Ragemeister')", { f: F54 });
+const panel = run("FightDebug.botPanel(f, 'Brandr')", { f: F54 });
 const panelHtml = run("fdBotHtml(panel)", { panel: Object.assign({}, panel, { guid: 813 }) });
-assert.ok(panelHtml.includes("Ragemeister · warrior · group 1"), panelHtml);
+assert.ok(panelHtml.includes("Brandr · warrior · group 1"), panelHtml);
 assert.ok(panelHtml.includes('<button type="button" class="fd-link" data-fd-profile="813">Gear &amp; profile →</button>'), "the panel opens the character's profile: " + panelHtml.slice(0, 240));
 assert.ok(panelHtml.includes("Sunder Armor"), "the spell table");
 assert.ok(!panelHtml.includes("After combat"), "no after-combat table when the tail is empty");

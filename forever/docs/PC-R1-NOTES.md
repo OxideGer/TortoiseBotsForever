@@ -1,6 +1,6 @@
 # Player commands, round R1: the `.bot` entry, tiers, `help`, `who`
 
-Spec: `~/TortoiseBots-audit/PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R1 of section 6. Branch `feat/player-commands-r1` from `tbf/main`;
+Spec: `PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R1 of section 6. Branch `feat/player-commands-r1` from `tbf/main`;
 no pin move by this branch (`PlayerScript::OnCommand` exists at the pin it branched from, d3358c21dc; the `tbf/main` merge
 later moved the pin to b441bf74e0, which has the same hook and the Battle.net mapping).
 

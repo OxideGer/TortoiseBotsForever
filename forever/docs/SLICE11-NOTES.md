@@ -1,6 +1,6 @@
 # Slice 11, packages K11h, K11w, D11, P11 and H11: the hunter and warlock class code, their pets, data, kits and keys
 
-Branch `s11/pets` (worktree `~/wt-s11`), build slot 8 (`FOREVER_SLOT=8`, `src-8` / `build-8` on `/mnt/forever`), off `tbf/main` feab6c882 (slices 1-6 merged; the newest list is SLICE5.txt). Spec: `~/TortoiseBots-audit/FOREVER-SLICE11-PETS-SPEC.md` with "Lead decisions" (D1-D6 as recommended). Core read only at the pin 6517af05, zero core changes. Reference module `~/ref-wfb` (GPL-2.0) read for the order of the pet steps, nothing copied. Not in this package: M11 (the merge with the S8 and S10 lines) and the live test (section 9).
+Branch `s11/pets` (worktree `~/wt-s11`), build slot 8 (`FOREVER_SLOT=8`, `src-8` / `build-8` on `/mnt/forever`), off `tbf/main` feab6c882 (slices 1-6 merged; the newest list is SLICE5.txt). Spec: `FOREVER-SLICE11-PETS-SPEC.md` with "Lead decisions" (D1-D6 as recommended). Core read only at the pin 6517af05, zero core changes. Reference module `~/ref-wfb` (GPL-2.0) read for the order of the pet steps, nothing copied. Not in this package: M11 (the merge with the S8 and S10 lines) and the live test (section 9).
 
 ## 1. The list
 

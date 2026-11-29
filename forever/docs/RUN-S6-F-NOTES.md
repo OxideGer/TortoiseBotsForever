@@ -1,7 +1,7 @@
 # Slice S6, package F6 (facts): the run leader's view of the world on ForeverCore
 
 Branch `run/f6` (worktree `~/wt-run-f6`), build slot 3 (`FOREVER_SLOT=3`), on slice 4's host half + S5's host half (H5) + S5's loader (P5), merged; slice 4's final fixes (`tbf/port/forever` 55dff9543) are merged in. Core read only at the pin 6517af05 (zero core changes). No server was started and no SQL was applied: the proof is the two builds, the census, the generator checks and a standalone test that runs the Turtle decision header over the whole Ragefire Chasm plan on a scripted world.
-Spec: `~/TortoiseBots-audit/FOREVER-RUN-S5S6-SPEC.md` section 5 (facts responsibilities) and F6's row of the rounds table; the measured field list is `RUN-S5-FACTS-RFC.md`; the host rules are `SLICE4-COMMON.md` C1-C5. Not in this package: O6 (orders, verbs), C6 (tick, `.tb run`, events).
+Spec: `FOREVER-RUN-S5S6-SPEC.md` section 5 (facts responsibilities) and F6's row of the rounds table; the measured field list is `RUN-S5-FACTS-RFC.md`; the host rules are `SLICE4-COMMON.md` C1-C5. Not in this package: O6 (orders, verbs), C6 (tick, `.tb run`, events).
 
 ## 1. Files
 

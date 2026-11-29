@@ -33,12 +33,12 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 const fights = JSON.parse(fs.readFileSync(path.join(__dirname, "testdata", "walk2-fights.json"), "utf8"));
 const byId = (id) => fights.find((f) => f.id === id);
 const F54 = byId("5-4");
-const LAYOUT = { mt: "Ragemeister", ot: ["Brun", "Irelanthe"] };
+const LAYOUT = { mt: "Brandr", ot: ["Brun", "Irelanthe"] };
 // newest first, like GET /api/v1/combat/fights; the keys are the ids the fixture knows.
 const ROWS = fights.map((f) => ({ key: f.id, dur: f.dur_ms, step: f.step, deaths: (f.deaths || []).length, boss_name: f.boss_name }));
 const DETAILS = {};
 fights.forEach((f) => { DETAILS[f.id] = { fight: f, warnings: [] }; });
-const BIND = { commander: "Glacienne", bots: F54.bots, layout: LAYOUT, run: { plan: "onyxias_lair", step: 20, steps: 29 } };
+const BIND = { commander: "Auralyn", bots: F54.bots, layout: LAYOUT, run: { plan: "onyxias_lair", step: 20, steps: 29 } };
 
 // ---- which header pieces each mode shows ---------------------------------------------------------------------------
 // The removed elements: the old title, the ONLINE/FEED badges, "Led by ..." and the run line, the down/far warnings. The
@@ -68,7 +68,7 @@ assert.deepStrictEqual(chips, [
   "39 bots · 8 groups",
   "onyxias_lair",
   "Run 19:29 · step 20/29",
-  "Main tank Ragemeister",
+  "Main tank Brandr",
   "Off-tanks Brun, Irelanthe",
   "1 of 5 fights need a look",
 ], "the header chips: " + head);

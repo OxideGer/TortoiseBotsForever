@@ -326,7 +326,7 @@ Not one of them is in the two slice sources or in `SliceMissingKeyGuard.h`; the 
 
 ## Gates
 
-- Option OFF: `ssh yulon-ubuntu2 'FOREVER_SLOT=3 ~/forever-build/build.sh 12 tortoisebots'` -> `CMAKE_RC=0`, `MAKE_RC=0`.
+- Option OFF: `ssh <build-host> 'FOREVER_SLOT=3 ~/forever-build/build.sh 12 tortoisebots'` -> `CMAKE_RC=0`, `MAKE_RC=0`.
 - Option ON configures: `CMAKE_RC=0`; 135 objects in `tortoisebots`, the three slice `.cpp` among them. It does not build yet (legacy headers).
 - `python3 forever/tools/slice_registry_check.py`: `(a)=0  (b)=166`: strategies 46, actions 52, triggers 35, values 33 referenced by the
   slice's sources and not registered. Of those, 7 strategies, 4 actions and 2 triggers do not exist in the full build either

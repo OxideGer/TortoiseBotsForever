@@ -2,7 +2,7 @@
 // Owned by package R4A: no other package edits this file. Turtle side: ai/cmangos-compat-r4a.h (same names and signatures,
 // each forwarding to the call the bot always made).
 //
-// T = the Turtle core src/game (~/playerbots-references/penqle-tortoise-wow-modsys/src/game), F = the pinned ForeverCore
+// T = the Turtle core (`tortoise-wow`) src/game, F = the pinned ForeverCore
 // src/server/game. Where the two cores answer the same question with different numbers the entry says so (DIFFERENT ANSWER),
 // and the line is also in forever/docs/SLICE1-R4A-NOTES.md under "Different answers".
 #pragma once

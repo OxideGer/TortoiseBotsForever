@@ -10,7 +10,7 @@ import (
 // warders near the lead not engaged with anyone.
 func parked() model.CommanderBinding {
 	return model.CommanderBinding{
-		Commander: "Glacienne",
+		Commander: "Auralyn",
 		Bots: []model.CommanderBot{
 			{Name: "Tanky", GUID: 813, ID: "813", Role: "tank", Alive: true},
 			{Name: "Healy", GUID: 814, ID: "814", Role: "healer", Alive: true},

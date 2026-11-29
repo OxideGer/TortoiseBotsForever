@@ -4,7 +4,7 @@ Engine side of the bot pool on ForeverCore, core pin `25fc7ca` (decision D1/D2 o
 characters-database registry, the balanced composition and the paced creation of level-1 characters. No scheduler, no tiers, no
 live pool yet (rounds W0-B, W0-C, W0-L). Everything is off by default. Zero core changes.
 
-Spec: `~/TortoiseBots-audit/FOREVER-W0-W4-SPEC.md` section 1.3 row W0-A, config in 1.3, U2/U4 in 1.6. Rules:
+Spec: `FOREVER-W0-W4-SPEC.md` section 1.3 row W0-A, config in 1.3, U2/U4 in 1.6. Rules:
 `SLICE-WORKER-RULES.md`, `SLICE4-COMMON.md`. Worktree `~/wt-w0a`, branch `tbf/world/w0a` from `tbf/main` (W1 merged).
 
 ## 1. What runs
