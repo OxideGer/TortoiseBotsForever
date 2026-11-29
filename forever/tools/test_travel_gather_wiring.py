@@ -315,6 +315,21 @@ class TravelGatherWiring(unittest.TestCase):
         # The log line goes under the probe lock and only on a change (or a collection): no line per ask.
         self.assertIn("if (!always && slot.lastNeedLog == state)", HOST)
 
+    def test_review_of_8907ec633_parked_nodes_before_the_cut(self):
+        # The worker gets the bot's errand parks with its empty-spot memory and skips a parked node before the pick, so
+        # parked nodes cannot fill the bounded walk; the collection still rechecks the live parks.
+        self.assertIn("std::array<ai::ErrandPark, ai::kErrandParkSlots> errandParks{};", SEARCH)
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
+        self.assertIn("std::copy(std::begin(ai->errandParks_), std::end(ai->errandParks_), memory.errandParks.begin());", launch)
+        self.assertLess(launch.index("memory.errandParks.begin()"), launch.index("std::async("))
+        search = function(HOST, "GatherSearchResult GatherNodeSearch(")
+        self.assertIn("ai::IsErrandParked(purpose, node->GetEntry(), memory.nowMs, memory.errandParks.data(),", search)
+        self.assertLess(search.index("ai::IsErrandParked("), search.index("PickSpawns("))
+        self.assertLess(search.index("ai::IsErrandParked("), search.index("NearestFirst(std::move(walk), kGatherCollectPointBudget"))
+        collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
+        self.assertIn("ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs)", collect)
+
 
 if __name__ == "__main__":
     unittest.main()

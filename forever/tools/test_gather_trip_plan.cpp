@@ -3,6 +3,7 @@
 //   g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_gather_trip_plan.cpp -o /tmp/test_gather_trip_plan && /tmp/test_gather_trip_plan
 #include "forever/src/host/travel/TbGatherTripPlan.h"
 #include "ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
+#include "ai/playerbot/DeathClusterPolicy.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -413,6 +414,42 @@ void TestTheCapIsTheRanksNotTheLevels()
     CHECK(T::GatherTripNeeded(f));
 }
 
+void TestParkedNodesDoNotFillTheWalk()
+{
+    // Review of 8907ec633: four parked herb nodes with four spawns each beyond sight fill the 16-point walk, and a fifth,
+    // unparked node farther away never reached the collection, which then answered no. The worker now skips nodes the
+    // bot had parked when it asked (the snapshot in GatherSearchMemory), before the walk is cut.
+    struct P { int32_t entry; float distance; };
+    uint32_t const herb = T::kGatherHerbalismPurpose;
+    uint32_t const now = 100000;
+    ai::ErrandPark parks[ai::kErrandParkSlots] = {};
+    for (uint32_t i = 0; i < ai::kErrandParkSlots; ++i)
+        parks[i] = { herb, -int32_t(1000 + i), now + 60000 };   // four nodes parked for another minute
+    std::vector<P> kept;
+    for (int32_t node = 0; node < 4; ++node)
+        for (int spawn = 0; spawn < 4; ++spawn)
+            kept.push_back({ -(1000 + node), 100.0f + node * 4 + spawn });   // 16 parked spawns, all beyond sight
+    kept.push_back({ -2000, 900.0f });                                         // the usable node, farther away
+    auto parked = [&](P const& p) { return ai::IsErrandParked(herb, p.entry, now, parks, ai::kErrandParkSlots); };
+    auto byDistance = [](P const& p) { return p.distance; };
+    auto collect = [&](std::vector<P> const& walk)
+    {
+        return T::FirstLivePass(walk.size(), [&](std::size_t i) { return T::LiveSpawnPasses(parked(walk[i]), false, false, false); });
+    };
+    // Before: the walk is cut first, so the usable node never reaches the collection.
+    CHECK(!collect(T::NearestFirst(kept, T::kGatherCollectPointBudget, byDistance)));
+    // Now: parked nodes are skipped before the cut.
+    std::vector<P> unparked;
+    for (P const& p : kept)
+        if (!parked(p))
+            unparked.push_back(p);
+    auto const walk = T::NearestFirst(unparked, T::kGatherCollectPointBudget, byDistance);
+    CHECK(walk.size() == 1 && walk[0].entry == -2000);
+    CHECK(collect(walk));
+    // A park that ran out no longer hides its node.
+    CHECK(!ai::IsErrandParked(herb, -1000, now + 60001, parks, ai::kErrandParkSlots));
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -443,6 +480,7 @@ int main()
     TestTheStarterNodeFloorFollowsTheSkill();
     TestEveryRefusalHasItsReason();
     TestTheCapIsTheRanksNotTheLevels();
+    TestParkedNodesDoNotFillTheWalk();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

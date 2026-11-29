@@ -538,6 +538,11 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
         auto const* node = dynamic_cast<ai::GatherTravelDestination const*>(dest);
         if (!node || !node->IsPossibleAt(info, nullptr))
             continue;
+        // A node the bot had parked when it asked is skipped before the pick (review of 8907ec633): the walk is cut to
+        // kGatherCollectPointBudget points, and parked nodes filling it hid a usable node farther away.
+        if (ai::IsErrandParked(purpose, node->GetEntry(), memory.nowMs, memory.errandParks.data(),
+                uint32_t(memory.errandParks.size())))
+            continue;
         std::vector<ai::WorldPosition*> const spawns = node->GetPoints();
         std::vector<SpawnCandidate> candidates(spawns.size());
         for (std::size_t i = 0; i < spawns.size(); ++i)
@@ -747,6 +752,7 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 // The lambda holds snapshots only (PlayerTravelInfo, a position): no Player or world object off this thread.
                 GatherSearchMemory memory;
                 std::copy(std::begin(ai->emptyGatherSpots_), std::end(ai->emptyGatherSpots_), memory.emptySpots.begin());
+                std::copy(std::begin(ai->errandParks_), std::end(ai->errandParks_), memory.errandParks.begin());
                 memory.nowMs = WorldTimer::getMSTime();
                 memory.sightYd = sPlayerbotAIConfig.sightDistance;
                 slot.pending = std::async(std::launch::async,

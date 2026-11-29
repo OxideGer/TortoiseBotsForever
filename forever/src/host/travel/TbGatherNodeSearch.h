@@ -5,6 +5,7 @@
 // walks from that same collected result (GatherCandidates), so the need is never raised for a search the chooser answers
 // differently, and no gather search ever runs on a bot's thread.
 
+#include "playerbot/DeathClusterPolicy.h"
 #include "playerbot/GatherSpotPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/strategy/values/TravelValues.h"
@@ -36,6 +37,9 @@ struct GatherSearchResult
 struct GatherSearchMemory
 {
     std::array<ai::DeathAvoidSpot, ai::kEmptyGatherSpots> emptySpots{};
+    // The bot's errand parks when it asked (review of 8907ec633): a parked node never takes a place in the bounded walk,
+    // so parked nodes cannot fill it and hide a usable one farther away. The collection still rechecks the live parks.
+    std::array<ai::ErrandPark, ai::kErrandParkSlots> errandParks{};
     uint32_t nowMs = 0;     // WorldTimer::getMSTime() when the copy was taken
     float sightYd = 0.0f;
 };
