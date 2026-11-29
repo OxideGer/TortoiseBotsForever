@@ -214,8 +214,6 @@ inline bool TakeWindowSlot(CollectWindow& w, long long nowMs, uint32_t limit, lo
     return true;
 }
 
-// After a collection: search again on the next ask (instead of keeping the answer kGatherProbeTtlMs) only when no point
-// passed and this collection read area keys the last search lacked, so the new search can judge them.
 // A spawn's area is read on the bot's thread only when the bot's own map has the spawn's grid loaded (review of
 // 789d83666): such a grid holds its terrain tile (map and vmap), so the read loads no file and returns the tile's real
 // area, WMO included. Any other spawn stays missing, unkept, for a later collection.
@@ -224,6 +222,8 @@ inline bool AreaReadAllowed(bool onBotsMap, bool gridLoaded)
     return onBotsMap && gridLoaded;
 }
 
+// After a collection: search again on the next ask (instead of keeping the answer kGatherProbeTtlMs) only when no point
+// passed and this collection read area keys the last search lacked, so the new search can judge them.
 inline bool ReaskAfterAreaFill(bool answer, std::size_t areaKeysRead)
 {
     return !answer && areaKeysRead > 0;
@@ -238,6 +238,21 @@ inline std::vector<T> NearestFirst(std::vector<T> items, std::size_t limit, Dist
     if (items.size() > limit)
         items.resize(limit);
     return items;
+}
+
+// The spawns handed back for an area read (review of 80aa4eb3b): only those whose grid the bot's map had loaded when the
+// bot asked (`loadedGrids`, sorted ids), nearest first, at most `limit`. The nearest missing spawns alone could all sit
+// in unloaded grids, where nothing is read, and a loaded one farther away never got its turn. A spawn in an unloaded
+// grid is left for a later search, when its grid may be loaded.
+template <typename T, typename GridOf, typename Distance>
+inline std::vector<T> MissingOnLoadedGrids(std::vector<T> missing, std::vector<uint32_t> const& loadedGrids,
+    std::size_t limit, GridOf&& gridOf, Distance&& distanceOf)
+{
+    std::vector<T> onLoaded;
+    for (T& m : missing)
+        if (std::binary_search(loadedGrids.begin(), loadedGrids.end(), gridOf(m)))
+            onLoaded.push_back(std::move(m));
+    return NearestFirst(std::move(onLoaded), limit, std::forward<Distance>(distanceOf));
 }
 
 // The cheap live check of one collected spawn: not parked, not remembered empty, and - within sight - seen standing.

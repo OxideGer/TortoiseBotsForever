@@ -20,6 +20,7 @@
 #include "Config.h"
 #include "CreatureData.h"
 #include "GameObjectData.h"
+#include "GridDefines.h"
 #include "Log.h"
 #include "Map.h"
 #include "DB2Stores.h"
@@ -33,6 +34,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <ctime>
 #include <map>
@@ -585,10 +587,38 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
     for (ai::TravelPoint& p : NearestFirst(std::move(keptBeyond), takeBeyond, byDistance))
         walk.push_back(std::move(p));
     result.nearest = NearestFirst(std::move(walk), kGatherCollectPointBudget, byDistance);
-    for (auto const& [distance, spawn] : NearestFirst(std::move(missing), kGatherAreaMissMax,
+    // Only spawns on grids the bot's map had loaded when it asked (review of 80aa4eb3b): only those can be read there.
+    for (auto const& [distance, spawn] : MissingOnLoadedGrids(std::move(missing), memory.loadedGrids, kGatherAreaMissMax,
+             [](std::pair<float, ai::WorldPosition const*> const& m)
+             { return Trinity::ComputeGridCoord(m.second->getX(), m.second->getY()).GetId(); },
              [](std::pair<float, ai::WorldPosition const*> const& m) { return m.first; }))
         result.missingArea.push_back(spawn);
     return result;
+}
+
+// The grids the bot's map has loaded within `window` of the bot, as sorted GridCoord ids (review of 80aa4eb3b). On the bot's
+// own update thread: Map::IsGridLoaded per grid (no terrain read), at most (2 * radius + 1)^2 of them.
+std::vector<uint32_t> LoadedGridsAround(Player* bot, float window)
+{
+    std::vector<uint32_t> out;
+    Map const* map = bot ? bot->GetMap() : nullptr;
+    if (!map)
+        return out;
+    GridCoord const center = Trinity::ComputeGridCoord(bot->GetPositionX(), bot->GetPositionY());
+    int32 const radius = int32(std::ceil(window / SIZE_OF_GRIDS)) + 1;
+    for (int32 dx = -radius; dx <= radius; ++dx)
+        for (int32 dy = -radius; dy <= radius; ++dy)
+        {
+            int32 const gx = int32(center.x_coord) + dx;
+            int32 const gy = int32(center.y_coord) + dy;
+            if (gx < 0 || gy < 0 || gx >= MAX_NUMBER_OF_GRIDS || gy >= MAX_NUMBER_OF_GRIDS)
+                continue;
+            uint32 const id = GridCoord(uint32(gx), uint32(gy)).GetId();
+            if (map->IsGridLoaded(id))
+                out.push_back(id);
+        }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 // The need's log line (live check of 5fed5a8ea: a herb trip never showed and nothing said whether the need refused or
@@ -755,6 +785,7 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 GatherSearchMemory memory;
                 std::copy(std::begin(ai->emptyGatherSpots_), std::end(ai->emptyGatherSpots_), memory.emptySpots.begin());
                 std::copy(std::begin(ai->errandParks_), std::end(ai->errandParks_), memory.errandParks.begin());
+                memory.loadedGrids = LoadedGridsAround(bot, window);
                 memory.nowMs = WorldTimer::getMSTime();
                 memory.sightYd = sPlayerbotAIConfig.sightDistance;
                 slot.pending = std::async(std::launch::async,

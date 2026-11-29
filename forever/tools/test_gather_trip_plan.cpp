@@ -461,6 +461,38 @@ void TestAreasAreReadOnLoadedGridsOnly()
     CHECK(!T::ReaskAfterAreaFill(false, 0));
 }
 
+void TestALoadedSpawnIsNotCrowdedOutByUnloadedOnes()
+{
+    // Review of 80aa4eb3b: the 32 nearest spawns missing an area key sat in unloaded grids, where no area is read, and
+    // the loaded 33rd never got its turn. The worker now hands back only spawns on grids the bot's map had loaded.
+    struct M { float distance; uint32_t grid; };
+    std::vector<M> missing;
+    for (int i = 0; i < 32; ++i)
+        missing.push_back({ 100.0f + i, 7u });       // grid 7: not loaded
+    missing.push_back({ 900.0f, 9u });               // grid 9: loaded, farther
+    std::vector<uint32_t> const loaded = { 3u, 9u, 12u };   // sorted ids
+    auto gridOf = [](M const& m) { return m.grid; };
+    auto byDistance = [](M const& m) { return m.distance; };
+    // Before: the nearest 32 only, all unreadable.
+    auto const before = T::NearestFirst(missing, T::kGatherAreaMissMax, byDistance);
+    CHECK(before.size() == 32);
+    bool anyLoaded = false;
+    for (M const& m : before)
+        anyLoaded = anyLoaded || m.grid == 9u;
+    CHECK(!anyLoaded);
+    // Now: the loaded one is handed back.
+    auto const now = T::MissingOnLoadedGrids(missing, loaded, T::kGatherAreaMissMax, gridOf, byDistance);
+    CHECK(now.size() == 1 && now[0].grid == 9u && now[0].distance == 900.0f);
+    // Nearest first and bounded among the loaded ones too.
+    std::vector<M> many;
+    for (int i = 40; i > 0; --i)
+        many.push_back({ float(i), 3u });
+    auto const bounded = T::MissingOnLoadedGrids(many, loaded, T::kGatherAreaMissMax, gridOf, byDistance);
+    CHECK(bounded.size() == T::kGatherAreaMissMax && bounded.front().distance == 1.0f);
+    // Nothing loaded: nothing handed back (and so no area read, no re-ask: ReaskAfterAreaFill(false, 0)).
+    CHECK(T::MissingOnLoadedGrids(missing, {}, T::kGatherAreaMissMax, gridOf, byDistance).empty());
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -493,6 +525,7 @@ int main()
     TestTheCapIsTheRanksNotTheLevels();
     TestParkedNodesDoNotFillTheWalk();
     TestAreasAreReadOnLoadedGridsOnly();
+    TestALoadedSpawnIsNotCrowdedOutByUnloadedOnes();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

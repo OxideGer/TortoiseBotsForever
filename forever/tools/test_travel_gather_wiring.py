@@ -173,7 +173,7 @@ class TravelGatherWiring(unittest.TestCase):
         # Review of 64145bd1f (medium 3): the worker prepares the collection's bounded, nearest-first walk.
         self.assertIn("result.nearest = NearestFirst(std::move(walk), kGatherCollectPointBudget, byDistance);", search)
         self.assertIn("CollectWalkSplit(keptInSight.size(), keptBeyond.size())", search)
-        self.assertIn("NearestFirst(std::move(missing), kGatherAreaMissMax,", search)
+        self.assertIn("MissingOnLoadedGrids(std::move(missing), memory.loadedGrids, kGatherAreaMissMax,", search)   # review of 80aa4eb3b
         window = function(HOST, "float GatherRequestWindow(bool masterless)")
         self.assertIn("return masterless ? kGatherRequestWindowYd : 10000.0f;", window)
 
@@ -350,6 +350,24 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertNotIn("SpawnAreaKeys()", spawn_at)
         # No lookup was read without the grid check: nothing else keeps a key.
         self.assertEqual(HOST.count("SpawnAreaKeys().emplace("), 1)
+
+    def test_review_of_80aa4eb3b_loaded_spawns_get_their_turn(self):
+        # The spawns handed back for an area read come from grids the bot's map had loaded when it asked, so 32 nearer
+        # spawns in unloaded grids cannot crowd out a loaded one.
+        self.assertIn("std::vector<uint32_t> loadedGrids;", SEARCH)
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
+        self.assertIn("memory.loadedGrids = LoadedGridsAround(bot, window);", launch)
+        self.assertLess(launch.index("memory.loadedGrids"), launch.index("std::async("))
+        around = function(HOST, "std::vector<uint32_t> LoadedGridsAround(Player* bot, float window)")
+        self.assertIn("map->IsGridLoaded(id)", around)
+        self.assertIn("std::sort(out.begin(), out.end());", around)
+        self.assertNotIn("getAreaFlag", around)
+        search = function(HOST, "GatherSearchResult GatherNodeSearch(")
+        self.assertIn("MissingOnLoadedGrids(std::move(missing), memory.loadedGrids, kGatherAreaMissMax,", search)
+        self.assertIn("Trinity::ComputeGridCoord(m.second->getX(), m.second->getY()).GetId()", search)
+        self.assertNotIn("NearestFirst(std::move(missing)", search)
+        self.assertIn("std::binary_search(loadedGrids.begin(), loadedGrids.end(), gridOf(m))", PLAN)
 
 
 if __name__ == "__main__":
