@@ -28,11 +28,12 @@ namespace ai
     {
     public:
         PullRequestAction(PlayerbotAI* ai, std::string name) : ChatCommandAction(ai, name) {}
+        using Action::GetTarget;
 
     protected:
-        using Action::GetTarget;
         virtual bool Execute(Event& event) override;
         virtual Unit* GetTarget(Event& event) = 0;
+    };
 
     class PullMyTargetAction : public PullRequestAction
     {

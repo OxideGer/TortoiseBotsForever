@@ -1,11 +1,13 @@
 """Guard: MSVC portability - no POSIX-only includes, no Windows-macro names.
 
-Catches the three mechanical breakages from the Nov 2026 MSVC pass:
+Catches the mechanical breakages from the Nov 2026 MSVC pass:
 - <strings.h> is POSIX-only (MSVC has no such header); use the core's
   StringConvert.h (StringEqualI) instead.
 - strcasecmp is POSIX-only; same replacement.
 - A variable named `near` collides with the near macro windows.h defines
   (same for `far`); rename (e.g. nearMobs).
+- A derived overload that hides a base virtual (C4263/C4264, errors in ForeverCore's MSVC settings): add a
+  using-declaration NEXT TO the derived declaration.
 """
 import os
 import re
@@ -43,6 +45,38 @@ for f in FILES + [DASH]:
 
 # Filter the `far` heuristic: only report if it looks like a declaration.
 FAIL[:] = [x for x in FAIL if "far`" not in x or "Creature* far" in x or " far;" in x or " far =" in x or " far," in x]
+
+# Hidden virtuals (ForeverCore's MSVC settings turn C4263/C4264 into errors): the using-declaration is ADDED next to the
+# derived declaration, never in its place (the first version of this change deleted three declarations and a class's
+# closing brace). Each pair below must be present, the derived declaration right after its using line.
+def read(path_rel):
+    return open(os.path.join(ROOT, path_rel), encoding="utf-8", errors="replace").read()
+
+PAIRS = [
+    ("ai/playerbot/PlayerbotAI.h", "using PlayerbotAIBase::UpdateAI;",
+     "virtual void UpdateAI(uint32 elapsed, bool minimal = false);"),
+    ("ai/playerbot/TravelMgr.h", "using WorldWpSquare::IsIn;",
+     "virtual bool IsIn(const WorldPosition& pos, float radius = 0) const"),
+    ("ai/playerbot/strategy/Value.h", "using MemoryCalculatedValue<T>::GetDelta;",
+     "virtual T GetDelta(uint32 window)"),
+    ("ai/playerbot/strategy/actions/PullActions.h", "using Action::GetTarget;",
+     "virtual Unit* GetTarget(Event& event) = 0;"),
+]
+for path_rel, using, decl in PAIRS:
+    text = read(path_rel)
+    if using not in text:
+        FAIL.append("%s: missing `%s`" % (path_rel, using))
+    # The derived declaration follows its using line within a few lines (same class), not just anywhere in the file.
+    elif decl not in text[text.index(using):text.index(using) + 200]:
+        FAIL.append("%s: the derived declaration `%s` is gone from beside `%s`" % (path_rel, decl, using))
+if "virtual T Get() override { return MemoryCalculatedValue<T>::Get(); }" not in read("ai/playerbot/strategy/Value.h"):
+    FAIL.append("ai/playerbot/strategy/Value.h: LogCalculatedValue::Get() is gone")
+pull = read("ai/playerbot/strategy/actions/PullActions.h")
+if pull.count("{") != pull.count("}"):
+    FAIL.append("ai/playerbot/strategy/actions/PullActions.h: unbalanced braces (%d { vs %d })" % (pull.count("{"), pull.count("}")))
+request = pull[pull.index("class PullRequestAction"):pull.index("class PullMyTargetAction")]
+if "};" not in request:
+    FAIL.append("ai/playerbot/strategy/actions/PullActions.h: PullRequestAction has no closing `};`")
 
 if FAIL:
     print("MSVC portability failures:")

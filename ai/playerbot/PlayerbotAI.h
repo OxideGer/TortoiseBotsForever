@@ -354,6 +354,7 @@ public:
 	virtual ~PlayerbotAI();
 
     using PlayerbotAIBase::UpdateAI;
+    virtual void UpdateAI(uint32 elapsed, bool minimal = false);
 
     // The leader's and the bot's own recent positions as this bot saw them
     // (AiPlayerbot. RaidFollowWedge). Sampled every AI tick: the follow action
