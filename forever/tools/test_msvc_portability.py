@@ -69,6 +69,13 @@ for path_rel, using, decl in PAIRS:
     # The derived declaration follows its using line within a few lines (same class), not just anywhere in the file.
     elif decl not in text[text.index(using):text.index(using) + 200]:
         FAIL.append("%s: the derived declaration `%s` is gone from beside `%s`" % (path_rel, decl, using))
+# With the base overload brought in, a one-argument call is ambiguous (MSVC C2668: the derived default argument and the
+# base overload both match). Before, the base overload was hidden, so these calls reached the derived version; they now
+# pass the default argument explicitly, which keeps that.
+for path_rel, call in (("ai/playerbot/TravelMgr.cpp", "tDestination->IsIn(bot, 0);"),
+                       ("forever/src/host/TbEngineBrain.cpp", "brain->ai->UpdateAI(diff, false);")):
+    if call not in read(path_rel):
+        FAIL.append("%s: `%s` is missing (a one-argument call is ambiguous)" % (path_rel, call))
 if "virtual T Get() override { return MemoryCalculatedValue<T>::Get(); }" not in read("ai/playerbot/strategy/Value.h"):
     FAIL.append("ai/playerbot/strategy/Value.h: LogCalculatedValue::Get() is gone")
 pull = read("ai/playerbot/strategy/actions/PullActions.h")
