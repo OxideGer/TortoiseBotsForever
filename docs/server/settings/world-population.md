@@ -186,10 +186,10 @@ Free bots quest and travel on their own.
 Off leaves the grind and travel kit in place but no questing, and stops the guild-charter errand that rides the questing strategy.
 
 ### `AiPlayerbot.BotQuestLogUpkeep`
-Enables quest-log triage: drop what a solo bot can never finish, keep what it can.
+Enables quest-log triage for pool bots: drop what a solo pool bot can never finish, keep what it can. An owned alt, a hired companion and a bot with a player master keep the normal rules.
 **Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
 
-Failed quests, quests more than three levels over, elite, dungeon, raid and group quests, and quests belonging to another zone are dropped when slots run low. Finished quests are never dropped, grey quests that cannot progress are, and war-effort material turn-ins are refused at accept.
+Failed quests, quests more than three levels over, elite, dungeon, raid and group quests, and quests belonging to another zone are dropped when slots run low. Finished quests are never dropped, grey quests that cannot progress are, and war-effort material turn-ins are refused at accept. A pool bot also hands finished quests in at one instead of five and buys a vendor weapon or shield upgrade when it can afford one; an owned alt, a hire and a bot with a player master do neither.
 
 ### `AiPlayerbot.AutoPickReward`
 How a bot picks its reward when a quest offers a choice.

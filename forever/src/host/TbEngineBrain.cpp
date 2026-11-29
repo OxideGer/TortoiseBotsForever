@@ -450,9 +450,10 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
             bot->SetTaxiCheater(false);
     };
 
-    // The bot must already count as OWNED here (findings items 1 and 10): `PlayerbotAI::IsOwnedBot` asks
+    // The bot must already be in the host's table here (findings items 1 and 10): `PlayerbotAI::IsOwnedBot` asks
     // BotManager::IsBot / IsRandomBot, which the host answers from BotMgr's entry (host/TbHostBotManager.cpp), and that entry
-    // exists from `BotMgr::Login` on, so the constructor's "auto talents" branch (PlayerbotAI.cpp:257-260) is closed.
+    // exists from `BotMgr::Login` on. A pool bot is the one host bot for which IsRandomBot is true, and therefore not an
+    // owned bot, from its first tick.
     //
     // PlayerbotAIAdapter::Initialize (:36-52). The legacy constructor builds the context with
     // AiFactory::createAiObjectContext and the four engines (PlayerbotAI.cpp:232-239).
