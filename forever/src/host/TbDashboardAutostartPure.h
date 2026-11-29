@@ -414,6 +414,9 @@ inline LaunchPlan BuildLaunchPlan(LaunchInputs const& in)
     plan.args.push_back("-db-world=" + in.world.database);
     plan.args.push_back("-http-host=" + NormalizeBindHost(in.httpHost));
     plan.args.push_back("-http-port=" + std::to_string(in.httpPort));
+    // Exactly this port: the choice already kept the server's own ports out, and a dashboard moving up on its own could
+    // land on one of them (the world opens its port after the dashboard started). Taken by then: the dashboard exits.
+    plan.args.push_back("-http-port-exact");
     plan.args.push_back("-udp-host=127.0.0.1");
     plan.args.push_back("-udp-port=" + std::to_string(in.udpPort));
     plan.args.push_back("-data-dir=" + in.dataDir);

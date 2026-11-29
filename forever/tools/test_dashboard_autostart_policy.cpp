@@ -358,6 +358,7 @@ void TestLaunchPlan()
     CHECK(Has(plan, "-db-world=world"));
     CHECK(Has(plan, "-http-host=127.0.0.1"));
     CHECK(Has(plan, "-http-port=8097"));
+    CHECK(Has(plan, "-http-port-exact"));   // never a higher port than the one chosen (review of eddc58d47)
     CHECK(Has(plan, "-udp-host=127.0.0.1"));
     CHECK(Has(plan, "-udp-port=9195"));
     CHECK(Has(plan, "-data-dir=/srv/logs"));

@@ -126,6 +126,12 @@ class DashboardAutostartWiring(unittest.TestCase):
         self.assertIn("cfg.serverPorts = ServerTcpPorts();", start)
         self.assertNotIn("ServerTcpPorts()", cpp[cpp.index("void Worker(LaunchConfig cfg)"):cpp.index("uint16_t HttpPort()")])
         self.assertIn("is one this server opens itself", cpp)
+        # The daemon binds exactly the chosen port (review of eddc58d47): its own scan has no exclusions, so the
+        # auto-start passes -http-port-exact and the daemon honours it.
+        self.assertIn('plan.args.push_back("-http-port-exact");', text(ROOT / "forever/src/host/TbDashboardAutostartPure.h"))
+        main_go = text(ROOT / "tools/observability/cmd/server/main.go")
+        self.assertIn('flag.Bool("http-port-exact"', main_go)
+        self.assertIn("listenHTTP(*httpHost, *httpPort, *httpPortExact)", main_go)
         self.assertNotIn("dashboard_autostart::ChooseHttpPort(", cpp)
 
     def test_child_death_clears_running(self):
