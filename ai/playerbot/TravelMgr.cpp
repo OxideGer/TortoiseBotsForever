@@ -1641,8 +1641,17 @@ void TravelTarget::CheckStatus()
                 if (wPosition && wPosition->GetMapId() == bot->GetMapId())
                 {
                     bool const inSight = ai::GatherPointInSight(true, wPosition->distance(WorldPosition(bot)), sPlayerbotAIConfig.sightDistance);
-                    if (ai::ShouldMarkGatherSpotEmpty(inSight, inSight && tDestination->IsPossible(PlayerTravelInfo(bot)),
-                            inSight && GatherNodeAtPoint(ai, *wPosition)))
+                    // "Could still gather here" at this spawn, through its kept area (review of b7b5392f0, medium 2):
+                    // the template's IsPossible judges the nearest spawn, which may be refused while this one is fine,
+                    // so an empty selected spawn was never remembered and was picked again.
+                    GatherTravelDestination const* node = GatherTravelDestination::AsNode(tDestination);
+                    bool possibleHere = false;
+                    if (inSight && node)
+                    {
+                        tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(wPosition, bot->GetMap());
+                        possibleHere = node->IsPossibleAt(PlayerTravelInfo(bot), &at);
+                    }
+                    if (ai::ShouldMarkGatherSpotEmpty(inSight, possibleHere, inSight && GatherNodeAtPoint(ai, *wPosition)))
                         ai->MarkEmptyGatherSpot(wPosition->GetMapId(), wPosition->getX(), wPosition->getY(), WorldTimer::getMSTime());
                 }
                 forced = false;

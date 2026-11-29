@@ -57,6 +57,10 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
 // Every other purpose: false here (the caller falls back to its own answer).
 bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose);
 
+// Reads every herb and ore spawn's area once, grid by grid, at boot (OnWorldInitialized, world thread, before any map or
+// bot update). Only when the gather index is on.
+void FillGatherSpawnAreasAtBoot();
+
 // Logout: the bot's gather probe slots go; a search still running is kept until it ends (it is never waited for here).
 void ForgetGatherProbes(uint64_t botGuidCounter);
 

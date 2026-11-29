@@ -342,14 +342,17 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertLess(keep.index("IsGridLoaded("), keep.index("spawn->getAreaFlag()"))
         self.assertLess(keep.index("return false;"), keep.index("SpawnAreaKeys().emplace(spawn, key);"))
         self.assertIn("return onBotsMap && gridLoaded;", PLAN)
-        # The only area read of this file is that one.
-        self.assertEqual(HOST.count("getAreaFlag()"), 1)
+        # The area reads of this file are that one and the boot fill's (review of b7b5392f0), each on a loaded grid.
+        self.assertEqual(HOST.count("getAreaFlag()"), 2)
+        fill = function(HOST, "void FillGatherSpawnAreasAtBoot()")
+        self.assertEqual(keep.count("getAreaFlag()") + fill.count("getAreaFlag()"), 2)
         # Without a key or a loaded grid, the spawn's area is unknown and not kept.
         spawn_at = function(HOST, "KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* botMap)")
         self.assertIn("if (!KeptAreaKey(spawn, key) && !KeepAreaKey(spawn, botMap, key))", spawn_at)
         self.assertNotIn("SpawnAreaKeys()", spawn_at)
-        # No lookup was read without the grid check: nothing else keeps a key.
-        self.assertEqual(HOST.count("SpawnAreaKeys().emplace("), 1)
+        # Nothing else keeps a key: KeepAreaKey and the boot fill only.
+        self.assertEqual(HOST.count("SpawnAreaKeys().emplace("), 2)
+        self.assertEqual(keep.count("SpawnAreaKeys().emplace(") + fill.count("SpawnAreaKeys().emplace("), 2)
 
     def test_review_of_80aa4eb3b_loaded_spawns_get_their_turn(self):
         # The spawns handed back for an area read come from grids the bot's map had loaded when it asked, so 32 nearer
@@ -385,6 +388,30 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn('return "no-tool";', PLAN)
         prof = (ROOT / "forever/src/host/TbHostProfession.cpp").read_text()
         self.assertIn("TortoiseBots::autotools::HasRequiredGatherTool(", prof)
+
+    def test_review_of_b7b5392f0(self):
+        # Medium 1: every gather spawn's area is read once at boot, grid by grid, with the grid loaded first.
+        fill = function(HOST, "void FillGatherSpawnAreasAtBoot()")
+        self.assertIn("if (!GatherIndexOn())", fill)
+        self.assertIn("sTravelMgr.ForEachDestinationPoint(kGatherMiningPurpose | kGatherHerbalismPurpose,", fill)
+        self.assertLess(fill.index("terrain->LoadMapAndVMap(cell.first, cell.second);"), fill.index("spawn->getAreaFlag()"))
+        self.assertLess(fill.index("spawn->getAreaFlag()"), fill.index("terrain->UnloadMap(cell.first, cell.second);"))
+        self.assertIn("if (++sinceCleanup >= kBootFillCleanupEvery)", fill)
+        self.assertIn("terrain->CleanUpGrids(std::numeric_limits<uint32>::max());", fill)
+        self.assertIn("gather spawn areas read at boot", fill)
+        scripts = (ROOT / "forever/src/TbScripts.cpp").read_text()
+        start = scripts[scripts.index("void OnWorldInitialized() override"):]
+        start = start[:start.index("TortoiseBots::hire::AdvertiseAddonCaps();")]
+        self.assertIn("tbhost::travel::FillGatherSpawnAreasAtBoot();", start)
+        self.assertLess(start.index("LoadEngineConfig();"), start.index("FillGatherSpawnAreasAtBoot();"))
+        self.assertEqual(scripts.count("FillGatherSpawnAreasAtBoot()"), 1)   # never on a reload
+        # Medium 2: the empty-spot memory judges the selected spawn, through its kept area.
+        expire = MGR[MGR.index('"The target is expiring because its gather node is gone."'):]
+        expire = expire[:expire.index("SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);")]
+        self.assertIn("tbhost::travel::SpawnWithKeptArea(wPosition, bot->GetMap());", expire)
+        self.assertIn("possibleHere = node->IsPossibleAt(PlayerTravelInfo(bot), &at);", expire)
+        self.assertIn("ai::ShouldMarkGatherSpotEmpty(inSight, possibleHere,", expire)
+        self.assertNotIn("tDestination->IsPossible(", expire)
 
 
 if __name__ == "__main__":

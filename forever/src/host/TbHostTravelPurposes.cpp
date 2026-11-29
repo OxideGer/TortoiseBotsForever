@@ -27,6 +27,7 @@
 #include "DB2Stores.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "TerrainMgr.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Trainer.h"
@@ -39,6 +40,7 @@
 #include <future>
 #include <ctime>
 #include <map>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <shared_mutex>
@@ -509,6 +511,60 @@ bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& ke
     std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());
     SpawnAreaKeys().emplace(spawn, key);
     return true;
+}
+
+// Review of b7b5392f0 (medium 1): an area read only on a loaded grid left a good node in a grid no bot or player had
+// loaded out of every search. Every gather spawn's area is read once at boot instead, on the world thread before any
+// map or bot updates (OnWorldInitialized), grid by grid: the grid's terrain (map and vmap) is loaded first, so the read
+// is the tile's real area, WMO included, then released, and the released grids are freed every kBootFillCleanupEvery
+// grids, so at most that many stay in memory. The loaded-grid read on the bot's thread stays for any spawn still
+// missing a key.
+void FillGatherSpawnAreasAtBoot()
+{
+    if (!GatherIndexOn())
+        return;
+    auto const started = std::chrono::steady_clock::now();
+    // Spawns by map, then by terrain grid (gx, gy as Map::EnsureGridCreated derives them from the GridCoord).
+    std::map<uint32_t, std::map<std::pair<int32, int32>, std::vector<ai::WorldPosition const*>>> byGrid;
+    sTravelMgr.ForEachDestinationPoint(kGatherMiningPurpose | kGatherHerbalismPurpose, [&](ai::WorldPosition const* spawn)
+    {
+        uint16_t key = 0;
+        if (!spawn || !spawn->isValid() || KeptAreaKey(spawn, key))
+            return;
+        GridCoord const cell = Trinity::ComputeGridCoord(spawn->getX(), spawn->getY());
+        byGrid[spawn->GetMapId()][{ int32(MAX_NUMBER_OF_GRIDS - 1) - int32(cell.x_coord),
+            int32(MAX_NUMBER_OF_GRIDS - 1) - int32(cell.y_coord) }].push_back(spawn);
+    });
+    std::size_t spawns = 0, grids = 0;
+    for (auto const& [mapId, cells] : byGrid)
+    {
+        std::shared_ptr<TerrainInfo> const terrain = TerrainMgr::Instance().LoadTerrain(mapId);
+        if (!terrain)
+            continue;
+        std::size_t sinceCleanup = 0;
+        for (auto const& [cell, points] : cells)
+        {
+            terrain->LoadMapAndVMap(cell.first, cell.second);
+            for (ai::WorldPosition const* spawn : points)
+            {
+                uint16_t const key = spawn->getAreaFlag();   // the grid is loaded: no cold vmap answer
+                std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());
+                SpawnAreaKeys().emplace(spawn, key);
+                ++spawns;
+            }
+            terrain->UnloadMap(cell.first, cell.second);
+            ++grids;
+            if (++sinceCleanup >= kBootFillCleanupEvery)
+            {
+                terrain->CleanUpGrids(std::numeric_limits<uint32>::max());   // frees the released grids now
+                sinceCleanup = 0;
+            }
+        }
+        terrain->CleanUpGrids(std::numeric_limits<uint32>::max());
+    }
+    uint32 const ms = uint32(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
+    TC_LOG_INFO("server.loading", "TortoiseBots: gather spawn areas read at boot: {} spawns over {} grids in {} ms", spawns,
+        grids, ms);
 }
 
 KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* botMap)

@@ -477,6 +477,10 @@ public:
                 // The alt level-zone spots, after the engine's config read has loaded the world's area levels: each
                 // row's zone is rated by that same data, and its point is checked against the core's terrain.
                 tbhost::altlevelzone::BuildIndex();
+                // Every herb and ore spawn's area, once, now (review of b7b5392f0): before any map or bot update, and never
+                // on a reload. Only with the gather index on.
+                if (TortoiseBots::engine::ConfigReady())
+                    tbhost::travel::FillGatherSpawnAreasAtBoot();
 #endif
                 TortoiseBots::hire::AdvertiseAddonCaps();   // TBM:CAPS after the engine config, not at script registration
                 TortoiseBots::RunTraceService::Instance().Initialize();   // mark summaries the last server never finalised

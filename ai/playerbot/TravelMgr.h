@@ -579,6 +579,18 @@ namespace ai
 		// No creature scan, no DB write, no lazy GetAreaLevel mutation.
 		// The area-level table no longer changes (FreezeAreaLevels at boot): safe to read from a worker.
 		bool AreaLevelsFrozen() const { return areaLevelsFrozen; }
+		// Every spawn of every destination of `purposeMask`, read-only (the boot fill of the gather spawn areas,
+		// TbHostTravelPurposes.cpp FillGatherSpawnAreasAtBoot). On the loading thread, before bots run.
+		template <typename Visit>
+		void ForEachDestinationPoint(uint32 purposeMask, Visit&& visit) const
+		{
+			for (auto const& [purpose, entryDests] : destinationMap)
+				if ((uint32)purpose & purposeMask)
+					for (auto const& [entry, dests] : entryDests)
+						for (TravelDestination* dest : dests)
+							for (WorldPosition* point : dest->GetPoints())
+								visit(point);
+		}
 		bool TryGetValidatedAreaLevel(uint32 areaId, int32& outLevel) const;
 		// Taxi-node zone cache (#426): DBC TaxiNodes coordinates carry no zone id,
 		// and resolving one via WorldPosition::GetArea would load that tile's

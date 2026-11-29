@@ -255,6 +255,10 @@ inline std::vector<T> NearestFirst(std::vector<T> items, std::size_t limit, Dist
     return items;
 }
 
+// The boot fill of the gather spawn areas frees the grids it released every this many grids (review of b7b5392f0): at
+// most this many terrain grids it loaded stay in memory at once.
+constexpr std::size_t kBootFillCleanupEvery = 16;
+
 // The spawns handed back for an area read (review of 80aa4eb3b): only those whose grid the bot's map had loaded when the
 // bot asked (`loadedGrids`, sorted ids), nearest first, at most `limit`. The nearest missing spawns alone could all sit
 // in unloaded grids, where nothing is read, and a loaded one farther away never got its turn. A spawn in an unloaded

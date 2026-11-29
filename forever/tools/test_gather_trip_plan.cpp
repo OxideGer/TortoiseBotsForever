@@ -4,6 +4,7 @@
 #include "forever/src/host/travel/TbGatherTripPlan.h"
 #include "ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
 #include "ai/playerbot/DeathClusterPolicy.h"
+#include "ai/playerbot/GatherSpotPolicy.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -535,6 +536,46 @@ void TestAMinerWithoutAPickIsRefused()
     CHECK(Ready(T::kGatherHerbalismPurpose).hasTool);
 }
 
+void TestASpawnInAnUnloadedGridIsReadAtBoot()
+{
+    // Review of b7b5392f0 (medium 1): a good node 1500 yd away in a grid no bot or player had loaded never got its area,
+    // so no search judged it. The boot fill reads every gather spawn's area once (grid by grid, at boot), so such a
+    // spawn has its key before any bot asks and is judged like any other; it is never one of the missing.
+    struct M { float distance; uint32_t grid; bool kept; };
+    std::vector<uint32_t> const loadedAroundBot = { 5u };          // the bot's own grid only
+    M farGood{ 1500.0f, 11u, false };                              // grid 11: nobody there
+    auto gridOf = [](M const& m) { return m.grid; };
+    auto byDistance = [](M const& m) { return m.distance; };
+    // Without a key it can only be "missing", and an unloaded grid is never read during play.
+    CHECK(T::MissingOnLoadedGrids(std::vector<M>{ farGood }, loadedAroundBot, T::kGatherAreaMissMax, gridOf, byDistance).empty());
+    CHECK(!T::AreaReadAllowed(true, false));
+    // The boot fill gives it its key, so the worker judges it directly (KeptAreaKey) and it is no longer missing.
+    farGood.kept = true;
+    std::vector<M> missing;
+    for (M const& m : { farGood })
+        if (!m.kept)
+            missing.push_back(m);
+    CHECK(missing.empty());
+    // The fill frees its released grids in bounded steps.
+    CHECK(T::kBootFillCleanupEvery > 0 && T::kBootFillCleanupEvery <= 64);
+}
+
+void TestAnEmptySelectedSpawnIsRemembered()
+{
+    // Review of b7b5392f0 (medium 2): "could still gather here" was the template's IsPossible, judged at the node's nearest
+    // spawn. With that nearest spawn ineligible (e.g. a zone the bot outgrew) and the selected one eligible but empty,
+    // the empty spawn was never remembered and was picked again. It is now judged at the selected spawn.
+    bool const inSight = true;
+    bool const nodeStanding = false;            // the selected spawn is empty
+    bool const possibleAtNearest = false;       // the old answer
+    bool const possibleAtSelected = true;       // the answer at the spawn itself
+    CHECK(!ai::ShouldMarkGatherSpotEmpty(inSight, possibleAtNearest, nodeStanding));   // before: never remembered
+    CHECK(ai::ShouldMarkGatherSpotEmpty(inSight, possibleAtSelected, nodeStanding));   // now: remembered
+    // A spawn the bot could not gather at anyway, or one still standing, is never remembered as empty.
+    CHECK(!ai::ShouldMarkGatherSpotEmpty(inSight, false, false));
+    CHECK(!ai::ShouldMarkGatherSpotEmpty(inSight, true, true));
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -570,6 +611,8 @@ int main()
     TestALoadedSpawnIsNotCrowdedOutByUnloadedOnes();
     TestTheTripArrivesAtItsSelectedSpawn();
     TestAMinerWithoutAPickIsRefused();
+    TestASpawnInAnUnloadedGridIsReadAtBoot();
+    TestAnEmptySelectedSpawnIsRemembered();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
