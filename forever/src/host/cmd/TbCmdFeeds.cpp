@@ -43,6 +43,7 @@
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "ThreatManager.h"
+#include "TypeContainerVisitor.h"
 #include "Unit.h"
 #include "Util.h"
 
@@ -82,8 +83,8 @@ namespace CV = ::TortoiseBots::RemoteCommander::View;
 constexpr uint32 kCostLogMs = 60000;
 
 // The 64-bit id the wire carries for a unit or object (the Turtle raw guid's place): the guid's type over its counter (FD::WireId), so a Creature, a
-// Pet or Vehicle and a Player holding the same counter never share an id. It is opaque to the dashboard; the module never resolves it back (every
-// unit it keeps is an ObjectGuid, and a guid that left the world resolves to null).
+// Pet or Vehicle and a Player holding the same counter never share an id. It is opaque to the dashboard and to the addon; an order names a unit by
+// it exactly as it names it by the 32-hex guid (ResolveWireUnit), so what a frame shows can be ordered as shown.
 uint64 RawOf(ObjectGuid guid)
 {
     return FD::WireId(uint32(guid.GetHigh()), uint64(guid.GetCounter()));
@@ -104,6 +105,33 @@ Player* InWorld(ObjectGuid guid)
     Player* player = ObjectAccessor::FindPlayer(guid);
     return player && player->IsInWorld() ? player : nullptr;
 }
+
+// The unit of a map whose guid wears `id`: the store's creatures (a vehicle is one) and pets. The caller's own map keeps it exact; a guid that
+// left the world is not in the store.
+struct WireUnitVisit
+{
+    explicit WireUnitVisit(uint64_t id) : id(id) { }
+
+    template <class T>
+    void Visit(std::unordered_map<ObjectGuid, T*> const& objects)
+    {
+        if constexpr (std::is_base_of_v<Unit, T>)
+        {
+            if (!found.IsEmpty())
+                return;
+            for (auto const& entry : objects)
+            {
+                if (RawOf(entry.first) != id)
+                    continue;
+                found = entry.first;
+                return;
+            }
+        }
+    }
+
+    uint64_t id;
+    ObjectGuid found;
+};
 
 std::string SpellNameOf(SpellInfo const* info)
 {
@@ -868,6 +896,39 @@ bool FeedsActive()
     return s.enabled && BotMgr::Instance().Enabled();
 }
 
+bool ResolveWireUnit(ObjectGuid anchor, uint64_t id, ObjectGuid& out)
+{
+    out = ObjectGuid::Empty;
+    uint32 type = 0;
+    uint64 counter = 0;
+    if (!FD::ParseWireId(id, type, counter))
+        return false;
+    Player* lead = InWorld(anchor);
+    Map* map = lead ? lead->GetMap() : nullptr;
+    if (!map)
+        return false;
+    if (static_cast<HighGuid>(type) == HighGuid::Player)
+    {
+        for (MapReference const& reference : map->GetPlayers())
+        {
+            Player* player = reference.GetSource();
+            if (!player || RawOf(player->GetGUID()) != id)
+                continue;
+            out = player->GetGUID();
+            return true;
+        }
+        return false;
+    }
+    // Only a creature, vehicle or pet guid can name a unit the order judge takes; any other kind is not a unit and answers as unknown.
+    if (type != uint32(HighGuid::Creature) && type != uint32(HighGuid::Vehicle) && type != uint32(HighGuid::Pet))
+        return false;
+    WireUnitVisit visit(id);
+    TypeContainerVisitor<WireUnitVisit, MapStoredObjectTypesContainer> visitor(visit);
+    visitor.Visit(map->GetObjectsStore());
+    out = visit.found;
+    return !out.IsEmpty();
+}
+
 void FillFeeds(std::vector<CT::BindingInfo>& out)
 {
     State& s = Get();
@@ -1308,6 +1369,7 @@ void UpdateFeeds(uint32) {}
 void UpdateView(uint32) {}
 void FillFeeds(std::vector<::TortoiseBots::CommanderTelemetry::BindingInfo>&) {}
 bool FeedsActive() { return false; }
+bool ResolveWireUnit(ObjectGuid, uint64_t, ObjectGuid&) { return false; }
 }
 }
 

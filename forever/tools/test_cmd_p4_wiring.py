@@ -138,6 +138,24 @@ class Wiring(unittest.TestCase):
         dashboard = self.cpp.split("---- `.bot commander view", 1)[0]
         self.assertNotIn("GetRawValue", code(dashboard))
 
+    def test_a_frame_id_resolves_back_to_its_unit(self):
+        # What a frame shows can be ordered as shown: the reverse of the id is the pure ParseWireId, the match is RawOf (one function both
+        # ways), on the binding's own map (creature, vehicle and pet guids from the object store, a player from the map's player list). The
+        # engine-free build answers no unit.
+        resolve = function_body(self.cpp, r"bool ResolveWireUnit\(ObjectGuid anchor, uint64_t id, ObjectGuid& out\)")
+        self.assertIn("FD::ParseWireId(id, type, counter)", resolve)
+        self.assertIn("RawOf(player->GetGUID()) != id", resolve)
+        self.assertIn("HighGuid::Player", resolve)
+        self.assertIn("HighGuid::Creature", resolve)
+        self.assertIn("HighGuid::Pet", resolve)
+        self.assertIn("visitor.Visit(map->GetObjectsStore());", resolve)
+        visit = function_body(self.cpp, r"struct WireUnitVisit\s*\{")
+        self.assertIn("RawOf(entry.first) != id", visit)
+        self.assertIn("std::is_base_of_v<Unit, T>", visit)          # a game object's id is never taken for a unit's
+        self.assertIn("bool ResolveWireUnit(ObjectGuid anchor, uint64_t id, ObjectGuid& out);", self.hdr)
+        tail = self.cpp[self.cpp.rindex("#else"):]
+        self.assertIn("bool ResolveWireUnit(ObjectGuid, uint64_t, ObjectGuid&) { return false; }", tail)
+
     def test_the_cooldowns_go_out_in_seconds(self):
         # SpellHistory::Duration counts milliseconds; the wire's cl is whole seconds, so the collector converts through the pure half's
         # RemainingSeconds instead of passing .count() on.

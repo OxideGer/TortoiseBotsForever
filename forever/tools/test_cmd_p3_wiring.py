@@ -50,6 +50,17 @@ class Wiring(unittest.TestCase):
         self.assertIn("party.persistentIcons = true", c)
         self.assertIn("h3::ParseGuidText", c)
 
+    def test_cmd_orders_takes_the_view_id_a_frame_shows(self):
+        # The commander's unit word is the 32-hex guid or the opaque 64-bit id the perception feed printed: the resolver falls back to the
+        # feed's own way back, on the binding's map, so a record can be ordered exactly as it reads.
+        m = re.search(r"party\.resolveTarget = \[(\w+)\]\(uint64 (\w+), std::string const& (\w+), ObjectGuid& (\w+)\) -> bool\s*\{([^}]*)\}",
+            strip_comments(self.cmd_orders))
+        self.assertIsNotNone(m, "the commander target resolver is not a lambda over the order's handle and token")
+        lead, handle, token, out, body = m.groups()
+        self.assertIn(f"h3::ParseGuidText({token}, {out})", body)
+        self.assertIn(f"ResolveWireUnit({lead}, {handle}, {out})", body)
+        self.assertGreater(body.index("ResolveWireUnit("), body.index("h3::ParseGuidText("))   # the guid text keeps working first
+
     def test_lifted_issue_owns_note_run_order(self):
         c = strip_comments(self.run_orders)
         self.assertIn("OrderAnswer Issue(Party const& party", c)

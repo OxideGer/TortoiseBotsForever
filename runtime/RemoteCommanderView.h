@@ -355,8 +355,8 @@ inline void AppendUint(std::string& out, uint64_t value)
 }
 
 // A unit's 64-bit opaque id on the wire: 0x + upper-case hex, 0 for none. ForeverCore's guid is 128 bits, so this is the module's
-// type-over-counter key (the dashboard's WireId), not the guid text; a hostile record also carries its `entry`, which `.bot cmd`
-// takes as `entry:<id>`.
+// type-over-counter key (the dashboard's WireId), not the guid text; a unit order takes it as printed (the module resolves it back to
+// the unit of the binding's map), and a hostile record also carries its `entry` for reading.
 inline void AppendGuid(std::string& out, uint64_t guid)
 {
     if (!guid)

@@ -16,6 +16,9 @@
 #include "Unit.h"
 
 #include "host/cmd/TbCmdBinding.h"
+#include "host/cmd/TbCmdFeeds.h"
+
+#include "runtime/RemoteCommanderPolicy.h"
 
 namespace TortoiseBots
 {
@@ -66,7 +69,8 @@ bool TryHandleTacticalVerb(ChatHandler* handler, h3::Words const& args, std::str
         if (args.w.size() < 2 || args.w.size() > 3)
             return refuse(args.w.size() < 2 ? "missing-argument" : "bad-argument", "interrupt <guid> [bot]");
         ObjectGuid guid;
-        if (!h3::ParseGuidText(args.w[1], guid))
+        uint64_t wire = 0;
+        if (!h3::ParseGuidText(args.w[1], guid) && (!RemoteCommander::ParseGuid(args.w[1], wire) || !ResolveWireUnit(lead, wire, guid)))
             return refuse("bad-argument", "interrupt <guid> [bot]");
         std::string const namedBot = args.w.size() == 3 ? args.w[2] : std::string();
         Player* leadPlayer = ObjectAccessor::FindPlayer(lead);
