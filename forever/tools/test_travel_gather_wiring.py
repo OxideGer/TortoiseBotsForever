@@ -369,6 +369,23 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertNotIn("NearestFirst(std::move(missing)", search)
         self.assertIn("std::binary_search(loadedGrids.begin(), loadedGrids.end(), gridOf(m))", PLAN)
 
+    def test_review_of_7ea52871e(self):
+        # Medium 1: a herb or ore trip arrives at its selected spawn, not at the node's nearest one.
+        update = MGR[MGR.index("if (GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL)"):]
+        update = update[:update.index("SetStatus(TravelStatus::TRAVEL_STATUS_WORK);")]
+        self.assertIn("GatherTravelDestination const* gatherNode = wPosition ? GatherTravelDestination::AsNode(tDestination) : nullptr;", update)
+        self.assertIn("tbhost::travel::GatherArrived(wPosition->GetMapId() == bot->GetMapId(),", update)
+        self.assertIn("tDestination->GetRadiusMin())", update)
+        self.assertIn(": tDestination->IsIn(bot);", update)
+        self.assertIn("return sameMapAsSelected && distanceToSelectedYd <= arrivalRadiusYd;", PLAN)
+        # Medium 2: a miner needs its pick for a trip, the same check as the gather errand.
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        self.assertIn("facts.hasTool = TortoiseBots::autotools::HasRequiredGatherTool(uint32_t(skill),", need)
+        self.assertLess(need.index("facts.hasTool ="), need.index("GatherNeedRefusal(facts)"))
+        self.assertIn('return "no-tool";', PLAN)
+        prof = (ROOT / "forever/src/host/TbHostProfession.cpp").read_text()
+        self.assertIn("TortoiseBots::autotools::HasRequiredGatherTool(", prof)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -44,6 +44,15 @@ inline uint32_t GatherPurposeForLockSkill(uint32_t skillId)
     return 0;
 }
 
+// A herb or ore trip has arrived at its own selected spawn, never at the node's closest one (review of 7ea52871e): a bot
+// standing at a depleted spawn A that picked spawn B 500 yd away was "in" the node (TravelDestination::IsIn measures to
+// its nearest spawn), went to work at A and never walked to B. Arrived: the selected spawn's map, within the
+// destination's arrival radius of it.
+inline bool GatherArrived(bool sameMapAsSelected, float distanceToSelectedYd, float arrivalRadiusYd)
+{
+    return sameMapAsSelected && distanceToSelectedYd <= arrivalRadiusYd;
+}
+
 // The skill a gather purpose trains; 0 for every other purpose (skinning and fishing are never a node trip here).
 inline uint32_t GatherSkillForPurpose(uint32_t purpose)
 {
@@ -69,6 +78,10 @@ struct GatherTripFacts
     // cap): gathering rises past that. Live check of 5fed5a8ea on forever-test5: a level-11 herbalist at 55/75 was
     // refused every trip (cap 55) while its own nearby gathering took it to 57.
     uint32_t skillCap = 0;
+    // The node's tool is carried (a mining pick for Mining; Herbalism needs none), the check the gather errand makes
+    // on arrival (GatherNodePolicy.h EvaluateGatherNode, TbAutoToolsPure.h HasRequiredGatherTool). Review of 7ea52871e:
+    // with AutoTools off a miner without a pick kept walking to ore it could not mine.
+    bool hasTool = true;
     bool nodeInReach = false;      // the shared search returns a node the pick would accept (see GatherProbePointAccepted)
 };
 
@@ -97,6 +110,8 @@ inline char const* GatherNeedRefusal(GatherTripFacts const& f)
         return "below-level-10";
     if (!f.hasSkill)
         return "no-skill";
+    if (!f.hasTool)
+        return "no-tool";
     if (f.skill >= f.skillCap)
         return "skill-at-cap";
     return nullptr;

@@ -493,6 +493,48 @@ void TestALoadedSpawnIsNotCrowdedOutByUnloadedOnes()
     CHECK(T::MissingOnLoadedGrids(missing, {}, T::kGatherAreaMissMax, gridOf, byDistance).empty());
 }
 
+void TestTheTripArrivesAtItsSelectedSpawn()
+{
+    // Review of 7ea52871e: arrival measured to the node's nearest spawn. The bot stood at depleted spawn A, picked spawn B
+    // 500 yd away, "arrived" at once and worked at A, never walking. Now READY -> TRAVEL -> WORK only at B.
+    enum class St { Ready, Travel, Work };
+    float const radius = 5.0f;                       // the destination's arrival radius (INTERACTION_DISTANCE)
+    auto step = [&](St s, bool sameMap, float toSelected)
+    {
+        if (s == St::Ready)
+            return St::Travel;
+        if (s == St::Travel && T::GatherArrived(sameMap, toSelected, radius))
+            return St::Work;
+        return s;
+    };
+    float const toNearestSpawnA = 0.0f;   // what the old IsIn(bot) measured: the bot is on spawn A
+    float toB = 500.0f;                   // the selected spawn
+    St s = step(St::Ready, true, toB);
+    CHECK(s == St::Travel);
+    CHECK(toNearestSpawnA <= radius);     // the old check would have arrived here
+    s = step(s, true, toB);
+    CHECK(s == St::Travel);               // not at B: keeps travelling
+    toB = 3.0f;                           // walked to B
+    s = step(s, true, toB);
+    CHECK(s == St::Work);
+    // Another map is never arrived, whatever the coordinates say.
+    CHECK(!T::GatherArrived(false, 0.0f, radius));
+    CHECK(T::GatherArrived(true, radius, radius));
+}
+
+void TestAMinerWithoutAPickIsRefused()
+{
+    // Review of 7ea52871e: with AutoTools off a miner without a pick kept walking to ore it could not mine.
+    T::GatherTripFacts f = Ready(T::kGatherMiningPurpose);
+    f.hasTool = false;
+    CHECK(std::string(T::GatherNeedRefusal(f)) == "no-tool");
+    CHECK(!T::GatherTripNeeded(f));
+    f.hasTool = true;
+    CHECK(T::GatherTripNeeded(f));
+    // Herbalism needs no tool: the fact stays true for it (HasRequiredGatherTool returns true for any other skill).
+    CHECK(Ready(T::kGatherHerbalismPurpose).hasTool);
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -526,6 +568,8 @@ int main()
     TestParkedNodesDoNotFillTheWalk();
     TestAreasAreReadOnLoadedGridsOnly();
     TestALoadedSpawnIsNotCrowdedOutByUnloadedOnes();
+    TestTheTripArrivesAtItsSelectedSpawn();
+    TestAMinerWithoutAPickIsRefused();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

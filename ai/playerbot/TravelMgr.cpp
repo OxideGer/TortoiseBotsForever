@@ -29,6 +29,7 @@
 #include "Globals/ObjectMgr.h"
 #include "host/TbHostShareMobs.h"
 #include "host/travel/TbTravelCore.h"
+#include "host/travel/TbGatherTripPlan.h"
 #include "host/travel/TbSpawnAreaKeys.h"
 #include "playerbot/policy/travel/TravelGraphPolicy.h"
 
@@ -1545,7 +1546,14 @@ void TravelTarget::CheckStatus()
 
     if (GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL)
     {
-        bool HasArrived = tDestination->IsIn(bot);
+        // A herb or ore trip arrives at its own selected spawn (review of 7ea52871e): IsIn measures to the node's nearest
+        // spawn, so a bot next to a depleted one that picked a farther spawn "arrived" without walking.
+        GatherTravelDestination const* gatherNode = wPosition ? GatherTravelDestination::AsNode(tDestination) : nullptr;
+        bool HasArrived = gatherNode
+            ? tbhost::travel::GatherArrived(wPosition->GetMapId() == bot->GetMapId(),
+                  wPosition->GetMapId() == bot->GetMapId() ? wPosition->distance(WorldPosition(bot)) : 0.0f,
+                  tDestination->GetRadiusMin())
+            : tDestination->IsIn(bot);
 
         if (HasArrived)
         {

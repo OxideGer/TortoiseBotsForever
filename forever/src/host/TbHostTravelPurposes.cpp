@@ -1,4 +1,5 @@
 #include "host/TbCoreGlue.h"
+#include "host/TbAutoToolsPure.h"
 #include "host/TbHostTravelPurposes.h"
 #include "host/travel/TbClassTrainerSearch.h"
 #include "host/travel/TbGatherNodeSearch.h"
@@ -653,6 +654,8 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     facts.hasSkill = bot->HasSkill(skill);
     facts.skill = bot->GetSkillValue(skill);
     facts.skillCap = bot->GetPureMaxSkillValue(skill);   // the rank's maximum, not level x 5 (GatherTripFacts::skillCap)
+    facts.hasTool = TortoiseBots::autotools::HasRequiredGatherTool(uint32_t(skill),
+        [bot](uint32_t id) { return bot->HasItemCount(id, 1, false); });   // as the gather errand (GatherTripFacts::hasTool)
     if (char const* refusal = GatherNeedRefusal(facts))
     {
         // A bot without the skill asks for it too (every free bot asks for both purposes): only a known skill is logged.
