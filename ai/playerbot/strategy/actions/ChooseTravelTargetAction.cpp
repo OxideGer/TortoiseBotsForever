@@ -2,6 +2,7 @@
 #include "host/TbHostTravelPurposes.h"
 #include "host/travel/TbClassTrainerSearch.h"
 #include "host/travel/TbGatherNodeSearch.h"
+#include "host/travel/TbSpawnAreaKeys.h"
 #include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
@@ -1574,7 +1575,19 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                 scan.cursor.distanceChecked = true;
             }
 
-            if (target->IsForced() || (isActive[destination] = destination->IsActive(bot, travelInfo)))
+            // A herb or ore node is judged at this spawn (review of 64145bd1f, medium 2): its template verdict looks at the
+            // closest spawn, which could refuse the farther one the probe found passing. Not cached per template; the
+            // spawn's area is its kept key (this is the bot's own update thread).
+            GatherTravelDestination const* gatherNode = GatherTravelDestination::AsNode(destination);
+            bool active = target->IsForced();
+            if (!active && gatherNode && position)
+            {
+                tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(position);
+                active = gatherNode->IsActiveAt(bot, travelInfo, &at);
+            }
+            else if (!active)
+                active = isActive[destination] = destination->IsActive(bot, travelInfo);
+            if (active)
             {
                 // A forced workshop pick skips the leisure gates below, but
                 // never its own memory: a forge this bot already failed to

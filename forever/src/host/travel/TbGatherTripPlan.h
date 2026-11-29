@@ -146,7 +146,8 @@ inline ProbeStep NextProbeStep(bool haveAnswer, long long answerAgeMs, bool pend
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Collecting a finished search on the bot's thread (review of 439867098, high 1). The worker already decided everything
-// static: the node's skill, grey, area and outgrown rules (GetDestinations, onlyPossible) and every spawn's own gates.
+// static: the node's skill, grey and lock rules, and each spawn's own area, outgrown and level gates (through its kept
+// area key, below).
 // The bot's thread only adds what changes from moment to moment and costs nothing: the errand park, the empty-spot
 // memory, and - for a spawn within sight - whether the node is there. Nearest first, stop at the first pass, at most
 // kGatherCollectPointBudget points, and at most kGatherCollectsPerWindow collections per kGatherCollectWindowMs over all
@@ -163,17 +164,53 @@ struct CollectWindow
 };
 
 // Takes one collection from the shared window when it allows one (and opens a new window when the old one ran out).
+inline bool TakeWindowSlot(CollectWindow& w, long long nowMs, uint32_t limit, long long windowMs);
 inline bool TakeCollectSlot(CollectWindow& w, long long nowMs)
 {
-    if (w.startMs == 0 || nowMs - w.startMs >= kGatherCollectWindowMs || nowMs < w.startMs)
+    return TakeWindowSlot(w, nowMs, kGatherCollectsPerWindow, kGatherCollectWindowMs);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Terrain stays off the worker (review of 64145bd1f, high): a spawn's area is read from the terrain only on a bot's own
+// update thread (a map thread; the core frees terrain grids on the world thread once the map threads have joined,
+// World::Update -> TerrainMgr::Update), and kept per spawn for the life of the server (spawns are static). The worker
+// judges a spawn only through its kept area key; a spawn with none yet does not pass and is handed back (the nearest
+// kGatherAreaMissMax), the bot's thread reads at most kGatherAreaFillsPerWindow of them per kGatherCollectWindowMs over
+// all bots, and the next ask searches again when it read any.
+// ---------------------------------------------------------------------------------------------------------------------
+constexpr std::size_t kGatherAreaMissMax = 32;
+constexpr uint32_t kGatherAreaFillsPerWindow = 32;
+
+// A shared per-window allowance (collections, area reads): true and counted while the window has room.
+inline bool TakeWindowSlot(CollectWindow& w, long long nowMs, uint32_t limit, long long windowMs = kGatherCollectWindowMs)
+{
+    if (w.startMs == 0 || nowMs - w.startMs >= windowMs || nowMs < w.startMs)
     {
         w.startMs = nowMs;
         w.used = 0;
     }
-    if (w.used >= kGatherCollectsPerWindow)
+    if (w.used >= limit)
         return false;
     ++w.used;
     return true;
+}
+
+// After a collection: search again on the next ask (instead of keeping the answer kGatherProbeTtlMs) only when no point
+// passed and this collection read area keys the last search lacked, so the new search can judge them.
+inline bool ReaskAfterAreaFill(bool answer, std::size_t areaKeysRead)
+{
+    return !answer && areaKeysRead > 0;
+}
+
+// The `limit` nearest of `items` (by `distanceOf`), nearest first, ties in their given order. The worker prepares the
+// collection's walk with it (review of 64145bd1f, medium 3: the bot's thread no longer flattens the whole result).
+template <typename T, typename Distance>
+inline std::vector<T> NearestFirst(std::vector<T> items, std::size_t limit, Distance&& distanceOf)
+{
+    std::stable_sort(items.begin(), items.end(), [&](T const& a, T const& b) { return distanceOf(a) < distanceOf(b); });
+    if (items.size() > limit)
+        items.resize(limit);
+    return items;
 }
 
 // The cheap live check of one collected spawn: not parked, not remembered empty, and - within sight - seen standing.

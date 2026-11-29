@@ -95,7 +95,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertEqual(need.count("GatherNodeSearch("), 1)
         self.assertNotIn(".wait()", need)
         self.assertIn("pending && FutureDone(slot.pending)", need)
-        fd = function(HOST, "bool FutureDone(std::future<ai::PartitionedTravelList> const& f)")
+        fd = function(HOST, "bool FutureDone(std::future<GatherSearchResult> const& f)")
         self.assertIn("f.wait_for(std::chrono::seconds(0)) == std::future_status::ready", fd)
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertLess(collect.index("guard.unlock();"), collect.index("FirstLivePass("))
@@ -112,7 +112,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("if (slot.answeredMs && !OriginStillHolds(bot, slot.origin, slot.requestedMs, nowMs))", need)
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertIn("bool const held = OriginStillHolds(bot, origin, requestedMs, nowMs);", collect)
-        self.assertIn("slot.answeredMs = held ? nowMs : 0;", collect)
+        self.assertIn("slot.answeredMs = held && !ReaskAfterAreaFill(answer, areaKeysRead) ? nowMs : 0;", collect)
         self.assertIn("SweepGatherProbes(nowMs);", need)
         self.assertIn("long long const nowMs = SteadyMs();", need)
         origin = function(HOST, "GatherProbeOrigin OriginOf(Player const* bot)")
@@ -141,7 +141,7 @@ class TravelGatherWiring(unittest.TestCase):
     def test_search_gates_every_spawn_before_keeping_four(self):
         # Review of 4eba29dd5 (medium 2): no GetPartitions (it drops a template whose closest partition fails); every
         # spawn is gated, then PickSpawns keeps the nearest four, each under its own partition.
-        search = function(HOST, "ai::PartitionedTravelList GatherNodeSearch(")
+        search = function(HOST, "GatherSearchResult GatherNodeSearch(")
         self.assertNotIn("GetPartitions(", search)
         self.assertIn("sTravelMgr.GetPartitionsLock();", search)
         self.assertIn("sTravelMgr.GetPartitionsLock(false);", search)
@@ -152,7 +152,14 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("dynamic_cast<ai::GatherTravelDestination const*>(dest)", search)
         self.assertIn("if (!node || !node->IsPossibleAt(info, nullptr))", search)
         self.assertIn("std::vector<ai::WorldPosition*> const spawns = node->GetPoints();", search)
-        self.assertIn("node->IsPossibleAt(info, spawn) && ai::TravelMgr::IsLocationLevelValid(*spawn, info, purpose);", search)
+        # Review of 64145bd1f (high): both location rules read the spawn's kept area key, never the terrain.
+        self.assertIn("KeptAreaPosition const at(*spawn, areaKey);", search)
+        self.assertIn("c.levelValid = node->IsPossibleAt(info, &at) && ai::TravelMgr::IsLocationLevelValid(at, info, purpose);", search)
+        self.assertIn("if (!KeptAreaKey(spawn, areaKey))", search)
+        self.assertIn("missing.emplace_back(c.distance, spawn);", search)
+        self.assertIn("if (!sTravelMgr.AreaLevelsFrozen())", search)
+        for forbidden in ("KeepAreaKey(", "SpawnWithKeptArea(", "getAreaFlag(", "GetArea(", "IsLocationLevelValid(*spawn"):
+            self.assertNotIn(forbidden, search)
         possible = function(MGR, "bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const")
         self.assertIn("return IsPossibleAt(info, GetClosestPoint(info.getPosition()));", possible)
         at = function(MGR, "bool GatherTravelDestination::IsPossibleAt(const PlayerTravelInfo& info, WorldPosition const* point) const")
@@ -162,7 +169,10 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("WorldPosition const* focusPoint = point;", at)
         self.assertIn("for (std::size_t i : PickSpawns(candidates, window))", search)
         self.assertIn("PartitionKeyFor(candidates[i].distance, ai::travelPartitions)", search)
-        self.assertIn("found[key].emplace_back(dest, spawns[i], candidates[i].distance);", search)
+        self.assertIn("result.found[key].emplace_back(dest, spawns[i], candidates[i].distance);", search)
+        # Review of 64145bd1f (medium 3): the worker prepares the collection's bounded, nearest-first walk.
+        self.assertIn("result.nearest = NearestFirst(std::move(kept), kGatherCollectPointBudget,", search)
+        self.assertIn("NearestFirst(std::move(missing), kGatherAreaMissMax,", search)
         window = function(HOST, "float GatherRequestWindow(bool masterless)")
         self.assertIn("return masterless ? kGatherRequestWindowYd : 10000.0f;", window)
 
@@ -174,6 +184,9 @@ class TravelGatherWiring(unittest.TestCase):
         for forbidden in ("IsActive(", "IsPossible(", "GetDestinations(", "GetPartitions(", "IsLocationLevelValid(",
                           "GatherNodeSearch(", "GetAreaLevel(", "GetArea("):
             self.assertNotIn(forbidden, collect)
+        self.assertIn("ai::TravelPointList const& points = result.nearest;", collect)
+        self.assertNotIn("points.push_back(", collect)
+        self.assertNotIn("for (auto const& [partition, list] : found)", collect)
         self.assertIn("answer = FirstLivePass(points.size(), [&](std::size_t i)", collect)
         self.assertIn("return LiveSpawnPasses(ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs),", collect)
         self.assertIn('GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get();', collect)
@@ -216,6 +229,41 @@ class TravelGatherWiring(unittest.TestCase):
             self.assertNotIn("TravelDestinationPurpose::AH", text)
             self.assertNotIn("TravelDestinationPurpose::Mail", text)
         self.assertNotIn("compat", SEARCH.lower().replace("compatible", ""))
+
+
+    def test_area_keys_are_read_on_the_bots_thread_only(self):
+        # Review of 64145bd1f (high): the terrain read lives in KeepAreaKey; only bot-thread code calls it.
+        keep = function(HOST, "uint16_t KeepAreaKey(ai::WorldPosition const* spawn)")
+        self.assertIn("uint16_t const key = spawn->getAreaFlag();", keep)
+        self.assertIn("std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());", keep)
+        kept = function(HOST, "bool KeptAreaKey(ai::WorldPosition const* spawn, uint16_t& key)")
+        self.assertIn("std::shared_lock<std::shared_mutex> guard(SpawnAreaLock());", kept)
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
+        self.assertIn("TakeWindowSlot(GatherAreaFillWindow(), nowMs, kGatherAreaFillsPerWindow)", collect)
+        self.assertIn("KeepAreaKey(result.missingArea[i]);", collect)
+        self.assertLess(collect.index("guard.unlock();"), collect.index("KeepAreaKey(result.missingArea[i]);"))
+        keys = (ROOT / "forever/src/host/travel/TbSpawnAreaKeys.h").read_text()
+        self.assertIn("uint16 getAreaFlag() const override { return _areaKey; }", keys)
+        self.assertIn("virtual uint16 getAreaFlag() const {", (ROOT / "ai/playerbot/WorldPosition.h").read_text())
+
+    def test_a_gather_spawn_is_judged_at_itself_in_the_chooser_and_on_the_trip(self):
+        # Review of 64145bd1f (medium 2): no closest-spawn verdict, no per-template cache for a herb or ore node.
+        active = function(MGR, "bool GatherTravelDestination::IsActive(Player* bot, const PlayerTravelInfo& info) const")
+        self.assertIn("return IsActiveAt(bot, info, GetClosestPoint(info.getPosition()));", active)
+        at = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
+        self.assertIn("if (!IsPossibleAt(info, point))", at)
+        dest = function(MGR, "bool TravelTarget::IsDestinationActive()")
+        self.assertIn("GatherTravelDestination::AsNode(tDestination)", dest)
+        self.assertIn("tbhost::travel::SpawnWithKeptArea(wPosition)", dest)
+        self.assertIn("return node->IsPossibleAt(info, &at);", dest)
+        self.assertIn("return node->IsActiveAt(player, info, &at);", dest)
+        self.assertNotIn("tDestination->IsPossible(", dest)
+        pick = CHOOSER[CHOOSER.index("GatherTravelDestination const* gatherNode = GatherTravelDestination::AsNode(destination);"):]
+        pick = pick[:pick.index("if (active)")]
+        self.assertIn("tbhost::travel::SpawnWithKeptArea(position)", pick)
+        self.assertIn("active = gatherNode->IsActiveAt(bot, travelInfo, &at);", pick)
+        self.assertIn("active = isActive[destination] = destination->IsActive(bot, travelInfo);", pick)
 
 
 if __name__ == "__main__":

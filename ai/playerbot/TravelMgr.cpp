@@ -29,6 +29,7 @@
 #include "Globals/ObjectMgr.h"
 #include "host/TbHostShareMobs.h"
 #include "host/travel/TbTravelCore.h"
+#include "host/travel/TbSpawnAreaKeys.h"
 #include "playerbot/policy/travel/TravelGraphPolicy.h"
 
 using namespace ai;
@@ -1209,12 +1210,25 @@ bool GatherTravelDestination::IsPossibleAt(const PlayerTravelInfo& info, WorldPo
     return true;
 }
 
+GatherTravelDestination const* GatherTravelDestination::AsNode(TravelDestination const* destination)
+{
+    if (!destination || (destination->GetPurpose() != TravelDestinationPurpose::GatherMining &&
+        destination->GetPurpose() != TravelDestinationPurpose::GatherHerbalism))
+        return nullptr;
+    return dynamic_cast<GatherTravelDestination const*>(destination);
+}
+
 bool GatherTravelDestination::IsActive(Player* bot, const PlayerTravelInfo& info) const
+{
+    return IsActiveAt(bot, info, GetClosestPoint(info.getPosition()));
+}
+
+bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const
 {
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
     AiObjectContext* context = ai->GetAiObjectContext();
 
-    if (!IsPossible(info))
+    if (!IsPossibleAt(info, point))
         return false;
 
 
@@ -1415,13 +1429,18 @@ bool TravelTarget::IsDestinationActive()
     // 47 bots ping-ponging node types). Until the bot sees its own point (the
     // node scan then covers the whole spot) only the static rules (skill,
     // level) apply.
-    TravelDestinationPurpose const purpose = tDestination->GetPurpose();
-    if (wPosition && (purpose == TravelDestinationPurpose::GatherMining || purpose == TravelDestinationPurpose::GatherHerbalism))
+    // Both verdicts are taken at the trip's own spawn, never at the node's closest one (review of 64145bd1f, medium 2: a
+    // nearer spawn that fails the area or outgrown rule ended a trip to a farther one that passes), through the spawn's
+    // kept area key (this is the bot's own update thread).
+    if (GatherTravelDestination const* node = wPosition ? GatherTravelDestination::AsNode(tDestination) : nullptr)
     {
         bool const sameMap = wPosition->GetMapId() == player->GetMapId();
         WorldPosition const playerPos(player);
+        tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(wPosition);
+        PlayerTravelInfo const info(player);
         if (!ai::GatherPointInSight(sameMap, sameMap ? wPosition->distance(playerPos) : 0.0f, sPlayerbotAIConfig.sightDistance))
-            return tDestination->IsPossible(PlayerTravelInfo(player));
+            return node->IsPossibleAt(info, &at);
+        return node->IsActiveAt(player, info, &at);
     }
 
     return tDestination->IsActive(player, PlayerTravelInfo(player));

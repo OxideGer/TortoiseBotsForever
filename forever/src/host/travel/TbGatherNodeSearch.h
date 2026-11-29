@@ -9,6 +9,7 @@
 #include "playerbot/strategy/values/TravelValues.h"
 
 #include <cstdint>
+#include <vector>
 
 class Player;
 
@@ -17,10 +18,21 @@ namespace tbhost
 namespace travel
 {
 
-// The node destinations GetPartitions starts from (GetDestinations, onlyPossible), every spawn gated (the map, the window,
-// IsLocationLevelValid) and the nearest kGatherSpawnsPerEntry of each node kept, each under its own distance partition.
-// Reads a snapshot and TravelMgr's static data only: safe off the world thread.
-ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
+// What one background node search hands back.
+struct GatherSearchResult
+{
+    ai::PartitionedTravelList found;                    // the nearest kGatherSpawnsPerEntry passing spawns of each node
+    ai::TravelPointList nearest;                        // the collection's walk: the kGatherCollectPointBudget nearest of
+                                                        // `found`, nearest first (prepared here, not on the bot's thread)
+    std::vector<ai::WorldPosition const*> missingArea;  // spawns not judged for want of a kept area key (TbSpawnAreaKeys.h),
+                                                        // the kGatherAreaMissMax nearest
+};
+
+// The node destinations (GetDestinations), the node rules once per node, then every spawn gated (the map, the window,
+// the node's rules at that spawn and IsLocationLevelValid, both through the spawn's kept area key) and the nearest
+// kGatherSpawnsPerEntry of each node kept, each under its own distance partition. Reads a snapshot, TravelMgr's static
+// data and the kept area keys only, never the terrain: safe off the world thread.
+GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
     uint32 purpose, float window);
 
 // The probe's own collected candidates for this bot and purpose: what the chooser's gather request walks from, instead of

@@ -3,6 +3,7 @@
 #include "host/travel/TbClassTrainerSearch.h"
 #include "host/travel/TbGatherNodeSearch.h"
 #include "host/travel/TbGatherTripPlan.h"
+#include "host/travel/TbSpawnAreaKeys.h"
 #include "host/travel/TbTrainerTripPlan.h"
 
 #include "playerbot/PlayerbotAI.h"
@@ -35,6 +36,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <shared_mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -86,7 +88,7 @@ struct GatherProbeOrigin
 
 struct GatherProbeSlot
 {
-    std::future<ai::PartitionedTravelList> pending;
+    std::future<GatherSearchResult> pending;
     GatherProbeOrigin origin;
     long long requestedMs = 0;
     long long answeredMs = 0;    // 0: no answer yet
@@ -107,9 +109,9 @@ std::map<std::pair<uint64_t, uint32_t>, GatherProbeSlot>& GatherProbeSlots()
     return slots;
 }
 
-std::vector<std::future<ai::PartitionedTravelList>>& GatherProbeOrphans()
+std::vector<std::future<GatherSearchResult>>& GatherProbeOrphans()
 {
-    static std::vector<std::future<ai::PartitionedTravelList>> orphans;
+    static std::vector<std::future<GatherSearchResult>> orphans;
     return orphans;
 }
 
@@ -124,6 +126,26 @@ CollectWindow& GatherCollectWindow()
 {
     static CollectWindow window;
     return window;
+}
+
+// Under GatherProbeLock: the shared window for area reads on the bot's thread (kGatherAreaFillsPerWindow).
+CollectWindow& GatherAreaFillWindow()
+{
+    static CollectWindow window;
+    return window;
+}
+
+// The kept area keys of gather spawns (TbSpawnAreaKeys.h): read by workers, written on bots' update threads.
+std::shared_mutex& SpawnAreaLock()
+{
+    static std::shared_mutex lock;
+    return lock;
+}
+
+std::unordered_map<ai::WorldPosition const*, uint16_t>& SpawnAreaKeys()
+{
+    static std::unordered_map<ai::WorldPosition const*, uint16_t> keys;
+    return keys;
 }
 
 // The bot is on a selected trip of this gather purpose (ready, travelling or working): the chooser picked it, so its
@@ -141,7 +163,7 @@ bool OnSelectedGatherTrip(PlayerbotAI* ai, uint32_t purpose)
         status == ai::TravelStatus::TRAVEL_STATUS_WORK;
 }
 
-bool FutureDone(std::future<ai::PartitionedTravelList> const& f)
+bool FutureDone(std::future<GatherSearchResult> const& f)
 {
     return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
@@ -182,7 +204,7 @@ void SweepGatherProbes(long long nowMs)
     }
     auto& orphans = GatherProbeOrphans();
     orphans.erase(std::remove_if(orphans.begin(), orphans.end(),
-        [](std::future<ai::PartitionedTravelList> const& f) { return !f.valid() || FutureDone(f); }), orphans.end());
+        [](std::future<GatherSearchResult> const& f) { return !f.valid() || FutureDone(f); }), orphans.end());
 }
 
 // Every creature entry with the trainer npc flag and a class trainer (Trainer::Type::None, the type IsTrainerOf reads with
@@ -453,7 +475,38 @@ float GatherRequestWindow(bool masterless)
     return masterless ? kGatherRequestWindowYd : 10000.0f;
 }
 
-ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
+bool KeptAreaKey(ai::WorldPosition const* spawn, uint16_t& key)
+{
+    if (!spawn)
+        return false;
+    std::shared_lock<std::shared_mutex> guard(SpawnAreaLock());
+    auto const it = SpawnAreaKeys().find(spawn);
+    if (it == SpawnAreaKeys().end())
+        return false;
+    key = it->second;
+    return true;
+}
+
+uint16_t KeepAreaKey(ai::WorldPosition const* spawn)
+{
+    if (!spawn)
+        return 0;
+    // The terrain read, outside the lock: the caller is a bot's update thread (a map thread), never a worker.
+    uint16_t const key = spawn->getAreaFlag();
+    std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());
+    SpawnAreaKeys().emplace(spawn, key);
+    return key;
+}
+
+KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn)
+{
+    uint16_t key = 0;
+    if (!KeptAreaKey(spawn, key))
+        key = KeepAreaKey(spawn);
+    return KeptAreaPosition(*spawn, key);
+}
+
+GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
     uint32 purpose, float window)
 {
     // The destinations GetPartitions starts from (GetDestinations), under the same shared worker slot, but not filtered by
@@ -462,8 +515,14 @@ ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::
     // lock) run once per node (IsPossibleAt with no point); the location rules run per spawn (IsPossibleAt at the spawn),
     // then IsLocationLevelValid for the purpose (TbGatherTripPlan.h PickSpawns: the bot's map, the window). The nearest
     // kGatherSpawnsPerEntry passing spawns are kept, each under its own distance partition (review of 4eba29dd5,
-    // medium 2). Reads only the snapshot and TravelMgr's static destination data: no world object.
-    ai::PartitionedTravelList found;
+    // medium 2). Both location rules read the spawn's area through its kept key (KeptAreaPosition), never the terrain
+    // (review of 64145bd1f, high); a spawn without one does not pass and is handed back to be read on the bot's thread.
+    GatherSearchResult result;
+    // IsLocationLevelValid reads the area-level table; until it is frozen (boot) GetAreaLevel may still write it.
+    if (!sTravelMgr.AreaLevelsFrozen())
+        return result;
+    std::vector<std::pair<float, ai::WorldPosition const*>> missing;
+    ai::TravelPointList kept;
     sTravelMgr.GetPartitionsLock();
     for (ai::TravelDestination* dest : sTravelMgr.GetDestinations(info, purpose, {}, false, window))
     {
@@ -478,16 +537,31 @@ ai::PartitionedTravelList GatherNodeSearch(ai::WorldPosition const& center, ai::
             SpawnCandidate& c = candidates[i];
             c.sameMap = spawn && spawn->GetMapId() == center.GetMapId();
             c.distance = c.sameMap ? spawn->distance(center) : 0.0f;
-            // The area rule only for a spawn that could still pass: it is the costly gate.
-            c.levelValid = c.sameMap && (window <= 0.0f || c.distance <= window) &&
-                node->IsPossibleAt(info, spawn) && ai::TravelMgr::IsLocationLevelValid(*spawn, info, purpose);
+            if (!c.sameMap || (window > 0.0f && c.distance > window))
+                continue;
+            uint16_t areaKey = 0;
+            if (!KeptAreaKey(spawn, areaKey))
+            {
+                missing.emplace_back(c.distance, spawn);
+                continue;
+            }
+            KeptAreaPosition const at(*spawn, areaKey);
+            c.levelValid = node->IsPossibleAt(info, &at) && ai::TravelMgr::IsLocationLevelValid(at, info, purpose);
         }
         for (std::size_t i : PickSpawns(candidates, window))
             if (uint32_t const key = PartitionKeyFor(candidates[i].distance, ai::travelPartitions))
-                found[key].emplace_back(dest, spawns[i], candidates[i].distance);
+            {
+                result.found[key].emplace_back(dest, spawns[i], candidates[i].distance);
+                kept.emplace_back(dest, spawns[i], candidates[i].distance);
+            }
     }
     sTravelMgr.GetPartitionsLock(false);
-    return found;
+    result.nearest = NearestFirst(std::move(kept), kGatherCollectPointBudget,
+        [](ai::TravelPoint const& p) { return std::get<2>(p); });
+    for (auto const& [distance, spawn] : NearestFirst(std::move(missing), kGatherAreaMissMax,
+             [](std::pair<float, ai::WorldPosition const*> const& m) { return m.first; }))
+        result.missingArea.push_back(spawn);
+    return result;
 }
 
 bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
@@ -542,28 +616,31 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     {
         case ProbeStep::Collect:
         {
-            ai::PartitionedTravelList found = slot.pending.get();
+            GatherSearchResult result = slot.pending.get();
             GatherProbeOrigin const origin = slot.origin;
             long long const requestedMs = slot.requestedMs;
+            // Area reads allowed for this collection (shared window, kGatherAreaFillsPerWindow over all bots).
+            std::size_t areaReadsAllowed = 0;
+            while (areaReadsAllowed < result.missingArea.size() &&
+                TakeWindowSlot(GatherAreaFillWindow(), nowMs, kGatherAreaFillsPerWindow))
+                ++areaReadsAllowed;
             guard.unlock();
             bool answer = false;
+            std::size_t areaKeysRead = 0;
             bool const held = OriginStillHolds(bot, origin, requestedMs, nowMs);
             if (held)
             {
-                // The worker decided the static rules; here only the cheap live ones, nearest first (the partition map is
-                // ordered by distance), stopping at the first pass and after kGatherCollectPointBudget points (high 1).
-                std::vector<ai::TravelPoint const*> points;
-                for (auto const& [partition, list] : found)
-                    for (ai::TravelPoint const& point : list)
-                        points.push_back(&point);
+                // The worker decided the static rules and prepared the walk (`nearest`, at most kGatherCollectPointBudget,
+                // nearest first: review of 64145bd1f, medium 3); here only the cheap live ones, stopping at the first pass.
+                ai::TravelPointList const& points = result.nearest;
                 uint32 const nowWorldMs = WorldTimer::getMSTime();
                 float const sight = sPlayerbotAIConfig.sightDistance;
                 std::list<ObjectGuid> seen;
                 bool seenRead = false;
                 answer = FirstLivePass(points.size(), [&](std::size_t i)
                 {
-                    ai::TravelDestination* node = std::get<0>(*points[i]);
-                    ai::WorldPosition const* position = std::get<1>(*points[i]);
+                    ai::TravelDestination* node = std::get<0>(points[i]);
+                    ai::WorldPosition const* position = std::get<1>(points[i]);
                     if (!node || !position)
                         return false;
                     bool const withinSight = position->GetMapId() == bot->GetMapId() &&
@@ -585,15 +662,27 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                         ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowWorldMs),
                         withinSight, nodeSeen);
                 });
+                // The spawns the worker could not judge: their area is read here, on the bot's own thread (high), within
+                // the shared allowance, so the next search can judge them.
+                for (std::size_t i = 0; i < areaReadsAllowed; ++i)
+                {
+                    uint16_t key = 0;
+                    if (!KeptAreaKey(result.missingArea[i], key))
+                    {
+                        KeepAreaKey(result.missingArea[i]);
+                        ++areaKeysRead;
+                    }
+                }
             }
             else
-                found.clear();   // asked from elsewhere: dropped, the next ask searches again
+                result.found.clear();   // asked from elsewhere: dropped, the next ask searches again
             guard.lock();
             slot.answer = answer;
             // A result from here stands kGatherProbeTtlMs, nodes or none (no search every tick for a bot with no node);
-            // one asked from elsewhere is dropped and the next ask searches again.
-            slot.answeredMs = held ? nowMs : 0;
-            slot.candidates = answer ? std::move(found) : ai::PartitionedTravelList();
+            // one asked from elsewhere is dropped and the next ask searches again, and so is one whose collection read
+            // area keys its search lacked (ReaskAfterAreaFill).
+            slot.answeredMs = held && !ReaskAfterAreaFill(answer, areaKeysRead) ? nowMs : 0;
+            slot.candidates = answer ? std::move(result.found) : ai::PartitionedTravelList();
             facts.nodeInReach = answer;
             break;
         }
@@ -660,7 +749,7 @@ void ForgetGatherProbes(uint64_t botGuidCounter)
 
 void DrainGatherProbes()
 {
-    std::vector<std::future<ai::PartitionedTravelList>> running;
+    std::vector<std::future<GatherSearchResult>> running;
     {
         std::lock_guard<std::mutex> guard(GatherProbeLock());
         for (auto& [key, slot] : GatherProbeSlots())

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 namespace T = tbhost::travel;
@@ -290,6 +291,45 @@ void TestTheTripFollowsTheIndexAndTheLiveKey()
     CHECK(!T::GatherTravelOn(true, false));   // turned off by reload
     CHECK(!T::GatherTravelOn(false, false));
 }
+
+void TestAreaKeysStayOffTheWorker()
+{
+    // Review of 64145bd1f (high): area reads on the bot's thread share one window over all bots.
+    T::CollectWindow w;
+    for (uint32_t i = 0; i < T::kGatherAreaFillsPerWindow; ++i)
+        CHECK(T::TakeWindowSlot(w, 1000, T::kGatherAreaFillsPerWindow));
+    CHECK(!T::TakeWindowSlot(w, 1050, T::kGatherAreaFillsPerWindow));   // full until the window turns
+    CHECK(T::TakeWindowSlot(w, 1100, T::kGatherAreaFillsPerWindow));    // a new window
+    CHECK(T::TakeWindowSlot(w, 900, T::kGatherAreaFillsPerWindow));     // a clock step back opens one too
+    // The collection window is the same rule with its own limit.
+    T::CollectWindow c;
+    for (uint32_t i = 0; i < T::kGatherCollectsPerWindow; ++i)
+        CHECK(T::TakeCollectSlot(c, 5000));
+    CHECK(!T::TakeCollectSlot(c, 5001));
+    // Search again soon only when nothing passed and this collection read keys the search lacked.
+    CHECK(T::ReaskAfterAreaFill(false, 3));
+    CHECK(!T::ReaskAfterAreaFill(false, 0));
+    CHECK(!T::ReaskAfterAreaFill(true, 3));
+}
+
+void TestTheWorkerPreparesABoundedNearestFirstWalk()
+{
+    // Review of 64145bd1f (medium 3): the bot's thread walks at most kGatherCollectPointBudget points, nearest first.
+    std::vector<float> d;
+    for (int i = 0; i < 40; ++i)
+        d.push_back(float((i * 37) % 41) * 10.0f);
+    auto const walk = T::NearestFirst(d, T::kGatherCollectPointBudget, [](float x) { return x; });
+    CHECK(walk.size() == T::kGatherCollectPointBudget);
+    bool sorted = true;
+    for (std::size_t i = 1; i < walk.size(); ++i)
+        sorted = sorted && walk[i - 1] <= walk[i];
+    CHECK(sorted);
+    CHECK(walk.front() == 0.0f);
+    // Fewer than the limit: all of them, ties keep their order.
+    std::vector<std::pair<float, int>> ties = { { 5.0f, 1 }, { 1.0f, 2 }, { 5.0f, 3 } };
+    auto const t = T::NearestFirst(ties, 16, [](std::pair<float, int> const& p) { return p.first; });
+    CHECK(t.size() == 3 && t[0].second == 2 && t[1].second == 1 && t[2].second == 3);
+}
 } // namespace
 
 int main()
@@ -315,6 +355,8 @@ int main()
     TestCollectionIsCheapAndBounded();
     TestAChosenTripIsNotCancelledByWalking();
     TestTheTripFollowsTheIndexAndTheLiveKey();
+    TestAreaKeysStayOffTheWorker();
+    TestTheWorkerPreparesABoundedNearestFirstWalk();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
