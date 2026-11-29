@@ -2,6 +2,7 @@
 // walks to a herb or ore node, and which nodes the need's probe may count. Pure: no core header.
 //   g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_gather_trip_plan.cpp -o /tmp/test_gather_trip_plan && /tmp/test_gather_trip_plan
 #include "forever/src/host/travel/TbGatherTripPlan.h"
+#include "ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -330,6 +331,55 @@ void TestTheWorkerPreparesABoundedNearestFirstWalk()
     auto const t = T::NearestFirst(ties, 16, [](std::pair<float, int> const& p) { return p.first; });
     CHECK(t.size() == 3 && t[0].second == 2 && t[1].second == 1 && t[2].second == 3);
 }
+
+T::SpawnCandidate Seen(float distance, bool inSight, bool rememberedEmpty = false)
+{
+    T::SpawnCandidate c = Spawn(distance);
+    c.inSight = inSight;
+    c.rememberedEmpty = rememberedEmpty;
+    return c;
+}
+
+void TestRememberedOrUnseenNearSpawnsDoNotHideAFifth()
+{
+    // Adversarial review of 718013e82, medium 2: the four nearest spawns are remembered empty and a fifth, 1800 yd off,
+    // stands. The memory is applied before the pick, so the fifth is kept.
+    std::vector<T::SpawnCandidate> const remembered = { Seen(40, true, true), Seen(60, true, true), Seen(300, false, true),
+        Seen(500, false, true), Seen(1800, false) };
+    std::vector<std::size_t> const a = T::PickSpawns(remembered, 2500.0f);
+    CHECK(a.size() == 1 && a[0] == 4);
+    // Four spawns within sight that the collection will find gone (not remembered yet): the nearest beyond sight are kept
+    // beside them, each side at most kGatherSpawnsPerEntry, nearest first overall.
+    std::vector<T::SpawnCandidate> const near = { Seen(20, true), Seen(30, true), Seen(40, true), Seen(50, true),
+        Seen(60, true), Seen(900, false), Seen(1200, false), Seen(1300, false), Seen(1400, false), Seen(2000, false) };
+    std::vector<std::size_t> const b = T::PickSpawns(near, 2500.0f);
+    CHECK(b.size() == 2 * T::kGatherSpawnsPerEntry);
+    if (b.size() == 8)
+        CHECK(b[0] == 0 && b[3] == 3 && b[4] == 5 && b[7] == 8);   // 60 (in sight, fifth) and 2000 (beyond, fifth) out
+    // Within sight counts from the search centre with the drift the result allows to spare.
+    CHECK(T::InSightOfOrigin(100.0f + T::kGatherOriginDriftYd, 100.0f));
+    CHECK(!T::InSightOfOrigin(100.0f + T::kGatherOriginDriftYd + 0.1f, 100.0f));
+}
+
+void TestTheWalkKeepsRoomForSpawnsBeyondSight()
+{
+    // At most half the walk for spawns within sight; a side with fewer leaves its room to the other.
+    CHECK(T::CollectWalkSplit(40, 40) == std::make_pair(std::size_t(8), std::size_t(8)));
+    CHECK(T::CollectWalkSplit(40, 3) == std::make_pair(std::size_t(13), std::size_t(3)));
+    CHECK(T::CollectWalkSplit(2, 40) == std::make_pair(std::size_t(2), std::size_t(14)));
+    CHECK(T::CollectWalkSplit(0, 0) == std::make_pair(std::size_t(0), std::size_t(0)));
+    CHECK(T::CollectWalkSplit(5, 5) == std::make_pair(std::size_t(5), std::size_t(5)));
+}
+
+void TestTheStarterNodeFloorFollowsTheSkill()
+{
+    // Adversarial review of 718013e82, medium 3: the node rule and the location rule share one skill test, so a level 12
+    // bot with mining 1 keeps its Copper Vein (the floor is off below the next tier, req 65) in both.
+    CHECK(!ai::GatherOutgrownFloorApplies(1));
+    CHECK(!ai::GatherOutgrownFloorApplies(64));
+    CHECK(ai::GatherOutgrownFloorApplies(65));
+    CHECK(ai::GatherOutgrownFloorApplies(150));
+}
 } // namespace
 
 int main()
@@ -357,6 +407,9 @@ int main()
     TestTheTripFollowsTheIndexAndTheLiveKey();
     TestAreaKeysStayOffTheWorker();
     TestTheWorkerPreparesABoundedNearestFirstWalk();
+    TestRememberedOrUnseenNearSpawnsDoNotHideAFifth();
+    TestTheWalkKeepsRoomForSpawnsBeyondSight();
+    TestTheStarterNodeFloorFollowsTheSkill();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

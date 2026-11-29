@@ -91,7 +91,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("GatherProbesInFlight().fetch_add(1);", launch)
         self.assertIn("~Done() { GatherProbesInFlight().fetch_sub(1); }", launch)
         # The lambda captures snapshots only: no Player, session or world object crosses the thread.
-        self.assertIn("[info = ai::PlayerTravelInfo(bot), center = ai::WorldPosition(bot), purpose, window]()", launch)
+        self.assertIn("[info = ai::PlayerTravelInfo(bot), center = ai::WorldPosition(bot), purpose, window, memory]()", launch)
         self.assertEqual(need.count("GatherNodeSearch("), 1)
         self.assertNotIn(".wait()", need)
         self.assertIn("pending && FutureDone(slot.pending)", need)
@@ -171,7 +171,8 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("PartitionKeyFor(candidates[i].distance, ai::travelPartitions)", search)
         self.assertIn("result.found[key].emplace_back(dest, spawns[i], candidates[i].distance);", search)
         # Review of 64145bd1f (medium 3): the worker prepares the collection's bounded, nearest-first walk.
-        self.assertIn("result.nearest = NearestFirst(std::move(kept), kGatherCollectPointBudget,", search)
+        self.assertIn("result.nearest = NearestFirst(std::move(walk), kGatherCollectPointBudget, byDistance);", search)
+        self.assertIn("CollectWalkSplit(keptInSight.size(), keptBeyond.size())", search)
         self.assertIn("NearestFirst(std::move(missing), kGatherAreaMissMax,", search)
         window = function(HOST, "float GatherRequestWindow(bool masterless)")
         self.assertIn("return masterless ? kGatherRequestWindowYd : 10000.0f;", window)
@@ -264,6 +265,32 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("tbhost::travel::SpawnWithKeptArea(position)", pick)
         self.assertIn("active = gatherNode->IsActiveAt(bot, travelInfo, &at);", pick)
         self.assertIn("active = isActive[destination] = destination->IsActive(bot, travelInfo);", pick)
+
+
+    def test_adversarial_review_of_718013e82(self):
+        # Medium 1: with a spawn given, "out of reach" is that spawn's own distance, not the template's nearest spawn.
+        at = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
+        self.assertIn("bool const out = point ? (point->GetMapId() != botPos.GetMapId() || point->distance(botPos) > GetRadiusMax()) : IsOut(botPos);", at)
+        self.assertNotIn("if (!IsOut(bot))", at)
+        # Medium 2: the worker gets a copy of the empty-spot memory and skips remembered spawns before the pick, and the
+        # pick and the walk keep room for spawns beyond sight.
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
+        self.assertIn("std::copy(std::begin(ai->emptyGatherSpots_), std::end(ai->emptyGatherSpots_), memory.emptySpots.begin());", launch)
+        self.assertIn("memory.nowMs = WorldTimer::getMSTime();", launch)
+        self.assertLess(launch.index("memory.nowMs"), launch.index("std::async("))
+        search = function(HOST, "GatherSearchResult GatherNodeSearch(")
+        self.assertIn("c.rememberedEmpty = ai::IsDeathPositionAvoided(", search)
+        self.assertIn("c.inSight = InSightOfOrigin(c.distance, memory.sightYd);", search)
+        self.assertLess(search.index("c.rememberedEmpty ="), search.index("PickSpawns("))
+        self.assertIn("!c.rememberedEmpty", PLAN)
+        # Medium 3: the node rule and the location rule share the skill test of the starter-node exception.
+        possible = function(MGR, "bool GatherTravelDestination::IsPossibleAt(const PlayerTravelInfo& info, WorldPosition const* point) const")
+        self.assertIn("ai::GatherOutgrownFloorApplies(skillValue)", possible)
+        level = function(MGR, "bool TravelMgr::IsLocationLevelValid(")
+        self.assertIn("ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_MINING))", level)
+        self.assertIn("ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_HERBALISM))", level)
+        self.assertIn("if ((purposeFlag & outgrownXPPurposes) && outgrownFloorPurpose && !grindZoneFloor &&", level)
 
 
 if __name__ == "__main__":

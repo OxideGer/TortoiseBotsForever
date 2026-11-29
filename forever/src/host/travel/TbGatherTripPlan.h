@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace tbhost
@@ -279,17 +280,31 @@ constexpr std::size_t kGatherSpawnsPerEntry = 4;
 
 struct SpawnCandidate
 {
-    float distance = 0.0f;   // from the search centre
+    float distance = 0.0f;        // from the search centre
     bool sameMap = false;
-    bool levelValid = false; // TravelMgr::IsLocationLevelValid for the purpose
+    bool levelValid = false;      // TravelMgr::IsLocationLevelValid for the purpose
+    bool rememberedEmpty = false; // in the bot's empty-spot memory when it asked (a snapshot, GatherSpotPolicy.h)
+    bool inSight = false;         // within InSightOfOrigin: the collection needs to see the node there
 };
 
 inline bool SpawnPasses(SpawnCandidate const& c, float window)
 {
-    return c.sameMap && c.levelValid && (window <= 0.0f || c.distance <= window);
+    return c.sameMap && c.levelValid && !c.rememberedEmpty && (window <= 0.0f || c.distance <= window);
 }
 
-// The indices of the nearest passing spawns, nearest first, at most kGatherSpawnsPerEntry.
+// Adversarial review of 718013e82, medium 2: the kept spawns are not a fixed four nearest that the live rules may all
+// refuse. The empty-spot memory is applied before the pick (the worker gets a snapshot of it), and the pick keeps the
+// nearest kGatherSpawnsPerEntry within sight AND the nearest kGatherSpawnsPerEntry beyond it: a spawn beyond sight passes
+// the live rules unless its whole node is parked, so a nearby group of empty spawns no one remembers yet cannot hide them.
+// "Within sight" counts from the search centre with kGatherOriginDriftYd to spare, the most the bot may have moved before
+// its collection (ResultUsable), so a spawn beyond it is beyond the bot's sight then too.
+inline bool InSightOfOrigin(float distanceYd, float sightYd)
+{
+    return distanceYd <= sightYd + kGatherOriginDriftYd;
+}
+
+// The indices of the nearest passing spawns, nearest first: at most kGatherSpawnsPerEntry within sight and at most
+// kGatherSpawnsPerEntry beyond it.
 inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& candidates, float window)
 {
     std::vector<std::size_t> out;
@@ -300,9 +315,31 @@ inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& ca
     {
         return candidates[a].distance < candidates[b].distance || (candidates[a].distance == candidates[b].distance && a < b);
     });
-    if (out.size() > kGatherSpawnsPerEntry)
-        out.resize(kGatherSpawnsPerEntry);
-    return out;
+    std::vector<std::size_t> kept;
+    std::size_t inSight = 0;
+    std::size_t beyond = 0;
+    for (std::size_t i : out)
+    {
+        std::size_t& count = candidates[i].inSight ? inSight : beyond;
+        if (count < kGatherSpawnsPerEntry)
+        {
+            ++count;
+            kept.push_back(i);
+        }
+    }
+    return kept;
+}
+
+// How the collection's walk (kGatherCollectPointBudget points) is shared between the spawns within sight (which need the
+// node seen) and those beyond it (which pass unless parked): at most half to those within sight, the rest to those beyond;
+// a side with fewer leaves its room to the other. Returns how many of each the walk takes.
+inline std::pair<std::size_t, std::size_t> CollectWalkSplit(std::size_t inSightCount, std::size_t beyondCount,
+    std::size_t budget = kGatherCollectPointBudget)
+{
+    std::size_t takeIn = std::min(inSightCount, budget / 2);
+    std::size_t const takeBeyond = std::min(beyondCount, budget - takeIn);
+    takeIn = std::min(inSightCount, budget - takeBeyond);
+    return { takeIn, takeBeyond };
 }
 
 // The partition key of a distance: partition * partition of the first partition above it; 0 past the last one.

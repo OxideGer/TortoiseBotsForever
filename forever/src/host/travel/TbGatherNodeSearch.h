@@ -5,9 +5,11 @@
 // walks from that same collected result (GatherCandidates), so the need is never raised for a search the chooser answers
 // differently, and no gather search ever runs on a bot's thread.
 
+#include "playerbot/GatherSpotPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/strategy/values/TravelValues.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -28,12 +30,22 @@ struct GatherSearchResult
                                                         // the kGatherAreaMissMax nearest
 };
 
+// What the bot's thread hands the worker besides its travel info (adversarial review of 718013e82, medium 2): a copy of
+// its empty-spot memory with the time it was taken, and its sight, so the search can skip remembered spawns and keep
+// spawns beyond sight apart (TbGatherTripPlan.h PickSpawns).
+struct GatherSearchMemory
+{
+    std::array<ai::DeathAvoidSpot, ai::kEmptyGatherSpots> emptySpots{};
+    uint32_t nowMs = 0;     // WorldTimer::getMSTime() when the copy was taken
+    float sightYd = 0.0f;
+};
+
 // The node destinations (GetDestinations), the node rules once per node, then every spawn gated (the map, the window,
 // the node's rules at that spawn and IsLocationLevelValid, both through the spawn's kept area key) and the nearest
 // kGatherSpawnsPerEntry of each node kept, each under its own distance partition. Reads a snapshot, TravelMgr's static
 // data and the kept area keys only, never the terrain: safe off the world thread.
 GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
-    uint32 purpose, float window);
+    uint32 purpose, float window, GatherSearchMemory const& memory);
 
 // The probe's own collected candidates for this bot and purpose: what the chooser's gather request walks from, instead of
 // a second search. Empty unless the gather need's answer is yes and its result still belongs to the bot's map, instance,

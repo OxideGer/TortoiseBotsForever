@@ -1188,7 +1188,7 @@ bool GatherTravelDestination::IsPossibleAt(const PlayerTravelInfo& info, WorldPo
         // bot's skill cannot gather next-zone Tin/Briarthorn (req 65) -
         // refusing them would trap a low-skill bot with nowhere to skill
         // up. The grey rule above already drops nodes 100 past skill.
-        if (skillValue >= ai::OUTGROWN_GATHER_NEXT_TIER_SKILL && info.IsMasterlessRandom() &&
+        if (ai::GatherOutgrownFloorApplies(skillValue) && info.IsMasterlessRandom() &&
             (GetPurpose() == TravelDestinationPurpose::GatherMining ||
                 GetPurpose() == TravelDestinationPurpose::GatherHerbalism))
         {
@@ -1234,7 +1234,11 @@ bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& in
 
     if (GetPurpose() != TravelDestinationPurpose::GatherFishing)
     {
-        if (!IsOut(bot))
+        // With a point, "out" is that spawn's own distance (adversarial review of 718013e82, medium 1): IsOut measures to
+        // the template's nearest spawn, so a depleted spawn beside the bot refused a farther one that may still stand.
+        WorldPosition const botPos(bot);
+        bool const out = point ? (point->GetMapId() != botPos.GetMapId() || point->distance(botPos) > GetRadiusMax()) : IsOut(botPos);
+        if (!out)
         {
             if (this->GetEntry() > 0)
             {
@@ -3174,7 +3178,14 @@ bool TravelMgr::IsLocationLevelValid(const WorldPosition& position, const Player
                 return false;
         }
     }
-    if ((purposeFlag & outgrownXPPurposes) && !grindZoneFloor &&
+    // Mining and herbalism points: the same skill exception as the node rule (adversarial review of 718013e82, medium 3);
+    // without it this floor refused the starter node GatherTravelDestination::IsPossibleAt keeps for a low-skill bot.
+    bool const outgrownFloorPurpose = (purposeFlag & (uint32)TravelDestinationPurpose::Grind) ||
+        ((purposeFlag & (uint32)TravelDestinationPurpose::GatherMining) &&
+            ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_MINING))) ||
+        ((purposeFlag & (uint32)TravelDestinationPurpose::GatherHerbalism) &&
+            ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_HERBALISM)));
+    if ((purposeFlag & outgrownXPPurposes) && outgrownFloorPurpose && !grindZoneFloor &&
         TortoiseBots::GuildOrders::OutgrownFloorApplies(info.IsOrderMode()) &&
         info.IsMasterlessRandom() && info.GetLevel() > 10)
     {

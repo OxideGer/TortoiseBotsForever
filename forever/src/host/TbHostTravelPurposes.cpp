@@ -507,7 +507,7 @@ KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn)
 }
 
 GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
-    uint32 purpose, float window)
+    uint32 purpose, float window, GatherSearchMemory const& memory)
 {
     // The destinations GetPartitions starts from (GetDestinations), under the same shared worker slot, but not filtered by
     // IsPossible: that judges the node at its closest spawn only, so its area ceiling or outgrown-zone rule could drop a
@@ -522,7 +522,8 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
     if (!sTravelMgr.AreaLevelsFrozen())
         return result;
     std::vector<std::pair<float, ai::WorldPosition const*>> missing;
-    ai::TravelPointList kept;
+    ai::TravelPointList keptInSight;
+    ai::TravelPointList keptBeyond;
     sTravelMgr.GetPartitionsLock();
     for (ai::TravelDestination* dest : sTravelMgr.GetDestinations(info, purpose, {}, false, window))
     {
@@ -539,6 +540,12 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
             c.distance = c.sameMap ? spawn->distance(center) : 0.0f;
             if (!c.sameMap || (window > 0.0f && c.distance > window))
                 continue;
+            // The empty-spot memory as the bot had it when it asked (medium 2): a remembered spawn never takes a kept place.
+            c.rememberedEmpty = ai::IsDeathPositionAvoided(spawn->GetMapId(), spawn->getX(), spawn->getY(), memory.nowMs,
+                memory.emptySpots.data(), uint32_t(memory.emptySpots.size()));
+            c.inSight = InSightOfOrigin(c.distance, memory.sightYd);
+            if (c.rememberedEmpty)
+                continue;
             uint16_t areaKey = 0;
             if (!KeptAreaKey(spawn, areaKey))
             {
@@ -552,12 +559,17 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
             if (uint32_t const key = PartitionKeyFor(candidates[i].distance, ai::travelPartitions))
             {
                 result.found[key].emplace_back(dest, spawns[i], candidates[i].distance);
-                kept.emplace_back(dest, spawns[i], candidates[i].distance);
+                (candidates[i].inSight ? keptInSight : keptBeyond).emplace_back(dest, spawns[i], candidates[i].distance);
             }
     }
     sTravelMgr.GetPartitionsLock(false);
-    result.nearest = NearestFirst(std::move(kept), kGatherCollectPointBudget,
-        [](ai::TravelPoint const& p) { return std::get<2>(p); });
+    // The collection's walk: the nearest within sight and the nearest beyond it, shared by CollectWalkSplit, nearest first.
+    auto const byDistance = [](ai::TravelPoint const& p) { return std::get<2>(p); };
+    auto const [takeIn, takeBeyond] = CollectWalkSplit(keptInSight.size(), keptBeyond.size());
+    ai::TravelPointList walk = NearestFirst(std::move(keptInSight), takeIn, byDistance);
+    for (ai::TravelPoint& p : NearestFirst(std::move(keptBeyond), takeBeyond, byDistance))
+        walk.push_back(std::move(p));
+    result.nearest = NearestFirst(std::move(walk), kGatherCollectPointBudget, byDistance);
     for (auto const& [distance, spawn] : NearestFirst(std::move(missing), kGatherAreaMissMax,
              [](std::pair<float, ai::WorldPosition const*> const& m) { return m.first; }))
         result.missingArea.push_back(spawn);
@@ -694,11 +706,15 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
             try
             {
                 // The lambda holds snapshots only (PlayerTravelInfo, a position): no Player or world object off this thread.
+                GatherSearchMemory memory;
+                std::copy(std::begin(ai->emptyGatherSpots_), std::end(ai->emptyGatherSpots_), memory.emptySpots.begin());
+                memory.nowMs = WorldTimer::getMSTime();
+                memory.sightYd = sPlayerbotAIConfig.sightDistance;
                 slot.pending = std::async(std::launch::async,
-                    [info = ai::PlayerTravelInfo(bot), center = ai::WorldPosition(bot), purpose, window]()
+                    [info = ai::PlayerTravelInfo(bot), center = ai::WorldPosition(bot), purpose, window, memory]()
                     {
                         struct Done { ~Done() { GatherProbesInFlight().fetch_sub(1); } } done;
-                        return GatherNodeSearch(center, info, purpose, window);
+                        return GatherNodeSearch(center, info, purpose, window, memory);
                     });
             }
             catch (std::exception const&)
