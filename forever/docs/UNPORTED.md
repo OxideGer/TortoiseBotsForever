@@ -14,7 +14,7 @@ Text is not an unported service: the engine's reply lines come from `ai_playerbo
 `TortoiseBots.BotTexts.Enable`, and the module's own whispers go through `tbtext::Whisper` and
 `forever/src/host/TbTextCatalog.h` when `TortoiseBots.Texts.Localize = 1`.
 
-## Still answered "not ported yet" (44)
+## Still answered "not ported yet" (48)
 
 | Feature | What it is |
 |---|---|
@@ -72,7 +72,6 @@ delete the row when nothing is.
 | Feature | What it was / what remains |
 |---|---|
 | item display id | ItemPrototype::DisplayInfoID, used to find consumables that look the same; the mirror prototype has no display id |
-| transports: legacy boarding and follow | boat, zeppelin and tram rides through the host ride seam (tbhost::ride: board a stopped transport, ride it across the map and leave at the destination dock, real since W5) and the walker's lifts (MesaLiftPolicy.h). Still absent: the legacy move-on/move-off-transport path and following a unit across a transport (FollowOnTransport answers no) |
 | travel: remaining destinations and errands | TravelMgr and the travel graph, real since W4: nodes, links and costs load or generate on first boot, the chooser and walker use them, and the area levels, quest travel table and taxi-node zones load. Still absent from the destination set: auction-house, mailbox, boss and gathering-node destinations and the city, guild-meeting, mount-vendor and pet/trade-trainer errands (#302, #583) |
 | incoming: legacy taxi packet rows | the legacy incoming activate-taxi and learn/clear-node packet handlers; a bot flight starts through the core's own typed ActivateTaxi handler (host/TbHostTaxi.cpp), so the legacy handler rows are not registered and nothing else in taxi input is missing |
 | trace and observability services | WhyTraceService, RunTraceService and ObservabilityEmitter are switched off on ForeverCore, every hook a no-op (R6B); the combat monitor is ported (host/cmd/TbCmdCombat.cpp) |
