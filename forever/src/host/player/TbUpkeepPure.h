@@ -41,22 +41,21 @@ inline constexpr Step kSteps[] = {
 
 inline constexpr std::size_t kStepCount = sizeof(kSteps) / sizeof(kSteps[0]);
 
-// Which steps run on ForeverCore. Potions, food and consumes need the
-// unported RandomItemMgr caches (SliceLinkStubs answers 0 for GetFood and
-// GetRandomPotion, so those top-ups would find nothing); thrown only ever
-// served pool bots carrying the item cheat, never an owned bot.
+// Which steps run on ForeverCore. Reagents, potions, food, bandages and thrown all have a host body now
+// (host/TbFieldKit.cpp). Weapon oils/stones and poisons (TB's AddConsumables) stay out: they need the legacy
+// consumable tables and their use actions, which the raid-consumables feature owns on ForeverCore.
 inline constexpr bool RunsOnForever(Step step)
 {
     switch (step)
     {
-        case Step::Potions:
-        case Step::Food:
         case Step::Consumes:
-        case Step::Thrown:
             return false;
         case Step::Reagents:
+        case Step::Potions:
+        case Step::Food:
         case Step::Bandages:
         case Step::Ammo:
+        case Step::Thrown:
         case Step::Repair:
         case Step::Save:
             return true;

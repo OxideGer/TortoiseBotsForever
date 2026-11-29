@@ -41,17 +41,15 @@ int main()
         CHECK(kSteps[8] == Step::Save, "save last");
     }
 
-    // 2. The Forever subset: reagents, bandages, ammo, repair and save run;
-    // potions, food and consumes need the unported item caches and thrown
-    // only ever served pool bots with the item cheat.
+    // 2. The Forever subset: every step but the weapon oils/stones/poisons (TB's AddConsumables) has a host body.
     {
         CHECK(RunsOnForever(Step::Reagents), "reagents run");
-        CHECK(!RunsOnForever(Step::Potions), "potions skipped");
-        CHECK(!RunsOnForever(Step::Food), "food skipped");
+        CHECK(RunsOnForever(Step::Potions), "potions run");
+        CHECK(RunsOnForever(Step::Food), "food runs");
         CHECK(!RunsOnForever(Step::Consumes), "consumes skipped");
         CHECK(RunsOnForever(Step::Bandages), "bandages run");
         CHECK(RunsOnForever(Step::Ammo), "ammo runs");
-        CHECK(!RunsOnForever(Step::Thrown), "thrown skipped");
+        CHECK(RunsOnForever(Step::Thrown), "thrown runs");
         CHECK(RunsOnForever(Step::Repair), "repair runs");
         CHECK(RunsOnForever(Step::Save), "save runs");
     }
