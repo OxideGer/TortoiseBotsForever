@@ -3,11 +3,15 @@
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/BossTacticsFiveManPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
+#include "playerbot/RaidStrategyPolicy.h"
 #include "playerbot/strategy/generic/BossTacticsStrategy.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
 #include "playerbot/strategy/generic/DungeonStrategy.h"
+#include "playerbot/strategy/generic/RaidDungeonStrategies.h"
+#include "playerbot/strategy/actions/RaidStrategyActions.h"
 #include "playerbot/strategy/triggers/BossTacticsTriggers.h"
 #include "playerbot/strategy/triggers/DungeonTriggers.h"
+#include "playerbot/strategy/triggers/RaidStrategyTriggers.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/values/PartyMemberToHeal.h"
 #include "playerbot/strategy/values/ThreatValues.h"
@@ -72,6 +76,35 @@ bool Engaged(Player* bot,Unit* unit)
     Unit* victim=unit->GetVictim();
     Player* player=victim?victim->GetCharmerOrOwnerPlayerOrPlayerItself():nullptr;
     return player && bot->GetGroup() && player->GetGroup()==bot->GetGroup();
+}
+// The per-encounter fight switch reads the core's dungeon-boss flag, not the rule rows: a raid's own rows and movements
+// arrive with its raid ticket, and the encounter still starts and ends its fight strategy while it has none. The opt-in
+// gate is the boss tactics' own; its row term is the raid map itself, which the map above already is.
+bool RaidFightWanted(Player* bot)
+{
+    return bot && bot->IsInWorld() && !bot->IsBeingTeleported() && RaidTacticsMap(bot->GetMapId()) &&
+        BossTacticsWanted(sPlayerbotAIConfig.dungeonTactics,TortoiseBots::BotCommands::IsInCommandedGroup(bot),true);
+}
+// A boss encounter for the fight switch: the core's dungeon-boss flag, or a boss the data leaves unflagged until its
+// rule rows name it (the Four Horsemen carry no dungeon-boss flag in this world data).
+bool RaidBossUnit(Unit* unit,std::uint32_t map)
+{
+    Creature* creature=unit?unit->ToCreature():nullptr;
+    if (!creature) return false;
+    return creature->IsDungeonBoss() || GetBossTactics().Rows(map,creature->GetEntry())!=nullptr;
+}
+Unit* EngagedRaidBoss(PlayerbotAI* ai,Player* bot)
+{
+    if (!ai || !RaidFightWanted(bot)) return nullptr;
+    std::set<ObjectGuid> seen;
+    for (char const* key:{"attackers","possible targets no los"})
+        for (ObjectGuid guid:ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>(key)->Get())
+        {
+            Unit* unit=ai->GetUnit(guid);
+            if (!unit || !seen.insert(guid).second || !Engaged(bot,unit)) continue;
+            if (RaidBossUnit(unit,bot->GetMapId())) return unit;
+        }
+    return nullptr;
 }
 uint32 CastId(Unit* unit,CurrentSpellTypes slot)
 {
@@ -2368,7 +2401,86 @@ void BossTacticsStrategy::InitReactionMultipliers(std::list<Multiplier*>& multip
 void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     triggers.push_back(new TriggerNode("enter boss tactics",NextAction::array(0,new NextAction("enable boss tactics strategy",100),nullptr)));
+    // A bot summoned straight into a raid goes to combat without a non-combat tick, so the map switch lives here too.
+    triggers.push_back(new TriggerNode("enter raid dungeon",NextAction::array(0,new NextAction("enable raid dungeon strategy",100),nullptr)));
 }
-void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers) { InitCombatTriggers(triggers); }
+void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
+{
+    InitCombatTriggers(triggers);
+    triggers.push_back(new TriggerNode("leave raid dungeon",NextAction::array(0,new NextAction("disable raid dungeon strategy",100),nullptr)));
+}
 void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>&) { }
+
+void RaidDungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
+{
+    triggers.push_back(new TriggerNode("raid boss fight start",NextAction::array(0,new NextAction("enable raid boss fight strategy",100),nullptr)));
+}
+
+void RaidBossFightStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
+{
+    triggers.push_back(new TriggerNode("raid boss fight end",NextAction::array(0,new NextAction("disable raid boss fight strategy",100),nullptr)));
+}
+void RaidBossFightStrategy::InitDeadTriggers(std::list<TriggerNode*>& triggers) { InitNonCombatTriggers(triggers); }
+
+bool RaidDungeonEnterTrigger::IsActive()
+{
+    RaidStrategyEntry const* entry=RaidStrategyForMap(bot->GetMapId());
+    if (!entry) return false;
+    return RaidStrategyEnterDue(bot->IsInWorld(),bot->IsBeingTeleported(),
+        ai->HasStrategy(entry->strategy,BotState::BOT_STATE_COMBAT),bot->GetMapId(),entry->map);
+}
+bool RaidDungeonLeaveTrigger::IsActive()
+{
+    for (size_t i=0;i<kRaidStrategyCount;++i)
+    {
+        RaidStrategyEntry const& entry=kRaidStrategies[i];
+        if (RaidStrategyLeaveDue(bot->IsInWorld(),bot->IsBeingTeleported(),
+                ai->HasStrategy(entry.strategy,BotState::BOT_STATE_COMBAT),bot->GetMapId(),entry.map))
+            return true;
+    }
+    return false;
+}
+bool RaidDungeonEnterStrategyAction::Execute(Event&)
+{
+    RaidStrategyEntry const* entry=RaidStrategyForMap(bot->GetMapId());
+    if (!entry || !bot->IsInWorld() || bot->IsBeingTeleported()) return false;
+    if (ai->HasStrategy(entry->strategy,BotState::BOT_STATE_COMBAT)) return false;
+    ai->ChangeStrategy(std::string("+")+entry->strategy,BotState::BOT_STATE_ALL);
+    return true;
+}
+bool RaidDungeonLeaveStrategyAction::Execute(Event&)
+{
+    if (!bot->IsInWorld() || bot->IsBeingTeleported()) return false;
+    bool dropped=false;
+    for (size_t i=0;i<kRaidStrategyCount;++i)
+    {
+        RaidStrategyEntry const& entry=kRaidStrategies[i];
+        if (entry.map==bot->GetMapId() || !ai->HasStrategy(entry.strategy,BotState::BOT_STATE_COMBAT)) continue;
+        ai->ChangeStrategy(std::string("-")+entry.strategy,BotState::BOT_STATE_ALL);
+        dropped=true;
+    }
+    return dropped;
+}
+bool RaidBossFightStartTrigger::IsActive()
+{
+    if (!RaidFightWanted(bot) || ai->HasStrategy("raid boss fight",BotState::BOT_STATE_COMBAT)) return false;
+    return RaidBossFightEnterDue(true,false,false,EngagedRaidBoss(ai,bot)!=nullptr);
+}
+bool RaidBossFightEndTrigger::IsActive()
+{
+    if (!ai->HasStrategy("raid boss fight",BotState::BOT_STATE_COMBAT)) return false;
+    return RaidBossFightLeaveDue(bot->IsInWorld(),bot->IsBeingTeleported(),true,EngagedRaidBoss(ai,bot)!=nullptr);
+}
+bool RaidBossFightEnableStrategyAction::Execute(Event&)
+{
+    if (ai->HasStrategy("raid boss fight",BotState::BOT_STATE_COMBAT)) return false;
+    ai->ChangeStrategy("+raid boss fight",BotState::BOT_STATE_ALL);
+    return true;
+}
+bool RaidBossFightDisableStrategyAction::Execute(Event&)
+{
+    if (!ai->HasStrategy("raid boss fight",BotState::BOT_STATE_COMBAT)) return false;
+    ai->ChangeStrategy("-raid boss fight",BotState::BOT_STATE_ALL);
+    return true;
+}
 }
