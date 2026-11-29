@@ -78,6 +78,17 @@ request = pull[pull.index("class PullRequestAction"):pull.index("class PullMyTar
 if "};" not in request:
     FAIL.append("ai/playerbot/strategy/actions/PullActions.h: PullRequestAction has no closing `};`")
 
+# The gz file functions (bot log compression, loot log reader): ForeverCore's bundled Windows zlib leaves out its gz*.c
+# files, so the module compiles those four files of the core's copy on Windows (the worldserver link failed without).
+cmake = read("CMakeLists.txt")
+uses_gz = any("gzopen(" in read(f) for f in ("ai/playerbot/PlayerbotAIConfig.cpp", "forever/src/host/TbAddonLootLog.cpp"))
+if uses_gz:
+    if "if(NOT UNIX)" not in cmake:
+        FAIL.append("CMakeLists.txt: no Windows-only block for zlib's gz files")
+    for gz in ("gzclose.c", "gzlib.c", "gzread.c", "gzwrite.c"):
+        if "${CMAKE_SOURCE_DIR}/dep/zlib/" + gz not in cmake:
+            FAIL.append("CMakeLists.txt: dep/zlib/%s is not compiled on Windows (gz* would not link)" % gz)
+
 if FAIL:
     print("MSVC portability failures:")
     for x in FAIL:
