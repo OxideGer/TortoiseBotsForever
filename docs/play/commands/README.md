@@ -118,6 +118,8 @@ The full row-by-row list, with every argument and refusal, is `forever/docs/TB-C
 
 Forever raid groups: with `TortoiseBots.Raid.Enable = 1` the host's party commands (`.tb login` with a master, `.tb group`, `.tb party`) and `.bot add` with a `TortoiseBots.Player.MaxBots` above 4 form raids up to 40 bots, and `.tb layout <leader>` puts a raid into subgroups with a main tank, off-tanks and tank healers. See `forever/docs/RAID-GROUPS.md`.
 
+Automatic gear upgrades, including `.tb gear <bot> upgrade`, do not replace a worn item with a broken copy. A healthy duplicate in the bags can still replace broken gear. Explicit item equip commands remain available.
+
 ## Addon channel (TBM)
 
 The addon talks to the server as addon messages prefixed `TBM`, and the server answers on the TBM lines listed in the [Addon](addon.md) page. The verbs the server registers are `action`, `add`, `ai`, `alts`, `armory`, `autogear`, `behavior`, `blessing`, `choice`, `downtime`, `features`, `formation`, `free`, `inv`, `inventory`, `item`, `list`, `logout`, `lootlog`, `maintenance`, `order`, `professions`, `remove`, `roster`, `run`, `service`, `stats`, `strategy`, `summon`, `totem`, `trade` and `who`. Anything else answers `TBM:ACTION_ERR|<verb>|unsupported|not available on this server yet`.
@@ -129,3 +131,5 @@ The words a bot obeys by whisper or party chat, their tiers and their parameters
 ## Party-wide commands elsewhere
 
 The party action, commander and hiring pages describe the full design. Where a page describes a command you cannot find in this index, this page is the current list for the ForeverCore build.
+
+Placement order lifetime: a successful `guard` cancels queued automatic walk-backs and replaces the hold; a failed guard keeps it. `resume` waits for its own follow result even when another order is queued. A failed follow keeps the placement and tells the connected commander. Automatic walk-backs and row-release follows do not supersede a pending minimap ping; explicit commands still do.
