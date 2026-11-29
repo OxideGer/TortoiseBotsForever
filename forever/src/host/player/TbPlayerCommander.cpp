@@ -146,7 +146,7 @@ Outcome Refused(std::string intent, std::string code, std::string text)
 namespace
 {
 constexpr char const* kUsage =
-    ".bot commander bind <LeadBot> [<Bot> ...] [inparty] | .bot commander unbind | .bot commander status";
+    ".bot commander bind <LeadBot> [<Bot> ...] [inparty] | .bot commander unbind | .bot commander status | .bot commander view on|off";
 
 bool HasToken(std::vector<std::string> const& words)
 {
@@ -412,6 +412,29 @@ Outcome Unbind(Player* player)
     return outcome;
 }
 
+Outcome View(Player* player, std::string_view tail)
+{
+    std::vector<std::string> const words = SplitWords(tail);
+    bool on = false;
+    bool const modeValid = words.size() == 1 && ParseViewMode(LowerWord(words.front()), on);
+    ObjectGuid lead;
+    std::vector<ObjectGuid> members;
+    bool const bound = cmd::ResolveBinding(player->GetGUID(), lead, members);
+    ViewRefusal const refusal = JudgeView(modeValid, bound, Gates());
+    if (refusal != ViewRefusal::None)
+        return Refused("commander view", ViewRefusalCode(refusal), ViewRefusalText(refusal));
+    if (!cmd::SetCommanderView(player->GetGUID(), on))
+        return Refused("commander view", ViewRefusalCode(ViewRefusal::NotBound), ViewRefusalText(ViewRefusal::NotBound));
+
+    Outcome outcome;
+    outcome.intent = "commander view";
+    outcome.scope = "party";
+    outcome.count = static_cast<std::uint32_t>(members.size());
+    outcome.detail = on ? "on" : "off";
+    outcome.lines.push_back("TortoiseBots: commander view " + NameOf(lead) + ": " + outcome.detail);
+    return outcome;
+}
+
 Outcome Status(Player* player)
 {
     ObjectGuid leadGuid;
@@ -492,7 +515,7 @@ bool HandleCommander(Player* player, Caller const& caller, OwnerScope const& sco
     }
     if (verb == "view")
     {
-        Emit(player, Refused("commander view", "unsupported", "the live view is not ported yet; nothing to show."));
+        Emit(player, View(player, args));
         return true;
     }
     Emit(player, Refused("commander", "usage", kUsage));

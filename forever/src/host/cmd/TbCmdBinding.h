@@ -76,6 +76,12 @@ bool ResolveBinding(ObjectGuid commander, ObjectGuid& lead, std::vector<ObjectGu
 // PlayerLed, InParty, System or Remote. False when the commander holds no card, or its record is not restored yet.
 bool BindingKindOf(ObjectGuid commander, RemoteCommander::BindingKind& kind);
 
+// The TBM:VIEW perception feed of `commander`'s binding (`.bot commander view on|off`). A new binding starts with it off, it is never
+// persisted, and it goes with the binding. SetCommanderView answers false when the commander holds no standing binding; ViewCommanders
+// lists the commanders whose feed is on, for the feed clock.
+bool SetCommanderView(ObjectGuid commander, bool on);
+std::vector<ObjectGuid> ViewCommanders();
+
 // Is a binding present for `commander` as a NEW bind must read it? True while a release a group hook recorded waits for the tick, while h3 still
 // binds a bot, or while the record holds a lead or a member. ResolveBinding's list is for orders; a bind needs the authoritative answer, or it is
 // accepted on the new party alone and its record write drops the pending cleanup.

@@ -269,6 +269,10 @@ def check_cmd_interrupt(src):
     for pin in ('verb == "interrupt"', "PickInterruptBot("):
         if pin not in body:
             raise AssertionError(f"TryHandleTacticalVerb does not handle interrupt ({pin})")
+    block = body[body.index('verb == "interrupt"'):]
+    block = block[:block.index("return done();")] if "return done();" in block else block
+    if "RemoteCommander::ParseGuid(" not in block or "ResolveWireUnit(" not in block:
+        raise AssertionError("the cmd interrupt does not take the perception feed's unit id")
 
 
 M3_TOGGLES = ("aoe", "autocc", "sap", "loot")
