@@ -277,11 +277,8 @@ ai/playerbot/FleeManager.cpp
 # W6a (item usage, equip upgrades), W2 (sell, buy, repair, trainer, mail) and W3 (quests): the legacy files these items add.
 ai/playerbot/RandomItemWeights.cpp
 ai/playerbot/strategy/actions/EquipAction.cpp
-# TBF #619 (the `keep` whisper word): the pin command on the force item usage value the equip, sell and roll paths read.
-ai/playerbot/strategy/actions/KeepItemAction.cpp
 ai/playerbot/strategy/generic/MaintenanceStrategy.cpp
 ai/playerbot/strategy/actions/SellAction.cpp
-ai/playerbot/strategy/actions/ServiceNpcsInReach.cpp
 ai/playerbot/strategy/actions/BuyAction.cpp
 ai/playerbot/strategy/actions/RepairAllAction.cpp
 ai/playerbot/strategy/actions/TrainerAction.cpp
@@ -313,6 +310,10 @@ ai/playerbot/strategy/actions/TellLosAction.cpp
 ai/playerbot/TravelMgr.cpp
 ai/playerbot/strategy/values/TravelValues.cpp
 ai/playerbot/strategy/actions/AhAction.cpp
+# TBF #619 (the `keep` whisper word): the pin command on the force item usage value the equip, sell and roll paths read.
+ai/playerbot/strategy/actions/KeepItemAction.cpp
+# Repair and sell look for their npc among the creatures within reach, so a summoned field repair bot works like a merchant.
+ai/playerbot/strategy/actions/ServiceNpcsInReach.cpp
 ai/playerbot/TravelNode.cpp
 # Round W4-A3 (the chooser, the walker and the travel action): the strategy rows that drive them, the
 # vendor/maintenance values they read, and the stock-worth check in MaintenanceValues.cpp.
