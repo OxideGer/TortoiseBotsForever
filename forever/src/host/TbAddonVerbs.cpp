@@ -84,6 +84,8 @@ void RegisterAddonVerbsPassthrough()
     addon::RegisterVerb("armory", &HandleArmory);
     // The Armory tab lights once this server answers its verb (host/TbArmory.cpp).
     addon::AdvertiseCap("armory");
+    // The Camp chore `.bot downtime` (host/player/TbPlayerOps.cpp -> host/TbHostDowntime.h).
+    addon::AdvertiseCap("downtime");
 }
 
 } // namespace addonverbs
