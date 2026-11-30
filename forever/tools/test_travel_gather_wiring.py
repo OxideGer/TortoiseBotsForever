@@ -35,15 +35,16 @@ class TravelGatherWiring(unittest.TestCase):
         body = function(HOST, "uint32_t GameObjectPurposes(GameObjectTemplate const& info)")
         self.assertIn("if (!GatherIndexOn() || info.type != GAMEOBJECT_TYPE_CHEST)", body)
         latch = function(HOST, "bool GatherIndexOn()")
-        self.assertIn("static bool const on = ProfessionsOn();", latch)
+        self.assertIn("static bool const on = GatherTripsOn();", latch)
         self.assertIn("sLockStore.LookupEntry(info.GetLockId())", body)
         self.assertIn("lock->Type[i] == LOCK_KEY_SKILL", body)
         self.assertIn("GatherPurposeForLockSkill(uint32_t(SkillByLockType(LockType(lock->Index[i]))))", body)
-        on = function(HOST, "bool ProfessionsOn()")
-        self.assertIn('GetBoolDefault("TortoiseBots.World.Professions", false)', on)
-        # The same key the host's free gather tick reads, default 0.
-        self.assertIn('GetBoolDefault("TortoiseBots.World.Professions", false)', BOTMGR)
-        self.assertRegex(CONF, r"\nTortoiseBots\.World\.Professions = 0\n")
+        # The trips' own key (decision after #641), default off, and gathering itself on (#641's sweep, default on).
+        on = function(HOST, "bool GatherTripsOn()")
+        self.assertIn('GetBoolDefault("TortoiseBots.World.GatherTrips", false)', on)
+        self.assertIn('GetBoolDefault("TortoiseBots.World.Professions", true)', on)
+        self.assertRegex(CONF, r"\nTortoiseBots\.World\.GatherTrips = 0\n")
+        self.assertRegex(CONF, r"\nTortoiseBots\.World\.Professions = 1\n")
         # The game-object loop of the native purpose map adds them; the loader builds GatherTravelDestination from them.
         go_loop = CORE[CORE.index("for (auto const& [entry, info] : sObjectMgr->GetGameObjectTemplates())"):]
         go_loop = go_loop[:go_loop.index("return out;")]
@@ -59,9 +60,9 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("facts.freeBot = sRandomBotFacade.IsFreeBot(bot);", need)
         self.assertIn("facts.realPlayerMaster = ai->HasRealPlayerMaster();", need)
         # #511: the trip is on only while the index built at start and the live key agree (off-to-on needs a restart).
-        self.assertIn("facts.professionsOn = GatherTravelOn(GatherIndexOn(), ProfessionsOn());", need)
+        self.assertIn("facts.professionsOn = GatherTravelOn(GatherIndexOn(), GatherTripsOn());", need)
         self.assertIn("return indexBuiltOn && keyNow;", PLAN)
-        self.assertIn("need a restart to turn on", CONF)
+        self.assertIn("Turning it on needs a\n#                     restart", CONF)
         self.assertIn("facts.skillCap = bot->GetPureMaxSkillValue(skill);", need)   # the rank cap (live check of 5fed5a8ea)
         self.assertIn("return GatherTripNeeded(facts);", need)
         self.assertIn("return GatherTripWorthProbing(f) && f.nodeInReach;", PLAN)
@@ -379,7 +380,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("GatherTravelDestination const* gatherNode = wPosition ? GatherTravelDestination::AsNode(tDestination) : nullptr;", update)
         self.assertIn("tbhost::travel::GatherArrived(wPosition->GetMapId() == bot->GetMapId(),", update)
         self.assertIn("tDestination->GetRadiusMin())", update)
-        self.assertIn(": tDestination->IsIn(bot);", update)
+        self.assertIn(": tDestination->IsIn(bot, 0);", update)   # dev's explicit default (#525)
         self.assertIn("return sameMapAsSelected && distanceToSelectedYd <= arrivalRadiusYd;", PLAN)
         # Medium 2: a miner needs its pick for a trip, the same check as the gather errand.
         need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
@@ -478,6 +479,26 @@ class TravelGatherWiring(unittest.TestCase):
         at = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
         self.assertIn("return tbhost::travel::GatherNodeStandsAt(ai, goEntry, *point);", at)
         self.assertLess(at.index("GatherNodeStandsAt("), at.index('AI_VALUE(std::list<ObjectGuid>, "nearest game objects no los")'))
+
+    def test_gather_trips_off_changes_nothing_from_dev(self):
+        # Decision on #473 after #641: with TortoiseBots.World.GatherTrips off (the default) nothing of the trips runs.
+        # No herb or ore destination exists (GameObjectPurposes adds none), so every gather-only branch in the shared code
+        # (AsNode, the kept area, the arrival, the refresh exit) is never taken; the boot scan returns at once; and the
+        # need answers no before the lock and before any log line, leaving the value to the compat answer as on dev.
+        body = function(HOST, "uint32_t GameObjectPurposes(GameObjectTemplate const& info)")
+        self.assertIn("if (!GatherIndexOn() || info.type != GAMEOBJECT_TYPE_CHEST)", body)
+        self.assertLess(body.index("GatherIndexOn()"), body.index("sLockStore"))
+        fill = function(HOST, "void FillGatherSpawnAreasAtBoot()")
+        self.assertLess(fill.index("if (!GatherIndexOn())"), fill.index("ForEachDestinationPoint"))
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        off = need.index("if (!facts.professionsOn)")
+        self.assertLess(off, need.index("GatherProbeLock()"))
+        self.assertLess(off, need.index("NoteGatherNeed("))
+        self.assertIn("return false;", need[off:off + 80])
+        values = VALUES[VALUES.index("bool NeedTravelPurposeValue::Calculate()"):]
+        self.assertIn("return TravelPurposeNeedCompat(ai, getQualifier(), activeNodeProbe);", values[:800])
+        # The destination loader adds only what the purpose map says: nothing gather-shaped without the index.
+        self.assertIn("purpose |= tbhost::travel::GameObjectPurposes(info);", CORE)
 
 
 if __name__ == "__main__":
