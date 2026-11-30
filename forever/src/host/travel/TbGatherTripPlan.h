@@ -230,6 +230,16 @@ inline bool TakeWindowSlot(CollectWindow& w, long long nowMs, uint32_t limit, lo
     return true;
 }
 
+// A kept area key is asked of the terrain itself, never of the spawn (review of 8028ba2f7, medium 2): a TravelMgr spawn is
+// an AsyncGuidPosition whose getAreaFlag returns the area it cached on its first read, so a cold first read (outdoor
+// instead of the WMO area) stayed wrong even after the tile was loaded. `terrainArea(map, x, y, z)` is the core's
+// GetAreaId on the loaded tile.
+template <typename Spawn, typename TerrainArea>
+inline uint16_t AreaKeyFromTerrain(Spawn const& spawn, TerrainArea&& terrainArea)
+{
+    return uint16_t(terrainArea(spawn.GetMapId(), spawn.getX(), spawn.getY(), spawn.getZ()));
+}
+
 // A spawn's area is read on the bot's thread only when the bot's own map has the spawn's grid loaded (review of
 // 789d83666): such a grid holds its terrain tile (map and vmap), so the read loads no file and returns the tile's real
 // area, WMO included. Any other spawn stays missing, unkept, for a later collection.
@@ -365,6 +375,10 @@ inline bool SlotReapable(bool pending, bool pendingDone, long long idleMs)
 // partition (the key GetCurrentPartition uses: the square of the first partition the distance fits under).
 // ---------------------------------------------------------------------------------------------------------------------
 constexpr std::size_t kGatherSpawnsPerEntry = 4;
+// Within sight a node keeps up to this many spawns (review of 8028ba2f7, medium 1): only the collection can see which
+// of them stand, so 4 depleted spawns there hid a 5th that stood. Sight is a small circle, so a node has few spawns in
+// it; beyond sight the 4 nearest stay (they pass the live check unless parked).
+constexpr std::size_t kGatherSpawnsInSightPerEntry = 16;
 
 struct SpawnCandidate
 {
@@ -397,8 +411,8 @@ inline bool InSightOfOrigin(float distanceYd, float sightYd)
     return distanceYd <= sightYd + kGatherOriginDriftYd;
 }
 
-// The indices of the nearest passing spawns, nearest first: at most kGatherSpawnsPerEntry within sight and at most
-// kGatherSpawnsPerEntry beyond it.
+// The indices of the nearest passing spawns, nearest first: at most kGatherSpawnsInSightPerEntry within sight and at
+// most kGatherSpawnsPerEntry beyond it.
 inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& candidates, float window)
 {
     std::vector<std::size_t> out;
@@ -415,7 +429,7 @@ inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& ca
     for (std::size_t i : out)
     {
         std::size_t& count = candidates[i].inSight ? inSight : beyond;
-        if (count < kGatherSpawnsPerEntry)
+        if (count < (candidates[i].inSight ? kGatherSpawnsInSightPerEntry : kGatherSpawnsPerEntry))
         {
             ++count;
             kept.push_back(i);

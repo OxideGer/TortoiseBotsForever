@@ -27,6 +27,7 @@
 #include "Map.h"
 #include "DB2Stores.h"
 #include "ObjectMgr.h"
+#include "PhasingHandler.h"
 #include "Player.h"
 #include "TerrainMgr.h"
 #include "SpellInfo.h"
@@ -523,7 +524,8 @@ bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& ke
             botMap && botMap->IsGridLoaded(spawn->getX(), spawn->getY())))
         return false;
     // The terrain read, outside the lock, on a loaded grid only (see the header): the caller is a bot's update thread.
-    key = spawn->getAreaFlag();
+    key = AreaKeyFromTerrain(*spawn, [](uint32 mapId, float x, float y, float z)
+        { return TerrainMgr::Instance().GetAreaId(PhasingHandler::GetEmptyPhaseShift(), mapId, x, y, z); });
     std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());
     SpawnAreaKeys().emplace(spawn, key);
     return true;
@@ -563,7 +565,9 @@ void FillGatherSpawnAreasAtBoot()
             terrain->LoadMapAndVMap(cell.first, cell.second);
             for (ai::WorldPosition const* spawn : points)
             {
-                uint16_t const key = spawn->getAreaFlag();   // the grid is loaded: no cold vmap answer
+                // The loaded tile's own answer, asked of the terrain (never the spawn's cached area, review of 8028ba2f7).
+                uint16_t const key = AreaKeyFromTerrain(*spawn, [&terrain](uint32 mapId, float x, float y, float z)
+                    { return terrain->GetAreaId(PhasingHandler::GetEmptyPhaseShift(), mapId, x, y, z); });
                 std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());
                 SpawnAreaKeys().emplace(spawn, key);
                 ++spawns;

@@ -236,7 +236,7 @@ class TravelGatherWiring(unittest.TestCase):
     def test_area_keys_are_read_on_the_bots_thread_only(self):
         # Review of 64145bd1f (high): the terrain read lives in KeepAreaKey; only bot-thread code calls it.
         keep = function(HOST, "bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& key)")
-        self.assertIn("key = spawn->getAreaFlag();", keep)
+        self.assertIn("key = AreaKeyFromTerrain(*spawn,", keep)   # the terrain, not the spawn's cached area (8028ba2f7)
         self.assertIn("std::unique_lock<std::shared_mutex> guard(SpawnAreaLock());", keep)
         kept = function(HOST, "bool KeptAreaKey(ai::WorldPosition const* spawn, uint16_t& key)")
         self.assertIn("std::shared_lock<std::shared_mutex> guard(SpawnAreaLock());", kept)
@@ -340,13 +340,14 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("botMap->GetId() == spawn->GetMapId()", keep)
         self.assertIn("botMap->IsGridLoaded(spawn->getX(), spawn->getY())", keep)
         self.assertIn("AreaReadAllowed(", keep)
-        self.assertLess(keep.index("IsGridLoaded("), keep.index("spawn->getAreaFlag()"))
+        self.assertLess(keep.index("IsGridLoaded("), keep.index("AreaKeyFromTerrain("))
         self.assertLess(keep.index("return false;"), keep.index("SpawnAreaKeys().emplace(spawn, key);"))
         self.assertIn("return onBotsMap && gridLoaded;", PLAN)
         # The area reads of this file are that one and the boot fill's (review of b7b5392f0), each on a loaded grid.
-        self.assertEqual(HOST.count("getAreaFlag()"), 2)
+        self.assertEqual(HOST.count("AreaKeyFromTerrain("), 2)
+        self.assertEqual(HOST.count("getAreaFlag()"), 0)
         fill = function(HOST, "void FillGatherSpawnAreasAtBoot()")
-        self.assertEqual(keep.count("getAreaFlag()") + fill.count("getAreaFlag()"), 2)
+        self.assertEqual(keep.count("AreaKeyFromTerrain(") + fill.count("AreaKeyFromTerrain("), 2)
         # Without a key or a loaded grid, the spawn's area is unknown and not kept.
         spawn_at = function(HOST, "KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* botMap)")
         self.assertIn("if (!KeptAreaKey(spawn, key) && !KeepAreaKey(spawn, botMap, key))", spawn_at)
@@ -395,8 +396,8 @@ class TravelGatherWiring(unittest.TestCase):
         fill = function(HOST, "void FillGatherSpawnAreasAtBoot()")
         self.assertIn("if (!GatherIndexOn())", fill)
         self.assertIn("sTravelMgr.ForEachDestinationPoint(kGatherMiningPurpose | kGatherHerbalismPurpose,", fill)
-        self.assertLess(fill.index("terrain->LoadMapAndVMap(cell.first, cell.second);"), fill.index("spawn->getAreaFlag()"))
-        self.assertLess(fill.index("spawn->getAreaFlag()"), fill.index("terrain->UnloadMap(cell.first, cell.second);"))
+        self.assertLess(fill.index("terrain->LoadMapAndVMap(cell.first, cell.second);"), fill.index("AreaKeyFromTerrain("))
+        self.assertLess(fill.index("AreaKeyFromTerrain("), fill.index("terrain->UnloadMap(cell.first, cell.second);"))
         self.assertIn("if (++sinceCleanup >= kBootFillCleanupEvery)", fill)
         # Review of b9c09a130 (high): a positive int32 elapsed time (CleanUpGrids feeds TimeTracker::Update(int32)).
         self.assertIn("terrain->CleanUpGrids(kBootFillCleanupElapsedMs);", fill)
@@ -499,6 +500,18 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("return TravelPurposeNeedCompat(ai, getQualifier(), activeNodeProbe);", values[:800])
         # The destination loader adds only what the purpose map says: nothing gather-shaped without the index.
         self.assertIn("purpose |= tbhost::travel::GameObjectPurposes(info);", CORE)
+
+    def test_review_of_8028ba2f7(self):
+        # Medium 1: within sight a node keeps up to kGatherSpawnsInSightPerEntry spawns, so depleted ones cannot hide one
+        # that stands; the collection's live check walks them.
+        self.assertIn("constexpr std::size_t kGatherSpawnsInSightPerEntry = 16;", PLAN)
+        self.assertIn("if (count < (candidates[i].inSight ? kGatherSpawnsInSightPerEntry : kGatherSpawnsPerEntry))", PLAN)
+        # Medium 2: both kept-area reads ask the terrain API on the loaded tile, never the spawn's own cached area.
+        fill = function(HOST, "void FillGatherSpawnAreasAtBoot()")
+        self.assertIn("terrain->GetAreaId(PhasingHandler::GetEmptyPhaseShift(), mapId, x, y, z);", fill)
+        keep = function(HOST, "bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& key)")
+        self.assertIn("TerrainMgr::Instance().GetAreaId(PhasingHandler::GetEmptyPhaseShift(), mapId, x, y, z);", keep)
+        self.assertNotIn("getAreaFlag", fill + keep)
 
 
 if __name__ == "__main__":

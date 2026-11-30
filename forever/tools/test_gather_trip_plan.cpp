@@ -352,14 +352,15 @@ void TestRememberedOrUnseenNearSpawnsDoNotHideAFifth()
         Seen(500, false, true), Seen(1800, false) };
     std::vector<std::size_t> const a = T::PickSpawns(remembered, 2500.0f);
     CHECK(a.size() == 1 && a[0] == 4);
-    // Four spawns within sight that the collection will find gone (not remembered yet): the nearest beyond sight are kept
-    // beside them, each side at most kGatherSpawnsPerEntry, nearest first overall.
+    // Spawns within sight that the collection will find gone (not remembered yet): the nearest beyond sight are kept
+    // beside them, nearest first overall. Within sight every one is kept up to kGatherSpawnsInSightPerEntry (review of
+    // 8028ba2f7: only the collection sees which stand); beyond sight at most kGatherSpawnsPerEntry.
     std::vector<T::SpawnCandidate> const near = { Seen(20, true), Seen(30, true), Seen(40, true), Seen(50, true),
         Seen(60, true), Seen(900, false), Seen(1200, false), Seen(1300, false), Seen(1400, false), Seen(2000, false) };
     std::vector<std::size_t> const b = T::PickSpawns(near, 2500.0f);
-    CHECK(b.size() == 2 * T::kGatherSpawnsPerEntry);
-    if (b.size() == 8)
-        CHECK(b[0] == 0 && b[3] == 3 && b[4] == 5 && b[7] == 8);   // 60 (in sight, fifth) and 2000 (beyond, fifth) out
+    CHECK(b.size() == 5 + T::kGatherSpawnsPerEntry);
+    if (b.size() == 9)
+        CHECK(b[0] == 0 && b[4] == 4 && b[5] == 5 && b[8] == 8);   // all 5 in sight; 2000 (beyond, fifth) out
     // Within sight counts from the search centre with the drift the result allows to spare.
     CHECK(T::InSightOfOrigin(100.0f + T::kGatherOriginDriftYd, 100.0f));
     CHECK(!T::InSightOfOrigin(100.0f + T::kGatherOriginDriftYd + 0.1f, 100.0f));
@@ -653,6 +654,50 @@ void TestANodeStandsOnlyAtItsOwnSpawn()
     CHECK(T::NodeStandsAtSpawn(true, r * r, r));
 }
 
+void TestDepletedSpawnsInSightDoNotHideAStandingOne()
+{
+    // Review of 8028ba2f7 (medium 1): the pick kept only 4 spawns of a node within sight before anyone checked they stood;
+    // 4 depleted ones hid a 5th standing one. Within sight a node now keeps up to kGatherSpawnsInSightPerEntry, and the
+    // collection's live check walks them nearest first.
+    auto spawnAt = [](float d) { T::SpawnCandidate c; c.sameMap = true; c.levelValid = true; c.distance = d; c.inSight = true; return c; };
+    std::vector<T::SpawnCandidate> c;
+    for (int i = 0; i < 4; ++i)
+        c.push_back(spawnAt(10.0f + i));           // four depleted, nearest
+    c.push_back(spawnAt(30.0f));                   // a fifth that stands
+    auto kept = T::PickSpawns(c, 2500.0f);
+    CHECK(kept.size() == 5 && kept.back() == 4);
+    auto const [takeIn, takeBeyond] = T::CollectWalkSplit(kept.size(), 0);
+    CHECK(takeIn == 5 && takeBeyond == 0);
+    std::size_t looked = 0;
+    bool const found = T::FirstLivePass(takeIn, [&](std::size_t i) { return T::LiveSpawnPasses(false, false, true, kept[i] == 4); }, &looked);
+    CHECK(found && looked == 5);
+    // Beyond sight the cap stays 4 (those pass the live check unless parked).
+    for (auto& x : c)
+        x.inSight = false;
+    CHECK(T::PickSpawns(c, 2500.0f).size() == T::kGatherSpawnsPerEntry);
+}
+
+void TestTheKeptAreaComesFromTheTerrainNotTheCache()
+{
+    // Review of 8028ba2f7 (medium 2): a TravelMgr spawn caches its first area read; a cold first read stayed wrong. The kept
+    // key is asked of the terrain on the loaded tile, never of the spawn.
+    struct CachedSpawn
+    {
+        uint32_t GetMapId() const { return 1; }
+        float getX() const { return 10.0f; }
+        float getY() const { return 20.0f; }
+        float getZ() const { return 30.0f; }
+        uint16_t getAreaFlag() const { return 400; }   // the cached (cold, outdoor) answer
+    };
+    CachedSpawn const spawn;
+    uint32_t askedMap = 0;
+    float askedX = 0.0f;
+    uint16_t const key = T::AreaKeyFromTerrain(spawn, [&](uint32_t map, float x, float, float) { askedMap = map; askedX = x; return 4011u; });
+    CHECK(key == 4011);                             // the loaded tile's WMO area
+    CHECK(key != spawn.getAreaFlag());
+    CHECK(askedMap == 1 && askedX == 10.0f);
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -693,6 +738,8 @@ int main()
     TestRefusedSpawnsDoNotFillTheKeptPlaces();
     TestSpawnsRefusedOnTheRouteGiveWayToAFifth();
     TestANodeStandsOnlyAtItsOwnSpawn();
+    TestDepletedSpawnsInSightDoNotHideAStandingOne();
+    TestTheKeptAreaComesFromTheTerrainNotTheCache();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
