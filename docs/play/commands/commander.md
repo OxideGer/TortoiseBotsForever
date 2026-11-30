@@ -89,7 +89,7 @@ The orders go to the party your binding commands; `.tb cmd` needs a player chara
 | `state [bot]` | Reads each bound bot's current task. |
 | `place ...`, `rally ...`, `fallback ...`, `resume` | Positions the party in a shape, stores a fall-back point, runs the fall back, or ends it. A placed bot keeps walking back to its slot while it still answers to the hold. The hold ends whenever the bot loses its stay, whoever caused it: a whispered movement order to that bot (`follow`, `free`, …) or any newer order ends it instead of being pulled back against, and so does a rebuild of its tank kit (a respec or role change resets its strategies). A fall back's emergency passivity always ends at its 10 s cap, whether or not its walk-back order runs; a walk-back order that runs after the cap moves the bot and does not make it passive again. |
 
-Targets are a 32-hex GUID, `my` for your selection, or an object entry as `entry:<id>[@x,y,z]`. Accepted orders carry `status=accepted`; refusals answer one `error` line with a stable code (`not-bound`, `invalid`, `no-target`, `dead-target`, `no-bot`, `unsupported`, and the order's own codes).
+A unit order's target is the unit's 32-hex client GUID or the opaque `0x` id the [perception feed](#perception-feed-bot-commander-view-onoff) prints for it; object tasks (`loot`, `open`, `use`, `gossip`) also take `my` for your selection, or an object entry as `entry:<id>[@x,y,z]`. Accepted orders carry `status=accepted`; refusals answer one `error` line with a stable code (`not-bound`, `invalid`, `no-target`, `dead-target`, `no-bot`, `unsupported`, and the order's own codes).
 
 ## Bot-Led Dungeon Runs
 
@@ -120,6 +120,7 @@ A player binds its **own** characters, and the companions it hired, without a Ga
 .bot commander bind <LeadBot> [<Bot> ...] [inparty]
 .bot commander unbind
 .bot commander status
+.bot commander view on|off
 ```
 
 `bind` prints `TortoiseBots: commander bind <Lead>: ok you command <n> bots: A, B, C; orders: .bot cmd <order>`, `status` prints `TortoiseBots: commander status: you command <Lead>'s group: A, B (dead), C`, and each answer ends with one wire line, `TBM:ACTION_ACK|commander bind|party|<n>|<Lead>` or `TBM:ACTION_ERR|commander bind|<code>|<text>`. The addon's `commander` verb sends the same lines.
@@ -167,13 +168,41 @@ The first that applies, in this order:
 
 A bot inside a running dungeon run refuses the bind (`in-run`); `unbind` with no binding answers `not-bound`, and an `unbind` whose saved row's delete is not confirmed answers `release-incomplete`. A GameMaster's GM pass covers the ownership rows, but `.tb master` remains the way to bind other players' bots and pool bots.
 
+### Perception Feed (`.bot commander view on|off`)
+
+```text
+.bot commander view on|off
+```
+
+`view on` starts the binding's perception feed; `view off` stops it. The answer is `TortoiseBots: commander view <Lead>: on` (or `off`) and one wire line, `TBM:ACTION_ACK|commander view|party|<n>|on` (or `off`), or `TBM:ACTION_ERR|commander view|<code>|<text>`. The addon's `commander view` verb sends the same lines; the advertised capability is `commander:view`.
+
+A new binding starts with the feed off. The switch belongs to the binding and goes with it (unbind, a release the lifecycle makes, a logout that ends it), and it is never saved. The feed needs `AiPlayerbot.RemoteCommander = 1`: an in-party binding that only `AiPlayerbot.DungeonSelfClear` switched on can be commanded, but not watched. The first refusal that applies:
+
+| Code | When |
+| :--- | :--- |
+| `usage` | not `on` or `off` |
+| `not-bound` | you command no group |
+| `disabled` | `AiPlayerbot.RemoteCommander = 0` |
+
+While it is on, every `AiPlayerbot.RemoteCommanderViewMs` (250 to 60000, default 1000) the commander gets one frame of what the bound bots perceive, read from what they already hold (no new world scan): each bot's health, power, position, target, cast, AI state and newest action verdict, the hostiles they see (at most 24, deduplicated across the party, with reaction and unit kind), and the top three threat holders of each engaged hostile. The frame is version `v1`, at most 250 bytes per line and eight lines per world tick; every line of one frame shares its `<seq>`:
+
+```text
+TBM:VIEW|v1|<seq>|B|<lead>,<party>,<hostiles>,<threats>,<truncated>
+TBM:VIEW|v1|<seq>|P|<party record>[;<party record>...]
+TBM:VIEW|v1|<seq>|H|<hostile record>[;<hostile record>...]
+TBM:VIEW|v1|<seq>|T|<threat record>[;<threat record>...]
+TBM:VIEW|v1|<seq>|E|<lines>
+```
+
+A `party record` is `guid,name,hp,maxhp,power,maxpower,powertype,x,y,z,o,map,instance,target,spell,dead,state,action,result,reason`; a `hostile record` is `guid,entry,x,y,z,hp%,target,spell,flags,reaction,kind`; a `threat record` is `hostile,guid:pct[,guid:pct...]`. Fields never contain `|`, `;`, `,` or `:`; a guid is `0x` plus the module's opaque 64-bit unit id (`0` for none), not the 128-bit character guid. A unit order takes that id as printed (`cmd attack 0x800000000E6`), resolved to the unit of the binding's map and instance; the 32-hex client GUID works too, and the `entry` field is for reading the record, not for ordering it. `B` comes first and `E` last, and the count on `E` is every line of the frame; `truncated` is `1` when a cap left a record out. The frame's source is [`runtime/RemoteCommanderView.h`](../../../runtime/RemoteCommanderView.h), and the addon decodes the same grammar as the GameMaster server's TBM.
+
 ### Orders (`.bot cmd`)
 
 ```text
 .bot cmd <order> [arguments]
 ```
 
-The order set is the GameMaster's `.tb cmd` set, nothing more: `move`, `walk`, `attack`, `pull`, `pullback`, `focus`, `cc`, `rest`, `revive`, `stay`, `follow`, `hold`, `stop`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`, `aoe`, `autocc`, `sap`, `corpserun`, `loot`, `open`, `use`, `gossip`, `lootmethod`, `state`, `place`, `rally`, `fallback`, `back` and `resume`, with the arguments the [command list](../../../forever/docs/TB-COMMANDS.md) gives (sections 14, 20 and 23): `move <x> <y> <z>`, `attack <32-hex guid>`, `stance behind`, `place line here`, `rally clear`, ... The two-word forms `auto cc`, `corpse run` and `fall back` are accepted. `.bot help` prints the same list.
+The order set is the GameMaster's `.tb cmd` set, nothing more: `move`, `walk`, `attack`, `pull`, `pullback`, `focus`, `cc`, `rest`, `revive`, `stay`, `follow`, `hold`, `stop`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`, `aoe`, `autocc`, `sap`, `corpserun`, `loot`, `open`, `use`, `gossip`, `lootmethod`, `state`, `place`, `rally`, `fallback`, `back` and `resume`, with the arguments the [command list](../../../forever/docs/TB-COMMANDS.md) gives (sections 14, 20 and 23): `move <x> <y> <z>`, `attack <guid>`, `stance behind`, `place line here`, `rally clear`, ... A `<guid>` is the 32-hex client GUID or the perception feed's `0x` id. The two-word forms `auto cc`, `corpse run` and `fall back` are accepted. `.bot help` prints the same list.
 
 The order runs on the same binding the bind made. The bots execute it on their next engine tick; the bot-side result (queued, done, refused) arrives in the bot's own state (`.tb state`, `.tb cmd state`), not in the order's reply: the reply says how many bots took the order — the executor's own count, so a bot that refused is not counted and the line names how many did (`ok 1 bot (2 refused)`). A refused bot row is printed as a line (`TortoiseBots: cmd <order>: cmd bot=<Name> status=refused code=<code> msg=<text>`), at most twelve then a count.
 
@@ -229,4 +258,4 @@ A running run refuses every `.bot cmd` order (`in-run`); `pause` makes them reac
 
 ## Not on ForeverCore Yet
 
-`.bot commander view on|off` (the `TBM:VIEW` perception feed) is not ported yet; the GameMaster's `.tb commander status` is the current read. Raid binds (`.bot commander bind <LeadBot> raid`) answer `unsupported`, and the GameMaster `.bot scout` path tool is not implemented.
+Raid binds (`.bot commander bind <LeadBot> raid`) answer `unsupported`, and the GameMaster `.bot scout` path tool is not implemented.

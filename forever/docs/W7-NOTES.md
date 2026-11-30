@@ -5,9 +5,9 @@ Branch: `feat/w7-professions` (base `main`).
 ## What was built
 
 1. **Pure policies (`ai/playerbot/policy/profession/`)**:
-   - [`ProfessionPickPolicy.h`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/ai/playerbot/policy/profession/ProfessionPickPolicy.h): settled primary pairs per class (warrior/paladin: mining+blacksmithing; hunter/rogue/druid/shaman: skinning+leatherworking; mage/warlock: herbalism+alchemy; priest: tailoring+enchanting; fishing excluded), `PickProfessionsToLearn`, and `SkillIdFromName`/`SkillNameFromId`.
-   - [`GatherNodePolicy.h`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/ai/playerbot/policy/profession/GatherNodePolicy.h): `EvaluateGatherNode` checking existence/spawn, ready/looted state, same zone, distance (`<= 150 yd`), profession learned (`no-prof`), lock skill vs bot skill (`code=skill`), tool (`Mining Pick`/`Skinning Knife`), free bag slots (`bags`), and danger nearby (`danger`), plus orange/yellow/green/grey difficulty classification.
-   - [`CraftForSelfPolicy.h`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/ai/playerbot/policy/profession/CraftForSelfPolicy.h): `EvaluateCraftForSelf` checking known recipe, skill, tools (`Totem`/`TotemCategory`), reagents in bags, free bag slots (and free equip bag slot when crafting a bag), and self-usefulness for autonomous crafts.
+   - [`ProfessionPickPolicy.h`](../../ai/playerbot/policy/profession/ProfessionPickPolicy.h): settled primary pairs per class (warrior/paladin: mining+blacksmithing; hunter/rogue/druid/shaman: skinning+leatherworking; mage/warlock: herbalism+alchemy; priest: tailoring+enchanting; fishing excluded), `PickProfessionsToLearn`, and `SkillIdFromName`/`SkillNameFromId`.
+   - [`GatherNodePolicy.h`](../../ai/playerbot/policy/profession/GatherNodePolicy.h): `EvaluateGatherNode` checking existence/spawn, ready/looted state, same zone, distance (`<= 150 yd`), profession learned (`no-prof`), lock skill vs bot skill (`code=skill`), tool (`Mining Pick`/`Skinning Knife`), free bag slots (`bags`), and danger nearby (`danger`), plus orange/yellow/green/grey difficulty classification.
+   - [`CraftForSelfPolicy.h`](../../ai/playerbot/policy/profession/CraftForSelfPolicy.h): `EvaluateCraftForSelf` checking known recipe, skill, tools (`Totem`/`TotemCategory`), reagents in bags, free bag slots (and free equip bag slot when crafting a bag), and self-usefulness for autonomous crafts.
 
 2. **Host seam (`forever/src/host/TbHostProfession.h`, `forever/src/host/TbHostProfession.cpp`, namespace `tbhost::prof`)**:
    - `GetSkills` / `FormatStateProf`: reads `Player::HasSkill`, `GetSkillValue`, `GetMaxSkillValue`, `GetSkillStep`.
@@ -17,11 +17,11 @@ Branch: `feat/w7-professions` (base `main`).
    - `TickFreeGather`: periodic free-bot gather within 150 yd in the current zone behind `TortoiseBots.World.Professions = 0` (`forever/conf/tortoisebots.conf.dist`, `forever/src/TbBotMgr.cpp`).
 
 3. **Ordered verbs, state, and test helper**:
-   - [`forever/src/host/TbOrders.cpp`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/forever/src/host/TbOrders.cpp): appended `learn-prof <skill>`, `gather`, `craft <spell> [n]`.
-   - [`forever/src/host/TbPartyState.cpp`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/forever/src/host/TbPartyState.cpp): appended `prof=<skill>:<v>/<max>,...` to `.tb state`.
-   - [`forever/src/TbScripts.cpp`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/forever/src/TbScripts.cpp): appended test-only helper `.tb setskill <bot> <skill> <value> [max]` (the only `SetSkill` call).
-   - [`ai/playerbot/UnportedFeatures.h`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/ai/playerbot/UnportedFeatures.h), [`forever/docs/UNPORTED.md`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/forever/docs/UNPORTED.md): updated `GatheringLoot` row for herb/ore nodes.
-   - [`forever/SLICE-W7.txt`](file:///mnt/pny-ssd/Tortoise%20WoW%20Projects/wt-tbf-w7-prof/forever/SLICE-W7.txt): `SLICE-W1.txt` (no legacy files added or modified, so no `TbCompat_WL7.h` / `cmangos-compat-wl7.h` pair needed).
+   - [`forever/src/host/TbOrders.cpp`](../../forever/src/host/TbOrders.cpp): appended `learn-prof <skill>`, `gather`, `craft <spell> [n]`.
+   - [`forever/src/host/TbPartyState.cpp`](../../forever/src/host/TbPartyState.cpp): appended `prof=<skill>:<v>/<max>,...` to `.tb state`.
+   - [`forever/src/TbScripts.cpp`](../../forever/src/TbScripts.cpp): appended test-only helper `.tb setskill <bot> <skill> <value> [max]` (the only `SetSkill` call).
+   - [`ai/playerbot/UnportedFeatures.h`](../../ai/playerbot/UnportedFeatures.h), [`forever/docs/UNPORTED.md`](../../forever/docs/UNPORTED.md): updated `GatheringLoot` row for herb/ore nodes.
+   - [`forever/SLICE-W7.txt`](../../forever/SLICE-W7.txt): `SLICE-W1.txt` (no legacy files added or modified, so no `TbCompat_WL7.h` / `cmangos-compat-wl7.h` pair needed).
 
 ## Gates
 

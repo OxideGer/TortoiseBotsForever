@@ -2,7 +2,7 @@
 
 Branch `pin/25fc7ca` off the port branch (slices 1-4). Commits: the pin (`forever/PINNED_CORE` only; no module code needed),
 then the comment/doc refresh. Nothing outside `forever/` changed (`git diff --stat 55dff9543 HEAD -- . ':!forever'` is empty).
-The impact analysis is `~/TortoiseBots-audit/FOREVER-PIN-MOVE-25fc7ca.md`; this file records what was proved and what the
+The impact analysis is `FOREVER-PIN-MOVE-25fc7ca.md`; this file records what was proved and what the
 merge still has to do. The core was read from a separate worktree (`git -C ~/ForeverCore worktree add ~/ForeverCore-25fc7ca
 25fc7ca`, sparse like `~/ForeverCore`: no `sql/`, read it with `git show 25fc7ca:sql/...`). `~/ForeverCore` stays on 6517af0.
 

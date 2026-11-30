@@ -4,6 +4,10 @@ Statistics from aotc.gg, which reads the official WoW Forever armory. They show 
 Forever trees and items, not on Turtle 1.18.1. Use them as a reference for bot behaviour on ForeverCore. The core's own
 data (DB2 and the world database) still wins when the two disagree.
 
+Source: the public pages of <https://www.aotc.gg>, read as described under "Refreshing" below. The site publishes no
+redistribution licence for these aggregates; they are kept as reference data for this project, credited here, and are
+not offered as a stand-alone dataset.
+
 The files without a `pvp` in their name cover every region and realm type. The `pvp` files are the talent pages
 loaded at one PvP ruleset's own URL (`/forever/talents/<class>/<spec>/<region>/pvp` for US, EU, KR and TW PvP) plus
 each spec's PvP Build page (`/forever/<class>/<spec>/pvp`), which is the top 100 characters of that spec by K/D with

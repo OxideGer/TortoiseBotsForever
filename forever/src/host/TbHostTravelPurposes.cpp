@@ -71,16 +71,20 @@ static_assert(kGatherHerbalismPurpose == uint32_t(ai::TravelDestinationPurpose::
 static_assert(kSkillMining == uint32_t(SKILL_MINING) && kSkillHerbalism == uint32_t(SKILL_HERBALISM), "SharedDefines: node skills");
 
 // The host gathers on arrival only with this key on (TbBotMgr reads the same key for the free gather tick).
-bool ProfessionsOn()
+// The herb and ore trips' own key (decision on #473 after #641): TortoiseBots.World.GatherTrips, default off. A trip also
+// needs gathering itself on (TortoiseBots.World.Professions, #641's sweep gathers the node on arrival). With the trip key
+// off nothing of the trips runs: no node index, no boot area scan, no need answer and no log line.
+bool GatherTripsOn()
 {
-    return sConfigMgr->GetBoolDefault("TortoiseBots.World.Professions", false);
+    return sConfigMgr->GetBoolDefault("TortoiseBots.World.GatherTrips", false) &&
+        sConfigMgr->GetBoolDefault("TortoiseBots.World.Professions", true);
 }
 
-// The key as it was when the node index was built (GameObjectPurposes, once at boot). Latched on first use, which is the
-// boot-time purpose map build.
+// The keys as they were when the node index was built (GameObjectPurposes, once at boot). Latched on first use, which is
+// the boot-time purpose map build.
 bool GatherIndexOn()
 {
-    static bool const on = ProfessionsOn();
+    static bool const on = GatherTripsOn();
     return on;
 }
 
@@ -458,8 +462,8 @@ uint32_t CreaturePurposes(CreatureTemplate const& info)
 
 uint32_t GameObjectPurposes(GameObjectTemplate const& info)
 {
-    // Off by default: without the host's gather errand the trip would end at a node nobody can loot, and the guild-order
-    // farm search (GetOrderZonePartitions) reads these destinations too. The map is built once at boot.
+    // Off by default (TortoiseBots.World.GatherTrips): the guild-order farm search (GetOrderZonePartitions) reads these
+    // destinations too, so with the key off the destination list stays as without the trips. The map is built once at boot.
     if (!GatherIndexOn() || info.type != GAMEOBJECT_TYPE_CHEST)
         return 0;
     // The lock as the host errand reads it (TbHostProfession BuildGoNodeFacts): the first skill key names the skill.
@@ -763,7 +767,10 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     // Owned bots and bots below level 10 never take a node trip: answered before the lock, and not logged.
     if (!facts.freeBot || facts.realPlayerMaster || facts.level < kGatherTripMinLevel)
         return false;
-    facts.professionsOn = GatherTravelOn(GatherIndexOn(), ProfessionsOn());
+    facts.professionsOn = GatherTravelOn(GatherIndexOn(), GatherTripsOn());
+    // Trips off (the default): answered here, before the lock, and not logged, exactly as without this code.
+    if (!facts.professionsOn)
+        return false;
     uint16 const skill = uint16(GatherSkillForPurpose(purpose));
     facts.hasSkill = bot->HasSkill(skill);
     facts.skill = bot->GetSkillValue(skill);

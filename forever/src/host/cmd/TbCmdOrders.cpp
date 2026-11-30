@@ -7,6 +7,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "host/cmd/TbCmdBinding.h"
+#include "host/cmd/TbCmdFeeds.h"
 #include "host/cmd/TbCmdTactics.h"
 #include "host/cmd/TbPlace.h"
 #include "host/run/TbRunOrders.h"
@@ -93,9 +94,13 @@ bool HandleCmd(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     party.owner = sender->GetGUID();
     party.fromRun = false;
     party.persistentIcons = true;
-    party.resolveTarget = [](uint64 /*handle*/, std::string const& token, ObjectGuid& out) -> bool
+    party.resolveTarget = [lead](uint64 handle, std::string const& token, ObjectGuid& out) -> bool
     {
-        return h3::ParseGuidText(token, out);
+        if (h3::ParseGuidText(token, out))
+            return true;
+        // The view's 64-bit id a frame printed for a unit (`0x...` or decimal): the same unit on the binding's map and instance, so an order can
+        // name exactly what the commander was shown. Any other kind answers as unknown.
+        return handle && ResolveWireUnit(lead, handle, out);
     };
 
     run::OrderAnswer const answer = run::Issue(party, order, GameTime::GetGameTimeMS(), false);

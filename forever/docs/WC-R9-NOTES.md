@@ -1,7 +1,7 @@
 # WC run 9: the fix round after live run 8 (2026-11-22)
 
 Base `tbf/run/wc-r8` (run 7's wipe resume and leg-5 camp order, plus `tbf/main`), branch `run/wc-r9`. Evidence: the run 6, 7 and 8
-notes (`~/TortoiseBots-audit/notes/live-wc-run{6,7,8}-2026-11-22.md`), run 8's poll log (`~/wc8/poll.log` on forever-test3, one
+notes (`notes/live-wc-run{6,7,8}-2026-11-22.md`), run 8's poll log (`~/wc8/poll.log` on forever-test3, one
 status line every 25 s), and the test box's own world DB (`creature`, `creature_template`: read only). Zero ForeverCore core changes.
 
 Run 8 (r8 code, level-28 party, 150 min cap): step 82 of 302, 58 of 87 pulls, Kresh and Cobrahn dead, 77 deaths, 5 wipes, 3 pauses.

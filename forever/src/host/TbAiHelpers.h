@@ -2,8 +2,8 @@
 // Owned by package R4P: no other package edits this file. Turtle side: ai/cmangos-compat-r4p.h (same names and
 // signatures, each forwarding to the call the bot always made).
 //
-// Notation: T = the Turtle core (~/playerbots-references/penqle-tortoise-wow-modsys/src/game), F = the pinned ForeverCore
-// (~/ForeverCore/src/server/game). Where the two cores answer the same question with different numbers the entry says so
+// Notation: T = the Turtle core (`tortoise-wow` src/game), F = the pinned ForeverCore
+// (src/server/game). Where the two cores answer the same question with different numbers the entry says so
 // and the notes (forever/docs/SLICE1-R4P-NOTES.md, "Different answers") repeat it.
 #pragma once
 

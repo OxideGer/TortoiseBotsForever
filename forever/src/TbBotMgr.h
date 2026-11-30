@@ -111,6 +111,10 @@ public:
     // D-3: the Battle.net account that logged the bot in as its alt (0 when it was not an owned login). The alt-bot session's
     // owner: `.bot alts`, the owner's logout and taking it back all key on it.
     uint32 AddingOwnerBnetOf(ObjectGuid characterGuid) const { auto itr = _bots.find(characterGuid); return itr == _bots.end() ? 0 : itr->second.ownerBnet; }
+    // The game account the bot's session logs in on (0 when the guid is not a bot). The legacy record view
+    // (host/TbHostBotManager.cpp FindBot) reports it as the character's account, which is what a legacy ownership check
+    // compares a whisperer's account against.
+    uint32 AccountOf(ObjectGuid characterGuid) const;
 
     // #24: TortoiseBots.World.PoolShareMobs.*, read and clamped by LoadConfig; the host table (host/TbHostShareMobs.cpp) reads it.
     world::ShareMobsConfig GetShareMobsConfig() const { return _shareMobs; }
@@ -215,6 +219,9 @@ public:
     world::FreeMapCaps GetFreeMapCaps() const { return _freeMapCaps; }
     // TortoiseBots.Raid.Enable: host joins may turn a full party into a raid and fill it up to 40.
     bool RaidsEnabled() const { return _raidsEnabled; }
+    // TortoiseBots.World.Professions: every bot's automatic gather sweep (the non-combat `gather` strategy and
+    // its "add gathering loot" row, ai/playerbot/strategy/actions/AddLootAction.cpp) asks this again on every pass.
+    bool ProfessionsEnabled() const { return _professionsEnabled; }
     // `.tb enter`: the bot walks into the area trigger's box (its engine is down meanwhile) and the core's own area-trigger handler is called for it
     // (WorldSession::HandleAreaTriggerOpcode, MiscHandler.cpp:538), which asks the core's entry rule and teleports it. `leader` (not empty) = the
     // party leader's guid: the bot calls the handler only after the leader stands on the trigger's target map and the instance the core
@@ -439,7 +446,7 @@ private:
     bool _guildAcceptPlayers = false;
     std::uint32_t _guildAcceptMinLevel = 10;
     bool _groupQuestsEnabled = false;
-    bool _professionsEnabled = false;
+    bool _professionsEnabled = true;
     bool _fishingEnabled = false;
     bool _disenchantUpkeepEnabled = true;
     bool _enchantGearEnabled = true;

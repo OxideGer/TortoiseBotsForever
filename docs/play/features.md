@@ -124,7 +124,8 @@ These are the party orders both the `.tb order` console command and the addon's 
 | Free bots run capital errands (mail, bank, trainer, auctioneer) and duel at the gates | Yes | `TortoiseBots.World.CapitalErrands = 1` | [Living world](../world/living-world.md) |
 | Free bots fish at a nearby hole | Yes | `TortoiseBots.World.Fishing = 1` | [Professions](../world/living-world.md) |
 | Free bots disenchant junk and enchant their own gear; at level 60 the enchant follows the common Forever choice for their spec and slot | Yes | `TortoiseBots.World.Disenchant = 1`, `TortoiseBots.World.EnchantGear = 1` | [Professions](../world/living-world.md) |
-| Free bots gather herbs and ore, and travel to a herb or ore node up to 2500 yards away (level 10+, a skill that can still go up; the trips need a restart to turn on) | No | `TortoiseBots.World.Professions = 0` | [Professions](../world/living-world.md) |
+| Free bots and commanded bots gather the herbs and ore they pass | Yes | `TortoiseBots.World.Professions = 1` | [Professions](../world/living-world.md) |
+| Free bots of level 10 or more with Mining or Herbalism that can still skill up travel to a herb or ore node up to 2500 yards away | No | `TortoiseBots.World.GatherTrips = 1` (needs `TortoiseBots.World.Professions = 1` and a restart) | [Professions](../world/living-world.md) |
 | Free rogue bots pick pockets and open lockboxes | Yes | `TortoiseBots.World.Pickpocket = 1`, `TortoiseBots.World.Lockboxes = 1` | [Rogue](../classes/rogue.md) |
 | Free bots mail lockboxes to a guild rogue and get the contents back | Yes | `TortoiseBots.World.LockboxMail = 1` | [Social](../world/social.md) |
 | Nearby free bots form a party for a shared group quest | Yes | `TortoiseBots.World.GroupQuests = 1` | [Social](../world/social.md) |
@@ -159,7 +160,7 @@ These are the party orders both the `.tb order` console command and the addon's 
 | Bots learn the class-quest spells a player would earn (the class-line autotrain already teaches all but the family-0 rows such as the paladin's *Sense Undead*) | No | `TortoiseBots.ClassQuestSpells = 0` | [Class spells](../world/living-world.md#class-spells) |
 | Bots equip better gear they loot | Yes | `AiPlayerbot.AutoEquipUpgradeLoot = 1` | [Gear](../world/living-world.md#gear-evaluation--upgrades) |
 | Pool bots fill empty or badly outdated gear slots at level-up | No | `AiPlayerbot.PoolGearTopUpOnLevel = 0` | [Gear](../world/living-world.md#gear-evaluation--upgrades) |
-| Bots learn to ride and buy their race's mount with their own gold | Yes | `AiPlayerbot.LevelUpMounts = 1` | [Mounts](../world/living-world.md#mount-rules) |
+| Pool bots are given riding and a mount from their own race at 40 (an epic at 60); with the switch off they buy both from the capital vendors | Yes | `AiPlayerbot.LevelUpMounts = 1` | [Mounts](../world/living-world.md#mount-rules) |
 | Shop and other-race mounts | No | `AiPlayerbot.RandomBotShopMounts = 0` | [Mounts](../world/living-world.md#mount-rules) |
 
 ## Guild Orders

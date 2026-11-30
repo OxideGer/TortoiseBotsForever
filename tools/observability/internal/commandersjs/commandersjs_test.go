@@ -225,13 +225,13 @@ func TestAggroLanesJS(t *testing.T) {
 }
 
 // TestAggroLanesAttempts runs aggrolanes_attempts_check.js on attempts 1 and 3 of the recorded Onyxia attempts, regenerated
-// into a temp dir by testdata/mk_lanes_fixture.py (attempt 2 is committed as lanes-a2.json). Skipped without the recordings.
+// into a temp dir by testdata/mk_lanes_fixture.py (attempt 2 is committed as lanes-a2.json). Skipped without the recordings;
+// ONYXIA_ATTEMPTS_DIR names their folder.
 func TestAggroLanesAttempts(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("no home directory: " + err.Error())
+	root := os.Getenv("ONYXIA_ATTEMPTS_DIR")
+	if root == "" {
+		t.Skip("ONYXIA_ATTEMPTS_DIR is not set: the recorded attempts are not on this machine")
 	}
-	root := filepath.Join(home, "TortoiseBots-audit", "tests", "onyxia-attempts")
 	if _, err := os.Stat(root); err != nil {
 		t.Skip("the recorded attempts are not on this machine: " + root)
 	}

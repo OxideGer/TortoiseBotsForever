@@ -1,6 +1,6 @@
 # Slice 8, package H8 (host side of "mage, rogue and crowd control")
 
-Branch `s8/h` (worktree `~/wt-s8-h`), default build slot (no `FOREVER_SLOT`), base = the run slices S5+S6 combined (`run/s6-integ`) + the class port `s8/k` merged. Spec: `~/TortoiseBots-audit/FOREVER-SLICE-MAGE-ROGUE-SPEC.md` section 6 and the H8 row (decisions D1-D6 accepted). Not in this package: G8 (the run's CC facts and verbs), the merge, any live test, any file of `forever/src/host/run/*` or `TbOrders.cpp` (package N6 works there). Core read only at the pin 6517af05. Not pushed.
+Branch `s8/h` (worktree `~/wt-s8-h`), default build slot (no `FOREVER_SLOT`), base = the run slices S5+S6 combined (`run/s6-integ`) + the class port `s8/k` merged. Spec: `FOREVER-SLICE-MAGE-ROGUE-SPEC.md` section 6 and the H8 row (decisions D1-D6 accepted). Not in this package: G8 (the run's CC facts and verbs), the merge, any live test, any file of `forever/src/host/run/*` or `TbOrders.cpp` (package N6 works there). Core read only at the pin 6517af05. Not pushed.
 
 ## 1. What changed
 

@@ -18,3 +18,4 @@ VMaNGOS / ike3 (credited in the core NOTICE)	n/a	raid brain, speech lines, rpg, 
 TortoiseBots local	n/a	Life Tap, pet and AoE fixes	warlock strategy files	keep	yes (slice)	no donor counterpart
 TortoiseBots local	n/a	Turtle custom spells and classic talent trees (Master Strike, Savage Bite, class-quest rows, tree presets)	none on Forever	reject	no	Forever data and the trait-tree talent API do not carry Turtle custom content
 mod-playerbots (WotLK)	n/a	expansion-only classes and abilities (Death Knight, TBC/WotLK spells)	none	reject	no	out of scope for the client data set
+Warkdev/BestInSlotClassic	302ab4ecca	best-in-slot rankings (data)	tools/hire_gear/data/bisclassic.json.gz; the tier rows in forever/sql/world/2026_11_25_01_tortoisebots_hire_gear.sql	keep as repository data	yes (data)	parsed by tools/hire_gear/sources/bisclassic/parse.py; GPL-2.0 text without an or-later clause, so a distributed build waits on the grant (release gate)

@@ -1,8 +1,8 @@
 // Name-level entries for the headers of the slice (slice 1, round R3). Included from forever-compat-shim.h.
 //
 // Only entries that need no change in a shared file: a constant, a type, a member name or a call shape a macro can carry.
-// Every entry says which question it answers and where both cores define it (T = the Turtle core
-// ~/playerbots-references/penqle-tortoise-wow-modsys/src/game, F = the pinned ForeverCore src/server/game).
+// Every entry says which question it answers and where both cores define it (T = the Turtle core (`tortoise-wow`)
+// src/game, F = the pinned ForeverCore src/server/game).
 // Where the two cores answer the same question with different numbers the entry says so.
 #pragma once
 

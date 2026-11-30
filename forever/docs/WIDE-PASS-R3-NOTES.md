@@ -33,7 +33,7 @@ Now (pinned by `forever/tools/test_vm_census_order.py`, 10 tests, run with fake 
 4. a summary that says `files 0` makes the script fail (exit 3); a census that exits nonzero (docker or `port_census.py` failed) fails the run with that status, and one that writes no
    `summary.txt` or no table fails it (exit 1) instead of printing anything; a session that ends before the census reports its end makes it fail (exit 1);
 5. the lock is released when the session ends.
-Output folder: one per run, `yulon-ubuntu2:~/forever-build/census-runs/<name>/`, `<name>` = `FOREVER_CENSUS_NAME` (checked: letters, digits, `.`, `_`, `-`) or by default
+Output folder: one per run, `<build-host>:~/forever-build/census-runs/<name>/`, `<name>` = `FOREVER_CENSUS_NAME` (checked: letters, digits, `.`, `_`, `-`) or by default
 `<worktree>-s<slot>-<list or all>-<utc stamp>-<pid>`; it never collides with a build slot's folders (`census-N` is not written any more). The 120 MB precompiled header of a run is deleted when it ends.
 The tests prove: lock held at the moment of both uploads; a run killed in the middle of its census leaves the slot locked until that census ends (the next run uploads only after it); order lock, upload, upload, census start, census end; two runs on one slot do not overlap and each summary names its OWN tree;
 two different slots do run at the same time; a passed name is used and a bad name is refused; `files 0` fails; a census that exits nonzero, or writes no summary, is a failed run
@@ -145,7 +145,7 @@ ForeverCore `q->RewardItemId`, `RewardItemCount`, `RewardChoiceItemId` (`std::ar
 | slice 3 | same with SLICE3.txt | `files 170  compile clean 170  with errors 0  error places 0 (in 0 files)  includes of a header ForeverCore does not have 0` (`wide3-slice3`) |
 | slice 2 | same with SLICE2.txt | `files 160  compile clean 160  with errors 0  error places 0 (in 0 files)  includes of a header ForeverCore does not have 0` (`wide3-slice2`) |
 | slice 1 | same with SLICE1.txt | `files 133  compile clean 133  with errors 0  error places 0 (in 0 files)  includes of a header ForeverCore does not have 0` (`wide3-slice1`) |
-| ForeverCore module, slice option OFF | `ssh yulon-ubuntu2 'FOREVER_SLOT= ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0`, `TOTAL_SECONDS=6` (`module sync: 307 changed/new/deleted files`, none of them recompiled: this option does not build the legacy brain files the pass edited, the census is their compile check) |
+| ForeverCore module, slice option OFF | `ssh <build-host> 'FOREVER_SLOT= ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0`, `TOTAL_SECONDS=6` (`module sync: 307 changed/new/deleted files`, none of them recompiled: this option does not build the legacy brain files the pass edited, the census is their compile check) |
 | wiring tests that name a changed file | `ls tools/test_*wiring*.py \| xargs -P 8` (all 187 re-run on the final commit, stricter than the 41 found by file base name) | all 187 pass; one re-pinned: `test_bot_area_trigger_wiring.py` `sScriptMgr.` -> `ScriptMgrW3().` in the same five expressions (nothing weakened) |
 | Turtle build | `vm-build ~/wt-wide3 --wait` | `MAKE_RC=0` at `sha=96ddb8506`, 220 module files changed, `COMPILE_SECONDS=35  TOTAL_SECONDS=40`, job rc=0 |
 | rewrite check (all five families) | `forever/tools/rewrite_wide_pass3.py --family <f> --check` (guidstring and quest with `--errors` from the run-1 `errors.tsv`) | 0 rewrites: every site of every family is in the tree |

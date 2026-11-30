@@ -1557,7 +1557,7 @@ void TravelTarget::CheckStatus()
             ? tbhost::travel::GatherArrived(wPosition->GetMapId() == bot->GetMapId(),
                   wPosition->GetMapId() == bot->GetMapId() ? wPosition->distance(WorldPosition(bot)) : 0.0f,
                   tDestination->GetRadiusMin())
-            : tDestination->IsIn(bot);
+            : tDestination->IsIn(bot, 0);   // the default argument made explicit (dev, #525)
 
         if (HasArrived)
         {

@@ -118,7 +118,7 @@ assert.strictEqual(replayed.mobs[0].name, "Onyxian Warder");
 assert.strictEqual(replayed.mobs_map, 249);
 assert.strictEqual(replayed.objects.length, 0, "the replay draws no objects");
 assert.strictEqual(replayed.orders.length, 0, "and no orders");
-assert.strictEqual(replayed.commander, "Glacienne", "the live binding's own fields survive");
+assert.strictEqual(replayed.commander, "Auralyn", "the live binding's own fields survive");
 
 // ---- floors: two floor pictures, points on two z levels; the shown floor's points only --------------------------------------
 const slots = [

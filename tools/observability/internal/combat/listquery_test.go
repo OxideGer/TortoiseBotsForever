@@ -43,7 +43,7 @@ func mustQ(t *testing.T, raw string) ListQuery {
 }
 
 func TestListQueryAbsentIsUnchanged(t *testing.T) {
-	q := mustQ(t, "commander=Glacienne")
+	q := mustQ(t, "commander=Auralyn")
 	if q.Active() {
 		t.Fatal("no params must not be active")
 	}

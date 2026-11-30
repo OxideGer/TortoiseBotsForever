@@ -124,8 +124,10 @@ Logger.tortoisebots = 3,Console Server
 #    AiPlayerbot.PerfSlowStepMs
 #        Description: One bot update step, or one piece of work inside it, longer than this writes one BOTSLOW line:
 #                     the bot, its map, the phase, the step (session/login, entry, think, errands, engine, pathfind,
-#                     travel, movement), the action or subsystem name, and that work's milliseconds. At most one line
-#                     per bot per 10 s. 0 = no BOTSLOW lines.
+#                     travel, movement), the action or subsystem name, and that work's milliseconds. Work done inside
+#                     a step is timed as part of it (a path query inside an action), so a quick nested call cannot hide
+#                     a slow action; a step whose pieces each stayed under the threshold writes one line with
+#                     step=total instead. At most one line per bot per 10 s. 0 = no BOTSLOW lines.
 #        Default:     250
 #
 
@@ -410,14 +412,28 @@ TortoiseBots.Dashboard.Behaviour = 1
 
 #
 #    TortoiseBots.World.Professions
-#        Description: Allow free bots (`free`) to gather herb/ore nodes within 150 yd in the current zone. With it on,
-#                     a free bot of level 10+ with Mining or Herbalism (and room to skill up) may also travel to a
-#                     node up to 2500 yd away. The node trips need a restart to turn on (the node list is built
-#                     at start); turning the key off stops them on reload.
+#        Description: Every bot's automatic gathering: a herb or ore node it passes (or, for a bot
+#                     under a player, one near that player) goes onto its loot list and is harvested
+#                     with its own skill and tool. Only nodes inside the gathering distance, never
+#                     through a hostile pack, and never a trip planned for a node. Off, no bot picks
+#                     a node up on its own; an ordered gather still works.
+#        Default:     1
+#
+
+TortoiseBots.World.Professions = 1
+
+#
+#    TortoiseBots.World.GatherTrips
+#        Description: Herb and ore trips (#302): a free bot of level 10+ with Mining or Herbalism (below its
+#                     rank's maximum, with its tool) travels to a node up to 2500 yd away and gathers it there
+#                     like any node it passes. Needs TortoiseBots.World.Professions = 1. Turning it on needs a
+#                     restart: the node list and every node's area are read at start (about 2.5 s for the two
+#                     continents); turning it off stops the trips on reload. Each decision is logged as a
+#                     "[W7] gather-need" line.
 #        Default:     0
 #
 
-TortoiseBots.World.Professions = 0
+TortoiseBots.World.GatherTrips = 0
 
 #
 #    TortoiseBots.World.Fishing

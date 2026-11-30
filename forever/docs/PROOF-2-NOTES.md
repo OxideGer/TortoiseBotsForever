@@ -1,6 +1,6 @@
 # PROOF-2-NOTES: RFC step 14 is one planned pull (spec proof-2)
 
-Source: `~/TortoiseBots-audit/notes/milestone-proof-rfc-2026-11-22.md` problem 2. Branch `fix/proof-rfc-step14` off
+Source: `notes/milestone-proof-rfc-2026-11-22.md` problem 2. Branch `fix/proof-rfc-step14` off
 `tbf/run/wc-r9` merged with `tbf/dev` (the same base as proof-1: the healer gate is on run/wc-r9). Plan data on
 forever-agent `data/rfc-proof-2` (commits 9ca1e5bc, the merge, and the export pins).
 

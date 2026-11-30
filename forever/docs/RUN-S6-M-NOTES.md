@@ -43,7 +43,7 @@ Final commit (after the M6-1 fix): option ON `CMAKE_RC=0 MAKE_RC=0` (8 strong `r
 
 # N6: the two gaps the live test found, then the live test again
 
-Brief `~/TortoiseBots-audit/RUN-S6-N-BRIEF.md`; same worktree and slot, one more boot (`~/forever-build/s6m-boot2.log` on the VM, ON binary `s6m-on`, `grep -c 'ASSERT\|ABORT\|Segmentation'` = 0). Times UTC of the VM, 2026-11-19.
+Brief `RUN-S6-N-BRIEF.md`; same worktree and slot, one more boot (`~/forever-build/s6m-boot2.log` on the VM, ON binary `s6m-on`, `grep -c 'ASSERT\|ABORT\|Segmentation'` = 0). Times UTC of the VM, 2026-11-19.
 
 ## D-d merge of `tbf/run/s5-integ` (47a802bba)
 `git merge --no-ff`: no conflict. `CheckPlanOnMap` now returns `std::shared_ptr<PlanCheck const>`: `TbRunFacts.cpp` (`SpawnsOfStep`, `StepMatchedMembers`) holds its own copy for the one call and keeps nothing across ticks; a null result reads as "not known" (`-1` / no spawns). `TbPlanCommands.cpp` was already adapted by N5. Boot line: `Plan unit spawn index: 131 spawns of 12 entries on maps, 7 ms (one pass over the creature data)`. `.tb plan ragefire_chasm check Mtank` in the new boot (instance 2): `matched=95 near=1 missing=7 optional=7 steps=54 steps_ok=54 steps_short=0`, the S5 numbers.

@@ -1,6 +1,6 @@
 # Player commands, round R3: `summon`, `stats`, the run guard on every verb, docs
 
-Spec: `~/TortoiseBots-audit/PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R3 of section 6. Branch
+Spec: `PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R3 of section 6. Branch
 `feat/player-commands-r3` from `tbf/feat/player-commands-r2` (R2 = PR #197, stacked). No pin move; no ForeverCore core change.
 
 ## What the round adds

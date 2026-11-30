@@ -286,7 +286,7 @@ func TestDungeonMobsWireShape(t *testing.T) {
 // The live game server base (feat/dungeon-self-clear, what m910q runs) sends
 // instance ids in DUNGEON_MOBS but not in BOT_BATCH, so the roster run is
 // "43:0" while the mob entry is "43:102". Shortened from
-// ~/TortoiseBots-audit/tests/live-check-1101/udp-capture2.log.
+// the live game server capture of 2026-11-01.
 const liveMobsDatagram = `{"v":9,"session":1792493937,"seq":456,"ts":1792494861,"type":"DUNGEON_MOBS","part":0,"parts":1,"runs":[
  {"map":43,"instance":102,"raid":false,"members":[
    {"guid":713,"id":"713"},{"guid":712,"id":"712"},{"guid":710,"id":"710"},

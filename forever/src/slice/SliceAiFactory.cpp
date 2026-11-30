@@ -75,6 +75,8 @@
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/MovementModePolicy.h"
+#include "runtime/HireLifecycle.h"
 #include "Group.h"
 #include "LFG.h"
 #include "DB2Stores.h"
@@ -86,6 +88,7 @@
 #include <unordered_map>
 #include "SliceHybridPolicy.h"
 #include "SliceSpecPolicy.h"
+#include "playerbot/strategy/generic/OffSpecPolicy.h"
 #include "playerbot/policy/world/FreeKitPolicy.h"
 #include "host/TbRaidConsumables.h"
 #include "SliceMissingKeyGuard.h"
@@ -98,6 +101,10 @@ static_assert(unsigned(TortoiseBots::slice::hybrid::ClassDruid) == unsigned(CLAS
 static_assert(uint8(TortoiseBots::slice::hybrid::RoleTank) == uint8(BOT_ROLE_TANK), "SliceHybridPolicy.h: tank role");
 static_assert(uint8(TortoiseBots::slice::hybrid::RoleHealer) == uint8(BOT_ROLE_HEALER), "SliceHybridPolicy.h: healer role");
 static_assert(uint8(TortoiseBots::slice::hybrid::RoleDps) == uint8(BOT_ROLE_DPS), "SliceHybridPolicy.h: dps role");
+static_assert(unsigned(ai::ClassPaladin) == unsigned(CLASS_PALADIN), "OffSpecPolicy.h: paladin id");
+static_assert(unsigned(ai::ClassPriest) == unsigned(CLASS_PRIEST), "OffSpecPolicy.h: priest id");
+static_assert(unsigned(ai::ClassShaman) == unsigned(CLASS_SHAMAN), "OffSpecPolicy.h: shaman id");
+static_assert(unsigned(ai::ClassDruid) == unsigned(CLASS_DRUID), "OffSpecPolicy.h: druid id");
 
 AiObjectContext* AiFactory::createAiObjectContext(Player* player, PlayerbotAI* ai)
 {
@@ -411,6 +418,7 @@ void ApplyBattlegroundNonCombatKit(Player* player, PlayerbotAI* const facade, En
     {
         nonCombatEngine->removeStrategy("grind");
         nonCombatEngine->removeStrategy("follow");
+        nonCombatEngine->removeStrategy("wander");
     }
 }
 
@@ -422,6 +430,16 @@ void ApplyResistGearNonCombatKit(Player* player, Engine* nonCombatEngine)
     if (!player || !nonCombatEngine || !ResistGearEnabledCompat())
         return;
     nonCombatEngine->addStrategy("resist gear");
+}
+
+// The off-spec kit TB gives a hybrid beside its spec kit (AiPlayerbot.EnableOffSpecStrategies, on by default): a healer
+// nukes when the group is stable (`offdps`), a damage spec throws an emergency heal (`offheal`). The spec-to-strategy
+// rule is pure in OffSpecPolicy.h; this reads the kit tab and the tank role off the same sources the class kit did.
+void AddDefaultOffSpecStrategy(Player* player, PlayerbotAI* const facade, Engine* combatEngine, int tab)
+{
+    bool const tank = EffectiveRole(player, facade) == static_cast<uint8>(BOT_ROLE_TANK);
+    if (char const* const strategy = ai::DefaultOffSpecStrategy(player->GetClass(), tab, tank, sPlayerbotAIConfig.enableOffSpecStrategies))
+        combatEngine->addStrategy(strategy);
 }
 } // namespace
 
@@ -450,9 +468,15 @@ void AiFactory::AddDefaultCombatStrategies(Player* player, PlayerbotAI* const fa
         case CLASS_PRIEST:
         {
             if (tab == 2)
+            {
                 combatEngine->addStrategies("shadow", "dps assist", "ranged", "flee", "cure", "buff", "cast time", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             else
-                combatEngine->addStrategies(tab == 1 ? "holy" : "discipline", "offdps", "dps assist", "ranged", "flee", "cure", "buff", "cast time", "heal interrupt", "cc", "aoe", "boost", NULL);
+            {
+                combatEngine->addStrategies(tab == 1 ? "holy" : "discipline", "dps assist", "ranged", "flee", "cure", "buff", "cast time", "heal interrupt", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             break;
         }
         case CLASS_DRUID:
@@ -470,11 +494,18 @@ void AiFactory::AddDefaultCombatStrategies(Player* player, PlayerbotAI* const fa
                     return;
                 }
                 combatEngine->addStrategies("dps feral", "dps assist", "close", "behind", "cure", "buff", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
             }
             else if (tab == 0)
+            {
                 combatEngine->addStrategies("balance", "dps assist", "ranged", "flee", "oom melee", "cure", "buff", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             else
+            {
                 combatEngine->addStrategies("restoration", "dps assist", "ranged", "flee", "cure", "buff", "cast time", "heal interrupt", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             break;
         }
         case CLASS_PALADIN:
@@ -485,19 +516,34 @@ void AiFactory::AddDefaultCombatStrategies(Player* player, PlayerbotAI* const fa
                 return;
             }
             if (tab == 2)
+            {
                 combatEngine->addStrategies("retribution", "dps assist", "close", "behind", "cure", "buff", "aura", "blessing", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             else
+            {
                 combatEngine->addStrategies("holy", "dps assist", "ranged", "flee", "cure", "buff", "aura", "blessing", "cast time", "heal interrupt", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             break;
         }
         case CLASS_SHAMAN:
         {
             if (tab == 0)
+            {
                 combatEngine->addStrategies("elemental", "dps assist", "ranged", "flee", "cure", "totems", "buff", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             else if (tab == 1)
+            {
                 combatEngine->addStrategies("enhancement", "dps assist", "close", "behind", "cure", "totems", "buff", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             else
+            {
                 combatEngine->addStrategies("restoration", "dps assist", "ranged", "flee", "cure", "totems", "buff", "cast time", "heal interrupt", "cc", "aoe", "boost", NULL);
+                AddDefaultOffSpecStrategy(player, facade, combatEngine, tab);
+            }
             break;
         }
         case CLASS_MAGE:
@@ -585,59 +631,72 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
     // Commanded bots greet a real player; a free bot gets the strategy from its own kit, and GreetAction gates pool-like
     // bots behind AiPlayerbot.RandomBotGreet.
     nonCombatEngine->addStrategy("emote");
+    // The full factory gives every bot outside a battleground the node sweep too (AiFactory.cpp:1492-1497), on top of the
+    // class kit's own "loot" rows: a herb or ore node the party passes goes on the loot list. TortoiseBots.World.Professions
+    // gates the row, not the kit.
+    nonCombatEngine->addStrategy("gather");
     int const tab = KitSpecTab(player, facade);
+    // A real player's companion and a hire stay close; every other bot drifts
+    // around its master while the owner leaves the key on, and a battleground
+    // keeps plain follow (its guard then strips it from a bot nobody plays).
+    char const* const followStrategy =
+        ai::DefaultFollowIsWander(facade->HasRealPlayerMaster(),
+                                  TortoiseBots::HireLifecycle::Instance().IsHired(player->GetGUID()),
+                                  player->InBattleground(),
+                                  sPlayerbotAIConfig.useWanderAsDefaultFollowStrategy)
+            ? "wander" : "follow";
 
     switch (player->GetClass())
     {
         case CLASS_PRIEST:
-            nonCombatEngine->addStrategies(tab == 2 ? "shadow" : (tab == 1 ? "holy" : "discipline"), "dps assist", "follow", "cure", "buff", "food", "loot", "roll", "default", "boost", NULL);
+            nonCombatEngine->addStrategies(tab == 2 ? "shadow" : (tab == 1 ? "holy" : "discipline"), "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "boost", NULL);
             return;
         case CLASS_DRUID:
         {
             if (player->GetLevel() < 10)
             {
-                nonCombatEngine->addStrategies("leveling", "dps assist", "follow", "cure", "buff", "food", "loot", "roll", "default", "boost", NULL);
+                nonCombatEngine->addStrategies("leveling", "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "boost", NULL);
                 return;
             }
             if (tab == 1)
             {
                 bool const tank = EffectiveRole(player, facade) == static_cast<uint8>(BOT_ROLE_TANK);
-                nonCombatEngine->addStrategies(tank ? "tank feral" : "dps feral", tank ? "tank assist" : "dps assist", "follow", "cure", "buff", "food", "loot", "roll", "default", "boost", "aoe", "cc", NULL);
+                nonCombatEngine->addStrategies(tank ? "tank feral" : "dps feral", tank ? "tank assist" : "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "boost", "aoe", "cc", NULL);
                 return;
             }
-            nonCombatEngine->addStrategies(tab == 0 ? "balance" : "restoration", "dps assist", "follow", "cure", "buff", "food", "loot", "roll", "default", "boost", "aoe", "cc", NULL);
+            nonCombatEngine->addStrategies(tab == 0 ? "balance" : "restoration", "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "boost", "aoe", "cc", NULL);
             return;
         }
         case CLASS_PALADIN:
         {
             if (tab == 1)
-                nonCombatEngine->addStrategies("protection", "tank assist", "follow", "cure", "buff", "food", "loot", "roll", "default", "aura", "blessing", "buff protection pve", "boost", NULL);
+                nonCombatEngine->addStrategies("protection", "tank assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "aura", "blessing", "buff protection pve", "boost", NULL);
             else
-                nonCombatEngine->addStrategies(tab == 2 ? "retribution" : "holy", "dps assist", "follow", "cure", "buff", "food", "loot", "roll", "default", "aura", "blessing", "boost", NULL);
+                nonCombatEngine->addStrategies(tab == 2 ? "retribution" : "holy", "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "aura", "blessing", "boost", NULL);
             return;
         }
         case CLASS_SHAMAN:
-            nonCombatEngine->addStrategies(tab == 0 ? "elemental" : (tab == 1 ? "enhancement" : "restoration"), "dps assist", "follow", "cure", "totems", "buff", "food", "loot", "roll", "default", "boost", "aoe", NULL);
+            nonCombatEngine->addStrategies(tab == 0 ? "elemental" : (tab == 1 ? "enhancement" : "restoration"), "dps assist", followStrategy, "cure", "totems", "buff", "food", "loot", "roll", "default", "boost", "aoe", NULL);
             return;
         case CLASS_MAGE:
-            nonCombatEngine->addStrategies(tab == 0 ? "arcane" : (tab == 2 ? "frost" : "fire"), "dps assist", "follow", "cure", "buff", "food", "loot", "roll", "default", "boost", NULL);
+            nonCombatEngine->addStrategies(tab == 0 ? "arcane" : (tab == 2 ? "frost" : "fire"), "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "boost", NULL);
             return;
         case CLASS_ROGUE:
-            nonCombatEngine->addStrategies(tab == 0 ? "assassination" : (tab == 2 ? "subtlety" : "combat"), "dps assist", "follow", "buff", "food", "loot", "roll", "default", "boost", "stealth", "poisons", NULL);
+            nonCombatEngine->addStrategies(tab == 0 ? "assassination" : (tab == 2 ? "subtlety" : "combat"), "dps assist", followStrategy, "buff", "food", "loot", "roll", "default", "boost", "stealth", "poisons", NULL);
             return;
         case CLASS_HUNTER:
-            nonCombatEngine->addStrategies(tab == 0 ? "beast mastery" : (tab == 2 ? "survival" : "marksmanship"), "dps assist", "aspect", "pet", "buff", "follow", "food", "loot", "roll", "default", "boost", "cc", "aoe", NULL);
+            nonCombatEngine->addStrategies(tab == 0 ? "beast mastery" : (tab == 2 ? "survival" : "marksmanship"), "dps assist", "aspect", "pet", "buff", followStrategy, "food", "loot", "roll", "default", "boost", "cc", "aoe", NULL);
             return;
         case CLASS_WARLOCK:
-            nonCombatEngine->addStrategies(tab == 1 ? "demonology" : (tab == 2 ? "destruction" : "affliction"), "dps assist", "pet", "pet auto", "buff", "follow", "food", "loot", "roll", "default", "boost", NULL);
+            nonCombatEngine->addStrategies(tab == 1 ? "demonology" : (tab == 2 ? "destruction" : "affliction"), "dps assist", "pet", "pet auto", "buff", followStrategy, "food", "loot", "roll", "default", "boost", NULL);
             return;
         case CLASS_WARRIOR:
         default:
         {
             if (tab == 2)
-                nonCombatEngine->addStrategies("protection", "tank assist", "follow", "food", "loot", "roll", "default", "boost", NULL);
+                nonCombatEngine->addStrategies("protection", "tank assist", followStrategy, "food", "loot", "roll", "default", "boost", NULL);
             else
-                nonCombatEngine->addStrategies(tab == 1 ? "fury" : "arms", "dps assist", "follow", "food", "loot", "roll", "default", "boost", NULL);
+                nonCombatEngine->addStrategies(tab == 1 ? "fury" : "arms", "dps assist", followStrategy, "food", "loot", "roll", "default", "boost", NULL);
             return;
         }
     }

@@ -79,6 +79,7 @@ struct Meta
     int64 leadDeadSinceMs = 0;              // 0 = alive, or dead now
     int64 commanderGoneSinceMs = 0;         // 0 = in the world
     bool restored = true;                   // false: a stored row whose party is not back yet
+    bool viewOn = false;                    // the TBM:VIEW perception feed of this binding (never persisted: a new binding is off)
 };
 
 // A release a GroupScript hook asked for. The hook runs while the core is walking the group (and Group::Disband deletes it), so
@@ -1322,6 +1323,8 @@ std::vector<HostCard> Read(int64 nowUnix, uint32 nowMs)
         v.commanderGuid = c.commander;
         v.commanderName = NameOf(commanderGuid);
         v.commanderOnline = commander != nullptr;
+        if (auto const meta = s.metas.find(commanderGuid); meta != s.metas.end())
+            v.viewOn = meta->second.viewOn;
         if (commander)
         {
             v.commanderPlaced = true;
@@ -1695,6 +1698,27 @@ bool BindingKindOf(ObjectGuid commander, RemoteCommander::BindingKind& kind)
     return true;
 }
 
+bool SetCommanderView(ObjectGuid commander, bool on)
+{
+    if (commander.IsEmpty())
+        return false;
+    State& s = Get();
+    auto const it = s.metas.find(commander);
+    if (it == s.metas.end() || !it->second.restored)
+        return false;
+    it->second.viewOn = on;
+    return true;
+}
+
+std::vector<ObjectGuid> ViewCommanders()
+{
+    std::vector<ObjectGuid> out;
+    for (auto const& [commander, meta] : Get().metas)
+        if (meta.viewOn && meta.restored)
+            out.push_back(commander);
+    return out;
+}
+
 std::vector<P::CardView> StandingCards()
 {
     State& s = Get();
@@ -1913,6 +1937,8 @@ void NoteOrder(std::vector<std::pair<Player*, std::string>> const&, std::string 
 void NoteRunOrder(ObjectGuid, std::string const&, bool, std::string const&, std::string const&) {}
 bool ResolveBinding(ObjectGuid, ObjectGuid&, std::vector<ObjectGuid>&) { return false; }
 bool BindingKindOf(ObjectGuid, RemoteCommander::BindingKind&) { return false; }
+bool SetCommanderView(ObjectGuid, bool) { return false; }
+std::vector<ObjectGuid> ViewCommanders() { return {}; }
 bool BindingBusy(ObjectGuid) { return false; }
 ReleaseResult ReleasePlayerBinding(ObjectGuid, ReleasedBinding&) { return ReleaseResult::NotBound; }
 void NoteGroupAdd(Group*, ObjectGuid) {}

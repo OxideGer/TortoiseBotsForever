@@ -1,7 +1,7 @@
 # Wailing Caverns: the self-led run, its facts, steps, pulls and the Naralex event
 
 Branch `run/wc` (worktree `~/wt-run-wc`), core pin d02645dd21, **zero core changes**. Spec: the brief
-`~/TortoiseBots-audit/briefs-deepseek/RUN-WC.txt`; the RFC work this follows is `RUN-S5-FACTS-RFC.md`, `RUN-S6-F-NOTES.md`,
+`briefs-deepseek/RUN-WC.txt`; the RFC work this follows is `RUN-S5-FACTS-RFC.md`, `RUN-S6-F-NOTES.md`,
 `RUN-S6-C-NOTES.md`, `RUN-S6-O-NOTES.md` and `SLICE9-DOORS-NOTES.md`.
 
 ## 1. Which bosses the run needs (decided from the data, not from a list)
@@ -271,7 +271,7 @@ the previous binary put back, the new plan SQL removed from `sqlsrc` (0 files le
 (no `forever-world2` container). The five test characters (`Mwctank`, `Mwcpri`, `Mwcdps`, `Mwcmag`, `Mwcrog`) and their
 gear went back with the dump.
 
-**Slots:** builds in this round go only through `~/forever-build/slot-sync-build.sh 4` on yulon-ubuntu2 (the brief's
+**Slots:** builds in this round go only through `~/forever-build/slot-sync-build.sh 4` on <build-host> (the brief's
 slot lock); no build ran outside it.
 
 ## 8. The live run of 2026-11-21 (run 3, code 3b5b41f76) and the deaths
@@ -322,7 +322,7 @@ member that was re-logged (a re-login loses its commander) before resuming.
 
 ## 9. The fix round after live run 2 (2026-11-21)
 
-Evidence: `~/TortoiseBots-audit/notes/live-wc-run2-2026-11-21.md` (run 2, code 366a4a420, core d02645dd21) and run 1's
+Evidence: `notes/live-wc-run2-2026-11-21.md` (run 2, code 366a4a420, core d02645dd21) and run 1's
 `live-wc-2026-11-21.md`. Branch `run/wc`, zero core changes, no live run in this round (the lead queues run 3).
 
 ### 9.1 The run's own moves wade the leg's wet area (the run-2 pause)
@@ -418,7 +418,7 @@ Two probes on the server's own ForeverCore v16 mmaps (`~/wcprobe-mmaps`, the sam
 
 ## 10. The fix round after live run 3 (2026-11-21, code 6c7434317, core d02645dd21)
 
-Evidence: `~/TortoiseBots-audit/notes/live-wc-run3-2026-11-21.md` (live run 3; 52 of 302 steps, 38 of 87 pulls,
+Evidence: `notes/live-wc-run3-2026-11-21.md` (live run 3; 52 of 302 steps, 38 of 87 pulls,
 15 deaths, 0 wipes, 2 pauses, Kresh dead). Branch `run/wc` first merged `tbf/main` (#97, #99, #100, #101; both sides
 kept), zero core changes, no live run in this round. Section 9 is the earlier round's history; the function it names
 (`LegWetAreaAt`) is now `PlanWetAreaAt`.
@@ -485,7 +485,7 @@ in the evidence to attribute, and adding a guess would move the plan on no data.
 
 ## 11. The fix round after live run 4 (2026-11-21, core d02645dd21)
 
-Evidence: `~/TortoiseBots-audit/notes/live-wc-run4-2026-11-21.md` (live run 4; furthest step 60 of 302, 43 of 87 pulls,
+Evidence: `notes/live-wc-run4-2026-11-21.md` (live run 4; furthest step 60 of 302, 43 of 87 pulls,
 bosses Kresh 3653 and Cobrahn 3669 dead, 31 deaths, 2 wipes, 1 pause + 1 re-pause). Branch `run/wc` first merged
 `tbf/main` (both sides kept), zero core changes, no live run in this round.
 
@@ -566,7 +566,7 @@ Open questions (for the next live run's log):
 
 | gate | exact line |
 |---|---|
-| module ON, slot 4: `tar -C ~/wt-run-wc --exclude=.git -cf - . \| ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 4 tortoisebots -DTORTOISEBOTS_SLICE1=ON"` | `combined build: slot 4 key core-9b88bd2d6584-opt-85c8cb4e` / `build token 1 of 3 (slot 4)` / `module sync: 28 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=82` |
+| module ON, slot 4: `tar -C ~/wt-run-wc --exclude=.git -cf - . \| ssh <build-host> "~/forever-build/slot-sync-build.sh 4 tortoisebots -DTORTOISEBOTS_SLICE1=ON"` | `combined build: slot 4 key core-9b88bd2d6584-opt-85c8cb4e` / `build token 1 of 3 (slot 4)` / `module sync: 28 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=82` |
 | module OFF, slot 5: `... slot-sync-build.sh 5 tortoisebots` | `combined build: slot 5 key core-9b88bd2d6584-opt-78bf025f` / `build token 1 of 3 (slot 5)` / `module sync: 475 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=14` |
 | worldserver link, slot 7: `... slot-sync-build.sh 7 worldserver -DTORTOISEBOTS_SLICE1=ON` | `combined build: slot 7 key core-9b88bd2d6584-opt-85c8cb4e` / `build token 1 of 3 (slot 7)` / `module sync: 1 changed/new/deleted files` (the shared key tree already held the module from slot 4) / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=10`; `make.log`: `[2/2] Linking CXX executable bin/Release/bin/worldserver`, 0 `error:`/`FAILED:` (74,904,128-byte binary) |
 | `test_run_orders` (VM, slot 4 tree) | `RESULT: PASS (270 checks)` |
@@ -581,7 +581,7 @@ Disk before the gates: `/mnt/tb` 59G, 11G available (81% used); `/mnt/forever` 7
 
 ### 11.4 Review round on run 4 (2026-11-21, cold review `claude-wc-live4`)
 
-The cold review of 11.1-11.3 (`~/TortoiseBots-audit/reviews/claude-wc-live4.md`) gave FIX FIRST: two mediums, two lows.
+The cold review of 11.1-11.3 (`reviews/claude-wc-live4.md`) gave FIX FIRST: two mediums, two lows.
 
 * Finding 1 (the "RFC unchanged" claim): the origin gate stays the permission for every dungeon run (Ragefire Chasm and
   Deadmines included); shallow water below the swim depth is normal for a bot in any dungeon. The notes and comments now
@@ -619,7 +619,7 @@ tree under the same lock. The `ssh` exit 1 after each build is `build.sh`'s last
 
 ## 12. The fix round after live run 5 (2026-11-21)
 
-Evidence: `~/TortoiseBots-audit/notes/live-wc-run5-2026-11-21.md` and, on the test box, `~/wc5-events.txt` and
+Evidence: `notes/live-wc-run5-2026-11-21.md` and, on the test box, `~/wc5-events.txt` and
 `~/forever-run/dumps/wc5-world.out` (both read this round; no live run). The run got to leg 7 `pythas_b` step 78
 (56 of 87 pulls, Kresh and Cobrahn dead) and was stopped by the wall: the Druid of the Fang (3840) packs at leg 7
 (12 deaths and a wipe at step 75, 11 at step 78), with three pauses, all in the dead-lead family.
@@ -708,7 +708,7 @@ Disk before the gates (build VM): `/mnt/tb` 9.3G available (84% used), `/mnt/for
 
 | gate | exact line |
 |---|---|
-| module ON, slot 4: `tar -C ~/wt-run-wc --exclude=.git -cf - . \| ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 4 tortoisebots -DTORTOISEBOTS_SLICE1=ON"` | `combined build: slot 4 key core-9b88bd2d6584-opt-85c8cb4e` / `build token 1 of 3 (slot 4)` / `module sync: 382 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=890`; on the final head: `module sync: 1 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=5` |
+| module ON, slot 4: `tar -C ~/wt-run-wc --exclude=.git -cf - . \| ssh <build-host> "~/forever-build/slot-sync-build.sh 4 tortoisebots -DTORTOISEBOTS_SLICE1=ON"` | `combined build: slot 4 key core-9b88bd2d6584-opt-85c8cb4e` / `build token 1 of 3 (slot 4)` / `module sync: 382 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=890`; on the final head: `module sync: 1 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=5` |
 | module OFF, slot 6: `... slot-sync-build.sh 6 tortoisebots` | `combined build: slot 6 key core-9b88bd2d6584-opt-78bf025f` / `build token 1 of 3 (slot 6)` / `module sync: 388 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=27`; on the final head: `module sync: 1` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=3` |
 | worldserver link, slot 7: `... slot-sync-build.sh 7 worldserver -DTORTOISEBOTS_SLICE1=ON` | `combined build: slot 7 key core-9b88bd2d6584-opt-85c8cb4e` / `build token 1 of 3 (slot 7)` / `module sync: 0 changed/new/deleted files` / `CMAKE_RC=0` / `MAKE_RC=0` / `TOTAL_SECONDS=8`; `build-7/make.log`: `[2/2] Linking CXX executable bin/Release/bin/worldserver` (75,065,704 bytes) |
 | `test_run_orders` | `RESULT: PASS (272 checks)` |

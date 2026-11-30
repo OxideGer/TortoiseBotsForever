@@ -111,6 +111,15 @@ inline uint64_t WireId(uint32_t guidType, uint64_t counter)
     return (uint64_t(guidType & 0x3F) << 40) | (counter & 0xFFFFFFFFFFULL);
 }
 
+// The type and counter a wire id carries (the way back, so an order can name the unit a frame showed). False for an id no unit wears: the null
+// type, or counter 0.
+inline bool ParseWireId(uint64_t id, uint32_t& guidType, uint64_t& counter)
+{
+    guidType = uint32_t((id >> 40) & 0x3F);
+    counter = id & 0xFFFFFFFFFFULL;
+    return guidType != 0 && counter != 0;
+}
+
 // The hostiles of one binding: the nearest `cap` of what a bounded visit met, and every boss. The visit offers candidates until the bound is
 // reached (`Exhausted`); the others are kept in a bounded max-heap (the farthest kept row sits on top and is replaced by a nearer one: no
 // allocation per candidate, no sort of everything), the bosses in their own heap of `cap`. A boss the visit did not reach (beyond the bound, or in a

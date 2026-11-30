@@ -46,7 +46,7 @@ Only 2 files were affected on the surface (the two that family 1 had just made c
 Helper: none (names). Both cores' enumerators are read by `w2_names.py` and every row is checked, then written as a `#define` in the
 generated block of `TbCompat_W2.h` (the Turtle file needs nothing: the Turtle core has the names).
 
-* `TEXTEMOTE_*`: Turtle `enum TextEmotes` (`SharedDefines.h:394`, ~/playerbots-references/penqle-tortoise-wow-modsys/src/game) against
+* `TEXTEMOTE_*`: Turtle `enum TextEmotes` (`SharedDefines.h:394`, the `tortoise-wow` core) against
   ForeverCore `enum TextEmotes` (`src/server/game/Miscellaneous/SharedDefines.h:3299`). A name is mapped only when ForeverCore has the same
   name with `TEXT_EMOTE_` AND the same number: 171 of 172 rows qualify (every number identical; the generated block prints
   `T:<line> F:<line>` per row). 167 are defined here; `TEXTEMOTE_CHEER` (`TbCompat_I2.h:15`), `TEXTEMOTE_NOD`, `_NO`, `_OPENFIRE`
@@ -210,7 +210,7 @@ Places: `TravelMgr.cpp:2137,2609` (2 lines, 10 reads), `RpgSubActions.cpp:96` (1
 | slice 3 | same with SLICE3.txt | `files 170  compile clean 170  with errors 0  error places 0` |
 | slice 2 | same with SLICE2.txt | `files 160  compile clean 160  with errors 0  error places 0` |
 | slice 1 | same with SLICE1.txt | `files 133  compile clean 133  with errors 0  error places 0` |
-| ForeverCore module, slice option OFF | `ssh yulon-ubuntu2 'FOREVER_SLOT=2 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` (3 s: the default module build does not compile the files of this pass; the census is the compile check for them) |
+| ForeverCore module, slice option OFF | `ssh <build-host> 'FOREVER_SLOT=2 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` (3 s: the default module build does not compile the files of this pass; the census is the compile check for them) |
 | Turtle build | `vm-build ~/wt-wide2 --wait` | `COMPILE_SECONDS=395 CMAKE_RC=0 MAKE_RC=0`, `QUEUE_RC=0`, rc=0 (module-tree-hash cdfebf8f7d8bee1a, tip 0da0254a8) |
 | Turtle tests | `vm-test tb ~/wt-wide2` | `RESULT: PASS  kind=tb wt=wt-wide2 sha=0da0254a8`, rc=0, `vm_duration=1201s` |
 | helper files | `git diff --stat port/forever HEAD -- forever/src/compat 'ai/cmangos-compat*'` | only `ai/cmangos-compat-w2.h` (+27) and `forever/src/compat/TbCompat_W2.h` (+401); `forever/src/slice` empty |

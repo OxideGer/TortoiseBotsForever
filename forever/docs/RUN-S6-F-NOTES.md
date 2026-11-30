@@ -1,7 +1,7 @@
 # Slice S6, package F6 (facts): the run leader's view of the world on ForeverCore
 
 Branch `run/f6` (worktree `~/wt-run-f6`), build slot 3 (`FOREVER_SLOT=3`), on slice 4's host half + S5's host half (H5) + S5's loader (P5), merged; slice 4's final fixes (`tbf/port/forever` 55dff9543) are merged in. Core read only at the pin 6517af05 (zero core changes). No server was started and no SQL was applied: the proof is the two builds, the census, the generator checks and a standalone test that runs the Turtle decision header over the whole Ragefire Chasm plan on a scripted world.
-Spec: `~/TortoiseBots-audit/FOREVER-RUN-S5S6-SPEC.md` section 5 (facts responsibilities) and F6's row of the rounds table; the measured field list is `RUN-S5-FACTS-RFC.md`; the host rules are `SLICE4-COMMON.md` C1-C5. Not in this package: O6 (orders, verbs), C6 (tick, `.tb run`, events).
+Spec: `FOREVER-RUN-S5S6-SPEC.md` section 5 (facts responsibilities) and F6's row of the rounds table; the measured field list is `RUN-S5-FACTS-RFC.md`; the host rules are `SLICE4-COMMON.md` C1-C5. Not in this package: O6 (orders, verbs), C6 (tick, `.tb run`, events).
 
 ## 1. Files
 
@@ -87,7 +87,7 @@ It loads the exported 84-step plan, runs the real `DungeonRun::Tick` with Facts 
 * No live proof (no server in this package): every core call is compiled (option ON worldserver), not run. First things to watch live: `FactsReport` costs, `notKnown`, `listsCut`, and the first read of each "skipped" field in a real run (the RFC's advice of a page-protection debug switch was not built).
 * `bossState` cross-check with `InstanceScript::GetBossState` (spec 5.3, U5): not read; the boss is the creature (alive, dead, or respawn time pending) and the S5 unit rows. The boss index -> entry map of the classic script is private (U5).
 * No navmesh feet probe for `leadOffFloor`: `leadFloorZ` is the map height read; `leadOffFloor` also needs `isMmapLoaded`, else it stays false (T: "a map without the mesh cannot judge").
-* `members[].actedMs`: no cast/swing counters exist on ForeverCore, so a bot casting or meleeing now reads "acted now" and any other reads "none": approximation, named "members.actedMs(exact)" in `FactsReport::notKnown`.
+* `members[].actedMs`: a per-member participation clock (runtime/MemberParticipationPolicy.h) reads a current non-melee cast, the melee attack state and a ranged shot that executed since the previous read (the count from the core's spell-cast hook, runtime/RangedShotLedger.h). A repeating Auto Shot or wand is not progress by itself: its auto-repeat spell stays set between shots and while every shot fails. A cast or swing that starts and ends between two reads is still missed (no cast/swing counters exist on ForeverCore), so `FactsReport::notKnown` keeps "members.actedMs(exact)".
 * `formOf` (a script changing a creature's entry) is always 0: ForeverCore keeps no such record (Thekal-type bosses are not in Ragefire Chasm).
 * Threat-list holders are not read into a member's `engaged` list (T read `HostileRefManager`); attackers and victims are.
 * A pull step whose unit rows matched no member is not skipped by the facts: `StepMatchedMembers` tells C6 (-1 unknown, 0 none), which skips it as "not cleared" (spec 5.3).
