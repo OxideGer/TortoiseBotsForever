@@ -48,6 +48,19 @@ The scheduler logs in one bot per second at most, alternates factions and takes 
 With `TortoiseBots.Pool.CensusComposition = 1` (the default) new characters follow what real WoW Forever players run (aotc.gg, read 2026-11-24): the class by its share of its faction, the race within the faction and only where ForeverCore can make the pair, and the gender by the class's female share. The faction still alternates, so the pool stays 50/50 Alliance and Horde. The two Skyborne races (95 High Order, 96 Windshaper) are part of the mix. At `0` the pool uses the balanced vanilla sequence it had before. With `TortoiseBots.Pool.CensusSpec = 1` (the default) a pool bot's spec tree is rolled with the live spec shares of its class; `0` keeps the pool's own roll, and a commanded bot always gets the spec its role needs. The Server tab of the [dashboard]…
 Pool lineages (on by default) keep the bands below the cap stocked. Once a minute, when those bands hold fewer characters than `AiPlayerbot.LineageLowBandReserve` times their online target, the level 60 whose line is smallest rolls a level 1 alt on a new pool account: the class the line does not have yet, in the parent's faction, at most `AiPlayerbot.LineagePerHour` alts an hour and never past `AiPlayerbot.LineagePoolCeiling` times the online target. The alt is a normal pool character from then on (the level ladder raises it in its turn); nothing is ever deleted, and a pool reset is the only thing that clears the lineage history. The lineage intent is stored on the pool character claim before the character is made, so a crash in between is finished at the next start. With `AiPlayerbot.LineageJoinParentGuild` an alt joins its parent's guild at creation, and only when every member of that guild is a pool character: a real player's guild is never joined unasked, and a guild at `AiPlayerbot.GuildMaxBotLimit` members takes no more. The Server tab's POOL · LINEAGES panel and each character's profile page show the lines; `.tb pool status` carries one lineage line.
 
+## Pool health
+
+Two sweeps keep a large pool useful, and one small store remembers what the bot actions must not forget between searches.
+
+| Setting | Default | What it does |
+| :--- | :---: | :--- |
+| `AiPlayerbot.RandomBotStallRelogMinutes` | `45` | A free pool bot below level 60 that earns no experience for this long is logged out and requeued. Battlegrounds, a bot bound to a master, a player's guild bot and a bot on an unfinished guild order are busy, not stalled. `0` turns it off. |
+| `AiPlayerbot.MinRandomBotRandomizeTime` / `MaxRandomBotRandomizeTime` | `21600` / `86400` | The unseeded-gear backstop's window: each online free pool bot is checked once per rolled interval in this range (seconds), and a level-5+ bot with zero played time and no `seeded` mark gets its one-time kit then. `0` / `0` turns it off. |
+| `AiPlayerbot.PinnedBots` | *(empty)* | Comma-separated character names the quest-travel diagnostics log for. It does not keep a bot online; the pool schedule still owns logins and logouts. |
+| `AiPlayerbot.MaxRandomBotsPriceChangeInterval` | `172800` | How long a bot keeps its rolled buy/sell price multipliers (seconds). |
+
+The per-bot values behind the gear `seeded` mark, the quest-giver stall back-off, the auto hand-in retry counts, the always-online flag, the buy/sell price multipliers and the repeat-trade discount live in memory and reset with the world process. Only the gear gate has a persisted partner (`characters.totaltime`), so a restart never re-seeds a bot that has played.
+
 ## Day rhythm
 
 `AiPlayerbot.WorldDayRhythm = 1` makes the pool's population follow the server's local time and lets a departing bot walk out of sight instead of disappearing. Off by default; with `0` every pass plans exactly what it planned before. The keys keep the `AiPlayerbot.` names the issue asked for although they live in `tortoisebots.conf.dist` with the other pool keys.
@@ -374,11 +387,8 @@ The generated [key census](../config-keys.md) lists every advertised key and whe
 | `AiPlayerbot.RandomBotAutoCreate` | Pool characters are made by `.tb pool create` and the pool's refill. |
 | `AiPlayerbot.RandomBotPoolReset` | The reset is `TortoiseBots.Pool.Reset`, read only at world startup. |
 | `AiPlayerbot.RandomBotAccountPrefix` | The pool creates its own accounts (the `TBPOOL<nnnn>` pattern). |
-| `AiPlayerbot.PinnedBots` | No rotation table reads it. |
 | `AiPlayerbot.RandomBotTimedLogout` | Nothing acts on it; the pool's session lengths decide logouts. |
 | `AiPlayerbot.MaxRandomBotInWorldTime` | See `RandomBotTimedLogout`. |
-| `AiPlayerbot.MinRandomBotRandomizeTime` / `MaxRandomBotRandomizeTime` | There is no unseeded-gear backstop sweep. |
-| `AiPlayerbot.RandomBotStallRelogMinutes` | There is no experience-stall relog. |
 | `AiPlayerbot.RandomBotMaxLevel` | The gear tables are capped by `RandomGearMaxLevel`. |
 | `AiPlayerbot.minEnchantingBotLevel` | Gear enchanting comes from the profession upkeep (`TortoiseBots.World.EnchantGear`), not from a seed roll. |
 | `AiPlayerbot.EnableRandomTeleports` | New pool characters are not scattered; they start at their race's start position. |
