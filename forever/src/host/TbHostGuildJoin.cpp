@@ -9,6 +9,7 @@
 #include "host/TbHostGuildRequestPure.h"
 #include "host/TbText.h"
 #include "TbBotMgr.h"
+#include "playerbot/PlayerbotAIConfig.h"
 
 #include "CharacterCache.h"
 #include "CellImpl.h"

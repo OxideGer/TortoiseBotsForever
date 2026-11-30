@@ -45,8 +45,11 @@
 #include "playerbot/strategy/actions/GenericSpellActions.h"
 #include "playerbot/strategy/actions/GiveItemAction.h"
 #include "playerbot/strategy/actions/GreetAction.h"
+#include "playerbot/strategy/actions/GuildCreateActions.h"
+#include "playerbot/strategy/actions/GuildManagementActions.h"
 #include "playerbot/strategy/actions/HelpAction.h"
 #include "playerbot/strategy/actions/ImbueAction.h"
+#include "playerbot/strategy/actions/InviteToGroupAction.h"
 #include "playerbot/strategy/actions/KeepItemAction.h"
 #include "playerbot/strategy/actions/LeaveGroupAction.h"
 #include "playerbot/strategy/actions/ListQuestsActions.h"
@@ -127,7 +130,9 @@
 #include "playerbot/strategy/generic/FocusTargetStrategy.h"
 #include "playerbot/strategy/generic/FollowMasterStrategy.h"
 #include "playerbot/strategy/generic/GrindingStrategy.h"
+#include "playerbot/strategy/generic/GroupStrategy.h"
 #include "playerbot/strategy/generic/GuardStrategy.h"
+#include "playerbot/strategy/generic/GuildStrategy.h"
 #include "playerbot/strategy/generic/KiteStrategy.h"
 #include "playerbot/strategy/generic/LootNonCombatStrategy.h"
 #include "playerbot/strategy/generic/MaintenanceStrategy.h"
@@ -165,6 +170,7 @@
 #include "playerbot/strategy/triggers/CureTriggers.h"
 #include "playerbot/strategy/triggers/DungeonTriggers.h"
 #include "playerbot/strategy/triggers/GenericTriggers.h"
+#include "playerbot/strategy/triggers/GuildTriggers.h"
 #include "playerbot/strategy/triggers/HealthTriggers.h"
 #include "playerbot/strategy/triggers/LootTriggers.h"
 #include "playerbot/strategy/triggers/PullTriggers.h"
@@ -280,7 +286,7 @@ namespace ai
 {
 namespace slice
 {
-    // the registry of StrategyContext (91 of its keys)
+    // the registry of StrategyContext (93 of its keys)
     class SliceStrategyContext : public NamedObjectContext<Strategy>
     {
     public:
@@ -377,6 +383,8 @@ namespace slice
             creators["wbuff"] = [](PlayerbotAI* ai) { return new WorldBuffStrategy(ai); };
             creators["nowar"] = [](PlayerbotAI* ai) { return new NoWarStrategy(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnStrategy(ai); };
+            creators["group"] = [](PlayerbotAI* ai) { return new GroupStrategy(ai); };
+            creators["guild"] = [](PlayerbotAI* ai) { return new GuildStrategy(ai); };
         }
     };
 
@@ -420,7 +428,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (176 of its keys)
+    // the registry of ActionContext (181 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -602,6 +610,11 @@ namespace slice
             creators["world buff"] = [](PlayerbotAI* ai) { return new WorldBuffAction(ai); };
             creators["set return position"] = [](PlayerbotAI* ai) { return new SetReturnPositionAction(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnAction(ai); };
+            creators["invite nearby"] = [](PlayerbotAI* ai) { return new InviteNearbyToGroupAction(ai); };
+            creators["invite guild"] = [](PlayerbotAI* ai) { return new InviteGuildToGroupAction(ai); };
+            creators["guild manage nearby"] = [](PlayerbotAI* ai) { return new GuildManageNearbyAction(ai); };
+            creators["buy tabard"] = [](PlayerbotAI* ai) { return new BuyTabardAction(ai); };
+            creators["leave far away"] = [](PlayerbotAI* ai) { return new LeaveFarAwayAction(ai); };
         }
     };
 
@@ -715,7 +728,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (204 of its keys)
+    // the registry of TriggerContext (207 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -925,6 +938,9 @@ namespace slice
             creators["out of react range"] = [](PlayerbotAI* ai) { return new OutOfReactRangeTrigger(ai); };
             creators["at war"] = [](PlayerbotAI* ai) { return new AtWarTrigger(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnTrigger(ai); };
+            creators["seldom"] = [](PlayerbotAI* ai) { return new RandomTrigger(ai, "seldom", 300); };
+            creators["leader is afk"] = [](PlayerbotAI* ai) { return new LeaderIsAfkTrigger(ai); };
+            creators["buy tabard"] = [](PlayerbotAI* ai) { return new BuyTabardTrigger(ai); };
         }
     };
 
@@ -1325,7 +1341,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 104, kActions = 268, kTriggers = 294, kValues = 279;
+    constexpr unsigned kStrategies = 106, kActions = 273, kTriggers = 297, kValues = 279;
 }
 }
 
