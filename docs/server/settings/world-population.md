@@ -59,13 +59,15 @@ The class, spec and role kit is built at login and on every rebuild (`.tb role`,
 | `AiPlayerbot.ReactStrategies` | *(empty)* | Generic reaction list for a non-pool bot. |
 | `AiPlayerbot.DeadStrategies` | *(empty)* | Generic dead list for a non-pool bot. |
 | `AiPlayerbot.RandomBotCombatStrategies` | `+dps assist,-threat` | A free pool bot's combat list. |
-| `AiPlayerbot.RandomBotNonCombatStrategies` | `+grind,+loot,+custom::say,+tfish,+wander,+rpg craft` | A free pool bot's non-combat list. |
+| `AiPlayerbot.RandomBotNonCombatStrategies` | `+grind,+loot,+custom::say,+wander` | A free pool bot's non-combat list. |
 | `AiPlayerbot.RandomBotReactStrategies` | *(empty)* | A free pool bot's reaction list. |
 | `AiPlayerbot.RandomBotDeadStrategies` | *(empty)* | A free pool bot's dead list. |
 | `AiPlayerbot.MinRandomBotChangeStrategyTime` | `1800` | Shortest time, in seconds, a free pool bot keeps a set before the pool lists are re-applied. `0` switches the rotation off. |
 | `AiPlayerbot.MaxRandomBotChangeStrategyTime` | `7200` | Longest time, in seconds; each bot rolls an interval in this range. |
 
 The rotation runs on the pool scheduler once a second: every `Min..MaxRandomBotChangeStrategyTime` seconds (30 minutes to 2 hours by default) the `RandomBot*` lists are re-applied to a free pool bot that is not held by a dungeon crew, not in a real player's party and carries no forced role. A bot that leaves the world starts a whole new interval when it comes back. Player orders survive: the rotation puts back only a `threat` back-off the bot already holds (so `.bot behavior <bot> threat off` stays off), and a tank's `tank assist` is never swapped for `dps assist`.
+
+TB's pool list also carries `tfish` and `rpg craft`. The slice build compiles neither the fishing rows nor the `craft spells` value, so the engine drops both names; the shipped list leaves them out until that port lands, and a list that names them today gets neither activity.
 
 ## Day rhythm
 
