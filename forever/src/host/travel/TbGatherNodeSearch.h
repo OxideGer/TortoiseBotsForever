@@ -25,8 +25,8 @@ namespace travel
 struct GatherSearchResult
 {
     ai::PartitionedTravelList found;                    // the nearest kGatherSpawnsPerEntry passing spawns of each node
-    ai::TravelPointList nearest;                        // the collection's walk: the kGatherCollectPointBudget nearest of
-                                                        // `found`, nearest first (prepared here, not on the bot's thread)
+    ai::TravelPointList nearest;                        // the collection's walk: every spawn of `found`, nearest first
+                                                        // (prepared here, not on the bot's thread; review of a024157fd)
     std::vector<ai::WorldPosition const*> missingArea;  // spawns not judged for want of a kept area key (TbSpawnAreaKeys.h),
                                                         // the kGatherAreaMissMax nearest
 };
@@ -47,6 +47,11 @@ struct GatherSearchMemory
     // skipped before the cut, so each search reaches the next spawns (review of 42152385, TbGatherTripPlan.h
     // RefusalsStillHold). No fixed book: a full one evicted refusals and the same nearest spawns came back.
     std::vector<ai::WorldPosition const*> refused;
+    // The pick's hostile-town refusal (review of a024157fd, medium 1), from a snapshot: the bot's team and faction
+    // template (the check's answer depends on nothing else) and whether it applies (AvoidHostileTowns, masterless).
+    bool avoidHostileTowns = false;
+    Team team = TEAM_OTHER;
+    uint32_t factionTemplateId = 0;
     // The grids (GridCoord ids, sorted) the bot's map had loaded around the bot when it asked (review of 80aa4eb3b): the
     // spawns handed back for an area read are taken from these only, so a loaded spawn is never crowded out by nearer
     // ones in unloaded grids (TbGatherTripPlan.h MissingOnLoadedGrids).

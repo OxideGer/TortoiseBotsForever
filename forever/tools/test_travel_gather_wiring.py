@@ -155,7 +155,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("std::vector<ai::WorldPosition*> const spawns = node->GetPoints();", search)
         # Review of 64145bd1f (high): both location rules read the spawn's kept area key, never the terrain.
         self.assertIn("KeptAreaPosition const at(*spawn, areaKey);", search)
-        self.assertIn("c.levelValid = !c.enemyHomeZone && node->IsPossibleAt(info, &at) &&\n                ai::TravelMgr::IsLocationLevelValid(at, info, purpose);", search)   # review of 2de4d5ef8
+        self.assertIn("c.levelValid = !c.enemyHomeZone && !c.hostileTown && node->IsPossibleAt(info, &at) &&\n                ai::TravelMgr::IsLocationLevelValid(at, info, purpose);", search)   # reviews of 2de4d5ef8, a024157fd
         self.assertIn("if (!KeptAreaKey(spawn, areaKey))", search)
         self.assertIn("missing.emplace_back(c.distance, spawn);", search)
         self.assertIn("if (!sTravelMgr.AreaLevelsFrozen())", search)
@@ -171,9 +171,10 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("for (std::size_t i : PickSpawns(candidates, window))", search)
         self.assertIn("PartitionKeyFor(candidates[i].distance, ai::travelPartitions)", search)
         self.assertIn("result.found[key].emplace_back(dest, spawns[i], candidates[i].distance);", search)
-        # Review of 64145bd1f (medium 3): the worker prepares the collection's bounded, nearest-first walk.
-        self.assertIn("result.nearest = NearestFirst(std::move(walk), kGatherCollectPointBudget, byDistance);", search)
-        self.assertIn("CollectWalkSplit(keptInSight.size(), keptBeyond.size())", search)
+        # Review of 64145bd1f (medium 3): the worker prepares the collection's nearest-first walk; since a024157fd it holds
+        # every kept spawn (no fixed prefix), bounded by the per-node caps of PickSpawns.
+        self.assertIn("result.nearest = NearestFirst(std::move(walk), kept, byDistance);", search)
+        self.assertLess(search.index("std::size_t const kept = walk.size();"), search.index("NearestFirst(std::move(walk), kept"))
         self.assertIn("MissingOnLoadedGrids(std::move(missing), memory.loadedGrids, kGatherAreaMissMax,", search)   # review of 80aa4eb3b
         window = function(HOST, "float GatherRequestWindow(bool masterless)")
         self.assertIn("return masterless ? kGatherRequestWindowYd : 10000.0f;", window)
@@ -195,7 +196,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("bool const nodeSeen = withinSight && GatherNodeStandsAt(ai, uint32(-node->GetEntry()), *position);", collect)
         self.assertIn("bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);", need)
         self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))", need)
-        self.assertIn("constexpr std::size_t kGatherCollectPointBudget = 16;", PLAN)
+        self.assertNotIn("kGatherCollectPointBudget", PLAN)   # no fixed prefix (review of a024157fd)
         self.assertIn("constexpr uint32_t kGatherCollectsPerWindow = 4;", PLAN)
 
     def test_a_chosen_trip_is_judged_on_eligibility_not_the_probe_origin(self):
@@ -327,7 +328,7 @@ class TravelGatherWiring(unittest.TestCase):
         search = function(HOST, "GatherSearchResult GatherNodeSearch(")
         self.assertIn("ai::IsErrandParked(purpose, node->GetEntry(), memory.nowMs, memory.errandParks.data(),", search)
         self.assertLess(search.index("ai::IsErrandParked("), search.index("PickSpawns("))
-        self.assertLess(search.index("ai::IsErrandParked("), search.index("NearestFirst(std::move(walk), kGatherCollectPointBudget"))
+        self.assertLess(search.index("ai::IsErrandParked("), search.index("NearestFirst(std::move(walk), kept"))
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertIn("ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs)", collect)
 
@@ -512,6 +513,31 @@ class TravelGatherWiring(unittest.TestCase):
         keep = function(HOST, "bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& key)")
         self.assertIn("TerrainMgr::Instance().GetAreaId(PhasingHandler::GetEmptyPhaseShift(), mapId, x, y, z);", keep)
         self.assertNotIn("getAreaFlag", fill + keep)
+
+    def test_review_of_a024157fd(self):
+        # Medium 1: the pick's hostile-town check runs in the worker before the per-node cap, from the bot's team and
+        # faction template (the check's answer depends on nothing else) and only where the chooser applies it.
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
+        self.assertIn("memory.avoidHostileTowns = sPlayerbotAIConfig.avoidHostileTowns && !ai->HasRealPlayerMaster();", launch)
+        self.assertIn("memory.team = bot->GetTeam();", launch)
+        search = function(HOST, "GatherSearchResult GatherNodeSearch(")
+        self.assertIn("spawn->IsGuardedHostileTownForFaction(memory.team, memory.factionTemplateId, 60.0f, false);", search)
+        self.assertLess(search.index("c.hostileTown ="), search.index("PickSpawns("))
+        self.assertIn("!c.hostileTown", PLAN)
+        pick = CHOOSER[CHOOSER.index('"Skipping " + destination->GetTitle() + " - enemy home zone"'):]
+        self.assertIn("position->IsGuardedHostileTownFor(bot, 60.0f, false))", pick[:1500])   # the same radius and towns
+        wp = (ROOT / "ai/playerbot/WorldPosition.cpp").read_text()
+        player = function(wp, "bool WorldPosition::isGuardedHostileTownFor(Player const* bot, float radius, bool neutralTowns) const")
+        self.assertIn("return IsGuardedHostileTownForFaction(bot->GetTeam(), botFaction ? botFaction->ID : 0, radius, neutralTowns);", player)
+        faction = function(wp, "bool WorldPosition::IsGuardedHostileTownForFaction(Team team, uint32 factionTemplateId, float radius, bool neutralTowns) const")
+        self.assertNotIn("GetReputationMgr", faction)
+        self.assertNotIn("bot->", faction)   # no live Player read: a snapshot is enough
+        # Medium 2: no fixed prefix in the live check; it walks until the first usable spawn.
+        fp = PLAN[PLAN.index("inline bool FirstLivePass("):]
+        fp = fp[:fp.index("\n}\n")]
+        self.assertIn("for (std::size_t i = 0; i < count; ++i)", fp)
+        self.assertNotIn("std::min(", fp)
 
 
 if __name__ == "__main__":

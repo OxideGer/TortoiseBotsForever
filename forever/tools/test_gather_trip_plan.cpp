@@ -261,14 +261,13 @@ void TestCollectionIsCheapAndBounded()
     CHECK(!T::TakeCollectSlot(w, 1099));
     CHECK(T::TakeCollectSlot(w, 1100));    // a new window
     CHECK(T::TakeCollectSlot(w, 500));     // the clock went back: a new window, never stuck
-    // Stop at the first pass; never look past the budget.
+    // Stop at the first pass; with none, every kept point is looked at (review of a024157fd: no fixed prefix).
     std::size_t asked = 0, looked = 0;
     CHECK(T::FirstLivePass(10, [&](std::size_t i) { ++asked; return i == 2; }, &looked));
     CHECK(asked == 3 && looked == 3);
     asked = 0;
     CHECK(!T::FirstLivePass(100, [&](std::size_t) { ++asked; return false; }, &looked));
-    CHECK(asked == T::kGatherCollectPointBudget && looked == T::kGatherCollectPointBudget);
-    CHECK(T::kGatherCollectPointBudget == 16);
+    CHECK(asked == 100 && looked == 100);
     // The live check.
     CHECK(T::LiveSpawnPasses(false, false, false, false));   // far: the worker's static verdict stands
     CHECK(T::LiveSpawnPasses(false, false, true, true));     // near and seen
@@ -319,12 +318,12 @@ void TestAreaKeysStayOffTheWorker()
 
 void TestTheWorkerPreparesABoundedNearestFirstWalk()
 {
-    // Review of 64145bd1f (medium 3): the bot's thread walks at most kGatherCollectPointBudget points, nearest first.
+    // Review of 64145bd1f (medium 3): the worker prepares the walk, nearest first; since a024157fd it is every kept spawn.
     std::vector<float> d;
     for (int i = 0; i < 40; ++i)
         d.push_back(float((i * 37) % 41) * 10.0f);
-    auto const walk = T::NearestFirst(d, T::kGatherCollectPointBudget, [](float x) { return x; });
-    CHECK(walk.size() == T::kGatherCollectPointBudget);
+    auto const walk = T::NearestFirst(d, d.size(), [](float x) { return x; });
+    CHECK(walk.size() == d.size());
     bool sorted = true;
     for (std::size_t i = 1; i < walk.size(); ++i)
         sorted = sorted && walk[i - 1] <= walk[i];
@@ -368,12 +367,26 @@ void TestRememberedOrUnseenNearSpawnsDoNotHideAFifth()
 
 void TestTheWalkKeepsRoomForSpawnsBeyondSight()
 {
-    // At most half the walk for spawns within sight; a side with fewer leaves its room to the other.
-    CHECK(T::CollectWalkSplit(40, 40) == std::make_pair(std::size_t(8), std::size_t(8)));
-    CHECK(T::CollectWalkSplit(40, 3) == std::make_pair(std::size_t(13), std::size_t(3)));
-    CHECK(T::CollectWalkSplit(2, 40) == std::make_pair(std::size_t(2), std::size_t(14)));
-    CHECK(T::CollectWalkSplit(0, 0) == std::make_pair(std::size_t(0), std::size_t(0)));
-    CHECK(T::CollectWalkSplit(5, 5) == std::make_pair(std::size_t(5), std::size_t(5)));
+    // Review of a024157fd (medium 2): no fixed prefix. 16 depleted spawns in sight, nearer than a 17th that stands: the walk
+    // holds all 17 and the live check passes at the 17th.
+    std::vector<T::SpawnCandidate> c;
+    for (int i = 0; i < 17; ++i)
+    {
+        T::SpawnCandidate x; x.sameMap = true; x.levelValid = true; x.distance = 5.0f + i; x.inSight = true;
+        c.push_back(x);
+    }
+    // Two nodes of the same herb in sight split their spawns, as the worker files them per node: 16 + 1 here.
+    std::vector<T::SpawnCandidate> nodeA(c.begin(), c.begin() + 16), nodeB(c.begin() + 16, c.end());
+    std::vector<float> walk;
+    for (std::size_t i : T::PickSpawns(nodeA, 2500.0f)) walk.push_back(nodeA[i].distance);
+    for (std::size_t i : T::PickSpawns(nodeB, 2500.0f)) walk.push_back(nodeB[i].distance);
+    walk = T::NearestFirst(walk, walk.size(), [](float x) { return x; });
+    CHECK(walk.size() == 17);
+    std::size_t looked = 0;
+    CHECK(T::FirstLivePass(walk.size(), [&](std::size_t i) { return T::LiveSpawnPasses(false, false, true, i == 16); }, &looked));
+    CHECK(looked == 17);
+    // The old 16-point prefix would have answered no.
+    CHECK(!T::FirstLivePass(std::min<std::size_t>(walk.size(), 16), [&](std::size_t i) { return T::LiveSpawnPasses(false, false, true, i == 16); }));
 }
 
 void TestTheStarterNodeFloorFollowsTheSkill()
@@ -440,13 +453,13 @@ void TestParkedNodesDoNotFillTheWalk()
         return T::FirstLivePass(walk.size(), [&](std::size_t i) { return T::LiveSpawnPasses(parked(walk[i]), false, false, false); });
     };
     // Before: the walk is cut first, so the usable node never reaches the collection.
-    CHECK(!collect(T::NearestFirst(kept, T::kGatherCollectPointBudget, byDistance)));
+    CHECK(!collect(T::NearestFirst(kept, 16, byDistance)));   // the walk was cut to 16 points then
     // Now: parked nodes are skipped before the cut.
     std::vector<P> unparked;
     for (P const& p : kept)
         if (!parked(p))
             unparked.push_back(p);
-    auto const walk = T::NearestFirst(unparked, T::kGatherCollectPointBudget, byDistance);
+    auto const walk = T::NearestFirst(unparked, unparked.size(), byDistance);
     CHECK(walk.size() == 1 && walk[0].entry == -2000);
     CHECK(collect(walk));
     // A park that ran out no longer hides its node.
@@ -666,8 +679,8 @@ void TestDepletedSpawnsInSightDoNotHideAStandingOne()
     c.push_back(spawnAt(30.0f));                   // a fifth that stands
     auto kept = T::PickSpawns(c, 2500.0f);
     CHECK(kept.size() == 5 && kept.back() == 4);
-    auto const [takeIn, takeBeyond] = T::CollectWalkSplit(kept.size(), 0);
-    CHECK(takeIn == 5 && takeBeyond == 0);
+    std::size_t const takeIn = kept.size();
+    CHECK(takeIn == 5);
     std::size_t looked = 0;
     bool const found = T::FirstLivePass(takeIn, [&](std::size_t i) { return T::LiveSpawnPasses(false, false, true, kept[i] == 4); }, &looked);
     CHECK(found && looked == 5);
@@ -696,6 +709,22 @@ void TestTheKeptAreaComesFromTheTerrainNotTheCache()
     CHECK(key == 4011);                             // the loaded tile's WMO area
     CHECK(key != spawn.getAreaFlag());
     CHECK(askedMap == 1 && askedX == 10.0f);
+}
+
+void TestHostileTownSpawnsDoNotFillTheKeptPlaces()
+{
+    // Review of a024157fd (medium 1): the 4-beyond-sight cap ran before the pick's hostile-town check, so 4 spawns among
+    // hostile guards hid a usable fifth. The check now runs in the worker, before the cap.
+    std::vector<T::SpawnCandidate> c;
+    for (int i = 0; i < 4; ++i)
+    {
+        T::SpawnCandidate x; x.sameMap = true; x.levelValid = true; x.distance = 300.0f + i; x.hostileTown = true;
+        c.push_back(x);
+    }
+    T::SpawnCandidate fifth; fifth.sameMap = true; fifth.levelValid = true; fifth.distance = 900.0f;
+    c.push_back(fifth);
+    auto const kept = T::PickSpawns(c, 2500.0f);
+    CHECK(kept.size() == 1 && kept[0] == 4);
 }
 
 int main()
@@ -740,6 +769,7 @@ int main()
     TestANodeStandsOnlyAtItsOwnSpawn();
     TestDepletedSpawnsInSightDoNotHideAStandingOne();
     TestTheKeptAreaComesFromTheTerrainNotTheCache();
+    TestHostileTownSpawnsDoNotFillTheKeptPlaces();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

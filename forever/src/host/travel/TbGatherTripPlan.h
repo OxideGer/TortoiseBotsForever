@@ -184,11 +184,10 @@ inline ProbeStep NextProbeStep(bool haveAnswer, long long answerAgeMs, bool pend
 // static: the node's skill, grey and lock rules, and each spawn's own area, outgrown and level gates (through its kept
 // area key, below).
 // The bot's thread only adds what changes from moment to moment and costs nothing: the errand park, the empty-spot
-// memory, and - for a spawn within sight - whether the node is there. Nearest first, stop at the first pass, at most
-// kGatherCollectPointBudget points, and at most kGatherCollectsPerWindow collections per kGatherCollectWindowMs over all
+// memory, and - for a spawn within sight - whether the node is there. Nearest first, stop at the first pass (every kept
+// spawn, review of a024157fd), and at most kGatherCollectsPerWindow collections per kGatherCollectWindowMs over all
 // bots (a collection that does not fit waits for a later ask; the search result keeps).
 // ---------------------------------------------------------------------------------------------------------------------
-constexpr std::size_t kGatherCollectPointBudget = 16;
 constexpr uint32_t kGatherCollectsPerWindow = 4;
 constexpr long long kGatherCollectWindowMs = 100;
 
@@ -318,13 +317,14 @@ inline bool LiveSpawnPasses(bool errandParked, bool emptySpotRemembered, bool wi
     return !errandParked && !emptySpotRemembered && (!withinSight || nodeSeen);
 }
 
-// Over the collected points, nearest first: the first that passes ends the walk; at most kGatherCollectPointBudget looked
-// at. `pass(i)` is asked lazily, so nothing past the first pass (or the budget) is evaluated.
+// Over the collected points, nearest first: the first that passes ends the walk (review of a024157fd, medium 2: no fixed
+// prefix, so 16 depleted nearer spawns cannot hide a 17th that stands). The walk is bounded by what the worker kept (at most
+// kGatherSpawnsInSightPerEntry within sight and kGatherSpawnsPerEntry beyond it per node in the window); a point beyond
+// sight passes unless parked or remembered empty, so the walk ends at the first such point. `pass(i)` is asked lazily.
 template <typename Pass>
 inline bool FirstLivePass(std::size_t count, Pass&& pass, std::size_t* looked = nullptr)
 {
-    std::size_t const limit = std::min(count, kGatherCollectPointBudget);
-    for (std::size_t i = 0; i < limit; ++i)
+    for (std::size_t i = 0; i < count; ++i)
         if (pass(i))
         {
             if (looked)
@@ -332,7 +332,7 @@ inline bool FirstLivePass(std::size_t count, Pass&& pass, std::size_t* looked = 
             return true;
         }
     if (looked)
-        *looked = limit;
+        *looked = count;
     return false;
 }
 
@@ -391,12 +391,13 @@ struct SpawnCandidate
     bool deathSpotAvoided = false; // in the bot's death-spot memory when it asked (the pick's "death spot avoided")
     bool unreachable = false;      // refused by the pick's route or navmesh gate here before (RefusalsStillHold)
     bool enemyHomeZone = false;    // in the enemy faction's home zone, by its kept area (the pick's "enemy home zone")
+    bool hostileTown = false;      // among guards hostile to the bot (the pick's "hostile town guards", review of a024157fd)
     bool inSight = false;         // within InSightOfOrigin: the collection needs to see the node there
 };
 
 inline bool SpawnPasses(SpawnCandidate const& c, float window)
 {
-    return c.sameMap && c.levelValid && !c.rememberedEmpty && !c.deathSpotAvoided && !c.enemyHomeZone && !c.unreachable &&
+    return c.sameMap && c.levelValid && !c.rememberedEmpty && !c.deathSpotAvoided && !c.enemyHomeZone && !c.hostileTown && !c.unreachable &&
         (window <= 0.0f || c.distance <= window);
 }
 
@@ -436,18 +437,6 @@ inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& ca
         }
     }
     return kept;
-}
-
-// How the collection's walk (kGatherCollectPointBudget points) is shared between the spawns within sight (which need the
-// node seen) and those beyond it (which pass unless parked): at most half to those within sight, the rest to those beyond;
-// a side with fewer leaves its room to the other. Returns how many of each the walk takes.
-inline std::pair<std::size_t, std::size_t> CollectWalkSplit(std::size_t inSightCount, std::size_t beyondCount,
-    std::size_t budget = kGatherCollectPointBudget)
-{
-    std::size_t takeIn = std::min(inSightCount, budget / 2);
-    std::size_t const takeBeyond = std::min(beyondCount, budget - takeIn);
-    takeIn = std::min(inSightCount, budget - takeBeyond);
-    return { takeIn, takeBeyond };
 }
 
 // The partition key of a distance: partition * partition of the first partition above it; 0 past the last one.

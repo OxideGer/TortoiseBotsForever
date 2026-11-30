@@ -658,8 +658,8 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
         auto const* node = dynamic_cast<ai::GatherTravelDestination const*>(dest);
         if (!node || !node->IsPossibleAt(info, nullptr))
             continue;
-        // A node the bot had parked when it asked is skipped before the pick (review of 8907ec633): the walk is cut to
-        // kGatherCollectPointBudget points, and parked nodes filling it hid a usable node farther away.
+        // A node the bot had parked when it asked is skipped before the pick (review of 8907ec633): parked nodes must not
+        // take the per-node places and hide a usable node farther away.
         if (ai::IsErrandParked(purpose, node->GetEntry(), memory.nowMs, memory.errandParks.data(),
                 uint32_t(memory.errandParks.size())))
             continue;
@@ -692,7 +692,11 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
             KeptAreaPosition const at(*spawn, areaKey);
             // The pick's enemy-home-zone refusal, before the cut, through the kept area (static AreaTable data).
             c.enemyHomeZone = at.IsEnemyHomeZoneFor(info.GetTeam());
-            c.levelValid = !c.enemyHomeZone && node->IsPossibleAt(info, &at) &&
+            // The pick's hostile-town refusal, before the cut (review of a024157fd, medium 1): the same check and radius
+            // as the chooser (60 yd, neutral towns open), from the bot's team and faction template (static data).
+            c.hostileTown = memory.avoidHostileTowns &&
+                spawn->IsGuardedHostileTownForFaction(memory.team, memory.factionTemplateId, 60.0f, false);
+            c.levelValid = !c.enemyHomeZone && !c.hostileTown && node->IsPossibleAt(info, &at) &&
                 ai::TravelMgr::IsLocationLevelValid(at, info, purpose);
         }
         for (std::size_t i : PickSpawns(candidates, window))
@@ -703,13 +707,14 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
             }
     }
     sTravelMgr.GetPartitionsLock(false);
-    // The collection's walk: the nearest within sight and the nearest beyond it, shared by CollectWalkSplit, nearest first.
+    // The collection's walk: every kept spawn, nearest first (review of a024157fd, medium 2: no fixed prefix). It is
+    // bounded by the per-node caps of PickSpawns, and the collection stops at the first that passes.
     auto const byDistance = [](ai::TravelPoint const& p) { return std::get<2>(p); };
-    auto const [takeIn, takeBeyond] = CollectWalkSplit(keptInSight.size(), keptBeyond.size());
-    ai::TravelPointList walk = NearestFirst(std::move(keptInSight), takeIn, byDistance);
-    for (ai::TravelPoint& p : NearestFirst(std::move(keptBeyond), takeBeyond, byDistance))
+    ai::TravelPointList walk = std::move(keptInSight);
+    for (ai::TravelPoint& p : keptBeyond)
         walk.push_back(std::move(p));
-    result.nearest = NearestFirst(std::move(walk), kGatherCollectPointBudget, byDistance);
+    std::size_t const kept = walk.size();
+    result.nearest = NearestFirst(std::move(walk), kept, byDistance);
     // Only spawns on grids the bot's map had loaded when it asked (review of 80aa4eb3b): only those can be read there.
     for (auto const& [distance, spawn] : MissingOnLoadedGrids(std::move(missing), memory.loadedGrids, kGatherAreaMissMax,
              [](std::pair<float, ai::WorldPosition const*> const& m)
@@ -843,8 +848,8 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
             bool const held = OriginStillHolds(bot, origin, requestedMs, nowMs);
             if (held)
             {
-                // The worker decided the static rules and prepared the walk (`nearest`, at most kGatherCollectPointBudget,
-                // nearest first: review of 64145bd1f, medium 3); here only the cheap live ones, stopping at the first pass.
+                // The worker decided the static rules and prepared the walk (`nearest`, every kept spawn, nearest first:
+                // reviews of 64145bd1f and a024157fd); here only the cheap live ones, stopping at the first pass.
                 ai::TravelPointList const& points = result.nearest;
                 uint32 const nowWorldMs = WorldTimer::getMSTime();
                 float const sight = sPlayerbotAIConfig.sightDistance;
@@ -905,6 +910,12 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 std::copy(std::begin(ai->errandParks_), std::end(ai->errandParks_), memory.errandParks.begin());
                 std::copy(std::begin(ai->deathAvoidSpots_), std::end(ai->deathAvoidSpots_), memory.deathSpots.begin());
                 memory.refused = slot.refused;
+                // The pick's hostile-town check applies to masterless bots with AvoidHostileTowns (as in the chooser);
+                // its answer depends only on the team and faction template, copied here.
+                memory.avoidHostileTowns = sPlayerbotAIConfig.avoidHostileTowns && !ai->HasRealPlayerMaster();
+                memory.team = bot->GetTeam();
+                FactionTemplateEntry const* faction = bot->GetFactionTemplateEntry();
+                memory.factionTemplateId = faction ? faction->ID : 0;
                 std::sort(memory.refused.begin(), memory.refused.end(), std::less<>());
                 memory.loadedGrids = LoadedGridsAround(bot, window);
                 memory.nowMs = WorldTimer::getMSTime();
