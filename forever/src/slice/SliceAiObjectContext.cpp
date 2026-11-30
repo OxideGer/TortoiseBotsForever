@@ -98,6 +98,7 @@
 #include "playerbot/strategy/actions/TravelAction.h"
 #include "playerbot/strategy/actions/UnequipAction.h"
 #include "playerbot/strategy/actions/UnstuckAction.h"
+#include "playerbot/strategy/actions/UpdateGearAction.h"
 #include "playerbot/strategy/actions/UseConsumableAction.h"
 #include "playerbot/strategy/actions/UseItemAction.h"
 #include "playerbot/strategy/actions/UseTrinketAction.h"
@@ -420,7 +421,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (176 of its keys)
+    // the registry of ActionContext (177 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -485,6 +486,7 @@ namespace slice
             creators["avoid elite"] = [](PlayerbotAI* ai) { return new AvoidEliteAction(ai); };
             creators["idle wander"] = [](PlayerbotAI* ai) { return new IdleWanderAction(ai); };
             creators["pool gear top up"] = [](PlayerbotAI* ai) { return new PoolGearTopUpAction(ai); };
+            creators["update gear"] = [](PlayerbotAI* ai) { return new UpdateGearAction(ai); };
             creators["auto share quest"] = [](PlayerbotAI* ai) { return new AutoShareQuestAction(ai); };
             creators["avoid aoe"] = [](PlayerbotAI* ai) { return new AvoidAoeAction(ai); };
             creators["flee from area"] = [](PlayerbotAI* ai) { return new FleeFromAreaAction(ai); };
@@ -1325,7 +1327,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 104, kActions = 268, kTriggers = 294, kValues = 279;
+    constexpr unsigned kStrategies = 104, kActions = 269, kTriggers = 294, kValues = 279;
 }
 }
 
