@@ -318,9 +318,10 @@ inline bool LiveSpawnPasses(bool errandParked, bool emptySpotRemembered, bool wi
 }
 
 // Over the collected points, nearest first: the first that passes ends the walk (review of a024157fd, medium 2: no fixed
-// prefix, so 16 depleted nearer spawns cannot hide a 17th that stands). The walk is bounded by what the worker kept (at most
-// kGatherSpawnsInSightPerEntry within sight and kGatherSpawnsPerEntry beyond it per node in the window); a point beyond
-// sight passes unless parked or remembered empty, so the walk ends at the first such point. `pass(i)` is asked lazily.
+// prefix, so 16 depleted nearer spawns cannot hide a 17th that stands). The walk is bounded by what the worker kept:
+// every spawn within sight (the sight circle bounds them) and at most kGatherSpawnsPerEntry beyond it per node in the
+// window. A point beyond sight passes unless parked or remembered empty, so the walk ends at the first such point.
+// `pass(i)` is asked lazily.
 template <typename Pass>
 inline bool FirstLivePass(std::size_t count, Pass&& pass, std::size_t* looked = nullptr)
 {
@@ -375,10 +376,6 @@ inline bool SlotReapable(bool pending, bool pendingDone, long long idleMs)
 // partition (the key GetCurrentPartition uses: the square of the first partition the distance fits under).
 // ---------------------------------------------------------------------------------------------------------------------
 constexpr std::size_t kGatherSpawnsPerEntry = 4;
-// Within sight a node keeps up to this many spawns (review of 8028ba2f7, medium 1): only the collection can see which
-// of them stand, so 4 depleted spawns there hid a 5th that stood. Sight is a small circle, so a node has few spawns in
-// it; beyond sight the 4 nearest stay (they pass the live check unless parked).
-constexpr std::size_t kGatherSpawnsInSightPerEntry = 16;
 
 struct SpawnCandidate
 {
@@ -412,8 +409,8 @@ inline bool InSightOfOrigin(float distanceYd, float sightYd)
     return distanceYd <= sightYd + kGatherOriginDriftYd;
 }
 
-// The indices of the nearest passing spawns, nearest first: at most kGatherSpawnsInSightPerEntry within sight and at
-// most kGatherSpawnsPerEntry beyond it.
+// The indices of the nearest passing spawns, nearest first: every one within sight, and at most kGatherSpawnsPerEntry
+// beyond it.
 inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& candidates, float window)
 {
     std::vector<std::size_t> out;
@@ -425,14 +422,17 @@ inline std::vector<std::size_t> PickSpawns(std::vector<SpawnCandidate> const& ca
         return candidates[a].distance < candidates[b].distance || (candidates[a].distance == candidates[b].distance && a < b);
     });
     std::vector<std::size_t> kept;
-    std::size_t inSight = 0;
     std::size_t beyond = 0;
     for (std::size_t i : out)
     {
-        std::size_t& count = candidates[i].inSight ? inSight : beyond;
-        if (count < (candidates[i].inSight ? kGatherSpawnsInSightPerEntry : kGatherSpawnsPerEntry))
+        // Within sight every passing spawn is kept (reviews of 8028ba2f7 and 00ff2674b): only the collection sees which
+        // stand, so any cap there let depleted spawns hide a standing one, every probe again. The sight circle bounds
+        // them (InSightOfOrigin). Beyond sight the kGatherSpawnsPerEntry nearest are kept: those pass unless parked.
+        if (candidates[i].inSight)
+            kept.push_back(i);
+        else if (beyond < kGatherSpawnsPerEntry)
         {
-            ++count;
+            ++beyond;
             kept.push_back(i);
         }
     }

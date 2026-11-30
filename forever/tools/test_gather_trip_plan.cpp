@@ -352,8 +352,8 @@ void TestRememberedOrUnseenNearSpawnsDoNotHideAFifth()
     std::vector<std::size_t> const a = T::PickSpawns(remembered, 2500.0f);
     CHECK(a.size() == 1 && a[0] == 4);
     // Spawns within sight that the collection will find gone (not remembered yet): the nearest beyond sight are kept
-    // beside them, nearest first overall. Within sight every one is kept up to kGatherSpawnsInSightPerEntry (review of
-    // 8028ba2f7: only the collection sees which stand); beyond sight at most kGatherSpawnsPerEntry.
+    // beside them, nearest first overall. Within sight every one is kept (reviews of 8028ba2f7 and 00ff2674b: only the
+    // collection sees which stand); beyond sight at most kGatherSpawnsPerEntry.
     std::vector<T::SpawnCandidate> const near = { Seen(20, true), Seen(30, true), Seen(40, true), Seen(50, true),
         Seen(60, true), Seen(900, false), Seen(1200, false), Seen(1300, false), Seen(1400, false), Seen(2000, false) };
     std::vector<std::size_t> const b = T::PickSpawns(near, 2500.0f);
@@ -367,26 +367,33 @@ void TestRememberedOrUnseenNearSpawnsDoNotHideAFifth()
 
 void TestTheWalkKeepsRoomForSpawnsBeyondSight()
 {
-    // Review of a024157fd (medium 2): no fixed prefix. 16 depleted spawns in sight, nearer than a 17th that stands: the walk
-    // holds all 17 and the live check passes at the 17th.
-    std::vector<T::SpawnCandidate> c;
+    // Reviews of a024157fd (medium 2) and 00ff2674b: ONE node with 17 spawns in sight, the nearest 16 depleted and the 17th
+    // standing. No cap within sight and no fixed prefix in the live check: every probe cycle keeps all 17, the walk holds
+    // them nearest first, and the live check reaches the 17th.
+    std::vector<T::SpawnCandidate> node;
     for (int i = 0; i < 17; ++i)
     {
         T::SpawnCandidate x; x.sameMap = true; x.levelValid = true; x.distance = 5.0f + i; x.inSight = true;
-        c.push_back(x);
+        node.push_back(x);
     }
-    // Two nodes of the same herb in sight split their spawns, as the worker files them per node: 16 + 1 here.
-    std::vector<T::SpawnCandidate> nodeA(c.begin(), c.begin() + 16), nodeB(c.begin() + 16, c.end());
-    std::vector<float> walk;
-    for (std::size_t i : T::PickSpawns(nodeA, 2500.0f)) walk.push_back(nodeA[i].distance);
-    for (std::size_t i : T::PickSpawns(nodeB, 2500.0f)) walk.push_back(nodeB[i].distance);
-    walk = T::NearestFirst(walk, walk.size(), [](float x) { return x; });
-    CHECK(walk.size() == 17);
-    std::size_t looked = 0;
-    CHECK(T::FirstLivePass(walk.size(), [&](std::size_t i) { return T::LiveSpawnPasses(false, false, true, i == 16); }, &looked));
-    CHECK(looked == 17);
-    // The old 16-point prefix would have answered no.
-    CHECK(!T::FirstLivePass(std::min<std::size_t>(walk.size(), 16), [&](std::size_t i) { return T::LiveSpawnPasses(false, false, true, i == 16); }));
+    for (int cycle = 0; cycle < 3; ++cycle)   // the answer expires and the search runs again: the same, never stuck
+    {
+        auto const kept = T::PickSpawns(node, 2500.0f);
+        CHECK(kept.size() == 17);
+        std::vector<std::size_t> walk = T::NearestFirst(kept, kept.size(), [&](std::size_t i) { return node[i].distance; });
+        std::size_t looked = 0;
+        bool const found = T::FirstLivePass(walk.size(), [&](std::size_t k) { return T::LiveSpawnPasses(false, false, true, walk[k] == 16); }, &looked);
+        CHECK(found && looked == 17);
+    }
+    // The old caps (16 within sight per node, a 16-point walk) answered no every cycle.
+    std::vector<std::size_t> old;
+    for (std::size_t i = 0; i < 16; ++i)
+        old.push_back(i);
+    CHECK(!T::FirstLivePass(old.size(), [&](std::size_t k) { return T::LiveSpawnPasses(false, false, true, old[k] == 16); }));
+    // Beyond sight the cap stays.
+    for (auto& x : node)
+        x.inSight = false;
+    CHECK(T::PickSpawns(node, 2500.0f).size() == T::kGatherSpawnsPerEntry);
 }
 
 void TestTheStarterNodeFloorFollowsTheSkill()
@@ -670,8 +677,8 @@ void TestANodeStandsOnlyAtItsOwnSpawn()
 void TestDepletedSpawnsInSightDoNotHideAStandingOne()
 {
     // Review of 8028ba2f7 (medium 1): the pick kept only 4 spawns of a node within sight before anyone checked they stood;
-    // 4 depleted ones hid a 5th standing one. Within sight a node now keeps up to kGatherSpawnsInSightPerEntry, and the
-    // collection's live check walks them nearest first.
+    // 4 depleted ones hid a 5th standing one. Within sight a node now keeps every spawn, and the collection's live check
+    // walks them nearest first.
     auto spawnAt = [](float d) { T::SpawnCandidate c; c.sameMap = true; c.levelValid = true; c.distance = d; c.inSight = true; return c; };
     std::vector<T::SpawnCandidate> c;
     for (int i = 0; i < 4; ++i)

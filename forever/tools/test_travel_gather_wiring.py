@@ -503,10 +503,12 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("purpose |= tbhost::travel::GameObjectPurposes(info);", CORE)
 
     def test_review_of_8028ba2f7(self):
-        # Medium 1: within sight a node keeps up to kGatherSpawnsInSightPerEntry spawns, so depleted ones cannot hide one
-        # that stands; the collection's live check walks them.
-        self.assertIn("constexpr std::size_t kGatherSpawnsInSightPerEntry = 16;", PLAN)
-        self.assertIn("if (count < (candidates[i].inSight ? kGatherSpawnsInSightPerEntry : kGatherSpawnsPerEntry))", PLAN)
+        # Medium 1 (and review of 00ff2674b): within sight a node keeps every passing spawn; beyond sight the 4 nearest.
+        self.assertNotIn("kGatherSpawnsInSightPerEntry", PLAN)
+        pick = PLAN[PLAN.index("inline std::vector<std::size_t> PickSpawns("):]
+        pick = pick[:pick.index("\n}\n")]
+        self.assertIn("if (candidates[i].inSight)\n            kept.push_back(i);", pick)
+        self.assertIn("else if (beyond < kGatherSpawnsPerEntry)", pick)
         # Medium 2: both kept-area reads ask the terrain API on the loaded tile, never the spawn's own cached area.
         fill = function(HOST, "void FillGatherSpawnAreasAtBoot()")
         self.assertIn("terrain->GetAreaId(PhasingHandler::GetEmptyPhaseShift(), mapId, x, y, z);", fill)
