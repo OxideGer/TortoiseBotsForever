@@ -277,6 +277,8 @@ ai/playerbot/FleeManager.cpp
 # W6a (item usage, equip upgrades), W2 (sell, buy, repair, trainer, mail) and W3 (quests): the legacy files these items add.
 ai/playerbot/RandomItemWeights.cpp
 ai/playerbot/strategy/actions/EquipAction.cpp
+# TBF #619 (the `keep` whisper word): the pin command on the force item usage value the equip, sell and roll paths read.
+ai/playerbot/strategy/actions/KeepItemAction.cpp
 ai/playerbot/strategy/generic/MaintenanceStrategy.cpp
 ai/playerbot/strategy/actions/SellAction.cpp
 ai/playerbot/strategy/actions/ServiceNpcsInReach.cpp
@@ -487,6 +489,10 @@ ai/playerbot/strategy/actions/ReadyCheckAction.cpp
 # PlayerbotAI::CastSpell attempt, the same call the addon's service verb makes); the target choice is
 # ai/playerbot/CastRequestPolicy.h. Registered keys: CAST_KEYS in forever/tools/slice_gen_context.py.
 ai/playerbot/strategy/actions/CastCustomSpellAction.cpp
+# TBF #623 (the gear words): the `outfit` action and the saved-set value it reads (`outfit list`, persisted through
+# PlayerbotDbStore). The word's parser is header-only (forever/src/host/cmd/TbOutfitCommandPure.h), so it needs no line.
+ai/playerbot/strategy/actions/OutfitAction.cpp
+ai/playerbot/strategy/values/OutfitListValue.cpp
 # TBF #569 (the default follow spread): the `wander` movement strategy, added after
 # the W1 list so that list stays a prefix. Registered keys: WANDER_KEYS in
 # forever/tools/slice_gen_context.py; the factory picks the mode per bot
@@ -497,3 +503,6 @@ ai/playerbot/strategy/generic/WanderStrategy.cpp
 # compiled, and SliceAiFactory gives `wbuff` to every non-combat engine. Registered keys: WORLDBUFF_KEYS in
 # forever/tools/slice_gen_context.py.
 ai/playerbot/strategy/actions/WorldBuffAction.cpp
+# The player talent command and the whisper `talents` word: the action runs the module's own talent
+# build table (host/TbTalents.cpp). Registered keys: TALENTS_KEYS in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/actions/ChangeTalentsAction.cpp
