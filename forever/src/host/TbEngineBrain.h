@@ -147,6 +147,9 @@ void ApplyBotXpRate(Player* bot, uint32& amount);
 // kit top-ups run from the player script's syncs and the engine's own level-up packet handler. No-op without a brain.
 void NoteBotLevelChanged(Player* bot);
 
+// True while the bot's active travel target is an auction-house trip. False without a brain or a travel target.
+bool IsAuctionHouseTrip(Player* bot);
+
 // AiPlayerbot.BotAcceptDuelMinimumLevel as the engine config holds it, and 10 (the key's default) before that file is read.
 uint32 DuelMinimumLevel();
 
