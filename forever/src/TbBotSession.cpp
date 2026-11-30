@@ -125,7 +125,7 @@ void BotSession::SendPacket(WorldPacket const* packet, bool /*forced*/)
         {
             if (opcode == SMSG_SUMMON_REQUEST)
                 CaptureSummonRequest(*packet);
-            else if (opcode == SMSG_GROUP_INVITE)
+            else if (opcode == SMSG_PARTY_INVITE)
             {
                 std::lock_guard<std::mutex> lock(_summonLock);
                 _hasGroupInvite = true;
