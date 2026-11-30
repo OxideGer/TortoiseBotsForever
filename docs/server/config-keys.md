@@ -496,7 +496,7 @@ relates_to:
 | `AiPlayerbot.PoolGearTopUpOnLevel` | `0` | bool | yes | `ai/playerbot/strategy/actions/PoolGearTopUpAction.cpp` |
 | `AiPlayerbot.PoolMoneyTopUp` | `0` | bool | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.MountBreakEvenFactor` | `1.5` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp` |
-| `AiPlayerbot.AvoidHostileTowns` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp`, `ai/playerbot/strategy/values/AttackersValue.cpp` +2 more |
+| `AiPlayerbot.AvoidHostileTowns` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp`, `ai/playerbot/strategy/values/AttackersValue.cpp` +4 more |
 | `AiPlayerbot.UnstuckHearthLevelFit` | `1` | bool | yes | `ai/playerbot/strategy/actions/UnstuckAction.cpp` |
 | `AiPlayerbot.UnstuckHearthMinDistance` | `300.0` | float | yes | `ai/playerbot/strategy/actions/UnstuckAction.cpp` |
 | `AiPlayerbot.StuckTravelTeleport` | `1` | bool | yes | `ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp` |
