@@ -101,10 +101,6 @@ jobs:
         id: generate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          OPENCODE_ENDPOINT: ${{ vars.OPENCODE_ENDPOINT || secrets.OPENCODE_ENDPOINT }}
-          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || secrets.OPENCODE_MODEL }}
-          OPENCODE_REASONING_EFFORT: ${{ vars.OPENCODE_REASONING_EFFORT || secrets.OPENCODE_REASONING_EFFORT }}
         run: |
           python3 tools/generate_changelog.py \
             --write \
