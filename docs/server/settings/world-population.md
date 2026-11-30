@@ -197,6 +197,12 @@ A dead masterless bot comes back at the nearest graveyard of its faction instead
 The random pause, in seconds, before a free bot releases its spirit.
 **Default:** `3` / `10` · **Values:** seconds · **Restart:** needed
 
+### `AiPlayerbot.AbandonedInstanceGraceSec`
+How long a pool or autonomous bot may stay in a dungeon or raid that no real player is in before the server brings it home.
+**Default:** `90` · **Values:** seconds, `0` disables · **Restart:** needed
+
+The server sweeps these instances every 15 seconds. After the grace the bot leaves its bot-only party, is revived if dead, and teleports to its home bind with its travel target cleared, so the instance copy can close. A party with no real player is disbanded over the same grace. When a real player walks out of an instance, the owned bots still inside follow through the ordinary catch-up; a remotely commanded bot stays with its commander, and a bot in a running dungeon party stays with the run.
+
 ## Questing
 
 ### `AiPlayerbot.AutoDoQuests`
@@ -321,6 +327,18 @@ What a bot does at a class trainer.
 
 A free bot always trains at a trainer it visits; `free` waives the cost, `no` leaves the spells unbought.
 
+### `AiPlayerbot.AutoLearnDroppedSpells`
+The dungeon and raid class books, for pool bots.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
+
+The level-gated book list is always taught when a pool bot reaches the row's level (the early rows are Prayer of Fortitude at 48, Infernal and Gift of the Wild at 50, Arcane Brilliance at 56, and the class book ranks at 60), and the first sync of a server run seeds it for a bot that has none yet. With `1`, every login also scans the list and re-teaches a book spell the bot no longer has, so a respec that drops one is repaired on the next login. With `0`, after that first sync a spell lost at the same level waits for the next level-up or `.tb train <bot>`. Hires and a player's own alts are not affected.
+
+### `AiPlayerbot.RandomBotSpellIds`
+Extra spell ids every pool bot should know.
+**Default:** *(empty)* · **Values:** comma-separated spell ids · **Restart:** needed
+
+The same spell sync teaches each listed id the core's spell store resolves, on login, level-up and `.tb train <bot>`. An id the store does not know is skipped and logged once per server run. Hires and a player's own alts are not affected.
+
 ### `AiPlayerbot.ForceRebuffOnReadyCheck`
 The Turtle engine's deferred ready-check confirmation, not ported.
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
@@ -355,7 +373,7 @@ These switch the host-side life of free bots. `.reload config` re-reads them.
 | `TortoiseBots.World.QuestGroupOffer.InviteExpireSec` | `60` | How long an unaccepted invite stands before it is taken down and counts as declined for the rest of the session (20-120). |
 | `TortoiseBots.World.QuestGroupOffer.MaxMinutes` | `30` | The longest a quest buddy stays in the player's group (5-120), then it leaves and returns to the pool. |
 | `TortoiseBots.World.CapitalErrands` | `1` | Bank, mailbox, trainer and auction errands, bot duels, and the fallback purchase of riding and a mount at 40/60 when the grant switch is off. |
-| `TortoiseBots.World.Guilds` | `1` | Guild invites in both directions, the 1000-member line and the owner's guild whispers. |
+| `TortoiseBots.World.Guilds` | `1` | Guild invites in both directions, charter signing by every bot that is not the player's own alt, the 1000-member line and the owner's guild whispers. |
 | `TortoiseBots.World.GuildAcceptPlayers` | `0` | A guildless player's whisper asks a bot-run guild for an invite; off by default, needs `Guilds = 1`. |
 | `TortoiseBots.World.GuildAcceptPlayers.MinLevel` | `10` | Minimum player level required for a bot-run guild invite via `GuildAcceptPlayers` (`1` = no minimum). |
 | `TortoiseBots.World.GuildForming` | `0` | Free bots above level 10 found `<Bot> Guild` from their own purse. |
@@ -412,7 +430,6 @@ The generated [key census](../config-keys.md) lists every advertised key and whe
 | `AiPlayerbot.RandomBotStartZoneWeights` | See `RandomBotEvenStartZones`. |
 | `AiPlayerbot.RandomBotFactionRatio` | Pool composition balances the factions. |
 | `AiPlayerbot.RelocateHopelessDeaths` | Does nothing. |
-| `AiPlayerbot.AbandonedInstanceGraceSec` | Free-bot instance entry is capped by `TortoiseBots.Free.MaxPerMap.*` instead. |
 | `AiPlayerbot.AmmoStacksNonHunter` | There is no ammo kit on this build. |
 | `AiPlayerbot.RandomBotInvitePlayer` | The engine's own invite row is not part of the build; bots form quest parties through `TortoiseBots.World.GroupQuests`. |
 | `AiPlayerbot.RandomBotGroupNearby` | Same reason as `RandomBotInvitePlayer`. |
@@ -429,7 +446,6 @@ The generated [key census](../config-keys.md) lists every advertised key and whe
 | `AiPlayerbot.AutoLearnQuestSpells` | Class-quest spells are `TortoiseBots.ClassQuestSpells`. |
 | `AiPlayerbot.AutoLearnQuestSpellsAlts` | See `AutoLearnQuestSpells`. |
 | `AiPlayerbot.AutoLearnTrainerSpells` | Class spells are `TortoiseBots.AutoLearnOnLevel`. |
-| `AiPlayerbot.AutoLearnDroppedSpells` | Does nothing. |
 | `AiPlayerbot.PetAutoTrainAlts` | See `PetAutoTrain`: pet training covers every bot the module trains. |
 | `AiPlayerbot.RandomGearUpgradeEnabled` | The spawn kit is `TortoiseBots.Pool.GearOnCreate`; level-up gear is `PoolGearTopUpOnLevel`. |
 | `AiPlayerbot.RandomGearProgression` | Nothing acts on it. |
