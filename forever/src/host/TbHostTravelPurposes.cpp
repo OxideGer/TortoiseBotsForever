@@ -618,7 +618,10 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
             c.rememberedEmpty = ai::IsDeathPositionAvoided(spawn->GetMapId(), spawn->getX(), spawn->getY(), memory.nowMs,
                 memory.emptySpots.data(), uint32_t(memory.emptySpots.size()));
             c.inSight = InSightOfOrigin(c.distance, memory.sightYd);
-            if (c.rememberedEmpty)
+            // The pick's death-spot refusal, before the cut (review of 2de4d5ef8, medium 2).
+            c.deathSpotAvoided = ai::IsDeathPositionAvoided(spawn->GetMapId(), spawn->getX(), spawn->getY(), memory.nowMs,
+                memory.deathSpots.data(), uint32_t(memory.deathSpots.size()));
+            if (c.rememberedEmpty || c.deathSpotAvoided)
                 continue;
             uint16_t areaKey = 0;
             if (!KeptAreaKey(spawn, areaKey))
@@ -627,7 +630,10 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
                 continue;
             }
             KeptAreaPosition const at(*spawn, areaKey);
-            c.levelValid = node->IsPossibleAt(info, &at) && ai::TravelMgr::IsLocationLevelValid(at, info, purpose);
+            // The pick's enemy-home-zone refusal, before the cut, through the kept area (static AreaTable data).
+            c.enemyHomeZone = at.IsEnemyHomeZoneFor(info.GetTeam());
+            c.levelValid = !c.enemyHomeZone && node->IsPossibleAt(info, &at) &&
+                ai::TravelMgr::IsLocationLevelValid(at, info, purpose);
         }
         for (std::size_t i : PickSpawns(candidates, window))
             if (uint32_t const key = PartitionKeyFor(candidates[i].distance, ai::travelPartitions))
@@ -844,6 +850,7 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 GatherSearchMemory memory;
                 std::copy(std::begin(ai->emptyGatherSpots_), std::end(ai->emptyGatherSpots_), memory.emptySpots.begin());
                 std::copy(std::begin(ai->errandParks_), std::end(ai->errandParks_), memory.errandParks.begin());
+                std::copy(std::begin(ai->deathAvoidSpots_), std::end(ai->deathAvoidSpots_), memory.deathSpots.begin());
                 memory.loadedGrids = LoadedGridsAround(bot, window);
                 memory.nowMs = WorldTimer::getMSTime();
                 memory.sightYd = sPlayerbotAIConfig.sightDistance;

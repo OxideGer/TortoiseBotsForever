@@ -2071,6 +2071,16 @@ bool RefreshTravelTargetAction::Execute(Event& event)
     if (!oldDestination) //Does this target have a destination?
         return false;
 
+    // A herb or ore trip is never re-pointed here (review of 2de4d5ef8, medium 1): GetNextPoint picks any spawn of the
+    // node, unbounded, without the pick's refusals (empty spots, death spots, the kept area), and its level check reads the
+    // raw position's terrain. The trip ends instead, and the next gather request takes the need's bounded, gated result.
+    if (oldDestination->GetPurpose() == TravelDestinationPurpose::GatherMining ||
+        oldDestination->GetPurpose() == TravelDestinationPurpose::GatherHerbalism)
+    {
+        ai->TellDebug(requester, "A gather trip is chosen again, not refreshed.", "debug travel");
+        return false;
+    }
+
     if (!target->IsDestinationActive()) //Is the destination still valid?
     {
         ai->TellDebug(requester, "Old destination was no longer valid.", "debug travel");

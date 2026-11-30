@@ -351,12 +351,17 @@ struct SpawnCandidate
     bool sameMap = false;
     bool levelValid = false;      // TravelMgr::IsLocationLevelValid for the purpose
     bool rememberedEmpty = false; // in the bot's empty-spot memory when it asked (a snapshot, GatherSpotPolicy.h)
+    // The pick's own refusals, applied before the cut (review of 2de4d5ef8, medium 2): four spawns the pick would refuse
+    // could fill the kept places and hide a fifth it would take.
+    bool deathSpotAvoided = false; // in the bot's death-spot memory when it asked (the pick's "death spot avoided")
+    bool enemyHomeZone = false;    // in the enemy faction's home zone, by its kept area (the pick's "enemy home zone")
     bool inSight = false;         // within InSightOfOrigin: the collection needs to see the node there
 };
 
 inline bool SpawnPasses(SpawnCandidate const& c, float window)
 {
-    return c.sameMap && c.levelValid && !c.rememberedEmpty && (window <= 0.0f || c.distance <= window);
+    return c.sameMap && c.levelValid && !c.rememberedEmpty && !c.deathSpotAvoided && !c.enemyHomeZone &&
+        (window <= 0.0f || c.distance <= window);
 }
 
 // Adversarial review of 718013e82, medium 2: the kept spawns are not a fixed four nearest that the live rules may all

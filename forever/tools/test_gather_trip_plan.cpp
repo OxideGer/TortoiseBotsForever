@@ -576,6 +576,35 @@ void TestAnEmptySelectedSpawnIsRemembered()
     CHECK(!ai::ShouldMarkGatherSpotEmpty(inSight, true, true));
 }
 
+void TestRefusedSpawnsDoNotFillTheKeptPlaces()
+{
+    // Review of 2de4d5ef8 (medium 2): PickSpawns kept 4 spawns per node before the pick's death-spot and enemy-home-zone
+    // refusals, so 4 refused spawns filled the places and hid a safe fifth. Those refusals now count before the cut.
+    auto spawnAt = [](float d) { T::SpawnCandidate c; c.sameMap = true; c.levelValid = true; c.distance = d; c.inSight = false; return c; };
+    std::vector<T::SpawnCandidate> c;
+    for (int i = 0; i < 4; ++i)
+    {
+        c.push_back(spawnAt(100.0f + i));
+        c.back().deathSpotAvoided = true;          // four spawns in the bot's death spots, nearest
+    }
+    c.push_back(spawnAt(700.0f));                  // a safe fifth
+    auto kept = T::PickSpawns(c, 2500.0f);
+    CHECK(kept.size() == 1 && kept[0] == 4);
+    // The same for spawns in the enemy faction's home zone.
+    for (auto& x : c)
+    {
+        x.deathSpotAvoided = false;
+        x.enemyHomeZone = true;
+    }
+    c.back().enemyHomeZone = false;
+    kept = T::PickSpawns(c, 2500.0f);
+    CHECK(kept.size() == 1 && kept[0] == 4);
+    // Nothing refused: the four nearest are kept, as before.
+    for (auto& x : c)
+        x.enemyHomeZone = false;
+    CHECK(T::PickSpawns(c, 2500.0f).size() == 4);
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -613,6 +642,7 @@ int main()
     TestAMinerWithoutAPickIsRefused();
     TestASpawnInAnUnloadedGridIsReadAtBoot();
     TestAnEmptySelectedSpawnIsRemembered();
+    TestRefusedSpawnsDoNotFillTheKeptPlaces();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

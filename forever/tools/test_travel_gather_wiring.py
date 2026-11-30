@@ -154,7 +154,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("std::vector<ai::WorldPosition*> const spawns = node->GetPoints();", search)
         # Review of 64145bd1f (high): both location rules read the spawn's kept area key, never the terrain.
         self.assertIn("KeptAreaPosition const at(*spawn, areaKey);", search)
-        self.assertIn("c.levelValid = node->IsPossibleAt(info, &at) && ai::TravelMgr::IsLocationLevelValid(at, info, purpose);", search)
+        self.assertIn("c.levelValid = !c.enemyHomeZone && node->IsPossibleAt(info, &at) &&\n                ai::TravelMgr::IsLocationLevelValid(at, info, purpose);", search)   # review of 2de4d5ef8
         self.assertIn("if (!KeptAreaKey(spawn, areaKey))", search)
         self.assertIn("missing.emplace_back(c.distance, spawn);", search)
         self.assertIn("if (!sTravelMgr.AreaLevelsFrozen())", search)
@@ -431,6 +431,24 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("AreaTableEntry const* areaEntry = GetArea();", function(wp, "bool WorldPosition::HasAreaFlag(const AreaFlags flag) const"))
         self.assertIn("if(GetArea())", function(wp, "int32 WorldPosition::getAreaLevel() const"))
         self.assertIn("return sAreaTableStore.LookupEntry(getAreaFlag());", function(wp, "AreaTableEntry const* WorldPosition::GetArea() const"))
+
+    def test_review_of_2de4d5ef8(self):
+        # Medium 1: a gather trip is never re-pointed by the generic refresh (unbounded GetNextPoint, no pick refusals,
+        # a raw-position terrain read); it ends and the next request takes the need's bounded result.
+        refresh = CHOOSER[CHOOSER.index("bool RefreshTravelTargetAction::Execute"):]
+        refresh = refresh[:refresh.index("newPosition = oldDestination->GetNextPoint(")]
+        self.assertIn("oldDestination->GetPurpose() == TravelDestinationPurpose::GatherHerbalism", refresh)
+        self.assertIn('"A gather trip is chosen again, not refreshed."', refresh)
+        self.assertLess(refresh.index("GatherHerbalism"), refresh.index("IsDestinationActive()"))
+        # Medium 2: the pick's death-spot and enemy-home-zone refusals count before the 4-per-node cut.
+        self.assertIn("std::array<ai::DeathAvoidSpot, ai::kDeathAvoidSpots> deathSpots{};", SEARCH)
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
+        self.assertIn("std::copy(std::begin(ai->deathAvoidSpots_), std::end(ai->deathAvoidSpots_), memory.deathSpots.begin());", launch)
+        search = function(HOST, "GatherSearchResult GatherNodeSearch(")
+        self.assertLess(search.index("c.deathSpotAvoided = ai::IsDeathPositionAvoided("), search.index("PickSpawns("))
+        self.assertLess(search.index("c.enemyHomeZone = at.IsEnemyHomeZoneFor(info.GetTeam());"), search.index("PickSpawns("))
+        self.assertIn("!c.deathSpotAvoided && !c.enemyHomeZone", PLAN)
 
 
 if __name__ == "__main__":

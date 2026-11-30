@@ -40,6 +40,9 @@ struct GatherSearchMemory
     // The bot's errand parks when it asked (review of 8907ec633): a parked node never takes a place in the bounded walk,
     // so parked nodes cannot fill it and hide a usable one farther away. The collection still rechecks the live parks.
     std::array<ai::ErrandPark, ai::kErrandParkSlots> errandParks{};
+    // The bot's death-spot memory when it asked (review of 2de4d5ef8): a spawn the pick refuses as a death spot never
+    // takes a kept place.
+    std::array<ai::DeathAvoidSpot, ai::kDeathAvoidSpots> deathSpots{};
     // The grids (GridCoord ids, sorted) the bot's map had loaded around the bot when it asked (review of 80aa4eb3b): the
     // spawns handed back for an area read are taken from these only, so a loaded spawn is never crowded out by nearer
     // ones in unloaded grids (TbGatherTripPlan.h MissingOnLoadedGrids).
