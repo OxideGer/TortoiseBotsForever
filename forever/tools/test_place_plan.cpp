@@ -1211,8 +1211,8 @@ static void TestLatePingYieldsToNewerOrder()
     CHECK(P::HoldRowSeq(state, 8, a) == 0);       // another commander's hold is not this one's
 }
 
-// Review #383: `resume` keeps the row until its `follow` has run. Queued: wait (no walk back). Ran ok or a newer order: drop. Failed: the
-// hold stays as it was.
+// Review #383: `resume` keeps the row until its `follow` has run. Queued or superseded by a newer order: wait (no walk back). Ran ok: drop.
+// Failed: the hold stays as it was.
 static void TestResumeWaitsForFollow()
 {
     CHECK(P::ResumeProgress(0, 50, "queued") == P::ResumeStep::None);   // not resuming
@@ -1222,6 +1222,7 @@ static void TestResumeWaitsForFollow()
     CHECK(P::ResumeProgress(50, 51, "queued") == P::ResumeStep::Wait);  // a newer order cannot answer for this follow
     CHECK(P::ResumeProgress(50, 51, "ok") == P::ResumeStep::Wait);
     CHECK(P::ResumeProgress(50, 51, "fail:busy") == P::ResumeStep::Wait);
+    CHECK(P::ResumeProgress(50, 51, "fail:evicted") == P::ResumeStep::Wait);  // an expired ticket is not this follow's failure either
     CHECK(P::ResumeProgress(50, 50, "fail:busy") == P::ResumeStep::Failed);
     CHECK(P::ReleaseOn(P::RowEnd::Resumed, true) == P::Release::ClearStay);   // never a second follow on top of the ran one
 
