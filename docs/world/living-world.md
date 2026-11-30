@@ -56,6 +56,7 @@ With `AiPlayerbot.WorldDayRhythm = 1` the population follows the clock: fewer bo
 | **Grind-spot ladder** | A grind destination's creatures sit between two levels below and one level above the bot (two above from level 10), so a bot moves on as it outgrows an area. |
 | **Questing** | Bots accept level-appropriate quests, do the objectives and turn them in. See the rules below. |
 | **Leisure mixer** | A free bot picks its next journey from a weighted roll: questing 60, grinding 15, a stay at an inn hub 10 (level 5 and up), exploration 5. It re-rolls at once when the winner stops being possible. |
+| **Exploration** | An exploration trip walks a free bot to a creature spawn in a zone it has not explored yet, so the zone opens on the map as the bot goes. |
 | **Town services** | Within 50 yards a bot uses the quest giver, trainer or vendor next to it; from 85% bag fill it sells at the next vendor whatever the batching says. |
 | **Gathering** | On by default (`TortoiseBots.World.Professions`): a free bot, and a commanded bot walking with its player, harvests the herb and ore nodes it passes with its own gathering skill and tool. Only nodes within reach, and never through a hostile pack. Off, no bot picks a node up on its own (an ordered gather still works). |
 | **Fishing** | On by default (`TortoiseBots.World.Fishing`): a free bot with a pole now and then fishes a hole or open water near where it already stands — one session an hour, at most five casts in five minutes, never in a dungeon or raid and never in combat. |
@@ -75,6 +76,8 @@ Bots choose a destination, then travel to it. Three rescues cover the cases trav
 - A bot trapped off the walking graph (an island or a floor pocket) is moved to the nearest route node instead, under the same "nobody watching" rule.
 
 Travel out of the box is on foot (and by swimming), by flight path from a flight master, by boat or zeppelin, on the Deeprun Tram, and by the lifts; the travel graph chooses among them. It also knows the magical shortcuts, all costed in travel time so a short walk still wins: a class teleport the bot knows (the six mage city teleports and the druid's Moonglade) costs a minute, a hearthstone trip home costs ten minutes minus the bot's deaths (never less than the two-second floor), and a spellcaster portal adds a small fixed cost to the walk to it. Area-trigger legs are planned only when the trigger has a teleport record, is on the bot's map, its conditions pass for the bot, and (for the Deeprun Tram) the bot has a real player master; a leg that fails is skipped while planning, not after the walk. Not every errand is a travel destination yet: an auction house, mailbox, boss or gathering node is not chosen, and the city, guild-meeting, mount-vendor and pet/trade-trainer trips are still reduced (see [#302](https://github.com/TortoiseBots/TortoiseBotsForever/issues/302) and [#583](https://github.com/TortoiseBots/TortoiseBotsForever/issues/583)).
+
+The first-boot travel network also places one hub node at the mean centre of every explored zone, so a route through a zone with few other nodes stays connected.
 
 </details>
 
