@@ -281,6 +281,20 @@ inline std::vector<T> MissingOnLoadedGrids(std::vector<T> missing, std::vector<u
     return NearestFirst(std::move(onLoaded), limit, std::forward<Distance>(distanceOf));
 }
 
+// The spawns the pick refused at its route or navmesh gate (review of 42152385): kept, all of them, in the bot's probe
+// slot while the refusals still belong to where the bot is (same map, instance and session, within
+// kGatherRefusalDriftYd of where the first was noted, for at most kGatherRefusalKeepMs, about a node respawn). Each
+// search skips them before its 4-per-node cut, so a reachable spawn behind any number of refused nearer ones is
+// reached; the set is bounded by the spawns in the search window and is dropped when the bot moves on.
+constexpr float kGatherRefusalDriftYd = 250.0f;
+constexpr long long kGatherRefusalKeepMs = 15LL * 60 * 1000;
+
+inline bool RefusalsStillHold(bool sameMap, bool sameInstance, bool sameSession, float driftYd, long long ageMs)
+{
+    return sameMap && sameInstance && sameSession && driftYd <= kGatherRefusalDriftYd && ageMs >= 0 &&
+        ageMs <= kGatherRefusalKeepMs;
+}
+
 // A node stands at a spawn only when a game object of the node's own entry is there, within the spot radius of that
 // spawn (review of a592825b0, medium 2): the entry alone let a standing spawn B validate an empty spawn A in sight.
 inline bool NodeStandsAtSpawn(bool sameEntry, float distance2dSqToSpawn, float spotRadiusYd)
@@ -361,7 +375,7 @@ struct SpawnCandidate
     // The pick's own refusals, applied before the cut (review of 2de4d5ef8, medium 2): four spawns the pick would refuse
     // could fill the kept places and hide a fifth it would take.
     bool deathSpotAvoided = false; // in the bot's death-spot memory when it asked (the pick's "death spot avoided")
-    bool unreachable = false;      // refused by the pick's route or navmesh gate before (review of a592825b0)
+    bool unreachable = false;      // refused by the pick's route or navmesh gate here before (RefusalsStillHold)
     bool enemyHomeZone = false;    // in the enemy faction's home zone, by its kept area (the pick's "enemy home zone")
     bool inSight = false;         // within InSightOfOrigin: the collection needs to see the node there
 };

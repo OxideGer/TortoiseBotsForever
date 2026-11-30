@@ -6,6 +6,7 @@
 #include "ai/playerbot/DeathClusterPolicy.h"
 #include "ai/playerbot/GatherSpotPolicy.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -607,30 +608,39 @@ void TestRefusedSpawnsDoNotFillTheKeptPlaces()
 
 void TestSpawnsRefusedOnTheRouteGiveWayToAFifth()
 {
-    // Review of a592825b0 (medium 1): 4 spawns kept per node failed the pick's route or navmesh gate, and every search
-    // returned the same 4, never a reachable fifth. A refused spawn is now remembered (MarkUnreachableGatherSpot), and
-    // the next search skips it before the cut.
+    // Reviews of a592825b0 and 42152385: the search keeps 4 spawns per node before the pick's route and navmesh gates. A
+    // fixed 8-slot book evicted refusals, so 12 refused spawns kept coming back and a reachable 13th never reached the
+    // pick. Every refusal is now kept (the probe slot's set) while RefusalsStillHold, and each search skips them all.
     auto spawnAt = [](float d) { T::SpawnCandidate c; c.sameMap = true; c.levelValid = true; c.distance = d; return c; };
     std::vector<T::SpawnCandidate> c;
-    for (int i = 0; i < 4; ++i)
-        c.push_back(spawnAt(100.0f + i));
-    c.push_back(spawnAt(800.0f));                     // reachable fifth
-    auto first = T::PickSpawns(c, 2500.0f);
-    CHECK(first.size() == 4);
-    for (std::size_t i : first)
-        CHECK(i < 4);                                 // the first search keeps the four nearest
-    // The pick refuses those four on the route/mesh gates; the bot remembers them (same slot rules as the empty book).
-    ai::DeathAvoidSpot book[ai::kEmptyGatherSpots] = {};
-    uint32_t const now = 5000;
-    for (int i = 0; i < 4; ++i)
-        ai::AddDeathAvoidSpot(book, ai::kEmptyGatherSpots, 0, 100.0f + i * 50.0f, 0.0f, now, ai::kEmptyGatherSpotMs,
-            ai::kEmptyGatherSpotRadiusYd);
-    for (int i = 0; i < 4; ++i)
-        c[i].unreachable = ai::IsDeathPositionAvoided(0, 100.0f + i * 50.0f, 0.0f, now + 1000, book, ai::kEmptyGatherSpots);
-    auto second = T::PickSpawns(c, 2500.0f);
-    CHECK(second.size() == 1 && second[0] == 4);
-    // After about a respawn the memory lets them back in.
-    CHECK(!ai::IsDeathPositionAvoided(0, 100.0f, 0.0f, now + ai::kEmptyGatherSpotMs + 1, book, ai::kEmptyGatherSpots));
+    for (int i = 0; i < 12; ++i)
+        c.push_back(spawnAt(100.0f + i));          // twelve the route/mesh gates refuse
+    c.push_back(spawnAt(900.0f));                  // a reachable 13th
+    std::vector<std::size_t> refused;              // the slot's set (spawn identities)
+    std::size_t rounds = 0;
+    bool reached = false;
+    while (rounds < 10 && !reached)
+    {
+        ++rounds;
+        for (std::size_t i = 0; i < c.size(); ++i)
+            c[i].unreachable = std::find(refused.begin(), refused.end(), i) != refused.end();
+        for (std::size_t i : T::PickSpawns(c, 2500.0f))
+        {
+            if (i == 12)
+                reached = true;                    // the pick takes it: the route passes
+            else
+                refused.push_back(i);              // the pick refuses it: kept, never evicted
+        }
+    }
+    CHECK(reached);
+    CHECK(rounds == 4);                            // 3 rounds of 4 refused, then the 13th
+    CHECK(refused.size() == 12);
+    // Refusals belong to where the bot is: same map, instance and session, within the drift, for about a respawn.
+    CHECK(T::RefusalsStillHold(true, true, true, 10.0f, 1000));
+    CHECK(!T::RefusalsStillHold(true, true, true, T::kGatherRefusalDriftYd + 1.0f, 1000));
+    CHECK(!T::RefusalsStillHold(true, true, false, 0.0f, 1000));
+    CHECK(!T::RefusalsStillHold(false, true, true, 0.0f, 1000));
+    CHECK(!T::RefusalsStillHold(true, true, true, 0.0f, T::kGatherRefusalKeepMs + 1));
 }
 
 void TestANodeStandsOnlyAtItsOwnSpawn()

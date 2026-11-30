@@ -970,15 +970,6 @@ public:
     {
         return ai::IsDeathPositionAvoided(mapId, x, y, nowMs, emptyGatherSpots_, ai::kEmptyGatherSpots);
     }
-    // Herb and ore spawn points the pick refused at its route or navmesh gate (review of a592825b0): kept for about a
-    // respawn, so the node search skips them before its 4-per-node cut and the next search reaches farther spawns
-    // instead of the same refused ones. Same shape as the empty-gather book; plain data.
-    ai::DeathAvoidSpot unreachableGatherSpots_[ai::kEmptyGatherSpots] = {};
-    void MarkUnreachableGatherSpot(uint32 mapId, float x, float y, uint32 nowMs)
-    {
-        ai::AddDeathAvoidSpot(unreachableGatherSpots_, ai::kEmptyGatherSpots, mapId, x, y, nowMs,
-            ai::kEmptyGatherSpotMs, ai::kEmptyGatherSpotRadiusYd);
-    }
     // Workshop points a craft-order leg failed to walk to. Same shape as the
     // empty-gather book: the point stays refused for a while so the next
     // order-focus pick walks another forge instead of back to this one.

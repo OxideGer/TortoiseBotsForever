@@ -54,8 +54,9 @@ KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* bo
 // spawn itself (TbGatherTripPlan.h NodeStandsAtSpawn), not merely somewhere in sight. A bot's update thread only.
 bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn);
 
-// The pick refused this herb or ore spawn at its route or navmesh gate: remember it and drop the bot's stored answer for
-// the purpose, so the next ask searches again without it (review of a592825b0). A bot's update thread only.
+// The pick refused this herb or ore spawn (a static TravelMgr spawn) at its route or navmesh gate: keep it in the bot's
+// probe slot with every other refusal from here and drop the stored answer, so the next search skips them all before its
+// cut (reviews of a592825b0 and 42152385, TbGatherTripPlan.h RefusalsStillHold). A bot's update thread only.
 void NoteGatherSpawnUnreachable(PlayerbotAI* ai, Player const* bot, uint32_t purpose, ai::WorldPosition const& spawn);
 
 } // namespace travel

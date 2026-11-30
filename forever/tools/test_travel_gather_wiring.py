@@ -451,19 +451,24 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("!c.deathSpotAvoided && !c.enemyHomeZone", PLAN)
 
     def test_review_of_a592825b0(self):
-        # Medium 1: a spawn the pick refuses at its route or navmesh gate is remembered, the stored answer is dropped, and
-        # the next search skips it before the 4-per-node cut, so it reaches farther spawns.
+        # Medium 1 (and review of 42152385): a spawn the pick refuses at its route or navmesh gate is kept in the probe
+        # slot with every other refusal from here (no evicting book), the stored answer is dropped, and every search
+        # skips them before the 4-per-node cut.
         pick = CHOOSER[CHOOSER.index('++rejects["route"];'):]
         pick = pick[:pick.index('"Skipping " + destination->GetTitle() + " - off the navmesh"') + 400]
         self.assertEqual(pick.count("tbhost::travel::NoteGatherSpawnUnreachable(ai, bot, (uint32)destination->GetPurpose(), *position);"), 2)
         note = function(HOST, "void NoteGatherSpawnUnreachable(PlayerbotAI* ai, Player const* bot, uint32_t purpose, ai::WorldPosition const& spawn)")
-        self.assertIn("ai->MarkUnreachableGatherSpot(", note)
-        self.assertIn("it->second.answeredMs = 0;", note)
+        self.assertIn("slot.refused.push_back(&spawn);", note)
+        self.assertIn("slot.answeredMs = 0;", note)
+        self.assertNotIn("AddDeathAvoidSpot", note)
+        self.assertNotIn("unreachableGatherSpots_", (ROOT / "ai/playerbot/PlayerbotAI.h").read_text())
         need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        self.assertIn("if (!slot.refused.empty() && !RefusalsHold(bot, slot.refusedOrigin, slot.refusedSinceMs, nowMs))", need)
         launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
-        self.assertIn("memory.unreachableSpots.begin());", launch)
+        self.assertIn("memory.refused = slot.refused;", launch)
         search = function(HOST, "GatherSearchResult GatherNodeSearch(")
-        self.assertLess(search.index("c.unreachable = ai::IsDeathPositionAvoided("), search.index("PickSpawns("))
+        self.assertIn("c.unreachable = std::binary_search(memory.refused.begin(), memory.refused.end(), spawn, std::less<>());", search)
+        self.assertLess(search.index("c.unreachable ="), search.index("PickSpawns("))
         self.assertIn("!c.unreachable", PLAN)
         # Medium 2: a node stands at a spawn only within the spot radius of that spawn, in the collection and in
         # IsActiveAt with a spawn.

@@ -41,6 +41,7 @@
 #include <future>
 #include <ctime>
 #include <map>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <set>
@@ -110,6 +111,10 @@ struct GatherProbeSlot
     bool answer = false;
     ai::PartitionedTravelList candidates;   // the collected result the answer was built from (the chooser takes it)
     std::string lastNeedLog;                // the need's last logged state (NoteGatherNeed)
+    // Spawns the pick refused at its route or navmesh gate (NoteGatherSpawnUnreachable), kept while RefusalsStillHold.
+    std::vector<ai::WorldPosition const*> refused;
+    GatherProbeOrigin refusedOrigin;
+    long long refusedSinceMs = 0;
 };
 
 std::mutex& GatherProbeLock()
@@ -199,6 +204,12 @@ bool OriginStillHolds(Player const* bot, GatherProbeOrigin const& o, long long r
 {
     return ResultUsable(bot->GetMapId() == o.map, bot->GetInstanceId() == o.instance,
         reinterpret_cast<uintptr_t>(bot->GetSession()) == o.session, bot->GetExactDist(o.x, o.y, o.z), nowMs - requestedMs);
+}
+
+bool RefusalsHold(Player const* bot, GatherProbeOrigin const& o, long long sinceMs, long long nowMs)
+{
+    return RefusalsStillHold(bot->GetMapId() == o.map, bot->GetInstanceId() == o.instance,
+        reinterpret_cast<uintptr_t>(bot->GetSession()) == o.session, bot->GetExactDist(o.x, o.y, o.z), nowMs - sinceMs);
 }
 
 // Under GatherProbeLock. At most once per kGatherSweepEveryMs: drop slots nobody asked for, and orphans that ended.
@@ -595,16 +606,24 @@ void NoteGatherSpawnUnreachable(PlayerbotAI* ai, Player const* bot, uint32_t pur
 {
     if (!ai || !bot)
         return;
-    ai->MarkUnreachableGatherSpot(spawn.GetMapId(), spawn.getX(), spawn.getY(), WorldTimer::getMSTime());
+    long long const nowMs = SteadyMs();
     std::lock_guard<std::mutex> guard(GatherProbeLock());
-    auto const it = GatherProbeSlots().find({ bot->GetGUID().GetCounter(), purpose });
-    if (it == GatherProbeSlots().end())
-        return;
+    GatherProbeSlot& slot = GatherProbeSlots()[{ bot->GetGUID().GetCounter(), purpose }];
+    slot.touchedMs = nowMs;
+    // Every refusal is kept while they still belong to here (review of 42152385): no fixed book that evicts.
+    if (slot.refused.empty() || !RefusalsHold(bot, slot.refusedOrigin, slot.refusedSinceMs, nowMs))
+    {
+        slot.refused.clear();
+        slot.refusedOrigin = OriginOf(bot);
+        slot.refusedSinceMs = nowMs;
+    }
+    if (std::find(slot.refused.begin(), slot.refused.end(), &spawn) == slot.refused.end())
+        slot.refused.push_back(&spawn);
     // The stored answer was built from candidates that included this spawn: the next ask searches again (a search still
-    // running keeps going; its result lacks the new memory, and the collection's live checks still apply).
-    it->second.answer = false;
-    it->second.answeredMs = 0;
-    it->second.candidates.clear();
+    // running keeps going; its result lacks this refusal, and the pick refuses the spawn again if it comes back).
+    slot.answer = false;
+    slot.answeredMs = 0;
+    slot.candidates.clear();
 }
 
 GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
@@ -653,8 +672,7 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
             // The pick's death-spot refusal, before the cut (review of 2de4d5ef8, medium 2).
             c.deathSpotAvoided = ai::IsDeathPositionAvoided(spawn->GetMapId(), spawn->getX(), spawn->getY(), memory.nowMs,
                 memory.deathSpots.data(), uint32_t(memory.deathSpots.size()));
-            c.unreachable = ai::IsDeathPositionAvoided(spawn->GetMapId(), spawn->getX(), spawn->getY(), memory.nowMs,
-                memory.unreachableSpots.data(), uint32_t(memory.unreachableSpots.size()));
+            c.unreachable = std::binary_search(memory.refused.begin(), memory.refused.end(), spawn, std::less<>());
             if (c.rememberedEmpty || c.deathSpotAvoided || c.unreachable)
                 continue;
             uint16_t areaKey = 0;
@@ -781,6 +799,9 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     SweepGatherProbes(nowMs);
     GatherProbeSlot& slot = GatherProbeSlots()[key];
     slot.touchedMs = nowMs;
+    // Refusals noted elsewhere, in another session or too long ago no longer apply (RefusalsStillHold).
+    if (!slot.refused.empty() && !RefusalsHold(bot, slot.refusedOrigin, slot.refusedSinceMs, nowMs))
+        slot.refused.clear();
     // A stored answer from another place, session or time is no answer (medium 1).
     if (slot.answeredMs && !OriginStillHolds(bot, slot.origin, slot.requestedMs, nowMs))
     {
@@ -872,8 +893,8 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 std::copy(std::begin(ai->emptyGatherSpots_), std::end(ai->emptyGatherSpots_), memory.emptySpots.begin());
                 std::copy(std::begin(ai->errandParks_), std::end(ai->errandParks_), memory.errandParks.begin());
                 std::copy(std::begin(ai->deathAvoidSpots_), std::end(ai->deathAvoidSpots_), memory.deathSpots.begin());
-                std::copy(std::begin(ai->unreachableGatherSpots_), std::end(ai->unreachableGatherSpots_),
-                    memory.unreachableSpots.begin());
+                memory.refused = slot.refused;
+                std::sort(memory.refused.begin(), memory.refused.end(), std::less<>());
                 memory.loadedGrids = LoadedGridsAround(bot, window);
                 memory.nowMs = WorldTimer::getMSTime();
                 memory.sightYd = sPlayerbotAIConfig.sightDistance;
