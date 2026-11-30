@@ -492,3 +492,6 @@ ai/playerbot/strategy/actions/CastCustomSpellAction.cpp
 # forever/tools/slice_gen_context.py; the factory picks the mode per bot
 # (forever/src/slice/SliceAiFactory.cpp).
 ai/playerbot/strategy/generic/WanderStrategy.cpp
+# The player talent command and the whisper `talents` word: the action runs the module's own talent
+# build table (host/TbTalents.cpp). Registered keys: TALENTS_KEYS in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/actions/ChangeTalentsAction.cpp
