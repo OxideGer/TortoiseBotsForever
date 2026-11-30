@@ -112,6 +112,7 @@
 #include "SpellHistory.h"
 #include "SpellPackets.h"
 #include "TbBotSession.h"
+#include "runtime/RangedShotLedger.h"
 #include "host/TbEngineBrain.h"
 #include "host/TbSpellDelayPure.h"
 #include "host/TbResistGear.h"
@@ -695,7 +696,7 @@ public:
 class tortoisebots_player : public PlayerScript
 {
 public:
-    tortoisebots_player() : PlayerScript("tortoisebots_player") { }
+    tortoisebots_player() : PlayerScript("tortoisebots_player") { TortoiseBots::DungeonRun::RangedShotLedger::Instance().Arm(); }
 
     // Any deletion path (a hire, a pool reset, a GM delete): the guid is recycled, so the new character must never
     // inherit the old one's remembered gear mode.
@@ -723,7 +724,16 @@ public:
     }
     void OnLootItem(Player* player, Item* item) override { TortoiseBots::Dashboard::OnLootItem(player, item); }
     void OnMoneyChanged(Player* player, int64& amount) override { TortoiseBots::Dashboard::OnMoneyChanged(player, amount); }
-    void OnSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override { TortoiseBots::Dashboard::OnSpellCast(player, spell && !spell->IsTriggered() ? spell->GetSpellInfo() : nullptr); }
+    void OnSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override
+    {
+        TortoiseBots::Dashboard::OnSpellCast(player, spell && !spell->IsTriggered() ? spell->GetSpellInfo() : nullptr);
+        // A shot that executed, for the run leader's participation clock (runtime/RangedShotLedger.h): the hook is past
+        // the spell's target checks, so a shot CheckCast refused is not counted. Auto Shot and a wand's Shoot are both
+        // auto-repeat spells; the repeating Spell object that fires each shot passes here.
+        if (player && spell)
+            if (SpellInfo const* info = spell->GetSpellInfo(); info && info->IsAutoRepeatRangedSpell())
+                TortoiseBots::DungeonRun::RangedShotLedger::Instance().Record(player->GetGUID().GetCounter());
+    }
 
     // #15: a commander's whisper to one of its own bots is the same command `.tb cmd place|rally|fallback` takes.
     void OnChatSent(Player* player, uint32 type, uint32 /*lang*/, std::string const& msg, Player* receiver) override
@@ -793,6 +803,8 @@ public:
             // Four bag slots (16-slot baseline), a hunter's matching quiver/pouch and the level's bag tier.
             TortoiseBots::poolbags::Sync(player, "login");
 #endif
+            // A free pool bot already at 40/60 enters on the riding and mount grant.
+            tbhost::mountshop::SyncMounts(player, "login");
         }
         TortoiseBots::cmd::NoteLogin(player);     // P2: a commander back inside the grace, or the last member of a stored binding
         // A GM can open the dashboard that this server runs; the port is the one it actually picked (the next free one
@@ -817,6 +829,18 @@ public:
 #endif
     }
 
+    // A pool bot's kill earns AiPlayerbot.XPRate times the experience; the death counter survives exploration and quest
+    // experience and clears only on a kill the living bot made itself.
+    void OnGiveXP(Player* player, uint32& amount, Unit* victim) override
+    {
+        if (!player || !BotMgr::Instance().IsBot(player->GetGUID()))
+            return;
+        if (!victim || !player->IsAlive())
+            return;
+        TortoiseBots::engine::NoteBotSelfKill(player);
+        TortoiseBots::engine::ApplyBotXpRate(player, amount);
+    }
+
     // A level gained any way (XP, `.character level`, `.tb level`) teaches the class-quest spells the new level earns.
     void OnLevelChanged(Player* player, uint8 /*oldLevel*/) override
     {
@@ -837,6 +861,10 @@ public:
             TortoiseBots::autohunterpet::Sync(player, "level");
             TortoiseBots::autofood::Sync(player, "level");
             TortoiseBots::poolbags::Sync(player, "level");
+            // New spells make trainer travel relevant, so the old trip may be stale.
+            TortoiseBots::engine::NoteBotLevelChanged(player);
+            // Dinging 40 or 60 grants riding and the tier mount of a free pool bot.
+            tbhost::mountshop::SyncMounts(player, "level");
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1 && defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
             TortoiseBots::luabots::Invalidate(player->GetGUID());   // TBF-B1: the level's talents change the cached spec/role
 #endif
@@ -1668,7 +1696,7 @@ public:
 
     // .tb mount <bot> [status|train|buy]: what the bot still needs and the nearest riding trainer / racial mount vendor;
     // `train`/`buy` pay that NPC now and require the bot to stand within interaction range. The bot's own money is spent;
-    // nothing is granted.
+    // this command never grants (the login/level-up grant is host/TbMountShop.cpp's SyncMounts).
     static bool HandleMount(ChatHandler* handler, std::string name, Optional<std::string> verbArg)
     {
         if (!RequireEngine(handler))
