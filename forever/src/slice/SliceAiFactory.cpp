@@ -602,6 +602,12 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
             nonCombatEngine->addStrategy("raid consumables");
     });
     AtScopeExit const resistGearKit([&] { ApplyResistGearNonCombatKit(player, nonCombatEngine); });
+    // Configured world buffs: with no AiPlayerbot.WorldBuff line the strategy's
+    // trigger sees an empty list, so the only cost is one check every five seconds.
+    AtScopeExit const worldBuffKit([&] {
+        if (nonCombatEngine)
+            nonCombatEngine->addStrategy("wbuff");
+    });
     if (nonCombatEngine)
     {
         nonCombatEngine->addStrategy("maintenance");
