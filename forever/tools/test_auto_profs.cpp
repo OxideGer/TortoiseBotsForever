@@ -212,29 +212,6 @@ int main()
         CHECK(!autoprofs::CanAutoLearnRecipe(300, 60, 275, 65), "post-classic reqLevel > 60 is blocked");
     }
 
-    // #511: a passing trainer keeps a pool bot to its own primary pair (the core already refuses a third primary).
-    {
-        auto const pair = autoprofs::PickAutoProfessionPair(prof::ClassPriest, 7);
-        std::uint32_t outside = 0;
-        for (std::uint32_t skill : { prof::SkillSkinning, prof::SkillMining, prof::SkillHerbalism, prof::SkillTailoring })
-            if (skill != pair.first && skill != pair.second)
-            {
-                outside = skill;
-                break;
-            }
-        CHECK(outside != 0, "a primary outside the priest pair exists");
-        CHECK(autoprofs::TrainerPrimaryFitsPlan(true, true, prof::ClassPriest, 7, pair.first), "pair first is allowed");
-        CHECK(autoprofs::TrainerPrimaryFitsPlan(true, true, prof::ClassPriest, 7, pair.second), "pair second is allowed");
-        CHECK(!autoprofs::TrainerPrimaryFitsPlan(true, true, prof::ClassPriest, 7, outside),
-            "a primary outside the pair is refused for a pool bot");
-        CHECK(autoprofs::TrainerPrimaryFitsPlan(true, true, prof::ClassPriest, 7, 0),
-            "a row that starts no primary is never refused");
-        CHECK(autoprofs::TrainerPrimaryFitsPlan(true, false, prof::ClassPriest, 7, outside),
-            "a bot outside the pool learns what the trainer offers");
-        CHECK(autoprofs::TrainerPrimaryFitsPlan(false, true, prof::ClassPriest, 7, outside),
-            "AutoProfessions off leaves trainers alone");
-    }
-
     if (g_failed != 0)
     {
         std::printf("FAILED: %d/%d checks\n", g_failed, g_checks);

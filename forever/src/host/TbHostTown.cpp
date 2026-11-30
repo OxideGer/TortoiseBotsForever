@@ -1,5 +1,4 @@
 #include "host/TbHostTown.h"
-#include "host/TbAutoProfs.h"
 #include "host/TbBackpackSlots.h"
 
 #include "CellImpl.h"
@@ -298,14 +297,6 @@ bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float d
     {
         if (refusalReason)
             *refusalReason = "unknown-spell";
-        return false;
-    }
-
-    // A pool bot starts only its own AutoProfessions pair (#511): same answer for the trip, the probe and the visit.
-    if (!TortoiseBots::autoprofs::TrainerRowFitsPlan(bot, spell.spellId))
-    {
-        if (refusalReason)
-            *refusalReason = "not-profession-pair";
         return false;
     }
 

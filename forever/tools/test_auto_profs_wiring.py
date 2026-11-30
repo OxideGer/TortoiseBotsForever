@@ -39,27 +39,6 @@ class TestAutoProfsWiring(unittest.TestCase):
         self.assertIn("CanAutoLearnRecipe", host)
         self.assertIn("IsClassicSkillLineTier", host)
 
-    def test_trainer_rows_keep_a_pool_bot_to_its_pair(self):
-        # #511: the shared trainer check (trip, probe, visit) asks the pair rule before anything else.
-        town = read("forever/src/host/TbHostTown.cpp")
-        fn = town[town.index("bool CanTeachTrainerSpellFor("):]
-        fn = fn[:fn.index("\n}\n")]
-        guard = fn.index("TortoiseBots::autoprofs::TrainerRowFitsPlan(bot, spell.spellId)")
-        self.assertLess(guard, fn.index("ai::TrainerRankDueAndAffordable("))
-        self.assertIn('"not-profession-pair"', fn)
-        host = read("forever/src/host/TbAutoProfs.cpp")
-        rule = host[host.index("bool TrainerRowFitsPlan(Player const* bot, uint32_t trainerSpellId)"):]
-        rule = rule[:rule.index("\n}\n")]
-        self.assertIn("BotMgr::Instance().IsPoolBot(bot->GetGUID())", rule)
-        self.assertIn("TrainerPrimaryFitsPlan(true,", rule)
-        self.assertIn("NewPrimarySkillTaughtBy(trainerSpellId)", rule)
-        taught = host[host.index("uint32_t NewPrimarySkillTaughtBy(uint32_t trainerSpellId)"):]
-        taught = taught[:taught.index("\n}\n")]
-        # Read as the core's Trainer::CanTeachSpell reads it: the row, then each spell it teaches.
-        self.assertIn("IsPrimaryProfessionFirstRank()", taught)
-        self.assertIn("SPELL_EFFECT_LEARN_SPELL", taught)
-        self.assertIn("SPELL_EFFECT_SKILL", taught)
-
     def test_conf_dist_default_on(self):
         conf = read("forever/conf/tortoisebots.conf.dist")
         self.assertIn("TortoiseBots.AutoProfessions = 1", conf)
