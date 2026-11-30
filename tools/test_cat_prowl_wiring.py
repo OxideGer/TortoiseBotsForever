@@ -79,17 +79,59 @@ class CatProwlWiringTest(unittest.TestCase):
         rows = method_body(strategy, "void DpsFeralDruidStealthStrategy::InitNonCombatTriggers(")
         self.assertRegex(rows, r'"stealth",\s*NextAction::array\(0, new NextAction\("stealth"')
 
-    def test_opener_rows_cast_prowl_then_pounce_or_ravage(self):
+    def test_opener_rows_name_the_rear_and_the_front_opener(self):
         strategy = CAT_STRATEGY.read_text()
         rows = method_body(strategy, "void DpsFeralDruidStealthStrategy::InitCombatTriggers(")
-        for trigger, action in (("stealth", "stealth"), ("behind target", "pounce"),
-                                ("not behind target", "ravage"), ("kick", "pounce"), ("unstealth", "unstealth")):
+        for trigger, action in (("stealth", "stealth"), ("behind target", "ravage"),
+                                ("not behind target", "pounce"), ("kick", "pounce"), ("unstealth", "unstealth")):
             self.assertRegex(rows, r'"' + re.escape(trigger) + r'",\s*NextAction::array\(0, new NextAction\("'
                              + re.escape(action) + r'"')
         context = DRUID_CONTEXT.read_text()
         self.assertIn('creators["stealth"] = [](PlayerbotAI* ai) { return new CastProwlAction(ai); };', context)
         self.assertIn('creators["pounce"] = [](PlayerbotAI* ai) { return new CastPounceAction(ai); };', context)
         self.assertIn('creators["ravage"] = [](PlayerbotAI* ai) { return new CastRavageAction(ai); };', context)
+
+    def test_front_position_opener_reaches_pounce_before_claw(self):
+        # Ravage and Shred both need the target's rear, so a front-position cat only opens if the chain from the
+        # chosen opener reaches Pounce first. Live round 5a: a wandering Kobold took the rear away (set behind
+        # USELESS), the old ravage -> shred -> claw chain called Ravage IMPOSSIBLE and fell through to Claw.
+        strategy = CAT_STRATEGY.read_text()
+        factory = strategy[strategy.index("class DpsFeralDruidStealthStrategyActionNodeFactory"):
+                           strategy.index("DpsFeralDruidStealthStrategy::DpsFeralDruidStealthStrategy(")]
+        chain = dict(re.findall(r'ACTION_NODE_A\(\w+,\s*"([^"]+)",\s*"([^"]+)"\)', factory))
+        front = []
+        node = "ravage"  # the front-of-mob row's action, and every fallback after it
+        while node and node not in front:
+            front.append(node)
+            node = chain.get(node)
+        self.assertIn("pounce", front, "a cat facing its mob never reaches Pounce: " + " -> ".join(front))
+        if "claw" in front:
+            self.assertLess(front.index("pounce"), front.index("claw"),
+                            "Pounce must be tried before Claw: " + " -> ".join(front))
+        self.assertNotIn("shred", front[:front.index("pounce")],
+                         "Shred needs the rear too; it cannot sit between Ravage and Pounce: " + " -> ".join(front))
+
+    def test_prowled_cat_walks_to_the_targets_back(self):
+        # Every cat opener is behind-only on this core (SpellMgr marks Shred,
+        # Ravage and Pounce with SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET), and a
+        # mob turns with its victim. The approach itself must circle behind,
+        # outranking "reach melee", or the cat reaches the mob's face and no
+        # opener can cast (live round 5a: set behind USELESS, then Claw).
+        strategy = CAT_STRATEGY.read_text()
+        rows = method_body(strategy, "void DpsFeralDruidStealthStrategy::InitCombatTriggers(")
+        self.assertRegex(rows, r'"not behind target",\s*NextAction::array\(0, new NextAction\("prowl behind",'
+                               r'\s*ACTION_MOVE \+ 1\)')
+        whitelist = method_body(strategy, "class DpsFeralDruidStealthedStrategyMultiplier")
+        self.assertIn('actionName == "prowl behind"', whitelist)
+        self.assertIn('creators["prowl behind"] = [](PlayerbotAI* ai) { return new ProwlBehindAction(ai); };',
+                      DRUID_CONTEXT.read_text())
+        # The action itself must steer by the policy (orbit, then walk in), not
+        # straight at the mob.
+        actions = DRUID_ACTIONS.read_text()
+        prowl = actions[actions.index("class ProwlBehindAction"):actions.index("class CheckStealthAction")]
+        self.assertIn("ProwlApproachStep(", prowl)
+        self.assertIn("ProwlTargetInRange(", prowl)
+        self.assertIn("HasInArc(", actions[actions.index("MakeProwlApproachFacts"):actions.index("class ProwlBehindAction")])
 
     def test_prowl_row_shifts_to_cat_form_first(self):
         # A free cat is in caster form out of combat. The action node must carry cat form as its prerequisite so the

@@ -1,5 +1,6 @@
 #include "../ai/playerbot/policy/class/CatStealthOpenerPolicy.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -91,6 +92,74 @@ int main()
     StealthOpenerFacts noTarget = opener;
     noTarget.hasFightTarget = false;
     CHECK(!HoldsSwingForStealth(noTarget));
+
+    // The way in: circle to the target's back, never through the mob's front.
+    // Target at the origin facing +x, so its back is towards -x.
+    ProwlApproachFacts approach;
+    approach.targetX = 0.0f;
+    approach.targetY = 0.0f;
+    approach.targetOrientation = 0.0f;
+    approach.meetDistance = 3.5f;
+    approach.orbitDistance = 7.5f;
+    approach.stepRadians = 0.5f;
+
+    // In front: one step to the same radius, rotated towards the back.
+    approach.botX = 10.0f;
+    approach.botY = 0.0f;
+    approach.behind = false;
+    approach.inMelee = false;
+    ProwlApproachPoint step = ProwlApproachStep(approach);
+    float stepDistance = sqrtf(step.x * step.x + step.y * step.y);
+    CHECK(fabsf(stepDistance - approach.orbitDistance) < 0.01f);
+    CHECK(step.y > 0.0f);  // turning towards the back, on the short way round
+    CHECK(ProwlApproachStep(approach).x < approach.botX);
+
+    // At the back, outside the reach: walk straight to the meet point.
+    approach.botX = -10.0f;
+    approach.botY = 0.0f;
+    approach.behind = true;
+    step = ProwlApproachStep(approach);
+    CHECK(fabsf(step.x + approach.meetDistance) < 0.01f);
+    CHECK(fabsf(step.y) < 0.01f);
+
+    // Done only at the back and in reach.
+    approach.inMelee = false;
+    CHECK(!ProwlApproachDone(approach));
+    approach.inMelee = true;
+    CHECK(ProwlApproachDone(approach));
+    approach.behind = false;
+    CHECK(!ProwlApproachDone(approach));
+
+    // A full walk in: from the front the cat circles at the orbit radius and
+    // only then closes in, so no step passes through the mob's reach.
+    ProwlApproachFacts walk;
+    walk.targetX = 0.0f;
+    walk.targetY = 0.0f;
+    walk.targetOrientation = 0.0f;
+    walk.meetDistance = 3.5f;
+    walk.orbitDistance = 7.5f;
+    walk.stepRadians = 0.5f;
+    walk.botX = 12.0f;
+    walk.botY = 0.0f;
+    int ticks = 0;
+    while (!ProwlApproachDone(walk) && ticks < 40)
+    {
+        float const dx = walk.botX - walk.targetX;
+        float const dy = walk.botY - walk.targetY;
+        float const distance = sqrtf(dx * dx + dy * dy);
+        float const fromRear = NormalizeRadians(atan2f(dy, dx) - (walk.targetOrientation + kCatStealthPi));
+        walk.behind = fabsf(fromRear) < kCatStealthPi / 2.0f;
+        walk.inMelee = distance <= walk.meetDistance;
+        ProwlApproachPoint const next = ProwlApproachStep(walk);
+        float const nextDistance = sqrtf((next.x - walk.targetX) * (next.x - walk.targetX) +
+                                        (next.y - walk.targetY) * (next.y - walk.targetY));
+        CHECK(nextDistance >= walk.meetDistance - 0.01f);
+        walk.botX = next.x;
+        walk.botY = next.y;
+        ++ticks;
+    }
+    CHECK(ProwlApproachDone(walk));
+    CHECK(ticks > 1);  // it circled, it did not walk straight through
 
     std::cout << "All cat stealth opener policy tests passed.\n";
     return 0;
