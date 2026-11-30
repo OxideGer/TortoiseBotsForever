@@ -281,6 +281,13 @@ inline std::vector<T> MissingOnLoadedGrids(std::vector<T> missing, std::vector<u
     return NearestFirst(std::move(onLoaded), limit, std::forward<Distance>(distanceOf));
 }
 
+// A node stands at a spawn only when a game object of the node's own entry is there, within the spot radius of that
+// spawn (review of a592825b0, medium 2): the entry alone let a standing spawn B validate an empty spawn A in sight.
+inline bool NodeStandsAtSpawn(bool sameEntry, float distance2dSqToSpawn, float spotRadiusYd)
+{
+    return sameEntry && distance2dSqToSpawn <= spotRadiusYd * spotRadiusYd;
+}
+
 // The cheap live check of one collected spawn: not parked, not remembered empty, and - within sight - seen standing.
 inline bool LiveSpawnPasses(bool errandParked, bool emptySpotRemembered, bool withinSight, bool nodeSeen)
 {
@@ -354,13 +361,14 @@ struct SpawnCandidate
     // The pick's own refusals, applied before the cut (review of 2de4d5ef8, medium 2): four spawns the pick would refuse
     // could fill the kept places and hide a fifth it would take.
     bool deathSpotAvoided = false; // in the bot's death-spot memory when it asked (the pick's "death spot avoided")
+    bool unreachable = false;      // refused by the pick's route or navmesh gate before (review of a592825b0)
     bool enemyHomeZone = false;    // in the enemy faction's home zone, by its kept area (the pick's "enemy home zone")
     bool inSight = false;         // within InSightOfOrigin: the collection needs to see the node there
 };
 
 inline bool SpawnPasses(SpawnCandidate const& c, float window)
 {
-    return c.sameMap && c.levelValid && !c.rememberedEmpty && !c.deathSpotAvoided && !c.enemyHomeZone &&
+    return c.sameMap && c.levelValid && !c.rememberedEmpty && !c.deathSpotAvoided && !c.enemyHomeZone && !c.unreachable &&
         (window <= 0.0f || c.distance <= window);
 }
 

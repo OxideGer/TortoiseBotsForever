@@ -190,8 +190,8 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertNotIn("for (auto const& [partition, list] : found)", collect)
         self.assertIn("answer = FirstLivePass(points.size(), [&](std::size_t i)", collect)
         self.assertIn("return LiveSpawnPasses(ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs),", collect)
-        self.assertIn('GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get();', collect)
-        self.assertIn("if (!seenRead)", collect)
+        # The node must stand at the collected spawn itself (review of a592825b0, medium 2).
+        self.assertIn("bool const nodeSeen = withinSight && GatherNodeStandsAt(ai, uint32(-node->GetEntry()), *position);", collect)
         self.assertIn("bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);", need)
         self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))", need)
         self.assertIn("constexpr std::size_t kGatherCollectPointBudget = 16;", PLAN)
@@ -449,6 +449,30 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertLess(search.index("c.deathSpotAvoided = ai::IsDeathPositionAvoided("), search.index("PickSpawns("))
         self.assertLess(search.index("c.enemyHomeZone = at.IsEnemyHomeZoneFor(info.GetTeam());"), search.index("PickSpawns("))
         self.assertIn("!c.deathSpotAvoided && !c.enemyHomeZone", PLAN)
+
+    def test_review_of_a592825b0(self):
+        # Medium 1: a spawn the pick refuses at its route or navmesh gate is remembered, the stored answer is dropped, and
+        # the next search skips it before the 4-per-node cut, so it reaches farther spawns.
+        pick = CHOOSER[CHOOSER.index('++rejects["route"];'):]
+        pick = pick[:pick.index('"Skipping " + destination->GetTitle() + " - off the navmesh"') + 400]
+        self.assertEqual(pick.count("tbhost::travel::NoteGatherSpawnUnreachable(ai, bot, (uint32)destination->GetPurpose(), *position);"), 2)
+        note = function(HOST, "void NoteGatherSpawnUnreachable(PlayerbotAI* ai, Player const* bot, uint32_t purpose, ai::WorldPosition const& spawn)")
+        self.assertIn("ai->MarkUnreachableGatherSpot(", note)
+        self.assertIn("it->second.answeredMs = 0;", note)
+        need = function(HOST, "bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)")
+        launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
+        self.assertIn("memory.unreachableSpots.begin());", launch)
+        search = function(HOST, "GatherSearchResult GatherNodeSearch(")
+        self.assertLess(search.index("c.unreachable = ai::IsDeathPositionAvoided("), search.index("PickSpawns("))
+        self.assertIn("!c.unreachable", PLAN)
+        # Medium 2: a node stands at a spawn only within the spot radius of that spawn, in the collection and in
+        # IsActiveAt with a spawn.
+        stands = function(HOST, "bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn)")
+        self.assertIn("guid.GetEntry() != goEntry", stands)
+        self.assertIn("NodeStandsAtSpawn(true, ai::WorldPosition(go).sqDistance2d(spawn), ai::kEmptyGatherSpotRadiusYd)", stands)
+        at = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
+        self.assertIn("return tbhost::travel::GatherNodeStandsAt(ai, goEntry, *point);", at)
+        self.assertLess(at.index("GatherNodeStandsAt("), at.index('AI_VALUE(std::list<ObjectGuid>, "nearest game objects no los")'))
 
 
 if __name__ == "__main__":

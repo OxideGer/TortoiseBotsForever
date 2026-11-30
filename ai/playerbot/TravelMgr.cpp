@@ -1256,6 +1256,10 @@ bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& in
                 // template id. Comparing the two as-is never matched, so a
                 // mining or herb trip near a spawned node always read inactive.
                 uint32 const goEntry = uint32(-GetEntry());
+                // With a spawn, the node must stand at that spawn itself (review of a592825b0, medium 2): the entry alone
+                // let a standing spawn B in sight validate an empty spawn A of the same node.
+                if (point)
+                    return tbhost::travel::GatherNodeStandsAt(ai, goEntry, *point);
                 std::list<ObjectGuid> targets = AI_VALUE(std::list<ObjectGuid>, "nearest game objects no los");
 
                 for (auto& target : targets)

@@ -20,6 +20,7 @@
 
 #include "Config.h"
 #include "CreatureData.h"
+#include "GameObject.h"
 #include "GameObjectData.h"
 #include "GridDefines.h"
 #include "Log.h"
@@ -575,6 +576,37 @@ KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* bo
     return KeptAreaPosition(*spawn, key);
 }
 
+bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn)
+{
+    if (!ai)
+        return false;
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get())
+    {
+        if (!guid.IsGameObject() || guid.GetEntry() != goEntry)
+            continue;
+        GameObject* go = ai->GetGameObject(guid);
+        if (go && NodeStandsAtSpawn(true, ai::WorldPosition(go).sqDistance2d(spawn), ai::kEmptyGatherSpotRadiusYd))
+            return true;
+    }
+    return false;
+}
+
+void NoteGatherSpawnUnreachable(PlayerbotAI* ai, Player const* bot, uint32_t purpose, ai::WorldPosition const& spawn)
+{
+    if (!ai || !bot)
+        return;
+    ai->MarkUnreachableGatherSpot(spawn.GetMapId(), spawn.getX(), spawn.getY(), WorldTimer::getMSTime());
+    std::lock_guard<std::mutex> guard(GatherProbeLock());
+    auto const it = GatherProbeSlots().find({ bot->GetGUID().GetCounter(), purpose });
+    if (it == GatherProbeSlots().end())
+        return;
+    // The stored answer was built from candidates that included this spawn: the next ask searches again (a search still
+    // running keeps going; its result lacks the new memory, and the collection's live checks still apply).
+    it->second.answer = false;
+    it->second.answeredMs = 0;
+    it->second.candidates.clear();
+}
+
 GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerTravelInfo const& info,
     uint32 purpose, float window, GatherSearchMemory const& memory)
 {
@@ -621,7 +653,9 @@ GatherSearchResult GatherNodeSearch(ai::WorldPosition const& center, ai::PlayerT
             // The pick's death-spot refusal, before the cut (review of 2de4d5ef8, medium 2).
             c.deathSpotAvoided = ai::IsDeathPositionAvoided(spawn->GetMapId(), spawn->getX(), spawn->getY(), memory.nowMs,
                 memory.deathSpots.data(), uint32_t(memory.deathSpots.size()));
-            if (c.rememberedEmpty || c.deathSpotAvoided)
+            c.unreachable = ai::IsDeathPositionAvoided(spawn->GetMapId(), spawn->getX(), spawn->getY(), memory.nowMs,
+                memory.unreachableSpots.data(), uint32_t(memory.unreachableSpots.size()));
+            if (c.rememberedEmpty || c.deathSpotAvoided || c.unreachable)
                 continue;
             uint16_t areaKey = 0;
             if (!KeptAreaKey(spawn, areaKey))
@@ -782,8 +816,6 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 ai::TravelPointList const& points = result.nearest;
                 uint32 const nowWorldMs = WorldTimer::getMSTime();
                 float const sight = sPlayerbotAIConfig.sightDistance;
-                std::list<ObjectGuid> seen;
-                bool seenRead = false;
                 answer = FirstLivePass(points.size(), [&](std::size_t i)
                 {
                     ai::TravelDestination* node = std::get<0>(points[i]);
@@ -792,19 +824,8 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                         return false;
                     bool const withinSight = position->GetMapId() == bot->GetMapId() &&
                         bot->GetExactDist(position->getX(), position->getY(), position->getZ()) <= sight;
-                    bool nodeSeen = false;
-                    if (withinSight)
-                    {
-                        if (!seenRead)
-                        {
-                            // The sight scan the destination's own activity reads, once per collection, only when needed.
-                            seen = ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get();
-                            seenRead = true;
-                        }
-                        uint32 const goEntry = uint32(-node->GetEntry());
-                        nodeSeen = std::any_of(seen.begin(), seen.end(),
-                            [&](ObjectGuid const& g) { return g.IsGameObject() && g.GetEntry() == goEntry; });
-                    }
+                    // Seen at this spawn itself, not just its entry somewhere in sight (review of a592825b0, medium 2).
+                    bool const nodeSeen = withinSight && GatherNodeStandsAt(ai, uint32(-node->GetEntry()), *position);
                     return LiveSpawnPasses(ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs),
                         ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowWorldMs),
                         withinSight, nodeSeen);
@@ -851,6 +872,8 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 std::copy(std::begin(ai->emptyGatherSpots_), std::end(ai->emptyGatherSpots_), memory.emptySpots.begin());
                 std::copy(std::begin(ai->errandParks_), std::end(ai->errandParks_), memory.errandParks.begin());
                 std::copy(std::begin(ai->deathAvoidSpots_), std::end(ai->deathAvoidSpots_), memory.deathSpots.begin());
+                std::copy(std::begin(ai->unreachableGatherSpots_), std::end(ai->unreachableGatherSpots_),
+                    memory.unreachableSpots.begin());
                 memory.loadedGrids = LoadedGridsAround(bot, window);
                 memory.nowMs = WorldTimer::getMSTime();
                 memory.sightYd = sPlayerbotAIConfig.sightDistance;

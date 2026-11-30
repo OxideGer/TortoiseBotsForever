@@ -14,6 +14,8 @@
 #include <cstdint>
 
 class Map;
+class Player;
+class PlayerbotAI;
 
 namespace tbhost
 {
@@ -47,6 +49,14 @@ bool KeepAreaKey(ai::WorldPosition const* spawn, Map const* botMap, uint16_t& ke
 // any point without one. The node search proposes only spawns with a kept key, so a trip normally has one. A bot's
 // update thread only.
 KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* botMap);
+
+// A node of game-object entry `goEntry` stands at `spawn`: one in the bot's sight list is within the spot radius of that
+// spawn itself (TbGatherTripPlan.h NodeStandsAtSpawn), not merely somewhere in sight. A bot's update thread only.
+bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn);
+
+// The pick refused this herb or ore spawn at its route or navmesh gate: remember it and drop the bot's stored answer for
+// the purpose, so the next ask searches again without it (review of a592825b0). A bot's update thread only.
+void NoteGatherSpawnUnreachable(PlayerbotAI* ai, Player const* bot, uint32_t purpose, ai::WorldPosition const& spawn);
 
 } // namespace travel
 } // namespace tbhost

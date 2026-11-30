@@ -1774,6 +1774,8 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         }
                         ++rejects["route"];
                         if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        if (gatherNode)   // the next node search skips it and reaches farther spawns (review of a592825b0)
+                            tbhost::travel::NoteGatherSpawnUnreachable(ai, bot, (uint32)destination->GetPurpose(), *position);
                         continue;
                     }
                     // Off-mesh points (night2 movestuck: 103 of 119 grind
@@ -1797,6 +1799,8 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - off the navmesh", "debug travel");
                         ++rejects["offmesh"];
                         if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        if (gatherNode)
+                            tbhost::travel::NoteGatherSpawnUnreachable(ai, bot, (uint32)destination->GetPurpose(), *position);
                         continue;
                     }
                 }

@@ -605,6 +605,44 @@ void TestRefusedSpawnsDoNotFillTheKeptPlaces()
     CHECK(T::PickSpawns(c, 2500.0f).size() == 4);
 }
 
+void TestSpawnsRefusedOnTheRouteGiveWayToAFifth()
+{
+    // Review of a592825b0 (medium 1): 4 spawns kept per node failed the pick's route or navmesh gate, and every search
+    // returned the same 4, never a reachable fifth. A refused spawn is now remembered (MarkUnreachableGatherSpot), and
+    // the next search skips it before the cut.
+    auto spawnAt = [](float d) { T::SpawnCandidate c; c.sameMap = true; c.levelValid = true; c.distance = d; return c; };
+    std::vector<T::SpawnCandidate> c;
+    for (int i = 0; i < 4; ++i)
+        c.push_back(spawnAt(100.0f + i));
+    c.push_back(spawnAt(800.0f));                     // reachable fifth
+    auto first = T::PickSpawns(c, 2500.0f);
+    CHECK(first.size() == 4);
+    for (std::size_t i : first)
+        CHECK(i < 4);                                 // the first search keeps the four nearest
+    // The pick refuses those four on the route/mesh gates; the bot remembers them (same slot rules as the empty book).
+    ai::DeathAvoidSpot book[ai::kEmptyGatherSpots] = {};
+    uint32_t const now = 5000;
+    for (int i = 0; i < 4; ++i)
+        ai::AddDeathAvoidSpot(book, ai::kEmptyGatherSpots, 0, 100.0f + i * 50.0f, 0.0f, now, ai::kEmptyGatherSpotMs,
+            ai::kEmptyGatherSpotRadiusYd);
+    for (int i = 0; i < 4; ++i)
+        c[i].unreachable = ai::IsDeathPositionAvoided(0, 100.0f + i * 50.0f, 0.0f, now + 1000, book, ai::kEmptyGatherSpots);
+    auto second = T::PickSpawns(c, 2500.0f);
+    CHECK(second.size() == 1 && second[0] == 4);
+    // After about a respawn the memory lets them back in.
+    CHECK(!ai::IsDeathPositionAvoided(0, 100.0f, 0.0f, now + ai::kEmptyGatherSpotMs + 1, book, ai::kEmptyGatherSpots));
+}
+
+void TestANodeStandsOnlyAtItsOwnSpawn()
+{
+    // Review of a592825b0 (medium 2): the entry alone let standing spawn B in sight validate empty spawn A.
+    float const r = 10.0f;
+    CHECK(T::NodeStandsAtSpawn(true, 3.0f * 3.0f, r));          // the node object is at this spawn
+    CHECK(!T::NodeStandsAtSpawn(true, 60.0f * 60.0f, r));       // same entry, but at spawn B 60 yd away
+    CHECK(!T::NodeStandsAtSpawn(false, 0.0f, r));               // another entry at this spawn
+    CHECK(T::NodeStandsAtSpawn(true, r * r, r));
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -643,6 +681,8 @@ int main()
     TestASpawnInAnUnloadedGridIsReadAtBoot();
     TestAnEmptySelectedSpawnIsRemembered();
     TestRefusedSpawnsDoNotFillTheKeptPlaces();
+    TestSpawnsRefusedOnTheRouteGiveWayToAFifth();
+    TestANodeStandsOnlyAtItsOwnSpawn();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

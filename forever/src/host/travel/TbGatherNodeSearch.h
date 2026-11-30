@@ -43,6 +43,8 @@ struct GatherSearchMemory
     // The bot's death-spot memory when it asked (review of 2de4d5ef8): a spawn the pick refuses as a death spot never
     // takes a kept place.
     std::array<ai::DeathAvoidSpot, ai::kDeathAvoidSpots> deathSpots{};
+    // The spawns the pick refused at its route or navmesh gate (review of a592825b0): skipped before the cut.
+    std::array<ai::DeathAvoidSpot, ai::kEmptyGatherSpots> unreachableSpots{};
     // The grids (GridCoord ids, sorted) the bot's map had loaded around the bot when it asked (review of 80aa4eb3b): the
     // spawns handed back for an area read are taken from these only, so a loaded spawn is never crowded out by nearer
     // ones in unloaded grids (TbGatherTripPlan.h MissingOnLoadedGrids).
