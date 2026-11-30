@@ -204,6 +204,16 @@ W6_KEYS = {
     "trigger": "equipment audit, item push result",
     "value": "",
 }
+# The milestone gear table (`AiPlayerbot.GearProgressionSystem.Enable`, off by default) rides the same
+# `equipment audit` row. The action is one of the two the maintenance strategy fires against it; its gate
+# (level 60 pool bot, real-player master, grouped, not a hire or a claimed bot) is in
+# runtime/policy/gear/GearProgressionPolicy.h, so the other bots pay one cheap check per audit.
+GEAR_PROGRESSION_KEYS = {
+    "strategy": "",
+    "action": "update gear",
+    "trigger": "",
+    "value": "",
+}
 # Two more keys the compiled strategies fire stay out for a proved reason, not by oversight.
 # `auto complete quest` (AutoCompleteQuestAction.cpp): its completing list holds only the placeholder quest 0, so it can act only
 # through the `quest` cheat. The slice never registers the action (its key is not in SliceActionContext), and the quest objective
