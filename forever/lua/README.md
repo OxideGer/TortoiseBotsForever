@@ -63,12 +63,14 @@ handles that mirror the module's return shapes (read `nil` on a gone object, `fa
 leader guid as `Player:group()`'s second return, `Map:los` `nil` for "cannot judge"), so it needs no server:
 
 ```
-bash forever/lua/check.sh                      # luac -p, luacheck when installed, the mock test
+bash forever/lua/check.sh                      # luac -p, luacheck when installed, the mock test; exit 2 if a step was skipped
 lua5.4 forever/lua/tests/mock_tt_test.lua      # the mock test alone, from the repository root
 ```
 
-The mock test prints `<n> checks, 0 failed` and exits 0. `tools/verify_all.sh` (step 4b, so also the Verify workflow)
-runs `forever/lua/check.sh` when `lua5.4` is installed. Lint alone: `luacheck --config forever/lua/.luacheckrc
+The mock test prints `<n> checks, 0 failed` and exits 0. `forever/lua/check.sh` exits 2 when every check that could
+run passed but at least one was skipped (no Lua 5.4 interpreter or luac, or no luacheck), so a caller can tell a
+partial run from a full pass. `tools/verify_all.sh` (step 4b, so also the Verify workflow) runs it when `lua5.4` or
+`lua` is installed and prints a warning instead of a pass on exit 2. Lint alone: `luacheck --config forever/lua/.luacheckrc
 forever/lua/tt/*.lua forever/lua/tests/*.lua` (0 warnings).
 
 ## API audit (module `d3de0cc`, stage E6)

@@ -136,9 +136,9 @@ inline bool MmapTileLoad(uint32 mapId, uint32 instanceId, int x, int y)
     return true;
 }
 
-// A stored flight link may carry this bot only when it knows both ends and can pay the fare: the from node (the bot boards
-// there), the faction of each end (the mount a team can use) and the classic maps feed the pure per-link decision; the fare
-// is the path's own price. A refused link costs -1 and the A* routes around it.
+// A stored flight link may carry this bot when it knows the destination and can pay the fare; the departure node need not be
+// known (the executor learns it from the flight master), while both factions and the classic maps are still checked. The
+// fare is the path's own price. A refused link costs -1 and the A* routes around it.
 inline bool FlightLinkUsable(Player* bot, TaxiPathEntry const* taxiPath, uint32 cGold)
 {
     if (!bot || !taxiPath)
@@ -150,7 +150,6 @@ inline bool FlightLinkUsable(Player* bot, TaxiPathEntry const* taxiPath, uint32 
     bool const cheater = bot->isTaxiCheater();
     uint32 const teamIdx = bot->GetTeam() == ALLIANCE ? 1 : 0;
     ai::FlightLinkAccess access;
-    access.fromKnown = cheater || bot->m_taxi.IsTaximaskNodeKnown(fromId);
     access.toKnown = cheater || bot->m_taxi.IsTaximaskNodeKnown(toId);
     access.fareCopper = taxiPath->Cost;
     access.botMoneyCopper = cGold;
@@ -197,14 +196,14 @@ inline bool RideBoard(PlayerbotAI* ai, uint32 entry, bool* handled)
     return false;
 }
 
-// One map's navmesh for the generator's own Detour queries, held under the navmesh read lock: no tile load or unload can
-// change the mesh while a query runs, and the query is the calling thread's own (the query MMapManager hands out per
-// instance is shared and not thread-safe). GetNavMesh answers null until the map's mesh data exists, which the caller's
-// tile load creates.
-class GenNavMesh
+// One map's navmesh for a caller's own Detour queries (the travel generator's link probes, the movement layer's navmesh-island
+// probe), held under the navmesh read lock: no tile load or unload can change the mesh while a query runs, and the query is the
+// calling thread's own (the query MMapManager hands out per instance is shared and not thread-safe). GetNavMesh answers null
+// until the map's mesh data exists, which the caller's tile load creates.
+class NavMeshQueryScope
 {
 public:
-    GenNavMesh(uint32 mapId, uint32 instanceId)
+    NavMeshQueryScope(uint32 mapId, uint32 instanceId)
     {
         MMAP::MMapManager* mmap = MMAP::MMapManager::instance();
         _mesh = mmap ? mmap->GetNavMesh(mapId, instanceId) : nullptr;

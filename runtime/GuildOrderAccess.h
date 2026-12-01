@@ -38,18 +38,11 @@ void ApplyBotRankToGuild(uint32_t guildId);
 // row whose database delete is still queued. World thread only.
 void RefreshBotRankManagement(uint32_t guildId, uint32_t excludeGuidLow);
 void LoadBotRankManagementAtStartup();
-// Open bank tab 1 to the bot rank in the database, for every guild where the
-// bot rank applies. The core keeps tab ranks in memory from its load at
-// startup, so this takes effect at the next server start. World thread only;
-// called at startup and shutdown.
-void OpenBotBankTabForNextStart();
 
-// True when bots in the guild must not manage it (promote, demote, kick,
-// invite): the guild has a real player member, so every bot holds the same
-// bot rank and rank fights would follow. All-bot guilds manage themselves
-// as before. Map threads (AI ticks) only: a cache read, never the roster or
-// the database; unknown means not blocked.
-bool BotRankBlocksManagement(uint32_t guildId);
+// The warmed mixed-guild management verdict this TB-shaped interface describes
+// is owned by the ForeverCore host: `tbhost::guild_order_access::BotRankBlocksManagement`
+// in host/TbHostGuildOrderAccess.h. The owner's guild words read it there before
+// they use the bot's rank.
 
 // True when the guild has a member who is not a bot (a real player's
 // character). One database read; world thread only.
@@ -69,14 +62,6 @@ std::string FormatAccessLine(uint32_t guildId, uint32_t askerGuidLow);
 // bank state from. Sync database read: travel requests and arrival checks
 // only, never per-tick logic.
 uint32_t GuildBankTabCount(uint32_t guildId);
-
-// True when the guild has bought a bank. Cached for half a minute per guild,
-// so the supply planner can ask on every tick without a database read.
-bool GuildHasBank(uint32_t guildId);
-
-// How many of the item the guild bank holds, all tabs. Cached for half a
-// minute per guild like GuildHasBank, so the supply planner may ask per tick.
-uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId);
 
 } // namespace GuildOrders
 } // namespace TortoiseBots

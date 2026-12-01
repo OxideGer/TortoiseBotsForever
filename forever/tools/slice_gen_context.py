@@ -127,13 +127,16 @@ SLICE10_KEYS = {
 # Slice 11 (package H11, FOREVER-SLICE11-PETS-SPEC sections 3 and 10, listed with creator file:line in forever/docs/SLICE11-NOTES.md section 5): the generic pet keys the hunter and
 # warlock kits fire, and the hunter's dead-zone and range keys. Left unregistered on purpose (each one makes the bot do less, spec section 3): the chat `tame` action and
 # trigger (TameAction.cpp stays out), `flee with pet`, `boss tactics seek pet`, `thaddius *`, the `choice pet` / `choice sting` / `choice aspect` rows
-# (so `.bot choice` stays off, as S10 D5), `apply oil`, `apply stone`, `equip upgrades`, `dispel enrage` (Tranquilizing Shot is level 60), `player has flag`, `nearest stealthed unit`,
-# `warlock spread attacker my aura` (the raid DoT spread). `pet target` is registered since slice 1.
+# (so `.bot choice` stays off, as S10 D5), `apply oil`, `apply stone`, `equip upgrades`, `dispel enrage` (Tranquilizing Shot is level 60), `player has flag`,
+# `warlock spread attacker my aura` (the raid DoT spread), `aoe fear`. `pet target` is registered since slice 1. `nearest stealthed unit` is registered:
+# it is the single-unit form of `nearest stealthed units` (NearestStealthedSingleUnitValue, values/NearestUnitsValue.h), and the hunter's
+# `stealthed nearby` trigger and its `flare` action read it, so with only the list form in the context the trigger read the missing-value
+# stand-in (null) and the row never fired.
 SLICE11_KEYS = {
     "strategy": "",
     "action": "initialize pet, toggle pet spell, set pet stance, pet attack, pet, cancel channel, switch to melee, switch to ranged",
     "trigger": "no pet, has pet, new pet, pet attack, pet, enemy ten yards, enemy fifteen yards, low mana, target of attacker close, has aggro in raid group",
-    "value": "pet dead, pet happy, active spell",
+    "value": "pet dead, pet happy, active spell, nearest stealthed unit",
 }
 # World-life slice W1 (FOREVER-W1-W6A-SPEC section 1.3, forever/docs/W1-NOTES.md): the grind target value and its strategy, the
 # actions and triggers of the open-world dead kit, and the graveyard values. Left out of the free kit on purpose (each one does less, spec
@@ -193,8 +196,8 @@ SLICE9_KEYS = {
 # `disenchant random item` / `enchant random item` stay out on purpose: TbHostProfessionUpkeep already does both for the bots the
 # design gives the upkeep to (free bots, gated by TortoiseBots.World.Disenchant / .EnchantGear), while the slice gives `maintenance`
 # to every bot, so the legacy rows would also dismantle a commanded player's loot and spend its reagents outside those switches (TB
-# adds maintenance only to a bot without a live master; their isUseful has no master gate). The enchant row would also need
-# `has reagents for` (CraftValues.cpp, not on the list) before it could score a spell at all.
+# adds maintenance only to a bot without a live master; their isUseful has no master gate). The enchant row's `has reagents for`
+# read is served by REAGENT_KEYS; the exclusion still stands on the upkeep rule above.
 W6_KEYS = {
     "strategy": "maintenance",
     "action": "equip upgrades, pool gear top up",
@@ -203,10 +206,10 @@ W6_KEYS = {
 }
 # Two more keys the compiled strategies fire stay out for a proved reason, not by oversight.
 # `auto complete quest` (AutoCompleteQuestAction.cpp): its completing list holds only the placeholder quest 0, so it can act only
-# through the `quest` cheat, and no bot can hold that cheat here (CheatAction::GetCheatMask is the slice stub that answers 0; the
-# per-bot SetCheat lives in the uncompiled CheatAction.cpp). The quest objective credits it calls (the flat ReqItemId/
-# ReqCreatureOrGOId arrays, CastedCreatureOrGO, KilledMonster(CreatureInfo*)) are not ForeverCore APIs either; the debug quest
-# command's Forever stub says the same. A creator registered for it would do nothing on this build.
+# through the `quest` cheat. The slice never registers the action (its key is not in SliceActionContext), and the quest objective
+# credits it calls (the flat ReqItemId/ReqCreatureOrGOId arrays, CastedCreatureOrGO, KilledMonster(CreatureInfo*)) are not
+# ForeverCore APIs either; the debug quest command's Forever stub says the same. A creator registered for it would do nothing on
+# this build.
 # `check mail` (CheckMailAction.cpp): its guild branch takes mail straight into the bags with no mailbox, but every compiled mail
 # take and send goes through the core's session handlers, which require an interactable mailbox (WorldSession::CanOpenMailBox,
 # MailHandler.cpp:34). It would also take the disenchant and lockbox service mail the host chains own (TbHostGuildOrderDisenchant's
@@ -374,10 +377,10 @@ PULL_KEYS = {
     "trigger": "should pull",
     "value": "",
 }
-# The collision row: the bot unstacked itself from a real player in TB. The full factory adds the strategy to every
-# random and real-player bot (AiFactory.cpp:1546, :1588, :1631); the slice kit does not, so the strategy stays a
-# player add (.bot nc collision) and the keys below only make that add work. The action is useful only when the
-# bot overlaps a unit and a non-bot player is within reach (MovementActions.cpp:5492).
+# The collision row: the bot unstacked itself from a real player. SliceAiFactory adds the strategy to every
+# non-combat kit (the one common block near the top of AddDefaultNonCombatStrategies, so free, grouped and hired
+# bots all get it); the keys below make a player's own `.bot nc collision` work too. The action is useful only
+# when the bot overlaps a unit and a non-bot player is within reach (MovementActions.cpp:5492).
 COLLISION_KEYS = {
     "strategy": "collision",
     "action": "move out of collision",
@@ -425,8 +428,10 @@ DEBUG_KEYS = {
     "value": "log level",
 }
 # Riding (#152, forever/docs/MOUNT-RIDE-NOTES.md): the mount state action, the mount list and the mount
-# speed values, and the travel-target state the action reads to mount on a long walk. Left unregistered on
-# purpose (each one does less): `enemy player target` and `has enemy player targets` (EnemyPlayerValue.cpp is
+# speed values, and the travel-target state the action reads to mount on a long walk. `mounted` is the
+# trigger of the same name (IsMountedTrigger, triggers/GenericTriggers.h): the value existed since slice 1,
+# the trigger did not, so the class and combat strategies' `mounted` -> `check mount state` rows never fired.
+# Left unregistered on purpose (each one does less): `enemy player target` and `has enemy player targets` (EnemyPlayerValue.cpp is
 # not in the slice, so the dismount decision sees the dps target only), `possible rpg targets`
 # (PossibleRpgTargetsValue.cpp is not in the slice, so the speculative safe-place mount never fires), and the
 # purchase values `mount skilltype`, `can train mount`, `can buy mount`, `available mount vendors`,
@@ -434,7 +439,7 @@ DEBUG_KEYS = {
 MOUNT_KEYS = {
     "strategy": "mount",
     "action": "check mount state",
-    "trigger": "check mount state",
+    "trigger": "check mount state, mounted",
     "value": "mount list, current mount speed, max mount speed, travel target traveling, travel target working",
 }
 # Travel chooser and walker: the travel strategy rows, the actions that pick a destination and walk
@@ -620,7 +625,7 @@ BOSS5_KEYS = {
               "boss tactics object anchor, boss tactics tank swap, boss tactics tank swap hold, boss tactics taunt after, "
               "boss tactics tank post, boss tactics tank post healer, boss tactics burn mana, boss tactics ranged only, "
               "boss tactics seek, boss tactics spread slot, boss tactics step behind, boss tactics avoid cast, "
-              "boss tactics stand, boss protection potion",
+              "boss tactics stand, boss protection potion, immune boss victim escape, bop immune boss victim",
     "trigger": "enter raid dungeon, leave raid dungeon, raid boss fight start, raid boss fight end, "
                "enter boss tactics, leave boss tactics, boss tactics interrupt, boss tactics dispel sweep, "
                "boss tactics kill first, boss tactics carrier strike, boss tactics hold kill, boss tactics dps hold, "
@@ -628,7 +633,7 @@ BOSS5_KEYS = {
                "boss tactics object anchor, boss tactics tank swap, boss tactics tank swap hold, boss tactics taunt after, "
                "boss tank post, boss tank post healer, boss tactics burn mana, boss tactics ranged only, "
                "boss tactics seek, boss tactics spread slot, boss tactics front, boss tactics avoid cast, "
-               "boss tactics stand, boss row protection potion ready",
+               "boss tactics stand, boss row protection potion ready, immune boss victim, immune boss victim protect",
     "value": "",
 }
 
@@ -692,6 +697,18 @@ GATHER_KEYS = {
     "trigger": "",
     "value": "",
 }
+# The reagent-count answer ("has reagents for") that the compiled group-buff upgrade (GenericSpellActions.cpp)
+# and greater-buff trigger (GenericTriggers.cpp) read. The value answers the casts the bot's bags pay for, so a
+# priest, mage or druid upgrades to the group buff only when its reagent is carried. Implemented in
+# forever/src/slice/SliceCraftValues.cpp on top of policy/item/ReagentCountPolicy.h. The rest of CraftValues.h
+# stays unported: its keys (`craft spells`, `enchant spells`, `can craft spell`, `should craft spell`) remain
+# unregistered and answer as before.
+REAGENT_KEYS = {
+    "strategy": "",
+    "action": "",
+    "trigger": "",
+    "value": "has reagents for",
+}
 # Server-configured world buffs: the strategy, its trigger and the self-apply action the AiPlayerbot.WorldBuff
 # lines feed. The action (WorldBuffAction.cpp) is a slice file; the strategy and trigger were already compiled.
 WORLDBUFF_KEYS = {
@@ -700,7 +717,72 @@ WORLDBUFF_KEYS = {
     "trigger": "need world buff",
     "value": "",
 }
-KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, CAST_KEYS, WORLDBUFF_KEYS)
+# The catch-up gate: the attacker selection asks this trigger before it lets a following or wandering bot ignore a
+# hostile six or more levels above it (values/AttackersValue.cpp). RangeTriggers.h defines it next to `far from master`
+# and it reads only `master target` and `distance`, both registered since slice 1; no other key is new.
+CATCHUP_KEYS = {
+    "strategy": "",
+    "action": "",
+    "trigger": "out of react range",
+    "value": "",
+}
+# TBF #619 (the `keep` whisper word): the pin command and its word trigger. The action
+# (actions/KeepItemAction.cpp, on forever/SLICE-W4.txt) writes the same per-item `force item usage` value
+# (registered since slice 2) that the sell, equip and loot-roll decisions already read, and saves the
+# bot's AI values on a change; the word is already in the chat strategy's pass-through list. The parsed
+# policy words and their labels are pure (actions/KeepItemPolicy.h, tools/test_keep_item_policy.cpp).
+KEEP_KEYS = {
+    "strategy": "",
+    "action": "keep",
+    "trigger": "keep",
+    "value": "",
+}
+# TBF #623 (the gear words): `outfit` saves, wears, lists and forgets named item sets; `destroy` removes one item
+# from the bags; `reward`/`r` are the `quest reward` action's aliases. The outfit storage is TB's `outfit list`
+# manual value (values/OutfitListValue.cpp) read by PlayerbotAI::InventoryFindOutfitItems; OutfitAction.cpp and
+# OutfitListValue.cpp are on forever/SLICE-W4.txt. `outfit` and `destroy` were already in the compiled chat
+# strategy's supported list; `reward` joins it there so the word has a row of its own, and `r`'s existing row
+# fires the same action.
+GEAR_WORDS_KEYS = {
+    "strategy": "",
+    "action": "outfit, destroy, reward",
+    "trigger": "outfit, destroy, reward, r",
+    "value": "outfit list",
+}
+# The whisper `talents [reset]` word: the action runs the module's own talent build table (host/TbTalents.cpp),
+# the same pass `.tb talents` and `.bot talents` make, and the trigger routes the word through the chat strategy.
+TALENTS_KEYS = {
+    "strategy": "",
+    "action": "talents",
+    "trigger": "talents",
+    "value": "",
+}
+# Queue formation and the group-leader dungeon travel gate: `line target` is the party member each queue follower
+# walks behind (QueueFormation::GetTargetName, read by `follow target`), `near leader` is what the dungeon travel
+# step ANDs into every member's group check. Unregistered, the missing-key stand-in answers both: a null unit ends
+# every follower's column, and a false value refuses the leader's step into a dungeon in sight. `group and` needs
+# no key of its own: it ANDs the qualifier over the party.
+LINE_KEYS = {
+    "strategy": "",
+    "action": "",
+    "trigger": "",
+    "value": "line target, near leader",
+}
+KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, CAST_KEYS, TALENTS_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, LINE_KEYS)
+KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, REAGENT_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, CAST_KEYS, TALENTS_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS)
+# The everyday toggles a player adds: `nowar` clears every at-war flag it can, `return` walks a bot back to the
+# departure spot, and `mimic` copies the master's consumable. The faction and return actions were already compiled
+# (PositionAction.cpp, the nowar and return rows of NonCombatStrategy.cpp); this block registers their creators.
+# The mimic action reads the master's used item from the host's item-use hook (host/TbHostMimic.*), not from a packet
+# the bot never receives. The rogue poison upkeep stays out (the apply-poison actions are not compiled), so a rogue's
+# weapon-imbue mimic does nothing from level 20 on.
+TOGGLE_KEYS = {
+    "strategy": "nowar, return",
+    "action": "faction, set return position, return, mimic consumable",
+    "trigger": "at war, return, master use item",
+    "value": "",
+}
+KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, CAST_KEYS, TALENTS_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, TOGGLE_KEYS)
 
 # Local context class names and the full-build context class each one copies the shape of (order = registration order).
 KIND_ORDER = ("strategy", "action", "trigger", "value")

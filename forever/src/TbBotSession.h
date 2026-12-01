@@ -116,6 +116,13 @@ public:
     // runs on the world tick. Any thread; no game action is taken on the sending thread.
     void SetCharterOfferSink(bool on) { _charterOfferSink.store(on, std::memory_order_relaxed); }
     bool CharterOfferSink() const { return _charterOfferSink.load(std::memory_order_relaxed); }
+
+    // The summon flow's copies (host/TbHostSummonFlow.cpp): a summon request aimed at this bot (SMSG_SUMMON_REQUEST) and a party
+    // invite (SMSG_PARTY_INVITE). A bot has no client to answer either, so the session keeps the latest of each for the world
+    // thread; the answer goes through the core's own handlers. Any thread writes, the world thread takes and clears.
+    void SetSummonSink(bool on) { _summonSink.store(on, std::memory_order_relaxed); }
+    bool TakeSummonRequest(ObjectGuid& summoner);
+    bool TakeGroupInvite();
     void PushCastResult(CastResult const& result);                  // any thread
     std::size_t DrainCastResults(std::vector<CastResult>& out);     // appends the queued results in arrival order; counts them delivered
     std::size_t PeekCastResults(std::vector<CastResult>& out) const;  // appends a COPY of the queued results; the queue and the counts are untouched (`.tb castlog`)
@@ -175,6 +182,7 @@ private:
     void CaptureQuestShareOffer(WorldPacket const& packet);
     void CaptureReadyCheckStart(WorldPacket const& packet);
     void CapturePartyUpdate(WorldPacket const& packet);
+    void CaptureSummonRequest(WorldPacket const& packet);
 
     std::function<void()> _teleportAckHook;
     ObjectGuid _characterGuid;
@@ -202,5 +210,12 @@ private:
 
     mutable std::mutex _questShareOfferLock;            // guards _questShareOffer
     tbhost::quest::share_packet::Captured _questShareOffer;
+
+    // The summon flow's two captures (see TakeSummonRequest/TakeGroupInvite).
+    std::atomic<bool> _summonSink{ false };
+    mutable std::mutex _summonLock;                     // guards the two flags below
+    ObjectGuid _summoner;
+    bool _hasSummonRequest = false;
+    bool _hasGroupInvite = false;
 };
 }
