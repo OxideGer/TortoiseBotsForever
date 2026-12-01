@@ -142,6 +142,7 @@
 #include "host/TbThrown.h"
 #include "host/cmd/TbTestTargetPure.h"
 #include "host/TbIgnore.h"
+#include "host/TbEmoteIn.h"      // a player's text emote aimed at a bot reaches the bot's engine
 #include "host/TbLosQuery.h"     // #308: `.tb los <a> <b> [map=<id>]`, the server line-of-sight query
 #include "host/TbChatLinkCmd.h"
 #include "host/TbText.h"
@@ -156,6 +157,7 @@
 #include "host/TbAddonInfo.h"
 #include "host/TbBotPerfPure.h"
 #include "host/TbPerfGuard.h"
+#include "host/TbUpdateCheck.h"
 #include "host/TbAddonActions.h"
 #include "host/TbAddonTotem.h"
 #include "host/TbAddonVerbs.h"
@@ -523,6 +525,10 @@ public:
         // after the world is up (the network port in use, SOAP) returns from main without calling OnShutdown, and a
         // joinable static thread left behind terminates the process.
         TortoiseBots::perfguard::Start();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        // The one release lookup behind TBM:LATEST (AiPlayerbot.UpdateCheck); off means no thread and no curl.
+        TortoiseBots::updatecheck::Start();
+#endif
     }
 
     void OnBeforeMapsUpdate(uint32 diff) override
@@ -748,6 +754,13 @@ public:
         if (player && spell)
             if (SpellInfo const* info = spell->GetSpellInfo(); info && info->IsAutoRepeatRangedSpell())
                 TortoiseBots::DungeonRun::RangedShotLedger::Instance().Record(player->GetGUID().GetCounter());
+    }
+
+    // A real player's `/wave`, `/hello`, `/salute` at a bot. The core calls this for every text emote with its actor,
+    // id and target; the host keeps the ones aimed at a bot and raises the bot's `receive text emote` trigger.
+    void OnTextEmote(Player* player, uint32 textEmote, uint32 emoteNum, ObjectGuid guid) override
+    {
+        TortoiseBots::emotein::OnTextEmote(player, textEmote, emoteNum, guid);
     }
 
     // #15: a commander's whisper to one of its own bots is the same command `.tb cmd place|rally|fallback` takes.

@@ -3,6 +3,7 @@
 #include "playerbot/GuildOrderSources.h"
 #include "runtime/GuildOrderSourcesPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
+#include "playerbot/policy/travel/ExploreDestinationPolicy.h"
 #include "playerbot/GrindSpotPolicy.h"
 #include "playerbot/policy/pull/PullRegenPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
@@ -2119,6 +2120,26 @@ void TravelMgr::LoadQuestTravelTable()
 
     sLog.outString("Loading Explore locations.");
 
+    // One destination per explored area, keyed by the area id: every creature spawn in it is an explore point. The index
+    // resolved each spawn's area at build time, so this pass loads no terrain.
+    for (auto const& [entry, spawns] : guidpMap)
+    {
+        if (entry < 0)
+            continue;   // game objects are not explore points
+
+        for (auto const& spawnPoint : spawns)
+        {
+            AreaTableEntry const* area = spawnPoint.GetArea();
+            if (!ai::ExploreSpawnEligible(spawnPoint.isValid(), area != nullptr, area ? area->AreaBit : -1))
+                continue;
+
+            TravelPointKey const key = MakeTravelPointKey(spawnPoint.GetRawValue(1), spawnPoint.GetRawValue(0));
+            pointsMap.insert_or_assign(key, spawnPoint);
+            AddDestination<ExploreTravelDestination>(area->ID, TravelDestinationPurpose::Explore)
+                ->AddPoint(&pointsMap.at(key));
+        }
+    }
+
     GetPopulatedGrids();
 
     // The destinations hold their own copies of the points they use: the boot spawn index is no longer needed.
@@ -2805,20 +2826,14 @@ void TravelMgr::LoadFishLocations()
 
     if (!result || !result->GetRowCount())
     {
-        if (!sPlayerbotAIConfig.generateFishLocations)
-        {
-            sLog.outString("No persisted fish locations; generation is disabled, using direct fishing fallback.");
-            return;
-        }
-
-        sTravelNodeMap.setHasToGen();
-        GetFishLocations();
-        sTravelNodeMap.setHasToGen(false);
-        SaveFishLocations();
+        sLog.outError("No persisted fish locations; apply "
+                      "forever/sql/world/2026_11_30_00_tortoisebots_named_locations.sql. Pool bots fall back to "
+                      "fishing where they stand.");
         return;
     }
 
     uint32 count = 0;
+    uint32 spots = 0;
     do
     {
         ++count;
@@ -2842,6 +2857,8 @@ void TravelMgr::LoadFishLocations()
         if (!zone)
             continue;
 
+        ++spots;
+
         TravelDestination* dest = AddDestination<GatherTravelDestination>(zone, TravelDestinationPurpose::GatherFishing);
 
         dest->AddPoint(point);
@@ -2850,48 +2867,11 @@ void TravelMgr::LoadFishLocations()
 
     } while (result->NextRow());
 
-    sLog.outString(">> Loaded %u fish locations", count);
+    sLog.outString(">> Loaded %u fish locations (%u with a fishable zone)", count, spots);
+    if (count && !spots)
+        sLog.outError("TortoiseBots: none of the %u named-location fish rows maps to a fishing zone on this core's "
+                      "area table; pool bots have no fishing destination.", count);
     sLog.outString();
-}
-
-void TravelMgr::GetFishLocations()
-{
-    sLog.outError("TortoiseBots: fish-location generation is unavailable with the pinned core PathInfo area query; use persisted locations or direct fishing.");
-}
-
-void TravelMgr::GetFishLocations(uint32 mapId)
-{
-    (void)mapId;
-    sLog.outError("TortoiseBots: fish-location generation is unavailable with the pinned core PathInfo area query; use persisted locations or direct fishing.");
-}
-
-void TravelMgr::SaveFishLocations()
-{
-    sLog.outString("Saving Fish locations.");
-
-    //Save fishpoints sorted by mapId, areaFlag, X, Y.
-    fishPoints.sort([](AsyncGuidPosition i, AsyncGuidPosition j) {
-        if (i.WorldPosition::GetMapId() != j.WorldPosition::GetMapId()) return i.WorldPosition::GetMapId() > j.WorldPosition::GetMapId();
-        if (i.GetAreaFlag() != j.GetAreaFlag()) return i.GetAreaFlag() > j.GetAreaFlag();
-        if (i.getX() != j.getX()) return i.getX() > j.getX();
-        return i.getY() > j.getY(); });
-
-    BarGoLink bar(fishPoints.size());
-
-    uint32 count = 0;
-
-    for (auto& fishPoint : fishPoints)
-    {
-        std::string name = "FISH_LOCATION_" + std::to_string(fishPoint.WorldPosition::GetMapId()) + "_" + std::to_string(fishPoint.GetAreaFlag()) + "_" + std::to_string(count);
-        std::string description = std::to_string(fishPoint.GetAreaFlag());
-        name.erase(remove(name.begin(), name.end(), '\''), name.end());
-
-        WorldDatabase.PExecute("INSERT INTO `ai_playerbot_named_location` (`name`, `map_id`, `position_x`, `position_y`, `position_z`, `orientation`, `description`) VALUES ('%s', '%d', '%f', '%f', '%f', '%f', '%s')"
-            , name.c_str(), fishPoint.WorldPosition::GetMapId(), fishPoint.getX(), fishPoint.getY(), fishPoint.getZ(), fishPoint.getO(), description.c_str());
-
-        bar.step();
-        count++;
-    }
 }
 
 WorldPosition* TravelMgr::GetFishSpot(WorldPosition start, bool onlyNearestGrid)
