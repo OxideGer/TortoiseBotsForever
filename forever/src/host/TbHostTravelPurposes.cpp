@@ -313,6 +313,7 @@ struct ClassRow
     uint32_t spellId = 0;
     uint32_t taught = 0;
     uint32_t cost = 0;
+    uint32_t faction = 0;
     uint8_t reqLevel = 0;
     uint32_t reqSkillLine = 0;
     uint32_t reqSkillRank = 0;
@@ -322,6 +323,7 @@ struct ClassRow
 struct ClassTable
 {
     std::vector<ClassRow> rows;          // own-class-line rows of every trainer (npc flag + Trainer::Type::None, class mask)
+    std::vector<uint32_t> relevantSpells;
     std::vector<uint32_t> requiredSkills; // the distinct ReqSkillLine values of those rows (the cache key reads them)
 };
 
@@ -340,6 +342,7 @@ ClassTable const& ClassRows(uint8_t classId)
                 continue;
             uint32_t const classBit = 1u << (classId - 1);
             std::set<uint32_t> skills;
+            std::set<uint32_t> relevant;
             for (auto const& [entry, trainerId] : ClassTrainerEntries())
             {
                 Trainer::Trainer const* trainer = ObjectMgr::instance()->GetTrainer(trainerId);
@@ -355,16 +358,25 @@ ClassTable const& ClassRows(uint8_t classId)
                     row.spellId = spell.SpellId;
                     row.taught = taught;
                     row.cost = spell.MoneyCost;
+                    if (CreatureTemplate const* tmpl = ObjectMgr::instance()->GetCreatureTemplate(entry))
+                        row.faction = tmpl->faction;
+                    relevant.insert(row.spellId);
+                    relevant.insert(row.taught);
                     row.reqLevel = spell.ReqLevel;
                     row.reqSkillLine = spell.ReqSkillLine;
                     row.reqSkillRank = spell.ReqSkillRank;
                     for (std::size_t i = 0; i < row.reqAbility.size() && i < spell.ReqAbility.size(); ++i)
+                    {
                         row.reqAbility[i] = spell.ReqAbility[i];
+                        if (row.reqAbility[i])
+                            relevant.insert(row.reqAbility[i]);
+                    }
                     if (row.reqSkillLine)
                         skills.insert(row.reqSkillLine);
                     out[classId].rows.push_back(row);
                 }
             }
+            out[classId].relevantSpells.assign(relevant.begin(), relevant.end());
             out[classId].requiredSkills.assign(skills.begin(), skills.end());
         }
         return out;
@@ -378,7 +390,8 @@ ClassTable const& ClassRows(uint8_t classId)
 TrainerRowFacts ReadRow(Player const* bot, ClassRow const& spell)
 {
     TrainerRowFacts row;
-    row.cost = spell.cost;
+    row.cost = TrainerTripPrice(spell.cost,
+        bot->GetReputationPriceDiscount(sFactionTemplateStore.LookupEntry(spell.faction)));
     row.ownClassLine = true;
     bool prereqsOk = !spell.reqSkillLine || bot->GetSkillValue(spell.reqSkillLine) >= spell.reqSkillRank;
     for (uint32_t req : spell.reqAbility)
@@ -394,7 +407,8 @@ TrainerStateKey KeyOf(Player const* bot, ClassTable const& table)
 {
     TrainerStateKey key;
     key.level = bot->GetLevel();
-    key.knownSpells = uint32_t(bot->GetSpellMap().size());
+    key.knownSpells = TrainerSpellKnowledge(table.relevantSpells,
+        [bot](uint32_t id) { return bot->HasSpell(id); });
     for (uint32_t skill : table.requiredSkills)
         key.requiredSkills = key.requiredSkills * 1000003u + bot->GetSkillValue(skill);
     return key;
@@ -484,7 +498,7 @@ std::vector<int32_t> AvailableClassTrainers(Player const* bot, uint32_t spendabl
     std::set<int32_t> entries;
     ForEachLearnableClassSpell(bot, [&](ClassRow const& row)
     {
-        if (RankFitsPurse(row.cost, spendable))
+        if (RankFitsPurse(ReadRow(bot, row).cost, spendable))
             entries.insert(int32_t(row.entry));
     });
     return std::vector<int32_t>(entries.begin(), entries.end());
@@ -1069,11 +1083,23 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
         ai::PlayerTravelInfo const info(bot);
         ai::PartitionedTravelList const found = ClassTrainerSearch(ai::WorldPosition(bot), info,
             std::vector<int32>(entries.begin(), entries.end()), window);
+        std::vector<ai::TravelPoint const*> ordered;
         for (auto const& [partition, points] : found)
             for (ai::TravelPoint const& point : points)
-                if (ai::TravelDestination* trainer = std::get<0>(point); trainer && trainer->IsActive(bot, info))
-                    return true;
-        return false;
+                ordered.push_back(&point);
+        return TrainerReachProbe(ordered,
+            [&](ai::TravelPoint const* point)
+            {
+                ai::TravelDestination* trainer = std::get<0>(*point);
+                return trainer && trainer->IsActive(bot, info);
+            },
+            [&](ai::TravelPoint const* point)
+            {
+                char const* reason = ClassTrainerPointRejection(ai, bot, std::get<0>(*point), std::get<1>(*point), true);
+                if (!reason)
+                    return TrainerPointVerdict::Accept;
+                return reason == kTrainerRouteCold ? TrainerPointVerdict::Cold : TrainerPointVerdict::Reject;
+            });
     });
     return TrainerTripNeeded(facts);
 }
