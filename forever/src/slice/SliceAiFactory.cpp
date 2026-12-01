@@ -414,6 +414,19 @@ void ApplyBattlegroundCombatKit(Player* player, PlayerbotAI* const facade, Engin
         combatEngine->removeStrategy("follow");
 }
 
+// A feral cat prowls out of combat, before it picks the fight: an attack order enters the combat engine and starts
+// the fight, so a Prowl row only in that engine loses the race to the mob's aggro. Out of combat the kit needs only
+// the "stealth" marker: a free druid's non-combat spec strategy is the class's healer placeholder (FreeKitPolicy.h),
+// not "dps feral". The bear kit gets nothing.
+void ApplyDruidCatProwlKit(Player* player, PlayerbotAI* const facade, Engine* nonCombatEngine)
+{
+    if (!player || !nonCombatEngine || player->GetClass() != CLASS_DRUID)
+        return;
+    if (KitSpecTab(player, facade) != 1 || EffectiveRole(player, facade) == static_cast<uint8>(BOT_ROLE_TANK))
+        return;
+    nonCombatEngine->addStrategies("stealth", "stealth dps feral pve", NULL);
+}
+
 // "battleground" is the strategy PlayerbotAI::UpdateAIGroupMaster looks for in the non-combat engine of a bot inside a match (it resets the
 // strategies on every tick without it). A free bot has no grind in a battleground.
 void ApplyBattlegroundNonCombatKit(Player* player, PlayerbotAI* const facade, Engine* nonCombatEngine)
@@ -712,12 +725,7 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
         // as the full build gates its rpg strategy.
         if (sPlayerbotAIConfig.autoDoQuests)
             nonCombatEngine->addStrategy("rpg");
-        // A free feral cat prowls out of combat like a commanded one. Its non-combat spec strategy is the class's
-        // healer placeholder (FreeKitPolicy.h), so nothing here derives "dps feral" + "stealth"; the class update
-        // action's non-combat stealth kit keys on "stealth" alone (DruidActions.h) and this is what arms it.
-        if (player->GetClass() == CLASS_DRUID && KitSpecTab(player, facade) == 1 &&
-            EffectiveRole(player, facade) != static_cast<uint8>(BOT_ROLE_TANK))
-            nonCombatEngine->addStrategies("stealth", "stealth dps feral pve", NULL);
+        ApplyDruidCatProwlKit(player, facade, nonCombatEngine);
         return;
     }
     if (!player)
@@ -756,11 +764,7 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
             {
                 bool const tank = EffectiveRole(player, facade) == static_cast<uint8>(BOT_ROLE_TANK);
                 nonCombatEngine->addStrategies(tank ? "tank feral" : "dps feral", tank ? "tank assist" : "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "boost", "aoe", "cc", NULL);
-                // The cat prowls out of combat, before it picks the fight: the attack order itself enters the combat
-                // engine and starts the fight, so the opener rows could never win that race (DpsFeralDruidStrategy.cpp,
-                // the stealth kit's non-combat Prowl row). The bear branch has none.
-                if (!tank)
-                    nonCombatEngine->addStrategies("stealth", "stealth dps feral pve", NULL);
+                ApplyDruidCatProwlKit(player, facade, nonCombatEngine);
                 return;
             }
             nonCombatEngine->addStrategies(tab == 0 ? "balance" : "restoration", "dps assist", followStrategy, "cure", "buff", "food", "loot", "roll", "default", "boost", "aoe", "cc", NULL);

@@ -945,7 +945,7 @@ namespace ai
             strategiesToUpdate.emplace_back(BotState::BOT_STATE_COMBAT, "stealth dps feral pve", strategiesRequired);
             // Out of combat the kit needs only the "stealth" marker: a free druid's non-combat spec strategy is the
             // class's healer placeholder (FreeKitPolicy.h), not "dps feral", and the cat still has to prowl before
-            // the pull rather than after the fight started (issue #561).
+            // the pull rather than after the fight started.
             strategiesRequired = { "stealth" };
             strategiesToUpdate.emplace_back(BotState::BOT_STATE_NON_COMBAT, "stealth dps feral pve", strategiesRequired);
 

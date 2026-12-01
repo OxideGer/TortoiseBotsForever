@@ -3,10 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
-// Feral cat stealth opener (#561): when the cat prowls, how it takes the
-// target's back on the way in, and when a pull has to hold its first
-// auto-attack so the prowl lands before the swing breaks it.
+// Feral cat prowl: how the prowling cat takes the target's back on the way in.
 // Pure decision logic; unit-tested in tools/test_cat_stealth_opener_policy.cpp.
+// The swing-hold rule the approach feeds lives in policy/combat/StealthOpenerPolicy.h.
 
 namespace ai
 {
@@ -46,27 +45,6 @@ namespace ai
         if (facts.hasAura || facts.inCombat || !facts.spellReady)
             return false;
         return ProwlTargetInRange(facts);
-    }
-
-    struct StealthOpenerFacts
-    {
-        bool hasStealthKit = false;
-        bool hasProwlSpell = false;
-        bool spellReady = false;
-        bool hasAura = false;
-        bool inCombat = false;
-        bool hasFightTarget = false;
-    };
-
-    // An attack order on a cat whose prowl is still to come must not arm the
-    // auto-attack: the first swing breaks stealth and the Pounce/Ravage rows
-    // lose the only tick they get. The idle "melee" action re-arms the swing
-    // once the aura is gone, so a pull that cannot prowl (already in combat,
-    // no spell, cooldown) is never held.
-    inline bool HoldsSwingForStealth(StealthOpenerFacts const& facts)
-    {
-        return facts.hasStealthKit && facts.hasProwlSpell && facts.spellReady &&
-            !facts.hasAura && !facts.inCombat && facts.hasFightTarget;
     }
 
     // Taking the target's back on the way in. Every cat opener needs it: this

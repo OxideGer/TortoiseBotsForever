@@ -388,6 +388,7 @@ namespace ai
 
         bool IsActive() override
         {
+            // Cheap gates first: an already prowling or fighting cat does not pay the target lookups.
             if (ai->HasAura("prowl", bot) || sServerFacade.IsInCombat(bot) || !sServerFacade.IsSpellReady(bot, 5215))
                 return false;
 
@@ -395,7 +396,7 @@ namespace ai
             if (!target)
                 return false;
 
-            return ProwlTargetInRange(MakeProwlFacts(ai, bot, target));
+            return ShouldProwl(MakeProwlFacts(ai, bot, target));
         }
     };
 

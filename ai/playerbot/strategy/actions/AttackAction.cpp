@@ -15,7 +15,7 @@
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/values/PossibleAttackTargetsValue.h"
 #include "playerbot/strategy/values/AttackersValue.h"
-#include "playerbot/policy/class/CatStealthOpenerPolicy.h"
+#include "playerbot/policy/combat/StealthOpenerPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "GenericActions.h"
@@ -344,7 +344,8 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
         // Pounce/Ravage rows get a tick. The idle "melee" action re-arms the
         // swing once the opener has spent the aura.
         StealthOpenerFacts openerFacts;
-        openerFacts.hasStealthKit = ai->HasStrategy("stealth dps feral pve", BotState::BOT_STATE_COMBAT);
+        openerFacts.hasStealthKit = bot->GetClass() == CLASS_DRUID &&
+            ai->HasStrategy("stealth dps feral pve", BotState::BOT_STATE_COMBAT);
         if (openerFacts.hasStealthKit)
         {
             openerFacts.hasProwlSpell = ai->HasSpell("prowl");
@@ -352,6 +353,9 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
             openerFacts.hasAura = ai->HasAura("prowl", bot);
             openerFacts.inCombat = sServerFacade.IsInCombat(bot);
             openerFacts.hasFightTarget = target != nullptr;
+            // The same WSG-flag refusal CastProwlAction applies: holding the swing for a prowl the
+            // action will not cast would leave a flag carrier unable to defend itself.
+            openerFacts.prowlBlocked = ai->HasAura(23333, bot) || ai->HasAura(23335, bot);
         }
         const bool stealthOpenerPending = HoldsSwingForStealth(openerFacts);
 

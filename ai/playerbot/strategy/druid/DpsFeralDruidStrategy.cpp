@@ -572,10 +572,10 @@ void DpsFeralDruidStealthStrategy::InitNonCombatTriggers(std::list<TriggerNode*>
     StealthStrategy::InitNonCombatTriggers(triggers);
 
     // The prowl belongs to the approach, not only to the fight: an attack order enters the combat engine at once, so
-    // a Prowl row armed only there lost the race to the mob's aggro (issue #561). Out of combat the cat prowls as soon
-    // as a fight target is inside Prowl's range (StealthTrigger). The attack order holds its first swing until the
-    // prowl lands (CatStealthOpenerPolicy), and the armed "stealthed" whitelist then keeps it stealthed until the
-    // Pounce/Ravage rows have opened.
+    // a Prowl row armed only there loses the race to the mob's aggro. Out of combat the cat prowls as soon as a fight
+    // target is inside Prowl's range (StealthTrigger). The attack order holds its first swing until the prowl lands
+    // (StealthOpenerPolicy), and the armed "stealthed" whitelist then keeps it stealthed until the Pounce/Ravage
+    // rows have opened.
     triggers.push_back(new TriggerNode(
         "stealth",
         NextAction::array(0, new NextAction("stealth", ACTION_HIGH), NULL)));
@@ -688,10 +688,9 @@ void DpsFeralDruidStealthedStrategy::InitCombatMultipliers(std::list<Multiplier*
 
 void DpsFeralDruidStealthedStrategy::InitNonCombatMultipliers(std::list<Multiplier*>& multipliers)
 {
-    // No whitelist out of combat, even though the non-combat kit now arms the Prowl row: the whitelist blocks travel,
-    // grind and rpg, and a druid that left combat while prowling kept it and stood on its last action until the
-    // 45-minute stall relog. Prowl only gates the combat opener, as in mod-playerbots, where prowl is a plain buff
-    // out of combat.
+    // No whitelist out of combat: the whitelist blocks travel, grind and rpg, and a druid that left combat while
+    // prowling kept it and stood on its last action until the 45-minute stall relog. Prowl only gates the combat
+    // opener, as in mod-playerbots, where prowl is a plain buff out of combat.
 }
 
 void DpsFeralDruidPowershiftStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)

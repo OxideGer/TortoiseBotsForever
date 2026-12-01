@@ -1,15 +1,13 @@
-"""Feral cat prowl opener wiring (#561).
+"""Feral cat prowl opener wiring.
 
-The first port armed `"stealth"` in the cat combat kit and relied on the class update action to derive
-`"stealth dps feral pve"`. That kit's Prowl row is combat-engine only, and the combat engine is entered by the attack
-itself (`AttackAction` -> `OnCombatStarted`), so the cat reached the mob with the opener rows either not armed yet (the
-derivation runs off the 5 s `in pve` trigger) or already in combat. Live round 2 saw no Prowl on four pulls and one
-prowl only after the target died. These pins cover the mechanism the live trace needs: the cat prowls out of combat,
-before the pull, and the kit is armed at build time instead of waiting for the update action.
+The cat prowls out of combat, before the pull, and opens with Pounce or Ravage once the prowl behind approach reaches
+the target's rear. The rows have to be armed at kit build time, not derived later by the class update action: that
+action runs off the 5 s `in pve` trigger, and the combat engine is entered by the attack itself (`AttackAction` ->
+`OnCombatStarted`), so a cat could reach the mob with no Prowl row at all or already in combat.
 
-They fail on the code before this change: the cat non-combat kit had no `"stealth"`, the stealth strategy had no
-non-combat Prowl row, `CastProwlAction` would cast outside cat form and while travelling, and the non-combat derivation
-required `"dps feral"` (which a free bot's non-combat kit does not carry).
+These pins cover the mechanism end to end: the cat and combat kits carry the opener, the bear kit does not, the stealth
+strategy prowls out of combat, the prowl row shifts to cat form first, the attack order holds its first swing, the
+approach circles behind, and the non-combat kit applies no movement whitelist.
 
 Run: python3 -m unittest tools/test_cat_prowl_wiring.py
 """
@@ -46,6 +44,7 @@ class CatProwlWiringTest(unittest.TestCase):
         self.bear_kit = add_strategies_call(self.combat, "tank feral")
         match = re.search(r'nonCombatEngine->addStrategies\(tank \? "tank feral" : "dps feral"[^;]*;', self.non_combat)
         self.cat_non_combat_kit = match.group(0) if match else ""
+        self.prowl_kit = method_body(factory, "void ApplyDruidCatProwlKit(")
 
     def test_cat_combat_kit_arms_the_opener_at_build_time(self):
         self.assertTrue(self.cat_kit, "the druid's cat combat kit is gone from SliceAiFactory.cpp")
@@ -59,16 +58,19 @@ class CatProwlWiringTest(unittest.TestCase):
 
     def test_cat_non_combat_kit_arms_the_prowl_row(self):
         self.assertTrue(self.cat_non_combat_kit, "the druid's non-combat kit is gone from SliceAiFactory.cpp")
-        self.assertRegex(self.non_combat,
-                         r'if \(!tank\)\s*\n\s*nonCombatEngine->addStrategies\("stealth", "stealth dps feral pve", NULL\);')
+        self.assertIn("ApplyDruidCatProwlKit(player, facade, nonCombatEngine);", self.non_combat)
+        self.assertRegex(self.prowl_kit,
+                         r'addStrategies\("stealth", "stealth dps feral pve", NULL\);')
 
     def test_free_cat_non_combat_kit_arms_the_prowl_row(self):
         # A free bot takes the pure policy kit: its non-combat spec strategy is the class's healer placeholder, so
-        # without this branch the pool's cats never prowl either.
-        self.assertRegex(self.non_combat,
-                         r'player->GetClass\(\) == CLASS_DRUID && KitSpecTab\(player, facade\) == 1 &&\s*\n'
-                         r'\s*EffectiveRole\(player, facade\) != static_cast<uint8>\(BOT_ROLE_TANK\)\)\s*\n'
-                         r'\s*nonCombatEngine->addStrategies\("stealth", "stealth dps feral pve", NULL\);')
+        # the same helper arms the prowl kit for it.
+        self.assertEqual(2, self.non_combat.count("ApplyDruidCatProwlKit(player, facade, nonCombatEngine);"))
+        self.assertIn('player->GetClass() != CLASS_DRUID', self.prowl_kit)
+        self.assertRegex(self.prowl_kit,
+                         r'KitSpecTab\(player, facade\) != 1 \|\| '
+                         r'EffectiveRole\(player, facade\) == static_cast<uint8>\(BOT_ROLE_TANK\)\)\s*\n'
+                         r'\s*return;')
 
     def test_bear_non_combat_kit_does_not_arm_stealth(self):
         self.assertTrue(self.cat_non_combat_kit, "the druid's non-combat kit is gone from SliceAiFactory.cpp")
@@ -93,8 +95,8 @@ class CatProwlWiringTest(unittest.TestCase):
 
     def test_front_position_opener_reaches_pounce_before_claw(self):
         # Ravage and Shred both need the target's rear, so a front-position cat only opens if the chain from the
-        # chosen opener reaches Pounce first. Live round 5a: a wandering Kobold took the rear away (set behind
-        # USELESS), the old ravage -> shred -> claw chain called Ravage IMPOSSIBLE and fell through to Claw.
+        # chosen opener reaches Pounce first: ravage -> shred -> claw called Ravage impossible and fell through to
+        # Claw, skipping the one opener a front-position cat can still land.
         strategy = CAT_STRATEGY.read_text()
         factory = strategy[strategy.index("class DpsFeralDruidStealthStrategyActionNodeFactory"):
                            strategy.index("DpsFeralDruidStealthStrategy::DpsFeralDruidStealthStrategy(")]
@@ -116,7 +118,7 @@ class CatProwlWiringTest(unittest.TestCase):
         # Ravage and Pounce with SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET), and a
         # mob turns with its victim. The approach itself must circle behind,
         # outranking "reach melee", or the cat reaches the mob's face and no
-        # opener can cast (live round 5a: set behind USELESS, then Claw).
+        # opener can cast.
         strategy = CAT_STRATEGY.read_text()
         rows = method_body(strategy, "void DpsFeralDruidStealthStrategy::InitCombatTriggers(")
         self.assertRegex(rows, r'"not behind target",\s*NextAction::array\(0, new NextAction\("prowl behind",'
@@ -135,8 +137,8 @@ class CatProwlWiringTest(unittest.TestCase):
 
     def test_prowl_row_shifts_to_cat_form_first(self):
         # A free cat is in caster form out of combat. The action node must carry cat form as its prerequisite so the
-        # engine shifts and then prowls; a cat-form gate inside isUseful hid that prerequisite (live round 4a: the
-        # free cat fought in caster form and shifted only once in combat).
+        # engine shifts and then prowls; a cat-form gate inside isUseful hides that prerequisite, and a free cat out
+        # of combat (caster form) never prowls at all.
         strategy = (ROOT / "ai/playerbot/strategy/druid/DruidStrategy.cpp").read_text()
         self.assertIn('creators["stealth"] = &stealth;', strategy)
         self.assertRegex(strategy, r'ACTION_NODE_P\(stealth, "stealth", "cat form"\);')
@@ -156,7 +158,7 @@ class CatProwlWiringTest(unittest.TestCase):
         triggers = (ROOT / "ai/playerbot/strategy/druid/DruidTriggers.h").read_text()
         stealth = triggers[triggers.index("class StealthTrigger"):triggers.index("class PowershiftTrigger")]
         self.assertIn("CatProwlTarget(ai)", stealth)
-        self.assertIn("ProwlTargetInRange(", stealth)
+        self.assertIn("ShouldProwl(", stealth)
         # A commanded pull only sets "attack target" until the fight starts; without it the prowl row never fired on
         # an ordered cat (the trace showed no "prowl" candidate before contact).
         self.assertIn('"attack target"', triggers)
@@ -164,14 +166,14 @@ class CatProwlWiringTest(unittest.TestCase):
     def test_unstealth_keeps_the_prowl_while_closing(self):
         triggers = (ROOT / "ai/playerbot/strategy/druid/DruidTriggers.h").read_text()
         unstealth = triggers[triggers.index("class DruidUnstealthTrigger"):triggers.index("class StealthTrigger")]
-        # Moving used to cancel the prowl on the first step: a masterless cat outright, a commanded one once the
-        # master was 10 yd behind. It must stay while a fight target is still inside Prowl's range.
+        # The prowl has to survive the walk to the mob: cancelling it on the first step drops the approach for a
+        # masterless cat outright, and for a commanded one once the master falls 10 yd behind.
         self.assertIn("CatProwlTarget(ai)", unstealth)
         self.assertIn("ProwlTargetInRange(", unstealth)
 
     def test_attack_order_holds_the_swing_while_the_prowl_is_pending(self):
         attack = (ROOT / "ai/playerbot/strategy/actions/AttackAction.cpp").read_text()
-        self.assertIn('playerbot/policy/class/CatStealthOpenerPolicy.h', attack)
+        self.assertIn('playerbot/policy/combat/StealthOpenerPolicy.h', attack)
         self.assertIn("HoldsSwingForStealth(openerFacts)", attack)
         self.assertIn("!stealthOpenerPending", attack)
 

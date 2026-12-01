@@ -1,4 +1,5 @@
 #include "../ai/playerbot/policy/class/CatStealthOpenerPolicy.h"
+#include "../ai/playerbot/policy/combat/StealthOpenerPolicy.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -92,6 +93,10 @@ int main()
     StealthOpenerFacts noTarget = opener;
     noTarget.hasFightTarget = false;
     CHECK(!HoldsSwingForStealth(noTarget));
+    // A carried battleground flag refuses the prowl, so the swing must not wait for it.
+    StealthOpenerFacts flagged = opener;
+    flagged.prowlBlocked = true;
+    CHECK(!HoldsSwingForStealth(flagged));
 
     // The way in: circle to the target's back, never through the mob's front.
     // Target at the origin facing +x, so its back is towards -x.
