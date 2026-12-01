@@ -25,6 +25,8 @@ SPELLS = ROOT / "forever/data/waterys/tactic-spells.csv"
 
 PK = ("map", "boss_entry", "kind", "target_entry", "spell_id", "hp_min", "hp_max")
 ZONE = {33: "Shadowfang Keep", 34: "The Stockade", 48: "Blackfathom Deeps"}
+SLUG = {33: "shadowfang_keep", 34: "stormwind_stockade", 48: "blackfathom_deeps"}
+BOSS_CSV = ROOT / "data/boss/boss_abilities.csv"
 
 
 def load_converter():
@@ -175,15 +177,18 @@ class Converter(unittest.TestCase):
         self.assertIn("no client cast time", reasons[(100, 122)])
         self.assertIn("step-out", reasons[(100, 124)])
         self.assertIn("no client cast time", reasons[(100, 124)])
+        # int says the cast has a bar, but ok.interrupt=nokick says the core cannot kick it.
+        self.assertIn("no client cast time", reasons[(100, 126)])
         mapped_spells = {(row.boss_entry, row.spell_id) for row in self.rows}
         self.assertIn((100, 123), mapped_spells)
         self.assertIn((100, 125), mapped_spells)
         self.assertNotIn((100, 122), mapped_spells)
         self.assertNotIn((100, 124), mapped_spells)
+        self.assertNotIn((100, 126), mapped_spells)
 
     def test_declared_counts_must_match_the_arrays(self):
         text = (FIXTURES / "DungeonTacticsData_stockade.cpp").read_text()
-        broken = text.replace("kSpells_stockade_100, 15,", "kSpells_stockade_100, 14,")
+        broken = text.replace("kSpells_stockade_100, 16,", "kSpells_stockade_100, 15,")
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "DungeonTacticsData_stockade.cpp"
             path.write_text(broken)
@@ -239,6 +244,14 @@ class ShippedMigration(unittest.TestCase):
         for needle in ("Karrz", "forever-bots", "b441bf74e0", "GPL-2.0", "used with permission",
                        "DungeonTacticsData_stockade.cpp", "DungeonTacticsData_sfk.cpp", "DungeonTacticsData_bfd.cpp"):
             self.assertIn(needle, self.text)
+
+    def test_interrupts_are_kickable_casts(self):
+        kickable = load_converter().load_kickable(BOSS_CSV)
+        for row in self.rows:
+            if row["kind"] != "interrupt":
+                continue
+            key = (SLUG[row["map"]], row["boss_entry"], row["spell_id"])
+            self.assertIn(key, kickable, "no DB2-verified kickable cast for %s" % (key,))
 
     def test_every_row_is_a_client_present_forever_cast(self):
         facts = load_converter().load_spells(SPELLS)

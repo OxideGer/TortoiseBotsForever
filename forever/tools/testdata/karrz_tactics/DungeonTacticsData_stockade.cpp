@@ -22,11 +22,12 @@ constexpr SpellTactic kSpells_stockade_100[] = {
     { 123, "Unknown Kick", 0, kCastUnknown, Tag::Nuke, Disp::None, Tgt::Victim, When::Combat, 0, 0, 0, 0, 100, 0, 0, 0, 0, 10, 0, Ctr::Interrupt, 2, 0, SF::None },
     { 124, "Unknown Step", 16, kCastUnknown, Tag::Aoe, Disp::None, Tgt::Self, When::Combat, 0, 0, 0, 0, 100, 0, 0, 0, 0, 20, 0, Ctr::StepOut, 2, 0, SF::None },
     { 125, "Unknown Listed Kick", 0, kCastUnknown, Tag::Nuke, Disp::None, Tgt::Victim, When::Combat, 0, 0, 0, 0, 100, 0, 0, 0, 0, 10, 0, Ctr::Interrupt, 2, 0, SF::None },
+    { 126, "Unknown Nokick", 0, kCastUnknown, Tag::Nuke, Disp::None, Tgt::Victim, When::Combat, 0, 0, 0, 0, 100, 0, 0, 0, 0, 10, 0, Ctr::Interrupt, 2, 0, SF::None },
 };
 
 constexpr MobTactic kMobs_stockade[] = {
     // entry, name, level_min, level_max, rank, type, unit_class, spawns, flags, flee_hp, cc, priority, mechanic_immune, school_immune, spells, spell_count, summons, summon_count, note
-    { 100, "Test Boss", 20, 20, 1, 7, 1, 1, Mob::Boss, 0, Cc::Polymorph | Cc::Sap, 1, 0x0u, 0x0u, kSpells_stockade_100, 15, nullptr, 0, "" },
+    { 100, "Test Boss", 20, 20, 1, 7, 1, 1, Mob::Boss, 0, Cc::Polymorph | Cc::Sap, 1, 0x0u, 0x0u, kSpells_stockade_100, 16, nullptr, 0, "" },
     { 200, "Trash Caster", 20, 20, 1, 7, 2, 4, Mob::CcPriority, 0, Cc::Polymorph | Cc::Sap, 5, 0x0u, 0x0u, nullptr, 0, nullptr, 0, "" },
 };
 

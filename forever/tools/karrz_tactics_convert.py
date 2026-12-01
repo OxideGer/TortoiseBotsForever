@@ -29,8 +29,8 @@ Mapping (only what our table can express):
     has no row kind for it.
 
 His `kCastUnknown` is not a cast time. Ours comes from data/boss/names.json, or,
-for an interrupt, from the boss data's `int` flag, which the core spell data sets
-only for a kickable cast; a spell with neither is reported, not written.
+for an interrupt, from the boss data's `int` flag without `ok.interrupt=nokick`
+(a cast bar the core can kick); a spell with neither is reported, not written.
 
 Before a row is written it must pass two source checks:
   * the spell is not marked SF::Unverified (his own "recalled, not checked" mark);
@@ -348,13 +348,14 @@ def load_cast_times(path):
 def load_kickable(path):
     """(map, boss entry, spell id) for every enemy cast our boss data records as kickable (`int`).
 
-    The `int` flag is set from the core spell data (a cast time or a channel, not CF_TRIGGERED), so it
-    is evidence of a cast bar when the source's own cast time is kCastUnknown.
+    The `int` flag is set from the core spell data (a cast time or a channel, not CF_TRIGGERED); a row
+    marked `ok.interrupt=nokick` has the bar but cannot be kicked, so it is not evidence here.
     """
     out = set()
     with open(path, encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
-            if row["row"] == "ability" and "int" in row["d"].split(";"):
+            flags = row["d"].split(";")
+            if row["row"] == "ability" and "int" in flags and "ok.interrupt=nokick" not in flags:
                 out.add((row["map"], int(row["boss"]), int(row["key"])))
     return out
 
