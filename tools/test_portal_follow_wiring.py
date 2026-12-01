@@ -1,10 +1,10 @@
 """The mage-portal follow is wired: the episode drives the pure rules and the portal read/use path.
 
-Issue #585: a bot whose real-player master steps through a party mage's portal walks to the
-portal and uses it, the caster goes last, and a portal that closes first asks for the summon.
-The rules live in ai/playerbot/PortalFollowPolicy.h and are tested in
-tools/test_portal_follow_policy.cpp; this test pins the call sites, so the empty body cannot
-come back and the scan cannot stop using a rule.
+A bot whose real-player master steps through a party mage's portal walks to the portal and uses
+it, the caster goes last, and a portal that closes first asks for the summon. The rules live in
+ai/playerbot/PortalFollowPolicy.h and are tested in tools/test_portal_follow_policy.cpp; this
+test pins the call sites, so the empty body cannot come back and the scan cannot stop using a
+rule.
 
 Run:
   python3 tools/test_portal_follow_wiring.py
@@ -84,8 +84,17 @@ class PortalFollowWiringTest(unittest.TestCase):
 
     def test_a_miss_asks_for_the_summon(self):
         self.assertIn("RequestSummon(master, bot)", self.fn)
+        self.assertIn("summonAfterMiss(\"after missing the mage portal\")", self.fn)
+        self.assertIn("summonAfterMiss(\"after the mage portal closed\")", self.fn)
+        # The service's refusal text goes to the log, so a miss says why.
+        self.assertIn("outcome.text.empty() ? outcome.code.c_str() : outcome.text.c_str()", self.fn)
         self.assertIn("PortalFollowWindowExpired(elapsed)", self.fn)
         self.assertIn("m_portalFollowGuid.Clear();", self.fn)
+
+    def test_a_finished_episode_is_quiet(self):
+        # Back with the master, or no longer following, ends the episode without a summon request.
+        self.assertIn("if (!leading || atMaster || windowExpired)", self.fn)
+        self.assertIn("if (leading && windowExpired)", self.fn)
 
     def test_the_stub_body_is_gone(self):
         self.assertNotIn("nothing to follow", self.fn)

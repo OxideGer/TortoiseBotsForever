@@ -3601,26 +3601,33 @@ void PlayerbotAI::UpdatePortalFollow(Player* master, Group* group)
             return false;
         return owner == bot->GetGUID() || (group && group->IsMember(owner));
     };
-    // The summon that brings a bot its master is the server-side convenience service; it may refuse (a dead bot, a
-    // fight, the owned-bot cooldown), so the miss is logged either way.
+    // The summon that brings a bot its master is the server-side convenience service; it may refuse (its binding, a
+    // fight, the destination), so a refusal is logged with the service's own words as the miss.
     auto summonAfterMiss = [this, master, masterGone](char const* reason)
     {
         if (!masterGone || !bot->IsAlive() || bot->IsInCombat())
             return;
-        if (TortoiseBots::PlayerConvenience::Instance().RequestSummon(master, bot))
+        TortoiseBots::PlayerConvenience::SummonOutcome const outcome =
+            TortoiseBots::PlayerConvenience::Instance().RequestSummon(master, bot);
+        if (outcome)
             sLog.outString("TortoiseBots: bringing bot %s to master %s %s", bot->GetName().c_str(),
                 master->GetName().c_str(), reason);
         else
-            sLog.outString("TortoiseBots: bot %s missed the mage portal and was not summoned to master %s",
-                bot->GetName().c_str(), master->GetName().c_str());
+            sLog.outString("TortoiseBots: bot %s missed the mage portal and was not summoned to master %s (%s)",
+                bot->GetName().c_str(), master->GetName().c_str(),
+                outcome.text.empty() ? outcome.code.c_str() : outcome.text.c_str());
     };
 
     if (!m_portalFollowGuid.IsEmpty())
     {
         uint32 const elapsed = nowMs - m_portalFollowStartMs;
-        if (!leading || atMaster || ai::PortalFollowWindowExpired(elapsed))
+        bool const windowExpired = ai::PortalFollowWindowExpired(elapsed);
+        if (!leading || atMaster || windowExpired)
         {
-            summonAfterMiss("after missing the mage portal");
+            // Only a follow that ran out of time asks for the summon; a bot that stopped following, or that is back
+            // with the master, ends the episode quietly.
+            if (leading && windowExpired)
+                summonAfterMiss("after missing the mage portal");
             m_portalFollowGuid.Clear();
             return;
         }

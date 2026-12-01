@@ -575,7 +575,7 @@ template <class Facade>
 inline void SendAddonChatCompat(Facade& /*facade*/, Player* /*from*/, Player* /*to*/, std::string const& /*text*/) { tbcompat::Unported(tbcompat::Feature::AddonChat); }
 
 // PROPER: party portal game objects (the mage portal the bot follows): a spellcaster object whose template is party-only and whose
-// spell, or the spell that spell triggers, teleports. Failure value: false ("not a party portal").
+// spell, or a spell that spell triggers, teleports. Failure value: false ("not a party portal").
 inline bool PartyPortalSpellOfObjectCompat(GameObject* go, uint32& spellId)
 {
     if (!go || !go->GetGOInfo())
@@ -586,9 +586,19 @@ inline bool PartyPortalSpellOfObjectCompat(GameObject* go, uint32& spellId)
     if (!PortalSpellOfGameObjectCompat(info->entry, spellId))
         return false;
     SpellInfo const* spell = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
-    if (spell && !spell->GetEffects().empty() && spell->GetEffects()[0].TriggerSpell)
-        spell = sSpellMgr->GetSpellInfo(spell->GetEffects()[0].TriggerSpell, DIFFICULTY_NONE);
-    return spell && spell->HasEffect(SPELL_EFFECT_TELEPORT_UNITS);
+    if (!spell)
+        return false;
+    if (spell->HasEffect(SPELL_EFFECT_TELEPORT_UNITS))
+        return true;
+    for (SpellEffectInfo const& effect : spell->GetEffects())
+    {
+        if (!effect.TriggerSpell)
+            continue;
+        SpellInfo const* triggered = sSpellMgr->GetSpellInfo(effect.TriggerSpell, DIFFICULTY_NONE);
+        if (triggered && triggered->HasEffect(SPELL_EFFECT_TELEPORT_UNITS))
+            return true;
+    }
+    return false;
 }
 // PROPER: "blocked" when the object carries the classic no-interact bit 0x10, this core's GO_FLAG_NOT_SELECTABLE: the client
 // cannot click such an object, so a bot steps through no portal it is not shown. Failure value: false ("not blocked").
