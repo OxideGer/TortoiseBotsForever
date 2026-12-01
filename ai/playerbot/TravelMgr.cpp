@@ -29,6 +29,10 @@
 #include "Globals/ObjectMgr.h"
 #include "host/TbHostShareMobs.h"
 #include "host/travel/TbTravelCore.h"
+#include "host/travel/TbGatherTripPlan.h"
+#include "host/travel/TbSpawnAreaKeys.h"
+
+#include <optional>
 #include "playerbot/policy/travel/TravelGraphPolicy.h"
 
 using namespace ai;
@@ -1049,6 +1053,11 @@ std::string BossTravelDestination::GetTitle() const
 
 bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
 {
+    return IsPossibleAt(info, GetClosestPoint(info.getPosition()));
+}
+
+bool GatherTravelDestination::IsPossibleAt(const PlayerTravelInfo& info, WorldPosition const* point) const
+{
     if (GetPurpose() == TravelDestinationPurpose::SpellFocus)
     {
         // Anvils, forges and cooking fires need no skill: the recipe's own
@@ -1058,7 +1067,7 @@ bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
         if (!goInfo || goInfo->type != GAMEOBJECT_TYPE_SPELL_FOCUS)
             return false;
 
-        WorldPosition* focusPoint = GetClosestPoint(info.getPosition());
+        WorldPosition const* focusPoint = point;
         if (focusPoint)
         {
             int32 destAreaLevel = focusPoint->GetAreaLevel();
@@ -1175,7 +1184,6 @@ bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
     if (GetPurpose() != TravelDestinationPurpose::GatherFishing && reqSkillValue + 100 < skillValue) //Gray level = no skillup
         return false;
 
-    WorldPosition* point = GetClosestPoint(info.getPosition());
     if (point)
     {
         int32 destAreaLevel = point->GetAreaLevel();
@@ -1190,7 +1198,7 @@ bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
         // bot's skill cannot gather next-zone Tin/Briarthorn (req 65) -
         // refusing them would trap a low-skill bot with nowhere to skill
         // up. The grey rule above already drops nodes 100 past skill.
-        if (skillValue >= ai::OUTGROWN_GATHER_NEXT_TIER_SKILL && info.IsMasterlessRandom() &&
+        if (ai::GatherOutgrownFloorApplies(skillValue) && info.IsMasterlessRandom() &&
             (GetPurpose() == TravelDestinationPurpose::GatherMining ||
                 GetPurpose() == TravelDestinationPurpose::GatherHerbalism))
         {
@@ -1212,18 +1220,35 @@ bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
     return true;
 }
 
+GatherTravelDestination const* GatherTravelDestination::AsNode(TravelDestination const* destination)
+{
+    if (!destination || (destination->GetPurpose() != TravelDestinationPurpose::GatherMining &&
+        destination->GetPurpose() != TravelDestinationPurpose::GatherHerbalism))
+        return nullptr;
+    return dynamic_cast<GatherTravelDestination const*>(destination);
+}
+
 bool GatherTravelDestination::IsActive(Player* bot, const PlayerTravelInfo& info) const
+{
+    return IsActiveAt(bot, info, GetClosestPoint(info.getPosition()));
+}
+
+bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const
 {
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
     AiObjectContext* context = ai->GetAiObjectContext();
 
-    if (!IsPossible(info))
+    if (!IsPossibleAt(info, point))
         return false;
 
 
     if (GetPurpose() != TravelDestinationPurpose::GatherFishing)
     {
-        if (!IsOut(bot))
+        // With a point, "out" is that spawn's own distance (adversarial review of 718013e82, medium 1): IsOut measures to
+        // the template's nearest spawn, so a depleted spawn beside the bot refused a farther one that may still stand.
+        WorldPosition const botPos(bot);
+        bool const out = point ? (point->GetMapId() != botPos.GetMapId() || point->distance(botPos) > GetRadiusMax()) : IsOut(botPos);
+        if (!out)
         {
             if (this->GetEntry() > 0)
             {
@@ -1240,6 +1265,10 @@ bool GatherTravelDestination::IsActive(Player* bot, const PlayerTravelInfo& info
                 // template id. Comparing the two as-is never matched, so a
                 // mining or herb trip near a spawned node always read inactive.
                 uint32 const goEntry = uint32(-GetEntry());
+                // With a spawn, the node must stand at that spawn itself (review of a592825b0, medium 2): the entry alone
+                // let a standing spawn B in sight validate an empty spawn A of the same node.
+                if (point)
+                    return tbhost::travel::GatherNodeStandsAt(ai, goEntry, *point);
                 std::list<ObjectGuid> targets = AI_VALUE(std::list<ObjectGuid>, "nearest game objects no los");
 
                 for (auto& target : targets)
@@ -1418,13 +1447,18 @@ bool TravelTarget::IsDestinationActive()
     // 47 bots ping-ponging node types). Until the bot sees its own point (the
     // node scan then covers the whole spot) only the static rules (skill,
     // level) apply.
-    TravelDestinationPurpose const purpose = tDestination->GetPurpose();
-    if (wPosition && (purpose == TravelDestinationPurpose::GatherMining || purpose == TravelDestinationPurpose::GatherHerbalism))
+    // Both verdicts are taken at the trip's own spawn, never at the node's closest one (review of 64145bd1f, medium 2: a
+    // nearer spawn that fails the area or outgrown rule ended a trip to a farther one that passes), through the spawn's
+    // kept area key (this is the bot's own update thread).
+    if (GatherTravelDestination const* node = wPosition ? GatherTravelDestination::AsNode(tDestination) : nullptr)
     {
         bool const sameMap = wPosition->GetMapId() == player->GetMapId();
         WorldPosition const playerPos(player);
+        tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(wPosition, player->GetMap());
+        PlayerTravelInfo const info(player);
         if (!ai::GatherPointInSight(sameMap, sameMap ? wPosition->distance(playerPos) : 0.0f, sPlayerbotAIConfig.sightDistance))
-            return tDestination->IsPossible(PlayerTravelInfo(player));
+            return node->IsPossibleAt(info, &at);
+        return node->IsActiveAt(player, info, &at);
     }
 
     return tDestination->IsActive(player, PlayerTravelInfo(player));
@@ -1525,7 +1559,14 @@ void TravelTarget::CheckStatus()
 
     if (GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL)
     {
-        bool HasArrived = tDestination->IsIn(bot, 0);
+        // A herb or ore trip arrives at its own selected spawn (review of 7ea52871e): IsIn measures to the node's nearest
+        // spawn, so a bot next to a depleted one that picked a farther spawn "arrived" without walking.
+        GatherTravelDestination const* gatherNode = wPosition ? GatherTravelDestination::AsNode(tDestination) : nullptr;
+        bool HasArrived = gatherNode
+            ? tbhost::travel::GatherArrived(wPosition->GetMapId() == bot->GetMapId(),
+                  wPosition->GetMapId() == bot->GetMapId() ? wPosition->distance(WorldPosition(bot)) : 0.0f,
+                  tDestination->GetRadiusMin())
+            : tDestination->IsIn(bot, 0);   // the default argument made explicit (dev, #525)
 
         if (HasArrived)
         {
@@ -1613,8 +1654,17 @@ void TravelTarget::CheckStatus()
                 if (wPosition && wPosition->GetMapId() == bot->GetMapId())
                 {
                     bool const inSight = ai::GatherPointInSight(true, wPosition->distance(WorldPosition(bot)), sPlayerbotAIConfig.sightDistance);
-                    if (ai::ShouldMarkGatherSpotEmpty(inSight, inSight && tDestination->IsPossible(PlayerTravelInfo(bot)),
-                            inSight && GatherNodeAtPoint(ai, *wPosition)))
+                    // "Could still gather here" at this spawn, through its kept area (review of b7b5392f0, medium 2):
+                    // the template's IsPossible judges the nearest spawn, which may be refused while this one is fine,
+                    // so an empty selected spawn was never remembered and was picked again.
+                    GatherTravelDestination const* node = GatherTravelDestination::AsNode(tDestination);
+                    bool possibleHere = false;
+                    if (inSight && node)
+                    {
+                        tbhost::travel::KeptAreaPosition const at = tbhost::travel::SpawnWithKeptArea(wPosition, bot->GetMap());
+                        possibleHere = node->IsPossibleAt(PlayerTravelInfo(bot), &at);
+                    }
+                    if (ai::ShouldMarkGatherSpotEmpty(inSight, possibleHere, inSight && GatherNodeAtPoint(ai, *wPosition)))
                         ai->MarkEmptyGatherSpot(wPosition->GetMapId(), wPosition->getX(), wPosition->getY(), WorldTimer::getMSTime());
                 }
                 forced = false;
@@ -3183,7 +3233,14 @@ bool TravelMgr::IsLocationLevelValid(const WorldPosition& position, const Player
                 return false;
         }
     }
-    if ((purposeFlag & outgrownXPPurposes) && !grindZoneFloor &&
+    // Mining and herbalism points: the same skill exception as the node rule (adversarial review of 718013e82, medium 3);
+    // without it this floor refused the starter node GatherTravelDestination::IsPossibleAt keeps for a low-skill bot.
+    bool const outgrownFloorPurpose = (purposeFlag & (uint32)TravelDestinationPurpose::Grind) ||
+        ((purposeFlag & (uint32)TravelDestinationPurpose::GatherMining) &&
+            ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_MINING))) ||
+        ((purposeFlag & (uint32)TravelDestinationPurpose::GatherHerbalism) &&
+            ai::GatherOutgrownFloorApplies(info.GetCurrentSkill(SKILL_HERBALISM)));
+    if ((purposeFlag & outgrownXPPurposes) && outgrownFloorPurpose && !grindZoneFloor &&
         TortoiseBots::GuildOrders::OutgrownFloorApplies(info.IsOrderMode()) &&
         info.IsMasterlessRandom() && info.GetLevel() > 10)
     {
@@ -3372,11 +3429,25 @@ PartitionedTravelList TravelMgr::GetOrderZonePartitions(const WorldPosition& cen
             auto found = bestByBand.find(band);
             if (found != bestByBand.end() && distance >= std::get<2>(found->second))
                 continue;
-            AreaTableEntry const* area = position->GetArea();
+            // A herb or ore spawn (#302) is judged through its kept area key, never the raw terrain (review of
+            // 776de27c3, high): this search runs on a worker thread with AsyncTravelPartitions, and the core frees
+            // unreferenced terrain grids on the world thread. A spawn without a kept key is left out here; the
+            // bot-thread fill (TbSpawnAreaKeys.h KeepAreaKey) keeps it, and a later search sees it.
+            std::optional<tbhost::travel::KeptAreaPosition> kept;
+            WorldPosition const* judged = position;
+            if (GatherTravelDestination::AsNode(dest))
+            {
+                uint16_t key = 0;
+                if (!tbhost::travel::KeptAreaKey(position, key))
+                    continue;
+                kept.emplace(*position, key);
+                judged = &*kept;
+            }
+            AreaTableEntry const* area = judged->GetArea();
             uint32 pointZoneId = AreaZoneOrSelf(area);
             if (pointZoneId != zoneId)
                 continue;
-            if (!IsLocationLevelValid(*position, info, purposeFlag))
+            if (!IsLocationLevelValid(*judged, info, purposeFlag))
                 continue;
             bestByBand[band] = TravelPoint(dest, position, distance);
         }
