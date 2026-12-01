@@ -1,6 +1,10 @@
 // The join delay a commanded pull or pullback puts on the held party
 // (forever/src/host/TbPullJoinPure.h): the configured default for the verb,
 // unless the order names its own seconds.
+//
+// Build and run:
+//   g++ -std=c++17 -Wall -Wextra -I. tools/test_pull_join_delay.cpp -o /tmp/test_pull_join_delay
+//   /tmp/test_pull_join_delay
 #include "../forever/src/host/TbPullJoinPure.h"
 
 #include <cstdlib>

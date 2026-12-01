@@ -186,7 +186,7 @@ namespace ai
 
     // Why a lead-keyed window may end now, or nullptr to keep holding.
     // The cap never releases before the configured join delay: a server that
-    // raises AiPlayerbot.PullDpsJoinDelay past the cap still waits it out.
+    // raises the setting past the cap still waits it out.
     inline const char* PullLeadReleaseReason(PullLeadFacts const& f)
     {
         if (!f.landed)

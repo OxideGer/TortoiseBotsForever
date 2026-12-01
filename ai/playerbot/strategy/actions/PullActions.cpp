@@ -89,8 +89,8 @@ void RestampPullParty(Player* tank, uint32 waitSeconds, bool narrowWindow, bool 
         else if (landedNow && memberAi->PullWindowLeadKeyed())
         {
             // The landed window's ceiling is the lead cap, but never shorter
-            // than the configured join delay: a raise of
-            // AiPlayerbot.PullDpsJoinDelay past the cap must still be waited out.
+            // than the configured join delay: a raised setting must still be
+            // waited out.
             uint32 const floor = std::min<uint32>(std::max<uint32>(ai::kPullLeadCapSeconds, memberAi->PullWindowMinSeconds()), 255);
             if (memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Get() < floor)
                 memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Set(static_cast<uint8>(floor));
