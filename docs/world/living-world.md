@@ -68,7 +68,7 @@ With `AiPlayerbot.WorldDayRhythm = 1` the population follows the clock: fewer bo
 <details>
 <summary>Travel & getting unstuck in detail</summary>
 
-Bots choose a destination, then walk it. Three rescues cover the cases walking cannot:
+Bots choose a destination, then travel to it. Three rescues cover the cases travel cannot:
 
 - A bot that fails three times at the same spot within 20 minutes is rescued by its unstuck escape: a hearthstone back to its bind point, or a repop.
 - A trip that makes no progress until the retry limit is given up on with a teleport instead: with [`AiPlayerbot.StuckTravelTeleport`](../server/settings/world-population.md#aiplayerbotstucktravelteleport) on (it is), a masterless bot with no real player within 150 yards of either end is placed next to its destination, at most once every ten minutes.
@@ -147,7 +147,7 @@ With the grant off (or for what it does not cover), the purchase path remains: a
 Bots keep themselves going between fights:
 
 - **Eating and drinking at once:** out of combat a resting bot eats and drinks in one sitting.
-- **Stop lines:** a resting bot eats and drinks until 50% health and 85% mana, the lines the engine uses when it has no item cheat (pool bots on this build never get the cheat). A rest order tops it to 100%.
+- **Stop lines:** a resting bot eats and drinks until 50% health and 85% mana, the lines the engine uses when it has no item cheat (a pool bot with the item cheat, on by default, eats and drinks to full). A rest order tops it to 100%.
 - **Interruption:** a resting bot stands up and fights when something attacks it; entering combat also ends a rest order.
 - **Food supply:** pool bots receive level-fitting food and water on login and on level-up (`TortoiseBots.AutoFood`); your own alts buy theirs.
 - **Mage conjuration:** a mage bot in a group conjures food and water and trades it to members who have none, when its own mana allows.
