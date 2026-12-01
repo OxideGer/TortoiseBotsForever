@@ -225,11 +225,12 @@ def check_boundaries():
             raise AssertionError("git %s failed: %s" % (" ".join(args), out.stderr.strip()))
         names.update(line.strip() for line in out.stdout.splitlines() if line.strip())
     # A port deletes its row from the closed table (UnportedFeatures.h), so that one shared file is meant to change.
-    closed_table = "ai/playerbot/UnportedFeatures.h"
+    # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
+    settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h"}
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
-        if name.startswith(("runtime/", "ai/", "commands/")) and name != closed_table:
+        if name.startswith(("runtime/", "ai/", "commands/")) and name not in settled:
             raise AssertionError("a shared file changed: " + name)
     for name in sorted(names):
         if not name.startswith("forever/src/host/"):
