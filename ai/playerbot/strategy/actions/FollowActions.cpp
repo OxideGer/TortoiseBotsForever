@@ -215,7 +215,7 @@ bool FollowAction::isUseful()
     // boarding: the core follow cannot path onto a moving transport, and no
     // rescue runs while either side rides one. Only a real transport counts, so
     // a stale pointer cannot keep the action awake.
-    if (followTarget && TransportOfCompat(followTarget) != TransportOfCompat(bot))
+    if (followTarget && PlatformOfCompat(followTarget) != PlatformOfCompat(bot))
         return true;
 
     if (followTarget && bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE &&

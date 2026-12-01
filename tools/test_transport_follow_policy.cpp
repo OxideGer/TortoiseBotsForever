@@ -1,7 +1,8 @@
 // Standalone test for the follow-time transport decision
-// (runtime/policy/movement/TransportFollowPolicy.h): board the master's boat,
-// zeppelin, tram or lift, step off with the master, wait for a platform out of
-// reach, and drop stale transport state instead of freezing.
+// (runtime/policy/movement/TransportFollowPolicy.h): walk onto the master's boat,
+// zeppelin, tram or lift and board beside it, step off with a landed master, wait
+// for a platform out of reach or a falling master, and drop stale transport
+// state instead of freezing.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_transport_follow_policy.cpp -o /tmp/test_transport_follow
@@ -58,13 +59,18 @@ static void TestOtherMap()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::None);
 }
 
-// The master steps onto a docked boat beside the bot: board at once.
+// The master steps onto a docked boat near the bot: walk to it, and become a passenger only once beside it (never a
+// teleport onto the deck).
 static void TestBoardNear()
 {
     TransportFollowInput in = Base();
     in.masterAboard = true;
     in.sameTransport = false;
     in.distance3d = 4.0f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
+    in.distance3d = 3.0f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+    in.distance3d = 0.5f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
 }
 
@@ -91,7 +97,7 @@ static void TestBoardLimit()
     atLimit.masterAboard = true;
     atLimit.sameTransport = false;
     atLimit.distance3d = 15.0f;
-    CHECK(DecideTransportFollow(atLimit) == TransportFollowStep::Board);
+    CHECK(DecideTransportFollow(atLimit) == TransportFollowStep::Approach);
 
     atLimit.distance3d = 15.1f;
     CHECK(DecideTransportFollow(atLimit) == TransportFollowStep::Wait);
@@ -107,7 +113,7 @@ static void TestMasterOutOfSight()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::None);
 
     in.distance2d = 60.0f;
-    CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
 }
 
 // The master steps off onto solid ground: the bot steps off too.
@@ -138,6 +144,8 @@ static void TestDifferentPlatforms()
     in.botAboard = true;
     in.masterAboard = true;
     in.sameTransport = false;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
+    in.distance3d = 2.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
 
     in.distance3d = 30.0f;
@@ -157,6 +165,25 @@ static void TestStaleTransport()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::DetachStale);
 }
 
+// Review of 666975d9f (medium): a master who jumped off a zeppelin (falling) or stands far below the deck is not
+// "on the ground beside the bot": the bot stays aboard until the master has landed within reach.
+static void TestNoLeaveToAFallingOrDistantMaster()
+{
+    TransportFollowInput in = Base();
+    in.botAboard = true;
+    in.sameTransport = false;
+    in.masterFalling = true;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.masterFalling = false;
+    in.distance2d = 10.0f;
+    in.distance3d = 80.0f;      // landed far below the zeppelin
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.distance3d = 15.0f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Leave);
+    in.distance3d = 15.1f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+}
+
 int main()
 {
     TestNothingToDo();
@@ -169,6 +196,7 @@ int main()
     TestNoLeaveOutOfSight();
     TestDifferentPlatforms();
     TestStaleTransport();
+    TestNoLeaveToAFallingOrDistantMaster();
     std::printf("transport_follow_policy: %d checks passed\n", checks);
     return 0;
 }

@@ -479,6 +479,8 @@ static constexpr float kMountedFollowSpacing = 3.0f;
 // the shaft edge and a docked platform, small enough that the bot waits for it
 // instead of teleporting across the shaft.
 static constexpr float kTransportBoardDistance = 15.0f;
+// Beside the master on its platform: the bot stands on the deck and becomes a passenger where it stands.
+static constexpr float kTransportStepOnDistance = 3.0f;
 
 // "Move to loot" give-up watchdog: when navmesh pathing degrades to a direct spline
 // (MovementAction::ResolveMovePath appends the end position), MoveTo reports success while the
@@ -3441,22 +3443,25 @@ bool MovementAction::FollowOnTransport(Unit* target)
     if (!target || !bot->IsInWorld() || !target->IsInWorld() || bot->GetMapId() != target->GetMapId())
         return false;
 
-    // A vehicle seat is a TransportBase too: a bot carried by one stays the
-    // core's vehicle business, and a master riding one has no deck to step onto.
-    Transport* const botTransport = TransportOfCompat(bot);
-    Transport* const masterTransport = TransportOfCompat(target);
-    if ((bot->GetTransport() && !botTransport) || (target->GetTransport() && !masterTransport))
+    // Either platform implementation counts: a ship or zeppelin, and the Deeprun Tram and the city lifts (animated
+    // type-11 game objects) (review of 666975d9f, high 1). A vehicle seat is a TransportBase too: a bot carried by one
+    // stays the core's vehicle business, and a master riding one has no deck to step onto.
+    TransportBase* const botPlatform = PlatformOfCompat(bot);
+    TransportBase* const masterPlatform = PlatformOfCompat(target);
+    if ((bot->GetTransport() && !botPlatform) || (target->GetTransport() && !masterPlatform))
         return false;
 
     ai::TransportFollowPolicy::TransportFollowInput in;
-    in.botAboard = botTransport != nullptr;
-    in.masterAboard = masterTransport != nullptr;
-    in.sameTransport = botTransport == masterTransport;
+    in.botAboard = botPlatform != nullptr;
+    in.masterAboard = masterPlatform != nullptr;
+    in.sameTransport = botPlatform == masterPlatform;
     in.botStaleTransport = !bot->GetTransport() && !bot->m_movementInfo.transport.guid.IsEmpty();
+    in.masterFalling = target->HasUnitMovementFlag(MOVEMENTFLAG_FALLING);
     in.distance2d = sServerFacade.GetDistance2d(bot, target);
     in.sightDistance = sPlayerbotAIConfig.sightDistance;
     in.distance3d = bot->GetDistance(target);
     in.boardDistance = kTransportBoardDistance;
+    in.stepOnDistance = kTransportStepOnDistance;
 
     switch (ai::TransportFollowPolicy::DecideTransportFollow(in))
     {
@@ -3468,33 +3473,47 @@ bool MovementAction::FollowOnTransport(Unit* target)
             ClearStaleTransportStateCompat(bot);
             return false;
         case ai::TransportFollowPolicy::TransportFollowStep::Wait:
-            // The platform is not in 3D reach yet: never snap across the shaft;
-            // ordinary following walks the bot to the edge and this step looks
-            // again next tick.
+            // Out of reach in 3D, or a falling master: never snap across a
+            // shaft or after a jump; ordinary following walks the bot on and
+            // this step looks again next tick.
             return false;
+        case ai::TransportFollowPolicy::TransportFollowStep::Approach:
+            // Walk to the master on its platform with ordinary movement (the
+            // clients that see the bot get the walk), as the host ride seam
+            // approaches a deck; boarding happens once beside the master. A
+            // walk already heading there (within 1 yd) is not relaunched.
+            if (!bot->movespline->Finalized())
+            {
+                G3D::Vector3 const end = bot->movespline->FinalDestination();
+                float const dx = end.x - target->GetPositionX();
+                float const dy = end.y - target->GetPositionY();
+                if (dx * dx + dy * dy <= 1.0f)
+                    return true;
+            }
+            bot->GetMotionMaster()->MovePoint(0, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                /*generatePath=*/true);
+            return true;
         case ai::TransportFollowPolicy::TransportFollowStep::Board:
+            // Beside the master on its platform: a passenger where it stands,
+            // as the ride seam boards (no relocation, no teleport).
+            bot->GetMotionMaster()->Clear();
+            bot->StopMoving();
+            if (botPlatform)
+                botPlatform->RemovePassenger(bot);
+            masterPlatform->AddPassenger(bot, masterPlatform->GetPositionOffsetTo(bot->GetPosition()));
+            sLog.outDetail("[BOT TRANSPORT] %s boards with %s", bot->GetName().c_str(), target->GetName().c_str());
+            return true;
         case ai::TransportFollowPolicy::TransportFollowStep::Leave:
-            break;
+            // The master stands on the ground within reach: no longer a
+            // passenger where the bot stands, then walk to the master (a
+            // normal movement the clients see), as the ride seam leaves.
+            botPlatform->RemovePassenger(bot);
+            bot->GetMotionMaster()->MovePoint(0, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                /*generatePath=*/true);
+            sLog.outDetail("[BOT TRANSPORT] %s steps off with %s", bot->GetName().c_str(), target->GetName().c_str());
+            return true;
     }
-
-    Map* const map = bot->GetMap();
-    if (!map)
-        return false;
-
-    ai->StopMoving();
-    if (botTransport)
-        botTransport->RemovePassenger(bot);
-
-    // The master's own position is where the bot stands on the platform; from
-    // there the core keeps it in the platform's frame for the whole ride, and a
-    // step-off (no transport to board) lands it beside the master on the ground.
-    map->PlayerRelocation(bot, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), target->GetOrientation());
-    if (masterTransport)
-        masterTransport->AddPassenger(bot, masterTransport->GetPositionOffsetTo(bot->GetPosition()));
-
-    sLog.outDetail("[BOT TRANSPORT] %s %s %s", bot->GetName().c_str(),
-        masterTransport ? "boards" : "steps off with", target->GetName().c_str());
-    return true;
+    return false;
 }
 
 
