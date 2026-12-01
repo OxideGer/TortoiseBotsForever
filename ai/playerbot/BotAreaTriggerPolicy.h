@@ -138,6 +138,22 @@ inline BotAreaTriggerDispatch DecideBotAreaTriggerDispatch(bool coreInside, bool
 // Outside this margin a trigger the bot was inside counts as left, so a bot
 // standing on the edge does not fire it again on every check.
 constexpr float kBotAreaTriggerLeaveMargin = 2.0f;
+
+// What one armed trigger contributes to a check: the core's inside test decides
+// entry, and the margin test decides on its own whether the bot has not left yet.
+// A bot on the rim is outside the core shape but still inside the margin, so it
+// keeps its state and a refused script keeps its retry pacing.
+inline void NoteBotAreaTriggerHit(BotAreaTriggerShape const& at, bool coreInside,
+                                  float px, float py, float pz,
+                                  std::vector<uint32_t>& insideNow,
+                                  std::vector<uint32_t>& nearNow)
+{
+    if (coreInside)
+        insideNow.push_back(at.id);
+    if (IsInsideAreaTriggerShape(at, px, py, pz, kBotAreaTriggerLeaveMargin))
+        nearNow.push_back(at.id);
+}
+
 // How often a bot checks its map's triggers (ms). A bot runs about 7 yd/s, so
 // it moves under 4 yd between checks: it cannot step over a 10 yd sphere.
 constexpr uint32_t kBotAreaTriggerCheckMs = 500;

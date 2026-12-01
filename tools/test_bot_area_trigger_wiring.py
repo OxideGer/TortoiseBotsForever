@@ -39,7 +39,7 @@ class BotAreaTriggerWiringTest(unittest.TestCase):
         self.assertIn("index[at->ContinentID].push_back(shape);", BOT)
 
     def test_the_player_gates_run_before_the_script(self):
-        self.assertIn("if (!at || !bot->IsInAreaTrigger(at))", BOT)
+        self.assertIn("NoteBotAreaTriggerHit(shape, at && bot->IsInAreaTrigger(at), x, y, z, insideNow, nearNow);", BOT)
         self.assertIn("CONDITION_SOURCE_TYPE_AREATRIGGER_CLIENT_TRIGGERED", BOT)
         self.assertIn("IsObjectMeetingNotGroupedConditions", BOT)
         self.assertIn("DecideBotAreaTriggerDispatch(coreInside, conditionsMet, instanceDone)", BOT)

@@ -98,16 +98,12 @@ void ai::UpdateBotAreaTriggers(Player* bot, BotAreaTriggerState& state, std::vec
     {
         if (!IsBotAreaTriggerArmed(shape.listed, shape.id, runArmed))
             continue;
-        // The core's inside test, not the index's sphere/box copy: phase visibility,
-        // the declared shape (a polygon trigger too) and the dead/ghost rules. A
-        // trigger the bot cannot see is not one it stands in, so a phase change on
-        // the way in does not count as an entry.
+        // The core's inside test decides entry: phase visibility, the declared shape
+        // (a polygon trigger too) and the dead/ghost rules, so a phase change on the
+        // way in does not count. The leave margin is tested separately, or a bot on
+        // the rim would look like it left and re-entered on every check.
         AreaTriggerEntry const* at = sAreaTriggerStore.LookupEntry(shape.id);
-        if (!at || !bot->IsInAreaTrigger(at))
-            continue;
-        insideNow.push_back(shape.id);
-        if (IsInsideAreaTriggerShape(shape, x, y, z, kBotAreaTriggerLeaveMargin))
-            nearNow.push_back(shape.id);
+        NoteBotAreaTriggerHit(shape, at && bot->IsInAreaTrigger(at), x, y, z, insideNow, nearNow);
     }
 
     // Asked only while the bot stands inside a trigger. A human member close by is
