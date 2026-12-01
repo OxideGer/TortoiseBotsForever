@@ -253,8 +253,8 @@ class Registered(unittest.TestCase):
 
 class FreeKit(unittest.TestCase):
     def test_the_pure_kit_stays_the_same(self):
-        self.assertIn('"grind", "travel", "explore", "food"', read(KIT))
-        self.assertIn('"grind", "travel", "explore", "food"', read(KIT_TEST))
+        self.assertIn('"grind", "group", "guild", "travel", "explore", "food"', read(KIT))
+        self.assertIn('"grind", "group", "guild", "travel", "explore", "food"', read(KIT_TEST))
         kit = re.search(r"FreeWorldKit\(\)\s*\{\s*static char const\* const kit\[\] = \{([^}]*)\}", read(KIT))
         self.assertIsNotNone(kit)
         self.assertNotIn('"rpg"', kit.group(1))

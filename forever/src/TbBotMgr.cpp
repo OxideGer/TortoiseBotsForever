@@ -30,6 +30,7 @@
 #include "host/TbHostShareMobs.h"
 #include "host/TbHostQuestOffer.h"
 #include "host/TbHostRelocate.h"
+#include "host/TbHostSocial.h"
 #include "TbBotSession.h"
 #include "AccountMgr.h"
 #include "AreaTriggerDataStore.h"
@@ -950,6 +951,7 @@ void BotMgr::OnPlayerLogout(Player* player)
     tbhost::ah_market::ClearBotAhMarket(leaving);
     tbhost::guild_mail::ClearBotGuildMail(leaving);
     tbhost::guildjoin::ForgetBot(leaving);
+    tbhost::social::ForgetBot(leaving);
     tbhost::altguild::Forget(leaving);
     tbhost::thievery::ForgetBot(leaving.GetCounter());
     tbhost::sharemobs::ForgetBot(leaving.GetCounter());
@@ -2278,6 +2280,10 @@ void BotMgr::Update(uint32 diff)
         // founding key is on) founds its own guild. Cheap while no invite stands and forming is off.
         if (_guildsEnabled && freePool)
             tbhost::guildjoin::TickFreeBotGuild(me, _guildFormingEnabled);
+        // A bot whose own master left its party leaves with him (the engine's `party command` row has no packet on
+        // this host; the rule is FreeSocialPolicy.h, the cleanup is LeaveGroupAction's).
+        if (!bot.master.IsEmpty())
+            tbhost::social::Tick(me);
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             tbhost::guild_orders::TickBotOrder(me);
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
@@ -2368,6 +2374,7 @@ void BotMgr::Update(uint32 diff)
         tbhost::ah_market::ClearBotAhMarket(guid);
         tbhost::guild_mail::ClearBotGuildMail(guid);
         tbhost::guildjoin::ForgetBot(guid);
+        tbhost::social::ForgetBot(guid);
         tbhost::altguild::Forget(guid);
         tbhost::thievery::ForgetBot(guid.GetCounter());
         tbhost::sharemobs::ForgetBot(guid.GetCounter());

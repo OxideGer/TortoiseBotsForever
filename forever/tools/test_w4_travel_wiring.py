@@ -191,8 +191,8 @@ class Pair(unittest.TestCase):
 
 class FreeKitAndConfig(unittest.TestCase):
     def test_a_free_bot_has_the_travel_strategy(self):
-        self.assertIn('"grind", "travel", "explore", "food"', read(KIT))
-        self.assertIn('"grind", "travel", "explore", "food"', read(KIT_TEST))
+        self.assertIn('"grind", "group", "guild", "travel", "explore", "food"', read(KIT))
+        self.assertIn('"grind", "group", "guild", "travel", "explore", "food"', read(KIT_TEST))
         self.assertNotIn('"travel", "tfish"', read(KIT_TEST))
 
     def test_a_free_bot_can_request_an_explore_trip(self):
