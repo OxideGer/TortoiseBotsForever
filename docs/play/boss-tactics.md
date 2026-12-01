@@ -34,7 +34,7 @@ starts and stops with each encounter. No raid boss rows ship yet, so in a raid n
 | Wailing Caverns | 43 | 18 | — |
 | The Deadmines | 36 | 7 | 45 |
 | The Stockade | 34 | 1 | — |
-| Shadowfang Keep | 33 | 2 | — |
+| Shadowfang Keep | 33 | 1 | — |
 | Blackfathom Deeps | 48 | 2 | — |
 | Uldaman | 70 | 17 | 24 |
 | Zul'Farrak | 209 | 8 | 9 |
@@ -56,7 +56,7 @@ written; his trash-mob rows and the spells our table has no kind for stay out.
 | Dungeon | Boss | Row |
 |:---|:---|:---|
 | The Stockade | Hamhock (1717) | interrupt Chain Lightning 421 |
-| Shadowfang Keep | Archmage Arugal (4275) | interrupt Void Bolt 7588 and Thundershock 7803 |
+| Shadowfang Keep | Archmage Arugal (4275) | interrupt Void Bolt 7588 |
 | Blackfathom Deeps | Twilight Lord Kelris (4832) | interrupt Sleep 8399; cleanse Sleep 8399 from a party member (needs `AiPlayerbot.DungeonRunAuraTactics`) |
 
 A boss with no row (Dextren Ward, Kam Deepfury, Targorr, Bazil Thredd, the rest of Shadowfang Keep's bosses,

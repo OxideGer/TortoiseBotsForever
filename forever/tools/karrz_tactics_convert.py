@@ -28,6 +28,10 @@ Mapping (only what our table can express):
     charms, fears without a counter, ...) is reported as not mapped: our table
     has no row kind for it.
 
+His `kCastUnknown` is not a cast time. Ours comes from data/boss/names.json, or,
+for an interrupt, from the boss data's `int` flag, which the core spell data sets
+only for a kickable cast; a spell with neither is reported, not written.
+
 Before a row is written it must pass two source checks:
   * the spell is not marked SF::Unverified (his own "recalled, not checked" mark);
   * forever/data/waterys/tactic-spells.csv has the (dungeon, boss, spell) fact
@@ -36,19 +40,32 @@ Before a row is written it must pass two source checks:
 
 Usage:
     python3 forever/tools/karrz_tactics_convert.py --source-dir DIR \
-        [--spells-csv PATH] [--out PATH] [--report PATH]
+        [--spells-csv PATH] [--names-json PATH] [--boss-csv PATH] [--out PATH] [--report PATH]
 
 The shipped migration is forever/sql/world/2026_12_01_00_tortoisebots_boss_tactics_karrz.sql;
 regenerate it from the three source files only when the source commit changes.
 """
 import argparse
 import csv
+import json
 import os
 import re
 import sys
 
 KARRZ_COMMIT = "b441bf74e0"
 SPELLS_CSV = "forever/data/waterys/tactic-spells.csv"
+NAMES_JSON = "data/boss/names.json"
+BOSS_CSV = "data/boss/boss_abilities.csv"
+
+# His cast time for a spell his table does not know; not a cast time of its own.
+CAST_UNKNOWN_MS = 0xFFFF
+
+# The boss data's map column for each source file.
+DUNGEON_SLUGS = {
+    "stockade": "stormwind_stockade",
+    "sfk": "shadowfang_keep",
+    "bfd": "blackfathom_deeps",
+}
 
 # The emitted row's own convention for a StepOut blast (see the module docstring).
 AVOID_RADIUS = 12
@@ -180,7 +197,7 @@ def unquote(text):
 def cast_ms(text):
     text = text.strip()
     if text == "kCastUnknown":
-        return 0xFFFF
+        return CAST_UNKNOWN_MS
     return int(text)
 
 
@@ -308,12 +325,47 @@ def load_spells(path):
     return facts
 
 
+def load_cast_times(path):
+    """Spell id -> the client cast time in ms, for the spells names.json records one for.
+
+    `castMs` 0 means unknown there (see data/boss/README.md), so only non-zero entries are kept.
+    """
+    with open(path, encoding="utf-8") as handle:
+        spells = json.load(handle)["spells"]
+    return {int(spell): entry["castMs"] for spell, entry in spells.items() if entry.get("castMs")}
+
+
+def load_kickable(path):
+    """(map, boss entry, spell id) for every enemy cast our boss data records as kickable (`int`).
+
+    The `int` flag is set from the core spell data (a cast time or a channel, not CF_TRIGGERED), so it
+    is evidence of a cast bar when the source's own cast time is kCastUnknown.
+    """
+    out = set()
+    with open(path, encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            if row["row"] == "ability" and "int" in row["d"].split(";"):
+                out.add((row["map"], int(row["boss"]), int(row["key"])))
+    return out
+
+
+def _cast_bar(dungeon, mob, spell, cast_times, kickable):
+    """(has a cast bar, the reason when it does not). The source's kCastUnknown is not a cast time."""
+    if spell.cast_ms != CAST_UNKNOWN_MS:
+        return (True, None) if spell.cast_ms else (False, "instant, no cast bar")
+    if cast_times.get(spell.spell):
+        return True, None
+    if (DUNGEON_SLUGS[dungeon.key], mob.entry, spell.spell) in kickable:
+        return True, None
+    return False, "the source cast time is unknown and our data has no client cast time"
+
+
 def _comment(mob, spell, what):
     name = spell.name or "spell %u" % spell.spell
     return "%s: %s %u (%s)" % (mob.name, name, spell.spell, what)
 
 
-def convert(dungeons, facts):
+def convert(dungeons, facts, cast_times, kickable):
     rows_out = []
     drops = []
     for dungeon in dungeons:
@@ -340,9 +392,10 @@ def convert(dungeons, facts):
                     continue
 
                 if "Interrupt" in spell.counters:
-                    if spell.cast_ms == 0:
+                    has_bar, why = _cast_bar(dungeon, mob, spell, cast_times, kickable)
+                    if not has_bar:
                         drops.append(Drop(dungeon.name, mob.name, mob.entry, spell.spell, spell.name,
-                                          "marked interrupt but instant, no cast bar"))
+                                          "marked interrupt but " + why))
                     else:
                         rows_out.append(Row(dungeon.map, mob.entry, "interrupt", 0, spell.spell, 0, 0,
                                             _comment(mob, spell, "interrupt, severity %u" % spell.severity)))
@@ -355,9 +408,10 @@ def convert(dungeons, facts):
                                             4 - spell.severity, 0,
                                             _comment(mob, spell, "dispel, severity %u" % spell.severity)))
                 if "StepOut" in spell.counters:
-                    if spell.cast_ms == 0:
+                    has_bar, why = _cast_bar(dungeon, mob, spell, cast_times, kickable)
+                    if not has_bar:
                         drops.append(Drop(dungeon.name, mob.name, mob.entry, spell.spell, spell.name,
-                                          "step-out on an instant spell, no cast to leave"))
+                                          "step-out without a cast bar: " + why))
                     else:
                         rows_out.append(Row(dungeon.map, mob.entry, "avoid_cast", 0, spell.spell, 0,
                                             AVOID_RADIUS,
@@ -480,6 +534,10 @@ def main(argv=None):
     parser.add_argument("--source-dir", required=True,
                         help="folder holding DungeonTacticsData_<dungeon>.cpp")
     parser.add_argument("--spells-csv", default=os.path.join(repo_root, SPELLS_CSV))
+    parser.add_argument("--names-json", default=os.path.join(repo_root, NAMES_JSON),
+                        help="client cast times (data/boss/names.json)")
+    parser.add_argument("--boss-csv", default=os.path.join(repo_root, BOSS_CSV),
+                        help="boss data whose `int` flag marks a kickable cast (data/boss/boss_abilities.csv)")
     parser.add_argument("--out", help="write the SQL here instead of stdout")
     parser.add_argument("--report", help="write the markdown report here")
     args = parser.parse_args(argv)
@@ -491,7 +549,9 @@ def main(argv=None):
             parser.error("missing %s" % path)
         dungeons.append(load_dungeon(path))
     facts = load_spells(args.spells_csv)
-    rows_out, drops = convert(dungeons, facts)
+    cast_times = load_cast_times(args.names_json)
+    kickable = load_kickable(args.boss_csv)
+    rows_out, drops = convert(dungeons, facts, cast_times, kickable)
     sql = render_sql(rows_out)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:

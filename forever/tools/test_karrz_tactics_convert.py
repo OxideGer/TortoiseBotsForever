@@ -118,7 +118,9 @@ class Converter(unittest.TestCase):
         cls.dungeons = [cls.conv.load_dungeon(FIXTURES / ("DungeonTacticsData_%s.cpp" % key))
                         for key in cls.conv.DUNGEONS]
         cls.facts = cls.conv.load_spells(FIXTURES / "tactic-spells.csv")
-        cls.rows, cls.drops = cls.conv.convert(cls.dungeons, cls.facts)
+        cls.cast_times = cls.conv.load_cast_times(FIXTURES / "names.json")
+        cls.kickable = cls.conv.load_kickable(FIXTURES / "boss_abilities.csv")
+        cls.rows, cls.drops = cls.conv.convert(cls.dungeons, cls.facts, cls.cast_times, cls.kickable)
 
     def row_set(self):
         return {(r.map, r.boss_entry, r.kind, r.target_entry, r.spell_id, r.priority, r.param)
@@ -131,6 +133,8 @@ class Converter(unittest.TestCase):
             (34, 100, "dispel_priority", 0, 118, 1, 0),
             (34, 100, "interrupt", 0, 111, 0, 0),
             (34, 100, "interrupt", 0, 118, 0, 0),
+            (34, 100, "interrupt", 0, 123, 0, 0),
+            (34, 100, "interrupt", 0, 125, 0, 0),
             (48, 500, "dispel_priority", 0, 501, 2, 0),
         })
 
@@ -157,6 +161,20 @@ class Converter(unittest.TestCase):
         for dropped in ((100, 113), (100, 114), (100, 115), (100, 112), (100, 117), (100, 121)):
             self.assertNotIn(dropped, mapped_spells)
 
+    def test_unknown_cast_time_is_not_a_cast_bar(self):
+        # kCastUnknown is not a cast time: names.json (a known ms) or our `int` flag (a DB2-verified
+        # kickable cast) keeps the row; with neither the row is dead and reported.
+        reasons = {(drop.entry, drop.spell): drop.reason for drop in self.drops}
+        self.assertIn("unknown", reasons[(100, 122)])
+        self.assertIn("no client cast time", reasons[(100, 122)])
+        self.assertIn("step-out", reasons[(100, 124)])
+        self.assertIn("no client cast time", reasons[(100, 124)])
+        mapped_spells = {(row.boss_entry, row.spell_id) for row in self.rows}
+        self.assertIn((100, 123), mapped_spells)
+        self.assertIn((100, 125), mapped_spells)
+        self.assertNotIn((100, 122), mapped_spells)
+        self.assertNotIn((100, 124), mapped_spells)
+
     def test_report_lists_trash_for_the_plans(self):
         report = self.conv.render_report(self.rows, self.drops, self.dungeons)
         self.assertIn("Trash Caster (200)", report)
@@ -170,7 +188,7 @@ class Converter(unittest.TestCase):
         self.assertEqual(set(updated), {"priority", "param", "comment"})
         self.assertTrue(set(updated).isdisjoint(PK))
         self.assertEqual(set(PK) - set(columns), set())
-        self.assertEqual(len(rows), 6)
+        self.assertEqual(len(rows), 8)
 
 
 class ShippedMigration(unittest.TestCase):
@@ -184,11 +202,12 @@ class ShippedMigration(unittest.TestCase):
                 r["priority"], r["param"]) for r in self.rows}
         self.assertEqual(got, {
             (33, 4275, "interrupt", 0, 7588, 0, 0),
-            (33, 4275, "interrupt", 0, 7803, 0, 0),
             (34, 1717, "interrupt", 0, 421, 0, 0),
             (48, 4832, "dispel_priority", 0, 8399, 1, 0),
             (48, 4832, "interrupt", 0, 8399, 0, 0),
         })
+        self.assertNotIn(7803, {r["spell_id"] for r in self.rows},
+                         "Thundershock has no cast bar, so its interrupt row must not be written")
         self.assertEqual({r["map"] for r in self.rows}, {33, 34, 48})
         self.assertEqual({r["kind"] for r in self.rows}, {"interrupt", "dispel_priority"})
 
@@ -222,7 +241,7 @@ class ShippedMigration(unittest.TestCase):
         apply_upsert(self.text, table)
         self.assertEqual(table, after_first, "the second run changed the table")
         self.assertEqual(table[operator_key], operator, "the operator row was touched")
-        self.assertEqual(len(table), 6)
+        self.assertEqual(len(table), 5)
         self.assertEqual(len(table) - 1, len(self.rows))
 
 

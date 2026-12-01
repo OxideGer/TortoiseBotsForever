@@ -14,7 +14,6 @@ INSERT INTO `ai_boss_tactic`
 (`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `hp_min`, `hp_max`, `comment`)
 VALUES
 (33, 4275, 'interrupt', 0, 7588, 0, 0, 0, 100, 'Archmage Arugal: Void Bolt 7588 (interrupt, severity 3)'),
-(33, 4275, 'interrupt', 0, 7803, 0, 0, 0, 100, 'Archmage Arugal: Thundershock 7803 (interrupt, severity 1)'),
 (34, 1717, 'interrupt', 0, 421, 0, 0, 0, 100, 'Hamhock: Chain Lightning 421 (interrupt, severity 3)'),
 (48, 4832, 'dispel_priority', 0, 8399, 1, 0, 0, 100, 'Twilight Lord Kelris: Sleep 8399 (dispel, severity 3)'),
 (48, 4832, 'interrupt', 0, 8399, 0, 0, 0, 100, 'Twilight Lord Kelris: Sleep 8399 (interrupt, severity 3)')
