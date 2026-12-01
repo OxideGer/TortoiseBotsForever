@@ -68,7 +68,7 @@ With `AiPlayerbot.WorldDayRhythm = 1` the population follows the clock: fewer bo
 <details>
 <summary>Travel & getting unstuck in detail</summary>
 
-Bots choose a destination, then walk it. Three rescues cover the cases walking cannot:
+Bots choose a destination, then travel to it. Three rescues cover the cases travel cannot:
 
 - A bot that fails three times at the same spot within 20 minutes is rescued by its unstuck escape: a hearthstone back to its bind point, or a repop.
 - A trip that makes no progress until the retry limit is given up on with a teleport instead: with [`AiPlayerbot.StuckTravelTeleport`](../server/settings/world-population.md#aiplayerbotstucktravelteleport) on (it is), a masterless bot with no real player within 150 yards of either end is placed next to its destination, at most once every ten minutes.

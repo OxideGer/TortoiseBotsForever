@@ -5283,6 +5283,11 @@ bool MoveOutOfCollisionAction::isUseful()
     if(!MovementAction::isUseful())
         return false;
 
+    // Stepping out of a crowd is not a hazard escape, and a move mid-cast cancels the bar: a long cast
+    // (a party portal at 9.9 s, a conjure at 3 s) never finished when the bot was stacked beside a player.
+    // The collision trigger re-fires once the cast ends.
+    if (ai::MoveBlockedByCast(bot->IsNonMeleeSpellCast(false, true, true), false))
+        return false;
 
     return AI_VALUE2(bool, "collision", "self target") && ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid> >("nearest friendly players")->Get().size() < 15 &&
         ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid> >("nearest non bot players")->Get().size() > 0;
