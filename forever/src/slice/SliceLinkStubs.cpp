@@ -19,7 +19,6 @@
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/BossTacticsStand.h"
-#include "playerbot/BotAreaTriggers.h"
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/FankrissGauntletPolicy.h"
@@ -184,8 +183,6 @@ std::vector<GuildOrderEntrySource> GuildOrderSourcesFor(uint32_t) { NotePool(); 
 // =====================================================================================================================
 // FishAction.cpp
 void EndFishingSession(PlayerbotAI*, char const*) { NoteMisc(); }
-// BotAreaTriggers.cpp
-void UpdateBotAreaTriggers(Player*, BotAreaTriggerState&, std::vector<uint32_t> const*) { NoteMisc(); }
 
 // UseMeetingStoneAction.cpp: no spot found beside the summoner.
 bool SummonAction::FindSpotBeside(Player*, Player*, float, float, float&, float&, float&) { NoteMisc(); return false; }

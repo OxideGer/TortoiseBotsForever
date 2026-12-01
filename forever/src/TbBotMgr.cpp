@@ -1,5 +1,6 @@
 #include "host/TbCoreGlue.h"
 #include "TbBotMgr.h"
+#include "host/TbHostTravelPurposes.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbTickBudgetPure.h"
 #include "host/TbHostAltBots.h"
@@ -946,6 +947,7 @@ void BotMgr::OnPlayerLogout(Player* player)
     // still owed ends `fail:logged-out` here, while the errand state it names still exists.
     h3::ForgetBotRecords(player);
     tbhost::prof::ClearBotErrands(leaving);
+    tbhost::travel::ForgetGatherProbes(leaving.GetCounter());   // #302: its gather probe results go with it
     tbhost::errands::ClearBotCapitalErrands(leaving);
     tbhost::downtime::OnBotLogout(leaving);
     tbhost::ah_market::ClearBotAhMarket(leaving);
@@ -2369,6 +2371,7 @@ void BotMgr::Update(uint32 diff)
         // Normally gone already (OnPlayerLogout, or the pending-logout check above); never leave one behind.
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         tbhost::prof::ClearBotErrands(guid);
+        tbhost::travel::ForgetGatherProbes(guid.GetCounter());
         tbhost::errands::ClearBotCapitalErrands(guid);
         tbhost::downtime::OnBotLogout(guid);
         tbhost::ah_market::ClearBotAhMarket(guid);

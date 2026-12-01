@@ -329,7 +329,7 @@ relates_to:
 | `AiPlayerbot.ReturnDelay` | `7000` | int | yes | `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/generic/FleeStrategy.cpp`, `ai/playerbot/strategy/triggers/GenericTriggers.h` |
 | `AiPlayerbot.LootDelayDelay` | `1000` | int | yes | `ai/playerbot/strategy/actions/LootAction.cpp` |
 | `AiPlayerbot.FarDistance` | `20.0` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp`, `ai/playerbot/strategy/actions/EmoteAction.cpp`, `ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp` +2 more |
-| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +60 more |
+| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +61 more |
 | `AiPlayerbot.SpellDistance` | `26.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +12 more |
 | `AiPlayerbot.ShootDistance` | `26.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistance` | `30.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/PlayerbotAI.cpp` |
@@ -399,7 +399,7 @@ relates_to:
 | `AiPlayerbot.JumpFollow` | `1` | bool | yes | `forever/src/slice/SliceAiFactory.cpp` |
 | `AiPlayerbot.JumpChase` | `1` | bool | yes | `forever/src/slice/SliceAiFactory.cpp` |
 | `AiPlayerbot.UseKnockback` | `1` | bool | no | **not wired** — nothing in the Forever build reads it |
-| `AiPlayerbot.BotAreaTriggers` | *(empty)* | string | yes | `ai/playerbot/PlayerbotAI.cpp` |
+| `AiPlayerbot.BotAreaTriggers` | *(empty)* | string | yes | `ai/playerbot/BotAreaTriggers.cpp`, `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.IterationsPerTick` | `100` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/Engine.cpp`, `ai/playerbot/strategy/ReactionEngine.cpp` |
 | `AiPlayerbot.PoolTickBudgetUs` | `22000` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbEngineBrain.cpp` |
 | `AiPlayerbot.PoolNearPlayerYd` | `0.0` | float | no | **not wired** — nothing in the Forever build reads it |
@@ -500,7 +500,7 @@ relates_to:
 | `AiPlayerbot.PoolGearTopUpOnLevel` | `0` | bool | yes | `ai/playerbot/strategy/actions/PoolGearTopUpAction.cpp` |
 | `AiPlayerbot.PoolMoneyTopUp` | `0` | bool | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.MountBreakEvenFactor` | `1.5` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp` |
-| `AiPlayerbot.AvoidHostileTowns` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp`, `ai/playerbot/strategy/values/AttackersValue.cpp` +3 more |
+| `AiPlayerbot.AvoidHostileTowns` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp`, `ai/playerbot/strategy/values/AttackersValue.cpp` +5 more |
 | `AiPlayerbot.UnstuckHearthLevelFit` | `1` | bool | yes | `ai/playerbot/strategy/actions/UnstuckAction.cpp` |
 | `AiPlayerbot.UnstuckHearthMinDistance` | `300.0` | float | yes | `ai/playerbot/strategy/actions/UnstuckAction.cpp` |
 | `AiPlayerbot.StuckTravelTeleport` | `1` | bool | yes | `ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp` |
