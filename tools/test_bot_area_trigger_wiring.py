@@ -50,6 +50,13 @@ class BotAreaTriggerWiringTest(unittest.TestCase):
         self.assertIn("instance && instance->IsAreaTriggerDone(id)", BOT)
         self.assertIn("instance->MarkAreaTriggerDone(id);", BOT)
 
+    def test_each_dispatch_is_logged_at_the_visible_level(self):
+        # One line per dispatch at INFO, so the server log always shows it (detail is
+        # hidden at the shipped logger level); nothing is printed per check.
+        self.assertIn('sLog.outInfo("TortoiseBots: %s fires area trigger %u (map %u, instance %u).",', BOT)
+        self.assertIn("bot->GetName().c_str(), id, bot->GetMapId(), bot->GetInstanceId());", BOT)
+        self.assertNotIn('sLog.outDetail("TortoiseBots: %s fires area trigger', BOT)
+
     def test_the_script_entry_replaces_the_link_stand_in(self):
         self.assertNotIn("UpdateBotAreaTriggers", STUBS)
         self.assertNotIn("area trigger run", (AI / "UnportedFeatures.h").read_text())

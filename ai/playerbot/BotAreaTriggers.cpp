@@ -151,7 +151,8 @@ void ai::UpdateBotAreaTriggers(Player* bot, BotAreaTriggerState& state, std::vec
         bool const instanceDone = instance && instance->IsAreaTriggerDone(id);
         if (DecideBotAreaTriggerDispatch(coreInside, conditionsMet, instanceDone) != BotAreaTriggerDispatch::Run)
             continue;
-        sLog.outDetail("TortoiseBots: %s fires area trigger %u (map %u).", bot->GetName().c_str(), id, bot->GetMapId());
+        sLog.outInfo("TortoiseBots: %s fires area trigger %u (map %u, instance %u).",
+                     bot->GetName().c_str(), id, bot->GetMapId(), bot->GetInstanceId());
         bool const armedByRun = std::find(armedIds.begin(), armedIds.end(), id) != armedIds.end();
         bool const ran = sScriptMgr->OnAreaTrigger(bot, at, true);
         // One event per instance, however many bots (or a human's own client) walked
