@@ -102,6 +102,14 @@ namespace ai
         return !botIsTank && mainTankUsable;
     }
 
+    // A frontal danger claims the bot unless its step behind just failed both flanks (a wall, a ledge): the claim rests
+    // kFrontStepRestSec so the seat or the reach, held below it, can move the bot out instead.
+    constexpr int kFrontStepRestSec = 3;
+    inline bool FrontClaims(bool inFront, bool stepRecentlyFailed)
+    {
+        return inFront && !stepRecentlyFailed;
+    }
+
     // The seat stops the generic caster reach (ReachSpellAction) unless the kill-pick reach owns the bot.
     inline bool SeatVetoesReach(bool seatValid, BossMover owner)
     {

@@ -76,6 +76,26 @@ class BossMovementOwnerWiring(unittest.TestCase):
         self.assertIn("dynamic_cast<BossTacticsStepBehindAction*>(action)", hold)
         self.assertIn("BossMoverHoldsAction(BossMovementOwnerOf(ai,bot),dynamic_cast<MovementAction*>(action)!=nullptr,seek,", hold)
 
+    def test_ground_hazard_escapes_are_never_held(self):
+        hold = body(SLICE, "float BossTacticsSeekHoldMultiplier::GetValue(")
+        self.assertIn("dynamic_cast<AvoidAoeAction*>(action)", hold)
+        self.assertIn("dynamic_cast<FleeFromAreaAction*>(action)", hold)
+
+    def test_a_failed_step_behind_rests_the_front_claim(self):
+        step = body(SLICE, "bool BossTacticsStepBehindAction::Execute(")
+        park = 'GetValue<time_t>("manual time",kFrontStepFailedPark)'
+        self.assertIn(park + "->Set(time(nullptr)+kFrontStepRestSec);", step)
+        self.assertLess(step.rindex('Note(bot,"behind",boss);return true;'), step.index(park))
+        claims = body(SLICE, "BossMoverClaims ReadBossMoverClaims(")
+        self.assertIn("FrontClaims(FindBossFrontDanger(ai,bot,fight)!=nullptr,", claims)
+        self.assertIn(park + "->Get()>time(nullptr)", claims)
+
+    def test_a_refused_kill_pick_does_not_claim(self):
+        pick = body(SLICE, "bool KillPickOutOfSeatReach(")
+        self.assertIn("CollectDamagingDynObjHazards(ai,bot,rings,true);", pick)
+        self.assertIn("InsideAoeHazard(ring,target->GetPositionX(),target->GetPositionY(),target->GetPositionZ())", pick)
+        self.assertIn("pick && pick==target && !refused", pick)
+
     def test_the_gather_claim_survives_arrival(self):
         seek = body(SLICE, "SeekTask FindBossSeekRead(")
         self.assertIn("if (!claimOnly && dist<=row->param) continue;", seek)
@@ -86,8 +106,9 @@ class BossMovementOwnerWiring(unittest.TestCase):
         pick = body(SLICE, "bool KillPickOutOfSeatReach(")
         self.assertIn("std::hypot(seat.x-target->GetPositionX(),seat.y-target->GetPositionY())", pick)
         self.assertIn("FindBossKillFirst(ai,bot,fight)", pick)
-        self.assertIn("KillPickReachClaims(seat.valid,pick && pick==target,seatToTarget,reach)", pick)
+        self.assertIn("KillPickReachClaims(seat.valid,pick && pick==target && !refused,seatToTarget,reach)", pick)
         self.assertNotIn("bot->GetDistance", pick)  # never from where the bot stands
+        self.assertNotIn("bot->GetExactDist", pick)
 
     def test_the_caster_reach_asks_the_owner(self):
         spell = REACH[REACH.index("class ReachSpellAction"):]

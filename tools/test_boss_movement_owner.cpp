@@ -162,10 +162,36 @@ void FleeClaimsOnlyWhereItCanAct()
     CHECK(!FleeClaims(true, true, true, true));      // to_tank on a tank: no claim, the post/stand keep it
     CHECK(!FleeClaims(true, true, false, false));    // to_tank without a usable main tank: no claim
 }
+// Review 2 of 61f636e13: a frontal claim the step behind cannot resolve (both flanks refused) rests, so the seat runs.
+void AFailedStepBehindReleasesTheSeat()
+{
+    CHECK(FrontClaims(true, false));
+    CHECK(!FrontClaims(true, true));    // both flanks refused just now: rest
+    CHECK(!FrontClaims(false, false));
+    CHECK(kFrontStepRestSec > 0 && kFrontStepRestSec <= 5);
+    BossMoverClaims c;
+    c.stand = true;
+    c.survival = FrontClaims(true, true);
+    CHECK(BossMovementOwner(c) == BossMover::Stand);   // the seat walks the bot out of the cone
+    CHECK(!BossMoverYields(BossMovementOwner(c), BossMover::Stand));
+}
+
+// Review 2 of 61f636e13: a kill pick the reach refuses (ground ring) does not hold the bot off its seat.
+void ARefusedKillPickReleasesTheSeat()
+{
+    bool const refused = true;
+    CHECK(!KillPickReachClaims(true, true && !refused, 45.0f, 30.0f));
+    BossMoverClaims c;
+    c.stand = true;
+    c.killPickReach = KillPickReachClaims(true, true && !refused, 45.0f, 30.0f);
+    CHECK(BossMovementOwner(c) == BossMover::Stand);
+}
 } // namespace
 
 int main()
 {
+    AFailedStepBehindReleasesTheSeat();
+    ARefusedKillPickReleasesTheSeat();
     TheHoldFollowsTheOwner();
     FleeClaimsOnlyWhereItCanAct();
     OwnerByContenderMatrix();

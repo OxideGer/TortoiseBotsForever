@@ -26,6 +26,8 @@
 #include "playerbot/ProtectionPotionPolicy.h"
 #include "playerbot/HealReservePolicy.h"
 #include "playerbot/BossMovementOwnerPolicy.h"
+#include "playerbot/AvoidAoePolicy.h"
+#include "playerbot/strategy/values/NearestGameObjects.h"
 #include "runtime/CommandedGroupQuery.h"
 #include "runtime/PlayerbotAIStorage.h"
 #include "Pet.h"
@@ -1311,6 +1313,10 @@ bool BossTacticsKillFirstAction::Execute(Event&)
     if (!pick || !Engaged(bot,pick) || !Attack(ai->GetMaster()?ai->GetMaster():bot,pick,100,true)) return false;
     Note(bot,"kill-first",pick);return true;
 }
+namespace
+{
+char const* const kFrontStepFailedPark="boss front step failed";
+}
 bool BossTacticsStepBehindAction::isPossible() { return Ready(ai,bot) && ai->CanMove(); }
 bool BossTacticsStepBehindAction::Execute(Event&)
 {
@@ -1324,6 +1330,9 @@ bool BossTacticsStepBehindAction::Execute(Event&)
         if (move.Run(boss->GetPositionX()+radius*std::cos(angle),boss->GetPositionY()+radius*std::sin(angle),bot->GetPositionZ()))
         { Note(bot,"behind",boss);return true; }
     }
+    // Both flanks refused: the frontal claim on the movement owner rests a few seconds, so a seat (or the reach) can
+    // move the bot out instead of the owner holding it in the cone (BossMovementOwnerPolicy.h FrontClaims).
+    ai->GetAiObjectContext()->GetValue<time_t>("manual time",kFrontStepFailedPark)->Set(time(nullptr)+kFrontStepRestSec);
     return false;
 }
 bool BossTacticsAvoidCastAction::isUseful() { return FindBossCastDanger(ai,bot,ScanBossTactics(ai,bot)).caster!=nullptr; }
@@ -2320,10 +2329,19 @@ bool KillPickOutOfSeatReach(PlayerbotAI* ai,Player* bot,BossTacticsFight const& 
     Unit* target=CurrentTarget(ai);
     if (!target || !target->IsAlive()) return false;
     Unit* pick=FindBossKillFirst(ai,bot,fight);
+    // The reach refuses a walk while the bot or its target stands in a hostile ground ring (ReachTargetAction::isUseful);
+    // a claim it cannot act on would only hold the bot off its seat, so it rests until the ring is gone.
+    std::vector<AoeHazardCircle> rings;
+    CollectDamagingDynObjHazards(ai,bot,rings,true);
+    bool refused=false;
+    for (AoeHazardCircle const& ring:rings)
+        if (InsideAoeHazard(ring,bot->GetPositionX(),bot->GetPositionY(),bot->GetPositionZ()) ||
+            InsideAoeHazard(ring,target->GetPositionX(),target->GetPositionY(),target->GetPositionZ()))
+            refused=true;
     float const reach=ai->IsRanged(bot)?ai->GetRange("spell"):bot->GetCombatReach()+5.0f;
     float const seatToTarget=std::max(0.0f,std::hypot(seat.x-target->GetPositionX(),seat.y-target->GetPositionY())-
         target->GetCombatReach());
-    return KillPickReachClaims(seat.valid,pick && pick==target,seatToTarget,reach);
+    return KillPickReachClaims(seat.valid,pick && pick==target && !refused,seatToTarget,reach);
 }
 
 // The flee trigger's own refusals, without its distance test (a carrier that ran clear keeps the claim).
@@ -2345,7 +2363,9 @@ BossMoverClaims ReadBossMoverClaims(PlayerbotAI* ai,Player* bot)
     BossMoverClaims c;
     BossTacticsFight const fight=ScanBossTactics(ai,bot);
     c.survival=FreezeAuraOnBot(ai,bot,fight)!=0 || FleeRowClaims(ai,bot,fight) ||
-        FindBossCastDanger(ai,bot,fight).caster!=nullptr || FindBossFrontDanger(ai,bot,fight)!=nullptr;
+        FindBossCastDanger(ai,bot,fight).caster!=nullptr ||
+        FrontClaims(FindBossFrontDanger(ai,bot,fight)!=nullptr,
+            ai->GetAiObjectContext()->GetValue<time_t>("manual time",kFrontStepFailedPark)->Get()>time(nullptr));
     if (c.survival) return c;
     c.tankPost=FindBossTankPost(ai,bot,fight).valid;
     if (c.tankPost) return c;
@@ -2500,7 +2520,8 @@ float BossTacticsSeekHoldMultiplier::GetValue(Action* action)
     {
         bool const seek=dynamic_cast<BossTacticsSeekAction*>(action)!=nullptr;
         bool const survival=dynamic_cast<BossTacticsFleeAction*>(action) || dynamic_cast<BossTacticsAvoidCastAction*>(action) ||
-            dynamic_cast<BossTacticsFreezeAction*>(action) || dynamic_cast<BossTacticsStepBehindAction*>(action);
+            dynamic_cast<BossTacticsFreezeAction*>(action) || dynamic_cast<BossTacticsStepBehindAction*>(action) ||
+            dynamic_cast<AvoidAoeAction*>(action) || dynamic_cast<FleeFromAreaAction*>(action);
         return BossMoverHoldsAction(BossMovementOwnerOf(ai,bot),dynamic_cast<MovementAction*>(action)!=nullptr,seek,
             survival)?0.0f:1.0f;
     }
