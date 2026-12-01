@@ -4,6 +4,8 @@
 // The world half (forever/src/host/TbHostTravelPurposes.cpp) reads the facts from ObjectMgr and the bot, then asks here.
 
 #include <cstdint>
+#include <cmath>
+#include <vector>
 
 namespace tbhost
 {
@@ -53,7 +55,7 @@ inline bool TrainerTripNeeded(TrainerTripFacts const& f)
 struct TrainerStateKey
 {
     uint32_t level = 0;
-    uint32_t knownSpells = 0;
+    std::vector<uint32_t> knownSpells;
     uint64_t requiredSkills = 0;
 
     bool operator==(TrainerStateKey const& o) const
@@ -61,6 +63,22 @@ struct TrainerStateKey
         return level == o.level && knownSpells == o.knownSpells && requiredSkills == o.requiredSkills;
     }
 };
+
+template <class HasSpell>
+inline std::vector<uint32_t> TrainerSpellKnowledge(std::vector<uint32_t> const& relevant, HasSpell hasSpell)
+{
+    std::vector<uint32_t> known;
+    for (uint32_t id : relevant)
+        if (hasSpell(id))
+            known.push_back(id);
+    return known;
+}
+
+// Same rounding as TrainerRankDueAndAffordable (TownErrandPolicy.h): floor in double.
+inline uint32_t TrainerTripPrice(uint32_t listPrice, float discount)
+{
+    return uint32_t(std::floor(double(listPrice) * double(discount)));
+}
 
 // The cached list is rebuilt only when there is none yet or the key moved.
 inline bool TrainerStateStale(bool cached, TrainerStateKey const& had, TrainerStateKey const& now)

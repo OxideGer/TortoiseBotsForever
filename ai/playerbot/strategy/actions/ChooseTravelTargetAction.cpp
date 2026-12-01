@@ -1491,6 +1491,40 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
     return ok;
 }
 
+char const* tbhost::travel::ClassTrainerPointRejection(PlayerbotAI* ai, Player* bot,
+    ai::TravelDestination* destination, ai::WorldPosition* position)
+{
+    if (!ai || !bot || !destination)
+        return "invalid";
+    if (!position)
+        return nullptr; // as before: the chooser runs the point gates only on a known position
+    if (bot->GetLevel() <= 5 && position->distance(bot) > 1500.0f)
+        return "toofar";
+    if (!ai->HasRealPlayerMaster() && ai->IsErrandParked((uint32)destination->GetPurpose(),
+            destination->GetEntry(), WorldTimer::getMSTime()))
+        return "errandpark";
+    if (position->IsEnemyHomeZoneFor(bot->GetTeam()))
+        return "enemyzone";
+    if (sPlayerbotAIConfig.avoidHostileTowns && !ai->HasRealPlayerMaster() &&
+        position->IsGuardedHostileTownFor(bot, 60.0f, false))
+        return "hostiletown";
+    AreaTableEntry const* area = position->GetArea();
+    uint32 zoneId = AreaZoneOrSelf(area);
+    if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
+        (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) ||
+         (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
+        return "customzone";
+    int32 const areaLevel = position->GetAreaLevel();
+    if (areaLevel > 0 && areaLevel > (int32)bot->GetLevel() + 5)
+        return "arealevel";
+    std::string blocker;
+    if (!SharedRouteIsSurvivable(bot, position, blocker))
+        return "route";
+    if (!DestinationPointOnMesh(bot, position))
+        return "offmesh";
+    return nullptr;
+}
+
 bool ChooseTravelTargetAction::SetBestTarget(Player* requester, TravelTarget* target, PartitionedTravelList& partitionedList, bool onlyActive)
 {
     // Synchronous legacy path (group picks): no deadline, no resume state.
@@ -1590,7 +1624,17 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                 }
                 // Checked after IsActive so the area lookup only happens for
                 // the point that was actually selected.
-                if (!target->IsForced() && position)
+                if (!target->IsForced() && destination->GetPurpose() == TravelDestinationPurpose::Trainer)
+                {
+                    if (char const* reason = tbhost::travel::ClassTrainerPointRejection(ai, bot, destination, position))
+                    {
+                        ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - trainer gate " + reason, "debug travel");
+                        ++rejects[reason];
+                        if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        continue;
+                    }
+                }
+                else if (!target->IsForced() && position)
                 {
                     // Cheap pure-distance gate first: it needs no vmap, area
                     // or spawn lookup, and rejects the same candidates

@@ -159,7 +159,7 @@ void TestTrainerStateKeyDecidesTheRebuild()
 {
     T::TrainerStateKey had;
     had.level = 32;
-    had.knownSpells = 140;
+    had.knownSpells = {100, 200};
     had.requiredSkills = 0;
     CHECK(T::TrainerStateStale(false, had, had));          // nothing cached yet
     CHECK(!T::TrainerStateStale(true, had, had));          // same state: reuse
@@ -167,19 +167,40 @@ void TestTrainerStateKeyDecidesTheRebuild()
     now.level = 33;                                        // level-up
     CHECK(T::TrainerStateStale(true, had, now));
     now = had;
-    now.knownSpells = 141;                                 // a spell learned
+    now.knownSpells = {100, 200, 300};                                 // a spell learned
     CHECK(T::TrainerStateStale(true, had, now));
     now = had;
-    now.knownSpells = 139;                                 // a spell lost (unlearn, talent reset)
+    now.knownSpells = {100};                                 // a spell lost (unlearn, talent reset)
     CHECK(T::TrainerStateStale(true, had, now));
     now = had;
     now.requiredSkills = 7;                                // a required skill moved
     CHECK(T::TrainerStateStale(true, had, now));
 }
+void TestDiscountAndSpellStateChanges()
+{
+    CHECK(T::TrainerTripPrice(1000, .8f) == 800);
+    CHECK(T::RankFitsPurse(T::TrainerTripPrice(1000, .8f), 800));
+    CHECK(!T::RankFitsPurse(T::TrainerTripPrice(1000, 1.0f), 800));
+    CHECK(T::TrainerTripPrice(101, .95f) == 95);
+    CHECK(!T::RankFitsPurse(T::TrainerTripPrice(1000, .8f), 799));
+    // The map still has both IDs: removed/disabled entries change HasSpell, not its size.
+    std::vector<uint32_t> relevant = {100, 200};
+    T::TrainerStateKey had;
+    had.knownSpells = T::TrainerSpellKnowledge(relevant, [](uint32_t id) { return id == 100; });
+    T::TrainerStateKey now = had;
+    now.knownSpells = T::TrainerSpellKnowledge(relevant, [](uint32_t id) { return id == 200; });
+    CHECK(had.knownSpells.size() == now.knownSpells.size());
+    CHECK(T::TrainerStateStale(true, had, now));
+    now.knownSpells = T::TrainerSpellKnowledge(relevant, [](uint32_t) { return false; });
+    CHECK(T::TrainerStateStale(true, had, now));
+    now.knownSpells = T::TrainerSpellKnowledge(relevant, [](uint32_t id) { return id == 100; });
+    CHECK(!T::TrainerStateStale(true, had, now));
+}
 } // namespace
 
 int main()
 {
+    TestDiscountAndSpellStateChanges();
     TestAFreeBotWithAnAffordableRankGoes();
     TestOnlyFreePoolBotsGo();
     TestTheParkAndNothingToLearnStayHome();
