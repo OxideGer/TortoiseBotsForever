@@ -16,6 +16,7 @@
 #include "host/TbTactics.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRun.h"
+#include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunOrdersPure.h"
 #include "slice/SliceHybridPolicy.h"
@@ -317,15 +318,16 @@ struct Batch
         h3::OrderSpec spec;
         bool decisive;      // its result decides whether the order failed (any decisive success is enough)
         bool required;      // a refusal of its pre-flight refuses the whole order (the lead of a move, the tank of a pull, a named bot)
+        bool mustSucceed;   // every such bot must carry the order out: one failure fails it (a direct step's crossing party-wide)
     };
     bool fromRun = false;
     std::vector<Item> items;
 
     explicit Batch(bool run) : fromRun(run) {}
 
-    void Add(Player* bot, std::string const& verb, bool decisive, bool required)
+    void Add(Player* bot, std::string const& verb, bool decisive, bool required, bool mustSucceed = false)
     {
-        Item item{ bot, h3::OrderSpec(), decisive, required };
+        Item item{ bot, h3::OrderSpec(), decisive, required, mustSucceed };
         item.spec.verb = verb;
         item.spec.fromRun = fromRun;
         items.push_back(std::move(item));
@@ -373,7 +375,8 @@ bool PreflightBatch(Batch& batch, OrderAnswer& refusal)
     return true;
 }
 
-void Track(ObjectGuid leader, std::string const& order, uint32 nowMs, std::vector<std::pair<Player*, uint32>> const& queued, std::vector<bool> const& decisive)
+void Track(ObjectGuid leader, std::string const& order, uint32 nowMs, std::vector<std::pair<Player*, uint32>> const& queued,
+    std::vector<bool> const& decisive, std::vector<bool> const& mustSucceed)
 {
     Pending pending;
     pending.order = order;
@@ -384,6 +387,7 @@ void Track(ObjectGuid leader, std::string const& order, uint32 nowMs, std::vecto
         slot.bot = queued[i].first->GetGUID();
         slot.seq = queued[i].second;
         slot.decisive = decisive[i];
+        slot.required = mustSucceed[i];
         pending.slots.push_back(slot);
     }
     std::vector<Pending>& list = PendingByRun()[leader];
@@ -397,7 +401,7 @@ void Track(ObjectGuid leader, std::string const& order, uint32 nowMs, std::vecto
 uint32 Commit(Party const& ctx, std::string const& order, uint32 nowMs, Batch& batch, OrderAnswer& answer)
 {
     std::vector<std::pair<Player*, uint32>> queued;
-    std::vector<bool> decisive;
+    std::vector<bool> decisive, mustSucceed;
     for (Batch::Item& item : batch.items)
     {
         std::string code, detail;
@@ -406,9 +410,10 @@ uint32 Commit(Party const& ctx, std::string const& order, uint32 nowMs, Batch& b
             continue;
         queued.emplace_back(item.bot, seq);
         decisive.push_back(item.decisive);
+        mustSucceed.push_back(item.mustSucceed);
     }
     if (ctx.fromRun && !queued.empty())
-        Track(ctx.leader, order, nowMs, queued, decisive);
+        Track(ctx.leader, order, nowMs, queued, decisive, mustSucceed);
     answer.pending = ctx.fromRun && !queued.empty();
     answer.bots = uint32(queued.size());
     return answer.bots;
@@ -530,9 +535,6 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             od::DirectFollower f;
             f.name = NameOf(bot);
             f.alive = bot->IsAlive();
-            f.horizontalToLead = std::sqrt((bot->GetPositionX() - lead->GetPositionX()) * (bot->GetPositionX() - lead->GetPositionX()) +
-                (bot->GetPositionY() - lead->GetPositionY()) * (bot->GetPositionY() - lead->GetPositionY()));
-            f.verticalToLead = bot->GetPositionZ() - lead->GetPositionZ();
             if (f.alive)
             {
                 if (h3::CommanderGuid(bot->GetGUID()) != party.expectedCommander)
@@ -543,13 +545,13 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 std::string fCode, fDetail;
                 if (h3::PreflightOrder(bot, followSpec, fCode, fDetail))
                 {
-                    PathGenerator path(bot);
-                    PathCalculateCompat(path, G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), G3D::Vector3(p.x, p.y, ground), false);
-                    G3D::Vector3 const end = PathActualEndCompat(path);
-                    uint32 const type = PathTypeCompat(path);
-                    f.pathComplete = (type & PATHFIND_NORMAL) && !(type & (PATHFIND_INCOMPLETE | PATHFIND_NOPATH | PATHFIND_SHORTCUT)) &&
-                        std::sqrt((end.x - p.x) * (end.x - p.x) + (end.y - p.y) * (end.y - p.y) + (end.z - ground) * (end.z - ground)) <= 2.0f &&
-                        PathPointsCompat(path).size() >= 2;
+                    directjoin::FollowerRead const join = directjoin::ReadFollower(bot, lead, lead->GetMap(), p.x, p.y, p.z, ground);
+                    f.horizontalToLead = join.horizontalToLead;
+                    f.verticalToLead = join.verticalToLead;
+                    f.seesLead = join.seesLead;
+                    f.pathComplete = join.pathComplete;
+                    f.pathLength = join.pathLength;
+                    f.ownLine = join.ownLine;
                 }
             }
             followers.push_back(f);
@@ -584,8 +586,9 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             return Refuse("no-ground", wade ? "The straight line to the point crosses swimming water (deeper than a wade): a direct step does not walk through it."
                                            : "The straight line to the point crosses or ends in liquid (lava or water): a direct step does not walk through it.");
         }
+        // The crossing must hold for the whole living party: a follower whose order fails (left behind) fails the step, and the run hears it.
         Batch batch(ctx.fromRun);
-        batch.Add(lead, "move-direct", true, true);
+        batch.Add(lead, "move-direct", false, true, true);
         batch.Back().x = p.x;
         batch.Back().y = p.y;
         batch.Back().z = ground;
@@ -596,7 +599,26 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             {
                 if (h3::CommanderGuid(bot->GetGUID()) != party.expectedCommander)
                     return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`): it would not follow.");
-                batch.Add(bot, "follow", false, false);
+                // The follower takes the lead bot's line (TortoiseBots commit 562459f15): to its spot first, then across the hole; or its own straight line.
+                od::DirectWalk walk;
+                RemoteCommander::DirectJoin join = RemoteCommander::DirectJoin::None;
+                for (od::DirectFollower const& f : followers)
+                    if (f.name == NameOf(bot))
+                    {
+                        join = RemoteCommander::ChooseDirectJoin(f.horizontalToLead, f.verticalToLead, f.seesLead, f.pathComplete, f.pathLength, f.ownLine);
+                        walk = od::FollowerWalk(join, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground);
+                    }
+                batch.Add(bot, "move-direct", false, true, true);
+                batch.Back().x = walk.x;
+                batch.Back().y = walk.y;
+                batch.Back().z = walk.z;
+                batch.Back().map = lead->GetMapId();
+                batch.Back().instance = lead->GetInstanceId();
+                batch.Back().directJoin = join == RemoteCommander::DirectJoin::Path ? h3::DirectJoinPath
+                    : join == RemoteCommander::DirectJoin::Straight ? h3::DirectJoinStraight : h3::DirectJoinOwn;
+                batch.Back().launchX = walk.launchX;
+                batch.Back().launchY = walk.launchY;
+                batch.Back().launchZ = walk.launchZ;
             }
         OrderAnswer refusal;
         if (!PreflightBatch(batch, refusal))
