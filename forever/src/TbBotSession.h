@@ -59,7 +59,7 @@ struct ReadyCheckStart
 // (host/TbFeedback.h).
 struct FailureNotice
 {
-    uint16_t opcode = 0;   // SMSG_BUY_FAILED (the core's BuyResult) or SMSG_INVENTORY_CHANGE_FAILURE (its InventoryResult)
+    uint32_t opcode = 0;   // SMSG_BUY_FAILED (the core's BuyResult) or SMSG_INVENTORY_CHANGE_FAILURE (its InventoryResult)
     int32_t result = 0;    // the core's result code
 };
 
@@ -142,12 +142,12 @@ public:
     // The cheap tick exit of every tell trigger: true while a failure waits, without taking the lock.
     bool HasFailure() const { return _hasFailure.load(std::memory_order_relaxed); }
     // Removes the oldest notice of this opcode (any result); false when none waits.
-    bool TakeFailure(uint16_t opcode, FailureNotice& out);
+    bool TakeFailure(uint32_t opcode, FailureNotice& out);
     // Removes the oldest notice of this opcode and result; false when none waits.
-    bool TakeFailure(uint16_t opcode, int32_t result, FailureNotice& out);
+    bool TakeFailure(uint32_t opcode, int32_t result, FailureNotice& out);
     // The engine's own refusal of a purchase it did not hand to the core (its budget gate): queued as the core's packet
     // would be, so the same tell row whispers it. World thread; inert when the sink is off.
-    void NoteFailure(uint16_t opcode, int32_t result);
+    void NoteFailure(uint32_t opcode, int32_t result);
 
     void PushCastResult(CastResult const& result);                  // any thread
     std::size_t DrainCastResults(std::vector<CastResult>& out);     // appends the queued results in arrival order; counts them delivered
