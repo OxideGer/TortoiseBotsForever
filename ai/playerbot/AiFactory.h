@@ -39,7 +39,7 @@ public:
     // The tab the default strategy kits are built from: the talent tab, except
     // that a warrior's or paladin's protection tab gives way to a damage (or,
     // for a paladin, healing) tab when the bot's forced role leaves out tanking.
-    static int GetKitSpecTab(const Player* player, PlayerbotAI* const facade);
+    static int GetKitSpecTab(const Player* player, PlayerbotAI* const facade = nullptr);
     static std::map<uint32, int32> GetPlayerSpecTabs(const Player* player);
     static BotRoles GetPlayerRoles(uint8 cls, uint8 specTab);
     static BotRoles GetPlayerRoles(const Player* player);
@@ -73,4 +73,9 @@ public:
     // Rolls the seek role for an eligible bot (grant or remove by percent) and
     // logs a grant. Called on strategy builds and on the reroll timer.
     static void RollWorldPvpSeek(Player* player, PlayerbotAI* const facade);
+    // The timed rotation's one change: applies the pool lists (the RandomBot*
+    // strings) to a free pool bot's live engines. The caller has already
+    // checked runtime/StrategyReapplyPolicy.h; a strategy the bot holds by a
+    // player's order (threat) or by its tank role (tank assist) survives.
+    static void ReapplyPoolStrategies(Player* player, PlayerbotAI* const facade);
 };

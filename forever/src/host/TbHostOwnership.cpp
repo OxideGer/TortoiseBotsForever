@@ -1,70 +1,35 @@
-// Host service R6B-2: the pool, hire, claim, lease, commander and guild-order questions the legacy engine asks, answered for a
-// ForeverCore host bot. Built only with TORTOISEBOTS_SLICE1 (CMakeLists.txt).
+// Host service R6B-2: the pool, claim, lease, commander and guild-order questions the legacy engine asks, answered for a
+// ForeverCore host bot. Built only with TORTOISEBOTS_SLICE1 (CMakeLists.txt). The hired-companion lifecycle has its own
+// owner now (host/hire/TbHireLifecycle.cpp).
 //
-// A host bot (forever/src/TbBotMgr.h) is no pool bot, no hire, no claimed guild bot, holds no activity lease, belongs to no
+// A host bot (forever/src/TbBotMgr.h) is no pool bot, no hire, holds no activity lease, belongs to no
 // commanded group and has no guild order. Each function below keeps the legacy name and signature and answers that; the
 // "not on this host" ones also count under a feature of the unported list, so `.tb unported` shows how often the engine asked.
 // Every answer is listed in forever/docs/SLICE1-R6B-NOTES.md (section 3, choice c). The real owners of these names
-// (runtime/HireLifecycle.cpp, ClaimLifecycle.cpp, BotActivityLease.cpp, AhBotSellerAccount.cpp, RandomBotAccountRegistry.cpp,
-// GuildOrderStore.cpp, commands/Commander.cpp, behavior/PlayerConvenience.cpp) are not part of the slice: if one is ported, its
-// function must leave this file (a duplicate symbol at link says so).
-#include "compat/botpch_forever.h"
+// (BotActivityLease.cpp, AhBotSellerAccount.cpp, RandomBotAccountRegistry.cpp,
+// GuildOrderStore.cpp, commands/Commander.cpp) are not part of the slice: if one is ported, its
+// function must leave this file (a duplicate symbol at link says so). The summon service
+// (behavior/PlayerConvenience.h) left this file for host/TbHostSummon.cpp.
 
-#include "behavior/PlayerConvenience.h"
+#include "host/TbCoreGlue.h"
 #include "runtime/AhBotSellerAccount.h"
 #include "runtime/BotActivityLease.h"
 #include "runtime/BotGearService.h"
-#include "runtime/ClaimLifecycle.h"
 #include "runtime/CommandedGroupQuery.h"
 #include "runtime/GuildOrderStore.h"
-#include "runtime/HireLifecycle.h"
 #include "runtime/RandomBotAccountRegistry.h"
 #include "runtime/RunReleaseHold.h"
 #include "host/TbH3.h"
 #include "host/TbHostGuildOrderDisenchant.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRunHooks.h"
+#include "host/run/TbRun.h"                 // #313 (c): a live run's member or leader holds the Dungeon lease
 #include "TbBotMgr.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 
 namespace TortoiseBots
 {
-// ---- HireLifecycle (runtime/HireLifecycle.cpp): nobody is hired. ----
-HireLifecycle& HireLifecycle::Instance()
-{
-    static HireLifecycle instance;
-    return instance;
-}
-
-bool HireLifecycle::IsHired(ObjectGuid /*botGuid*/) const
-{
-    return false;
-}
-
-ObjectGuid HireLifecycle::GetMaster(ObjectGuid /*botGuid*/) const
-{
-    return ObjectGuid::Empty;
-}
-
-// ---- ClaimLifecycle (runtime/ClaimLifecycle.cpp): no guild bot is claimed. ----
-ClaimLifecycle& ClaimLifecycle::Instance()
-{
-    static ClaimLifecycle instance;
-    return instance;
-}
-
-bool ClaimLifecycle::IsClaimed(uint32_t /*botGuidLow*/) const
-{
-    tbcompat::Unported(tbcompat::Feature::PoolServices);
-    return false;
-}
-
-bool ClaimLifecycle::IsClaimedByPlayer(uint32_t /*botGuidLow*/, uint32_t /*playerGuidLow*/) const
-{
-    return false;
-}
-
 // ---- BotGearService (runtime/BotGearService.cpp): no pinned gear cap. ----
 BotGearService& BotGearService::Instance()
 {
@@ -100,7 +65,12 @@ namespace
 // other readers of PlayerMaster are the guild gates, whose actions the slice does not register.
 bool HeldNoEntrance(Player* bot)
 {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     return bot && !bot->IsAlive() && TortoiseBots::h3::IsCommandedBot(bot) && !BotMgr::Instance().ReleaseHasEntrance(bot);
+#else
+    (void)bot;
+    return false;
+#endif
 }
 
 struct RegisterHold
@@ -111,28 +81,25 @@ struct RegisterHold
 
 BotActivity BotActivityLeaseManager::GetActivity(uint32_t guidLow) const
 {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(guidLow);
-    if (TortoiseBots::h3::CommanderGuid(guid).IsEmpty())
+    // Issue #313 (c): a live run's member or leader holds the Dungeon lease even without a commander entry of its own (the run's
+    // leader has none, and a member's can be missing for the second the engine repairs it). The abandoned-instance sweep reads
+    // this lease as `dungeonCrew` and leaves such a bot alone: the run's binding is what keeps it inside the instance.
+    if (TortoiseBots::h3::CommanderGuid(guid).IsEmpty() && !TortoiseBots::run::LiveRunMember(guid))
         return BotActivity::Idle;
     Player* bot = ObjectAccessor::FindPlayer(guid);
     if (bot && !BotMgr::Instance().ReleaseHasEntrance(bot))
         return BotActivity::PlayerMaster;
     return BotActivity::Dungeon;
+#else
+    (void)guidLow;
+    return BotActivity::Idle;
+#endif
 }
 
-// ---- PlayerConvenience (behavior/PlayerConvenience.cpp) ----
-PlayerConvenience& PlayerConvenience::Instance()
-{
-    static PlayerConvenience instance;
-    return instance;
-}
-
-// The summon of a bot to its master: false = "not accepted", the callers then do nothing (they test the result). The host's own
-// BotMgr::Think already teleports a bot that is on another map or more than 100 yd from its master.
-bool PlayerConvenience::RequestSummon(Player* /*requester*/, Player* /*bot*/, Player* /*anchor*/)
-{
-    return false;
-}
+// ---- PlayerConvenience ----
+// The real service is host/TbHostSummon.cpp (the summon service); its stand-in here is gone.
 
 // ---- AhBotSellerAccount (runtime/AhBotSellerAccount.cpp): no auction bot sellers. ----
 AhBotSellerAccount& AhBotSellerAccount::Instance()
@@ -232,7 +199,8 @@ void NoteEnchantReplaceConfirmed(uint32_t /*botGuidLow*/)
 }
 }
 
-// ---- BotCommands (commands/Commander.cpp, commands/BotCommands.cpp): the remote commander and `.bot run` are not ported. ----
+// ---- BotCommands (commands/Commander.cpp, commands/BotCommands.cpp): the player commander lives in host/player; these are the
+// engine questions its binding, order and run executors ask the host. ----
 namespace BotCommands
 {
 // The bot stands in a group a commander bound. (Findings: the host's masters are plain players.)

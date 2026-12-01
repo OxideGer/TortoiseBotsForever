@@ -9,7 +9,7 @@ using namespace ai;
 
 ai::NextAction** AfflictionWarlockStrategy::GetDefaultCombatActions()
 {
-    return NextAction::array(0, new NextAction("shadow bolt", ACTION_IDLE), NULL);
+    return NextAction::array(0, new NextAction("shadow bolt filler", ACTION_IDLE), NULL);
 }
 
 void AfflictionWarlockStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
@@ -24,21 +24,18 @@ void AfflictionWarlockStrategy::InitCombatTriggers(std::list<TriggerNode*>& trig
         "medium health",
         NextAction::array(0, new NextAction("drain life", ACTION_NORMAL + 2), NULL)));
 
-    triggers.push_back(new TriggerNode(
-        "low mana",
-        NextAction::array(0, new NextAction("dark pact", ACTION_HIGH + 2), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "dark harvest channel check",
-        NextAction::array(0, new NextAction("cancel channel", ACTION_HIGH + 3), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "dark harvest",
-        NextAction::array(0, new NextAction("dark harvest", ACTION_NORMAL + 3), NULL)));
+    // No Forever spell carries either name: the rows stay for the Turtle build only.
 
     triggers.push_back(new TriggerNode(
         "siphon life",
         NextAction::array(0, new NextAction("siphon life", ACTION_NORMAL), NULL)));
+
+    // Wrack (talent node 105909): the channel speeds up our Corruption,
+    // Siphon Life and Bane of Agony ticks. Below the DoT upkeep so a missing
+    // DoT is refreshed first, above the Shadow Bolt default.
+    triggers.push_back(new TriggerNode(
+        "wrack",
+        NextAction::array(0, new NextAction("wrack", ACTION_NORMAL - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "immolate",

@@ -1,6 +1,6 @@
 # Player commands, round R4: chat grammar A, registration only
 
-Spec: `~/TortoiseBots-audit/PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R4 of section 6. Branch
+Spec: `PLAYER-COMMANDS-SPEC.md` (TBF #129 + #132), round R4 of section 6. Branch
 `feat/player-commands-r4`, stacked on `feat/player-commands-r2` (PR #197) as the round plan says. No pin move, no ForeverCore core
 change, no new .cpp on the build list.
 

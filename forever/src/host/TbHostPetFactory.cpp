@@ -8,7 +8,7 @@
 //
 // Rules this file keeps (forever/docs/SLICE1-FINDINGS.md): a call that cannot be made does LESS (no pet, nothing learned), never something else, and the answer a
 // caller gets is read back from the world after the change.
-#include "compat/botpch_forever.h"
+#include "host/TbSpellHelpers.h"
 
 #include "host/TbPetFactory.h"
 #include "host/TbPetSummonPure.h"
@@ -18,8 +18,8 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/PlayerbotFactory.h"
 #include "playerbot/RandomBotFacade.h"
-#include "playerbot/TbCompatP11.h"
-#include "compat/TbCompat_V.h"
+#include "host/TbPetActionHelpers.h"
+#include "host/TbValueHelpers.h"
 #include "runtime/HunterPetPolicy.h"
 #include "runtime/policy/class/HunterStarterAmmoPolicy.h"
 #include "runtime/policy/class/ShamanStarterTotemPolicy.h"
@@ -100,7 +100,7 @@ struct PetSummonSteps
         pet->UpdateTrainingPoints();
         // The default autocast of every active spell the beast came with (Growl and the like follow the taunt rule of the engine's sweep afterwards).
         for (uint32 const spellId : PetSpellIdsCompat(pet))
-            if (!IsPassiveSpell(spellId))
+            if (!TbSpellHelpers::IsPassive(spellId))
                 PetToggleAutocastCompat(pet, spellId, TortoiseBots::ShouldPetSpellAutocastDefault(spellId));
 
         if (saveToDb)
@@ -200,10 +200,42 @@ GiveResult GiveHunterPet(Player* bot, bool saveToDb)
     PetSummonSteps steps{ bot, pet, map, saveToDb };
     return SummonTamedPet(steps) == PetSummonOutcome::Out ? GiveResult::Ok : GiveResult::NotSummoned;
 }
+// Auto Shot needs a bow, gun or crossbow in the ranged slot; an empty slot or a thrown weapon means it cannot start.
+static bool HasAutoShotWeapon(Player* bot)
+{
+    Item* ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+    ItemTemplate const* proto = ranged ? ranged->GetTemplate() : nullptr;
+    if (!proto || proto->GetClass() != ITEM_CLASS_WEAPON)
+        return false;
+    uint32 const subClass = proto->GetSubClass();
+    return subClass == ITEM_SUBCLASS_WEAPON_BOW || subClass == ITEM_SUBCLASS_WEAPON_GUN ||
+        subClass == ITEM_SUBCLASS_WEAPON_CROSSBOW;
+}
+
+// The core gives every new hunter a bow and arrows (CharacterLoadout), but a character made before this data, or one
+// that lost them, would never fire Auto Shot. Below level 5 the starter bow is put back; from 5 the spawn kit and
+// autogear own the slot. The answer is read back from the slot.
+bool EnsureHunterStarterWeapon(Player* bot)
+{
+    if (!bot || bot->GetClass() != CLASS_HUNTER)
+        return false;
+    if (HasAutoShotWeapon(bot))
+        return true;
+
+    uint32 const itemId = TortoiseBots::HunterStarterRangedItemId(bot->GetLevel());
+    if (itemId && sObjectMgr->GetItemTemplate(itemId))
+    {
+        uint16 dest = 0;
+        if (bot->CanEquipNewItem(EQUIPMENT_SLOT_RANGED, dest, itemId, false) == EQUIP_ERR_OK)
+            bot->EquipNewItem(dest, itemId, ItemContext::NONE, true);
+    }
+    return HasAutoShotWeapon(bot);
+}
 void EnsureHunterStarterAmmo(Player* bot)
 {
     if (!bot || bot->GetClass() != CLASS_HUNTER)
         return;
+    EnsureHunterStarterWeapon(bot);
     bot->SetPreferDrawableAmmo(true);
     bot->AutoSelectAmmo();
     if (AmmoItemIdCompat(bot) != 0)
@@ -222,7 +254,7 @@ void EnsureHunterStarterAmmo(Player* bot)
         return;
 
     uint32 const ammoId = TortoiseBots::HunterStarterAmmoId(isBullet, bot->GetLevel());
-    if (!ammoId || !sObjectMgr.GetItemTemplate(ammoId))
+    if (!ammoId || !sObjectMgr->GetItemTemplate(ammoId))
         return;
 
     if (bot->GetItemCount(ammoId) == 0)
@@ -238,7 +270,7 @@ void EnsureShamanStarterTotems(Player* bot)
     for (uint8 slot = 0; slot < TortoiseBots::kShamanStarterTotems.size(); ++slot)
     {
         uint32 const totemId = TortoiseBots::ShamanStarterTotemForSlot(slot, level);
-        if (!totemId || !sObjectMgr.GetItemTemplate(totemId))
+        if (!totemId || !sObjectMgr->GetItemTemplate(totemId))
             continue;
         if (bot->GetItemCount(totemId, true) == 0)
             bot->StoreNewItemInBestSlots(totemId, 1, ItemContext::NONE);
@@ -277,7 +309,8 @@ void PlayerbotFactory::InitPet(bool saveToDb)
 }
 
 // "Is this bot's pet trained by the module" (AiPlayerbot.PetAutoTrain, the key the legacy code names "pool bots and hires"; PetAutoTrainAlts is the player's
-// own alts). A ForeverCore host bot is a hired bot: it is no pool bot (RandomBotFacade::IsRandomBot is false for it) and no real player's alt, so the hire key decides.
+// own alts). A hire and an owned alt are no pool bot (RandomBotFacade::IsRandomBot is false for them), so the hire key decides for them; a pool bot
+// takes the pool's Best Friend budget below.
 bool PlayerbotFactory::PetAutoTrainAllowed(Player* bot)
 {
     return bot && sPlayerbotAIConfig.petAutoTrain;
@@ -289,7 +322,7 @@ namespace
 // T reads SkillLineAbility::reqtrainpoints, F keeps the table in classic_pet_spell_training_points (Pet::GetSpellTrainingPoints, Pet.h:122).
 int32 HunterPetSpellCost(uint32 spellId)
 {
-    if (!GetSpellEntryCompat(spellId))
+    if (!sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
         return 1 << 20;
     return int32(Pet::GetSpellTrainingPoints(spellId));
 }
@@ -301,7 +334,7 @@ bool PlayerbotFactory::TrainHunterPet(Player* bot, Pet* pet, bool apply, std::fu
         return false;
 
     // Pool pets (hires included on Turtle) are Best Friends and follow the plan exactly; a pet the facade does not own spends its real loyalty's points and keeps
-    // what was taught. A ForeverCore host bot is not in the facade, so its pet takes the second way: the planner works inside the points the core counts.
+    // what was taught. On ForeverCore a pool bot's pet takes the first way; a hire's, an alt's and a console login's pet the second.
     bool const rebuild = sRandomBotFacade.IsRandomBot(bot);
     uint32 const level = pet->GetLevel();
     int32 const budget = TortoiseBots::HunterPetTrainingBudget(level,
@@ -381,7 +414,7 @@ bool PlayerbotFactory::TrainHunterPet(Player* bot, Pet* pet, bool apply, std::fu
         bool const newAbility = !entry || !knownRank.count(entry->ladder) || rebuild;
         PetLearnSpellCompat(pet, wanted.spellId);
         // A new rank keeps the autocast state of the one it replaces (an alt's player may have set it); only a new ability gets the default.
-        if (newAbility && !wanted.passive && pet->HasSpell(wanted.spellId) && !IsPassiveSpell(wanted.spellId))
+        if (newAbility && !wanted.passive && pet->HasSpell(wanted.spellId) && !TbSpellHelpers::IsPassive(wanted.spellId))
             PetToggleAutocastCompat(pet, wanted.spellId, autocastDefault(wanted.spellId));
     }
 
@@ -410,11 +443,11 @@ void PlayerbotFactory::InitPetSpells()
         TortoiseBots::ForEachWarlockWantedSpell(pet->GetEntry(), pet->GetLevel(),
             [pet](TortoiseBots::PetWantedSpell wanted)
         {
-            if (!GetSpellEntryCompat(wanted.spellId))
+            if (!sSpellMgr->GetSpellInfo(wanted.spellId, DIFFICULTY_NONE))
                 return;
             if (!pet->HasSpell(wanted.spellId))
                 PetLearnSpellCompat(pet, wanted.spellId);
-            if (pet->HasSpell(wanted.spellId) && !IsPassiveSpell(wanted.spellId))
+            if (pet->HasSpell(wanted.spellId) && !TbSpellHelpers::IsPassive(wanted.spellId))
                 PetToggleAutocastCompat(pet, wanted.spellId, TortoiseBots::ShouldPetSpellAutocastDefault(wanted.spellId));
         });
     }

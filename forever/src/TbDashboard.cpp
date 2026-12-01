@@ -2,7 +2,15 @@
 #include "TbBotMgr.h"
 #include "dash/TbDashEndpoint.h"
 #include "dash/TbDashboardStatePure.h"
+#include "host/TbBehaviourStats.h"
+#include "host/TbDashboardAutostartPure.h"
 #include "host/TbEngineBrain.h"
+#include "host/TbTalents.h"
+#include "host/TbTalentsPure.h"
+#include "host/pool/TbPoolRegistry.h"
+#include "host/pool/TbPoolLineage.h"
+#include "ai/playerbot/policy/world/PoolCompositionPolicy.h"
+#include "CharacterCache.h"
 #include "Config.h"
 #include "Creature.h"
 #include "DB2Stores.h"
@@ -36,6 +44,7 @@
 #include <ctime>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -48,6 +57,7 @@
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <vector>
 
 namespace TortoiseBots::Dashboard
 {
@@ -56,6 +66,11 @@ bool WriteJsonFile(std::string const& path, std::string const& body, char const*
 
 namespace
 {
+// The pool census reads the pool registry, the spec picker and the pure composition shares, each in its own namespace.
+namespace pool = TortoiseBots::pool;
+namespace talents = TortoiseBots::talents;
+namespace world = TortoiseBots::world;
+
 // The dashboard's model.ProtocolVersion this sender writes.
 constexpr int ProtocolVersion = 12;
 // Bots per BOT_BATCH datagram: keeps one datagram well under the 64 KB UDP limit.
@@ -327,6 +342,144 @@ void SendAnomaly(Player* bot, char const* type, char const* severity, std::strin
     Send(a.str());
 }
 
+// The pool's live composition against the census shares the picker uses: counts by class, race, gender and rolled spec tab
+// from the registry's ready rows (in memory, no query) and the shares copied into the pure policy headers. Every class, race
+// and spec is listed even at count 0 so the dashboard draws a stable table. Empty while the pool has no characters.
+std::string BuildPoolCensus()
+{
+    std::vector<pool::Character> const& characters = pool::Characters();
+    if (characters.empty())
+        return {};
+
+    std::uint32_t classes[12] = {};
+    std::uint32_t races[97] = {};
+    std::uint32_t genders[2] = {};
+    std::uint32_t specs[12][3] = {};
+    std::uint32_t levels[81] = {};
+    std::uint32_t levelKnown = 0;
+    bool const censusSpec = talents::PoolCensusSpecEnabled();
+    for (pool::Character const& character : characters)
+    {
+        if (character.klass < 12)
+            ++classes[character.klass];
+        if (character.race < 97)
+            ++races[character.race];
+        if (character.gender < 2)
+            ++genders[character.gender];
+        if (character.klass < 12)
+        {
+            int const tab = talents::PickSpecTabForBot(character.klass, std::uint32_t(character.guid), -1, 0, 0, 0, censusSpec);
+            if (tab >= 0 && tab <= 2)
+                ++specs[character.klass][tab];
+        }
+        // The character cache knows every level (it loads the whole table at startup): a hash lookup, no query.
+        std::uint8_t const level = character.guid
+            ? sCharacterCache->GetCharacterLevelByGuid(ObjectGuid::Create<HighGuid::Player>(character.guid)) : 0;
+        if (level >= 1 && level <= 80)
+        {
+            ++levels[level];
+            ++levelKnown;
+        }
+    }
+
+    std::ostringstream ss;
+    ss << "{\"total\":" << characters.size()
+       << ",\"census_composition\":" << (pool::CensusComposition() ? 1 : 0)
+       << ",\"census_spec\":" << (censusSpec ? 1 : 0)
+       << ",\"classes\":[";
+    static std::uint8_t const kClasses[] = { world::ClassWarrior, world::ClassPaladin, world::ClassHunter, world::ClassRogue,
+        world::ClassPriest, world::ClassShaman, world::ClassMage, world::ClassWarlock, world::ClassDruid };
+    for (std::size_t i = 0; i < sizeof(kClasses) / sizeof(kClasses[0]); ++i)
+    {
+        std::uint8_t const klass = kClasses[i];
+        std::uint32_t const census = (world::CensusClassSharePm(0, klass) + world::CensusClassSharePm(1, klass)) / 2;
+        ss << (i ? "," : "") << "{\"id\":" << unsigned(klass) << ",\"count\":" << classes[klass] << ",\"census_pm\":" << census << '}';
+    }
+    ss << "],\"races\":[";
+    static std::uint8_t const kRaces[] = { world::RaceHuman, world::RaceNightElf, world::RaceDwarf, world::RaceGnome,
+        world::RaceSkyborneAlliance, world::RaceUndead, world::RaceOrc, world::RaceTauren, world::RaceTroll, world::RaceSkyborneHorde };
+    for (std::size_t i = 0; i < sizeof(kRaces) / sizeof(kRaces[0]); ++i)
+    {
+        std::uint8_t const race = kRaces[i];
+        std::uint32_t const census = world::CensusRaceSharePm(race) / 2;      // the pool is half Alliance, half Horde
+        ss << (i ? "," : "") << "{\"id\":" << unsigned(race) << ",\"faction\":" << (world::IsAllianceRace(race) ? 0 : 1)
+           << ",\"count\":" << races[race] << ",\"census_pm\":" << census << '}';
+    }
+    ss << "],\"genders\":[";
+    std::uint32_t censusFemaleNum = 0;
+    for (std::uint8_t const klass : kClasses)
+        censusFemaleNum += (world::CensusClassSharePm(0, klass) + world::CensusClassSharePm(1, klass)) * world::CensusFemaleSharePm(klass);
+    std::uint32_t const censusFemale = (censusFemaleNum + 1000) / 2000;
+    ss << "{\"id\":0,\"count\":" << genders[0] << ",\"census_pm\":" << (1000 - censusFemale) << "},"
+       << "{\"id\":1,\"count\":" << genders[1] << ",\"census_pm\":" << censusFemale << "}";
+    ss << "],\"specs\":[";
+    bool first = true;
+    for (std::uint8_t const klass : kClasses)
+    {
+        for (int tab = 0; tab < 3; ++tab)
+        {
+            ss << (first ? "" : ",") << "{\"class\":" << unsigned(klass) << ",\"tab\":" << tab
+               << ",\"count\":" << specs[klass][tab] << ",\"census_pm\":" << talents::CensusSpecSharePm(klass, tab) << '}';
+            first = false;
+        }
+    }
+    // The pool's own levels are a reference (it starts at 1): min, median, max and how many reached 60, from the cache.
+    std::uint32_t levelMin = 0, levelMax = 0, levelMedian = 0, levelSixty = levels[60];
+    if (levelKnown)
+    {
+        for (std::uint32_t level = 1; level <= 80; ++level)
+        {
+            if (!levels[level])
+                continue;
+            if (!levelMin)
+                levelMin = level;
+            levelMax = level;
+        }
+        std::uint32_t seen = 0;
+        for (std::uint32_t level = 1; level <= 80 && !levelMedian; ++level)
+            if ((seen += levels[level]) * 2 >= levelKnown)
+                levelMedian = level;
+    }
+    ss << "],\"levels\":{\"known\":" << levelKnown << ",\"min\":" << levelMin << ",\"median\":" << levelMedian
+       << ",\"max\":" << levelMax << ",\"sixty\":" << levelSixty << "}}";
+    return ss.str();
+}
+
+// The pool's level-band health and its lineages (the lineage pass's once-a-minute snapshot, host/pool/TbPoolLineage.cpp):
+// every pool character per band, the stock the lineages keep below the cap, the alts they rolled and the safety ceiling.
+// Absent while the pool is off or before its first pass.
+std::string BuildPoolHealth()
+{
+    pool::lineage::Health const health = pool::lineage::Snapshot();
+    if (!health.valid)
+        return {};
+    std::ostringstream ss;
+    ss << "{\"lineage\":\"" << (health.on ? 1 : 0) << "\""
+       << ",\"total\":" << health.total
+       << ",\"ceiling\":" << health.ceiling
+       << ",\"ceiling_reached\":\"" << (health.ceilingReached ? 1 : 0) << "\""
+       << ",\"low_pool\":" << health.lowPool
+       << ",\"low_wanted\":" << health.lowWanted
+       << ",\"per_hour\":" << health.perHour
+       << ",\"sixty\":" << health.sixty
+       << ",\"alts\":" << health.alts
+       << ",\"alts_24h\":" << health.alts24h
+       << ",\"alts_alliance\":" << health.altsAlliance
+       << ",\"alts_horde\":" << health.altsHorde
+       << ",\"oldest_sixty_unseen_sec\":" << health.oldestSixtyUnseenSec
+       << ",\"sixty_cycle_sec\":" << health.sixtyCycleSec
+       << ",\"character_db_bytes\":" << health.characterDbBytes
+       << ",\"bands\":[";
+    for (std::size_t i = 0; i < health.bands.size(); ++i)
+    {
+        pool::lineage::Band const& band = health.bands[i];
+        ss << (i ? "," : "") << "{\"name\":\"" << Escape(band.name) << "\",\"pool\":" << band.pool
+           << ",\"online\":" << band.online << ",\"target\":" << band.target << '}';
+    }
+    ss << "]}";
+    return ss.str();
+}
+
 void SendServerInfo()
 {
     Sender& s = Get();
@@ -358,8 +511,26 @@ void SendServerInfo()
     std::string const engineDiagnostics = TortoiseBots::engine::ServerDiagnosticsJson();
     if (!engineDiagnostics.empty())
         ss << ',' << engineDiagnostics;
-    ss << "}}";
+    ss << '}';
+    std::string const census = BuildPoolCensus();
+    if (!census.empty())
+        ss << ",\"pool_census\":" << census;
+    std::string const health = BuildPoolHealth();
+    if (!health.empty())
+        ss << ",\"pool\":" << health;
+    std::string const behaviourJson = TortoiseBots::behaviour::BuildJson(GameTime::GetUptime());
+    if (!behaviourJson.empty())
+        ss << ",\"behaviour\":" << behaviourJson;
+    ss << '}';
     Send(ss.str());
+
+    // SERVER_INFO goes out once a minute, so every sixtieth one is an hour: the behaviour lines land in the log too.
+    static uint32_t behaviourCalls = 0;
+    if (++behaviourCalls >= 60)
+    {
+        behaviourCalls = 0;
+        TortoiseBots::behaviour::HourlyLog();
+    }
 }
 
 // Deaths come from the kill hook; this catches the other ones (fall, drowning, a player) and STUCK.
@@ -673,9 +844,9 @@ void SendDungeonMobs(std::vector<Player*> const& bots, uint64 seq, time_t now)
         {
             FindCreatureOptions options;
             options.IsAlive = FindCreatureAliveState::Alive;
-            std::list<Creature*> near;
-            member->GetCreatureListWithOptionsInGrid(near, DungeonMobRange, options);
-            for (Creature* creature : near)
+            std::list<Creature*> nearMobs;
+            member->GetCreatureListWithOptionsInGrid(nearMobs, DungeonMobRange, options);
+            for (Creature* creature : nearMobs)
                 mobs.emplace(creature->GetGUID(), creature);
         }
         Player* viewer = members.front();
@@ -1108,7 +1279,9 @@ void SendCycle()
                     target = unit->GetName();
                 Group* group = player->GetGroup();
                 TortoiseBots::engine::Telemetry const noEngine;
-                ss << "{\"name\":\"" << Escape(player->GetName()) << "\",\"guid\":" << player->GetGUID().GetCounter()
+                ss << "{\"name\":\"" << Escape(player->GetName()) << "\",\"surname\":\""
+                   << Escape(sCharacterCache->GetCharacterSurnameByGuid(player->GetGUID()))
+                   << "\",\"guid\":" << player->GetGUID().GetCounter()
                    << ",\"player\":true,\"kind\":\"player\",\"class\":\"" << ClassName(player->GetClass()) << "\",\"role\":\"\""
                    << ",\"group\":" << (group ? group->GetGUID().GetCounter() : 0)
                    << ",\"subgroup\":" << (group ? uint32(group->GetMemberGroup(player->GetGUID())) : 0)
@@ -1137,7 +1310,9 @@ void SendCycle()
             Sender::BrainInfo const& brain = s.brains[bot->GetGUID()];
             TortoiseBots::engine::Telemetry const& engineState = telemetry[bot->GetGUID()];
             uint8 const botState = s.track.count(bot->GetGUID()) ? s.track[bot->GetGUID()].state : uint8(TortoiseBots::dashboard_state::Idle);
-            ss << "{\"name\":\"" << Escape(bot->GetName()) << "\",\"guid\":" << bot->GetGUID().GetCounter()
+            ss << "{\"name\":\"" << Escape(bot->GetName()) << "\",\"surname\":\""
+               << Escape(sCharacterCache->GetCharacterSurnameByGuid(bot->GetGUID()))
+               << "\",\"guid\":" << bot->GetGUID().GetCounter()
                << ",\"player\":false"
                << ",\"kind\":\"" << (mgr.MasterOf(bot->GetGUID()).IsEmpty() ? "pool" : "hired") << "\""
                << ",\"class\":\"" << ClassName(bot->GetClass()) << "\",\"role\":\"" << Escape(brain.role) << "\""
@@ -1193,22 +1368,41 @@ void SendCycle()
 
 namespace TortoiseBots::Dashboard
 {
+namespace
+{
+// ForeverCore ships LogsDir = "" ("the current path") as a present setting, so the core's own fallback never applies:
+// build the module's own files from the folder "" means, never from an empty string (which yields "/<name>").
+std::string LogsDirPath(char const* name)
+{
+    return dashboard_autostart::EffectiveLogsDir(sConfigMgr->GetStringDefault("LogsDir", "")) + "/" + name;
+}
+}
+
 void LoadConfig()
 {
     Sender& s = Get();
     s.enabled = sConfigMgr->GetBoolDefault("TortoiseBots.Dashboard.Enable", true);
+    // Counting has its own key and does not need the feed on; the block and the hourly log line ride SERVER_INFO,
+    // so those appear only while the feed is enabled. Every event hook is engine-only, so without the engine the
+    // store would be enabled and never fed: a zero block and, after an hour, a use check naming potions nobody
+    // could have counted.
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    TortoiseBots::behaviour::SetEnabled(sConfigMgr->GetBoolDefault("TortoiseBots.Dashboard.Behaviour", true));
+#else
+    TortoiseBots::behaviour::SetEnabled(false);
+#endif
     s.intervalMs = uint32(std::max(500, sConfigMgr->GetIntDefault("TortoiseBots.Dashboard.IntervalMs", 2000)));
     std::string const host = sConfigMgr->GetStringDefault("TortoiseBots.Dashboard.Host", "127.0.0.1");
     int32 const port = sConfigMgr->GetIntDefault("TortoiseBots.Dashboard.Port", 9195);
     s.itemsFile = sConfigMgr->GetStringDefault("TortoiseBots.Dashboard.ItemsFile", "");
     if (s.itemsFile.empty())
-        s.itemsFile = sConfigMgr->GetStringDefault("LogsDir", ".") + "/tortoisebots-items.json";
+        s.itemsFile = LogsDirPath("tortoisebots-items.json");
     s.uiMapsFile = sConfigMgr->GetStringDefault("TortoiseBots.Dashboard.UiMapsFile", "");
     if (s.uiMapsFile.empty())
-        s.uiMapsFile = sConfigMgr->GetStringDefault("LogsDir", ".") + "/tortoisebots-uimaps.json";
+        s.uiMapsFile = LogsDirPath("tortoisebots-uimaps.json");
     s.traceDir = sConfigMgr->GetStringDefault("TortoiseBots.Dashboard.TraceDir", "");
     if (s.traceDir.empty())
-        s.traceDir = sConfigMgr->GetStringDefault("LogsDir", ".") + "/runs";
+        s.traceDir = LogsDirPath("runs");
     s.socket.reset();
     if (!s.enabled)
         return;
@@ -1336,7 +1530,7 @@ uint32 IconOf(uint32 itemId)
 std::string DataFilePath(char const* key, char const* name)
 {
     std::string path = sConfigMgr->GetStringDefault(key, "");
-    return path.empty() ? sConfigMgr->GetStringDefault("LogsDir", ".") + "/" + name : path;
+    return path.empty() ? LogsDirPath(name) : path;
 }
 
 bool WriteJsonFile(std::string const& path, std::string const& body, char const* what, size_t count)
@@ -1734,7 +1928,7 @@ void OnBotActivity(std::string const& event, std::string const& info1, std::stri
         "QuestRewarded", "AcceptQuestAction", "AcceptQuestShareAction", "TalkToQuestGiverAction", "QuestUpdateCompleteAction",
         "QuestCompleted", "QuestDropped",
         // loot & money
-        "StoreLootAction", "GatherLoot", "LootMoney", "RollWon",
+        "StoreLootAction", "GatherLoot", "LootMoney", "RollWon", "RollWonPending",
         // vendor / trainer / repair / auction
         "SellAction", "BuyAction", "RepairAllAction", "TrainerAction", "NearbyService", "AhAction", "AhBidAction",
         // guild orders: auction buys and relists for the guild, mail taken
@@ -1755,7 +1949,7 @@ void OnBotActivity(std::string const& event, std::string const& info1, std::stri
         return;
 
     static std::set<std::string> const itemEvents = {
-        "StoreLootAction", "GatherLoot", "SellAction", "BuyAction", "AhAction", "AhBidAction", "RollWon",
+        "StoreLootAction", "GatherLoot", "SellAction", "BuyAction", "AhAction", "AhBidAction", "RollWon", "RollWonPending",
     };
     std::string extra;
     if (itemEvents.count(event))

@@ -4,6 +4,8 @@
 // engine::Built() is false: `error code=engine-not-built cmd=<name> msg=<percent-encoded> [#token]` (grammar version 2, forever/docs/TB-COMMANDS.md).
 #include "host/TbH3.h"
 #include "host/TbHostLfgFill.h"
+#include "host/TbRaidLayout.h"
+#include "host/TbSnapshot.h"
 
 #include "Chat.h"
 
@@ -70,12 +72,18 @@ bool HandleRole(ChatHandler* handler, Trinity::ChatCommands::Tail args)     { re
 bool HandleSpec(ChatHandler* handler, Trinity::ChatCommands::Tail args)     { return NotBuilt(handler, args, "spec"); }
 bool HandleMaster(ChatHandler* handler, Trinity::ChatCommands::Tail args)   { return NotBuilt(handler, args, "master"); }
 bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail args)    { return NotBuilt(handler, args, "party"); }
+bool HandleLayout(ChatHandler* handler, Trinity::ChatCommands::Tail args)   { return NotBuilt(handler, args, "layout"); }
+void ForgetLayout(Group*) {}
+void NoteLayoutMemberLeft(Group*, ObjectGuid) {}
+bool RaidConvertBlocked(Group*, std::string&) { return false; }
 bool HandleOnyxiaOff(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "onyxia"); }
 bool HandleState(ChatHandler* handler, Trinity::ChatCommands::Tail args)    { return NotBuilt(handler, args, "state"); }
 bool HandleThreat(ChatHandler* handler, Trinity::ChatCommands::Tail args)   { return NotBuilt(handler, args, "threat"); }
+bool HandleSchool(ChatHandler* handler, Trinity::ChatCommands::Tail args)   { return NotBuilt(handler, args, "school"); }
 bool HandleLearn(ChatHandler* handler, Trinity::ChatCommands::Tail args)    { return NotBuilt(handler, args, "learn"); }
 bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail args)    { return NotBuilt(handler, args, "equip"); }
 bool HandleRemoveItem(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "removeitem"); }
+bool HandleUnequip(ChatHandler* handler, Trinity::ChatCommands::Tail args)  { return NotBuilt(handler, args, "unequip"); }
 bool HandleItemScan(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "itemscan"); }
 bool HandleStatCensus(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "statcensus"); }
 bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail args)     { return NotBuilt(handler, args, "gear"); }
@@ -91,6 +99,9 @@ bool CheckPartyLeadAccess(ChatHandler* /*handler*/, Player const* /*leader*/, st
 // proof-1 A: the `.tb run` observer guard is an engine-build rule like CheckBotAccess, and in this build it allows like the others.
 bool CheckRunObserverAccess(ChatHandler* /*handler*/, Player const* /*bot*/, std::string& /*code*/, std::string& /*detail*/) { return true; }
 bool CheckRunObserverAccess(ChatHandler* /*handler*/, ObjectGuid /*botGuid*/, std::string& /*code*/, std::string& /*detail*/) { return true; }
+// #318: the frozen finished-run scope is an engine-build rule too (a run exists only there), and this build allows like the checks above.
+DecisionCapture::AccessScope CaptureAccessScope(ObjectGuid /*botGuid*/) { return {}; }
+bool CheckFinishedRunAccess(ChatHandler* /*handler*/, DecisionCapture::AccessScope const& /*scope*/, std::string& /*code*/, std::string& /*detail*/) { return true; }
 // TB-1: `.tb hurt` and `.tb power` (TbScripts.cpp, compiled in both builds) stop at RequireEngine before they ask who the target is, and
 // `.tb role`, `.tb equip` and `.tb learn` are the NotBuilt stubs above, so this rule is never reached here. The symbol has to exist for the
 // option-OFF link all the same; it answers what the real handlers answer without the engine.
@@ -101,6 +112,10 @@ Player* ResolveTestTarget(ChatHandler* /*handler*/, std::string_view /*name*/, s
     return nullptr;
 }
 bool HandleGrammar(ChatHandler* handler, Trinity::ChatCommands::Tail args)  { return NotBuilt(handler, args, "grammar"); }
+}
+namespace snap
+{
+bool HandleSnapshot(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return h3::NotBuilt(handler, args, "snapshot"); }
 }
 namespace cmd
 {
@@ -123,6 +138,10 @@ namespace lfg
 bool HandleLfg(ChatHandler* handler, Trinity::ChatCommands::Tail args)
 {
     return h3::NotBuilt(handler, args, "lfg");
+}
+bool HandlePlayerLfg(Player* who, std::string_view /*tail*/)
+{
+    return who != nullptr;
 }
 void RegisterScripts() { }
 }

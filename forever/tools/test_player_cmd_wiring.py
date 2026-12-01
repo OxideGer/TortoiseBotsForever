@@ -98,8 +98,12 @@ class Wiring(unittest.TestCase):
 
     def test_no_account_identity_in_a_reply(self):
         # The account id is read for ownership (the pure Caller); it never reaches the text a player sees, and neither does an
-        # account name or the owner's other characters.
+        # account name or the owner's other characters. The one mention is `.bot offers` refusing a session with no Battle.net
+        # identity at all: the line names neither an id nor a name.
+        no_account = 'Refuse(player, "offers", "no-account", "no Battle.net account on this session");'
         for line in self.cpp.splitlines():
+            if no_account in line:
+                continue
             if "Say(" in line or "Refuse(player" in line or '"TortoiseBots: "' in line:
                 self.assertNotIn("account", line)
                 self.assertNotIn("AccountMgr", line)
@@ -144,12 +148,12 @@ class Wiring(unittest.TestCase):
 
     def test_ownership_is_the_battlenet_account(self):
         # D-1 amendment (2026-11-22): a requester owns a bot when the bot character's game account belongs to the
-        # requester's Battle.net account. The caller's Battle.net id is its session's; the bot's game account is checked
-        # against the game accounts that Battle.net account holds NOW (read per command), never a raw game-account compare.
+        # requester's Battle.net account. The caller's Battle.net id is its session's; a logged-in bot's own is cached at its
+        # login, and revive/summon read no login DB on the world thread, never a raw game-account compare.
         dispatch = function_body(self.cpp, r"bool Dispatch\(Player\* player, std::string_view rest\)\s*\{")
         self.assertIn("GetSession()->GetBattlenetAccountId()", dispatch)
-        self.assertIn("ScopeOf(player)", dispatch)
-        scope = function_body(self.cpp, r"OwnerScope ScopeOf\(Player const\* player\)\s*\{")
+        self.assertIn("OwnerScope const scope = ScopeOf(player, !cachedOwnership)", dispatch)
+        scope = function_body(self.cpp, r"OwnerScope ScopeOf\(Player const\* player, bool freshLink = true\)\s*\{")
         self.assertIn("GetBattlenetAccountId()", scope)
         # The game-account -> Battle.net check is the core's own Battlenet::AccountMgr::GetIdByGameAccount (a fresh login-DB read;
         # the module makes no raw query, test_forever_no_direct_queries.py), asked in OwnerScope::Owns.
@@ -159,14 +163,19 @@ class Wiring(unittest.TestCase):
         self.assertIn("return it->second == bnet", owns)
         # A live unlink of the caller's own game account leaves the session's old Battle.net id: the scope holds only while
         # the caller's game account is still one of that Battle.net account's now.
-        self.assertIn("!scope.Owns(session->GetAccountId())", scope)
+        self.assertIn("if (freshLink && !scope.Owns(session->GetAccountId()))", scope)
+        # Revive and summon judge logged-in bots only and must not block the world thread on the login DB, so they take the
+        # session's Battle.net id as it stands.
+        self.assertIn('verb == "revive" || verb == "summon"', dispatch)
+        self.assertIn("ScopeOf(player, !cachedOwnership)", dispatch)
         self.assertIn("caller.account = scope.bnet", dispatch)
         facts = function_body(self.cpp, r"BotFacts FactsOf\(Player\* requester, Player\* bot, OwnerScope const& scope\)\s*\{")
-        self.assertIn("sCharacterCache->GetCharacterAccountIdByGuid(guid)", facts)
-        self.assertIn("scope.Owns(gameAccount)", facts)
+        self.assertIn("OwnsBnet(scope.bnet, BotMgr::Instance().OwnerBnetOf(guid))", facts)
         self.assertIn("facts.account = scope.bnet", facts)
-        # The pure rule's account field carries a Battle.net account, then compared for equality.
-        self.assertIn("caller.account == bot.account", self.pure)
+        self.assertNotIn("scope.Owns(gameAccount)", facts)                       # no login-DB read per judged bot
+        self.assertNotIn("sCharacterCache->GetCharacterAccountIdByGuid(guid)", facts)
+        # The pure rule's account field carries a Battle.net account, compared by the one owner rule.
+        self.assertIn("OwnsBnet(caller.account, bot.account)", self.pure)
         self.assertIn("battle.net", self.pure.lower())
 
     def test_ownership_is_never_cached_across_commands(self):
@@ -183,7 +192,7 @@ class Wiring(unittest.TestCase):
     def test_facts_come_from_the_core_objects(self):
         body = function_body(self.cpp, r"BotFacts FactsOf\(Player\* requester, Player\* bot, OwnerScope const& scope\)\s*\{")
         self.assertIn("BotMgr::Instance().IsBot(guid)", body)
-        self.assertIn("sCharacterCache->GetCharacterAccountIdByGuid(guid)", body)
+        self.assertIn("BotMgr::Instance().OwnerBnetOf(guid)", body)   # the bot's own account, cached at its login
         self.assertIn("BotMgr::Instance().MasterOf(guid)", body)
         self.assertIn("cmd::IsCommandedBy(requester, bot)", body)
         self.assertIn("group->GetLeaderGUID()", body)
@@ -197,6 +206,7 @@ class Wiring(unittest.TestCase):
             "leader_real_player_follow_allowed", "leader_bot_not_counted", "gm_any_verb_allowed", "zero_account_never_owner",
             "in_run_refused_even_for_gm", "unknown_verb_is_owner_tier", "claims_bot_not_botany", "claims_case_insensitive",
             "may_login_owned_cap", "may_login_owned_other_account_refused", "may_login_owned_gm_any_account",
+            "max_bots_follows_config", "max_bots_clamped_at_39", "owned_login_may_raid_above_a_party",
             "cooldown_left_and_gm_exempt",
         ):
             self.assertIn(f"case: {case}", self.unit, f"missing case {case}")
@@ -205,7 +215,7 @@ class Wiring(unittest.TestCase):
         for line in self.pure.splitlines():
             if line.strip().startswith("#include"):
                 self.assertNotIn('"', line, f"TbPlayerAuthPure.h includes a core header: {line.strip()}")
-        for name in ("TierOf(", "Decide(", "CodeOf(", "ClaimsCommand(", "MayLoginOwned(", "SummonCooldownLeft(", "EncDecode("):
+        for name in ("TierOf(", "Decide(", "CodeOf(", "ClaimsCommand(", "MaxBotsCap(", "OwnedLoginMayRaid(", "MayLoginOwned(", "SummonCooldownLeft(", "EncDecode("):
             self.assertIn(name, self.pure)
             self.assertIn(name.rstrip("("), self.unit, f"the unit test does not cover {name}")
 
@@ -227,7 +237,7 @@ class Wiring(unittest.TestCase):
 
     def test_login_owned_skips_account_rule_only_for_owner(self):
         mgr = read(SRC / "TbBotMgr.cpp")
-        login = function_body(mgr, r"std::string BotMgr::Login\(ObjectGuid characterGuid, ObjectGuid master, bool free, bool pool, bool owned\)")
+        login = function_body(mgr, r"std::string BotMgr::Login\(ObjectGuid characterGuid, ObjectGuid master, bool free, bool pool, bool owned, bool engine, bool allowRaid\)")
         self.assertIn("if (AccountHasBot(accountId))", login)
         # The owner (the master) must be in the world now, with a Battle.net account; fail closed otherwise.
         self.assertIn("ObjectAccessor::FindPlayer(master)", login)
@@ -241,7 +251,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("sWorld->FindSession(accountId)", login)
         self.assertIn("bot.owned = owned;", login)
         self.assertIn("bot.ownerBnet = ownerBnet;", login)
-        self.assertIn("bot.useEngine = _engineByDefault || free || owned;", login)
+        self.assertIn("bot.useEngine = _engineByDefault || free || owned || engine;", login)
         hdr = read(SRC / "TbBotMgr.h")
         self.assertIn("bool owned = false", hdr)
         self.assertIn("uint32 ownerBnet = 0;", hdr)
@@ -287,12 +297,21 @@ class Wiring(unittest.TestCase):
         cmd = read(PLAYER / "TbPlayerCmd.cpp")
         self.assertIn("HandleAdd", cmd)
         self.assertIn("MayLoginOwned", cmd)
-        self.assertIn("Login(guid, player->GetGUID(), false, false, true)", cmd)
+        self.assertIn("Login(guid, player->GetGUID(), false, false, true, false, allowRaid)", cmd)
         self.assertIn("not-found", cmd)
         self.assertIn("already-online", cmd)
         self.assertIn("not-leader", cmd)
         self.assertIn("too-many", cmd)
         self.assertIn("queued for login", cmd)
+
+    def test_an_owned_cap_above_a_party_may_fill_a_raid(self):
+        # A configured cap above the party's four lets `.bot add` fill a raid: the fifth owned bot converts the party
+        # (JoinParty's ConvertThenAdd) instead of being refused, and a cap of four keeps today's 5-man refusal.
+        cmd = read(PLAYER / "TbPlayerCmd.cpp")
+        add = function_body(cmd, r"bool HandleAdd\(")
+        self.assertIn("OwnedLoginMayRaid(s_maxBots, BotMgr::Instance().RaidsEnabled())", add)
+        self.assertIn("Login(guid, player->GetGUID(), false, false, true, false, allowRaid)", add)
+        self.assertIn("raidgroups::PlanJoin(_raidsEnabled && allowRaid", read(SRC / "TbBotMgr.cpp"))
 
     def test_logout_handler_present(self):
         cmd = read(PLAYER / "TbPlayerCmd.cpp")
@@ -347,9 +366,9 @@ class Wiring(unittest.TestCase):
         # The shared function is exported: declared in TbH4.h, defined in namespace h4, and `.tb tele` calls it unchanged.
         hdr = read(SRC / "host" / "TbH4.h")
         self.assertIn("class Rec;", hdr)
-        self.assertIn("bool TeleportBotNextTo(Player* source, Player* dest, bool revive, h3::Rec& rec);", hdr)
+        self.assertIn("TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, h3::Rec& rec,", hdr)
         h4 = read(SRC / "host" / "TbH4.cpp")
-        self.assertIn("bool TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec& rec)", h4)
+        self.assertIn("TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec& rec,", h4)
         self.assertIn("TeleportBotNextTo(source, dest, revive, rec)", h4)   # `.tb tele` form 1
         self.assertNotIn("bool TeleportNextTo(", h4)                        # one definition, no leftover anonymous copy
 
@@ -369,15 +388,15 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("SummonStamps()[", summon[refused:stamp])           # ... and stamps nothing
         self.assertIn("GetCounter()", summon)                                # keyed on the bot's guid, the file's own accessor
 
-    def test_summon_owner_tier_master_rule_and_flight_refusal(self):
+    def test_summon_owner_tier_and_flight_refusal(self):
         cmd = read(PLAYER / "TbPlayerCmd.cpp")
         summon = function_body(cmd, self.SUMMON)
-        self.assertIn("Decide(caller, facts, Tier::Owner)", summon)          # the run refusal is Decide's, for GMs too
-        self.assertIn('"not-master"', summon)                               # D-8: only the master, unless GM
+        self.assertIn("DecideOwnerOrHirer(caller, facts)", summon)           # the run refusal is Decide's, for GMs too
+        self.assertNotIn('"not-master"', summon)                            # ownership is the whole permission: no master binding
         self.assertIn('"on-cooldown"', summon)
         self.assertIn("IsInFlight()", summon)                               # D-8: never from a taxi
         self.assertIn('"in-flight"', summon)
-        self.assertLess(summon.index("Decide(caller, facts, Tier::Owner)"), summon.index("SummonCooldownLeft("))
+        self.assertLess(summon.index("DecideOwnerOrHirer(caller, facts)"), summon.index("SummonCooldownLeft("))
         self.assertIn("h4::TeleportBotNextTo(bot, player, false, rec)", summon)   # no revive for players
 
     def test_summon_clock_is_64_bit_monotonic(self):
@@ -397,7 +416,7 @@ class Wiring(unittest.TestCase):
         # state after the teleport and the cooldown would be spent. The shared rule refuses either side in flight, before the
         # teleport, so `.tb tele` and `.bot summon` both get it (D-8: one copy).
         h4 = read(SRC / "host" / "TbH4.cpp")
-        body = function_body(h4, r"bool TeleportBotNextTo\(Player\* source, Player\* dest, bool revive, Rec& rec\)\s*\{")
+        body = function_body(h4, r"TeleportResult TeleportBotNextTo\(Player\* source, Player\* dest, bool revive, Rec& rec,\s*WorldLocation const\* landing, bool allowCombat, bool allowDeadDestination, bool movePet\)\s*\{")
         self.assertIn("source->IsInFlight()", body)
         self.assertIn("dest->IsInFlight()", body)
         self.assertIn('"in-flight"', body)
@@ -437,7 +456,7 @@ class Wiring(unittest.TestCase):
         doc = read(ROOT / "forever" / "docs" / "TB-COMMANDS.md")
         self.assertIn("## 1a. `.bot` (players)", doc)
         section = doc.split("## 1a. `.bot` (players)", 1)[1].split("\n## ", 1)[0]
-        for needle in (".bot summon", ".bot stats", "on-cooldown", "not-master", "in-flight", "OwnedBotSummonCooldown"):
+        for needle in (".bot summon", ".bot stats", "on-cooldown", "not-yours", "in-flight", "OwnedBotSummonCooldown"):
             self.assertIn(needle, section)
 
 
@@ -445,10 +464,11 @@ MUTANTS = [
     ("gm-branch-dropped",
      "    if (caller.gm)\n        return Verdict::Allowed;\n", ""),
     ("account-zero-allowed",
-     "caller.account != 0 && bot.account != 0 && caller.account == bot.account", "caller.account == bot.account"),
+     "if (caller.account != 0 && bot.account != 0 && caller.account == bot.account)\n        return Verdict::Allowed;",
+     "if (caller.account == bot.account)\n        return Verdict::Allowed;"),
     ("logout-tactical",
-     '    if (word == "add" || word == "logout" || word == "remove" || word == "summon")\n        return Tier::Owner;',
-     '    if (word == "logout")\n        return Tier::Tactical;\n    if (word == "add" || word == "remove" || word == "summon")\n        return Tier::Owner;'),
+     '    if (word == "add" || word == "logout" || word == "remove" || word == "summon" || word == "revive")\n        return Tier::Owner;',
+     '    if (word == "logout")\n        return Tier::Tactical;\n    if (word == "add" || word == "remove" || word == "summon" || word == "revive")\n        return Tier::Owner;'),
     ("leader-bot-counted",
      " && !bot.leaderIsBot", ""),
     ("claim-prefix",

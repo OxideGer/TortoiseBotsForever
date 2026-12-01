@@ -166,6 +166,7 @@ namespace ai
                 return new WarlockSpreadAttackerTargetValue(ai, "warlock spread attacker", false, false, true, false); };
             creators["warlock spread attacker manual"] = [](PlayerbotAI* ai) {
                 return new WarlockSpreadAttackerTargetValue(ai, "warlock spread attacker manual", false, false, true, true); };
+            creators["bane of havoc target"] = [](PlayerbotAI* ai) { return new BaneOfHavocTargetValue(ai); };
             creators["party member to heal"] = [](PlayerbotAI* ai) { return new PartyMemberToHeal(ai); };
             creators["incoming heals"] = [](PlayerbotAI* ai) { return new IncomingHealsValue(ai); };
             creators["healer low mana"] = [](PlayerbotAI* ai) { return new HealerLowMana(ai); };
@@ -229,6 +230,7 @@ namespace ai
             creators["loot strategy"] = [](PlayerbotAI* ai) { return new LootStrategyValue(ai); };
             creators["active rolls"] = [](PlayerbotAI* ai) { return new ActiveRolls(ai); };
             creators["seen need rolls"] = [](PlayerbotAI* ai) { return new SeenNeedRolls(ai); };
+            creators["pending won loot"] = [](PlayerbotAI* ai) { return new PendingWonLoot(ai); };
             creators["last movement"] = [](PlayerbotAI* ai) { return new LastMovementValue(ai); };
             creators["stay time"] = [](PlayerbotAI* ai) { return new StayTimeValue(ai); };
             creators["last taxi"] = [](PlayerbotAI* ai) { return new LastMovementValue(ai); };

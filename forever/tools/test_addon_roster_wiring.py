@@ -73,8 +73,8 @@ class Wiring(unittest.TestCase):
 
     def test_trailer_order_and_sources(self):
         roster = function_body(self.cpp, r"void HandleRoster\(Player\* requester, std::string_view /\*args\*/\)\s*\{")
-        for line in ("RosterBegin(rows.size())", '"TBM:ROSTER_END"', "AltBotsLine(away)",
-                     "addoninfo::AppendCcAssign(requester)", 'ClaimedBegin(0)', '"TBM:CLAIMED_END"',
+        for line in ("RosterBegin(rows.size())", '"TBM:ROSTER_END"', "AltBotsLine(tbhost::altbots::Names(",
+                     "addoninfo::AppendCcAssign(requester)", 'ClaimedBegin(claimed.size())', '"TBM:CLAIMED_END"',
                      "BotStateBegin(states.size())", '"TBM:BOTSTATE_END"'):
             self.assertIn(line, roster, f"roster reply misses {line}")
         # The CC stream rides at TB's spot (Info.cpp:501-505) but f-info owns
@@ -113,7 +113,7 @@ class Wiring(unittest.TestCase):
                       "group->GetLeaderGUID()",
                       "run::BotInRunningRun(bot)"):
             self.assertIn(probe, facts, f"facts miss {probe}")
-        self.assertIn("IsFreeBot(", roster)     # away set is the free bots
+        self.assertIn("tbhost::altbots::Names(", roster)   # the away set is the autonomous alts
         self.assertIn("h3::LastOrder(", roster)  # move= word from the last order
 
     def test_gm_sees_what_a_player_sees(self):

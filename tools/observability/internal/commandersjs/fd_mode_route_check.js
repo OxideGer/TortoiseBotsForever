@@ -55,11 +55,11 @@ run("cmdPageSetMode('debug')");
 assert.strictEqual(location._hash, "#/commanders?demo=1", "the query survives the button: " + location._hash);
 
 // ---- Live keeps the commander ----------------------------------------------------------------------------------------
-location._hash = "#/commanders/Glacienne/fight";
-Object.assign(ctx.fdPage, { open: "Glacienne", fight: "K", mode: "debug" });
+location._hash = "#/commanders/Auralyn/fight";
+Object.assign(ctx.fdPage, { open: "Auralyn", fight: "K", mode: "debug" });
 run("cmdPageSetMode('live')");
-assert.strictEqual(location._hash, "#/commanders/Glacienne", "Live keeps the commander in the URL: " + location._hash);
-assert.strictEqual(ctx.fdPage.open, "Glacienne", "the commander's Live card stays open");
+assert.strictEqual(location._hash, "#/commanders/Auralyn", "Live keeps the commander in the URL: " + location._hash);
+assert.strictEqual(ctx.fdPage.open, "Auralyn", "the commander's Live card stays open");
 assert.strictEqual(ctx.fdPage.fight, null, "the fight segment goes");
 
 // ---- the demo comes on before the first render -----------------------------------------------------------------------

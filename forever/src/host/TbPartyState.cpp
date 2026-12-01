@@ -1,27 +1,37 @@
 // Slice 3, host package H3: what the bots are doing, as an interface (`.tb state`, `.tb party`, `.tb threat`) and the party forming
 // (`.tb party <leader> <member>...`). The line grammar is in forever/docs/TB-COMMANDS.md; every reply goes to the sender of the command
 // through the core's ChatHandler (TbH3.h, Say).
+#include "host/TbCoreGlue.h"
 #include "host/TbH3.h"
+#include "host/TbItemTemplateHelpers.h"
+#include "ObjectMgr.h"
+#include "host/TbResistGear.h"     // #20: the resist set a bot holds (rgear=)
+#include "host/TbRaidConsumables.h"   // #22: cons= / consmiss= (the raid consumables a bot holds and lacks)
+#include "host/TbRaidLayout.h"
+#include "host/TbRaidGroupsPure.h"
 #include "host/TbPet.h"
 #include "host/TbHostTaxi.h"
 #include "host/TbHostTown.h"
 #include "host/gear/TbGearGen.h"
+#include "host/gear/TbGearMode.h"
+#include "host/gear/TbGearPoolPure.h"
 #include "host/TbHostProfession.h"
 #include "host/TbHostTransport.h"
 #include "host/TbHostAuction.h"
 #include "host/TbHostGuildOrders.h"
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
+#include "host/TbLuaBotsPure.h"   // TBF-B1 finding 6: RoleWord, the role word both `.tb state` and the provider write
 #include "host/chat/TbChatIn.h"
 #include "host/TbCc.h"
 #include "host/TbThrown.h"
+#include "host/TbSchool.h"
 #include "host/TbHybrid.h"
 #include "host/TbTactics.h"
 #include "host/run/TbRunHooks.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
-#include "compat/botpch_forever.h"
 
 #include <algorithm>
 #include <array>
@@ -39,10 +49,11 @@
 #include "Unit.h"
 
 #include "TbBotSession.h"
-#include "compat/TbCompat_Unit.h"
-#include "compat/TbCompat_P.h"
-#include "compat/TbCompat_V.h"
-#include "compat/TbCompat_W6.h"
+#include "host/TbUnitHelpers.h"
+#include "host/TbAiHelpers.h"
+#include "host/TbValueHelpers.h"
+#include "host/TbEquipHelpers.h"
+#include "playerbot/AiFactory.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/RandomItemMgr.h"
 #include "playerbot/strategy/AiObjectContext.h"
@@ -90,13 +101,12 @@ std::vector<std::string> Names(PlayerbotAI* ai, BotState state)
     return names;
 }
 
-std::string RoleOf(Player* bot, PlayerbotAI* ai)
+std::string RoleOf(Player* bot, PlayerbotAI* /*ai*/)
 {
-    if (ai ? PlayerbotAI::IsTank(bot, true) : PlayerbotAIStorage::Instance().GetPlayerForcedRole(bot->GetGUID()) == 1)
-        return "tank";
-    if (ai ? PlayerbotAI::IsHeal(bot, true) : PlayerbotAIStorage::Instance().GetPlayerForcedRole(bot->GetGUID()) == 2)
-        return "healer";
-    return ai || PlayerbotAIStorage::Instance().GetPlayerForcedRole(bot->GetGUID()) ? "dps" : "none";
+    // TBF-B1 third review finding 6: the word is never empty. IsTank/IsHeal read the forced role, the engine's strategies when there
+    // is one, and the bot's talents otherwise (AiFactory::GetPlayerRoles); neither needs a PlayerbotAI object, so the word is right
+    // before the brain is built and while it is away (an entry walk, a master away, masterAway), and dps is the fallback.
+    return luabots::RoleWord(PlayerbotAI::IsTank(bot, true), PlayerbotAI::IsHeal(bot, true));
 }
 
 std::string DistanceTo(Player* bot, Player* other)
@@ -322,7 +332,7 @@ Rec StateRec(Player* bot, Readiness& ready)
         // The body (not yet released) lies where the bot is; a released ghost has a corpse, which may be on another map.
         if (bot->HasCorpse())
         {
-            auto const& corpse = bot->GetCorpseLocation();   // (WorldLocation is a legacy alias in this file: take the core type by auto)
+            WorldLocation const& corpse = bot->GetCorpseLocation();
             rec.Coord("corpse", corpse.GetPositionX(), corpse.GetPositionY(), corpse.GetPositionZ()).N("corpsemap", corpse.GetMapId());
         }
         else
@@ -342,6 +352,22 @@ Rec StateRec(Player* bot, Readiness& ready)
     h10::AppendHybridState(rec, bot);                         // H10 (slice 10): form, totems, imbue, seal, paura (appended: the older keys are unchanged)
     p11::AppendPetState(rec, bot);                            // P11 (slice 11): pet=, petreact=, petauto=, loyal=, ammo=, shards= (a hunter or a warlock)
     kb::AppendThrownState(rec, bot);                          // S3: thrown=, falldmg=, runrate= (appended: the older keys are unchanged)
+    // #22: the raid consumables this bot holds, `<category>:<aura id|0>;...` (0 for the weapon row, held by the main hand's
+    // temporary enchantment), the categories still due for its role, level and the map it is on (`consmiss=`, a `;` list;
+    // empty while the feature is off, the map refuses, the bot is dead or in combat), and the slots the table declares
+    // uncovered for its role (`consnotcovered=`, so an incomplete role is never read as ready). Read only.
+    {
+        std::vector<std::vector<std::string>> cons;
+        std::uint32_t aura = 0;
+        for (std::uint8_t id = 0; id < static_cast<std::uint8_t>(ai::raidcons::Category::Count); ++id)
+        {
+            ai::raidcons::Category const category = static_cast<ai::raidcons::Category>(id);
+            if (TortoiseBots::raidcons::Held(bot, category, aura))
+                cons.push_back({ ai::raidcons::CategoryWord(category), std::to_string(aura) });
+        }
+        rec.LP("cons", cons).L("consmiss", TortoiseBots::raidcons::MissingCategories(bot))
+            .L("consnotcovered", TortoiseBots::raidcons::NotCoveredCategories(bot));
+    }
     // S9 (C9): the free slots of the bot's bags and its money (copper): a run starts with at least 12 free slots, and the loot code leaves an item that would need
     // a new slot when two or fewer are free.
     rec.N("bagfree", bot->GetFreeInventorySlotCount()).N("money", bot->GetMoney());
@@ -354,6 +380,17 @@ Rec StateRec(Player* bot, Readiness& ready)
         if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
             gear.push_back({std::to_string(slot), std::to_string(item->GetEntry())});
     rec.LP("gear", gear);
+    // #20: the resistances the worn gear gives (holy, fire, nature, frost, shadow, arcane: the client's school order) and
+    // the resist set this module holds on the bot, `<school>:<pieces>` (empty when it holds nothing). Read only.
+    std::vector<int64> resist;
+    for (uint8 school = SPELL_SCHOOL_HOLY; school <= SPELL_SCHOOL_ARCANE; ++school)
+        resist.push_back(bot->GetResistance(static_cast<SpellSchools>(school)));
+    rec.Csv("resist", resist);
+    int const heldSchool = TortoiseBots::resistgear::HeldSchool(bot);
+    if (heldSchool != 0)
+        rec.P("rgear", { TortoiseBots::resistgear::SchoolWord(heldSchool), std::to_string(TortoiseBots::resistgear::HeldCount(bot)) });
+    else
+        rec.P("rgear", {});
     rec.N("mail", tbhost::town::GetUnreadMailCount(bot));
 
     // ---- W1 (world life): the free flag and what the bot has done since login ----
@@ -538,6 +575,50 @@ bool HandleThreat(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     return true;
 }
 
+// ---- `.tb school <bot|party [leader]> [#token]` (#48: what the school switch sees) ----
+
+bool HandleSchool(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
+{
+    Words const args = Split(tail);
+    if (!RequireBuilt(handler, args, "school"))
+        return false;
+    bool const leaderFollows = args.w.size() >= 2 && Lower(args.w[0]) == "party";
+    size_t pos = 0;
+    Address who = ResolveAddress(args, pos, SenderPlayer(handler), leaderFollows, false, false);
+    if (!who.ok())
+        return Fail(handler, args, "school", who.code, who.detail);
+    if (pos < args.w.size())
+        return Fail(handler, args, "school", "unexpected-argument", args.w[pos]);
+
+    Reply reply(handler, args, "school");
+    reply.Begin();
+    for (Player* bot : who.bots)
+    {
+        // The unit the bot is fighting, else the one it has selected: read only.
+        Unit* target = bot->GetVictim();
+        if (!target)
+            target = bot->GetSelectedUnit();
+        school::Reading const reading = school::Read(target);
+        school::SpecSchools const spec = school::SchoolsOf(bot, AiFactory::GetPlayerSpecTab(bot));
+        std::string taken;
+        for (int schoolIndex = 0; schoolIndex < ai::kSchoolCount; ++schoolIndex)
+            taken += (schoolIndex ? "," : "") + std::to_string(int(reading.state.takenPct[schoolIndex]));
+        Rec rec("school");
+        rec.S("bot", bot->GetName())
+            .N("tgt", target ? target->GetEntry() : 0)
+            .N("immune", reading.state.immuneMask)
+            .S("taken", taken)
+            .S("main", ai::SchoolWord(spec.mainSchool))
+            .S("pick", ai::SchoolWord(school::PickFor(spec, target)))
+            .S("src", reading.coreReading ? "core" : (reading.dataRow ? "data" : "none"));
+        reply.Line(rec);
+    }
+    Rec end("school");
+    end.N("bots", who.bots.size()).B("on", school::Enabled()).N("gain", school::MinGainPct()).P("target", LabelParts(who.label));
+    reply.End(end);
+    return true;
+}
+
 // ---- `.tb party <leader>` (the roster) and `.tb party <leader> <member>...` (forms a party) ----
 
 bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
@@ -559,8 +640,10 @@ bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // N5: bots join only a bot's party or the sender's own character's party, never a real player's.
         if (!MayLeadBots(handler, leader->GetGUID()))
             return Fail(handler, args, "party", "not-allowed", args.w[0] + " is neither a host bot nor your own character: bots do not join a real player's party");
-        if (args.w.size() > 5)
-            return Fail(handler, args, "party", "too-many", "a party holds five: the leader and four members");
+        bool const raids = BotMgr::Instance().RaidsEnabled();
+        if (args.w.size() - 1 > raidgroups::MaxNamedMembers(raids))
+            return Fail(handler, args, "party", "too-many", raids ? "a raid holds 40: the leader and 39 members"
+                : "a party holds five: the leader and four members (TortoiseBots.Raid.Enable = 1 lets it become a raid)");
         std::set<ObjectGuid> seen;
         seen.insert(leader->GetGUID());
         for (size_t i = 1; i < args.w.size(); ++i)
@@ -603,20 +686,32 @@ bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         for (size_t i = 1; i < args.w.size(); ++i)
         {
             Player* member = FindOnline(args.w[i]);
-            std::string const error = BotMgr::Instance().GroupWith(member->GetGUID(), leader->GetGUID());
+            std::string const error = BotMgr::Instance().GroupWith(member->GetGUID(), leader->GetGUID(), true);
             Rec rec("party-join");
             rec.S("bot", member->GetName()).S("leader", leader->GetName());
             if (error.empty())
             {
                 ++joined;
                 rec.S("status", "joined");
+                if (Group* group = member->GetGroup(); group && group->isRaidGroup())
+                {
+                    // A raid with a layout seats the newcomer by its role; without one it stays where the core put it (the first free seat).
+                    std::string heals;
+                    PlaceJoiner(group, member, &heals);
+                    rec.N("sub", group->GetMemberGroup(member->GetGUID()) + 1);
+                    if (!heals.empty())
+                        rec.S("heals", heals);
+                }
             }
             else
                 rec.S("status", "refused").S("code", "party-refused").T("msg", error);
             reply.Line(rec);
         }
         Rec end("party");
-        end.S("leader", leader->GetName()).N("joined", joined).N("asked", args.w.size() - 1).S("note", "the host master is the leader: run .tb master next");
+        Group const* formed = leader->GetGroup();
+        bool const raid = formed && formed->isRaidGroup();
+        end.S("leader", leader->GetName()).N("joined", joined).N("asked", args.w.size() - 1).B("raid", raid)
+            .S("note", raid ? "the host master is the leader: run .tb master, then .tb layout (tank healers get their focus once they have an engine)" : "the host master is the leader: run .tb master next");
         reply.End(end);
         return true;
     }
@@ -634,6 +729,15 @@ bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         bool const online = member && member->IsInWorld();
         Rec rec("party");
         rec.S("member", slot.name).B("leader", group->IsLeader(slot.guid)).B("online", online);
+        if (group->isRaidGroup())
+        {
+            if (slot.group < MAX_RAID_SUBGROUPS)   // a corrupt row (a subgroup past 8) shows no seat
+                rec.N("sub", slot.group + 1);
+            if (slot.flags & MEMBER_FLAG_MAINTANK)
+                rec.S("mark", "maintank");
+            else if (slot.flags & MEMBER_FLAG_ASSISTANT)
+                rec.S("mark", "assistant");
+        }
         if (online)
         {
             bool const bot = IsHostBot(member);
@@ -716,12 +820,13 @@ char const* UsageName(ai::ItemUsage usage)
 void AppendItemScanEngine(Player* bot, uint32 itemId, Rec& rec)
 {
     ai::ItemQualifier qual(itemId);
-    if (PlayerbotAIStorage::Instance().GetAI(bot))
-        rec.S("usage", UsageName(ai::ItemUsageValue::QueryItemUsageForEquip(qual, bot)));
-    rec.N("w", sRandomItemMgr.ItemStatWeight(bot, qual));
-    ItemPrototype const* botProto = tbcompat::ItemProto(itemId);
+    PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (ai)
+        rec.S("usage", UsageName(ai::ItemUsageValue::QueryItemUsageForEquip(qual, bot, ai)));
+    rec.N("w", sRandomItemMgr.ItemStatWeight(bot, qual, ai));
+    ItemTemplate const* botProto = sObjectMgr->GetItemTemplate(itemId);
     if (Item* worn = botProto ? ai::ItemUsageValue::CurrentItemInSlot(botProto, bot) : nullptr)
-        rec.N("worn", worn->GetEntry()).N("wornw", sRandomItemMgr.ItemStatWeight(bot, worn));
+        rec.N("worn", worn->GetEntry()).N("wornw", sRandomItemMgr.ItemStatWeight(bot, worn, ai));
 }
 
 // ---- `.tb gear <bot|party [leader]> upgrade [#token]` | `.tb gear <who> set [spec] [level] [quality] [#token]` | `.tb gear audit [level] [#token]` ----
@@ -802,13 +907,13 @@ bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     }
 
     bool const leaderFollows = args.w.size() >= 2 && Lower(args.w[0]) == "party" &&
-                               Lower(args.w[1]) != "upgrade" && Lower(args.w[1]) != "set";
+                               Lower(args.w[1]) != "upgrade" && Lower(args.w[1]) != "set" && Lower(args.w[1]) != "show";
     size_t pos = 0;
     Address who = ResolveAddress(args, pos, SenderPlayer(handler), leaderFollows, true);
     if (!who.ok())
         return Fail(handler, args, "gear", who.code, who.detail);
     if (pos >= args.w.size())
-        return Fail(handler, args, "gear", "missing-verb", "upgrade|set|audit");
+        return Fail(handler, args, "gear", "missing-verb", "upgrade|set|audit|show");
     std::string const verb = Lower(args.w[pos++]);
 
     if (verb == "set")
@@ -873,6 +978,9 @@ bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             }
             totalEquipped += outcome.equipped;
             totalFailed += outcome.failed;
+            if (BotMgr::Instance().IsBot(target->GetGUID()))
+                TortoiseBots::gear::RememberGearMode(uint32(target->GetGUID().GetCounter()),
+                    TortoiseBots::GearMode{ 0, 0 });
             for (auto const& sr : outcome.slots)
             {
                 Rec rec("gear");
@@ -889,6 +997,71 @@ bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         }
         Rec end("gear");
         end.P("target", LabelParts(who.label)).N("bots", who.bots.size()).N("equipped", totalEquipped).N("failed", totalFailed);
+        reply.End(end);
+        return true;
+    }
+
+    // Form 4: `.tb gear <bot|party [leader]> show [#token]` (#20; the shared equipment metric of #26). READ ONLY and
+    // allowed in combat: the resistance totals of every worn piece, and its stat score for the bot's own spec.
+    if (verb == "show")
+    {
+        if (pos < args.w.size())
+            return Fail(handler, args, "gear", "unexpected-argument", args.w[pos]);
+
+        Reply reply(handler, args, "gear");
+        reply.Begin();
+        for (Player* bot : who.bots)
+        {
+            uint8 const playerClass = bot->GetClass();
+            uint32 specId = sRandomItemMgr.GetPlayerSpecId(bot);
+            if (!specId)
+                specId = sRandomItemMgr.GetFallbackSpecId(playerClass);
+            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            {
+                Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+                if (!item)
+                    continue;
+                ItemTemplate const* tpl = item->GetTemplate();
+                if (!tpl)
+                    continue;
+                ItemSpecType itSpec;
+                uint32 const score = sRandomItemMgr.CalculateStatWeight(playerClass, static_cast<uint8>(specId), tpl, itSpec);
+                Rec rec("gear");
+                rec.S("bot", bot->GetName())
+                   .N("slot", slot)
+                   .N("item", item->GetEntry())
+                   .S("guid", std::to_string(item->GetGUID().GetCounter()))
+                   .N("ilvl", tpl->GetBaseItemLevel())
+                   .N("score", score);
+                rec.Csv("res", {
+                    tbhost::GetItemResistance(tpl, SPELL_SCHOOL_HOLY),
+                    tbhost::GetItemResistance(tpl, SPELL_SCHOOL_FIRE),
+                    tbhost::GetItemResistance(tpl, SPELL_SCHOOL_NATURE),
+                    tbhost::GetItemResistance(tpl, SPELL_SCHOOL_FROST),
+                    tbhost::GetItemResistance(tpl, SPELL_SCHOOL_SHADOW),
+                    tbhost::GetItemResistance(tpl, SPELL_SCHOOL_ARCANE)
+                });
+                reply.Line(rec);
+            }
+            // The shared equipment metric of #26: the mean item level of the worn pieces, one record per bot.
+            std::array<uint16, EQUIPMENT_SLOT_END> ilvls{};
+            size_t worn = 0;
+            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            {
+                if (slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_TABARD)
+                    continue;
+                Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+                ItemTemplate const* proto = item ? sObjectMgr->GetItemTemplate(item->GetEntry()) : nullptr;
+                if (proto)
+                    ilvls[worn++] = static_cast<uint16>(proto->GetBaseItemLevel());
+            }
+            Rec avg("gear");
+            avg.S("bot", bot->GetName()).S("verb", "avg").N("level", bot->GetLevel())
+               .N("avg_ilvl10", TortoiseBots::gear::MeanItemLevelX10(ilvls.data(), worn)).N("slots", worn);
+            reply.Line(avg);
+        }
+        Rec end("gear");
+        end.N("bots", who.bots.size()).P("target", LabelParts(who.label));
         reply.End(end);
         return true;
     }
@@ -923,8 +1096,10 @@ bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
         {
             // Explicit order: allow commanded bots through MayAutoEquipUpgradesCompat for this call only.
+            // The sender is the event owner, so a pass that equips nothing can say why.
             tbs_w6::ScopedExplicitEquipOrder explicitOrder;
-            ai->DoSpecificAction("equip upgrades", Event("tb gear", std::string(), bot), true);
+            Player* sender = SenderPlayer(handler);
+            ai->DoSpecificAction("equip upgrades", Event("tb gear", std::string(), sender ? sender : bot), true);
         }
 
         uint32 botChanged = 0;
@@ -953,6 +1128,36 @@ bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     reply.End(end);
     return true;
 }
+
+// Bot API (TBF-B1): the words the provider copies into a Bot handle, the same ones `.tb state` writes. Only the engine
+// build carries their code: a slice build without ForeverLua must stay exactly as it was.
+#if defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
+std::string RoleText(Player* bot, PlayerbotAI* ai)
+{
+    return RoleOf(bot, ai);   // never empty (finding 6)
+}
+
+bool RoleForced(ObjectGuid bot)
+{
+    return PlayerbotAIStorage::Instance().GetPlayerForcedRole(bot) != 0;
+}
+
+std::string SpecText(Player* bot)
+{
+    uint32 specId = sRandomItemMgr.GetPlayerSpecId(bot);
+    if (!specId)
+        specId = sRandomItemMgr.GetFallbackSpecId(bot->GetClass());
+    return sRandomItemMgr.GetSpecName(specId);
+}
+
+std::string EngineStateText(Player* bot, PlayerbotAI* ai)
+{
+    std::string state = !bot->IsAlive() ? "dead" : bot->IsInCombat() ? "combat" : "non-combat";
+    if (ai)
+        state = ai->GetState() == BotState::BOT_STATE_DEAD ? "dead" : ai->GetState() == BotState::BOT_STATE_COMBAT ? "combat" : "non-combat";
+    return state;
+}
+#endif
 }
 }
 

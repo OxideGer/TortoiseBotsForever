@@ -2,12 +2,12 @@
 //
 // ONE path for every order the run leader emits: parse (TbRunOrdersPure.h) -> read the party -> judge with the facts of the core -> pre-flight every bot's
 // queue (h3::PreflightOrder, TbOrders.cpp) -> queue (h3::QueueOrder) -> answer. Nothing is queued unless the whole order passed, so a refusal changes no bot.
+#include "host/TbCoreGlue.h"
 #include "host/run/TbRunOrders.h"
 #include "host/run/TbRunLiquid.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
-#include "compat/botpch_forever.h"
 
 #include "host/TbH3.h"
 #include "host/TbCc.h"
@@ -26,7 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
-#include <strings.h>
+#include "StringConvert.h"
 
 #include "GridDefines.h"
 #include "Group.h"
@@ -37,7 +37,7 @@
 #include "Unit.h"
 
 #include "TbBotMgr.h"
-#include "compat/TbCompat_Unit.h"
+#include "host/TbUnitHelpers.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
@@ -158,7 +158,7 @@ bool ReadParty(Party const& ctx, ResolvedParty& party, OrderAnswer& refusal)
 Player* FindBotNamed(ResolvedParty const& party, std::string const& name)
 {
     for (Player* bot : party.bots)
-        if (strcasecmp(bot->GetName().c_str(), name.c_str()) == 0)
+        if (StringEqualI(bot->GetName(), name))
             return bot;
     return nullptr;
 }
@@ -238,7 +238,7 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         return check;
     if (!RemoteCommander::IsAtLead(check.facts.distanceFromLead))
     {
-        PathFinder path(mover);
+        PathGenerator path(mover);
         PathCalculateCompat(path, G3D::Vector3(ox, oy, oz), G3D::Vector3(point.x, point.y, point.z), false);
         check.facts.pathType = PathTypeCompat(path);
         G3D::Vector3 const end = PathActualEndCompat(path);
@@ -495,12 +495,33 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     {
         // CommanderMoveDirect's checks for the lead, then the lead walks straight (move-direct), the followers `follow`.
         float const dx = p.x - lead->GetPositionX(), dy = p.y - lead->GetPositionY();
+        float const horizontal = std::sqrt(dx * dx + dy * dy);
+        float const vertical = p.z - lead->GetPositionZ();
+        h3::OrderSpec leadSpec;
+        leadSpec.verb = "move-direct";
+        leadSpec.fromRun = ctx.fromRun;
+        std::string preCode, preDetail;
+        bool const leadQueueReady = h3::PreflightOrder(lead, leadSpec, preCode, preDetail);
+        od::Judged const pre = od::DirectStepPrecheck(horizontal, vertical, leadQueueReady);
+        if (!pre.ok)
+        {
+            if (!leadQueueReady && pre.code == "queue-full")
+                return Refuse(preCode.empty() ? pre.code : preCode, NameOf(lead) + ": " + preDetail);
+            return Refuse(od::JudgeDirect(NameOf(lead), horizontal, vertical, true, p.z, p.z, true, {}));
+        }
+
         float ground = INVALID_HEIGHT;
         if (Trinity::IsValidMapCoord(p.x, p.y, p.z))
             ground = GetHeightCompat(lead->GetMap(), p.x, p.y, p.z, true, RemoteCommander::kDirectGroundTolerance + 2.0f);
+        if (ground <= INVALID_HEIGHT || RemoteCommander::CheckDirectGround(ground, p.z) != RemoteCommander::DirectVerdict::Ok)
+            return Refuse(od::JudgeDirect(NameOf(lead), horizontal, vertical, ground > INVALID_HEIGHT, ground, p.z, false, {}));
+
         float const h = RemoteCommander::kDirectLosHeight;
-        bool const leadSees = Trinity::IsValidMapCoord(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ()) && ground > INVALID_HEIGHT &&
+        bool const leadSees = Trinity::IsValidMapCoord(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ()) &&
             IsInLineOfSightCompat(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ() + h, p.x, p.y, ground + h);
+        if (RemoteCommander::CheckDirectLos(leadSees) != RemoteCommander::DirectVerdict::Ok)
+            return Refuse(od::JudgeDirect(NameOf(lead), horizontal, vertical, true, ground, p.z, leadSees, {}));
+
         std::vector<od::DirectFollower> followers;
         for (Player* bot : party.bots)
         {
@@ -512,19 +533,28 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             f.horizontalToLead = std::sqrt((bot->GetPositionX() - lead->GetPositionX()) * (bot->GetPositionX() - lead->GetPositionX()) +
                 (bot->GetPositionY() - lead->GetPositionY()) * (bot->GetPositionY() - lead->GetPositionY()));
             f.verticalToLead = bot->GetPositionZ() - lead->GetPositionZ();
-            if (f.alive && ground > INVALID_HEIGHT)
+            if (f.alive)
             {
-                PathFinder path(bot);
-                PathCalculateCompat(path, G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), G3D::Vector3(p.x, p.y, ground), false);
-                G3D::Vector3 const end = PathActualEndCompat(path);
-                uint32 const type = PathTypeCompat(path);
-                f.pathComplete = (type & PATHFIND_NORMAL) && !(type & (PATHFIND_INCOMPLETE | PATHFIND_NOPATH | PATHFIND_SHORTCUT)) &&
-                    std::sqrt((end.x - p.x) * (end.x - p.x) + (end.y - p.y) * (end.y - p.y) + (end.z - ground) * (end.z - ground)) <= 2.0f &&
-                    PathPointsCompat(path).size() >= 2;
+                if (h3::CommanderGuid(bot->GetGUID()) != party.expectedCommander)
+                    return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`): it would not follow.");
+                h3::OrderSpec followSpec;
+                followSpec.verb = "follow";
+                followSpec.fromRun = ctx.fromRun;
+                std::string fCode, fDetail;
+                if (h3::PreflightOrder(bot, followSpec, fCode, fDetail))
+                {
+                    PathGenerator path(bot);
+                    PathCalculateCompat(path, G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), G3D::Vector3(p.x, p.y, ground), false);
+                    G3D::Vector3 const end = PathActualEndCompat(path);
+                    uint32 const type = PathTypeCompat(path);
+                    f.pathComplete = (type & PATHFIND_NORMAL) && !(type & (PATHFIND_INCOMPLETE | PATHFIND_NOPATH | PATHFIND_SHORTCUT)) &&
+                        std::sqrt((end.x - p.x) * (end.x - p.x) + (end.y - p.y) * (end.y - p.y) + (end.z - ground) * (end.z - ground)) <= 2.0f &&
+                        PathPointsCompat(path).size() >= 2;
+                }
             }
             followers.push_back(f);
         }
-        od::Judged const judged = od::JudgeDirect(NameOf(lead), std::sqrt(dx * dx + dy * dy), p.z - lead->GetPositionZ(), ground > INVALID_HEIGHT, ground, p.z, leadSees, followers);
+        od::Judged const judged = od::JudgeDirect(NameOf(lead), horizontal, vertical, true, ground, p.z, leadSees, followers);
         if (!judged.ok)
             return Refuse(judged);
         // R6 (review item 7): a direct step walks the straight line, so the whole line is read, not its end: any liquid on it (lava, water: TbRunLiquid.h rule,
@@ -574,6 +604,13 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
         Commit(ctx, order, nowMs, batch, answer);
         return Accept(answer, "party", answer.bots);
     }
+
+    h3::OrderSpec leadComeSpec;
+    leadComeSpec.verb = "come";
+    leadComeSpec.fromRun = ctx.fromRun;
+    std::string leadPreCode, leadPreDetail;
+    if (!h3::PreflightOrder(lead, leadComeSpec, leadPreCode, leadPreDetail))
+        return Refuse(leadPreCode.empty() ? "failed" : leadPreCode, NameOf(lead) + ": " + leadPreDetail);
 
     MoveCheck const check = CheckLeadMove(lead, wanted, ctx.fromRun, gather, wade);
     // A wet hop says once what it waded (the live evidence of the next run): the deepest sample's depth (the core's surface minus
@@ -642,6 +679,13 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     wanted.x = p.x;
     wanted.y = p.y;
     wanted.z = p.z;
+    h3::OrderSpec walkSpec;
+    walkSpec.verb = "come";
+    walkSpec.fromRun = ctx.fromRun;
+    std::string walkPreCode, walkPreDetail;
+    if (!h3::PreflightOrder(bot, walkSpec, walkPreCode, walkPreDetail))
+        return Refuse(walkPreCode.empty() ? "failed" : walkPreCode, NameOf(bot) + ": " + walkPreDetail);
+
     // The run's own `walk <bot>` (a straggler to the lead, a carrier to a stand) is a move inside the leg too: the same
     // origin gate and the same shallow rule.
     bool const wade = WadeOrder(ctx);
@@ -863,13 +907,17 @@ OrderAnswer DoCcClear(RunRec* rec, Party const& ctx, ResolvedParty const& party,
 }
 
 // A party-wide order with no argument (rest, stay, follow, hold): the bots that pass their pre-flight take it; at least one must. `verbFor` names the verb per bot.
+// `only` (a bot name, empty for the whole party): the run's own single-bot `stay` (RouteReturnTick's stop of a stalled member).
 template <class VerbFor>
-OrderAnswer DoPartyWide(Party const& ctx, ResolvedParty const& party, std::string const& order, uint32 nowMs, VerbFor verbFor)
+OrderAnswer DoPartyWide(Party const& ctx, ResolvedParty const& party, std::string const& order, uint32 nowMs, VerbFor verbFor,
+    std::string const& only = std::string())
 {
     Batch batch(ctx.fromRun);
     for (Player* bot : party.bots)
     {
         if (!bot->IsAlive())
+            continue;
+        if (!only.empty() && !StringEqualI(bot->GetName(), only))
             continue;
         std::string const verb = verbFor(bot);
         if (verb == "follow" && h3::CommanderGuid(bot->GetGUID()) != party.expectedCommander)
@@ -877,11 +925,14 @@ OrderAnswer DoPartyWide(Party const& ctx, ResolvedParty const& party, std::strin
         batch.Add(bot, verb, true, false);
     }
     OrderAnswer refusal;
-    if (batch.items.empty() || !PreflightBatch(batch, refusal))
-        return batch.items.empty() ? Refuse("failed", "No bot of the group accepted the order.") : refusal;
+    if (batch.items.empty())
+        return Refuse(only.empty() ? "failed" : "no-bot",
+            only.empty() ? "No bot of the group accepted the order." : std::string("That bot is not in your commanded group."));
+    if (!PreflightBatch(batch, refusal))
+        return refusal;
     OrderAnswer answer;
     Commit(ctx, order, nowMs, batch, answer);
-    return Accept(answer, "party", answer.bots);
+    return Accept(answer, only.empty() ? "party" : "bot:" + only, answer.bots);
 }
 
 // `revive party`: every dead bot releases its spirit (slice 4: inside the instance the core revives it at the entrance, D2), every living member follows the
@@ -909,8 +960,15 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
             continue;
         }
         batch.Add(bot, "release", true, false);
-        // After its release the revived bot follows the lead again (the follow runs in the same tick, after the release).
-        if ((bot != party.lead || !ctx.commander.IsEmpty()) && h3::CommanderGuid(bot->GetGUID()) == party.expectedCommander)
+        // After its release the revived bot follows the lead again (the follow runs in the same tick, after the release). With
+        // AiPlayerbot.DungeonRunReviveRouteReturn on (the default) a bot-led run's revived member gets no follow: the core revives it at
+        // the instance entrance and the run walks it back over the plan's own cleared points (DungeonRunPolicy.h RouteReturnTick). A
+        // follow is the navmesh's shortest path, straight through every pack the party never cleared: Ragefire Chasm leg 8 step 76, the
+        // healer revived at the entrance was killed on that path five times before the run's next step. A player-led run keeps the
+        // follow: its driver (`PlayerLed::Tick`) has no route return, and the revived bot follows the player it belongs to.
+        bool const routeReturn = sPlayerbotAIConfig.dungeonRunReviveRouteReturn && ctx.commander.IsEmpty();
+        if (!routeReturn && (bot != party.lead || !ctx.commander.IsEmpty()) &&
+            h3::CommanderGuid(bot->GetGUID()) == party.expectedCommander)
             batch.Add(bot, "follow", false, false);
     }
     if (!dead)
@@ -956,7 +1014,7 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         case od::Verb::Rest:
             return DoPartyWide(ctx, party, order, nowMs, [](Player*) { return std::string("rest"); });
         case od::Verb::Stay:
-            return DoPartyWide(ctx, party, order, nowMs, [](Player*) { return std::string("stay"); });
+            return DoPartyWide(ctx, party, order, nowMs, [](Player*) { return std::string("stay"); }, p.bot);
         case od::Verb::Follow:
             return DoPartyWide(ctx, party, order, nowMs, [&](Player* bot) { return std::string((ctx.fromRun && bot == party.lead && ctx.commander.IsEmpty()) ? "stay" : "follow"); });
         case od::Verb::Hold:

@@ -78,6 +78,8 @@ class Wiring(unittest.TestCase):
                      "TestLiquidSlotIsNudged", "TestNudgeGoesInward", "TestPathVerdicts", "TestTankExcluded",
                      "TestFallbackRefusedStillDisengages", "TestFallbackCommanderValidated",
                      "TestComePolicy", "TestDisengageEnds", "TestFallbackCapSurvivesWalkBacks", "TestFallbackPassiveOwnership",
+                     "TestWhisperFollowEndsTheHold", "TestWalkBackPassiveOwner", "TestLateWalkBackIsNotPassive",
+                     "TestComePassiveReadsBeforeAdding",
                      "TestRallyAndFallbackWords", "TestRallyDecision", "TestStoredRallyFilter",
                      "TestTargetNudgeGuard", "TestCardHoldKeys"):
             self.assertIn(f"static void {name}()", behaviour)
@@ -123,13 +125,16 @@ class Wiring(unittest.TestCase):
     def test_cursor_ping_is_read_only(self):
         host = strip_comments(self.place)
         self.assertIn("CMSG_MINIMAP_PING", host)
-        self.assertIn("ParseMinimapPing(packet.data(), packet.size()", host)
+        # The hook's packet still holds the 4-byte opcode the socket read (data()/size() include it, the body starts at
+        # rpos()): the Nov 27 live bug passed data()/size() straight to ParseMinimapPing and every ping timed out.
+        self.assertIn("ParseMinimapPingPacket(packet.data(), packet.size(), packet.rpos(), point)", host)
+        self.assertNotIn("ParseMinimapPing(packet.data(), packet.size()", host)
         for mutation in ("SetOpcode", "packet.put", "packet >>", "packet.Clear", "packet <<", "packet.append"):
             self.assertNotIn(mutation, host, f"the ping packet must never be changed ({mutation})")
         self.assertIn("kCursorWaitSeconds", host)
         self.assertIn("Memory().pendings", host)
         # A malformed ping never eats the waiting request: the pending is taken only after the packet is valid.
-        self.assertRegex(host, r'ParseMinimapPing\(packet\.data\(\), packet\.size\(\), point\)[\s\S]*?Memory\(\)\.pendings\.erase')
+        self.assertRegex(host, r'ParseMinimapPingPacket\(packet\.data\(\), packet\.size\(\), packet\.rpos\(\), point\)[\s\S]*?Memory\(\)\.pendings\.erase')
 
     def test_walk_back_and_fall_back_ends(self):
         host = strip_comments(self.place)
@@ -141,9 +146,12 @@ class Wiring(unittest.TestCase):
         self.assertIn("void NoteOrdered(", host)
         self.assertRegex(host, r'verb == "attack" \|\| verb == "pull" \|\| verb == "pullback" \|\| verb == "resume"')
         self.assertRegex(host, r'if \(verb == "follow"\)')
-        # A newer order that left the bot off its stay releases the row too, so `.tb order ... follow` cannot leave a stale slot behind.
-        self.assertIn("last.seq > row.seq", host)
-        self.assertIn('ai->HasStrategy("stay"', host)
+        # The row's own `come` still waiting in the queue has not written its stay yet; any other loss of the stay (a newer order, or a whisper
+        # shortcut that numbered nothing) ends the row (#316).
+        self.assertIn("ownComeQueued = last.seq == row.seq && last.verb == \"come\" && last.result == \"queued\"", host)
+        self.assertIn("RowStayGone(ai != nullptr, ai && ai->HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT), ownComeQueued)", host)
+        self.assertIn("end = RowEnd::StayGone;", host)
+        self.assertNotIn("last.seq > row.seq", host)
         # The walk back keeps its order number (ReleasePlaceStay matches it), and a dropped row's follow yields to a newer order.
         self.assertIn("AfterWalkBack(row, seq, now)", host)
         self.assertIn("if (!NewerOrderOwns(h3::LastOrder(bot->GetGUID()).seq, row.seq))", host)
@@ -161,10 +169,22 @@ class Wiring(unittest.TestCase):
         self.assertIn("ReleasePlaceDisengage(bot, row.seq)", host)
         self.assertIn("ReleasePlaceHold(bot, row.x, row.y, row.z)", host)
         # F1: every exit passes the row's own order number, and there is no unconditional clear left: only the passive the fall back
-        # set itself is released.
-        self.assertEqual(host.count("ReleasePlacePassive(bot, row.seq)"), 7)
+        # set itself is released. #316: the passive belongs to the order that set it (the fall back's `come`), never to a walk-back's newer
+        # movement number - asking with that number found no record, "succeeded" and left the bot passive.
+        # 7: a row `guard` replaces counts one; `resume` no longer releases on the spot (review #383: its row is kept until the follow
+        # ran, then the RowEnd::Resumed drop releases it through ReleaseRow).
+        self.assertEqual(host.count("ReleasePlacePassive(bot, PassiveOwner(row))"), 7)
+        self.assertNotIn("ReleasePlacePassive(bot, row.seq)", host)
         self.assertNotIn("ReleasePlacePassive(bot);", host)
-        self.assertIn("ReleasePlaceDisengage(bot, row.seq) || h3::ReleasePlacePassive(bot, row.seq)", host)
+        self.assertIn("bool const passiveGone = h3::ReleasePlacePassive(bot, PassiveOwner(row));", host)
+        self.assertIn("DisengageSettled(row, passiveGone);", host)
+        self.assertNotIn("row.disengage = false;", host)                       # only DisengageSettled clears it
+        self.assertTrue(passive_owner_pin(read(CMD / "TbPlacePlan.h")))
+        # #316 follow-up: the record's owner is the row's token, kept by the walk back that runs; the release consumes it either way.
+        self.assertTrue(passive_book_pin(read(CMD / "TbPlacePlan.h")))
+        # #321 review: a walk back that runs after the 10 s cap carries the row's token and adds nothing; the come's passive step reads
+        # "already passive" before it adds, so a bot the owner held passive keeps that record (a behavioural test covers both).
+        self.assertTrue(come_passive_pin(read(CMD / "TbPlacePlan.h")))
         # F1b (live 11-24): the cap counts from the fall back's start, not from the last walk back (which restarts every 5 s while the
         # bot stands idle off its slot, so a cap on walkMs never fired and the passive lasted until `resume`).
         self.assertIn("RowDisengageEnds(row, distance, bot->IsInCombat(), bot->movespline->Finalized(), now)", host)
@@ -183,6 +203,8 @@ class Wiring(unittest.TestCase):
         self.assertIn("bot->AttackStop();", orders)
         self.assertIn("bot->InterruptNonMeleeSpells(false);", orders)
         self.assertIn('ChangeStrategy("+passive"', orders)
+        self.assertIn("place::ApplyComePassive(engine, book, o.seq, o.passiveToken)", orders)
+        self.assertIn("place::PassiveBook* book = nullptr;", orders)
         # Every terminal row releases the bot (follow while ours; only the placement's stay once it changed commander).
         self.assertIn("ReleaseRow(row, ReleaseOn(end, ours))", host)
         self.assertIn("h3::ReleasePlaceStay(bot, row.seq)", host)
@@ -381,7 +403,7 @@ class Wiring(unittest.TestCase):
 
     def test_chat_form(self):
         host = strip_comments(self.place)
-        self.assertIn("bool HandleChat(Player* sender, std::string const& text, Group* group)", host)
+        self.assertIn("bool HandleChat(Player* sender, std::string const& text, Group* group, Refusal* refusal)", host)
         self.assertIn("bool IsPlaceText(std::string const& text)", host)
         self.assertIn("ChatWordsAreCommand(", host)
         self.assertIn("cmd::ResolveBinding(sender->GetGUID()", host)
@@ -395,6 +417,41 @@ class Wiring(unittest.TestCase):
         self.assertIn("new tortoisebots_server()", scripts)
 
 
+    # ---- the `.bot` form, guard and resume (team decisions on issue #15) ----
+
+    def test_bot_form_routes_to_the_one_planner(self):
+        self.assertTrue(bot_route_pin(read(SRC / "host" / "player" / "TbPlayerCmd.cpp")))
+        self.assertTrue(bot_handle_pin(self.place))
+        plan = strip_comments(self.plan)
+        self.assertIn("inline bool IsBotFormVerb(", plan)
+
+    def test_bot_form_refuses_an_unbound_player(self):
+        # Decision 3 (hypeer, #383): only the bots bound to the player (`.tb master`), the same as chat. A group member who commands no
+        # bots gets `not-bound`; the `.bot` form has no group-member path of its own.
+        self.assertTrue(not_bound_pin(self.place))
+        self.assertTrue(bot_handle_pin(self.place))
+
+    def test_guard_replaces_the_placement(self):
+        self.assertTrue(guard_release_pin(read(SRC / "host" / "TbTactics.cpp")))
+        host = strip_comments(self.place)
+        self.assertIn("if (!bot || !OrderReplacesHold(verb))", host)
+        self.assertIn("DropBotRows(Memory(), KeyOf(bot->GetGUID()))", host)
+
+    def test_resume_releases_a_placement(self):
+        self.assertTrue(resume_pin(self.place))
+
+    # ---- review #383: a late ping and a resume never beat a newer order ----
+
+    def test_late_ping_skips_a_bot_with_a_newer_order(self):
+        self.assertTrue(park_seq_pin(self.place))
+        self.assertTrue(ping_skip_pin(self.place))
+        self.assertIn("uint32 LatestOrderSeq()", read(SRC / "host" / "TbOrdersApi.h"))
+
+    def test_resume_keeps_the_row_until_follow_ran(self):
+        self.assertTrue(resume_keep_pin(self.place))
+        self.assertTrue(resume_wait_pin(self.place))
+
+
 # Each pin is the check the wiring test makes on one file. The mutation self-test runs the pin on the real source (it must hold) and on the
 # mutant (it must fail): a pin that holds on both is vacuous and fails the self-test.
 def route_pin(src):
@@ -406,6 +463,12 @@ def route_pin(src):
 
 def ping_pin(src):
     return "packet.Clear" not in strip_comments(src)
+
+
+def ping_body_pin(src):
+    host = strip_comments(src)
+    return ("ParseMinimapPingPacket(packet.data(), packet.size(), packet.rpos(), point)" in host
+            and "ParseMinimapPing(packet.data(), packet.size()" not in host)
 
 
 def walk_back_seq_pin(src):
@@ -446,18 +509,72 @@ def placed_come_pin(src):
 def dropped_passive_pin(src):
     c = strip_comments(src)
     body = re.search(r"void ReleaseRow\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
-    return body is not None and "ReleasePlacePassive(bot, row.seq);" in body.group(1)
+    return body is not None and "ReleasePlacePassive(bot, PassiveOwner(row));" in body.group(1)
 
 
-def fallback_passive_pin(src):
+def hold_ends_pin(src):
+    """#316 (1): the row ends when its stay is gone, whether a newer order or a whisper shortcut (which numbers nothing) dropped it; only its
+    own `come` still waiting in the queue is exempt."""
     c = strip_comments(src)
-    body = re.search(r"bool ReleasePlacePassive\(Player\* bot, uint32 seq\)\s*\{([\s\S]*?)\n\}", c)
-    return (body is not None
-            and "place::PlacePassiveReleasable(true, seq, rec->second.lastPassiveSeq)" in body.group(1)
-            and "place::PlaceClaimsPassive(alreadyPassive, carried)" in c
-            and "rec->placePassiveSeq = o.seq;" in c
-            and "place::OrderSetsPassive(order.verb, order.arg, order.disengage)" in c
-            and "rec.placePassiveSeq = 0;" in c)
+    return ('RowStayGone(ai != nullptr, ai && ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT), ownComeQueued)' in c
+            and 'ownComeQueued = last.seq == row.seq && last.verb == "come" && last.result == "queued"' in c
+            and "end = RowEnd::StayGone;" in c)
+
+
+def disengage_flag_pin(src):
+    c = strip_comments(src)
+    return "DisengageSettled(row, passiveGone);" in c and "row.disengage = false;" not in c
+
+
+def passive_owner_pin(src):
+    """#316: the emergency passive is owned by the fall back's own `come`, and the walk back moves only the movement number (`row.seq`). Releasing
+    with the newest number found no record and left the bot passive."""
+    c = strip_comments(src)
+    start = re.search(r"inline void StartRowClock\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    back = re.search(r"inline void AfterWalkBack\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    owner = re.search(r"inline uint32_t PassiveOwner\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    settled = re.search(r"inline bool DisengageSettled\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    return (start is not None and "row.passiveSeq = row.disengage ? row.seq : 0;" in start.group(1)
+            and back is not None and "passiveSeq" not in back.group(1)
+            and owner is not None and "row.passiveSeq ? row.passiveSeq : row.seq" in owner.group(1)
+            and settled is not None and "if (!passiveGone)" in settled.group(1)
+            and "row.disengage = false;" in settled.group(1))
+
+
+def passive_book_pin(src):
+    """#316 follow-up: the walk back that RUNS is the ordinary case, so the record's owner is the row's token; the newer number must not take
+    the passive over, and the release consumes the record whether or not it drops `passive`."""
+    c = strip_comments(src)
+    claim = re.search(r"inline uint32_t RanComePassiveOwner\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    note = re.search(r"inline void NoteRanPassive\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    take = re.search(r"inline bool TakeOwnerPassive\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    return (claim is not None and "return carried ? book.owner : seq;" in claim.group(1)
+            and note is not None and "book.last = book.owner;" in note.group(1)
+            and take is not None and "book.owner != token" in take.group(1)
+            and "PlacePassiveReleasable(true, token, book.last)" in take.group(1))
+
+
+def come_passive_pin(src):
+    """#321: the come's passive step reads the strategies BEFORE it adds `passive`, records only the passive it added, and a walk back whose
+    row the cap already ended (its token is no longer the record) adds nothing."""
+    c = strip_comments(src)
+    keeps = re.search(r"inline bool ComeKeepsPassive\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    apply = re.search(r"inline void ApplyComePassive\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    if keeps is None or apply is None:
+        return False
+    body = apply.group(1)
+    read = body.find("bool const alreadyPassive = engine.PassiveOn();")
+    add = body.find("engine.AddPassive();")
+    return ("token == 0 || book.owner == token" in keeps.group(1)
+            and read != -1 and add != -1 and read < add
+            and "book->owner = RanComePassiveOwner(*book, alreadyPassive, seq);" in body
+            and "if (book && !ComeKeepsPassive(token, *book))" in body)
+
+
+def walk_back_token_pin(src):
+    """#321 follow-up: the walk back's queued `come` carries the row's passive owner, so it can tell its own row from a released one."""
+    c = strip_comments(src)
+    return "row.placed, row.disengage, PassiveOwner(row), seq, code, detail, true)" in c
 
 
 def fallback_cap_pin(src):
@@ -467,7 +584,91 @@ def fallback_cap_pin(src):
     back = re.search(r"inline void AfterWalkBack\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
     return (ends is not None and "now - row.disengageMs" in ends.group(1)
             and start is not None and "row.disengageMs = now;" in start.group(1)
-            and back is not None and "disengageMs" not in back.group(1))
+            and back is not None and "disengageMs" not in back.group(1) and "passiveSeq" not in back.group(1))
+
+
+def bot_route_pin(src):
+    c = strip_comments(src)
+    route = c.find("if (place::IsBotFormVerb(verb))\n        return place::HandleBotCommand(player, std::string(rest));")
+    refuse = c.find('Refuse(player, verb, "unknown-verb"')
+    return route >= 0 and refuse >= 0 and route < refuse
+
+
+def bot_handle_pin(src):
+    c = strip_comments(src)
+    body = re.search(r"bool HandleBotCommand\(Player\* player, std::string const& rest\)\s*\{([\s\S]*?)\n\}", c)
+    # No refusal out-parameter: a `.bot` line comes from the player's own session, so the cursor anchor waits for its ping.
+    return body is not None and "Handle(&handler, args);" in body.group(1) and "IsBotFormVerb(args.w[0])" in body.group(1)
+
+
+def not_bound_pin(src):
+    c = strip_comments(src)
+    bot = re.search(r"bool HandleBotCommand\(Player\* player, std::string const& rest\)\s*\{([\s\S]*?)\n\}", c)
+    handle = re.search(r"bool Handle\(ChatHandler\* handler, h3::Words const& args, Refusal\* refusal\)\s*\{([\s\S]*?)\n\}", c)
+    if bot is None or handle is None:
+        return False
+    b, h = bot.group(1), handle.group(1)
+    # The `.bot` form reads no binding or group itself: it goes through Handle, whose binding check is the chat form's.
+    if any(word in b for word in ("ResolveBinding", "ReadBinding", "GetGroup", "Group*")):
+        return False
+    read = h.find("if (!ReadBinding(commander->GetGUID(), binding))\n        return FailRefusal(handler, args, refusal, \"not-bound\"")
+    switch = h.find("switch (command.kind)")
+    binding = re.search(r"bool ReadBinding\(ObjectGuid commander, Binding& binding\)\s*\{([\s\S]*?)\n\}", c)
+    return (read >= 0 and switch > read and binding is not None
+            and "cmd::ResolveBinding(commander, binding.lead, members)" in binding.group(1))
+
+
+def guard_release_pin(src):
+    c = strip_comments(src)
+    release = c.find("place::NoteBotOrdered(bot, verb);")
+    guard = c.find('act("guard chat shortcut"')
+    return release >= 0 and guard >= 0 and guard < release and 'return "fail:guard";' in c[guard:release]
+
+
+def resume_pin(src):
+    c = strip_comments(src)
+    body = re.search(r"bool HandleResume\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    return body is not None and "ResumeHasWork(Memory(), key)" in body.group(1) and ".fallback" not in body.group(1)
+
+
+def park_seq_pin(src):
+    c = strip_comments(src)
+    return ("pending.parkedSeq = h3::LatestOrderSeq();" in c
+            and 'RunPlace(handler, args, commander, binding, command, facts, "cursor", ObjectGuid(), nullptr, &pending.parkedSeq);' in c)
+
+
+def ping_skip_pin(src):
+    c = strip_comments(src)
+    body = re.search(r"bool PickBots\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    if body is None:
+        return False
+    b = body.group(1)
+    check = b.find("if (parkedSeq && OrderedSincePark(h3::LastCommandSeq(bot->GetGUID()), *parkedSeq")
+    keep = b.find("candidates.emplace_back(bot, InfoOf(bot));")
+    return check >= 0 and keep >= 0 and check < keep and '"newer-order"' in b
+
+
+def resume_keep_pin(src):
+    c = strip_comments(src)
+    body = re.search(r"bool HandleResume\([^)]*\)\s*\{([\s\S]*?)\n\}", c)
+    if body is None:
+        return False
+    b = body.group(1)
+    # The released rows are marked, never dropped (only the stale ones are).
+    return ("MarkResuming(Memory(), key, freed[i], freedSeqs[i]);" in b and b.count("DropRows(") == 1
+            and "freed.begin(), freed.end()" not in b)
+
+
+def resume_wait_pin(src):
+    c = strip_comments(src)
+    body = re.search(r"void Update\(\)\s*\{([\s\S]*?)\n\}", c)
+    if body is None:
+        return False
+    b = body.group(1)
+    wait = b.find("if (step == ResumeStep::Wait)\n                    continue;")
+    stay = b.find("RowStayGone(")
+    walk = b.find("AfterWalkBack(row, seq, now);")
+    return wait >= 0 and stay > wait and walk > wait and "end = RowEnd::Resumed;" in b
 
 
 MUTANTS = [
@@ -475,7 +676,10 @@ MUTANTS = [
     ("place verbs fall through to the judge", CMD / "TbCmdOrders.cpp",
      "if (place::Handle(handler, args))", "if (false)", route_pin),
     ("ping packet written instead of read", CMD / "TbPlace.cpp",
-     "ParseMinimapPing(packet.data(), packet.size()", "packet.Clear(), ParseMinimapPing(packet.data(), packet.size()", ping_pin),
+     "ParseMinimapPingPacket(packet.data(), packet.size()", "packet.Clear(), ParseMinimapPingPacket(packet.data(), packet.size()", ping_pin),
+    ("ping body read from the opcode bytes (the Nov 27 bug)", CMD / "TbPlace.cpp",
+     "ParseMinimapPingPacket(packet.data(), packet.size(), packet.rpos(), point)", "ParseMinimapPing(packet.data(), packet.size(), point)",
+     ping_body_pin),
     ("walk back leaves the row's order number stale", CMD / "TbPlacePlan.h",
      "    row.seq = seq;", "", walk_back_seq_pin),
     ("dropped row follows past a newer order", CMD / "TbPlace.cpp",
@@ -492,16 +696,57 @@ MUTANTS = [
     ("a run's come takes the placement's combat path", SRC / "host" / "TbOrders.cpp",
      "PlanCome(o.placed, o.disengage, bot->IsInCombat())", "PlanCome(true, o.disengage, bot->IsInCombat())", placed_come_pin),
     ("a dropped fall-back row keeps its passive", CMD / "TbPlace.cpp",
-     "        h3::ReleasePlacePassive(bot, row.seq);      // the emergency hold never outlives its row (cancel, death, logout, unbind), and never strips another's",
+     "        h3::ReleasePlacePassive(bot, PassiveOwner(row));      // the emergency hold never outlives its row (cancel, death, logout, unbind), and never strips another's",
      "", dropped_passive_pin),
-    ("the fall back drops passive whatever set it", SRC / "host" / "TbOrders.cpp",
-     "place::PlacePassiveReleasable(true, seq, rec->second.lastPassiveSeq)", "true", fallback_passive_pin),
-    ("the fall back's come records no passive of its own", SRC / "host" / "TbOrders.cpp",
-     "rec->placePassiveSeq = o.seq;", "rec->placePassiveSeq = 0;", fallback_passive_pin),
+    ("the walk back hands the passive to its own new order", CMD / "TbPlacePlan.h",
+     "    row.walkFails = 0;\n    row.seq = seq;", "    row.walkFails = 0;\n    row.passiveSeq = seq;\n    row.seq = seq;", passive_owner_pin),
+    ("the cap clears the flag without dropping the passive", CMD / "TbPlace.cpp",
+     "                DisengageSettled(row, passiveGone);", "                row.disengage = false;", disengage_flag_pin),
+    ("a whispered follow leaves the placed hold standing", CMD / "TbPlace.cpp",
+     "                if (RowStayGone(ai != nullptr, ai && ai->HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT), ownComeQueued))",
+     "                if (last.seq > row.seq && ai && !ai->HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT))", hold_ends_pin),
+    ("the fall back drops passive whatever set it", CMD / "TbPlacePlan.h",
+     "bool const drop = PlacePassiveReleasable(true, token, book.last);", "bool const drop = true;", passive_book_pin),
+    ("the walk back's come takes the passive over", CMD / "TbPlacePlan.h",
+     "return carried ? book.owner : seq;", "return seq;", passive_book_pin),
+    ("the fall back's come records no passive of its own", CMD / "TbPlacePlan.h",
+     "        book->owner = RanComePassiveOwner(*book, alreadyPassive, seq);", "        book->owner = 0;", come_passive_pin),
+    ("a walk back whose row ended turns the passive back on", CMD / "TbPlacePlan.h",
+     "    return token == 0 || book.owner == token;", "    return true;", come_passive_pin),
+    ("the come reads the strategies after adding the passive", CMD / "TbPlacePlan.h",
+     "    bool const alreadyPassive = engine.PassiveOn();\n    engine.AddPassive();",
+     "    engine.AddPassive();\n    bool const alreadyPassive = engine.PassiveOn();", come_passive_pin),
+    ("the walk back's come carries no token", CMD / "TbPlace.cpp",
+     "QueueCome(bot, row.x, row.y, row.z, row.placed, row.disengage, PassiveOwner(row), seq, code, detail, true)",
+     "QueueCome(bot, row.x, row.y, row.z, row.placed, row.disengage, 0, seq, code, detail, true)", walk_back_token_pin),
     ("the fall back's cap restarts with every walk back", CMD / "TbPlacePlan.h",
      "now - row.disengageMs", "now - row.walkMs", fallback_cap_pin),
     ("the walk back restarts the fall back's cap", CMD / "TbPlacePlan.h",
      "    row.walkFails = 0;\n    row.seq = seq;", "    row.walkFails = 0;\n    row.disengageMs = now;\n    row.seq = seq;", fallback_cap_pin),
+    ("`.bot place` falls through to unknown-verb", SRC / "host" / "player" / "TbPlayerCmd.cpp",
+     "    if (place::IsBotFormVerb(verb))\n        return place::HandleBotCommand(player, std::string(rest));\n", "", bot_route_pin),
+    ("`.bot` form refuses the cursor like a script", CMD / "TbPlace.cpp",
+     "    Handle(&handler, args);\n    return true;", "    Refusal refusal;\n    Handle(&handler, args, &refusal);\n    return true;", bot_handle_pin),
+    ("guard leaves the placement's row standing", SRC / "host" / "TbTactics.cpp",
+     "        place::NoteBotOrdered(bot, verb);\n", "", guard_release_pin),
+    ("resume refuses a placement again", CMD / "TbPlace.cpp",
+     "    if (!ResumeHasWork(Memory(), key))", "    if (!ResumeHasWork(Memory(), key) || !Memory().holds[key].fallback)", resume_pin),
+    ("an unbound player's `.bot place` reaches the planner", CMD / "TbPlace.cpp",
+     "    if (!ReadBinding(commander->GetGUID(), binding))\n        return FailRefusal(handler, args, refusal, \"not-bound\"",
+     "    if (!ReadBinding(commander->GetGUID(), binding) && false)\n        return FailRefusal(handler, args, refusal, \"not-bound\"", not_bound_pin),
+    ("the `.bot` form lets any group member command the group", CMD / "TbPlace.cpp",
+     "    ChatHandler handler(player->GetSession());\n    Handle(&handler, args);",
+     "    ChatHandler handler(player->GetSession());\n    if (player->GetGroup()) { }\n    Handle(&handler, args);", not_bound_pin),
+    ("the cursor request parks no order number", CMD / "TbPlace.cpp",
+     "        pending.parkedSeq = h3::LatestOrderSeq();\n", "", park_seq_pin),
+    ("a late ping moves a bot that got a newer order", CMD / "TbPlace.cpp",
+     "        if (parkedSeq && OrderedSincePark(", "        if (false && OrderedSincePark(", ping_skip_pin),
+    ("resume drops the row before follow ran", CMD / "TbPlace.cpp",
+     "        MarkResuming(Memory(), key, freed[i], freedSeqs[i]);\n",
+     "        DropRows(Memory(), key, [&](HoldRow const& row) { return std::any_of(freed.begin(), freed.end(), [&](GuidKey const& g) { return g == row.bot; }); });\n",
+     resume_keep_pin),
+    ("a resuming row walks back to its slot", CMD / "TbPlace.cpp",
+     "                if (step == ResumeStep::Wait)\n                    continue;\n", "", resume_wait_pin),
 ]
 
 

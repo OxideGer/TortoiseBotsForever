@@ -12,83 +12,68 @@ relates_to:
 
 # Economy & Auction House Settings
 
-These settings configure the simulated bot economy, including the native Auction House market service, vendor selling thresholds, bot loot drop adjustments, and travel mount cost-benefit rules. Settings go in `aiplayerbot.conf`; see [How configuration works](../configuration.md).
+These settings configure the bot-run Auction House market, vendor selling thresholds, travel mount rules, and level-up gear upkeep. They go in `aiplayerbot.conf`; see [How configuration works](../configuration.md).
 
-For player trading permissions with open-world bots, see [`AiPlayerbot.PoolBotTradeMode`](world-population.md#aiplayerbotpoolbottrademode). Administrative auction house commands (`.bot ah` / `.ahbot`) are documented in [Admin commands](../admin-commands.md).
+Administrative auction house commands are documented in [Admin commands](../admin-commands.md).
 
 ## Summary
 
 | Setting | Default | What it does |
 | :--- | :---: | :--- |
-| [`AiPlayerbot.AhMarketEnabled`](#aiplayerbotahmarketenabled) | `1` | Enables bots posting surplus items and bidding from their own bags on the Auction House. |
-| [`AiPlayerbot.AhMarketInterval`](#aiplayerbotahmarketinterval) | `120` | Interval in seconds between seller ticks that attempt bot auction postings. |
-| [`AiPlayerbot.AhMarketBatchSize`](#aiplayerbotahmarketbatchsize) | `1` | Maximum sellers visited per seller tick (effective 1..5). |
-| [`AiPlayerbot.AhMarketBuyer`](#aiplayerbotahmarketbuyer) | `1` | Free bots standing at a faction auctioneer buy upgrades there with their own gold. |
-| [`AiPlayerbot.AhMarketBudgetUs`](#aiplayerbotahmarketbudgetus) | `2000` | Microsecond time budget ceiling for one buyer page scan. |
+| [`AiPlayerbot.AhMarketEnabled`](#aiplayerbotahmarketenabled) | `1` | Lets free bots post their surplus on the Auction House. |
+| [`AiPlayerbot.AhMarketInterval`](#aiplayerbotahmarketinterval) | `120` | Seconds between seller passes. |
+| [`AiPlayerbot.AhMarketBatchSize`](#aiplayerbotahmarketbatchsize) | `1` | Sellers visited per pass (1..5). |
+| [`AiPlayerbot.AhMarketBuyer`](#aiplayerbotahmarketbuyer) | `1` | Free bots standing at an auctioneer buy upgrades with their own gold. |
+| [`AiPlayerbot.AhMarketChanceBuy`](#aiplayerbotahmarketchancebuy) | `10` | Percentage chance per pass that the buyer scan runs. |
+| [`AiPlayerbot.AhMarketBudgetUs`](#aiplayerbotahmarketbudgetus) | `2000` | Microsecond time budget for one buyer page scan. |
 | [`AiPlayerbot.AhMarketMaxOperations`](#aiplayerbotahmarketmaxoperations) | `32` | Maximum item probes in one buyer page scan. |
-| [`AiPlayerbot.AhMarketChanceBuy`](#aiplayerbotahmarketchancebuy) | `10` | Percentage chance per seller pass to run a buyer page scan. |
-| [`AiPlayerbot.AhMarketBuyValue`](#aiplayerbotahmarketbuyvalue) | `80` | Required perceived value percentage before a bot purchases an auction. |
-| [`AiPlayerbot.AhMarketMaxSpendPerBot`](#aiplayerbotahmarketmaxspendperbot) | `0` | Maximum copper for a single organic buyer purchase (0 = no cap). |
-| [`AiPlayerbot.AhMarketVariance`](#aiplayerbotahmarketvariance) | `10` | Percentage price variance applied to organic buyer baseline valuations. |
-| [`AiPlayerbot.AhBot.Enabled`](#aiplayerbotahbotenabled) | `0` | Master toggle for the offline AHBot service (stocks houses toward Min/Max targets). |
-| [`AiPlayerbot.AhBot.MinutesBetweenSellCycle`](#aiplayerbotahbotminutesbetweensellcycle) | `1` | Minutes between AHBot sell cycles (`N` or `min:max`). |
-| [`AiPlayerbot.AhBot.MinutesBetweenBuyCycle`](#aiplayerbotahbotminutesbetweenbuycycle) | `1` | Minutes between AHBot buy cycles (`N` or `min:max`). |
-| [`AiPlayerbot.AhBot.ItemsPerCycle`](#aiplayerbotahbotitemspercycle) | `150` | Maximum new listings added per enabled auction house in one sell cycle. |
-| [`AiPlayerbot.AhBot.ListingExpireTimeInSecondsMin` / `Max`](#aiplayerbotahbotlistingexpiretimeinsecondsmin--max) | `900` / `86400` | Duration range in seconds for AHBot listings (bounds `900..172800`). |
-| [`AiPlayerbot.AhBot.Alliance.MinItems` / `MaxItems`](#aiplayerbotahbotallianceminitems--maxitems) | `3000` / `3000` | Minimum and maximum listing targets for the Alliance auction house (`0` disables). |
-| [`AiPlayerbot.AhBot.Horde.MinItems` / `MaxItems`](#aiplayerbotahhordeminitems--maxitems) | `3000` / `3000` | Minimum and maximum listing targets for the Horde auction house (`0` disables). |
-| [`AiPlayerbot.AhBot.Neutral.MinItems` / `MaxItems`](#aiplayerbotahbotneutralminitems--maxitems) | `3000` / `3000` | Minimum and maximum listing targets for the Neutral auction house (`0` disables). |
-| [`AiPlayerbot.AhBot.Buyer.Enabled`](#aiplayerbotahbotbuyerenabled) | `0` | Enables the AHBot buyer to bid on and buy out non-AHBot auctions. |
-| [`AiPlayerbot.AhBot.Buyer.BuyCandidatesPerBuyCycle`](#aiplayerbotahbotbuyerbuycandidatesperbuycycle) | `1` | Candidate auctions evaluated per enabled house each buy cycle (`N` or `min:max`). |
-| [`AiPlayerbot.AhBot.Buyer.AlwaysBidMaxCalculatedPrice`](#aiplayerbotahbotbuyeralwaysbidmaxcalculatedprice) | `0` | Bids the full calculated fair value instead of the minimum next bid. |
-| [`AiPlayerbot.AhBot.Buyer.PreventOverpayingForVendorItems`](#aiplayerbotahbotbuyerpreventoverpayingforvendoritems) | `1` | Prevents the AHBot buyer from paying above vendor sell price on vendor items. |
-| [`AiPlayerbot.AhBot.Buyer.BidAgainstPlayers`](#aiplayerbotahbotbuyerbidagainstplayers) | `0` | Allows the AHBot buyer to outbid auctions that already have a bid. |
-| [`AiPlayerbot.AhBot.RespectContentPhase`](#aiplayerbotahbotrespectcontentphase) | `1` | Hides items whose only sources, recipes, or reagents belong to locked raids or content phases. |
-| [`AiPlayerbot.AhBot.TickBudgetUs` / `MaxListingsPerTick`](#aiplayerbotahbottickbudgetus--maxlistingspertick) | `2000` / `10` | Per-tick microsecond budget and operation cap for AHBot sell/buy/cleanup work. |
-| [`AiPlayerbot.AuctionPriceRefreshInterval`](#aiplayerbotauctionpricerefreshinterval) | `60` (built in; the key is not in the template — add it to `aiplayerbot.conf` to change it) | Seconds between market price evaluation sweeps. |
-| [`AiPlayerbot.AhSellBlacklist`](#aiplayerbotahsellblacklist) | `18256` | Item ids bots never post to the auction house. |
-| [`AiPlayerbot.VendorBatchMinCount` / `VendorBatchMinBagSpace`](#aiplayerbotvendorbatchmincount--vendorbatchminbagspace) | `8` / `60` | Inventory thresholds that trigger vendor selling trips for level 5+ bots. |
-| [`AiPlayerbot.LowLevelVendorBatchMinCount` / `LowLevelVendorBatchMinBagSpace`](#aiplayerbotlowlevelvendorbatchmincount--lowlevelvendorbatchminbagspace) | `3` / `25` | Inventory thresholds that trigger vendor selling trips for sub-level 5 bots. |
-| [`AiPlayerbot.LowLevelVendorMaxDistance`](#aiplayerbotlowlevelvendormaxdistance) | `600` | Maximum yard radius sub-level 5 bots travel to reach camp vendors. |
-| [`AiPlayerbot.BotLootRateUncommon` / `BotLootRateRare`](#aiplayerbotbotlootrateuncommon--botlootraterare) | `1.0` / `1.0` (both built in; the keys are not in the template — add them to `aiplayerbot.conf` to change them) | Multipliers boosting green and blue item drop rates for pool bots. |
-| [`AiPlayerbot.MountBreakEvenFactor`](#aiplayerbotmountbreakevenfactor) | `1.5` | Safety factor applied to distance calculations before bots mount up. |
+| [`AiPlayerbot.AhMarketMaxSpendPerBot`](#aiplayerbotahmarketmaxspendperbot) | `0` | Maximum copper for one buyer purchase (0 = no cap). |
+| [`AiPlayerbot.AuctionPriceRefreshInterval`](#aiplayerbotauctionpricerefreshinterval) | `60` | Read but unused by the Forever build (see below). |
+| [`AiPlayerbot.AhSellBlacklist`](#aiplayerbotahsellblacklist) | `18256` | Item ids bots never post to the Auction House. |
+| [`AiPlayerbot.VendorBatchMinCount` / `VendorBatchMinBagSpace`](#aiplayerbotvendorbatchmincount--vendorbatchminbagspace) | `8` / `60` | Vendor-trip thresholds for level 5+ bots. |
+| [`AiPlayerbot.LowLevelVendorBatchMinCount` / `LowLevelVendorBatchMinBagSpace`](#aiplayerbotlowlevelvendorbatchmincount--lowlevelvendorbatchminbagspace) | `3` / `25` | Vendor-trip thresholds for bots below level 5. |
+| [`AiPlayerbot.LowLevelVendorMaxDistance`](#aiplayerbotlowlevelvendormaxdistance) | `600` | Maximum yard radius below level 5 bots travel to a vendor. |
+| [`AiPlayerbot.MountBreakEvenFactor`](#aiplayerbotmountbreakevenfactor) | `1.5` | Safety factor on the distance before a bot mounts up. |
 | [`AiPlayerbot.PoolGearTopUpOnLevel`](#aiplayerbotpoolgeartopuponlevel) | `0` | Opt-in: fill a pool bot's empty or outdated gear slots when it levels up. |
-| [`AiPlayerbot.PoolMoneyTopUp`](#aiplayerbotpoolmoneytopup) | `0` | Opt-in: top a broke pool bot's purse up to its next trainer visit when it levels up. |
+| [`AiPlayerbot.AhBot.Enabled`](#aiplayerbotahbotenabled) | `1` | The standalone offline auction-house seller stocks the houses on its own. |
+| [`AiPlayerbot.AhBot.Buyer.Enabled`](#aiplayerbotahbotbuyerenabled) | `0` | The seller buys players' listings out at TB's fair price. |
+| [`AiPlayerbot.AhBot.MinutesBetweenBuyCycle`](#aiplayerbotahbotminutesbetweenbuycycle) | `1` | Minutes between buyer scans (TB "a-b" range). |
+| [`AiPlayerbot.AhBot.Buyer.IncludeBotListings`](#aiplayerbotahbotbuyerincludebotlistings) | `0` | Also buy pool bots' listings (off: players only). |
 
 ## Settings
 
 ### `AiPlayerbot.AhMarketEnabled`
-Enables the autonomous Auction House market service for free pool bots.
+Lets free bots post their surplus on the Auction House.
 **Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Also needs `TortoiseBots.World.Auction = 1`. When both are on, free masterless bots with loot their own sell rules accept walk to a faction auctioneer in their zone (500 yd at most) and post it; bots already standing at an auctioneer post at once. Listings go through the core's auction handlers, so deposits and throttles are the core's.
+Also needs [`TortoiseBots.World.Auction = 1`](../configuration.md#forevercore-module-keys-tortoisebotsconf). When both are on, free bots whose bags hold sellable stock walk to a faction auctioneer within 500 yards in their own zone and post it; a bot already standing at an auctioneer posts at once. Listings go through the core's auction handlers, so deposits and throttles are the core's.
 
-This system requires `AiPlayerbot.RandomBotAutologin = 1`. Failed auction attempts are rate-limited per bot to prevent spam.
+The bots must be online, which means the pool has characters and a target; see [Managing & Resetting the Bot Pool](../bot-pool.md) for `TortoiseBots.Pool.Enable` and `TortoiseBots.Pool.TargetOnline`. A failed attempt is retried no sooner than the next interval.
 
 </details>
 
 ### `AiPlayerbot.AhMarketInterval`
-Interval in seconds between seller passes.
+Seconds between seller passes.
 **Default:** `120` · **Values:** seconds (5..3600) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Defines how frequently the seller loop runs its posting pass for eligible bots.
+The seller loop and the buyer roll run on this interval. A seller that is still walking keeps its own 45-second walk timeout.
 
 </details>
 
 ### `AiPlayerbot.AhMarketBatchSize`
-Maximum sellers visited per seller tick.
-**Default:** `1` · **Values:** integers (effective 1..5; 0 is treated as 1) · **Restart:** needed
+Sellers visited per seller pass.
+**Default:** `1` · **Values:** integers (1..5) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Caps the number of eligible seller bots visited per seller tick (0 is treated as 1 and values above 5 are capped at 5). A visited bot posts every item its own seller rules accept, either at the auctioneer it already stands next to or after walking to a faction auctioneer within 500 yd in its zone; it never teleports and never creates an item.
+Caps how many eligible bots one pass considers. The rotation starts past the block it just handled, so the same bot is not always picked first. A visited bot posts every item its own sell rules accept.
 
 </details>
 
@@ -99,252 +84,117 @@ Free bots standing at a faction auctioneer buy upgrades there with their own gol
 <details>
 <summary>How it works in detail</summary>
 
-Simulates demand by having bots buy sensibly priced auctions. When a purchase happens, the buyout is placed through native auction handling.
+The buyer never walks or teleports: only a free, idle, ungrouped bot already within interact range of a faction auctioneer is considered. It pages the house, keeps uncommon-or-better weapons and armour it can use, skips its own and its account's listings, and buys only what its own item-usage value calls an upgrade. The price ceiling is three times the item's unit value (or four times the vendor buy price, ten times the sell price, when no unit value is known), and the bot's purse bounds it. Purchases go through the native buyout.
 
-Purchases are organic: only a free bot already standing at a faction auctioneer buys, and only with its own gold. A page scan considers weapons and armour it can use, of uncommon quality or better, that its own item-usage value calls an upgrade; own and same-account listings are never bought. The `ah bid` price ceiling and the bot's purse bound the price.
+</details>
+
+### `AiPlayerbot.AhMarketChanceBuy`
+Percentage chance per market pass that the buyer scan runs.
+**Default:** `10` · **Values:** percentage (0..100; values above 100 are treated as 100) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+One roll per pass when `AiPlayerbot.AhMarketBuyer` is on. `100` scans on every pass; `0` never buys.
 
 </details>
 
 ### `AiPlayerbot.AhMarketBudgetUs`
-Microsecond execution budget allocated for one buyer page scan.
+Microsecond time budget for one buyer page scan.
 **Default:** `2000` · **Values:** microseconds (100..20000) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Caps the CPU time spent on one page of the organic buyer scan (one market pass). The scan stops probing items when this budget is reached, so a pass cannot stretch the world tick.
+The scan stops probing items when this budget is reached, so a pass cannot stretch the world tick.
 
 </details>
 
 ### `AiPlayerbot.AhMarketMaxOperations`
-Maximum number of item probes in one buyer page scan.
+Maximum item probes in one buyer page scan.
 **Default:** `32` · **Values:** operations (1..256) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Places a hard ceiling on the item-usage probes one page scan may make, even if time remains within `AhMarketBudgetUs`. The scan also never asks more than eight items per page.
-
-</details>
-
-### `AiPlayerbot.AhMarketChanceBuy`
-Percentage chance per seller pass that the organic buyer runs a house page scan.
-**Default:** `10` · **Values:** percentage (0..100) · **Restart:** needed
-
-<details>
-<summary>How it works in detail</summary>
-
-Controls how likely the organic market service is to run its buyer scan on a seller pass when `AiPlayerbot.AhMarketBuyer` is on. `100` scans on every pass; `0` never buys.
-
-</details>
-
-### `AiPlayerbot.AhMarketBuyValue`
-Perceived value percentage required before a bot commits to buying an auction.
-**Default:** `80` · **Values:** percentage (0..200; values above 200 are clamped to 200; `0` = never buys) · **Restart:** needed
-
-<details>
-<summary>How it works in detail</summary>
-
-A higher threshold makes the buyer more discerning, requiring listings to be priced favorably relative to fair unit value and the market median.
+A hard ceiling even when time remains within `AhMarketBudgetUs`. The scan also never probes more than eight items per page.
 
 </details>
 
 ### `AiPlayerbot.AhMarketMaxSpendPerBot`
-Maximum copper amount for a single organic buyer purchase.
+Maximum copper amount for one buyer purchase.
 **Default:** `0` · **Values:** copper amount (0 = no cap) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-A scan candidate whose cheapest non-own listing is above this price is skipped; it does not track cumulative spend.
+A candidate whose cheapest listing is above this price is skipped. It does not track cumulative spend.
 
 </details>
-
-### `AiPlayerbot.AhMarketVariance`
-Percentage price variance applied to organic buyer baseline market valuations.
-**Default:** `10` · **Values:** percentage (0..100) · **Restart:** needed
-
-<details>
-<summary>How it works in detail</summary>
-
-Introduces randomized price fluctuations above and below baseline item valuations when the organic buyer estimates fair value.
-
-</details>
-
-### `AiPlayerbot.AhBot.Enabled`
-Master switch for the offline AHBot stock and buyer service.
-**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed (or `.bot ah reload` for pool/pricing/targets)
-
-<details>
-<summary>How it works in detail</summary>
-
-When enabled, the service maintains dedicated offline seller characters, removes any leftover legacy owner-0 listings, removes its own unbid listings just before core expiry so no expired mail accumulates, and stocks each enabled auction house toward its configured minimum/maximum item counts.
-
-- **Seller account:** created on first enable as `AiPlayerbot.AhBot.AccountName` (default `TBAHBOT`) with `AiPlayerbot.AhBot.SellersPerFaction` characters per faction. Its password is random on every start, its characters never log in, and every bot system (pool reset, cleanup, hire, alts, guilds, LFT, battlegrounds) ignores it. If the account or a seller is deleted, it is recreated within `AiPlayerbot.AhBot.SellerRepairIntervalSeconds`. Sale money that reaches the sellers by mail is deleted (a gold sink).
-- **What gets listed:** every obtainable, tradeable item (never grey, Bind on Pickup, quest-bound, conjured, unreleased or sold by a vendor without a stock limit), picked by the `AiPlayerbot.AhBot.ListProportion.*` weights. The default weights give roughly 40% trade goods, 20% consumables, 13% armour, 8% weapons and 5% recipes, with few epics.
-- **Prices:** vendor value times category and quality multipliers, calibrated to what bots on a live realm ask, with random variation and never below the vendor sell price.
-- **Shared auction house:** with `AllowTwoSide.Interaction.Auction = 1` every auctioneer opens the neutral house, so only the neutral target applies.
-- **PvP realms:** the seller account holds characters of both factions. On a PvP realm with `AllowTwoSide.Accounts = 0` the core refuses the second faction and the service stays off (logged once).
-
-</details>
-
-### `AiPlayerbot.AhBot.MinutesBetweenSellCycle`
-Minutes to wait between AHBot sell cycles.
-**Default:** `1` · **Values:** minutes (`N` or `min:max`, clamped to `1..1440`) · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.MinutesBetweenBuyCycle`
-Minutes to wait between AHBot buy cycles.
-**Default:** `1` · **Values:** minutes (`N` or `min:max`, clamped to `1..1440`) · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.ItemsPerCycle`
-Maximum number of new listings posted per enabled auction house in one sell cycle.
-**Default:** `150` · **Values:** non-negative integer · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.ListingExpireTimeInSecondsMin` / `Max`
-Random duration range in seconds for newly posted AHBot listings.
-**Default:** `900` / `86400` · **Values:** seconds (`900..172800`) · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.Alliance.MinItems` / `MaxItems`
-Listing count thresholds for the Alliance auction house (house `1`).
-**Default:** `3000` / `3000` · **Values:** integers (`MaxItems = 0` disables stocking that house) · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.Horde.MinItems` / `MaxItems`
-Listing count thresholds for the Horde auction house (house `6`).
-**Default:** `3000` / `3000` · **Values:** integers (`MaxItems = 0` disables stocking that house) · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.Neutral.MinItems` / `MaxItems`
-Listing count thresholds for the Neutral auction house (house `7`, also used alone when cross-faction AH is enabled).
-**Default:** `3000` / `3000` · **Values:** integers (`MaxItems = 0` disables stocking that house) · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.Buyer.Enabled`
-Enables the AHBot buyer to evaluate and bid on or buy out non-AHBot listings.
-**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** `.bot ah reload`
-
-<details>
-<summary>How it works in detail</summary>
-
-Requires `AiPlayerbot.AhBot.Enabled = 1`. Evaluates auctions not owned by AHBot sellers using the configured fair-value pricing and places bids or buyouts through the core auction and mail paths.
-
-</details>
-
-### `AiPlayerbot.AhBot.Buyer.BuyCandidatesPerBuyCycle`
-Number of candidate auctions evaluated per enabled house each buy cycle.
-**Default:** `1` · **Values:** count (`N` or `min:max`, clamped to `1..1000`) · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.Buyer.AlwaysBidMaxCalculatedPrice`
-Bids the buyer's full calculated fair value instead of the minimum next bid increment.
-**Default:** `0` · **Values:** `0` minimum bid, `1` full fair value · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.Buyer.PreventOverpayingForVendorItems`
-Prevents the AHBot buyer from bidding or buying out non-trade-good vendor items above their vendor sell price.
-**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.Buyer.BidAgainstPlayers`
-Allows the AHBot buyer to outbid auctions that already have an active bid.
-**Default:** `0` · **Values:** `0` unbid only, `1` may outbid existing bids · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.RespectContentPhase`
-Hides items from the AHBot listing pool until their raid, seasonal event, recipe, or crafting reagents unlock in the realm's current content phase.
-**Default:** `1` · **Values:** `1` respect realm content phase, `0` list everything regardless of phase · **Restart:** `.bot ah reload`
-
-### `AiPlayerbot.AhBot.TickBudgetUs` / `MaxListingsPerTick`
-Per-tick microsecond time budget and maximum listing/buyer/cleanup operations processed on one world tick.
-**Default:** `2000` / `10` · **Values:** microseconds (`100..50000`) / operations (`1..150`) · **Restart:** `.bot ah reload`
 
 ### `AiPlayerbot.AuctionPriceRefreshInterval`
-Interval in seconds between background auction price and market valuation updates.
-**Default:** `60` (built in; the key is not in the template — add it to `aiplayerbot.conf` to change it) · **Values:** seconds (5..3600) · **Restart:** needed
+Read into the settings object but no Forever build code uses it, so changing it does nothing.
+**Default:** `60` · **Values:** seconds (5..3600) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Controls how frequently the auction price mirror reloads active listings used for market price averages and item valuations.
+The price-mirror refresh that reads this value lives in `runtime/PlayerbotRuntimeFacade.cpp`, which the Forever build does not compile.
 
 </details>
 
 ### `AiPlayerbot.AhSellBlacklist`
-Item ids bots never post to the auction house.
+Item ids bots never post to the Auction House.
 **Default:** `18256` (Imbued Vial) · **Values:** comma-separated item ids · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Bots also never post items any vendor sells without a stock limit, even if other vendors limit the same item: any player can buy those at the vendor buy price, so no auction listing can be fair. Vendor-buy-to-flip uses the same rule, refusing the item whenever the visited vendor's own stock is unlimited. The blacklist covers anything else odd the owner finds and also blocks synthetic market supply.
+Bots also never post items any vendor sells without a stock limit: any player can buy those at the vendor price, so no auction listing can be fair. Vendor-buy-to-flip uses the same rule.
 
 </details>
 
 ### `AiPlayerbot.VendorBatchMinCount` / `VendorBatchMinBagSpace`
-Inventory thresholds that trigger vendor selling trips for bots at level 5 or higher.
-**Default:** `8` / `60` · **Values:** item count (no upper bound) / bag-space percent · **Restart:** needed
+Vendor-trip thresholds for bots at level 5 or higher.
+**Default:** `8` / `60` · **Values:** item count / bag-space percent · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Bots at level 5 or higher travel to merchant NPCs to sell unwanted items once their inventory holds at least `VendorBatchMinCount` vendor-usable items and total bag capacity is at least `VendorBatchMinBagSpace` percent full.
-
-Bots also initiate vendor trips early if selling their inventory would cover the gold required for their next trainable class ability rank.
+A bot travels to a vendor once its vendor-usable stock reaches the item count and its bags are at least the given percent full. It also heads to a vendor early when selling would cover the gold for its next trainable class ability rank.
 
 </details>
 
 ### `AiPlayerbot.LowLevelVendorBatchMinCount` / `LowLevelVendorBatchMinBagSpace`
-Inventory thresholds that trigger vendor selling trips for beginner bots below level 5.
-**Default:** `3` / `25` · **Values:** item count (no upper bound) / bag-space percent · **Restart:** needed
+Vendor-trip thresholds for bots below level 5.
+**Default:** `3` / `25` · **Values:** item count / bag-space percent · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Beginner bots carry small starter bags and collect only a few grey items before running out of space.
-
-These lowered thresholds ensure low-level characters sell their loot and afford early class spells instead of hoarding items indefinitely.
+Beginner bots carry small starter bags, so the lower pair lets them sell their first loot and afford early spells.
 
 </details>
 
 ### `AiPlayerbot.LowLevelVendorMaxDistance`
-Maximum yard distance sub-level 5 bots may travel to reach a vendor.
-**Default:** `600` · **Values:** yards (`0` disables beginner vendor trips) · **Restart:** needed
+Maximum yard distance below level 5 bots may travel to a vendor.
+**Default:** `600` · **Values:** yards (`0` disables the beginner radius) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-General roleplay travel is restricted below level 5 to prevent fragile characters from wandering into higher-level hostile creatures. Setting this to `0` disables beginner vendor trips.
-
-This exception allows low-level bots to navigate to local vendors within their immediate starting camp, capped to this yard radius and restricted to starter area level bands.
-
-</details>
-
-### `AiPlayerbot.BotLootRateUncommon` / `BotLootRateRare`
-Drop rate multipliers for green (uncommon) and blue (rare) items dropped for pool bots.
-**Default:** `1.0` / `1.0` (both built in; the keys are not in the template — add them to `aiplayerbot.conf` to change them) · **Values:** float multiplier (1.0..N) · **Restart:** needed
-
-<details>
-<summary>How it works in detail</summary>
-
-Provides an optional loot boost for random pool bots to stimulate their equipment progression and supply the Auction House.
-
-When a random pool bot kills a creature, uncommon and rare loot table entries roll an extra check scaled by this factor:
-
-- Only the bot's own personal loot from its own kill. Quest items, quest starters, and unique items the bot already holds at `max_count` are skipped. Other qualities are untouched.
-- When `bot_events.csv` logging is enabled, boost events are logged there as `BotLootBonus` rows.
-- Real players and characters that are not random pool bots always use standard core drop rates.
-
-A value of `1.0` disables the boost.
-
-**Tip for a fresh realm where everyone starts at level 1:** bots mostly grind, so a value of `5` to `10` for both gives them some gear while they level and keeps the Auction House stocked. Pair it with the default bot experience rate ([`AiPlayerbot.XPRate`](world-population.md#aiplayerbotxprate), `3`) so they keep pace with players.
+General travel below level 5 is restricted to keep fragile characters near their starting camp. This radius is the vendor exception: a vendor farther than this is not chosen.
 
 </details>
 
 ### `AiPlayerbot.MountBreakEvenFactor`
-Safety multiplier applied to the break-even distance before bots mount up for travel.
-**Default:** `1.5` · **Values:** float multiplier · **Restart:** needed
+Safety factor applied to the break-even distance before bots mount up.
+**Default:** `1.5` · **Values:** float multiplier (`0` = mount for any trip) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Bots compare the remaining travel distance against the break-even distance for their best usable mount here, scaled by this factor.
-
-This multiplier adds a safety buffer to the calculated break-even distance. With the default factor of `1.5`, bots mount up when travel exceeds approximately 350 yards on a turtle mount (9% speed), 50 yards on a standard mount (60% speed), and 30 yards on an epic mount (100% speed).
-
-Setting this to `0` removes the distance threshold, causing bots to mount for any movement.
+A bot compares the remaining travel distance with the break-even distance for its best usable mount: run speed times cast time divided by the speed bonus, times this factor. With `1.5` that is roughly 350 yards on a 9% mount, 50 yards on a 60% mount and 30 yards on a 100% mount.
 
 </details>
 
@@ -355,35 +205,88 @@ Fills empty and clearly outdated equipment slots when a masterless pool bot reac
 <details>
 <summary>How it works in detail</summary>
 
-With the key on, a pool bot at level 5 or higher gets its empty equipment slots, and grey/white items 6 or more item levels below its level, filled with level- and spec-appropriate gear from the same selection the fresh-bot seed uses. Green or better gear is never replaced; the shirt and tabard slots are left alone. The top-up runs once per level (after a restart, once at the current level) and only out of combat. Hired, guild-claimed and player-grouped bots are never touched.
+A pool bot at level 5 or higher gets its empty slots, and grey or white items six or more item levels below its level, filled from the gear generator the fresh seed uses. Green or better gear is never replaced; the shirt and tabard slots are left alone. The check runs once per level (after a restart, once at the current level) and only out of combat. Hired and guild-claimed bots are never touched.
 
 </details>
 
-### `AiPlayerbot.PoolMoneyTopUp`
-Tops a broke masterless pool bot's purse up to what its next class-trainer visit costs when it levels up.
-**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
+### `AiPlayerbot.AhBot.Enabled`
+The offline auction-house seller stocks the neutral, alliance and horde houses on its own.
+**Default:** `1` on ForeverCore (the Turtle build keeps `0`) · **Values:** `0` off, `1` on · **Restart:** no (`.tb ahbot reload`)
 
 <details>
 <summary>How it works in detail</summary>
 
-With the key on, a pool bot that reaches a new level holding less than its next trainer visit costs (every trainable class rank plus the repair, ammo, auction-house and guild reserves the trainer trip keeps aside) is topped up to that amount, capped at 1 gold per bot level. A bot that already has the money gets nothing, and the top-up runs once per level. Hired, guild-claimed and player-grouped bots are never paid. Each top-up writes a `PoolMoneyTopUp` row to `bot_events.csv`.
+A dedicated seller account (`AiPlayerbot.AhBot.AccountName`, default `TBAHBOT`) is created on the first run with a random password that is never stored or logged; `AiPlayerbot.AhBot.SellersPerFaction` characters per faction are created on it. They never log in: they exist so a listing shows a seller name and the core has a mailbox for a sale. The characters are recorded in `tortoise_bots_ahbot_seller` (`forever/sql/characters/2026_11_26_00_tb_ahbot_seller.sql`, applied like the other module tables; without it the seller still works from the account's own character rows, but the dashboard cannot list the sellers).
+
+Every `AiPlayerbot.AhBot.MinutesBetweenSellCycle` it tops each house up to `AiPlayerbot.AhBot.<Alliance|Horde|Neutral>.MinItems` (300 per house on ForeverCore, because an average client browses a few hundred listings; the Turtle build keeps 3000) and at most `AiPlayerbot.AhBot.<Faction>.MaxItems`, with at most `.ItemsPerCycle` new listings per cycle, choosing items and prices with TB's rules: `ListedItemLevel*`, `EquipLevel*`, `ListProportions`, `PriceMultiplier.*`, `PriceMinimumCenterBase.*`, `ListingExpireTimeInSecondsMin/Max` and the rest of the `AiPlayerbot.AhBot.*` keys in [config-keys.md](../../server/config-keys.md). Unsold listings are removed about a minute before they expire, so the seller mailbox only receives sale notices, which it purges; a listing a player or bot buys lands in that buyer's mailbox as usual.
+
+The organic bot market (`AiPlayerbot.AhMarketEnabled`) keeps running beside it. The seller adds at most three copies of one item per house, and only one when another listing of that item already stands there; its unit price is capped at five times the cheapest foreign unit price and never goes below the item's vendor sell price, so it fills gaps instead of flooding a page. The neutral (1), alliance (2) and horde (6) houses are stocked, the same houses the core's own AHBot fills; with `AllowTwoSide.Interaction.Auction = 1` only the neutral house is used. The goblin houses (7) are not stocked.
+
+The core's own AuctionHouseBot is refused: while `AuctionHouseBot.Seller.Enabled` or `AuctionHouseBot.Buyer.Enabled` is on, the module's seller logs one error and does nothing. `.tb ahbot status|reload|empty|update` reads, reloads, empties or forces it.
+
+The buyer below (`AiPlayerbot.AhBot.Buyer.Enabled`) is part of the same service and uses the same seller characters.
 
 </details>
 
-## Removed settings
+### `AiPlayerbot.AhBot.Buyer.Enabled`
+The seller's characters buy players' auction listings out at TB's fair price.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** no (`.tb ahbot reload`)
 
-The legacy synthetic AH supply settings and the `ahbot_items` override table have been removed. Existing `aiplayerbot.conf` files containing these keys still load cleanly (unknown keys are ignored).
+<details>
+<summary>How it works in detail</summary>
 
-| Removed setting | Replacement |
-| :--- | :--- |
-| `AiPlayerbot.AhMarketSyntheticSupply` | `AiPlayerbot.AhBot.Enabled` (offline AHBot stock service, default `0`) |
-| `AiPlayerbot.AhMarketChanceSell` | `AiPlayerbot.AhBot.MinutesBetweenSellCycle` + `AiPlayerbot.AhBot.ItemsPerCycle` + `AiPlayerbot.AhBot.<House>.MinItems`/`MaxItems` |
-| `AiPlayerbot.AhMarketMaxQuality` | `AiPlayerbot.AhBot.ListProportion.Category*.Quality*` (set quality weights to `0` to exclude) |
-| `AiPlayerbot.AhMarketMaxLevel` | `AiPlayerbot.AhBot.EquipItemUseOrEquipLevelRestrict.*` |
-| `AiPlayerbot.AhMarketDynamicLevel` | None (replaced by fixed level/item-level filter config) |
-| `AiPlayerbot.AhMarketLevelRefresh` | None (dynamic level sampler removed) |
-| `AiPlayerbot.AhMarketBidMin` | `AiPlayerbot.AhBot.BidVariationLowReducePercent` |
-| `AiPlayerbot.AhMarketBidMax` | `AiPlayerbot.AhBot.BidVariationHighReducePercent` |
-| `AiPlayerbot.AhMarketTimeMin` | `AiPlayerbot.AhBot.ListingExpireTimeInSecondsMin` (seconds, default `900`) |
-| `AiPlayerbot.AhMarketTimeMax` | `AiPlayerbot.AhBot.ListingExpireTimeInSecondsMax` (seconds, default `86400`) |
-| `ahbot_items` table & `.bot ah item` / `rebuild` | `AiPlayerbot.AhBot.CompleteItemValueOverride.*`, `Disabled*`, `.bot ah reload` / `empty` / `update` |
+Every [`AiPlayerbot.AhBot.MinutesBetweenBuyCycle`](#aiplayerbotahbotminutesbetweenbuycycle) each house is scanned for listings it may take, and up to [`Buyer.BuyCandidatesPerBuyCycle`](#aiplayerbotahbotbuyerbuycandidatesperbuycycle) of them are looked at under the same per-tick op cap and time budget as the seller (`.tb ahbot status` shows `Bought=`, `SkippedBid=`, `SkippedPrice=` and `Spent=`). The scan is a step of that budget, not a pass over the house: it checks the tick budget before every unit of work and resumes where it stopped on the next tick, so a large house cannot hold the world thread. A house's id index is rebuilt the same way, a chunk of ids per tick, and resumes from the last id it copied instead of copying the whole house at once. It stops on the first listing it did not examine, so a listing after an overpriced one is reached by the next cycle, and each sweep starts at a different position, so the listings after the start are reached first.
+
+A listing qualifies when a player owns it, it is older than [`Buyer.MinListingAgeSeconds`](#aiplayerbotahbotbuyerminlistingageseconds), it has a buyout, it is still running, and no seller character owns or bid on it. The owner's account has to be verified as a player (or as a pool account when [`Buyer.IncludeBotListings`](#aiplayerbotahbotbuyerincludebotlistings) is on); an owner whose account cannot be looked up is skipped, so extra gold cannot circulate back into the pool. The poster and, if there is one, the current bidder must be offline: their mail (the sale's gold, the refund of an outbid bid) is handed to an online player's mailbox the moment it is written, before the database has the sale, so their listing waits until they log off. One owner classification is made per account per scan, a few a tick at most, and an account whose lookup failed is not asked again for a minute.
+
+The price is TB's fair value for the item, [`Buyer.AcceptablePriceModifier`](#aiplayerbotahbotbuyeracceptablepricemodifier) applied; a posting whose whole price is above it is left alone. A commodity's whole price is its unit price times every item in the posting. With [`Buyer.PreventOverpayingForVendorItems`](#aiplayerbotahbotbuyerpreventoverpayingforvendoritems) on (the default), an item any vendor stocks is never bought above what a vendor pays for the whole posting (the item's sell price times every item in it); trade goods are exempt because their vendor price is meaningless as a market value.
+
+**Buyouts only, for now:** a listing the rule would bid on instead is counted in `SkippedBid=` and left untouched, so no player is outbid by the seller. `Buyer.AlwaysBidMaxCalculatedPrice` keeps its TB place in the rule but changes nothing while bids are not placed; `Buyer.BidAgainstPlayers` is not read at all yet.
+
+A buyout follows the core's own auction-house bot: the previous bidder (if any) is mailed his money back, the poster gets the sold mail with the gold minus the house cut, and the auction delete is the transaction's last statement. Before any money moves, the listing is written to a small buyout journal in the characters database (the module creates it, like the seller registry); while that table cannot be read the buyer takes no listing at all.
+
+A lost database connection makes the core retry one statement on a new connection, which can commit a single statement of a transaction on its own, so a payout mail can land while the delete of its auction rolls back. The journal makes that recoverable: the buyer reads back the auction row and both payout mails, and the listing is counted as bought only when the row is gone and both mails are there. A missing mail is sent again (the mail carries the auction id in its subject, so it can never be confused with another sale) and checked on the next tick. A row still there is put back unchanged only when neither mail exists, because then nobody was paid; once a mail landed the sale is finished instead - the row is deleted and the missing mail sent - because undoing it would pay the same sale twice. Both payout mails are written with the configured mail delivery delay, so a player cannot claim one before the buyer has read the proof and sent the other. The bought item leaves the world through the core's item deletion only once the sale is confirmed, and a restart finishes the journal rows a previous run left behind before any new buyout, a window of rows per pass and resuming where the last pass stopped; a payout whose character was deleted can never be mailed, so that sale is finished without it and the log says so. The gold paid is conjured, exactly as the core's own buyer does it; it is not taken from any character's purse. If a read cannot answer, the buyer starts no new buyout, logs why, holds the settlement and retries every 30 s until the database answers; a settlement is never given up. The checks, the repaired mails and the item cleanup run inside the same per-tick time budget as the scan (at most four checks a tick), so a slow characters database cannot hold the world thread past it.
+
+`.tb ahbot reload` re-reads the keys; `Buyer.Enabled = 0` stops new purchases and leaves the queue empty.
+
+</details>
+
+### `AiPlayerbot.AhBot.MinutesBetweenBuyCycle`
+Minutes between buyer scans.
+**Default:** `1` · **Values:** `1` or a TB `"a-b"` range in minutes (1..1440) · **Restart:** no (`.tb ahbot reload`)
+
+### `AiPlayerbot.AhBot.Buyer.BuyCandidatesPerBuyCycle`
+How many listings one buyer cycle looks at.
+**Default:** `1` · **Values:** `1` or a TB `"a-b"` range, clamped 1..1000 · **Restart:** no
+
+### `AiPlayerbot.AhBot.Buyer.MinListingAgeSeconds`
+How old a listing must be before the buyer may take it.
+**Default:** `300` · **Values:** seconds, clamped 0..86400 · **Restart:** no
+
+### `AiPlayerbot.AhBot.Buyer.IncludeBotListings`
+Also buy the free pool bots' listings, TB parity.
+**Default:** `0` · **Values:** `0` players only, `1` pool bots too · **Restart:** no
+
+### `AiPlayerbot.AhBot.Buyer.PreventOverpayingForVendorItems`
+Never buy a vendored item above its vendor sell price.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no
+
+### `AiPlayerbot.AhBot.Buyer.AcceptablePriceModifier`
+Multiplier on the buyer's fair value.
+**Default:** `1.0` · **Values:** float, `0` = buy nothing · **Restart:** no (`.tb ahbot reload`)
+
+## Features and keys the Forever build does not use
+
+### `AiPlayerbot.PoolMoneyTopUp`
+**Not on ForeverCore yet.** The level-up money top-up for pool bots is not built.
+
+### `AiPlayerbot.BotLootRateUncommon` / `AiPlayerbot.BotLootRateRare`
+**Not on ForeverCore yet.** These keys are not in the Forever template. The extra green and blue roll only ever runs for a "random bot", and no bot is one in the Forever build, so both multipliers do nothing.
+
+### Unused economy keys
+
+`AiPlayerbot.AhMarketBuyValue` and `AiPlayerbot.AhMarketVariance` are read into the settings object and appear in the shipped template, but no code the Forever build compiles uses them: the organic buyer prices with the fixed three-times-unit-value ceiling above. Setting either changes nothing.
+
+`AiPlayerbot.AhBot.Buyer.BidAgainstPlayers` is not read by the Forever build while the buyer only buys out, and `AiPlayerbot.AhBot.Buyer.AlwaysBidMaxCalculatedPrice` only affects a bid, so neither changes anything yet.
+
+Legacy synthetic-supply keys (`AiPlayerbot.AhMarketSyntheticSupply`, `AhMarketChanceSell`, `AhMarketMaxQuality`, `AhMarketMaxLevel`, `AhMarketDynamicLevel`, `AhMarketLevelRefresh`, `AhMarketBidMin`, `AhMarketBidMax`, `AhMarketTimeMin`, `AhMarketTimeMax`) are not read by any build here; the config reader ignores unknown keys, so old lines load cleanly and do nothing.

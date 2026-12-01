@@ -16,6 +16,7 @@
 #pragma once
 
 #include "Define.h"
+#include "ObjectGuid.h"
 #include "host/cmd/TbCmdFeedsPure.h"
 
 #include <vector>
@@ -29,9 +30,16 @@ namespace cmd
 void LoadFeeds();
 // OnBeforeMapsUpdate, after the dash-runs cycle: the position clock.
 void UpdateFeeds(uint32 diff);
+// The `.bot commander view on|off` clock (AiPlayerbot.RemoteCommanderViewMs, 250..60000 ms): one TBM:VIEW frame per view-on binding,
+// at most kLinesPerTick lines per world tick, to the commander's own addon channel. Off while no binding has the feed on.
+void UpdateView(uint32 diff);
 // The dash-runs collector, before it sends its COMMANDERS datagram: fills the map layers of every binding that has a lead in the world.
 void FillFeeds(std::vector<::TortoiseBots::CommanderTelemetry::BindingInfo>& out);
 // Whether the feed is on (config, engine build) - the position clock's gate.
 bool FeedsActive();
+// The unit a TBM:VIEW id names on `anchor`'s map and instance (the way back from the id the frame emits): a Creature, Pet, Vehicle or Player
+// whose type and counter the id carries. The unit need not be near the anchor; the order's own judge still checks it. False for an id no unit
+// wears or no unit of `anchor`'s map wears it.
+bool ResolveWireUnit(ObjectGuid anchor, uint64_t id, ObjectGuid& out);
 }
 }

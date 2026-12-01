@@ -37,6 +37,7 @@ PLAYER_CMD = "forever/src/host/player/TbPlayerCmd.cpp"
 TRAVEL_MGR = "ai/playerbot/TravelMgr.cpp"
 TRAVEL_MGR_H = "ai/playerbot/TravelMgr.h"
 GUARD = "forever/src/slice/SliceMissingKeyGuard.h"
+CHOOSER = "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp"
 
 
 def read(rel):
@@ -126,6 +127,30 @@ def uncovered_stand_in_types(guard_text, context_text):
     return bad
 
 
+def null_dereferred_value_reads(text):
+    """`GetValue<T>(...)` results dashed straight into `->Get()`/`->Set()`: the R5 crash shape (#260).
+
+    `GetValue<T>` is `dynamic_cast<Value<T>*>(GetUntypedValue(name))`; a name the context does not hold gives null.
+    The stand-in covers the types the slice's sources read, but the call itself must never be dashed into a member
+    call: the pointer is named once and the read is null-tested. Returns [(line, call)]."""
+    code = chk.strip_comments(text)
+    out = []
+    for m in re.finditer(r'\bGetValue\s*<', code):
+        i, depth = m.end(), 1                      # inside the template argument list
+        while i < len(code) and depth:
+            depth += {"<": 1, ">": -1}.get(code[i], 0)
+            i += 1
+        if i >= len(code) or code[i] != "(":
+            continue
+        i, depth = i + 1, 1                        # the call's own parentheses
+        while i < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[i], 0)
+            i += 1
+        if re.match(r'\s*->', code[i:]):
+            out.append((code.count("\n", 0, m.start()) + 1, code[m.start():i].strip()))
+    return out
+
+
 # ---- bug 2: the owner gate -----------------------------------------------------------------------------------------------------------
 
 def is_owner_body(player_ai_text):
@@ -133,18 +158,13 @@ def is_owner_body(player_ai_text):
     return player_ai_text[start:player_ai_text.index("bool PlayerbotAI::CheckBotCommandAuth", start)]
 
 
-def check_owner_gate(player_ai, compat_f, player_cmd):
-    """Raises AssertionError unless the chat owner gate asks the Battle.net owner check and never compares game account ids."""
+def check_owner_gate(player_ai, player_cmd):
+    """Raises AssertionError unless the chat owner gate asks the host's Battle.net owner check and never compares game account ids."""
     code = chk.strip_comments(is_owner_body(player_ai))
-    if "BotOwnedBySenderCompat" not in code:
-        raise AssertionError("IsBotOwnerOrGm does not ask the Battle.net owner helper (BotOwnedBySenderCompat)")
+    if "player::CallerOwnsBotForChat" not in code.replace("TortoiseBots::", ""):
+        raise AssertionError("IsBotOwnerOrGm does not ask the host's Battle.net owner check (CallerOwnsBotForChat)")
     if re.search(r"AccountIdOfCharacterCompat\s*\(.*\)\s*==\s*senderAccount", code):
         raise AssertionError("IsBotOwnerOrGm compares game account ids again (the pre-fix owner gate)")
-    f_code = chk.strip_comments(compat_f)
-    if "player::CallerOwnsBotForChat" not in f_code.replace("TortoiseBots::", ""):
-        raise AssertionError("the ForeverCore helper does not call the host's Battle.net owner check")
-    if re.search(r"GetAccountId\s*\(\)\s*==|AccountIdOfCharacterCompat", f_code):
-        raise AssertionError("the ForeverCore owner helper compares game accounts")
     cmd = chk.strip_comments(player_cmd)
     m = re.search(r"bool CallerOwnsBotForChat\([^)]*\)\s*\{(.*?)\n\}", cmd, re.S)
     if not m:
@@ -190,6 +210,18 @@ class R5CrashFix(unittest.TestCase):
         # slice_registry_check.py lists them as "[stand-in lacks: ...]"; none may remain.
         self.assertEqual(uncovered_stand_in_types(read(GUARD), self.context), [], "unregistered values read as a type the missing-value stand-in lacks")
 
+    def test_the_chooser_never_dashes_a_value_read_into_a_null(self):
+        # #260: the accessor returns null for a name the context does not hold (the stand-in answers a covered type, but
+        # the call itself is a cast). No raw GetValue result in the travel chooser may go straight into ->Get()/->Set().
+        text = read(CHOOSER)
+        self.assertEqual(null_dereferred_value_reads(text), [],
+                         "ChooseTravelTargetAction.cpp dereferences a raw GetValue result without a null test")
+        # #260: the mount purpose reads `available mount vendors` through a named pointer that is tested; the empty list
+        # then skips the purpose (the branch's logged reason).
+        m = re.search(r'Value\s*<\s*std::vector\s*<\s*int32\s*>\s*>\s*\*\s*(\w+)\s*=\s*[^;]*"available mount vendors"', text)
+        self.assertIsNotNone(m, "the mount vendor read is not held in a null-checked Value<std::vector<int32>>*")
+        self.assertRegex(text, r'\b%s\s*\?' % re.escape(m.group(1)), "the mount vendor pointer is not null-tested")
+
     def test_the_crash_mutations_are_caught(self):
         # mutation 1: the value gone from the registry
         mutated = re.sub(r'\n[^\n]*creators\["focus travel target"\][^\n]*', "", self.context)
@@ -200,10 +232,10 @@ class R5CrashFix(unittest.TestCase):
         dropped = re.sub(r"\n\s*focusQuestTravelList,", "", guard)
         self.assertTrue(dropped != guard, "mutation 2 changed nothing (the type is not in the stand-in yet)")
         self.assertTrue(uncovered_stand_in_types(dropped, mutated), "the stand-in without the set type was not caught")
-        # mutation 3: a stand-in type any other unregistered read needs (`current position` / `home bind` read WorldPosition)
-        no_pos = re.sub(r"\n\s*WorldPosition>;", ">;", re.sub(r",\n\s*WorldPosition>;", ">;", guard))
-        self.assertTrue(no_pos != guard, "mutation 3 changed nothing")
-        self.assertTrue(uncovered_stand_in_types(no_pos, self.context), "the stand-in without WorldPosition was not caught")
+        # mutation 3: a stand-in type another unregistered read needs (`rpg bg type` is read as BattlegroundTypeId)
+        no_bg = re.sub(r",\s*\n[ \t]*BattlegroundTypeId(?=[,>])", "", guard, count=1)
+        self.assertTrue(no_bg != guard, "mutation 3 changed nothing")
+        self.assertTrue(uncovered_stand_in_types(no_bg, self.context), "the stand-in without BattlegroundTypeId was not caught")
 
 
 class R5OwnerGate(unittest.TestCase):
@@ -213,41 +245,44 @@ class R5OwnerGate(unittest.TestCase):
         self.player_cmd = read(PLAYER_CMD)
 
     def test_chat_owner_gate_uses_the_battlenet_check(self):
-        check_owner_gate(self.player_ai, self.compat_f, self.player_cmd)
+        check_owner_gate(self.player_ai, self.player_cmd)
 
-    def test_turtle_side_keeps_the_game_account_rule(self):
-        # Turtle has no Battle.net account: its helper is the old comparison, moved out of PlayerbotAI.cpp.
-        t = chk.strip_comments(read_or_empty(OWNER_COMPAT_T))
-        self.assertRegex(t, r"AccountIdOfCharacterCompat\s*\(.*\)\s*==\s*senderAccount")
-        sw = read_or_empty(OWNER_COMPAT_SWITCH)
-        self.assertIn('__has_include("TbCompat_Owner.h")', sw)
-        self.assertIn('#include "cmangos-compat-owner.h"', sw)
-        self.assertIn('#include "playerbot/TbCompatOwner.h"', self.player_ai)
+    def test_turtle_side_is_gone(self):
+        # TBF is ForeverCore only: the Turtle helper and its dispatcher were removed; the gate calls the host directly.
+        self.assertFalse(os.path.isfile(os.path.join(ROOT, OWNER_COMPAT_SWITCH)),
+                         "ai/playerbot/TbCompatOwner.h still exists")
+        self.assertNotIn('#include "playerbot/TbCompatOwner.h"', self.player_ai)
 
     def test_gate_mutations_turn_it_red(self):
         mutations = [
             # the pre-fix line is back: game accounts compared again
-            (0, self.player_ai.replace("return BotOwnedBySenderCompat(bot, fromPlayer, senderAccount);",
-                                       "return AccountIdOfCharacterCompat(bot->getObjectGuid()) == senderAccount;", 1)),
+            (0, self.player_ai.replace("return bot && TortoiseBots::player::CallerOwnsBotForChat(fromPlayer, *bot);",
+                                       "return AccountIdOfCharacterCompat(bot->GetGUID()) == senderAccount;", 1)),
             # the host compares the sender's game account with the bot's
-            (2, self.player_cmd.replace("return ChatOwnerAllowed(", "return sender.GetSession()->GetAccountId() == gameAccount || ChatOwnerAllowed(", 1)),
+            (1, self.player_cmd.replace("return ChatOwnerAllowed(", "return sender.GetSession()->GetAccountId() == gameAccount || ChatOwnerAllowed(", 1)),
             # the host drops the fresh Battle.net read
-            (2, self.player_cmd.replace("botOwnerBnet = scope.Owns(gameAccount) ? scope.bnet : 0", "botOwnerBnet = scope.bnet", 1)),
+            (1, self.player_cmd.replace("botOwnerBnet = scope.Owns(gameAccount) ? scope.bnet : 0", "botOwnerBnet = scope.bnet", 1)),
         ]
         for i, (slot, mutated) in enumerate(mutations):
-            args = [self.player_ai, self.compat_f, self.player_cmd]
+            args = [self.player_ai, self.player_cmd]
             self.assertTrue(mutated != args[slot], "mutation %d changed nothing (the fix is not in yet)" % i)
             args[slot] = mutated
             with self.assertRaises(AssertionError, msg="gate mutation %d was not caught" % i):
                 check_owner_gate(*args)
 
-    def test_forever_has_no_durable_owner_record_for_the_fallback_to_override(self):
-        # Codex (R5 fix review): a BotRecord whose owner differs would still fall through to the Battle.net helper. On ForeverCore no such
-        # record exists: the host's BotManager answers "no record" for every bot, so the helper IS the legacy gate's only owner path there
-        # (the same rule as `.bot`). Pin both answers so a later round that adds records must revisit the order.
+    def test_forever_record_view_only_adds_owner_paths(self):
+        # Codex (R5 fix review): a BotRecord whose owner differs falls through to the Battle.net helper. ForeverCore now hands the
+        # legacy gate a read-only view of the host's own entry (game account, master binding, pool flag), as TB's record did; it can
+        # only grant owner (same game account, or the bound master of a bot that does not play on its own) and never denies, so the
+        # Battle.net helper still answers last. There is still no durable ownership table.
         text = chk.strip_comments(read("forever/src/host/TbHostBotManager.cpp"))
-        self.assertRegex(text, r"BotRecord\* BotManager::FindBot\(ObjectGuid[^)]*\)\s*\{\s*return nullptr;\s*\}")
+        self.assertRegex(text, r"BotRecord\* BotManager::FindBot\(ObjectGuid guid\)\s*\{\s*if \(!BotMgr::Instance\(\)\.IsBot\(guid\)\)")
+        self.assertIn("record.accountId = BotMgr::Instance().AccountOf(guid);", text)
         self.assertRegex(text, r"bool BotManager::GetOwnedCharacter\([^)]*\)\s*\{\s*return false;")
+        gate = chk.strip_comments(read("ai/playerbot/PlayerbotAI.cpp"))
+        body = gate[gate.index("bool PlayerbotAI::IsBotOwnerOrGm"):gate.index("bool PlayerbotAI::CheckBotCommandAuth")]
+        self.assertLess(body.index("manager.FindBot("), body.index("CallerOwnsBotForChat("))
+        self.assertNotRegex(body[body.index("manager.FindBot("):body.index("CallerOwnsBotForChat(")], r"return false;")
 
     def test_pure_rule(self):
         # The rule without the core, compiled and run: the owner's OTHER game account (same Battle.net account) is the owner; a stranger,

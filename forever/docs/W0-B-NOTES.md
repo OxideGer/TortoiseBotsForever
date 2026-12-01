@@ -6,7 +6,7 @@ bots of both factions online, each for a rolled session and each back after a ro
 registry, the composition and the creation); zero core changes, everything off by default. Worktree `~/wt-w0b`, branch
 `world/w0b`.
 
-Spec: `~/TortoiseBots-audit/FOREVER-W0-W4-SPEC.md` row W0-B, section 1.2 (login/logout/free play) and 1.4 (the tick budget).
+Spec: `FOREVER-W0-W4-SPEC.md` row W0-B, section 1.2 (login/logout/free play) and 1.4 (the tick budget).
 
 ## 1. What runs
 

@@ -1,16 +1,20 @@
-// Conjured trade-service rank choice: best known Conjure/Healthstone rank
-// capped by trader level, improved variants, healthstone detection.
+// Standalone test for ai/playerbot/policy/item/ConjuredTradePolicy.h: the rank
+// a mage trades for a player's level, the healthstone a warlock trades, and the
+// "leave the window alone" gates (another bot, an occupied side, a served
+// window, a healthstone the trader already carries).
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_conjured_trade_policy.cpp -o /tmp/test_conjured_trade
 //   /tmp/test_conjured_trade
 
-#include "../ai/playerbot/policy/ConjuredTradePolicy.h"
+#include "../ai/playerbot/policy/item/ConjuredTradePolicy.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
-#include <set>
+#include <vector>
 
 #define CHECK(x) do { \
     if (!(x)) { \
@@ -19,89 +23,149 @@
     } \
 } while (0)
 
-using ai::IsHealthstoneItem;
-using ai::IsConjuredServiceItem;
-using ai::PickConjuredRank;
-using ai::PickHealthstoneItem;
-using ai::kConjureFoodRanks;
-using ai::kConjureWaterRanks;
+namespace
+{
 
-static uint32_t const kFoodCount = 7;
-static uint32_t const kWaterCount = 7;
+class Spellbook
+{
+public:
+    Spellbook(std::initializer_list<uint32_t> ids) : ids_(ids) {}
+    bool operator()(uint32_t spellId) const
+    {
+        return std::find(ids_.begin(), ids_.end(), spellId) != ids_.end();
+    }
+
+private:
+    std::vector<uint32_t> ids_;
+};
+
+using ai::ConjuredTradeFacts;
+using ai::ConjuredTradePlan;
+using ai::ConjuredTradeService;
+using ai::PlanConjuredTrade;
+
+ConjuredTradeFacts MageFacts(uint32_t traderLevel, bool mana = false)
+{
+    ConjuredTradeFacts facts;
+    facts.settingOn = true;
+    facts.traderIsRealPlayer = true;
+    facts.botSideEmpty = true;
+    facts.service = ConjuredTradeService::Mage;
+    facts.traderLevel = traderLevel;
+    facts.traderUsesMana = mana;
+    return facts;
+}
+
+ConjuredTradeFacts WarlockFacts(uint32_t traderLevel)
+{
+    ConjuredTradeFacts facts;
+    facts.settingOn = true;
+    facts.traderIsRealPlayer = true;
+    facts.botSideEmpty = true;
+    facts.service = ConjuredTradeService::Warlock;
+    facts.traderLevel = traderLevel;
+    return facts;
+}
+
+} // namespace
 
 int main()
 {
     std::cout << "Starting conjured trade policy tests...\n";
 
-    // Mage 60 knows all ranks, trader 30: food rank 4 (Pumpernickel 1487),
-    // water rank 4 (Spring Water 3772).
-    std::set<uint32_t> all = { 587, 597, 990, 6129, 10144, 10145, 28612,
-        5504, 5505, 5506, 6127, 10138, 10139, 10140 };
-    auto knows = [&](uint32_t id) { return all.count(id) != 0; };
-    ai::ConjuredRankRow const* food = PickConjuredRank(kConjureFoodRanks, kFoodCount, knows, 30);
-    ai::ConjuredRankRow const* water = PickConjuredRank(kConjureWaterRanks, kWaterCount, knows, 30);
-    CHECK(food && food->itemId == 1487);
-    CHECK(water && water->itemId == 3772);
-    std::cout << "  [PASS] trader-30 cap picks rank 4 food and water\n";
+    Spellbook const allFood({ 587, 597, 990, 6129, 10144, 10145, 28612 });
+    Spellbook const allWater({ 5504, 5505, 5506, 6127, 10138, 10139, 10140 });
+    Spellbook const allStones({ 6201, 6202, 5699, 11729, 11730 });
 
-    // Highest rank wins when the trader can use everything.
-    food = PickConjuredRank(kConjureFoodRanks, kFoodCount, knows, 60);
-    water = PickConjuredRank(kConjureWaterRanks, kWaterCount, knows, 60);
-    CHECK(food && food->itemId == 22895);
-    CHECK(IsConjuredServiceItem(22895) && IsConjuredServiceItem(8079) && IsConjuredServiceItem(19013));
-    CHECK(!IsConjuredServiceItem(2996) && !IsConjuredServiceItem(0));
-    CHECK(water && water->itemId == 8079);
-    std::cout << "  [PASS] trader-60 gets the top rank\n";
+    // 1. Food rank follows the created item's required level.
+    CHECK(PlanConjuredTrade(MageFacts(1), allFood).foodItem == 5349);
+    CHECK(PlanConjuredTrade(MageFacts(4), allFood).foodItem == 5349);
+    CHECK(PlanConjuredTrade(MageFacts(5), allFood).foodItem == 1113);
+    CHECK(PlanConjuredTrade(MageFacts(14), allFood).foodItem == 1113);
+    CHECK(PlanConjuredTrade(MageFacts(15), allFood).foodItem == 1114);
+    CHECK(PlanConjuredTrade(MageFacts(25), allFood).foodItem == 1487);
+    CHECK(PlanConjuredTrade(MageFacts(35), allFood).foodItem == 8075);
+    CHECK(PlanConjuredTrade(MageFacts(45), allFood).foodItem == 8076);
+    CHECK(PlanConjuredTrade(MageFacts(55), allFood).foodItem == 22895);
+    CHECK(PlanConjuredTrade(MageFacts(60), allFood).foodItem == 22895);
+    std::cout << "  [PASS] food rank follows the player's level\n";
 
-    // Only rank 1 known: rank 1 even for a high trader.
-    auto rank1 = [](uint32_t id) { return id == 587 || id == 5504; };
-    food = PickConjuredRank(kConjureFoodRanks, kFoodCount, rank1, 60);
-    water = PickConjuredRank(kConjureWaterRanks, kWaterCount, rank1, 60);
-    CHECK(food && food->itemId == 5349);
-    CHECK(water && water->itemId == 5350);
-    std::cout << "  [PASS] single known rank is picked\n";
+    // 2. Water rank, only for a mana user.
+    CHECK(!PlanConjuredTrade(MageFacts(60, false), allWater).waterItem);
+    for (uint32_t level : { 1u, 5u, 15u, 25u, 35u, 45u, 55u })
+    {
+        ConjuredTradePlan const noFood = PlanConjuredTrade(MageFacts(level, true), allWater);
+        CHECK(noFood.foodItem == 0);
+        CHECK(noFood.waterItem != 0);
+    }
+    CHECK(PlanConjuredTrade(MageFacts(1, true), allWater).waterItem == 5350);
+    CHECK(PlanConjuredTrade(MageFacts(5, true), allWater).waterItem == 2288);
+    CHECK(PlanConjuredTrade(MageFacts(60, true), allWater).waterItem == 8079);
+    std::cout << "  [PASS] water rank is level-capped and mana-only\n";
 
-    // Nothing known, or nothing usable at the trader's level: no goods.
-    auto none = [](uint32_t) { return false; };
-    CHECK(!PickConjuredRank(kConjureFoodRanks, kFoodCount, none, 60));
-    CHECK(!PickConjuredRank(kConjureWaterRanks, kWaterCount, none, 60));
-    CHECK(!PickConjuredRank(kConjureFoodRanks, kFoodCount, knows, 0));
-    std::cout << "  [PASS] unknown or unusable ranks give nothing\n";
+    // 3. Only spells the bot knows; a low-level bot keeps its low rank.
+    Spellbook const lowMage({ 587, 5504 });
+    ConjuredTradePlan const low = PlanConjuredTrade(MageFacts(60, true), lowMage);
+    CHECK(low.foodItem == 5349);
+    CHECK(low.waterItem == 5350);
+    Spellbook const noSpells({});
+    CHECK(!PlanConjuredTrade(MageFacts(60, true), noSpells).Any());
+    std::cout << "  [PASS] rank is capped by the bot's spellbook\n";
 
-    // Gap in the spellbook: the best known usable rank wins, not the
-    // highest learned regardless of trader level.
-    auto gap = [](uint32_t id) { return id == 587 || id == 6129; };
-    food = PickConjuredRank(kConjureFoodRanks, kFoodCount, gap, 20);
-    CHECK(food && food->itemId == 5349);
-    food = PickConjuredRank(kConjureFoodRanks, kFoodCount, gap, 30);
-    CHECK(food && food->itemId == 1487);
-    std::cout << "  [PASS] gaps fall back to the best known usable rank\n";
+    // 4. Warlock healthstone rank and Improved Healthstone variants.
+    CHECK(PlanConjuredTrade(WarlockFacts(1), allStones).healthstoneItem == 5512);
+    CHECK(PlanConjuredTrade(WarlockFacts(12), allStones).healthstoneItem == 5511);
+    CHECK(PlanConjuredTrade(WarlockFacts(24), allStones).healthstoneItem == 5509);
+    CHECK(PlanConjuredTrade(WarlockFacts(36), allStones).healthstoneItem == 5510);
+    CHECK(PlanConjuredTrade(WarlockFacts(48), allStones).healthstoneItem == 9421);
+    CHECK(PlanConjuredTrade(WarlockFacts(60), allStones).healthstoneItem == 9421);
 
-    // Warlock: best known Create Healthstone rank capped by trader level.
-    std::set<uint32_t> locks = { 6201, 6202, 5699, 11729, 11730 };
-    auto lockKnows = [&](uint32_t id) { return locks.count(id) != 0; };
-    CHECK(PickHealthstoneItem(lockKnows, 60, false, false) == 9421);
-    CHECK(PickHealthstoneItem(lockKnows, 30, false, false) == 5509);
-    CHECK(PickHealthstoneItem(lockKnows, 10, false, false) == 5512);
-    CHECK(PickHealthstoneItem(none, 60, false, false) == 0);
-    CHECK(PickHealthstoneItem(lockKnows, 0, false, false) == 0);
-    std::cout << "  [PASS] healthstone rank follows the same cap\n";
+    ConjuredTradeFacts improved = WarlockFacts(60);
+    improved.improvedHealthstone1 = true;
+    CHECK(PlanConjuredTrade(improved, allStones).healthstoneItem == 19012);
+    improved.improvedHealthstone2 = true;
+    CHECK(PlanConjuredTrade(improved, allStones).healthstoneItem == 19013);
 
-    // Improved Healthstone picks the matching variant of the same row.
-    CHECK(PickHealthstoneItem(lockKnows, 60, true, false) == 19012);
-    CHECK(PickHealthstoneItem(lockKnows, 60, false, true) == 19013);
-    CHECK(PickHealthstoneItem(lockKnows, 30, true, false) == 19008);
-    std::cout << "  [PASS] improved talent picks the row variant\n";
+    // A trader who already carries a healthstone gets no second one.
+    ConjuredTradeFacts carried = WarlockFacts(60);
+    carried.traderCarriesHealthstone = true;
+    CHECK(!PlanConjuredTrade(carried, allStones).Any());
+    std::cout << "  [PASS] healthstone rank, improvement and carried-stone rule\n";
 
-    // Healthstone detection covers every rank and variant.
-    for (uint32_t id : { 5512u, 5511u, 5509u, 5510u, 9421u, 19004u, 19005u,
-        19006u, 19007u, 19008u, 19009u, 19010u, 19011u, 19012u, 19013u })
-        CHECK(IsHealthstoneItem(id));
-    CHECK(!IsHealthstoneItem(5349));
-    CHECK(!IsHealthstoneItem(3772));
-    CHECK(!IsHealthstoneItem(0));
-    std::cout << "  [PASS] any healthstone rank or variant is detected\n";
+    // 5. Leave the window alone: another bot, an item already placed, a window
+    //    already served, the setting off, another class.
+    ConjuredTradeFacts facts = MageFacts(60, true);
+    facts.traderIsRealPlayer = false;
+    CHECK(!PlanConjuredTrade(facts, allFood).Any());
 
-    std::cout << "conjured trade policy: OK\n";
+    facts = MageFacts(60, true);
+    facts.botSideEmpty = false;
+    CHECK(!PlanConjuredTrade(facts, allFood).Any());
+
+    facts = MageFacts(60, true);
+    facts.alreadyServedThisWindow = true;
+    CHECK(!PlanConjuredTrade(facts, allFood).Any());
+
+    facts = MageFacts(60, true);
+    facts.settingOn = false;
+    CHECK(!PlanConjuredTrade(facts, allFood).Any());
+
+    facts = MageFacts(60, true);
+    facts.service = ConjuredTradeService::None;
+    CHECK(!PlanConjuredTrade(facts, allFood).Any());
+    std::cout << "  [PASS] an occupied, served or bot-only window gets nothing\n";
+
+    // 6. Healthstone item recognition covers every rank and variant.
+    for (ai::ConjuredStoneRow const& row : ai::kHealthstoneRanks)
+    {
+        CHECK(ai::IsHealthstoneItem(row.baseItem));
+        CHECK(ai::IsHealthstoneItem(row.improved1Item));
+        CHECK(ai::IsHealthstoneItem(row.improved2Item));
+    }
+    CHECK(!ai::IsHealthstoneItem(5349));
+    CHECK(!ai::IsHealthstoneItem(2288));
+    std::cout << "  [PASS] healthstone item recognition\n";
+
+    std::cout << "PASS test_conjured_trade_policy\n";
     return 0;
 }

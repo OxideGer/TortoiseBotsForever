@@ -12,6 +12,12 @@ namespace ai
     // 90 degrees off the dragon's facing axis.
     constexpr float kDragonFlankSideAngle = 1.5707963268f;
 
+    // The breath cone: 45 degrees each side of the facing axis (the frontal
+    // cleave/breath arc). The tail cone: 30 degrees each side of the line
+    // straight back.
+    constexpr float kDragonBreathHalfAngle = 0.7853981634f;
+    constexpr float kDragonTailHalfAngle = 0.5235987756f;
+
     constexpr std::size_t kDragonFlankPointCount = 2;
 
     struct DragonFlankPoint
@@ -32,6 +38,33 @@ namespace ai
         while (delta < -3.1415926536f)
             delta += 6.2831853072f;
         return delta;
+    }
+
+    // True while the bot stands in the dragon's breath or tail cone: the two
+    // arcs the flank step exists to leave. The folds are the same as
+    // DragonFlankSignedDelta, so the trigger and the step read one geometry.
+    inline bool InDragonDangerCone(float facing, float angleToBot)
+    {
+        float const delta = DragonFlankSignedDelta(facing, angleToBot);
+        if (delta > -kDragonBreathHalfAngle && delta < kDragonBreathHalfAngle)
+            return true;
+        float const behind = 3.1415926536f - (delta < 0.0f ? -delta : delta);
+        return behind < kDragonTailHalfAngle;
+    }
+
+    // Dragon flank applies only on a raid map against a living dragonkin within range, never for the head-holding
+    // tank (or a tank before the target has a victim), and only while standing in the breath or tail cone.
+    inline bool ShouldDragonFlank(bool onRaidMap, bool targetAlive, bool targetIsDragonkin,
+        bool botIsTank, bool targetHasVictim, bool botIsVictim,
+        float distanceYd, float maxRangeYd, float targetFacing, float angleToBot)
+    {
+        if (!onRaidMap || !targetAlive || !targetIsDragonkin)
+            return false;
+        if (botIsTank && (!targetHasVictim || botIsVictim))
+            return false;
+        if (distanceYd > maxRangeYd)
+            return false;
+        return InDragonDangerCone(targetFacing, angleToBot);
     }
 
     // The two side points, the nearer side first; the far side is the other half of the facing axis.

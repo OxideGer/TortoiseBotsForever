@@ -7,6 +7,7 @@
 //   Tick    = PlayerbotAIAdapter::Update           (runtime/PlayerbotAIAdapter.cpp:64-77), called as BotManager.cpp:2431
 //   Destroy = PlayerbotAIAdapter::Shutdown         (runtime/PlayerbotAIAdapter.cpp:149-158)
 // See forever/docs/SLICE1-R5-NOTES.md.
+#include "host/TbCoreGlue.h"
 #include "TbEngineBrain.h"
 #include "TbBotSession.h"
 #include "host/TbH3.h"
@@ -14,12 +15,14 @@
 #include "host/chat/TbChatIn.h"
 #include "host/TbSpellDelayPure.h"
 #include "host/TbThrownPure.h"
+#include "host/TbPerfGuard.h"
 #include "host/TbHostTaxi.h"
 #include "host/TbHostGuildJoin.h"
 #include "host/TbHostWorldPvp.h"
 #include "host/TbHostTransport.h"
 #include "host/TbOnyxia.h"
 #include "host/TbOnyxiaGround.h"
+#include "host/TbRaidReactions.h"
 #include "slice/SliceDbStore.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -27,7 +30,6 @@
 // The ForeverCore counterpart of ai/botpch.h, first, as for every legacy source (idempotent: #pragma once, and the
 // build may already have pre-included it). It also defines the legacy `sLog`, which replaces the core's: TC_LOG_* does
 // not compile after it, so this file logs with sLog.outString/outError, as the legacy code does.
-#include "compat/botpch_forever.h"
 
 #include <chrono>
 #include <exception>
@@ -43,6 +45,7 @@
 #include "playerbot/BotActionLog.h"
 #include "playerbot/BotDiagnostics.h"
 #include "playerbot/BotState.h"
+#include "playerbot/MagePortalPolicy.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
@@ -52,8 +55,12 @@
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 #include "playerbot/strategy/values/LastSpellCastValue.h"
+#include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/TargetValue.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/HireLifecycle.h"
+#include "runtime/PoolBotIdentityPolicy.h"
+#include "TbBotMgr.h"
 
 namespace TortoiseBots
 {
@@ -151,7 +158,7 @@ void DeliverCastResult(Brain* brain, CastResult const& result)
     ai::botdiag::BotActionLog::Write(pai, "CAST_FAILED_ASYNC", "spell=%u reason=%u%s", result.spellId, result.reason, result.injected ? " injected=1" : "");
     if (ai::botdiag::BotActionLog::GetHandle(pai))
     {
-        SpellEntry const* info = sServerFacade.LookupSpellInfo(result.spellId);
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(result.spellId, DIFFICULTY_NONE);
         if (info && ai::FindNonCcTargetStrategy::IsCcSpell(info))
         {
             ai::LastSpellCast const& last = pai->GetAiObjectContext()->GetValue<ai::LastSpellCast&>("last spell cast")->Get();
@@ -165,6 +172,57 @@ void DeliverCastResult(Brain* brain, CastResult const& result)
     // "last spell cast" (PlayerbotAI.cpp:3172-3194), which is exactly this case: the wait is cut to the rest of the global cooldown (or the
     // react delay) and the next tick may plan at once. No "cast failed" trigger is fed and nothing is whispered, as on Turtle's own handler.
     RearmAfterCastFailure(brain, result.spellId);
+}
+
+bool HandleMageTeleportWhisper(Brain* brain, Player* sender, chatin::Envelope const& line)
+{
+    if (!brain || !brain->bot || !brain->ai || !sender || line.kind != chatin::KindWhisper)
+        return false;
+
+    std::string const city = ai::ParseMageTeleportWhisper(line.text);
+    if (city.empty())
+        return false;
+
+    Player* bot = brain->bot;
+    uint32_t const spellId = ai::MatchTeleportCity(city);
+    bool const knowsSpell = spellId != 0
+        && sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE) != nullptr
+        && bot->HasSpell(spellId);
+
+    ai::MageTeleportWhisperFacts facts;
+    facts.isWhisper = true;
+    facts.isOwnerOrGm = brain->ai->IsBotOwnerOrGm(*sender);
+    facts.isMage = (bot->GetClass() == CLASS_MAGE);
+    facts.alive = bot->IsAlive();
+    facts.inCombat = bot->IsInCombat();
+    facts.casting = bot->IsNonMeleeSpellCast(false);
+    facts.hasRune = bot->HasItemCount(ai::TeleportRuneItemId(), 1);
+    facts.moving = bot->isMoving();
+
+    ai::MageTeleportWhisperDecision const decision = ai::DecideMageTeleportWhisper(facts, spellId, knowsSpell);
+    if (!decision.claimed)
+        return false;
+
+    if (decision.refusal != ai::PortalRefusal::None)
+    {
+        bot->Whisper(ai::PortalRefusalText(decision.refusal), LANG_UNIVERSAL, sender);
+        return true;
+    }
+
+    if (decision.needsRune)
+        bot->StoreNewItemInBestSlots(ai::TeleportRuneItemId(), 1, ItemContext::NONE);
+    if (decision.needsStop)
+        brain->ai->StopMoving();
+    if (bot->GetStandState() != UNIT_STAND_STATE_STAND)
+        bot->SetStandState(UNIT_STAND_STATE_STAND);
+
+    if (!brain->ai->CastSpell(decision.spellId, bot))
+    {
+        bot->Whisper("The teleport fizzled; try again.", LANG_UNIVERSAL, sender);
+        return true;
+    }
+    bot->Whisper(std::string("Teleporting to ") + ai::TeleportCityName(decision.spellId) + ".", LANG_UNIVERSAL, sender);
+    return true;
 }
 
 // S1-R2: the chat lines the hook (host/chat/TbChatIn.cpp) queued for this bot since its last step. Each one goes to the engine the way the
@@ -193,6 +251,8 @@ void DeliverChat(Brain* brain)
         // answered by the guild host driver; every other line keeps going to the legacy chat commands.
         if (tbhost::guildjoin::HandleWhisper(brain->bot, sender, line.text))
             continue;
+        if (HandleMageTeleportWhisper(brain, sender, line))
+            continue;
         brain->ai->HandleCommand(line.kind, line.text, *sender, line.lang);
     }
 }
@@ -214,7 +274,10 @@ void Dispose(Brain* brain)
     onyxia::Forget(brain->guid);
     // The session's queue is only filled while the brain lives (no consumer afterwards).
     if (brain->session)
+    {
         brain->session->SetCastResultSink(false);
+        brain->session->SetSummonSink(false);
+    }
     // PlayerbotAIAdapter::Shutdown (:149-158): RemoveAI first (hooks resolve the AI through the registry, so none can
     // reach it afterwards), then the action log, then the AI itself.
     // Piece c-store: the saved values go to characters.ai_playerbot_db_store before the AI is gone (by guidLow: the
@@ -267,10 +330,10 @@ std::string EnsureConfig()
     // (PlayerbotAIConfig.cpp:650-658; findings item 19). The CMake CONFIGS list puts the .dist file in worldserver.conf.d, where
     // the core's own parser would read it as part of the main config; the deployment copies it one directory up. Say so when it
     // is missing, instead of leaving only the engine's "No configuration file" line.
-    std::string const mainConfig = sConfig.GetFilename();
+    std::string const mainConfig = sConfigMgr->GetFilename();
     size_t const slash = mainConfig.find_last_of("/\\");
     std::string const engineConfig = (slash == std::string::npos ? std::string() : mainConfig.substr(0, slash + 1)) + "aiplayerbot.conf";
-    if (std::string(sConfig.GetStringDefault("AiPlayerbot.ConfigFile", "")).empty() && !std::filesystem::exists(engineConfig))
+    if (std::string(sConfigMgr->GetStringDefault("AiPlayerbot.ConfigFile", "")).empty() && !std::filesystem::exists(engineConfig))
     {
         result = "no " + engineConfig + " (copy aiplayerbot.conf.dist from worldserver.conf.d to that path)";
         return result;
@@ -294,10 +357,66 @@ float BotXpRate()
     return g_configReady ? sPlayerbotAIConfig.playerbotsXPrate : 1.0f;
 }
 
+void NoteBotSelfKill(Player* bot)
+{
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!ai || !ai->GetAiObjectContext())
+        return;
+    ai->GetAiObjectContext()->GetValue<uint32>("death count")->Set(0);
+}
+
+void ApplyBotXpRate(Player* bot, uint32& amount)
+{
+    if (!bot)
+        return;
+    BotMgr& manager = BotMgr::Instance();
+    BotIdentityFlags flags;
+    flags.bot = manager.IsBot(bot->GetGUID());
+    flags.pool = manager.IsPoolBot(bot->GetGUID());
+    flags.owned = manager.IsOwnedBot(bot->GetGUID());
+    flags.free = manager.IsFreeBot(bot->GetGUID());
+    flags.master = !manager.MasterOf(bot->GetGUID()).IsEmpty();
+    flags.hired = HireLifecycle::Instance().IsHired(bot->GetGUID());
+    float const rate = BotXpRate();
+    if (PoolXpMultiplierApplies(flags, rate))
+        amount = BoostedKillXp(amount, rate);
+}
+
+void NoteBotLevelChanged(Player* bot)
+{
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!ai || !ai->GetAiObjectContext())
+        return;
+    TravelTarget* travelTarget = ai->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+    if (!travelTarget)
+        return;
+    sTravelMgr.SetNullTravelTarget(travelTarget);
+    travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
+    travelTarget->SetExpireIn(1000);
+}
+
 uint32 DuelMinimumLevel()
 {
     // The member carries no in-class default; before the config is read the key's own default applies.
     return g_configReady ? sPlayerbotAIConfig.botAcceptDuelMinimumLevel : 10;
+}
+
+bool TryGetValidatedAreaLevel(uint32 areaId, int32& level)
+{
+    return sTravelMgr.TryGetValidatedAreaLevel(areaId, level);
+}
+
+bool AvoidHostileTowns()
+{
+    // The member's in-class default is the key's default (true); the gate keeps the answer honest before any read.
+    return !g_configReady || sPlayerbotAIConfig.avoidHostileTowns;
+}
+
+bool IsGuardedHostileTownFor(Player const* bot, uint32 mapId, float x, float y, float z, float radius)
+{
+    if (!bot)
+        return false;
+    return ai::WorldPosition(mapId, x, y, z).IsGuardedHostileTownFor(bot, radius, false);
 }
 
 std::string ServerBotsJson()
@@ -369,16 +488,17 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
     // The one thing the PlayerbotAI constructor writes to the Player is the taxi-cheat flag (PlayerbotAI.cpp:212, when the
     // `taxi` cheat is configured); the AI's other state is its own. A failed Create must leave the Player as it found it
     // (findings item 10), so the flag is read first and put back on every failure path below.
-    bool const taxiCheatBefore = bot->IsTaxiCheater();
+    bool const taxiCheatBefore = bot->isTaxiCheater();
     auto const restorePlayer = [&]()
     {
-        if (!taxiCheatBefore && bot->IsTaxiCheater())
+        if (!taxiCheatBefore && bot->isTaxiCheater())
             bot->SetTaxiCheater(false);
     };
 
-    // The bot must already count as OWNED here (findings items 1 and 10): `PlayerbotAI::IsOwnedBot` asks
+    // The bot must already be in the host's table here (findings items 1 and 10): `PlayerbotAI::IsOwnedBot` asks
     // BotManager::IsBot / IsRandomBot, which the host answers from BotMgr's entry (host/TbHostBotManager.cpp), and that entry
-    // exists from `BotMgr::Login` on, so the constructor's "auto talents" branch (PlayerbotAI.cpp:257-260) is closed.
+    // exists from `BotMgr::Login` on. A pool bot is the one host bot for which IsRandomBot is true, and therefore not an
+    // owned bot, from its first tick.
     //
     // PlayerbotAIAdapter::Initialize (:36-52). The legacy constructor builds the context with
     // AiFactory::createAiObjectContext and the four engines (PlayerbotAI.cpp:232-239).
@@ -390,6 +510,7 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
         pai = new PlayerbotAI(bot);
         auto const constructedMs = lap();
         onyxia::InstallGround(pai);
+        raidreactions::InstallRaidReactions(pai);
         pai->SetMaster(master);
         // The crowd-control permissions the commander ordered (or the fear-denied default for a fresh bot): the cast
         // check reads the mask, so push the owner's setting before the first tick runs.
@@ -397,13 +518,12 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
         // The engines were built before the master was known, so saved strategies and values are applied now (:41-44).
         pai->ResetStrategies();
         auto const resetMs = lap();
-        // The movement mode. The adapter re-applies the default (:45-49): "follow" for a master with a network session,
-        // "wander" otherwise (GetDefaultMovementStrategy). A host master is whoever the console or the hire flow named; it is
-        // a bot session when no client drives it, and the default would then pick "wander" (a free-roaming mode the slice does
-        // not register). The host bound this master on purpose, so the bot follows it: the same strategy change the chat
-        // order "follow" makes (SetMovementStrategy("follow")).
-        // W1: a free bot is masterless; it owns the ground it stands on. "free" is the engine's own movement marker (not "wander",
-        // which this slice does not register, and not "follow"): it drops passive and leaves the grind kit's movement alone.
+        // The movement mode. The adapter re-applies the default when the engines
+        // leave the bot without one. A host-bound master is set on purpose, so
+        // the bot follows it tightly (the same strategy change the chat order
+        // "follow" makes), even for a bot whose master is only a bot session.
+        // W1: a free bot is masterless; it owns the ground it stands on. "free" is the engine's own movement marker (not "follow"):
+        // it drops passive and leaves the grind kit's movement alone.
         if (!pai->HasActiveMovementStrategy())
             pai->SetMovementStrategy(free && !master ? "free" : "follow");
         // How long the world thread was held (the `.tb perf` worst tick of an engine start): the constructor builds the context and the four engines,
@@ -448,7 +568,11 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
 
     // From here on the core's cast failures for this bot are queued (TbBotSession.cpp SendPacket) and drained by Tick.
     if (brain->session)
+    {
         brain->session->SetCastResultSink(true);
+        // The summon requests and party invites the core sends this bot are kept for the summon flow (host/TbHostSummonFlow.cpp).
+        brain->session->SetSummonSink(true);
+    }
 
     sLog.outString("TortoiseBots engine: PlayerbotAI attached for %s (%s) master %s", bot->GetName().c_str(),
         bot->GetGUID().ToString().c_str(), master ? master->GetName().c_str() : "none (free)");
@@ -483,13 +607,18 @@ void Tick(Brain* brain, uint32 diff)
         // A CAST_FAILED the core sends during this call is the refusal of the engine's own cast (the call returns the same
         // result): the session counts it and does not queue it (BotSession::EngineTickScope).
         BotSession::EngineTickScope tickScope(brain->session);
+        TortoiseBots::perfguard::Work("engine", "deliver", "");
         DeliverCastResults(brain);
         DeliverChat(brain);                                        // S1-R2: the chat lines the hook queued since the last step
         TortoiseBots::h3::BeforeEngineTick(brain->bot, brain->ai);   // H3: the bot's queued orders, before its tick
         tbhost::taxi::TickLandingWatch(brain->bot);
         tbhost::ride::TickRide(brain->bot, diff);
         onyxia::Tick(brain->bot, brain->ai, diff);
-        brain->ai->UpdateAI(diff);
+        // #215: during a ride (waiting at the dock, stepping onto the deck, aboard) the ride alone moves the bot: the
+        // engine's follow walked it off the dock and out of the deck in world space. A fight still gets the engine.
+        TortoiseBots::perfguard::Work("engine", "ai", "");
+        if (!tbhost::ride::HoldsMovement(brain->bot) || brain->bot->IsInCombat())
+            brain->ai->UpdateAI(diff, false);
         NoteCastStart(brain);
     }
     catch (ByteBufferException const&)
@@ -558,6 +687,39 @@ void BindMaster(Brain* brain, Player* master)
     if (!brain->ai->IsJumping())     // a flight in the air is not cut by a rebind: it lands where it was thrown
         brain->ai->StopMoving();
     ReapplyStrategies(brain, false);
+}
+
+void FollowMaster(Player* bot, Player* master)
+{
+    PlayerbotAI* pai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!pai || !master || !master->IsInWorld())
+        return;
+    ai::Event event("host summon", std::string(), master);
+    pai->DoSpecificAction("follow chat shortcut", event, true);
+}
+
+void AnchorBotAt(Player* bot, uint32 mapId, float x, float y, float z)
+{
+    if (!bot)
+        return;
+    if (PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot))
+    {
+        if (AiObjectContext* context = pai->GetAiObjectContext())
+        {
+            ai::PositionMap& posMap = context->GetValue<ai::PositionMap&>("position")->Get();
+            ai::WorldPosition const landing(mapId, x, y, z, bot->GetOrientation());
+            for (char const* name : { "return", "stay", "guard" })
+            {
+                ai::PositionEntry pos = posMap[name];
+                if (!pos.isSet())
+                    continue;
+                pos.Set(landing);
+                posMap[name] = pos;
+            }
+        }
+    }
+    bot->GetMotionMaster()->Clear();
+    bot->StopMoving();
 }
 
 void HandleTeleportAck(Brain* brain)
@@ -664,7 +826,7 @@ std::vector<std::string> Describe(Brain const* brain)
         lines.push_back(std::string("chase gates: can move ") + (pai->CanMove() ? "yes" : "no") + ", safe(target) " +
             (pai->IsSafe(target) ? "yes" : "no") + ", jumping " + (pai->IsJumping() ? "yes" : "no") + ", falling " +
             (self->IsFalling() ? "yes" : "no") + ", lost control " + (self->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) ? "yes" : "no") +
-            ", rooted " + (self->IsRooted() ? "yes" : "no") + ", motion " + std::to_string(int(self->GetMotionMaster()->GetCurrentMovementGeneratorType())));
+            ", rooted " + (self->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_ROOT) ? "yes" : "no") + ", motion " + std::to_string(int(self->GetMotionMaster()->GetCurrentMovementGeneratorType())));
     }
 
     // What the follow rule reads (strategy/triggers/RangeTriggers.h UpdateFollowTrigger): the engine's master, whether it counts
@@ -798,6 +960,8 @@ Brain* Create(Player*, Player*, std::string& error, bool /*free*/)
 void ReapplyStrategies(Brain*, bool) {}
 void SetQuestGroupMember(Brain*, bool) {}
 void BindMaster(Brain*, Player*) {}
+void FollowMaster(Player*, Player*) {}
+void AnchorBotAt(Player*, uint32, float, float, float) {}
 void Tick(Brain*, uint32) {}
 void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
@@ -811,7 +975,13 @@ bool ConfigReady() { return false; }
 std::string ServerBotsJson() { return {}; }
 std::string ServerDiagnosticsJson() { return {}; }
 float BotXpRate() { return 1.0f; }
+void NoteBotSelfKill(Player*) {}
+void ApplyBotXpRate(Player*, uint32&) {}
+void NoteBotLevelChanged(Player*) {}
 uint32 DuelMinimumLevel() { return 10; }
+bool TryGetValidatedAreaLevel(uint32, int32&) { return false; }
+bool AvoidHostileTowns() { return true; }
+bool IsGuardedHostileTownFor(Player const*, uint32, float, float, float, float) { return false; }
 bool RunAction(Player*, char const*, char const*) { return false; }
 void DumpActionCounts() {}
 }

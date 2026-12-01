@@ -1,4 +1,6 @@
 #pragma once
+#include "Object.h"
+#include "SharedDefines.h"
 #include "playerbot/strategy/triggers/GenericTriggers.h"
 #include "playerbot/strategy/druid/DruidInnervateHelper.h"
 
@@ -109,7 +111,7 @@ namespace ai
     {
     public:
         MoonfireTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "moonfire") {}
-        virtual bool IsActive() override { return DebuffTrigger::IsActive() && !GetTarget()->IsRooted(); }
+        virtual bool IsActive() override { return DebuffTrigger::IsActive() && !GetTarget()->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_ROOT); }
     };
     CAN_CAST_TRIGGER(WrathTrigger, "wrath");
 
@@ -321,7 +323,7 @@ namespace ai
 
         bool IsActive() override
         {
-            if (ai->HasAura("prowl", bot) && !bot->InBattleGround())
+            if (ai->HasAura("prowl", bot) && !bot->InBattleground())
             {
                 if (!AI_VALUE(bool, "has attackers") && !AI_VALUE(bool, "has enemy player targets"))
                 {
@@ -380,13 +382,13 @@ namespace ai
                 distance -= 10;
             }
 
-            if (bot->InBattleGround())
+            if (bot->InBattleground())
             {
                 distance += 20;
             }
 
 
-            return (target && sServerFacade.getDistance2d(bot, target) < distance);
+            return (target && sServerFacade.GetDistance2d(bot, target) < distance);
         }
     };
 
@@ -424,7 +426,7 @@ namespace ai
             Unit* target = AI_VALUE(Unit*, "current target");
             if (!target || !target->IsAlive())
                 return false;
-            return !bot->CanReachWithMeleeAutoAttack(target) || !IsWithinLOSInMapCompat(bot, target, true);
+            return !bot->IsWithinMeleeRange(target) || !bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
         }
     };
 
@@ -469,6 +471,35 @@ namespace ai
         bool IsActive() override;
     };
 
+    // Forever's bear rage dump: Primal Bite (407995, 20 rage, 6 s cooldown,
+    // high threat) from 20 rage or free under Clearcasting.
+    class PrimalBiteTrigger : public SpellCanBeCastedTrigger
+    {
+    public:
+        PrimalBiteTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "primal bite") {}
+        bool IsActive() override;
+    };
+
+    // Lacerate (1328617): stack the 15 s bleed to five, then refresh it only
+    // near expiry. Defined in DruidTriggers.cpp.
+    class LacerateTrigger : public SpellCanBeCastedTrigger
+    {
+    public:
+        LacerateTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "lacerate") {}
+        bool IsActive() override;
+    };
+
+    // Shifting Power (1322605, Feral trait): converts mana into energy, so it
+    // only makes sense in cat form with a drained energy bar and enough mana to
+    // pay for it. Self-cast: the base gate must read the bot, not a target.
+    class ShiftingPowerTrigger : public SpellCanBeCastedTrigger
+    {
+    public:
+        ShiftingPowerTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "shifting power") {}
+        std::string GetTargetName() override { return "self target"; }
+        bool IsActive() override;
+    };
+
     BOOST_TRIGGER(BerserkTrigger, "berserk");
 
     class RebirthTrigger : public SpellTargetTrigger
@@ -479,7 +510,7 @@ namespace ai
 
         bool IsTargetValid(Unit* target) override
         {
-            return SpellTargetTrigger::IsTargetValid(target) && target->IsDead();
+            return SpellTargetTrigger::IsTargetValid(target) && target->isDead();
         }
     };
 

@@ -178,6 +178,17 @@ namespace ai
         bool IsActive() override;
     };
 
+    // Forever fire talent Heating Up (proc aura 400625): critical strikes stack
+    // a cast-time cut on the next Pyroblast, up to the aura's own 3 stacks; a
+    // partial stack is spent before the aura expires. Id-based like
+    // HotStreakTrigger, because the talent and its proc share the name.
+    class HeatingUpTrigger : public Trigger
+    {
+    public:
+        HeatingUpTrigger(PlayerbotAI* ai) : Trigger(ai, "heating up") {}
+        bool IsActive() override;
+    };
+
     class ManaShieldTrigger : public BuffTrigger
     {
     public:
@@ -195,6 +206,27 @@ namespace ai
     // ACTION_IDLE and fell through to the wand fallback (Issue #221).
     CAN_CAST_TRIGGER(FrostboltTrigger, "frostbolt");
     CAN_CAST_TRIGGER(FireBlastTrigger, "fire blast");
+    CAN_CAST_TRIGGER(ArcaneBlastTrigger, "arcane blast");
+    CAN_CAST_TRIGGER(ArcaneWrathTrigger, "arcane wrath");
+    CAN_CAST_TRIGGER(ArcaneBarrageTrigger, "arcane barrage");
+
+    // Two Forever talents grant a proc aura with the same name as the
+    // passive that produces it, so the trigger reads the proc ids.
+    class MissileBarrageTrigger : public Trigger
+    {
+    public:
+        MissileBarrageTrigger(PlayerbotAI* ai) : Trigger(ai, "missile barrage") {}
+        bool IsActive() override;
+    };
+
+    // Ice Lance is only worth its 8 s cooldown against a frozen target;
+    // Fingers of Frost makes the next spell count as hitting one.
+    class IceLanceTrigger : public SpellCanBeCastedTrigger
+    {
+    public:
+        IceLanceTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "ice lance") {}
+        bool IsActive() override;
+    };
 
     class IciclesTrigger : public SpellCanBeCastedTrigger
     {
@@ -311,12 +343,12 @@ namespace ai
                     if (aura)
                     {
                         // Check if the stack is at the maximum
-                        const uint32 maxStackAmount = GetSpellEntryCompat(aura->GetSpellProto())->StackAmount;
-                        const uint32 stackAmount = AuraHolderCompat(aura)->GetStackAmount();
+                        const uint32 maxStackAmount = aura->GetSpellInfo()->StackAmount;
+                        const uint32 stackAmount = aura->GetStackAmount();
                         if (stackAmount >= maxStackAmount)
                         {
                             // Check if the aura is about to expire
-                            if (AuraHolderCompat(aura)->GetAuraDuration() > 7000)
+                            if (aura->GetDuration() > 7000)
                             {
                                 return false;
                             }

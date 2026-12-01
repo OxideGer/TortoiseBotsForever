@@ -9,6 +9,7 @@
 #include "Define.h"
 #include "ObjectGuid.h"
 #include "host/TbOrdersApi.h"
+#include "host/TbTacticsPure.h"
 
 #include <string>
 #include <vector>
@@ -29,6 +30,15 @@ namespace tactics
 // TortoiseBots.Orders.Tactical (default 1), read on each use: at 0 no tactical verb runs.
 bool Enabled();
 
+// The raid work one bot runs, for `raid status`: the boss-tactic strategies (with the map's boss tables), the reaction
+// engine's raid rows when AiPlayerbot.RaidReactions is on, the raid consumables and the resist gear. False when the bot
+// has no engine. Kept here because these reads need the engine's own config and strategy graph, which the raid host file
+// does not include; nothing is changed.
+bool RaidStatusFacts(Player* bot, bool& bossTactics, bool& raidReactions, bool& raidConsumables, bool& resistGear);
+
+// Whether the engine's role rules call this bot a tank (PlayerbotAI::IsTank).
+bool IsTankBot(Player* bot);
+
 // The per-bot pre-flight of one queued order: engine present, the legacy action/strategy/value the verb needs, and the verb's own gate (a live
 // bot for `stop`, out of combat for `rebuff`, the argument parsers). False with a refusal code and a reason in `code`/`detail`.
 bool Preflight(Player* bot, h3::OrderSpec const& spec, std::string& code, std::string& detail);
@@ -41,8 +51,18 @@ std::string Run(Player* bot, PlayerbotAI* ai, std::string const& verb, std::stri
 // and `result` the order's result now (pending:interrupt while it still tries, else ok or fail:<code>, see kInterruptWindowMs).
 bool PollPendingInterrupt(Player* bot, PlayerbotAI* ai, uint32& seq, std::string& result);
 
-// Any other order of the bot ends its pending interrupt (the commander changed its mind).
-void CancelPendingInterrupt(Player* bot);
+// Any other order of the bot ends its pending interrupt (the commander changed its mind). The pending sequence is returned (0 = none was
+// pending), so the caller can end that sequence's ticket with its own terminal word instead of leaving it `pending` for the engine's `lost`.
+uint32 CancelPendingInterrupt(Player* bot);
+
+// The sequence of the bot's pending interrupt (0 = none): a newer interrupt order reads it before its own Run replaces the pending one, so the
+// replaced sequence's ticket ends `fail:superseded`.
+uint32 PendingInterruptSeq(Player* bot);
+
+// The same two by guid: a bot whose Player is leaving the world still has a pending interrupt in the host's table, and its ticket
+// must end with the logout's word (TbOrders.cpp's ForgetBotRecords).
+uint32 CancelPendingInterrupt(ObjectGuid const& bot);
+uint32 PendingInterruptSeq(ObjectGuid const& bot);
 
 // The interrupt executor among `bots` (already the party order, or just the named bot): the first with a castable interrupt action.
 // `action` is the action name the queued order runs; when none is found `reasons` is one `name:reason` per probed bot (dead, other-map,
@@ -61,6 +81,10 @@ Player* PickCcPlayer(std::vector<Player*> const& bots, Unit* target, std::string
 // M3: reads one toggle's current state from the live strategy (aoe/autocc/sap/loot). False when the bot has no engine. The
 // table's wanted state is not consulted: this is what the strategy reads now, so `status` and a flip's current value start here.
 bool ReadToggle(Player* bot, std::string const& verb, bool& on);
+// M3: applies one toggle NOW and answers the state it read back, for the addon action surface (TB's `.bot action aoe|...` reports the
+// state in its ACK instead of a queued ticket). Same host table and gates as a queued toggle: `sap` only on rogues, no engine refuses,
+// and BeforeTick re-enforces the result. False with code/detail on refusal; `state` is set only on true.
+bool ApplyToggle(Player* bot, std::string const& verb, ToggleOp op, bool& state, std::string& code, std::string& detail);
 // True (with code/detail) when a `status` read of this toggle is meaningless for the bot: `no-rogue` (sap on a non-rogue) or
 // `no-engine`. The `.tb order` and `.tb cmd` status paths refuse such a bot and keep it out of the aggregate.
 bool ToggleStatusFault(Player* bot, std::string const& verb, std::string& code, std::string& detail);

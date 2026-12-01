@@ -33,18 +33,47 @@ ArcaneMageStrategy::ArcaneMageStrategy(PlayerbotAI* ai) : MageStrategy(ai)
 
 NextAction** ArcaneMageStrategy::GetDefaultCombatActions()
 {
-    return NextAction::array(0, new NextAction("arcane missiles", ACTION_IDLE), NULL);
+    return NextAction::array(0, new NextAction("arcane missiles filler", ACTION_IDLE), NULL);
 }
 
 void ArcaneMageStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     MageStrategy::InitCombatTriggers(triggers);
 
+    // Forever: Arcane Blast (talent node 105806) is the filler. It outranks
+    // the Missiles default action, which takes over while the blast is not
+    // known yet or not affordable (its 15% base-mana cost grows per cast).
+    triggers.push_back(new TriggerNode(
+        "arcane blast",
+        NextAction::array(0, new NextAction("arcane blast", ACTION_NORMAL + 1), NULL)));
+
+    // Arcane Wrath (talent node 113627): a 3.5 s arcane nuke on a 6 s
+    // cooldown, so it is spent whenever it is ready instead of a blast.
+    triggers.push_back(new TriggerNode(
+        "arcane wrath",
+        NextAction::array(0, new NextAction("arcane wrath", ACTION_NORMAL + 2), NULL)));
+
+    // Trait-taught (acq 3) and not in the current Arcane preset: the row stays
+    // dormant until the preset takes it.
+    triggers.push_back(new TriggerNode(
+        "arcane barrage",
+        NextAction::array(0, new NextAction("arcane barrage", ACTION_NORMAL + 2.5f), NULL)));
+
+    // Missile Barrage proc (talent node 105809): the next channel is shorter
+    // and cheaper, so it goes before both fillers.
+    triggers.push_back(new TriggerNode(
+        "missile barrage",
+        NextAction::array(0, new NextAction("arcane missiles", ACTION_NORMAL + 3), NULL)));
+
+    // The Arcane preset takes the same fire talent (node 105786), so the
+    // Heating Up proc is spent here too, below the Missile Barrage proc.
+    triggers.push_back(new TriggerNode(
+        "heating up",
+        NextAction::array(0, new NextAction("pyroblast", ACTION_NORMAL + 4), NULL)));
+
     // MAG-5: rupture (damage + self buff) while the missiles buff is down;
     // the arcane-missiles default owns the GCD while buffed.
-    triggers.push_back(new TriggerNode(
-        "arcane rupture",
-        NextAction::array(0, new NextAction("arcane rupture", ACTION_NORMAL + 1), NULL)));
+    // Turtle-only spell: no Forever class can learn it (no SkillLineAbility row on 70959).
 
     // Frostbolt before the wand: the channel costs 320-410 mana against
     // Frostbolt's 130-195, so a mage that cannot afford missiles but can

@@ -28,7 +28,7 @@ namespace run
 {
 constexpr size_t kEventRing = 1024;   // a 63-minute run overflowed 200 events; `events since=` names the oldest seq kept
 
-// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop, and since
+// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map, and since
 // slice 9 (package C9) open | object | loot | item | clear (a task or a wait step of the plan ended: `unit` = the object's or boss's entry, `why` = what it saw).
 // `step`, `leg` and `unit` are -1 when the event has none (the record then omits the key: an unknown number is never written as a number).
 struct RunEvent
@@ -67,8 +67,14 @@ struct RunRec
     ObjectGuid commander;
     std::string commanderName;
     PlayerLed::State pl;
+    // #351: a raid run (AiPlayerbot.DungeonRunRaid at its start, a raid group on a raid map). Read once, at the start: a group the core
+    // turned back into a party mid-run reads the party rules again (the facts test the group, not this flag alone).
+    bool raid = false;
     DungeonRun::Run run;        // the Turtle run: state Running|Paused|Done, phase Begin..Hold, the step index, the note
     uint32 startedMs = 0;       // GameTime::GetGameTimeMS() at the start
+    uint32 runId = 0;           // TBF-B1 review finding 3: a monotonic id per record (Create assigns it). The provider's run cursor
+                                // keys on it: the start clock is cached per world tick, so a stop + restart in one tick kept the
+                                // same clock and the new run's events looked old.
     uint32 endedMs = 0;         // the same clock when the run stopped or finished; 0 while it goes on (elapsed= stops there)
     uint32 pauses = 0, deaths = 0, wipes = 0;
     uint32 eventSeq = 0;        // the seq of the newest event (0: none yet)
@@ -117,6 +123,9 @@ struct RunRec
     std::map<std::string, std::string> ccOwned;
     size_t pullChecked = size_t(-1);             // the pull step whose unit rows were counted (StepMatchedMembers), and the pass it was counted on
     uint32 pullCheckedPass = 0;
+    // #313 (c): the members last seen alive off the plan's map (one `off-map` event per sighting): the datum a live run needs
+    // to explain bots leaving the instance.
+    std::set<std::string> offPlanSeen;
     size_t wadeLoggedStep = size_t(-1);          // the step whose wet wade hop was logged (one line per wet hop, not per order)
 
     // ---- S9 (package C9): what the run keys and the step-end events read. Plain data from the last tick's facts: the facts the policy decided on. ----
@@ -126,23 +135,46 @@ struct RunRec
     size_t preStep = size_t(-1);                 // the step the next fields were read for (the tick that ends a step read them before it decided)
     int preObjState = -1;                        // wait_object: Facts::objectState (-1 not found)
     uint32 preClearNear = 0;                     // wait_clear: hostiles within the radius
-    bool preHasItem = false;                     // loot: the carrier, or a party bot, holds the step's item
+    bool preHasItem = false;                    // loot: the carrier, or a party bot, holds the step's item
     std::string preHolder;                       // ... the first bot that does
+
+    // #331: the roles this run's start set (named tank -> tank, other automatic tanks -> dps), put back at the run's end.
+    struct RoleChange { ObjectGuid guid; std::string name; uint8 previous = 0; uint8 set = 0; };
+    std::vector<RoleChange> roleChanges;
+    // #351: each member's last known raid role, by guid, kept while its slot is in the roster: a member out of the world has no Player to ask, and an
+    // absent healer must still count into the raid's core-down test. Rebuilt each raid tick from the members in the world (a role changed mid-run is
+    // picked up there).
+    struct RaidRole { bool tank = false; bool healer = false; };
+    std::map<ObjectGuid, RaidRole> raidRoles;
 };
 
 inline bool IsPlayerLed(RunRec const& rec) { return !rec.commander.IsEmpty(); }
 
 // The run table. `Create` fails (null) when the leader already has a run; the Turtle run is started on the plan at step 0.
+// `captureTicks` begins the decision capture for this run (#307). A player-led run passes false: its driver is the
+// player's walk, the capture records the policy's ticks, and an empty capture folder would only be a read path that
+// answers with no rows.
 RunRec* Find(ObjectGuid leader);
-RunRec* Create(ObjectGuid leader, std::string const& leaderName, ai::DungeonPlan const* plan, uint32 nowMs, size_t fromStep = 0);
+RunRec* Create(ObjectGuid leader, std::string const& leaderName, ai::DungeonPlan const* plan, uint32 nowMs, size_t fromStep = 0,
+    bool captureTicks = true);
 bool Remove(ObjectGuid leader);
 std::vector<RunRec*> All();                         // by leader name
+
+// TBF-B2: the loaded plan `typed` names, with the lookup `.tb run start` makes (the exact name, then lower case). Null when the name
+// is no plan of the table. The ForeverLua provider's `startrun` order uses it before run::StartRun.
+ai::DungeonPlan const* FindPlan(ai::DungeonPlanTable const& table, std::string const& typed);
 
 // One listener for a run that ends (Finish is its only writer of endedMs): the dashboard feed copies what it needs while the record is
 // whole, because a later `.tb run start` removes it before the next world tick. Null when nothing is installed; a refused start calls it
 // never. The listener must not keep the record or a Player pointer.
 using EndListener = void (*)(RunRec const&);
 void SetEndListener(EndListener listener);
+
+// TBF-B1 review finding 3: one listener for a record that is about to be REMOVED (a restart replaced it before the next tick, or its
+// leader left the world). Remove calls it while the record is whole, so the provider can take the events nobody read yet: a stop and
+// a restart in the same tick lose nothing. It must not keep the record either.
+using FlushListener = void (*)(RunRec const&);
+void SetFlushListener(FlushListener listener);
 
 // Appends an event (the ring drops the oldest past kEventRing) and returns its seq. `tMs` is taken from `nowMs` and the run's start.
 uint32 AddEvent(RunRec& rec, uint32 nowMs, std::string kind, int32 step = -1, int32 leg = -1, int32 unit = -1, std::string why = {});
@@ -166,7 +198,11 @@ struct TickTotals
 };
 TickTotals const& TickCost();
 
-bool Ended(RunRec const& rec);                          // the run is done or stopped (it stays in the table for `status` and `events` until a new start)
+bool Ended(RunRec const& rec);                          // the run is done or stopped (it stays in the table for `status` and `events` until a new start or its leader's logout)
+
+// Issue #313 (c): the bot is the leader or a bound member of a run that has not ended. The host's lease answer reads it: a run's
+// member keeps the Dungeon lease the abandoned-instance sweep exempts, even while its commander entry is missing.
+bool LiveRunMember(ObjectGuid bot);
 
 // G8 (review): a run's cc mark that its teardown could not take back (the bot out of the world, no engine, a read-back that did not take) is retried every
 // world tick until it settles. A newer accepted `cc` / `cc clear` for the bot drops its pending entry first (that order takes the bot over).
@@ -174,7 +210,7 @@ void DropPendingCc(std::string const& botName);
 
 struct StartOutcome
 {
-    std::string code;           // empty = started; else not-bot not-leader group-raid player-in-group not-tank no-engine wrong-map already-running not-commanded bind-failed no-plan bags loot-method
+    std::string code;           // empty = started; else not-bot not-leader group-raid group-bg group-too-large raid-map mixed-faction player-in-group not-tank no-engine wrong-map already-running not-commanded bind-failed no-plan bags loot-method
     std::string detail;
     RunRec* rec = nullptr;
 };
@@ -205,8 +241,33 @@ struct StateOutcome
 StateOutcome PauseRun(RunRec& rec, uint32 nowMs);
 StateOutcome ResumeRun(RunRec& rec, uint32 nowMs);
 
+// The one preflight of `.tb run start` and of the ForeverLua provider's `startrun`. A script acts with the server console's authority:
+// it passes a null handler (no sender), so every player-only rule below passes exactly as it does for the console, while every check
+// the console still makes is made here once and answers the console's code. `leader` is resolved by the caller (the command by name,
+// the provider by guid, both in the world), so an absent or non-bot leader is the same `not-bot` refusal for both. Nothing changes when
+// a code is returned; on success the plan and the placed start step are filled in.
+struct StartPreflight
+{
+    std::string code;   // empty = may start; else not-bot not-loaded no-plan no-step, or the access rule's own code (foreign-bot, foreign-lead, ...)
+    std::string detail;
+    ai::DungeonPlan const* plan = nullptr;
+    size_t fromStep = 0;
+};
+StartPreflight PreflightStart(ChatHandler* handler, Player* leader, std::string const& leaderLabel, std::string const& planName,
+                              DungeonRun::StartFrom from, std::string const& fromValue);
+
+// The one preflight of `.tb run stop|pause|resume` and of the provider's `stoprun`/`pauserun`/`resumerun`: the run (`rec` null = no-run;
+// the command looks it up by the leader's name, the provider by the leader's guid) and the access rule `.tb run` applies to its leader.
+// Null handler = the console, or a script: the player-only rule passes. `code` empty = the verb may act on `rec`.
+bool PreflightRunControl(ChatHandler* handler, RunRec* rec, std::string const& leaderLabel, std::string& code, std::string& detail);
+
 // The `run` record of `.tb run status` (S6) and of the selftest, and the `event` record of `.tb run events`.
 h3::Rec RunRecord(RunRec const& rec, uint32 nowMs);
 h3::Rec EventRecord(RunEvent const& event);
+
+// Ticket #307: the decision capture's key for a run (the leader's one-64-bit
+// guid key, the same one Begin/BeforeTick/AfterTick/End use), so
+// `.tb run decisions` reads the capture the run's tick writes.
+std::uint64_t CaptureKey(ObjectGuid leader);
 }
 }

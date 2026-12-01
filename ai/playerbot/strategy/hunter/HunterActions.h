@@ -1,8 +1,9 @@
 #pragma once
 
+#include "CreatureData.h"
+#include "Player.h"
 #include "playerbot/HunterSwitchPolicy.h"
 #include "playerbot/strategy/actions/GenericActions.h"
-#include "playerbot/TbCompatK11h.h"
 
 namespace ai
 {
@@ -64,6 +65,16 @@ public:
     END_SPELL_ACTION()
 
     BEGIN_RANGED_SPELL_ACTION(CastArcaneShotAction, "arcane shot")
+        virtual bool isUseful() override { return HunterHasRangedAmmo(ai) && CastSpellAction::isUseful(); }
+    END_SPELL_ACTION()
+
+    // Forever's Beast Mastery dive-bomb, a shot on Arcane Shot's cooldown.
+    BEGIN_RANGED_SPELL_ACTION(CastSummonHawkAction, "summon hawk")
+        virtual bool isUseful() override { return HunterHasRangedAmmo(ai) && CastSpellAction::isUseful(); }
+    END_SPELL_ACTION()
+
+    // Forever's Marksmanship instant damage shot.
+    BEGIN_RANGED_SPELL_ACTION(CastSniperShotAction, "sniper shot")
         virtual bool isUseful() override { return HunterHasRangedAmmo(ai) && CastSpellAction::isUseful(); }
     END_SPELL_ACTION()
 
@@ -178,9 +189,10 @@ public:
     class CastAspectOfTheViperAction : public CastBuffSpellAction
     {
     public:
-        // Tortoise 45651: mana-regen aspect. Manual by default, like Wolf. With
+        // Forever 415423: mana-regen aspect. Manual by default, like Wolf. With
         // AiPlayerbot.HunterViperOnLowMana = 1 the low-mana trigger casts it and
         // the Hawk upkeep holds back until mana recovers (HunterViperPolicy.h).
+        // No trainer teaches it, so only a GM-granted hunter reaches this row.
         CastAspectOfTheViperAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "aspect of the viper") {}
     };
 
@@ -322,7 +334,7 @@ public:
         virtual bool isUseful() override
         {
             Unit* target = GetTarget();
-            return ai->HasSpell("wing clip") && target && bot->CanReachWithMeleeAutoAttack(target) &&
+            return ai->HasSpell("wing clip") && target && bot->IsWithinMeleeRange(target) &&
                 CastWingClipAction::isUseful();
         }
     };
@@ -351,7 +363,7 @@ public:
         virtual bool isUseful()
         {
             Unit* target = GetTarget();
-            return CastMeleeSpellAction::isUseful() && (ai->HasStrategy("close", BotState::BOT_STATE_COMBAT) || bot->HasUnitState(UNIT_STAT_MELEE_ATTACKING));
+            return CastMeleeSpellAction::isUseful() && (ai->HasStrategy("close", BotState::BOT_STATE_COMBAT) || bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING));
         }
     };
 
@@ -406,6 +418,8 @@ public:
     SPELL_ACTION(CastKillCommandAction, "kill command");
     MELEE_ACTION(CastLacerateAction, "lacerate");
     MELEE_ACTION(CastCarveAction, "carve");
+    // Forever's Survival melee kick, the spec's in-melee button.
+    MELEE_ACTION(CastStriderKickAction, "strider kick");
 
     class TameBeastAction : public CastSpellAction
     {
@@ -429,7 +443,9 @@ public:
                 return false;
 
             Creature* creature = target->ToCreature();
-            return creature && IsTameableCompat(bot, creature);
+            CreatureTemplate const* info = creature ? creature->GetCreatureTemplate() : nullptr;
+            CreatureDifficulty const* difficulty = creature ? creature->GetCreatureDifficulty() : nullptr;
+            return info && difficulty && info->IsTameable(bot->CanTameExoticPets(), difficulty);
         }
     };
 

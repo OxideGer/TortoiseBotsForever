@@ -18,7 +18,7 @@ Hunters deliver consistent ranged physical damage, pet management, crowd control
 | :--- | :--- | :--- |
 | **Beast Mastery** | Ranged DPS | Pet empowerment, high physical damage, and enrage burst. |
 | **Marksmanship** | Ranged DPS | Heavy ranged shot rotations, party attack power, and *Trueshot Aura*. |
-| **Survival** | Ranged DPS | Front-line melee strikes, front-cone cleaves, and trap mastery (keeps the full ranged shot kit and weaves melee). |
+| **Survival** | Ranged DPS | Front-line melee strikes and trap talents (keeps the full ranged shot kit and weaves melee). |
 
 ---
 
@@ -26,24 +26,24 @@ Hunters deliver consistent ranged physical damage, pet management, crowd control
 
 ### Beast Mastery & Marksmanship (Ranged DPS)
 - Opens with *Hunter's Mark* and *Auto Shot*. With a living tank in the group the mark goes only on the mob the tank is fighting.
+- *Auto Shot* needs a bow, gun or crossbow in the ranged slot and matching arrows or bullets in the bags. Bots keep a level-fitting ammo stack topped up on login, on level-up and while playing, and a hunter below level 5 whose ranged slot is empty gets the starter bow back. A hunter with no ranged weapon logs one line on login and fights in melee until it gets one.
 - Fires *Aimed Shot* (Marksmanship, once trained, within range) or *Arcane Shot* on cooldown.
-- Uses *Steady Shot* as a filler timed to fit inside the Auto Shot swing window.
+- On Forever, a Beast Mastery hunter casts *Summon Hawk* on cooldown: a dive-bomb at range that shares *Arcane Shot*'s cooldown, so it takes that slot and never fires into a mob under the party's crowd control. A Marksmanship hunter adds *Sniper Shot* above *Aimed Shot*: a 4.5-second cast on its own 15-second cooldown, so it fires first when both are ready and *Aimed Shot* fills the gap. Both rows exist only in the Forever build.
+- Uses *Steady Shot* as a filler when it is trained.
 - Uses *Multi-Shot* only when the splash around the target catches a second fighting enemy, and never into a crowd-controlled mob standing beside it.
 - Channels *Volley* against grouped mobs, cancelling the channel if fewer than 2 mobs remain in the area or a mob under the party's crowd control stands in it.
 - Multi-Shot and Volley respect [party threat back-off](overview.md#shared-bot-behaviors) when holding 50% or more of the tank's threat.
 - Keeps *Serpent Sting* ticking on high-health targets (skipping targets near death).
-- Replaces Serpent Sting with *Viper Sting* when the hunter's mana is below 50% and the target has mana (10% or more); manual `sting viper` or `sting serpent` orders override this gate.
-- [`.bot choice <bot> sting <serpent|scorpid|viper|auto>`](../play/commands/bot-panel.md#bot-choice) orders one sting per hunter: it goes on any target without a sting, and the automatic Serpent and Viper rows stand down while it is set. Boss tactics that burn a boss's mana with *Viper Sting* still do so.
-- Beast Mastery activates *Bestial Wrath* and *Kill Command* on cooldown. *Rapid Fire* fires for all specs on cooldown.
-- Switches between *Aspect of the Hawk* for damage and *Aspect of the Viper* when low on mana. [`.bot choice`](../play/commands/bot-panel.md#bot-choice) orders one aspect per hunter instead; the Hawk upkeep and the low-mana Viper switch both stand down.
+- Replaces Serpent Sting with *Viper Sting* when the hunter's mana is below 50% and the target has mana (10% or more); a `.bot choice <bot> sting ...` order overrides this gate.
+- [`.bot choice <bot> sting <serpent|scorpid|viper|auto>`](../play/commands/bot-panel.md#bot-choice) orders one sting per hunter: it goes on any target without a sting, and the automatic Serpent and Viper rows stand down while it is set.
+- Beast Mastery activates *Bestial Wrath* on cooldown. *Rapid Fire* fires for all specs on cooldown.
+- Switches between *Aspect of the Hawk* for damage and *Aspect of the Viper* when low on mana. On ForeverCore no trainer teaches the Viper (415423), so the switch only fires for a hunter that has been given the spell (see [Custom abilities](#custom-abilities)). [`.bot choice`](../play/commands/bot-panel.md#bot-choice) orders one aspect per hunter instead; the Hawk upkeep and the low-mana Viper switch both stand down.
 - Threat handling (Feign Death, Disengage, multi-mob kiting): see [Threat drops](#threat-drops).
 
 ### Survival (Melee / Ranged Hybrid)
 - Fights at range with the full shot kit and weaves melee strikes when enemies close in.
-- Delivers front-cone melee cleave using *Carve* on targets already in melee reach; `AiPlayerbot.HunterCarveInReachOnly` is off by default but recommended on: with `1` it never walks in for it, so a hunter at a tank-held boss stays at range.
-- Stacks bleed damage using *Lacerate* (manual action, only cast by player order).
+- On Forever, the Survival hunter casts *Strider Kick* whenever a mob is in melee reach; the row exists only in the Forever build. No trainer on this core teaches the spell and the automated `.tb train` pass did not apply it, so a pooled bot needs `.tb learn` before the row can fire.
 - Uses *Raptor Strike* and *Mongoose Bite* on cooldown without requiring a dodge proc.
-- Employs *Counterattack* after parrying incoming strikes (parry legality is enforced by the core).
 
 ### Dead-Zone & Melee Weaving
 - If enemies close inside Auto Shot minimum range, ranged hunters trade into melee using *Wing Clip*, *Raptor Strike*, and *Mongoose Bite*, then step back out.
@@ -59,7 +59,7 @@ Hunters deliver consistent ranged physical damage, pet management, crowd control
 <details>
 <summary>Pet management and lifecycle details</summary>
 
-- **Lifecycle:** Hunters obtain their pet at level 10; pool hunters logging in below level 10 give up any previously seeded pet, while player-owned, hired, or adopted hunters keep theirs.
+- **Lifecycle:** Hunters obtain their pet at level 10; pool hunters logging in below level 10 give up any previously seeded pet, while player-owned or adopted hunters keep theirs.
 - Automatically summons, feeds, and revives pets out of combat.
 - Sends pets to attack the primary target, holding them back for about two seconds after the group enters combat so a grouped tank can build a lead first (solo hunters and tankless groups send the pet in at once).
 - Casts *Mend Pet* below 40% in combat (channeled, below rotation shots in priority) and below 70% out of combat.
@@ -70,11 +70,12 @@ Hunters deliver consistent ranged physical damage, pet management, crowd control
 
 ---
 
-## Turtle WoW custom spells
+## Custom abilities
 
-- **Aspect of the Viper:** Custom aspect converting physical damage into mana regeneration while reducing total damage output. Automatically triggered when hunter mana falls below 20%, swapping back to Hawk once mana recovers above 60%.
-- **Carve:** Front-cone melee strike for Survival hunters hitting multiple targets.
-- **Lacerate:** Stacking melee bleed attack for sustained melee damage.
+- **Aspect of the Beast:** manual only (`.bot choice aspect beast`); on ForeverCore the class-line autotrain teaches it (13161).
+- **Aspect of the Viper:** a hunter aspect that trades damage for mana regeneration; the bot switches to it when mana is low and back to *Aspect of the Hawk* once mana recovers. On ForeverCore no trainer row, preset or class-line pass grants the client's Viper (415423), so a pooled hunter never switches; a GM can teach it with `.tb learn <bot> 415423`, and only a hunter that knows it reaches the low-mana row.
+- **Aspect of the Wolf:** Not on ForeverCore yet.
+- **Lacerate:** the client's Lacerate on ForeverCore is a pet ability (Survival-line ranks); the hunter's own `lacerate` action has no trigger, so the bot never casts it itself.
 
 ---
 
@@ -92,26 +93,19 @@ Hunters deliver consistent ranged physical damage, pet management, crowd control
 
 ## Talent builds
 
-Bots learn pre-set talent orders at 5-level checkpoints (levels 10–60):
+Bots spend one talent point per level from 10 to 60 along a preset build. The server checks each point against the class trait tree before it is spent.
 
-| Spec Name | Config ID | Role | 60 Allocation | Key Signatures & Synergies |
-| :--- | :--- | :--- | :--- | :--- |
-| **Beast Mastery** | `3.0` | Ranged DPS | `45 / 6 / 0` | Bestial Wrath, Frenzy, Kill Command, Unleashed Fury, Scent of Blood. |
-| **Marksmanship** | `3.1` | Ranged DPS | `9 / 42 / 0` | Aimed Shot, Mortal Shots, Lock and Load, Experimental Ammunition, Barrage. |
-| **Survival** | `3.2` | Ranged DPS | `8 / 0 / 43` | Carve, Lacerate, Trap Mastery, Savage Strikes, pet-support dip. |
+The presets follow the level-60 picks of Forever hunters on aotc.gg (read 2026-11-24): a talent that about 60% of that spec's level-60 players take is spent at their usual rank, while talents players take while levelling and drop by 60 are left out, because a bot cannot respec. Points go in the preset's own order, so a levelling bot holds the final build's talents as its level allows.
 
-<details>
-<summary>Leveling milestones and progression rationale</summary>
-
-- **Beast Mastery (`3.0`):** Early levels build pet damage and sustain (*Endurance Training*, *Thick Hide*, *Unleashed Fury*, *Ferocity*), picking up *Intimidation* (30), *Bestial Wrath* (40), *Spirit Bond*, *Frenzy*, and *Kill Command* (50), with a small Marksmanship dip.
-- **Marksmanship (`3.1`):** Early levels build shot damage (*Efficiency*, *Lethal Shots*, *Aimed Shot* at 20, *Mortal Shots* at 30), then *Barrage*, *Experimental Ammunition*, *Ranged Weapon Specialization*, and *Lock and Load* (50), with a small Beast Mastery dip for pet support.
-- **Survival (`3.2`):** Early levels build melee and trap strength (*Savage Strikes*, *Carve* at 35, *Trap Mastery*, *Lacerate* at 50), then *Lightning Reflexes* and *Untamed Trapper* (60), with a small Beast Mastery dip for pet support.
-
-</details>
+| Spec Name | Role | 60 Points (Beast Mastery / Marksmanship / Survival) | Key Talents |
+| :--- | :--- | :--- | :--- |
+| **Beast Mastery** | Ranged DPS | `31 / 20 / 0` | Bestial Wrath, Frenzy, Intimidation, Unleashed Fury, Careful Aim. |
+| **Marksmanship** | Ranged DPS | `5 / 41 / 5` | Trueshot Aura, Mortal Shots, Barrage, Sniper Shot, Rapid Recuperation. |
+| **Survival** | Ranged DPS | `5 / 15 / 31` | Predator's Edge, Improved Tracking, Lethal Attacks, Expose Prey, Survivalist's Discipline. |
 
 ---
 
 ## Class settings
 
-- [`AiPlayerbot.HunterCarveInReachOnly`](../server/settings/class-behaviour.md#aiplayerbothuntercarveinreachonly): Survival hunters cast Carve only on a target already in melee reach.
-- [`AiPlayerbot.HunterViperOnLowMana`](../server/settings/class-behaviour.md#aiplayerbothunterviperonlowmana): Controls whether hunters swap to Aspect of the Viper when low on mana.
+- [`AiPlayerbot.HunterCarveInReachOnly`](../server/settings/class-behaviour.md#aiplayerbothuntercarveinreachonly): When the hunter has Carve, only uses it on a target already in melee reach.
+- [`AiPlayerbot.HunterViperOnLowMana`](../server/settings/class-behaviour.md#aiplayerbothunterviperonlowmana): Controls whether hunters swap to Aspect of the Viper when low on mana. On ForeverCore no trainer teaches the spell (415423), so a pooled hunter stays on Hawk until a GameMaster grants it with `.tb learn`.

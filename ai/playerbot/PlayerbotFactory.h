@@ -10,7 +10,7 @@ class Player;
 class Pet;
 class ChatHandler;
 class Item;
-struct ItemPrototype;
+struct ItemTemplate;
 
 
 class PlayerbotFactory
@@ -109,19 +109,6 @@ public:
     // and holds no primary; never touches a bot that already has one. Public
     // so the level-up spell hook can grant it on ding.
     void EnsurePrimaryProfessions();
-    // Profession specializations (runtime/ProfessionSpecializationPolicy.h):
-    // idempotent direct grant of the quest-chain specialization spells the
-    // bot qualifies for (skill at/above the quest gate), gated on
-    // AiPlayerbot.BotProfessionSpecializations (0 off, 1 one branch by guid
-    // parity, 2 all branches). Pool bots only; never touches real players.
-    // Called from EnsurePrimaryProfessions (seed/ding/login skill passes),
-    // so every path that raises skill re-checks the gate.
-    void EnsureSpecializations();
-    // Spec-gated recipes (item_template required_spell in the spec spells):
-    // taught directly from the item's use-spell, gated on the matching spec
-    // spell the same way CanUseItem gates using the recipe. Public for the
-    // same seed/ding/login callers as EnsureSpecializations.
-    void LearnSpecializationRecipes();
     // True when the bot holds any primary profession (never re-roll those).
     bool HasAnyPrimaryProfession() const;
     // Issue #189 Phase 1: idempotent "make complete" for random-pool bots.
@@ -197,7 +184,7 @@ private:
     // filled when the slot has any; false (fall back to the normal band)
     // otherwise.
     bool TrySeedEpicIds(Player* bot, uint32 specId, uint8 slot, uint32 searchLevel, uint32 maxItemLevel, std::vector<uint32>& ids);
-    bool CanEquipItem(ItemPrototype const* proto, uint32 desiredQuality);
+    bool CanEquipItem(ItemTemplate const* tpl, uint32 desiredQuality);
     void InitTradeSkills();
     void SetRandomSkill(uint16 id);
     // Organic professions (ProfessionsGrowWithLevel off): learn the real
@@ -228,8 +215,8 @@ private:
     // each, stale lower tiers replaced. The per-tick refill keeps it there.
     void InitPoolRations();
     void InitReagents();
-    bool CanEquipArmor(ItemPrototype const* proto);
-    bool CanEquipWeapon(ItemPrototype const* proto);
+    bool CanEquipArmor(ItemTemplate const* tpl);
+    bool CanEquipWeapon(ItemTemplate const* tpl);
     void EnchantItem(Item* item);
     void PruneDuplicateEquipRows();
     void AddItemStats(uint32 mod, uint8 &sp, uint8 &ap, uint8 &tank);

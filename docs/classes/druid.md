@@ -2,7 +2,7 @@
 id: classes-druid
 title: Druid Bot Guide
 category: classes
-summary: Complete guide to Druid bot AI, shapeshifting forms, tanking, healing, DPS rotations, and Turtle WoW custom abilities.
+summary: Complete guide to Druid bot AI, shapeshifting forms, tanking, healing, DPS rotations, and the Forever class spell kit.
 tags: [classes, druid, tank, healer, dps, hybrid]
 relates_to:
   - classes-overview
@@ -26,38 +26,41 @@ Druids fulfill Tank, Healer, Melee DPS, or Ranged Caster roles using flexible sh
 ## What the bot does in combat
 
 ### Feral (Bear Tank)
+- **Automatic pull-back:** In a dungeon, when the tank starts a pull on its own, it opens from range and then walks the pack back to the group, so the fight happens at the party instead of at the pack. A `pullback` order uses the same return; it ends when the tank reaches the anchor or after `AiPlayerbot.PullBackMaxReturnTime` (15 seconds).
 - Fights in Dire Bear Form throughout combat, generating threat using *Swipe* and *Demoralizing Roar*.
+- Stacks *Lacerate* to five and refreshes it near expiry (bleed plus high threat), and spends the rage dump on *Primal Bite* (high threat, 6 s cooldown) from 20 rage.
 - Taunts loose mobs using *Growl* and *Challenging Roar*.
-- Keeps *Maul* queued every swing from 15 rage instead of waiting for 40, and spends excess rage (50 or more, or a free *Clearcasting* proc) on *Savage Bite* from level 58.
-- Uses *Faerie Fire (Feral)* on cooldown and *Enrage* when healthy (at or above 70% health) and rage-starved (below 20 rage).
+- Keeps *Maul* queued every swing from 15 rage instead of waiting for 40.
+- Uses *Enrage* when healthy (at or above 70% health) and rage-starved (below 20 rage).
 - Saves *Challenging Roar* for real emergencies: 3 or more loose mobs on non-tanks, not for a pack it already holds.
 - Activates *Frenzied Regeneration* when health is low (20–50%; critical health uses direct heals instead).
 
 ### Feral (Cat Melee DPS)
 - Enters Cat Form and opens from stealth using *Pounce* or *Ravage*.
 - Builds combo points using *Claw*, *Rake*, and *Shred*, spending points on *Rip* and *Ferocious Bite*; fires *Tiger's Fury* as a damage buff.
+- On Forever, a Feral cat with the talent casts *Shifting Power* when its energy drops below 30 and it still has mana: the conversion refills the energy bar, ranked below *Innervate* for a thirsty healer and above the *Faerie Fire* refresh. The row exists only in the Forever build. No trainer on this core teaches the spell and the automated `.tb train` pass did not apply it, so a pooled bot needs `.tb learn` before the row can fire.
 - Drops threat with *Cower* at medium threat (60% or more) in party and raid encounters.
 - Fires *Ferocious Bite* early on targets below 25% health with 1 or more combo points (against targets under 4000 health — bosses stay on Rip). The early execute bite ignores *Rip* and outranks it; the timed 5-combo-point bite only fires on a missing or healthy (over 10 seconds left) *Rip*, never clipping it.
 - Out of combat or in battlegrounds, prowling cats keep normal objective movement and routines.
 - A prowling druid still ends a pull's join window on time.
-- Off-heals wounded allies (*Regrowth*, *Healing Touch* by wound band) per [off-healing rules](overview.md#shared-bot-behaviors).
+- Off-heals wounded allies (*Regrowth*, *Healing Touch* by wound band) per [off-healing rules](overview.md#shared-bot-behaviors) (the `offheal` default kit, `AiPlayerbot.EnableOffSpecStrategies`).
 
 ### Restoration (Healer)
 - Maintains *Rejuvenation* and *Regrowth* HoTs (Heal-over-Time spells) on injured allies.
+- Casts *Wild Growth* when two or more members are hurt together: an instant group HoT on the most wounded member that also heals their party.
 - Between 20% and 70% health, casts *Regrowth* first and falls through to *Healing Touch* while Regrowth's heal-over-time is still running on the target, or when the druid has not learned Regrowth yet.
 - While that target still needs no direct heal, keeps *Rejuvenation* on it; idles by blanketing *Rejuvenation* on hurt allies missing it (outbidding grenades), and saves raid *Faerie Fire* for bosses while holding 80% mana.
 - Casts direct heals (*Healing Touch*) downranked to match target wounds per [shared downranking rules](overview.md#shared-bot-behaviors). Heal-over-time spells never downrank.
 - Chains *Nature's Swiftness* into an instant *Healing Touch* when allies suffer critical damage (held for that emergency, never popped on a quiet tick).
 - Channels *Tranquility* only when the group is hurt together (never on two scratches).
-- Spends *Omen of Clarity* procs on free *Rejuvenation* casts.
-- Supports party damage via the `+offdps` strategy per [healer off-DPS rules](overview.md#shared-bot-behaviors), shifting out of Tree of Life Form to cast *Moonfire*, *Wrath*, and *Starfire*.
+- Supports party damage via the `+offdps` strategy per [healer off-DPS rules](overview.md#shared-bot-behaviors), staying in caster form to cast *Moonfire*, *Wrath*, and *Starfire* (the `offdps` default kit, `AiPlayerbot.EnableOffSpecStrategies`).
 
 ### Balance (Ranged DPS)
 - Maintains *Moonkin Form* (when talented) and attacks from range with *Moonfire*, *Wrath*, *Starfire*, and *Insect Swarm*.
 - Casts *Hurricane* against packs of 3 or more clustered enemies, cancelling the channel when a mob under the party's crowd control stands in it.
 - When mana falls to 5% or less, walks into melee and auto-attacks in caster or Moonkin form (no Bear or Cat Form needed), saving regenerated mana; returns to ranged casting at 30% mana. A cast in progress finishes first. Turn it off with `co -oom melee` (`co +oom melee` to turn it back on).
 - Honors [party threat back-off](overview.md#shared-bot-behaviors), pausing AoE spells if holding 50% or more of tank threat.
-- Off-heals wounded allies (*Regrowth*, *Healing Touch* by wound band) per [off-healing rules](overview.md#shared-bot-behaviors).
+- Off-heals wounded allies (*Regrowth*, *Healing Touch* by wound band) per [off-healing rules](overview.md#shared-bot-behaviors) (the `offheal` default kit, `AiPlayerbot.EnableOffSpecStrategies`).
 
 ### Leveling (Below Level 10)
 - Fights in melee using auto-attacks, keeping *Moonfire* applied (above 50% mana) and healing self with *Healing Touch* and *Rejuvenation*.
@@ -70,7 +73,7 @@ The bot maintains form based on assigned role:
 - **Tank:** Stays in Bear Form or Dire Bear Form.
 - **Melee DPS:** Stays in Cat Form.
 - **Ranged DPS:** Stays in Moonkin Form (if talented) or Humanoid form.
-- **Healer:** Stays in Humanoid Form or Tree of Life Form.
+- **Healer:** Stays in Humanoid Form.
 
 Movement slows like daze or chill do not break form. Physical roots break form only when the combat target is out of melee reach or line of sight, allowing tanks to hold aggro without wasting mana.
 
@@ -78,11 +81,14 @@ Movement slows like daze or chill do not break form. Physical roots break form o
 
 ---
 
-## Turtle WoW custom spells
+## Custom abilities
 
-- **Tree of Life Form:** Restoration form providing spirit-scaling healing power and polymorph immunity at reduced movement speed.
-- **Berserk:** Feral boost cooldown granting extra maximum health in Bear Form.
-- **Swiftmend HoT-Gating:** Consumes an active *Rejuvenation* or *Regrowth* HoT for instantaneous healing, verifying HoT existence before casting.
+- **Swiftmend:** consumes a running *Rejuvenation* or *Regrowth* heal-over-time for an instant heal, and only casts when one is running.
+- **Lacerate:** the bear's stacking bleed (five stacks, 15 s) and steady threat; refreshed only near expiry.
+- **Primal Bite:** the bear's high-threat rage dump on a 6 s cooldown, from 20 rage.
+- **Wild Growth:** an instant group heal-over-time on a 6 s cooldown, aimed at the most wounded member.
+- **Tree of Life Form:** not on ForeverCore; no class can learn it there, so the form row is compiled out of the Forever build and the Restoration druid heals from caster form.
+- **Savage Bite:** Not on ForeverCore yet; *Primal Bite* is the bear's rage dump on this data.
 
 ---
 
@@ -92,8 +98,8 @@ Movement slows like daze or chill do not break form. Physical roots break form o
 - **Interrupts & Stuns:** Casts *Bash* in Bear Form to interrupt spells and stun dangerous casters. Uses *Feral Charge* to gap-close on distant targets.
 - **Combat Resurrection:** Casts *Rebirth* on dead party members during combat.
 - **Out-of-Combat Resurrection:** Uses *Rebirth* out of combat only when no priest, paladin, or shaman is available to cast a standard resurrection.
-- **Innervate:** Casts *Innervate* on the lowest-mana party healer below the low-mana line (15 default, must still be below it even when manually boosted), shifting to caster form first. Feral cats will shift out to feed an empty healer.
-- **Barkskin:** Casts *Barkskin* at medium health (50–70%) in Balance and Restoration specs; Feral cats and bears skip it to keep their form bonuses, and it never fires in Tree of Life Form.
+- **Innervate:** Casts *Innervate* on the lowest-mana party healer below `AiPlayerbot.InnervateManaThreshold` (25% default, must still be below it even when manually boosted), shifting to caster form first. Feral cats will shift out to feed an empty healer.
+- **Barkskin:** Casts *Barkskin* at medium health (50–70%) in Balance and Restoration specs; Feral cats and bears skip it to keep their form bonuses.
 - **Party Buffs:** Maintains *Mark of the Wild* (and *Gift of the Wild*) and *Thorns* on allies, prioritizing tanks for *Thorns*. Multiple druids coordinate buff claims to prevent duplicate casts.
 - **Solo Survival:** Solo druids level 10+ with mana at or above the low-mana line stand their ground and self-heal rather than fleeing when outnumbered.
 
@@ -101,22 +107,17 @@ Movement slows like daze or chill do not break form. Physical roots break form o
 
 ## Talent builds
 
-Bots learn pre-set talent orders at 5-level checkpoints (levels 10–60):
+Bots spend one talent point per level from 10 to 60 along a preset build. The server checks each point against the class trait tree before it is spent.
 
-| Spec Name | Config ID | Role | 60 Allocation | Key Signatures & Synergies |
-| :--- | :--- | :--- | :--- | :--- |
-| **Balance** | `11.0` | Ranged DPS | `38 / 0 / 13` | Moonkin Form, Eclipse, Balance of All Things, Omen of Clarity, Subtlety dip. |
-| **Feral** | `11.1` | Tank / Melee DPS | `11 / 40 / 0` | Shared Bear/Cat build: Leader of the Pack, Berserk, Heart of the Wild, Thick Hide. |
-| **Restoration** | `11.2` | Healer | `10 / 0 / 41` | Swiftmend, Nature's Swiftness, Tree of Life Form, Gift of Nature, Preservation. |
+The presets follow the level-60 picks of Forever druids on aotc.gg (read 2026-11-24): a talent that about 60% of that spec's level-60 players take is spent at their usual rank, while talents players take while levelling and drop by 60 are left out, because a bot cannot respec. Points go in the preset's own order, so a levelling bot holds the final build's talents as its level allows.
 
-<details>
-<summary>Leveling milestones and progression rationale</summary>
+| Spec Name | Role | 60 Points (Balance / Feral / Restoration) | Key Talents |
+| :--- | :--- | :--- | :--- |
+| **Balance** | Ranged DPS | `38 / 0 / 13` | Moonkin Form, Eclipse, Moonfury, Vengeance, Insect Swarm. |
+| **Feral** | Tank or Melee DPS | `9 / 32 / 10` | One shared build: Leader of the Pack, Lacerate, Primal Bite, Rend and Tear, Heart of the Wild. |
+| **Restoration** | Healer | `13 / 0 / 38` | Swiftmend, Nature's Swiftness, Wild Growth, Bloom, Gift of Nature. |
 
-- **Balance (`11.0`):** Early levels build Wrath and Moonfire damage (*Improved Wrath*, *Moonfury*, *Omen of Clarity*), reaching *Vengeance* and *Moonkin Form* (35). Mid levels take *Moonglow*, *Balance of All Things*, and *Eclipse* (45). Late levels dip into Restoration for cheaper marks and less threat.
-- **Feral (`11.1`, shared Bear & Cat):** Early levels build hit and armor (*Ferocity*, *Feral Instinct*, *Thick Hide*, *Feral Charge* at 20, *Sharpened Claws*, *Predatory Strikes*). Mid levels take *Berserk* (40), *Heart of the Wild*, and *Leader of the Pack* (50). Late levels dip into Balance for shapeshifting cost and *Omen of Clarity*.
-- **Restoration (`11.2`):** Early levels build heal efficiency (*Improved Healing Touch*, *Swiftmend* at 20, *Gift of Nature*), reaching *Nature's Swiftness* (35). Mid levels take *Tranquil Spirit*, *Preservation*, *Improved Regrowth*, and *Tree of Life Form* (50). Late levels dip into Balance for Wrath support.
-
-</details>
+A feral druid plays Bear only when it holds the tank role (`.bot role <bot> tank` or `bear`, `.tb role` or `.bot lfg`); otherwise the same build fights as Cat DPS.
 
 ---
 

@@ -1,9 +1,13 @@
 #include "TbBotSession.h"
+#include "host/TbHostAltGuild.h"
+#include "host/TbPerfGuard.h"
+#include "host/TbQuestShareOfferPure.h"
 #include "BattlenetAccountMgr.h"
 #include "ByteBuffer.h"
 #include "ClientBuildInfo.h"
 #include "CombatLogPacketsCommon.h"
 #include "DatabaseEnv.h"
+#include "Group.h"
 #include "Log.h"
 #include "LoginQueryHolder.h"
 #include "MovementPackets.h"
@@ -77,20 +81,181 @@ bool BotSession::BeginLogin(ObjectGuid characterGuid)
 
 void BotSession::SendPacket(WorldPacket const* packet, bool /*forced*/)
 {
+    // The guild offers are copied before the engine test, in both builds: a bot may have no brain yet (the login is
+    // still loading) or run without the engine, and its offer must not be lost. Only the copy happens here; the
+    // world tick decides and acts.
+    if (packet)
+    {
+        bool const guildOffers = _guildOfferSink.load(std::memory_order_relaxed);
+        bool const charterOffers = guildOffers || _charterOfferSink.load(std::memory_order_relaxed);
+        if (guildOffers || charterOffers)
+        {
+            uint32 const opcode = packet->GetOpcode();
+            if (guildOffers && opcode == SMSG_GUILD_INVITE)
+                tbhost::altguild::NoteGuildInvite(_characterGuid, *packet);
+            else if (charterOffers && opcode == SMSG_PETITION_SHOW_SIGNATURES)
+                tbhost::altguild::NotePetitionOffer(_characterGuid, *packet);
+        }
+    }
+
+    // A pending quest share's offer is not a cast result and is needed by a build without the engine too (the quest helpers are
+    // compiled in both): record it before the slice-only cast capture below.
+    if (packet && (packet->GetOpcode() == SMSG_QUEST_CONFIRM_ACCEPT || packet->GetOpcode() == SMSG_QUEST_GIVER_QUEST_DETAILS))
+        CaptureQuestShareOffer(*packet);
+
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-    // Everything is dropped except the packets that tell the bot about its own cast bar. The opcode test comes first and costs
-    // a few compares for every other packet; only a matching packet is copied and read.
-    if (packet && _castResultSink.load(std::memory_order_relaxed))
+    // Everything is dropped except the packets that tell the bot about its own cast bar, the ready check its party was
+    // sent, and the core ending its group membership. The opcode test comes first and costs a few compares for every
+    // other packet; only a matching packet is copied and read.
+    if (packet)
     {
         uint32 const opcode = packet->GetOpcode();
-        if (opcode == SMSG_SPELL_DELAYED)
-            CaptureSpellDelay(*packet);
-        else if (opcode == SMSG_SPELL_FAILURE || opcode == SMSG_CAST_FAILED)
-            CaptureCastResult(*packet);
+        if (_castResultSink.load(std::memory_order_relaxed))
+        {
+            if (opcode == SMSG_SPELL_DELAYED)
+                CaptureSpellDelay(*packet);
+            else if (opcode == SMSG_SPELL_FAILURE || opcode == SMSG_CAST_FAILED)
+                CaptureCastResult(*packet);
+        }
+        if (opcode == SMSG_READY_CHECK_STARTED)
+            CaptureReadyCheckStart(*packet);
+        else if (opcode == SMSG_PARTY_UPDATE)
+            CapturePartyUpdate(*packet);
+        if (_summonSink.load(std::memory_order_relaxed))
+        {
+            if (opcode == SMSG_SUMMON_REQUEST)
+                CaptureSummonRequest(*packet);
+            else if (opcode == SMSG_PARTY_INVITE)
+            {
+                std::lock_guard<std::mutex> lock(_summonLock);
+                _hasGroupInvite = true;
+            }
+        }
     }
 #else
     (void)packet;
 #endif
+}
+
+void BotSession::CaptureReadyCheckStart(WorldPacket const& packet)
+{
+    // PartyPackets.cpp:423-431 writes PartyIndex (int8), PartyGUID, InitiatorGUID, then Duration, whose writer sends the
+    // underlying int64 (PacketUtilities.h:340-344; the field is WorldPackets::Duration<Milliseconds> with the default
+    // int64 underlying type). Read in that order; the party index is the group category the answer must name.
+    ReadyCheckStart start;
+    try
+    {
+        WorldPacket in(packet);
+        in.rpos(0);
+        in >> start.partyIndex >> start.party >> start.initiator >> start.durationMs;
+    }
+    catch (ByteBufferException const&)
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(_readyCheckLock);
+    _readyCheckStarts.Add(start);
+    _hasReadyCheckStart.store(true, std::memory_order_relaxed);
+}
+
+void BotSession::CapturePartyUpdate(WorldPacket const& packet)
+{
+    // PartyUpdate::Write (ForeverCore src/server/game/Server/Packets/PartyPackets.cpp:584-590) writes uint16 PartyFlags,
+    // uint8 PartyIndex, uint8 PartyType, int32 MyIndex, ObjectGuid PartyGUID, then the rest. Only the flags and the party
+    // are read. GROUP_FLAG_DESTROYED is the core's own word that this player is no longer in that group: Group::RemoveMember
+    // and Group::Disband send it through SendUpdateDestroyGroupToPlayer (Group.cpp:961-973, called at 695 and 786). A
+    // ready-check start that party raised can never be answered once the bot has left it — the core does not replay a
+    // check's start to a member who joins later — so the starts are dropped here, even if the bot rejoins the same
+    // surviving group before the next poll.
+    uint16 flags = 0;
+    ObjectGuid party;
+    try
+    {
+        WorldPacket in(packet);
+        in.rpos(0);
+        uint8 partyIndex = 0;
+        uint8 partyType = 0;
+        int32 myIndex = 0;
+        in >> flags >> partyIndex >> partyType >> myIndex >> party;
+    }
+    catch (ByteBufferException const&)
+    {
+        return;
+    }
+    if (!(flags & GROUP_FLAG_DESTROYED))
+        return;
+    std::lock_guard<std::mutex> lock(_readyCheckLock);
+    if (_readyCheckStarts.DropWhere([&party](ReadyCheckStart const& start) { return start.party == party; }))
+        _hasReadyCheckStart.store(!_readyCheckStarts.Empty(), std::memory_order_relaxed);
+}
+
+// SMSG_SUMMON_REQUEST (WorldPackets::Movement::SummonRequest::Write, MovementPackets.cpp:1100): ObjectGuid SummonerGUID, then the
+// realm address, area and reason, which the host does not read. The answer is Player::SummonIfPossible (host/TbHostSummonFlow.cpp),
+// the same call the client's CMSG_SUMMON_RESPONSE reaches.
+void BotSession::CaptureSummonRequest(WorldPacket const& packet)
+{
+    ObjectGuid summoner;
+    try
+    {
+        WorldPacket in(packet);
+        in.rpos(0);
+        in >> summoner;
+    }
+    catch (ByteBufferException const&)
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(_summonLock);
+    _summoner = summoner;
+    _hasSummonRequest = true;
+}
+
+bool BotSession::TakeSummonRequest(ObjectGuid& summoner)
+{
+    std::lock_guard<std::mutex> lock(_summonLock);
+    if (!_hasSummonRequest)
+        return false;
+    summoner = _summoner;
+    _summoner.Clear();
+    _hasSummonRequest = false;
+    return true;
+}
+
+bool BotSession::TakeGroupInvite()
+{
+    std::lock_guard<std::mutex> lock(_summonLock);
+    bool const had = _hasGroupInvite;
+    _hasGroupInvite = false;
+    return had;
+}
+
+bool BotSession::PeekReadyCheckStart(ReadyCheckStart& out, uint64_t& serial) const
+{
+    std::lock_guard<std::mutex> lock(_readyCheckLock);
+    return _readyCheckStarts.Peek(out, serial);
+}
+
+bool BotSession::ConsumeReadyCheckStart(uint64_t serial)
+{
+    std::lock_guard<std::mutex> lock(_readyCheckLock);
+    bool const dropped = _readyCheckStarts.Drop(serial);
+    if (dropped)
+        _hasReadyCheckStart.store(!_readyCheckStarts.Empty(), std::memory_order_relaxed);
+    return dropped;
+}
+
+bool BotSession::ConsumeReadyCheckCategory(uint8_t category)
+{
+    std::lock_guard<std::mutex> lock(_readyCheckLock);
+    bool const dropped = _readyCheckStarts.DropCategory(int8_t(category));
+    if (dropped)
+        _hasReadyCheckStart.store(!_readyCheckStarts.Empty(), std::memory_order_relaxed);
+    return dropped;
+}
+
+bool BotSession::HasReadyCheckStart() const
+{
+    return _hasReadyCheckStart.load(std::memory_order_relaxed);
 }
 
 void BotSession::CaptureCastResult(WorldPacket const& packet)
@@ -180,6 +345,32 @@ void BotSession::CaptureSpellDelay(WorldPacket const& packet)
     }
 
     PushCastResult(result);
+}
+
+// The two offers that leave a bot with a pending quest share. The core's own writers, in wire order:
+//   SMSG_QUEST_CONFIRM_ACCEPT   QuestConfirmAcceptResponse::Write (QuestPackets.cpp:646-657): uint32 QuestID, ObjectGuid InitiatedBy, bit string
+//   SMSG_QUEST_GIVER_QUEST_DETAILS QuestGiverQuestDetails::Write (QuestPackets.cpp:478-...): ObjectGuid QuestGiverGUID, ObjectGuid InformUnit,
+//                               int32 QuestID, ...
+// InformUnit is the player whose share the details page belongs to; a quest giver's own details page leaves it empty, so it is not a share.
+void BotSession::CaptureQuestShareOffer(WorldPacket const& packet)
+{
+    namespace sp = tbhost::quest::share_packet;
+    sp::ParsedOffer const parsed = sp::Parse(packet.GetOpcode() == SMSG_QUEST_GIVER_QUEST_DETAILS, packet.data(), packet.size());
+    std::lock_guard<std::mutex> lock(_questShareOfferLock);
+    _questShareOffer = sp::AfterPacket(_questShareOffer, parsed);
+}
+
+uint32 BotSession::TakeQuestShareOffer(uint32 questId, ObjectGuid const& sharer)
+{
+    namespace sp = tbhost::quest::share_packet;
+    std::lock_guard<std::mutex> lock(_questShareOfferLock);
+    sp::Offer const kind = sp::Match(_questShareOffer, questId, sharer.GetRawValue(0), sharer.GetRawValue(1));
+    _questShareOffer = sp::Captured();   // consumed: the next share is judged on its own packet only
+    if (kind == sp::Offer::PartyConfirm)
+        return SMSG_QUEST_CONFIRM_ACCEPT;
+    if (kind == sp::Offer::Manual)
+        return SMSG_QUEST_GIVER_QUEST_DETAILS;
+    return 0;
 }
 
 void BotSession::PushCastResult(CastResult const& result)
@@ -352,6 +543,9 @@ void BotSession::AcknowledgeTeleports()
 
 bool BotSession::Tick(uint32 diff)
 {
+    // A cold start spends its time here: the mark says login while this session has no Player yet.
+    perfguard::Work(_loginPending || !GetPlayer() ? "login" : "session", "session", "tick");
+
     // A kick (a GM's `.kick`, a ban, the account owner taking the character over) is a forceExit in the core and was invisible to a
     // session without a socket; IsKickRequested() is the public read (WorldSession.h:1104). The reason is not kept, so the log line
     // names the request only. The kick poll normally wins: the core sets the kick flag at once, so this sees it first. The account-owner

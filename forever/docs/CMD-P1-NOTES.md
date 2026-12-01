@@ -1,6 +1,6 @@
 # Commander port, package P1: the binding card
 
-Spec: `~/TortoiseBots-audit/FOREVER-COMMANDER-PORT-SPEC.md` (P1, section 5; decisions D1 and D2 in "Lead decisions"). Branch `cmd/p1` from `tbf/main` feab6c882.
+Spec: `FOREVER-COMMANDER-PORT-SPEC.md` (P1, section 5; decisions D1 and D2 in "Lead decisions"). Branch `cmd/p1` from `tbf/main` feab6c882.
 Command reference: `forever/docs/TB-COMMANDS.md` section 11.
 
 ## What it is

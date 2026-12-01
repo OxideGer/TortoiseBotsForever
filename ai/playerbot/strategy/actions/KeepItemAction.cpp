@@ -1,117 +1,103 @@
-
 #include "playerbot/playerbot.h"
 #include "KeepItemAction.h"
 
-#include "playerbot/strategy/values/ItemCountValue.h"
+#include "ForceItemUsageStore.h"
+#include "KeepItemPolicy.h"
+#include "playerbot/strategy/IterateItemsMask.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 
 using namespace ai;
 
+// The policy words and the stored pin share one numbering; a drift between them fails the build instead of pinning the wrong policy.
+static_assert(static_cast<uint8>(keepitem::Pin::None) == static_cast<uint8>(ForceItemUsage::FORCE_USAGE_NONE), "keep pin None");
+static_assert(static_cast<uint8>(keepitem::Pin::Keep) == static_cast<uint8>(ForceItemUsage::FORCE_USAGE_KEEP), "keep pin Keep");
+static_assert(static_cast<uint8>(keepitem::Pin::Equip) == static_cast<uint8>(ForceItemUsage::FORCE_USAGE_EQUIP), "keep pin Equip");
+static_assert(static_cast<uint8>(keepitem::Pin::Greed) == static_cast<uint8>(ForceItemUsage::FORCE_USAGE_GREED), "keep pin Greed");
+static_assert(static_cast<uint8>(keepitem::Pin::Need) == static_cast<uint8>(ForceItemUsage::FORCE_USAGE_NEED), "keep pin Need");
+static_assert(static_cast<uint8>(keepitem::Pin::Bag) == static_cast<uint8>(ForceItemUsage::FORCE_USAGE_BAG), "keep pin Bag");
+
+namespace
+{
+ForceItemUsage ToForceUsage(keepitem::Pin pin)
+{
+    switch (pin)
+    {
+        case keepitem::Pin::Keep: return ForceItemUsage::FORCE_USAGE_KEEP;
+        case keepitem::Pin::Equip: return ForceItemUsage::FORCE_USAGE_EQUIP;
+        case keepitem::Pin::Greed: return ForceItemUsage::FORCE_USAGE_GREED;
+        case keepitem::Pin::Need: return ForceItemUsage::FORCE_USAGE_NEED;
+        case keepitem::Pin::Bag: return ForceItemUsage::FORCE_USAGE_BAG;
+        case keepitem::Pin::None: break;
+    }
+    return ForceItemUsage::FORCE_USAGE_NONE;
+}
+}
+
 bool KeepItemAction::Execute(Event& event)
 {
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
-    std::string text = event.GetParam();
-
-    std::string type = text.substr(0, text.find(" "));
-
-    if (text.empty()) //No param = help feedback
+    keepitem::Command const command = keepitem::Parse(event.GetParam());
+    if (!command.ok)
     {
-        std::ostringstream out;
-        out << "Please specify the items that should be kept. See " << ChatHelper::formatValue("help", "action:keep", "keep help") << " for more information.";
-        ai->TellPlayer(requester, out.str());
+        ai->TellPlayer(requester, "Usage: keep [none|keep|equip|bag|greed|need|?] [item link or name]");
         return false;
     }
-    else if (std::string("none,keep,equip,bag,greed,need,?,").find(type + ",") == std::string::npos) //Non type = using keep.
-        type = "keep";
-    else if(text.find(" ") != std::string::npos) //Remove type from param.
-        text = text.substr(text.find(" ") + 1);
 
-    ItemIds ids = chat->parseItems(text);
-
-    if (ids.empty())
+    // An item link or item id first; otherwise a name or a word search across worn items, bags and bank.
+    ItemIds ids = chat->parseItems(command.query);
+    if (ids.empty() && !command.query.empty())
     {
-        IterateItemsMask mask = IterateItemsMask((uint8)IterateItemsMask::ITERATE_ITEMS_IN_EQUIP | (uint8)IterateItemsMask::ITERATE_ITEMS_IN_BAGS | (uint8)IterateItemsMask::ITERATE_ITEMS_IN_BANK);
-
-        std::list<Item*> found = ai->InventoryParseItems(text, mask);
-
-        for (auto& item : found)
-            ids.insert(GetItemProtoCompat(item)->ItemId);
+        IterateItemsMask const mask = IterateItemsMask((uint8)IterateItemsMask::ITERATE_ITEMS_IN_EQUIP |
+            (uint8)IterateItemsMask::ITERATE_ITEMS_IN_BAGS | (uint8)IterateItemsMask::ITERATE_ITEMS_IN_BANK);
+        for (Item* item : ai->InventoryParseItems(command.query, mask))
+            ids.insert(item->GetEntry());
     }
 
-    if (ids.empty())
+    // `keep ?` with no item: every pin saved for this bot (each one is a qualified `force item usage` value).
+    if (ids.empty() && command.list && command.query.empty())
     {
-        if (type == "?")
+        for (std::string const& storedName : context->GetValues())
         {
-            for (auto& value : context->GetValues())
-            {
-                if (value.find("force item usage") == 0)
-                {
-                    uint32 itemId = stoi(value.substr(18));
-                    ids.insert(itemId);
-                }
-            }
+            if (uint32 const itemId = keepitem::PinnedItemId(storedName))
+                ids.insert(itemId);
         }
     }
 
     if (ids.empty())
     {
-        std::ostringstream out;
-
-        if (type == "keep")
-            out << "Please specify the items that should be kept. See " << ChatHelper::formatValue("help", "action:keep", "keep help") << " for more information.";
-        else
-            out << "No items found.";
-
-        ai->TellPlayer(requester, out.str());
+        ai->TellPlayer(requester, command.list && command.query.empty() ? "No items pinned." : "No items found.");
         return true;
     }
 
-    if (type == "?")
+    if (command.list)
     {
-        for (auto& id : ids)
+        for (uint32 itemId : ids)
         {
+            ForceItemUsage const usage = AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", itemId, ForceItemUsage::FORCE_USAGE_NONE);
+            ItemQualifier qualifier(itemId);
             std::ostringstream out;
-            ItemQualifier qualifier(id);
             out << chat->formatItem(qualifier);
-            out << ": " << keepName[AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", id, ForceItemUsage::FORCE_USAGE_NONE)] << " the item.";
+            out << ": " << keepitem::Label(keepitem::PinOfValue(static_cast<uint8>(usage))) << " the item.";
             ai->TellPlayer(requester, out.str());
-
         }
         return true;
     }
 
+    ForceItemUsage const usage = ToForceUsage(command.pin);
     uint32 changed = 0;
-
-    ForceItemUsage usage = ForceItemUsage::FORCE_USAGE_NONE;
-    if (type == "keep")
-        usage = ForceItemUsage::FORCE_USAGE_KEEP;
-    else if (type == "equip")
-        usage = ForceItemUsage::FORCE_USAGE_EQUIP;
-    else if (type == "bag")
-        usage = ForceItemUsage::FORCE_USAGE_BAG;
-    else if (type == "greed")
-        usage = ForceItemUsage::FORCE_USAGE_GREED;
-    else if (type == "need")
-        usage = ForceItemUsage::FORCE_USAGE_NEED;
-
-    for (auto& id : ids)
+    for (uint32 itemId : ids)
     {
-        if (AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", id, ForceItemUsage::FORCE_USAGE_NONE) != usage)
-        {
+        if (SetForceItemUsageIfChanged(ai, itemId, usage, false))
             changed++;
-            SET_AI_VALUE2(ForceItemUsage, "force item usage", id, usage);
-        }
     }
 
     std::ostringstream out;
     out << changed;
-    out << " items changed to: " << keepName[usage] << " the item.";
+    out << " items changed to: " << keepitem::Label(command.pin) << " the item.";
     ai->TellPlayer(requester, out.str());
 
-    if (!sPlayerbotAIConfig.bExplicitDbStoreSave)
-    {
-       sPlayerbotDbStore.Save(ai);
-    }
+    if (changed && !sPlayerbotAIConfig.bExplicitDbStoreSave)
+        sPlayerbotDbStore.Save(ai);
 
     return true;
 }

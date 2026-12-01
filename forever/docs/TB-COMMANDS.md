@@ -38,21 +38,36 @@ account. A caller also gets the tactical verbs on a bot it is master of, command
 a real player. A GameMaster (RBAC 371, the `.tb` permission) may use every verb on every bot. A bot in a running dungeon run refuses every
 `.bot` order to everyone, GMs included. Refusals name a stable code and never an account.
 
-The verbs of rounds R1-R3 (`forever/docs/PC-R1-NOTES.md` .. `PC-R3-NOTES.md`; every later verb answers `unknown-verb` until its round):
+The player `.bot` surface (rounds R1-R3 in `forever/docs/PC-R1-NOTES.md` .. `PC-R3-NOTES.md`; the fight/camp verbs and the object, trade, formation and strategy verbs were added with #301):
 
 | Command | What it does |
 |---|---|
 | `.bot` / `.bot help` | the usage rows the caller may use |
 | `.bot who` (aliases `roster`, `list`) | the count, then one line per online bot the caller may order: name, level, class, map id, `follow|stay|free`, `engine|spike`. A GM's `.bot who all` lists every bot |
-| `.bot add <name>` | logs one of the caller's own characters in as a bot (a GM: any character not online); it joins the caller's party. Owner verbs below need it first |
-| `.bot logout <bot>` (alias `remove`) | logs the caller's bot out |
+| `.bot add <name>` | logs one of the caller's own characters in as a bot (a GM: any character not online); it joins the caller's party. Owner verbs below need it first. An alt already playing on its own is taken back into the party instead (refused `takeback-refused` for a stranger) |
+| `.bot logout <bot>` (alias `remove`) | logs the caller's bot out; an alt playing on its own ends its session with its summary |
+| `.bot alts` | one away-summary line per alt of the caller playing on its own (`AiPlayerbot.AltBots`): level, gold, quests, deaths, newly equipped items, zone and what it is doing |
 | `.bot follow <bot> [member]`, `.bot stay <bot>`, `.bot attack <bot>`, `.bot flee <bot>` | tactical orders queued for the bot's engine tick (`attack` reads the caller's selected unit; `flee` runs from the fight) |
+| `.bot guard <bot>`, `.bot free <bot>`, `.bot interrupt <bot>` | queued on the named bot: hold the spot it stands on (`guard chat shortcut`), move on its own again (`free chat shortcut`, the h3 `freemove` order), or interrupt the caller's selected caster (the picked interrupt action is the order's argument). `interrupt` refuses `no-target`, `dead-target`, `not-casting`, `no-interrupt` |
+| `.bot action <intent>` | one intent through the addon's executor (`host/TbAddonActions.cpp`): TB's grammar, dynamic scope and order path, answered in chat with the same `TBM:ACTION_ACK\|<intent>\|<scope>\|<count>\|<detail>` / `TBM:ACTION_ERR\|<intent>\|<code>\|<message>` line the addon gets. `use [bot]` and `trade` act at once; `raid ...`, the behaviour toggles, party CC picks and ready checks refuse with their reason |
+| `.bot use [bot]` | TB's nearest usable object to the caller (`runtime/PlayerUseObjectPolicy.h`) is used by the best scoped bot through the object task engine (`run::tasks::BeginCommander`); the bot and the object are named in the ok line. Refusals: `no-bot`, `not-allowed`, `unavailable`, `unreachable`, and the task engine's lock and reach codes |
+| `.bot trade [bot]` | the trade window with the named bot, or with the selected one (`TbAddonTrade.cpp`'s headless driver). Owner tier; `no-bot`, `not-yours`, `dead`, `busy` |
+| `.bot pullback`, `.bot repair`, `.bot sell`, `.bot rest` (aliases `drink`, `eat`) | TB's camp orders over the dynamic scope: the queued `pullback`, `repair`, `sell` and `rest` verbs (a vendor or trainer the bot's own action finds) |
+| `.bot formation [botName] <default\|melee\|queue\|chaos\|circle\|line\|shield\|arrow\|near\|far>` | the engine's `formation` action on the named bot or the whole dynamic scope (TB's public word list; the action's own `reset`, `show` and custom names are not player words) |
+| `.bot strategy <+/-/~>name[,name...] [@tank\|@heal\|@dps\|@melee\|@ranged\|botName]`, `.bot strategy reset` | `ChangeStrategy` in all three engine states over the dynamic scope, one role's bots or one bot, then saved. Every name must be a strategy the scope registers, or nothing changes (`unknown-strategy`); `reset` restores the kit (`host/player/TbPlayerOps.cpp`) |
+| `.bot downtime [bot]` | sends the owned alt on its town errand (class trainer, junk vendor, repair) and back; off by default (`TortoiseBots.World.Downtime`) |
 | `.bot stats` | TB's fleet line: how many bots the caller may see are online, how many of those the caller owns, and how many run an engine |
 | `.bot stats <bot>` | one line from the bot's own objects: level, class, health %, mana %, money in `g/s/c`, zone id and name, `alive|dead`, and the movement it keeps (`follow|stay|free`) |
+| `.bot armory [botName]` | the gear readiness of the bots the caller may order (the `.bot who` set): `TBM:ARMORY` rows with spec, role, hit and tank defense against an opponent three levels up, and the stats sheet, each followed by its `TBM:ARMORY_EQ` slot strip; the shapes are in [`docs/play/commands/bot-panel.md`](../play/commands/bot-panel.md#bot-armory). A name outside the set refuses `no-bot` |
+| `.bot ah <status\|reload\|empty\|update>` (alias `.bot ahbot`) | the offline auction-house seller (TBF #304), GameMaster only: `status` prints the seller account, its characters, the item pool, each house's listings against its target and the counters; `reload` re-reads `AiPlayerbot.AhBot.*`, the item pool and prices; `empty` removes every seller listing (a bidder is mailed his money back); `update` runs the expiry sweep and one sell cycle now. The same four verbs live under `.tb ahbot` |
 | `.bot version` (aliases `v`, `about`, `credits`) | the build id, the `TBM:VERSION` line and the author notice (`NOTICE.md`); public metadata, shown even when `TortoiseBots.Player.Commands = 0` |
 | `.bot features` | the server's player-facing switches as chat lines, the same list the addon Info window reads (`host/TbAddonInfo.cpp` kFeatures) |
-| `.bot summon <bot>` | brings the bot to the caller's side through the `.tb tele` path. Owner or GM; the caller must be the bot's master (a GM need not be). Refused `teleporting`/`in-flight` while the caller or the bot is being teleported or rides a taxi, and `on-cooldown` inside the per-bot wait |
-| `.bot maintenance <bot>` | refresh one owned bot's kit (reagents, bandages, hunter ammo), repair it for free, save it. Owner tier only (the caller owns the bot, or a GameMaster); pool bots are refused. Off unless `AiPlayerbot.OwnedBotMaintenanceEnabled = 1` (default 0, in `forever/conf/aiplayerbot.conf.dist`); potions, food, paid consumables and thrown top-ups are not ported |
+| `.bot language auto\|en\|status` | switches module bot whispers for your Battle.net account between your client's language (`auto`) and English (`en`, until server restart), or prints `mode client=<tag> feature=<on\|off>`; works even when `TortoiseBots.Player.Commands = 0` |
+| `.bot offers on\|off\|status` | the pool bots' quest-group offers (`TortoiseBots.World.QuestGroupOffer`): `off` stops every bot offering you a group for your quest mob, for your Battle.net account, until the server restarts; `on` restores them; `status` (or no word) shows your setting and the server switch. Answers even when `TortoiseBots.Player.Commands = 0`. A declined or ignored invite already ends the offers for that login session |
+| `.bot summon <bot>` | brings the bot to the caller's side through the `.tb tele` path. Owner (a character on the caller's Battle.net account), the recorded hirer of a hired companion, or a GM; the bot needs no place in the caller's party or raid and no master binding (a GM needs neither). Refused `teleporting`/`in-flight` while the caller or the bot is being teleported or rides a taxi, `in-battleground` on either side, and `on-cooldown` inside the per-bot wait; a dead bot is refused `dead` with the revive hint |
+| `.bot revive <bot\|all> [here]` | raises one dead bot of the caller (or a hire the caller made), or every dead bot the caller may raise (`all`: its own and its hires, at most 40; a GM's `all` is the bots bound to it), where its body or ghost stands: `Player::ResurrectPlayer(1.0f, false)` then the body is converted on the map it lies on, in every loaded copy of that map (also when the released ghost stands elsewhere, and an instance included), and its saved row goes with it, so full health and mana, no resurrection sickness and no corpse; no party, raid or master binding is needed, and where the bot stands is no rule; `here` then brings it over through the summon path. Refused `revive-off` (`TortoiseBots.Player.Revive = 0`, GMs exempt), `not-dead`, `hardcore` (everyone), `in-battleground` (the bot stands in one, everyone), `teleporting`, `requester-dead`, `in-combat` (the last two and the per-bot wait are lifted for a non-GM by `TortoiseBots.Player.ReviveTestMode = 1`). The raise marks the bot `practice` until its next combat ends; the `all` reply is the aggregate `ok <n> raised, <m> refused` line then one `revive-row` per bot |
+| `.bot goto <bot>` | takes the caller to one of its own bots through the same `.tb tele` path, with the source and destination swapped. Owner or GM, and a hire whose recorded master is the caller; a running dungeon run still refuses it. Off unless `AiPlayerbot.PlayerGotoOwnBot = 1` (default 0); the caller's own state, the battleground rule, the wait and the fee are described below |
+| `.bot maintenance <bot>` | refresh one owned bot's kit (reagents, potions, food and drink, the class consumable, bandages, hunter ammo, a thrown weapon for warriors and rogues), repair it for free, save it. Owner tier only (the caller owns the bot, or a GameMaster); pool bots are refused. Off unless `AiPlayerbot.OwnedBotMaintenanceEnabled = 1` (default 0, in `forever/conf/aiplayerbot.conf.dist`). The steps are the shared field kit (`host/TbFieldKit.cpp`), food and drink through the vendor ladder (`host/TbAutoFood.cpp`), and the class-consumable lines of `runtime/policy/fieldkit/FieldKitPolicy.h` |
 | `.bot totem <bot\|party> <earth\|fire\|water\|air> <totem\|auto\|none>`, `set <earth>,<fire>,<water>,<air>`, `mode <auto\|prepull\|manual>`, `status` | a shaman's per-slot totem orders, read by the totem triggers (`ShamanTotemCommandPolicy.h`): `auto` keeps the subgroup pick, `none` leaves the slot empty, a totem name holds that totem (short names work: `mana spring`). `set` sets all four at once. Shamans only (`not-shaman`); a totem the bot never trained is refused `not-known`, and a `set` is validated for every slot before any slot of that bot changes. Owner tier; `status` is tactical. Values live until logout (#135 adds persistence) |
 | `.bot behavior <bot\|party> <toggle> <on\|off>`, `status` | the old TB behaviour toggles (`loot`, `aoe` = "no aoe", `autocc`, `savemana` = "conserve mana", `boost`, `threat`, `potions`, `mimic`, `spread`, `hold`, `noblink`, `offheal`, `offdps`): `ChangeStrategy` on the toggle's state, read back with `HasStrategy`. Off-spec toggles (`offheal`, `offdps`) need paladin, priest, shaman or druid (`class`); a strategy this build does not register is `not-in-build`; a change that does not hold is `failed`. Owner tier; `status` is tactical and lists the toggles the class has. Values live until logout (#135 adds persistence) |
 | `.bot blessing <bot\|party> <class> <blessing\|auto>`, `player <name> <blessing\|auto>`, `status` | a paladin's blessing orders (`PaladinBlessingOrderPolicy.h`): the blessing each class gets (`might`, `wisdom`, `kings`, `salvation`, `sanctuary`, `light`, or `auto` for the automatic coverage pick), or a per-character exception (`player <name> <blessing\|auto>`; it wins over the class row). A non-paladin is refused `not-paladin`; a blessing the paladin has not trained is refused `not-known` and never stored. Owner tier; `status` is tactical and lists the class rows, the blessings the bot knows and its player exceptions. Values live until logout (#135 adds persistence) |
@@ -61,21 +76,53 @@ The verbs of rounds R1-R3 (`forever/docs/PC-R1-NOTES.md` .. `PC-R3-NOTES.md`; ev
 | `.bot service <bot> portal <spellId>` | a mage's portal (owner tier): the policy decides first (`MagePortalPolicy.h`: `dead`, `combat`, `busy` while casting, `unknown` for a non-mage, an unknown city or a portal not learned, `group` when the caller is not in the bot's raid), then the rune is granted, the bot stops and stands, and the engine's `cast` action casts it. A build without that action answers `action-not-registered` |
 | `.bot service <bot> conjure <food\|water\|healthstone>` | the highest known rank of the line through the same `cast` action (owner tier): `dead`, `not-known` when the bot has no rank of the line, `action-not-registered` without the action |
 | `.bot lfg join <dungeon id> <tank\|healer\|dps>`, `.bot lfg status`, `.bot lfg leave` | the dungeon fill for the caller's own character (#160): queues it as its party's leader, lists the slots still open and the bots the fill added, and releases them. The same refusals as `.tb lfg`; the caller's own character only, never a named player |
+| `.bot commander bind <LeadBot> [<Bot> ...] [inparty]` | #300 R1: binds the caller's own bots, and the companions it hired (the hire ledger's recorded hirer is the caller), to it as a commander, never touching the group. Remote shape: the lead bot leads its own party of two to five, the caller outside it (`AiPlayerbot.RemoteCommander = 1`); `inparty`: the caller leads the party and names every bot of it (`RemoteCommander` or `AiPlayerbot.DungeonSelfClear`). The decision is `host/player/TbPlayerCommanderPure.h` (refusals in order: `usage`, `unsupported`, `disabled`, `battleground`, `already-bound`, `not-found`/`not-a-bot`, `not-grouped`, `raid`, `in-party`, `not-in-party`, `not-leader`, `player-in-party`, `unnamed-bot`, `not-yours`/`in-run`/`not-a-bot` per member, `hire-ending` (a companion of the caller whose dismissal is already queued), `hire-in-party` (a Remote bind that would take a companion the caller hired), `foreign-bot`/`foreign-lead`). The writes are h3::ApplyMaster, the body `.tb master` uses; a host refusal on any row releases the rows that bound (`bind-failed`, all or nothing) |
+| `.bot commander unbind` | releases the caller's binding (`not-bound` when there is none): the master stays the caller, each bot's kit is rebuilt, the saved members' entries go even while they are offline, and the lead gets one queued `stay` (only when the release took it; `release-incomplete` when the stored row's delete is not confirmed) |
+| `.bot commander status` | `TortoiseBots: commander status: you command <Lead>'s group: A, B (dead), C` and `TBM:ACTION_ACK\|commander status\|party\|<n>\|<Lead>` |
+| `.bot commander view on\|off` | #300 R4: starts or stops the binding's `TBM:VIEW` perception feed (grammar in `runtime/RemoteCommanderView.h`: `B`/`P`/`H`/`T`/`E` lines sharing a seq, at most 250 bytes each, 8 lines per world tick, one frame every `AiPlayerbot.RemoteCommanderViewMs`, 250-60000). It reads the bots' cached values and the hostiles they see; a new binding starts off, and the flag goes with the binding. Needs `AiPlayerbot.RemoteCommander = 1` (`disabled` otherwise); refusals `usage`, `not-bound`, `disabled`; answers `TortoiseBots: commander view <Lead>: on\|off` and `TBM:ACTION_ACK\|commander view\|party\|<n>\|on\|off` |
+| `.bot cmd <order> [arguments]` | #300 R2: the `.tb cmd` order set (section 14, 20 and 23) over the caller's standing binding, through the same body (`cmd::HandleCmd`) with the caller's own session: `move`, `walk`, `attack`, `pull`, `pullback`, `focus`, `cc`, `rest`, `revive`, `stay`, `follow`, `hold`, `stop`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`, aoe/autocc/sap/corpserun, `loot`/`open`/`use`/`gossip`, `lootmethod`, `state`, `place`, `rally`, `fallback`/`back`, `resume`. Refusals: `usage` (a `#` token, or no order word), `unsupported` (a `.tb` word that is not a player order — `tele`, `summon`, `enter`, `ritual`, `scout`, `master`, `layout`, `plan`, `run` — or `place ... cursor`, which is not part of the player surface), `unknown-verb` (any other word; a refused word answers before the rate bucket), then in the decision's order `disabled` (the player commander is off, or the card's shape is off), `not-bound`, `battleground`, and the owner rule over every member, the lead included (`not-yours`/`in-run`/`not-a-bot`, a hire of the caller passing). The captured grammar-v2 reply is read back (`TbPlayerCommanderPure.h` `ReadCmdReply`): the accepted head's `bots=`/`result=` become `TBM:ACTION_ACK\|cmd <order>\|<scope>\|<n>\|<result>`, an `error` line becomes `TBM:ACTION_ERR\|cmd <order>\|<code>\|<msg>`, and every other record (a refused bot row, a place slot, a `task` row) is one human line, at most twelve then a count |
+| `.bot run <start\|stop\|pause\|resume\|status\|events> ...` | #300 R3: the `.tb run` engine over the caller's standing binding, the binding's lead bot as the run's leader: `start [<plan>] [from step <N> \| from leg <leg>] [lead=player [tank <Bot>]]` (no plan: the one plan of the map; `lead=player` makes the caller lead and the tank pull, for an InParty binding), `stop [reason]`, `pause`, `resume`, `status`, `events [since=<seq>]`. The run's own refusals pass through; the player surface refuses `decisions`, `system`, `lfg`, `for`, `reloadplans`, `list`, `mode`, `here` and `skip` as `unsupported`. Answers one human run line (or the event rows) and one `TBM:ACTION_ACK\|run <verb>\|party\|<n>\|<detail>` / `TBM:ACTION_ERR\|run <verb>\|<code>\|<text>`; the addon's `run` verb sends the same lines for the five mutations and `events` |
 
 Summon rules (spec D-8): every map, instance, combat and death rule is the shared `TeleportBotNextTo`'s (the function
 `.tb tele <character> to <character>` calls), and its refusal codes pass through unchanged (`in-combat`, `in-flight`, `dead`, `teleporting`,
-`already-on-map`, `not-in-group`, `teleport-refused`, entry codes, ...). Players get no revive. The wait is
+`already-on-map`, `not-in-group`, `teleport-refused`, entry codes, ...), one added battleground rule, and a dead bot is refused
+`dead` with the revive hint. Raising a dead bot is its own verb (`.bot revive`). The wait is
 `AiPlayerbot.OwnedBotSummonCooldown` (in `aiplayerbot.conf`; default 300 s, 0 = no wait, capped at 3600) and is stamped only by a summon
-whose teleport started, so a refused try costs nothing; GameMasters are not held by it. The other `AiPlayerbot.OwnedBotSummon*` keys are
-not read here. The refusal `not-a-bot`/`not-found` names no such online bot, `not-yours` a bot outside the caller's reach, `not-master` a
-bot that follows someone else, and `in-run` any verb that names a bot inside a running dungeon run (GMs included; `.tb run pause` is the
+whose teleport started, so a refused try costs nothing; GameMasters are not held by it. The same key bounds `.bot revive`, with its own
+per-bot stamp: a plain raise never blocks a summon of that bot and a summon never blocks a plain raise (`revive ... here` is a summon
+and obeys the summon wait). The other `AiPlayerbot.OwnedBotSummon*` keys are
+not read here. The refusal `not-a-bot`/`not-found` names no such online bot, `not-yours` a bot outside the caller's reach, and `in-run` any
+verb that names a bot inside a running dungeon run (GMs included; `.tb run pause` is the
 GM's way).
+
+Go-to rules (issue #31): `.bot goto <bot>` swaps the same `TeleportBotNextTo` source and destination, so every map, instance, party and
+entry rule is that function's, and the core's entry question for a dungeon or raid is asked exactly as `.tb tele` asks it. Who may go
+to which bot is the owner rule `.bot summon` uses (the caller's Battle.net account, or a GM), widened by a hire whose recorded master is the
+caller; a bot in a running run is refused to everyone. After the ownership rule, the switch is checked, then the caller's own state in
+this order: `disabled` (unless `AiPlayerbot.PlayerGotoOwnBot = 1`; default 0 means off), `in-combat`, `dead`, `in-flight`,
+`teleporting`, `trip-pending` (a trip this character started has not landed yet), then `battleground` (never into or out of one,
+whichever side stands in it), `on-cooldown` (`AiPlayerbot.PlayerGotoOwnBotCooldown`, default 0 = no wait, capped at 3600, per
+character; GMs are not held by it) and `poor` (`AiPlayerbot.PlayerGotoOwnBotCostCopper`, default 0 = free, in copper; GMs pay
+nothing). The exact fee is taken when the teleport starts, before it is asked for, so a landing can never collect less than the
+advertised amount. A started trip stays recorded: a far teleport answers started before the client loads the map, and the map-load
+answer can still refuse the instance and send the caller to its bind, so the world tick that sees the caller land keeps the fee on the
+destination map and instance and stamps the wait once (a near trip inside one map counts the same way), while a landing anywhere else
+answers `arrival-refused` and returns exactly that fee. The map that admits the caller is recorded as the arrival, so a logout after a
+successful entry keeps the fee and the wait even when the same logout then sends the character to a graveyard (a raid's pending bind
+does). A purse that cannot take the returned fee (the money cap) gets it by mail instead; the reply says which happened. The character
+save settles a trip before the character is written, so a logout mid-trip can neither save a free trip nor charge for one that was
+refused. The shared teleport's own refusals pass through unchanged
+(`dead`, `in-combat`, `in-flight`, `teleporting`, `already-on-map`, `not-in-group`, `teleport-refused`, entry codes, ...). The addon's
+"Go to" menu entry is not part of this round.
 
 Replies: `TortoiseBots: help: <row>`, `TortoiseBots: who: <n> bot(s)`, `TortoiseBots: who: <Name> level <n> <class> map <id> <move> <brain>`,
 `TortoiseBots: stats <Bot>: ok level <n> <class>, <hp>% hp, <mana>% mana, <g>g <s>s <c>c, zone <id> <Name>, <alive|dead>, <move>`, and
 `TortoiseBots: <verb> <Bot>: ok <text>` or `TortoiseBots: <verb>: refused <code>: <text>` with the codes `usage`, `unknown-verb`,
-`players-off`, `not-found`, `not-a-bot`, `not-yours`, `in-run`, `not-leader`, `already-online`, `too-many`, `no-selection`,
-`not-master`, `in-flight`, `on-cooldown`. A refusal never names an account.
+`players-off`, `not-found`, `not-a-bot`, `not-yours`, `in-run`, `not-leader`, `already-online`, `too-many`, `takeback-refused`, `no-selection`,
+`in-flight`, `on-cooldown`, `disabled`, `battleground`, `poor`, `trip-pending`, `arrival-refused`, `no-account` (`.bot offers` on a session without a Battle.net account), and for `revive`
+`revive-off`, `not-dead`, `hardcore`, `in-battleground`, `teleporting`, `requester-dead`, `in-combat`, `other`,
+`no-dead-bots`/`none-raised` (an `all` with nothing to raise, or nothing it could raise). A refusal never
+names an account.
 `TortoiseBots.Player.Commands = 0` refuses players with `players-off`; GMs keep the command. `TortoiseBots.Player.MaxBots` (default 4) caps
 how many of a player's own characters may be in the world at once when `.bot add` arrives. `.bot maintenance` answers
 `TortoiseBots: maintenance <Name>: ok <n> item(s) granted, repaired, saved`, or `TortoiseBots: maintenance: refused <code>: <text>` with
@@ -99,8 +146,8 @@ first, and a `set` is validated for every target before the first value changes.
 | `.tb login <character> [master\|free]` | the character joins the world as a bot; follows `master` (from a player: the sender), or `free` = a masterless bot that levels on its own (W1: grind, food, loot, roll, buff; open-world death and corpse run). Without a master and with the engine on (`TortoiseBots.Slice.EngineByDefault`, an owned `.bot`) the bot runs the free kit too; with the engine off it stands, as the spike does for a bot with no master |
 | `.tb free <bot> on\|off` | W1: turns the free kit on or off for a logged-in host bot (on: it must have no master and be in no party; off: a masterless bot stands again). Giving a bot a master (`.tb group`, the commander binding, a run) turns free off by itself. A free bot only starts fights with ordinary hostile or neutral NPCs: never a player or anything a player controls, a quest giver, vendor, trainer, flight master, innkeeper, guard or civilian, a kill that lowers a standing, or a mob another player tapped (it still defends itself) |
 | `.tb logout <character>` | the bot leaves |
-| `.tb group <bot> <master>` / `.tb ungroup <bot>` | the bot joins the master's party (the master leads) / leaves it. A bot that was free stops being free (the free kit and its ghost bookkeeping go) |
-| `.tb raid <master>` | converts the master's party to a raid (a test helper for the "no raid" rule) |
+| `.tb group <bot> <master>` / `.tb ungroup <bot>` | the bot joins the master's party (the master leads) / leaves it. A bot that was free stops being free (the free kit and its ghost bookkeeping go). An owned alt (`.bot add`) that leaves its owner's party plays on its own when `AiPlayerbot.AltBots` is on (host/TbHostAltBots.cpp). A full party (five) refuses the bot, or with `TortoiseBots.Raid.Enable = 1` becomes a raid first; a raid takes bots up to 40 (`TortoiseBots.Raid.Enable = 0` refuses a raid). A sixth member is refused when the party has a commander binding or a run (both end when it becomes a raid): `<leader>'s party has a commander binding (<bot>): a sixth member would make it a raid and end the binding, so it was not added; .tb raid <leader> converts the party on purpose` |
+| `.tb raid <master>` | converts the master's party to a raid (the core's Group::ConvertToRaid). With `TortoiseBots.Raid.Enable = 1` a host join does this by itself when it would be the sixth member (see `.tb party` and `.tb layout`, section 4) |
 | `.tb engine <character> on\|off` | the bot runs the real engine (PlayerbotAI) or the spike behaviour. A bot with no master has nothing to follow: the engine runs it as a free bot (and that bot may not be in a party). The switch lives until logout; a later `.tb login` takes `TortoiseBots.Slice.EngineByDefault` again |
 | `.tb where <character>` | position, health, money, brain, strategies, target, cast-result counters |
 | `.tb go <bot> <dx> <dy>` / `.tb hop <bot> <dx> <dy>` | a bot without a master walks / is teleported that many yards east and north |
@@ -112,15 +159,17 @@ first, and a `set` is validated for every target before the first value changes.
 | `.tb pushback <bot> <ms>` | inject a real `SMSG_SPELL_DELAYED` of the bot's own cast (a pushback): the engine's wait grows by the reported delay on its next tick and the action log writes `SPELL_DELAYED`; 0 or more than 1000 ms adds nothing, as the legacy handler had it |
 | `.tb level <bot> <1-60>`, `.tb train <bot>`, `.tb hurt [<character>] <pct>`, `.tb power [<character>] mana\|rage\|energy <pct>`, `.tb rage <bot> <points>` | test setup (`hurt`/`power` with the name left out act on the sender's own character) |
 | `.tb mount <bot> [status\|train\|buy]` | the mount errand by hand: `status` prints the bot's level, riding skill and the nearest riding trainer or racial mount vendor within 150 yd with its price; `train`/`buy` pay that NPC now (the bot's own gold, nothing is granted) and need the bot within interaction range. A free bot near the pair does the same by itself under `TortoiseBots.World.CapitalErrands` |
-| `.tb additem <bot> <item id> [count]`, `.tb removeitem [<character>] <item id> [count]`, `.tb use <bot> <item id> [self]` | items |
-| `.tb spells <bot>`, `.tb spell <id>`, `.tb spellscan`, `.tb item <id>` | what the spell and item mirrors hold |
-| `.tb pool create <n>` / `.tb pool prune [confirm]` / `.tb pool start` / `.tb pool stop` / `.tb pool status` / `.tb pool population <n\|low\|high>` | the bot pool (W0): make n level-1 pool characters at `TortoiseBots.Pool.CreatePerMinute`; list (`confirm` = remove) the unfinished creation rows; start the scheduler (target `TortoiseBots.Pool.TargetOnline`, alternating factions, `LoginsPerMinute` per 60 s, sessions and offline times rolled inside the configured ranges); stop it (every pool bot logs out, 5 per second); one status line (`state= target= online= alliance= horde= size= due= logins_60s= drain= last_pass_us=`, plus `capped by accounts: <n>` when the target is above the accounts left to the pool). One session per account, so the pool holds at most one character of each account; a bot that got a master (`.tb group`, a commander binding) leaves the pool's count and is never logged out by it, and its account is out of the pool's reach until the binding ends (a target above the accounts left shows in `capped by accounts`); a lowered target never logs out a dead or fighting bot; `population` changes the online target at runtime (`low`/`high` are the `TortoiseBots.Pool.PopulationLow`/`High` presets, a number is used as-is; the pool adds or logs out bots gradually, and `.reload config` puts the configured target back) |
+| `.tb additem <bot> <item id> [count]`, `.tb removeitem [<character>] <item id> [count]`, `.tb unequip [<character>] guid <guid>`, `.tb use <bot> <item id> [self]` | items |
+| `.tb spells <bot>`, `.tb spell <id>`, `.tb spellscan`, `.tb item <id>` | what the core's spell and item data holds |
+| `.tb pool create <n>` / `.tb pool prune [confirm]` / `.tb pool start` / `.tb pool stop` / `.tb pool status` / `.tb pool population <n\|low\|high>` | the bot pool (W0): make n level-1 pool characters at `TortoiseBots.Pool.CreatePerMinute` (a fresh bot's first login then rolls its start level between `AiPlayerbot.RandomBotStartLevelMin` and `.Max`, default 1-60, and gives it one spawn kit at level 5 or above when `TortoiseBots.Pool.GearOnCreate` is on); list (`confirm` = remove) the unfinished creation rows; start the scheduler (target `TortoiseBots.Pool.TargetOnline`, alternating factions, `LoginsPerMinute` per 60 s, sessions and offline times rolled inside the configured ranges); stop it (every pool bot logs out, 5 per second); one status line (`state= target= online= alliance= horde= size= due= logins_60s= drain= last_pass_us=`, plus `capped by accounts: <n>` when the target is above the accounts left to the pool). One session per account, so the pool holds at most one character of each account; a bot that got a master (`.tb group`, a commander binding) leaves the pool's count and is never logged out by it, and its account is out of the pool's reach until the binding ends (a target above the accounts left shows in `capped by accounts`); a lowered target never logs out a dead or fighting bot; `population` changes the online target at runtime (`low`/`high` are the `TortoiseBots.Pool.PopulationLow`/`High` presets, a number is used as-is; the pool adds or logs out bots gradually, and `.reload config` puts the configured target back) |
+| `.tb ahbot status` / `reload` / `empty` / `update` | the offline auction-house seller (TBF #304): one line of account, characters, item pool, per-house listings against targets and counters; re-read the `AiPlayerbot.AhBot.*` keys, item pool and prices; remove every seller listing (a bidder is mailed his money back); run the expiry sweep and one sell cycle now. On by default (`AiPlayerbot.AhBot.Enabled = 1`); it refuses while the core AuctionHouseBot is configured |
 | `.tb guildorder create <bot> <item id> <amount> [farm\|craft\|buy]` / `create <bot> enchant <spell link or id>` / `list` / `cancel <bot>` / `status <bot>` / `work <bot> [id]` / `meet <bot>` / `access [<bot\|guild id>]` / `rank <rank>` / `reassign <bot> <newBot>` | guild orders (W9): the bot farms, crafts or buys the items and delivers them to the guild bank or by mail; `status` shows `done/total` and the step it is on. `create … enchant` places one permanent enchant the bot knows (its Enchanting skill covers it; the giver must be a character) and `meet` is the giver's Meet press, standing in the bot's capital: the bot walks over, takes missing reagents in a materials trade, opens the enchant trade (put the item in the "will not be traded" slot), casts the enchant and confirms it with a whisper (`status` shows `ready`, `coming`, `enchanting`, then `done`). `access` reports the guild's bot rank, the bank tabs that rank may deposit into and whether you may order or change the rank; `rank` (promote+demote right) moves every module-owned bot of your guild to that rank and stores it in `tortoise_bots_guild_bot_rank`; `reassign` moves an order to another guild bot (same permission as giving orders; the target must have no running order) |
 | `.tb guildorder search <bot> <farm\|craft\|buy\|enchant> [cat=<kind>] <text>` / `who [<bot\|guild id>] <craft\|farm\|enchant> <text>` / `preview <bot> <farm\|craft\|buy> <item> <amount>` / `preview <bot> enchant <spell link or id>` / `steps <bot>` | read-only guild order lookups: which orderable items the bot can farm (herb/ore nodes), craft (a known recipe) or buy (AH), which permanent enchants the bot knows (name, slot, required skill, verdict, reagents with bags+mail counts), which online guild bots can make, gather or cast it, what a new order would use and cost (bags, mail, recipe or enchant reagents, AH listing, delivery), and the order's step timeline. `cat=herb\|ore\|leather\|fish\|cloth\|drop\|other`; they never change an order |
 | `.tb craftorder create <bot> <item id> <amount>` / `status <bot>` / `cancel <bot>` | a personal craft order, no guild needed: the crafter bot gets missing reagents (sub-craft, a nearby node that drops them, the auction house within the order's gold cap), keeps a `done/total` counter and mails the items to the ordering character (from the console: to the bot itself) |
 | `.tb trace start <run_id> [party [<leader>] \| bot <Name>] [driver=<model>:<effort>:<run>]` / `.tb trace stop [<run_id>]` / `.tb trace status` | the opt-in run trace (`AiPlayerbot.RunTrace.Enabled`, default 0): records the party's bots as a bt-trace v1 JSONL file plus `<run_id>.summary.json` under `AiPlayerbot.RunTrace.Dir` (relative to `LogsDir`), which `tools/trace_score.py` scores. `party` with no leader uses the caller's group; from the console (no character) name the leader or use `bot <Name>`. One run at a time; a stop writes the end record and the summary on the writer thread. `status` names the run and its counters to a GM |
 | `.tb why <bot> [seconds]` | one bot's AI decisions for a short window (default 30 s, at most 120) as `TBWHY\|` lines in the server log: each tick's chosen action and relevance, the top five that lost and why, the target and its victim, the active strategies, and the chat orders the bot received. One trace per server; it also ends when the bot leaves the world |
 | `.tb perf`, `.tb unported` | tick cost window / the unported-feature counters |
+| `.tb text <bot> <key> [arg1 ...]` | in-game GM diagnostic (#43): `<bot>` whispers the catalog row `<key>` (with optional `{1}`..`{9}` args) to the caller in the caller's effective locale, and replies `TortoiseBots: text <Bot>: ok <locale> <key>` (or `refused usage\|not-found\|unknown-key\|no-player`) |
 
 ## 3. Reply grammar, version 2 (every tokened reply of the commands below)
 
@@ -128,13 +177,13 @@ Lead decision 2026-11-20; the one encoder is `Enc`/`Rec`/`Reply` in `forever/src
 
 * **Lines.** A reply line is words separated by ONE space. The first word is the record kind (`state`, `party`, `threat`, `order`, `role`, `master`, `learn`, `equip`, `itemscan`, `statcensus`, `ignore`, `link`, `error`). Every other word is `key=value`.
   The LAST word of every line of a tokened command is `#<token>` (the caller's last word of the command, `#` and 1 to 32 characters of `A-Za-z0-9_.:-`; a malformed one is refused with a note in the error's `msg=`).
-* **Markers.** ONLY `error` is a one-line reply. Every other tokened reply, an order's answer to one bot included, starts with `<command>-begin #token` and ends with `<command>-end count=<lines between> records=<records> ... #token`;
+* **Markers.** ONLY `error` and the `los` diagnostic record (section 24: one line, the answer of every `.tb los` query, a stable interface for tools) are one-line replies. Every other tokened reply, an order's answer to one bot included, starts with `<command>-begin #token` and ends with `<command>-end count=<lines between> records=<records> ... #token`;
   the markers are named after the COMMAND (`state`, `party`, `threat`, `order`, `role`, `master`, `learn`, `equip`, `itemscan`, `statcensus`, `grammar`, `ignore`, `link`, `hear`), the data lines between them carry their own record kind as first word. `count=` counts every line between the markers, continuation lines included; `records=` counts the lines that are not continuations. Other totals on an end line (`bots=`, `resting=`) count records.
 * **Keys** are `[a-z][a-z0-9_]{0,23}`; a key appears at most once per line.
 * **Values are percent-encoded**: every byte outside `[A-Za-z0-9._-]` is written `%XX` (upper-case hex): space `%20`, `=` `%3D`, `:` `%3A`, `;` `%3B`, `,` `%2C`, `#` `%23`, `|` `%7C`, `%` `%25`, `+` `%2B`; `_` stays literal.
   **An empty value is the empty string** (`tgt=`); `none` has no special meaning anywhere and the module never writes `none`, `-1` or `0` for "no value" or "unknown". An unknown number is an omitted key (for example `manapct` is absent for a bot that has no mana). Hex is upper-case only.
   An empty list is the empty value; an empty ITEM (`a;;b`, a trailing `;`) is never written.
-* **Structure** inside a value uses characters the encoding never produces for data: `;` separates list items, `:` separates the parts of one item, `,` separates coordinates. Each part is encoded on its own:
+* **Structure** inside a value uses characters the encoding never produces for data: `;` separates list items, `:` separates the parts of one item, `,` separates coordinates and the plain numbers of one tuple (`resist=`, `res=`). Each part is encoded on its own:
   `co=close;protection;tank%20assist`, `top=Mtank:343;Mdpsb:338`, `pos=-9100.80,-2005.30,132.90`, `ord=41:ok`, `target=party:Mtank`, `class=2:8`.
 * **Numbers** are decimal, **booleans** `yes`/`no`.
 * **Length.** A line is at most 3,000 bytes (the token included). A record that is longer continues on `<kind>+ <identity key=value, `bot=` for a bot record> <more keys> #token` lines that follow their base line immediately. A single value longer than a line (a very long strategy list) is cut at a list item.
@@ -149,7 +198,7 @@ Section 20 adds `no-tank`, `no-rally`, `no-slot`, `no-fallback`, `cancelled` and
   anything else needs the leader's name (`error code=ambiguous-party`). Names are case-insensitive. The `target=` of a reply is `<name>`, `party:<leader>` or `party:commander:<name>` as parts.
   `.tb role`, `.tb equip`, `.tb learn`, `.tb hurt` and `.tb power` also accept the character of the sender (the GM who typed the command), by name; another real player's
   character is refused (`not-a-bot`), and the console can only name host bots. With the name left out, the first word is already the command's own argument (a role, a power
-  kind, an id or a percent) and the target is the sender's own character: `.tb role tank`, `.tb equip <item id>`, `.tb learn <spell id>`, `.tb hurt <pct>`, `.tb power mana <pct>`.
+  kind, an id, the `guid` keyword or a percent) and the target is the sender's own character: `.tb role tank`, `.tb equip <item id>`, `.tb equip guid <guid>`, `.tb learn <spell id>`, `.tb hurt <pct>`, `.tb power mana <pct>`.
 * **In a build without the engine** every command below (and `grammar`) answers `error code=engine-not-built cmd=<command> msg=...`; the one exception is `.tb link` (section 17), which
   parses text and needs no engine.
 * **GUID text.** `32 uppercase hex digits`: the two 64-bit words of the `ObjectGuid`, high word first, as `tgt=`, `victim=` and `mob=` print them and as `.tb order ... attack|pull` reads them (a leading `0x` is accepted); empty for none. Another way to name a creature: `spawn:<database spawn id>` (a creature of the bot's map).
@@ -186,6 +235,7 @@ Each bot of the address gets the order QUEUED at once; the engine runs it right 
 | `endpull` (or `end pull`) | - | `end pull` | - |
 | `hold` | - | strategy `+passive` in combat and non-combat (`hold=yes` in the state line) | the strategy is not registered |
 | `free` | - | `ResetStrategies`, movement `follow`, the explicit attack target cleared | - |
+| `freemove` | - | `free chat shortcut`: movement `free`, the bot's holds dropped (what the player's `.bot free` and `action free` queue) | the action or the `free` strategy is not registered |
 | `assist` | a party member's name | one shot: `attack` on what that member is attacking when the order runs | the member is not in the party, or has no attackable victim now |
 | `co` / `nc` | `+name,-name` | `ChangeStrategy(arg, combat / non-combat)`: a debug switch | characters other than letters, digits, space, `+ - , _` |
 | `release` | - | `release` (the dead bot releases its spirit; inside a dungeon the core revives it at the instance's entrance, section 8) | the instance has no entrance point (`no-entrance`: the release is held, never a graveyard outside) |
@@ -222,13 +272,14 @@ The target is a host bot, the sender's own character, or `party [leader]` (host 
 
 ### `.tb master <bot|party [leader]> <commander|none> [#token]`
 Binds the bots to a commander who stands OUTSIDE their party (decision D2): host master and engine master become the commander, `IsInCommandedGroup` answers true for them, and a commanded bot keeps that master (the engine's adoption step skips it) and follows it; the binding's lead is the bot the command named. When a player leading his own party names that party (`.tb master party Mcmd`), the lead is a bot of it (a tank first), never a bot bound elsewhere. `none` releases them.
-The commander is a host bot or the sender's own character; the one exception (BG2, live row 5) is INSIDE a battleground, where an operator may bind a pool bot to the real player he watches (`host/cmd/TbMasterBindPure.h`): BOTH must be inside the SAME match instance and on the SAME team, else the refusal is `error code=other-instance` or `error code=other-team` (per bot inside an accepted party command). The rule is decided purely and pinned by `forever/tools/test_master_bind_pure.cpp`; every other refusal of the plain rule is unchanged (`not-allowed`, same text).
+The commander is a host bot or the sender's own character; the one exception (BG2, live row 5) is INSIDE a battleground, where an operator may bind a pool bot to the real player he watches (`host/cmd/TbMasterBindPure.h`): BOTH must be inside the SAME match instance and on the SAME team, else the refusal is `error code=other-instance` or `error code=other-team` (per bot inside an accepted party command). The rule is decided purely and pinned by `forever/tools/test_master_bind_pure.cpp`; every other refusal of the plain rule is unchanged (`not-allowed`, same text). The bound pair is checked on every order: a commander who left the match (or was transferred), a bot that left, or a side change denies the order at once (`cmd::IsCommandedBy` -> `life::MayCommandBg`, #315), and the 1 Hz clean-up then releases the bind: `bg-commander-left`, `bg-bot-left`, or `bg-team-changed` for a transfer to the other side.
 `master-begin`, `master bot=Mtank commander=Mcmd commander_in_party=no seq=44 status=queued`, `master-end count=.. records=.. target=.. commander=.. bots=.. queued=..`.
 
 A binding ends by itself when the party it was made on stops being that party: the lead leaves the world or the party, the group leadership goes to anyone but the lead bot, or - for a binding made in the party - its commander (a third real player, or a bot that is not this lead; a commander outside the party gets no such exception), another player joins a commander-outside binding, the party becomes a raid or grows past five, the commander leaves an in-party binding, the lead lies dead past `TortoiseBots.Slice.DeadBackstopSeconds`, or the commander is away past `TortoiseBots.Slice.MasterGraceSeconds` (a server shutdown keeps it). The release restores the followers' own follow targets, clears h3's table and logs one line with the reason (`lead-left`, `lead-dead`, `group-changed`, `leader-changed`, `player-joined`, `group-raid`, `group-full`, `commander-left-party`, `commander-away`, `unbound`, `disabled`). With `TortoiseBots.Commander.KeepBindings = 1` the binding is also written to the characters table `tb_commander_binding` (character guids only) and restored after a restart once the commander and the lead are back in the world; the party is formed again through the lead and every member is bound again.
 
 ### `.tb party <leader> <member>... [#token]` (forms) and `.tb party <leader> [#token]` (roster)
-Forming: up to four host bots join the leader's party; each bot's HOST master becomes the leader: run `.tb master` afterwards. Replies `party-begin`, `party-join bot=.. leader=.. status=joined|refused [code= msg=]`, `party-end count=.. leader=.. joined=.. asked=.. note=..`. A member that is already in another party (the core keeps a persisted group with its offline members) refuses the whole command before anything is joined, with the one-line `error code=party-refused cmd=party msg=<member> is already in another party (<members>): .tb ungroup <member> first`; nothing is changed.
+Forming: up to four host bots join the leader's party (up to 39 with `TortoiseBots.Raid.Enable = 1`: the join that would be the sixth member turns the party into a raid first, and the
+`party-join` record of a member that joined a raid carries `sub=<1-8>`, the subgroup it took; in a raid that has a layout (`.tb layout` below) a newcomer takes the seat of its role, nobody else moves, and a healer's record also says whom it heals (`heals=<tank>|raid`); the end line says `raid=yes|no`); each bot's HOST master becomes the leader: run `.tb master` afterwards (in a raid: `.tb master`, then `.tb layout`). Replies `party-begin`, `party-join bot=.. leader=.. status=joined|refused [code= msg=]`, `party-end count=.. leader=.. joined=.. asked=.. note=..`. A member that is already in another party (the core keeps a persisted group with its offline members) refuses the whole command before anything is joined, with the one-line `error code=party-refused cmd=party msg=<member> is already in another party (<members>): .tb ungroup <member> first`; nothing is changed.
 Roster (real output):
 ```
 party-begin #p9
@@ -238,6 +289,22 @@ party member=Mpriest leader=no online=yes bot=yes class=priest level=18 role=hea
 party-end count=5 leader=Mtank bots=5 raid=no commander=Mcmd #p9
 ```
 (`commander=` is empty, one name, or `mixed`: it is what the party's MEMBERS are bound to; the leader's own binding is only on its line, so a run's party reads the run's commander (the tank) as one name. An offline member has only `member`, `leader`, `online=no`.)
+In a raid each roster line also carries `sub=<1-8>` (the member's subgroup) and, when it has one, `mark=maintank|assistant` (the group's main-tank or assistant mark).
+
+### `.tb layout <leader> [#token]`
+Puts the leader's RAID into the raid layout of the legacy commander (`runtime/RaidLayoutPolicy.h`, `RaidLayout::Plan`): the main tank (the tank that already has the
+group's main-tank mark, else the leader when it is a tank, else the first tank in the roster) heads subgroup 1 and each off-tank the next subgroup; the tank healers
+sit with their tank (one to two per tank, after the raid keeps a third of the healers), the raid healers spread over the subgroups, the damage dealers fill the free seats.
+The moves never overfill a subgroup: every member slot counts, an offline member keeps its seat (it is planned where it sits), and a plain move is made only when its subgroup has a free seat (`Group::HasFreeSlotSubGroup`; the core's `Group::ChangeMembersGroup` does not check it, only the client's handler does). A member whose target is full swaps with one that leaves it, or stays where it is (`planned=`). The main tank gets the
+main-tank mark, each off-tank the assistant mark, and a tank healer that is a host bot with an engine heals its tank first (`focus heal targets`: the tank, then itself). A raid healer gets no list (an old one is cleared on every layout), and when a tank leaves the group its healers' lists are cleared, so they heal the whole raid again.
+Every member in the world is planned, real players too, so your own seat may change. Roles: the role `.tb role` stored first, then a bot's engine, else the class and talents (`PlayerbotAI::IsTank` / `IsHeal`): a layout right after `.tb party` finds the tanks and healers even before `.tb master`. A healer's focus needs its engine, so the order is `.tb party`, `.tb master party <leader> <commander>`, then `.tb layout` (a layout before `.tb master` answers `focus=no`; run it again). Who may
+name the leader: as `.tb party` (a host bot or the sender's own character). The layout is remembered for the group until it disbands or the server restarts, so later joiners
+are seated by role; before a joining healer is seated the record is brought up to date (a tank that left or is no tank any more is dropped with its healers, a healer that left is not counted), so it never heals a tank who is not there. Run `.tb layout` again after roles change.
+Replies: `layout-begin`; one `layout member=<name> role=tank|healer|dps sub=<1-8> [tank=main|off] [heals=<tank> focus=yes|no | heals=raid] [planned=<1-8>]` per member
+(`focus=yes`: the healer's engine got the focus); `layout-end count=.. leader=.. members=<n> tanks=<n> focus=<n> misplaced=<n> groups=1=<names>;2=<names>...`.
+Real output is recorded in `forever/docs/RAID-GROUPS.md` once the live check has run. `planned=<1-8>` on a line and `misplaced=` above 0 mean the core did not
+take a move. Errors: `missing-leader`, `unexpected-argument`, `no-such-player`, `not-allowed`, `no-party`, `not-raid` (a party: nothing to lay out), `no-tank`
+(no member in the world has the tank role), `layout-refused`, plus the access codes of `.tb party`.
 
 ## 5. State
 
@@ -276,8 +343,10 @@ party-end count=5 leader=Mtank bots=5 raid=no commander=Mcmd #p9
 | `sick` `dur` `bags` | W1: resurrection sickness is on the bot; the lowest equipped durability percent; free bag slots (`bags` is `bagfree` under the W1 name) |
 | `form` `totems` `imbue` `seal` `paura` | slice 10 (appended after `practice=`): `form` = the shapeshift form id the bot is in (bear 5, cat 1, ghost wolf 16) or `none`; `totems` = `<creature entry>:<seconds left>;...` for the bot's live totems (summon slots 1-4, read only), empty when none; `imbue` = `<enchant id>:<seconds left>` of the main-hand weapon's temporary enchantment, empty when none; `seal` = the aura id of a paladin's own active "Seal of ..." (empty for every other class), `paura` = the aura id of a paladin's own active "... Aura" (empty otherwise). The power type and amount stay in `power` `pw` `pwmax`; no second `power=` is added |
 | `spec` `gear` | W6a (appended after `money=`): `spec` = the bot's active weightscale spec name (empty when none); `gear` = `<slot>:<item>;...` for each occupied equipment slot (`0..18`), empty when none |
-| `chatin` `chatlast` | S1-R2 (appended after `ghostyd=`): `chatin` = `<accepted>:<refused>:<dropped>` of the bot's chat inbox (lines the filter accepted, lines it refused, lines dropped — a full inbox of 16 drops its oldest, and a line dropped on its way to the engine counts here too); `chatlast` = the word of the last decision: `accepted`, `kind`, `addon`, `self`, `not-real`, `length`, `not-authorized`, `other-subgroup`, `no-engine`, `dropped` (empty until a line was judged) |
+| `resist` `rgear` | #20: `resist` = the six resistances the worn gear gives, in the client's school order `<holy>,<fire>,<nature>,<frost>,<shadow>,<arcane>` (a comma tuple, like `pos=`); `rgear` = the resist set this module holds on the bot as `<school>:<pieces>` (`school` the data file's word: `fire`, `nature`, `frost`, `shadow`, ...), empty when it holds none. A hold that could not put a piece back (dead bot, full bag, refused swap) stays listed and is retried (every 5 s, then once a minute, never dropped); it is also stored in the characters database, so a crash or a restart restores the normal set on the next login |
+| `chatin` `chatlast` | S1-R2 (appended after `ghostyd=`): `chatin` = `<accepted>:<refused>:<dropped>` of the bot's chat inbox (lines the filter accepted, lines it refused, lines dropped — a full inbox of 16 drops its oldest, and a line dropped on its way to the engine counts here too); `chatlast` = the word of the last decision: `accepted`, `claimed`, `kind`, `addon`, `self`, `not-real`, `length`, `not-authorized`, `other-subgroup`, `no-engine`, `dropped` (empty until a line was judged; `claimed` is a line one of the host claims answered instead of the inbox — today the #14 object words) |
 | `stance` `rebuff` | issue #131 M1 (appended after `held=`/`combo=`): `stance` = the stance the bot is in (`near`, `tank`, `turnback`, `behind`; empty without an engine); `rebuff` = whole seconds left of a force-rebuff window, empty when no window runs |
+| `cons` `consmiss` `consnotcovered` | issue #22 (appended after `runrate=`): `cons` = the raid consumables the bot holds, `<category>:<aura id>;...` per held category (`flask`, `battle`, `guardian`, `food`, `weapon`, `scroll`; a weapon row is held by one of the table's own temporary enchantments on the main hand (a rogue poison or a shaman imbue does not count) and shows `weapon:0`), empty when none; `consmiss` = the categories still due for its role, level and map, a `;` list in the table's order, empty while `TortoiseBots.RaidConsumables` is 0, the map is not a raid (or a dungeon with the key), or the bot is dead or in combat; `consnotcovered` = the slots the table has no item for on this bot's role (today a tank's `battle`, `food` and `weapon`, a caster's `guardian`, a hunter's `weapon`, a healer's `battle` and `food`), a `;` list in the table's order, empty while `TortoiseBots.RaidConsumables` is 0 or the bot has no role |
 
 End line: `state-end count=<lines> records=<records> bots=<n> resting=<number of bots resting> ready=yes|no [why=<reason>:<bot>;...] marks=<set raid marks> target=<label> #token`.
 Slice 4 adds to the end line: `alive=<n> dead=<n> ghost=<n> wipe=yes|no whole=yes|no` (`dead` = bodies; `wipe` = nobody is alive; `whole` = every addressed bot is alive, on its leader's map and within 40 yd of it).
@@ -296,15 +365,20 @@ READ ONLY (`GetSortedThreatList`, `GetLastVictim`). `threat-begin`, one line per
 `threat mob=<GUID text> entry=426 name=Redridge%20Brute hppct=100 victim=Mtank target=Mtank size=3 top=Mtank:343;Mdpsb:338;Mdpsc:196 pos=-9091.12,-2001.40,131.00 flee=no #token` (`victim` is the mob's current threat victim, `target` what the mob is fighting, `top` the first three of the sorted list; slice 4 adds `pos=x,y,z` of the mob and `flee=yes|no`: the mob is in the fear state of a flee, or walks to the nearest helper as the core's `DoFleeToGetAssistance` makes it).
 
 ## 6. Test kit
-* Who may be named: a host bot, or the sender's own character (`.tb learn`, `.tb equip`, `.tb removeitem`, `.tb hurt`, `.tb power`, and `.tb role`); another real player's character is refused (`not-a-bot`). The name may be left out when the first word is already the command's own argument, and then the command acts on the sender's own character. `.tb itemscan` stays bot-only.
+* Who may be named: a host bot, or the sender's own character (`.tb learn`, `.tb equip`, `.tb removeitem`, `.tb unequip`, `.tb hurt`, `.tb power`, and `.tb role`); another real player's character is refused (`not-a-bot`). The name may be left out when the first word is already the command's own argument, and then the command acts on the sender's own character. `.tb itemscan` stays bot-only.
 * `.tb learn [<character>] <spell id>...`: `learn-begin`, `learn bot=.. spell=<id> result=<learned|known|unknown|invalid|not-learned> name=..`, `learn-end count=.. bot=.. learned=..`. Core path: `SpellMgr::IsSpellValid`, `Player::LearnSpell`. At most 40 ids.
-* `.tb equip [<character>] <item id> [replace]`: `equip-begin`, ONE record `equip bot=.. item=<id> name=.. result=<equipped|refused> [slot=..] why=<empty|EQUIP_ERR_...|unknown-item|bags-full|swap-failed> [code=..] [replaced=yes] [destroyed=<n> destroyed_item=<entry>:<item guid>:<reason>[;...]] [note=..]`, `equip-end count=1 records=1 bot=..`.
-  `Player::CanEquipNewItem` then `Player::EquipNewItem`; a taken slot refuses (`EQUIP_ERR_NOT_EQUIPPABLE` or `EQUIP_ERR_NO_SLOT_AVAILABLE`); with `replace` the item is stored in the bags and the core's `Player::SwapItem` puts it on.
-  A replaced piece is DESTROYED instead of put in the bags only when the new piece is confirmed in the slot AND the old piece is one of the items the core creates that character with (its start-outfit data: the items the core itself creates the race and class with, the in-memory `PlayerInfo::item` list that `Player::Create` stores, read through the module's guarded access) or poor (grey) quality; it then does not take a bag slot. Everything else goes to the bags as before: quality alone does not make a piece disposable. A quest item is never destroyed: an item in the quest item class, one that bonds as a quest item, one that starts a quest, and one an item objective of a quest still in the character's log (incomplete, complete or failed) requires. Together with a bag that still holds items these go to the bags. `destroyed` is how many pieces were destroyed and `destroyed_item` their `entry:item guid:reason` (`;`-joined, `reason` is `start-outfit` or `poor`; a two-hander can displace the offhand too). Each destroy also writes one INFO server log line naming the character (guid and name), the item (entry, guid, count) and the reason. The displaced piece is remembered by GUID and found again after the swap (the swap can merge a stackable piece into a bag stack and free it: then nothing is destroyed); only a single item is destroyed, a disposable stack of more than one stays in the bags and the record says `note=kept-stack:<entry>x<count> in bags` (also an INFO log line). Only a host bot's pieces, or the sender's own character's when the sender is a GM, are ever destroyed; another real player's character is refused before anything changes.
+* `.tb equip [<character>] <item id> [replace]`: `equip-begin`, ONE record `equip bot=.. item=<id> [name=..] result=<equipped|refused> [slot=..] why=<empty|EQUIP_ERR_...|unknown-item|in-trade|bags-full|swap-failed> [code=..] [replaced=yes] [destroyed=<n> destroyed_item=<entry>:<item guid>:<reason>[;...]] [note=..]`, `equip-end count=1 records=1 bot=..`.
+  `Player::CanEquipNewItem` with swap = true (the check `.tb itemscan` makes, so a piece already worn in the slot does not make the item read as unwearable) then `Player::EquipNewItem` into the free slot it names; when every slot of the item's type is taken, the item is stored in the bags and the core's `Player::SwapItem` puts it on and the worn piece into the bags. A real refusal (class, level, skill, combat) keeps the core's own `why=`/`code=`. A two-hander whose off hand cannot be stored releases the off hand first (bags, then mailbox, as `.tb gear set` does) and asks again. `why=in-trade` whenever the character has a trade window open, accepted or not: nothing is equipped, stored or destroyed then.
+  With `replace`, a displaced piece is DESTROYED instead of kept in the bags only when the new piece is confirmed in the slot AND the old piece is one of the items the core creates that character with (its start-outfit data: the items the core itself creates the race and class with, the in-memory `PlayerInfo::item` list that `Player::Create` stores, read through the module's guarded access) or poor (grey) quality; it then does not take a bag slot. Everything else goes to the bags as before: quality alone does not make a piece disposable. A quest item is never destroyed: an item in the quest item class, one that bonds as a quest item, one that starts a quest, and one an item objective of a quest still in the character's log (incomplete, complete or failed) requires. Together with a bag that still holds items these go to the bags. `destroyed` is how many pieces were destroyed and `destroyed_item` their `entry:item guid:reason` (`;`-joined, `reason` is `start-outfit` or `poor`; a two-hander can displace the offhand too). Each destroy also writes one INFO server log line naming the character (guid and name), the item (entry, guid, count) and the reason. The displaced piece is remembered by GUID and found again after the swap (the swap can merge a stackable piece into a bag stack and free it: then nothing is destroyed); only a single item is destroyed, a disposable stack of more than one stays in the bags and the record says `note=kept-stack:<entry>x<count> in bags` (also an INFO log line). Only a host bot's pieces, or the sender's own character's when the sender is a GM, are ever destroyed; another real player's character is refused before anything changes.
+* `.tb equip [<character>] guid <guid>`: `equip-begin`, ONE record `equip bot=.. guid=<guid low part> [item=<id>] [name=..] result=<equipped|refused> [slot=<n>] why=<empty|no-such-item|in-trade|not-in-bags|bags-full|swap-failed|EQUIP_ERR_...> [code=..] [worn=<guid low part>] [displaced=<guid low part>] [displaced_bag=.. displaced_slot=..] [displaced_offhand=<guid low part>] [displaced_offhand_bag=.. displaced_offhand_slot=..] [note=..]`, `equip-end count=1 records=1 bot=..`.
+  The instance form of `.tb equip`: it wears EXACTLY that instance out of the target's bags, never a new copy and never by entry, count or slot. `<guid>` is the instance's GUID low part as `.tb additem` prints it in `created=` (decimal), or the 32-hex GUID text (`bad-guid` when it is neither). Only a piece in the bags is taken (the backpack, the worn bags and the reagent bag; `.tb removeitem`'s rule): refused `no-such-item` when the bot holds no such instance (then `item=` and `name=` are left out), `not-in-bags` for an equipped, banked, keyring or child-equipment one, `in-trade` while the character has a trade window open, accepted or not (the core sets `Item::IsInTrade` only while an offer is accepted, so the open window itself is the guard; nothing is moved then). `Player::CanEquipItem` with swap = true names the slot (a free one of the item's type first, else the lowest item level one) and the real refusal (class, level, skill, unique, combat, the two-hand and off-hand rules), which the record keeps as `why=`/`code=`. The piece in that slot and, for a two-hander into the main hand, the off hand are remembered by GUID and the core's `Player::SwapItem` (the call of a client's equip click) puts the named instance on and them into the bags; the store check for a displaced piece runs BEFORE the swap, so a refusal leaves the bot exactly as it was. NOTHING is destroyed: `worn=` is the instance now in the slot, `displaced=` the piece the swap took off it with `displaced_bag=`/`displaced_slot=` where it landed, and `displaced_offhand=`/`displaced_offhand_bag=`/`displaced_offhand_slot=` the off hand a two-hander moved (its bag room is part of the two-hand check, so a GUID that is gone was merged into an equal bag stack, `note=offhand-merged`; a stack the store merged into an equal bag stack keeps its place and loses its GUID, `note=displaced-merged`). Refused `bags-full` when the displaced piece has no bag room (`note=no-room-for-the-displaced-piece`), `swap-failed` when the core's own swap declined after the checks (`note=item-stayed-in-bags`), and `note=offhand-has-no-bag-room` when a two-hander's off hand is the piece with no room. With `.tb unequip ... guid`, a caller wears a given copy and puts the bot's own piece back by GUID.
+* `.tb additem <bot> <item id> [count]`: a new item into the bags (`Player::StoreNewItemInBestSlots`, Player.h:1627; equip one by one, then the rest in the bags). The answer is the bot's carried count after the grant (`Player::GetItemCount(entry, false)`: worn pieces and everything in its bags, never bank storage, the same number `.tb itemscan` reads back as `inv=`) and, appended, `created=<guid;guid;...>`: the low parts of the GUIDs of the item instances the grant created, in the order the character holds them (the equipment slots, then the bags), `;` between them and empty when nothing new was created (the store merged into a stack the bot already had, which keeps its own GUID). A grant that cannot be stored keeps its refusal and still names what the core put on the body before the bags refused; `created=` is empty when nothing was created.
 * `.tb removeitem [<character>] <item id> [count]`: `removeitem-begin`, ONE record `removeitem bot=.. item=<id> removed=<n> left=<n>`, `removeitem-end count=1 records=1 bot=..`. The inverse of `.tb additem`: it first collects the exact stacks of that item in the target's bags (the backpack, the four worn bags and the reagent bag; never equipped pieces, the worn bags themselves, the bank, the keyring or child-equipment slots, nor a stack in an open trade) and destroys only those, through the core's Item*-based `Player::DestroyItemCount` (quest bookkeeping included), up to `count` (no count = all). Nothing outside the bags can be touched. `left` is what the bags hold after the removal, read again, never computed; it includes a stack in an open trade (the item is still in its bag slot until the trade closes), which `removed` never takes. Only the item named is touched (a quest item goes only when it is the one named). Same targets as `.tb learn` (a host bot or the sender's own character). The count is digits only, 1 to 999999999: `-1`, `+3`, `0`, `3x` and anything longer are `bad-id` (`.tb equip` and `.tb learn` take the same digits-only ids; `.tb additem` keeps the core's own parser). Persistence matches the core's `.additem` (it calls no save): the change is written with the next autosave or at logout. Errors: `missing-bot`, `no-such-player`, `not-a-bot`, `no-character`, `engine-not-built`, `missing-argument`, `bad-id`, `unknown-item`, `unexpected-argument`.
-* `.tb itemscan <bot> <item id>...`: `itemscan-begin`, per id `itemscan bot=.. item=<id> exists=<yes|no> [name= class=<c>:<sc> inv= req= quality= ilvl= canequip=<yes|no> slot=<n, only when yes> why=<empty|EQUIP_ERR_...> [usage=] w=<weight> [worn=<item> wornw=<weight>]]`, `itemscan-end count=.. bot=.. exist=.. canequip=..`.
-  `canequip` is the core's check for THIS bot with swap = true. `usage=` is `ItemUsageValue::QueryItemUsageForEquip` (omitted when the bot has no engine), `w=` is `RandomItemMgr::ItemStatWeight`, and `worn=` / `wornw=` are the currently equipped item in the candidate slot and its weight (omitted when the slot is empty or unusable). Nothing is created or changed. The ids come from the data collaborator's list; the module holds no id.
+* `.tb unequip [<character>] guid <guid>`: `unequip-begin`, ONE record `unequip bot=.. guid=<guid low part> item=<id> result=<unequipped|refused> why=<empty|no-such-item|not-worn|in-trade|bags-full|EQUIP_ERR_...> [code=..] [bag=.. slot=..]`, `unequip-end count=1 records=1 bot=..`. `<guid>` is the instance's GUID low part as `.tb additem` prints it in `created=` (decimal), or the 32-hex GUID text. It takes exactly that worn instance off the body into the bags with the core's own calls (`Player::CanUnequipItem`, `Player::CanStoreItem`, `Player::RemoveItem`, `Player::StoreItem`), never by entry, count or slot: refused with `not-worn` when the bot does not wear it, `in-trade` while the character has a trade window open (the open window blocks the move, accepted or not; nothing is moved then), `bags-full` when no bag space takes it. `bag=` and `slot=` name where it landed; a piece the store merged into an equal bag stack keeps that stack's GUID and the reply still says `unequipped`. Same targets as `.tb removeitem`; errors: `missing-bot`, `no-such-player`, `not-a-bot`, `no-character`, `engine-not-built`, `missing-argument`, `unexpected-argument`, `bad-guid`.
+* `.tb itemscan <bot> <item id>...`: `itemscan-begin`, per id `itemscan bot=.. item=<id> exists=<yes|no> [name= class=<c>:<sc> inv=<count> type=<inventory type> req= quality= ilvl= canequip=<yes|no> slot=<n, only when yes> why=<empty|EQUIP_ERR_...> [usage=] w=<weight> [worn=<item> wornw=<weight>]]`, `itemscan-end count=.. bot=.. exist=.. canequip=..`.
+  `inv` is how many of the item the bot has on it NOW (`Player::GetItemCount(entry, false)`: its worn pieces and everything in its bags, never bank storage), the same number `.tb additem` answers, so an additem then an itemscan shows the new count; `type` is the template's inventory type. `canequip` is the core's check for THIS bot with swap = true. `usage=` is `ItemUsageValue::QueryItemUsageForEquip` (omitted when the bot has no engine), `w=` is `RandomItemMgr::ItemStatWeight`, and `worn=` / `wornw=` are the currently equipped item in the candidate slot and its weight (omitted when the slot is empty or unusable). Nothing is created or changed. The ids come from the data collaborator's list; the module holds no id.
 * `.tb statcensus`: `statcensus-begin`, one `statcensus` record per `ItemStatType` id seen with a non-zero value across all loaded item templates: `statcensus id=<stat id> items=<count> min=<min> max=<max> sample=<item id> samplename=<name> sampleval=<val>`, `statcensus-end count=.. records=.. templates=.. with_stats=.. stat_ids=..`. One pass, read only.
+* `.tb gear <bot|party [leader]> show [#token]`: READ ONLY (allowed in combat; nothing is equipped): `gear-begin`, one `gear bot=.. slot=<0..18> item=<item id> guid=<item instance low part> ilvl=<n> score=<n> res=<holy>,<fire>,<nature>,<frost>,<shadow>,<arcane>` per OCCUPIED equipment slot (`guid` is the worn instance's GUID low part, the number `.tb additem` prints in `created=` and `.tb unequip` takes; `score` is `RandomItemMgr::CalculateStatWeight` for the bot's spec, `res` the same comma tuple as `resist=`), `gear-end count=.. records=.. target=.. bots=..`. The equipment metric of #20 and #26.
 * `.tb gear <bot|party [leader]> upgrade [#token]`: `gear-begin`, runs `EquipUpgradesAction` synchronously on the world thread for each addressed bot (explicit order, so commanded bots also equip bag upgrades), and diffs equipment slots `0..18` before/after: one `gear bot=.. slot=<n> old=<item id or 0> new=<item id>` per changed slot, or `gear bot=.. changed=0` when nothing changed; `gear-end count=.. records=.. target=.. bots=.. changed=<total>`. Refuses before changing anything with `error code=no-engine` or `error code=in-combat`.
 
 ## 7. Config keys
@@ -312,6 +386,13 @@ READ ONLY (`GetSortedThreatList`, `GetLastVictim`). `threat-begin`, one line per
 `TortoiseBots.Slice.RestHealthPct` (default 90) and `TortoiseBots.Slice.RestManaPct` (default 80), `forever/conf/tortoisebots.conf.dist`; read on each `.tb state`.
 
 `TortoiseBots.Orders.Tactical` (default 1): the kill switch of the tactical orders (section 23). At 0 every one of them answers `error code=disabled`; read on each command, so a config reload counts at once.
+
+`TortoiseBots.RaidResistGear.Enable` (default 0), `.Range` (default 60) and `.ReleaseSeconds` (default 15), `forever/conf/tortoisebots.conf.dist`: the resistance-gear swap around a raid boss's school. At 0 nothing swaps. With it on, a host bot grouped with a real player on a raid map may have the bag pieces of the boss's school put on in place (`Player::SwapItem`; nothing created, sold or destroyed); the hold is stored in the characters table `tortoise_bots_resist_hold`, which carries the hold's state (`releasing` 0 = the set is on, 1 = a restore was asked and did not finish, retried by the world tick and finished after a restart) and the boss entry the set went on for. Turning the key off while a set is held releases it; a bot that cannot take its pieces back yet (dead, in combat, a full bag, its own piece in the bank) keeps them on and the world tick retries (5 s apart at first, then once a minute, never dropped). `Range` (5-200 yd) and `ReleaseSeconds` (0-600 s) are read at load for the automatic boss-range arming step: out of combat and alive, the nearest listed boss of the table alive inside `Range` puts that boss's set on before the pull. The set comes off again only once its reason is gone: no boss of its school is alive on the map any more, or none has been alive within `Range` + 20 yd for `ReleaseSeconds` (`0` releases as soon as that reason is gone, never while one is still there), or the nearest boss at hand asks for another school. The world tick puts a held set back as soon as its bot leaves the raid group, the raid map or the instance. A bot that dies keeps the set through the ghost and the run back while a boss of its school is alive, and while its own boss's grid is unloaded (the core drops it when the raid waits outside). Read-out: `.tb state` `resist=`/`rgear=`.
+
+`TortoiseBots.Raid.Enable` (default 0, read at startup and `.reload config`): 1 lets host joins (`.tb login <bot>` with a master, `.tb group`, `.tb party`) form raids: the sixth
+member turns a party into a raid first and a raid takes members up to 40. 0 keeps the 5-man party and refuses a raid. Only these explicit commands make or fill a raid: the automatic joins (the free-bot quest groups, the hire flow, a stored commander binding's restore, `.bot add`) keep the 5-man refusal, and a sixth member is refused when the party has a commander binding or a run.
+
+`TortoiseBots.World.PoolShareMobs` (default 0), `.NearYd` (30), `.FarYd` (60), `.QuestSpotCap` (3) and `.GiveUpSeconds` (600), `forever/conf/tortoisebots.conf.dist`: pool bots leave the camps and quest mobs of real players (`host/TbHostShareMobs.cpp`). While it is on, a pool bot (no owner, no master, no open guild order, not grouped with a real player, on an open-world map) samples the real online players in bounded slices (at most 512 a second, the rest carried to the next tick) and only a player who is really working counts: he has the mob tagged, has fought at that spot for at least three seconds (a drink of up to ten seconds between pulls keeps the clock, a pull within `NearYd` of the last one is the same camp, and a fresh fight that moves more than 15 yards along with him never reaches it), or holds the quest. Standing near, riding through or dragging a mob past a camp moves no bot. Real players sit in their own spatial index apart from the bots, and a fresh pick's spot drop asks at most 1024 grind points. It then: opens no new fight on a mob within `NearYd` of a working player it is not grouped with (any faction); leaves a mob within `FarYd` that player's open quests still need (a creature an incomplete kill objective names, or one whose loot holds a quest item he still needs); drops the grind spots within `FarYd` of such a player when it picks one and leaves a held grind target once the player comes within `NearYd`, waiting 30 seconds after a yield and staying put when the destination has no other free spawn point; and at a quest objective site keeps only the first `QuestSpotCap` workers (real players, then companions, then pool bots, each by guid), a pool bot past the cap giving that objective up for `GiveUpSeconds`. The attackers loop of `FindTargetForGrinding` is never asked, so a mob already fighting the bot or its group is answered as before; owned bots, hires, guild-errand bots, a bot grouped with a player and every dungeon, raid, battleground and arena are untouched.
 
 ## 8. Slice 4: entering a dungeon, instances, death (package H4)
 
@@ -332,8 +413,10 @@ trigger-end count=1 records=1 id=2230 #trg
 ### `.tb enter <bot|party [leader]> [trigger <id> | map <id>] [direct] [#token]`
 The bots enter a dungeon through its real entrance. Per bot: the engine goes down, the bot walks into the trigger's box (`MovePoint`; the walk is abandoned after 20 s without progress, the whole entry after 120 s), and then the host calls THE CORE'S OWN area-trigger handler for the bot
 (`WorldSession::HandleAreaTriggerOpcode`, MiscHandler.cpp:538: box test, corpse rule, entry rule, teleport to the instance's entrance). The entry question is asked through the one guarded function (`BotMgr::CanEnterMap`/`CheckEntry`) first.
-With no `trigger`/`map` the trigger is the one the leader stands in that leads to another map; `map <id>` takes the first trigger that leads into that map. The party's LEADER (a host bot among the addressed bots) enters first; the others call the handler only after it stands on the target map (the group's
-recent instance, MapManager.cpp:300, so all five land in the SAME instance); if the leader is refused or fails, they are refused (`leader-refused`). `direct` = the fallback D1: no walk and no handler, the same checks, then `Player::TeleportTo` to the entrance the instance names, else to the trigger's target.
+With no `trigger`/`map` the trigger is the one the leader stands in that leads to another map; `map <id>` takes the first trigger that leads into that map. The party's LEADER (a host bot among the addressed bots) enters first; the others call the handler only after it stands on the target map and only when the instance the core would
+select for them is the leader's (a human party member's live copy first, then an instance lock, then the party's recent instance; MapManager.cpp:264-303, so all five land in the SAME instance); if the leader is refused or fails, they are refused (`leader-refused`). `direct` = the fallback D1: no walk and no handler, the same checks, then `Player::TeleportTo` to the entrance the instance names, else to the trigger's target.
+A map with no `areatrigger_teleport` row can still be entered through its server-side area trigger when `TortoiseBots.Run.EnterServerAreaTriggers = 1` (default `0`): the host indexes every `areatrigger` spawn's template actions once at load, one entrance per map (the smallest spawn id whose teleport action leads to a `world_safe_locs` row on it). Each bot walks into that spawn's real shape - its box, polygon, cylinder, disk or sphere with the spawn's own rotation, computed the way the core's own trigger tests it - and THE CORE'S TRIGGER teleports it (`AreaTrigger::UpdateTargetList`, then `DoActions`): the host never teleports an entrance itself. The record names `spawn=`, `safeloc=` and `via=server-at`.
+A bot is walked in only where the core's own trigger would act on it: on the spawn's map (`other-map`) and in its phase (`phase`), with the trigger's `areatrigger` conditions passing, and a template that fires only for its caster or its caster's party (a static spawn has neither) or that forbids a ghost, a corpse or an uninteractible character refused (`caster-only`, `party-only`, `dead`, `interactible`, `condition`). A shape the host cannot point into is refused (`shape`); a scale or morph curve on the spawn is applied, so its real progress-0 size is what is walked into. The gate is asked again right before the walk, so a bot that changed while it waited is refused rather than walked in. The party rules are the same for both entrance kinds: the leader is checked first and the others are refused (`leader-refused`) when it is; the members wait outside the trigger's shape until it stands in a copy the core would also select for them; a member whose party changed while it waited is cancelled (`group-changed`), and one the core would land in another copy is refused (`other-instance`) - as is a landing in another copy anyway (the game's own trigger can take a waiting member in), which is undone by sending the bot back to a point checked to be outside the shape (`block=other-instance`, and the line says so when the way back is refused). With the key at `0` the map answers the old `no-trigger`.
 A bot already on the target map, dead, in combat or being teleported is refused. The result of a started entry is read from `state` (`entered=trigger`, `inst=`, or `block=` with `blockmsg=`); a refusal at the door says why in the same `block=` key.
 ```
 enter-begin #e1
@@ -345,8 +428,8 @@ enter bot=Mdpsc trigger=2230 map=389 leader=Mtank status=started inbox=no direct
 enter-end count=5 records=5 trigger=2230 map=389 target=party:Mtank bots=5 started=5 refused=0 #e1
 ```
 (Live: the party stood at the game_tele `RagefireChasm` spot, 1811.78,-4410.5, a few yards outside the box (`inbox=no`); all five were on map 389, instance 1, at the entrance 0.80,-8.23 within 3 s, `entered=trigger`. The refusal line of a level-9 bot is `enter bot=Mlow trigger=2230 map=389 leader=Mtank status=refused code=level msg=level%20too%20low%20for%20this%20instance%20%28needs%2010%29`, seen in the selftest.)
-Refusal codes (`code=`, also the `block=` words): `level` (a minimum level), `full`, `locked`, `difficulty` (no map difficulty for the group's setting), `not-found`, `other` (any other entry condition), `already-on-map`, `in-combat`, `dead`, `teleporting`, `leader-refused`, `bad-id`, `other-map` (the bot is not on the trigger's map), `not-a-bot`, `duplicate` (an entry runs already);
-later, in `block=`: `teleport-refused` (the core ported the bot elsewhere), `timeout`, `stuck`.
+Refusal codes (`code=`, also the `block=` words): `level` (a minimum level), `full`, `locked`, `difficulty` (no map difficulty for the group's setting), `not-found`, `other` (any other entry condition), `already-on-map`, `in-combat`, `dead`, `teleporting`, `leader-refused`, `bad-id`, `other-map` (the bot is not on the trigger's map), `not-a-bot`, `duplicate` (an entry runs already); through a server-side trigger also `caster-only`, `party-only`, `interactible` and `condition` (the trigger's own gate refused the bot), `phase` (the bot is not in the entrance's phase), `shape` (the entrance's shape is one the bot cannot be walked into), `group-changed` (a waiting member left the party it was ordered with) and `other-instance` (the core would send a member to another instance of the map than its leader's, or it landed there anyway and is sent back);
+later, in `block=`: `teleport-refused` (the core ported the bot elsewhere, or the core's own entrance trigger started no teleport), `timeout`, `stuck`.
 
 ### `.tb instance <leader> info [map <id>] | reset | leave [#token]`
 `<leader>` is a character in the world. **info**: the instance the leader is in, else (with `map`) the one its party was last in, else one a party member stands in. `players` counts without GMs; `mobs_total` = the world database's creature spawns of the map and difficulty, `mobs_alive` = those whose creature lives, or, when it is not loaded,
@@ -388,7 +471,8 @@ tele-end count=1 records=1 target=Mcmd bots=1 started=0 refused=1 #tx
 ```
 
 ### `.tb revive <bot|party [leader]> [#token]`   (PRACTICE)
-The driver's shortcut: a dead bot is raised in place with full health (`ResurrectPlayer(1.0f)`, corpse bones removed). Every line carries `tag=PRACTICE`, a log line says PRACTICE, and the bot's `state` says `practice=yes` until the next combat ends. A bot that is alive is refused (`not-dead`).
+
+The driver's shortcut: a dead bot is raised in place with full health (`ResurrectPlayer(1.0f)`, corpse bones removed). Every line carries `tag=PRACTICE`, a log line says PRACTICE, and the bot's `state` says `practice=yes` until the next combat ends. A bot that is alive is refused (`not-dead`). Players use `.bot revive <bot|all> [here]` (section 1a); this row is unchanged.
 ```
 revive-begin #rv1
 revive bot=Mdpsb tag=PRACTICE status=revived practice=yes #rv1
@@ -484,11 +568,13 @@ error code=no-units cmd=plan msg=the%20plan%20has%20no%20ai_dungeon_step_unit%20
 
 ### The run header (`.tb run`, section 10)
 `forever/src/host/run/TbRun.h`: one `RunRec` per run, keyed by the leader's guid (leader, plan, the Turtle `DungeonRun::Run` as the progress, `startedMs`/`endedMs`, `pauses`, `deaths`, `wipes`, the event ring of 1024, `stopped`/`stopReason`, the known boss states). **Nothing created or ticked a run in S5**; the S6 glue (section 10) does, and writes these records:
-`run lead= plan= state=running|paused|done|stopped step= steps= [leg= legname= kind=] phase= note= pull= pulls= boss= deaths= member_deaths= wipes= pauses= elapsed= [why=] [ev=]`
+`run lead= plan= run= state=running|paused|done|stopped [group=raid members=] step= steps= [leg= legname= kind=] phase= note= pull= pulls= boss= deaths= member_deaths= wipes= pauses= elapsed= [why=] [ev=]`
+* `run` = the run's id, monotonic per record (`Create` assigns it; a stop and a new start of the same leader get different ids). `.tb run decisions` takes it in place of the leader's name.
 * `step` = the index of the step the run is on (`steps` once it is past the last one); `leg`, `legname` and `kind` describe that step and are absent past the last step. `phase` is the Turtle run's phase (`begin gather walk pull task rest wait hold`), `note` what it does now or why it paused (free text, cut to 400 bytes, then `trunc=yes`).
 * `pull` = the plan's pull steps the run has passed that it did not record as skipped, deferred or given up (its own lists); `pulls` = the plan's pull steps. `boss` = `<entry>:alive|dead` for each plan boss the glue has READ; a boss it never read is not listed (a boss is never reported alive by default).
 * `elapsed` seconds since the start, frozen at the end of the run; `why` exactly when the run is paused (the run's own note) or stopped (the reason it was given); `ev` = the seq of the newest event, absent when there is none.
 * **The counters.** `deaths` and `member_deaths` are the same total: every member death edge (a member going from alive to dead; bots and real players of the party), counted by the run's 1 Hz read of the party. `member_deaths` is the explicit label, `deaths` is kept for existing readers. `wipes` counts a whole-party wipe once each time (every member dead at the same read), not the number of dead bots. `pauses` counts the run entering `paused` (each pause, whatever paused it). The done note's own words are narrower: its `wipes` is the policy's wipe counter, its `near wipes` counts `kWipeDead` or more dead with someone still alive (once per episode; the near-wipe stop's window is `AiPlayerbot.DungeonRunNearWipeStopMinutes`), and its `lead deaths` counts the lead bot's deaths only. So `deaths=15 wipes=1 ... note=plan done (1 wipe, 4 near wipes, 4 lead deaths)` is consistent: 15 member deaths included the lead's 4, one whole-party wipe, and 4 episodes that came close without wiping.
+* `group=raid members=<n>` is a raid run's (#351): the group kind and how many members the run bound, on the record and on `.tb run status all`. A party run's record carries neither key, so its bytes stay the ones they were.
 * `event seq= t= kind= [step=] [leg=] [unit=] why=`: `t` seconds since the start, `kind` = start step pull fight-end rest death wipe revive pause resume done stop, `unit` a creature entry; `step`, `leg` and `unit` are absent when the event has none.
 * `.tb state`: the end line of a party whose leader has a run gains `run=<lead name> runstate=<state>` (addendum A8 allows new keys; absent when there is no run).
 
@@ -503,9 +589,12 @@ error code=no-units cmd=plan msg=the%20plan%20has%20no%20ai_dungeon_step_unit%20
 .tb run resume <leader> [#token]
 .tb run status <leader|all> [#token]
 .tb run events <leader> [since=<seq>] [#token]
+.tb run decisions <leader|run> [since=<seq>] [limit=<n>] [#token]
 ```
 
-**`start`** checks, in this order, and changes nothing when it refuses: the leader is a host bot in the world (`not-bot`); the plan is loaded (`not-loaded`, `no-plan`); the executor's own check (`no-engine`, `not-leader`, `no-tank`: the leader leads its party, has the tank role (`.tb role <leader> tank`, which the facts' `leadIsTank` reads), is a warrior tank or a bear druid and its combat kit carries `pull` (a shaman or a protection paladin tank order is refused `no-tank`: the role bit alone is not a tank kit; a member with a tank bit on a class that has no tank kit is read as damage, not as a tank) and every member is a host bot with a running engine); the party is not a raid (`group-raid`); no live run of this leader (`already-running`; an ended run is replaced); leader and members stand in the same instance of the plan's map (`wrong-map`); every member is a host bot in the world (`not-bot`, `player-in-group`; an offline member left by an old group is named with `.tb ungroup <member>` as the way out); **every other member is already commanded** (`not-commanded`: bind the party first, `.tb master party <leader> <commander>`; a run does not rebuild an engine kit); the host accepts the binding (`bind-failed`, everything given back). The reply is one `run` record (`state=running`) and `run-end verb=start`.
+**`start`** first commits the named tank's role (the same call `.tb role <leader> tank` makes: stored role, tank kit, `follow`; skipped for a class that cannot lead a run, whose refusal the check below names) and makes the party carry one tank: any other member whose role is automatic (no stored `.tb role`) and whom the AI counts as a tank is set dps for the run. Both roles come back when the run ends (`done`, `stop`, an early end) or when the member leaves the party, and a role someone changed with `.tb role` during the run is left as it is. It then checks, in this order, changing nothing else when it refuses: the leader is a host bot in the world (`not-bot`); the plan is loaded (`not-loaded`, `no-plan`); the executor's own check (`no-engine`, `not-leader`, `no-tank`: the leader leads its party, has the tank role (just committed; the facts' `leadIsTank` reads it), is a warrior tank or a bear druid and its combat kit carries `pull` (a shaman or a protection paladin tank order is refused `no-tank`: the role bit alone is not a tank kit; a member with a tank bit on a class that has no tank kit is read as damage, not as a tank) and every member is a host bot with a running engine); the group kind (`group-bg`, `group-raid` while `AiPlayerbot.DungeonRunRaid` is off, `group-too-large`, `raid-map`, `mixed-faction`: see the raid runs below); no live run of this leader and no live run over a bot of the party (`already-running`: a bot keeps the run's orders and the role it set until that run ends; an ended run is replaced); leader and members stand in the same instance of the plan's map (`wrong-map`); every member is a host bot in the world (`not-bot`, `player-in-group`; an offline member left by an old group is named with `.tb ungroup <member>` as the way out); **every other member is already commanded** (`not-commanded`: bind the party first, `.tb master party <leader> <commander>`; a run rebuilds only the tank's kit, through the role commit above); the host accepts the binding (`bind-failed`, everything given back). The reply is one `run` record (`state=running`) and `run-end verb=start`. The server log names which bot the AI treats as the run's tank: `TortoiseBots run: tank <name> (role already tank|set by run start, AI IsTank yes|no)`.
+
+**Raid runs** (#351): a run is a party feature by default, and a raid group is refused `group-raid`. With `AiPlayerbot.DungeonRunRaid = 1` a raid group starts a run of its own on a raid map, up to 40 members, with the roles a party has: the leader is the run's one main tank (so it must be a warrior tank or a bear druid), every other automatic tank is dps for the run, and a member with a stored `.tb role <bot> tank` stays an off-tank. It reads the same plans and executes the same orders, with the raid's own rules: the regroup counts 90 % of the living within 30 yd and waits for every tank and healer, the wipe level is 40 % of the members dead or the core down (every tank, or more than half the healers; a member out of the world counts dead in its role, so a raid that loses its only healer reads the core down), the rest floor ignores the lowest 10 % of the health and mana readings, and the near-wipe stop is on (a party's only with its own key). No raid boss rules, no off-tank guard orders, no healer guard, no per-subgroup pulls, and summons are not carried out on this core (a refused summon does not pause the run). Refused, in this order: a battleground group (`group-bg`), a raid with the knob off (`group-raid`), more than 40 members (`group-too-large`), a raid on a map that is not a raid instance, a five-player dungeon included (`raid-map`), a raid of two factions (`mixed-faction`). A player-led raid run stays refused (`raid`). The start's reply is the usual `run` record plus `group=raid members=<n>`, and the server log adds one line after the tank's: `TortoiseBots run: <lead> raid run, <n> members (<t> tanks, <h> healers)`. Set the party up before the start, because the run moves no seats and sets no main-tank mark: `.tb party <lead> <19 bots>`, `.tb role <offtank> tank`, `.tb master party <lead> <commander>`, `.tb layout <lead>`, engines on, then `.tb run start <lead> <plan>`.
 
 **`start ... from step <N>` / `from leg <L>`** (WC run 9) is a placed start, for a short live proof at a failing leg: the run begins at that step (`N` is the number `.tb run status` shows as `step=`, counted from 0, so a failing `step=82` restarts with `from step 82`; a leg's first step; a start inside a scripted event moves back to the step that starts it), nothing before it is walked, and a walk back never goes before it. The party must already stand there (`.tb tele party <leader> <map> <x> <y> <z> <o>` to the step's point, then the usual rest). A step or leg the plan lacks is refused with `no-step`.
 
@@ -516,9 +605,10 @@ error code=no-units cmd=plan msg=the%20plan%20has%20no%20ai_dungeon_step_unit%20
 **`pause`** pauses a running run at once (`state=paused why=paused by .tb run pause`): it is a player's pause, so the run never resumes by itself from it. The binding stands meanwhile: a member the run bound to the tank keeps it through the pause and the regroup (every second the run reads the binding table as stored and puts back both what it repairs: a host master the engine's own master logic moved off the run's tank is bound to it again, and a commander entry it dropped (or that lapsed) is written again; one second of repair makes the next one a no-op; a commander somebody else set with `.tb master` stays theirs, and a member waiting out its master's grace is not re-bound). **`resume`** is the policy's own checked resume (`ResumeChecked`): the party regroups and goes on. It refuses `not-paused`, `stopping`, `player-in-group` (a real player is in the group; a system run waits until it is bots only again) and `refused` (the policy's reason, e.g. the leader is still in another part of the instance). Errors for both: `not-running`.
 
 **`status <leader>`** is one `run` record; **`status all`** one per run (by leader name, ended runs included until the leader starts another), and its end line adds the tick cost: `runs= ticks= tick_avg_us= tick_max_us=` (run ticks since boot) and `facts_reads= facts_avg_us= facts_max_us= facts_unreadable=`.
-**`events <leader> [since=<seq>]`**: the ring of the last 1024 events with `seq` above `since` (default all), oldest first, one `event` record each (section 9 lists the keys); the end line has `lead=`, `oldest=` (the oldest seq the ring still holds, absent with none) and `last=` (the newest seq, absent with none), so a watchdog asks `since=<last>` and sees "no new event for N minutes", and a reader whose `since` is below `oldest` knows the ring dropped events instead of there being a gap. Kinds: `start`, `step` (the run moved to a step; `why=not-cleared: ...` when a pull step none of whose members matched a spawn was skipped), `pull`, `fight-end`, `rest`, `death` (`why=` the bot), `wipe` (every member dead), `revive`, `pause` (`why=` a code or the run's note: `outside-order`, `player-in-group`, `lead-off-map`, `command`, or the policy's own reason), `resume`, `done`, `stop`. Errors: `no-run` (no run of that leader), `bad-argument`, `unexpected-argument`, `missing-argument`, `unknown-verb`.
+**`decisions <leader|run> [since=<seq>] [limit=<n>]`** (#307): the read path of the decision capture (`runtime/DecisionCaptureRows.h`, `docs/server/decision-capture.md`): the newest 512 decision rows of the run's capture (its live window, or the kept window of a run that has just ended), oldest first, between the usual markers. The first line is `decisions run= lead= plan= capture= count= since= next= more=` (`more=yes` while a newer row waits; `next=` is the cursor to pass as `since=` and is unchanged when no row came back); a run that has ended adds `ended=yes` (its rows stay readable for `AiPlayerbot.DecisionCapture.LastRunMinutes` after the end, or until that leader starts the next run, and also after the leader left the world, by name or run id). Each row is one `decision` line, never split over continuation lines: `decision seq= t= dt= state= phase= step= record= order= note= say= [trunc=yes]` — `seq` is the capture's tick number (the cursor), `t` Unix milliseconds, `state running|paused|done`, `phase` the Turtle phase words, `step` from 0, `record=tick|stub|dropped` says what became of the row's capture record (`dropped`: the file has no record for this tick), `order` what the tick ordered, `note`/`say` the run's text after the tick. Free text over 240 bytes is cut and the row says `trunc=yes` (the full text is in the capture file); a tick the file recorded as a `stub` still has its row. `limit=` defaults to 50 and clamps to 1..200. Access is `CheckRunObserverAccess` (the console, a GM, the run's owner or observer), checked before the toggle: off (`AiPlayerbot.DecisionCapture.Enabled = 0`) answers `capture-off` naming it; `no-capture` means a player-led run (not captured), or a run whose finished window is past its bound or replaced by the leader's next run (the rows are then in the folder). The row format is a stable interface (field table in `docs/play/dungeon-run-leader.md`).
+**`events <leader> [since=<seq>]`**: the ring of the last 1024 events with `seq` above `since` (default all), oldest first, one `event` record each (section 9 lists the keys); the end line has `lead=`, `oldest=` (the oldest seq the ring still holds, absent with none) and `last=` (the newest seq, absent with none), so a watchdog asks `since=<last>` and sees "no new event for N minutes", and a reader whose `since` is below `oldest` knows the ring dropped events instead of there being a gap. Kinds: `start`, `step` (the run moved to a step; `why=not-cleared: ...` when a pull step none of whose members matched a spawn was skipped), `pull`, `fight-end`, `rest`, `death` (`why=` the bot), `wipe` (every member dead), `revive`, `off-map` (`why=` a member seen alive off the plan's map, with its map, its commander and whether the run bound it: one event per sighting, also written while the run is paused: the datum that explains a bot leaving the instance)`pause` (`why=` a code or the run's note: `outside-order`, `player-in-group`, `lead-off-map`, `command`, or the policy's own reason), `resume`, `done`, `stop`. Errors: `no-run` (no run of that leader), `bad-argument`, `unexpected-argument`, `missing-argument`, `unknown-verb`.
 
-**Pauses that end by themselves:** the leader off the plan's map or not in the world (`why=lead-off-map`, back for a few seconds: resumes), a fight that held the run past the policy's ceiling (resumes when the party is out of combat). **Pauses that wait for `resume`:** `pause`, a refused order (`why` names the order and the executor's answer; an order of the policy the module cannot carry out, such as `summon` (decision D3), `escape`, `rescue`, `fetch`, `return`, `rejoin`, `cc`, `loot`, `open`, `use`, `ritual`, `gossip`, is refused `unsupported` and pauses the run with that verb in the note), **a `.tb order` typed for a bot of the run** (`why=outside-order`: the run pauses at its next second, the note names the bot and the verb, and the order itself is carried out as typed) and a real player joining the group (`why=player-in-group`, resumes by itself when the group is bots only again).
+**Pauses that end by themselves:** the leader ALIVE off the plan's map, teleporting, or not in the world (`why=lead-off-map`, back for a few seconds: resumes), or DEAD off the plan's map - its ghost at an overland graveyard the run's own revive cannot reach, so the pause holds until it is back on the plan's map or alive; issue #313 point 2, as reworked: a dead lead bot ON the plan's map never pauses (the run's death rules take over), and a tick it cannot be read in there - a release or resurrection teleport - is waited for, not paused; away from the plan's map the same unreadable tick pauses as before. A fight that held the run past the policy's ceiling resumes when the party is out of combat. **Pauses that wait for `resume`:** `pause`, a refused order (`why` names the order and the executor's answer; an order of the policy the module cannot carry out, such as `summon` (decision D3), `escape`, `rescue`, `fetch`, `return`, `rejoin`, `cc`, `loot`, `open`, `use`, `ritual`, `gossip`, is refused `unsupported` and pauses the run with that verb in the note), **a `.tb order` typed for a bot of the run** (`why=outside-order`: the run pauses at its next second, the note names the bot and the verb, and the order itself is carried out as typed) and a real player joining the group (`why=player-in-group`, resumes by itself when the group is bots only again).
 The run ends by itself when the plan is done (`state=done`) or at `AiPlayerbot.DungeonRunMaxMinutes` (a stop with that reason).
 A leader that does not lead the party any more (disbanded, handed over) ends the run: `state=stopped`.
 `state-end` of `.tb state` carries `run=<leader name> runstate=<state>` for a party that has a run (section 9).
@@ -585,7 +675,7 @@ The run leader's `open`, `loot` and `lootmethod` orders are carried out now (`fo
 
 * **`open entry:<id>@x,y,z <bot>`** (a door, a lever, a goober, a chest): the object is the spawned game object of that entry nearest the plan's point **within 5 yd of it** (never another object of the entry: none refuses `invalid-target`); the bot walks to a stand 1.5 yd short of it (the executor's `come`), then a door or a lever is used by the typed `GameObjUse` packet and a chest by the engine's own `open loot` (the opening spell, a key the bot carries). The host judges the lock row first with the Turtle judge (`no-item`, `locked`) and refuses what the core's `Use` would let through. **A door that is not at rest (state != ready) is never used again** (the core's `Use` toggles a door): the answer is `done` with `already open (state N): not used again`. Success = the object changed state within 4 s (a chest: its loot window closed within 8 s of the cast); otherwise `failed: The object showed no change after the bot used it.`
 * **`loot <handle | entry:<id>@x,y,z> <bot> [item]`** (a corpse by the handle `ReadFacts` gave, a chest by entry): the engine's loot window with the ledger watching it. `failed` texts carry the words the policy moves on: `nothing this bot may loot` (another member's turn, already looted, not tapped) and `Nothing is left to loot`.
-* **`lootmethod <ffa|group|rr|master|nbg> [threshold 2-5]`**: the lead bot, the group's leader, sets it through the handler a client's window uses and the answer reads the method back from the group. The bots vote in group loot and need-before-greed and stay silent in free-for-all, round robin and master loot (no roll window there; the human master distributes); a threshold below uncommon is refused `invalid` (the core's own rule).
+* **`lootmethod <ffa|group|rr|master|nbg> [threshold 2-5]`**: the group's leader sets it through the handler a client's window uses (the lead bot when it leads, the player who gave the order when the player leads) and the answer reads the method back from the group. The bots vote in group loot and need-before-greed and stay silent in free-for-all, round robin and master loot (no roll window there; the human master distributes); a threshold below uncommon is refused `invalid` (the core's own rule).
 * **`use <item> <bot>`** is parsed and refused `unsupported` (the item-use path is not ported; no plan of the two dungeons has a use_item row).
 * One task per bot; a second order for the same bot is refused `busy`, an order in a fight `in-combat` (the policy sends both again). The task's result is not the order's answer: the order is accepted at once and the result reaches the policy as the facts' `taskReply` / `taskText` (`done` payloads: `opened`, `already open ...`, `<item>:<n>,copper:<n>`; failures `<code>: <message>`).
 
@@ -627,7 +717,7 @@ pet-end count=1 records=1 verb=order target=Mhunt ok=1 refused=0 #p1
 
 Routed through the same lifted executor (`run::Issue`) that the self-led dungeon run uses, with the same path, ground, LOS, liquid, and target checks.
 
-* **Verbs.** `move <x> <y> <z> [direct]`, `walk <bot> <x> <y> <z>`, `pull|pullback <32-hex guid> [seconds 0-60] [ranged|body]`, `attack <32-hex guid> [bot]`, `focus <32-hex guid>`, `rest`, `revive party`, `stay`, `follow`, `hold`, and the placement verbs of section 20 (`place`, `place follow`, `rally here`, `fallback` / `fall back` / `back`, `resume`). (`summon` is refused `unsupported` per decision D3.) The tactical verbs (`stop`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`) answer their own `cmd` reply and are described in section 23; `cc` is the lifted judge's and answers the usual `cmd` reply (section 23, "Whole-party cc (M4)").
+* **Verbs.** `move <x> <y> <z> [direct]`, `walk <bot> <x> <y> <z>`, `pull|pullback <guid> [seconds 0-60] [ranged|body]`, `attack <guid> [bot]`, `focus <guid>`, `rest`, `revive party`, `stay`, `follow`, `hold`, and the placement verbs of section 20 (`place`, `place follow`, `rally here`, `fallback` / `fall back` / `back`, `resume`). A `<guid>` is the unit's 32-hex client guid or the opaque 64-bit id `TBM:VIEW` prints for it (the unit of the binding's map and instance). (`summon` is refused `unsupported` per decision D3.) The tactical verbs (`stop`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`) answer their own `cmd` reply and are described in section 23; `cc` is the lifted judge's and answers the usual `cmd` reply (section 23, "Whole-party cc (M4)").
 * **Target icons.** `attack`, `pull`, `pullback`, and `focus` set the group's `skull` raid icon on the target when the lead bot has a live group; with no group, no icon is set.
 * **Run interaction.** If the bound bots are in an active `.tb run`, `.tb cmd` (and task walks queuing `come`) trigger `outside-order` pause on the next run tick so the two paths never fight.
 * **Card log.** Every `.tb cmd` order (accepted or refused) is recorded on the commander's card (`.tb commander status`) and the dashboard's `COMMANDERS` feed via `NoteRunOrder`.
@@ -643,7 +733,7 @@ Bound commanders issue task orders on the shared `TbRunTasks` engine (`forever/s
 * **`.tb cmd open <my | 32-hex guid | entry:<id>[@x,y,z]> [<bot>] [#token]`**: walks to the door, lever, goober or chest and opens it (`HandleGameObjectUseOpcode` or `open loot`). A door not at rest is never toggled closed (`done: already open ...`).
 * **`.tb cmd use <my | 32-hex guid | entry:<id>[@x,y,z]> [<bot>] [#token]`**: uses a game object via `HandleGameObjectUseOpcode` (or `open loot` for chests). `.tb cmd use <itemId>` is refused `unsupported` (the run-task verbs carry no `use_item` row); the console command `.tb use <character> <item id> [self]` casts an item from the bot's bags through the core's own `Player::CastItemUseSpell`.
 * **`.tb cmd gossip <my | 32-hex guid | entry:<id>[@x,y,z]> [<bot>] [<index | "text" | text>] [#token]`**: walks to a `UNIT_NPC_FLAG_GOSSIP` NPC, calls `HandleGossipHelloOpcode`, and either lists the menu options (when no option is given) or validates the option via `GossipOrder::MatchOption` (refusing service/coded/missing options) and calls `HandleGossipSelectOptionOpcode`.
-* **`.tb cmd lootmethod <ffa|group|rr|master|nbg> [<threshold 2-5>] [#token]`**: sets the bound party's loot method via `HandleSetLootMethodOpcode`; the bots vote in group loot and need-before-greed and stay silent otherwise (no roll window in free-for-all and round robin; the human master distributes master loot).
+* **`.tb cmd lootmethod <ffa|group|rr|master|nbg> [<threshold 2-5>] [#token]`**: sets the bound party's loot method via `HandleSetLootMethodOpcode` through its leader's session (the lead bot's, or the caller's in a player-led party; anyone else's lead answers `lead-unavailable`); the bots vote in group loot and need-before-greed and stay silent otherwise (no roll window in free-for-all and round robin; the human master distributes master loot).
 * **`.tb cmd state [<bot>] [#token]`**: reports each bound bot's active or last task (`task bot= busy= status=none|running|done|failed [verb=] [entry=] [text=]`).
 * **`.tb cmd ritual|scout ...`**: refused `unsupported` (decision D5).
 
@@ -735,6 +825,34 @@ never runs (its sender logged out, lost the right to command the bot, or the bot
 `chatlast` reads `dropped`. `PlayerbotAI::HandleCommand` keeps its own rules on top (security level, command separator and prefix, `.tb`
 lines are the core's and never reach a bot).
 
+Some lines are answered by a host claim before they reach the inbox, and those never see the AI's rules: the guild-join request
+(section 1a), and the #14 object words (`use <object>`, `ritual <name>`, `soulstone [name]`). A claimed line answers in one whisper
+from the bot to the sender (the object words' answers are on the [Whisper Commands](../../docs/play/commands/whispers.md#multi-user-objects-and-summons)
+page); `.tb hear` runs the same claim, so its record reads `verdict=claimed queued=no` for one. The object words are off by
+default (`TortoiseBots.ObjectUse.Commands = 0`); set it to `1` and the claim answers them; at `0` the claim declines and the
+line is judged as any other. Only the bot's master or its commander may ask; anyone else is answered `not-yours` and the line
+never reaches the engine.
+
+The object words, for a console test (they work with `TortoiseBots.RitualFill.Enable = 0`; `use` and `ritual` then hold the
+bots the word names or picks, and the fill's switch releases only the holds the fill made):
+- `use <name or entry>`: one bot walks to the nearest matching object within 30 yards (a type-18 object with all its users answers
+  `the <object> has all its users`; no match answers `no '<word>' within 30 yards of me` unless the bot carries an item of that name).
+  In party or raid chat the line is `<BotName> use ...` or `all use ...`; a bare party `use` is the engine's item use. A bot in a
+  running dungeon run is refused `in-run`.
+- `ritual <name>`: a warlock bot casts Ritual of Summoning on a group member (master or commander only); answers `summoning <Name>:
+  <n> more needed`, or one of `not-yours`, `in-run`, `not-warlock`, `not-known`, `in-combat`, `battleground`, `no-target`,
+  `already-here`, `cannot-enter`, `failed <n>`. With the fill off the word itself holds the group bots at the portal once the cast
+  has created it.
+- `soulstone [name]`: a warlock bot uses its best soulstone (bare: the sender's target, else the sender); answers `soulstone on
+  <Name>`, or one of `not-yours`, `in-run`, `not-warlock`, `no-stone`, `in-combat`, `no-target`, `dead`, `not-grouped`,
+  `out-of-range`, `on-cooldown`.
+
+A bot held at an object stands there until the hold's exit: the object is done, gone or no longer ready, it drifts out of the
+hold's range, the summoner stops channeling, it fights, dies or changes map, its owner leaves the group or the map or logs out,
+its owner is no longer its master or commander, or `HoldSeconds` runs out. A `use` hold (and the fill's) also ends when the owner
+orders it `follow`, `stay` or `attack` — by whisper, by a bare party order, by `<Bot> order` or by `.bot follow|stay|attack`. The
+order is queued first and the hold released after it, so a refused order never frees the bot and a queued one always runs.
+
 Real output:
 ```
 hear-begin #h1
@@ -765,7 +883,11 @@ TortoiseBots: Mwar run rate is 0.50 (runrate=0.50).
 
 ## 20. Place, rally and fall back (issue #15)
 
-`.tb cmd` verbs that move the commander's bound bots into a shape and keep them there. They follow the grammar of section 3 (markers named after the command, `cmd-begin` / `cmd-end`, `count=` / `records=`, one `error` line, the token last) and the record kind is `cmd` (the existing `verb=`, `bot=`, `status=`, `code=`, `msg=`, `seq=` keys). The same words work as a **whisper to one of the commander's own bots** or in the **party/raid chat of the group the commander drives** — the reply lines then arrive as system messages. The chat form runs the same control check as `.tb cmd`. Only the binding's lead refuses the whole command; a bound bot owned by another commander or in another player's party is refused on its own row (`status=refused`, the control check's `code=`), so the rest of the command still runs. A party/raid line only counts when that channel holds at least one of the commander's bots. In chat only a commander's words count, and the bare aliases (`back`, `fallback`, `resume`, `rally`, `rally here`, `rally clear`) only when the whole message is the command, so ordinary conversation is never an order; a malformed `place ...` still answers with a typed error. A `place ...` line always takes the new options (`<yd>`, `tank`, `at:`, `face:`); `rally at:` and the `fallback` target words work only through `.tb cmd`.
+`.tb cmd` verbs that move the commander's bound bots into a shape and keep them there. They follow the grammar of section 3 (markers named after the command, `cmd-begin` / `cmd-end`, `count=` / `records=`, one `error` line, the token last) and the record kind is `cmd` (the existing `verb=`, `bot=`, `status=`, `code=`, `msg=`, `seq=` keys). The same words work as a **whisper to one of the commander's own bots** or in the **party/raid chat of the group the commander drives** — the reply lines then arrive as system messages. The chat form runs the same control check as `.tb cmd`. Only the binding's lead refuses the whole command; a bound bot owned by another commander or in another player's party is refused on its own row (`status=refused`, the control check's `code=`), so the rest of the command still runs. A party/raid line only counts when that channel holds at least one of the commander's bots. In chat only a commander's words count, and the bare aliases (`back`, `fallback`, `resume`, `rally`, `rally here`, `rally clear`) only when the whole message is the command, so ordinary conversation is never an order; a malformed `place ...` still answers with a typed error. A `place ...` line always takes the new options (`<yd>`, `tank`, `at:`, `face:`); `rally at:` and the `fallback` target words work only through `.tb cmd` and `.bot`.
+
+**The `.bot` form.** A player types `.bot place ...`, `.bot rally ...`, `.bot fallback ...` or `.bot resume` with the same words as `.tb cmd` (`fall back` and `back` stay chat and `.tb cmd` words). The words go to the same parser and planner, the reply lines arrive as system messages, and the control check is the chat form's: only the bots bound to the player (`.tb master`) answer, and a player who commands none (also a group member of someone else's bots) is refused `not-bound` (decided on #383). The `cursor` anchor works here too: the request waits 30 s for the player's minimap ping, as in chat (only a script caller is refused `cursor-needs-ping`).
+
+**Later orders.** The latest player order wins. `guard` on a placed (or fallen-back) bot replaces its placement: the bot's hold row is dropped first (no walk back to the old slot; a fall back's passive goes with it), then the bot guards the spot it stands on. The other bots keep their slots. `resume` ends a placement as well as a fall back (see below). A `cursor` request still waiting for the ping never beats a newer order: a bot that got any queued order (`guard`, `follow`, `.tb order ...`) after the request was made keeps that order, and the ping's reply refuses it on its own row (`status=refused code=newer-order`); the other bots still form up at the ping.
 
 ### `.tb cmd place <shape> [tight|normal|wide|<yd>] [here|target|cursor|tank|at:<x>,<y>[,<z>]] [face:<deg>] [who...] [#token]`
 
@@ -823,7 +945,7 @@ A `rally here` / `rally at:` answer is `status=accepted` with the same `lead=`, 
 
 ### `.tb cmd fallback [rally|last|here|at:<x>,<y>[,<z>]]` (`fall back`, `back`) [#token]
 
-Every bot the player commands disengages (the swing, the cast and the pet's attack stop, and the bot is held passive on the way, so it does not re-engage instead of leaving) and runs to the rally point — or to the player's position when no `rally here` was given or the stored point is on another map/instance — and forms up there in the normal gap: tanks in a front row facing the threat, melee just behind them, ranged and healers on an arc behind (the healers at its ends). With a stored rally point the front is the direction from the point towards the commander (the side the group came from, so the tanks are nearest the enemy); without one it is the commander's facing. Nobody stands on the rally point, and no slot is on the commander's own spot. The formation holds (the same stay slot and walk-back as `place`) until `attack`, `pull`, `pullback`, `resume` or `follow`; a replaced fall back releases every bot whose old row it dropped.
+Every bot the player commands disengages (the swing, the cast and the pet's attack stop, and the bot is held passive on the way, so it does not re-engage instead of leaving) and runs to the rally point — or to the player's position when no `rally here` was given or the stored point is on another map/instance — and forms up there in the normal gap: tanks in a front row facing the threat, melee just behind them, ranged and healers on an arc behind (the healers at its ends). With a stored rally point the front is the direction from the point towards the commander (the side the group came from, so the tanks are nearest the enemy); without one it is the commander's facing. Nobody stands on the rally point, and no slot is on the commander's own spot. The formation holds (the same stay slot and walk-back as `place`) until `attack`, `pull`, `pullback`, `resume` or `follow` (`guard` ends one bot's row); a replaced fall back releases every bot whose old row it dropped.
 
 The target words: no word is the stored point while it is on this map and instance, else the player's position (`from=memory|commander`); `rally`/`last` insist on the stored point (`no-rally` when there is none on this map, and nothing moves); `here` is the player's position with the player's facing, ignoring a stored point; `at:<x>,<y>[,<z>]` is a typed point (judged `no-ground`/`liquid`/`too-far`/`unreachable`/`liquid-path`/`detour`) with the front towards the player (`from=point`). A fall-back slot that only collides with the player's or the tank's own spot is nudged off it before anything else. A bot whose slot still fails after the nudge does not stay where it fought: it gets the same `come` to the fall-back centre when the centre itself is standable, else to the player's own position when that point is standable too, with `slot=-1`, `to=centre|commander` and its slot's refusal in `code=`. (Residual: with no stored rally the centre *is* the player's own spot, so a `no-slot` bot whose nudges all failed still ends up on it; the emergency `come` matters more there than the 1.5 yd clearance.) A point that fails the stand rules is not an emergency destination: the bot stays unqueued rather than being sent onto water, off a ledge or through a wall. Only a dead bot, one on another map and an order-queue refusal leave it unqueued. A `to=` row counts as placed.
 
@@ -840,7 +962,7 @@ A fall back ends its passivity when the bot reaches its spot, when it has stoppe
 
 ### `.tb cmd resume [#token]`
 
-Ends a fall back and puts the bots that formed up back on follow (`cmd verb=resume`, one row per bot, `cmd-end ... released= refused=`). Before a historical row turns into an order the bot is re-checked: if it no longer answers to this commander it is `status=refused code=not-in-group` and its row is dropped (only the placement's stay is cleared, never an order to the old commander's bot). A `place` hold is not touched — that is `place follow` or `follow`. With no fall back standing: `error code=no-fallback cmd=cmd msg=the%20bots%20are%20not%20holding%20a%20fall%20back ...`.
+Ends a fall back or a placement and puts the bots that held it back on follow (`cmd verb=resume`, one row per bot, `cmd-end ... released= refused=`). Before a historical row turns into an order the bot is re-checked: if it no longer answers to this commander it is `status=refused code=not-in-group` and its row is dropped (only the placement's stay is cleared, never an order to the old commander's bot). A released bot's row is kept until its `follow` has run: no walk back to the old slot meanwhile, and the row (its stay and a fall back's passive) is cleared once the follow ran or a newer order took the bot. If the follow fails, the bot keeps its slot as before the `resume`. With nothing held (no fall back and no placement): `error code=no-fallback cmd=cmd msg=the%20bots%20are%20not%20holding%20a%20fall%20back%20or%20a%20placement ...`.
 
 The add-on "Positions" tab (shape, gap, who, Here/Target/At cursor buttons) is **not** part of this round; it stays an add-on round of its own.
 
@@ -862,24 +984,27 @@ output** (BG1 shipped without a live run); the live checks are listed in the not
 ### `.tb bg status [#token]`
 
 The config line, the loaded maps, one line per instance holding bots, one line per bot inside and one per bot waiting in a queue.
-`role` and `objective` are `-` until the WSG/AB rounds compute them.
+`role` and `objective` are `-` until an objective round computes them.
 ```
-bg: enabled=1 maps=wsg,ab fill=1 autonomous=0 min_per_team=5 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
-bg maps: wsg map=489 list=2 enabled=1 stands=2 ab map=529 list=3 enabled=1 nodes=5
+bg: enabled=1 maps=wsg,ab fill=1 autonomous=0 min_per_team=5 av_min_per_team=10 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
+bg maps: wsg map=489 list=2 enabled=1 stands=2 ab map=529 list=3 enabled=1 nodes=5 av map=30 list=1 enabled=1 nodes=15
 bg instance=3 map=wsg status=wait-join score=0-0 alliance=1h+5b horde=0h+6b
 bg bot=Mwarrior role=- objective=- map=wsg instance=3 team=alliance alive=1 move_age=2s
 bg queued bot=Mother map=wsg bracket=10-19 since=3s invited=0
 bg-end verb=status lines=5 #s1
 ```
-`bg maps` says `enabled=0` and the boot log carries the one error line when a flag stand, node banner or start location is missing in the
-core's data; a disabled map gets no fill.
+`bg maps` says `enabled=0` and the boot log carries the one error line when a flag stand, node banner, AV general or start
+location is missing in the core's data; a disabled map gets no fill, and a map that is loaded but not listed in
+`TortoiseBots.Bg.Maps` gets none either.
 
 ### `.tb bg events [since=<seq>] [#token]`
 
 The ring of the last 1024 events, oldest first. `since=` asks for the events above a seq (a watchdog keeps `last=` and sees that nothing
 new arrived); a `since` below `oldest=` means the ring dropped events instead of there being a gap. Kinds: `queue`, `join`, `leave` (with
 `why=`: `match-over`, `max-minutes`, `master-gone`, `declined`, `ineligible` (`bound`/`run`/`left-pool`), `no-human`, `queue-timeout`,
-`logout`, `out`, `queue-end`, `port-failed:N`),
+`unfillable` (the pool cannot reach the map's minimum per side), `max-bots` (the whole shortfall does not fit under
+`TortoiseBots.Bg.MaxBots`), `map-off` (the map was removed from the config and its queue slots
+drained), `logout`, `out`, `queue-end`, `port-failed:N`),
 and the later rounds' `role`, `objective`, `flag-pick|drop|return|capture`, `node assault|defend|occupied`, `fallback`.
 ```
 bg event seq=15 t=214 kind=queue bot=Mwarrior map=wsg team=alliance instance=0 flag=- node=- why=
@@ -1029,6 +1154,23 @@ Free (pool) bots take part in guilds under `TortoiseBots.World.Guilds` (default 
   `[W9] guild-whisper bot=<bot> from=<sender> cmd=<verb> target=<name> result=ok|fail:<code>`.
 * **Guild chat.** `/w <bot> speak /g <text>` makes the bot say the line in its guild chat, through the guild's real
   speak right (a rank without `GR_RIGHT_GCHATSPEAK` says nothing).
+* **Asking for an invite.** Under `TortoiseBots.World.GuildAcceptPlayers` (off by default; turn it on by setting it to
+  `1`), with `Guilds = 1`, a guildless player above `TortoiseBots.World.GuildAcceptPlayers.MinLevel` (default `10`;
+  `1` = no minimum) whispers a bot of a bot-run guild (its leader is a pool bot) one of `ginv`,
+  `ginvite`, `guild inv`, `can i join`, `can i join your guild`, `can i join the guild`, `invite me`,
+  `invite me to your guild`, `invite me to the guild`, `inv me to guild` (case, extra spaces and a trailing `?!.`/`please`/`pls` do not matter)
+  and gets the core's normal guild invite: from the whispered bot when its rank may invite, else the online pool
+  bot of the lowest rank sends it (a player's owned alt in the guild is never used). The bot answers with one whisper
+  (`Sent you an invite to <Guild>.`, `I asked <Officer> to invite you to <Guild>.`, or a refusal that says what
+  happened: already in a guild (`already-in-guild`), below minimum level (`We take members from level <N>.` / `too-low`),
+  recently turned down an invite (`You turned down our invite; ask again in a few minutes.` / `declined-recently`,
+  10-minute cooldown per guild including logging out with the invite open), full (`full`), guild hit its
+  5-invites-per-10-minutes limit (`We have sent many invites lately; try again in a few minutes.` / `guild-busy`),
+  other faction (`wrong-faction`), no officer online (`no-officer`), not in a guild (`not-in-guild`), not a bot-run
+  guild (`not-bot-run`); and, when the invite itself is refused, its own reason: ignoring the inviter, an invite
+  already waiting, no one able to invite right now, or `I could not invite you right now.`). One request per player
+  per 20 s; repeats inside that window are answered silently and are not logged, and the line never reaches the
+  engine's chat commands. Log: `[W9] guild-request bot=<bot> from=<player> guild=<id> inviter=<name|-> result=invited|<code>`.
 
 ## Diagnostics (#142)
 
@@ -1061,6 +1203,42 @@ Server-side diagnostics:
 * `CastCancel` rows in `bot_events.csv` — with `AiPlayerbot.RaidBossDiagnostics = 1` and `bot_events.csv` in
   `AiPlayerbot.AllowedLogFiles`, every module-side cast cancel writes one row (site, slot, spell, cast
   percent, target, distance moved).
+
+## Add-on hint (#46)
+
+A real player whose client never speaks the `TBM` addon prefix is told once where to get
+`TortoiseBotsForeverManager`:
+
+```
+TortoiseBots: this server's bots have a control panel, the TortoiseBotsForeverManager add-on.
+Get it at <TortoiseBots.Player.AddonHintUrl> (shown once).
+```
+
+* "Has the add-on" is one TBM message from that character in the session (`OnAddonMessageSent`,
+  self-whisper or group; the bot sessions are never candidates). `WorldSession::IsAddonRegistered`
+  cannot answer this: it is true for a session that registered no prefix at all.
+* The line goes out `TortoiseBots.Player.AddonHintDelay` seconds after login (default 45, clamped
+  10..300), at most 20 per world tick, as a system message. Bots and the console never see it;
+  GameMasters and every higher security level are skipped.
+* "Once" is per character and lives in the characters database: the table
+  `tortoise_bots_player_flag` (`characters/2026_11_24_10_tb_player_flag.sql`), row `flag='addon-hint'`.
+  The row is written when the hint is sent AND on the first TBM message of a character without it
+  (a player who later removes the add-on is not told again). All rows due in one world tick are
+  written in one statement. A missing table logs one warning and degrades to once per server run.
+* Config (`tortoisebots.conf.dist`, Player section): `TortoiseBots.Player.AddonHint` (0 = off, the
+  default; set 1 to enable), `TortoiseBots.Player.AddonHintDelay` (45),
+  `TortoiseBots.Player.AddonHintUrl` (the TortoiseBotsForeverManager releases page by default; empty
+  drops the "Get it at ..." clause). Only the engine build (`TORTOISEBOTS_SLICE1`) has it.
+
+`.tb addonhint status|reset <character>` (GM, console yes):
+
+| Command | Answer |
+|---|---|
+| `.tb addonhint status <character>` | `TortoiseBots: addonhint <Name>: told` (the row exists), `...: not-told pending` (a login is waiting for the delay) or `...: not-told -` |
+| `.tb addonhint reset <character>` | deletes the row and the in-memory entries, then `TortoiseBots: addonhint <Name>: reset`; the character can be told again |
+
+Refusals: `TortoiseBots: addonhint: usage: .tb addonhint status|reset <character>.` and
+`TortoiseBots: addonhint: not-found <name>.`
 
 ## 4. Addon order window (`TBM` `order` verb)
 
@@ -1154,3 +1332,278 @@ TortoiseBots: LFG fill: released Mtank (player left)
 `.bot lfg` is the same service for the caller's own character: `TortoiseBots: lfg: queued dps for Stratholme (39); need
 tank, healer, dps, dps`, `TortoiseBots: lfg: waiting for Stratholme (39) as dps; need ...; filled ...`,
 `TortoiseBots: lfg: left; released 2 bot(s)`, and a refusal as `TortoiseBots: lfg: refused <code>: <text>`.
+
+## Spell-school switch read-out (#48)
+
+### `.tb school <bot|party [leader]> [#token]`
+READ ONLY: what the school switch sees of one bot and its current target (the unit it is fighting, else the one it selected).
+It answers the question the bot's own rotation asks; with the key on, the cast below acts on the same answer.
+`school-begin`, one `school` line per bot, `school-end`.
+
+| Key | Meaning |
+|---|---|
+| `bot` | the bot's name |
+| `tgt` | the entry of the target the reads are about, `0` when the bot has none |
+| `immune` | the schools the target is immune to, bits `1 << school` (sum of the template row, the core's own immunity read and the data row) |
+| `taken` | the damage the target takes from each school as a percent, seven numbers in school order `normal,holy,fire,nature,frost,shadow,arcane` (100 = plain damage; the Death Talon frost vulnerability reads above 100 on `frost`) |
+| `main` | the main school of the bot's class and spec (the first row of `school-nukes.csv`), or `-` for a spec with no rows (every healer and melee spec) |
+| `pick` | the school the switch would cast instead, or `-` to stay (also `-` while the switch is off) |
+| `src` | where the statement came from: `core` (the template, an aura immunity or a damage-taken aura), `data` (`creature-schools.csv` is the only source) or `none` |
+
+End line: `school-end count=<lines> records=<records> bots=<n> on=yes|no gain=<percent> target=<label> #token`.
+
+```
+school-begin #s1
+school bot=Flivmage tgt=14887 immune=0 taken=100,100,100,100,150,100,100 main=frost pick=- src=core #s1
+school-end count=1 records=1 bots=1 on=yes gain=10 target=Flivmage #s1
+```
+
+Config keys (`forever/conf/tortoisebots.conf.dist`): `TortoiseBots.SpellSchool.Enable` (default `0`; off = no bot ever
+switches, and no spell name is looked up) and `TortoiseBots.SpellSchool.VulnerableMinPct` (default `10`; how many percentage
+points above the main school's taken percent a fallback school must take before a caster leaves its main school; `0` to
+`1000`).
+
+### The cast (#48)
+
+With `TortoiseBots.SpellSchool.Enable = 1` the five caster kits (mage, warlock, shadow priest, balance druid, elemental shaman)
+switch inside their own rotation: no command, no extra row and no changed priorities. The switch replaces only the filler cast:
+the one default row each kit casts when nothing else applies (the lowest-priority row: Fireball, Frostbolt or Arcane Missiles
+for the mage specs, Shadow Bolt for the three warlock specs, Mind Flay for the shadow priest, Wrath for the balance druid,
+Lightning Bolt for the elemental shaman). Only that row asks the same read-out question the `.tb school` command shows: is the
+target immune to the spec's main school (`school-nukes.csv`'s order-0 spell), or does a fallback the spec knows take at least
+`VulnerableMinPct` percentage points more? The fallback takes the filler's own slot: the row casts the table's spell for the
+picked school (the spec's row for that school), at the bot's best rank of it and with that spell's own range, reach, cooldown
+and power, when the ordinary cast checks accept it now. Otherwise the filler is cast exactly as before, so a fallback on
+cooldown or short of mana never leaves the bot idle.
+
+Every other row keeps the plain action and casts exactly what it always cast, whenever it fired before: upkeep rows (DoTs,
+curses, debuffs), proc rows (Nightfall's Shadow Bolt, the balance eclipse Wrath, Hot Streak), cooldown rows (the shadow
+priest's Mind Blast) and a mage's Fireball debuff row never switch, keep their priorities and still win the tick. A kit's own
+trigger that refuses a cast stays refused (the shadow priest's Mind Blast row is gated on Mind Blast being castable, so against
+a shadow-immune target that row stays off instead of being forced open). When the target is immune to the spec's main school
+and no fallback can take the filler's turn, the filler stands down instead of spending a cast that could not land (this covers
+an aura or data-row immunity the rotation's own template-mask gate cannot see), and the kit's other rows decide. An untrained
+fallback, a row the boot log skipped (for example a name the spell store disagrees with), a spec with no rows (every healer
+and melee spec), the Turtle build and the key at `0` all leave the bot exactly as it was.
+
+While the switch is on the filler keeps a queue turn of its own: a kit row for the same spell (the mage's Fireball debuff row,
+the frost mage's Frostbolt row, the warlock's Nightfall row) runs on its own and cannot consume the filler's, so a row that
+cannot land costs only its own attempt and the filler still casts the picked fallback in the same tick. With the key at `0`
+the two are one queue entry again, exactly as before the switch.
+
+Known limit: only the filler switches. Other spells of the same school in the kit (a shadow priest's Mind Blast and Shadow
+Word: Pain, a balance druid's Insect Swarm, an elemental shaman's Earth Shock, and the rest) still cast into an aura or data-row
+immunity the template-mask gate cannot see; they keep their normal priorities and their casts.
+
+Known limit: the filler gets only the ticks its kit's own row for the main spell leaves it. The frost mage's Frostbolt row
+(`ACTION_NORMAL + 1`, fired whenever Frostbolt can be cast at all) takes them all, so a frost mage casts plain Frostbolt into a
+frost-vulnerable target and switches school only when that row is off or cannot land. The fire mage's Fireball debuff row sits
+in the same tier, so against a frost-vulnerable target that mage alternates Fireball (the row, while the burn is missing) and
+Frostbolt (the filler, while the burn ticks); against a fire-immune target the row can never land, and the filler casts
+Frostbolt every time it gets the turn.
+
+To watch it live, the observability combat log's `spell_go` for the bot carries the fallback's own spell name (`Frostbolt`
+from a fire mage against the Death Talon frost vulnerability, `Fireball` from a frost mage against a frost-immune Water
+Elemental), and the bot action log's `spell=` fields name the same id; `.tb school` keeps showing the school the same tick's
+pick names.
+
+## 24. Issue #308: the server line of sight, `.tb los <a> <b> [map=<id>]`
+
+The agent's plan tools estimate sight with a flat navmesh ray, which disagrees with the server both ways. This command asks
+the SERVER, with the same core call the bots' own attack-target visibility check makes, and answers with the distance so a
+plan scout can record true sight for a pull stand. READ ONLY: no movement, no target change, no combat state is touched.
+
+### The sides
+
+Each side is one word:
+
+| Side | Form | Notes |
+|---|---|---|
+| a character or bot | `Mtank` | an in-world character by name (`FindOnline`); the console may name any of them |
+| the caller's selection | `target` | refused as `bad-argument` when the caller has no selection (the console has none) |
+| a guid | `0000000000000000000000000000002A` or `0x0000000000000000000000000000002A` | the 32 hex digits the module prints (`.tb state`), or the core's `0x` form. A player is found in the whole world; a creature on the caller's map, then on the other side's map |
+| a position | `-601.25,-4250.5,38.9` | three numbers `x,y,z` on the other side's map |
+
+Two positions are on no side's map, so a position-position query needs `map=<id>` (1-65535: the loaded copy of that map,
+instance 0 or else the lowest instance id; the answer comes from that copy, so a position-position query cannot name
+another instance). `map=` with a unit side is refused: the unit's own map and instance are the ones queried, and a
+position side borrows them.
+
+### The answer
+
+ONE line, whatever happened (this format is a stable interface for tools):
+
+```
+los a=<name|guid|x,y,z> b=<...> map=<id> los=<0|1> dist=<yards, one decimal> same_map=<0|1> in_world=<0|1> [reason=<code>]
+```
+
+| Key | Meaning |
+|---|---|
+| `a`, `b` | the side as resolved: a unit's name, a guid's 32 hex digits when it did not resolve, the word as typed for an unresolved name or `target`, `x,y,z` with two decimals for a position |
+| `map` | side a's map id (a position-position query: the `map=` word); empty when no side was placed |
+| `los` | `1` when the server's line of sight between the two is clear, else `0` (also `0` on a refusal) |
+| `dist` | the horizontal distance in yards, one decimal, with height never added: between units the number the bots' attack gate compares (`GetDistance2d`, both combat reaches subtracted), between a unit and a position only the unit's combat reach subtracted, between two positions the plain centre-to-centre distance; empty on a refusal before both sides were placed |
+| `same_map` | `1` only when both sides are on one map AND in the same instance of it; `0` for two copies of one dungeon; empty otherwise |
+| `in_world` | `1` when both sides are in the world (a position: its map is loaded), else `0`; empty when a side was not resolved |
+| `reason` | present only on a refusal: `bad-argument`, `unknown-unit` (GameMaster and console only), `not-in-world`, `different-maps` (a different map, or two instances of the same map), `no-access` or `rate`; on `no-access` the world keys are empty and only the typed words show |
+
+The caller's `#token` is the last word, as everywhere else. A refusal does not print `error`: the `los` line is the answer,
+so a tool reads the same record either way.
+
+```
+los a=Mtank b=Kobold map=389 los=1 dist=12.3 same_map=1 in_world=1
+los a=Mtank b=00000000F1300E80000000000000002A map=389 los=0 dist=31.7 same_map=1 in_world=1
+los a=1.00,2.00,3.00 b=4.00,5.00,6.00 map=389 los=0 dist=4.2 same_map=1 in_world=1
+los a=Nobody b=Mtank map= los=0 dist= same_map= in_world= reason=unknown-unit
+```
+
+### Which core call, and why it is the bots' answer
+
+`a` and `b` as units: `IsWithinLOSInMapCompat(a, b, true)` — the shared compat pair over the core's
+`WorldObject::IsWithinLOSInMap(to, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing)` (ForeverCore
+`Object.h:364`). That is exactly the filter behind "I dont see my rti attack target": the `rti target` value drops a marked
+unit when `bot->IsWithinLOSInMap(unit)` is false (`ai/playerbot/strategy/values/RtiTargetValue.h:97`), and the action then
+answers that line (`ai/playerbot/strategy/actions/AttackAction.cpp:163`). The flags are the core's default:
+`LINEOFSIGHT_ALL_CHECKS` = static VMAP geometry plus game-object models (when the server's gobject-LOS option is on), with
+no model ignored. The core's height offsets apply: the ray starts and ends at a player's z + collision height, or at a
+creature's hit-sphere point toward the other side (`Object.cpp:534-558`).
+
+A unit and a position: `IsWithinLOSCompat(unit, x, y, z, true)` — the bots' own point check (movement, flee and stance
+code use it), cast FROM the unit, so the unit's height offsets apply at its end. Two positions:
+`IsInLineOfSightCompat(map, x1, y1, z1, x2, y2, z2, true)`, the same core call without a viewer; its phase is the empty
+one, and a stretch of map that is not loaded answers `los=0` (no data is never read as clear).
+
+The query answers GEOMETRY only. The attack gate's other rules (distance, friendliness, dead, evade, aura immunity) are not
+applied; `dist=` is there so the caller can compare with its own sight distance.
+
+### Who may ask
+
+The console and a GameMaster (security level 2 and up) always, through the command table at the GameMaster permission.
+A player below GameMaster types the same `.tb los` line: the module claims it before the core looks the command up (the
+`.bot` entry's path, a player-script chat hook that runs before the permission check), so a normal account needs no
+permission of its own, and the line reaches this same handler. Every other `.tb` command stays GameMaster-only.
+
+Below GameMaster the answer is only for exactly one unit of the caller's own — its own character, or a host bot in a run
+or party it leads or observes, through the shared `.tb run` checks (`CheckRunObserverAccess` / `CheckPartyLeadAccess`) —
+and never for another player's character: that side answers `no-access`, so the command cannot be used to probe players.
+Two own units (the caller's character and one of its bots, or two of its bots) are refused too: neither side is the
+"other side" the limits below apply to, so a bot across the map is not readable just because its owner asks. The other
+side must also be one of:
+
+- a creature that no player owns (a pet, totem, guardian or charm of any player, a host bot's included, is refused) or a
+  position;
+- within 100 yards of the caller's own unit in a straight line, height included, on that unit's map and instance;
+- for a creature, visible to the caller's own unit through the core's own seer check, so stealth, invisibility and another
+  phase hide it.
+
+A creature is nobody's, and two positions name no unit at all, so a non-GM caller needs exactly one unit of its own in
+the query; a position outside the 100 yards answers `no-access` too. Every one of these refusals is the same hidden
+`no-access` — the answer never says which rule refused.
+
+A caller below GameMaster cannot tell an online foreign character from a name that resolved to nothing: both answer the
+same `no-access`, and a `no-access` answer shows only the words it typed — `a=`, `b=` as typed, and `map=`,
+`same_map=`, `in_world=` empty — never a resolved name, a map id or a world state. So the command is no presence, map or
+guid oracle. A GameMaster and the console keep the precise `unknown-unit`.
+
+Rate: five queries a second per caller (a five-token bucket, one token back every 200 ms). A caller is a character; the
+console and SOAP have none, so every tool call shares one bucket and together they get five a second. The sixth answers
+`reason=rate`; a refused query still costs its token, so a spammer cannot mint answers faster than five a second.
+
+## 25. Issue #323: the read-only bot snapshot, `.tb snapshot`
+
+What a bot has, as data for the realism bench (forever-agent issue 264): class, spec and level, every spent talent, and
+every worn item with the facts a gear check needs. It changes nothing — no talent point is spent, no item is equipped, no
+config is reset — and it never names another player's character.
+
+```
+.tb snapshot <bot> [#token]
+.tb snapshot party [leader] [limit=<1-10>] [page=<1-...>] [#token]
+```
+
+`party` with no leader addresses the bots bound to the sender (`.tb commander` bindings), exactly as `.tb state` does. The
+address is the shared one WITH control required: a bot the caller owns, or one in a party it leads, else
+`error code=foreign-bot` or `foreign-lead`; the console may read any bot. A real player's character is never a target
+(`not-a-bot`), and the command does not accept the sender's own character either — it reads bots.
+
+The reply is `snapshot-begin #token`, then for each bot of the page one header, its talent rows, its item rows, and
+`snapshot-end count=<lines> records=<records> bots=<n> matched=<n> page=<n> limit=<n> more=yes|no omitted=<n> trunc=yes|no
+target=<label> #token`.
+
+| Line | Keys, in this order |
+|---|---|
+| `bot` | `name` `class` (lower-case class word, as `.tb state`) `spec` (the weightscale spec name, as `.tb state`) `spec_src` (`bot` when the bot picked that spec, `class` when it has none of its own and the class fallback answers) `level` `talents` (spent talents listed) `items` (worn items listed) |
+| `talent` | `bot` `id` (the Talent.db2 id, or the trait node id for a talent that table has no row for) `kind` (`talent` when `id` is a Talent.db2 id, `node` when it is a trait node id) `spell` (the rank-1 spell id) `rank` (points spent) `max` (the talent's maximum rank) `tab` (0-2 for the class's three trees, empty when the node is in none) `name` (the rank-1 spell's name, empty when the core does not load it) |
+| `item` | `bot` `slot` (0-18) `item` (item id) `ilvl` `req` (required level) `quality` `enchant` (the permanent enchant's id, `0` when none) `temp` (the temporary enchant's id — an oil or a poison — `0` when none) `bonus` (the random bonus-list id the item was rolled from, `0` when none) `stats` (`<ItemStatType>:<value>` pairs, the item's own order, zero rows dropped) `source` (`spawn` or `unknown`) |
+
+`ilvl`, `req`, `quality` and `stats` are the worn item's own values, as the client shows them, not its base template's: an
+item with a random suffix ("of the Bear") or a bonus list reports the stats, level and quality that item actually has.
+`kind` separates the two id spaces a talent row can print — a Talent.db2 id and a trait node id can carry the same number.
+`spec_src=class` says the spec name is the class fallback, not a pick the bot made.
+
+`stats` is the world database's own stat numbering (`3` agility, `4` strength, `5` intellect, `6` spirit, `7` stamina,
+`41` healing, `42` spell damage, `45` spell power, and so on): a tool maps it with its own table, and the module adds no
+names of its own. `tab` is empty (`tab=`) for a node outside the three trees.
+
+`source` is where the item came from, as far as the module knows. Only one origin is tracked: `spawn` is a piece the
+generated spawn kit put in that slot (a fresh pool spawn or a level-up top-up, `host/gear/TbGearGen.cpp`), still standing
+there. The record names the item instance, not only its entry, so a slot the kit's piece was replaced in answers
+`unknown` again even when the new item has the same entry. Everything else answers `unknown` — loot, a vendor purchase, an
+item given by a player and a piece worn since an earlier session are not tracked, and the module never guesses.
+
+Bounded: a page holds at most ten bots (`limit=`, default five) and pages count from 1 (`page=`); `more=yes` says a
+further page follows, and `matched` is the whole addressed set. Paging applies to any address: for a single bot `page=1`
+shows it, and a page past the end is an empty page, not an error.
+
+The reply is bounded as a whole too: at most 700 records in all — the bot headers included — whatever the trait configs
+hold. A record past that budget is left out rather than sent, and the reply stops adding bots when no record slot is
+left: `bots=` counts the bots it showed, so a cut page can show fewer than `limit=`. `omitted=` counts every record the
+reply left out (a bot it did not reach contributes its header and all its rows) and `trunc=yes` says it was cut (a
+complete answer says `omitted=0 trunc=no`); `talents=` and `items=` on a header count only the rows that follow it. A cut
+reply is reported, never silently shortened. Example:
+
+```
+snapshot-begin #b1
+bot name=Mtank class=warrior spec=arms spec_src=bot level=19 talents=3 items=4
+talent bot=Mtank id=127 kind=talent spell=772 rank=3 max=3 tab=0 name=Improved%20Rend
+talent bot=Mtank id=130 kind=talent spell=16462 rank=1 max=5 tab=0 name=Deflection
+item bot=Mtank slot=0 item=1029 ilvl=30 req=0 quality=2 enchant=0 temp=0 bonus=0 stats=5:5;7:6 source=spawn
+item bot=Mtank slot=4 item=6502 ilvl=25 req=20 quality=2 enchant=0 temp=0 bonus=0 stats=3:2;7:3 source=unknown
+snapshot-end count=5 records=5 bots=1 matched=1 page=1 limit=5 more=no omitted=0 trunc=no target=Mtank #b1
+```
+
+The bench takes a snapshot (one `page=` at a time over `party`) and reads the rows into its file. The command is
+slice-only: a build without the bot engine answers `error code=engine-not-built cmd=snapshot`, like `.tb state`.
+
+## 26. Bot texts and languages (`TortoiseBots.Texts.Localize`, #43)
+
+Module whispers sent through `tbtext::Whisper` (and the add-on hint via `tbtext::For`) use the receiving player's client
+locale (`WorldSession::GetSessionDbLocaleIndex()`) when `TortoiseBots.Texts.Localize = 1` (off by default, `0` = English
+everywhere).
+
+- **Locale source and limits:** ForeverCore sets `m_sessionDbLocaleIndex` from `account.locale` when `Load.Locales = 1`
+  (default). On a realm with `Load.Locales = 0`, sessions get `enUS` and receive English. Bot receivers and console
+  callers always get `enUS`.
+- **Fallback chain:** if the session locale's cell is empty, `esMX` falls back to `esES` and `zhTW` falls back to
+  `zhCN`; any remaining empty cell, `LOCALE_none` (`9`), or out-of-range value falls back to `enUS`.
+- **Player opt-out:** `.bot language en` forces English whispers for all characters on the player's Battle.net account
+  until `.bot language auto` or server restart (kept in memory only).
+- **Commands:** `.bot language auto|en|status` (any player, even with `TortoiseBots.Player.Commands = 0`) and
+  `.tb text <bot> <key> [arg1 ...]` (GM, in-game only).
+- **Adding a translation:** edit the checked-in table `forever/src/host/TbTextCatalog.h` by hand (12 cells per row in
+  `LocaleConstant` order, index 9 always `""`, same `{1}`..`{9}` placeholder set as `enUS`, at most 200 UTF-8 bytes per
+  cell, no tabs or newlines, and a source comment on non-`enUS` cells). Run `forever/tools/test_text_pure.cpp` and
+  `forever/tools/test_text_wiring.py`.
+  Also run `forever/tools/test_text_catalog_cells.py` (placeholders, byte cap and command words per cell).
+- **Draft translations:** every non-`enUS` cell added after the first seed rows is a draft written without a native
+  speaker (ko, fr, de, zhCN, zhTW, es, esMX, ru, ptBR, itIT; the row comment says `draft`). Native speakers are asked to
+  check them: `.tb text <bot> <key> [args]` whispers a row in your client locale. Fix a cell by editing the row and
+  keep the comment until a native speaker has confirmed it.
+- **Engine reply lines (#305 R1):** the lines the bot brain sends for its own actions (quest accepted, removed or
+  failed; the equip, loot and use replies; stay, grind and attack; the travel waits) come from the world table
+  `ai_playerbot_texts`. The module ships 52 English rows for the 44 names the engine uses in
+  `forever/sql/world/2026_11_27_00_tortoisebots_bot_texts.sql`; a name with several rows answers one at random, and the
+  two names the Turtle seed never had (`wandering`, `wait_travel_combat`) answer nothing. Set
+  `TortoiseBots.BotTexts.Enable = 1` to load the table when the engine reads its configuration (a restart applies a
+  change); with `0` (default) nothing is read: every lookup answers empty, the placeholder lookup included (an internal
+  key is never whispered), so those reply lines are not sent. These lines stay English: localizing them is the separate
+  receiver-aware lookup the catalog above would need, not this switch.

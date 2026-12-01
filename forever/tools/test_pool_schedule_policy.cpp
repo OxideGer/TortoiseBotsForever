@@ -1,5 +1,5 @@
 // Standalone test of W0's pool scheduler decisions (ai/playerbot/policy/world/PoolSchedulePolicy.h):
-//   g++ -std=c++17 -O1 -Wall -Wextra -If. forever/tools/test_pool_schedule_policy.cpp -o /tmp/test_pool_schedule_policy && /tmp/test_pool_schedule_policy
+//   g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_pool_schedule_policy.cpp -o /tmp/test_pool_schedule_policy && /tmp/test_pool_schedule_policy
 //
 // The round's five cases, in the spec's words (FOREVER-W0-W4-SPEC.md, row W0-B):
 //   1. 200 due logins with LoginsPerMinute 20 start at most 20 in any 60 s;
@@ -9,7 +9,9 @@
 //   5. target lowered from 200 to 50 logs out the newest first.
 // Plus the rules the cases rest on: alternation by faction, oldest last_logout first, one session per account (ten characters
 // on an account share it), the dead wait and a fight's wait, the shutdown's no-login, the rolled session and offline lengths,
-// the track a vanished row must not lose, and the pass cost (under 0.5 ms over 2000 bots).
+// the track a vanished row must not lose, the level ladder (its band math, rounding and edge cases, the online target split
+// over the bands, the level cap's hard share at 0/10/100 percent, the pick order and its off switch), and the pass cost
+// (under 0.5 ms over 2000 bots, and over 2500 mixed-level bots with the ladder running).
 //
 // The simulator applies a pass the way the host scheduler does: a login becomes Loading (it holds a slot) and its session ends
 // after a rolled length; a logout becomes Leaving (no second logout). It is the smallest model in which "logs out once" has a
@@ -32,10 +34,18 @@ namespace
 constexpr std::int64_t kSecond = 1000;
 constexpr std::int64_t kMinute = w::kPoolMinuteMs;
 
+// The pick-order cases below read one login per pass; the shipped pace has its own case.
+w::PoolScheduleSettings OnePerPass()
+{
+    w::PoolScheduleSettings s;
+    s.loginsPerPass = 1;
+    return s;
+}
+
 struct Sim
 {
     std::vector<w::PoolBotState> bots;
-    w::PoolScheduleSettings settings;
+    w::PoolScheduleSettings settings = OnePerPass();
     std::vector<std::int64_t> logins;
     std::vector<std::int64_t> logouts;
     w::PoolFaction next = w::PoolFaction::Alliance;
@@ -171,15 +181,17 @@ int main()
         w::PoolPopulationTarget spaced = w::PoolResolvePopulationTarget(" 25", 10, 50);
         CHECK(!spaced.ok);
     }
-    // The ids the policy relies on: the client's races, the Alliance's four.
+    // The ids the policy relies on: the client's races, the Alliance's five (the two Skyborne are 95 and 96).
     CHECK(w::PoolFactionOfRace(1) == w::PoolFaction::Alliance);
     CHECK(w::PoolFactionOfRace(3) == w::PoolFaction::Alliance);
     CHECK(w::PoolFactionOfRace(4) == w::PoolFaction::Alliance);
     CHECK(w::PoolFactionOfRace(7) == w::PoolFaction::Alliance);
+    CHECK(w::PoolFactionOfRace(95) == w::PoolFaction::Alliance);
     CHECK(w::PoolFactionOfRace(2) == w::PoolFaction::Horde);
     CHECK(w::PoolFactionOfRace(5) == w::PoolFaction::Horde);
     CHECK(w::PoolFactionOfRace(6) == w::PoolFaction::Horde);
     CHECK(w::PoolFactionOfRace(8) == w::PoolFaction::Horde);
+    CHECK(w::PoolFactionOfRace(96) == w::PoolFaction::Horde);
     CHECK(w::OtherFaction(w::PoolFaction::Alliance) == w::PoolFaction::Horde);
     CHECK(w::OtherFaction(w::PoolFaction::Horde) == w::PoolFaction::Alliance);
 
@@ -230,6 +242,25 @@ int main()
             CHECK(sim.logins[i] != sim.logins[i - 1]);
     }
 
+    // (1b) the shipped pace (the Turtle module's 30 logins a second): 1000 due bots fill in about 34 s, never more
+    // than 30 in one pass.
+    {
+        Sim sim;
+        sim.settings = w::PoolScheduleSettings();
+        sim.settings.targetOnline = 1000;
+        for (std::uint64_t i = 0; i < 1000; ++i)
+            sim.bots.push_back(OfflineBot(i + 1, std::uint8_t(1 + i % 8), 0));
+        for (int second = 0; second < 40; ++second)
+        {
+            sim.now = second * kSecond;
+            sim.Sync();
+            std::size_t const before = sim.logins.size();
+            sim.Apply(sim.Pass());
+            CHECK(sim.logins.size() - before <= 30);
+        }
+        CHECK(sim.logins.size() == 1000);
+    }
+
     // (2) a session past its end logs out once.
     {
         Sim sim;
@@ -271,6 +302,31 @@ int main()
         w::PoolPass pass = sim.Pass();
         CHECK(pass.logins.empty());
         CHECK(pass.eligible == 0);
+    }
+
+    // (3b) a player's guild bot logs in before every other due bot, whatever its faction and last logout; online, it counts
+    // and the schedule never ends its session, not at its end and not on a lowered target.
+    {
+        Sim sim;
+        sim.settings.targetOnline = 1;
+        sim.now = 100000;
+        sim.bots.push_back(OfflineBot(1, 1, 0));
+        w::PoolBotState guild = OfflineBot(2, 2, 50000);
+        guild.guild = true;
+        sim.bots.push_back(guild);
+        w::PoolPass pass = sim.Pass();
+        CHECK(pass.logins.size() == 1 && pass.logins[0] == 2);
+    }
+    {
+        Sim sim;
+        sim.settings.targetOnline = 0;
+        sim.now = 100000;
+        w::PoolBotState guild = OnlineBot(7, 1, 0, 1000);
+        guild.guild = true;
+        sim.bots.push_back(guild);
+        w::PoolPass pass = sim.Pass();
+        CHECK(pass.logouts.empty());
+        CHECK(pass.counted == 1);
     }
 
     // (3a) a bind frees the pool's slot: the next pass logs another bot in (one login inside the 60 s window), on an account no
@@ -424,6 +480,16 @@ int main()
         }
         CHECK(order.size() == 20);                             // every pool bot, none of them twice
         CHECK(std::find(order.begin(), order.end(), std::uint64_t(21)) == order.end());
+    }
+
+    // (5c) the countdown a shutdown drain needs: five a second plus two passes of margin. A long restart warning therefore
+    // keeps the pool playing until the last seconds instead of emptying the world an hour early.
+    {
+        CHECK(w::PoolShutdownDrainSeconds(0) == 2);
+        CHECK(w::PoolShutdownDrainSeconds(1) == 3);
+        CHECK(w::PoolShutdownDrainSeconds(5) == 3);
+        CHECK(w::PoolShutdownDrainSeconds(17) == 6);            // the live shutdown row: four passes, five a second
+        CHECK(w::PoolShutdownDrainSeconds(500) == 102);
     }
 
     // (6) the dead wait: a corpse keeps ten minutes after its session's end, then the pool logs it out.
@@ -617,7 +683,7 @@ int main()
     // (8f) the phase transitions the host asks the policy for: a master seen on the switch to Online, a bot freed again with a
     // fresh session, and a bound bot that left the world (the master's grace) back in the pool's count.
     {
-        w::PoolScheduleSettings settings;
+        w::PoolScheduleSettings settings = OnePerPass();
         std::uint32_t roll = 0;
         auto nextRoll = [&roll] { return roll++; };
 
@@ -686,7 +752,7 @@ int main()
     // is deferred, the pass logs it out only after it comes out, and `.tb pool stop` skips it (the battleground module's
     // Bg.MaxMinutes bring it out, the next stop pass drains it).
     {
-        w::PoolScheduleSettings settings;
+        w::PoolScheduleSettings settings = OnePerPass();
         settings.targetOnline = 1;
         auto roll = [] { return 0u; };
 
@@ -737,6 +803,190 @@ int main()
         CHECK(w::PlanPoolPass(in).logouts.size() == 1);
     }
 
+    // (8g) the level ladder's band math: bands of BandSize, the level cap alone in the last band, and every band's target a
+    // share of the online target that adds up to it. MaxLevelShare is a hard cap at 0, 10 and 100 percent.
+    {
+        CHECK(w::PoolLadderBandCount(60, 5) == 13);
+        CHECK(w::PoolLadderBandOf(1, 60, 5) == 0);
+        CHECK(w::PoolLadderBandOf(5, 60, 5) == 0);
+        CHECK(w::PoolLadderBandOf(6, 60, 5) == 1);
+        CHECK(w::PoolLadderBandOf(55, 60, 5) == 10);
+        CHECK(w::PoolLadderBandOf(59, 60, 5) == 11);
+        CHECK(w::PoolLadderBandOf(60, 60, 5) == 12);
+        CHECK(w::PoolLadderBandOf(0, 60, 5) == 0);               // unknown or below one reads as level 1
+        CHECK(w::PoolLadderBandOf(255, 60, 5) == 12);            // above the cap reads as the cap
+        CHECK(w::PoolLadderBandName(0, 60, 5) == "1-5");
+        CHECK(w::PoolLadderBandName(1, 60, 5) == "6-10");
+        CHECK(w::PoolLadderBandName(11, 60, 5) == "56-59");
+        CHECK(w::PoolLadderBandName(12, 60, 5) == "60");
+
+        // 100 online, 10 percent: ten max-level, ninety over the twelve low bands (six of eight, six of seven).
+        std::uint32_t total = 0;
+        for (std::uint32_t band = 0; band < 13; ++band)
+        {
+            std::uint32_t const target = w::PoolLadderBandTarget(band, 100, 60, 5, 10);
+            CHECK(target == (band == 12 ? 10u : (band < 6 ? 8u : 7u)));
+            total += target;
+        }
+        CHECK(total == 100);                                     // the bands add up to the online target, always
+        for (std::uint32_t band = 0; band < 12; ++band)
+            CHECK(w::PoolLadderBandTarget(band, 100, 60, 5, 0) == (band < 4 ? 9u : 8u));
+        CHECK(w::PoolLadderBandTarget(12, 100, 60, 5, 0) == 0);   // 0 percent: the cap is never logged in
+        for (std::uint32_t band = 0; band < 12; ++band)
+            CHECK(w::PoolLadderBandTarget(band, 100, 60, 5, 100) == 0);
+        CHECK(w::PoolLadderBandTarget(12, 100, 60, 5, 100) == 100);
+        CHECK(w::PoolLadderBandTarget(12, 100, 60, 5, 250) == 100);   // past 100 clamps
+        CHECK(w::PoolLadderBandTarget(0, 0, 60, 5, 10) == 0);     // a zero target logs nobody in
+        CHECK(w::PoolLadderBandTarget(0, 9, 60, 5, 10) == 1);     // rounding: the cap's share floors, the rest goes low
+
+        // BandSize edge cases: 0 and 1, the widest band, and a single low band beside the cap.
+        CHECK(w::PoolLadderBandCount(60, 1) == 60);
+        CHECK(w::PoolLadderBandOf(60, 60, 1) == 59);
+        CHECK(w::PoolLadderBandName(0, 60, 1) == "1-1");
+        CHECK(w::PoolLadderBandName(58, 60, 1) == "59-59");
+        CHECK(w::PoolLadderBandName(59, 60, 1) == "60");
+        CHECK(w::PoolLadderBandCount(60, 0) == 60);              // 0 clamps to one level a band
+        CHECK(w::PoolLadderBandCount(60, 59) == 2);
+        CHECK(w::PoolLadderBandCount(60, 500) == 2);             // past the cap-1 clamps: 1-59 and 60
+        CHECK(w::PoolLadderBandName(0, 60, 59) == "1-59");
+        CHECK(w::PoolLadderBandCount(2, 5) == 2);               // a two-level server still has a low band and the cap
+        CHECK(w::PoolLadderBandOf(1, 2, 5) == 0);
+        CHECK(w::PoolLadderBandOf(2, 2, 5) == 1);
+        CHECK(w::PoolLadderLevel(0, 60) == 1);
+        CHECK(w::PoolLadderLevel(60, 60) == 60);
+        CHECK(w::PoolLadderLevel(99, 60) == 60);
+    }
+
+    // (8h) the ladder's pick order: the band with the largest shortfall first, and inside it the highest level first; a band
+    // already at its target yields to a band still short. One login per pass, as the spec caps it, so a simulated pass per pick.
+    {
+        Sim sim;
+        sim.settings.targetOnline = 24;                          // 2 max-level, 22 over twelve low bands
+        sim.now = 100 * kMinute;
+        sim.bots.push_back(OfflineBot(1, 1, 0));                 // level 3, band 0
+        sim.bots.push_back(OfflineBot(2, 1, 0));                 // level 4, band 0
+        sim.bots.push_back(OfflineBot(3, 1, 0));                 // level 12, band 2
+        sim.bots[0].level = 3;
+        sim.bots[1].level = 4;
+        sim.bots[2].level = 12;
+        w::PoolPass first = sim.Pass();
+        CHECK(first.logins.size() == 1 && first.logins[0] == 3); // bands 0 and 2 are both short by two: the higher level goes
+        sim.Apply(first);
+        sim.Sync();
+        w::PoolPass second = sim.Pass();
+        CHECK(second.logins.size() == 1 && second.logins[0] == 2);   // band 0 is still short by two: its highest level
+        sim.Apply(second);
+        sim.Sync();
+        w::PoolPass third = sim.Pass();
+        CHECK(third.logins.size() == 1 && third.logins[0] == 1);
+
+        // Highest level inside one band, and among equal levels the bot offline longest (the old ring's order).
+        Sim inside;
+        inside.settings.targetOnline = 24;
+        inside.now = 100 * kMinute;
+        inside.bots.push_back(OfflineBot(11, 1, 1 * kMinute));   // the oldest of the three, but the lowest level
+        inside.bots.push_back(OfflineBot(12, 1, 5 * kMinute));
+        inside.bots.push_back(OfflineBot(13, 1, 2 * kMinute));
+        inside.bots[0].level = 6;                                // band 1
+        inside.bots[1].level = 10;                               // band 1
+        inside.bots[2].level = 10;                               // band 1
+        w::PoolPass const pick = inside.Pass();
+        CHECK(pick.logins.size() == 1 && pick.logins[0] == 13);  // the level-6 bot waits; of the two level 10s, guid 13 is older
+    }
+
+    // (8i) the cap's band is a hard cap: two level-60 slots for a target of 20 at 10 percent, the rest stay offline as the
+    // reserve; a level-60 slot only opens while its band is short.
+    {
+        Sim sim;
+        sim.settings.targetOnline = 20;
+        sim.now = 100 * kMinute;
+        for (std::uint64_t i = 0; i < 3; ++i)
+        {
+            sim.bots.push_back(OfflineBot(20 + i, 1, 0));
+            sim.bots.back().level = 60;
+        }
+        sim.bots.push_back(OfflineBot(10, 2, 0));
+        sim.bots.back().level = 30;                              // band 5, target 2
+        w::PoolPass cap1 = sim.Pass();
+        CHECK(cap1.logins.size() == 1 && cap1.logins[0] == 20);  // the cap's band ties with band 5 and its level wins
+        sim.Apply(cap1);
+        sim.Sync();
+        w::PoolPass cap2 = sim.Pass();
+        CHECK(cap2.logins.size() == 1 && cap2.logins[0] == 10);  // band 5 is now the largest shortfall
+        sim.Apply(cap2);
+        sim.Sync();
+        w::PoolPass cap3 = sim.Pass();
+        CHECK(cap3.logins.size() == 1 && cap3.logins[0] == 21);  // the cap's second slot
+        sim.Apply(cap3);
+        sim.Sync();
+        sim.bots.push_back(OfflineBot(30, 1, 0));
+        sim.bots.back().level = 1;                               // a low band: the overflow goes there, not to a third 60
+        w::PoolPass after = sim.Pass();
+        CHECK(after.logins.size() == 1 && after.logins[0] == 30);
+        // With only max-level characters left and the cap full, the pass plans no login at all.
+        std::vector<w::PoolBotState> capped;
+        for (std::uint64_t i = 0; i < 3; ++i)
+        {
+            w::PoolBotState bot = OfflineBot(40 + i, 1, 0);
+            bot.level = 60;
+            capped.push_back(bot);
+        }
+        std::vector<w::PoolBotState> twoOnline{ OnlineBot(50, 1, 0, sim.now + kMinute), OnlineBot(51, 1, 0, sim.now + kMinute) };
+        twoOnline[0].level = 60;
+        twoOnline[1].level = 60;
+        capped.insert(capped.end(), twoOnline.begin(), twoOnline.end());
+        w::PoolPassInput in;
+        in.bots = &capped;
+        in.settings = sim.settings;
+        in.nowMs = sim.now;
+        in.recentLoginsMs = nullptr;
+        in.recentLogoutsMs = nullptr;
+        CHECK(w::PlanPoolPass(in).logins.empty());
+
+        // 0 percent: no max-level character ever logs in; 100 percent: only they do.
+        w::PoolScheduleSettings noSixty = sim.settings;
+        noSixty.levelLadderMaxLevelSharePct = 0;
+        in.settings = noSixty;
+        CHECK(w::PlanPoolPass(in).logins.empty());
+        w::PoolScheduleSettings allSixty = sim.settings;
+        allSixty.levelLadderMaxLevelSharePct = 100;
+        in.settings = allSixty;
+        w::PoolPass const only = w::PlanPoolPass(in);
+        CHECK(only.logins.size() == 1);                          // the cap's band holds the whole target
+        CHECK(only.counted == 2);                                // and the target is already met by the two online
+    }
+
+    // (8j) the ladder off is the round's old order: the faction's bot offline longest, whatever its level.
+    {
+        Sim sim;
+        sim.settings.targetOnline = 24;
+        sim.settings.levelLadder = false;
+        sim.now = 100 * kMinute;
+        sim.bots.push_back(OfflineBot(1, 1, 0));
+        sim.bots.push_back(OfflineBot(2, 1, 50 * kMinute));
+        sim.bots[0].level = 3;
+        sim.bots[1].level = 60;
+        w::PoolPass const pick = sim.Pass();
+        CHECK(pick.logins.size() == 1 && pick.logins[0] == 1);
+    }
+
+    // (8k) the level the host feeds the track: a known level is clamped into 1..maxLevel, an unknown one keeps the track's.
+    {
+        w::PoolScheduleSettings settings = OnePerPass();
+        w::PoolBotState bot = OfflineBot(1, 1, 0);
+        bot.level = 7;
+        w::PoolBotFacts facts;
+        facts.level = 42;
+        w::PoolSyncBot(bot, facts, settings, 0, [] { return 1u; });
+        CHECK(bot.level == 42);
+        facts.level = 0;
+        w::PoolSyncBot(bot, facts, settings, 0, [] { return 1u; });
+        CHECK(bot.level == 42);
+        facts.level = 200;
+        w::PoolSyncBot(bot, facts, settings, 0, [] { return 1u; });
+        CHECK(bot.level == 60);
+    }
+
     // (9) the pass over a 2000-bot pool stays under 0.5 ms (the spec's budget: one pass per second).
     {
         Sim sim;
@@ -772,6 +1022,125 @@ int main()
         double const average = total / passes;
         std::printf("pass cost over 2000 bots: average %.1f us, worst %.1f us\n", average, worst);
         CHECK(average < 500.0);
+    }
+
+    // (10) the same pass over a larger, mixed-level pool with the ladder actually running: the online count is under the
+    // target and the login window is empty, so every pass builds the band view and picks a login. (9) never did: at its
+    // target the policy returns before the ladder.
+    {
+        Sim sim;
+        sim.settings.targetOnline = 1500;
+        sim.settings.loginsPerMinute = 20;
+        sim.now = 2000 * kMinute;
+        for (std::uint64_t i = 0; i < 2500; ++i)
+        {
+            w::PoolBotState bot = i % 2
+                ? OnlineBot(i + 1, std::uint8_t(1 + i % 8), sim.now - std::int64_t(i) * kSecond, sim.now + std::int64_t(i % 600) * kSecond)
+                : OfflineBot(i + 1, std::uint8_t(1 + i % 8), sim.now - 10 * kMinute - std::int64_t(i) * kSecond);
+            bot.level = std::uint8_t(1 + i % 60);       // every band, both ends of the cap included
+            sim.bots.push_back(bot);
+        }
+        w::PoolLadderView const view = w::PoolLadderViewOf(sim.bots, sim.settings);
+        CHECK(w::PoolLadderBandCount(view.maxLevel, view.bandSize) > 1);
+        double worst = 0.0;
+        double total = 0.0;
+        int const passes = 200;
+        for (int i = 0; i < passes; ++i)
+        {
+            auto const started = std::chrono::steady_clock::now();
+            w::PoolPass pass = sim.Pass();
+            double const us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
+            total += us;
+            worst = us > worst ? us : worst;
+            CHECK(pass.counted == 1250);
+            CHECK(pass.logins.size() == 1);            // allowed == 1: the ladder's view and pick ran
+            if (!pass.logins.empty())
+            {
+                w::PoolBotState const* pick = sim.Find(pass.logins[0]);
+                CHECK(pick != nullptr && w::PoolLadderEligible(*pick, view));
+            }
+            sim.now += kSecond;                        // the login is not applied: the same shape every pass
+        }
+        double const average = total / passes;
+        std::printf("pass cost over 2500 bots with the ladder: average %.1f us, worst %.1f us\n", average, worst);
+        CHECK(average < 500.0);
+    }
+
+    // (11) auto-start at world boot: enabled module + enabled pool + available (no reset) + positive target starts
+    // unless already running, stopping, or explicitly stopped by the operator.
+    {
+        w::PoolAutoStartInput base;
+        base.moduleEnabled = true;
+        base.poolEnabled = true;
+        base.poolAvailable = true;
+        base.targetOnline = 50;
+        CHECK(w::PoolShouldAutoStart(base));
+
+        auto off = [&](auto mutate) {
+            w::PoolAutoStartInput copy = base;
+            mutate(copy);
+            return !w::PoolShouldAutoStart(copy);
+        };
+        CHECK(off([](w::PoolAutoStartInput& in) { in.moduleEnabled = false; }));
+        CHECK(off([](w::PoolAutoStartInput& in) { in.poolEnabled = false; }));
+        CHECK(off([](w::PoolAutoStartInput& in) { in.poolAvailable = false; }));
+        CHECK(off([](w::PoolAutoStartInput& in) { in.targetOnline = 0; }));
+        CHECK(off([](w::PoolAutoStartInput& in) { in.operatorStopped = true; }));
+        CHECK(off([](w::PoolAutoStartInput& in) { in.running = true; }));
+        CHECK(off([](w::PoolAutoStartInput& in) { in.stopping = true; }));
+    }
+
+    // (12) server restart offline windows: bots loaded from the registry start due immediately regardless of prior
+    // session stamps (whether they came down online with the server or logged out just before the restart), while
+    // normal in-session logouts via PoolGoOffline still enforce [OfflineMinutes.Min, .Max].
+    {
+        std::int64_t const nowSec = 1700000000;
+        std::int64_t const nowMs = nowSec * 1000;
+        std::int64_t const offlineMinMs = 5 * kMinute;
+
+        // Bot that was online when the server stopped (lastLogin > lastLogout).
+        CHECK(w::PoolInitialOfflineUntilMs(nowSec - 60, nowSec - 3600, nowMs, offlineMinMs) == 0);
+        // Bot that logged out 30 s before the restart (lastLogout > lastLogin, within offlineMinMs).
+        CHECK(w::PoolInitialOfflineUntilMs(nowSec - 1800, nowSec - 30, nowMs, offlineMinMs) == 0);
+        // Fresh bot (never logged in or out).
+        CHECK(w::PoolInitialOfflineUntilMs(0, 0, nowMs, offlineMinMs) == 0);
+
+        Sim sim;
+        sim.settings.targetOnline = 10;
+        sim.settings.loginsPerMinute = 20;
+        sim.settings.offlineMinMs = offlineMinMs;
+        sim.now = nowMs;
+
+        // Simulate 4 bots loaded after a restart: 2 came down online, 2 logged out just before restart.
+        for (std::uint64_t i = 0; i < 4; ++i)
+        {
+            w::PoolBotState bot;
+            bot.guid = i + 1;
+            bot.accountId = std::uint32_t(i + 1);
+            bot.faction = (i % 2 == 0) ? w::PoolFaction::Alliance : w::PoolFaction::Horde;
+            bot.phase = w::PoolPhase::Offline;
+            std::int64_t const lastLoginSec = (i < 2) ? (nowSec - 60) : (nowSec - 1800);
+            std::int64_t const lastLogoutSec = (i < 2) ? (nowSec - 3600) : (nowSec - 30);
+            bot.lastLogoutMs = lastLogoutSec * 1000;
+            bot.offlineUntilMs = w::PoolInitialOfflineUntilMs(lastLoginSec, lastLogoutSec, nowMs, offlineMinMs);
+            sim.bots.push_back(bot);
+        }
+        w::PoolPass const afterRestart = sim.Pass();
+        CHECK(afterRestart.eligible == 4);
+        CHECK(afterRestart.logins.size() == 1);
+
+        // Once that bot logs in and later goes offline during this run, OfflineMinutes.Min still holds.
+        sim.Apply(afterRestart);
+        sim.Sync();
+        w::PoolBotState* logged = sim.Find(afterRestart.logins[0]);
+        CHECK(logged != nullptr);
+        if (logged)
+        {
+            w::PoolGoOffline(*logged, sim.settings, nowMs + 10 * kMinute, 0);
+            CHECK(logged->offlineUntilMs == nowMs + 10 * kMinute + offlineMinMs);
+            CHECK(!w::PoolDueOffline(*logged, nowMs + 10 * kMinute + offlineMinMs - 1, {}));
+            CHECK(w::PoolDueOffline(*logged, nowMs + 10 * kMinute + offlineMinMs, {}));
+        }
     }
 
     if (g_fail)

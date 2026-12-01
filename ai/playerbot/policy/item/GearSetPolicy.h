@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GearReplacementsData.h"
+#include "runtime/GearEffectiveLevelPolicy.h"
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,9 @@ namespace ai
 {
 
 inline constexpr uint32_t kClassicItemMaxId = 25000;
+// Forever items live in their own id range (the live table holds weapon and armour ids from 200000 to 291874).
+inline constexpr uint32_t kForeverItemBandMinId = 200000;
+inline constexpr uint32_t kForeverItemBandMaxId = 292000;
 
 struct GearLevelBracket
 {
@@ -38,10 +42,15 @@ struct GearItemCandidate
     bool unique = false;
 };
 
-// Forever custom items allowed in classic gear sets (empty in v1; explicit opt-in only).
-inline bool IsAllowedForeverCustomItem(uint32_t /*itemId*/)
+// Id range generated gear may draw from: on Forever the classic table plus Forever's own item range (the live table
+// holds weapon and armour ids from 200000 to 291874). The Turtle build keeps its classic-only rule.
+inline bool IsItemInGearBand(uint32_t itemId)
 {
-    return false;
+    if (itemId == 0)
+        return false;
+    if (itemId < kClassicItemMaxId)
+        return true;
+    return itemId >= kForeverItemBandMinId && itemId < kForeverItemBandMaxId;
 }
 
 // Trap / missing / spell-not-item IDs < 25000 from forever/data/waterys/forever-item-traps.csv
@@ -72,7 +81,7 @@ inline bool IsClassicItemCandidate(uint32_t itemId,
         return false;
     if (requiredExpansion != 0)
         return false;
-    if (itemId >= kClassicItemMaxId && !IsAllowedForeverCustomItem(itemId))
+    if (!IsItemInGearBand(itemId))
         return false;
     if (quality > 4) // 4 = Epic
         return false;
@@ -207,16 +216,33 @@ inline std::string CanonicalSpecName(uint8_t playerClass, std::string_view rawSp
     return s;
 }
 
+inline bool IsTankShieldSpec(uint8_t playerClass, std::string_view specName)
+{
+    return (playerClass == 1 && specName == "prot") ||
+           (playerClass == 2 && specName == "prot") ||
+           (playerClass == 7 && specName == "shamantank");
+}
+
+// The one spec whose off hand is a second weapon rather than a shield or a
+// frill: fury. Only once Dual Wield is learned; before that the core refuses
+// every off-hand weapon and the spec levels on a two-hander.
+inline bool IsDualWieldSpec(uint8_t playerClass, std::string_view specName)
+{
+    return playerClass == 1 && specName == "fury";
+}
+
 inline bool ClassCanWearArmorSubClass(uint8_t playerClass, std::string_view specName, uint32_t level, uint8_t slot, uint8_t subClass)
 {
     if (slot == 14) // CLOAK
         return subClass == 1; // CLOTH
     if (slot == 1 || slot == 10 || slot == 11 || slot == 12 || slot == 13) // NECK / FINGER / TRINKET
         return subClass == 0; // MISC
+    if (IsDualWieldSpec(playerClass, specName) && slot == 16)
+        return false; // the pair takes a second one-hander, never a shield or frill
     if (slot == 16 && subClass == 6) // SHIELD
         return playerClass == 1 || playerClass == 2 || playerClass == 7;
     if (slot == 16) // HOLDABLE (frill offhand)
-        return subClass == 0;
+        return !IsTankShieldSpec(playerClass, specName) && subClass == 0;
     if (slot == 17) // RELIC
     {
         if (playerClass == 2) return subClass == 7;  // LIBRAM
@@ -261,6 +287,8 @@ inline bool ClassCanWearWeaponForSlot(uint8_t playerClass, std::string_view spec
 {
     if (slot == 16 && invType != 14 && invType != 23) // Off-hand weapon
     {
+        if (IsTankShieldSpec(playerClass, specName))
+            return false;
         if (!canDualWield)
             return false;
         if (playerClass != 1 && playerClass != 3 && playerClass != 4)
@@ -271,11 +299,11 @@ inline bool ClassCanWearWeaponForSlot(uint8_t playerClass, std::string_view spec
     {
         if (playerClass == 4)
             return false;
-        if (playerClass == 1 && specName == "prot")
+        if (IsTankShieldSpec(playerClass, specName))
             return false;
-        if (playerClass == 2 && specName == "prot")
-            return false;
-        if (playerClass == 7 && specName == "shamantank")
+        // A dual-wield spec wears the best one-hander it can pair; the
+        // two-hander is only its stand-in until Dual Wield is learned.
+        if (IsDualWieldSpec(playerClass, specName) && canDualWield)
             return false;
     }
 
@@ -337,7 +365,8 @@ inline bool CandidateFitsSlotPolicy(GearItemCandidate const& c,
         return false;
 
     GearLevelBracket const bracket = LevelBracketForLevel(level);
-    if (c.requiredLevel > bracket.maxRequiredLevel)
+    // Many Forever rows store RequiredLevel 0; the effective level is derived from the item level instead.
+    if (TortoiseBots::GearEffectiveRequiredLevel(c.requiredLevel, c.itemLevel) > bracket.maxRequiredLevel)
         return false;
     if (c.itemLevel < bracket.minItemLevel || c.itemLevel > bracket.maxItemLevel)
         return false;

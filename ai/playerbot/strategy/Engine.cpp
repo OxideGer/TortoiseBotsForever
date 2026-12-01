@@ -8,8 +8,10 @@
 #include "Engine.h"
 #include "shaman/ShamanTotemCommandPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/policy/combat/SpellSchoolChoicePolicy.h"
 // #include "playerbot/PerformanceMonitor.h" // E2E green
 #include "playerbot/BotActionLog.h"
+#include "host/TbPerfGuard.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "../../../runtime/ObservabilityEmitter.h"
 #include "../../../runtime/WhyTrace.h"
@@ -139,7 +141,7 @@ std::string Engine::FailureKey(Action* action, Event& event, ActionResult result
 {
     uint64_t targetGuid = 0;
     if (Unit* target = action->GetTarget())
-        targetGuid = GuidKeyCompat(target->GetObjectGuid());
+        targetGuid = GuidKeyCompat(target->GetGUID());
     // RPG actions expose self as target; distinguish their destination too.
     uint64_t destGuid = GuidKeyCompat(aiObjectContext->GetValue<GuidPosition>("rpg target")->Get());
     return ActionFailureBackoff::Key(action->getName(), event.getSource(), targetGuid, destGuid,
@@ -303,13 +305,18 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     bool const wasInDoNextAction = inDoNextAction;
     inDoNextAction = true;
 
+    // A stall inside this tick is a stall in one of the engine's own phases: name the phase the action follows below belongs to.
+    TortoiseBots::perfguard::Work("engine", "tick", BotStateName(state));
+
     time_t currentTime = time(0);
+    TortoiseBots::perfguard::Work("engine", "values", "");
     aiObjectContext->Update();
     // Force-rebuff cycle roll (donor RollBuffPendingCycle): the per-tick
     // "buff proposed / buff pending" flags clear at tick start so each tick
     // re-derives them from its own trigger evaluations and casts.
     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff proposed")->Set(false);
     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff pending")->Set(false);
+    TortoiseBots::perfguard::Work("engine", "triggers", "");
     ProcessTriggers(minimal);
     PushDefaultActions();
 
@@ -325,7 +332,7 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
         for (PendingAction const& entry : pending)
             snapshot.emplace_back(entry.name, entry.relevance);
         TortoiseBots::WhyTraceService::Instance().NoteTickStart(
-            GuidKeyCompat(ai->GetBot()->GetObjectGuid()), snapshot);
+            GuidKeyCompat(ai->GetBot()->GetGUID()), snapshot);
     }
 
     std::vector<Action*> modifiedActions;
@@ -369,6 +376,11 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
             }
             // NOTE: queue.Pop() deletes basket
             ActionNode* actionNode = queue.Pop();
+            // The candidate is the unit the timing names: its construction, usefulness check, multipliers,
+            // prerequisites and possibility check all run under it, not under the action the loop ran
+            // before. The name is only built while the guard records (ActionNode::getName returns a copy).
+            if (TortoiseBots::perfguard::Recording())
+                TortoiseBots::perfguard::Work("engine", "check", actionNode->getName().c_str());
             Action* action = InitializeAction(actionNode);
 
             std::string actionName = (action ? action->getName() : "unknown");
@@ -512,7 +524,11 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                             MultiplyAndPush(actionNode->getContinuers(), 0, false, event, "cont");
                             lastRelevance = relevance;
                             delete actionNode;
-                            break;
+                            // A non-turn action falls through to the loop's common cleanup, which
+                            // frees a non-null node again.
+                            actionNode = nullptr;
+                            if (action->ConsumesTurn())
+                                break;
                         }
                         else
                         {
@@ -676,6 +692,25 @@ ActionNode* Engine::CreateActionNode(const std::string& name)
             }
         }
 
+        // A kit's school-switch filler row ("shadow bolt filler", issue #48) is the plain action's node under its own name,
+        // so its alternatives (wand, Smite) are the plain action's.
+        if (!prototype)
+        {
+            std::string const base = SchoolFillerBase(name);
+            if (!base.empty())
+            {
+                for (std::map<std::string, Strategy*>::iterator i = strategies.begin(); i != strategies.end(); i++)
+                {
+                    std::unique_ptr<ActionNode> plain(i->second->GetAction(base));
+                    if (plain)
+                    {
+                        prototype.reset(new ActionNode(*plain, name));
+                        break;
+                    }
+                }
+            }
+        }
+
         found = actionNodePrototypes.emplace(name, std::move(prototype)).first;
     }
 
@@ -764,6 +799,9 @@ ActionResult Engine::ExecuteAction(const std::string& name, Event& event)
     ActionNode* actionNode = CreateActionNode(name);
     if (actionNode)
     {
+        // An explicit action runs inside whatever step asked for it: its own name is the mark for the
+        // length of the call, and the caller's mark comes back when it returns.
+        TortoiseBots::perfguard::ScopedWork perfWork("engine", "check", name.c_str());
         // E2E green: PerformanceMonitor stub
         Action* action = InitializeAction(actionNode);
         if (action)
@@ -1084,6 +1122,10 @@ Action* Engine::InitializeAction(ActionNode* actionNode)
 
 bool Engine::ListenAndExecute(Action* action, Event& event)
 {
+    // The mark a BOTSLOW/BOTHANG line carries while the action runs: its name, kept until the next phase sets one.
+    // getName() returns a copy, so the name is only built while the guard records.
+    if (TortoiseBots::perfguard::Recording())
+        TortoiseBots::perfguard::Work("engine", "action", action->getName().c_str());
     bool actionExecuted = false;
     Action* prevExecutedAction = lastExecutedAction;
     std::string lastActionName = prevExecutedAction ? prevExecutedAction->getName() : "";
@@ -1098,9 +1140,12 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
     actionExecuted = actionExecutionListeners.AllowExecution(action, event) ? action->Execute(event) : true;
         if (actionExecuted)
         {
-            ai->SetActionDuration(action);
-            lastExecutedAction = action;
-            lastExecutedTrigger = event.getSource();
+            if (action->ConsumesTurn())
+            {
+                ai->SetActionDuration(action);
+                lastExecutedAction = action;
+                lastExecutedTrigger = event.getSource();
+            }
         }
     }
 
@@ -1184,7 +1229,8 @@ void Engine::LogAction(const char* format, ...)
     sLog.outDetail( "%s %s", CStrCompat(bot->GetName()), buf);
 
     // BotActionLog tee: every PUSH/A/Tick line also lands in the bot's
-    // per-bot file under logs/bots/ when AiPlayerbot.EnableActionLog=1.
+    // per-bot file under <LogsDir>/bots (logs/bots when LogsDir is empty)
+    // when AiPlayerbot.EnableActionLog=1.
     // Tag heuristic extracts the first colon-prefix from `buf` so the
     // per-bot log gets useful tags (PUSH / A / T / etc.) instead of
     // a single "ACTION".

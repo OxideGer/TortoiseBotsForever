@@ -21,6 +21,7 @@
 #include "runtime/RemoteCommanderPolicy.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -67,6 +68,78 @@ inline uint32_t FlagsOf(bool inParty, bool raid, bool playerLed, bool system)
 inline bool MayCommand(bool bindingStands, bool releasePending, bool boundToCommander, bool inLeadGroup)
 {
     return bindingStands && !releasePending && boundToCommander && inLeadGroup;
+}
+
+// May a NEW bind stand? Only when the commander holds no binding at all. Three sources count, any of them enough: a release a group hook recorded
+// and the next 1 Hz tick has not run (the binding is on its way out; a bind taken in that window is judged against the new party alone and its
+// record write drops the pending cleanup, so the old bots ride along), a bot h3 still binds to the commander, or a record that holds a lead or a
+// member (a stored row whose party is not back yet).
+struct PresentFacts
+{
+    bool releasePending = false;
+    std::size_t boundCount = 0;
+    bool recordHolds = false;
+};
+
+inline bool BindingPresent(PresentFacts const& facts)
+{
+    return facts.releasePending || facts.boundCount != 0 || facts.recordHolds;
+}
+
+// The bots an explicit unbind releases: the record's members AS SAVED and h3's live pairs, the lead first, each guid once. The record is what a
+// restart restores (it keeps a member that left the lead's party or is offline); h3's table is what the engine commands by. An order's view
+// (ResolveBinding) filters both to the lead's live party on purpose; an unbind must not, or the entries it skips stay in the stored row and the
+// player is told a binding ended that can come back.
+inline std::vector<uint64_t> ReleaseSet(uint64_t lead, std::vector<uint64_t> const& record, std::vector<uint64_t> const& bound)
+{
+    std::vector<uint64_t> out;
+    auto const add = [&out](uint64_t bot)
+    {
+        if (bot && std::find(out.begin(), out.end(), bot) == out.end())
+            out.push_back(bot);
+    };
+    add(lead);
+    for (uint64_t bot : record)
+        add(bot);
+    for (uint64_t bot : bound)
+        add(bot);
+    return out;
+}
+
+// May a release clear this bot's entry in h3's table? Only an entry the releasing commander really wrote. The filtered read (CommanderGuid) is not
+// the answer: it reads empty while the bot is offline, and the entry the release wrote outlives that read - the pair reads valid again when the
+// member is back under the same master, so "you no longer command" would be false and a fresh bind would answer already-bound. An entry another
+// commander holds now is theirs: the record forgets the bot, that bind stays.
+inline bool ReleaseClearsEntry(uint64_t storedCommander, uint64_t commander)
+{
+    return commander != 0 && storedCommander == commander;
+}
+
+// May a released binding still tell its lead to hold where it stands? Only the lead this release really took: a record lead another commander took
+// since is no member of this release, and a stay order queued for it would be owned by that commander and interrupt their bot. The caller must also
+// still be the bot's host master (the engine can move a master under the entry).
+inline bool MayHoldAfterRelease(bool leadReleased, bool callerIsMaster)
+{
+    return leadReleased && callerIsMaster;
+}
+
+// A battleground bind's authorisation (BG2 live row 5): the same question for a bot that stands in a match, read from its own live facts. The
+// 1 Hz check (CheckBg) ends a stale row, but it runs between two ticks at most: an authorisation that only read the stored member would keep
+// commanding after the commander left the match (or was moved out of it) until the next tick. The check itself therefore requires both in the
+// world, both in the instance the bind was made in, and both still on one team - the very facts the bind was allowed on (TbMasterBindPure.h
+// IsBgBind). A leave, a transfer or a logout denies at once; the maintenance pass does the release.
+struct BgCommandFacts
+{
+    bool botOnline = false;             // the bot is in the world
+    bool commanderOnline = false;       // the commander is in the world
+    bool botInInstance = false;         // the bot's live GetBattlegroundId() is the bind's instance
+    bool commanderInInstance = false;   // the commander's live GetBattlegroundId() is the bind's instance
+    bool sameTeam = false;              // their live GetBGTeam() are equal
+};
+
+inline bool MayCommandBg(bool boundToCommander, BgCommandFacts const& facts)
+{
+    return boundToCommander && facts.botOnline && facts.commanderOnline && facts.botInInstance && facts.commanderInInstance && facts.sameTeam;
 }
 
 // ---- the row text (one line per field group, no escaping: guids and numbers only) ----
@@ -157,6 +230,7 @@ enum class End : uint8_t
     BgBotLeft,          // a battleground bind: the bot left the match (or logged out); never a verdict of the party rules
     BgCommanderLeft,    // a battleground bind: the commander left the match (or logged out)
     BgMatchEnded,       // a battleground bind: the match it was made in is over
+    BgTeamChanged,      // a battleground bind: the two are no longer on one team (a mid-match transfer)
     Unbound,            // the commander's own release; not a verdict of Decide
 };
 
@@ -166,7 +240,7 @@ enum class End : uint8_t
 // short-lived kind: it is never stored, and the rules below do not apply to it. Inside a match the lead's group is the battleground raid, so
 // groupIsBg / groupIsRaidOrBg would release it within one 1 Hz tick (group-raid), and the raid's leader is the human, not the bot (leader-changed).
 // It has exactly one end: the match it was made in, when either side leaves it (the instance changes or goes to 0, which covers a leave, the end of
-// the match and both logouts).
+// the match and both logouts), or when a mid-match transfer puts them on different teams.
 struct BgFacts
 {
     uint32_t instance = 0;              // the instance the bind was made in (0 = none recorded: a bind with no match is over)
@@ -174,6 +248,7 @@ struct BgFacts
     uint32_t commanderInstance = 0;     // the commander's live GetBattlegroundId()
     bool botOnline = true;
     bool commanderOnline = true;
+    bool sameTeam = true;               // Player::GetBGTeam() equal (read only while both are here); a transfer ends the bind
 };
 
 enum class BgEnd : uint8_t
@@ -182,6 +257,7 @@ enum class BgEnd : uint8_t
     BotLeft,            // the bot left the match, or logged out
     CommanderLeft,      // the commander left the match, or logged out
     MatchEnded,         // the match is gone for both (it ended), or the record names none
+    TeamChanged,        // the two stand in the instance on different teams now (a mid-match transfer)
 };
 
 // Both gone is the match ending; one gone is that one leaving. A logout ends it at once: the kind has no grace, the match is the whole life.
@@ -201,6 +277,8 @@ inline BgEnd BgBindEnd(BgFacts const& facts)
         return BgEnd::BotLeft;
     if (!commanderHere)
         return BgEnd::CommanderLeft;
+    if (!facts.sameTeam)
+        return BgEnd::TeamChanged;
     return BgEnd::None;
 }
 
@@ -212,6 +290,7 @@ inline End BgEndToEnd(BgEnd end)
         case BgEnd::BotLeft: return End::BgBotLeft;
         case BgEnd::CommanderLeft: return End::BgCommanderLeft;
         case BgEnd::MatchEnded: return End::BgMatchEnded;
+        case BgEnd::TeamChanged: return End::BgTeamChanged;
         case BgEnd::None: break;
     }
     return End::None;
@@ -338,6 +417,7 @@ struct BgLive
     uint64_t botCommander = 0;          // h3's commander of the bot now (0 = none)
     bool commanderOnline = false;
     uint32_t commanderInstance = 0;     // the commander's GetBattlegroundId()
+    bool sameTeam = true;               // the two live GetBGTeam() values are equal (false = a transfer since the bind)
 };
 
 struct BgVerdict
@@ -380,6 +460,7 @@ inline std::vector<BgVerdict> CheckBg(BgBook const& book, std::vector<BgLive> co
         bg.commanderInstance = facts.commanderInstance;
         bg.botOnline = facts.botOnline;
         bg.commanderOnline = facts.commanderOnline;
+        bg.sameTeam = facts.sameTeam;
         End const end = BgEndToEnd(BgBindEnd(bg));
         if (end != End::None)
             out.push_back({ member.bot, member.commander, end, true });
@@ -392,6 +473,14 @@ inline std::vector<BgVerdict> CheckBg(BgBook const& book, std::vector<BgLive> co
 inline bool ReleaseReachesParty(Kind kind, uint32_t flags)
 {
     return kind == Kind::Normal && (flags & FlagInParty) != 0;
+}
+
+// May the end of a commander's binding take this bot out of the party, and clear its master? Every host bot of it, except a companion the
+// commander hired: the hire ledger records the hirer, the hire lifecycle reads a removed hire as a dismissal (the character is deleted), and
+// the master is what the hire follows. A hire of anybody else is no bot of this binding and is taken as before.
+inline bool ReleaseTakes(bool isHostBot, bool hiredByCommander)
+{
+    return isHostBot && !hiredByCommander;
 }
 
 // What the world says about one standing binding now. Timers are in milliseconds; a grace of 0 releases at once.
@@ -467,6 +556,7 @@ inline char const* EndCode(End end)
         case End::BgBotLeft: return "bg-bot-left";
         case End::BgCommanderLeft: return "bg-commander-left";
         case End::BgMatchEnded: return "bg-match-ended";
+        case End::BgTeamChanged: return "bg-team-changed";
         case End::Unbound: return "unbound";
     }
     return "";
@@ -491,6 +581,7 @@ inline char const* EndText(End end)
         case End::BgBotLeft: return "the bound bot left the battleground";
         case End::BgCommanderLeft: return "the commander left the battleground";
         case End::BgMatchEnded: return "the battleground the binding was made in has ended";
+        case End::BgTeamChanged: return "the commander and the bound bot are on different teams now";
         case End::Unbound: return "released by the commander";
     }
     return "unknown";
@@ -621,6 +712,27 @@ inline RestorePlan PlanRestore(Stored const& stored, bool commanderInWorld, std:
             plan.bind.push_back(member);
         }
     return plan;
+}
+
+// `gone`: the stored members whose character the server no longer holds (deleted from the characters table, or marked deleted). No login can ever
+// bring them back, so waiting for one - what PlanRestore does with every offline member - would hold the row pending forever: a stored lead that is
+// gone ends the row whole (a restore is never ready without it, and the pending row answers `already-bound` to every later bind), another member's
+// end drops only that member. A member that is merely offline is not gone and keeps the retry path.
+struct EndedRow
+{
+    bool leadEnded = false;
+    std::vector<uint64_t> members;      // stored order, the lead first; the gone members are not in it
+};
+
+inline EndedRow DropEnded(Stored const& stored, std::vector<uint64_t> const& gone)
+{
+    EndedRow out;
+    auto const isGone = [&](uint64_t guid) { return guid && std::find(gone.begin(), gone.end(), guid) != gone.end(); };
+    out.leadEnded = isGone(stored.lead);
+    for (uint64_t member : stored.members)
+        if (!isGone(member))
+            out.members.push_back(member);
+    return out;
 }
 
 // ---- which bot leads the binding ----

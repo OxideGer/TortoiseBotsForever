@@ -138,18 +138,32 @@
   const GEAR_RIGHT = [9, 5, 6, 7, 10, 11, 12, 13];
   const GEAR_WEAPONS = [15, 16, 17];
 
-  // Race/class IDs from core SharedDefines.h (RACE_* 1-10, CLASS_* 1-11).
+  // Race/class IDs from core SharedDefines.h (RACE_* 1-10, CLASS_* 1-11), plus Forever's two Skyborne (95/96).
   const RACE_NAMES = {
     1: 'Human', 2: 'Orc', 3: 'Dwarf', 4: 'Night Elf', 5: 'Undead',
-    6: 'Tauren', 7: 'Gnome', 8: 'Troll', 9: 'Goblin', 10: 'High Elf'
+    6: 'Tauren', 7: 'Gnome', 8: 'Troll', 9: 'Goblin', 10: 'High Elf',
+    95: 'High Order Skyborne', 96: 'Windshaper Skyborne'
   };
 
-  // Orc, Undead, Tauren, Troll, Goblin; every other race is Alliance.
-  const HORDE_RACES = [2, 5, 6, 8, 9];
+  // Orc, Undead, Tauren, Troll, Goblin, Windshaper Skyborne; every other race is Alliance.
+  const HORDE_RACES = [2, 5, 6, 8, 9, 96];
 
   const CLASS_NAMES = {
     1: 'Warrior', 2: 'Paladin', 3: 'Hunter', 4: 'Rogue', 5: 'Priest',
     7: 'Shaman', 8: 'Mage', 9: 'Warlock', 11: 'Druid'
+  };
+
+  // A class's three spec tabs, in the core's tab order (the order the module rolls).
+  const SPEC_NAMES = {
+    1: ['Arms', 'Fury', 'Protection'],
+    2: ['Holy', 'Protection', 'Retribution'],
+    3: ['Beast Mastery', 'Marksmanship', 'Survival'],
+    4: ['Assassination', 'Combat', 'Subtlety'],
+    5: ['Discipline', 'Holy', 'Shadow'],
+    7: ['Elemental', 'Enhancement', 'Restoration'],
+    8: ['Arcane', 'Fire', 'Frost'],
+    9: ['Affliction', 'Demonology', 'Destruction'],
+    11: ['Balance', 'Feral', 'Restoration']
   };
 
   // Quality names follow core SharedDefines.h ItemQualities (0-6).
@@ -1045,6 +1059,8 @@
   function paintNavActive() {
     const tab = TABS[state.activeTab];
     el.menuItems.forEach(item => item.classList.toggle('active', item.dataset.tab === state.activeTab));
+    // The v2 skin keys the page title off this; a body:has() test re-ran over the whole page on every DOM change.
+    document.documentElement.dataset.tab = state.activeTab;
     if (el.pageTitle) el.pageTitle.textContent = tab.title;
     document.title = `${tab.title} — TortoiseBots`;
     try { localStorage.setItem(TAB_STORAGE_KEY, state.activeTab); } catch (e) {}
@@ -1218,14 +1234,14 @@
     const render = () => {
       const q = input.value.trim().toLowerCase();
       if (!q) { close(); return; }
-      const startsWith = r => (r.name.toLowerCase().startsWith(q) ? 0 : 1);
+      const startsWith = r => (charName(r).toLowerCase().startsWith(q) ? 0 : 1);
       items = botRows()
-        .filter(r => r.name.toLowerCase().includes(q))
-        .sort((a, b) => startsWith(a) - startsWith(b) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
+        .filter(r => charName(r).toLowerCase().includes(q))
+        .sort((a, b) => startsWith(a) - startsWith(b) || Number(b.online) - Number(a.online) || charName(a).localeCompare(charName(b)))
         .slice(0, 8);
       active = 0;
       box.innerHTML = items.length
-        ? items.map(r => `<div class="qf-row" role="option" data-guid="${esc(r.guid)}"><span class="qf-name" style="color: ${classColor(r.cls)};">${esc(r.name)}</span><span class="qf-meta">L${esc(r.level)} ${esc(capClass(r.cls))}${r.live && r.live.player ? ' · player' : ''} · ${r.online ? 'online' : 'offline'}</span></div>`).join('')
+        ? items.map(r => `<div class="qf-row" role="option" data-guid="${esc(r.guid)}"><span class="qf-name" style="color: ${classColor(r.cls)};">${esc(charName(r))}</span><span class="qf-meta">L${esc(r.level)} ${esc(capClass(r.cls))}${r.live && r.live.player ? ' · player' : ''} · ${r.online ? 'online' : 'offline'}</span></div>`).join('')
         : '<div class="qf-empty">No bot matches.</div>';
       box.hidden = false;
       paint();
@@ -2284,7 +2300,7 @@
     'AiPlayerbot.AutoLearnTrainerSpells': 'Bots learn all trainer spells for free on level-up. Off = they must visit a trainer and pay, like players.',
     'AiPlayerbot.AutoLearnQuestSpells': 'Bots learn class-quest spells (stances, forms, totems, pet skills) on level-up without doing the quest.',
     'AiPlayerbot.AutoLearnQuestSpellsAlts': 'Your own alts also learn class-quest spells on level-up without doing the quest. Trainer spells stay paid.',
-    'AiPlayerbot.LevelUpMounts': 'Bots get their mount when they reach level 40, and the epic mount at 60.',
+    'AiPlayerbot.LevelUpMounts': 'Free pool bots are given riding and a mount at level 40, and an epic mount at 60; with the switch off they buy both in a capital.',
     'AiPlayerbot.TurtleMountAtLevel': 'Level at which bots get the Swift Riding Turtle, as if they did the quest. 0 = never.',
     'AiPlayerbot.RandomBotGroupNearby': 'Pool bots invite nearby bots into groups. Off by default: bot-only groups slow the pool down.',
     'AiPlayerbot.RandomBotRaidNearby': 'Pool bots invite nearby bots into raids.',
@@ -2373,6 +2389,8 @@
           ${rateRows.length ? settingsSection('RATES · CORE WORLD', rateRows) : ''}
           ${botRows.length ? settingsSection('BOTS · SLICE', botRows) : ''}
           ${diagRows.length ? settingsSection('DIAGNOSTICS · CORE', diagRows) : ''}
+          ${poolCensusSection(info.pool_census, num)}
+          ${behaviourSection(info.behaviour, num)}
         </div>`;
       return;
     }
@@ -2431,6 +2449,8 @@
           ['Activity priorities off', flagBadge(bots.disable_activity), cfg('DisableActivityPriorities')]
         ])}
         ${poolSection(info.pool, num, cfg)}
+        ${poolCensusSection(info.pool_census, num)}
+        ${behaviourSection(info.behaviour, num)}
         ${settingsSection('DIAGNOSTICS · LOGS', [
           ['PerfMon', flagBadge(diag.perf_mon), cfg('PerfMonEnabled')],
           ['bot_events log', flagBadge(diag.bot_events), 'forwarded activity stream (bot_events.csv)'],
@@ -2466,6 +2486,109 @@
       ['Character database', esc(mb), ''],
       ['Pool per band', bands || '–', '']
     ]);
+  }
+
+  // Pool composition against the live census: the module sends class, race, gender and rolled spec counts plus
+  // the per-mille census shares the pool picker uses, so this only draws them (no extra request, no character-table query).
+  function poolCensusSection(census, num) {
+    if (!census || !Number(census.total)) return '';
+    const total = Number(census.total);
+    const fmtPm = pm => `${(Number(pm || 0) / 10).toFixed(1)}%`;
+    const pct = (count, whole) => whole > 0 ? `${(100 * Number(count || 0) / whole).toFixed(1)}%` : '0.0%';
+    const line = (count, whole, censusPm) =>
+      `<strong>${num(count)}</strong> · ${pct(count, whole)} <span class="setting-dim">/ census ${fmtPm(censusPm)}</span>`;
+    const classRows = (Array.isArray(census.classes) ? census.classes : []).map(c => [
+      classNameById(c.id), line(c.count, total, c.census_pm),
+      'Pool share of every pool character against the live class share.'
+    ]);
+    const raceRows = (Array.isArray(census.races) ? census.races : []).map(r => [
+      raceNameById(r.id), line(r.count, total, r.census_pm),
+      'Pool share against the live race share; the pool is half Alliance, half Horde, so a race\'s census share is halved.'
+    ]);
+    const genderRows = (Array.isArray(census.genders) ? census.genders : []).map(g => [
+      g.id ? 'Female' : 'Male', line(g.count, total, g.census_pm),
+      'Pool share against the live gender share (the class female shares weighted by the live class mix).'
+    ]);
+    const classCount = new Map((Array.isArray(census.classes) ? census.classes : []).map(c => [c.id, Number(c.count || 0)]));
+    const specRows = (Array.isArray(census.specs) ? census.specs : []).map(s => {
+      const names = SPEC_NAMES[s.class] || [];
+      const whole = classCount.get(s.class) || 0;
+      return [`${classNameById(s.class)} · ${esc(names[s.tab] || `tab ${s.tab}`)}`, line(s.count, whole, s.census_pm),
+        'The spec tree the pool rolled for the bot (a forced .tb spec is not reflected) against the live share of that spec among the class\'s level 60 characters.'];
+    });
+    const lv = census.levels || {};
+    const poolLevels = Number(lv.known)
+      ? `pool median ${num(lv.median)} · max ${num(lv.max)} · ${num(lv.sixty)} at 60`
+      : 'pool levels unknown';
+    const flags = [
+      ['Composition', `${flagBadge(census.census_composition)} ${census.census_composition ? 'census shares' : 'balanced vanilla'}`, 'TortoiseBots.Pool.CensusComposition'],
+      ['Spec roll', `${flagBadge(census.census_spec)} ${census.census_spec ? 'census shares' : 'balanced roll'}`, 'TortoiseBots.Pool.CensusSpec'],
+      ['Levels (reference)', `${poolLevels} <span class="setting-dim">— census median 24 · peak 10 · 2.9% at 60; the pool starts at 1 and levels by playing</span>`, 'forever/data/aotc/census-levels.csv']
+    ];
+    return settingsSection('POOL · CENSUS CLASS', classRows)
+      + settingsSection('POOL · CENSUS RACE', raceRows)
+      + settingsSection('POOL · CENSUS GENDER & SPEC', flags.concat(genderRows, specRows));
+  }
+
+  // Bot behaviour vs the players' published shares (#278): one panel per group with the bot share next to the
+  // player share, then the far-off note and the bandage/potion use check. Everything comes from the pushed
+  // SERVER_INFO behaviour block, so drawing it costs no request.
+  const BEHAVIOUR_TITLES = new Map([
+    ['deaths', 'BOT BEHAVIOUR · DEATHS'],
+    ['trips', 'BOT BEHAVIOUR · TRIPS'],
+    ['items', 'BOT BEHAVIOUR · ITEMS']
+  ]);
+  // A Map, not an object: a group id or verdict from the server must not reach Object.prototype.
+  const BEHAVIOUR_VERDICTS = new Map([
+    ['far_below', ' <span class="badge badge-warn">far below</span>'],
+    ['far_above', ' <span class="badge badge-warn">far above</span>']
+  ]);
+  function behaviourSection(b, num) {
+    if (!b || !Array.isArray(b.groups) || !b.groups.length) return '';
+    const pct10 = v => `${(Number(v || 0) / 10).toFixed(1)}%`;
+    const sample = Number(b.min_sample) || 50;
+    const since = Number(b.since) > 0 ? new Date(Number(b.since) * 1000).toLocaleString() : '?';
+    const sections = b.groups.map(group => {
+      const total = Number(group.total || 0);
+      const rows = [['Events', `<strong>${num(total)}</strong> <span class="setting-dim">since ${esc(since)}</span>`, '']];
+      (Array.isArray(group.kinds) ? group.kinds : []).forEach(k => {
+        if (k.wired === 0 || k.verdict === 'not_wired') {
+          rows.push([k.name, '<span class="setting-dim">not possible on this build</span>', k.why || '']);
+        } else if (k.verdict === 'too_few') {
+          rows.push([k.name, `<strong>${num(k.bots)}</strong> <span class="setting-dim">collecting (${num(total)}/${num(sample)})</span>`, '']);
+        } else {
+          rows.push([k.name, `<strong>${num(k.bots)}</strong> · ${pct10(k.bot_pm)} <span class="setting-dim">/ players ${pct10(k.player_pm)}</span>${BEHAVIOUR_VERDICTS.get(k.verdict) || ''}`, '']);
+        }
+      });
+      return settingsSection(BEHAVIOUR_TITLES.get(group.id) || `BOT BEHAVIOUR · ${String(group.id || '').toUpperCase()}`, rows);
+    });
+    const farOff = Array.isArray(b.far_off) ? b.far_off : [];
+    const farRows = farOff.map(e => [
+      e.name,
+      `bots ${pct10(e.bot_pm)} vs players ${pct10(e.player_pm)} (${esc(String(e.verdict || '').replace('_', ' '))})`,
+      ''
+    ]);
+    if (!farRows.length) {
+      const collecting = b.groups.filter(g => Number(g.total || 0) < sample)
+        .map(g => `${esc(String(g.id || ''))} ${num(g.total)}/${num(sample)}`);
+      farRows.push(['Far off', collecting.length
+        ? `<span class="setting-dim">Collecting: ${collecting.join(', ')}</span>`
+        : 'No kind is far off (threshold: 10 points, or a kind players use at 5% or more below a third / above triple).', '']);
+    }
+    const uc = b.use_check || {};
+    if (uc.checked) {
+      farRows.push(['Bandages, health and mana potions', `${num(uc.bandage)} / ${num(uc.health_potion)} / ${num(uc.mana_potion)}`, '']);
+      (Array.isArray(uc.missing) ? uc.missing : []).forEach(kind => {
+        const hours = Math.max(1, Math.floor(Number(b.counted_s || 0) / 3600));
+        farRows.push(['Use check', `<span class="badge badge-error">none used in ${num(hours)} h</span> ${esc(kind)}`, '']);
+      });
+    } else {
+      farRows.push(['Bandages, health and mana potions', '<span class="setting-dim">checked after an hour of counting</span>', '']);
+    }
+    farRows.push(['Free meals (item cheat)', num(b.cheat_meals), '']);
+    farRows.push(['Deaths with no known killer', num(b.unknown_deaths), '']);
+    sections.push(settingsSection('BOT BEHAVIOUR · FAR OFF', farRows));
+    return sections.join('');
   }
 
   // Pool gear summary for the diagnostic report: average equipped item level
@@ -2504,6 +2627,7 @@
       `- pool: tracked=${g.bots_tracked || 0} gaining=${g.bots_gaining_xp || 0} (${Math.round(g.pct_gaining_xp || 0)}%) median_xp/h=${Math.round(g.median_xp_hour || 0)} total_xp/h=${Math.round(g.total_xp_hour || 0)} deaths/min=${(g.deaths_per_min || 0).toFixed(1)} died5m=${Math.round(g.pct_died_5min || 0)}% states=${['combat', 'moving', 'busy', 'stalled', 'resting', 'idle', 'dead'].map(k => `${k}=${((g.state_counts || {})[k]) || 0}`).join(' ')}`,
       `- levels: ${(Array.isArray(g.level_bands) ? g.level_bands : []).map(b => `${b.lo === b.hi ? `L${b.lo}` : `${b.lo}-${b.hi}`}=${b.count || 0}${b.gear_bots ? `/ilvl${b.avg_item_level.toFixed(1)}` : ''}`).join(' ')}`,
       `- gear: ${gearDiagLine()}`,
+      `- behaviour: ${(() => { const b = info.behaviour; if (!b || !Array.isArray(b.groups)) return 'no data'; const kinds = b.groups.flatMap(g => (Array.isArray(g.kinds) ? g.kinds : []).filter(k => k.wired !== 0 && k.verdict !== 'not_wired').map(k => `${k.id}=${k.bot_pm}/${k.player_pm}`)); const far = Array.isArray(b.far_off) ? b.far_off.map(e => `${e.group}/${e.kind}`) : []; return `${kinds.join(' ')} far_off=${far.join(',') || 'none'}`; })()}`,
       `- lineages: ${(() => { const p = info.pool; if (!p) return 'no data'; return `on=${on(p.lineage)} pool=${p.total}/${p.ceiling} ceiling_reached=${on(p.ceiling_reached)} below60=${p.low_pool}/${p.low_wanted} sixty=${p.sixty} alts=${p.alts} alts24h=${p.alts_24h} A/H=${p.alts_alliance}/${p.alts_horde} oldest60=${Math.round((p.oldest_sixty_unseen_sec || 0) / 3600)}h cycle=${Math.round((p.sixty_cycle_sec || 0) / 3600)}h db=${Math.round((p.character_db_bytes || 0) / 1048576)}MB`; })()}`,
       `- issues: active=${state.issues.active.length} persistent=${state.issues.active.filter(i => i.severity === 'persistent').length}`,
       `- server: online=${state.server.online} stale=${state.server.stale} uptime=${state.server.uptime}s tick=${state.server.diff}ms humans=${state.server.humans} bots=${state.server.bots}`,
@@ -2662,7 +2786,7 @@
     const dot = document.createElement('div');
     dot.className = 'bot-dot' + (b.player ? ' player-dot' : '');
     if (b.player) {
-      dot.title = `${b.name} (player, L${b.level})`;
+      dot.title = `${charName(b)} (player, L${b.level})`;
       // Ring in the class colour: the CSS hollows the centre, the border
       // colour has to be set here (currentColor is the text colour).
       dot.style.borderColor = classColor(b.class);
@@ -2712,7 +2836,7 @@
       ? `<br><span style="color: var(--accent-red);">Issue:</span> ${esc(ISSUE_LABELS[issue.type] || issue.type)} (${esc(fmtDuration(issue.duration_sec))})`
       : '';
     el.mapTooltip.innerHTML = `
-      <strong style="color: #fff;">${esc(b.name)}</strong> (${esc(b.class)} Lvl ${esc(b.level)})${liveKindBadge(b)}<br>
+      <strong style="color: #fff;">${esc(charName(b))}</strong> (${esc(b.class)} Lvl ${esc(b.level)})${liveKindBadge(b)}<br>
       ${b.player
         ? `<span style="color: var(--text-muted);">Group:</span> ${b.group ? `#${esc(b.group)}` : 'solo'}<br>`
         : `<span style="color: var(--text-muted);">Role:</span> ${esc(roleLabel(b))}<br>`}
@@ -2873,10 +2997,22 @@
     return 'pool';
   }
 
+  // The name the page shows for a character: "Name Surname" when the module
+  // (or the database) reports a surname, the plain name otherwise. Identity
+  // comparisons — fight frames, ready checks, activity lookups — keep using
+  // `name`, which is what those datagrams carry.
+  function charName(o) {
+    if (!o) return '';
+    const name = o.name == null ? '' : String(o.name);
+    const surname = o.surname ? String(o.surname) : '';
+    return surname ? `${name} ${surname}` : name;
+  }
+
   function makeBotRow(db, live) {
     return {
       guid: live ? live.guid : db.guid,
       name: live ? live.name : db.name,
+      surname: (live && live.surname) || (db && db.surname) || '',
       kind: rowKind(db, live),
       cls: String((live && live.class) || (db ? classNameById(db.class) : '') || 'unknown').toLowerCase(),
       level: live ? live.level : db.level,
@@ -2963,7 +3099,7 @@
   const BOT_COLS = {
     name: {
       label: 'Name',
-      sort: r => r.name.toLowerCase(),
+      sort: r => charName(r).toLowerCase(),
       cell: (r, ctx) => {
         const issue = ctx.issues[r.guid];
         const badge = issue
@@ -2971,7 +3107,8 @@
           : '';
         const pvp = pvpBadge(r.live) || worldPvpBadge(r.live);
         const kind = kindBadge(r.kind);
-        return `<a class="bot-name bot-link" style="color: ${classColor(r.cls)};" title="${esc(r.name)}" href="${esc(routeHash({ tab: 'roster', bot: r.guid, ptab: state.profileTab }))}">${esc(r.name)}</a>${kind}${pvp ? ` ${pvp}` : ''}${badge}`;
+        const name = charName(r);
+        return `<a class="bot-name bot-link" style="color: ${classColor(r.cls)};" title="${esc(name)}" href="${esc(routeHash({ tab: 'roster', bot: r.guid, ptab: state.profileTab }))}">${esc(name)}</a>${kind}${pvp ? ` ${pvp}` : ''}${badge}`;
       }
     },
     class: {
@@ -3207,13 +3344,13 @@
   const profNames = r => r.profs.map(p => skillNameById(p.skill));
 
   function matchBotSearchWord(r, w) {
+    const text = charName(r).toLowerCase();
     if (w.includes(',')) {
       const parts = w.split(',').map(s => s.trim()).filter(Boolean);
       if (!parts.length) return true;
-      const name = r.name.toLowerCase();
-      return parts.some(p => name.includes(p));
+      return parts.some(p => text.includes(p));
     }
-    return r.name.toLowerCase().includes(w) || r.cls.includes(w) || r.spec.toLowerCase().includes(w) || r.kind.includes(w) || r.guild.toLowerCase().includes(w) || r.race.toLowerCase().includes(w);
+    return text.includes(w) || r.cls.includes(w) || r.spec.toLowerCase().includes(w) || r.kind.includes(w) || r.guild.toLowerCase().includes(w) || r.race.toLowerCase().includes(w);
   }
 
   function renderRoster() {
@@ -4610,7 +4747,7 @@
     const isPlayer = !!(live && live.player);
 
     if (el.armoryName) {
-      el.armoryName.textContent = s ? s.name : (live ? live.name : '…');
+      el.armoryName.textContent = s ? charName(s) : (live ? charName(live) : '…');
       el.armoryName.style.color = clsName ? classColor(clsName) : '#fff';
     }
     if (el.armorySubtitle) {
@@ -4814,8 +4951,10 @@
     const nameOf = m => {
       const cls = classNameById(m.class);
       const label = m.name || `#${m.guid}`;
-      if (m.guid === guid) return `<strong style="color: ${classColor(cls)};">${esc(label)}</strong>`;
-      return m.gone ? `<span class="cell-muted">${esc(label)} (deleted)</span>` : botLink(m.guid, label, cls);
+      const known = state.roster && state.roster.find(r => r.guid === m.guid);
+      const shown = known && known.surname ? `${label} ${known.surname}` : label;
+      if (m.guid === guid) return `<strong style="color: ${classColor(cls)};">${esc(shown)}</strong>`;
+      return m.gone ? `<span class="cell-muted">${esc(shown)} (deleted)</span>` : botLink(m.guid, shown, cls);
     };
     const founder = lin.members[0];
     const parent = lin.parent_guid ? lin.members.find(m => m.guid === lin.parent_guid) : null;
@@ -6040,7 +6179,7 @@
       if (!r.ok) return null;
       return r.json();
     }).then(info => {
-      if (info && !info.error) { state.serverInfo = info; renderServerPanel(); applyCommanderTabFlag(); }
+      applyServerInfo(info);
     }).catch(() => {});
   }
 
@@ -6135,6 +6274,16 @@
     renderProfileLive();
   }
 
+  function applyServerInfo(info) {
+    if (!info || info.error) return;
+    const cur = state.serverInfo;
+    if (cur && info.session && cur.session && info.session === cur.session &&
+        info.seq && cur.seq && info.seq < cur.seq) return;
+    state.serverInfo = info;
+    renderServerPanel();
+    applyCommanderTabFlag();
+  }
+
   function handleStreamMessage(msg) {
     const time = new Date().toLocaleTimeString();
 
@@ -6146,13 +6295,14 @@
 
       state.lastSnapshotAt = Date.now();
       applyServerStatus(data.server);
-      // The roster, the issues and what draws them follow the refresh rate (frozen while paused); the server's health above does not.
+      // Server info rides outside the refresh gate alongside server health: it keeps updating while paused, and a queued snapshot cannot later overwrite a newer server_info (such as a disabled Behaviour panel).
+      applyServerInfo(data.info);
+      // The roster, the issues and what draws them follow the refresh rate (frozen while paused); the server's health and info above do not.
       refreshGate.submit('snapshot', () => {
         const prevCount = state.bots.length;
         state.bots = Array.isArray(data.bots) ? data.bots : [];
         goTick();
         if (data.grinding) state.grinding = data.grinding;
-        if (data.info) { state.serverInfo = data.info; renderServerPanel(); applyCommanderTabFlag(); }
         applyIssues(data.issues);
         updateOverviewMetrics();
 
@@ -6197,7 +6347,7 @@
     } else if (msg.event === 'commanders') {
       applyCommanders(msg.data);
     } else if (msg.event === 'server_info') {
-      if (msg.data) { state.serverInfo = msg.data; renderServerPanel(); }
+      applyServerInfo(msg.data);
     } else if (msg.event === 'anomaly') {
       const a = msg.data;
       if (a) {
@@ -8456,7 +8606,7 @@
         : '<span class="cmd-meter cmd-deadtxt">Dead</span><span class="cmd-meter"></span>';
       return `<div class="cmd-row ${r.alive ? '' : 'dead'}">
         ${cmdIcon(r.role, r.alive ? r.roleLabel : r.roleLabel + ' (dead)')}
-        <span class="cmd-who"><b>${r.lead ? '★ ' : ''}${cmdBotLink(r.guid, r.name)}</b> <span class="muted">${esc(r.cls)}${r.level ? ' · ' + esc(r.level) : ''}</span>${cmdDoingHtml(bind, r.guid)}</span>
+        <span class="cmd-who"><b>${r.lead ? '★ ' : ''}${cmdBotLink(r.guid, charName(r))}</b> <span class="muted">${esc(r.cls)}${r.level ? ' · ' + esc(r.level) : ''}</span>${cmdDoingHtml(bind, r.guid)}</span>
         ${bars}<span class="cmd-dist">${dist}</span></div>`;
     }).join('');
   }
@@ -8489,7 +8639,7 @@
     const tgtHtml = tgt ? `<span class="muted"> → ${esc(tgt)}</span>` : '';
     return `<div class="cmd-row ${r.alive ? '' : 'dead'}">
       ${cmdIcon(r.role, r.alive ? r.roleLabel : r.roleLabel + ' (dead)')}
-      <span class="cmd-who"><b>${r.lead ? '★ ' : ''}${cmdBotLink(r.guid, r.name)}</b> <span class="muted">${esc(r.cls)}${r.level ? ' · ' + esc(r.level) : ''}${b.act ? ' · ' + esc(b.act) + (b.res ? b.res : '') : ''}${cast}</span>${cmdDoingHtml(bind, r.guid)}${tgtHtml}</span>
+      <span class="cmd-who"><b>${r.lead ? '★ ' : ''}${cmdBotLink(r.guid, charName(r))}</b> <span class="muted">${esc(r.cls)}${r.level ? ' · ' + esc(r.level) : ''}${b.act ? ' · ' + esc(b.act) + (b.res ? b.res : '') : ''}${cast}</span>${cmdDoingHtml(bind, r.guid)}${tgtHtml}</span>
       ${bars}<span class="cmd-dist">${dist}${away}</span></div>`;
   }
 
@@ -9722,7 +9872,7 @@
       if (!(on.botnames || isLead || isFd || layoutNamed.indexOf(b.name) >= 0)) return;
       const p = CmdView.project(b.x, b.y);
       const rank = isLead || isFd ? 0 : CmdView.roleKey(b) === 'tank' ? 1 : 2;
-      labelCand.push({ b, rank, isLead, item: { id: 'b:' + (b.guid || b.name), name: (isLead ? '★ ' : '') + b.name, x: p.x, y: p.y } });
+      labelCand.push({ b, rank, isLead, item: { id: 'b:' + (b.guid || b.name), name: (isLead ? '★ ' : '') + charName(b), x: p.x, y: p.y } });
     });
     labelCand.sort((a, b) => a.rank - b.rank);
     const labelIds = {};
@@ -9741,7 +9891,7 @@
         + (on.bots ? `<circle class="dot" cx="${f(p.x)}" cy="${f(p.y)}" r="${f(6 * k)}"/>` : '')
         + (on.statusicons ? bossBotMarks(b, p, k) : '')
         + (on.bots ? overlay(b, 'bot', p, (isLead ? 11 : 6) * k) : '')
-        + (named ? `<text x="${f(p.x + 10 * k)}" y="${f(p.y + 4 * k)}" style="font-size:${f(11.5 * k)}px;stroke-width:${f(3 * k)}px">${isLead ? '★ ' : ''}${esc(b.name)}</text>` : '')
+        + (named ? `<text x="${f(p.x + 10 * k)}" y="${f(p.y + 4 * k)}" style="font-size:${f(11.5 * k)}px;stroke-width:${f(3 * k)}px">${isLead ? '★ ' : ''}${esc(charName(b))}</text>` : '')
         + '</g>';
     });
     // the bosses last: on top of every enemy and party dot, then the markers of the ones off the part of the map in view
@@ -10484,7 +10634,7 @@
       + `<span class="badge ${bind.view ? 'badge-info' : 'badge-warn'}" title="The commander's TBM:VIEW perception feed">feed ${bind.view ? 'on' : 'off'}</span>`);
     const leadBot = CmdView.leadBot(bind);
     const raidWhy = CmdView.isRaid(bind) ? CmdView.whyWaiting(bind, nowSec) : '';
-    setHtml(card.querySelector('.cmd-sub'), `Led by <b>${leadBot ? cmdBotLink(leadBot.guid, leadBot.name) : esc(bind.lead || '?')}</b> &middot; group ${esc(bind.group)}`
+    setHtml(card.querySelector('.cmd-sub'), `Led by <b>${leadBot ? cmdBotLink(leadBot.guid, charName(leadBot)) : esc(bind.lead || '?')}</b> &middot; group ${esc(bind.group)}`
       + (rb && rb.text ? ` &middot; <span class="cmd-runstep${rb.paused ? ' paused' : ''}" title="${esc((rb.note ? rb.note + '. ' : '') + (rb.changedAgo != null ? 'Last change ' + CmdView.ageText(rb.changedAgo) + ' ago.' : ''))}">${esc((bind.run.plan ? bind.run.plan + ' · ' : '') + rb.text)}</span>` : '')
       + (raidWhy ? ` &middot; <span class="cmd-waiting" title="What the run waits on and for how long">${esc(raidWhy)}</span>` : ''));
     const warns = CmdView.warnings(bind, { ageSec: demo ? 0 : age >= 0 ? age : null });
@@ -13506,7 +13656,7 @@
            <span class="cmd-meter">${r.hasPower ? cmdBarHtml(r.power, r.powerKind, r.powerKind + ' ' + r.powerText) : '<span class="muted">–</span>'}</span>`;
       return `<div class="cmd-row ${r.dead ? 'dead' : ''}">
         ${cmdIcon(r.role, r.roleLabel + (r.dead ? ' (dead)' : ''))}
-        <span class="cmd-who"><b>${cmdBotLink(r.guid, r.name)}</b>${r.player ? ' <span class="badge badge-info" title="A real player online in this run">player</span>' : ''} <span class="muted">${esc(r.cls)}${r.level ? ' · ' + esc(r.level) : ''}</span></span>
+        <span class="cmd-who"><b>${cmdBotLink(r.guid, charName(r))}</b>${r.player ? ' <span class="badge badge-info" title="A real player online in this run">player</span>' : ''} <span class="muted">${esc(r.cls)}${r.level ? ' · ' + esc(r.level) : ''}</span></span>
         ${bars}<span class="cmd-dist">${esc(r.state)}</span></div>`;
     };
     return DgnView.memberGroups(rows).map(g =>
@@ -13655,12 +13805,12 @@
           const word = RaidView.stateWord(group);
           const members = group.members || [];
           const bots = members.filter(m => !m.player).length;
-          const players = members.filter(m => m.player).map(m => m.name);
+          const players = members.filter(m => m.player).map(m => charName(m));
           const down = members.filter(m => m.dead || m.offline).length;
           return `<tr class="raid-run-row" data-run="${esc(run.key)}" data-group="${esc(String(group.group))}" title="Open the live view of this group">
             <td>${esc(dgnRunName(run))}</td>
             <td>${esc(group.key)}${group.bound && group.commander ? ' <span class="cell-muted">bound</span>' : ''}${group.observed ? '' : ' <span class="cell-muted">roster</span>'}</td>
-            <td>${group.leader ? esc(group.leader) : '<span class="cell-muted">–</span>'}</td>
+            <td>${group.leader ? esc(charName(members.find(m => m.name === group.leader)) || group.leader) : '<span class="cell-muted">–</span>'}</td>
             <td>${bots}${players.length ? ' + ' + esc(players.join(', ')) : ''}</td>
             <td>${down || '–'}</td>
             <td><span class="cmd-state s-${esc(word.replace(/\s+/g, '-'))}">${esc(word)}</span></td>
@@ -13681,7 +13831,7 @@
   function raidUngroupedListHtml(run) {
     const solo = (run && run.ungrouped) || [];
     if (!solo.length) return '';
-    const names = solo.map(m => m && m.name ? esc(m.name) : '').filter(Boolean).join(', ');
+    const names = solo.map(m => m && m.name ? esc(charName(m)) : '').filter(Boolean).join(', ');
     return `<div class="raid-ungrouped muted">${esc(dgnRunName(run))} &middot; Not in a group &middot; ${solo.length}: ${names}</div>`;
   }
 
@@ -13723,9 +13873,12 @@
         ? ` <a class="badge badge-info" href="#/commanders/${esc(encodeURIComponent(group.commander))}" title="Open the bound commander's card">bound &middot; ${esc(group.commander)}</a>`
         : '')
       + ` <span class="badge badge-info" title="Instance copy ${esc(String(run.instance))} of map ${esc(String(run.map))}">instance ${esc(String(run.instance))}</span>`);
-    setHtml(card.querySelector('.cmd-title'), `${esc(name)} &middot; group ${esc(group.key)} &middot; led by <b>${bind.lead ? cmdBotLink((bind.bots.find(b => b.name === bind.lead) || {}).guid, bind.lead) : esc(group.leader || '?')}</b> &middot; <span class="cmd-state s-${esc(word.replace(/\s+/g, '-'))}">${esc(word)}</span>`);
+    const leadBot = bind.lead ? bind.bots.find(b => b.name === bind.lead) : null;
+    const leadName = leadBot ? charName(leadBot) : (bind.lead || group.leader || '?');
+    const leadHtml = leadBot ? cmdBotLink(leadBot.guid, leadName) : esc(leadName);
+    setHtml(card.querySelector('.cmd-title'), `${esc(name)} &middot; group ${esc(group.key)} &middot; led by <b>${leadHtml}</b> &middot; <span class="cmd-state s-${esc(word.replace(/\s+/g, '-'))}">${esc(word)}</span>`);
     setHtml(card.querySelector('.cmd-sub'),
-      `Led by <b>${bind.lead ? cmdBotLink(bind.bots.find(b => b.name === bind.lead)?.guid, bind.lead) : esc(group.leader || '?')}</b> &middot; group ${esc(String(group.group))}`
+      `Led by <b>${leadHtml}</b> &middot; group ${esc(String(group.group))}`
       + (rb && rb.text ? ` &middot; <span class="cmd-runstep${rb.paused ? ' paused' : ''}" title="${esc((rb.note ? rb.note + '. ' : '') + (rb.changedAgo != null ? 'Last change ' + CmdView.ageText(rb.changedAgo) + ' ago.' : ''))}">${esc((bind.run.plan ? bind.run.plan + ' · ' : '') + rb.text)}${why ? ' · ' + esc(why) : ''}</span>` : why ? ` &middot; <span class="cmd-waiting" title="What the run waits on and for how long">${esc(why)}</span>` : ''));
     card.querySelector('.cmd-orders').parentElement.querySelector('.cmd-h').style.display = 'none';
     setHtml(card.querySelector('.cmd-orders'), '');
@@ -13985,7 +14138,7 @@
   function raidUngroupedHtml(run) {
     const solo = (run && run.ungrouped) || [];
     if (!solo.length) return '';
-    const names = solo.map(m => m && m.name ? esc(m.name) : '').filter(Boolean).join(', ');
+    const names = solo.map(m => m && m.name ? esc(charName(m)) : '').filter(Boolean).join(', ');
     return `<h4 class="cmd-subgroup cmd-ungrouped">Not in a group &middot; ${solo.length} up</h4>`
       + `<div class="cmd-row cmd-ungrouped-row"><span class="cmd-who muted">${names}</span></div>`;
   }
@@ -14142,7 +14295,7 @@
       ? '<table class="dgn-table"><thead><tr><th>Dungeon</th><th>Player</th><th>Bots</th><th>Down</th><th>State</th><th>Seen</th></tr></thead><tbody>'
         + runs.map((r, i) => {
           const labels = DgnView.copyLabels(runs);
-          const players = (r.members || []).filter(m => m.player).map(m => m.name);
+          const players = (r.members || []).filter(m => m.player).map(m => charName(m));
           return `<tr class="dgn-run-row" data-run="${esc(r.key)}" data-i="${i}" title="Open the live view of this run">
             <td>${esc(dgnRunName(r))}${labels[r.key] ? ` <span class="cell-muted">copy ${labels[r.key]}</span>` : ''}</td>
             <td>${players.length ? esc(players.join(', ')) : '<span class="cell-muted">no player</span>'}</td>

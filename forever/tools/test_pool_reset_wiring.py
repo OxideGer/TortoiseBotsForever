@@ -21,6 +21,8 @@ RESET = (ROOT / "forever/src/host/pool/TbPoolReset.cpp").read_text()
 RESET_H = (ROOT / "forever/src/host/pool/TbPoolReset.h").read_text()
 SCHED = (ROOT / "forever/src/host/pool/TbPoolScheduler.cpp").read_text()
 CREATE = (ROOT / "forever/src/host/pool/TbPoolCreate.cpp").read_text()
+CREATE_H = (ROOT / "forever/src/host/pool/TbPoolCreate.h").read_text()
+DOCS_POOL = (ROOT / "docs/server/bot-pool.md").read_text()
 CONF = (ROOT / "forever/conf/tortoisebots.conf.dist").read_text()
 SQL = (ROOT / "forever/sql/characters/2026_11_23_03_tb_pool_state.sql").read_text()
 DOCS_CONF = (ROOT / "docs/server/configuration.md").read_text()
@@ -143,10 +145,37 @@ class Wiring(unittest.TestCase):
         update = func(SCHED, "bool Update(")
         self.assertIn("Reset::PoolAvailable()", update)
         self.assertIn("s.stopping = Draining(s) != 0;", update)
-        create = func(CREATE, "CreateStart StartCreate(")
+        create = func(CREATE, "CreateStart StartJob(")
         self.assertIn("Reset::PoolAvailable()", create)
+        self.assertIn("CreateStart StartCreate(", CREATE)
+        self.assertIn("CreateStart StartLineage(", CREATE)
         create_tick = func(CREATE, "void CreateUpdate(")
         self.assertIn("Reset::PoolAvailable()", create_tick)
+
+    def test_a_short_pool_resumes_its_refill_at_startup(self):
+        # After the reset has planned (so a running one has taken the pool) and before the scheduler starts.
+        start = func(SCRIPTS, "void OnWorldInitialized(")
+        self.assertLess(start.index("pool::Reset::PlanAtStartup("), start.index("pool::RefillAtStartup("))
+        self.assertLess(start.index("pool::RefillAtStartup("), start.index("PoolScheduler::StartAtStartup()"))
+        self.assertIn("PoolScheduler::StartupTargetOnline()", start)
+        config = func(SCRIPTS, "void OnConfigLoad(")
+        self.assertNotIn("RefillAtStartup", config)
+        self.assertIn("CreateStart RefillAtStartup(std::uint32_t targetOnline);", CREATE_H)
+        refill = func(CREATE, "CreateStart RefillAtStartup(")
+        self.assertIn("Reset::Active()", refill)
+        self.assertIn("Reset::PoolAvailable()", refill)
+        self.assertIn("CreatePerMinute()", refill)
+        self.assertIn("MaxCharacters()", refill)
+        self.assertIn("PoolCharacters()", refill)
+        # The trigger is the online target; the job is the reset rebuild's cap-filling one.
+        self.assertIn("std::min(targetOnline, cap)", refill)
+        self.assertIn("StartCreate(cap)", refill)
+        # The harness proves the behaviour; this pins the proof exists.
+        for case in ("TestStartupRefillResumesAShortPool", "TestStartupRefillLeavesAnEnoughPoolAlone",
+                     "TestStartupRefillRespectsTheCap", "TestStartupRefillWaitsForTheReset",
+                     "TestStartupRefillWaitsForAFailedReset", "TestStartupRefillIsOffWhenCreationIsOff"):
+            self.assertIn(case + "();", CHECK)
+        self.assertIn("A restart in the middle of the refill does not lose it", DOCS_POOL)
 
     def test_the_status_line_is_the_documented_shape(self):
         status = func(RESET, "std::string StatusLine(")
@@ -192,8 +221,11 @@ class Behaviour(unittest.TestCase):
                         "forever/src/host/pool/TbPoolReset.h", "forever/src/host/pool/TbPoolReset.cpp",
                         "forever/src/host/pool/TbPoolRegistry.h", "forever/src/host/pool/TbPoolRegistry.cpp",
                         "forever/src/host/pool/TbPoolCreate.h", "forever/src/host/pool/TbPoolCreate.cpp",
-                        "forever/src/compat/TbCompat_WL0.h", "forever/src/compat/TbCompat_CharStore.h",
-                        "forever/src/compat/TbSqlNames.h",
+                        "forever/src/host/pool/TbPoolDb.h", "forever/src/host/TbCharStore.h",
+                        "forever/src/host/TbSqlNames.h", "forever/src/host/TbSqlNamesPure.h",
+                        "forever/src/host/pool/TbPoolLineageStore.h", "forever/src/host/pool/TbPoolLineageStore.cpp",
+                        "forever/src/host/gear/TbGearMode.h", "forever/src/host/gear/TbGearMode.cpp",
+                        "runtime/policy/gear/GearRefitPolicy.h",
                         "ai/playerbot/policy/world/PoolRegistryPolicy.h",
                         "ai/playerbot/policy/world/PoolCompositionPolicy.h",
                         "ai/playerbot/policy/world/PoolResetSafetyPolicy.h",
@@ -208,6 +240,8 @@ class Behaviour(unittest.TestCase):
                             str(tmp_path / "forever/tools/pool_reset_check.cpp"),
                             str(tmp_path / "forever/src/host/pool/TbPoolRegistry.cpp"),
                             str(tmp_path / "forever/src/host/pool/TbPoolCreate.cpp"),
+                            str(tmp_path / "forever/src/host/pool/TbPoolLineageStore.cpp"),
+                            str(tmp_path / "forever/src/host/gear/TbGearMode.cpp"),
                             str(tmp_path / "forever/src/host/pool/TbPoolReset.cpp"), "-o", str(exe)],
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(exe)], capture_output=True, text=True)

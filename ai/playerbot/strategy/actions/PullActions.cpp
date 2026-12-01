@@ -1,11 +1,16 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/CommandedGroupQuery.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/strategy/generic/PullStrategy.h"
+#include "playerbot/policy/pull/PullReturnPolicy.h"
 #include "playerbot/strategy/values/AttackersValue.h"
 #include "PullActions.h"
 #include "PatchwerkSoakerActions.h"
 #include "playerbot/strategy/values/PositionValue.h"
+#include "PathGenerator.h"           // #313: the healer stand's navmesh check
+#include "playerbot/WorldPosition.h"   // #313: ai::WorldPosition::ExcludeSteepSlopes
+#include "runtime/DungeonRunPolicy.h"  // #313: DungeonRun::HealerBackPoint / kHealerBackYd
 #include "../../runtime/BotManager.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 
@@ -28,7 +33,7 @@ bool PullTargetEngaged(Unit* target, Player* bot)
         return false;
     if (target->GetVictim() == bot)
         return true;
-    if (target->GetThreatManager().getThreat(bot) > 0.0f)
+    if (target->GetThreatManager().GetThreat(bot) > 0.0f)
         return true;
 
     // A body pull lands the moment the bot's attack request is accepted: the
@@ -36,7 +41,7 @@ bool PullTargetEngaged(Unit* target, Player* bot)
     // first swing has set a victim or threat, and the list is emptied when the
     // creature resets, so it cannot keep a pull that fell apart alive. Ranged
     // pulls reach the list only through the arrow's damage, never the cast.
-    if (target->GetAttackers().count(bot) || bot->GetVictim() == target)
+    if (target->getAttackers().count(bot) || bot->GetVictim() == target)
         return true;
 
     // The pull engages the party, not only the tank: a mob that went for the
@@ -50,7 +55,7 @@ bool PullTargetEngaged(Unit* target, Player* bot)
                 continue;
             if (target->GetVictim() == member)
                 return true;
-            if (target->GetThreatManager().getThreat(member) > 0.0f)
+            if (target->GetThreatManager().GetThreat(member) > 0.0f)
                 return true;
         }
     }
@@ -67,7 +72,7 @@ void RestampPullParty(Player* tank, uint32 waitSeconds, bool narrowWindow, bool 
         return;
     for (Player* member : LiveGroupMembers(tank->GetGroup()))
     {
-        if (!member || member == tank || !TortoiseBots::BotManager::Instance().IsBot(member->GetObjectGuid()))
+        if (!member || member == tank || !TortoiseBots::BotManager::Instance().IsBot(member->GetGUID()))
             continue;
         PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(member);
         if (!memberAi || !memberAi->GetAiObjectContext())
@@ -144,6 +149,44 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
     }
 }
 
+// #313: see PullActions.h. The chat path's version of this point (commands/Commander.cpp CommanderContext's healerStand) and the command layer's
+// PausePartyDpsForPull ask the same question, so they ask it here once.
+bool ai::FindPullHealerStand(Player* lead, Unit* target, Player* healer, float& ox, float& oy, float& oz)
+{
+    if (!lead || !target || !healer || !lead->IsInWorld() || healer->GetMap() != lead->GetMap())
+        return false;
+    Map* map = lead->GetMap();
+    float const leadX = lead->GetPositionX(), leadY = lead->GetPositionY(), leadZ = lead->GetPositionZ();
+    float const backs[] = {TortoiseBots::DungeonRun::kHealerBackYd, TortoiseBots::DungeonRun::kHealerBackYd * 0.5f};
+    for (float back : backs)
+    {
+        float px = 0.0f, py = 0.0f;
+        if (!TortoiseBots::DungeonRun::HealerBackPoint(leadX, leadY, target->GetPositionX(), target->GetPositionY(), back, px, py) ||
+            !MaNGOS::IsValidMapCoord(px, py, leadZ))
+            return false;
+        float const ground = GetHeightCompat(map, px, py, leadZ + 3.0f);
+        if (ground <= INVALID_HEIGHT || std::fabs(ground - leadZ) > 3.0f)
+            continue;
+        if (!IsInLineOfSightCompat(map, leadX, leadY, leadZ + 2.0f, px, py, ground + 2.0f))
+            continue;
+        PathGenerator path(healer);
+        WorldPosition::ExcludeSteepSlopes(path);
+        // The route must be calculated before it is read: a fresh PathGenerator's end is (0, 0, 0), so the distance check rejected EVERY stand and the
+        // healer never took its pull spot (the chat path's bug, found 2026-11-13).
+        path.CalculatePath(px, py, ground, false);
+        if (path.GetPathType() & PATHFIND_NOPATH)
+            continue;
+        G3D::Vector3 const end = path.GetActualEndPosition();
+        float const ex = end.x - px, ey = end.y - py, ez = end.z - ground;
+        if (ex * ex + ey * ey + ez * ez > 9.0f)   // the route ends more than 3 yd from the stand: a detour, not a walk there
+            continue;
+        ox = px;
+        oy = py;
+        oz = ground;
+        return true;
+    }
+    return false;
+}
 
 Unit* PullNearestTargetAction::FindPullTarget(PlayerbotAI* ai)
 {
@@ -231,11 +274,11 @@ bool PullRequestAction::Execute(Event& event)
 
     if (requester && requester->IsInWorld() && requester->GetMapId() == bot->GetMapId())
     {
-        pullPosition.Set(requester->getPositionX(), requester->getPositionY(), requester->getPositionZ(), requester->GetMapId());
+        pullPosition.Set(requester->GetPositionX(), requester->GetPositionY(), requester->GetPositionZ(), requester->GetMapId());
     }
     else
     {
-        pullPosition.Set(bot->getPositionX(), bot->getPositionY(), bot->getPositionZ(), bot->GetMapId());
+        pullPosition.Set(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
     }
     posMap["pull"] = pullPosition;
 
@@ -245,7 +288,7 @@ bool PullRequestAction::Execute(Event& event)
     // it is not in combat until the shot lands, and without this the combat
     // engine drops it every few ticks and re-paths the walk to the mob.
     AiObjectContext* pullContext = ai->GetAiObjectContext();
-    pullContext->GetValue<ObjectGuid>("attack target")->Set(target->getObjectGuid());
+    pullContext->GetValue<ObjectGuid>("attack target")->Set(target->GetGUID());
     pullContext->GetValue<bool>("invalid target", "current target")->Reset();
 
     // Force change combat state to have a faster reaction time
@@ -347,7 +390,7 @@ Unit* PullMyTargetAction::GetTarget(Event& event)
     }
     else if (requester)
     {
-        target = ai->GetUnit(requester->GetSelectionGuid());
+        target = ai->GetUnit(requester->GetTarget());
     }
 
     return target;
@@ -359,7 +402,7 @@ Unit* PullbackMyTargetAction::GetTarget(Event& event)
     // event object and use "pull my target" directly): same target, from the
     // requester's live selection.
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
-    return requester ? ai->GetUnit(requester->GetSelectionGuid()) : nullptr;
+    return requester ? ai->GetUnit(requester->GetTarget()) : nullptr;
 }
 
 Unit* PullRTITargetAction::GetTarget(Event& event)
@@ -472,7 +515,7 @@ bool PullAction::Execute(Event& event)
             // combat engine drops the target every tick ("select new target"),
             // which cancels the shot before the arrow flies.
             AiObjectContext* pullContext = ai->GetAiObjectContext();
-            pullContext->GetValue<ObjectGuid>("attack target")->Set(target->getObjectGuid());
+            pullContext->GetValue<ObjectGuid>("attack target")->Set(target->GetGUID());
             pullContext->GetValue<bool>("invalid target", "current target")->Reset();
 
             if (actionName == "reach pull")
@@ -485,13 +528,13 @@ bool PullAction::Execute(Event& event)
                 if (bot->IsMounted())
                     ai->Unmount();
                 bot->Attack(target, true);
-                bot->SetSelectionGuid(target->getObjectGuid());
+                bot->SetSelection(target->GetGUID());
                 strategy->OnPullActionCompleted();
                 // The body pull has landed: anchor the held bots' join delay to it, as the ranged branch below does (a window that was never
                 // restamped could only end by its own clock, and a lead-keyed one never counts as landed). Bots without a pull window are skipped.
                 // N3 (package N): only where the helper says (ForeverCore: a commanded party); on Turtle it is always false, so a Turtle body pull is
                 // exactly what it was.
-                if (BodyPullRestampCompat(bot))
+                if (TortoiseBots::BotCommands::IsInCommandedGroup(bot))
                     RestampPullParty(bot, 0, false, !strategy->IsCommandPullback());
                 return true;
             }
@@ -521,7 +564,7 @@ bool PullAction::Execute(Event& event)
             }
             else if (ai->DoSpecificAction(actionName, event, true))
             {
-                bot->SetSelectionGuid(target->getObjectGuid());
+                bot->SetSelection(target->GetGUID());
                 strategy->NotePullActionCast();
                 return true;
             }
@@ -630,9 +673,10 @@ bool PullEndAction::Execute(Event& event)
         bool wasCommand = strategy->IsCommandActive();
         bool wasPullback = strategy->IsCommandPullback();
         bool hadPullBack = strategy->HadPullBack();
-        if (wasCommand && (wasPullback != hadPullBack))
+        PullBackRestore const restore = PullBackAfterPull(wasCommand, wasPullback, hadPullBack);
+        if (restore.change)
         {
-            ai->ChangeStrategy((hadPullBack ? "+" : "-") + std::string("pull back"),
+            ai->ChangeStrategy((restore.enable ? "+" : "-") + std::string("pull back"),
                 BotState::BOT_STATE_ALL);
         }
 
@@ -671,9 +715,9 @@ bool PullEndAction::Execute(Event& event)
             // current target, attack target) and the tank's normal rotation
             // takes it from here - for a pullback it does so at the anchor,
             // where the mob comes to it.
-            context->GetValue<ObjectGuid>("attack target")->Set(pullTarget->getObjectGuid());
+            context->GetValue<ObjectGuid>("attack target")->Set(pullTarget->GetGUID());
             SET_AI_VALUE(Unit*, "current target", pullTarget);
-            bot->SetSelectionGuid(pullTarget->getObjectGuid());
+            bot->SetSelection(pullTarget->GetGUID());
         }
         else
         {
@@ -693,24 +737,24 @@ bool PullEndAction::Execute(Event& event)
             // tick (mod-playerbots' pull end clears just the current target).
             // The held party releases either way: the fight is now, not after
             // a join window.
-            const bool fighting = !bot->GetAttackers().empty();
+            const bool fighting = !bot->getAttackers().empty();
             if (fighting)
             {
                 if (pullTarget)
                 {
                     if (AI_VALUE(Unit*, "current target") == pullTarget)
                         SET_AI_VALUE(Unit*, "current target", nullptr);
-                    if (AI_VALUE(ObjectGuid, "attack target") == pullTarget->getObjectGuid())
+                    if (AI_VALUE(ObjectGuid, "attack target") == pullTarget->GetGUID())
                         context->GetValue<ObjectGuid>("attack target")->Reset();
-                    if (bot->GetSelectionGuid() == pullTarget->getObjectGuid())
-                        bot->SetSelectionGuid(ObjectGuid());
+                    if (bot->GetTarget() == pullTarget->GetGUID())
+                        bot->SetSelection(ObjectGuid());
                 }
             }
             else
             {
                 context->GetValue<ObjectGuid>("attack target")->Reset();
                 SET_AI_VALUE(Unit*, "current target", nullptr);
-                bot->SetSelectionGuid(ObjectGuid());
+                bot->SetSelection(ObjectGuid());
             }
 
             // Free the party now: the wait window they were given exists to

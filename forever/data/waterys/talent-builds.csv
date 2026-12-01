@@ -1,620 +1,504 @@
-client_build,class,spec,order,talent_id,rank,why
-70888 (repack server/data/dbc 2026-11-11),druid,balance,1,762,5,TB Balance 301 rank 5 -> Forever 762 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,2,763,2,TB Balance 306 rank 2 -> Forever 763 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,3,791,3,TB Balance 307 rank 3 -> Forever 791 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,4,790,3,TB Balance 309 rank 3 -> Forever 790 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,5,788,1,TB Balance 310 rank 1 -> Forever 788 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,6,764,2,TB Balance 311 rank 2 -> Forever 764 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,7,792,5,TB Balance 312 rank 5 -> Forever 792 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,8,783,3,TB Balance 313 rank 3 -> Forever 783 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,9,,0,"OVERLAP: TB Balance 314 shares Forever 783 (capped at 3, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,10,793,1,TB Balance 315 rank 1 -> Forever 793 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,11,789,1,TB Balance 316 rank 1 -> Forever 789 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,12,784,3,TB Balance 317 rank 3 -> Forever 784 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,13,,0,"OVERLAP: TB Balance 318 shares Forever 790 (capped at 5, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,14,790,2,TB Balance 318 rank 3 -> Forever 790 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,15,,0,"OVERLAP: TB Balance 319 shares Forever 790 (capped at 5, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,16,,0,"OVERLAP: TB Balance 320 shares Forever 793 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,17,821,5,TB Restoration 285 rank 5 -> Forever 821 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,18,824,3,TB Restoration 287 rank 3 -> Forever 824 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,19,841,5,TB Restoration 289 rank 5 -> Forever 841 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,balance,20,763,1,"TOP-UP +1: freed Turtle-custom points -> Forever 763 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,21,784,1,"TOP-UP +1: freed Turtle-custom points -> Forever 784 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,22,824,1,"TOP-UP +1: freed Turtle-custom points -> Forever 824 (Restoration, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,23,791,1,"TOP-UP +1: freed Turtle-custom points -> Forever 791 (Balance, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,24,763,1,"TOP-UP +1: freed Turtle-custom points -> Forever 763 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,25,784,1,"TOP-UP +1: freed Turtle-custom points -> Forever 784 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,balance,26,824,1,"TOP-UP +1: freed Turtle-custom points -> Forever 824 (Restoration, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,feral,1,761,1,TB Balance 302 rank 1 -> Forever 761 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,2,921,4,TB Balance 303 rank 4 -> Forever 921 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,3,791,3,TB Balance 307 rank 3 -> Forever 791 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,4,781,2,TB Balance 308 rank 2 -> Forever 781 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,5,788,1,TB Balance 310 rank 1 -> Forever 788 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,6,796,5,TB Feral Combat 267 rank 5 -> Forever 796 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,7,795,5,TB Feral Combat 268 rank 5 -> Forever 795 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,8,799,3,TB Feral Combat 269 rank 3 -> Forever 799 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,9,794,3,TB Feral Combat 271 rank 3 -> Forever 794 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,10,807,2,TB Feral Combat 273 rank 2 -> Forever 807 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,11,804,1,TB Feral Combat 274 rank 1 -> Forever 804 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,12,798,3,TB Feral Combat 275 rank 3 -> Forever 798 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,13,,0,"DROP Turtle talent 276 (Feral Combat, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,feral,14,803,3,TB Feral Combat 277 rank 3 -> Forever 803 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,15,800,2,TB Feral Combat 278 rank 2 -> Forever 800 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,16,805,2,TB Feral Combat 280 rank 2 -> Forever 805 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,17,1162,1,TB Feral Combat 281 rank 1 -> Forever 1162 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,18,808,5,TB Feral Combat 282 rank 5 -> Forever 808 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,19,,0,"OVERLAP: TB Feral Combat 283 shares Forever 805 (capped at 2, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),druid,feral,20,809,1,TB Feral Combat 284 rank 1 -> Forever 809 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,feral,21,781,1,"TOP-UP +1: freed Turtle-custom points -> Forever 781 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,feral,22,799,1,"TOP-UP +1: freed Turtle-custom points -> Forever 799 (Feral Combat, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,feral,23,794,1,"TOP-UP +1: freed Turtle-custom points -> Forever 794 (Feral Combat, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,feral,24,791,1,"TOP-UP +1: freed Turtle-custom points -> Forever 791 (Balance, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,1,762,5,TB Balance 301 rank 5 -> Forever 762 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,2,,0,"DROP Turtle talent 304 (Balance, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,3,763,1,TB Balance 306 rank 1 -> Forever 763 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,4,791,2,TB Balance 307 rank 2 -> Forever 791 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,5,821,5,TB Restoration 285 rank 5 -> Forever 821 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,6,824,5,TB Restoration 287 rank 5 -> Forever 824 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,7,844,1,TB Restoration 290 rank 1 -> Forever 844 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,8,830,3,TB Restoration 291 rank 3 -> Forever 830 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,9,829,3,TB Restoration 292 rank 3 -> Forever 829 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,10,828,5,TB Restoration 293 rank 5 -> Forever 828 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,11,843,5,TB Restoration 294 rank 5 -> Forever 843 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,12,,0,"DROP Turtle talent 295 (Restoration, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,13,831,1,TB Restoration 296 rank 1 -> Forever 831 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,14,,0,"OVERLAP: TB Restoration 297 shares Forever 828 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,15,825,5,TB Restoration 298 rank 5 -> Forever 825 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,16,842,2,TB Restoration 299 rank 2 -> Forever 842 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,17,,0,"OVERLAP: TB Restoration 300 shares Forever 844 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,18,763,1,"TOP-UP +1: freed Turtle-custom points -> Forever 763 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,19,791,1,"TOP-UP +1: freed Turtle-custom points -> Forever 791 (Balance, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,20,763,1,"TOP-UP +1: freed Turtle-custom points -> Forever 763 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,21,791,1,"TOP-UP +1: freed Turtle-custom points -> Forever 791 (Balance, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,22,763,1,"TOP-UP +1: freed Turtle-custom points -> Forever 763 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,23,791,1,"TOP-UP +1: freed Turtle-custom points -> Forever 791 (Balance, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,24,763,1,"TOP-UP +1: freed Turtle-custom points -> Forever 763 (Balance, spell)"
-70888 (repack server/data/dbc 2026-11-11),druid,restoration,25,,0,SHORT 1 pts: no headroom left in mapped talents
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,1,1382,5,TB Beast Mastery 373 rank 5 -> Forever 1382 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,2,1389,5,TB Beast Mastery 374 rank 5 -> Forever 1389 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,3,1395,3,TB Beast Mastery 377 rank 3 -> Forever 1395 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,4,1625,2,TB Beast Mastery 378 rank 2 -> Forever 1625 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,5,1391,1,TB Beast Mastery 380 rank 1 -> Forever 1391 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,6,1396,5,TB Beast Mastery 381 rank 5 -> Forever 1396 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,7,1390,2,TB Beast Mastery 382 rank 2 -> Forever 1390 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,8,1385,2,TB Beast Mastery 383 rank 2 -> Forever 1385 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,9,1393,5,TB Beast Mastery 384 rank 5 -> Forever 1393 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,10,,0,"DROP Turtle talent 385 (Beast Mastery, 3 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,11,1386,1,TB Beast Mastery 386 rank 1 -> Forever 1386 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,12,1387,1,TB Beast Mastery 387 rank 1 -> Forever 1387 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,13,1397,2,TB Beast Mastery 388 rank 2 -> Forever 1397 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,14,1388,2,TB Beast Mastery 389 rank 2 -> Forever 1388 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,15,,0,"OVERLAP: TB Beast Mastery 390 shares Forever 1397 (capped at 5, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,16,1397,3,TB Beast Mastery 390 rank 5 -> Forever 1397 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,17,,0,"OVERLAP: TB Beast Mastery 391 shares Forever 1386 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,18,1342,5,TB Marksmanship 413 rank 5 -> Forever 1342 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,19,1348,1,TB Marksmanship 414 rank 1 -> Forever 1348 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,20,1348,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1348 (Marksmanship, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,21,1348,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1348 (Marksmanship, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,22,1348,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1348 (Marksmanship, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,23,1348,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1348 (Marksmanship, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,beastmastery,24,,0,SHORT 2 pts: no headroom left in mapped talents
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,1,1382,5,TB Beast Mastery 373 rank 5 -> Forever 1382 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,2,1624,2,TB Beast Mastery 375 rank 2 -> Forever 1624 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,3,1381,2,TB Beast Mastery 376 rank 2 -> Forever 1381 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,4,1342,5,TB Marksmanship 413 rank 5 -> Forever 1342 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,5,1348,5,TB Marksmanship 414 rank 5 -> Forever 1348 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,6,1344,5,TB Marksmanship 415 rank 5 -> Forever 1344 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,7,1352,2,TB Marksmanship 416 rank 2 -> Forever 1352 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,8,1345,1,TB Marksmanship 417 rank 1 -> Forever 1345 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,9,1346,3,TB Marksmanship 418 rank 3 -> Forever 1346 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,10,,0,"DROP Turtle talent 419 (Marksmanship, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,11,1349,5,TB Marksmanship 420 rank 5 -> Forever 1349 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,12,1347,1,TB Marksmanship 422 rank 1 -> Forever 1347 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,13,1351,2,TB Marksmanship 423 rank 2 -> Forever 1351 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,14,,0,"OVERLAP: TB Marksmanship 424 shares Forever 1347 (capped at 3, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,15,1347,2,TB Marksmanship 424 rank 3 -> Forever 1347 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,16,1362,2,TB Marksmanship 425 rank 2 -> Forever 1362 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,17,,0,"OVERLAP: TB Marksmanship 426 shares Forever 1362 (capped at 5, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,18,1362,3,TB Marksmanship 426 rank 5 -> Forever 1362 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,19,1361,1,TB Marksmanship 427 rank 1 -> Forever 1361 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,20,1381,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1381 (Beast Mastery, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,21,1352,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1352 (Marksmanship, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,22,1346,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1346 (Marksmanship, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,23,1351,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1351 (Marksmanship, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),hunter,marksmanship,24,1381,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1381 (Beast Mastery, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,1,1389,5,TB Beast Mastery 374 rank 5 -> Forever 1389 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,2,1395,3,TB Beast Mastery 377 rank 3 -> Forever 1395 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,3,1623,3,TB Survival 392 rank 3 -> Forever 1623 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,4,1311,5,TB Survival 393 rank 5 -> Forever 1311 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,5,1304,3,TB Survival 395 rank 3 -> Forever 1304 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,6,1621,2,TB Survival 396 rank 2 -> Forever 1621 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,7,1305,3,TB Survival 397 rank 3 -> Forever 1305 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,8,1306,2,TB Survival 399 rank 2 -> Forever 1306 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,9,1622,5,TB Survival 400 rank 5 -> Forever 1622 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,10,1308,1,TB Survival 401 rank 1 -> Forever 1308 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,11,,0,"OVERLAP: TB Survival 402 shares Forever 1308 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,12,1322,2,TB Survival 403 rank 2 -> Forever 1322 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,13,1310,3,TB Survival 404 rank 3 -> Forever 1310 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,14,1321,3,TB Survival 406 rank 3 -> Forever 1321 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,15,,0,"OVERLAP: TB Survival 407 shares Forever 1322 (capped at 2, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,16,1312,1,TB Survival 408 rank 1 -> Forever 1312 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,17,1303,5,TB Survival 410 rank 5 -> Forever 1303 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,18,1325,1,TB Survival 411 rank 1 -> Forever 1325 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,19,1304,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1304 (Survival, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,20,1305,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1305 (Survival, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,21,1304,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1304 (Survival, spell)"
-70888 (repack server/data/dbc 2026-11-11),hunter,survival,22,1305,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1305 (Survival, spell)"
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,1,74,2,TB Arcane 37 rank 2 -> Forever 74 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,2,1650,3,TB Arcane 38 rank 3 -> Forever 1650 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,3,80,5,TB Arcane 39 rank 5 -> Forever 80 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,4,75,5,TB Arcane 42 rank 5 -> Forever 75 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,5,81,3,TB Arcane 44 rank 3 -> Forever 81 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,6,85,1,TB Arcane 45 rank 1 -> Forever 85 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,7,88,2,TB Arcane 47 rank 2 -> Forever 88 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,8,1142,3,TB Arcane 48 rank 3 -> Forever 1142 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,9,,0,"OVERLAP: TB Arcane 49 shares Forever 1142 (capped at 3, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,10,421,3,TB Arcane 50 rank 3 -> Forever 421 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,11,86,1,TB Arcane 51 rank 1 -> Forever 86 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,12,77,1,TB Arcane 52 rank 1 -> Forever 77 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,13,77,2,TB Arcane 53 rank 2 -> Forever 77 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,14,,0,"DROP Turtle talent 54 (Arcane, 5 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,15,87,1,TB Arcane 55 rank 1 -> Forever 87 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,16,37,5,TB Frost 19 rank 5 -> Forever 37 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,17,1649,3,TB Frost 20 rank 3 -> Forever 1649 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,18,61,3,TB Frost 21 rank 3 -> Forever 61 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,19,1650,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1650 (Arcane, spell)"
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,20,77,1,"TOP-UP +1: freed Turtle-custom points -> Forever 77 (Arcane, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,21,77,1,"TOP-UP +1: freed Turtle-custom points -> Forever 77 (Arcane, row-custom)"
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,22,1650,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1650 (Arcane, spell)"
-70888 (repack server/data/dbc 2026-11-11),mage,arcane,23,,0,SHORT 4 pts: no headroom left in mapped talents
-70888 (repack server/data/dbc 2026-11-11),mage,fire,1,74,2,TB Arcane 37 rank 2 -> Forever 74 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,2,1650,3,TB Arcane 38 rank 3 -> Forever 1650 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,3,75,5,TB Arcane 42 rank 5 -> Forever 75 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,4,26,5,TB Fire 1 rank 5 -> Forever 26 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,5,34,5,TB Fire 3 rank 5 -> Forever 34 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,6,28,2,TB Fire 4 rank 2 -> Forever 28 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,7,27,3,TB Fire 5 rank 3 -> Forever 27 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,8,1141,2,TB Fire 6 rank 2 -> Forever 1141 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,9,31,3,TB Fire 7 rank 3 -> Forever 31 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,10,29,1,TB Fire 8 rank 1 -> Forever 29 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,11,23,2,TB Fire 9 rank 2 -> Forever 23 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,12,25,3,TB Fire 10 rank 3 -> Forever 25 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,13,1639,3,TB Fire 12 rank 3 -> Forever 1639 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,14,32,1,TB Fire 13 rank 1 -> Forever 32 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,15,33,3,TB Fire 14 rank 3 -> Forever 33 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,16,,0,"OVERLAP: TB Fire 15 shares Forever 33 (capped at 3, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),mage,fire,17,35,5,TB Fire 16 rank 5 -> Forever 35 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,18,36,1,TB Fire 17 rank 1 -> Forever 36 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,fire,19,1650,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1650 (Arcane, spell)"
-70888 (repack server/data/dbc 2026-11-11),mage,fire,20,1650,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1650 (Arcane, spell)"
-70888 (repack server/data/dbc 2026-11-11),mage,frost,1,74,2,TB Arcane 37 rank 2 -> Forever 74 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,2,1650,3,TB Arcane 38 rank 3 -> Forever 1650 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,3,75,5,TB Arcane 42 rank 5 -> Forever 75 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,4,37,5,TB Frost 19 rank 5 -> Forever 37 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,5,1649,3,TB Frost 20 rank 3 -> Forever 1649 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,6,61,3,TB Frost 21 rank 3 -> Forever 61 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,7,62,2,TB Frost 23 rank 2 -> Forever 62 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,8,73,5,TB Frost 25 rank 5 -> Forever 73 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,9,69,1,TB Frost 26 rank 1 -> Forever 69 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,10,741,2,TB Frost 28 rank 2 -> Forever 741 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,11,66,3,TB Frost 29 rank 3 -> Forever 66 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,12,67,5,TB Frost 30 rank 5 -> Forever 67 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,13,72,1,TB Frost 31 rank 1 -> Forever 72 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,14,64,1,TB Frost 32 rank 1 -> Forever 64 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,15,64,2,TB Frost 33 rank 2 -> Forever 64 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,16,68,5,TB Frost 34 rank 5 -> Forever 68 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,17,,0,"OVERLAP: TB Frost 35 shares Forever 68 (capped at 5, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),mage,frost,18,71,1,TB Frost 36 rank 1 -> Forever 71 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),mage,frost,19,1650,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1650 (Arcane, spell)"
-70888 (repack server/data/dbc 2026-11-11),mage,frost,20,1650,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1650 (Arcane, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,1,1449,5,TB Holy 445 rank 5 -> Forever 1449 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,2,,0,"DROP Turtle talent 446 (Holy, 3 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,3,1432,2,TB Holy 447 rank 2 -> Forever 1432 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,4,1444,3,TB Holy 449 rank 3 -> Forever 1444 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,5,1443,2,TB Holy 451 rank 2 -> Forever 1443 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,6,1461,3,TB Holy 453 rank 3 -> Forever 1461 (matched by row)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,7,,0,"OVERLAP: TB Holy 454 shares Forever 1461 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,8,1461,2,TB Holy 454 rank 5 -> Forever 1461 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,9,1446,2,TB Holy 455 rank 2 -> Forever 1446 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,10,,0,"DROP Turtle talent 456 (Holy, 5 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,11,1502,1,TB Holy 457 rank 1 -> Forever 1502 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,12,1627,3,TB Holy 458 rank 3 -> Forever 1627 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,13,,0,"OVERLAP: TB Holy 459 shares Forever 1627 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,14,1627,2,TB Holy 459 rank 5 -> Forever 1627 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,15,,0,"OVERLAP: TB Holy 460 shares Forever 1502 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,16,1422,5,TB Protection 461 rank 5 -> Forever 1422 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,17,1425,2,TB Protection 464 rank 2 -> Forever 1425 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,18,1423,4,TB Protection 465 rank 4 -> Forever 1423 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,19,1432,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1432 (Holy, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,20,1423,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1423 (Protection, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,21,1432,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1432 (Holy, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,22,1432,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1432 (Holy, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,holy,23,,0,SHORT 11 pts: no headroom left in mapped talents
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,1,1450,5,TB Holy 444 rank 5 -> Forever 1450 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,2,1421,5,TB Protection 462 rank 5 -> Forever 1421 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,3,1630,3,TB Protection 463 rank 3 -> Forever 1630 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,4,1425,1,TB Protection 464 rank 1 -> Forever 1425 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,5,1423,2,TB Protection 465 rank 2 -> Forever 1423 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,6,1501,3,TB Protection 466 rank 3 -> Forever 1501 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,7,1431,1,TB Protection 467 rank 1 -> Forever 1431 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,8,1424,3,TB Protection 468 rank 3 -> Forever 1424 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,9,1629,3,TB Protection 469 rank 3 -> Forever 1629 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,10,1521,2,TB Protection 470 rank 2 -> Forever 1521 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,11,1426,3,TB Protection 472 rank 3 -> Forever 1426 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,12,1430,1,TB Protection 473 rank 1 -> Forever 1430 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,13,,0,"OVERLAP: TB Protection 474 shares Forever 1426 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,14,1426,2,TB Protection 474 rank 5 -> Forever 1426 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,15,1429,5,TB Protection 475 rank 5 -> Forever 1429 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,16,,0,"OVERLAP: TB Protection 476 shares Forever 1430 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,17,1407,5,TB Retribution 429 rank 5 -> Forever 1407 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,18,1631,2,TB Retribution 430 rank 2 -> Forever 1631 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,19,1403,1,TB Retribution 432 rank 1 -> Forever 1403 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,20,1425,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1425 (Protection, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,21,1423,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1423 (Protection, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,22,1629,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1629 (Protection, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,protection,23,1403,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1403 (Retribution, spell)"
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,1,1450,5,TB Holy 444 rank 5 -> Forever 1450 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,2,1449,5,TB Holy 445 rank 5 -> Forever 1449 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,3,1435,1,TB Holy 450 rank 1 -> Forever 1435 (matched by position)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,4,1407,5,TB Retribution 429 rank 5 -> Forever 1407 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,5,1631,2,TB Retribution 430 rank 2 -> Forever 1631 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,6,1464,3,TB Retribution 431 rank 3 -> Forever 1464 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,7,1403,5,TB Retribution 432 rank 5 -> Forever 1403 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,8,1411,5,TB Retribution 434 rank 5 -> Forever 1411 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,9,1481,1,TB Retribution 435 rank 1 -> Forever 1481 (matched by position)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,10,1634,2,TB Retribution 436 rank 2 -> Forever 1634 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,11,1410,3,TB Retribution 437 rank 3 -> Forever 1410 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,12,1632,2,TB Retribution 439 rank 2 -> Forever 1632 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,13,1402,5,TB Retribution 440 rank 5 -> Forever 1402 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,14,,0,"OVERLAP: TB Retribution 441 shares Forever 1481 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,15,,0,"OVERLAP: TB Retribution 442 shares Forever 1402 (capped at 5, 5 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,16,1441,1,TB Retribution 443 rank 1 -> Forever 1441 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),paladin,retribution,17,,0,SHORT 6 pts: no headroom left in mapped talents
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,1,345,2,TB Discipline 166 rank 2 -> Forever 345 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,2,342,3,TB Discipline 167 rank 3 -> Forever 342 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,3,352,5,TB Discipline 169 rank 5 -> Forever 352 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,4,,0,"OVERLAP: TB Discipline 170 shares Forever 342 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,5,342,2,TB Discipline 170 rank 5 -> Forever 342 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,6,344,2,TB Discipline 172 rank 2 -> Forever 344 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,7,346,2,TB Discipline 173 rank 2 -> Forever 346 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,8,348,1,TB Discipline 174 rank 1 -> Forever 348 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,9,343,3,TB Discipline 175 rank 3 -> Forever 343 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,10,347,3,TB Discipline 176 rank 3 -> Forever 347 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,11,,0,"OVERLAP: TB Discipline 177 shares Forever 346 (capped at 3, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,12,346,1,TB Discipline 177 rank 3 -> Forever 346 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,13,1201,3,TB Discipline 179 rank 3 -> Forever 1201 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,14,1201,1,TB Discipline 180 rank 1 -> Forever 1201 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,15,351,1,TB Discipline 181 rank 1 -> Forever 351 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,16,1202,5,TB Discipline 182 rank 5 -> Forever 1202 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,17,322,1,TB Discipline 183 rank 1 -> Forever 322 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,18,406,3,TB Holy 184 rank 3 -> Forever 406 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,19,410,2,TB Holy 185 rank 2 -> Forever 410 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,20,401,5,TB Holy 186 rank 5 -> Forever 401 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,21,1181,1,TB Holy 187 rank 1 -> Forever 1181 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,22,345,1,"TOP-UP +1: freed Turtle-custom points -> Forever 345 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,23,1201,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1201 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,24,1181,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1181 (Holy, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,25,345,1,"TOP-UP +1: freed Turtle-custom points -> Forever 345 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,discipline,26,1181,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1181 (Holy, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,holy,1,345,2,TB Discipline 166 rank 2 -> Forever 345 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,2,341,5,TB Discipline 168 rank 5 -> Forever 341 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,3,352,2,TB Discipline 169 rank 2 -> Forever 352 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,4,321,2,TB Discipline 171 rank 2 -> Forever 321 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,5,344,2,TB Discipline 172 rank 2 -> Forever 344 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,6,348,1,TB Discipline 174 rank 1 -> Forever 348 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,7,406,3,TB Holy 184 rank 3 -> Forever 406 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,8,410,2,TB Holy 185 rank 2 -> Forever 410 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,9,1181,5,TB Holy 187 rank 5 -> Forever 1181 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,10,1635,2,TB Holy 189 rank 2 -> Forever 1635 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,11,361,3,TB Holy 191 rank 3 -> Forever 361 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,12,,0,"OVERLAP: TB Holy 193 shares Forever 1635 (capped at 2, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),priest,holy,13,408,3,TB Holy 194 rank 3 -> Forever 408 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,14,402,5,TB Holy 195 rank 5 -> Forever 402 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,15,413,2,TB Holy 196 rank 2 -> Forever 413 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,16,1561,1,TB Holy 197 rank 1 -> Forever 1561 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,17,,0,"OVERLAP: TB Holy 198 shares Forever 402 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),priest,holy,18,404,5,TB Holy 199 rank 5 -> Forever 404 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,19,1637,1,TB Holy 200 rank 1 -> Forever 1637 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,holy,20,345,1,"TOP-UP +1: freed Turtle-custom points -> Forever 345 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,holy,21,352,1,"TOP-UP +1: freed Turtle-custom points -> Forever 352 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,holy,22,345,1,"TOP-UP +1: freed Turtle-custom points -> Forever 345 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,holy,23,352,1,"TOP-UP +1: freed Turtle-custom points -> Forever 352 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,holy,24,345,1,"TOP-UP +1: freed Turtle-custom points -> Forever 345 (Discipline, spell)"
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,1,345,2,TB Discipline 166 rank 2 -> Forever 345 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,2,341,5,TB Discipline 168 rank 5 -> Forever 341 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,3,342,4,TB Discipline 170 rank 4 -> Forever 342 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,4,344,2,TB Discipline 172 rank 2 -> Forever 344 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,5,348,1,TB Discipline 174 rank 1 -> Forever 348 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,6,343,3,TB Discipline 175 rank 3 -> Forever 343 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,7,347,3,TB Discipline 176 rank 3 -> Forever 347 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,8,481,5,TB Shadow 202 rank 5 -> Forever 481 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,9,466,2,TB Shadow 203 rank 2 -> Forever 466 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,10,482,2,TB Shadow 204 rank 2 -> Forever 482 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,11,463,5,TB Shadow 205 rank 5 -> Forever 463 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,12,501,1,TB Shadow 209 rank 1 -> Forever 501 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,13,881,2,TB Shadow 211 rank 2 -> Forever 881 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,14,461,5,TB Shadow 212 rank 5 -> Forever 461 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,15,484,1,TB Shadow 214 rank 1 -> Forever 484 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,16,1638,2,TB Shadow 215 rank 2 -> Forever 1638 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,17,462,5,TB Shadow 216 rank 5 -> Forever 462 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),priest,shadow,18,521,1,TB Shadow 217 rank 1 -> Forever 521 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,1,270,5,TB Assassination 130 rank 5 -> Forever 270 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,2,273,3,TB Assassination 131 rank 3 -> Forever 273 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,3,274,2,TB Assassination 132 rank 2 -> Forever 274 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,4,277,3,TB Assassination 133 rank 3 -> Forever 277 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,5,281,1,TB Assassination 134 rank 1 -> Forever 281 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,6,269,5,TB Assassination 136 rank 5 -> Forever 269 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,7,279,2,TB Assassination 137 rank 2 -> Forever 279 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,8,682,3,TB Assassination 138 rank 3 -> Forever 682 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,9,268,3,TB Assassination 139 rank 3 -> Forever 268 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,10,,0,"OVERLAP: TB Assassination 140 shares Forever 279 (capped at 3, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,11,279,1,TB Assassination 140 rank 3 -> Forever 279 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,12,280,1,TB Assassination 141 rank 1 -> Forever 280 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,13,,0,"OVERLAP: TB Assassination 142 shares Forever 280 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,14,382,1,TB Assassination 143 rank 2 -> Forever 382 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,15,283,5,TB Assassination 144 rank 5 -> Forever 283 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,16,,0,"OVERLAP: TB Assassination 145 shares Forever 382 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,17,186,5,TB Combat 110 rank 5 -> Forever 186 (matched by row)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,18,202,3,TB Combat 113 rank 3 -> Forever 202 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,19,181,3,TB Combat 114 rank 3 -> Forever 181 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,20,682,1,"TOP-UP +1: freed Turtle-custom points -> Forever 682 (Assassination, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,21,268,1,"TOP-UP +1: freed Turtle-custom points -> Forever 268 (Assassination, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,22,181,1,"TOP-UP +1: freed Turtle-custom points -> Forever 181 (Combat, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,23,682,1,"TOP-UP +1: freed Turtle-custom points -> Forever 682 (Assassination, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,assassination,24,268,1,"TOP-UP +1: freed Turtle-custom points -> Forever 268 (Assassination, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,1,270,5,TB Assassination 130 rank 5 -> Forever 270 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,2,273,3,TB Assassination 131 rank 3 -> Forever 273 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,3,274,2,TB Assassination 132 rank 2 -> Forever 274 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,4,277,3,TB Assassination 133 rank 3 -> Forever 277 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,5,281,1,TB Assassination 134 rank 1 -> Forever 281 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,6,269,5,TB Assassination 136 rank 5 -> Forever 269 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,7,279,1,TB Assassination 137 rank 1 -> Forever 279 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,8,186,5,TB Combat 110 rank 5 -> Forever 186 (matched by row)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,9,202,3,TB Combat 113 rank 3 -> Forever 202 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,10,181,5,TB Combat 114 rank 5 -> Forever 181 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,11,222,2,TB Combat 116 rank 2 -> Forever 222 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,12,221,5,TB Combat 120 rank 5 -> Forever 221 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,13,223,1,TB Combat 122 rank 1 -> Forever 223 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,14,242,2,TB Combat 123 rank 2 -> Forever 242 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,15,1703,2,TB Combat 124 rank 2 -> Forever 1703 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,16,,0,"OVERLAP: TB Combat 125 shares Forever 1703 (capped at 2, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,17,1122,3,TB Combat 126 rank 3 -> Forever 1122 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,18,205,1,TB Combat 127 rank 1 -> Forever 205 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,19,279,1,"TOP-UP +1: freed Turtle-custom points -> Forever 279 (Assassination, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,combat,20,242,1,"TOP-UP +1: freed Turtle-custom points -> Forever 242 (Combat, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,1,270,5,TB Assassination 130 rank 5 -> Forever 270 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,2,273,3,TB Assassination 131 rank 3 -> Forever 273 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,3,274,2,TB Assassination 132 rank 2 -> Forever 274 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,4,244,5,TB Subtlety 146 rank 5 -> Forever 244 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,5,261,2,TB Subtlety 147 rank 2 -> Forever 261 (matched by position)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,6,,0,"DROP Turtle talent 148 (Subtlety, 3 pts): no Forever counterpart (none)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,7,263,3,TB Subtlety 149 rank 3 -> Forever 263 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,8,247,2,TB Subtlety 150 rank 2 -> Forever 247 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,9,1123,3,TB Subtlety 151 rank 3 -> Forever 1123 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,10,245,3,TB Subtlety 152 rank 3 -> Forever 245 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,11,,0,"DROP Turtle talent 153 (Subtlety, 3 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,12,,0,"OVERLAP: TB Subtlety 154 shares Forever 263 (capped at 3, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,13,681,1,TB Subtlety 155 rank 1 -> Forever 681 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,14,246,2,TB Subtlety 156 rank 2 -> Forever 246 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,15,262,2,TB Subtlety 157 rank 2 -> Forever 262 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,16,265,2,TB Subtlety 159 rank 2 -> Forever 265 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,17,284,1,TB Subtlety 160 rank 1 -> Forever 284 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,18,,0,"OVERLAP: TB Subtlety 161 shares Forever 265 (capped at 2, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,19,,0,"DROP Turtle talent 162 (Subtlety, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,20,1702,2,TB Subtlety 163 rank 2 -> Forever 1702 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,21,1702,2,TB Subtlety 164 rank 2 -> Forever 1702 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,22,381,1,TB Subtlety 165 rank 1 -> Forever 381 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,23,262,1,"TOP-UP +1: freed Turtle-custom points -> Forever 262 (Subtlety, spell)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,24,261,1,"TOP-UP +1: freed Turtle-custom points -> Forever 261 (Subtlety, position)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,25,246,1,"TOP-UP +1: freed Turtle-custom points -> Forever 246 (Subtlety, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,26,1702,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1702 (Subtlety, row-custom)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,27,261,1,"TOP-UP +1: freed Turtle-custom points -> Forever 261 (Subtlety, position)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,28,261,1,"TOP-UP +1: freed Turtle-custom points -> Forever 261 (Subtlety, position)"
-70888 (repack server/data/dbc 2026-11-11),rogue,subtlety,29,,0,SHORT 4 pts: no headroom left in mapped talents
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,1,564,5,TB Elemental 218 rank 5 -> Forever 564 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,2,563,5,TB Elemental 219 rank 5 -> Forever 563 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,3,572,1,TB Elemental 220 rank 1 -> Forever 572 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,4,1640,3,TB Elemental 221 rank 3 -> Forever 1640 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,5,1645,3,TB Elemental 222 rank 3 -> Forever 1645 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,6,574,1,TB Elemental 223 rank 1 -> Forever 574 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,7,575,3,TB Elemental 224 rank 3 -> Forever 575 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,8,562,5,TB Elemental 225 rank 5 -> Forever 562 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,9,567,2,TB Elemental 227 rank 2 -> Forever 567 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,10,561,3,TB Elemental 229 rank 3 -> Forever 561 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,11,1641,2,TB Elemental 230 rank 2 -> Forever 1641 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,12,573,1,TB Elemental 231 rank 1 -> Forever 573 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,13,,0,"OVERLAP: TB Elemental 232 shares Forever 1641 (capped at 2, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,14,721,5,TB Elemental 233 rank 5 -> Forever 721 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,15,,0,"OVERLAP: TB Elemental 234 shares Forever 573 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,16,586,5,TB Restoration 235 rank 5 -> Forever 586 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,17,593,4,TB Restoration 236 rank 4 -> Forever 593 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,18,572,1,"TOP-UP +1: freed Turtle-custom points -> Forever 572 (Elemental, spell)"
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,19,575,1,"TOP-UP +1: freed Turtle-custom points -> Forever 575 (Elemental, spell)"
-70888 (repack server/data/dbc 2026-11-11),shaman,elemental,20,593,1,"TOP-UP +1: freed Turtle-custom points -> Forever 593 (Restoration, spell)"
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,1,564,5,TB Elemental 218 rank 5 -> Forever 564 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,2,563,5,TB Elemental 219 rank 5 -> Forever 563 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,3,1640,3,TB Elemental 221 rank 3 -> Forever 1640 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,4,1645,3,TB Elemental 222 rank 3 -> Forever 1645 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,5,574,1,TB Elemental 223 rank 1 -> Forever 574 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,6,614,5,TB Enhancement 251 rank 5 -> Forever 614 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,7,613,5,TB Enhancement 254 rank 5 -> Forever 613 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,8,607,3,TB Enhancement 255 rank 3 -> Forever 607 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,9,601,3,TB Enhancement 257 rank 3 -> Forever 601 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,10,617,1,TB Enhancement 258 rank 1 -> Forever 617 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,11,602,5,TB Enhancement 260 rank 5 -> Forever 602 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,12,610,2,TB Enhancement 262 rank 2 -> Forever 610 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,13,611,3,TB Enhancement 263 rank 3 -> Forever 611 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,14,901,1,TB Enhancement 264 rank 1 -> Forever 901 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,15,1643,5,TB Enhancement 265 rank 5 -> Forever 1643 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,16,,0,"OVERLAP: TB Enhancement 266 shares Forever 901 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),shaman,enhancement,17,601,1,"TOP-UP +1: freed Turtle-custom points -> Forever 601 (Enhancement, row-custom)"
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,1,564,5,TB Elemental 218 rank 5 -> Forever 564 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,2,572,2,TB Elemental 220 rank 2 -> Forever 572 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,3,1645,3,TB Elemental 222 rank 3 -> Forever 1645 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,4,574,1,TB Elemental 223 rank 1 -> Forever 574 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,5,562,2,TB Elemental 225 rank 2 -> Forever 562 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,6,586,5,TB Restoration 235 rank 5 -> Forever 586 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,7,593,5,TB Restoration 236 rank 5 -> Forever 593 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,8,581,3,TB Restoration 238 rank 3 -> Forever 581 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,9,1648,3,TB Restoration 240 rank 3 -> Forever 1648 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,10,587,2,TB Restoration 241 rank 2 -> Forever 587 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,11,582,1,TB Restoration 242 rank 1 -> Forever 582 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,12,588,5,TB Restoration 244 rank 5 -> Forever 588 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,13,594,3,TB Restoration 245 rank 3 -> Forever 594 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,14,,0,"OVERLAP: TB Restoration 246 shares Forever 1648 (capped at 3, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,15,591,1,TB Restoration 247 rank 1 -> Forever 591 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,16,,0,"OVERLAP: TB Restoration 248 shares Forever 1648 (capped at 3, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,17,592,5,TB Restoration 249 rank 5 -> Forever 592 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,18,590,1,TB Restoration 250 rank 1 -> Forever 590 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,19,562,1,"TOP-UP +1: freed Turtle-custom points -> Forever 562 (Elemental, spell)"
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,20,587,1,"TOP-UP +1: freed Turtle-custom points -> Forever 587 (Restoration, spell)"
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,21,594,1,"TOP-UP +1: freed Turtle-custom points -> Forever 594 (Restoration, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),shaman,restoration,22,562,1,"TOP-UP +1: freed Turtle-custom points -> Forever 562 (Elemental, spell)"
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,1,564,5,TB Elemental 218 rank 5 -> Forever 564 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,2,1640,3,TB Elemental 221 rank 3 -> Forever 1640 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,3,1645,3,TB Elemental 222 rank 3 -> Forever 1645 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,4,574,1,TB Elemental 223 rank 1 -> Forever 574 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,5,575,3,TB Elemental 224 rank 3 -> Forever 575 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,6,614,5,TB Enhancement 251 rank 5 -> Forever 614 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,7,609,2,TB Enhancement 253 rank 2 -> Forever 609 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,8,613,5,TB Enhancement 254 rank 5 -> Forever 613 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,9,607,3,TB Enhancement 255 rank 3 -> Forever 607 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,10,617,1,TB Enhancement 258 rank 1 -> Forever 617 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,11,601,3,TB Enhancement 259 rank 3 -> Forever 601 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,12,602,5,TB Enhancement 260 rank 5 -> Forever 602 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,13,615,2,TB Enhancement 261 rank 2 -> Forever 615 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,14,611,3,TB Enhancement 263 rank 3 -> Forever 611 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,15,901,1,TB Enhancement 264 rank 1 -> Forever 901 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,16,1643,5,TB Enhancement 265 rank 5 -> Forever 1643 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,17,,0,"OVERLAP: TB Enhancement 266 shares Forever 901 (capped at 1, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),shaman,tank,18,575,1,"TOP-UP +1: freed Turtle-custom points -> Forever 575 (Elemental, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,1,1005,5,TB Affliction 337 rank 5 -> Forever 1005 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,2,1003,5,TB Affliction 338 rank 5 -> Forever 1003 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,3,,0,"DROP Turtle talent 340 (Affliction, 3 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,4,1007,2,TB Affliction 341 rank 2 -> Forever 1007 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,5,1004,2,TB Affliction 342 rank 2 -> Forever 1004 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,6,1284,3,TB Affliction 343 rank 3 -> Forever 1284 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,7,1001,2,TB Affliction 344 rank 2 -> Forever 1001 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,8,1081,1,TB Affliction 345 rank 1 -> Forever 1081 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,9,1021,2,TB Affliction 346 rank 2 -> Forever 1021 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,10,1002,2,TB Affliction 347 rank 2 -> Forever 1002 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,11,,0,"DROP Turtle talent 348 (Affliction, 3 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,12,1082,2,TB Affliction 349 rank 2 -> Forever 1082 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,13,1041,1,TB Affliction 350 rank 1 -> Forever 1041 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,14,1082,1,TB Affliction 352 rank 1 -> Forever 1082 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,15,1042,5,TB Affliction 353 rank 5 -> Forever 1042 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,16,1022,1,TB Affliction 354 rank 1 -> Forever 1022 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,17,941,5,TB Destruction 322 rank 5 -> Forever 941 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,18,943,5,TB Destruction 324 rank 5 -> Forever 943 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,19,963,1,TB Destruction 327 rank 1 -> Forever 963 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,20,1001,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1001 (Affliction, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,21,1004,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1004 (Affliction, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,22,1082,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1082 (Affliction, row-custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,23,1001,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1001 (Affliction, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,24,1004,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1004 (Affliction, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,affliction,25,1001,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1001 (Affliction, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,1,1003,5,TB Affliction 338 rank 5 -> Forever 1003 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,2,1007,2,TB Affliction 341 rank 2 -> Forever 1007 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,3,1222,2,TB Demonology 355 rank 2 -> Forever 1222 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,4,1223,5,TB Demonology 356 rank 5 -> Forever 1223 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,5,1224,2,TB Demonology 358 rank 2 -> Forever 1224 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,6,1225,3,TB Demonology 359 rank 3 -> Forever 1225 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,7,1242,3,TB Demonology 360 rank 3 -> Forever 1242 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,8,1226,1,TB Demonology 361 rank 1 -> Forever 1226 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,9,1241,5,TB Demonology 362 rank 5 -> Forever 1241 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,10,,0,"DROP Turtle talent 364 (Demonology, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,11,1227,2,TB Demonology 365 rank 2 -> Forever 1227 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,12,1262,3,TB Demonology 366 rank 3 -> Forever 1262 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,13,,0,"OVERLAP: TB Demonology 367 shares Forever 1262 (capped at 5, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,14,1262,2,TB Demonology 367 rank 3 -> Forever 1262 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,15,1281,1,TB Demonology 368 rank 1 -> Forever 1281 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,16,1283,3,TB Demonology 369 rank 3 -> Forever 1283 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,17,1244,5,TB Demonology 370 rank 5 -> Forever 1244 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,18,,0,"OVERLAP: TB Demonology 371 shares Forever 1244 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,19,1282,1,TB Demonology 372 rank 1 -> Forever 1282 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,20,1242,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1242 (Demonology, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,21,1222,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1222 (Demonology, position-custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,22,1283,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1283 (Demonology, row-custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,23,1242,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1242 (Demonology, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,24,1283,1,"TOP-UP +1: freed Turtle-custom points -> Forever 1283 (Demonology, row-custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,demonology,25,,0,SHORT 1 pts: no headroom left in mapped talents
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,1,1003,5,TB Affliction 338 rank 5 -> Forever 1003 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,2,1007,2,TB Affliction 341 rank 2 -> Forever 1007 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,3,944,5,TB Destruction 321 rank 5 -> Forever 944 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,4,941,5,TB Destruction 322 rank 5 -> Forever 941 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,5,,0,"DROP Turtle talent 323 (Destruction, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,6,943,5,TB Destruction 324 rank 5 -> Forever 943 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,7,982,1,TB Destruction 325 rank 1 -> Forever 982 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,8,985,2,TB Destruction 326 rank 2 -> Forever 985 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,9,963,1,TB Destruction 327 rank 1 -> Forever 963 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,10,981,5,TB Destruction 328 rank 5 -> Forever 981 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,11,986,2,TB Destruction 329 rank 2 -> Forever 986 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,12,964,2,TB Destruction 330 rank 2 -> Forever 964 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,13,,0,"OVERLAP: TB Destruction 332 shares Forever 986 (capped at 2, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,14,961,5,TB Destruction 333 rank 5 -> Forever 961 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,15,967,1,TB Destruction 334 rank 1 -> Forever 967 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,16,966,5,TB Destruction 335 rank 5 -> Forever 966 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,17,968,1,TB Destruction 336 rank 1 -> Forever 968 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,18,982,1,"TOP-UP +1: freed Turtle-custom points -> Forever 982 (Destruction, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,19,982,1,"TOP-UP +1: freed Turtle-custom points -> Forever 982 (Destruction, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,20,982,1,"TOP-UP +1: freed Turtle-custom points -> Forever 982 (Destruction, spell)"
-70888 (repack server/data/dbc 2026-11-11),warlock,destruction,21,982,1,"TOP-UP +1: freed Turtle-custom points -> Forever 982 (Destruction, spell)"
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,1,641,5,TB Arms 57 rank 5 -> Forever 641 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,2,127,2,TB Arms 58 rank 2 -> Forever 127 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,3,126,2,TB Arms 59 rank 2 -> Forever 126 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,4,130,5,TB Arms 60 rank 5 -> Forever 130 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,5,128,3,TB Arms 61 rank 3 -> Forever 128 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,6,131,1,TB Arms 62 rank 1 -> Forever 131 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,7,,0,"OVERLAP: TB Arms 63 shares Forever 131 (capped at 2, 1 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,8,131,1,TB Arms 63 rank 2 -> Forever 131 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,9,121,3,TB Arms 64 rank 3 -> Forever 121 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,10,136,3,TB Arms 65 rank 3 -> Forever 136 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,11,662,2,TB Arms 66 rank 2 -> Forever 662 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,12,132,5,TB Arms 67 rank 5 -> Forever 132 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,13,133,1,TB Arms 68 rank 1 -> Forever 133 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,14,125,3,TB Arms 69 rank 3 -> Forever 125 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,15,134,2,TB Arms 71 rank 2 -> Forever 134 (matched by position)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,16,135,1,TB Arms 73 rank 1 -> Forever 135 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,17,157,5,TB Fury 94 rank 5 -> Forever 157 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,18,159,5,TB Fury 96 rank 5 -> Forever 159 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,19,160,1,TB Fury 98 rank 1 -> Forever 160 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,arms,20,127,1,"TOP-UP +1: freed Turtle-custom points -> Forever 127 (Arms, spell)"
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,1,641,5,TB Arms 57 rank 5 -> Forever 641 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,2,127,2,TB Arms 58 rank 2 -> Forever 127 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,3,130,3,TB Arms 60 rank 3 -> Forever 130 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,4,131,2,TB Arms 63 rank 2 -> Forever 131 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,5,121,3,TB Arms 64 rank 3 -> Forever 121 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,6,662,2,TB Arms 66 rank 2 -> Forever 662 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,7,157,5,TB Fury 94 rank 5 -> Forever 157 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,8,1581,5,TB Fury 95 rank 5 -> Forever 1581 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,9,159,5,TB Fury 96 rank 5 -> Forever 159 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,10,154,4,TB Fury 97 rank 4 -> Forever 154 (matched by row-custom)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,11,160,1,TB Fury 98 rank 1 -> Forever 160 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,12,661,2,TB Fury 99 rank 2 -> Forever 661 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,13,168,3,TB Fury 103 rank 3 -> Forever 168 (matched by position-custom)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,14,165,1,TB Fury 104 rank 1 -> Forever 165 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,15,1542,2,TB Fury 105 rank 2 -> Forever 1542 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,16,156,5,TB Fury 107 rank 5 -> Forever 156 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,fury,17,167,1,TB Fury 109 rank 1 -> Forever 167 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,1,124,3,TB Arms 56 rank 3 -> Forever 124 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,2,641,4,TB Arms 57 rank 4 -> Forever 641 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,3,142,2,TB Protection 74 rank 2 -> Forever 142 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,4,1601,5,TB Protection 75 rank 5 -> Forever 1601 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,5,138,3,TB Protection 76 rank 3 -> Forever 138 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,6,140,5,TB Protection 78 rank 5 -> Forever 140 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,7,153,1,TB Protection 79 rank 1 -> Forever 153 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,8,143,2,TB Protection 81 rank 2 -> Forever 143 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,9,147,3,TB Protection 82 rank 3 -> Forever 147 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,10,149,2,TB Protection 83 rank 2 -> Forever 149 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,11,144,5,TB Protection 85 rank 5 -> Forever 144 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,12,702,5,TB Protection 86 rank 5 -> Forever 702 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,13,148,1,TB Protection 87 rank 1 -> Forever 148 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,14,,0,"OVERLAP: TB Protection 88 shares Forever 149 (capped at 2, 2 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,15,,0,"DROP Turtle talent 89 (Protection, 2 pts): no Forever counterpart (custom)"
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,16,150,2,TB Protection 90 rank 2 -> Forever 150 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,17,,0,"OVERLAP: TB Protection 91 shares Forever 702 (capped at 5, 3 pts freed)"
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,18,152,1,TB Protection 92 rank 1 -> Forever 152 (matched by spell)
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,19,641,1,"TOP-UP +1: freed Turtle-custom points -> Forever 641 (Arms, spell)"
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,20,138,1,"TOP-UP +1: freed Turtle-custom points -> Forever 138 (Protection, spell)"
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,21,138,1,"TOP-UP +1: freed Turtle-custom points -> Forever 138 (Protection, spell)"
-70888 (repack server/data/dbc 2026-11-11),warrior,protection,22,,0,SHORT 4 pts: no headroom left in mapped talents
+client_build,class,spec,order,talent_id,rank,name,why
+70959 trait tree,warrior,arms,1,127,3,Improved Rend,aotc 60: 100.0% (usual 3/3)
+70959 trait tree,warrior,arms,2,130,3,Deflection,aotc 60: 72.2% (usual 3/5)
+70959 trait tree,warrior,arms,3,131,2,Improved Overpower,aotc 60: 99.0% (usual 2/2)
+70959 trait tree,warrior,arms,4,641,3,Improved Tactical Mastery,aotc 60: 97.6% (usual 3/3)
+70959 trait tree,warrior,arms,5,121,3,Deep Wounds,aotc 60: 100.0% (usual 3/3)
+70959 trait tree,warrior,arms,6,137,1,Anger Management,aotc 60: 95.3% (usual 1/1)
+70959 trait tree,warrior,arms,7,136,3,Two-Handed Weapon Specialization,aotc 60: 98.9% (usual 3/3)
+70959 trait tree,warrior,arms,8,662,2,Impale,aotc 60: 99.3% (usual 2/2)
+70959 trait tree,warrior,arms,9,133,1,Sweeping Strikes,aotc 60: 100.0% (usual 1/1)
+70959 trait tree,warrior,arms,10,105944,5,Weaponmaster,aotc 60: 100.0% (usual 5/5); trait node id
+70959 trait tree,warrior,arms,11,110524,2,Bloodthrill,aotc 60: 96.5% (usual 2/2); trait node id
+70959 trait tree,warrior,arms,12,105949,1,Spearing Strike,aotc 60: 78.1% (usual 1/1); trait node id
+70959 trait tree,warrior,arms,13,168,2,Improved Slam,aotc 60: 75.5% (usual 2/2)
+70959 trait tree,warrior,arms,14,135,1,Mortal Strike,aotc 60: 98.8% (usual 1/1)
+70959 trait tree,warrior,arms,15,157,5,Cruelty,aotc 60: 99.8% (usual 5/5)
+70959 trait tree,warrior,arms,16,159,5,Unbridled Wrath,aotc 60: 46.6% (usual 5/5)
+70959 trait tree,warrior,arms,17,155,5,Enrage,aotc 60: 95.0% (usual 5/5)
+70959 trait tree,warrior,arms,18,160,1,Piercing Howl,aotc 60: 51.6% (usual 1/1)
+70959 trait tree,warrior,arms,19,1542,2,Improved Execute,aotc 60: 49.4% (usual 2/2)
+70959 trait tree,warrior,arms,20,113636,1,Reckless Swings,aotc 60: 42.6% (usual 1/1); trait node id
+70959 trait tree,warrior,fury,1,157,5,Cruelty,aotc 60: 100.0% (usual 5/5)
+70959 trait tree,warrior,fury,2,159,5,Unbridled Wrath,aotc 60: 97.4% (usual 5/5)
+70959 trait tree,warrior,fury,3,155,5,Enrage,aotc 60: 96.5% (usual 5/5)
+70959 trait tree,warrior,fury,4,105953,3,Furious Precision,aotc 60: 95.9% (usual 3/3); trait node id
+70959 trait tree,warrior,fury,5,113636,1,Reckless Swings,aotc 60: 95.3% (usual 1/1); trait node id
+70959 trait tree,warrior,fury,6,1581,5,Dual Wield Specialization,aotc 60: 96.0% (usual 5/5)
+70959 trait tree,warrior,fury,7,165,1,Death Wish,aotc 60: 100.0% (usual 1/1)
+70959 trait tree,warrior,fury,8,156,3,Flurry,aotc 60: 100.0% (usual 3/3)
+70959 trait tree,warrior,fury,9,105977,2,Improved Whirlwind,aotc 60: 96.7% (usual 2/2); trait node id
+70959 trait tree,warrior,fury,10,1542,2,Improved Execute,aotc 60: 75.2% (usual 2/2)
+70959 trait tree,warrior,fury,11,1541,1,Improved Berserker Rage,aotc 60: 72.2% (usual 2/2)
+70959 trait tree,warrior,fury,12,167,1,Bloodthirst,aotc 60: 99.7% (usual 1/1)
+70959 trait tree,warrior,fury,13,124,3,Improved Heroic Strike,aotc 60: 73.1% (usual 3/3)
+70959 trait tree,warrior,fury,14,127,3,Improved Rend,aotc 60: 83.7% (usual 3/3)
+70959 trait tree,warrior,fury,15,641,3,Improved Tactical Mastery,aotc 60: 95.6% (usual 3/3)
+70959 trait tree,warrior,fury,16,131,2,Improved Overpower,aotc 60: 71.0% (usual 2/2)
+70959 trait tree,warrior,fury,17,137,1,Anger Management,aotc 60: 90.6% (usual 1/1)
+70959 trait tree,warrior,fury,18,121,3,Deep Wounds,aotc 60: 81.7% (usual 3/3)
+70959 trait tree,warrior,fury,19,662,2,Impale,aotc 60: 72.4% (usual 2/2)
+70959 trait tree,warrior,protection,1,1601,5,Shield Specialization,aotc 60: 100.0% (usual 5/5)
+70959 trait tree,warrior,protection,2,147,3,Improved Revenge,aotc 60: 99.8% (usual 3/3)
+70959 trait tree,warrior,protection,3,128,3,Improved Thunder Clap,aotc 60: 76.0% (usual 3/3)
+70959 trait tree,warrior,protection,4,105971,2,Master of Defense,aotc 60: 99.8% (usual 2/2); trait node id
+70959 trait tree,warrior,protection,5,144,3,Defiance,aotc 60: 95.0% (usual 3/3)
+70959 trait tree,warrior,protection,6,153,1,Last Stand,aotc 60: 98.3% (usual 1/1)
+70959 trait tree,warrior,protection,7,105966,1,Vanguard,aotc 60: 99.1% (usual 1/1); trait node id
+70959 trait tree,warrior,protection,8,138,2,Anticipation,aotc 60: 60.5% (usual 5/5)
+70959 trait tree,warrior,protection,9,152,1,Concussion Blow,aotc 60: 100.0% (usual 1/1)
+70959 trait tree,warrior,protection,10,105961,3,Focused Rage,aotc 60: 98.7% (usual 3/3); trait node id
+70959 trait tree,warrior,protection,11,150,2,Improved Shield Wall,aotc 60: 89.9% (usual 2/2)
+70959 trait tree,warrior,protection,12,702,5,Bastion,aotc 60: 99.9% (usual 5/5)
+70959 trait tree,warrior,protection,13,148,1,Shield Slam,aotc 60: 100.0% (usual 1/1)
+70959 trait tree,warrior,protection,14,157,5,Cruelty,aotc 60: 97.2% (usual 5/5)
+70959 trait tree,warrior,protection,15,159,5,Unbridled Wrath,aotc 60: 65.6% (usual 5/5)
+70959 trait tree,warrior,protection,16,155,5,Enrage,aotc 60: 82.6% (usual 5/5)
+70959 trait tree,warrior,protection,17,130,4,Deflection,aotc 60: 81.4% (usual 5/5)
+70959 trait tree,paladin,holy,1,1432,5,Spiritual Focus,aotc 60: 97.6% (usual 5/5)
+70959 trait tree,paladin,holy,2,1444,3,Healing Light,aotc 60: 98.6% (usual 3/3)
+70959 trait tree,paladin,holy,3,110871,2,Reverence,aotc 60: 99.9% (usual 2/2); trait node id
+70959 trait tree,paladin,holy,4,1433,1,Divine Favor,aotc 60: 98.7% (usual 1/1)
+70959 trait tree,paladin,holy,5,1461,5,Illumination,aotc 60: 98.8% (usual 5/5)
+70959 trait tree,paladin,holy,6,105327,1,Purifying Power,aotc 60: 78.5% (usual 2/2); trait node id
+70959 trait tree,paladin,holy,7,105324,2,Divine Precision,aotc 60: 85.0% (usual 2/2); trait node id
+70959 trait tree,paladin,holy,8,110873,1,Infusion of Light,aotc 60: 97.9% (usual 2/2); trait node id
+70959 trait tree,paladin,holy,9,105330,1,Oath of Light,aotc 60: 99.2% (usual 1/1); trait node id
+70959 trait tree,paladin,holy,10,105323,1,Holy Shock,aotc 60: 99.9% (usual 1/1); trait node id
+70959 trait tree,paladin,holy,11,113631,2,Boundless Light,aotc 60: 97.1% (usual 2/2); trait node id
+70959 trait tree,paladin,holy,12,110873,1,Infusion of Light,aotc 60: 97.9% (usual 2/2); trait node id
+70959 trait tree,paladin,holy,13,1627,5,Holy Power,aotc 60: 97.9% (usual 5/5)
+70959 trait tree,paladin,holy,14,105320,1,Light's Vigil,aotc 60: 96.7% (usual 1/1); trait node id
+70959 trait tree,paladin,holy,15,1449,5,Divine Intellect,aotc 60: 97.9% (usual 5/5)
+70959 trait tree,paladin,holy,16,1407,5,Benediction,aotc 60: 98.3% (usual 5/5)
+70959 trait tree,paladin,holy,17,1411,3,Conviction,aotc 60: 95.1% (usual 3/3)
+70959 trait tree,paladin,holy,18,105701,3,Sanctified Judgement,aotc 60: 60.2% (usual 3/3); trait node id
+70959 trait tree,paladin,holy,19,1634,2,Pursuit of Justice,aotc 60: 84.4% (usual 2/2)
+70959 trait tree,paladin,holy,20,105632,2,Sacred Duty,aotc 60: 45.3% (usual 2/2); trait node id
+70959 trait tree,paladin,protection,1,1421,5,Redoubt,aotc 60: 99.8% (usual 5/5)
+70959 trait tree,paladin,protection,2,1630,3,Precision,aotc 60: 99.5% (usual 3/3)
+70959 trait tree,paladin,protection,3,105632,2,Sacred Duty,aotc 60: 92.9% (usual 2/2); trait node id
+70959 trait tree,paladin,protection,4,1424,2,Shield Specialization,aotc 60: 99.8% (usual 2/2)
+70959 trait tree,paladin,protection,5,105625,1,Templar's Bulwark,aotc 60: 99.8% (usual 1/1); trait node id
+70959 trait tree,paladin,protection,6,1423,3,Toughness,aotc 60: 89.2% (usual 3/5)
+70959 trait tree,paladin,protection,7,110878,1,Swift Judgement,aotc 60: 97.7% (usual 1/1); trait node id
+70959 trait tree,paladin,protection,8,1501,3,Improved Righteous Fury,aotc 60: 99.7% (usual 3/3)
+70959 trait tree,paladin,protection,9,1629,5,Anticipation,aotc 60: 85.5% (usual 5/5)
+70959 trait tree,paladin,protection,10,1430,1,Holy Shield,aotc 60: 99.9% (usual 1/1)
+70959 trait tree,paladin,protection,11,1426,5,Reckoning,aotc 60: 98.9% (usual 5/5)
+70959 trait tree,paladin,protection,12,110879,3,Iron Creed,aotc 60: 99.5% (usual 3/3); trait node id
+70959 trait tree,paladin,protection,13,110875,1,Shieldsworn,aotc 60: 99.2% (usual 1/1); trait node id
+70959 trait tree,paladin,protection,14,1403,5,Deflection,aotc 60: 73.2% (usual 5/5)
+70959 trait tree,paladin,protection,15,1631,2,Improved Judgement,aotc 60: 93.1% (usual 2/2)
+70959 trait tree,paladin,protection,16,1411,3,Conviction,aotc 60: 81.8% (usual 3/3)
+70959 trait tree,paladin,protection,17,105701,3,Sanctified Judgement,aotc 60: 81.0% (usual 3/3); trait node id
+70959 trait tree,paladin,protection,18,1634,2,Pursuit of Justice,aotc 60: 86.4% (usual 2/2)
+70959 trait tree,paladin,protection,19,105700,1,Sacred Arbiter,aotc 60: 75.4% (usual 1/1); trait node id
+70959 trait tree,paladin,retribution,1,1407,5,Benediction,aotc 60: 90.3% (usual 5/5)
+70959 trait tree,paladin,retribution,2,1631,2,Improved Judgement,aotc 60: 99.0% (usual 2/2)
+70959 trait tree,paladin,retribution,3,1411,3,Conviction,aotc 60: 99.9% (usual 3/3)
+70959 trait tree,paladin,retribution,4,105701,3,Sanctified Judgement,aotc 60: 97.3% (usual 3/3); trait node id
+70959 trait tree,paladin,retribution,5,1634,2,Pursuit of Justice,aotc 60: 99.4% (usual 2/2)
+70959 trait tree,paladin,retribution,6,1481,1,Seal of Command,aotc 60: 100.0% (usual 1/1)
+70959 trait tree,paladin,retribution,7,1410,3,Two-Handed Weapon Specialization,aotc 60: 99.0% (usual 3/3)
+70959 trait tree,paladin,retribution,8,105700,1,Sacred Arbiter,aotc 60: 100.0% (usual 1/1); trait node id
+70959 trait tree,paladin,retribution,9,1402,3,Vengeance,aotc 60: 99.9% (usual 3/3)
+70959 trait tree,paladin,retribution,10,1441,1,Repentance,aotc 60: 97.8% (usual 1/1)
+70959 trait tree,paladin,retribution,11,1633,1,Vindication,aotc 60: 30.1% (usual 1/3)
+70959 trait tree,paladin,retribution,12,110882,5,Champion of the Light,aotc 60: 99.8% (usual 5/5); trait node id
+70959 trait tree,paladin,retribution,13,105692,1,Unsealed Wrath,aotc 60: 92.7% (usual 1/1); trait node id
+70959 trait tree,paladin,retribution,14,1450,5,Divine Strength,aotc 60: 95.8% (usual 5/5)
+70959 trait tree,paladin,retribution,15,1463,5,Improved Seals,aotc 60: 95.9% (usual 5/5)
+70959 trait tree,paladin,retribution,16,105704,2,Holy Conduit,aotc 60: 82.6% (usual 2/2); trait node id
+70959 trait tree,paladin,retribution,17,1449,5,Divine Intellect,aotc 60: 89.5% (usual 5/5)
+70959 trait tree,paladin,retribution,18,1630,3,Precision,aotc 60: 87.2% (usual 3/3)
+70959 trait tree,hunter,beastmastery,1,1382,5,Deadly Aspects,aotc 60: 98.2% (usual 5/5)
+70959 trait tree,hunter,beastmastery,2,104975,2,Focused Fire,aotc 60: 98.6% (usual 2/2); trait node id
+70959 trait tree,hunter,beastmastery,3,1389,1,Endurance Training,aotc 60: 98.1% (usual 1/5)
+70959 trait tree,hunter,beastmastery,4,1625,2,Improved Revive Pet,aotc 60: 59.2% (usual 2/2)
+70959 trait tree,hunter,beastmastery,5,1396,5,Unleashed Fury,aotc 60: 99.9% (usual 5/5)
+70959 trait tree,hunter,beastmastery,6,1391,1,Bestial Swiftness,aotc 60: 100.0% (usual 1/1)
+70959 trait tree,hunter,beastmastery,7,104966,1,Summon Hawk,aotc 60: 93.9% (usual 1/1); trait node id
+70959 trait tree,hunter,beastmastery,8,1393,5,Ferocity,aotc 60: 100.0% (usual 5/5)
+70959 trait tree,hunter,beastmastery,9,1387,1,Intimidation,aotc 60: 99.7% (usual 1/1)
+70959 trait tree,hunter,beastmastery,10,1390,2,Bestial Discipline,aotc 60: 97.0% (usual 2/2)
+70959 trait tree,hunter,beastmastery,11,1397,5,Frenzy,aotc 60: 99.8% (usual 5/5)
+70959 trait tree,hunter,beastmastery,12,1386,1,Bestial Wrath,aotc 60: 99.1% (usual 1/1)
+70959 trait tree,hunter,beastmastery,13,1344,5,Lethal Attacks,aotc 60: 99.0% (usual 5/5)
+70959 trait tree,hunter,beastmastery,14,105008,1,Careful Aim,aotc 60: 96.7% (usual 5/5); trait node id
+70959 trait tree,hunter,beastmastery,15,110870,3,Improved Stings,aotc 60: 53.9% (usual 3/3); trait node id
+70959 trait tree,hunter,beastmastery,16,105008,4,Careful Aim,aotc 60: 96.7% (usual 5/5); trait node id
+70959 trait tree,hunter,beastmastery,17,105005,2,Rapid Killing,aotc 60: 75.0% (usual 2/2); trait node id
+70959 trait tree,hunter,beastmastery,18,105004,1,Trueshot Aura,aotc 60: 81.5% (usual 1/1); trait node id
+70959 trait tree,hunter,beastmastery,19,1349,4,Mortal Shots,aotc 60: 74.5% (usual 4/5)
+70959 trait tree,hunter,marksmanship,1,1344,5,Lethal Attacks,aotc 60: 99.5% (usual 5/5)
+70959 trait tree,hunter,marksmanship,2,1352,3,Hawk Eye,aotc 60: 47.4% (usual 3/3)
+70959 trait tree,hunter,marksmanship,3,105008,5,Careful Aim,aotc 60: 99.9% (usual 5/5); trait node id
+70959 trait tree,hunter,marksmanship,4,105005,2,Rapid Killing,aotc 60: 93.3% (usual 2/2); trait node id
+70959 trait tree,hunter,marksmanship,5,110870,3,Improved Stings,aotc 60: 68.0% (usual 3/3); trait node id
+70959 trait tree,hunter,marksmanship,6,1342,5,Efficiency,aotc 60: 69.8% (usual 5/5)
+70959 trait tree,hunter,marksmanship,7,105004,1,Trueshot Aura,aotc 60: 99.6% (usual 1/1); trait node id
+70959 trait tree,hunter,marksmanship,8,1349,5,Mortal Shots,aotc 60: 99.1% (usual 5/5)
+70959 trait tree,hunter,marksmanship,9,105007,1,Lone Wolf,aotc 60: 86.5% (usual 1/1); trait node id
+70959 trait tree,hunter,marksmanship,10,1347,3,Barrage,aotc 60: 95.2% (usual 3/3)
+70959 trait tree,hunter,marksmanship,11,1362,5,Ranged Weapon Specialization,aotc 60: 81.8% (usual 5/5)
+70959 trait tree,hunter,marksmanship,12,104997,1,Sniper Shot,aotc 60: 76.7% (usual 1/1); trait node id
+70959 trait tree,hunter,marksmanship,13,104999,2,Rapid Recuperation,aotc 60: 88.1% (usual 2/2); trait node id
+70959 trait tree,hunter,marksmanship,14,1382,5,Deadly Aspects,aotc 60: 72.1% (usual 5/5)
+70959 trait tree,hunter,marksmanship,15,1623,5,Improved Tracking,aotc 60: 83.9% (usual 5/5)
+70959 trait tree,hunter,survival,1,1623,5,Improved Tracking,aotc 60: 92.0% (usual 5/5)
+70959 trait tree,hunter,survival,2,1621,2,Savage Strikes,aotc 60: 93.5% (usual 2/2)
+70959 trait tree,hunter,survival,3,1622,3,Survivalist,aotc 60: 64.0% (usual 3/5)
+70959 trait tree,hunter,survival,4,1310,3,Surefooted,aotc 60: 99.6% (usual 3/3)
+70959 trait tree,hunter,survival,5,1306,2,Clever Traps,aotc 60: 97.0% (usual 2/2)
+70959 trait tree,hunter,survival,6,110861,5,Predator's Edge,aotc 60: 93.2% (usual 5/5); trait node id
+70959 trait tree,hunter,survival,7,104981,1,Strider Kick,aotc 60: 98.6% (usual 1/1); trait node id
+70959 trait tree,hunter,survival,8,104983,2,Resourcefulness,aotc 60: 93.1% (usual 2/2); trait node id
+70959 trait tree,hunter,survival,9,104985,2,Expose Prey,aotc 60: 91.6% (usual 2/2); trait node id
+70959 trait tree,hunter,survival,10,110860,2,Survivalist's Discipline,aotc 60: 67.4% (usual 2/2); trait node id
+70959 trait tree,hunter,survival,11,110859,4,Lightning Reflexes,aotc 60: 67.8% (usual 5/5); trait node id
+70959 trait tree,hunter,survival,12,1382,5,Deadly Aspects,aotc 60: 62.0% (usual 5/5)
+70959 trait tree,hunter,survival,13,1344,5,Lethal Attacks,aotc 60: 95.4% (usual 5/5)
+70959 trait tree,hunter,survival,14,105008,5,Careful Aim,aotc 60: 76.6% (usual 5/5); trait node id
+70959 trait tree,hunter,survival,15,110870,3,Improved Stings,aotc 60: 31.3% (usual 3/3); trait node id
+70959 trait tree,hunter,survival,16,105005,2,Rapid Killing,aotc 60: 20.4% (usual 2/2); trait node id
+70959 trait tree,rogue,assassination,1,270,5,Malice,aotc 60: 100.0%
+70959 trait tree,rogue,assassination,2,273,3,Ruthlessness,aotc 60: 98.7%
+70959 trait tree,rogue,assassination,3,277,3,Improved Slice and Dice,aotc 60: 92.8%
+70959 trait tree,rogue,assassination,4,269,2,Lethality,aotc 60: 99.3%
+70959 trait tree,rogue,assassination,5,382,2,Vigor,aotc 60: 89.7%
+70959 trait tree,rogue,assassination,6,276,3,Coup de Grace,aotc 60: 90.9%
+70959 trait tree,rogue,assassination,7,105718,1,Blood Splatter,aotc 60: 67.0%
+70959 trait tree,rogue,assassination,8,280,1,Cold Blood,aotc 60: 91.7%
+70959 trait tree,rogue,assassination,9,268,5,Improved Poisons,aotc 60: 85.8%
+70959 trait tree,rogue,assassination,10,105712,1,Venom,aotc 60: 99.1%
+70959 trait tree,rogue,assassination,11,682,5,Vile Poisons,aotc 60: 77.9%
+70959 trait tree,rogue,assassination,12,283,3,Seal Fate,aotc 60: 98.7%
+70959 trait tree,rogue,assassination,13,281,5,Relentless Strikes,aotc 60: 98.0%
+70959 trait tree,rogue,assassination,14,105709,1,Mutilate,aotc 60: 94.3%
+70959 trait tree,rogue,assassination,15,261,1,Opportunity,aotc 60: 77.5%
+70959 trait tree,rogue,assassination,16,186,2,Lightning Reflexes,aotc 60: 61.1%
+70959 trait tree,rogue,assassination,17,105719,3,Puncturing Wounds,aotc 60: 85.4%
+70959 trait tree,rogue,assassination,18,181,3,Precision,aotc 60: 86.3%
+70959 trait tree,rogue,assassination,19,204,2,Endurance,aotc 60: 66.8%
+70959 trait tree,rogue,combat,1,201,2,Efficient Strikes,aotc 60: 99.7%
+70959 trait tree,rogue,combat,2,276,3,Coup de Grace,aotc 60: 98.6%
+70959 trait tree,rogue,combat,3,181,3,Precision,aotc 60: 99.9%
+70959 trait tree,rogue,combat,4,187,3,Deflection,aotc 60: 86.2%
+70959 trait tree,rogue,combat,5,204,2,Endurance,aotc 60: 97.1%
+70959 trait tree,rogue,combat,6,105759,2,Composure,aotc 60: 79.1%
+70959 trait tree,rogue,combat,7,108100,1,Flawless Execution,aotc 60: 97.5%
+70959 trait tree,rogue,combat,8,1122,3,Aggression,aotc 60: 99.5%
+70959 trait tree,rogue,combat,9,1703,2,Weapon Expertise,aotc 60: 97.5%
+70959 trait tree,rogue,combat,10,223,1,Blade Flurry,aotc 60: 99.7%
+70959 trait tree,rogue,combat,11,221,2,Dual Wield Specialization,aotc 60: 98.2%
+70959 trait tree,rogue,combat,12,242,5,Hack and Slash,aotc 60: 99.1%
+70959 trait tree,rogue,combat,13,105740,5,Flash of Steel,aotc 60: 98.2%
+70959 trait tree,rogue,combat,14,205,1,Adrenaline Rush,aotc 60: 95.4%
+70959 trait tree,rogue,combat,15,270,5,Malice,aotc 60: 97.9%
+70959 trait tree,rogue,combat,16,277,3,Improved Slice and Dice,aotc 60: 94.2%
+70959 trait tree,rogue,combat,17,273,3,Ruthlessness,aotc 60: 88.0%
+70959 trait tree,rogue,combat,18,269,2,Lethality,aotc 60: 94.0%
+70959 trait tree,rogue,combat,19,382,2,Vigor,aotc 60: 80.1%
+70959 trait tree,rogue,combat,20,280,1,Cold Blood,aotc 60: 70.4%
+70959 trait tree,rogue,subtlety,1,261,5,Opportunity,aotc 60: 92.3%
+70959 trait tree,rogue,subtlety,2,241,3,Master of Deception,aotc 60: 81.0%
+70959 trait tree,rogue,subtlety,3,244,3,Camouflage,aotc 60: 96.1%
+70959 trait tree,rogue,subtlety,4,1123,3,Serrated Blades,aotc 60: 92.3%
+70959 trait tree,rogue,subtlety,5,265,2,Dirty Deeds,aotc 60: 96.2%
+70959 trait tree,rogue,subtlety,6,303,1,Ghostly Strike,aotc 60: 91.5%
+70959 trait tree,rogue,subtlety,7,381,1,Premeditation,aotc 60: 97.2%
+70959 trait tree,rogue,subtlety,8,245,3,Initiative,aotc 60: 96.1%
+70959 trait tree,rogue,subtlety,9,681,1,Hemorrhage,aotc 60: 91.4%
+70959 trait tree,rogue,subtlety,10,284,1,Preparation,aotc 60: 99.7%
+70959 trait tree,rogue,subtlety,11,201,2,Efficient Strikes,aotc 60: 92.4%
+70959 trait tree,rogue,subtlety,12,247,2,Elusiveness,aotc 60: 74.9%
+70959 trait tree,rogue,subtlety,13,105757,2,Dirty Tricks,aotc 60: 76.2%
+70959 trait tree,rogue,subtlety,14,276,3,Coup de Grace,aotc 60: 95.4%
+70959 trait tree,rogue,subtlety,15,270,5,Malice,aotc 60: 93.6%
+70959 trait tree,rogue,subtlety,16,110867,1,Quick Getaway,aotc 60: 70.8%
+70959 trait tree,rogue,subtlety,17,222,2,Improved Sprint,aotc 60: 61.2%
+70959 trait tree,rogue,subtlety,18,273,3,Ruthlessness,aotc 60: 60.4%
+70959 trait tree,rogue,subtlety,19,203,3,Improved Gouge,aotc 60: 69.0%
+70959 trait tree,rogue,subtlety,20,105718,1,Blood Splatter,aotc 60: 66.3%
+70959 trait tree,rogue,subtlety,21,269,2,Lethality,aotc 60: 70.5%
+70959 trait tree,rogue,subtlety,22,382,2,Vigor,aotc 60: 67.9%
+70959 trait tree,priest,discipline,1,105849,5,Twin Disciplines,aotc 60: 96.0%
+70959 trait tree,priest,discipline,2,1201,5,Mental Strength,aotc 60: 95.9%
+70959 trait tree,priest,discipline,3,347,3,Meditation,aotc 60: 99.7%
+70959 trait tree,priest,discipline,4,343,3,Improved Power Word: Shield,aotc 60: 99.6%
+70959 trait tree,priest,discipline,5,348,1,Inner Focus,aotc 60: 96.8%
+70959 trait tree,priest,discipline,6,105839,1,Soul Warding,aotc 60: 99.4%
+70959 trait tree,priest,discipline,7,406,3,Improved Renew,aotc 60: 77.6%
+70959 trait tree,priest,discipline,8,341,3,Mental Agility,aotc 60: 90.0%
+70959 trait tree,priest,discipline,9,105834,1,Penance,aotc 60: 99.8%
+70959 trait tree,priest,discipline,10,105835,5,Renewed Hope,aotc 60: 96.8%
+70959 trait tree,priest,discipline,11,105840,3,Divine Aegis,aotc 60: 92.9%
+70959 trait tree,priest,discipline,12,110855,5,Holy Specialization,aotc 60: 90.4%
+70959 trait tree,priest,discipline,13,322,1,Power Infusion,aotc 60: 90.3%
+70959 trait tree,priest,discipline,14,1181,5,Divine Fury,aotc 60: 87.0%
+70959 trait tree,priest,discipline,15,361,3,Inspiration,aotc 60: 86.1%
+70959 trait tree,priest,discipline,16,442,1,Holy Nova,aotc 60: 49.9% (fills 31/20)
+70959 trait tree,priest,discipline,17,408,3,Improved Healing,aotc 60: 74.3%
+70959 trait tree,priest,holy,1,406,3,Improved Renew,aotc 60: 88.7%
+70959 trait tree,priest,holy,2,110855,5,Holy Specialization,aotc 60: 95.2%
+70959 trait tree,priest,holy,3,1181,5,Divine Fury,aotc 60: 96.9%
+70959 trait tree,priest,holy,4,442,1,Holy Nova,aotc 60: 73.9%
+70959 trait tree,priest,holy,5,361,3,Inspiration,aotc 60: 96.5%
+70959 trait tree,priest,holy,6,408,3,Improved Healing,aotc 60: 99.5%
+70959 trait tree,priest,holy,7,105856,1,Holy Binding,aotc 60: 65.5%
+70959 trait tree,priest,holy,8,402,5,Spiritual Guidance,aotc 60: 99.7%
+70959 trait tree,priest,holy,9,105849,5,Twin Disciplines,aotc 60: 99.6%
+70959 trait tree,priest,holy,10,404,3,Spiritual Healing,aotc 60: 97.8%
+70959 trait tree,priest,holy,11,1561,1,Spirit of Redemption,aotc 60: 82.4%
+70959 trait tree,priest,holy,12,105855,2,Litany of Light,aotc 60: 94.8%
+70959 trait tree,priest,holy,13,105851,1,Prayer of Mending,aotc 60: 79.4%
+70959 trait tree,priest,holy,14,1201,5,Mental Strength,aotc 60: 97.8%
+70959 trait tree,priest,holy,15,347,3,Meditation,aotc 60: 99.4%
+70959 trait tree,priest,holy,16,348,1,Inner Focus,aotc 60: 91.8%
+70959 trait tree,priest,holy,17,343,3,Improved Power Word: Shield,aotc 60: 63.4%
+70959 trait tree,priest,holy,18,341,1,Mental Agility,aotc 60: 45.2% (fills 18/33)
+70959 trait tree,priest,shadow,1,465,5,Spirit Tap,aotc 60: 78.8%
+70959 trait tree,priest,shadow,2,482,2,Improved Shadow Word: Pain,aotc 60: 98.1%
+70959 trait tree,priest,shadow,3,463,5,Shadow Focus,aotc 60: 96.4%
+70959 trait tree,priest,shadow,4,501,1,Mind Flay,aotc 60: 100.0%
+70959 trait tree,priest,shadow,5,105825,2,Improved Mind Flay,aotc 60: 98.6%
+70959 trait tree,priest,shadow,6,881,2,Shadow Reach,aotc 60: 88.9%
+70959 trait tree,priest,shadow,7,481,3,Improved Mind Blast,aotc 60: 67.2%
+70959 trait tree,priest,shadow,8,484,1,Vampiric Embrace,aotc 60: 100.0%
+70959 trait tree,priest,shadow,9,461,3,Shadow Weaving,aotc 60: 99.6%
+70959 trait tree,priest,shadow,10,105819,2,Devouring Contagion,aotc 60: 98.9%
+70959 trait tree,priest,shadow,11,105823,5,Dark Inspiration,aotc 60: 74.4%
+70959 trait tree,priest,shadow,12,462,5,Darkness,aotc 60: 99.8%
+70959 trait tree,priest,shadow,13,521,1,Shadowform,aotc 60: 99.9%
+70959 trait tree,priest,shadow,14,541,1,Silence,aotc 60: 76.9%
+70959 trait tree,priest,shadow,15,105849,5,Twin Disciplines,aotc 60: 98.6%
+70959 trait tree,priest,shadow,16,1201,5,Mental Strength,aotc 60: 85.9%
+70959 trait tree,priest,shadow,17,347,3,Meditation,aotc 60: 87.5%
+70959 trait tree,mage,arcane,1,80,5,Improved Channeling,aotc 60: 99.2%
+70959 trait tree,mage,arcane,2,105809,2,Missile Barrage,aotc 60: 99.8%
+70959 trait tree,mage,arcane,3,75,5,Arcane Concentration,aotc 60: 99.8%
+70959 trait tree,mage,arcane,4,105806,1,Arcane Blast,aotc 60: 99.8%
+70959 trait tree,mage,arcane,5,74,2,Arcane Subtlety,aotc 60: 97%
+70959 trait tree,mage,arcane,6,113627,1,Arcane Wrath,aotc 60: 99.5%
+70959 trait tree,mage,arcane,7,1142,3,Arcane Meditation,aotc 60: 99%
+70959 trait tree,mage,arcane,8,81,3,Arcane Impact,aotc 60: 97%
+70959 trait tree,mage,arcane,9,77,5,Arcane Mind,aotc 60: 100%
+70959 trait tree,mage,arcane,10,86,1,Presence of Mind,aotc 60: 99.5%
+70959 trait tree,mage,arcane,11,1649,3,Precision,aotc 60: 98.1%
+70959 trait tree,mage,arcane,12,421,3,Arcane Instability,aotc 60: 99.7%
+70959 trait tree,mage,arcane,13,87,1,Arcane Power,aotc 60: 98.7%
+70959 trait tree,mage,arcane,14,1141,5,Incineration,aotc 60: 91.8%
+70959 trait tree,mage,arcane,15,26,2,Accelerant,aotc 60: 87.2%
+70959 trait tree,mage,arcane,16,34,5,Ignite,aotc 60: 65.5%
+70959 trait tree,mage,arcane,17,27,2,Improved Fire Blast,aotc 60: 74.5%
+70959 trait tree,mage,arcane,18,29,1,Pyroblast,aotc 60: 63.8%
+70959 trait tree,mage,arcane,19,105786,1,Heating Up,aotc 60: 59.8%
+70959 trait tree,mage,fire,1,26,5,Accelerant,aotc 60: 90.7%
+70959 trait tree,mage,fire,2,1141,5,Incineration,aotc 60: 88.9%
+70959 trait tree,mage,fire,3,34,5,Ignite,aotc 60: 99.7%
+70959 trait tree,mage,fire,4,29,1,Pyroblast,aotc 60: 99.4%
+70959 trait tree,mage,fire,5,105786,1,Heating Up,aotc 60: 99.2%
+70959 trait tree,mage,fire,6,27,2,Improved Fire Blast,aotc 60: 92.1%
+70959 trait tree,mage,fire,7,1639,3,Master of Elements,aotc 60: 89.9%
+70959 trait tree,mage,fire,8,33,3,Critical Mass,aotc 60: 99.8%
+70959 trait tree,mage,fire,9,25,3,Improved Scorch,aotc 60: 86.3%
+70959 trait tree,mage,fire,10,35,3,Fire Power,aotc 60: 92.9%
+70959 trait tree,mage,fire,11,1649,3,Precision,aotc 60: 93.4%
+70959 trait tree,mage,fire,12,36,1,Combustion,aotc 60: 74.6%
+70959 trait tree,mage,fire,13,80,5,Improved Channeling,aotc 60: 49.3%
+70959 trait tree,mage,fire,14,75,5,Arcane Concentration,aotc 60: 72.5%
+70959 trait tree,mage,fire,15,74,2,Arcane Subtlety,aotc 60: 54.8%
+70959 trait tree,mage,fire,16,105809,2,Missile Barrage,aotc 60: 51.8%
+70959 trait tree,mage,fire,17,105806,1,Arcane Blast,aotc 60: 43.1%
+70959 trait tree,mage,fire,18,1142,1,Arcane Meditation,aotc 60: 46.4%
+70959 trait tree,mage,frost,1,37,5,Improved Frostbolt,aotc 60: 89.5%
+70959 trait tree,mage,frost,2,1649,3,Precision,aotc 60: 93.6%
+70959 trait tree,mage,frost,3,73,5,Ice Shards,aotc 60: 99.7%
+70959 trait tree,mage,frost,4,105767,1,Ice Lance,aotc 60: 99.5%
+70959 trait tree,mage,frost,5,38,3,Frostbite,aotc 60: 60.1%
+70959 trait tree,mage,frost,6,67,3,Shatter,aotc 60: 98.7%
+70959 trait tree,mage,frost,7,105764,2,Fingers of Frost,aotc 60: 98.5%
+70959 trait tree,mage,frost,8,72,1,Ice Block,aotc 60: 91.7%
+70959 trait tree,mage,frost,9,66,3,Frost Channeling,aotc 60: 84.7%
+70959 trait tree,mage,frost,10,63,3,Improved Blizzard,aotc 60: 69.7%
+70959 trait tree,mage,frost,11,69,1,Cold Snap,aotc 60: 99.9%
+70959 trait tree,mage,frost,12,71,1,Ice Barrier,aotc 60: 99.9%
+70959 trait tree,mage,frost,13,68,5,Winter's Chill,aotc 60: 73%
+70959 trait tree,mage,frost,14,64,3,Improved Cone of Cold,aotc 60: 85.2%
+70959 trait tree,mage,frost,15,741,2,Arctic Reach,aotc 60: 71.5%
+70959 trait tree,mage,frost,16,85,3,Arcane Resilience,aotc 60: 69.7%
+70959 trait tree,mage,frost,17,78,2,Wand Specialization,aotc 60: 65.6%
+70959 trait tree,mage,frost,18,75,5,Arcane Concentration,aotc 60: 82.2%
+70959 trait tree,shaman,elemental,1,563,5,Concussion,aotc 60: 98.2%
+70959 trait tree,shaman,elemental,2,564,5,Convection,aotc 60: 94.7%
+70959 trait tree,shaman,elemental,3,721,3,Elemental Alacrity,aotc 60: 100.0%
+70959 trait tree,shaman,elemental,4,561,3,Call of Flame,aotc 60: 94.3%
+70959 trait tree,shaman,elemental,5,574,1,Elemental Focus,aotc 60: 99.8%
+70959 trait tree,shaman,elemental,6,1642,3,Eye of the Storm,aotc 60: 95.1%
+70959 trait tree,shaman,elemental,7,104759,3,Lightning Overload,aotc 60: 99.9%
+70959 trait tree,shaman,elemental,8,562,1,Call of Thunder,aotc 60: 99.8%
+70959 trait tree,shaman,elemental,9,567,2,Trial by Fire,aotc 60: 78.2%
+70959 trait tree,shaman,elemental,10,565,5,Elemental Fury,aotc 60: 99.6%
+70959 trait tree,shaman,elemental,11,593,5,Tidal Focus,aotc 60: 94.1%
+70959 trait tree,shaman,elemental,12,573,1,Lightning Mastery,aotc 60: 97.5%
+70959 trait tree,shaman,elemental,13,104734,3,Mindfulness,aotc 60: 88.7%
+70959 trait tree,shaman,elemental,14,613,5,Thundering Strikes,aotc 60: 96.3%
+70959 trait tree,shaman,elemental,15,595,2,Totemic Focus,aotc 60: 49.9% (unlocks Water Shield)
+70959 trait tree,shaman,elemental,16,104732,1,Water Shield,aotc 60: 63.4%
+70959 trait tree,shaman,elemental,17,614,3,Ancestral Knowledge,aotc 60: 64.5%
+70959 trait tree,shaman,enhancement,1,613,5,Thundering Strikes,aotc 60: 99.9%
+70959 trait tree,shaman,enhancement,2,104755,3,Mental Dexterity,aotc 60: 100.0%
+70959 trait tree,shaman,enhancement,3,614,3,Ancestral Knowledge,aotc 60: 93.9%
+70959 trait tree,shaman,enhancement,4,104749,1,Shamanistic Focus,aotc 60: 99.8%
+70959 trait tree,shaman,enhancement,5,611,3,Elemental Weapons,aotc 60: 98.5%
+70959 trait tree,shaman,enhancement,6,901,1,Stormstrike,aotc 60: 100.0%
+70959 trait tree,shaman,enhancement,7,605,2,Improved Ghost Wolf,aotc 60: 92.1%
+70959 trait tree,shaman,enhancement,8,602,5,Flurry,aotc 60: 99.2%
+70959 trait tree,shaman,enhancement,9,104742,2,Improved Stormstrike,aotc 60: 99.4%
+70959 trait tree,shaman,enhancement,10,616,1,Spirit Weapons,aotc 60: 91.9%
+70959 trait tree,shaman,enhancement,11,104744,2,Mental Quickness,aotc 60: 99.6%
+70959 trait tree,shaman,enhancement,12,104741,5,Maelstrom Weapon,aotc 60: 90.8%
+70959 trait tree,shaman,enhancement,13,593,5,Tidal Focus,aotc 60: 82.3%
+70959 trait tree,shaman,enhancement,14,104740,1,Rage of the Farseer,aotc 60: 79.1%
+70959 trait tree,shaman,enhancement,15,563,5,Concussion,aotc 60: 85.2%
+70959 trait tree,shaman,enhancement,16,1645,3,Elemental Devastation,aotc 60: 84.9%
+70959 trait tree,shaman,enhancement,17,561,3,Call of Flame,aotc 60: 66.7%
+70959 trait tree,shaman,enhancement,18,574,1,Elemental Focus,aotc 60: 63.2%
+70959 trait tree,shaman,restoration,1,593,5,Tidal Focus,aotc 60: 97.6%
+70959 trait tree,shaman,restoration,2,104734,3,Mindfulness,aotc 60: 99.8%
+70959 trait tree,shaman,restoration,3,586,5,Improved Healing Wave,aotc 60: 94.9%
+70959 trait tree,shaman,restoration,4,104732,1,Water Shield,aotc 60: 99.6%
+70959 trait tree,shaman,restoration,5,587,3,Healing Focus,aotc 60: 87.1%
+70959 trait tree,shaman,restoration,6,590,1,Mana Tide Totem,aotc 60: 99.3%
+70959 trait tree,shaman,restoration,7,581,3,Ancestral Healing,aotc 60: 96.9%
+70959 trait tree,shaman,restoration,8,1648,3,Healing Way,aotc 60: 99.4%
+70959 trait tree,shaman,restoration,9,594,5,Tidal Mastery,aotc 60: 98.1%
+70959 trait tree,shaman,restoration,10,591,1,Nature's Swiftness,aotc 60: 99.3%
+70959 trait tree,shaman,restoration,11,592,5,Purification,aotc 60: 98.4%
+70959 trait tree,shaman,restoration,12,104724,1,Riptide,aotc 60: 97.6%
+70959 trait tree,shaman,restoration,13,588,5,Restorative Totems,aotc 60: 62.3%
+70959 trait tree,shaman,restoration,14,614,5,Ancestral Knowledge,aotc 60: 96.9%
+70959 trait tree,shaman,restoration,15,613,5,Thundering Strikes,aotc 60: 88.8%
+70959 trait tree,shaman,tank,1,613,5,Thundering Strikes,kept from the old build
+70959 trait tree,shaman,tank,2,614,5,Ancestral Knowledge,kept from the old build
+70959 trait tree,shaman,tank,3,609,2,Guardian Totems,kept from the old build
+70959 trait tree,shaman,tank,4,607,3,Improved Lightning Shield,kept from the old build
+70959 trait tree,shaman,tank,5,104755,3,Mental Dexterity,re-spent; Forever talent without a Talent.db2 row (trait node id)
+70959 trait tree,shaman,tank,6,611,3,Elemental Weapons,kept from the old build
+70959 trait tree,shaman,tank,7,601,3,Anticipation,kept from the old build
+70959 trait tree,shaman,tank,8,104749,1,Shamanistic Focus,re-spent; Forever talent without a Talent.db2 row (trait node id)
+70959 trait tree,shaman,tank,9,615,5,Toughness,kept from the old build
+70959 trait tree,shaman,tank,10,602,5,Flurry,kept from the old build
+70959 trait tree,shaman,tank,11,901,1,Stormstrike,kept from the old build
+70959 trait tree,shaman,tank,12,616,1,Spirit Weapons,re-spent
+70959 trait tree,shaman,tank,13,104742,2,Improved Stormstrike,re-spent; Forever talent without a Talent.db2 row (trait node id)
+70959 trait tree,shaman,tank,14,104744,2,Mental Quickness,re-spent; Forever talent without a Talent.db2 row (trait node id)
+70959 trait tree,shaman,tank,15,563,5,Concussion,re-spent
+70959 trait tree,shaman,tank,16,575,5,Reverberation,kept from the old build
+70959 trait tree,warlock,affliction,1,1003,5,Improved Corruption,aotc 60: 100%
+70959 trait tree,warlock,affliction,2,1005,5,Suppression,aotc 60: 96.8%
+70959 trait tree,warlock,affliction,3,1284,2,Improved Bane of Agony,aotc 60: 93.2%
+70959 trait tree,warlock,affliction,4,105917,3,Pandemic,aotc 60: 98.9%
+70959 trait tree,warlock,affliction,5,1002,2,Nightfall,aotc 60: 88.2%
+70959 trait tree,warlock,affliction,6,110876,5,Malevolence,aotc 60: 97%
+70959 trait tree,warlock,affliction,7,1041,1,Siphon Life,aotc 60: 99.9%
+70959 trait tree,warlock,affliction,8,1004,3,Soul Siphon,aotc 60: 96.5%
+70959 trait tree,warlock,affliction,9,1042,5,Shadow Mastery,aotc 60: 98.7%
+70959 trait tree,warlock,affliction,10,105909,1,Wrack,aotc 60: 93.7%
+70959 trait tree,warlock,affliction,11,1007,2,Improved Life Tap,aotc 60: 81.2%
+70959 trait tree,warlock,affliction,12,1061,1,Amplify Curse,aotc 60: 77%
+70959 trait tree,warlock,affliction,13,1223,5,Demonic Embrace,aotc 60: 79.7%
+70959 trait tree,warlock,affliction,14,1242,3,Fel Vitality,aotc 60: 75.8%
+70959 trait tree,warlock,affliction,15,105902,2,Demonic Aegis,aotc 60: 66.5%
+70959 trait tree,warlock,affliction,16,1281,1,Demonic Sacrifice,aotc 60: 69.8%
+70959 trait tree,warlock,affliction,17,944,5,Improved Shadow Bolt,aotc 60: 52.6%
+70959 trait tree,warlock,demonology,1,1262,5,Unholy Power,aotc 60: 91.6%
+70959 trait tree,warlock,demonology,2,105899,2,Demonic Energies,aotc 60: 99.1%
+70959 trait tree,warlock,demonology,3,1242,3,Fel Vitality,aotc 60: 97.2%
+70959 trait tree,warlock,demonology,4,1227,2,Master Summoner,aotc 60: 88.4%
+70959 trait tree,warlock,demonology,5,1281,1,Demonic Sacrifice,aotc 60: 100%
+70959 trait tree,warlock,demonology,6,1243,3,Improved Sayaad,aotc 60: 53.6%
+70959 trait tree,warlock,demonology,7,105896,3,Demonic Brand,aotc 60: 97.7%
+70959 trait tree,warlock,demonology,8,1226,1,Fel Domination,aotc 60: 59.9%
+70959 trait tree,warlock,demonology,9,1282,1,Soul Link,aotc 60: 100%
+70959 trait tree,warlock,demonology,10,105893,3,Demonic Knowledge,aotc 60: 99.7%
+70959 trait tree,warlock,demonology,11,1223,1,Demonic Embrace,aotc 60: 59.8%
+70959 trait tree,warlock,demonology,12,1244,5,Master Demonologist,aotc 60: 98.4%
+70959 trait tree,warlock,demonology,13,1003,5,Improved Corruption,aotc 60: 82%
+70959 trait tree,warlock,demonology,14,105890,1,Demonic Pact,aotc 60: 96.6%
+70959 trait tree,warlock,demonology,15,1005,5,Suppression,aotc 60: 81.6%
+70959 trait tree,warlock,demonology,16,105897,2,Decimation,aotc 60: 58.9%
+70959 trait tree,warlock,demonology,17,943,5,Bane,aotc 60: 58.5%
+70959 trait tree,warlock,demonology,18,1222,3,Improved Imp,aotc 60: 23.4%
+70959 trait tree,warlock,destruction,1,943,5,Bane,aotc 60: 99.7%
+70959 trait tree,warlock,destruction,2,982,5,Aftermath,aotc 60: 85%
+70959 trait tree,warlock,destruction,3,941,3,Cataclysm,aotc 60: 73.2%
+70959 trait tree,warlock,destruction,4,963,1,Shadowburn,aotc 60: 98.9%
+70959 trait tree,warlock,destruction,5,967,5,Ruin,aotc 60: 99.2%
+70959 trait tree,warlock,destruction,6,105880,1,Conflagrate,aotc 60: 97.8%
+70959 trait tree,warlock,destruction,7,965,3,Agonizing Flames,aotc 60: 97.6%
+70959 trait tree,warlock,destruction,8,105877,3,Fire and Brimstone,aotc 60: 88.6%
+70959 trait tree,warlock,destruction,9,105876,1,Bane of Havoc,aotc 60: 89.9%
+70959 trait tree,warlock,destruction,10,105875,5,Shadow and Flame,aotc 60: 96.6%
+70959 trait tree,warlock,destruction,11,105874,1,Incinerate,aotc 60: 87.4%
+70959 trait tree,warlock,destruction,12,1005,5,Suppression,aotc 60: 82%
+70959 trait tree,warlock,destruction,13,1223,5,Demonic Embrace,aotc 60: 63%
+70959 trait tree,warlock,destruction,14,1007,2,Improved Life Tap,aotc 60: 63.1%
+70959 trait tree,warlock,destruction,15,1242,3,Fel Vitality,aotc 60: 55.3%
+70959 trait tree,warlock,destruction,16,105902,2,Demonic Aegis,aotc 60: 55.1%
+70959 trait tree,warlock,destruction,17,1281,1,Demonic Sacrifice,aotc 60: 54.3%
+70959 trait tree,druid,balance,1,762,5,Improved Wrath,aotc 60: 98%
+70959 trait tree,druid,balance,2,104924,2,Genesis,aotc 60: 71.2%
+70959 trait tree,druid,balance,3,783,3,Moonglow,aotc 60: 97.9%
+70959 trait tree,druid,balance,4,104927,2,Nature's Majesty,aotc 60: 99.9%
+70959 trait tree,druid,balance,5,763,2,Improved Moonfire,aotc 60: 99.9%
+70959 trait tree,druid,balance,6,764,2,Nature's Reach,aotc 60: 99.3%
+70959 trait tree,druid,balance,7,104928,1,Nature's Splendor,aotc 60: 99%
+70959 trait tree,druid,balance,8,827,1,Insect Swarm,aotc 60: 99%
+70959 trait tree,druid,balance,9,792,5,Vengeance,aotc 60: 99%
+70959 trait tree,druid,balance,10,789,1,Nature's Grace,aotc 60: 99%
+70959 trait tree,druid,balance,11,104935,3,Eclipse,aotc 60: 93.2%
+70959 trait tree,druid,balance,12,790,5,Moonfury,aotc 60: 96.9%
+70959 trait tree,druid,balance,13,793,1,Moonkin Form,aotc 60: 93.7%
+70959 trait tree,druid,balance,14,784,5,Improved Starfire,aotc 60: 92.4%
+70959 trait tree,druid,balance,15,823,5,Nature's Focus,aotc 60: 83%
+70959 trait tree,druid,balance,16,829,3,Reflection,aotc 60: 90.2%
+70959 trait tree,druid,balance,17,824,5,Naturalist,aotc 60: 93.9%
+70959 trait tree,druid,feral,1,796,5,Ferocity,aotc 60: 96.3%
+70959 trait tree,druid,feral,2,807,2,Feral Swiftness,aotc 60: 97.8%
+70959 trait tree,druid,feral,3,799,3,Feral Instinct,aotc 60: 60.8%
+70959 trait tree,druid,feral,4,805,2,Savage Fury,aotc 60: 99.7%
+70959 trait tree,druid,feral,5,104944,1,Feral Charge,aotc 60: 94.7%
+70959 trait tree,druid,feral,6,798,2,Sharpened Claws,aotc 60: 99.9%
+70959 trait tree,druid,feral,7,803,3,Predatory Strikes,aotc 60: 99.5%
+70959 trait tree,druid,feral,8,801,2,Blood Frenzy,aotc 60: 93.5%
+70959 trait tree,druid,feral,9,809,1,Leader of the Pack,aotc 60: 99.8%
+70959 trait tree,druid,feral,10,104951,1,Predatory Discipline,aotc 60: 76.8%
+70959 trait tree,druid,feral,11,104950,2,Natural Instinct,aotc 60: 97.4%
+70959 trait tree,druid,feral,12,104949,1,Lacerate,aotc 60: 67%
+70959 trait tree,druid,feral,13,104953,5,Rend and Tear,aotc 60: 91.4%
+70959 trait tree,druid,feral,14,113563,1,Shifting Power,aotc 60: 71.6%
+70959 trait tree,druid,feral,15,808,5,Heart of the Wild,aotc 60: 99.3%
+70959 trait tree,druid,feral,16,104956,1,Primal Bite,aotc 60: 68%
+70959 trait tree,druid,feral,17,104924,5,Genesis,aotc 60: 87.3%
+70959 trait tree,druid,feral,18,824,5,Naturalist,aotc 60: 83.6%
+70959 trait tree,druid,feral,19,764,2,Nature's Reach,aotc 60: 79.3%
+70959 trait tree,druid,feral,20,104927,2,Nature's Majesty,aotc 60: 78.8%
+70959 trait tree,druid,restoration,1,808,5,Heart of the Wild,aotc 60: 91.8%
+70959 trait tree,druid,restoration,2,829,3,Reflection,aotc 60: 99.4%
+70959 trait tree,druid,restoration,3,824,5,Naturalist,aotc 60: 99.8%
+70959 trait tree,druid,restoration,4,104918,1,Bloom,aotc 60: 99.4%
+70959 trait tree,druid,restoration,5,823,5,Nature's Focus,aotc 60: 47.8%
+70959 trait tree,druid,restoration,6,828,5,Gift of Nature,aotc 60: 96.3%
+70959 trait tree,druid,restoration,7,844,1,Swiftmend,aotc 60: 99.8%
+70959 trait tree,druid,restoration,8,830,3,Improved Rejuvenation,aotc 60: 98%
+70959 trait tree,druid,restoration,9,104911,3,Living Spirit,aotc 60: 97.5%
+70959 trait tree,druid,restoration,10,831,1,Nature's Swiftness,aotc 60: 98.5%
+70959 trait tree,druid,restoration,11,104924,5,Genesis,aotc 60: 97.4%
+70959 trait tree,druid,restoration,12,825,5,Improved Regrowth,aotc 60: 95%
+70959 trait tree,druid,restoration,13,104910,1,Wild Growth,aotc 60: 89.2%
+70959 trait tree,druid,restoration,14,104927,2,Nature's Majesty,aotc 60: 96.7%
+70959 trait tree,druid,restoration,15,783,3,Moonglow,aotc 60: 77.7%
+70959 trait tree,druid,restoration,16,104928,1,Nature's Splendor,aotc 60: 90.8%
+70959 trait tree,druid,restoration,17,764,2,Nature's Reach,aotc 60: 64.1%

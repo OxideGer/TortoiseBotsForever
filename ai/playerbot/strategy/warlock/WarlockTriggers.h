@@ -107,6 +107,14 @@ namespace ai
         bool IsActive() override;
     };
 
+    // Channeled: the aura is the channel, so the row re-arms when it ends and
+    // the affliction rotation keeps its DoTs ticking faster.
+    class WrackTrigger : public DebuffTrigger
+    {
+    public:
+        WrackTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "wrack", 1, true) {}
+    };
+
     INTERRUPT_TRIGGER(DeathCoilInterruptTrigger, "death coil");
     INTERRUPT_HEALER_TRIGGER(DeathCoilInterruptTHealerTrigger, "death coil");
     SNARE_TRIGGER(DeathCoilSnareTrigger, "death coil");
@@ -371,6 +379,16 @@ namespace ai
     {
     public:
         ConflagrateTrigger(PlayerbotAI* ai) : Trigger(ai, "conflagrate") {}
+        bool IsActive() override;
+    };
+
+    // Destruction talent Bane of Havoc (aura 1225228): the base cast check
+    // first (known, cooldown, mana), then the second-target rule
+    // (policy/class/WarlockHavocPolicy.h).
+    class BaneOfHavocTrigger : public SpellCanBeCastedTrigger
+    {
+    public:
+        BaneOfHavocTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "bane of havoc") {}
         bool IsActive() override;
     };
 

@@ -59,6 +59,13 @@ void FuryWarriorStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "target critical health",
         NextAction::array(0, new NextAction("execute", ACTION_NORMAL + 4), NULL)));
 
+    // Forever's kill-window strike: free damage and a heal while the 402975
+    // aura lasts. It sits above the plain rotation; Fury keeps Execute in the
+    // normal band, so the free hit takes the tick while its window is open.
+    triggers.push_back(new TriggerNode(
+        "victory rush",
+        NextAction::array(0, new NextAction("victory rush", ACTION_HIGH + 1), NULL)));
+
     triggers.push_back(new TriggerNode(
         "bloodthirst",
         NextAction::array(0, new NextAction("bloodthirst", ACTION_NORMAL + 3), NULL)));
@@ -67,9 +74,7 @@ void FuryWarriorStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "instant slam",
         NextAction::array(0, new NextAction("slam", ACTION_HIGH + 2), NULL)));
 
-    triggers.push_back(new TriggerNode(
-        "master strike",
-        NextAction::array(0, new NextAction("master strike", ACTION_NORMAL + 4), NULL)));
+    // Turtle-only spell: no Forever class can learn it (no SkillLineAbility row on 70959).
     triggers.push_back(new TriggerNode(
         "whirlwind",
         NextAction::array(0, new NextAction("whirlwind", ACTION_NORMAL + 2), NULL)));
@@ -243,7 +248,7 @@ void FuryWarriorBuffStrategy::InitCombatTriggers(std::list<TriggerNode*>& trigge
 
     triggers.push_back(new TriggerNode(
         "feared",
-        NextAction::array(0, new NextAction("berserker rage", ACTION_INTERRUPT), NULL)));
+        NextAction::array(0, new NextAction("berserker rage fear", ACTION_INTERRUPT), NULL)));
 
     triggers.push_back(new TriggerNode(
         "stunned",

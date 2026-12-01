@@ -1,6 +1,6 @@
 #pragma once
 
-// Pure policy for the summon commands' pet hand-over (issue #1606).
+// Pure policy for the summon paths' pet hand-over.
 //
 // A bot moved by a summon used to leave its pet behind, and the pet then walked
 // the direct route to its owner through the instance, pulling whatever it passed
@@ -8,10 +8,10 @@
 // The core already relocates a pet across a teleport for players:
 // Player::UnsummonPetTemporaryIfAny caches it, and
 // Player::ResummonPetTemporaryUnSummonedIfAny loads it beside its owner when the
-// teleport lands (Player::ExecuteTeleportNear, and
-// WorldSession::HandleMoveWorldportAckOpcode for a far teleport). Player::TeleportTo
-// only does this itself for a same-map pet farther than the grid activation
-// distance, which a summon across an instance is not.
+// teleport lands (WorldSession::HandleMoveTeleportAck and HandleMoveWorldportAck
+// both call it). Player::TeleportTo only does this itself for a same-map pet
+// farther than the grid activation distance, which a summon across an instance
+// is not.
 //
 // So a summon asks this policy whether to hand the pet over before TeleportTo and
 // give it back when TeleportTo refuses. Nothing here needs the pet object: the

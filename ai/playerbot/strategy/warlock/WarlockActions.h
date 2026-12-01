@@ -1,7 +1,9 @@
 #pragma once
+#include "host/TbSpellHelpers.h"
+
+#include <algorithm>
 
 #include "playerbot/strategy/actions/GenericActions.h"
-#include "playerbot/TbCompatK11w.h"
 #include "playerbot/strategy/actions/UseItemAction.h"
 #include "playerbot/AoeFearPolicy.h"
 #include "../../../runtime/policy/pet/VoidwalkerPolicy.h"
@@ -51,6 +53,9 @@ namespace ai
     };
 
     BEGIN_RANGED_SPELL_ACTION(CastShadowBoltAction, "shadow bolt")
+    END_SPELL_ACTION()
+
+    BEGIN_RANGED_SPELL_ACTION(CastIncinerateAction, "incinerate")
     END_SPELL_ACTION()
 
     class CastDrainSoulAction : public CastSpellAction
@@ -206,7 +211,7 @@ namespace ai
             if (!target)
                 return false;
             // Own pending cast: a claim by anyone but the null guid is ours.
-            if (BuffClaimRegistry::IsClaimedByOther(ObjectGuid(), target->GetObjectGuid(), OwnSlotKey()))
+            if (BuffClaimRegistry::IsClaimedByOther(ObjectGuid(), target->GetGUID(), OwnSlotKey()))
                 return false;
             static const char* const curses[] = {
                 "curse of agony", "curse of doom", "curse of recklessness",
@@ -228,13 +233,13 @@ namespace ai
                 return false;
             if (Unit* target = GetTarget())
             {
-                BuffClaimRegistry::Claim(bot->GetObjectGuid(), target->GetObjectGuid(), GetSpellName());
-                BuffClaimRegistry::Claim(bot->GetObjectGuid(), target->GetObjectGuid(), OwnSlotKey());
+                BuffClaimRegistry::Claim(bot->GetGUID(), target->GetGUID(), GetSpellName());
+                BuffClaimRegistry::Claim(bot->GetGUID(), target->GetGUID(), OwnSlotKey());
             }
             return true;
         }
     private:
-        std::string OwnSlotKey() const { return "curse slot " + std::to_string(GuidKeyCompat(bot->GetObjectGuid())); }
+        std::string OwnSlotKey() const { return "curse slot " + std::to_string(GuidKeyCompat(bot->GetGUID())); }
     };
 
     class CastCurseOfExhaustionAction : public CastCurseSlotAction
@@ -488,7 +493,7 @@ namespace ai
             gate.hasPet = true;
             gate.currentPetEntry = pet->GetEntry();
             gate.petTauntAllowed = ai::WarlockPetTauntAllowed(ai, bot);
-            gate.attackerCount = static_cast<uint8_t>(pet->GetAttackers().size());
+            gate.attackerCount = static_cast<uint8_t>(pet->getAttackers().size());
             return TortoiseBots::CanCastSuffering(gate) && CastPetSpellAction::isUseful();
         }
     };
@@ -514,7 +519,7 @@ namespace ai
                 return false;
             // Don't re-order mid-channel: the core refuses with
             // SPELL_FAILED_SPELL_IN_PROGRESS, which burns the NC decision.
-            if (pet->IsNonMeleeSpellCasted(false))
+            if (pet->IsNonMeleeSpellCast(false))
                 return false;
             TortoiseBots::ConsumeShadowsGateInputs gate;
             gate.hasPet = true;
@@ -704,11 +709,11 @@ namespace ai
             uint32 type = target->GetCreatureType();
             if (type != CREATURE_TYPE_DEMON && type != CREATURE_TYPE_ELEMENTAL)
                 return false;
-            if (SpellEntry const* spellInfo = sServerFacade.LookupSpellInfo(GetSpellID()))
+            if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE))
             {
-                for (int32 i = EFFECT_INDEX_0; i <= EFFECT_INDEX_2; ++i)
+                for (size_t i = 0, n = std::min<size_t>(3, spellInfo->GetEffects().size()); i < n; ++i)
                 {
-                    if (IsImmuneToSpellEffectCompat(target, spellInfo, i, false, bot))
+                    if (TbSpellHelpers::IsImmuneToSpellEffect(target, spellInfo, uint32(i), false, bot))
                         return false;
                 }
             }
@@ -898,6 +903,26 @@ namespace ai
 
     protected:
         std::string GetTargetName() override { return "warlock spread attacker my aura"; }
+    };
+
+    class CastWrackAction : public CastRangedDebuffSpellAction
+    {
+    public:
+        CastWrackAction(PlayerbotAI* ai) : CastRangedDebuffSpellAction(ai, "wrack") {}
+    };
+
+    // Bane of Havoc goes on the second target the policy picked, not on the
+    // current target; the trigger and the action read the same value.
+    class CastBaneOfHavocAction : public CastRangedDebuffSpellOnAttackerAction
+    {
+    public:
+        CastBaneOfHavocAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "bane of havoc") {}
+
+    protected:
+        std::string GetTargetName() override { return "bane of havoc target"; }
+        // The row asks for the plain name, so the action reports the same one (the
+        // base's "<spell> on attacker" name would not match its creator key).
+        std::string getName() override { return "bane of havoc"; }
     };
 
     class CastHowlOfTerrorAction : public CastMeleeAoeSpellAction

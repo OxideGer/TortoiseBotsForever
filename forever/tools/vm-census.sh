@@ -5,7 +5,7 @@
 #                            rounds can build and measure at the same time. Empty = the first tree.
 #   FOREVER_CENSUS_LIST=path a file in this worktree with one source path per line: measure only those (a slice).
 #   FOREVER_CENSUS_NAME=name the folder of THIS run (default <worktree>-s<slot>-<list or all>-<utc stamp>-<pid>); it lives in
-#                            yulon-ubuntu2:~/forever-build/census-runs/<name>/, so two runs never share an output folder.
+#                            <build-host>:~/forever-build/census-runs/<name>/, so two runs never share an output folder.
 #   FOREVER_CORE=dir         the core checkout (default ~/ForeverCore).
 # Order (it matters): 1. take the slot's lock census[-N].lock on the VM (waits while another run holds it),
 # 2. upload the core and the worktree into src[-N], 3. run the census, 4. read the summary, 5. release the lock.
@@ -14,9 +14,9 @@
 # itself: if this script or its ssh connection dies, the census on the VM goes on and the next run waits for it.
 # A summary that says "files 0" is not a measurement: the script then fails (exit 3). Exit 1: the VM session was lost.
 # With a substring only the .cpp files whose path contains it are checked.
-# Prints the run folder, summary.txt and the top of where/names/kinds. Full tables: yulon-ubuntu2:~/forever-build/census-runs/<name>/
+# Prints the run folder, summary.txt and the top of where/names/kinds. Full tables: <build-host>:~/forever-build/census-runs/<name>/
 set -euo pipefail
-ONLY=${1:-}; JOBS=${2:-12}; VM=${FOREVER_VM:-yulon-ubuntu2}; CORE=${FOREVER_CORE:-$HOME/ForeverCore}
+ONLY=${1:-}; JOBS=${2:-12}; VM=${FOREVER_VM:?set FOREVER_VM to the build host}; CORE=${FOREVER_CORE:-$HOME/ForeverCore}
 WT=$(cd "$(dirname "$0")/../.." && pwd); SUF=${FOREVER_SLOT:+-$FOREVER_SLOT}
 LIST=${FOREVER_CENSUS_LIST:-}
 NAME=${FOREVER_CENSUS_NAME:-$(basename "$WT")-s${FOREVER_SLOT:-0}-$( [ -n "$LIST" ] && basename "$LIST" .txt || echo all )-$(date -u +%Y%m%dT%H%M%SZ)-$$}

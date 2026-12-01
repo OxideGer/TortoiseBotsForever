@@ -1,5 +1,6 @@
 // Commander P6: task orders (objects, loot windows, gossip, lootmethod, state).
 // Calls `run::tasks::BeginCommander`, `run::tasks::SetLootMethodForParty` and `run::tasks::BotStatesOf` so `.tb cmd` and `.tb run` share one task engine.
+#include "host/TbCoreGlue.h"
 #include "host/cmd/TbCmdTasks.h"
 
 #include "Chat.h"
@@ -7,7 +8,6 @@
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
-#include "compat/botpch_forever.h"
 
 #include "Creature.h"
 #include "GameObject.h"
@@ -26,7 +26,7 @@
 #include <cstdlib>
 #include <list>
 #include <string>
-#include <strings.h>
+#include "StringConvert.h"
 #include <vector>
 
 namespace TortoiseBots
@@ -129,7 +129,7 @@ bool ResolveCommanderParty(ChatHandler* handler, std::string const& botHint, Obj
 Player* FindBoundBot(std::vector<Player*> const& bots, std::string const& name)
 {
     for (Player* bot : bots)
-        if (bot && strcasecmp(bot->GetName().c_str(), name.c_str()) == 0)
+        if (bot && StringEqualI(bot->GetName(), name))
             return bot;
     return nullptr;
 }
@@ -469,7 +469,7 @@ bool HandleLootMethod(ChatHandler* handler, h3::Words const& args, size_t argSta
     if (!ResolveCommanderParty(handler, std::string(), commanderGuid, lead, bots, code, detail))
         return h3::Fail(handler, args, "cmd", code, detail);
 
-    run::OrderAnswer const ans = run::tasks::SetLootMethodForParty(lead, bots, order);
+    run::OrderAnswer const ans = run::tasks::SetLootMethodForParty(lead, h3::SenderPlayer(handler), bots, order);
     if (!ans.accepted)
         return h3::Fail(handler, args, "cmd", ans.code, ans.text);
 

@@ -1,13 +1,13 @@
 // Piece P135-C (TBF #135): `.tb ai <bot> save|load|list|reset [preset]`,
 // `.tb cs <bot> [<name> ? | <name> <idx> [line]]`, and addon verb `ai` (Owner tier).
+#include "runtime/ClaimLifecycle.h"
+#include "host/TbCoreGlue.h"
 #include "host/TbAddonAi.h"
 #include "slice/SliceCustomStrategyPure.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
-#include "compat/botpch_forever.h"
-#include "compat/TbCompat_CharStore.h"
-
+#include "host/TbCharStore.h"
 #include "host/TbAddonChannel.h"
 #include "host/TbAddonPure.h"
 #include "host/TbH3.h"
@@ -95,6 +95,7 @@ player::BotFacts FactsFor(Player* requester, Player* bot, std::uint32_t bnet)
         facts.leaderIsBot = BotMgr::Instance().IsBot(leader);
     }
     facts.inRun = run::BotInRunningRun(bot);
+    facts.guildControl = ClaimLifecycle::Instance().MayControl(std::uint32_t(bot->GetGUID().GetCounter()), requester);
     return facts;
 }
 
@@ -123,9 +124,9 @@ Player* FindBotByName(std::string_view name)
 std::vector<std::string> ListPresetsForBot(uint32_t guid)
 {
     std::vector<std::string> presets;
-    if (!CharacterSchemaHasCompat("ai_playerbot_db_store", kStoreColumns))
+    if (!TbCharStore::HasColumns("ai_playerbot_db_store", kStoreColumns))
         return presets;
-    QueryResult results = CharacterQueryGuardedCompat(ai::slice::aipreset::ListPresetsSql(guid));
+    QueryResult results = TbCharStore::Query(ai::slice::aipreset::ListPresetsSql(guid));
     if (!results)
         return presets;
     do
@@ -140,9 +141,9 @@ std::vector<std::string> ListPresetsForBot(uint32_t guid)
 void ResetBotAi(Player* bot, PlayerbotAI* ai)
 {
     uint32_t const guid = bot->GetGUID().GetCounter();
-    if (CharacterSchemaHasCompat("ai_playerbot_db_store", kStoreColumns))
+    if (TbCharStore::HasColumns("ai_playerbot_db_store", kStoreColumns))
     {
-        QueryResult results = CharacterQueryGuardedCompat(ai::slice::aipreset::SelectPresetValueRowsSql(guid));
+        QueryResult results = TbCharStore::Query(ai::slice::aipreset::SelectPresetValueRowsSql(guid));
         if (results)
         {
             do
@@ -156,7 +157,7 @@ void ResetBotAi(Player* bot, PlayerbotAI* ai)
                 if (ai::UntypedValue* value = ai->GetAiObjectContext()->GetUntypedValue(name))
                     value->Reset();
             } while (results->NextRow());
-            CharacterExecuteGuardedCompat(ai::slice::aipreset::DeleteDefaultValuesSql(guid));
+            TbCharStore::Execute(ai::slice::aipreset::DeleteDefaultValuesSql(guid));
         }
     }
     ai->ResetStrategies(false);

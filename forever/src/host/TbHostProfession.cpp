@@ -1,4 +1,5 @@
 #include "host/TbHostProfession.h"
+#include "host/TbWorldQueryHelpers.h"
 #include "host/TbHostFishing.h"
 #include "host/TbHostProfessionUpkeep.h"
 
@@ -14,7 +15,7 @@
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
-#include "compat/TbCompat_S5.h"
+#include "host/TbSqlNames.h"
 #include "GameObject.h"
 #include "GameObjectPackets.h"
 #include "GridNotifiers.h"
@@ -1165,41 +1166,31 @@ std::string ActiveErrandPhase(Player const* bot)
     return {};
 }
 
-namespace
-{
-TortoiseBots::prof::FreeGatherCooldownTracker& FreeGatherTimers()
-{
-    static TortoiseBots::prof::FreeGatherCooldownTracker tracker;
-    return tracker;
-}
-} // namespace
-
-bool AdvanceFreeGatherTimer(uint64_t botGuidCounter, uint32_t diffMs)
-{
-    return FreeGatherTimers().Advance(botGuidCounter, diffMs, 5000);
-}
-
-void ClearFreeGatherTimer(uint64_t botGuidCounter)
-{
-    FreeGatherTimers().Clear(botGuidCounter);
-}
-
 void ClearBotErrands(ObjectGuid const& botGuid)
 {
     fishing::ClearErrand(botGuid);
     Errands().erase(botGuid);
-    FreeGatherTimers().Clear(botGuid.GetCounter());
     upkeep::ForgetProfessionUpkeep(botGuid.GetCounter());
 }
 
-void TickFreeGather(Player* bot)
+bool OrderErrandAtLogout(ObjectGuid const& botGuid, uint32_t& orderSeq, std::string& result)
 {
-    if (!bot || !bot->IsAlive() || bot->IsInCombat() || bot->isMoving() || bot->GetCurrentSpell(CURRENT_GENERIC_SPELL))
-        return;
-    if (HasActiveErrand(bot))
-        return;
-    std::string code, detail;
-    StartGatherNearest(bot, 150.0f, 0, code, detail);
+    orderSeq = 0;
+    result.clear();
+    auto const it = Errands().find(botGuid);
+    if (it == Errands().end())
+        return false;
+    BotProfessionErrands const& e = it->second;
+    if (e.gather.active && e.gather.orderSeq)
+        orderSeq = e.gather.orderSeq;
+    else if (e.craft.active && e.craft.orderSeq)
+        orderSeq = e.craft.orderSeq;
+    else if (!e.outcome.result.empty() && e.outcome.orderSeq)
+    {
+        orderSeq = e.outcome.orderSeq;
+        result = e.outcome.result;
+    }
+    return orderSeq != 0;
 }
 
 namespace
@@ -1287,7 +1278,10 @@ bool HasGatherableNodeInSight(Player* bot, float maxDistYd, uint32_t targetItemI
     return false;
 }
 
-uint32_t FindCraftSpellForItem(Player* bot, uint32_t itemId)
+namespace
+{
+template <typename Accept>
+uint32_t FindCraftSpellWhere(Player* bot, uint32_t itemId, Accept&& accept)
 {
     if (!bot || !bot->IsInWorld() || !bot->FindMap() || !itemId)
         return 0;
@@ -1370,10 +1364,27 @@ uint32_t FindCraftSpellForItem(Player* bot, uint32_t itemId)
                 facts.reagents.push_back(rc);
             }
         }
-        if (TortoiseBots::prof::EvaluateCraftForSelf(facts).allow)
+        if (accept(facts))
             return spellId;
     }
     return 0;
+}
+} // namespace
+
+uint32_t FindCraftSpellForItem(Player* bot, uint32_t itemId)
+{
+    return FindCraftSpellWhere(bot, itemId, [](TortoiseBots::prof::CraftFacts const& facts)
+    {
+        return TortoiseBots::prof::EvaluateCraftForSelf(facts).allow;
+    });
+}
+
+uint32_t FindCraftRecipeForItem(Player* bot, uint32_t itemId)
+{
+    return FindCraftSpellWhere(bot, itemId, [](TortoiseBots::prof::CraftFacts const& facts)
+    {
+        return TortoiseBots::prof::EvaluateCraftRecipe(facts).allow;
+    });
 }
 
 bool IsReagentForBotProfessions(Player const* bot, uint32_t itemId)

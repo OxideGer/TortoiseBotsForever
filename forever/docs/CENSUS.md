@@ -1,5 +1,37 @@
 # Port census
 
+## State today (2026-11-24)
+
+Measured on a local PC (12 threads) against the newest ForeverCore branch `forever` (25be61f58f, 0.1.39.1) with this
+repository at `dev` 77614ed00. The core of `forever-bots` at the pin is the same code (it only adds the PlayerbotV2
+module, which stays off), so the numbers hold for the pin too.
+
+| What | Files | Compile clean | Error places | Time |
+|---|---|---|---|---|
+| The build list, `forever/SLICE-W4.txt` (what the module compiles with `TORTOISEBOTS_SLICE1=ON`) | 375 | 375 | 0 | 3.3 min |
+| The whole tree (every `.cpp` outside `forever/` and `tools/`) | 651 | 470 | 4,041 (in 206 files); 36 includes of a header ForeverCore does not have | 6.1 min |
+
+Everything the ForeverCore build compiles is clean. The 181 files with errors are outside the build: Turtle-only host
+and service code that ForeverCore replaces with its own in `forever/src/host` (`runtime/BotManager.cpp`,
+`host/HireRecruiterScript.cpp`, the hire, auction-bot, LFT and battleground queue services), and features that are not
+ported (`commands/Commander.cpp` 785 places, `BossTacticsActions.cpp` 306, `BattleGroundTactics.cpp` 215 and the AV file
+160, `PlayerbotFactory.cpp` 175, `RandomItemMgr.cpp` 119). The features still answered "not ported yet" are in
+`UNPORTED.md`.
+
+Local run (Docker image `forever-builder-clang:local`, the core configured with `-G Ninja -DBUILD_TORTOISEBOTS=1
+-DTORTOISEBOTS_SLICE1=ON` into `<build>`; no compile needed):
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e FOREVER_CENSUS_LIST=forever/SLICE-W4.txt \
+  -v <core>:/src:ro -v <build>:/build -v <out>:/census forever-builder-clang:local \
+  python3 /src/src/modules/TortoiseBots/forever/tools/port_census.py /build /census 12
+```
+
+Leave `FOREVER_CENSUS_LIST` empty for the whole tree. Everything below is the history of the port: the numbers of each
+round at its own core pin, kept as they were measured.
+
+## History
+
 `forever/tools/port_census.py` compiles every `.cpp` of the bot brain syntax-only against ForeverCore, with
 `forever/src/compat/botpch_forever.h` in front (as `ai/botpch.h` is on the Turtle core), and counts distinct error
 places. A place is one file, line and message; a mistake in a header counts once however many files include it.
@@ -10,7 +42,7 @@ Run: `forever/tools/vm-census.sh "" 14` (all, about 45 minutes) or with a path p
 Order inside `vm-census.sh` (pinned by `forever/tools/test_vm_census_order.py`): the slot lock on the VM first
 (`census[-N].lock`, plus `build[-N].lock` so no build starts on a source being replaced), then the upload into `src[-N]`, then
 the census and the summary read (`forever/tools/census.sh`, the runner that comes with the uploaded tree, started by the same VM-side session that holds the
-lock, so a dropped connection does not free the slot under a running census), then the lock is released. Each run writes its tables to its own folder `yulon-ubuntu2:~/forever-build/census-runs/<name>/`
+lock, so a dropped connection does not free the slot under a running census), then the lock is released. Each run writes its tables to its own folder `<build-host>:~/forever-build/census-runs/<name>/`
 (`FOREVER_CENSUS_NAME`, default `<worktree>-s<slot>-<list or all>-<utc stamp>-<pid>`), so two runs never share an output
 folder; the old `census-N/` folders are not used any more. A summary that says `files 0` fails the script, and so does a census that exits nonzero (docker or `port_census.py`) or writes no summary or tables: the script prints no summary then and exits with the census's status (1 when the artifacts are missing).
 
@@ -39,13 +71,14 @@ is exactly 2,504 again. No error family appeared or vanished from the top of the
 What the first run named most (distinct places): the cmangos singleton spelling (`MaNGOS::Singleton<>::Instance()`,
 `sObjectMgr.`), `Player` / `Item` / `Unit` members with other names (`GetObjectGuid`, `GetGUIDLow`, `GetProto`,
 `getPositionX`), `ItemPrototype` fields (`Class`, `SubClass`, `Quality`, `ItemId`), `SpellEntry` fields (`Effect[i]`),
-`WorldPosition`'s `x` / `y` / `z` / `mapId` (it derives from the core's `WorldLocation`, whose fields are named
-differently), update fields (`GetUInt32Value`), `WorldTimer`, `sLog.outString`.
+`WorldPosition`'s `x` / `y` / `z` / `mapId` (the bot read them as public fields of a struct of its own, which derived from the
+core's `WorldLocation`; there they are named differently), update fields (`GetUInt32Value`), `WorldTimer`, `sLog.outString`.
 
 Shim round 1 notes, the table of mapped names and the "cannot shim" groups: `SHIM-R1-NOTES.md`. Largest groups left:
 item template fields (1,168 places), then spell data, position members, database calls, update fields, `GetProto`.
 
-Shim round 3 (the spell mirror) notes: `SHIM-R3-NOTES.md`. `SpellEntry` is our own struct on ForeverCore, filled per spell
+Shim round 3 (the spell mirror, since removed: the rank chains live in `forever/src/host/TbSpellChains.*`, the classic
+values in `forever/src/host/TbSpellHelpers.h`) notes: `SHIM-R3-NOTES.md`. `SpellEntry` was our own struct on ForeverCore, filled per spell
 from `SpellInfo` on first use; every spell fetch reads `GetSpellEntryCompat` (32 `sSpellMgr.GetSpellEntry` and 54
 `sSpellTemplate.LookupEntry` sites, 125 `X->m_spellInfo` and 32 `X->GetSpellProto()` wraps, 4 by hand). The spell-data
 families are gone from the name table: `Effect` 173 -> 0, `EffectApplyAuraName` 102 -> 0, `MAX_EFFECT_INDEX` 64 -> 0,
@@ -121,7 +154,7 @@ Top 15 of `where.tsv` (error places per file; 14 files have any):
 `QuestItem`). The one missing include is `GenericPriestStrategy.h:12` `#include "RangedCombatStrategy.h"`, a bare name that only
 resolves on Turtle (its include path holds `strategy/generic`); it costs the 2 `GenericPriestStrategy` places (fix: the path form
 `generic/RangedCombatStrategy.h`, as `StrategyContext.h:41` writes it, or the include directory). Full tables on the VM:
-`yulon-ubuntu2:~/forever-build/census-1/`.
+`<build-host>:~/forever-build/census-1/`.
 
 ## Slice 3 (group fight on orders: threat/tank, pull, orders)
 
@@ -152,21 +185,21 @@ The ten files with 0 places: `TankAssistStrategy.cpp`, `StayStrategy.cpp`, `Pass
 spec expected 3-8 in the last two: `PlayerConvenience.h`, `Formations.h` and the position values were already ported by slice 1 and 2).
 Names (`names.tsv`): `SummonCreature` 3, `GetSource` 2, `GetPlayer` 2, `SendPlaySpellVisual` 2, and one each of `find`, two `unordered_map`
 operator[] on a raw guid, `SeekCycleSnapshot`, `threat` (the field of `SpellThreatEntry`), `uint64_t`. Full tables:
-`yulon-ubuntu2:~/forever-build/census-2/`.
+`<build-host>:~/forever-build/census-2/`.
 
 ## W1 (world life, grind and live), 2026-11-20
 
 List `forever/SLICE-W1.txt` = the slice-9 list plus `strategy/generic/GrindingStrategy.cpp`, `strategy/values/GrindTargetValue.cpp`,
 `strategy/actions/ReviveFromCorpseAction.cpp`, `strategy/values/DeadValues.cpp` and `FleeManager.cpp` (270 files; the list CMake and
 `slice_registry_check.py` now read). Summary: `files 270  compile clean 270  with errors 0  error places 0  includes of a header
-ForeverCore does not have 0` (run folder `yulon-ubuntu2:~/forever-build/census-runs/wt-w1-s8-SLICE-W1-20261120T125238Z-2669463/`).
+ForeverCore does not have 0` (run folder `<build-host>:~/forever-build/census-runs/wt-w1-s8-SLICE-W1-20261120T125238Z-2669463/`).
 The first pass had 13 places in 3 files (the `%s`/`GetName()` format, the `ObjectMgr` pointer, the duplicated `MapEntryCompat` and
 `TerrainIsInWaterCompat`); all closed in `forever/src/compat/TbCompat_W1.h`. `FleeManager` is no longer an unported feature (it is
 compiled now), so the boot line counts 74, one less than before.
 
 Integration batch 6 (the merge of `tbf/main` 6e8e0494a into W1) re-read the same list on the core pin 25fc7ca (slot 32, module tree
 `integ/batch-6`): `files 270  compile clean 270  with errors 0  error places 0  includes of a header ForeverCore does not have 0`
-(run folder `yulon-ubuntu2:~/forever-build/census-runs/integ6-32-SLICE-W1`). `SLICE11.txt` on the same tree: `files 263  compile
+(run folder `<build-host>:~/forever-build/census-runs/integ6-32-SLICE-W1`). `SLICE11.txt` on the same tree: `files 263  compile
 clean 263  with errors 0  error places 0` (`census-runs/integ6-32-SLICE11`). Nothing in the module needed a change for the pin move.
 
 ## W4-A1 (travel on foot: the node graph), 2026-11-20
@@ -174,7 +207,7 @@ clean 263  with errors 0  error places 0` (`census-runs/integ6-32-SLICE11`). Not
 List `forever/SLICE-W4.txt` = every path of `SLICE-W1.txt` plus `ai/playerbot/TravelNode.cpp` (271 files; the list `CMakeLists.txt` and
 `slice_registry_check.py` now read; later W4 rounds append their files). Summary on the core pin 25fc7ca (slot 7): `files 271
 compile clean 271  with errors 0  error places 0  includes of a header ForeverCore does not have 0` (run folder
-`yulon-ubuntu2:~/forever-build/census-runs/wt-w4a1-s7-SLICE-W4-20261120T164613Z-4145388/`). The first read of `TravelNode.cpp`
+`<build-host>:~/forever-build/census-runs/wt-w4a1-s7-SLICE-W4-20261120T164613Z-4145388/`). The first read of `TravelNode.cpp`
 alone had 106 places: the area-trigger fields and the teleport condition, the creature template and spawn fields, the NPC service
 flags, the game-object spellcaster/transport fields, the taxi row fields, `PlayerInfo`'s start position, `RACE_HIGH_ELF`,
 `SIZEFMTD`, the printf `PExecute` of the saver and the three `WorldDatabase.Query` reads; all closed in
@@ -186,7 +219,7 @@ edits: `files 1  compile clean 1  with errors 0  error places 0`.
 List `forever/SLICE-W4.txt` = `SLICE-W1.txt` (which now ends with `ai/playerbot/TravelMgr.cpp` and
 `ai/playerbot/strategy/values/TravelValues.cpp`, round A2) plus `ai/playerbot/TravelNode.cpp`: 273 files. Summary on the core pin
 25fc7ca (slot 8): `files 273  compile clean 273  with errors 0  error places 0 (in 0 files)  includes of a header ForeverCore does
-not have 0` (run folder `yulon-ubuntu2:~/forever-build/census-runs/w4a1-fix-s8-SLICE-W4-20261120T190128Z/`). The A2 files needed
+not have 0` (run folder `<build-host>:~/forever-build/census-runs/w4a1-fix-s8-SLICE-W4-20261120T190128Z/`). The A2 files needed
 no new compat helper in this round; the node graph and the loader were exercised at boot by
 `forever/tools/travel_graph_boot_check.sh` (W4-A1-NOTES.md section 7).
 
@@ -200,8 +233,11 @@ List `forever/SLICE-W4.txt` = the W4 list (273 files on 25fc7ca) plus the `W6a/W
 so its list did not hold that block; without it the branch would have lost every W2/W3/W6a file from the build. Summary on the
 core pin d02645dd21 (slot 1, `~/ForeverCore-d02645dd`): `files 289  compile clean 289  with errors 0  error places 0 (in 0
 files)  includes of a header ForeverCore does not have 0` (run folder
-`yulon-ubuntu2:~/forever-build/census-runs/integ8-s1-SLICE-W4/`). `slice_gen_context.py --check` up to date;
+`<build-host>:~/forever-build/census-runs/integ8-s1-SLICE-W4/`). `slice_gen_context.py --check` up to date;
 `slice_registry_check.py` `(a)=0  (b)=232` (223 on the W4 branch: the sixteen files above name more keys).
+
+*Closed since:* `MaintenanceValues.cpp` is in the build list now and `vendor trip needed` is registered
+(`SliceAiObjectContext.cpp`), so the Vendor and Repair purposes resolve. The text of that day follows.
 
 The vendor travel need does not resolve on this branch: `TravelPurposeGateRegisteredCompat` needs W2's `vendor trip needed`
 value, #93 registers the `sell`/`repair` actions, the `maintenance` strategy and its budget values but not that value

@@ -5,6 +5,7 @@
 // (TbEngineBrain.cpp) calls right before the bot's UpdateAI: the legacy ACTION is called by its key through
 // PlayerbotAI::DoSpecificAction (PlayerbotAI.h:466), never PlayerbotAI::HandleCommand (spec D1). Both the command and the tick run on the
 // world thread (TbH3.h), so the queue is plain data. The outcome of an order is kept per bot and shown by `.tb state` (ord=<seq>:<result>).
+#include "host/TbCoreGlue.h"
 #include "host/TbH3.h"
 #include "host/TbHostAuction.h"
 #include "host/TbHostProfession.h"
@@ -12,13 +13,19 @@
 #include "host/TbHostTown.h"
 #include "host/TbHostTransport.h"
 #include "host/TbIgnore.h"   // I13: explicit orders take a listed mob off the commander's ignore list
+#include "host/TbHostDowntime.h"     // an accepted order ends a downtime errand window
+#include "host/TbHostRitualFill.h"   // #14: an explicit movement order ends a named-use hold
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "host/TbOnyxiaGround.h"
 #include "MiscPackets.h"
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
+#include "host/TbAutogear.h"
 #include "host/TbOrdersApi.h"
+#include "host/TbLuaBotsOrdersPure.h"
 #include "host/TbOrderQueuePure.h"
+#include "host/TbOrderRingPure.h"
+#include "host/TbOrderOutcomePure.h"
 #include "host/TbTactics.h"
 #include "host/TbTacticsPure.h"
 #include "host/cmd/TbCmdBinding.h"
@@ -28,13 +35,13 @@
 #include "host/run/TbRunLiquid.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunOrdersPure.h"
+#include "runtime/DungeonRunPolicy.h"     // #313: the pull healer's hold rule (PullHoldHealer, PullHoldHealerStillHeld)
 #include "slice/SliceHybridPolicy.h"
 #include "slice/SliceSpecPolicy.h"
 #include "slice/SliceDbStore.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
-#include "compat/botpch_forever.h"
 
 #include <algorithm>
 #include <chrono>
@@ -96,19 +103,25 @@ struct Order
     uint32 map = 0;
     uint32 instance = 0;        // move-direct: the Map instance the point was made in (Codex review fix)
     uint32 queuedAt = 0;
+    bool placeMaintenance = false; // automatic walk-back or release, not a new player command
     bool fromRun = false;       // O6: the run leader's order (QueueOrder): owner is the bot itself, a pull hold anchors on the tank's own spot
     bool disengage = false;     // come: the fall back (stop the attack/cast/pet and hold passive on the way)
     bool placed = false;        // come: the placement's own order (only it keeps the combat-time behaviour)
+    uint32 passiveToken = 0;    // come: the row's passive owner a walk back carries; 0 = the fall back's own come
 };
 
 struct BotRec
 {
     std::deque<Order> queue;
+    // TBF-B1 review finding 2: every transition of every order (queued, ok, fail:<code>), read one per snapshot by the provider
+    // through the ring's own cursor. The `seq/verb/result` slot below stays the record's newest word for `.tb state`; an order a
+    // newer one overwrote still reaches the engine as its own transition, and the ring is erased with the record at logout.
+    OrderTransitionRing ring;
+    uint32 commandSeq = 0;      // newest order excluding placement maintenance
     uint32 seq = 0;             // the last order that finished or is queued
     std::string verb = "none";
     std::string result = "none";   // ok | fail:<code> | queued
-    uint32 placePassiveSeq = 0;    // F1: the fall back `come` whose `passive` this is (0: none of a fall back's); only its exit drops it
-    uint32 lastPassiveSeq = 0;     // F1: the last order that sets `passive` itself (`hold`, `flee`, `co/nc +passive`, a fall back's `come`)
+    place::PassiveBook placePassive;   // F1: the fall back's emergency passive - who owns it, and the last order that set `passive` itself
 };
 
 std::map<ObjectGuid, BotRec>& Recs()
@@ -130,10 +143,42 @@ std::map<ObjectGuid, uint8>& Roles()
     return roles;
 }
 
+// TBF-B1 review finding 7: the two wait clocks of the engine hooks below. They are per-bot state like the order record, so they are
+// erased with it at logout instead of growing with every bot guid that ever ticked.
+std::map<ObjectGuid, uint32>& LastAcceptMs()
+{
+    static std::map<ObjectGuid, uint32> last;
+    return last;
+}
+
+std::map<ObjectGuid, uint32>& LastRoleCheckMs()
+{
+    static std::map<ObjectGuid, uint32> last;
+    return last;
+}
+
 uint32& SeqCounter()
 {
     static uint32 seq = 0;
     return seq;
+}
+
+// TBF-B2: every order's newest result word by seq, for the ForeverLua provider's outcomes() (TbOrderOutcomePure.h). Bounded at 4096
+// orders; the oldest seqs are dropped, and a ticket whose word was dropped ends `lost` engine-side.
+OrderOutcomeRing& Outcomes()
+{
+    static OrderOutcomeRing ring;
+    return ring;
+}
+
+// One order's result word, to its own ticket (the outcome ring, by its sequence) and to the bot's transition ring (the one `.tb order events`
+// drains). The ticket word is published whatever the bot's newest order is: a later order keeps the newer record slot, never this sequence's
+// outcome. A bot whose record is gone (a logout) still gets its ticket word.
+void PushOrderOutcome(ObjectGuid bot, uint32 seq, std::string const& verb, std::string const& result)
+{
+    Outcomes().Push(seq, result);
+    if (auto rec = Recs().find(bot); rec != Recs().end())
+        rec->second.ring.Push(seq, verb, result);
 }
 
 constexpr uint8 RoleTank = 1, RoleHealer = 2, RoleDps = 4;      // ChatHelper.h BOT_ROLE_*
@@ -141,7 +186,7 @@ constexpr uint8 RoleTank = 1, RoleHealer = 2, RoleDps = 4;      // ChatHelper.h 
 bool IsVerb(std::string const& word)
 {
     static char const* const verbs[] = { "follow", "stay", "come", "attack", "pull", "endpull", "end", "hold", "free", "assist", "co", "nc", "release", "sell", "buy", "repair", "train", "mail", "learn-prof", "gather", "craft", "taxi-learn", "fly", "ride", "ah", "tame",
-        "stop", "flee", "guard", "stance", "engage", "rebuff", "interrupt", "aoe", "autocc", "sap", "loot", "corpserun" };
+        "stop", "flee", "guard", "freemove", "stance", "engage", "rebuff", "interrupt", "aoe", "autocc", "sap", "loot", "corpserun" };
     for (char const* verb : verbs)
         if (word == verb)
             return true;
@@ -300,9 +345,97 @@ void WriteStay(PlayerbotAI* ai, float x, float y, float z, uint32 map)
     positions["stay"] = stay;
 }
 
+// #313 (b): a run's own pull keeps each healer where it stands. The fault it removes is the healer FOLLOWING the tank in: at Ragefire Chasm leg 8
+// step 76 it stood 11.6 yd behind the tank when the pull went out and 5.2 yd behind it at the pack, then a neighbouring cultist it woke killed it
+// (the healer's six deaths were its solo walk back, not this pull). ai::PausePartyPullHold starts every member's pull window (heals only) and puts
+// the damage bots on the tank's anchor, but a healer gets no stay; this holds it on its OWN spot, the stand the review's truth allows, under the same
+// "pull hold" marker and window release. A healer farther than the pull healer's reach (kPullHealerMaxYd) or without sight of the tank is not held,
+// and one held is let go early by SuperviseRunPullHealer the moment either fails (a healer left farther away cannot heal from there).
+// AiPlayerbot.DungeonRunPullHoldHealer = 0: the old free healer.
+std::map<ObjectGuid, ObjectGuid>& RunPullHolds()
+{
+    static std::map<ObjectGuid, ObjectGuid> holds;   // healer -> the run's tank holding it
+    return holds;
+}
+
+bool TankInHealerSight(Player* tank, Player* healer)
+{
+    if (!tank || !healer || !tank->GetMap() || tank->GetMap() != healer->GetMap())
+        return false;
+    float const h = 2.0f;   // eye height, the stand checks' own line
+    return IsInLineOfSightCompat(tank->GetMap(), healer->GetPositionX(), healer->GetPositionY(), healer->GetPositionZ() + h,
+        tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ() + h);
+}
+
+void HoldRunPullHealers(Player* tank)
+{
+    if (!tank || !tank->IsInWorld() || !sPlayerbotAIConfig.dungeonRunPullHoldHealer)
+        return;
+    Group* group = tank->GetGroup();
+    if (!group)
+        return;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        Player* healer = ObjectAccessor::FindPlayer(slot.guid);
+        if (!healer || healer == tank || !healer->IsAlive() || !healer->IsInWorld() || healer->GetMap() != tank->GetMap())
+            continue;
+        PlayerbotAI* healerAi = AiOf(healer);
+        if (!healerAi || !healerAi->GetAiObjectContext() || !PlayerbotAI::IsHeal(healer, true))
+            continue;
+        float const yd = ai::PlanDistance(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
+            healer->GetPositionX(), healer->GetPositionY(), healer->GetPositionZ());
+        DungeonRun::PullHoldSpot const spot = DungeonRun::PullHoldHealer(true, yd, TankInHealerSight(tank, healer),
+            healer->GetPositionX(), healer->GetPositionY(), healer->GetPositionZ());
+        if (!spot.held)
+            continue;
+        healerAi->SetMovementStrategy("stay");
+        ai::PositionMap& positions = healerAi->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
+        ai::PositionEntry stay = positions["stay"];
+        stay.Set(spot.x, spot.y, spot.z, healer->GetMapId());
+        positions["stay"] = stay;
+        // An explicit order is a fresh stay walk, even to the same spot (StayWalkOrdered).
+        TortoiseBots::StayWalkOrdered(healerAi->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
+        // The marker the pull's end releases (PlayerbotAI::ReleasePullHold): the stay is the hold's, never the player's.
+        ai::PositionEntry hold = positions["pull hold"];
+        hold.Set(spot.x, spot.y, spot.z, healer->GetMapId());
+        positions["pull hold"] = hold;
+        RunPullHolds()[healer->GetGUID()] = tank->GetGUID();
+    }
+}
+
+// Every engine tick of a held healer: let it go the moment the tank leaves the pull healer's reach or its sight, so a healer never stands on an
+// anchor the fight has walked away from. The release is the window's own (EndPullWindow: the "pull hold", the wait-for-attack gates and the pet
+// stance all go back), the same one every pull member gets when its pull ends.
+void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
+{
+    auto const held = RunPullHolds().find(bot->GetGUID());
+    if (held == RunPullHolds().end())
+        return;
+    Player* tank = ObjectAccessor::FindPlayer(held->second);
+    bool keep = ai && ai->GetAiObjectContext() && ai->HasPullWindow() && bot->IsAlive() && tank && tank->IsInWorld() &&
+        tank->IsAlive() && tank->GetMap() == bot->GetMap() &&
+        ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get()["pull hold"].isSet();
+    if (keep)
+    {
+        float const yd = ai::PlanDistance(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
+            bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        bool const sight = TankInHealerSight(tank, bot);
+        keep = DungeonRun::PullHoldHealerStillHeld(yd, sight);
+        if (!keep)
+            sLog.outString("TortoiseBots: the run's pull lets healer %s go (%.1f yd from tank %s, sight %s)", bot->GetName().c_str(), yd,
+                tank->GetName().c_str(), sight ? "yes" : "no");
+    }
+    if (!keep)
+    {
+        if (ai)
+            ai->EndPullWindow("healer-out-of-reach");
+        RunPullHolds().erase(held);
+    }
+}
+
 // O6: a run's pull hold anchors on the TANK's own spot. ai::PausePartyPullHold anchors on the tank's master (the bound commander), which may stand outside
 // the instance; the run's tank is its own anchor. Written for the same members and the same two entries the hold writes (every member that is neither
-// a tank nor a healer: PullActions.cpp:106-141), after the hold ran.
+// a tank nor a healer: PullActions.cpp:106-141), after the hold ran. The healers have their own hold instead (HoldRunPullHealers, #313).
 void AnchorPullHoldOnTank(Player* tank)
 {
     Group* group = tank ? tank->GetGroup() : nullptr;
@@ -362,6 +495,9 @@ void ApplyKit(PlayerbotAI* ai, uint8 role, bool setRole)
     bool const guard = ai->HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT);
     if (setRole)
         ai->SetForcedRole(role);
+    // A new role or spec tab re-targets every gear pass; the usages cached
+    // under the old one must not survive into the next equip or vendor pass.
+    ai->ClearCachedItemUsage();
     ai->ResetStrategies();
     ai->SetMovementStrategy(freeMove ? "free" : (stay ? "stay" : (guard ? "guard" : "follow")));
 }
@@ -408,19 +544,31 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         if (come.passive)
         {
             // F1: the row owns the passive it adds, so its exit never strips one an owner order set (`hold`, `flee`, `.bot co +passive`).
-            // A bot that was already passive keeps that passive; the same row's walk-back `come` carries its record on under the new number.
-            bool const alreadyPassive = ai->HasStrategy("passive", BotState::BOT_STATE_REACTION) ||
-                ai->HasStrategy("passive", BotState::BOT_STATE_NON_COMBAT) ||
-                ai->HasStrategy("passive", BotState::BOT_STATE_COMBAT);
-            BotRec* rec = nullptr;
-            if (auto found = Recs().find(bot->GetGUID()); found != Recs().end())
-                rec = &found->second;
-            bool const carried = rec && rec->placePassiveSeq != 0;
-            ai->ChangeStrategy("+passive", BotState::BOT_STATE_REACTION);
-            ai->ChangeStrategy("+passive", BotState::BOT_STATE_NON_COMBAT);
-            ai->ChangeStrategy("+passive", BotState::BOT_STATE_COMBAT);
-            if (rec && place::PlaceClaimsPassive(alreadyPassive, carried))
-                rec->placePassiveSeq = o.seq;
+            // The read of "already passive" happens inside ApplyComePassive, before any `+passive`: a bot that was already passive keeps that
+            // passive, and the same row's walk-back `come` keeps the row's token, never its new number. That token also gates the add: a walk
+            // back whose row the 10 s cap already ended (the order may live 15 s) moves the bot and adds nothing, instead of turning it passive
+            // with no owner left to release it.
+            struct Engine
+            {
+                PlayerbotAI* ai;
+                bool PassiveOn() const
+                {
+                    return ai->HasStrategy("passive", BotState::BOT_STATE_REACTION) ||
+                        ai->HasStrategy("passive", BotState::BOT_STATE_NON_COMBAT) ||
+                        ai->HasStrategy("passive", BotState::BOT_STATE_COMBAT);
+                }
+                void AddPassive() const
+                {
+                    ai->ChangeStrategy("+passive", BotState::BOT_STATE_REACTION);
+                    ai->ChangeStrategy("+passive", BotState::BOT_STATE_NON_COMBAT);
+                    ai->ChangeStrategy("+passive", BotState::BOT_STATE_COMBAT);
+                }
+            };
+            place::PassiveBook* book = nullptr;
+            if (auto rec = Recs().find(bot->GetGUID()); rec != Recs().end())
+                book = &rec->second.placePassive;
+            Engine engine{ ai };
+            place::ApplyComePassive(engine, book, o.seq, o.passiveToken);
         }
         if (come.keepCombatStayOut)
             ai->ChangeStrategy("-stay", BotState::BOT_STATE_COMBAT);
@@ -455,6 +603,11 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         ai::ParsePullOrderOption(o.arg, option);
         uint32 const delay = option.hasSeconds ? option.seconds : kPullJoinDelaySeconds;
         bool const command = option.ranged || option.body;
+        ai::PullStrategy* const pullStrategy = ai::PullStrategy::Get(ai);
+        // A plain pull order is not a pullback: the tank attacks at the pack even when its kit carries "pull back" for
+        // automatic pulls. Recorded for this request only; the pull end clears it.
+        if (!command && pullStrategy)
+            pullStrategy->SuppressReturn();
         ai::PullStrategy::CommandState commandBefore;
         bool hasCommandBefore = false;
         if (command)
@@ -472,6 +625,8 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         TortoiseBots::i13::NoteExplicitTarget(bot, o.unit);
         if (!act("pull my target", Event("tb order", o.unit, owner)))
         {
+            if (!command && pullStrategy)
+                pullStrategy->ClearReturnSuppression();
             if (command)
                 if (ai::PullStrategy* strategy = ai::PullStrategy::Get(ai))
                 {
@@ -501,7 +656,10 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         RelaxTankForPull(bot, ai, o.fromRun);
         ai::PausePartyPullHold(bot, delay, true, kPullApproachWindowSeconds);
         if (o.fromRun)
+        {
             AnchorPullHoldOnTank(bot);
+            HoldRunPullHealers(bot);
+        }
         return "ok";
     }
     if (o.verb == "endpull")
@@ -650,17 +808,14 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "role")
     {
-        // N4a: the role is committed HERE, when the queued order runs (the kit rebuild below reads the stored role first), never when the command
+        // N4a: the role is committed HERE, when the queued order runs (the kit rebuild reads the stored role first), never when the command
         // is typed: a refused or expired order must not change a role.
-        uint8 const role = uint8(std::atoi(o.arg.c_str()));
-        PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), role);
-        if (role)
-            Roles()[bot->GetGUID()] = role;
-        else
-            Roles().erase(bot->GetGUID());
-        sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
-        ApplyKit(ai, role, true);
-        return "ok";
+        RoleSpecWrite write;
+        write.roleSet = true;
+        write.role = uint8(std::atoi(o.arg.c_str()));
+        bool engineNow = false;
+        std::string code, detail;
+        return ApplyRoleSpec(bot, write, engineNow, code, detail) ? std::string("ok") : ("fail:" + code);
     }
     if (o.verb == "rekit")
     {
@@ -669,11 +824,11 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "spec")
     {
-        int8 const tab = int8(std::atoi(o.arg.c_str()));
-        PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(bot->GetGUID(), tab);
-        sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
-        ApplyKit(ai, ai->GetForcedRole(), false);
-        return "ok";
+        RoleSpecWrite write;
+        write.specTab = int8(std::atoi(o.arg.c_str()));
+        bool engineNow = false;
+        std::string code, detail;
+        return ApplyRoleSpec(bot, write, engineNow, code, detail) ? std::string("ok") : ("fail:" + code);
     }
     // ---- O6: the verbs the run leader needs (run/TbRunOrders.cpp), reached through QueueOrder only ----
     if (o.verb == "move-direct")
@@ -747,7 +902,10 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         RelaxTankForPull(bot, ai, o.fromRun);
         ai::PausePartyPullHold(bot, holdDelay, true, kPullApproachWindowSeconds);   // L2: the same lead-keyed hold as `pull`, from the order's seconds
         if (o.fromRun)
+        {
             AnchorPullHoldOnTank(bot);
+            HoldRunPullHealers(bot);
+        }
         return "ok";
     }
     if (o.verb == "focus")
@@ -842,9 +1000,13 @@ bool Enqueue(Player* bot, Order order, std::string& code, std::string& detail, u
     order.seq = ++SeqCounter();
     order.queuedAt = NowMs();
     seq = order.seq;
+    if (!order.placeMaintenance)
+        rec.commandSeq = order.seq;
     rec.seq = order.seq;
     rec.verb = order.verb;
     rec.result = "queued";
+    rec.ring.Push(order.seq, order.verb, "queued");
+    Outcomes().Push(order.seq, "queued");
     rec.queue.push_back(std::move(order));
     return true;
 }
@@ -856,6 +1018,98 @@ std::string JoinFrom(std::vector<std::string> const& words, size_t from)
         out += (out.empty() ? "" : " ") + words[i];
     return out;
 }
+
+}
+
+bool QueueRekit(Player* bot, std::string& code, uint32* seq)
+{
+    if (!AiOf(bot))
+    {
+        code = "no-engine";
+        return false;
+    }
+    Order order;
+    order.verb = "rekit";
+    order.owner = bot->GetGUID();
+    std::string detail;
+    uint32 number = 0;
+    if (!Enqueue(bot, std::move(order), code, detail, number))
+        return false;
+    if (seq)
+        *seq = number;
+    return true;
+}
+
+void ApplyMaster(Player* commander, std::vector<Player*> const& bots, Player* leader, std::vector<MasterRow>& rows)
+{
+    bool const release = commander == nullptr;
+    // BG2 live row 5 (review F2): the KIND is per bot, read from the core's own instance and team facts for that bot, with the
+    // commander's instance beside it.
+    uint32 const commanderInstance = (!release && commander) ? commander->GetBattlegroundId() : 0;
+    if (rows.size() < bots.size())
+        rows.resize(bots.size());
+    std::vector<Player*> boundBots;   // what really bound or released: h3's table, after the host's answer
+    std::vector<cmd::life::Kind> boundKinds;   // one per boundBots entry
+    for (size_t i = 0; i < bots.size(); ++i)
+    {
+        Player* bot = bots[i];
+        MasterRow& row = rows[i];
+        row.bot = bot;
+        if (!bot || row.refused)
+            continue;
+        ObjectGuid const guid = bot->GetGUID();
+        cmd::life::Kind kind = cmd::life::Kind::Normal;
+        if (release)
+        {
+            // N4b: the host's answer is checked; on a failure nothing changes (the binding table is written only after the host accepted it).
+            if (!TortoiseBots::BotManager::Instance().ClearBotMaster(guid))
+            {
+                row.refused = true;
+                row.code = "release-failed";
+                row.detail = "the host could not release the master of this bot (it is not a logged-in host bot)";
+                continue;
+            }
+            SetCommander(guid, ObjectGuid::Empty);
+        }
+        else
+        {
+            // What the engine's own hire flow does with a master (BotManager::BindBotMaster: the host's master guid and the engine's pointer), and the
+            // binding `IsInCommandedGroup` answers from. The party is not touched: the commander stays outside it (spec D2).
+            if (!TortoiseBots::BotManager::Instance().BindBotMaster(guid, commander->GetGUID()))
+            {
+                row.refused = true;
+                row.code = "bind-failed";
+                row.detail = "the host refused to bind this bot to that commander (it is not a logged-in host bot)";
+                continue;
+            }
+            SetCommander(guid, commander->GetGUID());
+            // The kind THIS bot gets, decided where the binding check will read it: both in one match instance and on one team.
+            cmd::master_bind::Facts bgFacts;
+            bgFacts.botInstance = bot->GetBattlegroundId();
+            bgFacts.commanderInstance = commanderInstance;
+            bgFacts.sameTeam = bot->GetBGTeam() == commander->GetBGTeam();
+            kind = cmd::master_bind::IsBgBind(bgFacts) ? cmd::life::Kind::Bg : cmd::life::Kind::Normal;
+            Group* group = bot->GetGroup();
+            row.commanderName = commander->GetName();
+            row.commanderInParty = group && group->IsMember(commander->GetGUID());
+        }
+        row.bound = true;
+        boundBots.push_back(bot);
+        boundKinds.push_back(kind);
+        // The kit depends on the binding (the commanded threat back-off, AiFactory.cpp:633-642): a running engine rebuilds it at its next tick.
+        if (AiOf(bot))
+        {
+            std::string code;
+            row.seq = 0;
+            row.queued = QueueRekit(bot, code, &row.seq);
+            if (!row.queued)
+            {
+                row.rekitRefused = true;
+                row.rekitCode = code;
+            }
+        }
+    }
+    cmd::NoteMaster(boundBots, boundKinds, leader, commander, commanderInstance);   // P1: the commander record (lead, boundAt) beside h3's table — only what really bound (or was released), each with its own kind
 }
 
 // ---- the engine hooks ----
@@ -878,16 +1132,12 @@ Player* ResurrectOffererOf(Player* bot)
     return nullptr;
 }
 
-// F1: an order that just ran, for the fall back's passive record. An order that sets `passive` itself becomes the bot's last one, and a
-// newer one than the fall back's `come` takes the row's record over (the row's exit then drops nothing). A plain come/attack/follow leaves
-// the record alone, so the row still releases its own passive on every exit path. Failures are no record: a `flee` that could not run set nothing.
+// F1: an order that just ran, for the fall back's passive record (TbPlacePlan.h). A `come` keeps the row's owner token; `hold`, `flee` and an
+// owner's `+passive` take the record over. A plain come/attack/follow leaves the record alone, so the row still releases its own passive on
+// every exit path.
 void NoteRanOrderPassive(BotRec& rec, Order const& order)
 {
-    if (!place::OrderSetsPassive(order.verb, order.arg, order.disengage))
-        return;
-    rec.lastPassiveSeq = order.seq;
-    if (order.verb != "come")
-        rec.placePassiveSeq = 0;
+    place::NoteRanPassive(rec.placePassive, order.verb, order.arg, order.disengage, order.seq);
 }
 
 void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
@@ -900,15 +1150,17 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // strategy does not win over the host table.
     tactics::BeforeTick(bot, ai);
 
+    // #313 (b): a healer the run's pull holds on its own spot is let go the moment the tank leaves its reach or its sight.
+    SuperviseRunPullHealer(bot, ai);
+
     // H4: a dead bot with a pending resurrection from its own party answers it ("accept resurrect", the legacy action, with the offerer's guid as the event's
     // object: the shape the action reads). At most once per second per bot; the core's accept (ResurrectResponse, Response 0 = accept, MiscHandler.cpp:507-534)
     // is what the engine side turns the action into.
     if (!bot->IsAlive() && bot->IsResurrectRequested() && ActionRegistered(ai, "accept resurrect"))
         if (Player* offerer = ResurrectOffererOf(bot))
         {
-            static std::map<ObjectGuid, uint32> lastAccept;
             uint32 const nowMs = NowMs();
-            uint32& last = lastAccept[guid];
+            uint32& last = LastAcceptMs()[guid];
             if (!last || nowMs - last >= 1000)
             {
                 last = nowMs;
@@ -938,9 +1190,8 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         bool const hasTankKit = ai->ContainsStrategy(STRATEGY_TYPE_TANK);
         if (bot->GetGroup() || hasTankKit)
         {
-            static std::map<ObjectGuid, uint32> lastRoleCheck;
             uint32 const nowMs = NowMs();
-            uint32& last = lastRoleCheck[guid];
+            uint32& last = LastRoleCheckMs()[guid];
             if (!last || nowMs - last >= 1000)
             {
                 last = nowMs;
@@ -970,6 +1221,10 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         std::string pendingResult;
         if (tactics::PollPendingInterrupt(bot, ai, pendingSeq, pendingResult))
         {
+            // The ticket is the sequence's, not the bot's newest order: a later order of this bot must not hide a landing interrupt (the engine
+            // would call the sequence `lost` after 30 s, and the interrupt is ended by its own terminal word below).
+            if (luabots::PublishesInterruptTerminal(pendingResult))
+                PushOrderOutcome(guid, pendingSeq, "interrupt", pendingResult);
             auto pendingRec = Recs().find(guid);
             if (pendingRec != Recs().end() && pendingRec->second.seq == pendingSeq)
                 pendingRec->second.result = pendingResult;
@@ -990,6 +1245,8 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         if (hasErrandUpdate && rec->second.result != errandResult)
         {
             rec->second.result = errandResult;
+            rec->second.ring.Push(rec->second.seq, rec->second.verb, errandResult);
+            Outcomes().Push(rec->second.seq, errandResult);
             if (errandResult.compare(0, 5, "fail:") == 0)
                 sLog.outString("TortoiseBots order: %s seq %u (%s) -> %s", bot->GetName().c_str(), rec->second.seq, rec->second.verb.c_str(), errandResult.c_str());
         }
@@ -1001,25 +1258,62 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     {
         Order order = std::move(rec->second.queue.front());
         rec->second.queue.pop_front();
-        if (order.verb != "interrupt")
-            tactics::CancelPendingInterrupt(bot);
+        bool const expired = now - order.queuedAt > OrderMaxAgeMs;
+        // The pending interrupt this order drops (0 = none), by its own sequence: a newer interrupt that runs supersedes it, any other order
+        // cancels it. Its ticket must end with that word; a sequence left `pending:interrupt` is called `lost` by the engine after 30 s, even
+        // when it landed. An expired order runs nothing, so an expired interrupt replaces nothing and the pending attempt keeps its own poll.
+        uint32 const droppedInterrupt = order.verb == "interrupt"
+            ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
+            : tactics::CancelPendingInterrupt(bot);
         if (order.verb != "gather" && order.verb != "craft")
             tbhost::prof::CancelOrderErrand(bot);
         if (order.verb != "ride")
             tbhost::ride::CancelOrderErrand(bot);
-        std::string result = now - order.queuedAt > OrderMaxAgeMs ? "fail:expired" : Run(bot, ai, order);
+        std::string result = expired ? "fail:expired" : Run(bot, ai, order);
         if (result == "ok" || result.compare(0, 7, "pending") == 0)
             NoteRanOrderPassive(rec->second, order);
+        // TBF-B1 review finding 2: this order's own outcome is kept for the provider whatever the record's newest word is (a newer
+        // order may have taken `seq` over, and its ok/fail used to be the only one the API ever saw).
+        rec->second.ring.Push(order.seq, order.verb, result);
+        Outcomes().Push(order.seq, result);
+        // TBF-B2 review finding: the dropped interrupt's ticket, by its own sequence, one terminal word (superseded or cancelled).
+        std::vector<luabots::OutcomePush> interruptDrops;
+        luabots::InterruptDropPushes(order.verb, droppedInterrupt, interruptDrops);
+        for (luabots::OutcomePush const& drop : interruptDrops)
+            PushOrderOutcome(guid, drop.seq, "interrupt", drop.word);
         if (rec->second.seq == order.seq)       // a later order of the same bot keeps the later one's name and seq
             rec->second.result = result;
         if (result != "ok" && result.compare(0, 7, "pending") != 0)
             sLog.outString("TortoiseBots order: %s seq %u (%s) -> %s", bot->GetName().c_str(), order.seq, order.verb.c_str(), result.c_str());
+        if (droppedInterrupt)
+            sLog.outString("TortoiseBots order: %s seq %u (interrupt) -> %s", bot->GetName().c_str(), droppedInterrupt,
+                luabots::DroppedInterruptResult(order.verb == "interrupt").c_str());
     }
 }
 
 bool IsCommandedBot(Player* bot)
 {
     return bot && !CommanderGuid(bot->GetGUID()).IsEmpty();
+}
+
+uint32 LastCommandSeq(ObjectGuid bot)
+{
+    auto const rec = Recs().find(bot);
+    return rec == Recs().end() ? 0 : rec->second.commandSeq;
+}
+
+uint32 CancelPlaceWalkBackOrders(ObjectGuid bot)
+{
+    auto rec = Recs().find(bot);
+    if (rec == Recs().end())
+        return 0;
+    return uint32(CancelPlaceWalkBacks(rec->second.queue, [bot](Order const& order)
+    {
+        PushOrderOutcome(bot, order.seq, order.verb, "fail:cancelled");
+        auto rec = Recs().find(bot);
+        if (rec != Recs().end() && rec->second.seq == order.seq)
+            rec->second.result = "fail:cancelled";
+    }));
 }
 
 OrderStatus LastOrder(ObjectGuid bot)
@@ -1032,6 +1326,72 @@ OrderStatus LastOrder(ObjectGuid bot)
         status.result = rec->second.result;
     }
     return status;
+}
+
+bool PollOrderEvent(ObjectGuid bot, OrderStatus& out)
+{
+    auto rec = Recs().find(bot);
+    if (rec == Recs().end())
+        return false;
+    OrderTransitionRing::Entry entry;
+    if (!rec->second.ring.Take(entry))
+        return false;
+    out.seq = entry.seq;
+    out.verb = entry.verb;
+    out.result = entry.result;
+    return true;
+}
+
+bool OrderOutcome(uint32 seq, std::string& result)
+{
+    return Outcomes().Find(seq, result);
+}
+
+uint32 ReserveOrderSeq()
+{
+    return ++SeqCounter();
+}
+
+uint32 LatestOrderSeq()
+{
+    return SeqCounter();
+}
+
+void PublishOrderOutcome(ObjectGuid bot, uint32 seq, std::string const& verb, std::string const& result)
+{
+    PushOrderOutcome(bot, seq, verb, result);
+}
+
+void ForgetBotRecords(Player* bot)
+{
+    if (!bot)
+        return;
+    ObjectGuid const guid = bot->GetGUID();
+    if (auto rec = Recs().find(guid); rec != Recs().end())
+    {
+        // Every accepted sequence ends with ONE terminal word before the queue and the record go. The queued orders, the pending
+        // interrupt and the multi-tick errand (with its own finished word when it reached one) must not be left `queued`/`pending`:
+        // the engine would only end those tickets as `lost` at its 30 s timeout.
+        for (Order const& order : rec->second.queue)
+            PushOrderOutcome(guid, order.seq, order.verb, "fail:logged-out");
+        if (uint32 const pendingInterrupt = tactics::PendingInterruptSeq(guid))
+            PushOrderOutcome(guid, pendingInterrupt, "interrupt", "fail:logged-out");
+        uint32 errandSeq = 0;
+        std::string errandResult;
+        bool const errand = tbhost::prof::OrderErrandAtLogout(guid, errandSeq, errandResult) ||
+                            tbhost::ride::OrderErrandAtLogout(guid, errandSeq, errandResult);
+        if (errand)
+            PushOrderOutcome(guid, errandSeq, rec->second.verb, errandResult.empty() ? "fail:logged-out" : errandResult);
+        // The pending work itself goes too: nothing ticks for a guid that left the world.
+        tactics::CancelPendingInterrupt(bot);
+        tbhost::prof::CancelOrderErrand(bot);
+        tbhost::ride::CancelOrderErrand(bot);
+    }
+    // TBF-B1 review finding 7: the bot's order record (the ring with it), the accept clock and the role-check clock go at logout:
+    // none of them grows with every bot guid that ever ticked, and nothing of the old session reaches the next reader.
+    Recs().erase(guid);
+    LastAcceptMs().erase(guid);
+    LastRoleCheckMs().erase(guid);
 }
 
 uint8 WantedRole(ObjectGuid bot)
@@ -1063,14 +1423,8 @@ bool ReleasePlacePassive(Player* bot, uint32 seq)
     if (!ai || !ai->GetAiObjectContext())
         return false;
     auto rec = Recs().find(bot->GetGUID());
-    if (rec == Recs().end() || rec->second.placePassiveSeq != seq)
-        return true;      // not a fall back's passive (an owner's, a `hold`'s, a `flee`'s, or another row's): never the row's to drop
-    // F1: only a newer order that sets `passive` itself keeps it (its record is the newer one); any other newer order, and the row's own
-    // `come` (a walk-back keeps the row's number), leave the release to the row. The record is done either way.
-    bool const releasable = place::PlacePassiveReleasable(true, seq, rec->second.lastPassiveSeq);
-    rec->second.placePassiveSeq = 0;
-    if (!releasable)
-        return true;
+    if (rec == Recs().end() || !place::TakeOwnerPassive(rec->second.placePassive, seq))
+        return true;      // not a fall back's passive (an owner's, a `hold`'s, a `flee`'s, another row's, or a newer order's): never the row's to drop
     ai->ChangeStrategy("-passive", BotState::BOT_STATE_REACTION);
     ai->ChangeStrategy("-passive", BotState::BOT_STATE_NON_COMBAT);
     ai->ChangeStrategy("-passive", BotState::BOT_STATE_COMBAT);
@@ -1184,13 +1538,14 @@ bool PreflightOrder(Player* bot, OrderSpec const& spec, std::string& code, std::
     };
     std::string const& verb = spec.verb;
     if (verb == "follow")
-        return need("follow chat shortcut");
+        // `.tb order follow <member>` needs both actions (its needAction[1]); a bare follow needs only the shortcut.
+        return need("follow chat shortcut") && (spec.arg.empty() || need("follow target"));
     if (verb == "stay")
         return need("stay chat shortcut");
     if (verb == "endpull")
         return need("end pull");
-    if (verb == "come" || verb == "move-direct" || verb == "hold")
-        return true;
+    if (verb == "come" || verb == "move-direct" || verb == "hold" || verb == "free")
+        return true;   // free drops every order (the kit, follow, the explicit attack target); no action of its own
     if (verb == "release")
     {
         if (!need("release"))
@@ -1229,6 +1584,8 @@ bool PreflightOrder(Player* bot, OrderSpec const& spec, std::string& code, std::
         }
         return (!needMana || need("drink")) && (!needHealth || need("food"));
     }
+    if (verb == "assist")
+        return need("attack rti target");   // the victim is the member's, resolved by the caller (spec.who) and again at the run
     if (verb == "attack" || verb == "focus" || verb == "pull" || verb == "pullback")
     {
         char const* key = (verb == "attack" || verb == "focus") ? "attack rti target" : "pull my target";
@@ -1292,22 +1649,121 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.verb = spec.verb;
     order.arg = spec.arg;
     order.unit = spec.unit;
+    order.who = spec.who;
     order.x = spec.x;
     order.y = spec.y;
     order.z = spec.z;
     order.map = spec.map;
     order.instance = spec.instance;
+    order.placeMaintenance = spec.placeMaintenance;
     order.fromRun = spec.fromRun;
     order.disengage = spec.disengage;
     order.placed = spec.placed;
+    order.passiveToken = spec.passiveToken;
     Player* commander = CommanderOf(bot);
     order.owner = (commander && !spec.fromRun) ? commander->GetGUID() : bot->GetGUID();
-    return Enqueue(bot, std::move(order), code, detail, seq);
+    bool const queued = Enqueue(bot, std::move(order), code, detail, seq);
+    // #14: an explicit movement order ends the bot's hold (a `use` hold or the fill's); a held bot's engine is idle, so the
+    // order would otherwise never run. Released after the order is queued, so a refused order never frees the bot.
+    if (queued && (spec.verb == "follow" || spec.verb == "stay" || spec.verb == "attack"))
+        tbhost::ritualfill::ReleaseForOrder(bot);
+    // The same goes for a downtime errand window: its engine is paused, so no accepted order (an attack
+    // included) would run until the errand ends. Any owner order ends the window and runs at once. The order
+    // takes the bot: a hand-back still waiting is dropped first, so the end below never announces a retry
+    // this order would delete, and no new retry is kept.
+    if (queued)
+    {
+        tbhost::downtime::CancelHandoff(bot->GetGUID());
+        tbhost::downtime::End(bot, tbhost::downtime::kNoteBrokeOff, false, tbhost::downtime::HandBack::ToOrder);
+    }
+    return queued;
+}
+
+// The ground watch of `.tb order` (TbOrdersApi.h): the one place the console and the script provider agree on when a queued order drops it.
+void AfterOrderQueued(Player* bot, std::string const& verb, ObjectGuid unit)
+{
+    if (!bot)
+        return;
+    bool const ownPull = verb == "pull" && onyxia::GroundBoss(bot->GetGUID()) == unit &&
+        onyxia::GroundOwner(bot->GetGUID()) == bot->GetGUID();
+    if (!ownPull)
+        onyxia::ForgetGround(bot->GetGUID());
 }
 
 uint8 BotNaturalRoles(Player* bot)
 {
     return bot ? uint8(AiFactory::GetPlayerRoles(bot)) : uint8(0);
+}
+
+bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std::string& code, std::string& detail)
+{
+    engineNow = false;
+    if (!bot)
+    {
+        code = "no-bot";
+        detail = "there is no such character in the world";
+        return false;
+    }
+    ObjectGuid const guid = bot->GetGUID();
+    bool const hostBot = BotMgr::Instance().IsBot(guid);
+    PlayerbotAI* ai = AiOf(bot);
+    bool const engine = ai && ai->GetAiObjectContext();
+
+    // Slice 10: a tank order is honoured only by a class this slice gives a tank kit. A real player has no bot kit, so the
+    // rule is about the bot characters only.
+    if (write.roleSet && hostBot)
+    {
+        TortoiseBots::slice::hybrid::TankOrderStep const plan = TortoiseBots::slice::hybrid::PlanTankOrder(
+            unsigned(bot->GetClass()), write.role == RoleTank,
+            PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid) == RoleTank,
+            ai && ai->GetForcedRole() == RoleTank);
+        if (plan.refuse)
+        {
+            if (plan.clearStored)
+                PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, 0);
+            if (auto stored = Roles().find(guid); stored != Roles().end() && stored->second == RoleTank)
+                Roles().erase(stored);
+            if (ai && plan.clearAi)
+                ApplyKit(ai, 0, true);
+            else if (ai && plan.clearStored)
+                ApplyKit(ai, ai->GetForcedRole(), false);   // the kit was built from the stored bit just cleared
+            code = "no-tank-kit";
+            detail = bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection, recorded only)";
+            return false;
+        }
+    }
+
+    if (write.roleSet)
+    {
+        PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, write.role);
+        if (hostBot)
+        {
+            if (write.role)
+                Roles()[guid] = write.role;
+            else
+                Roles().erase(guid);
+        }
+    }
+    int8 const oldSpecTab = PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid);
+    bool const specChanged = write.specTab >= -1 && write.specTab != oldSpecTab;
+    if (write.specTab >= -1)
+        PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, write.specTab);
+
+    if (engine)
+    {
+        engineNow = true;
+        sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
+        // A spec-only write rebuilds from the role the engine holds; a role write sets it first. The movement mode is kept.
+        ApplyKit(ai, write.roleSet ? write.role : ai->GetForcedRole(), write.roleSet);
+        if (specChanged)
+            autogear::RefitRecordedGearMode(bot);
+    }
+    else if (hostBot && specChanged)
+        ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());
+
+    code.clear();
+    detail.clear();
+    return true;
 }
 
 bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail)
@@ -1319,35 +1775,39 @@ bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail)
         detail = "the bot has no running engine (`.tb engine <bot> on`)";
         return false;
     }
-    TortoiseBots::slice::hybrid::TankOrderStep const plan = TortoiseBots::slice::hybrid::PlanTankOrder(
-        unsigned(bot->GetClass()), role == RoleTank,
-        PlayerbotAIStorage::Instance().GetPlayerForcedRole(bot->GetGUID()) == RoleTank,
-        ai->GetForcedRole() == RoleTank);
-    if (plan.refuse)
-    {
-        if (plan.clearStored)
-            PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), 0);
-        if (auto stored = Roles().find(bot->GetGUID()); stored != Roles().end() && stored->second == RoleTank)
-            Roles().erase(stored);
-        if (plan.clearAi)
-            ApplyKit(ai, 0, true);
-        else if (plan.clearStored)
-            ApplyKit(ai, ai->GetForcedRole(), false);
-        code = "no-tank-kit";
-        detail = bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection, recorded only)";
+    RoleSpecWrite write;
+    write.roleSet = true;
+    write.role = role;
+    bool engineNow = false;
+    if (!ApplyRoleSpec(bot, write, engineNow, code, detail))
         return false;
-    }
-    PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), role);
-    if (role)
-        Roles()[bot->GetGUID()] = role;
-    else
-        Roles().erase(bot->GetGUID());
-    sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
-    ApplyKit(ai, role, true);
     // A bot taken out of free play keeps the free movement strategy through ApplyKit; a fill bot follows the player it was grouped with.
     ai->SetMovementStrategy("follow");
-    code.clear();
-    detail.clear();
+    return true;
+}
+
+// Issue #331: see TbOrdersApi.h. A bot that is away (logged out, or no engine yet) keeps the stored role and the role map; BeforeEngineTick
+// applies the stored role to the kit before its first tick.
+bool RestoreBotRole(ObjectGuid guid, uint8 role, std::string& how)
+{
+    Player* bot = ObjectAccessor::FindPlayer(guid);
+    PlayerbotAI* ai = bot ? AiOf(bot) : nullptr;
+    if (ai && ai->GetAiObjectContext())
+    {
+        std::string code, detail;
+        bool const done = SetBotRole(bot, role, code, detail);
+        if (done)
+            how = "engine";
+        else
+            how = code;
+        return done;
+    }
+    PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, role);
+    if (role)
+        Roles()[guid] = role;
+    else
+        Roles().erase(guid);
+    how = "stored";
     return true;
 }
 
@@ -1358,7 +1818,12 @@ uint32 CancelRunOrders(ObjectGuid bot)
     if (rec == Recs().end())
         return 0;
     uint32 lastCancelled = 0;
-    size_t const removed = CancelFromRun(rec->second.queue, [&lastCancelled](Order const& order) { lastCancelled = std::max(lastCancelled, order.seq); });
+    // Every removed sequence ends with its own terminal word, through the helper normal cancellation uses; only the record's newest
+    // slot is a single one.
+    size_t const removed = CancelFromRun(rec->second.queue, [&lastCancelled, bot](Order const& order) {
+        lastCancelled = std::max(lastCancelled, order.seq);
+        PushOrderOutcome(bot, order.seq, order.verb, "fail:cancelled");
+    });
     // The bot's last order was one of them: its result must not read "queued" (nothing is going to run it), and the run's late-failure read hears the truth.
     if (removed && rec->second.seq == lastCancelled)
         rec->second.result = "fail:cancelled";
@@ -1776,16 +2241,14 @@ bool HandleOrder(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (missing)
             continue;
 
-        bool const ownPull = verb == "pull" && onyxia::GroundBoss(bot->GetGUID()) == order.unit &&
-            onyxia::GroundOwner(bot->GetGUID()) == bot->GetGUID();
+        ObjectGuid const queuedUnit = order.unit;
         uint32 seq = 0;
         if (!Enqueue(bot, std::move(order), code, detail, seq))
         {
             refuse(code, detail);
             continue;
         }
-        if (!ownPull)
-            onyxia::ForgetGround(bot->GetGUID());
+        AfterOrderQueued(bot, verb, queuedUnit);
         ++queued;
         outcomes.push_back({ bot, std::string() });
         Rec rec("order");
@@ -1975,93 +2438,59 @@ bool HandleMaster(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (bot == commander)
             return Fail(handler, args, "master", "self-master", "a bot cannot command itself");
 
+    // One row per addressed bot; the BG verdict of the plain refusal is the caller's own pre-refusal, and h3::ApplyMaster
+    // (the body `.bot commander bind` shares) does the writes, the kit rebuild and the card note.
+    std::vector<MasterRow> rows(who.bots.size());
+    for (size_t i = 0; i < who.bots.size(); ++i)
+    {
+        Player* bot = who.bots[i];
+        MasterRow& row = rows[i];
+        row.bot = bot;
+        if (!verdicts.empty())
+        {
+            // BG2 row 5: the commander is another real player; only a bot inside the same match instance and on the same team binds.
+            auto const itr = verdicts.find(bot->GetGUID());
+            cmd::master_bind::Verdict const verdict = itr == verdicts.end() ? cmd::master_bind::Verdict::NotAllowed : itr->second;
+            if (verdict != cmd::master_bind::Verdict::Allowed)
+            {
+                row.refused = true;
+                row.code = cmd::master_bind::CodeOf(verdict);
+                row.detail = cmd::master_bind::DetailOf(verdict, name);
+            }
+        }
+    }
+    ApplyMaster(commander, who.bots, who.leader, rows);
+
     uint32 done = 0, queued = 0, refused = 0;
-    std::vector<Player*> boundBots;   // what really bound or released: h3's table, after the host's answer
-    // BG2 live row 5 (review F2): the KIND is per bot. A bot bound while it and the commander stand in one battleground instance on one team is a bg
-    // member (never stored; it ends only with that match, host/cmd/TbCmdBindingLifePure.h BgBook/CheckBg); any other bot is normal. Each kind is
-    // read from the core's own instance and team facts for that bot and handed to the binding check beside it; the instance is the commander's.
-    std::vector<cmd::life::Kind> boundKinds;   // one per boundBots entry
-    uint32 const commanderInstance = (!release && commander) ? commander->GetBattlegroundId() : 0;
     Reply reply(handler, args, "master");
     reply.Begin();
-    auto const emit = [&](Rec const& rec) { reply.Line(rec); };
-    for (Player* bot : who.bots)
+    for (MasterRow const& row : rows)
     {
-        ObjectGuid const guid = bot->GetGUID();
         Rec rec("master");
-        rec.S("bot", bot->GetName());
-        cmd::life::Kind kind = cmd::life::Kind::Normal;
-        if (release)
+        rec.S("bot", row.bot->GetName());
+        if (row.refused)
         {
-            // N4b: the host's answer is checked; on a failure nothing changes (the binding table is written only after the host accepted it).
-            if (!TortoiseBots::BotManager::Instance().ClearBotMaster(guid))
-            {
-                ++refused;
-                rec.S("status", "refused").S("code", "release-failed").S("msg", "the host could not release the master of this bot (it is not a logged-in host bot)");
-                emit(rec);
-                continue;
-            }
-            SetCommander(guid, ObjectGuid::Empty);
-            rec.S("commander", "");
+            ++refused;
+            rec.S("status", "refused").S("code", row.code).S("msg", row.detail);
         }
         else
         {
-            if (!verdicts.empty())
-            {
-                // BG2 row 5: the commander is another real player; only a bot inside the same match instance and on the same team binds.
-                auto const itr = verdicts.find(guid);
-                cmd::master_bind::Verdict const verdict = itr == verdicts.end() ? cmd::master_bind::Verdict::NotAllowed : itr->second;
-                if (verdict != cmd::master_bind::Verdict::Allowed)
-                {
-                    ++refused;
-                    rec.S("status", "refused").S("code", cmd::master_bind::CodeOf(verdict)).S("msg", cmd::master_bind::DetailOf(verdict, name));
-                    emit(rec);
-                    continue;
-                }
-            }
-            // What the engine's own hire flow does with a master (BotManager::BindBotMaster: the host's master guid and the engine's pointer), and the
-            // binding `IsInCommandedGroup` answers from. The party is not touched: the commander stays outside it (spec D2).
-            if (!TortoiseBots::BotManager::Instance().BindBotMaster(guid, commander->GetGUID()))
-            {
-                ++refused;
-                rec.S("status", "refused").S("code", "bind-failed").S("msg", "the host refused to bind this bot to that commander (it is not a logged-in host bot)");
-                emit(rec);
-                continue;
-            }
-            SetCommander(guid, commander->GetGUID());
-            // The kind THIS bot gets, decided where the binding check will read it: both in one match instance and on one team.
-            cmd::master_bind::Facts bgFacts;
-            bgFacts.botInstance = bot->GetBattlegroundId();
-            bgFacts.commanderInstance = commanderInstance;
-            bgFacts.sameTeam = bot->GetBGTeam() == commander->GetBGTeam();
-            kind = cmd::master_bind::IsBgBind(bgFacts) ? cmd::life::Kind::Bg : cmd::life::Kind::Normal;
-            Group* group = bot->GetGroup();
-            rec.S("commander", commander->GetName()).B("commander_in_party", group && group->IsMember(commander->GetGUID()));
-        }
-        ++done;
-        boundBots.push_back(bot);
-        boundKinds.push_back(kind);
-        // The kit depends on the binding (the commanded threat back-off, AiFactory.cpp:633-642): a running engine rebuilds it at its next tick.
-        if (PlayerbotAI* ai = AiOf(bot))
-        {
-            Order order;
-            order.verb = "rekit";
-            order.owner = guid;
-            std::string code, detail;
-            uint32 seq = 0;
-            if (Enqueue(bot, std::move(order), code, detail, seq))
+            ++done;
+            rec.S("commander", row.commanderName);
+            if (!release)
+                rec.B("commander_in_party", row.commanderInParty);
+            if (row.queued)
             {
                 ++queued;
-                rec.N("seq", seq).S("status", "queued");
+                rec.N("seq", row.seq).S("status", "queued");
             }
+            else if (row.rekitRefused)
+                rec.S("status", "bound").S("rekit", "refused").S("code", row.rekitCode);
             else
-                rec.S("status", "bound").S("rekit", "refused").S("code", code);
+                rec.S("status", "bound");
         }
-        else
-            rec.S("status", "bound");
-        emit(rec);
+        reply.Line(rec);
     }
-    cmd::NoteMaster(boundBots, boundKinds, who.leader, commander, commanderInstance);   // P1: the commander record (lead, boundAt) beside h3's table — only what really bound (or was released), each with its own kind
     Rec end("master");
     end.P("target", LabelParts(who.label)).S("commander", release ? std::string() : std::string(commander->GetName())).N("bots", who.bots.size()).N("bound", done).N("queued", queued).N("refused", refused);
     reply.End(end);
@@ -2142,12 +2571,36 @@ bool HandleSpec(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 }
 }
 
+namespace TortoiseBots
+{
+namespace player
+{
+namespace cmdr
+{
+// The player commander's three switches: read here, in the host file that already reads the bot configuration and owns the
+// shared binding writes (h3::ApplyMaster), so the player-side handler needs no compat pre-include of its own. Every gate is
+// the shared pure rule over these (runtime/RemoteCommanderPolicy.h).
+RemoteCommander::FeatureGates Gates()
+{
+    PlayerbotAIConfig const& config = sPlayerbotAIConfig;
+    RemoteCommander::FeatureGates gates;
+    gates.remoteCommander = config.remoteCommander;
+    gates.dungeonSelfClear = config.dungeonSelfClear;
+    gates.botLfgGroups = config.botLfgGroups;
+    return gates;
+}
+}
+}
+}
+
 #else   // not built with the slice: every command says so
 
 namespace TortoiseBots
 {
 namespace h3
 {
+void AfterOrderQueued(Player*, std::string const&, ObjectGuid) {}
+
 bool HandleOrder(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
     Words const args = Split(tail);

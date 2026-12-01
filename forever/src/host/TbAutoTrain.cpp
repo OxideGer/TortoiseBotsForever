@@ -3,8 +3,8 @@
 #include "host/TbAutoTrain.h"
 
 #include "host/TbAutoTrainPure.h"
+#include "host/TbSpellChains.h"
 #include "TbBotMgr.h"
-#include "compat/TbSpellEntry.h"
 
 #include "Config.h"
 #include "DB2Stores.h"
@@ -15,8 +15,14 @@
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+class PlayerbotAI;
+#include "playerbot/PlayerbotAIConfig.h"
+#endif
+
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -57,6 +63,84 @@ std::shared_ptr<Index const> EnsureIndex()
     return index;
 }
 
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+bool IsPoolBot(Player* bot)
+{
+    return bot && TortoiseBots::BotMgr::Instance().IsPoolBot(bot->GetGUID());
+}
+
+bool KnowsAnyBookSpell(Player* bot, uint8_t classId, uint8_t level)
+{
+    for (BookSpell const& row : kBookSpells)
+        if (row.playerClass == classId && row.level <= level && bot->HasSpell(row.spellId))
+            return true;
+    return false;
+}
+
+// The first book sync of a bot this server run seeds the list even with the restore setting off; a later login
+// (after a respec) does not. A restart forgets the mark, which is the one gap the setting itself cannot close.
+bool BookSyncSeenBefore(Player* bot)
+{
+    static std::mutex mutex;
+    static std::set<uint64_t> seen;
+    std::lock_guard<std::mutex> lock(mutex);
+    return !seen.insert(bot->GetGUID().GetCounter()).second;
+}
+
+// One line per missing id per server run, not one per login of every pool bot.
+void LogUnknownSpellOnce(uint32_t spellId, char const* listName)
+{
+    static std::mutex mutex;
+    static std::set<uint32_t> logged;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!logged.insert(spellId).second)
+        return;
+    TC_LOG_INFO("tortoisebots", "autotrain: spell id {} from the {} list is not in the core's spell store; skipped", spellId, listName);
+}
+
+uint32_t LearnBookSpells(Player* bot)
+{
+    uint32_t taught = 0;
+    for (BookSpell const& row : kBookSpells)
+    {
+        if (row.playerClass != bot->GetClass())
+            continue;
+        if (!ShouldLearnBookSpell(row.level, bot->GetLevel(), bot->HasSpell(row.spellId)))
+            continue;
+        if (!sSpellMgr->GetSpellInfo(row.spellId, DIFFICULTY_NONE))
+        {
+            LogUnknownSpellOnce(row.spellId, "class book");
+            continue;
+        }
+        bot->LearnSpell(row.spellId, false);
+        if (bot->HasSpell(row.spellId))
+            ++taught;
+    }
+    return taught;
+}
+
+uint32_t LearnExtraSpells(Player* bot)
+{
+    uint32_t taught = 0;
+    for (uint32_t spellId : sPlayerbotAIConfig.randomBotSpellIds)
+    {
+        if (spellId == 0 || bot->HasSpell(spellId))
+            continue;
+        bool const exists = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE) != nullptr;
+        if (!ShouldLearnExtraSpell(IsPoolBot(bot), exists, false))
+        {
+            if (!exists)
+                LogUnknownSpellOnce(spellId, "admin extra-spell");
+            continue;
+        }
+        bot->LearnSpell(spellId, false);
+        if (bot->HasSpell(spellId))
+            ++taught;
+    }
+    return taught;
+}
+#endif
+
 } // namespace
 
 void LoadConfig()
@@ -91,14 +175,14 @@ void BuildIndex()
     }
     for (uint8_t cls = CLASS_WARRIOR; cls < MAX_CLASSES; ++cls)
     {
-        std::set<uint32> const lineSpells = tbcompat::ClassLineSpells(cls);
+        std::set<uint32> const lineSpells = TortoiseBots::spells::ClassLineSpells(cls);
         index->lineSpellsByClass[cls].assign(lineSpells.begin(), lineSpells.end());
     }
     std::lock_guard<std::mutex> lock(g_indexMutex);
     g_index = std::move(index);
 }
 
-uint32_t TeachClassSpells(Player* bot, Tally& out)
+uint32_t TeachClassSpells(Player* bot, Tally& out, SpellEvent event)
 {
     out = Tally{};
     if (!bot)
@@ -141,7 +225,7 @@ uint32_t TeachClassSpells(Player* bot, Tally& out)
                 if (!info)
                     continue;
                 bool const alreadyKnown = bot->HasSpell(spellId);
-                uint32_t const rank = tbcompat::SpellRankOf(spellId);
+                uint32_t const rank = TortoiseBots::spells::RankOf(spellId);
                 if (!alreadyKnown && info->SpellLevel != 0 && info->SpellLevel <= bot->GetLevel()
                     && info->SpellFamilyName == classEntry->SpellClassSet
                     && ShouldSkipRetailChainless(spellId, rank))
@@ -171,7 +255,7 @@ uint32_t TeachClassSpells(Player* bot, Tally& out)
     std::vector<uint32_t> taken;
     for (auto const& [spellId, spell] : bot->GetSpellMap())
     {
-        if (ShouldRemovePostTrain(spellId, tbcompat::SpellRankOf(spellId), knownBefore.count(spellId) != 0))
+        if (ShouldRemovePostTrain(spellId, TortoiseBots::spells::RankOf(spellId), knownBefore.count(spellId) != 0))
             taken.push_back(spellId);
     }
     for (uint32_t spellId : taken)
@@ -182,6 +266,19 @@ uint32_t TeachClassSpells(Player* bot, Tally& out)
         ++out.removedCount;
     }
     out.trainerTaught = NetTrainerTaught(out.trainerTaught, out.removedCount);
+
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // Hires and the player's alts keep their current rules: the book list and the admin list are pool-only.
+    if (IsPoolBot(bot))
+    {
+        if (ShouldRestoreDroppedSpells(sPlayerbotAIConfig.autoLearnDroppedSpells, event,
+                KnowsAnyBookSpell(bot, classId, bot->GetLevel()) || BookSyncSeenBefore(bot)))
+            out.bookTaught = LearnBookSpells(bot);
+        out.extraTaught = LearnExtraSpells(bot);
+    }
+#else
+    (void)event;
+#endif
     return out.TotalTaught();
 }
 
@@ -192,11 +289,13 @@ uint32_t Sync(Player* bot, char const* why)
         return 0;
 
     Tally tally;
-    uint32_t const taught = TeachClassSpells(bot, tally);
+    SpellEvent const event = (why && std::strcmp(why, "level") == 0) ? SpellEvent::LevelUp : SpellEvent::Login;
+    uint32_t const taught = TeachClassSpells(bot, tally, event);
     if (taught > 0)
     {
-        TC_LOG_INFO("tortoisebots", "autotrain: {} learned {} spell(s) ({} trainer, {} line) at level {} on {}",
-            bot->GetName(), taught, tally.trainerTaught, tally.lineTaught, uint32_t(bot->GetLevel()), why ? why : "sync");
+        TC_LOG_INFO("tortoisebots", "autotrain: {} learned {} spell(s) ({} trainer, {} line, {} book, {} extra) at level {} on {}",
+            bot->GetName(), taught, tally.trainerTaught, tally.lineTaught, tally.bookTaught, tally.extraTaught,
+            uint32_t(bot->GetLevel()), why ? why : "sync");
     }
     return taught;
 }

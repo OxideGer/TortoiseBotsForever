@@ -5,9 +5,59 @@
 #include "PriestMultipliers.h"
 #include "playerbot/policy/heal/ShadowformHealPolicy.h"
 #include "playerbot/strategy/values/HealerCoverage.h"
+#include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "../../../runtime/policy/class/PriestFadePolicy.h"
 
 using namespace ai;
+
+bool TankRenewTrigger::IsActive()
+{
+    if (!ai->HasSpell("renew"))
+        return false;
+
+    Unit* tank = AI_VALUE(Unit*, "main tank");
+    if (!tank || tank == bot || !sServerFacade.IsAlive(tank) || tank->GetMapId() != bot->GetMapId())
+        return false;
+    if (tank->GetHealthPct() >= sPlayerbotAIConfig.almostFullHealth)
+        return false;
+    if (ai->HasAura("renew", tank))
+        return false;
+    if (sServerFacade.GetDistance2d(bot, tank) > ai->GetRange("heal") || !sServerFacade.IsWithinLOSInMap(bot, tank))
+        return false;
+
+    return HealTopUpAllowedFor(ai, bot, tank);
+}
+
+bool PrayerOfMendingTrigger::IsActive()
+{
+    if (!SpellCanBeCastedTrigger::IsActive())
+        return false;
+
+    Unit* tank = GetTarget();
+    if (!tank || tank->GetMapId() != bot->GetMapId() ||
+        sServerFacade.GetDistance2d(bot, tank) > ai->GetRange("heal") || !sServerFacade.IsWithinLOSInMap(bot, tank))
+        return false;
+
+    // Out of combat the prayer is a pre-pull cast, not a buff refreshed on an idle party: it waits for the tank to be fighting, for the
+    // top-up mana rule (mediumMana and a live heal reserve) to allow it, and for the bot not to be drinking or eating.
+    if (ai->IsStateActive(BotState::BOT_STATE_NON_COMBAT))
+    {
+        if (!tank->IsInCombat() || !HealTopUpAllowedFor(ai, bot, tank))
+            return false;
+        if (ai->HasAura("drink", bot) || ai->HasAura("food", bot))
+            return false;
+    }
+
+    Group* group = bot->GetGroup();
+    if (!group)
+        return false;
+
+    for (Player* member : LiveGroupMembers(group))
+        if (member && ai->HasMyAura("prayer of mending", member))
+            return false;
+
+    return true;
+}
 
 // BuffTrigger proves the spell is trained and the aura missing; it cannot
 // see the capstone's cooldown, and the 5-min cooldown must not fire on the
@@ -182,7 +232,7 @@ bool PriestWandBlocksCastTrigger::IsActive()
         {
             uint8 const health = AI_VALUE2(uint8, "health", "party member to heal");
             if (ShadowformOffhealYields(ai->HasAura("shadowform", bot), healerSpec,
-                member->GetHealthPercent() < float(sPlayerbotAIConfig.lowHealth),
+                member->GetHealthPct() < float(sPlayerbotAIConfig.lowHealth),
                 AnotherHealerCoversAlly(ai, member, HealReachLimit(ai))))
             {
                 // D1 leaves this Renew to the covering healer, so the wand
@@ -250,7 +300,7 @@ bool PriestWandBlocksCastTrigger::IsActive()
 bool PriestHealerWandNotAllowedTrigger::IsActive()
 {
     Spell* autoRepeat = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
-    if (!autoRepeat || !GetSpellEntryCompat(autoRepeat->m_spellInfo) || GetSpellEntryCompat(autoRepeat->m_spellInfo)->Category != WAND_SHOOT_CATEGORY)
+    if (!autoRepeat || !autoRepeat->m_spellInfo || autoRepeat->m_spellInfo->GetCategory() != WAND_SHOOT_CATEGORY)
         return false;
     if (!IsGroupedHealer(ai))
         return false;

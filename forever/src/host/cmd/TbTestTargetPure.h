@@ -48,6 +48,12 @@ inline bool IsPowerWord(std::string_view word)
     return word == "mana" || word == "rage" || word == "energy";
 }
 
+// `.tb unequip`'s leading keyword (lower case).
+inline bool IsUnequipWord(std::string_view word)
+{
+    return word == "guid";
+}
+
 // A positive id of at most 9 digits (the range ParseId takes in TbTestKit.cpp). "0" is no id.
 inline bool IsIdWord(std::string_view word)
 {
@@ -61,6 +67,12 @@ inline bool IsIdWord(std::string_view word)
         nonZero = nonZero || c != '0';
     }
     return nonZero;   // "0" and "00" are no id
+}
+
+// `.tb equip`'s first word when the name was left out: an item id, or the `guid` keyword of the instance form (`.tb equip guid <guid>`).
+inline bool IsEquipWord(std::string_view word)
+{
+    return word == "guid" || IsIdWord(word);
 }
 
 // A number a command carries itself (`.tb hurt 0` is a percent): at most 9 digits, zero allowed.
@@ -90,6 +102,28 @@ inline bool ParseIdWord(std::string_view word, std::uint32_t& out)
     std::uint32_t value = 0;
     for (char c : word)
         value = value * 10 + std::uint32_t(c - '0');
+    out = value;
+    return true;
+}
+
+// `.tb unequip ... guid <guid>`: the instance's GUID low part as `.tb additem` prints it in created= (DECIMAL, 1 to 18446744073709551615),
+// or the 32-hex GUID text (ParseGuidText, TbH3.cpp; this half parses the decimal form). No sign, no space, no suffix, no zero, no overflow.
+inline bool ParseGuidCounterWord(std::string_view word, std::uint64_t& out)
+{
+    if (word.empty() || word.size() > 20)
+        return false;
+    std::uint64_t value = 0;
+    for (char c : word)
+    {
+        if (c < '0' || c > '9')
+            return false;
+        std::uint64_t const digit = std::uint64_t(c - '0');
+        if (value > (std::uint64_t(-1) - digit) / 10)
+            return false;
+        value = value * 10 + digit;
+    }
+    if (value == 0)
+        return false;
     out = value;
     return true;
 }

@@ -20,7 +20,8 @@ KINDS = {"move", "move_direct", "move_hop_exact", "pull", "boss", "loot", "open"
          "wait_clear", "rest", "ritual", "hold", "gossip", "use_on"}
 # The opt-in Gahz'rilla plan for test runs (never applied automatically: not under data/sql/world).
 OPT_IN = pathlib.Path(ROOT) / "tools/optional-plans/zulfarrak-gahzrilla.sql"
-TABLES = ("ai_dungeon_plan", "ai_dungeon_leg", "ai_dungeon_step", "ai_dungeon_leg_need", "ai_dungeon_boss")
+TABLES = ("ai_dungeon_plan", "ai_dungeon_leg", "ai_dungeon_step", "ai_dungeon_leg_need", "ai_dungeon_boss",
+          "ai_dungeon_step_unit")
 # The plans whose bosses ai_dungeon_boss lists, and their maps.
 BOSS_PLANS = {"ragefire_chasm": 389, "wailing_caverns": 43, "uldaman": 70, "zulfarrak": 209, "deadmines": 36,
               "stormwind_stockade": 34,
@@ -391,9 +392,16 @@ def dist3(row, x, y, z):
     return math.sqrt((float(row["x"]) - x) ** 2 + (float(row["y"]) - y) ** 2 + (float(row["z"]) - z) ** 2)
 
 
+def forever_migrations():
+    """The module's own delivery under forever/sql/world (the ForeverCore-only ai_dungeon_step_unit is created there)."""
+    for path in sorted(glob.glob(os.path.join(ROOT, "forever/sql/world/*.sql"))):
+        with open(path, encoding="utf-8") as handle:
+            yield os.path.basename(path), handle.read()
+
+
 def created_columns():
     columns = {}
-    for _name, text in migrations():
+    for _name, text in list(migrations()) + list(forever_migrations()):
         for table in TABLES:
             match = re.search(r"CREATE TABLE IF NOT EXISTS `%s` \((.*?)\n\) ENGINE" % table, text, re.S)
             if match:
@@ -5321,7 +5329,7 @@ class DungeonPlanSql(unittest.TestCase):
 
     def test_zul_gurub_is_the_raid_prep(self):
         # Before walk 31: 20261101093000 (turtle-agent f3a7c87 fix/zg-leg2-marli-stands, 2026-11-01): leg 1 after walk 21 and leg 2
-        # after walk 25. Walk 25 (TortoiseBots-audit research/zg-w25/MARLI-PULL.md): the Mar'li leg's `to` stood on the
+        # after walk 25. Walk 25 (research/zg-w25/MARLI-PULL.md): the Mar'li leg's `to` stood on the
         # spawn of the patrolling Razzashi Skitterer 49202, leader of pack 0 (creature_groups flags 14), so the step-202
         # walk woke pack 0 with no pull and, with the fight drifting west, pack 1 (leader 49201 plus the loose Venombrood
         # 49246) as well: 20-21 elites at once, 6 of 7 wipes. The `to` moves to -12242.112 -1685.4194 (44.9 yd from pack
@@ -5341,7 +5349,7 @@ class DungeonPlanSql(unittest.TestCase):
         # The plan also carries
         # cc_priority 14532 (the mages Polymorph Venombroods, beasts and not immune); kill_first stays 14750,15146.
         # 20261101060000 was (turtle-agent 6253d48 fix/zg-leg1-servant-stands, 2026-11-01): leg 1 after walk 21
-        # (TortoiseBots-audit research/zg-da-pile-w21/FINDINGS.md sections 1.3 and 3 Fix 3). Leg 0 is still the walk-13
+        # (research/zg-da-pile-w21/FINDINGS.md sections 1.3 and 3 Fix 3). Leg 0 is still the walk-13
         # re-spacing on dev's 20261028110000 walk-0 export: 41 step rows + its leg row (42 lines), 10 pulls, 7 stand
         # pulls with flag 8192 pulled from the move row right before them, kill_first 14750,15146. All 3 arriving
         # raids of walk 21 woke D within 2-5 s of step 100 with no pulling line: the old D stand -11898 -1838 is
@@ -5360,7 +5368,7 @@ class DungeonPlanSql(unittest.TestCase):
         # the run leader's 60 yd see range, so plan-check refuses it; leg 0 is unchanged and the plan note records
         # it as OPEN.
         # 20261103050000 (turtle-agent 182a66ff fix/zg-walk29-plan, 2026-11-03): the walk-31 plan revision, from the
-        # same plan file. PLAN R2 ITEM 6-7 (TortoiseBots-audit research, BOTS-PATHING-WAYPOINTS.md): leg 0's front is
+        # same plan file. PLAN R2 ITEM 6-7 (research, BOTS-PATHING-WAYPOINTS.md): leg 0's front is
         # rebuilt in raiding order, and the Jeklik stair approach is the walkable ramp the navmesh takes
         # (-12049.9 -1474.7 87.25, -12070.7 -1474.7 106.35, -12102.1 -1472.8 130.05, then the plateau
         # -12057 -1448 129.13: all four are ground). ITEM 8: approach points along the navmesh path, at most 38 yd
@@ -5373,7 +5381,7 @@ class DungeonPlanSql(unittest.TestCase):
         # kill_first order names the Thekal zealots and the four Razzashi Cobras. 9 legs, 754 steps, 149 pulls, the
         # eight bosses in the guide's order; leg 2 is the r2 Mar'li route (below).
         # 20261114140000 (turtle-agent 2935ba14, fix/zg-arlokk-gong, 2026-11-14): the Arlokk gong fix (T13, walk 100b,
-        # TortoiseBots-audit tests/raid-zg-walk100b): every attempt paused at the gong's open order with "The bot stopped
+        # tests/raid-zg-walk100b): every attempt paused at the gong's open order with "The bot stopped
         # short of the object and cannot get closer." The step's stand was the ring's north-east bend -11502.9 -1609.1
         # 49.625404, 69.4 yd (3D) from the goober 180526 and 8.3 yd above it on another floor; it is -11566.5 -1626.5
         # 41.33 now, the gong's own floor 3.03 yd from it, inside the commander's 4.5 yd use range. The party walks the
@@ -5384,7 +5392,7 @@ class DungeonPlanSql(unittest.TestCase):
         # cut corner: leg 1 seq 8 -12010.666 -1514.6667 66.05147 -> -12011.003 -1514.2972 66.40053 (the seam x the
         # server answers NOPATH), which changes no count.
         # 20261111100000 (turtle-agent 9a9ac8f0, fix/zg-hakkar-fast-attempt, 2026-11-10): the newest zul_gurub migration, the walk-71
-        # fast first fix (TortoiseBots-audit tests/raid-zg-walk71-aux/FAST-ATTEMPT.md section 5a): leg 8's entry doubled back. Its
+        # fast first fix (tests/raid-zg-walk71-aux/FAST-ATTEMPT.md section 5a): leg 8's entry doubled back. Its
         # `to` was the walk-29 quiet point -11754.643 -1494.6427 37.76537 and a second via -11776.531 -1502.4786 29.24619 walked
         # the party north-east to it before the approach path turned south again, so a run that starts at the leg's first row
         # walked leg 7's last row -> first pull 239.3 yd (149.8 yd now), and the plan chain placement -> via -> to -> boss approach
@@ -5393,7 +5401,7 @@ class DungeonPlanSql(unittest.TestCase):
         # from leg 7's end; the pull groups and the boss step are untouched. Leg 8: 80 -> 77 rows, 694 -> 691 steps, pulls
         # unchanged at 148. The placed walk is identical (its start point is the same map position, three rows earlier).
         # 20261106030100 (turtle-agent f200b00b, plan/zg-hakkar-anchor, 2026-11-06): the t1105e
-        # Hakkar fix (TortoiseBots-audit research/zg-bosses/HAKKAR-RESETS.md, spec hakkar-anchor-t1105e Part B). He evades below
+        # Hakkar fix (research/zg-bosses/HAKKAR-RESETS.md, spec hakkar-anchor-t1105e Part B). He evades below
         # z 45.8 (boss_hakkar.cpp:140-145) and the plan stood the raid 34-50 yd south-west of him on the slope that crosses that
         # line: 100 of walk 41's 130 Hakkar ends and 15 of walk 42's 16 were his own reset. The boss approach is the ramp's top
         # lip -11807.651 -1691.3049 52.111286 (the path row the 20261106010000 cut put there, now a plan point) and the stand
@@ -5403,7 +5411,7 @@ class DungeonPlanSql(unittest.TestCase):
         # The plan row's cc_priority is cut to 16 entries (was 19): TortoiseBots caps every plan list at kPlanMaxEntries = 16
         # (ai/playerbot/DungeonPlanPolicy.h:197) and ParsePlanEntries refuses the longer list, after which DungeonPlanMgr::SetUnits
         # keeps NONE of the four lists. Every ZG raid since t1105c ran without kill_first and without CC, so the ward-first fix
-        # never ran (TortoiseBots-audit research/zg-bosses/JINDO-W42.md section 0). The three dropped units are the tail of the
+        # never ran (research/zg-bosses/JINDO-W42.md section 0). The three dropped units are the tail of the
         # order: Razzashi Broodwidow 11370, Zulian Panther 11365 and Zulian Tiger 11361. kill_first and cc_never are unchanged.
         # 20261106010000 (turtle-agent d0562bdc, plan/zg-t1105c, 2026-11-06): the previous zul_gurub migration, build t1105c. The
         # combined plan of 20261105230000 plus (a) the walk-41 Jeklik fix: leg 0's last boss approach moves from
@@ -5693,7 +5701,7 @@ class DungeonPlanSql(unittest.TestCase):
         self.assertNotIn("`ai_boss_tactic`", text)
 
     def test_zul_gurub_walk71_fast_entry_is_the_placement_point(self):
-        # Walk 71 fast (2026-11-10, t1106k; TortoiseBots-audit tests/raid-zg-walk71-aux/FAST-ATTEMPT.md section 2): leg 8's
+        # Walk 71 fast (2026-11-10, t1106k; tests/raid-zg-walk71-aux/FAST-ATTEMPT.md section 2): leg 8's
         # entry doubled back. Its `to` was the walk-29 quiet point -11754.643 -1494.6427 37.76537 and a second via
         # -11776.531 -1502.4786 29.24619 walked the party north-east to it before the approach path turned south, so a run
         # from the leg's first row walked leg 7's last row -> its first pull 239.3 yd. `to` is now the row a placed Hakkar
@@ -5743,7 +5751,7 @@ class DungeonPlanSql(unittest.TestCase):
     # migration and the one test_zul_gurub_is_the_raid_prep pins, so these read 20261105140000 by name.
     def test_zul_gurub_walk36_is_the_raid_prep(self):
         # Before walk 31: 20261101093000 (turtle-agent f3a7c87 fix/zg-leg2-marli-stands, 2026-11-01): leg 1 after walk 21 and leg 2
-        # after walk 25. Walk 25 (TortoiseBots-audit research/zg-w25/MARLI-PULL.md): the Mar'li leg's `to` stood on the
+        # after walk 25. Walk 25 (research/zg-w25/MARLI-PULL.md): the Mar'li leg's `to` stood on the
         # spawn of the patrolling Razzashi Skitterer 49202, leader of pack 0 (creature_groups flags 14), so the step-202
         # walk woke pack 0 with no pull and, with the fight drifting west, pack 1 (leader 49201 plus the loose Venombrood
         # 49246) as well: 20-21 elites at once, 6 of 7 wipes. The `to` moves to -12242.112 -1685.4194 (44.9 yd from pack
@@ -5763,7 +5771,7 @@ class DungeonPlanSql(unittest.TestCase):
         # The plan also carries
         # cc_priority 14532 (the mages Polymorph Venombroods, beasts and not immune); kill_first stays 14750,15146.
         # 20261101060000 was (turtle-agent 6253d48 fix/zg-leg1-servant-stands, 2026-11-01): leg 1 after walk 21
-        # (TortoiseBots-audit research/zg-da-pile-w21/FINDINGS.md sections 1.3 and 3 Fix 3). Leg 0 is still the walk-13
+        # (research/zg-da-pile-w21/FINDINGS.md sections 1.3 and 3 Fix 3). Leg 0 is still the walk-13
         # re-spacing on dev's 20261028110000 walk-0 export: 41 step rows + its leg row (42 lines), 10 pulls, 7 stand
         # pulls with flag 8192 pulled from the move row right before them, kill_first 14750,15146. All 3 arriving
         # raids of walk 21 woke D within 2-5 s of step 100 with no pulling line: the old D stand -11898 -1838 is
@@ -5782,7 +5790,7 @@ class DungeonPlanSql(unittest.TestCase):
         # the run leader's 60 yd see range, so plan-check refuses it; leg 0 is unchanged and the plan note records
         # it as OPEN.
         # 20261103050000 (turtle-agent 182a66ff fix/zg-walk29-plan, 2026-11-03): the walk-31 plan revision, from the
-        # same plan file. PLAN R2 ITEM 6-7 (TortoiseBots-audit research, BOTS-PATHING-WAYPOINTS.md): leg 0's front is
+        # same plan file. PLAN R2 ITEM 6-7 (research, BOTS-PATHING-WAYPOINTS.md): leg 0's front is
         # rebuilt in raiding order, and the Jeklik stair approach is the walkable ramp the navmesh takes
         # (-12049.9 -1474.7 87.25, -12070.7 -1474.7 106.35, -12102.1 -1472.8 130.05, then the plateau
         # -12057 -1448 129.13: all four are ground). ITEM 8: approach points along the navmesh path, at most 38 yd
@@ -6042,7 +6050,7 @@ class DungeonPlanSql(unittest.TestCase):
     # migration and the one test_zul_gurub_is_the_raid_prep pins, so these read 20261103180000 by name.
     def test_zul_gurub_walk34_is_the_raid_prep(self):
         # Before walk 31: 20261101093000 (turtle-agent f3a7c87 fix/zg-leg2-marli-stands, 2026-11-01): leg 1 after walk 21 and leg 2
-        # after walk 25. Walk 25 (TortoiseBots-audit research/zg-w25/MARLI-PULL.md): the Mar'li leg's `to` stood on the
+        # after walk 25. Walk 25 (research/zg-w25/MARLI-PULL.md): the Mar'li leg's `to` stood on the
         # spawn of the patrolling Razzashi Skitterer 49202, leader of pack 0 (creature_groups flags 14), so the step-202
         # walk woke pack 0 with no pull and, with the fight drifting west, pack 1 (leader 49201 plus the loose Venombrood
         # 49246) as well: 20-21 elites at once, 6 of 7 wipes. The `to` moves to -12242.112 -1685.4194 (44.9 yd from pack
@@ -6062,7 +6070,7 @@ class DungeonPlanSql(unittest.TestCase):
         # The plan also carries
         # cc_priority 14532 (the mages Polymorph Venombroods, beasts and not immune); kill_first stays 14750,15146.
         # 20261101060000 was (turtle-agent 6253d48 fix/zg-leg1-servant-stands, 2026-11-01): leg 1 after walk 21
-        # (TortoiseBots-audit research/zg-da-pile-w21/FINDINGS.md sections 1.3 and 3 Fix 3). Leg 0 is still the walk-13
+        # (research/zg-da-pile-w21/FINDINGS.md sections 1.3 and 3 Fix 3). Leg 0 is still the walk-13
         # re-spacing on dev's 20261028110000 walk-0 export: 41 step rows + its leg row (42 lines), 10 pulls, 7 stand
         # pulls with flag 8192 pulled from the move row right before them, kill_first 14750,15146. All 3 arriving
         # raids of walk 21 woke D within 2-5 s of step 100 with no pulling line: the old D stand -11898 -1838 is
@@ -6081,7 +6089,7 @@ class DungeonPlanSql(unittest.TestCase):
         # the run leader's 60 yd see range, so plan-check refuses it; leg 0 is unchanged and the plan note records
         # it as OPEN.
         # 20261103050000 (turtle-agent 182a66ff fix/zg-walk29-plan, 2026-11-03): the walk-31 plan revision, from the
-        # same plan file. PLAN R2 ITEM 6-7 (TortoiseBots-audit research, BOTS-PATHING-WAYPOINTS.md): leg 0's front is
+        # same plan file. PLAN R2 ITEM 6-7 (research, BOTS-PATHING-WAYPOINTS.md): leg 0's front is
         # rebuilt in raiding order, and the Jeklik stair approach is the walkable ramp the navmesh takes
         # (-12049.9 -1474.7 87.25, -12070.7 -1474.7 106.35, -12102.1 -1472.8 130.05, then the plateau
         # -12057 -1448 129.13: all four are ground). ITEM 8: approach points along the navmesh path, at most 38 yd

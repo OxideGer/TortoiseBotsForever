@@ -14,6 +14,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -87,8 +88,74 @@ func getEnvInt(key string, fallback int) int {
 	return fallback
 }
 
+// defaultIconCacheDir is per-user, not a shared temporary path: the icon cache is writable state, so every account on the
+// host must not be able to see or replace it.
+func defaultIconCacheDir() string {
+	if dir, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(dir, "tortoise-observability", "icons")
+	}
+	return filepath.Join(os.TempDir(), "tortoise-observability", "icons")
+}
+
+// iconCacheDir returns the directory the icon cache lives in, created 0700, or "" when it is unusable. A symlink at that
+// path is refused rather than followed.
+func iconCacheDir() string {
+	dir := getEnv("ICON_CACHE_DIR", "")
+	if dir == "" {
+		dir = defaultIconCacheDir()
+	}
+	info, err := os.Lstat(dir)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return ""
+		}
+		return dir
+	}
+	if !os.IsNotExist(err) || os.MkdirAll(dir, 0700) != nil {
+		return ""
+	}
+	return dir
+}
+
+// iconFileIsRegular reports whether the cache entry is a regular file, never a symlink.
+func iconFileIsRegular(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// writeIconFile publishes one icon through a temporary file and a rename, so a reader never sees a half-written icon. An
+// existing path that is not a regular file is refused, so a symlink in the cache never receives the bytes.
+func writeIconFile(dir, name string, data []byte) bool {
+	target := filepath.Join(dir, name+".jpg")
+	if info, err := os.Lstat(target); err == nil && !info.Mode().IsRegular() {
+		return false
+	}
+	tmp, err := os.CreateTemp(dir, ".icon-*.tmp")
+	if err != nil {
+		return false
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return false
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return false
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Remove(tmpName)
+		return false
+	}
+	return true
+}
+
 func main() {
 	httpPort := flag.Int("http-port", getEnvInt("HTTP_PORT", 8095), "HTTP server port")
+	// The worldserver's auto-start picks a free port that is none of its own (world, RA, SOAP, status) and passes it with
+	// this flag: moving to a higher port here could land on a port the worldserver opens right after.
+	httpPortExact := flag.Bool("http-port-exact", getEnv("TBDASH_HTTP_PORT_EXACT", "") == "1", "Listen on -http-port only and exit if it is taken, never on a higher port (the worldserver's auto-start sets it; env TBDASH_HTTP_PORT_EXACT=1)")
 	// 127.0.0.1 by default: the dashboard is a management surface, so it must
 	// not silently listen on all interfaces. Containers and LAN setups set
 	// 0.0.0.0 (HTTP_HOST) to make the port publishable.
@@ -145,7 +212,7 @@ func main() {
 	// by default (the only writable persistent path the deployment gives the
 	// daemon) and is rewritten once a minute.
 	activityStateFile := flag.String("activity-state-file",
-		getEnv("ACTIVITY_STATE_FILE", filepath.Join(getEnv("ICON_CACHE_DIR", filepath.Join(os.TempDir(), "tortoise_icons")), "activity-state.json")),
+		getEnv("ACTIVITY_STATE_FILE", filepath.Join(getEnv("ICON_CACHE_DIR", defaultIconCacheDir()), "activity-state.json")),
 		"Where to persist the per-bot activity counters across dashboard restarts (empty disables)")
 	// The fight history sits next to the activity state file by default (the same writable mount); an empty path turns it off.
 	// The default is filled after Parse: it depends on this run's -activity-state-file, which the flag package cannot see while
@@ -611,8 +678,7 @@ func main() {
 	}
 
 	// On-demand icon cache: serves local cached icons, or downloads once from CDN into disk cache
-	iconCacheDir := getEnv("ICON_CACHE_DIR", filepath.Join(os.TempDir(), "tortoise_icons"))
-	_ = os.MkdirAll(iconCacheDir, 0755)
+	iconCache := iconCacheDir()
 
 	mux.HandleFunc("/static/icons/", func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/static/icons/")
@@ -622,20 +688,26 @@ func main() {
 			return
 		}
 		rawName := strings.TrimSuffix(name, filepath.Ext(name))
-		targetFile := filepath.Join(iconCacheDir, rawName+".jpg")
-		if _, err := os.Stat(targetFile); os.IsNotExist(err) {
-			client := &http.Client{Timeout: 8 * time.Second}
-			cdnURL := fmt.Sprintf("https://wow.zamimg.com/images/wow/icons/medium/%s.jpg", strings.ToLower(rawName))
-			resp, err := client.Get(cdnURL)
-			if err == nil && resp.StatusCode == http.StatusOK {
-				defer resp.Body.Close()
-				data, err := io.ReadAll(resp.Body)
-				if err == nil && len(data) > 0 {
-					_ = os.WriteFile(targetFile, data, 0644)
+		targetFile := filepath.Join(iconCache, rawName+".jpg")
+		hasIcon := false
+		if iconCache != "" {
+			info, statErr := os.Lstat(targetFile)
+			hasIcon = statErr == nil && info.Mode().IsRegular()
+			if !hasIcon && os.IsNotExist(statErr) {
+				client := &http.Client{Timeout: 8 * time.Second}
+				cdnURL := fmt.Sprintf("https://wow.zamimg.com/images/wow/icons/medium/%s.jpg", strings.ToLower(rawName))
+				resp, err := client.Get(cdnURL)
+				if err == nil && resp.StatusCode == http.StatusOK {
+					defer resp.Body.Close()
+					data, err := io.ReadAll(resp.Body)
+					if err == nil && len(data) > 0 {
+						_ = writeIconFile(iconCache, rawName, data)
+						hasIcon = iconFileIsRegular(targetFile)
+					}
 				}
 			}
 		}
-		if _, err := os.Stat(targetFile); err == nil {
+		if hasIcon {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			http.ServeFile(w, r, targetFile)
 			return
@@ -764,6 +836,22 @@ func main() {
 
 	mux.HandleFunc("/api/v1/bots", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, store.Snapshot().Bots)
+	}))
+
+	// The bounded map feed for a 3D viewer: one map's units, or one instance copy of it, as a capped
+	// projection of the roster the module already publishes on the world thread every
+	// TortoiseBots.Dashboard.IntervalMs (at least 500 ms). Serving reads that snapshot only, so a poll
+	// adds no world-thread work, no database read and no per-bot computation beyond the roster scan.
+	// ?map= is required, ?instance= picks one copy, ?limit= may ask for fewer rows (1..state.MaxPositionRows).
+	mux.HandleFunc("GET /api/v1/map/positions", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		mapID, instance, limit, errMsg := mapPositionQuery(r.URL.Query())
+		if errMsg != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"` + errMsg + `"}`))
+			return
+		}
+		writeJSON(w, store.MapPositions(mapID, instance, limit))
 	}))
 
 	mux.Handle("/forever-art/maps/", requireAuth(noCache(serveArtSubdir(*artDir, "maps", "/forever-art/maps/")).ServeHTTP))
@@ -1047,6 +1135,22 @@ func main() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"error":"no server info received yet"}`))
 	}))
+	// GET /api/v1/behaviour — the bot-vs-player behaviour tally (#278) as a projection of the latest SERVER_INFO:
+	// the module sends the block once a minute, so the daemon keeps no state for it and 503s until one arrives.
+	mux.HandleFunc("/api/v1/behaviour", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		info := store.ServerInfo()
+		if info != nil && info.Behaviour != nil {
+			writeJSON(w, info.Behaviour)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"no behaviour data yet"}`))
+	}))
 	mux.HandleFunc("/api/v1/anomalies", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
@@ -1220,7 +1324,7 @@ func main() {
 		hub.Serve(w, r, upgrader, initial...)
 	})
 
-	httpListener, port, err := listenHTTP(*httpHost, *httpPort)
+	httpListener, port, err := listenHTTP(*httpHost, *httpPort, *httpPortExact)
 	if err != nil {
 		log.Fatalf("HTTP server failed: %v", err)
 	}
@@ -1275,10 +1379,14 @@ func shutdown(server *http.Server, udpListener *udp.Listener, fights *history.St
 const httpPortSpan = 10
 
 // listenHTTP opens the dashboard's web port: the configured one, or the next free one (up to httpPortSpan-1 higher) when
-// another program holds it. Port 0 asks the system for any free port.
-func listenHTTP(host string, port int) (net.Listener, int, error) {
+// another program holds it. With exact (-http-port-exact) only the configured port is tried.
+func listenHTTP(host string, port int, exact bool) (net.Listener, int, error) {
+	span := httpPortSpan
+	if exact || port == 0 {
+		span = 1
+	}
 	var lastErr error
-	for i := 0; i < httpPortSpan; i++ {
+	for i := 0; i < span; i++ {
 		candidate := port + i
 		if candidate > 65535 {
 			break
@@ -1288,9 +1396,9 @@ func listenHTTP(host string, port int) (net.Listener, int, error) {
 			return ln, ln.Addr().(*net.TCPAddr).Port, nil
 		}
 		lastErr = err
-		if port == 0 {
-			break
-		}
+	}
+	if exact {
+		return nil, 0, fmt.Errorf("port %d is in use and -http-port-exact is set, so no other port is tried: %w", port, lastErr)
 	}
 	return nil, 0, fmt.Errorf("ports %d-%d are all in use (set HTTP_PORT or -http-port to a free port): %w", port, port+httpPortSpan-1, lastErr)
 }
@@ -1402,6 +1510,40 @@ func qUint(s string) uint32 {
 		return 0
 	}
 	return uint32(v)
+}
+
+// mapPositionQuery reads GET /api/v1/map/positions' parameters: map is
+// required, instance picks one copy (absent: every copy), limit may ask for
+// fewer rows. An empty errMsg means the values are good.
+func mapPositionQuery(q url.Values) (mapID uint32, instance *uint32, limit int, errMsg string) {
+	rawMap := q.Get("map")
+	v, err := strconv.ParseUint(rawMap, 10, 32)
+	if rawMap == "" || err != nil {
+		return 0, nil, 0, "bad map"
+	}
+	mapID = uint32(v)
+
+	if raw := q.Get("instance"); raw != "" {
+		v, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil {
+			return 0, nil, 0, "bad instance"
+		}
+		inst := uint32(v)
+		instance = &inst
+	}
+
+	limit = state.MaxPositionRows
+	if raw := q.Get("limit"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 {
+			return 0, nil, 0, "bad limit"
+		}
+		if v > state.MaxPositionRows {
+			v = state.MaxPositionRows
+		}
+		limit = v
+	}
+	return mapID, instance, limit, ""
 }
 
 // combatLiveHandler serves GET /api/v1/combat/live?commander=<name>&since=<cursor>[&key=<fight key>]: the live row's header and the events whose

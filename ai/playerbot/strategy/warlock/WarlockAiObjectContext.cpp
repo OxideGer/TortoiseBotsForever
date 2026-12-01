@@ -232,6 +232,7 @@ namespace ai
                 creators["immolate on attacker"] = [](PlayerbotAI* ai) { return new ImmolateOnAttackerTrigger(ai); };
                 creators["amplify curse"] = [](PlayerbotAI* ai) { return new AmplifyCurseTrigger(ai); };
                 creators["siphon life"] = [](PlayerbotAI* ai) { return new SiphonLifeTrigger(ai); };
+                creators["wrack"] = [](PlayerbotAI* ai) { return new WrackTrigger(ai); };
                 creators["siphon life on attacker"] = [](PlayerbotAI* ai) { return new SiphonLifeOnAttackerTrigger(ai); };
                 creators["death coil interrupt"] = [](PlayerbotAI* ai) { return new DeathCoilInterruptTrigger(ai); };
                 creators["death coil on enemy healer"] = [](PlayerbotAI* ai) { return new DeathCoilInterruptTHealerTrigger(ai); };
@@ -255,6 +256,7 @@ namespace ai
                 creators["no curse"] = [](PlayerbotAI* ai) { return new NoCurseTrigger(ai); };
                 creators["no curse on attacker"] = [](PlayerbotAI* ai) { return new NoCurseOnAttackerTrigger(ai); };
                 creators["conflagrate"] = [](PlayerbotAI* ai) { return new ConflagrateTrigger(ai); };
+                creators["bane of havoc"] = [](PlayerbotAI* ai) { return new BaneOfHavocTrigger(ai); };
                 creators["demonic sacrifice"] = [](PlayerbotAI* ai) { return new DemonicSacrificeTrigger(ai); };
                 creators["no imp"] = [](PlayerbotAI* ai) { return new NoImpTrigger(ai); };
                 creators["no voidwalker"] = [](PlayerbotAI* ai) { return new NoVoidwalkerTrigger(ai); };
@@ -313,6 +315,7 @@ namespace ai
                 creators["corruption"] = [](PlayerbotAI* ai) { return new CastCorruptionAction(ai); };
                 creators["corruption on attacker"] = [](PlayerbotAI* ai) { return new CastCorruptionOnAttackerAction(ai); };
                 creators["siphon life"] = [](PlayerbotAI* ai) { return new CastSiphonLifeAction(ai); };
+                creators["wrack"] = [](PlayerbotAI* ai) { return new CastWrackAction(ai); };
                 creators["siphon life on attacker"] = [](PlayerbotAI* ai) { return new CastSiphonLifeOnAttackerAction(ai); };
                 creators["curse of agony"] = [](PlayerbotAI* ai) { return new CastCurseOfAgonyAction(ai); };
                 creators["curse of agony on attacker"] = [](PlayerbotAI* ai) { return new CastCurseOfAgonyOnAttackerAction(ai); };
@@ -331,6 +334,8 @@ namespace ai
                 creators["create soul shard"] = [](PlayerbotAI* ai) { return new CastCreateSoulShardAction(ai); };
                 creators["destroy soul shard"] = [](PlayerbotAI* ai) { return new DestroySoulShardAction(ai); };
                 creators["shadow bolt"] = [](PlayerbotAI* ai) { return new CastShadowBoltAction(ai); };
+                creators["shadow bolt filler"] = [](PlayerbotAI* ai) { return (new CastShadowBoltAction(ai))->AsSchoolFiller(); };
+                creators["incinerate"] = [](PlayerbotAI* ai) { return new CastIncinerateAction(ai); };
                 creators["drain mana"] = [](PlayerbotAI* ai) { return new CastDrainManaAction(ai); };
                 creators["health funnel"] = [](PlayerbotAI* ai) { return new CastHealthFunnelAction(ai); };
                 creators["drain life"] = [](PlayerbotAI* ai) { return new CastDrainLifeAction(ai); };
@@ -344,6 +349,7 @@ namespace ai
                 creators["fear"] = [](PlayerbotAI* ai) { return new CastFearAction(ai); };
                 creators["fear on cc"] = [](PlayerbotAI* ai) { return new CastFearOnCcAction(ai); };
                 creators["conflagrate"] = [](PlayerbotAI* ai) { return new CastConflagrateAction(ai); };
+                creators["bane of havoc"] = [](PlayerbotAI* ai) { return new CastBaneOfHavocAction(ai); };
                 creators["amplify curse"] = [](PlayerbotAI* ai) { return new CastAmplifyCurseAction(ai); };
                 creators["shadowburn"] = [](PlayerbotAI* ai) { return new CastShadowburnAction(ai); };
                 creators["death coil"] = [](PlayerbotAI* ai) { return new CastDeathCoilAction(ai); };

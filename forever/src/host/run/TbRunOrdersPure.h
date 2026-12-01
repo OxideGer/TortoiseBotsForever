@@ -216,11 +216,22 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         out.verb = Verb::Focus;
         return true;
     }
-    if (verb == "rest" || verb == "stay" || verb == "follow" || verb == "hold")
+    if (verb == "stay")
+    {
+        // The run's own stop of ONE member (RouteReturnTick: a route-returning bot that stalls stops where it stands); `.tb cmd stay`
+        // stays party-wide. The bot token is resolved like `walk`'s and must name a bot of the party.
+        if (args.size() > 1)
+            return invalid("stay [bot]");
+        out.verb = Verb::Stay;
+        if (args.size() == 1)
+            out.bot = args[0];
+        return true;
+    }
+    if (verb == "rest" || verb == "follow" || verb == "hold")
     {
         if (!args.empty())
             return invalid(verb);
-        out.verb = verb == "rest" ? Verb::Rest : verb == "stay" ? Verb::Stay : verb == "follow" ? Verb::Follow : Verb::Hold;
+        out.verb = verb == "rest" ? Verb::Rest : verb == "follow" ? Verb::Follow : Verb::Hold;
         return true;
     }
     if (verb == "revive")
@@ -371,6 +382,19 @@ inline Judged JudgeMove(RemoteCommander::MoveFacts const& facts)
     else
         message = "The point is not on walkable ground (the path ends more than 5 yd from it).";
     return Refused(RemoteCommander::MoveVerdictCode(verdict), message);
+}
+
+// Direct-step precheck before any height, line-of-sight or follower pathfinding: distance limits first, then the lead's queue room.
+inline Judged DirectStepPrecheck(float horizontal, float vertical, bool leadQueueReady)
+{
+    RemoteCommander::DirectVerdict const step = RemoteCommander::CheckDirectStep(horizontal, vertical);
+    if (step != RemoteCommander::DirectVerdict::Ok)
+        return Refused(RemoteCommander::DirectVerdictCode(step),
+            "The point is more than " + std::to_string(static_cast<uint32_t>(RemoteCommander::kDirectMaxDistance)) + " yd (or " +
+            std::to_string(static_cast<uint32_t>(RemoteCommander::kDirectMaxVertical)) + " yd up or down). A direct step is short: walk closer first.");
+    if (!leadQueueReady)
+        return Refused("queue-full", "The lead bot's order queue is full.");
+    return Judged();
 }
 
 // One follower of a direct step as the core half measured it.

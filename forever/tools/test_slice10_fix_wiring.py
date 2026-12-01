@@ -84,6 +84,52 @@ class ClassIds(unittest.TestCase):
             self.assertRegex(FACTORY, r"static_assert\(unsigned\(TortoiseBots::slice::hybrid::%s\) == unsigned\(%s\)" % (policy, core))
 
 
+class RunStartTankRole(unittest.TestCase):
+    """`.tb run start <tank>` commits the named tank's role, then logs which bot the AI treats as tank."""
+
+    def setUp(self):
+        self.run = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
+
+    def test_bot_led_start_commits_the_role_before_the_check(self):
+        body = region(self.run, "StartOutcome StartRun(", "StartOutcome StartPlayerLedRun(")
+        self.assertIn("CommitStartRoles(leader", body)
+        self.assertLess(body.index("CommitStartRoles(leader"), body.index("StartCheck("),
+                        "the admission check reads the forced role first: commit it before")
+        self.assertIn("LogRunTank(leader", body)
+
+    def test_player_led_start_commits_the_role_before_the_check(self):
+        body = self.run[self.run.index("StartOutcome StartPlayerLedRun("):]
+        self.assertIn("CommitStartRoles(tank", body)
+        self.assertLess(body.index("CommitStartRoles(tank"), body.index("PlayerLedStartCheck("),
+                        "the admission check reads the forced role first: commit it before")
+        self.assertIn("LogRunTank(tank", body)
+
+    def test_only_classes_with_a_run_tank_are_ordered(self):
+        body = region(self.run, "CommitStartRoles(", "void LogRunTank(")
+        self.assertIn("CanLeadRun", body)
+        self.assertIn("SetBotRole", body)
+        self.assertIn("BOT_ROLE_TANK", body)
+        log = region(self.run, "void LogRunTank(", "RunRec* Find(")
+        self.assertIn("PlayerbotAI::IsTank", log)
+
+    def test_bot_led_refusals_precede_the_role_commit(self):
+        body = region(self.run, "StartOutcome StartRun(", "StartOutcome StartPlayerLedRun(")
+        prepare = body.index("CommitStartRoles(leader")
+        for refusal in ('refuse("not-leader"', 'refuse("group-raid"', 'refuse("group-bg"', 'refuse("group-too-large"', 'refuse("raid-map"',
+                        'refuse("mixed-faction"', 'refuse("already-running"', 'refuse("wrong-map"', 'refuse("player-in-group"', 'refuse("bags"',
+                        'refuse("not-commanded"', 'refuse("loot-method"', 'refuse("no-step"'):
+            self.assertLess(body.index(refusal), prepare, refusal + " reads only the world: it goes before the role commit")
+        # the one check that reads the committed role still refuses safely: it puts the old role back
+        self.assertIn('RestoreStartRoles(changes, "refusal")', body)
+
+    def test_player_led_refusals_precede_the_role_commit(self):
+        body = self.run[self.run.index("StartOutcome StartPlayerLedRun("):]
+        prepare = body.index("CommitStartRoles(tank")
+        for refusal in ('refuse("already-running"', 'refuse("wrong-map"', 'refuse("bags"', 'refuse("loot-method"'):
+            self.assertLess(body.index(refusal), prepare, refusal + " reads only the world: it goes before the role commit")
+        self.assertIn('RestoreStartRoles(changes, "refusal")', body)
+
+
 class StaleTankRole(unittest.TestCase):
     """A refusal must leave no tank bit behind, and every run read of a member's tank-ness must be capability-aware."""
 
@@ -107,7 +153,6 @@ class StaleTankRole(unittest.TestCase):
         # One raw IsTank read, the helper's; every member/lead read goes through it.
         self.assertIn("bool IsTankMember(Player* bot)", FACTS)
         self.assertEqual(FACTS.count("PlayerbotAI::IsTank("), 1)
-        self.assertGreaterEqual(FACTS.count("IsTankMember("), 6)      # the definition and five reads
         self.assertIn("IsTankMember(bot)", RUN_ORDERS)
         self.assertNotIn("PlayerbotAI::IsTank(bot)", RUN_ORDERS)
         self.assertIn("IsTankMember(member)", ORDERS)

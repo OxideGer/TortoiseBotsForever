@@ -1,4 +1,3 @@
-
 #pragma once
 #include "playerbot/strategy/generic/FollowMasterStrategy.h"
 
@@ -16,7 +15,7 @@ namespace ai
         std::string GetHelpName() override { return "wander"; } // Must equal internal name
         std::string GetHelpDescription() override
         {
-            return "If bot is farther than 30 yd -> follow master. If within 30 yd -> move freely.";
+            return "Follows the master back beyond AiPlayerbot.WanderMaxDistance, drifts inside it, and stops within AiPlayerbot.WanderMinDistance.";
         }
         std::vector<std::string> GetRelatedStrategies() override
         {

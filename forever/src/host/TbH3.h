@@ -14,6 +14,7 @@
 #include "ChatCommand.h"
 #include "Define.h"
 #include "ObjectGuid.h"
+#include "runtime/DecisionCaptureAccess.h"
 #include <cctype>
 #include <string>
 #include <string_view>
@@ -37,9 +38,11 @@ bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail args);      /
 bool HandleOnyxiaOff(ChatHandler* handler, Trinity::ChatCommands::Tail args);
 bool HandleState(ChatHandler* handler, Trinity::ChatCommands::Tail args);      // .tb state <bot|party [leader]> [#token]
 bool HandleThreat(ChatHandler* handler, Trinity::ChatCommands::Tail args);     // .tb threat <bot|party [leader]> [#token]
+bool HandleSchool(ChatHandler* handler, Trinity::ChatCommands::Tail args);      // .tb school <bot|party [leader]> [#token]
 bool HandleLearn(ChatHandler* handler, Trinity::ChatCommands::Tail args);      // .tb learn <bot> <spell id>... [#token]
 bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail args);      // .tb equip <bot> <item id> [replace] [#token]
 bool HandleRemoveItem(ChatHandler* handler, Trinity::ChatCommands::Tail args);  // .tb removeitem [<character>] <item id> [count] [#token]
+bool HandleUnequip(ChatHandler* handler, Trinity::ChatCommands::Tail args);     // .tb unequip [<character>] guid <guid> [#token]
 bool HandleItemScan(ChatHandler* handler, Trinity::ChatCommands::Tail args);   // .tb itemscan <bot> <item id>... [#token]
 bool HandleStatCensus(ChatHandler* handler, Trinity::ChatCommands::Tail args); // .tb statcensus [#token]
 bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail args);       // .tb gear <bot|party [leader]> upgrade [#token]
@@ -71,12 +74,47 @@ struct OrderStatus
 };
 OrderStatus LastOrder(ObjectGuid bot);
 uint8 WantedRole(ObjectGuid bot);
+// Bot API (TBF-B1, host/TbLuaBots.cpp): the words a Bot handle reads instead of the whole `.tb state` record.
+// RoleText is RoleOf with "" for an unknown role; EngineStateText is the `.tb state` word (combat|non-combat|dead);
+// SpecText is the spec name `.tb state` shows; RoleForced is the `.tb role` override flag. Defined with the slice only,
+// and only when the engine is built in (TBF_WITH_FOREVER_LUA): no other build carries their code.
+#if defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
+std::string RoleText(Player* bot, PlayerbotAI* ai);
+bool RoleForced(ObjectGuid bot);
+std::string SpecText(Player* bot);
+std::string EngineStateText(Player* bot, PlayerbotAI* ai);
+// The next order transition the provider has not taken yet (queued, ok, fail:<code>), in ring order: one per snapshot, so an order
+// that a newer one overwrote still reaches the engine as its own transition (TBF-B1 third review finding 2). LastOrder stays the
+// record's NEWEST word (what `.tb state` shows).
+bool PollOrderEvent(ObjectGuid bot, OrderStatus& out);
+#endif
 // H4 (slice 4): the member of the dead bot's party (or its commander) that offered it a resurrection that is still pending; null when there is none or the
 // bot is alive. Defined with the slice only.
 Player* ResurrectOffererOf(Player* bot);
 // H6 (W6a): appends usage=, w=, worn=, wornw= to a `.tb itemscan` record. Defined with the slice only (TbPartyState.cpp).
 class Rec;
 void AppendItemScanEngine(Player* bot, uint32 itemId, Rec& rec);
+
+// ---- the per-bot body of `.tb master`, shared with `.bot commander bind` (host/player/TbPlayerCommander.cpp) ----
+// One addressed bot and what the apply did with it. A caller may pre-refuse a row (the BG row 5 verdict of `.tb master`): a
+// row whose `refused` is already true is left alone, its code and detail kept.
+struct MasterRow
+{
+    Player* bot = nullptr;
+    bool refused = false;               // nothing changed for this bot
+    std::string code;                   // the refusal code ("" when bound or released)
+    std::string detail;                 // the refusal text
+    bool bound = false;                 // the bot is bound, or released, now
+    std::string commanderName;          // the commander's name, empty on a release
+    bool commanderInParty = false;
+    bool queued = false;                // its kit rebuild was queued
+    uint32 seq = 0;                     // ... as this order number
+    bool rekitRefused = false;          // the bind stands, its kit rebuild was refused
+    std::string rekitCode;
+};
+// Binds `bots` to `commander` (null: releases them), rebuilds each bound bot's kit and notes the binding once
+// (cmd::NoteMaster). `leader` is the party leader the command named (null: none). World thread only.
+void ApplyMaster(Player* commander, std::vector<Player*> const& bots, Player* leader, std::vector<MasterRow>& rows);
 
 // ---- helpers shared by the three files (TbH3.cpp) ----
 // A command's words (whitespace separated) and its echo token: the last word that starts with '#' is taken out of the words and
@@ -114,6 +152,7 @@ public:
     Rec& P(std::string_view key, std::vector<std::string> const& parts);                 // one item of parts: `a:b:c`, each part encoded
     Rec& LP(std::string_view key, std::vector<std::vector<std::string>> const& items);   // `a:b;c:d`
     Rec& Coord(std::string_view key, double x, double y, double z);                      // `x,y,z` with one decimal
+    Rec& Csv(std::string_view key, std::vector<int64> const& values);                    // `a,b,c`: the tuple form for plain numbers (`resist=`, `res=`)
     std::string const& Kind() const { return _kind; }
     std::vector<std::pair<std::string, std::string>> const& Pairs() const { return _kv; }
 private:
@@ -185,6 +224,13 @@ bool CheckPartyLeadAccess(ChatHandler* handler, Player const* leader, std::strin
 // refuses, a GM whose commander chain from the bot reaches no real player may still control the run. Both is empty on an allowed answer.
 bool CheckRunObserverAccess(ChatHandler* handler, Player const* bot, std::string& code, std::string& detail);
 bool CheckRunObserverAccess(ChatHandler* handler, ObjectGuid botGuid, std::string& code, std::string& detail);
+// #318: the ownership scope frozen for a run's decision rows when it starts (the same subject CheckRunObserverAccess reads
+// live), so `.tb run decisions` keeps the run's boundary after the leader left the world and its run record is gone.
+DecisionCapture::AccessScope CaptureAccessScope(ObjectGuid botGuid);
+// #318: a finished window's read boundary over that frozen scope (guard::CheckFrozenAccess plus the GM-observer exemption of
+// CheckRunObserverAccess). Both strings are empty on an allowed answer.
+bool CheckFinishedRunAccess(ChatHandler* handler, DecisionCapture::AccessScope const& scope, std::string& code,
+    std::string& detail);
 
 // TB-1: the character a test-kit command changes: a host bot, or the sender's own character; another real player's character is refused. An empty `name`
 // means the sender (the no-name form of `.tb role`, `.tb equip`, `.tb learn`, `.tb hurt`, `.tb power`). On a refusal `code`/`detail` say why and it returns null.

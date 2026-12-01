@@ -1,5 +1,5 @@
-// Standalone policy test for issue #1606: a summoned bot's live pet goes along.
-// The summon commands hand the pet to the core's temporary unsummon cache
+// Standalone policy test for the summons' pet hand-over: a summoned bot's live pet goes along.
+// The summon paths hand the pet to the core's temporary unsummon cache
 // (UnsummonPetTemporaryIfAny / ResummonPetTemporaryUnSummonedIfAny), which
 // resummons it beside its owner when the teleport lands. Only a live pet of a
 // bot with nothing already pending, and only when the core would resummon, is

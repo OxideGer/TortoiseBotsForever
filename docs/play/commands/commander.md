@@ -1,463 +1,190 @@
 ---
 id: play-commands-commander
-title: Remote Commander Commands
+title: Commander Commands
 category: play
-summary: Remote commander mode and intent commands for directing bot-only parties from anywhere.
-tags: [commands, commander, remote-control]
+summary: The commands that bind bots to a commander, issue party orders, and report a binding, for GameMasters and for players.
+tags: [commands, commander, party-orders]
 relates_to:
   - play-commands
   - play-commands-party-actions
-  - play-commands-addon
-  - server-settings-performance
+  - play-commands-roster-and-hiring
+  - play-dungeon-run-leader
 ---
 
-# Remote Commander Commands
+# Commander Commands
 
-The remote commander leads a group of up to 5 bots from anywhere. Remote binds and the full order set need `AiPlayerbot.RemoteCommander = 1`. The `inparty` bind and `cmd enter` / `summon` in your own party need only `AiPlayerbot.DungeonSelfClear = 1` (default 1, on). You get tactical orders, dungeon opening, and a live feed.
+On ForeverCore, the full commander machinery is a GameMaster command surface: `.tb` typed in chat by a GameMaster, or `tb` on the worldserver console. A player also commands its own characters through `.bot commander` (binding only, below), beside the single-bot chat orders (`.bot follow`, `.bot stay`, `.bot attack`, `.bot flee`) and the addon's party action buttons; `.tb master`, `.tb cmd` and `.tb run` stay the GameMaster's.
 
-## Commander Rules and Architecture
-
-- **Binding authority:** a GameMaster, or anyone who controls every bot (owner account, master, claim). Even GameMasters cannot bind parties with real players (except `inparty`), raid groups, or another player's hires.
-- **Party leadership:** the party is led by the designated lead bot. Followers follow the lead bot.
-- **Suppressed behaviors:** bound bots lose `grind`, `travel`, `travel once`, `tfish`, `rpg` (including craft, player, guild, jump), and `explore`. `wander` is not stripped. Alt-bots are never moved by `.bot cmd` (order them via whisper or party chat).
-- **Hires:** your own hires can bind within the 5-bot group. Unbinding returns them to your party if you are online, otherwise they wait for your login.
-- **Instance preservation:** when the party is kept (bot-only, all bots named) the instance bind is kept. A rebuilt group has no instance bind until `cmd enter`.
-- **Bound-state rules:** threat backoff yields on mobs hitting healer or damage bots and is never stored. The hires' share-a-group requirement is suspended while bound. A hirer's logout gives normal logout grace plus regrouping. Server restarts end active hires; disbanding ends the binding and returns hires; a restart drops the binding while stored subgroups, main tank, and assistants stay as the core left them.
+The commander commands bind a group of bots to one commander. The commander usually stands outside the bot party and can give orders from anywhere on their map. The bots' own combat AI still fights; the orders say what to fight, where to stand, and where to walk.
 
 ## Summary
 
-| Command | Permission | What It Does |
-| :--- | :--- | :--- |
-| [`.bot commander bind`](#bot-commander-bind) | Control All / GM | Binds a bot-only group to your remote control. |
-| [`.bot commander unbind`](#bot-commander-unbind) | Bound Commander | Releases your remote control over the bound party. |
-| [`.bot commander status`](#bot-commander-status) | Bound Commander | Displays members (dead bots marked) and lead bot. |
-| [`.bot commander view`](#bot-commander-view) | Bound Commander + `RemoteCommander = 1` | Toggles real-time perception feed stream. |
-| [`.bot cmd attack`](#bot-cmd-attack) | Bound Commander of a remote binding | Orders party bots to attack a target GUID. |
-| [`.bot cmd pull`](#bot-cmd-pull) | Bound Commander of a remote binding | Directs the tank to pull a target to the lead bot. |
-| [`.bot cmd pullback`](#bot-cmd-pullback) | Bound Commander of a remote binding | Tank shoots target and retreats to lead bot anchor. |
-| [`.bot cmd cc`](#bot-cmd-cc) | Bound Commander of a remote binding | Assigns crowd control on a target GUID. |
-| [`.bot cmd focus`](#bot-cmd-focus) | Bound Commander of a remote binding | Marks Skull and commands focus damage on a GUID. |
-| [`.bot cmd move`](#bot-cmd-move) | Bound Commander of a remote binding | Navigates the lead bot and party to 3D coordinates. |
-| [`.bot cmd stay`](#bot-cmd-stay) | Bound Commander of a remote binding | Halts all bots in the commanded party in place. |
-| [`.bot cmd follow`](#bot-cmd-follow) | Bound Commander of a remote binding | Resumes follower movement behind the lead bot. |
-| [`.bot cmd rest`](#bot-cmd-rest) | Bound Commander of a remote binding | Orders all bots in the commanded group to rest. |
-| [`.bot cmd revive`](#bot-cmd-revive) | Owner or GM | Releases a dead bot's spirit to run to corpse. |
-| [`.bot cmd lootmethod`](#bot-cmd-lootmethod) | Bound Commander of a remote binding | Sets the loot method and threshold for the party. |
-| [`.bot cmd summon`](#bot-cmd-summon) | Owner or GM | Teleports a bound bot directly to the lead bot. |
-| [`.bot cmd enter`](#bot-cmd-enter) | Owner or GM | Moves party through a dungeon entrance trigger. |
-| [`.bot cmd loot`](#bot-cmd-loot) | Owner or GM | Orders a bot to loot a corpse or container. |
-| [`.bot cmd open`](#bot-cmd-open) | Owner or GM | Commands a bot to interact with or unlock an object. |
-| [`.bot cmd use`](#bot-cmd-use) | Owner or GM | Commands a bot to use an item from its bags. |
-| [`.bot cmd ritual`](#bot-cmd-ritual) | Owner or GM | Directs 2-5 bots to activate summoning rituals. |
-| [`.bot cmd gossip`](#bot-cmd-gossip) | Owner or GM | Has a bot pick a gossip option of an allowlisted NPC. |
-| [`.bot cmd state`](#bot-cmd-state) | Bound Commander of a remote binding | Queries the current state of a world game object. |
-| [`.bot run`](#run-leader-bot-run) | Bound Commander | Opt-in run leader: the bound party clears a stored dungeon plan by itself. |
+| Command | What it does |
+| :--- | :--- |
+| [`.tb master`](#binding-a-party) | Binds bots (or a bot party) to a commander, or releases them. |
+| [`.tb commander status`](#reading-a-binding) | Reports every standing binding and its members. |
+| [`.bot commander`](#player-commander-bot) | A player binds, releases or reads the binding of its own bots. |
+| [`.tb cmd`](#party-orders) | Gives a party order to your bound group. |
+| [`.tb order`](#single-bot-orders) | Gives one order to one bot, or to a bot party. |
+| [`.tb run`](#bot-led-dungeon-runs) | Starts, pauses, resumes, stops and reports a dungeon run of a bot party. |
+| [`.bot run`](#player-runs-bot-run) | A player starts, pauses, resumes, stops or reads a run of its bound group. |
 
-In your own party with `RemoteCommander = 0`, only `enter` and `summon` work. The rest of the tactical set comes from the run leader.
+## Binding a Party
 
----
+```text
+.tb master <bot|party [leader]> <commander|none>
+```
 
-## Commander Management Commands
+- The commander must be a logged-in bot or your own character. A bot cannot command itself.
+- Addresses: one bot by name; `party <leader>` for every host bot in that character's party, with that character as the binding's lead; `party` alone for the bots already bound to you, else the one commander's bots, else the one bot-led party.
+- `none` releases the bots; they go back to following their own masters.
+- Binding does not move anyone and does not change the group.
+- A binding ends by itself when the party it was made on stops being that party: the lead leaves the world or the party, the group leadership changes, another player joins a binding whose commander is outside the party, the party becomes a raid or grows past five, the lead lies dead past the dead grace, the commander leaves an in-party binding, or the commander is away past the master grace. Inside a battleground the binding is that match's own: it ends when either side leaves the instance (or logs out) or the two are no longer on one team, and orders are refused from the moment that happens, not one maintenance pass later.
+- Bindings are kept in memory only unless `TortoiseBots.Commander.KeepBindings = 1` (default `0`), so a restart drops them.
 
-### `.bot commander bind`
+## Reading a Binding
 
-Binds a bot-only party under your remote leadership.
+```text
+.tb commander status [<Commander>]
+```
+
+Reports every binding, or the one commander's. There is no separate bind or unbind verb: `.tb master` does that, and this command only reads. For each binding you get the commander, its lead bot, the member list with class, role, level, health, power, position and raid subgroup, the last orders, and the run record when the group runs a plan.
+
+## Party Orders
+
+```text
+.tb cmd <verb> [arguments]
+```
+
+The orders go to the party your binding commands; `.tb cmd` needs a player character as the sender and a standing binding (`not-bound` otherwise). Combat, movement and placement orders are logged on the binding card; object tasks are not.
+
+| Verb | Use |
+| :--- | :--- |
+| `move <x> <y> <z> [direct]` | The lead bot walks to the point; followers follow. `direct` walks a straight line instead of a navmesh path. |
+| `walk <bot> <x> <y> <z>` | One named bot walks to the point. |
+| `attack <guid> [bot]` | The party attacks the unit; naming a bot sends only that bot. Healers keep healing, and a tank on a mob it holds stays on it. |
+| `pull <guid> [seconds] [ranged\|body]` | The lead tank pulls. The rest hold at the lead until the pull lands, then join after the delay. |
+| `pullback <guid> [seconds] [ranged\|body]` | The tank opens from range and returns to the lead anchor; the rest join after it is back. |
+| `focus <guid>` | Sets Skull on the target and orders focused damage. |
+| `cc <mark> <guid> [bot\|family] [family]` | Gives a crowd-control mark to a capable bot. |
+| `cc clear [bot] [mark guid]` | Clears a bot's crowd-control mark; with a mark and a unit, clears that icon too. |
+| `stay` / `follow` / `hold` / `rest` | Party-wide movement or rest. `rest` sits, eats and drinks. |
+| `revive party` | Releases every dead bound bot's spirit. A single bot's revive is not carried out. |
+| `stop [bot]` | Stops attacks and clears the movement generator. The bot still defends itself when hit. |
+| `flee` | Breaks combat and runs the flee behaviour. |
+| `guard` | Each bot guards the spot it stands on. |
+| `stance <near\|tank\|turnback\|turn\|behind> [bot]` | Sets the combat stance; `turn` reads back as `turnback`. |
+| `engage [seconds 0-60]` | Holds the party until your first hit, then joins after the delay (default 4). |
+| `rebuff` | Opens the force-rebuff window (out of combat only). |
+| `interrupt <guid> [bot]` | Interrupts the target's cast with a bot that has a ready interrupt. |
+| `aoe [on\|off\|status] [bot]` | Area-of-effect switch. |
+| `autocc [on\|off\|status] [bot]` | Automatic crowd control on loose adds. |
+| `sap [on\|off\|status] [bot]` | Rogue pre-pull Sap switch. |
+| `corpserun [bot]` | Sends a dead bot's ghost back to its corpse. |
+| `loot <my\|guid\|entry:<id>> [bot] [itemId]` | A bot loots a corpse or container. |
+| `open <my\|guid\|entry:<id>> [bot]` | A bot walks to and opens a door, lever, chest or goober. |
+| `use <my\|guid\|entry:<id>> [bot]` | A bot walks to and uses a game object (same path as `open`). Passing an item id (`<itemId>` or `item:<id>`) is refused as `unsupported`. |
+| `gossip <my\|guid\|entry:<id>> [bot] [option]` | A bot picks one gossip option of an allowlisted NPC. |
+| `lootmethod <ffa\|group\|rr\|master\|nbg> [threshold]` | Sets the party's loot method. |
+| `state [bot]` | Reads each bound bot's current task. |
+| `place ...`, `rally ...`, `fallback ...`, `resume` | Positions the party in a shape, stores a fall-back point, runs the fall back, or ends it. A placed bot keeps walking back to its slot while it still answers to the hold. The hold ends whenever the bot loses its stay, whoever caused it: a whispered movement order to that bot (`follow`, `free`, …) or any newer order ends it instead of being pulled back against, and so does a rebuild of its tank kit (a respec or role change resets its strategies). A fall back's emergency passivity always ends at its 10 s cap, whether or not its walk-back order runs; a walk-back order that runs after the cap moves the bot and does not make it passive again. |
+
+A unit order's target is the unit's 32-hex client GUID or the opaque `0x` id the [perception feed](#perception-feed-bot-commander-view-onoff) prints for it; object tasks (`loot`, `open`, `use`, `gossip`) also take `my` for your selection, or an object entry as `entry:<id>[@x,y,z]`. Accepted orders carry `status=accepted`; refusals answer one `error` line with a stable code (`not-bound`, `invalid`, `no-target`, `dead-target`, `no-bot`, `unsupported`, and the order's own codes).
+
+## Bot-Led Dungeon Runs
+
+```text
+.tb run start <leader> <plan> [from step <N> | from leg <number|name>] [lead=player]
+.tb run stop <leader> [reason]
+.tb run pause <leader>
+.tb run resume <leader>
+.tb run status <leader|all>
+.tb run events <leader> [since=<seq>]
+```
+
+The leader is a tank bot that leads its party: a warrior tank or a bear druid with the `pull` strategy. `start` binds the other members to the tank and the run clears the plan by itself. `lead=player` is the opt-in player-led mode: you lead and walk, and the tank bot pulls for you. Plans, steps and safety rules: [Dungeon Run Leader](../dungeon-run-leader.md).
+
+## Single-Bot Orders
+
+`.tb order <bot|party [leader]> <verb> [argument]` queues one order for one bot or a bot party. It uses the same engine actions as the commander orders: `follow`, `stay`, `come`, `attack`, `pull`, `pullback`, `focus`, `endpull` (`end`), `hold`, `assist`, `release`, `stop`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`, `aoe`, `autocc`, `sap`, `loot`, `corpserun`, `co`/`nc` for strategy changes, and upkeep orders such as `repair`, `sell`, `train` and `rest`. It has no commander binding requirement.
+
+One difference from `.tb cmd`: `.tb order party loot on|off|status` is the loot toggle, because `.tb cmd loot` is the object-loot task.
+
+A player with no GameMaster account has the four single-bot orders in chat: `.bot follow <bot> [member]`, `.bot stay <bot>`, `.bot attack <bot>`, `.bot flee <bot>`. See [Tactical Party Actions](party-actions.md).
+
+## Player Commander (`.bot`)
+
+A player binds its **own** characters, and the companions it hired, without a GameMaster: no group is changed, nothing is invited, promoted or moved, and the bots keep the player as their master (only `.tb master none` clears that).
 
 ```text
 .bot commander bind <LeadBot> [<Bot> ...] [inparty]
-.bot commander bind <LeadBot> raid
-```
-
-- The named lead bot becomes party leader. Extra named bots are invited.
-- A groupless lead bot needs at least one named follower (refused `no-members` without one).
-- An existing bot-only group is adopted as-is.
-- **Kept-party rule:** if the lead bot and named bots are already in your party, the party is kept: the lead bot takes leadership and you leave the group, keeping the instance bind.
-- **In-party rule:** with `inparty` as the last word you stay in your own party: 1-4 players plus bots, 5 in all, and the lead bot is always a bot. The lead bot must be in your party (`not-in-party`) and you must lead that party (`not-leader`). Named bots outside the party join (`party-full` when there is no room). You never leave.
-- **Hires:** only your own hires can bind.
-- **Raid bind:** `.bot commander bind <LeadBot> raid` binds your own raid of 6-40 bots (the usage text still says 39). It needs `AiPlayerbot.DungeonRunRaid = 1` on top of `AiPlayerbot.DungeonSelfClear = 1`. The commander is taken out of the raid. It applies the raid layout (subgroups, main tank, assistants, tank-healer focus targets) and release restores the ones it changed. With `AiPlayerbot.RaidHealerSeatsByClass = 1` the healer seats go by class (group healers on the raid, then the main tanks, the off-tanks whoever is left); with `AiPlayerbot.RaidTankHealerAssist = 1` a layout tank healer's second seat helps the raid while its tank is quiet. A layout that cannot be planned only warns (`TBM:RAID_LAYOUT|warning`) and never blocks the bind.
-- **Hiring into a raid binding:** while a raid is bound, hiring joins the new companion to the lead bot's raid (up to 40 bots in all); see [`.bot hire raid`](roster-and-hiring.md#bot-hire-raid).
-
-- **Inparty gates:** a plain member cannot take the lead (refused before anything changes); every bot must be named and controlled.
-- **Leave handling:** the commander leaving (left, kicked, logged out, lost connection) ends the binding at once, with the lead going first to an online player. An offline commander counts as gone even while holding a group slot. A bound group is found by id or through a remaining bot or the commander. Unbinding with the commander in the party leaves the bots in place and returns the lead to him.
-- **Standing rules:** a bound bot never hands the lead to, nor takes, a real player as master. Taking the lead, raid conversion, or the commander leaving still ends it; classic binding no longer ends on the commander's return.
-- **Run-bound:** another player's whispers or actions are refused, while party chat keeps chatting.
-- **Raid bind:** hiring into a raid places only the new bot in the layout, nobody else moves, following the lead bot.
-<details>
-<summary>Refusal codes</summary>
-
-- `disabled`, `already-bound`, `no-bot`, `group-has-player`, `group-raid`, `group-too-large`, `group-bound`, `no-members`, `member-grouped`, `bot-bound`, `party-unnamed`, `lead-bound`, `not-in-party`, `not-leader`, `party-full`, `hired`, `denied`, `invite-failed`, `inparty-only` (remote binds need `AiPlayerbot.RemoteCommander = 1`; with it off only an `inparty` bind of your own party works).
-- Raid: `raid-off`, `raid-inparty`, `raid-not-raid`, `raid-lead-not-tank`, `raid-too-small` (below 6 bots), `group-has-player` when another real player is in the raid.
-- `raid-layout` is a warning only, not a refusal.
-
-</details>
-
-### `.bot commander unbind`
-
-Ends your active remote commander session.
-
-```text
 .bot commander unbind
-```
-
-Releases the binding. Followers restore their standard follow targets. Hired companions rejoin your party if you are online.
-
-### `.bot commander status`
-
-Prints a summary of the currently bound party in chat.
-
-```text
 .bot commander status
+.bot commander view on|off
 ```
 
-Lists each member's name (dead bots marked with `(dead)`) and sends the status ACK line with the count and lead name.
+`bind` prints `TortoiseBots: commander bind <Lead>: ok you command <n> bots: A, B, C; orders: .bot cmd <order>`, `status` prints `TortoiseBots: commander status: you command <Lead>'s group: A, B (dead), C`, and each answer ends with one wire line, `TBM:ACTION_ACK|commander bind|party|<n>|<Lead>` or `TBM:ACTION_ERR|commander bind|<code>|<text>`. The addon's `commander` verb sends the same lines.
 
-### `.bot commander view`
+`unbind` ends the whole binding the command saved, not only the bots that still stand in the lead's party: a member that was kicked, left the party or is logged out is released too, and its binding entry is cleared even while it is out of the world, so logging it back in under the same master does not put it back under your command. The stored binding (with `TortoiseBots.Commander.KeepBindings`) is deleted, so nothing comes back after a restart; when that delete fails or the database does not confirm it, the answer is not a success: it ends `release-incomplete` and says the saved row's delete is unconfirmed, which the server retries while a restart before it lands can still restore the binding. The bots keep you as their master and no group is changed, and the count in the answer is the bots that were really released. The lead is told to hold where it stands; when its engine refuses that order the answer says so and names `.bot stay <Lead>` to hold it by hand, and when the lead answers another commander by now no hold order is given at all (that binding is theirs). A bind is refused `already-bound` while a release of an earlier binding is still on its way through the next upkeep tick.
 
-Enables or disables the live perception feed.
+### Shapes
+
+| Shape | Who is where | Switch |
+| :--- | :--- | :--- |
+| **Remote** (no `inparty`) | The lead bot leads its own party of two to five bots; you stand outside it. | `AiPlayerbot.RemoteCommander = 1` |
+| **InParty** (`inparty`) | You and the lead bot are in the same non-raid party of at most five, you lead it, and every other bot of it is named. Other players may be in it (the parties of their bots are refused `not-yours`). | `AiPlayerbot.RemoteCommander = 1` or `AiPlayerbot.DungeonSelfClear = 1` |
+
+To make a Remote party with the client, because the command never changes a group: invite the bots (`/invite <Bot>`), promote the lead bot (`/promote <LeadBot>`), then leave (`/leave`). Each bot must be one of your own characters (`.bot add`), which is also what makes it a host bot.
+
+A companion you hired (`.bot hire`) is accepted by the rule like an owned character: the hire ledger records you as its hirer. Bind it in the `inparty` shape and stay in the party. Making a Remote party means leaving it, and leaving the party of a hire ends the hire (its character is logged off and deleted), so a hired companion cannot be commanded from outside the party yet; that waits for the hire bind transitions. A Remote bind that would take a companion you hired answers `hire-in-party`, naming it, instead of binding it. A companion that is still in the party while its dismissal is queued (you removed it and invited it back before the dismissal ran) answers `hire-ending` in either shape, naming it: its deletion follows whatever party it stands in then, so nothing binds it. The end of a binding never takes your own hires out of the party or away from you: they keep you as their master, and the hire still ends on your logout grace or when you dismiss it.
+
+With `TortoiseBots.Commander.KeepBindings`, a saved binding is restored after a restart only while the characters it names are still there. A saved lead that is gone expires the binding (it is deleted, so the next bind is not refused `already-bound`): a character you deleted is one, and a companion whose hire the ledger already recorded as ended is the other, even when its deletion is still waiting or was abandoned. Every hire is deleted with the restart it was hired in, so a binding whose lead was a companion never comes back. A gone member is dropped from the row; a member that is only offline stays, and the binding restores when it logs back in.
+
+Named bots in the Remote shape are optional: each must be in the lead's party (`not-in-party`), and party bots you do not name are bound too.
+
+### Refusals
+
+The first that applies, in this order:
+
+| Code | When |
+| :--- | :--- |
+| `usage` | no lead bot named, or more than five names |
+| `unsupported` | `raid` (a GameMaster uses `.tb master` and `.tb layout`) |
+| `disabled` | the shape's switch is off (the text names the key) |
+| `battleground` | you or the lead bot stand in a battleground or arena |
+| `already-bound` | you already command a group (`.bot commander unbind` first) |
+| `not-found`, `not-a-bot` | the lead bot is not in the world, or is not a host bot |
+| `not-grouped` | the lead bot is in no party (or leads a party of one) |
+| `raid` | the party is a raid, or holds more than five characters |
+| `in-party` | Remote, but you are in the lead bot's party: add `inparty`, or leave first |
+| `not-in-party` | `inparty` and you are not in that party, or a named bot is not in it |
+| `not-leader` | Remote: the lead bot does not lead its party; `inparty`: you do not lead it |
+| `player-in-party` | the Remote party holds another real player |
+| `unnamed-bot` | `inparty` and a bot of the party was not named |
+| `not-yours`, `in-run`, `not-a-bot` | the first member the ownership rule refuses, named in the text: another account's bot or another player's hire, a bot inside a running run, or a character that is not a host bot |
+| `hire-ending` | a member (the lead included) is a companion you hired whose dismissal is already queued: its deletion follows whatever party it stands in, so it cannot be bound in either shape |
+| `hire-in-party` | Remote, and a member (the lead included) is a companion you hired: a hire is bound only in the `inparty` shape, because leaving its party ends it |
+| `foreign-bot`, `foreign-lead` | the first member another commander already binds |
+
+A bot inside a running dungeon run refuses the bind (`in-run`); `unbind` with no binding answers `not-bound`, and an `unbind` whose saved row's delete is not confirmed answers `release-incomplete`. A GameMaster's GM pass covers the ownership rows, but `.tb master` remains the way to bind other players' bots and pool bots.
+
+### Perception Feed (`.bot commander view on|off`)
 
 ```text
 .bot commander view on|off
 ```
 
-- A new binding starts with the view off.
-- Needs `AiPlayerbot.RemoteCommander = 1` (refused `disabled` without it).
-- Update frequency follows `RemoteCommanderViewMs`.
+`view on` starts the binding's perception feed; `view off` stops it. The answer is `TortoiseBots: commander view <Lead>: on` (or `off`) and one wire line, `TBM:ACTION_ACK|commander view|party|<n>|on` (or `off`), or `TBM:ACTION_ERR|commander view|<code>|<text>`. The addon's `commander view` verb sends the same lines; the advertised capability is `commander:view`.
 
----
+A new binding starts with the feed off. The switch belongs to the binding and goes with it (unbind, a release the lifecycle makes, a logout that ends it), and it is never saved. The feed needs `AiPlayerbot.RemoteCommander = 1`: an in-party binding that only `AiPlayerbot.DungeonSelfClear` switched on can be commanded, but not watched. The first refusal that applies:
 
-## Tactical Remote Orders (`.bot cmd`)
-
-Tactical orders use the prefix `.bot cmd`. Targets are 64-bit GUIDs (hex or decimal). Object entry IDs (`entry:<id>`) are accepted by `loot`, `open`, `use`, `ritual`, and `state`, plus `entry:<id>@x,y,z` for the nearest within 30 yards. The per-bot orders `loot`, `open`, `use`, and `gossip` (plus `revive`, `summon`, `enter`) stay owner-or-GM and are checked against the bot each time.
-
-### `.bot cmd attack`
-
-Orders bots in the commanded party to attack the target GUID.
-
-```text
-.bot cmd attack <guid> [bot]
-```
-
-- Naming a bot sends only that bot. Without a name the party goes.
-- Healers keep healing unless named.
-- ACK detail names held targets: `tank-stays:<name>` and/or `held:<A>[,<B>...]`, joined by `;`.
-- Held attacks hold up to 20 s.
-
-### `.bot cmd pull`
-
-Directs the group tank to pull the target GUID, while other bots wait at the lead bot's coordinates.
-
-```text
-.bot cmd pull <guid> [seconds] [ranged|body]
-```
-
-- Delay defaults to 10 seconds, range 0-60.
-- Non-tanks hold, then engage after the delay.
-- The `seconds`, `ranged` and `body` words are accepted in one order, once each; `ranged` and `body` exclude each other.
-- `body` walks the tank in and pulls in melee whatever the mob is.
-
-### `.bot cmd pullback`
-
-Directs the tank to pull the target from range and immediately retreat to the lead bot's position.
-
-```text
-.bot cmd pullback <guid> [seconds] [ranged|body]
-```
-
-- Delay defaults to 5 seconds.
-- The tank returns to the lead anchor. Non-tanks engage after the return plus the delay.
-- The `seconds`, `ranged` and `body` words are accepted in one order, once each; `ranged` and `body` exclude each other.
-- `body` walks the tank in and pulls in melee whatever the mob is; the tank still returns to the lead anchor.
-
-### `.bot cmd cc`
-
-Assigns a crowd control mark and target to a capable party bot.
-
-```text
-.bot cmd cc <mark> <guid> [bot] [family]
-```
-
-- The family (`polymorph`, `seduction`, `fear`, and similar) pins the row the run leader's auto-CC adds.
-- A hand order without a family leaves the bot's usual choice.
-
-```text
-.bot cmd cc clear <bot> [<mark> <guid>]
-```
-
-- Takes a bot off CC: its `rti cc` goes to `none`.
-- With a mark and GUID, that icon is cleared too, but only while it is still on that unit.
-
-- The run leader sends `cc clear` for a Sap not landed or a Banish never landed.
-
-### `.bot cmd focus`
-
-Applies the Skull raid mark to the specified target GUID and commands focus damage.
-
-```text
-.bot cmd focus <guid>
-```
-
-Except on a `tank_hold` target, where tanks keep their own pick.
-
-### `.bot cmd move`
-
-Directs the lead bot to pathfind to specific 3D coordinates; followers follow the lead bot.
-
-```text
-.bot cmd move <x> <y> <z> [direct]
-```
-
-- Must be within `ReactDistance` (default 150 yards).
-- Fails with `too-far`, `unreachable`, or `off-mesh` (more than 5 yards off the navmesh).
-- After the move the lead holds and the others follow it.
-- Coordinates accept spaces, commas, or semicolons. Bots return to the stay spot after combat.
-- A direct pit-floor point stays on the lead's floor, not a pit floor below a ramp.
-- Length-capped paths cap at 30 yards with a 5-yard/no-progress incomplete rule; the far-end test is player-orders-only. The player's own close (3-yard) gather is checked like any other.
-- An open-water point keeps its height, while a pier or dock floor is still used.
-
-<details>
-<summary>Direct movement mode</summary>
-
-Adding `direct` walks a straight line instead of navmesh paths:
-
-- Horizontal within 25 yards, vertical within 8 yards (no more than 3 yards below ground, no more than 0.5 yards above ground), with line of sight.
-- Followers gather first. All pass or nothing moves.
-- A follower with no way to the spot walks its own straight line when within 25 yards horizontally, at most 1.5 yards above or below the lead, and it sees the point.
-- A follower with none of these refuses the whole step with `too-far`. The run leader summons that bot (at most 3 per step, 30 seconds or more apart or after death) and retries.
-
-</details>
-
-<details>
-<summary>Path and floor checks</summary>
-
-- `unreachable` means no path, or an incomplete path going nowhere.
-- Floor at or under the point is preferred, up to 4 yards below first, then up to 6 yards above.
-- The run leader's own gather within 3 yards is always accepted.
-
-</details>
-
-### `.bot cmd stay`
-
-Commands all bots in the party, including the lead bot, to hold their current positions.
-
-```text
-.bot cmd stay
-```
-
-### `.bot cmd follow`
-
-Orders followers to resume follow formation behind the lead bot. The lead bot keeps its current position (even if mid-movement).
-
-```text
-.bot cmd follow
-```
-
-### `.bot cmd rest`
-
-Orders all bots in the commanded party to sit, eat food, and drink water until fully restored.
-
-```text
-.bot cmd rest
-```
-
-### `.bot cmd revive`
-
-Releases the spirit of a dead companion bot so it can run back to its corpse and resurrect.
-
-```text
-.bot cmd revive <bot>
-.bot cmd revive party
-```
-
-- Requires owner or GameMaster.
-- Live bots are refused (`not-dead`; with `party`: none dead).
-- Dead bots are released, run back, and are revived by their own dead strategy.
-- With `party`, every dead bot you control is released at once and one ACK carries the count.
-- A headless bot's release completes at once instead of waiting for the graveyard repop: inside a dungeon it comes back at the entrance, and no later resurrect leaves a pending repop.
-- With `party`, each revived bot's entrance near teleport is acknowledged in the same call stack as that repop, so no bot stands alive at its corpse for a map update and a boss cannot re-aggro the revived raid there.
-
-### `.bot cmd lootmethod`
-
-Configures the loot distribution method and threshold for the commanded party.
-
-```text
-.bot cmd lootmethod <ffa|group|rr|master|nbg> [threshold]
-```
-
-- `master` means the lead bot is master looter.
-- Threshold is kept when omitted. Aliases: `common` / `white`, `uncommon` / `green`, `rare` / `blue`, `epic` / `purple`, `legendary` / `orange`. `0` is rejected.
-- The ACK reflects the method now in force (`failed` if unchanged).
-
-### `.bot cmd summon`
-
-Teleports a named bound bot directly to the lead bot's current coordinates.
-
-```text
-.bot cmd summon <bot>
-```
-
-- Requires owner or GameMaster.
-- Takes 3 seconds through a portal, out of combat only.
-- Refused when the bot is dead, in combat, on a taxi, teleporting, or busy, when the lead is unavailable, or when the bot is the lead.
-- Rebinds the master and restores follow on arrival.
-
-### `.bot cmd enter`
-
-Moves the commanded party through a dungeon entrance trigger.
-
-```text
-.bot cmd enter <area trigger id|near> [bot]
-```
-
-- Requires owner or GameMaster.
-- `near` picks the nearest entrance within `ReactDistance` (lowest ID breaks ties).
-- Bots must be on the trigger map and within `ReactDistance`.
-- Checks instance requirements and lockouts (`requirement`, `instance-limit`; requirements apply to GM commanders as well since only a GM bot would skip; a raid map needs the bots in a raid group, which a bound raid satisfies).
-- The lead enters first on a 30 s budget, then followers on 30 s, with the tally in the reply.
-- A bot that fails only the entrance's own condition (Onyxia's Lair asks for the Drakefire Amulet) goes in when the entrance leads into a raid, its trigger runs no area-trigger script, and the commander is a real player who commands the raid (a member of it, or the commander of the bots' binding, whom a raid binding keeps outside the group) and meets the entrance's own condition.
-
----
-
-## Object and Inventory Orders
-
-These commands require owner or GameMaster permissions (except `.bot cmd state`, which is available to any bound commander).
-
-### Mechanics: The Walk and The Act
-
-- **The Walk:** the assigned bot walks the navmesh to within 1.5 yards of the target, bounded by `ReactDistance`. Time budget applies.
-- **The Act:** the bot stands still and performs the interaction. Combat interrupts a walking act. An in-place use continues if already started.
-- Followers follow the actor when it is the lead; stance and previous orders are restored after.
-- The stay anchor updates on arrival; close targets keep a 1.5-yard backoff.
-
-### `.bot cmd loot`
-
-Directs a bot to walk to a corpse or game object container and loot its contents.
-
-```text
-.bot cmd loot <guid|entry:<id>[@x,y,z]> <bot> [itemId]
-```
-
-- Without `itemId`, loots everything group rights allow.
-- With `itemId`, loots only that item.
-- Corpse preference applies. With `itemId` only that item is taken and money is ignored.
-- Prechecks locks; fails with `locked` if locked.
-
-### `.bot cmd open`
-
-Commands a bot to walk to a game object (chest, door, lever, altar) and interact with it.
-
-```text
-.bot cmd open <guid|entry:<id>[@x,y,z]> <bot>
-```
-
-- Chests use the Opening spell (5-second cast) and answer with contents.
-- Anything else answers `opened` once the object changes state.
-- An object whose lock has no key or skill row the bot lacks is used with plain use, else refused.
-- Plain use is allowlisted to open, quick-open, and slow-open locks (such as the Uldaman Temple Doors); every other lock type is refused.
-
-### `.bot cmd use`
-
-Commands a bot to use an item from its inventory bags, optionally targeting a unit or object.
-
-```text
-.bot cmd use <itemId> <bot> [target-guid|entry:<id>[@x,y,z]]
-```
-
-### `.bot cmd ritual`
-
-Coordinates 2-5 bots to interact simultaneously with a summoning ritual object.
-
-```text
-.bot cmd ritual <guid|entry:<id>[@x,y,z]> <bot1> <bot2> [<bot3>...]
-```
-
-- Needs the object's required participant count (`not-enough` if short of it).
-- The first named bot initiates the channel, and the rest assist.
-
-### `.bot cmd gossip`
-
-Has one bot talk to an allowlisted NPC and pick one gossip option, the way a player does.
-
-```text
-.bot cmd gossip <npc entry> <bot> <option number 1-15 | "option text">
-```
-
-- Only NPCs listed in `AiPlayerbot.BotGossipNpcs` (empty by default, so the order is off).
-- The bot walks to the nearest living NPC of that entry within 40 yards, follows it if it walks, talks, and picks one option. For example: `.bot cmd gossip 1234 <bot> 1`.
-- An unlisted NPC is refused with `not-allowed` before the walk.
-- Run-step exception: a running or paused run's bot may talk to its current gossip step's NPC.
-- Option 1 is the top entry and quest entries are not counted. Matching goes exact, then caseless, then substring.
-- Database-service, vendor, flight, trainer, money, tabard-icon, and typed-code options are refused.
-- Failures: `no-npc` (a dead one nearby names its respawn), `no-option` (lists the menu), `ambiguous`, `npc-busy`, `in-combat`; walking can end `busy`, `unreachable`, `timeout`, or `unavailable`. One menu per order.
-
-### `.bot cmd state`
-
-Queries the current animation and interaction state of a world game object. Available to any bound commander.
-
-```text
-.bot cmd state <guid|entry:<id>[@x,y,z]>
-```
-
-Reports three fields:
-
-- `state:<active|ready|alternative>`
-- `loot:<not-ready|ready|activated|just-deactivated>`
-- `flags:<none|in-use|locked|interact-cond|no-interact>`
-
----
-
-## Run Leader (`.bot run`)
-
-Needs `AiPlayerbot.DungeonSelfClear = 1` (default on), otherwise every `.bot run` answers with `disabled`. A bound party starts a dungeon plan for its party and the bots clear it by themselves: they walk the route, pull packs, kill bosses, and do object steps through the same orders as `.bot cmd`. Plans, step kinds, and safety rules: [Dungeon Run Leader](../dungeon-run-leader.md).
-
-| Command | What it does |
+| Code | When |
 | :--- | :--- |
-| `.bot run start [plan] [from [leg\|step] <name\|number>] [until boss\|step N\|leg <name\|N>]` | Starts the plan for your bound party (without a name: the one plan of the lead bot's map). The lead bot must be on the plan's map (`.bot cmd enter` first). ERR `not-bound`, `no-plan`, `wrong-map`, `busy`. **Partway:** `from 4` or `from leg <name>` starts at that leg, `from step 57` at step 57. Only for a party that already stands in the instance: the lead bot must be on an instance map (`not-in-instance`) and every commanded bot in its instance (`party-scattered`; `.bot cmd summon` first). **Event fallback:** starting inside an event goes back to its ritual/open/use_item step; earlier steps are neither done nor checked. Start ERR codes: `no-leg`, `no-step`, `invalid`. **Until:** `until boss|step 29|leg <name>` stops before the first boss step at/after the start (boss or hold-with-plan-boss), goes back to the event start, and trash walk stops at the boss stand; the done note names the clause; works with `from`/`speed`, refused with a player. ERR `no-boss`/`no-leg`/`no-step`/`until-at-start`. |
-| `.bot run start [plan] [from ...] player [tank <Bot>]` | **Player-led run:** you lead your own party (not a raid) and walk; the run leader pulls the plan's packs near you with the tank bot. You stay its leader and the bots keep following you. The named tank (else the first tank-role bot) is the run's lead bot. Every bot must be yours to control; up to three other players may be in the party. ERR `disabled, not-grouped, raid, not-leader, already-bound, no-bots, no-tank, tank-not-in-party, tank-not-bot, hired, not-controllable, not-live, bot-bound, wrong-map`. Stopping, finishing, or switching off releases the binding. |
-| `.bot run system bind [<Bot>...] \| cmd <order> \| start [plan] [from ...] \| pause \| resume \| skip \| stop \| status \| unbind` | **System run** (GameMaster only): the server's own run of a bot-only party of world bots. Needs `AiPlayerbot.DungeonSelfClear = 1` and `AiPlayerbot.BotLfgGroups = 1`. Status lines go to the server log. `stop` keeps the binding and `unbind` ends both. `player` and `speed=` are refused. World bots are online bots that are not owned, hired, claimed, an alt, or any player's companion. `cmd` sends one order while no run is going. With a real player in the group, `stop`/`status`/`pause`/`unbind` still work while `cmd`/`resume` wait. A failed bind rolls back within limits. |
-| `.bot run lfg list \| form [plan] [alliance\|horde] \| fill <id> \| disband <id>` | **Bot LFG groups** (GameMaster, in game or console). Needs `AiPlayerbot.DungeonSelfClear = 1`, `AiPlayerbot.BotLfgGroups = 1`, and `AiPlayerbot.BotLfgMaxGroups` for the form cap. `list` fields: id, dungeon, faction, state, seconds, open role, leader, members, posts, invite holder. `form` ignores cadence, count, and online-rule but keeps `BotLfgMaxGroups`, one group per dungeon and faction, five free bots. `fill` retries every 5 s and says when no free bot fits. `disband` lets player-held bots go. |
-| `.bot run pause` | Pauses the run; the bots hold what they do. |
-| `.bot run resume` | Goes on with a paused run: the party regroups first, then the paused step starts over. A pause for the lead bot off the plan's map, and a short player-hold pause, go on by themselves once the cause is gone. A short player-hold pause auto-resumes after 5 minutes, and a fresh pause within 5 s goes on by itself; a player's own pause never auto-resumes. A lead 300 yards away in another part keeps `lead-other-part`. A pause for a lead bot in another part of the instance is not resumed while the lead bot is still there: ERR code `lead-other-part`, message names where the lead bot was revived, how far it is from the run, and asks to bring it to the party first. The run stays paused. |
-| `.bot run skip` | Leaves out the current step (its pull target and pull counts too) and goes on running. An item the step failed to get is noted missing, and later steps that need it are left out with a note. Works from a pause too, after resume's regroup. |
-| `.bot run stop [reason]` | Ends the run; the bots stay where they are, still bound. The status note reads `stopped by .bot run stop`, or `stopped: <reason>` when a reason is given (at most 80 printable characters). |
-| `.bot run status` | Sends the run's status line again. |
-| `.bot run for <Commander> <start [plan] [from <leg\|step N>] [until boss\|step N\|leg <name\|N>] [speed=<x>]\|pause\|resume\|skip\|stop\|status>` | **GameMaster only** (in game, or console / SOAP with such an account; works with the run leader off): drives another commander's run as that commander. The gate runs first (non-GM gets ERR `forbidden`), then the argument parse (`invalid` with the usage), then the commander lookup (offline gets `no-commander`). `start` never carries the player-led word. |
-| `.bot run mode` | Says whether the run is player-led (and its tank) or bot-led, or that no run is going. |
-| `.bot run list` | The loaded plans: name, map, steps, and how many steps are not supported yet. |
-| `.bot run here` | The plan whose route passes nearest you on your map. Answers `TBM:RUN_HERE` with the plan and distance. The addon picks the plan with it. One plan per wing (SM/DM/Mara/Strat); `-|0` when there is none. |
-| `.bot run reloadplans` | **GameMaster only** (account security `SEC_GAMEMASTER`, which is `SEC_DEVELOPER` = **3** on this core; in game, console, or SOAP; works with the run leader off). Reads the plan tables again and swaps them in only when every row passes. A refused row keeps the old set (ERR `refused` with the reason) and a non-GM gets ERR `forbidden`. A run in progress keeps the plan it started with. A gone plan, a failed query, or a changed table keeps the old set too. The boot line reports the reload with per-plan lines and rebuilt boss spawns. |
+| `usage` | not `on` or `off` |
+| `not-bound` | you command no group |
+| `disabled` | `AiPlayerbot.RemoteCommander = 0` |
 
-**Speed:** `start ... speed=<1.0-3.0>` is a GameMaster bot-only test speed with a speed label. It runs faster only between fights (1.0 in fight, pull, rest, events, and near packs); the done note starts with it and it never counts as a clear. ERR `forbidden`/`real-player`.
-
-**Time limit:** a run ends by itself `AiPlayerbot.DungeonRunMaxMinutes` minutes (default 180, `0` = none) after `run start`, a pause counting. It lands in the done state with a note; the bots stay bound.
-
-**Any player order pauses the run:** every `.bot cmd` order except `state`, `summon`, and `revive`, every `.bot action`, and every chat command a real player gives a bot of the party sets it to `paused` until `.bot run resume`. Unbinding ends it. The pause names the order. With players in the group, the commander's orders pause but party chat does not, and another player's orders are refused. Normal play never pauses, and a player-led run never pauses on the leading player's orders.
-
-**Status line** (to the commander, whenever the step, phase, or note changes, and on `start`, `status`, `pause`, `resume`, `skip`, `stop`): seven fields naming plan, state, step count, leg, kind, phase, and note. A run that left packs alive adds an eighth field `left K`. A test run above speed 1.0 adds a trailing speed label.
-
-A pull over its ceiling notes the over-ceiling estimate. A pull's line also names the joiners it drew in.
-- The note also carries the ring estimate; `left K` appears only when packs were left.
-- The speed label notes a real player, and the until label drops after a stop. State and phase enums plus event hold/fight counts are included.
-
-## Target by Entry and Timing
-
-Objects can be targeted by entry ID: `entry:<id>` (nearest within `ReactDistance`, default 150 yards) or `entry:<id>@<x>,<y>,<z>` (nearest within 30 yards of coordinates). Format: decimal integer at most 16777215, coordinates comma- or semicolon-separated without spaces. Emits a preceding target line (except `state`, which answers at once).
-
-### Asynchronous Execution Protocol
-
-Commands that require walking or casting emit asynchronous lifecycle records:
-
-1. Pending with the budget in seconds and the target (or `party` for rituals, and party or bot plus trigger ID for enters). Budgets: walk is 10 seconds plus distance over 4 yards per second (capped at 60 seconds); loot 8 seconds; open 4 seconds (8 seconds for chests); use 15 seconds.
-2. ACK on success with count and detail.
-3. ERR on failure with code and message.
-- Immediate actions (like `state`) answer at once and skip PENDING.
-
-The object-task error catalog is a subset: `no-bot`, `denied`, `too-far`, `no-item`, `locked`, `busy`, `in-combat`, `invalid-target`, `not-found`, `unavailable`, `cancelled`, `timeout`, `invalid`, `failed`, `dead-target`, `friendly`, `no-target`, `unreachable`, `off-mesh`, `no-los`, `no-ground`, `not-enough`, `interrupted`, `requirement`, `instance-limit`, `not-bound`, `lead-unavailable`, `no-ai`. The bind, gossip, and run sections above list their own extra codes.
-
----
-
-## Perception Feed (`TBM:VIEW`)
-
-When enabled via `.bot commander view on`, the server transmits periodic perception frames (version `v1`) about once per second.
+While it is on, every `AiPlayerbot.RemoteCommanderViewMs` (250 to 60000, default 1000) the commander gets one frame of what the bound bots perceive, read from what they already hold (no new world scan): each bot's health, power, position, target, cast, AI state and newest action verdict, the hostiles they see (at most 24, deduplicated across the party, with reaction and unit kind), and the top three threat holders of each engaged hostile. The frame is version `v1`, at most 250 bytes per line and eight lines per world tick; every line of one frame shares its `<seq>`:
 
 ```text
 TBM:VIEW|v1|<seq>|B|<lead>,<party>,<hostiles>,<threats>,<truncated>
@@ -467,44 +194,68 @@ TBM:VIEW|v1|<seq>|T|<threat record>[;<threat record>...]
 TBM:VIEW|v1|<seq>|E|<lines>
 ```
 
-- **B (Begin):** lead bot GUID, counts of party / hostile / threat records, and truncation flag.
-- **P (Party):** guid, name, health, power, position, map, target, spell, dead flag, state, action, result, reason.
-- **H (Hostile):** guid, entry, position, health percent, target, spell, flags, reaction, kind. Capped at 24 units.
-- **T (Threat):** hostile GUID plus top three threat holders per enemy with percent.
-- **E (End):** total count of lines in the frame.
-- Lines cap at 250 bytes, 8 per tick, sequence from 1, built from cached memory.
-- Watching works from anywhere with the view on.
+A `party record` is `guid,name,hp,maxhp,power,maxpower,powertype,x,y,z,o,map,instance,target,spell,dead,state,action,result,reason`; a `hostile record` is `guid,entry,x,y,z,hp%,target,spell,flags,reaction,kind`; a `threat record` is `hostile,guid:pct[,guid:pct...]`. Fields never contain `|`, `;`, `,` or `:`; a guid is `0x` plus the module's opaque 64-bit unit id (`0` for none), not the 128-bit character guid. A unit order takes that id as printed (`cmd attack 0x800000000E6`), resolved to the unit of the binding's map and instance; the 32-hex client GUID works too, and the `entry` field is for reading the record, not for ordering it. `B` comes first and `E` last, and the count on `E` is every line of the frame; `truncated` is `1` when a cap left a record out. The frame's source is [`runtime/RemoteCommanderView.h`](../../../runtime/RemoteCommanderView.h), and the addon decodes the same grammar as the GameMaster server's TBM.
 
-### Example Frame
+### Orders (`.bot cmd`)
 
 ```text
-TBM:VIEW|v1|12|B|0x2A,1,1,1,0
-TBM:VIEW|v1|12|P|0x2A,Tanky,4000,5000,35,100,1,-8913.2,554.5,93.1,1.50,0,0,0xF130000C5E0012AB,0,0,c,heroic strike,O,-
-TBM:VIEW|v1|12|H|0xF130000C5E0012AB,3874,-8900.0,560.0,94.0,64,0x2A,0,-,h,-
-TBM:VIEW|v1|12|T|0xF130000C5E0012AB,0x2A:100,0x2B:41
-TBM:VIEW|v1|12|E|5
+.bot cmd <order> [arguments]
 ```
 
----
+The order set is the GameMaster's `.tb cmd` set, nothing more: `move`, `walk`, `attack`, `pull`, `pullback`, `focus`, `cc`, `rest`, `revive`, `stay`, `follow`, `hold`, `stop`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`, `aoe`, `autocc`, `sap`, `corpserun`, `loot`, `open`, `use`, `gossip`, `lootmethod`, `state`, `place`, `rally`, `fallback`, `back` and `resume`, with the arguments the [command list](../../../forever/docs/TB-COMMANDS.md) gives (sections 14, 20 and 23): `move <x> <y> <z>`, `attack <guid>`, `stance behind`, `place line here`, `rally clear`, ... A `<guid>` is the 32-hex client GUID or the perception feed's `0x` id. The two-word forms `auto cc`, `corpse run` and `fall back` are accepted. `.bot help` prints the same list.
 
-## `.bot scout` (GM, test tooling)
+The order runs on the same binding the bind made. The bots execute it on their next engine tick; the bot-side result (queued, done, refused) arrives in the bot's own state (`.tb state`, `.tb cmd state`), not in the order's reply: the reply says how many bots took the order — the executor's own count, so a bot that refused is not counted and the line names how many did (`ok 1 bot (2 refused)`). A refused bot row is printed as a line (`TortoiseBots: cmd <order>: cmd bot=<Name> status=refused code=<code> msg=<text>`), at most twelve then a count.
 
-**GameMaster only, with GM mode on** (`.gm on`); anyone else gets `TBM:ACTION_ERR|scout|gm-only|…`. A test tool for checking a dungeon plan's points on a live server before a walk: it checks the run leader's own move rules from any start, walks the GM as the bots' mover walks, and reads the GM's server position. It hires, binds, moves and orders no bot, and the only world change is the GM's own position for `walk`. Never part of a normal play session; the driver that uses it runs on test servers only.
+| Refusal | When |
+| :--- | :--- |
+| `usage` | no order word, or a `#` token (tokens are the GameMaster `.tb` surface's) |
+| `unknown-verb` | a word outside the list above that is not a `.tb` word either: nothing answers it but the refusal |
+| `unsupported` | a `.tb` word that is not a player order (`tele`, `summon`, `enter`, `ritual`, `scout`, `master`, `layout`, `plan`, `run`): the word exists, this surface does not run it. Also `place` with the `cursor` anchor: it is not part of `.bot cmd`. Place with `here`, `target`, `tank` or `at:<x>,<y>[,<z>]` |
+| `disabled` | the player commander is off (`AiPlayerbot.RemoteCommander = 0` and `AiPlayerbot.DungeonSelfClear = 0`), or the card's own shape is off — an InParty card with `AiPlayerbot.RemoteCommander = 0` takes no orders (the run leader's own words are then the only orders) |
+| `not-bound` | you command no group (`.bot commander bind ...` first) |
+| `battleground` | you stand in a battleground or arena |
+| `rate-limited`, `busy` | you sent too many `.bot cmd` orders at once (shared between chat and addon; a refused word never counts), or the server's per-tick commander budget is full |
+| `not-yours`, `in-run`, `not-a-bot` | the first member the ownership rule refuses, named in the text: another account's bot, a bot inside a running run, or a character that is not a host bot. A hire you hired passes like an owned character. An order never pauses a run: a running run refuses every order to everyone, and a paused run accepts them (`.bot run pause`). |
 
-`#<id>` is a request id of 1 to 9 digits, echoed on the reply (digits only, without the `#`), so the driver can match answers that come back out of order.
+`.tb cmd`'s own codes pass through unchanged (`no-target`, `unreachable`, `invalid-target`, `no-bot`, ...). The answer is `TortoiseBots: cmd <order>: ok <n> bots - <result>` (`ok <n> bots (<m> refused)` when bots refused), then any bot rows, then one wire line: `TBM:ACTION_ACK|cmd <order>|<scope>|<n>|<result>` or `TBM:ACTION_ERR|cmd <order>|<code>|<text>`; the `<n>` of the line and of the wire is the same confirmed count. When zero bots take the order and at least one refuses, the refused bot rows are still printed and the wire line is `TBM:ACTION_ERR`. The addon's `cmd` verb sends the same lines.
+
+`lootmethod` sets the group's rule through whichever character leads it: the lead bot in a Remote binding, you in an `inparty` one (the client's own loot-method request, sent for you). A party led by someone else answers `lead-unavailable`.
+
+### Player Runs (`.bot run`)
 
 ```text
-.bot scout cfg #<id>
-.bot scout path #<id> <x> <y> <z> [from <fx> <fy> <fz>]
-.bot scout walk #<id> <x> <y> <z>
-.bot scout where #<id>
+.bot run start [<plan>] [from step <N> | from leg <leg>] [lead=player [tank <Bot>]]
+.bot run stop [reason]
+.bot run pause
+.bot run resume
+.bot run status
+.bot run events [since=<seq>]
 ```
 
-| Form | Does | Answers |
-| :--- | :--- | :--- |
-| `cfg` | Reads the live aggro numbers. | `TBM:SCOUT_CFG\|<id>\|<reactDistance>\|<rateCreatureAggro>\|<familyAssistRadius>` (`%.2f` each) |
-| `path` | The run leader's move check — the same floor snap and `CheckMove` as `.bot cmd move` — from `from` (default: the GM) to the point, on the GM's map. Nobody moves. | `TBM:SCOUT_PATH\|<id>\|<ok\|too-far\|unreachable\|off-mesh>\|0x<path type>\|<length>\|<ex> <ey> <ez>\|<endOffset>\|<snapped z>\|<startSwim>\|<endSwim>` |
-| `walk` | Starts one server-moved walk of the GM to the point, with the bots' own mover call (`MOVE_RUN_MODE \| MOVE_PATHFINDING`, the one the lead bot's stay walk ends with). | `TBM:SCOUT_WALK\|<id>\|started\|0x<path type>` |
-| `where` | The GM's server position and movement state. | `TBM:SCOUT_POS\|<id>\|<x> <y> <z>\|<moving>\|<inWater>\|<swimming>` |
+The run is the GameMaster's run engine over the group your binding commands, without the `<leader>` word: the binding's lead bot is the run's leader. A **Remote** binding starts a bot-led run (the lead bot leads its own party). An **InParty** binding starts a player-led run with `lead=player`: you lead and walk, and the lead bot (or the named `tank`) pulls. The two are otherwise the same plan, steps and safety rules as [`.tb run`](#bot-led-dungeon-runs), with plans, steps and safety in [Dungeon Run Leader](../dungeon-run-leader.md).
 
-The path type is the path finder's raw bits: `0x81` is the core's straight two-point swim line (`0x80` underwater with a normal path), which a move across water takes when both ends are swimmable — the plan walk then never walks the mesh. `startSwim`/`endSwim` say whether the origin and the snapped point are swimmable (core terrain, not the navmesh). A `wrong-map` error means the point or the start is outside the map's coordinate bounds: the command names no map and always paths on the caller's (the scout's GM stands in the plan's dungeon). The parser also refuses any coordinate past `|17066|` (`invalid`, the usage line), so `path` and `walk` never reach the path finder or the mover with a point outside the core's bound.
+Without a plan the one plan loaded for the map is used (the lead bot's map for a bot-led run, yours for a player-led one); several plans on the map, or none, answer `no-plan` naming them. `from step <N>` and `from leg <leg>` are bot-led only, and start partway only when the party already stands in the instance. `tank <Bot>` is player-led only and defaults to the binding's lead.
+
+The answer is one human line, `TortoiseBots: run <Lead>: <plan> <state>, step <N>/<steps> (<kind> <leg>)`, with the pause note or the stop reason; `events` prints `#<seq> +<s>s <kind> step=<N> leg=<N> unit=<entry> <why>` rows (at most the event ring). Each answer ends with one wire line, `TBM:ACTION_ACK|run <verb>|party|<n>|<detail>` or `TBM:ACTION_ERR|run <verb>|<code>|<text>`. The addon's `run` verb sends the same lines for `start`, `pause`, `resume`, `stop` and `events`; `status` also reads a Remote binding's run (the caller is outside its party), and `here` and `list` are unchanged.
+
+The first refusal that applies:
+
+| Code | When |
+| :--- | :--- |
+| `usage` | no verb, or a `#` token (tokens are the GameMaster `.tb` surface's) |
+| `unknown-verb` | a word outside the six verbs that is not a `.tb run` word either |
+| `unsupported` | a GameMaster-only `.tb run` word (`decisions`, `system`, `lfg`, `for`, `reloadplans`, `list`, `mode`, `here`, `skip`), or `from`/`tank` where the chosen mode does not take it |
+| `disabled` | the run leader is off (`AiPlayerbot.DungeonSelfClear = 0`), the card's own shape cannot run (`AiPlayerbot.RemoteCommander = 0` on an outside binding), or `lead=player` is asked with the player-led mode off (`AiPlayerbot.DungeonRunPlayerLed = 0`) |
+| `not-bound` | you command no group (`.bot commander bind ...` first) |
+| `lead-unavailable`, `no-bot` | the binding's lead, or the named tank, is not in the world |
+| `not-loaded`, `no-plan` | the plans are not loaded, the name is no plan, or the map has none or several |
+| `unexpected-argument` | a placed-start word the plan does not parse, or junk after `events` |
+| `not-leader`, `not-grouped`, `raid`, `group-raid`, `player-in-group`, `wrong-map`, `already-running`, `bags`, `loot-method`, `not-commanded`, `not-tank`, `tank-not-in-party`, `tank-not-bot`, `no-tank` | the run's own start refusals, passed through unchanged (a bot-led start on an InParty card answers `not-leader`: add `lead=player`) |
+| `no-run` | `stop`, `pause`, `resume`, `status` or `events` with no run of the binding |
+| `not-running`, `not-paused`, `stopping`, `refused` | the run's own state refusals, passed through unchanged |
+
+A running run refuses every `.bot cmd` order (`in-run`); `pause` makes them reachable again, and `resume` goes on. A player-led run keeps the bots following you; a bot-led run ends with the party held where it stands. The binding itself is not changed by any run verb.
+
+## Not on ForeverCore Yet
+
+Raid binds (`.bot commander bind <LeadBot> raid`) answer `unsupported`, and the GameMaster `.bot scout` path tool is not implemented.

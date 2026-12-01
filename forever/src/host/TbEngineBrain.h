@@ -61,6 +61,14 @@ void SetQuestGroupMember(Brain* brain, bool inGroup);
 // reset the adoption path does (travel and grind targets purged, the current path stopped) and the commanded kit. No-op without a brain.
 void BindMaster(Brain* brain, Player* master);
 
+// The summon's follow restore on arrival: the bot follows `master` again, the way the `follow chat shortcut` order does (with `master`
+// as the order's owner, so the engine reads it as its master's order). No-op without a brain or a master. World thread.
+void FollowMaster(Player* bot, Player* master);
+
+// A bot told to stay/guard/hold while its summon was pending must hold where it lands: its stay, guard and return anchors move to the
+// landing and any move toward the old spot is dropped. The stop runs with or without a brain. World thread.
+void AnchorBotAt(Player* bot, uint32 mapId, float x, float y, float z);
+
 // One tick of the engine. `diff` is the world tick's elapsed milliseconds. Before the engine's UpdateAI the bot's queued cast
 // results (BotSession, TbBotSession.h) are handed to the engine: SPELL_FAILURE and an asynchronous CAST_FAILED -> PlayerbotAI::SpellInterrupted
 // (the wait for the bar is cut), SPELL_DELAYED -> the wait grows by the pushback (PlayerbotAI::NoteSpellDelayed), CAST_FAILED -> the action
@@ -134,8 +142,32 @@ std::string ServerDiagnosticsJson();
 // The engine's XP multiplier for bots (rates.bot_xp_mult). 1.0 before the engine config is loaded.
 float BotXpRate();
 
+// A kill the living bot's own blow made: clear the engine's "death count" (the relocation work reads it), so exploration
+// and quest experience cannot make a bot look like a repeated-dying one. No-op without a brain.
+void NoteBotSelfKill(Player* bot);
+
+// A free masterless pool bot's kill earns `AiPlayerbot.XPRate` times `amount`; a hire, an owned alt (also playing on its
+// own), a console login and a bot with a player master keep the server rate, and 1.0 changes nothing. No-op without the
+// engine config.
+void ApplyBotXpRate(Player* bot, uint32& amount);
+
+// The bot gained a level: expire its travel target, because the new spells make trainer travel relevant. The level-tiered
+// kit top-ups run from the player script's syncs and the engine's own level-up packet handler. No-op without a brain.
+void NoteBotLevelChanged(Player* bot);
+
 // AiPlayerbot.BotAcceptDuelMinimumLevel as the engine config holds it, and 10 (the key's default) before that file is read.
 uint32 DuelMinimumLevel();
+
+// The engine's validated zone level (TravelMgr::TryGetValidatedAreaLevel) for an area or zone id: the world's zone
+// average where it has one, else the client's exploration level of the area or its parent. False when the id is unknown.
+bool TryGetValidatedAreaLevel(uint32 areaId, int32& level);
+
+// AiPlayerbot.AvoidHostileTowns as the engine config holds it, and true (the key's default) before that file is read.
+bool AvoidHostileTowns();
+
+// The engine's guarded-hostile-town test for a point (WorldPosition::IsGuardedHostileTownFor): a guard of the team
+// that is hostile to `bot` within `radius` yards. A neutral town does not count (the engine's own alt-start call).
+bool IsGuardedHostileTownFor(Player const* bot, uint32 mapId, float x, float y, float z, float radius);
 
 // Executes a legacy action by key for `bot` (used by host world-life errands).
 bool RunAction(Player* bot, char const* action, char const* param);

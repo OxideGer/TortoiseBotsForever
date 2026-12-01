@@ -166,6 +166,17 @@ Rec& Rec::Coord(std::string_view key, double x, double y, double z)
     return Put(key, buffer);
 }
 
+// A comma-separated tuple of plain numbers: the same structure the coordinate form uses (`,` between the parts), for a
+// list that is not a position: the six resistances of a piece (`res=`) and of a bot (`resist=`). Every part is a
+// decimal number, so no part needs encoding.
+Rec& Rec::Csv(std::string_view key, std::vector<int64> const& values)
+{
+    std::string joined;
+    for (int64 value : values)
+        joined += (joined.empty() ? "" : ",") + std::to_string(value);
+    return Put(key, std::move(joined));
+}
+
 namespace
 {
 uint32 g_lineTooLong = 0;
@@ -424,7 +435,8 @@ bool ParseGuidText(std::string_view text, ObjectGuid& out)
 
 Player* SenderPlayer(ChatHandler* handler)
 {
-    return handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    // No handler is the console's authority: a script's run verbs call the console's preflight without one (TbRun.h).
+    return handler && handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
 }
 
 Player* FindOnline(std::string_view name)
@@ -450,6 +462,41 @@ target::Guid Identity(ObjectGuid guid)
 {
     return { guid.GetRawValue(0), guid.GetRawValue(1) };
 }
+
+DecisionCapture::AccessGuid FrozenGuid(ObjectGuid guid)
+{
+    return { guid.GetRawValue(0), guid.GetRawValue(1) };
+}
+
+// A bot in a `.tb run` is temporarily bound to the run's tank bot; resolve one hop to the tank's commander so the owner
+// can still intervene (`outside-order` pause) while another player is refused.
+ObjectGuid RunBinding(ObjectGuid botGuid)
+{
+    ObjectGuid binding = CommanderGuid(botGuid);
+    if (!binding.IsEmpty() && BotMgr::Instance().IsBot(binding))
+    {
+        ObjectGuid const leadCommander = CommanderGuid(binding);
+        if (!leadCommander.IsEmpty())
+            binding = leadCommander;
+    }
+    return binding;
+}
+
+// The commander chain from the bot reaches a real player: then the party is that player's and even a GM is refused.
+bool CommanderChainEndsAtPlayer(ObjectGuid botGuid)
+{
+    ObjectGuid guid = botGuid;
+    for (int hop = 0; hop < 4; ++hop)
+    {
+        ObjectGuid const next = CommanderGuid(guid);
+        if (next.IsEmpty())
+            break;
+        if (!BotMgr::Instance().IsBot(next))
+            return true;
+        guid = next;
+    }
+    return false;
+}
 }
 
 bool MayLeadBots(ChatHandler* handler, ObjectGuid character)
@@ -466,17 +513,7 @@ bool CheckBotAccess(Player const* sender, ObjectGuid botGuid, std::string& code,
 
     guard::Subject s;
     s.caller = Identity(sender->GetGUID());
-
-    // A bot in a `.tb run` is temporarily bound to the run's tank bot; resolve one hop to the tank's commander so the owner
-    // can still intervene (`outside-order` pause) while another player is refused.
-    ObjectGuid binding = CommanderGuid(botGuid);
-    if (!binding.IsEmpty() && BotMgr::Instance().IsBot(binding))
-    {
-        ObjectGuid const leadCommander = CommanderGuid(binding);
-        if (!leadCommander.IsEmpty())
-            binding = leadCommander;
-    }
-    s.binding = Identity(binding);
+    s.binding = Identity(RunBinding(botGuid));
 
     ObjectGuid const master = BotMgr::Instance().MasterOf(botGuid);
     s.master = Identity(master);
@@ -543,23 +580,8 @@ bool CheckRunObserverAccess(ChatHandler* handler, ObjectGuid botGuid, std::strin
     if (CheckBotAccess(handler, botGuid, code, detail))
         return true;
 
-    bool chainEndsAtPlayer = false;
-    {
-        ObjectGuid guid = botGuid;
-        for (int hop = 0; hop < 4; ++hop)
-        {
-            ObjectGuid const next = CommanderGuid(guid);
-            if (next.IsEmpty())
-                break;
-            if (!BotMgr::Instance().IsBot(next))
-            {
-                chainEndsAtPlayer = true;
-                break;
-            }
-            guid = next;
-        }
-    }
-    WorldSession* session = handler->GetSession();
+    bool const chainEndsAtPlayer = CommanderChainEndsAtPlayer(botGuid);
+    WorldSession* session = handler ? handler->GetSession() : nullptr;
     bool const senderIsGm = session && session->GetSecurity() >= SEC_GAMEMASTER;
     bool const optionOn = sConfigMgr->GetBoolDefault("TortoiseBots.Run.GmObserver", true);
     if (!guard::ObserverMayControlRun(optionOn, senderIsGm, chainEndsAtPlayer))
@@ -578,6 +600,55 @@ bool CheckRunObserverAccess(ChatHandler* handler, ObjectGuid botGuid, std::strin
 bool CheckRunObserverAccess(ChatHandler* handler, Player const* bot, std::string& code, std::string& detail)
 {
     return !bot || CheckRunObserverAccess(handler, bot->GetGUID(), code, detail);
+}
+
+DecisionCapture::AccessScope CaptureAccessScope(ObjectGuid botGuid)
+{
+    DecisionCapture::AccessScope scope;
+    if (botGuid.IsEmpty())
+        return scope;
+    scope.resolved = true;
+    scope.binding = FrozenGuid(RunBinding(botGuid));
+    ObjectGuid const master = BotMgr::Instance().MasterOf(botGuid);
+    scope.master = FrozenGuid(master);
+    scope.masterIsBot = !master.IsEmpty() && BotMgr::Instance().IsBot(master);
+    if (Player const* bot = ObjectAccessor::FindPlayer(botGuid))
+    {
+        if (Group const* group = bot->GetGroup())
+        {
+            ObjectGuid const leaderGuid = group->GetLeaderGUID();
+            scope.partyLeader = FrozenGuid(leaderGuid);
+            scope.partyLeaderIsBot = !leaderGuid.IsEmpty() && BotMgr::Instance().IsBot(leaderGuid);
+        }
+    }
+    scope.chainEndsAtPlayer = CommanderChainEndsAtPlayer(botGuid);
+    return scope;
+}
+
+bool CheckFinishedRunAccess(ChatHandler* handler, DecisionCapture::AccessScope const& scope, std::string& code,
+    std::string& detail)
+{
+    Player* sender = SenderPlayer(handler);
+    if (!sender)
+        return true;
+
+    WorldSession* session = handler ? handler->GetSession() : nullptr;
+    bool const senderIsGm = session && session->GetSecurity() >= SEC_GAMEMASTER;
+    bool const optionOn = sConfigMgr->GetBoolDefault("TortoiseBots.Run.GmObserver", true);
+    guard::Verdict const verdict = guard::CheckFrozenAccess(scope, Identity(sender->GetGUID()), senderIsGm, optionOn);
+    if (verdict == guard::Verdict::Allowed)
+    {
+        code.clear();
+        detail.clear();
+        return true;
+    }
+    code = guard::CodeOf(verdict);
+    detail = !scope.resolved
+        ? "this finished capture records no owner: only the console may read it"
+        : (verdict == guard::Verdict::ForeignBot
+            ? "this finished run's decisions are another commander's"
+            : "this finished run is in a party led by another player");
+    return false;
 }
 
 Player* ResolveTestTarget(ChatHandler* handler, std::string_view name, std::string& code, std::string& detail)

@@ -2,9 +2,9 @@
 # Build the live-stream replay fixture for glide_replay_check.js: one card's frames in the order and at the page times they
 # reach the page, as the dashboard sends them during a raid walk.
 #
-# What is recorded and what is built: the ZG walks (TortoiseBots-audit/tests/raid-zg-walk1, -walk2) kept no stream with arrival
+# What is recorded and what is built: the ZG walks (tests/raid-zg-walk1, -walk2) kept no stream with arrival
 # times while the raid moved (walk 1's sse-raw.txt is 24 idle frames, walk 2 has none), so this file is built, on the recorded
-# facts: the units and mob ids of the Glacienne raid (walk 1's snapshot, walk 2's report at the stop), the recorded cadence (the
+# facts: the units and mob ids of the Auralyn raid (walk 1's snapshot, walk 2's report at the stop), the recorded cadence (the
 # COMMANDERS report every 2006-2013 ms, the 1 s idle COMMANDER_POS 49 ms after it, 0.5 s in combat), the module's 0.1 yd print,
 # the WebSocket report carrying no ts_ms (internal/udp/listener.go: hub.Broadcast("commanders", view), the view's bindings have
 # none), and one late report (a 1.3 s world hitch) which puts the page's 2 s refresh gate behind by the same for the minutes
@@ -61,7 +61,7 @@ def report(t):
     for i, (mid, e, n, _) in enumerate(MOBS):
         x, y = mob_at(i, t)
         mobs.append({"id": mid, "entry": e, "name": n, "hp": 100, "x": x, "y": y, "reaction": "h"})
-    return {"commander": "Glacienne", "commander_guid": 525, "online": True, "group": 2, "mobs_map": 309, "bots": bots, "mobs": mobs}
+    return {"commander": "Auralyn", "commander_guid": 525, "online": True, "group": 2, "mobs_map": 309, "bots": bots, "mobs": mobs}
 
 def pos(t):
     bots = []
@@ -73,7 +73,7 @@ def pos(t):
         if fed:
             x, y = mob_at(i, t)
             mobs.append({"id": mid, "x": x, "y": y, "hp": 100, "v": ""})
-    return {"commander": "Glacienne", "ts_ms": S0 + t, "combat": COMBAT[0] <= t < COMBAT[1], "bots": bots, "mobs": mobs}
+    return {"commander": "Auralyn", "ts_ms": S0 + t, "combat": COMBAT[0] <= t < COMBAT[1], "bots": bots, "mobs": mobs}
 
 frames = []
 lat = lambda: 18 + random.random() * 45   # one-way delay to the page, ms
@@ -100,5 +100,5 @@ for f in frames:
 frames.sort(key=lambda f: f[0])
 json.dump({"about": "built by mk_walk_trace.py on the recorded ZG walk facts; [page ms, kind, data]; kind ws = the WebSocket "
            "commanders report (no ts_ms), commander = the stream's report frame (ts_ms), pos = COMMANDER_POS",
-           "commander": "Glacienne", "freezes": [list(FREEZE)], "ws_down_at": PAGE0 + WS_DOWN, "end": PAGE0 + END + 500, "frames": frames},
+           "commander": "Auralyn", "freezes": [list(FREEZE)], "ws_down_at": PAGE0 + WS_DOWN, "end": PAGE0 + END + 500, "frames": frames},
           open(sys.argv[1], "w"), separators=(",", ":"))

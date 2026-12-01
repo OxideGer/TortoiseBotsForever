@@ -2,6 +2,7 @@
 #include "host/run/TbRunCommands.h"
 
 #include "Chat.h"
+#include "CharacterCache.h"
 
 #include <cctype>
 #include <string>
@@ -12,13 +13,11 @@
 #include "host/TbH3.h"
 #include "host/run/TbRun.h"
 #include "host/run/TbRunFacts.h"
-#include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunPlayerLedPure.h"
 #include "host/run/TbRunStands.h"
+#include "runtime/DecisionCapture.h"
 
 #include "GameTime.h"
-#include "Group.h"
-#include "ObjectAccessor.h"
 #include "Player.h"
 
 #include <algorithm>
@@ -33,13 +32,6 @@ using namespace h3;
 
 namespace
 {
-ai::DungeonPlan const* FindPlan(ai::DungeonPlanTable const& table, std::string const& typed)
-{
-    if (ai::DungeonPlan const* plan = table.Find(typed))
-        return plan;
-    return table.Find(Lower(typed));
-}
-
 // A run by its leader's name, in the table (an ended run stays there until the leader starts another; the leader need not be in the world).
 RunRec* RunByName(std::string const& typed)
 {
@@ -69,6 +61,30 @@ bool ParseSeq(std::string const& text, uint32& out)
     out = uint32(std::strtoul(text.c_str(), nullptr, 10));
     return true;
 }
+
+// #307: the run a `<leader|run>` word names: the leader's name as every other
+// verb reads it, else a run id (all digits, the `run=` `.tb run status all`
+// shows) when one has it.
+RunRec* RunByArg(std::string const& typed)
+{
+    if (RunRec* byName = RunByName(typed))
+        return byName;
+    uint32 id = 0;
+    if (ParseSeq(typed, id))
+        for (RunRec* rec : All())
+            if (rec->runId == id)
+                return rec;
+    return nullptr;
+}
+}
+
+// TBF-B2 (SPEC-forever-lua-bot-api.md section 7, item 4): the plan lookup `.tb run start` makes (the exact name, then lower case),
+// exported for the ForeverLua provider's `startrun` order, which has no command line to parse.
+ai::DungeonPlan const* FindPlan(ai::DungeonPlanTable const& table, std::string const& typed)
+{
+    if (ai::DungeonPlan const* plan = table.Find(typed))
+        return plan;
+    return table.Find(Lower(typed));
 }
 
 bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
@@ -76,7 +92,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     Words const args = Split(tail);
     if (!RequireBuilt(handler, args, "run"))
         return false;
-    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [lead=player] | stop <leader> [reason] | pause <leader> | resume <leader> | status <leader|all> | events <leader> [since=<seq>]";
+    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [lead=player] | stop <leader> [reason] | pause <leader> | resume <leader> | status <leader|all> | events <leader> [since=<seq>] | decisions <leader|run> [since=<seq>] [limit=<n>]";
     if (args.w.empty())
         return Fail(handler, args, "run", "missing-argument", usage);
     std::string const verb = Lower(args.w[0]);
@@ -87,14 +103,21 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return Fail(handler, args, "run", "bad-argument", "lead= takes player or bot (once): .tb run start <tank> <plan> lead=player");
 
     // ---- syntax first: nothing is read or changed before the words are known to be well formed ----
-    if (verb != "start" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "status" && verb != "events")
+    if (verb != "start" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "status" && verb != "events" &&
+        verb != "decisions")
         return Fail(handler, args, "run", "unknown-verb", args.w[0]);
     if (args.w.size() < 2)
         return Fail(handler, args, "run", "missing-argument", usage);
     std::string const leaderName = args.w[1];
     uint32 since = 0;
     bool haveSince = false;
+    // #307: `limit=` of `.tb run decisions`, already clamped to the read path's
+    // 1..200 (the default is the policy's kDefaultRows).
+    int limit = DecisionCapture::kDefaultRows;
+    bool haveLimit = false;
     std::string reason;
+    DungeonRun::StartFrom startFrom = DungeonRun::StartFrom::Beginning;
+    std::string startFromValue;
     if (verb == "start")
     {
         if (startWords.size() < 3)
@@ -113,6 +136,8 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             DungeonRun::StartArgs const parsed = DungeonRun::ParseStartArgs(joined);
             if (!parsed.ok || parsed.from == DungeonRun::StartFrom::Beginning || parsed.plan != Lower(startWords[2]))
                 return Fail(handler, args, "run", "unexpected-argument", startWords[3]);
+            startFrom = parsed.from;
+            startFromValue = parsed.value;
         }
     }
     else if (verb == "stop")
@@ -132,6 +157,35 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             haveSince = true;
         }
     }
+    else if (verb == "decisions")
+    {
+        for (size_t i = 2; i < args.w.size(); ++i)
+        {
+            std::string const word = Lower(args.w[i]);
+            if (word.compare(0, 6, "since=") == 0 && !haveSince)
+            {
+                if (!ParseSeq(word.substr(6), since))
+                    return Fail(handler, args, "run", "bad-argument", "since= takes the seq of a decision row (`.tb run decisions <leader>` shows them as seq=)");
+                haveSince = true;
+            }
+            else if (word.compare(0, 6, "limit=") == 0 && !haveLimit)
+            {
+                std::string const value = word.substr(6);
+                std::int64_t typed = 0;
+                bool digits = !value.empty() && value.size() <= 9;
+                for (char c : value)
+                    if (!std::isdigit(static_cast<unsigned char>(c)))
+                        digits = false;
+                if (!digits)
+                    return Fail(handler, args, "run", "bad-argument", "limit= takes a row count, 1 to 200 (the default is 50)");
+                typed = std::strtoll(value.c_str(), nullptr, 10);
+                limit = DecisionCapture::ClampRows(typed);
+                haveLimit = true;
+            }
+            else
+                return Fail(handler, args, "run", "unexpected-argument", args.w[i]);
+        }
+    }
     else if (args.w.size() > 2)
         return Fail(handler, args, "run", "unexpected-argument", args.w[2]);
 
@@ -141,44 +195,14 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     if (verb == "start")
     {
         Player* leader = FindOnline(leaderName);
-        if (!leader)
-            return Fail(handler, args, "run", "not-bot", leaderName + " is not in the world");
-        if (!IsHostBot(leader) || !MayLeadBots(handler, leader->GetGUID()))
-            return Fail(handler, args, "run", "not-bot", leaderName + " is not a host bot: a run is led by a bot");
-        {
-            // proof-1 A: a GM observer (TortoiseBots.Run.GmObserver) may start a run the ownership guard refuses; the party-lead rule stands for everyone else.
-            std::string code, detail;
-            if (!h3::CheckRunObserverAccess(handler, leader, code, detail) && !h3::CheckPartyLeadAccess(handler, leader, code, detail))
-                return Fail(handler, args, "run", code, detail);
-            if (Group* group = leader->GetGroup())
-            {
-                for (Group::MemberSlot const& slot : group->GetMemberSlots())
-                {
-                    Player* m = ObjectAccessor::FindPlayer(slot.guid);
-                    if (m && m->IsInWorld() && h3::IsHostBot(m) && !h3::CheckRunObserverAccess(handler, m, code, detail))
-                        return Fail(handler, args, "run", code, detail);
-                }
-            }
-        }
-        ai::DungeonPlanTable& table = ai::GetDungeonPlans();
-        if (!table.Sealed())
-            return Fail(handler, args, "run", "not-loaded", "the dungeon plans are not loaded (the plan loader has not run, or the module is off)");
-        ai::DungeonPlan const* plan = FindPlan(table, startWords[2]);
-        if (!plan)
-            return Fail(handler, args, "run", "no-plan", startWords[2] + " is not a loaded dungeon plan (.tb plan list)");
-        size_t fromStep = 0;
-        if (startWords.size() > 3)
-        {
-            std::string joined;
-            for (size_t i = 2; i < startWords.size(); ++i)
-                joined += (joined.empty() ? "" : " ") + Lower(startWords[i]);
-            DungeonRun::StartArgs const parsed = DungeonRun::ParseStartArgs(joined);
-            if (facts::ResolvePlacedStart(*plan, parsed.from, parsed.value, fromStep) != DungeonRun::FromResult::Ok)
-                return Fail(handler, args, "run", "no-step", startWords[startWords.size() - 1] + " is not a step or leg of " + plan->name + " (.tb plan " + plan->name + " check)");
-        }
+        // The one start preflight (TbRun.cpp): the access rules, the loaded plans, the plan and its placed start step. The provider
+        // calls the same function with no handler, so a script gets the console's checks and the console's codes.
+        StartPreflight const check = PreflightStart(handler, leader, leaderName, startWords[2], startFrom, startFromValue);
+        if (!check.code.empty())
+            return Fail(handler, args, "run", check.code, check.detail);
         // `leader` is the tank bot either way; with `lead=player` the sender is the player who leads and walks (a bot-led run is the default, D1).
-        StartOutcome const started = leadWord == playerled::LeadWord::Player ? StartPlayerLedRun(SenderPlayer(handler), leader, plan, nowMs)
-                                                                             : StartRun(leader, plan, nowMs, fromStep);
+        StartOutcome const started = leadWord == playerled::LeadWord::Player ? StartPlayerLedRun(SenderPlayer(handler), leader, check.plan, nowMs)
+                                                                             : StartRun(leader, check.plan, nowMs, check.fromStep);
         if (!started.code.empty())
             return Fail(handler, args, "run", started.code, started.detail);
         Rec end("run");
@@ -210,9 +234,108 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     }
 
     // ---- the verbs that name an existing run ----
-    RunRec* rec = RunByName(leaderName);
-    if (!rec)
+    RunRec* rec = verb == "decisions" ? RunByArg(leaderName) : RunByName(leaderName);
+    // #318: a finished run whose record is gone (its leader left the world
+    // removes it) stays readable through the capture's kept window.
+    DecisionCaptureRegistry::FinishedRun finished;
+    bool const finishedOnly = !rec && verb == "decisions" &&
+        DecisionCaptureService::Instance().FindFinished(leaderName, finished);
+    if (!rec && !finishedOnly)
+    {
+        // #307 keeps its own message: the word may be a run id, not a name.
+        if (verb == "decisions")
+            return Fail(handler, args, "run", "no-run", leaderName + " is not a leader with a run or a run id (.tb run status all shows both; .tb run start <leader> <plan>)");
         return Fail(handler, args, "run", "no-run", leaderName + " has no run (.tb run start " + leaderName + " <plan>; .tb run status all)");
+    }
+
+    // ---- decisions (#307): the read path over the capture the run's tick writes ----
+    if (verb == "decisions")
+    {
+        // The leader's guid, from the run record or (a removed record) from the
+        // character cache by the name the kept window stored. The cache's guid
+        // must be the character the window belongs to, or the name is refused
+        // rather than read with an empty guid (which the access check allows).
+        ObjectGuid leader;
+        if (rec)
+            leader = rec->leader;
+        else
+        {
+            leader = sCharacterCache ? sCharacterCache->GetCharacterGuidByName(finished.leaderName) : ObjectGuid();
+            if (leader.IsEmpty() || CaptureKey(leader) != finished.leaderRaw)
+                return Fail(handler, args, "run", "no-run", leaderName + " has no run and no readable finished capture (.tb run status all shows the runs)");
+        }
+        std::uint64_t const captureKey = rec ? CaptureKey(rec->leader) : finished.leaderRaw;
+        // #318: a kept window is authorized against the ownership scope frozen
+        // when the run started. The live check derives it from the leader's
+        // current commander and party, which are gone once the leader left the
+        // world, so it would allow an unrelated reader; a live capture keeps
+        // that live check unchanged.
+        DecisionCapture::AccessScope frozen;
+        bool const frozenRows = DecisionCaptureService::Instance().FinishedScope(captureKey, frozen);
+        // The same shared check the run's controlling verbs use (console, a GM,
+        // the run's owner or observer): a reader may not see more than the run.
+        std::string code, detail;
+        bool const allowed = frozenRows ? h3::CheckFinishedRunAccess(handler, frozen, code, detail)
+                                        : h3::CheckRunObserverAccess(handler, leader, code, detail);
+        if (!allowed)
+            return Fail(handler, args, "run", code, detail);
+        // The capture's own toggle is the feature's: no second key, and off is
+        // a refusal that names it.
+        if (!DecisionCaptureService::Instance().Enabled())
+            return Fail(handler, args, "run", "capture-off", "the decision capture is off: AiPlayerbot.DecisionCapture.Enabled = 0 (set it to 1 and restart the server: the keys are read when the config loads)");
+        // A player-led run asks for no capture at all (TbRun.h, Create): say
+        // that, rather than a capture that never had a row.
+        if (rec && IsPlayerLed(*rec))
+            return Fail(handler, args, "run", "no-capture", "this is a player-led run: the capture records the leader policy's ticks, and a player-led run does not tick it (a bot-led run does)");
+        DecisionCapture::RowLog const* rows = DecisionCaptureService::Instance().Rows(captureKey);
+        if (!rows)
+        {
+            std::string const& captureError = DecisionCaptureService::Instance().lastError();
+            return Fail(handler, args, "run", "no-capture", captureError.empty()
+                ? std::string("this run has no decision rows to read: a player-led run is not captured, and a finished run's rows are kept for AiPlayerbot.DecisionCapture.LastRunMinutes after it ends (0 = not at all), until the leader's next run; the capture folder keeps them")
+                : "the capture could not start: " + captureError);
+        }
+        DecisionCapture::Page const page = DecisionCapture::Select(rows->Rows(), since, std::size_t(limit));
+        std::uint32_t const runId = rec ? rec->runId : finished.runId;
+        std::string const leadName = rec ? rec->leaderName : finished.leaderName;
+        std::string const planName = rec ? rec->planName : finished.planName;
+        bool const ended = frozenRows;
+        Reply reply(handler, args, "run");
+        reply.Begin();
+        {
+            // The one header line: which capture, how many rows, and the cursor.
+            // #318: `ended=yes` says the rows are the most recent finished
+            // run's window, not a live capture's.
+            Rec head("decisions");
+            head.N("run", int64(runId)).S("lead", leadName).S("plan", planName)
+                .S("capture", DecisionCaptureService::Instance().CaptureId(captureKey))
+                .N("count", int64(page.count)).N("since", int64(since)).N("next", int64(page.next)).B("more", page.more);
+            if (ended)
+                head.B("ended", true);
+            reply.Line(head);
+        }
+        // One row per line, oldest first, the keys in one fixed order
+        // (docs/play/dungeon-run-leader.md): the row is never split over
+        // continuation lines, a long value is cut and the row says trunc=yes.
+        for (std::size_t i = 0; i < page.count; ++i)
+        {
+            DecisionCapture::Row const& row = rows->Rows()[page.first + i];
+            Rec out("decision");
+            out.N("seq", int64(row.seq)).N("t", int64(row.unixMs)).N("dt", int64(row.dtMs))
+                .S("state", DungeonRun::StateName(static_cast<DungeonRun::State>(row.state)))
+                .S("phase", DungeonRun::PhaseName(static_cast<DungeonRun::Phase>(row.phase)))
+                .N("step", int64(row.step))
+                .S("record", DecisionCapture::RecordName(row.record));
+            for (DecisionCapture::TextField const& field : DecisionCapture::TextFields(row))
+                out.T(field.key, *field.value, DecisionCapture::kRowTextBytes);
+            reply.Line(out);
+        }
+        Rec end("run");
+        end.S("verb", "decisions").N("run", int64(runId)).N("count", int64(page.count))
+            .N("next", int64(page.next)).B("more", page.more);
+        reply.End(end);
+        return true;
+    }
 
     if (verb == "status")
     {
@@ -237,11 +360,12 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         reply.End(end);
         return true;
     }
+    // One preflight for every verb that changes an existing run (stop, pause, resume): no-run or the leader's access rule.
+    std::string code, detail;
+    if (!PreflightRunControl(handler, rec, leaderName, code, detail))
+        return Fail(handler, args, "run", code, detail);
     if (verb == "stop")
     {
-        std::string code, detail;
-        if (!h3::CheckRunObserverAccess(handler, rec->leader, code, detail))
-            return Fail(handler, args, "run", code, detail);
         StopOutcome const stopped = StopRun(*rec, nowMs, reason.empty() ? std::string("by .tb run stop") : reason);
         if (!stopped.code.empty())
             return Fail(handler, args, "run", stopped.code, stopped.detail);
@@ -251,11 +375,6 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             end.N("stayed", stopped.stayed);
         ReplyRun(handler, args, *rec, nowMs, end);
         return true;
-    }
-    {
-        std::string code, detail;
-        if (!h3::CheckRunObserverAccess(handler, rec->leader, code, detail))
-            return Fail(handler, args, "run", code, detail);
     }
     StateOutcome const changed = verb == "pause" ? PauseRun(*rec, nowMs) : ResumeRun(*rec, nowMs);
     if (!changed.code.empty())

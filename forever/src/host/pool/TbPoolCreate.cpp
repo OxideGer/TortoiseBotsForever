@@ -11,20 +11,24 @@
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
+#include <map>
+#include <set>
 #include <string>
+#include <utility>
 
 #ifdef TORTOISEBOTS_SLICE1
 
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
+#include "host/pool/TbPoolLineageStore.h"
 #include "TbBotMgr.h"
 
 #include "ai/playerbot/policy/world/PoolCompositionPolicy.h"
 #include "ai/playerbot/policy/world/PoolRegistryPolicy.h"
-#include "compat/TbCompat_WL0.h"
-
+#include "host/pool/TbPoolDb.h"
 #include "AccountMgr.h"
 #include "CharacterCache.h"
+#include "Config.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
 #include "ObjectGuid.h"
@@ -54,6 +58,10 @@ constexpr std::uint32_t kAccountNameTries = 64;
 // kConfirmTimeoutMs before the row is marked failed (a commit that never lands is not a creation).
 constexpr std::uint32_t kConfirmCheckMs = 500;
 constexpr std::uint32_t kConfirmTimeoutMs = 30000;
+
+// Compositions the core refuses in a row before the job gives up: one refusal retires its race and the next composition is
+// tried, so this only fires when the realm can create nothing the pool rolls (a broken client data set, not one bad race).
+constexpr std::uint32_t kCompositionRefusalTries = 20;
 
 enum class Step
 {
@@ -91,6 +99,17 @@ struct State
     std::uint32_t cap = 0;                     // TortoiseBots.Pool.MaxCharacters as it was when the job started: a reload never changes a running job
     std::uint32_t jobAccountId = 0;            // the account this job is filling (a reload of the registry's cache must not make it open another)
     std::string jobAccountName;
+    std::uint16_t retiredRaces = 0;            // races the core refused to create: never rolled again in this job
+    std::uint32_t refusals = 0;                // compositions refused since the last creation: the job stops rather than spin
+    std::set<std::uint32_t> loggedRefusals;    // (race << 8) | class: one line per pair the core refused
+    std::set<std::uint32_t> loggedNoRace;      // (faction << 8) | class: one line per pair with no race left to roll
+    // A lineage job (StartLineage): the parent and its line, the parent's faction and the class the line lacks. The race is
+    // rolled per attempt among the faction's races that can be it (CensusRaceForClass), and the row is recorded on success.
+    bool lineageJob = false;
+    std::uint32_t lineageParent = 0;
+    std::uint32_t lineageFounder = 0;
+    std::uint8_t lineageFaction = 0;
+    std::uint8_t lineageKlass = 0;
     Pending pending;
     std::string stop;
 };
@@ -330,6 +349,30 @@ bool MarkCharacter(Character claim, world::PoolRowState state)
     return UpdateCharacter(claim);
 }
 
+// The lineage row a claim carries: the parent and founder were written with the claim before the core made the character, so
+// this is the one place that covers both a live confirmation and the reconciliation at the next start. Only a claim with a
+// lineage intent has fields here.
+void RecordLineage(Character const& claim, std::uint64_t guid)
+{
+    if (!claim.lineageParent || !claim.lineageFounder || !guid)
+        return;
+    lineage::store::Alt alt;
+    alt.guid = std::uint32_t(guid);
+    alt.parentGuid = claim.lineageParent;
+    alt.founderGuid = claim.lineageFounder;
+    alt.name = claim.name;
+    alt.race = claim.race;
+    alt.klass = claim.klass;
+    alt.createdAt = claim.created;
+    if (!lineage::store::Record(alt))
+        return;
+    std::string parentName;
+    if (!sCharacterCache->GetCharacterNameByGuid(ObjectGuid::Create<HighGuid::Player>(claim.lineageParent), parentName))
+        parentName = std::to_string(claim.lineageParent);
+    TC_LOG_INFO("tortoisebots", "TortoiseBots: lineage: {} rolled a level 1 alt {} (race {} class {}), line of #{} now {} character(s)",
+        parentName, alt.name, unsigned(alt.race), unsigned(alt.klass), claim.lineageFounder, lineage::store::LineageSize(claim.lineageFounder));
+}
+
 Step MakeOne(State& s)
 {
     std::uint32_t const present = PoolCharacters();       // a database count, every tick: never a list's size
@@ -344,11 +387,50 @@ Step MakeOne(State& s)
         return Step::Failed;
     }
 
-    world::PoolComposition const composition = world::CompositionAt(s.serial, urand(0, 0xffff));
-    std::uint8_t const gender = world::GenderAt(urand(0, 1));
+    world::PoolComposition composition;
+    std::uint8_t gender = 0;
+    if (s.lineageJob)
+    {
+        // The lineage's class and faction are fixed; the race is one this faction can make the class with, rolled again on
+        // every attempt so a race the core refused (retired for this job) is skipped.
+        composition.klass = s.lineageKlass;
+        composition.race = world::CensusRaceForClass(s.lineageFaction, s.lineageKlass, urand(0, 0xffff), s.retiredRaces);
+        gender = world::GenderAt(urand(0, 1));
+        if (!composition.race)
+        {
+            s.stop = Trinity::StringFormat("no race left to create a class {} character for this faction", unsigned(s.lineageKlass));
+            return Step::Failed;
+        }
+    }
+    else if (CensusComposition())
+    {
+        world::CensusPoolComposition const pick = world::CensusCompositionAt(s.serial, urand(0, 0xffff), urand(0, 0xffff), urand(0, 999), s.retiredRaces);
+        composition.race = pick.race;
+        composition.klass = pick.klass;
+        gender = pick.gender;
+    }
+    else
+    {
+        composition = world::CompositionAt(s.serial, urand(0, 0xffff), s.retiredRaces);
+        gender = world::GenderAt(urand(0, 1));
+    }
+    if (!composition.race)
+    {
+        // The core refused every race this class could roll in its faction: say so once per pair, skip the composition and
+        // let the next tick roll another class. The job stops only when nothing it rolls can be created.
+        std::uint32_t const key = (std::uint32_t((s.serial % 2u) == 0u ? 0 : 1) << 8) | composition.klass;
+        if (s.loggedNoRace.insert(key).second)
+            TC_LOG_ERROR("tortoisebots", "TortoiseBots: pool create: no race left to roll for this composition (the core refused every one it allows); it is skipped");
+        if (++s.refusals >= kCompositionRefusalTries)
+        {
+            s.stop = "the core refused every composition the pool rolled";
+            return Step::Failed;
+        }
+        return Step::Retry;
+    }
     std::string const name = PickBotCharacterName(composition.race, composition.klass, gender);
     // The name is settled before any account is made: the core's own name rules, then the characters table.
-    if (name.empty() || !CheckPlayerNameCompat(name))
+    if (name.empty() || !TbPoolDb::CheckPlayerName(name))
     {
         // The name service already tried its pools and the fallback: one more tick, then the job stops rather than spin.
         if (++s.nameTries >= 5)
@@ -439,11 +521,18 @@ Step MakeOne(State& s)
         pending.gender = gender;
         pending.state = world::PoolRowState::Creating;
         pending.created = std::int64_t(std::time(nullptr));
-        if (!StoreCharacter(pending))
-        {
-            s.stop = name + " could not be reserved in the pool registry";
-            return Step::Failed;
-        }
+    }
+    // The lineage intent travels with the claim, written before the character exists: a crash between the two is finished by
+    // RecordLineage at the next start (Reconcile). An adoption keeps whatever intent its own claim already carries.
+    if (s.lineageJob)
+    {
+        pending.lineageParent = s.lineageParent;
+        pending.lineageFounder = s.lineageFounder;
+    }
+    if (!exists && !StoreCharacter(pending))
+    {
+        s.stop = name + " could not be reserved in the pool registry";
+        return Step::Failed;
     }
 
     if (exists)
@@ -457,18 +546,33 @@ Step MakeOne(State& s)
             return Step::Failed;
         }
         ++s.serial;
+        RecordLineage(pending, knownGuid);
         TC_LOG_INFO("tortoisebots", "TortoiseBots: pool character {} (#{}) adopted: the characters database already held it on account #{}",
             name, knownGuid, chosen.id);
         return Step::Made;
     }
 
-    std::string const error = BotMgr::Instance().CreateCharacter(chosen.id, name, composition.race, composition.klass, gender);
+    std::string surname;
+    if (sConfigMgr->GetBoolDefault("TortoiseBots.Names.Surnames", true) && CharacterCache::AreSurnamesEnabled())
+        surname = PickBotCharacterSurname(composition.race);
+    std::string const error = BotMgr::Instance().CreateCharacter(chosen.id, name, composition.race, composition.klass, gender, surname);
     if (!error.empty())
     {
-        // The core made no character: drop the pool's row only, and stop (the spec: never retry into a loop).
+        // The core made no character, and the reason is the composition (a race the realm's client data cannot create):
+        // drop the pool's row, never roll that race again in this job, and try another composition instead of stopping.
         DeleteCharacterRow(name);
-        s.stop = "the core refused to create " + name + ": " + error;
-        return Step::Failed;
+        s.retiredRaces |= world::CompositionRaceBit(composition.race);
+        std::uint32_t const key = (std::uint32_t(composition.race) << 8) | composition.klass;
+        if (s.loggedRefusals.insert(key).second)
+            TC_LOG_ERROR("tortoisebots", "TortoiseBots: pool create: the core refused to create {} (race {}, class {}): {}; that race is not rolled again in this job",
+                name, unsigned(composition.race), unsigned(composition.klass), error);
+        if (++s.refusals >= kCompositionRefusalTries)
+        {
+            s.stop = Trinity::StringFormat("the core refused {} compositions in a row (the last: race {}, class {}: {}); the job stopped",
+                s.refusals, unsigned(composition.race), unsigned(composition.klass), error);
+            return Step::Failed;
+        }
+        return Step::Retry;
     }
 
     // Queued, not created: the saves go asynchronously to the character and login databases. The row stays `creating` and
@@ -536,6 +640,9 @@ void Reconcile()
                 std::string why;
                 if (FinishCharacter(claim, guid, account->username, why))
                 {
+                    // A crash between the character and its lineage row: the claim carried the parent and founder, so the
+                    // row is written now.
+                    RecordLineage(claim, guid);
                     ++finished;
                     TC_LOG_INFO("tortoisebots", "TortoiseBots: pool reconciliation finished {} (#{}): the characters database holds it on account #{}",
                         claim.name, guid, claim.accountId);
@@ -648,7 +755,58 @@ void Reconcile()
             finished, failed, stale, retained);
 }
 
-CreateStart StartCreate(std::uint32_t count)
+void BackfillSurnames()
+{
+    if (!Enabled())
+        return;
+    if (!sConfigMgr->GetBoolDefault("TortoiseBots.Names.Surnames", true) || !CharacterCache::AreSurnamesEnabled())
+        return;
+
+    std::vector<Character> const& chars = Characters();
+    if (chars.empty())
+        return;
+
+    std::vector<std::uint64_t> guids;
+    guids.reserve(chars.size());
+    std::map<std::uint64_t, std::uint8_t> raceByGuid;
+    for (Character const& ch : chars)
+    {
+        if (ch.guid)
+        {
+            guids.push_back(ch.guid);
+            raceByGuid[ch.guid] = ch.race;
+        }
+    }
+    if (guids.empty())
+        return;
+
+    std::vector<std::uint64_t> missing;
+    if (!TbPoolDb::CharactersMissingSurname(guids, missing) || missing.empty())
+        return;
+
+    constexpr std::size_t kBackfillBatchLimit = 500;
+    std::size_t const limit = std::min(missing.size(), kBackfillBatchLimit);
+    std::vector<std::pair<std::uint64_t, std::string>> updates;
+    updates.reserve(limit);
+    for (std::size_t i = 0; i < limit; ++i)
+    {
+        std::uint64_t const guid = missing[i];
+        std::string surname = PickBotCharacterSurname(raceByGuid[guid]);
+        if (!surname.empty())
+            updates.emplace_back(guid, std::move(surname));
+    }
+    if (updates.empty())
+        return;
+
+    BotMgr::Instance().ApplyCharacterSurnames(updates);
+    TC_LOG_INFO("tortoisebots", "TortoiseBots: backfilled surnames for {} of {} pool character(s) missing one",
+        updates.size(), missing.size());
+}
+
+namespace
+{
+// The body of both requests: `count` characters of the pool's own composition, or the one lineage alt when `lineage` is set.
+CreateStart StartJob(std::uint32_t count, LineageCreate const* lineage)
 {
     CreateStart start;
     if (!Reset::PoolAvailable())
@@ -673,7 +831,7 @@ CreateStart StartCreate(std::uint32_t count)
         start.message = Trinity::StringFormat("a creation is already running: {} character(s) left", s.remaining);
         return start;
     }
-    if (!count)
+    if (!lineage && !count)
     {
         start.message = "name how many characters to create: `.tb pool create <n>`";
         return start;
@@ -689,14 +847,14 @@ CreateStart StartCreate(std::uint32_t count)
         start.message = "the characters database did not answer how many characters the pool holds: nothing was created";
         return start;
     }
-    std::uint32_t const allowed = world::AllowedPoolCharacters(count, present, cap);
+    std::uint32_t const asked = lineage ? 1u : count;
+    std::uint32_t const allowed = world::AllowedPoolCharacters(asked, present, cap);
     if (!allowed)
     {
         start.message = Trinity::StringFormat("the pool holds {} character(s), its cap is {} (TortoiseBots.Pool.MaxCharacters): nothing was created", present, cap);
         return start;
     }
 
-    std::uint32_t const asked = count;
     count = allowed;
     s.remaining = count;
     s.created = 0;
@@ -710,13 +868,77 @@ CreateStart StartCreate(std::uint32_t count)
     s.cap = cap;                      // the job keeps the cap (and the rate above) it started with
     s.jobAccountId = 0;
     s.jobAccountName.clear();
+    s.retiredRaces = 0;
+    s.refusals = 0;
+    s.loggedRefusals.clear();
+    s.loggedNoRace.clear();
+    s.lineageJob = lineage != nullptr;
+    s.lineageParent = lineage ? lineage->parentGuid : 0;
+    s.lineageFounder = lineage ? lineage->founderGuid : 0;
+    s.lineageFaction = lineage ? lineage->faction : 0;
+    s.lineageKlass = lineage ? lineage->klass : 0;
     start.started = true;
-    if (count != asked)
+    if (lineage)
+        start.message = Trinity::StringFormat("creating the lineage alt at {} per minute (pool {} of cap {})", rate, present, cap);
+    else if (count != asked)
         start.message = Trinity::StringFormat("the pool holds {} of its cap of {} character(s): creating the {} that fit (of {} asked), at {} per minute", present, cap, count, asked, rate);
     else
         start.message = Trinity::StringFormat("creating {} pool character(s) at {} per minute", count, rate);
-    TC_LOG_INFO("tortoisebots", "TortoiseBots: pool create started: {} character(s) at {} per minute (pool {} of cap {})", count, rate, present, cap);
+    if (lineage)
+        TC_LOG_INFO("tortoisebots", "TortoiseBots: pool create started: the lineage alt at {} per minute (pool {} of cap {})", rate, present, cap);
+    else
+        TC_LOG_INFO("tortoisebots", "TortoiseBots: pool create started: {} character(s) at {} per minute (pool {} of cap {})", count, rate, present, cap);
     return start;
+}
+} // namespace
+
+CreateStart StartCreate(std::uint32_t count)
+{
+    return StartJob(count, nullptr);
+}
+
+CreateStart RefillAtStartup(std::uint32_t targetOnline)
+{
+    CreateStart start;
+    // A running reset owns the pool and starts its own rebuild; one that failed leaves the pool paused until the next
+    // restart, so neither is a moment to add characters.
+    if (Reset::Active() || !Reset::PoolAvailable())
+        return start;
+    if (!Enabled() || !CreatePerMinute())
+        return start;
+    std::uint32_t const cap = MaxCharacters();
+    std::uint32_t const needed = std::min(targetOnline, cap);
+    if (!needed)
+        return start;
+    if (Creating())
+        return start;                       // nothing can run this early, but a job is never stacked
+    std::uint32_t const present = PoolCharacters();
+    if (present == kPoolCountUnknown)
+    {
+        start.message = "the characters database did not answer how many characters the pool holds: the startup refill did not start";
+        return start;
+    }
+    if (present >= needed)
+        return start;
+    // The reset's rebuild asks for the cap and lets StartJob clamp it to what still fits; resuming that rebuild sizes the
+    // job the same way, so an interrupted refill ends at the pool size the reset would have made.
+    return StartCreate(cap);
+}
+
+CreateStart StartLineage(LineageCreate const& request)
+{
+    CreateStart start;
+    if (!request.parentGuid || !request.founderGuid)
+    {
+        start.message = "a lineage alt needs the parent and the founder of its line";
+        return start;
+    }
+    if (request.faction > 1 || !request.klass || request.klass > 11)
+    {
+        start.message = "a lineage alt needs a faction and a playable class";
+        return start;
+    }
+    return StartJob(1, &request);
 }
 
 bool Creating()
@@ -975,6 +1197,7 @@ bool ConfirmPending(State& s, std::uint32_t diff)
         }
         ++s.serial;
         ++s.created;
+        RecordLineage(claim, guid);
         TC_LOG_INFO("tortoisebots", "TortoiseBots: pool character {} (#{}) created: race {} class {} gender {} on account #{}",
             p.name, guid, uint32(p.race), uint32(p.klass), uint32(p.gender), p.accountId);
         p.active = false;
@@ -1038,10 +1261,12 @@ void CreateUpdate(std::uint32_t diff)
     {
         case Step::Made:
             ++s.created;
+            s.refusals = 0;
             if (--s.remaining == 0)
                 Finish(s, "the request is complete");
             break;
         case Step::Queued:
+            s.refusals = 0;
             break;       // the claim row counts toward the cap while the database is read back
         case Step::Retry:
             break;
@@ -1063,6 +1288,8 @@ namespace pool
 
 void Reconcile() {}
 
+void BackfillSurnames() {}
+
 PruneReport Prune(bool /*confirm*/)
 {
     PruneReport report;
@@ -1071,6 +1298,18 @@ PruneReport Prune(bool /*confirm*/)
 }
 
 CreateStart StartCreate(std::uint32_t /*count*/)
+{
+    CreateStart start;
+    start.message = "the bot engine is not built in (TORTOISEBOTS_SLICE1 is off): the pool can create nothing";
+    return start;
+}
+
+CreateStart RefillAtStartup(std::uint32_t /*targetOnline*/)
+{
+    return CreateStart();
+}
+
+CreateStart StartLineage(LineageCreate const& /*request*/)
 {
     CreateStart start;
     start.message = "the bot engine is not built in (TORTOISEBOTS_SLICE1 is off): the pool can create nothing";

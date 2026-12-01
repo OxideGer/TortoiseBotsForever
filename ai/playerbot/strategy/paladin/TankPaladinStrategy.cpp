@@ -14,22 +14,9 @@ class TankPaladinStrategyActionNodeFactory : public NamedObjectFactory<ActionNod
 public:
     TankPaladinStrategyActionNodeFactory()
     {
-        creators["hand of reckoning"] = &hand_of_reckoning;
     }
 
 private:
-    // Hand of Reckoning (Turtle trainer spell 51303, level 10 taunt)
-    // first, Righteous Defense as the party-member fallback. Mirrors the live
-    // ProtectionPaladinStrategy node and the donor's own factory.
-    static ActionNode* hand_of_reckoning([[maybe_unused]] PlayerbotAI* botAI)
-    {
-        return new ActionNode(
-            "hand of reckoning",
-            /*P*/ {},
-            /*A*/ { NextAction("righteous defense") },
-            /*C*/ {}
-        );
-    }
 };
 
 TankPaladinStrategy::TankPaladinStrategy(PlayerbotAI* botAI) : GenericPaladinStrategy(botAI)
@@ -63,14 +50,6 @@ void TankPaladinStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
             "low mana",
             {
                 NextAction("seal of wisdom", ACTION_HIGH + 9)
-            }
-        )
-    );
-    triggers.push_back(
-        new TriggerNode(
-            "lose aggro",
-            {
-                NextAction("hand of reckoning", ACTION_HIGH + 7)
             }
         )
     );

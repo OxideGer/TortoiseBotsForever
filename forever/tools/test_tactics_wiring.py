@@ -269,6 +269,10 @@ def check_cmd_interrupt(src):
     for pin in ('verb == "interrupt"', "PickInterruptBot("):
         if pin not in body:
             raise AssertionError(f"TryHandleTacticalVerb does not handle interrupt ({pin})")
+    block = body[body.index('verb == "interrupt"'):]
+    block = block[:block.index("return done();")] if "return done();" in block else block
+    if "RemoteCommander::ParseGuid(" not in block or "ResolveWireUnit(" not in block:
+        raise AssertionError("the cmd interrupt does not take the perception feed's unit id")
 
 
 M3_TOGGLES = ("aoe", "autocc", "sap", "loot")
@@ -299,9 +303,14 @@ def check_sap_run(src):
     sap = body.find('verb == "sap"')
     if sap < 0:
         raise AssertionError("TbTactics Run does not handle the sap toggle")
-    rogue = body.find("CLASS_ROGUE")
-    if rogue < 0 or rogue < sap:
-        raise AssertionError("the sap Run does not skip non-rogues (CLASS_ROGUE missing after the branch)")
+    if "ApplyToggle(" not in body[sap:sap + 600]:
+        raise AssertionError("the sap toggle does not go through tactics::ApplyToggle")
+    apply_body = function_body(strip_comments(src), "bool ApplyToggle(Player* bot")
+    rogue = apply_body.find("CLASS_ROGUE")
+    if rogue < 0:
+        raise AssertionError("ApplyToggle does not refuse a non-rogue's sap (CLASS_ROGUE missing)")
+    if rogue > apply_body.find("ToggleSettings& t"):
+        raise AssertionError("ApplyToggle writes the toggle table before the rogue gate")
 
 
 def check_corpserun_refusal(src):
@@ -618,7 +627,7 @@ MUTATIONS = [
     ("drop-slice-m3-strategy", "gen", lambda s: s.replace('"strategy": "dps assist, close, follow, guard"', '"strategy": "dps assist, close, follow, guard"').replace(", no aoe, auto cc", "").replace("no aoe, auto cc, ", "").replace(", no aoe", "").replace("no aoe, ", "").replace(", auto cc", "").replace("auto cc, ", ""), check_slice_keys_m3),
     ("drop-w4-noaoe", "w4", lambda s: s.replace("ai/playerbot/strategy/generic/NoAoeStrategy.cpp\n", ""), check_slice_w4_m3),
     ("drop-before-tick-call", "orders", lambda s: s.replace("tactics::BeforeTick(", "", 1), check_before_tick),
-    ("drop-sap-rogue-check", "tactics", lambda s: s.replace('if (verb == "sap" && bot->GetClass() != CLASS_ROGUE)\n            return "fail:no-rogue";', "", 1), check_sap_run),
+    ("drop-sap-rogue-check", "tactics", lambda s: s.replace('if (verb == "sap" && (!bot || bot->GetClass() != CLASS_ROGUE))', "if (false)", 1), check_sap_run),
     ("drop-corpserun-not-dead", "tactics", lambda s: s.replace('if (bot->IsAlive())\n            return "fail:not-dead";', "", 1), check_corpserun_refusal),
     ("invert-aoe-sense", "tactics", lambda s: s.replace('bool const wantNoAoe = !t.aoe;', 'bool const wantNoAoe = t.aoe;'), check_aoe_strategy_sense),
     ("drop-order-status-validation", "orders", lambda s: s.replace("ToggleStatusFault(", "ReadToggle(", 1), lambda src: check_status_validates(src, read(CMD / "TbCmdTactics.cpp"))),

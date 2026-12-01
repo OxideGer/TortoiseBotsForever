@@ -1,9 +1,18 @@
 #include "host/TbHostGuild.h"
+#include "host/TbCharStore.h"
 #include "host/TbHostGuildOrderAccess.h"
 #include "host/TbHostGuildPure.h"
+#include "host/TbHostGuildRequestPure.h"
+#include "host/pool/TbPoolRegistry.h"
+#include "runtime/GuildOrderBankPolicy.h"
 
+#include "AccountMgr.h"
+#include "CellImpl.h"
+#include "CharacterCache.h"
 #include "Creature.h"
 #include "GameObject.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Guild.h"
 #include "GuildMgr.h"
 #include "GuildPackets.h"
@@ -11,15 +20,24 @@
 #include "Log.h"
 #include "Mail.h"
 #include "MailPackets.h"
+#include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "PetitionMgr.h"
 #include "PetitionPackets.h"
 #include "Player.h"
+#include "SocialMgr.h"
 #include "World.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include "playerbot/policy/town/TownErrandPolicy.h"
+#include "playerbot/policy/world/PoolRegistryPolicy.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <list>
+#include <unordered_map>
 
 namespace tbhost
 {
@@ -33,6 +51,18 @@ bool SetFail(std::string* out, char const* reason)
     if (out)
         *out = reason;
     return false;
+}
+
+tbhost::guildjoin::PoolAccountCache& PoolVerdicts()
+{
+    static tbhost::guildjoin::PoolAccountCache verdicts;
+    return verdicts;
+}
+
+std::uint64_t NowMs()
+{
+    return std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 } // namespace
 
@@ -158,19 +188,81 @@ bool IsMemberOnline(uint64_t guildId, ObjectGuid const& memberGuid)
     return member && member->IsOnline();
 }
 
-bool InviteByName(Player* inviter, std::string const& targetName, std::string* failReason)
+// The account test of host/TbHostThievery.cpp without its manager shortcut: the leader's ACCOUNT is the pool's, so an
+// owned alt leading a player's guild is not a pool character and its guild is not bot-run (TBF #30).
+PoolOwnership ClassifyPoolOwnership(ObjectGuid const& guid)
 {
+    if (guid.IsEmpty())
+        return PoolOwnership::Unknown;
+    uint32_t const accountId = sCharacterCache->GetCharacterAccountIdByGuid(guid);
+    if (!accountId)
+        return PoolOwnership::Unknown;
+    if (TortoiseBots::pool::AccountRegistered(accountId))
+        return PoolOwnership::Pool;
+    bool cached = false;
+    if (PoolVerdicts().Find(accountId, cached))
+        return cached ? PoolOwnership::Pool : PoolOwnership::Player;
+    std::uint64_t const nowMs = NowMs();
+    if (PoolVerdicts().FailureKnown(accountId, nowMs))
+        return PoolOwnership::Unknown;  // a recent failure is not a verdict either; asked again when its window ends
+    std::string accountName;
+    if (!AccountMgr::GetName(accountId, accountName))
+    {
+        PoolVerdicts().StoreFailure(accountId, nowMs);
+        return PoolOwnership::Unknown;  // a failed lookup is not a verdict; the next caller retries it
+    }
+    bool const pool = TortoiseBots::world::IsPoolAccountName(accountName);
+    PoolVerdicts().Store(accountId, pool);
+    return pool ? PoolOwnership::Pool : PoolOwnership::Player;
+}
+
+bool IsPoolCharacter(ObjectGuid const& guid)
+{
+    return ClassifyPoolOwnership(guid) == PoolOwnership::Pool;
+}
+
+InviteOutcome InviteByName(Player* inviter, std::string const& targetName, std::string* failReason)
+{
+    auto const fail = [failReason](InviteOutcome outcome)
+    {
+        if (failReason)
+            *failReason = InviteOutcomeCode(outcome);
+        return outcome;
+    };
+
     if (!inviter || !inviter->GetSession() || !inviter->IsInWorld())
-        return SetFail(failReason, "not-in-world");
+        return fail(InviteOutcome::NotInWorld);
     if (inviter->GetGuildId() == 0)
-        return SetFail(failReason, "not-in-guild");
-    if (targetName.empty())
-        return SetFail(failReason, "empty-target");
+        return fail(InviteOutcome::NotInGuild);
+    std::string name = targetName;
+    if (!normalizePlayerName(name))
+        return fail(InviteOutcome::EmptyTarget);
+
+    // Guild::HandleInviteMember answers the inviter for each of these and sends nothing at all for an ignore, so the
+    // seam checks the same conditions in the same order and returns which one would have fired.
+    Player* invitee = ObjectAccessor::FindPlayerByName(name);
+    InvitePrecheckFacts precheck;
+    precheck.targetFound = invitee != nullptr;
+    if (invitee)
+    {
+        precheck.targetIgnoring = invitee->GetSocial()->HasIgnore(inviter->GetGUID(), inviter->GetSession()->GetAccountGUID());
+        precheck.sameTeam = invitee->GetTeam() == inviter->GetTeam();
+        precheck.twoSideGuilds = sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GUILD);
+        precheck.targetInGuild = invitee->GetGuildId() != 0;
+        precheck.targetInvited = invitee->GetGuildIdInvited() != 0;
+        precheck.inviterHasRight = HasAnyRankRight(inviter->GetGuildId(), inviter->GetGUID(), GR_RIGHT_INVITE);
+    }
+    InviteOutcome const precheckOutcome = ClassifyInvitePrecheck(precheck);
+    if (precheckOutcome != InviteOutcome::Ok)
+        return fail(precheckOutcome);
 
     WorldPackets::Guild::GuildInviteByName packet{ WorldPacket(CMSG_GUILD_INVITE_BY_NAME) };
-    packet.Name = targetName;
+    packet.Name = name;
     inviter->GetSession()->HandleGuildInviteByName(packet);
-    return true;
+
+    if (invitee->GetGuildIdInvited() != inviter->GetGuildId())
+        return fail(InviteOutcome::CoreRefused);
+    return InviteOutcome::Ok;
 }
 
 bool AcceptInvite(Player* invitee, uint64_t guildId, std::string* failReason)
@@ -383,6 +475,78 @@ bool DepositMoney(Player* bot, ObjectGuid const& bankerGuid, uint64_t copper, st
     return true;
 }
 
+uint32_t WithdrawMoney(Player* bot, ObjectGuid const& bankerGuid, uint64_t copper, std::string* failReason)
+{
+    if (!bot || !bot->GetSession() || !bot->IsInWorld())
+    {
+        SetFail(failReason, "not-in-world");
+        return 0;
+    }
+    if (bot->GetGuildId() == 0)
+    {
+        SetFail(failReason, "not-in-guild");
+        return 0;
+    }
+    if (!copper)
+    {
+        SetFail(failReason, "zero-amount");
+        return 0;
+    }
+    if (!bot->GetGameObjectIfCanInteractWith(bankerGuid, GAMEOBJECT_TYPE_GUILD_BANK))
+    {
+        SetFail(failReason, "cannot-interact-bank");
+        return 0;
+    }
+
+    // The core owns the rank right and the daily limit; the bot's purse is the
+    // truth of what moved, the same reading the deposit uses.
+    uint64_t const before = bot->GetMoney();
+    WorldPackets::Guild::GuildBankWithdrawMoney packet{ WorldPacket(CMSG_GUILD_BANK_WITHDRAW_MONEY) };
+    packet.Banker = bankerGuid;
+    packet.Money = copper;
+    bot->GetSession()->HandleGuildBankWithdrawMoney(packet);
+
+    uint64_t const after = bot->GetMoney();
+    if (after <= before)
+    {
+        SetFail(failReason, "core-refused");
+        return 0;
+    }
+    uint32_t const moved = uint32_t(std::min<uint64_t>(after - before, UINT32_MAX));
+    TC_LOG_INFO("tortoisebots", "[W9] bank-withdraw-money bot={} guild={} copper={}",
+        bot->GetName(), bot->GetGuildId(), moved);
+    return moved;
+}
+
+GameObject* FindGuildBanker(Player* bot, float maxDistYd)
+{
+    if (!bot || !bot->IsInWorld() || !bot->FindMap())
+        return nullptr;
+    std::list<GameObject*> objects;
+    Trinity::GameObjectInRangeCheck check(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+        maxDistYd, 0);
+    Trinity::GameObjectListSearcher<Trinity::GameObjectInRangeCheck> searcher(bot, objects, check);
+    Cell::VisitGridObjects(bot, searcher, maxDistYd);
+
+    GameObject* best = nullptr;
+    float bestDist = maxDistYd + 1.0f;
+    uint32_t const zoneId = bot->GetZoneId();
+    for (GameObject* go : objects)
+    {
+        if (!go || !go->isSpawned() || go->GetGoType() != GAMEOBJECT_TYPE_GUILD_BANK)
+            continue;
+        if (go->GetZoneId() != zoneId)
+            continue;
+        float const distance = bot->GetDistance(go);
+        if (distance <= maxDistYd && distance < bestDist)
+        {
+            bestDist = distance;
+            best = go;
+        }
+    }
+    return best;
+}
+
 bool DepositItem(Player* bot, ObjectGuid const& bankerGuid, uint8_t tabId, Item* item, std::string* failReason)
 {
     if (!bot || !bot->GetSession() || !bot->IsInWorld())
@@ -418,6 +582,171 @@ bool DepositItem(Player* bot, ObjectGuid const& bankerGuid, uint8_t tabId, Item*
     TC_LOG_INFO("tortoisebots", "[W9] bank-deposit-item bot={} guild={} tab={} item={} count={}",
         bot->GetName(), bot->GetGuildId(), uint32_t(tabId), itemId, beforeCount - afterCount);
     return true;
+}
+
+namespace
+{
+struct BankStockCacheEntry
+{
+    std::unordered_map<uint32_t, uint32_t> counts;
+    uint32_t readMs = 0;
+};
+
+std::unordered_map<uint64_t, BankStockCacheEntry>& BankStockCache()
+{
+    static std::unordered_map<uint64_t, BankStockCacheEntry> cache;
+    return cache;
+}
+
+bool BankSchemaAvailable()
+{
+    struct Schema
+    {
+        bool checked = false;
+        bool available = false;
+    };
+    static Schema schema;
+    if (!schema.checked)
+    {
+        schema.checked = true;
+        schema.available =
+            TbCharStore::HasColumns("guild_bank_item", { "guildid", "TabId", "SlotId", "item_guid" }) &&
+            TbCharStore::HasColumns("item_instance", { "guid", "itemEntry", "count" });
+        if (!schema.available)
+            TC_LOG_WARN("tortoisebots", "[W9] guild bank item reads are off: guild_bank_item or item_instance lacks the columns the core uses");
+    }
+    return schema.available;
+}
+
+std::unordered_map<uint32_t, uint32_t> ReadBankStock(uint64_t guildId)
+{
+    std::unordered_map<uint32_t, uint32_t> stock;
+    std::string const sql = "SELECT ii.`itemEntry`, SUM(ii.`count`) FROM `guild_bank_item` gbi "
+        "INNER JOIN `item_instance` ii ON ii.`guid` = gbi.`item_guid` "
+        "WHERE gbi.`guildid` = " + std::to_string(guildId) + " GROUP BY ii.`itemEntry`";
+    QueryResult result = TbCharStore::Query(sql);
+    if (!result)
+        return stock;
+    do
+    {
+        Field* fields = result->Fetch();
+        uint64_t const total = fields[1].GetUInt64();
+        stock[fields[0].GetUInt32()] = uint32_t(std::min<uint64_t>(total, UINT32_MAX));
+    } while (result->NextRow());
+    return stock;
+}
+} // namespace
+
+std::vector<BankItemStack> BankItemStacks(uint64_t guildId, uint32_t itemId)
+{
+    std::vector<BankItemStack> out;
+    if (!guildId || !itemId || !BankSchemaAvailable())
+        return out;
+    std::string const sql = "SELECT gbi.`TabId`, gbi.`SlotId`, ii.`count` FROM `guild_bank_item` gbi "
+        "INNER JOIN `item_instance` ii ON ii.`guid` = gbi.`item_guid` "
+        "WHERE gbi.`guildid` = " + std::to_string(guildId) + " AND ii.`itemEntry` = " + std::to_string(itemId) +
+        " ORDER BY gbi.`TabId`, gbi.`SlotId`";
+    QueryResult result = TbCharStore::Query(sql);
+    if (!result)
+        return out;
+    uint32_t total = 0;
+    do
+    {
+        Field* fields = result->Fetch();
+        BankItemStack stack;
+        stack.tabId = fields[0].GetUInt8();
+        stack.slotId = fields[1].GetUInt8();
+        stack.count = fields[2].GetUInt32();
+        if (stack.count)
+        {
+            total = (stack.count > UINT32_MAX - total) ? UINT32_MAX : total + stack.count;
+            out.push_back(stack);
+        }
+    } while (result->NextRow());
+    // The stack read is the fresher truth: correct the cached total so an
+    // emptied bank is not re-probed for the rest of the cache window.
+    auto const cached = BankStockCache().find(guildId);
+    if (cached != BankStockCache().end() && cached->second.readMs != 0)
+        cached->second.counts[itemId] = total;
+    return out;
+}
+
+uint32_t BankItemCount(uint64_t guildId, uint32_t itemId)
+{
+    if (!guildId || !itemId || !BankSchemaAvailable())
+        return 0;
+    uint32_t const nowMs = uint32_t(NowMs());
+    BankStockCacheEntry& entry = BankStockCache()[guildId];
+    if (!TortoiseBots::GuildOrders::BankCountFresh(nowMs, entry.readMs))
+    {
+        entry.counts = ReadBankStock(guildId);
+        entry.readMs = nowMs;
+    }
+    auto const found = entry.counts.find(itemId);
+    return found == entry.counts.end() ? 0 : found->second;
+}
+
+uint32_t WithdrawItem(Player* bot, ObjectGuid const& bankerGuid, uint8_t tabId, uint8_t slotId,
+    uint32_t itemId, uint32_t count, std::string* failReason)
+{
+    if (!bot || !bot->GetSession() || !bot->IsInWorld())
+    {
+        SetFail(failReason, "not-in-world");
+        return 0;
+    }
+    if (bot->GetGuildId() == 0)
+    {
+        SetFail(failReason, "not-in-guild");
+        return 0;
+    }
+    if (!itemId || !count)
+    {
+        SetFail(failReason, "zero-amount");
+        return 0;
+    }
+    if (!bot->GetGameObjectIfCanInteractWith(bankerGuid, GAMEOBJECT_TYPE_GUILD_BANK))
+    {
+        SetFail(failReason, "cannot-interact-bank");
+        return 0;
+    }
+
+    ItemPosCountVec destination;
+    if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, destination, itemId, count) != EQUIP_ERR_OK)
+    {
+        SetFail(failReason, "bags-full");
+        return 0;
+    }
+
+    // The core's own withdraw-to-inventory handler: the bank movement, the
+    // rank's tab right and the daily slot budget all stay its decisions.
+    uint32_t const before = bot->GetItemCount(itemId, false);
+    WorldPackets::Guild::SplitGuildBankItemToInventory packet{ WorldPacket(CMSG_SPLIT_GUILD_BANK_ITEM_TO_INVENTORY) };
+    packet.Banker = bankerGuid;
+    packet.BankTab = tabId;
+    packet.BankSlot = slotId;
+    packet.ContainerSlot = INVENTORY_SLOT_BAG_0;
+    packet.ContainerItemSlot = NULL_SLOT;
+    packet.StackCount = count;
+    bot->GetSession()->HandleSplitGuildBankItemToInventory(packet);
+
+    uint32_t const after = bot->GetItemCount(itemId, false);
+    if (after <= before)
+    {
+        SetFail(failReason, "bank-refused");
+        return 0;
+    }
+    uint32_t const moved = std::min<uint32_t>(after - before, count);
+
+    auto const cached = BankStockCache().find(bot->GetGuildId());
+    if (cached != BankStockCache().end())
+    {
+        auto const item = cached->second.counts.find(itemId);
+        if (item != cached->second.counts.end())
+            item->second = item->second > moved ? item->second - moved : 0;
+    }
+    TC_LOG_INFO("tortoisebots", "[W9] bank-withdraw-item bot={} guild={} tab={} slot={} item={} count={}",
+        bot->GetName(), bot->GetGuildId(), uint32_t(tabId), uint32_t(slotId), itemId, moved);
+    return moved;
 }
 
 bool SendMail(Player* sender, ObjectGuid const& mailboxGuid, std::string const& targetName,

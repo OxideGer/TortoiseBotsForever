@@ -89,9 +89,9 @@ vectors' storage would be protected too) before it sizes the readers of `members
 ## Rerun
 
 ```
-rsync -a --delete --exclude .git --exclude docs --exclude CHANGELOG.md ~/wt-run-p5/ yulon-ubuntu2:forever-build/p5-work/wt/
-ssh yulon-ubuntu2 'cd ~/forever-build/p5-work && wt/forever/tools/facts_rfc.sh wt ragefire_chasm res 3000'   # about 2 min
-rsync -a yulon-ubuntu2:forever-build/p5-work/res/ /tmp/res/ && python3 forever/tools/facts_rfc_report.py /tmp/res --md tables.md --tsv fields.tsv
+rsync -a --delete --exclude .git --exclude docs --exclude CHANGELOG.md ~/wt-run-p5/ <build-host>:forever-build/p5-work/wt/
+ssh <build-host> 'cd ~/forever-build/p5-work && wt/forever/tools/facts_rfc.sh wt ragefire_chasm res 3000'   # about 2 min
+rsync -a <build-host>:forever-build/p5-work/res/ /tmp/res/ && python3 forever/tools/facts_rfc_report.py /tmp/res --md tables.md --tsv fields.tsv
 ```
 Another plan: change the plan name (the SQL files are `facts_rfc_rows.py`'s defaults or its arguments).
 

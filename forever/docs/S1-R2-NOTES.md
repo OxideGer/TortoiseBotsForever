@@ -1,6 +1,6 @@
 # S1-R2 (chat commands in): `PlayerScript::OnChat` -> an inbox -> `PlayerbotAI::HandleCommand`
 
-Round S1-R2 of `~/TortoiseBots-audit/FOREVER-SMALL-SLICES-SPEC.md` (section 3), on top of `slice/s1r1` (chat links, reviewed and fixed).
+Round S1-R2 of `FOREVER-SMALL-SLICES-SPEC.md` (section 3), on top of `slice/s1r1` (chat links, reviewed and fixed).
 Worktree `~/wt-s1r2`, branch `slice/s1r2`; gates on core d02645dd21. Zero core changes.
 
 ## 1. The way a line reaches a bot
@@ -205,17 +205,17 @@ this one are the same 299 files clean.
 ### Builds (through the slot-7 lock, core d02645dd21; the fix round)
 
 * ON, full link:
-  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 7 tortoisebots -DTORTOISEBOTS_SLICE1=ON"`
+  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh <build-host> "~/forever-build/slot-sync-build.sh 7 tortoisebots -DTORTOISEBOTS_SLICE1=ON"`
   -> `combined build: slot 7 key core-9b88bd2d6584-opt-85c8cb4e`, `build token 1 of 3 (slot 7)`, `module sync: 403 changed/new/deleted files`,
   `CMAKE_RC=0`, `MAKE_RC=0`, `TOTAL_SECONDS=108`.
 * OFF, full link:
-  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 7 tortoisebots"` ->
+  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh <build-host> "~/forever-build/slot-sync-build.sh 7 tortoisebots"` ->
   `combined build: slot 7 key core-9b88bd2d6584-opt-78bf025f`, `build token 2 of 3 (slot 7)`, `module sync: 403 changed/new/deleted files`,
   `CMAKE_RC=0`, `MAKE_RC=0`, `TOTAL_SECONDS=27`.
 
 ### Turtle build (the module's other core, fix round)
 
-* `vm-build ~/wt-s1r2 --wait` -> `worktree /home/perzi/wt-s1r2 sha=f25615ef1-dirty dirty-entries=13 files=4087`,
+* `vm-build ~/wt-s1r2 --wait` -> `worktree $HOME/wt-s1r2 sha=f25615ef1-dirty dirty-entries=13 files=4087`,
   `module files changed/added/removed: 82`, `COMPILE_SECONDS=2343 CMAKE_RC=0 MAKE_RC=0`, `TOTAL_SECONDS=2348 (compile 2343)  module-tree-hash=0adf67e74139e3f9`,
   `QUEUE_RC=0 QUEUE_RUN_SECONDS=2348`, `job 1-1795241256000042007-260049 rc=0 slot=0`. The Turtle core it built is
   `core-e836b85b8d5c-s0` (the runner's default), so the known `ai/cmangos-compat-unported.h` `ExtractKeyFromLink` break of PR #99 did not
@@ -224,14 +224,14 @@ this one are the same 299 files clean.
 ### Builds of the first round (through the slot-8 lock, core d02645dd21)
 
 * ON, full link:
-  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 8 worldserver -DTORTOISEBOTS_SLICE1=ON"`
+  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh <build-host> "~/forever-build/slot-sync-build.sh 8 worldserver -DTORTOISEBOTS_SLICE1=ON"`
   -> `combined build: slot 8 key core-9b88bd2d6584-opt-85c8cb4e`, `build token 1 of 3 (slot 8)`, `module sync: 347 changed/new/deleted files`,
   `CMAKE_RC=0`, `MAKE_RC=0`, `TOTAL_SECONDS=56`. The first attempts failed and the errors were this round's: `TbChatCmd.cpp` read `Player`
   without `Player.h`; `TbChatIn.cpp` pulled `TbCompat_Unit.h` without the prelude it is written against; `TbScripts.cpp` missed
   `host/chat/TbChatIn.h`; then the link found `TellLosAction`'s three stand-ins in `SliceLinkStubs.cpp` (the real file is compiled now, the
   stand-ins are gone).
 * OFF, full link:
-  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 8 worldserver"` ->
+  `tar -C ~/wt-s1r2 --exclude=.git -cf - . | ssh <build-host> "~/forever-build/slot-sync-build.sh 8 worldserver"` ->
   `combined build: slot 8 key core-9b88bd2d6584-opt-78bf025f`, `build token 1 of 3 (slot 8)`, `module sync: 1 changed/new/deleted files`,
   `CMAKE_RC=0`, `MAKE_RC=0`, `TOTAL_SECONDS=33`. (The module-target run before it, the brief's command, answered the same
   `CMAKE_RC=0` / `MAKE_RC=0`, `TOTAL_SECONDS=11`.) The first OFF attempt failed in `TbChatIn.cpp`: including the prelude pulled

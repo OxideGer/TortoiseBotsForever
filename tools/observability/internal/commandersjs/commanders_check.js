@@ -505,9 +505,9 @@ assert.ok(/stalled/.test(C.whyWaiting(waitBind(121), 1000)), "stalled at 121 s")
 assert.ok(/stuck/.test(C.whyWaiting(waitBind(301), 1000)), "stuck at 301 s");
 assert.strictEqual(C.whyWaiting(party(), 1000), "", "no run: nothing to wait on");
 // the raid layout (F5): main tank, off-tanks, tank healer pairs and raid healers from the module's TBM:RAID_LAYOUT
-assert.strictEqual(C.layoutText({ layout: { mt: "Ragemeister", ot: ["Irelanthe", "Brun"], th: [{ h: "Sera", t: "Ragemeister" }], rh: ["Prayer"] } }),
-  "MT Ragemeister · OTs Irelanthe, Brun · tank healers Sera -> Ragemeister · raid healers Prayer");
-assert.strictEqual(C.layoutText({ layout: { mt: "Ragemeister", ot: [], th: [], rh: [] } }), "MT Ragemeister", "the parts it has");
+assert.strictEqual(C.layoutText({ layout: { mt: "Brandr", ot: ["Irelanthe", "Brun"], th: [{ h: "Sera", t: "Brandr" }], rh: ["Prayer"] } }),
+  "MT Brandr · OTs Irelanthe, Brun · tank healers Sera -> Brandr · raid healers Prayer");
+assert.strictEqual(C.layoutText({ layout: { mt: "Brandr", ot: [], th: [], rh: [] } }), "MT Brandr", "the parts it has");
 assert.strictEqual(C.layoutText(party()), null, "no layout reported: no row");
 assert.strictEqual(C.layoutText({ layout: { mt: "", ot: [], th: [], rh: [] } }), null, "an empty layout says nothing");
 // ---- threat lines: a victim that is not a tank (the raid layout's MT and OTs count as tanks)
@@ -524,16 +524,16 @@ assert.strictEqual(C.layoutText({ layout: { mt: "", ot: [], th: [], rh: [] } }),
     { id: "701", name: "Ireni", role: "dps" },
     { id: "702", name: "Shieldy", role: "tank" },
     { id: "703", name: "Mage", role: "dps" },
-    { id: "704", name: "Ragemeister", role: "dps" },
+    { id: "704", name: "Brandr", role: "dps" },
   ];
-  const tl = C.threatLines(tmobs, tb, { mt: "Ragemeister", ot: ["Ireni"] });
+  const tl = C.threatLines(tmobs, tb, { mt: "Brandr", ot: ["Ireni"] });
   assert.deepStrictEqual(tl.map((l) => [l.mob.id, l.bot.name, l.nonTank]), [
-    ["21", "Heals", true], ["22", "Ireni", false], ["23", "Shieldy", false], ["24", "Mage", true], ["25", "Ragemeister", false],
+    ["21", "Heals", true], ["22", "Ireni", false], ["23", "Shieldy", false], ["24", "Mage", true], ["25", "Brandr", false],
   ], "a healer or a damage dealer off the tanks; the layout's MT and an OT count as tanks");
   assert.deepStrictEqual(C.threatLines(tmobs, tb).map((l) => l.nonTank), [true, true, false, true, true], "no layout: the role alone");
-  assert.deepStrictEqual(C.threatLines(tmobs, tb, { mt: "Ragemeister" }).map((l) => l.nonTank), [true, true, false, true, false],
+  assert.deepStrictEqual(C.threatLines(tmobs, tb, { mt: "Brandr" }).map((l) => l.nonTank), [true, true, false, true, false],
     "a layout without an OT list");
-  assert.deepStrictEqual(C.threatLines([{ id: "1", x: 0, y: 0, reaction: "h", victim: "999" }], tb, { mt: "Ragemeister", ot: ["Ireni"] }), [],
+  assert.deepStrictEqual(C.threatLines([{ id: "1", x: 0, y: 0, reaction: "h", victim: "999" }], tb, { mt: "Brandr", ot: ["Ireni"] }), [],
     "a victim that is not a listed bot");
 }
 // ---- the boss overlay (fight debugger phase 2): where a boss looks, the area of its spell and the cast clock

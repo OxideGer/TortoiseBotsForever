@@ -8,6 +8,8 @@
 
 #include "GenericActions.h"
 #include "EmoteAction.h"
+#include "SayAction.h"
+#include "SuggestAction.h"
 #include "AddLootAction.h"
 #include "LootAction.h"
 #include "AddLootAction.h"
@@ -16,6 +18,7 @@
 #include "FollowActions.h"
 #include "ChangeStrategyAction.h"
 #include "ChooseTargetActions.h"
+#include "ResistGearActions.h"
 #include "PositionAction.h"
 #include "AttackAction.h"
 #include "CheckMailAction.h"
@@ -35,6 +38,7 @@
 #include "ServiceNearbyNpcAction.h"
 #include "OutfitAction.h"
 #include "RandomBotUpdateAction.h"
+#include "RaidConsumableAction.h"
 #include "RemoveAuraAction.h"
 #include "RpgAction.h"
 #include "RpgCampAction.h"
@@ -199,6 +203,9 @@ namespace ai
             creators["end pull"] = [](PlayerbotAI* ai) { return new EndPullAction(ai); };
             creators["release pull hold"] = [](PlayerbotAI* ai) { return new ReleasePullHoldAction(ai); };
             creators["emote"] = [](PlayerbotAI* ai) { return new EmoteAction(ai); };
+            creators["say"] = [](PlayerbotAI* ai) { return new SayAction(ai); };
+            creators["suggest what to do"] = [](PlayerbotAI* ai) { return new SuggestWhatToDoAction(ai); };
+            creators["suggest trade"] = [](PlayerbotAI* ai) { return new SuggestTradeAction(ai); };
             creators["talk"] = [](PlayerbotAI* ai) { return new TalkAction(ai); };
             creators["mount anim"] = [](PlayerbotAI* ai) { return new MountAnimAction(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnAction(ai); };
@@ -234,6 +241,8 @@ namespace ai
             creators["auto talents"] = [](PlayerbotAI* ai) { return new AutoSetTalentsAction(ai); };
 			creators["auto learn spell"] = [](PlayerbotAI* ai) { return new AutoLearnSpellAction(ai); };
             creators["pool gear top up"] = [](PlayerbotAI* ai) { return new PoolGearTopUpAction(ai); };
+            creators["resist gear on"] = [](PlayerbotAI* ai) { return new ResistGearOnAction(ai); };
+            creators["resist gear off"] = [](PlayerbotAI* ai) { return new ResistGearOffAction(ai); };
             creators["pool money top up"] = [](PlayerbotAI* ai) { return new PoolMoneyTopUpAction(ai); };
             creators["auto share quest"] = [](PlayerbotAI* ai) { return new AutoShareQuestAction(ai); };
             creators["xp gain"] = [](PlayerbotAI* ai) { return new XpGainAction(ai); };
@@ -297,6 +306,7 @@ namespace ai
             creators["boss protection potion"] = [](PlayerbotAI* ai) { return new UseBossProtectionPotionAction(ai); };
             creators["free action potion"] = [](PlayerbotAI* ai) { return new UseFreeActionPotionAction(ai); };
             creators["use consumable"] = [](PlayerbotAI* ai) { return new UseConsumableAction(ai); };
+            creators["raid consumable"] = [](PlayerbotAI* ai) { return new RaidConsumableAction(ai); };
             creators["anti-venom"] = [](PlayerbotAI* ai) { return new UseAntiVenomAction(ai); };
 
             // BG Tactics
@@ -321,6 +331,7 @@ namespace ai
             creators["rpg stay"] = [](PlayerbotAI* ai) { return new RpgStayAction(ai); };
             creators["rpg work"] = [](PlayerbotAI* ai) { return new RpgWorkAction(ai); };
             creators["rpg emote"] = [](PlayerbotAI* ai) { return new RpgEmoteAction(ai); };
+            creators["rpg ai chat"] = [](PlayerbotAI* ai) { return new RpgAIChatAction(ai); };
             creators["rpg cancel"] = [](PlayerbotAI* ai) { return new RpgCancelAction(ai); };
             creators["rpg taxi"] = [](PlayerbotAI* ai) { return new RpgTaxiAction(ai); };
             creators["rpg discover"] = [](PlayerbotAI* ai) { return new RpgDiscoverAction(ai); };
@@ -375,6 +386,10 @@ namespace ai
             creators["move to"] = [](PlayerbotAI* ai) { return new MoveToAction(ai); };
 
             // Dungeon Actions
+            creators["enable raid dungeon strategy"] = [](PlayerbotAI* ai) { return new RaidDungeonEnterStrategyAction(ai); };
+            creators["disable raid dungeon strategy"] = [](PlayerbotAI* ai) { return new RaidDungeonLeaveStrategyAction(ai); };
+            creators["enable raid boss fight strategy"] = [](PlayerbotAI* ai) { return new RaidBossFightEnableStrategyAction(ai); };
+            creators["disable raid boss fight strategy"] = [](PlayerbotAI* ai) { return new RaidBossFightDisableStrategyAction(ai); };
             creators["enable boss tactics strategy"] = [](PlayerbotAI* ai) { return new BossTacticsEnableStrategyAction(ai); };
             creators["disable boss tactics strategy"] = [](PlayerbotAI* ai) { return new BossTacticsDisableStrategyAction(ai); };
             creators["boss tactics interrupt"] = [](PlayerbotAI* ai) { return new BossTacticsInterruptAction(ai); };

@@ -56,6 +56,17 @@ public:
 
     bool IsHired(ObjectGuid botGuid) const;
     ObjectGuid GetMaster(ObjectGuid botGuid) const;
+
+    // The hire has ended although its character may still exist: every dismissal and every restart's ledger
+    // recovery writes the durable 'dismissed' mark and queues the deletion, and the deletion can be deferred or
+    // abandoned (a stuck session, an unreadable auction or guild query, a guild it leads). The ledger row outlives
+    // the hire, so this is the fact a saved binding reads; the character cache would still hold such a character.
+    bool HireEnded(ObjectGuid botGuid) const;
+
+    // The hire's end is queued (it was removed from its group, its group disbanded) but has not run yet. The drain
+    // re-reads the record, never the group, so a bind taken in this window would be followed by the deletion.
+    bool IsDismissalPending(ObjectGuid botGuid) const;
+
     // #1367: the hire's record is in state Bound (the hirer's own binding took it in). False for a
     // Transition or None record, and for a bot that is not hired.
     bool IsBoundByHirer(ObjectGuid botGuid) const;
@@ -183,6 +194,8 @@ private:
     // are dismissed, the most recently hired first, as `.bot remove` does.
     void DismissSurplusAfterBinding(ObjectGuid commanderGuid);
     void SweepGracePeriod(time_t now);
+    // Hourly field-kit top-up for live hires (the same host body a fresh hire is provisioned with).
+    void SweepRestock();
 
     // Durable hire ledger.
     bool LedgerRow(ObjectGuid botGuid, uint32_t& characterAccountId) const;
@@ -198,6 +211,10 @@ private:
 
     std::unordered_map<uint32_t, HiredRecord> m_hired;
     std::unordered_set<uint32_t> m_dismissing;
+    // Every hire whose end was recorded: filled by QueueDeletion (a dismissal, and the restart's recovery of the ledger
+    // rows) and kept, since a guid is never reused and the fact never changes. In memory only, so a saved binding's
+    // restore never queries the ledger per tick.
+    std::unordered_set<uint32_t> m_ended;
     std::vector<PendingDeletion> m_pendingDeletions;
     std::vector<PendingDismissal> m_pendingDismissals;
     bool m_ledgerRecovered = false;

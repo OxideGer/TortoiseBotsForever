@@ -2,6 +2,7 @@
 #include "playerbot/strategy/ItemVisitors.h"
 #include "playerbot/playerbot.h"
 #include "EquipAction.h"
+#include "ForceItemUsageStore.h"
 
 #include <set>
 
@@ -14,11 +15,17 @@
 #include "../../../runtime/policy/hire/ClaimedBotPolicy.h"
 #include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/BotGearService.h"
+#include "../../../runtime/PoolGearTopUpPolicy.h"
 #include "../../../../runtime/AltBotService.h"
 #include "../../../../runtime/AltBotPolicy.h"
+#include "../../../../runtime/GearEffectiveLevelPolicy.h"
 #include "../../../runtime/policy/hire/HireSourceGuardPolicy.h"
 #include "../../../runtime/policy/hire/HireGearPolicy.h"
-#include "playerbot/TbCompatW2.h"
+#include "host/TbCommandedEquipHost.h"
+#include "host/TbPoolBags.h"
+#include "host/TbItemTemplateHelpers.h"
+#include "host/TbPoolGearHost.h"
+#include "host/TbGuidKey.h"
 
 using namespace ai;
 
@@ -26,47 +33,30 @@ namespace
 {
 bool IsItemCurrentlyEquipped(Player* bot, Item* item)
 {
-    if (!bot || !item || !GetItemProtoCompat(item))
+    ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+    if (!bot || !proto)
         return false;
-    if (GetItemProtoCompat(item)->InventoryType == INVTYPE_AMMO)
-        return PlayerAmmoIdCompat(bot) == GetItemProtoCompat(item)->ItemId;
-    if (GetItemProtoCompat(item)->Class == ITEM_CLASS_CONTAINER || GetItemProtoCompat(item)->Class == ITEM_CLASS_QUIVER)
+    if (proto->GetInventoryType() == INVTYPE_AMMO)
+        return 0u == proto->GetId();
+    if (proto->GetClass() == ITEM_CLASS_CONTAINER || proto->GetClass() == ITEM_CLASS_QUIVER)
         return item->GetBagSlot() == INVENTORY_SLOT_BAG_0 &&
             item->GetSlot() >= INVENTORY_SLOT_BAG_START && item->GetSlot() < INVENTORY_SLOT_BAG_END;
     return item->GetBagSlot() == INVENTORY_SLOT_BAG_0 && item->GetSlot() < INVENTORY_SLOT_ITEM_START;
-}
-
-bool SetForceItemUsageIfChanged(PlayerbotAI* ai, Item* item, ForceItemUsage usage, bool onlyIfNone)
-{
-    if (!ai || !item || !GetItemProtoCompat(item))
-        return false;
-    AiObjectContext* context = ai->GetAiObjectContext();
-    if (!context)
-        return false;
-    uint32 const itemId = GetItemProtoCompat(item)->ItemId;
-    ForceItemUsage const current = AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", itemId, ForceItemUsage::FORCE_USAGE_NONE);
-    if (onlyIfNone && current != ForceItemUsage::FORCE_USAGE_NONE)
-        return false;
-    if (current == usage)
-        return false;
-    SET_AI_VALUE2(ForceItemUsage, "force item usage", itemId, usage);
-    RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(item).GetQualifier());
-    return true;
 }
 }
 
 bool EquipAction::PinPlayerEquippedItemIfClaimed(PlayerbotAI* ai, Player* requester, Item* item)
 {
-    if (!ai || !requester || !item || !GetItemProtoCompat(item))
+    if (!ai || !requester || !item || !item->GetTemplate())
         return false;
     Player* bot = ai->GetBot();
     if (!bot || !IsItemCurrentlyEquipped(bot, item))
         return false;
-    bool const isClaimed = TortoiseBots::ClaimLifecycle::Instance().IsClaimed(bot->GetGUIDLow());
+    bool const isClaimed = TortoiseBots::ClaimLifecycle::Instance().IsClaimed(bot->GetGUID().GetCounter());
     bool const isOwnedOrHired = !sRandomBotFacade.IsRandomBot(bot) ||
-        TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid());
+        TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
     bool const isOwner = (requester == ai->GetMaster()) ||
-        TortoiseBots::ClaimLifecycle::Instance().IsClaimedByPlayer(bot->GetGUIDLow(), requester->GetGUIDLow());
+        TortoiseBots::ClaimLifecycle::Instance().MayControl(bot->GetGUID().GetCounter(), requester);
     if (!TortoiseBots::ShouldPinPlayerEquippedItem(isClaimed, isOwner, isOwnedOrHired))
         return false;
     if (!SetForceItemUsageIfChanged(ai, item, ForceItemUsage::FORCE_USAGE_EQUIP, false))
@@ -105,12 +95,12 @@ bool EquipAction::Execute(Event& event)
         std::list<Item*> found = ai->InventoryParseItems(text, IterateItemsMask::ITERATE_ITEMS_IN_BAGS);
 
         //Sort items on itemLevel descending.
-        found.sort([](Item* i, Item* j) {return GetItemProtoCompat(i)->ItemLevel > GetItemProtoCompat(j)->ItemLevel; });
+        found.sort([](Item* i, Item* j) {return i->GetTemplate()->GetBaseItemLevel() > j->GetTemplate()->GetBaseItemLevel(); });
 
         std::vector< uint16> dests;
         for (auto& item : found)
         {
-            uint32 itemId = GetItemProtoCompat(item)->ItemId;
+            uint32 itemId = item->GetEntry();
             if (std::find(ids.begin(), ids.end(), itemId) != ids.end())
             {
                 continue;
@@ -157,7 +147,7 @@ void EquipAction::ListItems(Player* requester)
         {
             if (pItem)
             {
-                items[GetItemProtoCompat(pItem)->ItemId] += pItem->GetCount();
+                items[pItem->GetEntry()] += pItem->GetCount();
             }
         }
     }
@@ -226,8 +216,8 @@ uint8 EquipAction::GetSmallestBagSlot(Player* bot, uint32 newClass, uint32 newSu
     for (uint8 bag = INVENTORY_SLOT_BAG_START; bag < INVENTORY_SLOT_BAG_END && !haveSoulBag; ++bag)
     {
         Item* equipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bag);
-        ItemPrototype const* proto = equipped ? GetItemProtoCompat(equipped) : nullptr;
-        if (proto && proto->Class == ITEM_CLASS_CONTAINER && proto->SubClass == ITEM_SUBCLASS_SOUL_CONTAINER)
+        ItemTemplate const* proto = equipped ? equipped->GetTemplate() : nullptr;
+        if (proto && proto->GetClass() == ITEM_CLASS_CONTAINER && proto->GetSubClass() == ITEM_SUBCLASS_SOUL_CONTAINER)
             haveSoulBag = true;
     }
     int8 curBag = 0;
@@ -238,12 +228,12 @@ uint8 EquipAction::GetSmallestBagSlot(Player* bot, uint32 newClass, uint32 newSu
         const Bag* const pBag = (Bag*)bagItem;
         if (pBag)
         {
-            ItemPrototype const* oldProto = bagItem ? GetItemProtoCompat(bagItem) : nullptr;
-            bool const oldIsQuiver = oldProto && oldProto->Class == ITEM_CLASS_QUIVER;
-            bool const oldIsSoulBag = oldProto && oldProto->Class == ITEM_CLASS_CONTAINER &&
-                oldProto->SubClass == ITEM_SUBCLASS_SOUL_CONTAINER;
-            bool const oldIsPlainBag = oldProto && oldProto->Class == ITEM_CLASS_CONTAINER &&
-                oldProto->SubClass == ITEM_SUBCLASS_CONTAINER;
+            ItemTemplate const* oldProto = bagItem ? bagItem->GetTemplate() : nullptr;
+            bool const oldIsQuiver = oldProto && oldProto->GetClass() == ITEM_CLASS_QUIVER;
+            bool const oldIsSoulBag = oldProto && oldProto->GetClass() == ITEM_CLASS_CONTAINER &&
+                oldProto->GetSubClass() == ITEM_SUBCLASS_SOUL_CONTAINER;
+            bool const oldIsPlainBag = oldProto && oldProto->GetClass() == ITEM_CLASS_CONTAINER &&
+                oldProto->GetSubClass() == ITEM_SUBCLASS_CONTAINER;
             // A quiver may only target a quiver slot: with no quiver
             // equipped it must find a free slot elsewhere (caller checks
             // empty slots first). Never a plain-bag slot.
@@ -276,7 +266,7 @@ uint8 EquipAction::GetSmallestBagSlot(Player* bot, uint32 newClass, uint32 newSu
                 for (uint8 other = INVENTORY_SLOT_BAG_START; other < INVENTORY_SLOT_BAG_END; ++other)
                 {
                     Item* otherItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, other);
-                    if (otherItem && GetItemProtoCompat(otherItem) && GetItemProtoCompat(otherItem)->Class == ITEM_CLASS_QUIVER)
+                    if (otherItem && otherItem->GetTemplate() && otherItem->GetTemplate()->GetClass() == ITEM_CLASS_QUIVER)
                     {
                         haveQuiver = true;
                         break;
@@ -295,12 +285,13 @@ uint8 EquipAction::GetSmallestBagSlot(Player* bot, uint32 newClass, uint32 newSu
 void EquipAction::EquipItemToSlot(Player* requester, Item* item, uint8 targetSlot)
 {
     // The explicit-slot sibling of EquipItem(): same rule, the item must be one the core can equip.
-    if (!IsItemProtoUsableCompat(GetItemProtoCompat(item)))
+    ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+    if (!tbhost::IsItemTemplateUsable(proto))
         return;
 
     uint8 bagIndex = item->GetBagSlot();
     uint8 slot = item->GetSlot();
-    uint32 itemId = GetItemProtoCompat(item)->ItemId;
+    uint32 itemId = proto->GetId();
 
     uint16 dest;
     InventoryResult msg = bot->CanEquipItem(targetSlot, dest, item, true);
@@ -319,7 +310,7 @@ void EquipAction::EquipItemToSlot(Player* requester, Item* item, uint8 targetSlo
 
     Item* oldItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, targetSlot);
     Item* oldOffhand = nullptr;
-    if (destSlot == EQUIPMENT_SLOT_MAINHAND && GetItemProtoCompat(item)->InventoryType == INVTYPE_2HWEAPON)
+    if (destSlot == EQUIPMENT_SLOT_MAINHAND && proto->GetInventoryType() == INVTYPE_2HWEAPON)
         oldOffhand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
 
     uint16 src = ((bagIndex << 8) | slot);
@@ -334,7 +325,7 @@ void EquipAction::EquipItemToSlot(Player* requester, Item* item, uint8 targetSlo
     if (oldOffhand)
         RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(oldOffhand).GetQualifier());
 
-    sPlayerbotAIConfig.logEvent(ai, "EquipAction", GetItemProtoCompat(item)->Name1, std::to_string(GetItemProtoCompat(item)->ItemId));
+    sPlayerbotAIConfig.logEvent(ai, "EquipAction", proto->GetDefaultLocaleName(), std::to_string(itemId));
 
     std::map<std::string, std::string> args;
     args["%item"] = chat->formatItem(item);
@@ -345,18 +336,18 @@ void EquipAction::EquipItem(PlayerbotAI* ai, Player* requester, Item* item, bool
     Player* bot = ai->GetBot();
     // Never equip order stock: the order item and its reagent tree stay in
     // the bags until the order (or its branch) finishes.
-    if (bot && bot->GetGuildId() && GuildOrderConsumesItem(bot, item ? GetItemProtoCompat(item)->ItemId : 0))
+    if (bot && bot->GetGuildId() && GuildOrderConsumesItem(bot, item ? item->GetEntry() : 0))
         return;
-    // The last gate before the core's equip: an item whose mirror could not be filled has fields the core will abort on
+    // The last gate before the core's equip: an item whose template is incomplete has fields the core will abort on
     // (Player::_ApplyWeaponDamage on a weapon without a damage row). It stays in the bags.
-    if (!IsItemProtoUsableCompat(GetItemProtoCompat(item)))
+    ItemTemplate const* newProto = item ? item->GetTemplate() : nullptr;
+    if (!tbhost::IsItemTemplateUsable(newProto))
         return;
     AiObjectContext* context = ai->GetAiObjectContext();
 
     uint8 bagIndex = item->GetBagSlot();
     uint8 slot = item->GetSlot();
-    uint32 itemId = GetItemProtoCompat(item)->ItemId;
-    ItemPrototype const* newProto = GetItemProtoCompat(item);
+    uint32 itemId = newProto->GetId();
 
     uint16 dest;
     InventoryResult result = bot->CanEquipItem(NULL_SLOT, dest, item, !item->IsBag());
@@ -367,21 +358,21 @@ void EquipAction::EquipItem(PlayerbotAI* ai, Player* requester, Item* item, bool
     {
         oldItem = bot->GetItemByPos(dest);
 
-        if (oldItem && oldItem->GetSlot() == EQUIPMENT_SLOT_MAINHAND && GetItemProtoCompat(item)->InventoryType == INVTYPE_2HWEAPON)
+        if (oldItem && oldItem->GetSlot() == EQUIPMENT_SLOT_MAINHAND && newProto->GetInventoryType() == INVTYPE_2HWEAPON)
             oldOffhand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
     }
 
-    if (GetItemProtoCompat(item)->InventoryType == INVTYPE_AMMO)
+    if (newProto->GetInventoryType() == INVTYPE_AMMO)
     {
         bot->SetAmmo(itemId);
     }
     else
     {
         bool equipedBag = false;
-        bool isBag = GetItemProtoCompat(item)->Class == ITEM_CLASS_CONTAINER || GetItemProtoCompat(item)->Class == ITEM_CLASS_QUIVER;
+        bool isBag = newProto->GetClass() == ITEM_CLASS_CONTAINER || newProto->GetClass() == ITEM_CLASS_QUIVER;
         if (isBag)
         {
-            uint8 newBagSlot = GetSmallestBagSlot(bot, GetItemProtoCompat(item)->Class, GetItemProtoCompat(item)->SubClass);
+            uint8 newBagSlot = GetSmallestBagSlot(bot, newProto->GetClass(), newProto->GetSubClass());
 
             // Only replace the smallest equipped bag when it is empty. The
             // core rejects moving a non-empty bag from a specific slot, and
@@ -429,8 +420,8 @@ void EquipAction::EquipItem(PlayerbotAI* ai, Player* requester, Item* item, bool
                         ItemPosCountVec back;
                         if (bot->CanStoreItem(oldBagBag->GetSlot(), i, back, content, false) == EQUIP_ERR_OK)
                             bot->StoreItem(back, content, true);
-                        if (GetItemProtoCompat(oldBagBag) && GetItemProtoCompat(oldBagBag)->Class == ITEM_CLASS_QUIVER &&
-                            GetItemProtoCompat(content) && GetItemProtoCompat(content)->Class == ITEM_CLASS_PROJECTILE)
+                        if (oldBagBag->GetTemplate() && oldBagBag->GetTemplate()->GetClass() == ITEM_CLASS_QUIVER &&
+                            content->GetTemplate() && content->GetTemplate()->GetClass() == ITEM_CLASS_PROJECTILE)
                         {
                             bot->DestroyItem(oldBagBag->GetSlot(), i, true);
                             continue;
@@ -444,7 +435,7 @@ void EquipAction::EquipItem(PlayerbotAI* ai, Player* requester, Item* item, bool
                     // No room for the ammo/shards, or a quiver with no free
                     // slot (GetSmallestBagSlot returned 0): fail loudly so
                     // the owner sees it once per attempt, not silently.
-                    bot->SendEquipError(EQUIP_ERR_INVENTORY_FULL, item, nullptr);
+                    bot->SendEquipError(EQUIP_ERR_INV_FULL, item, nullptr);
                     RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(item).GetQualifier());
                     if (oldItem)
                         RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(oldItem).GetQualifier());
@@ -475,22 +466,22 @@ void EquipAction::EquipItem(PlayerbotAI* ai, Player* requester, Item* item, bool
             }
             else
             {
-                bot->SendEquipError(EQUIP_ERR_INVENTORY_FULL, item, nullptr);
+                bot->SendEquipError(EQUIP_ERR_INV_FULL, item, nullptr);
             }
         }
 
         if (!equipedBag && !isBag)
         {
-            AutoEquipCompat(bot, bagIndex, slot);
+            tbhost::equip::AutoEquip(bot, bagIndex, slot);
         }
 
         // A hunter swapping bow<->gun keeps the stale ammo id: after the
         // equip completes, re-equip matching ammo from bags (Issue #219).
-        if (newProto && (newProto->Class == ITEM_CLASS_WEAPON) &&
+        if (newProto && (newProto->GetClass() == ITEM_CLASS_WEAPON) &&
             (bot->GetClass() == CLASS_HUNTER || bot->GetClass() == CLASS_ROGUE || bot->GetClass() == CLASS_WARRIOR))
         {
             Item* ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
-            if (ranged && GetItemProtoCompat(ranged) && GetItemProtoCompat(ranged)->ItemId == itemId)
+            if (ranged && ranged->GetEntry() == itemId)
                 ai->DoSpecificAction("equip ammo", Event(), true);
         }
     }
@@ -502,7 +493,7 @@ void EquipAction::EquipItem(PlayerbotAI* ai, Player* requester, Item* item, bool
     if (oldOffhand)
         RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(oldOffhand).GetQualifier());
 
-    sPlayerbotAIConfig.logEvent(ai, "EquipAction", GetItemProtoCompat(item)->Name1, std::to_string(GetItemProtoCompat(item)->ItemId));
+    sPlayerbotAIConfig.logEvent(ai, "EquipAction", newProto->GetDefaultLocaleName(), std::to_string(itemId));
 
     if (!silent)
     {
@@ -514,19 +505,26 @@ void EquipAction::EquipItem(PlayerbotAI* ai, Player* requester, Item* item, bool
 
 bool EquipUpgradesAction::Execute(Event& event)
 {
-    if (!MayAutoEquipUpgradesCompat(bot))
+    // The bag slots are independent of the gear audit's gates: a pool bot and
+    // a hired companion keep four bags, a matching hunter ammo bag and the
+    // level's tier, even when their gear is fixed by a resist hold or a hire
+    // tier. Out of combat only, like every other equipment change here.
+    if (!sServerFacade.IsInCombat(bot))
+        TortoiseBots::poolbags::Sync(bot, "audit");
+
+    if (!tbhost::equip::MayAutoEquipUpgrades(bot))
         return false;
 
     if (!sPlayerbotAIConfig.autoEquipUpgradeLoot && !sRandomBotFacade.IsRandomBot(bot))
         return false;
 
-    bool const isClaimed = TortoiseBots::ClaimLifecycle::Instance().IsClaimed(bot->GetGUIDLow());
+    bool const isClaimed = TortoiseBots::ClaimLifecycle::Instance().IsClaimed(bot->GetGUID().GetCounter());
     if (!TortoiseBots::MayClaimedBotSelfEquip(bot->GetLevel(), isClaimed, sPlayerbotAIConfig.claimedBotSelfEquip))
         return false;
     // Issue #490: level-60 hires at tier >= 1 wear a static set; loot
     // auto-equip must not replace it (player-equipped and traded items via
     // EquipAction still apply: those are explicit orders, not automation).
-    if (TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) &&
+    if (TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()) &&
         TortoiseBots::HireGearTierEligible(bot->GetLevel(),
             sPlayerbotAIConfig.hireGearTiersEnabled,
             TortoiseBots::EffectiveHireGearTier(
@@ -550,7 +548,7 @@ bool EquipUpgradesAction::Execute(Event& event)
         uint32 status;
         p >> status;
 
-        if (status != TRADE_STATUS_TRADE_ACCEPT)
+        if (status != TRADE_STATUS_ACCEPTED)
         {
             return false;
         }
@@ -565,7 +563,7 @@ bool EquipUpgradesAction::Execute(Event& event)
 
             ObjectGuid guid;
             data >> guid;
-            if (guid != bot->getObjectGuid())
+            if (guid != bot->GetGUID())
             {
                 return false;
             }
@@ -588,11 +586,11 @@ bool EquipUpgradesAction::Execute(Event& event)
             // data >> invCount; // [-ZERO] count of items in inventory
 
             ItemQualifier itemQualifier(itemId, (int32)itemRandomPropertyId);
-            const ItemPrototype* itemProto = itemQualifier.GetProto();
-            if (itemProto && (itemProto->Class == ItemClass::ITEM_CLASS_WEAPON ||
-                              itemProto->Class == ItemClass::ITEM_CLASS_ARMOR ||
-                              itemProto->Class == ItemClass::ITEM_CLASS_CONTAINER ||
-                              itemProto->Class == ItemClass::ITEM_CLASS_QUIVER))
+            const ItemTemplate* itemProto = itemQualifier.GetTemplate();
+            if (itemProto && (itemProto->GetClass() == ItemClass::ITEM_CLASS_WEAPON ||
+                              itemProto->GetClass() == ItemClass::ITEM_CLASS_ARMOR ||
+                              itemProto->GetClass() == ItemClass::ITEM_CLASS_CONTAINER ||
+                              itemProto->GetClass() == ItemClass::ITEM_CLASS_QUIVER))
             {
                 valid = true;
             }
@@ -629,33 +627,44 @@ bool EquipUpgradesAction::Execute(Event& event)
     // weapons.
     PlayerbotAI* sortAi = ai;
     AiObjectContext* sortContext = sortAi->GetAiObjectContext();
-    items.sort([sortContext, plr = bot](Item* i, Item* j) {
+    items.sort([sortContext, sortAi, plr = bot](Item* i, Item* j) {
         ItemUsage iUsage = sortContext->GetValue<ItemUsage>("item usage", ItemQualifier(i).GetQualifier())->Get();
         ItemUsage jUsage = sortContext->GetValue<ItemUsage>("item usage", ItemQualifier(j).GetQualifier())->Get();
         if (iUsage != jUsage)
             return iUsage < jUsage;
 
-        uint32 iWeight = sRandomItemMgr.ItemStatWeight(plr, i);
-        uint32 jWeight = sRandomItemMgr.ItemStatWeight(plr, j);
+        uint32 iWeight = sRandomItemMgr.ItemStatWeight(plr, i, sortAi);
+        uint32 jWeight = sRandomItemMgr.ItemStatWeight(plr, j, sortAi);
         if (iWeight != jWeight)
             return iWeight > jWeight;
 
-        bool iMain = GetItemProtoCompat(i)->InventoryType == INVTYPE_WEAPONMAINHAND;
-        bool jMain = GetItemProtoCompat(j)->InventoryType == INVTYPE_WEAPONMAINHAND;
+        bool iMain = i->GetTemplate()->GetInventoryType() == INVTYPE_WEAPONMAINHAND;
+        bool jMain = j->GetTemplate()->GetInventoryType() == INVTYPE_WEAPONMAINHAND;
 
         if (iMain != jMain)
             return iMain; // mainhand comes first
 
-        if (GetItemProtoCompat(i)->ItemLevel != GetItemProtoCompat(j)->ItemLevel)
-            return GetItemProtoCompat(i)->ItemLevel > GetItemProtoCompat(j)->ItemLevel;
+        if (i->GetTemplate()->GetBaseItemLevel() != j->GetTemplate()->GetBaseItemLevel())
+            return i->GetTemplate()->GetBaseItemLevel() > j->GetTemplate()->GetBaseItemLevel();
 
-        return GetItemProtoCompat(i)->ItemId < GetItemProtoCompat(j)->ItemId; });
+        return i->GetEntry() < j->GetEntry(); });
 
     bool didEquip = false;
     bool equippedBags = false;
     bool forceUsageChanged = false;
     std::set<uint8> filledSlots;
     std::set<uint32> ownerTradedIds = (event.getSource() == "trade status") ? ai->TakeOwnerTradedItemIds() : std::set<uint32>{};
+    // The same bots the pool gear top-up handles: pool bots with no live player
+    // master, never hired or guild-claimed. Forever rows often store
+    // RequiredLevel 0 even at high item levels, so the core says "can wear it"
+    // to a level-10 pool bot holding an item level 62 blue; treat the derived
+    // requirement as a real one for those bots only.
+    bool const gateOrganicByLevel = TortoiseBots::PoolGearTopUpEligible(
+        sPlayerbotAIConfig.autoEquipUpgradeRespectsRequiredLevel,
+        tbs_poolgear::IsPoolBot(bot),
+        tbs_poolgear::IsHired(bot),
+        TortoiseBots::ClaimLifecycle::Instance().IsClaimed(bot->GetGUID().GetCounter()),
+        ai->HasRealPlayerMaster());
 
     for (auto& item : items)
     {
@@ -680,8 +689,8 @@ bool EquipUpgradesAction::Execute(Event& event)
         // equip` / master trade still work. Pool bots keep the organic
         // behaviour (earned PvP is wearable).
         if (!TortoiseBots::MayHireAutoTakeSource(
-                sRandomItemMgr.GetSourceFlags(GetItemProtoCompat(item)->ItemId),
-                TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()),
+                sRandomItemMgr.GetSourceFlags(item->GetEntry()),
+                TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()),
                 sPlayerbotAIConfig.randomGearAllowPvP, sPlayerbotAIConfig.randomGearAllowReputation))
             continue;
 
@@ -689,10 +698,19 @@ bool EquipUpgradesAction::Execute(Event& event)
         // pass unequipped (never destroyed) anything above it, and the audit
         // must not put an above-cap piece back on. Explicit `.bot equip` /
         // master trade still apply: those are orders, not automation.
-        if (uint32_t cap = TortoiseBots::BotGearService::Instance().PinnedCap(bot->GetGUIDLow()))
-            if (GetItemProtoCompat(item) && GetItemProtoCompat(item)->ItemLevel > cap &&
-                (GetItemProtoCompat(item)->Class == ITEM_CLASS_WEAPON || GetItemProtoCompat(item)->Class == ITEM_CLASS_ARMOR))
+        ItemTemplate const* proto = item->GetTemplate();
+        if (uint32_t cap = TortoiseBots::BotGearService::Instance().PinnedCap(bot->GetGUID().GetCounter()))
+            if (proto && proto->GetBaseItemLevel() > cap &&
+                (proto->GetClass() == ITEM_CLASS_WEAPON || proto->GetClass() == ITEM_CLASS_ARMOR))
                 continue;
+
+        if (gateOrganicByLevel)
+        {
+            if (proto &&
+                (proto->GetClass() == ITEM_CLASS_WEAPON || proto->GetClass() == ITEM_CLASS_ARMOR) &&
+                TortoiseBots::GearEffectiveRequiredLevel(tbhost::GetItemRequiredLevel(proto), proto->GetBaseItemLevel()) > bot->GetLevel())
+                continue;
+        }
 
         // Bags and quivers never go through slot resolution below: core's
         // INVTYPE_BAG probe resolves to a single slot (the first free one, or
@@ -701,8 +719,7 @@ bool EquipUpgradesAction::Execute(Event& event)
         // for exactly the quiver upgrades the audit exists for. EquipItem
         // owns the bag path: GetSmallestBagSlot picks the slot to replace and
         // moves the old bag's contents (ammo, shards, items) out first.
-        ItemPrototype const* proto = GetItemProtoCompat(item);
-        if (proto->Class == ITEM_CLASS_CONTAINER || proto->Class == ITEM_CLASS_QUIVER)
+        if (proto->GetClass() == ITEM_CLASS_CONTAINER || proto->GetClass() == ITEM_CLASS_QUIVER)
         {
             EquipItem(ai, GetMaster(), item);
             equippedBags = true;
@@ -715,7 +732,7 @@ bool EquipUpgradesAction::Execute(Event& event)
         // equipping one item moves the slot the next candidate would land in
         // (a 2H weapon frees the off hand, the first of two rings takes the
         // other finger slot).
-        uint8 slot = ItemUsageValue::GetPreferredEquipSlot(bot, item, GetItemProtoCompat(item));
+        uint8 slot = ItemUsageValue::GetPreferredEquipSlot(bot, item, proto, ai);
         if (slot == NULL_SLOT || filledSlots.count(slot))
         {
             continue; // no eligible slot, or one item per target slot per run
@@ -735,18 +752,31 @@ bool EquipUpgradesAction::Execute(Event& event)
             continue;
         }
 
+        // Usage is keyed by item type and can borrow a healthy duplicate's
+        // durability. Only suppress the broken copy whose entry has a healthy
+        // duplicate: that copy's verdict is not about the instance in the bag.
+        // A non-duplicate broken upgrade (and a spec transition approved before
+        // the durability comparison) must still be allowed.
+        Item* const worn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (item->IsBroken() && worn)
+        {
+            Item* const healthiest = ItemUsageValue::CurrentItem(proto, bot);
+            if (healthiest && healthiest != item && !healthiest->IsBroken())
+                continue;
+        }
+
         // The displaced main hand for the cascade below: captured before the
         // equip moves it to the bags. Only a 1H upgrade on a dual-wielder
         // displaces a demotable hand (a 2H upgrade blocks the off hand).
         Item* displacedMH = nullptr;
-        if (slot == EQUIPMENT_SLOT_MAINHAND && proto->Class == ITEM_CLASS_WEAPON &&
-            proto->InventoryType != INVTYPE_2HWEAPON && bot->CanDualWield())
+        if (slot == EQUIPMENT_SLOT_MAINHAND && proto->GetClass() == ITEM_CLASS_WEAPON &&
+            proto->GetInventoryType() != INVTYPE_2HWEAPON && bot->CanDualWield())
             displacedMH = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
         // Issue #872: an autonomous alt auto-equips upgrades only if the old
         // piece fits in the bags (B14). Core SwapItem needs one free slot
         // once the worn piece leaves its slot; without it the audit stops
         // equipping and the bot keeps playing.
-        if (TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetObjectGuid()))
+        if (TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
         {
             Item* oldItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
             if (oldItem)
@@ -760,11 +790,11 @@ bool EquipUpgradesAction::Execute(Event& event)
         filledSlots.insert(slot);
         didEquip = true;
 
-        sLog.outDetail("Bot #%d <%s> auto equips item %d (%s)", bot->GetGUIDLow(), CStrCompat(bot->GetName()), GetItemProtoCompat(item)->ItemId, usage == ItemUsage::ITEM_USAGE_EQUIP ? "better than current" : "wrong item but empty slot");
+        sLog.outDetail("Bot #%llu <%s> auto equips item %d (%s)", (unsigned long long)bot->GetGUID().GetCounter(), (bot->GetName()).c_str(), item->GetEntry(), usage == ItemUsage::ITEM_USAGE_EQUIP ? "better than current" : "wrong item but empty slot");
         ai->TellDebug(ai->GetMaster(), "Equipping: " + chat->formatItem(item) + " - " + ItemUsageValue::ReasonForNeed(usage, item, 1, bot), "debug equip");
 
         Item* displacedPrimary = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-        Item* displacedSecondary = (slot == EQUIPMENT_SLOT_MAINHAND && proto->Class == ITEM_CLASS_WEAPON && proto->InventoryType == INVTYPE_2HWEAPON)
+        Item* displacedSecondary = (slot == EQUIPMENT_SLOT_MAINHAND && proto->GetClass() == ITEM_CLASS_WEAPON && proto->GetInventoryType() == INVTYPE_2HWEAPON)
             ? bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND)
             : nullptr;
 
@@ -783,7 +813,7 @@ bool EquipUpgradesAction::Execute(Event& event)
 
         if (bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot) == item)
         {
-            if (isClaimed && ownerTradedIds.count(proto->ItemId) &&
+            if (isClaimed && ownerTradedIds.count(proto->GetId()) &&
                 SetForceItemUsageIfChanged(ai, item, ForceItemUsage::FORCE_USAGE_EQUIP, false))
             {
                 forceUsageChanged = true;
@@ -812,21 +842,21 @@ bool EquipUpgradesAction::Execute(Event& event)
         // run so a later candidate cannot overwrite it on a stale usage.
         if (displacedMH && bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND) != displacedMH)
         {
-            ItemPrototype const* displacedProto = GetItemProtoCompat(displacedMH);
-            bool fitsOffHand = displacedProto->InventoryType == INVTYPE_WEAPON ||
-                displacedProto->InventoryType == INVTYPE_WEAPONOFFHAND;
+            ItemTemplate const* displacedProto = displacedMH->GetTemplate();
+            bool fitsOffHand = displacedProto->GetInventoryType() == INVTYPE_WEAPON ||
+                displacedProto->GetInventoryType() == INVTYPE_WEAPONOFFHAND;
             if (fitsOffHand)
             {
                 // Explicit keep orders win over automation: a displaced hand
                 // pinned to the bags stays there, and a pinned off hand is
                 // never bounced for it (normal path refuses both).
-                bool displacedKeepInBag = AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", displacedProto->ItemId, ForceItemUsage::FORCE_USAGE_NONE) == ForceItemUsage::FORCE_USAGE_BAG;
+                bool displacedKeepInBag = AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", displacedProto->GetId(), ForceItemUsage::FORCE_USAGE_NONE) == ForceItemUsage::FORCE_USAGE_BAG;
                 Item* curOH = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
-                bool curOHForced = curOH && AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", GetItemProtoCompat(curOH)->ItemId, ForceItemUsage::FORCE_USAGE_NONE) == ForceItemUsage::FORCE_USAGE_EQUIP;
+                bool curOHForced = curOH && AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", curOH->GetEntry(), ForceItemUsage::FORCE_USAGE_NONE) == ForceItemUsage::FORCE_USAGE_EQUIP;
                 // Broken-over-working never auto-equips elsewhere either: a
                 // broken displaced hand only fills an empty off hand.
-                bool displacedBroken = ItemDurabilityCompat(displacedMH) == 0 && ItemMaxDurabilityCompat(displacedMH) > 0;
-                bool curOHBroken = curOH && ItemDurabilityCompat(curOH) == 0 && ItemMaxDurabilityCompat(curOH) > 0;
+                bool displacedBroken = *(displacedMH)->m_itemData->Durability == 0 && *(displacedMH)->m_itemData->MaxDurability > 0;
+                bool curOHBroken = curOH && *(curOH)->m_itemData->Durability == 0 && *(curOH)->m_itemData->MaxDurability > 0;
                 if (displacedKeepInBag || curOHForced || (curOH && displacedBroken && !curOHBroken))
                 {
                     if (TortoiseBots::ShouldKeepDisplacedClaimedGear(isClaimed) &&
@@ -837,18 +867,18 @@ bool EquipUpgradesAction::Execute(Event& event)
                     continue;
                 }
 
-                uint32 specId = sRandomItemMgr.GetPlayerSpecId(bot);
+                uint32 specId = sRandomItemMgr.GetPlayerSpecId(bot, ai);
                 uint16 ohDest;
                 if (ai::DualWieldCascade(true,
                     sRandomItemMgr.ShouldEquipWeaponForSlot(bot, bot->GetClass(), specId, displacedProto, EQUIPMENT_SLOT_OFFHAND, true),
                     curOH == nullptr,
-                    sRandomItemMgr.ItemStatWeight(bot, displacedMH),
-                    curOH ? sRandomItemMgr.ItemStatWeight(bot, curOH) : 0) &&
+                    sRandomItemMgr.ItemStatWeight(bot, displacedMH, ai),
+                    curOH ? sRandomItemMgr.ItemStatWeight(bot, curOH, ai) : 0) &&
                     bot->CanEquipItem(EQUIPMENT_SLOT_OFFHAND, ohDest, displacedMH, true) == EQUIP_ERR_OK && (ohDest & 0xFF) == EQUIPMENT_SLOT_OFFHAND)
                 {
                     EquipItemToSlot(GetMaster(), displacedMH, EQUIPMENT_SLOT_OFFHAND);
                     filledSlots.insert(EQUIPMENT_SLOT_OFFHAND);
-                    sLog.outDetail("Bot #%d <%s> cascades old main hand %d to offhand", bot->GetGUIDLow(), CStrCompat(bot->GetName()), displacedProto->ItemId);
+                    sLog.outDetail("Bot #%llu <%s> cascades old main hand %d to offhand", (unsigned long long)bot->GetGUID().GetCounter(), (bot->GetName()).c_str(), displacedProto->GetId());
                     if (TortoiseBots::ShouldKeepDisplacedClaimedGear(isClaimed) && curOH &&
                         bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND) == displacedMH &&
                         SetForceItemUsageIfChanged(ai, curOH, ForceItemUsage::FORCE_USAGE_KEEP, true))
@@ -877,22 +907,26 @@ bool EquipUpgradesAction::Execute(Event& event)
         Item* mh = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
         Item* oh = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
 
-        if (mh && oh
-            && GetItemProtoCompat(mh)->Class == ITEM_CLASS_WEAPON
-            && GetItemProtoCompat(oh)->Class == ITEM_CLASS_WEAPON
-            && GetItemProtoCompat(mh)->InventoryType != INVTYPE_2HWEAPON
-            && GetItemProtoCompat(mh)->InventoryType != INVTYPE_WEAPONMAINHAND
-            && GetItemProtoCompat(oh)->InventoryType != INVTYPE_WEAPONOFFHAND
-            && AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", GetItemProtoCompat(mh)->ItemId, ForceItemUsage::FORCE_USAGE_NONE) != ForceItemUsage::FORCE_USAGE_EQUIP
-            && AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", GetItemProtoCompat(oh)->ItemId, ForceItemUsage::FORCE_USAGE_NONE) != ForceItemUsage::FORCE_USAGE_EQUIP)
+        ItemTemplate const* mhProto = mh ? mh->GetTemplate() : nullptr;
+        ItemTemplate const* ohProto = oh ? oh->GetTemplate() : nullptr;
+        if (mhProto && ohProto
+            && mhProto->GetClass() == ITEM_CLASS_WEAPON
+            && ohProto->GetClass() == ITEM_CLASS_WEAPON
+            && mhProto->GetInventoryType() != INVTYPE_2HWEAPON
+            && mhProto->GetInventoryType() != INVTYPE_WEAPONMAINHAND
+            && ohProto->GetInventoryType() != INVTYPE_WEAPONOFFHAND
+            && AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", mhProto->GetId(), ForceItemUsage::FORCE_USAGE_NONE) != ForceItemUsage::FORCE_USAGE_EQUIP
+            && AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", ohProto->GetId(), ForceItemUsage::FORCE_USAGE_NONE) != ForceItemUsage::FORCE_USAGE_EQUIP)
         {
-            uint32 specId = sRandomItemMgr.GetPlayerSpecId(bot);
+            uint32 specId = sRandomItemMgr.GetPlayerSpecId(bot, ai);
 
-            if (sRandomItemMgr.ShouldEquipWeaponForSlot(bot, bot->GetClass(), specId, GetItemProtoCompat(mh), EQUIPMENT_SLOT_MAINHAND, bot->CanDualWield())
-                && sRandomItemMgr.ShouldEquipWeaponForSlot(bot, bot->GetClass(), specId, GetItemProtoCompat(oh), EQUIPMENT_SLOT_OFFHAND, bot->CanDualWield()))
+            if (sRandomItemMgr.ShouldEquipWeaponForSlot(bot, bot->GetClass(), specId, mhProto, EQUIPMENT_SLOT_MAINHAND, bot->CanDualWield())
+                && sRandomItemMgr.ShouldEquipWeaponForSlot(bot, bot->GetClass(), specId, ohProto, EQUIPMENT_SLOT_OFFHAND, bot->CanDualWield()))
             {
-                float mhMaxDmg = GetItemProtoCompat(mh)->Damage[0].DamageMax;
-                float ohMaxDmg = GetItemProtoCompat(oh)->Damage[0].DamageMax;
+                float mhMinDmg = 0.0f, mhMaxDmg = 0.0f;
+                float ohMinDmg = 0.0f, ohMaxDmg = 0.0f;
+                tbhost::GetSafeItemDamage(mhProto, mhMinDmg, mhMaxDmg);
+                tbhost::GetSafeItemDamage(ohProto, ohMinDmg, ohMaxDmg);
 
                 if (ohMaxDmg > mhMaxDmg)
                 {
@@ -910,8 +944,8 @@ bool EquipUpgradesAction::Execute(Event& event)
                             RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(oh).GetQualifier());
                             RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(mh).GetQualifier());
 
-                            sLog.outDetail("Bot #%d <%s> swapped MH/OH weapons to put higher top-end damage (%.1f) in main hand",
-                                bot->GetGUIDLow(), CStrCompat(bot->GetName()), ohMaxDmg);
+                            sLog.outDetail("Bot #%llu <%s> swapped MH/OH weapons to put higher top-end damage (%.1f) in main hand",
+                                (unsigned long long)bot->GetGUID().GetCounter(), (bot->GetName()).c_str(), ohMaxDmg);
                         }
                     }
                 }
@@ -921,6 +955,27 @@ bool EquipUpgradesAction::Execute(Event& event)
 
     if (forceUsageChanged && !sPlayerbotAIConfig.bExplicitDbStoreSave)
         sPlayerbotDbStore.Save(ai);
+
+    if (!didEquip && !equippedBags)
+    {
+        // A bare "failed" leaves the player guessing: after a role or spec
+        // change the bag gear scores as a downgrade, and the gear cap and
+        // source rule can hold a real upgrade back. Only an explicit order
+        // gets the reason; the periodic audit stays quiet.
+        Player* requester = event.GetOwner();
+        if (requester && requester != bot)
+        {
+            if (items.empty())
+            {
+                std::string const spec = sRandomItemMgr.GetPlayerSpecName(bot, ai);
+                ai->TellError(requester, "Nothing equipped: no item in the bags scores as an upgrade for " +
+                    (spec.empty() ? std::string("this class") : spec) + ".");
+            }
+            else
+                ai->TellError(requester, "Nothing equipped: " + std::to_string(items.size()) +
+                    " bag candidate(s) could not be equipped here (the slot is taken, the bags are full, or a gear cap or source rule holds them back).");
+        }
+    }
 
     return didEquip || equippedBags;
 }

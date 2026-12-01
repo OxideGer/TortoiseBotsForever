@@ -2,8 +2,8 @@
 id: server-settings-guild-orders
 title: Guild order settings
 category: server
-summary: Configuration switches for guild bank supplies, guild bank gold and sub-orders between guild bots.
-tags: [config, guild, orders, guild-bank, gold, sub-orders]
+summary: Configuration switches for guild bank access and the bot rank that guild orders use.
+tags: [config, guild, orders, guild-bank, rank]
 relates_to:
   - play-guild-orders
   - server-settings-economy
@@ -11,68 +11,66 @@ relates_to:
 
 # Guild Order Settings
 
-These settings control how orders use the guild bank and sub-orders between guild bots. They go in `aiplayerbot.conf`; see [How configuration works](../configuration.md). Guild bank rank and tab permissions still apply.
+Guild orders use the guild bank and one shared bot rank. The rank switch lives in `tortoisebots.conf`; see [How configuration works](../configuration.md). Bank tab permissions still apply.
 
 ## Summary
 
 | Setting | Default | What it does |
 | :--- | :---: | :--- |
-| [`AiPlayerbot.GuildOrderBankWithdraw`](#aiplayerbotguildorderbankwithdraw) | `1` | Lets orders withdraw only the missing item or reagent count from the guild bank before shopping or farming. |
-| [`AiPlayerbot.GuildOrderBankGold`](#aiplayerbotguildorderbankgold) | `1` | Lets orders cover an auction purchase with guild bank money after spending the bot's own gold. |
-| [`AiPlayerbot.GuildOrderPlayerBuy`](#aiplayerbotguildorderplayerbuy) | `0` | Lets players give Buy orders for finished goods from the auction house. |
-| [`AiPlayerbot.GuildOrderSubOrders`](#aiplayerbotguildordersuborders) | `1` | Lets orders ask another guild bot to make or farm a missing item. |
-| [`AiPlayerbot.GuildOrderSubOrderDepth`](#aiplayerbotguildordersuborderdepth) | `3` | How deep sub-order branches may nest. |
-| [`AiPlayerbot.GuildOrderAuctionVisits`](#aiplayerbotguildorderauctionvisits) | `3` | How many arrived auction-house trips without reaching an auctioneer move the order leg on. |
-| [`AiPlayerbot.GuildOrderBotRank`](#aiplayerbotguildorderbotrank) | `1` | Whether bots in a guild with a real player share one rank for guild bank access. |
-| [`AiPlayerbot.CraftToolsAlways`](#aiplayerbotcrafttoolsalways) | `1` | Bots always have the tools their recipes need and never sell or auction them. |
-### `AiPlayerbot.GuildOrderBankWithdraw`
+| [`TortoiseBots.World.GuildOrderBotRank`](#tortoisebotsworldguildorderbotrank) | `1` | Gives every bot in a guild with a real player one shared rank. |
+| [`AiPlayerbot.CraftToolsAlways`](#aiplayerbotcrafttoolsalways) | `0` | Keeps the tools crafting recipes need in the bot's bags. |
+| [`AiPlayerbot.GuildOrderBankWithdraw`](#aiplayerbotguildorderbankwithdraw) | `1` | Lets a craft order take a missing reagent out of the guild bank. |
+| [`AiPlayerbot.GuildOrderBankGold`](#aiplayerbotguildorderbankgold) | `0` | Lets a capped order spend guild gold on auction purchases before its own gold. Off by default; turn it on after your own live check. |
 
-Allows guild orders to take only the missing item or crafting material count from accessible guild bank tabs.
-**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
+## Settings
 
-When off, orders skip the guild bank item step and continue to the auction house or the bot's own gathering and crafting. The core guild bank still checks rank access and records each withdrawal.
+### `TortoiseBots.World.GuildOrderBotRank`
+Whether bots in a guild with a real player share one rank for guild bank access.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no, read on demand (`.reload config` applies it)
 
-### `AiPlayerbot.GuildOrderBankGold`
-
-Allows guild orders to use guild bank money to cover an auction house purchase after the bot's own gold.
-**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
-
-An order's optional `gold=<copper>` cap limits its total guild bank withdrawals. If omitted, there is no order cap, except caps set for the item branch. Use `gold=0` to forbid guild bank money for the order. The core guild bank checks money access and records each withdrawal.
-
-### `AiPlayerbot.GuildOrderPlayerBuy`
-
-Lets players give Buy orders for finished goods from the auction house (`.bot order <bot> buy ...`, and the Buy option in the addon order window).
-**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
-
-When off, a player's Buy order is refused and the addon hides Buy. Farm and craft orders still buy materials on the auction house themselves while they work, the way they do today.
-
-### `AiPlayerbot.GuildOrderSubOrders`
-
-Allows working orders to place sub-orders on other guild bots when the ordering bot can neither make nor farm a missing item.
-**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
-
-When off, the supply step reports no candidate and the item lands on the parent's need list instead. Reagents any vendor sells without a stock limit are bought by the crafter and never delegated.
-
-### `AiPlayerbot.GuildOrderAuctionVisits`
-
-How many arrived trips at the order's auction house end the buying step when no auctioneer comes into interact range. The bot first commits to one auction house instead of wandering between cities; after this many visits with nobody to buy from, the order moves to gathering, farming or asking another guild bot, the same as when the auction house has no listing. `0` disables the exit (the leg keeps waiting for a seller).
-**Default:** `3` · **Values:** `0` disables, `1` and up move on after that many visits · **Restart:** needed
-
-### `AiPlayerbot.GuildOrderSubOrderDepth`
-
-How many levels a sub-order branch may hold, counting the top-level order as 1.
-**Default:** `3` · **Values:** `1`-`16` (out of range falls back to `3`) · **Restart:** needed
-
-The same item never appears twice in one branch, whatever the depth.
-
-### `AiPlayerbot.GuildOrderBotRank`
-
-Whether bots joining a guild with a real player get one bot rank (the lowest by default) and bank tab 1 is kept open to it. See [bot rank and bank access](../../play/guild-orders.md#guild-bank-access).
-**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
+When on, a bot joining such a guild takes the guild's bot rank (the lowest by default), so all bots share one rank the master can open bank tabs to. A rank you give a bot by hand stays. Guilds made only of bots keep their own ranks. With the switch off the server applies no ranks and the access report shows no rank.
 
 ### `AiPlayerbot.CraftToolsAlways`
+Keeps the tools a crafting recipe needs in the bot's bags.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
 
-Bots always have the tools their recipes need (Arclight Spanner, Blacksmith Hammer and the like).
-**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
+When on, a bot never treats a profession tool as spare loot: the tools a crafting spell needs stay in its bags, so it never sells or auctions one. Off, a tool is treated like any other item the bot does not need. [`TortoiseBots.AutoTools`](../configuration.md#forevercore-module-keys-tortoisebotsconf) grants tools a bot is missing; this key keeps the ones it has.
 
-When on, a missing tool is added to the bot's bags when it crafts, and bots never sell or auction a recipe tool. When off, only the item cheat adds tools, and tools sell like other items.
+### `AiPlayerbot.GuildOrderBankWithdraw`
+Whether a craft order may take a missing reagent out of the guild bank.
+
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no
+
+On, a craft order checks the guild bank for a missing reagent before it crafts, buys or gathers it. The bot must stand near a guild banker (within 300 yards) and walks to one it can see; the withdrawal uses the bot rank's tab rights and its daily withdrawal allowance, so a tab it cannot open or an allowance already spent refuses the withdraw. A refusal keeps the bank off that order for ten minutes and the order works the other sources in the meantime. The bank count is read from the characters database at most once per guild every 30 seconds, never per bot tick.
+
+Off, the guild bank is not read for reagents: a craft order crafts, buys and gathers only. Bank delivery of finished items is not affected, and neither is `AiPlayerbot.GuildOrderBankGold`, which funds auction purchases.
+
+See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items) and [guild bank access](../../play/guild-orders.md#guild-bank-access).
+
+## Features not in the Forever build
+
+### `AiPlayerbot.GuildOrderPlayerBuy`
+**Not on ForeverCore yet.** Players cannot give Buy orders from the addon: it refuses one with `buy-disabled`, whatever this key says. Only the GM command `.tb guildorder create <bot> <item> <amount> buy` accepts a Buy order. Farm and craft orders still buy missing materials on the auction house themselves.
+
+### `AiPlayerbot.GuildOrderBankGold`
+Whether an order may draw guild gold from the guild bank to pay for auction purchases.
+
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** no
+
+Off by default; turn it on after your own live check.
+
+On, an auction purchase spends guild gold first, up to the order's `gold=<copper>` cap, and the bot's own gold only for the rest (still within that cap). Only an order that carries a `gold=<copper>` cap draws bank gold: without one it pays with the bot's own gold only. The record of the right is not enough on its own, either: the giver's rank right is checked again at every banker visit, so a demoted giver or one who left the guild stops the draw. The bot draws the gold at a guild banker within 80 yards of the auctioneer, one visit per purchase, and pays back whatever it did not spend on its next banker visit. Only an order whose giver held the guild's withdraw-gold rank right when the order was created may draw bank gold: giving an order needs the officer-notes right, which is not the same permission. Orders given before that right was recorded, or from the console, use the bot's own gold. The core's own rules still apply: the bot rank must have the withdraw-gold right and stay inside its daily withdrawal limit; when the bank has nothing, the rank may not withdraw or the banker cannot be reached, the bot gives the bank visit up after three trips (so it never shuttles between banker and auctioneer), the purchase uses the bot's own gold, and the order reports the bank refusal (`bankdenied`) until the leg moves on. Off, orders spend only the bot's own gold.
+
+Auction purchases also refuse a listing priced far above the item's reference: three times the auction houses' own unit value for the item, else four times its vendor buy price, else ten times its vendor sell price, else 10 silver. An order without `gold=<copper>` therefore has no spending cap and never draws guild gold, but it still never pays an absurd listing with the bot's own gold.
+
+Without `gold=<copper>` an order has no spending cap; `gold=0` lets an order spend nothing at all. See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items).
+
+### Sub-orders
+
+**Not on ForeverCore yet.** A craft order does not ask another guild bot for a missing material; an item it cannot make or farm ends the order. `AiPlayerbot.GuildOrderSubOrders` and `AiPlayerbot.GuildOrderSubOrderDepth` do nothing.
+
+### `AiPlayerbot.GuildOrderAuctionVisits`
+**Not on ForeverCore yet.** The Forever auction step is one search at the nearest faction auctioneer within 300 yards, so there is no counted-visit exit.
+
+### `AiPlayerbot.GuildOrderBotRank`
+**Not on ForeverCore yet.** This key has no effect; the switch is `TortoiseBots.World.GuildOrderBotRank` above.

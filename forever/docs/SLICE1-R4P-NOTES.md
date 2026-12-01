@@ -2,8 +2,8 @@
 
 List: `forever/SLICE1-R4P.txt` (PlayerbotAI.cpp, PlayerbotAIActivity/Chat/Items/Packets/Quests/Spells.cpp, 11,500 lines).
 Compat pair: `forever/src/compat/TbCompat_P.h` (ForeverCore) and `ai/cmangos-compat-r4p.h` (Turtle, same names and signatures,
-each forwarding to the call the bot always made). T = Turtle core (`~/playerbots-references/penqle-tortoise-wow-modsys/src/game`),
-F = pinned ForeverCore (`~/ForeverCore/src/server/game`); every helper in the pair carries its T and F file:line in a comment.
+each forwarding to the call the bot always made). T = the Turtle core (`tortoise-wow` `src/game`),
+F = the pinned ForeverCore `src/server/game`; every helper in the pair carries its T and F file:line in a comment.
 Measure: `FOREVER_SLOT=4 FOREVER_CENSUS_LIST=forever/SLICE1-R4P.txt forever/tools/vm-census.sh "" 14`.
 
 ## Numbers
@@ -221,7 +221,7 @@ Code commit `7be9c0c99` (the final commit adds only the six wiring-test pins nam
 | Gate | Command | Result |
 |---|---|---|
 | Slice census (list R4P) | `FOREVER_SLOT=4 FOREVER_CENSUS_LIST=forever/SLICE1-R4P.txt forever/tools/vm-census.sh "" 14` | before `error places 618 (in 18 files)`, mine 576; after `error places 315 (in 17 files)`, mine 273; `TbCompat_P.h` 0 |
-| ForeverCore module, slice option off | `ssh yulon-ubuntu2 'FOREVER_SLOT=4 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` |
+| ForeverCore module, slice option off | `ssh <build-host> 'FOREVER_SLOT=4 ~/forever-build/build.sh 12 tortoisebots'` | `CMAKE_RC=0 MAKE_RC=0` |
 | Turtle build | `vm-build ~/wt-slice-r4p --wait` at `7be9c0c99` | `COMPILE_SECONDS=2955 CMAKE_RC=0 MAKE_RC=0`, `QUEUE_RC=0`, job `1-1794992839461421143-2073500` (59 module files; the wrapper kept waiting after the job was done, the result was read with `--result`) |
 | Turtle unit tests | `vm-test tb ~/wt-slice-r4p` | first run at `7be9c0c99`: `RESULT: FAIL`, 9 wiring tests pinned the old spelling of lines this round rewrote; after the pins below, at `dd120bafa`: `RESULT: PASS`, rc=0, `vm_duration=1378s` |
 
@@ -239,7 +239,7 @@ The `action_loop` "Mage stay FAILED x9+" line in the decision-trail report is in
 ## Unsure
 
 * The Turtle side of the helpers compiled only in the VM `vm-build` (below); the F side is proven by the census (no error in `TbCompat_P.h`).
-* `IsHeadless` is not in the Turtle core source under `~/playerbots-references` (only the repository's own callers use it), so its constness
+* `IsHeadless` is not in the Turtle core source (only the repository's own callers use it), so its constness
   on T is unknown: the helper takes a non-const `WorldSession*`.
 * The `FactionReactionCompat` F body was written from the F field names, not run against data.
 * Aura `IsPositive` and `GetAuraCompat` (effect lookup) change what some triggers see on F; the live test in R8 should watch the warrior's

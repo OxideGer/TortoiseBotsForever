@@ -1,6 +1,6 @@
 # Slice 10, packages K10d, K10p, K10s and D10: the druid, paladin and shaman class code, and their kits
 
-Branch `s10/k` (worktree `~/wt-s10-k`), build slot 5 (`FOREVER_SLOT=5`, `src-5` / `build-5` on `/mnt/forever`), off `tbf/main` e57bd1849. Spec: `~/TortoiseBots-audit/FOREVER-SLICE10-HYBRIDS-SPEC.md` with "Lead decisions" (D1-D6 as recommended). Core read only at the pin 6517af05. Not in this package: R0 (the real key closure is only listed below), H10 (host: factory, roles, kits, keys, state keys), M10, the live test.
+Branch `s10/k` (worktree `~/wt-s10-k`), build slot 5 (`FOREVER_SLOT=5`, `src-5` / `build-5` on `/mnt/forever`), off `tbf/main` e57bd1849. Spec: `FOREVER-SLICE10-HYBRIDS-SPEC.md` with "Lead decisions" (D1-D6 as recommended). Core read only at the pin 6517af05. Not in this package: R0 (the real key closure is only listed below), H10 (host: factory, roles, kits, keys, state keys), M10, the live test.
 
 ## 1. The list and the baseline
 

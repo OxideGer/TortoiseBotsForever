@@ -3,6 +3,7 @@
 // and commits via Player::UpdateTraitConfig so the 1.60 client tab and #122 spec choice stay in sync.
 #include "host/TbTalents.h"
 
+#include "host/TbAutogear.h"
 #include "host/TbTalentsPure.h"
 #include "slice/SliceSpecPolicy.h"
 #include "TbBotMgr.h"
@@ -21,6 +22,7 @@
 #include "Chat.h"
 #include "Config.h"
 #include "DB2Stores.h"
+#include "DBCEnums.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -28,6 +30,10 @@
 #include "SharedDefines.h"
 #include "TraitMgr.h"
 #include "TraitPacketsCommon.h"
+
+#include "SpellInfo.h"
+#include "SpellMgr.h"
+#include "host/TbSpellHelpers.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 #include "PlayerbotAIStorage.h"
@@ -41,6 +47,7 @@ namespace
 {
 
 std::atomic<bool> g_enabled{ true };
+std::atomic<bool> g_censusSpec{ true };
 
 struct ResolvedNode
 {
@@ -54,6 +61,8 @@ struct ClassTalentCache
     std::unordered_map<int32, int> nodeTab; // TraitNodeID -> 0..2
     std::unordered_map<uint32, ResolvedNode> talentToNode; // Talent.db2 ID -> TraitNode/Entry
     std::unordered_map<int32, uint32> nodeToTalent; // TraitNodeID -> Talent.db2 ID
+    std::unordered_map<uint32, ResolvedNode> nodeById; // TraitNodeID -> node, for build steps that name a node
+    std::unordered_map<int32, uint32> nodeSpell; // TraitNodeID -> the node entry's rank-1 spell, for a talent Talent.db2 has no row for
     std::vector<FallbackNode> fallbackNodes;
 };
 
@@ -88,7 +97,11 @@ ClassTalentCache const& CacheForClass(uint8 classId)
             {
                 ResolvedNode rn{ e.TraitNodeID, e.TraitNodeEntryID, e.MaxRanks };
                 if (def->SpellID)
+                {
                     spellToNode.emplace(def->SpellID, rn);
+                    if (built.nodeSpell.find(e.TraitNodeID) == built.nodeSpell.end())
+                        built.nodeSpell.emplace(e.TraitNodeID, uint32(def->SpellID));
+                }
                 if (def->VisibleSpellID)
                     spellToNode.emplace(def->VisibleSpellID, rn);
                 if (def->OverridesSpellID)
@@ -97,6 +110,9 @@ ClassTalentCache const& CacheForClass(uint8 classId)
         }
 
         built.nodeTab = TortoiseBots::slice::spec::BuildNodeTabMap(layout);
+
+        for (TraitMgr::NodeEntryInfo const& e : entries)
+            built.nodeById.emplace(uint32(e.TraitNodeID), ResolvedNode{ e.TraitNodeID, e.TraitNodeEntryID, e.MaxRanks });
 
         std::unordered_set<int32> seenFallback;
         for (TraitMgr::NodeEntryInfo const& e : entries)
@@ -151,6 +167,20 @@ ClassTalentCache const& CacheForClass(uint8 classId)
     return cache.emplace(classId, std::move(built)).first->second;
 }
 
+ResolvedNode const* FindStepNode(ClassTalentCache const& cache, uint32 stepId)
+{
+    auto tit = cache.talentToNode.find(stepId);
+    if (tit != cache.talentToNode.end())
+        return &tit->second;
+    if (IsTraitNodeStepId(stepId))
+    {
+        auto nit = cache.nodeById.find(stepId);
+        if (nit != cache.nodeById.end())
+            return &nit->second;
+    }
+    return nullptr;
+}
+
 int8 ForcedSpecTab(ObjectGuid guid)
 {
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -161,18 +191,9 @@ int8 ForcedSpecTab(ObjectGuid guid)
 #endif
 }
 
-struct SyncReport
+TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, bool reset)
 {
-    uint32 applied = 0;
-    int32 spent = 0;
-    int32 free = 0;
-    int tab = -1;
-    int tabCounts[3] = { 0, 0, 0 };
-};
-
-SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
-{
-    SyncReport report;
+    TalentsReport report;
     if (!bot || !BotMgr::Instance().IsBot(bot->GetGUID()))
         return report;
     if (!ignoreConfigFlag && !Enabled())
@@ -203,19 +224,35 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
         }
     };
 
-    countTabs(working);
     int32 const expectedTotal = bot->GetLevel() >= 10 ? int32(bot->GetLevel()) - 9 : 0;
-    report.free = std::max<int32>(0, expectedTotal - report.spent);
-
     int8 const forced = ForcedSpecTab(bot->GetGUID());
+    bool const censusSpec = g_censusSpec.load(std::memory_order_relaxed) && BotMgr::Instance().IsPoolBot(bot->GetGUID());
+
+    // A respec re-spends the spec the bot already plays: the tab is picked from the points as they stand, before the
+    // spent entries go, so a bot without a forced tab does not roll into another tree.
+    countTabs(working);
     report.tab = PickSpecTabForBot(
         bot->GetClass(),
         bot->GetGUID().GetCounter(),
         forced,
         report.tabCounts[0],
         report.tabCounts[1],
-        report.tabCounts[2]);
+        report.tabCounts[2],
+        censusSpec);
 
+    // A respec removes the points the player spent, never the granted ranks a class entry carries on its own.
+    if (reset)
+    {
+        std::erase_if(working.Entries, [](WorldPackets::Traits::TraitEntry const& entry)
+        {
+            return !RespecKeepsEntry(entry.GrantedRanks);
+        });
+        for (WorldPackets::Traits::TraitEntry& entry : working.Entries)
+            entry.Rank = 0;
+    }
+
+    countTabs(working);
+    report.free = std::max<int32>(0, expectedTotal - report.spent);
     if (report.free <= 0)
         return report;
 
@@ -224,9 +261,11 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
     {
         if (e.Rank <= 0)
             continue;
+        uint8 const rank = uint8(std::min<int32>(255, e.Rank));
         auto nit = cache.nodeToTalent.find(e.TraitNodeID);
         if (nit != cache.nodeToTalent.end())
-            currentRanks[nit->second] = uint8(std::min<int32>(255, e.Rank));
+            currentRanks[nit->second] = rank;
+        currentRanks[uint32(e.TraitNodeID)] = rank;
     }
 
     std::vector<uint32> const plan = PlanNextSteps(bot->GetClass(), report.tab, currentRanks);
@@ -278,14 +317,14 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
     {
         if (report.spent >= expectedTotal)
             break;
-        auto tit = cache.talentToNode.find(talentId);
-        if (tit == cache.talentToNode.end())
+        ResolvedNode const* found = FindStepNode(cache, talentId);
+        if (!found)
         {
             if (!firstUnmapped)
                 firstUnmapped = talentId;
             continue;
         }
-        ResolvedNode const& rn = tit->second;
+        ResolvedNode const& rn = *found;
         bool outOfPoints = false;
         tryAddPoint(rn.traitNodeId, rn.traitNodeEntryId, rn.maxRanks, talentId, outOfPoints);
         if (outOfPoints)
@@ -322,17 +361,12 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
         runFallbackTabPass(false);
     }
 
+    // A respec commits only when it placed a point: an order that cannot place one leaves the old build.
     if (report.applied > 0)
     {
+        report.respecced = reset;
         countTabs(working);
         report.free = std::max<int32>(0, expectedTotal - report.spent);
-        report.tab = PickSpecTabForBot(
-            bot->GetClass(),
-            bot->GetGUID().GetCounter(),
-            forced,
-            report.tabCounts[0],
-            report.tabCounts[1],
-            report.tabCounts[2]);
         bot->UpdateTraitConfig(std::move(working), 0, false);
         TC_LOG_INFO("tortoisebots", "talents: {} spent {} point(s) in {} ({}/{}/{}, total {}/{}) on {}",
             bot->GetName(), report.applied, SpecName(bot->GetClass(), report.tab),
@@ -351,9 +385,80 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
 
 } // namespace
 
+std::vector<SpentTalent> ReadSpentTalents(Player* bot)
+{
+    std::vector<SpentTalent> rows;
+    if (!bot)
+        return rows;
+    int32 const activeConfigId = *bot->m_activePlayerData->ActiveCombatTraitConfigID;
+    UF::TraitConfig const* stored = activeConfigId ? bot->GetTraitConfig(activeConfigId) : nullptr;
+    if (!stored)
+        return rows;
+
+    // The stored config is the update-field form; the packet form is the one with the readable entry list (as ApplyTalents does).
+    WorldPackets::Traits::TraitConfig config(*stored);
+    ClassTalentCache const& cache = CacheForClass(bot->GetClass());
+    rows.reserve(config.Entries.size());
+    for (WorldPackets::Traits::TraitEntry const& entry : config.Entries)
+    {
+        if (entry.Rank <= 0)
+            continue;
+
+        SpentTalent row;
+        row.node = uint32(entry.TraitNodeID);
+        row.rank = uint32(entry.Rank);
+        auto tab = cache.nodeTab.find(entry.TraitNodeID);
+        if (tab != cache.nodeTab.end())
+            row.tab = tab->second;
+        auto node = cache.nodeById.find(entry.TraitNodeID);
+        if (node != cache.nodeById.end())
+            row.maxRank = uint32(std::max(0, node->second.maxRanks));
+
+        auto talent = cache.nodeToTalent.find(entry.TraitNodeID);
+        if (talent != cache.nodeToTalent.end())
+        {
+            row.id = talent->second;
+            row.fromTalentTable = true;
+            if (TalentEntry const* tal = sTalentStore.LookupEntry(row.id))
+            {
+                row.spellId = tal->SpellID;
+                if (!row.spellId)
+                    for (uint32 rankSpell : tal->SpellRank)
+                        if (rankSpell)
+                        {
+                            row.spellId = rankSpell;
+                            break;
+                        }
+            }
+        }
+        else
+        {
+            // A Forever-only talent: no Talent.db2 row, so its trait node id and the node entry's own spell are the identity.
+            row.id = row.node;
+            auto spell = cache.nodeSpell.find(entry.TraitNodeID);
+            if (spell != cache.nodeSpell.end())
+                row.spellId = spell->second;
+        }
+
+        if (row.spellId)
+            if (SpellInfo const* spell = sSpellMgr->GetSpellInfo(row.spellId, DIFFICULTY_NONE))
+                row.name = TbSpellHelpers::SpellName(spell);
+        rows.push_back(std::move(row));
+    }
+
+    std::sort(rows.begin(), rows.end(), [](SpentTalent const& a, SpentTalent const& b)
+    {
+        if (a.tab != b.tab)
+            return a.tab < b.tab;
+        return a.node < b.node;
+    });
+    return rows;
+}
+
 void LoadConfig()
 {
     g_enabled.store(sConfigMgr->GetBoolDefault("TortoiseBots.AutoTalentsOnLevel", true), std::memory_order_relaxed);
+    g_censusSpec.store(sConfigMgr->GetBoolDefault("TortoiseBots.Pool.CensusSpec", true), std::memory_order_relaxed);
 }
 
 void LogStartupSelfCheck()
@@ -371,7 +476,7 @@ void LogStartupSelfCheck()
             if (step.classId != cls)
                 continue;
             total += step.ranks;
-            if (cache.talentToNode.find(step.talentId) != cache.talentToNode.end())
+            if (FindStepNode(cache, step.talentId))
                 mapped += step.ranks;
         }
         if (i)
@@ -386,9 +491,34 @@ bool Enabled()
     return g_enabled.load(std::memory_order_relaxed);
 }
 
+bool PoolCensusSpecEnabled()
+{
+    return g_censusSpec.load(std::memory_order_relaxed);
+}
+
 uint32_t Sync(Player* bot, char const* why)
 {
-    return ApplyTalents(bot, why, false).applied;
+    return ApplyTalents(bot, why, false, false).applied;
+}
+
+TalentsReport Apply(Player* bot, bool reset)
+{
+    TalentsReport const report = ApplyTalents(bot, reset ? "respec" : "talents", true, reset);
+    if (report.applied > 0 || report.respecced)
+        autogear::RefitRecordedGearMode(bot);
+    return report;
+}
+
+std::string Describe(Player* bot, TalentsReport const& report)
+{
+    std::ostringstream out;
+    if (report.respecced)
+        out << "reset and ";
+    out << "spent " << report.applied << " point(s)";
+    if (bot && report.tab >= 0)
+        out << " in " << SpecName(bot->GetClass(), report.tab);
+    out << " (" << report.tabCounts[0] << "/" << report.tabCounts[1] << "/" << report.tabCounts[2] << "), " << report.free << " free";
+    return out.str();
 }
 
 bool HandleTalentsCommand(ChatHandler* handler, Trinity::ChatCommands::Tail args)
@@ -425,7 +555,8 @@ bool HandleTalentsCommand(ChatHandler* handler, Trinity::ChatCommands::Tail args
         return false;
     }
 
-    SyncReport const r = ApplyTalents(bot, "command", true);
+    TalentsReport const r = ApplyTalents(bot, "command", true, false);
+    autogear::RefitRecordedGearMode(bot);
     if (r.tab < 0)
     {
         handler->PSendSysMessage("TortoiseBots: %s (level %u): spec=none spent=%d (%d/%d/%d) free=%d applied=%u.",

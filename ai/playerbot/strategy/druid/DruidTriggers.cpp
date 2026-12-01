@@ -46,7 +46,7 @@ bool FaerieFireRaidTrigger::IsActive()
         return false;
     Unit* target = GetTarget();
     Creature* creature = target ? dynamic_cast<Creature*>(target) : nullptr;
-    if (!creature || !creature->IsWorldBoss())
+    if (!creature || !creature->isWorldBoss())
         return false;
     return AI_VALUE2(uint8, "mana", "self target") >= 80;
 }
@@ -112,7 +112,7 @@ bool FerociousBiteTimeTrigger::IsActive()
     // bite never clips a Rip refresh. (Donor also checks savage roar —
     // no such spell in 1.18.1.)
     Aura* rip = ai->GetAura("rip", target, true);
-    return !rip || rip->GetAuraDuration() > 10000;
+    return !rip || rip->GetDuration() > 10000;
 }
 
 bool OocRebirthTrigger::IsTargetValid(Unit* target)
@@ -147,7 +147,7 @@ bool OocRebirthTrigger::IsTargetValid(Unit* target)
                 continue;
             if (member->GetMapId() != bot->GetMapId())
                 continue;
-            if (sServerFacade.getDistance2d(member, target) > sPlayerbotAIConfig.sightDistance)
+            if (sServerFacade.GetDistance2d(member, target) > sPlayerbotAIConfig.sightDistance)
                 continue;
             state.livingResurrector = true;
             break;
@@ -169,11 +169,56 @@ bool SavageBiteTrigger::IsActive()
     return ShouldSavageBite(AI_VALUE2(uint8, "rage", "self target"), ai->HasAura("clearcasting", bot));
 }
 
+bool PrimalBiteTrigger::IsActive()
+{
+    if (!SpellCanBeCastedTrigger::IsActive())
+        return false;
+
+    return ShouldPrimalBite(AI_VALUE2(uint8, "rage", "self target"), ai->HasAura("clearcasting", bot));
+}
+
+bool LacerateTrigger::IsActive()
+{
+    if (!SpellCanBeCastedTrigger::IsActive())
+        return false;
+
+    Unit* target = GetTarget();
+    if (!target)
+        return false;
+
+    uint8 stacks = 0;
+    uint32 remainingMs = 0;
+    // Only the lacerate this bot stacked counts: another druid's bleed is neither this bot's stack nor its refresh.
+    uint32 const spellId = AI_VALUE2(uint32, "spell id", "lacerate");
+    if (Aura* aura = ai->GetAura(spellId, target, true))
+    {
+        stacks = aura->GetStackAmount();
+        // A duration that is not running (an infinite or unset one reads as a negative value) leaves no time-to-expiry to refresh on.
+        int32 const duration = aura->GetDuration();
+        remainingMs = duration > 0 ? uint32(duration) : 0u;
+    }
+    return ShouldLacerate(AI_VALUE2(uint8, "rage", "self target"), stacks, remainingMs);
+}
+
 bool HurricaneChannelCheckTrigger::IsActive()
 {
     Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
-    if (!spell || !GetSpellEntryCompat(spell->m_spellInfo) || !IsEnemyAreaSpell(GetSpellEntryCompat(spell->m_spellInfo)))
+    if (!spell || !spell->m_spellInfo || !IsEnemyAreaSpell(spell->m_spellInfo))
         return false;
     CcGuard ccGuard(ai);
     return ccGuard.CcInRunningArea(spell);
+}
+
+bool ShiftingPowerTrigger::IsActive()
+{
+    if (!SpellCanBeCastedTrigger::IsActive())
+        return false;
+
+    if (!ai->HasAura("cat form", bot))
+        return false;
+
+    if (AI_VALUE2(uint8, "energy", "self target") >= 30)
+        return false;
+
+    return AI_VALUE2(uint8, "mana", "self target") >= sPlayerbotAIConfig.lowMana;
 }

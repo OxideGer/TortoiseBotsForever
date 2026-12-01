@@ -1,15 +1,17 @@
-// Standalone test for the abandoned-instance bot evacuation policy.
+// Standalone test of the abandoned-instance facts and selection (forever/src/host/TbHostAbandonedPure.h):
+// who may be brought home from an instance, who leaves an orphaned bot-only party, and which owned bot
+// follows its player out of an instance.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_abandoned_instance_policy.cpp -o /tmp/test_abandoned_instance_policy
 //   /tmp/test_abandoned_instance_policy
-
-#include "../runtime/AbandonedInstancePolicy.h"
+#include "../forever/src/host/TbHostAbandonedPure.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 
-using namespace TortoiseBots;
+namespace ab = tbhost::abandoned;
 
 static int checks = 0;
 #define CHECK(cond) do { \
@@ -20,181 +22,144 @@ static int checks = 0;
     } \
 } while (0)
 
-static AbandonedInstanceFacts MakeAbandonedBase()
+static ab::InstanceFacts Abandoned()
 {
-    AbandonedInstanceFacts f;
-    f.isHeadless = true;
+    ab::InstanceFacts f;
+    f.headless = true;
+    f.poolOrAutonomous = true;
     f.inWorld = true;
-    f.beingTeleported = false;
-    f.inBattleground = false;
     f.onInstanceMap = true;
-    f.randomOrAutonomous = true;
-    f.inWorldLifecycle = true;
-    f.hired = false;
-    f.pinned = false;
-    f.dungeonCrew = false;
-    f.groupHasRealPlayer = false;
-    f.hasMaster = false;
-    f.masterInSameInstance = false;
+    f.alive = true;
     return f;
+}
+
+static void TestAbandoned()
+{
+    CHECK(ab::IsAbandonedInInstance(Abandoned()));
+
+    // A dead bot is evacuated too: dying to the instance's mobs must not keep it there.
+    ab::InstanceFacts dead = Abandoned();
+    dead.alive = false;
+    CHECK(ab::IsAbandonedInInstance(dead));
+
+    // Every exclusion the live sweep reads.
+    void (*const edits[])(ab::InstanceFacts&) = {
+             [](ab::InstanceFacts& f) { f.headless = false; },
+             [](ab::InstanceFacts& f) { f.poolOrAutonomous = false; },
+             [](ab::InstanceFacts& f) { f.inWorld = false; },
+             [](ab::InstanceFacts& f) { f.beingTeleported = true; },
+             [](ab::InstanceFacts& f) { f.inBattleground = true; },
+             [](ab::InstanceFacts& f) { f.onInstanceMap = false; },
+             [](ab::InstanceFacts& f) { f.hired = true; },
+             [](ab::InstanceFacts& f) { f.pinned = true; },
+             [](ab::InstanceFacts& f) { f.dungeonCrew = true; },
+             [](ab::InstanceFacts& f) { f.groupHasRealPlayer = true; },
+             [](ab::InstanceFacts& f) { f.hasMaster = true; f.masterInSameInstance = true; },
+    };
+    for (void (*edit)(ab::InstanceFacts&) : edits)
+    {
+        ab::InstanceFacts f = Abandoned();
+        edit(f);
+        CHECK(!ab::IsAbandonedInInstance(f));
+    }
+
+    // A master in the open world is not in the instance: the bot is still abandoned there.
+    ab::InstanceFacts masterAway = Abandoned();
+    masterAway.hasMaster = true;
+    masterAway.masterInSameInstance = false;
+    CHECK(ab::IsAbandonedInInstance(masterAway));
+}
+
+static void TestGrace()
+{
+    CHECK(!ab::GraceElapsed(100, 100, 0));      // 0 disables the sweep
+    CHECK(!ab::GraceElapsed(100, 99, 90));      // a clock that went back never matures
+    CHECK(!ab::GraceElapsed(100, 189, 90));
+    CHECK(ab::GraceElapsed(100, 190, 90));
+    CHECK(ab::GraceElapsed(100, 1000, 1));
+    CHECK(ab::GraceElapsed(100, 101, 1));
+    CHECK(!ab::GraceElapsed(100, 100, 1));       // the sweep that first saw it starts the clock
+}
+
+static ab::GroupFacts Orphan()
+{
+    ab::GroupFacts f;
+    f.headless = true;
+    f.poolOrAutonomous = true;
+    f.inWorld = true;
+    f.inGroup = true;
+    f.alive = true;
+    return f;
+}
+
+static void TestOrphan()
+{
+    CHECK(ab::IsOrphanedInBotGroup(Orphan()));
+
+    ab::GroupFacts dead = Orphan();
+    dead.alive = false;
+    CHECK(ab::IsOrphanedInBotGroup(dead));
+
+    void (*const edits[])(ab::GroupFacts&) = {
+             [](ab::GroupFacts& f) { f.headless = false; },
+             [](ab::GroupFacts& f) { f.poolOrAutonomous = false; },
+             [](ab::GroupFacts& f) { f.inWorld = false; },
+             [](ab::GroupFacts& f) { f.beingTeleported = true; },
+             [](ab::GroupFacts& f) { f.inBattleground = true; },
+             [](ab::GroupFacts& f) { f.hasMaster = true; },
+             [](ab::GroupFacts& f) { f.hired = true; },
+             [](ab::GroupFacts& f) { f.pinned = true; },
+             [](ab::GroupFacts& f) { f.dungeonCrew = true; },
+             [](ab::GroupFacts& f) { f.commandedGroup = true; },
+             [](ab::GroupFacts& f) { f.inGroup = false; },
+             [](ab::GroupFacts& f) { f.groupHasRealPlayer = true; },
+    };
+    for (void (*edit)(ab::GroupFacts&) : edits)
+    {
+        ab::GroupFacts f = Orphan();
+        edit(f);
+        CHECK(!ab::IsOrphanedInBotGroup(f));
+    }
+}
+
+static ab::MapChangeFacts MapChange()
+{
+    ab::MapChangeFacts f;
+    f.playerReal = true;
+    f.playerInWorld = true;
+    f.botInWorld = true;
+    f.botOnInstanceMap = true;
+    return f;
+}
+
+static void TestMapChange()
+{
+    CHECK(ab::ShouldFollowOutOfInstance(MapChange()));
+
+    void (*const edits[])(ab::MapChangeFacts&) = {
+             [](ab::MapChangeFacts& f) { f.playerReal = false; },
+             [](ab::MapChangeFacts& f) { f.playerInWorld = false; },
+             [](ab::MapChangeFacts& f) { f.playerOnInstanceMap = true; },
+             [](ab::MapChangeFacts& f) { f.botInWorld = false; },
+             [](ab::MapChangeFacts& f) { f.botBeingTeleported = true; },
+             [](ab::MapChangeFacts& f) { f.botOnInstanceMap = false; },
+             [](ab::MapChangeFacts& f) { f.commanded = true; },
+             [](ab::MapChangeFacts& f) { f.dungeonCrew = true; },
+    };
+    for (void (*edit)(ab::MapChangeFacts&) : edits)
+    {
+        ab::MapChangeFacts f = MapChange();
+        edit(f);
+        CHECK(!ab::ShouldFollowOutOfInstance(f));
+    }
 }
 
 int main()
 {
-    // Base abandoned random/autonomous bot inside an instance is eligible.
-    CHECK(IsAbandonedInInstance(MakeAbandonedBase()));
-
-    // Master set, but master is offline or in another map/instance -> eligible.
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.hasMaster = true;
-        f.masterInSameInstance = false;
-        CHECK(IsAbandonedInInstance(f));
-    }
-
-    // Master is in the same instance -> stays.
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.hasMaster = true;
-        f.masterInSameInstance = true;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-
-    // Re-invited to a group with a real player -> stays.
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.groupHasRealPlayer = true;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-
-    // Hired companions, owned non-autonomous alts, pinned bots, and LFG dungeon crews are excluded.
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.hired = true;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.randomOrAutonomous = false;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.pinned = true;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.dungeonCrew = true;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-
-    // Overworld, battleground, dead, teleporting, or non-headless/offline states are excluded.
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.onInstanceMap = false;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.inBattleground = true;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.beingTeleported = true;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.inWorld = false;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.isHeadless = false;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-    {
-        AbandonedInstanceFacts f = MakeAbandonedBase();
-        f.inWorldLifecycle = false;
-        CHECK(!IsAbandonedInInstance(f));
-    }
-
-    // Grace period boundaries.
-    CHECK(!AbandonedInstanceGraceElapsed(1000, 1089, 90));
-    CHECK(AbandonedInstanceGraceElapsed(1000, 1090, 90));
-    CHECK(AbandonedInstanceGraceElapsed(1000, 1200, 90));
-    CHECK(!AbandonedInstanceGraceElapsed(1000, 5000, 0));
-    CHECK(!AbandonedInstanceGraceElapsed(2000, 1000, 90));
-
-    // Orphaned bot-only group policy (e.g. LFT fillers after player leaves).
-    auto makeOrphanedGroupBase = []() {
-        OrphanedBotGroupFacts f;
-        f.isHeadless = true;
-        f.inWorld = true;
-        f.beingTeleported = false;
-        f.inBattleground = false;
-        f.randomBot = true;
-        f.inWorldLifecycle = true;
-        f.hasMaster = false;
-        f.hired = false;
-        f.pinned = false;
-        f.dungeonCrew = false;
-        f.commandedGroup = false;
-        f.inGroup = true;
-        f.groupHasRealPlayer = false;
-        return f;
-    };
-
-    CHECK(IsOrphanedInBotGroup(makeOrphanedGroupBase()));
-
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.groupHasRealPlayer = true;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.inGroup = false;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.dungeonCrew = true;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.commandedGroup = true;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.hired = true;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.randomBot = false; // owned alt
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.hasMaster = true;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.pinned = true;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-    {
-        OrphanedBotGroupFacts f = makeOrphanedGroupBase();
-        f.inBattleground = true;
-        CHECK(!IsOrphanedInBotGroup(f));
-    }
-
-    std::printf("test_abandoned_instance_policy: %d checks passed\n", checks);
+    TestAbandoned();
+    TestGrace();
+    TestOrphan();
+    TestMapChange();
+    std::printf("abandoned-instance policy: %d checks passed\n", checks);
     return 0;
 }

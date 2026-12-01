@@ -1,5 +1,7 @@
 #include "DecisionCapture.h"
 
+#include "host/TbCoreGlue.h"
+#include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
 #include "../host/ModuleLog.h"
 #include "../host/ModuleVersion.h"
@@ -31,6 +33,7 @@ DecisionCaptureSettings DecisionCaptureSettingsFromConfig()
     settings.totalMiB = sPlayerbotAIConfig.decisionCaptureTotalMiB;
     settings.recordKiB = sPlayerbotAIConfig.decisionCaptureRecordKiB;
     settings.keyframeEvery = sPlayerbotAIConfig.decisionCaptureKeyframeEvery;
+    settings.lastRunMinutes = sPlayerbotAIConfig.decisionCaptureLastRunMinutes;
     return settings;
 }
 

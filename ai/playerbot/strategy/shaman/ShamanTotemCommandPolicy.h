@@ -107,7 +107,9 @@ inline char const* const* TotemChoicesForSlot(int slot, std::uint32_t& count)
 {
     static char const* const earth[] = {"stoneclaw totem", "stoneskin totem", "earthbind totem",
         "strength of earth totem", "tremor totem"};
-    static char const* const fire[] = {"searing totem", "magma totem", "fire nova totem",
+    // Fire Nova is a burst around the standing totem on this data, not a
+    // totem drop, so the fire slot has no such order.
+    static char const* const fire[] = {"searing totem", "magma totem",
         "flametongue totem", "fire resistance totem", "frost resistance totem"};
     static char const* const water[] = {"healing stream totem", "mana spring totem", "mana tide totem",
         "poison cleansing totem", "disease cleansing totem", "fire resistance totem"};
@@ -116,7 +118,9 @@ inline char const* const* TotemChoicesForSlot(int slot, std::uint32_t& count)
     switch (slot)
     {
     case 0: count = 5; return earth;
-    case 1: count = 6; return fire;
+    case 1:
+        count = 5;
+        return fire;
     case 2: count = 6; return water;
     case 3: count = 6; return air;
     default: count = 0; return nullptr;

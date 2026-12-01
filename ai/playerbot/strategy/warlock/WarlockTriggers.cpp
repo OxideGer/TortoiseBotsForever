@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "host/TbSpellHelpers.h"
 #include "WarlockTriggers.h"
 #include "../generic/ClassChoicePolicy.h"
 #include "WarlockActions.h"
@@ -14,6 +15,8 @@
 #include "../../../runtime/policy/class/WarlockRaidRotationPolicy.h"
 #include "../../../runtime/policy/class/WarlockStonePolicy.h"
 #include "../../../../runtime/policy/class/WarlockSoulstonePolicy.h"
+#include "../../policy/class/WarlockHavocPolicy.h"
+#include "playerbot/strategy/values/AttackerWithoutAuraTargetValue.h"
 
 using namespace ai;
 
@@ -29,7 +32,7 @@ bool WarlockDotTargetAllowed(PlayerbotAI* ai, Unit* target, bool spread = false,
 {
     if (!target || !sPlayerbotAIConfig.warlockRaidRotation)
         return true;
-    return TortoiseBots::WarlockDotAllowed(true, (uint8)target->GetHealthPercent(), spread,
+    return TortoiseBots::WarlockDotAllowed(true, (uint8)target->GetHealthPct(), spread,
                                            warlock::WarlockBossTarget(ai, target), raidUtility);
 }
 
@@ -38,10 +41,10 @@ bool WarlockDotTargetAllowed(PlayerbotAI* ai, Unit* target, bool spread = false,
 uint32 WarlockShadowBoltCost(PlayerbotAI* ai)
 {
     uint32 const spellId = ai->GetAiObjectContext()->GetValue<uint32>("spell id", "shadow bolt")->Get();
-    SpellEntry const* spellInfo = spellId ? sServerFacade.LookupSpellInfo(spellId) : nullptr;
-    if (!spellInfo || spellInfo->powerType != POWER_MANA)
+    SpellInfo const* spellInfo = spellId ? sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE) : nullptr;
+    if (!spellInfo || TbSpellHelpers::PowerType(spellInfo) != POWER_MANA)
         return 0;
-    return SpellPowerCostCompat(spellInfo, ai->GetBot());
+    return TbSpellHelpers::PowerCost(spellInfo, ai->GetBot());
 }
 
 }
@@ -70,11 +73,11 @@ bool HasHoldableStoneToEquip(Player* bot, std::list<Item*> const& stones)
     slots.offHandEmpty = !bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
     Item* mainHand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
     slots.hasMainHand = mainHand != nullptr;
-    slots.mainHandInventoryType = mainHand ? GetItemProtoCompat(mainHand)->InventoryType : 0;
+    slots.mainHandInventoryType = mainHand ? uint32(mainHand->GetTemplate()->GetInventoryType()) : 0;
     for (Item* stone : stones)
     {
         if (stone && !stone->IsEquipped() &&
-            TortoiseBots::CanHoldWarlockStone(GetItemProtoCompat(stone)->InventoryType, slots))
+            TortoiseBots::CanHoldWarlockStone(uint32(stone->GetTemplate()->GetInventoryType()), slots))
             return true;
     }
     return false;
@@ -417,6 +420,17 @@ bool HasMyCurse(PlayerbotAI* ai, Unit* target)
             return true;
     return false;
 }
+
+// The spread's "this attacker already wears my curse" test. It reads the same
+// slot as HasMyCurse, plus the Destruction Bane of Havoc: on Forever the Bane
+// is a curse there, so the Agony spread must not replace it.
+bool SpreadCurseOnAttacker(PlayerbotAI* ai, Unit* attacker)
+{
+    if (HasMyCurse(ai, attacker))
+        return true;
+    // Own aura only: another warlock's Bane does not occupy this bot's slot.
+    return ai->HasAura(HAVOC_AURA_ID, attacker, true);
+}
 }  // namespace
 
 bool CurseOfRecklessnessRaidTrigger::IsActive()
@@ -469,20 +483,9 @@ bool NoCurseOnAttackerTrigger::IsActive()
     for (std::list<ObjectGuid>::iterator i = attackers.begin(); i != attackers.end(); ++i)
     {
         Unit* attacker = ai->GetUnit(*i);
-        if (attacker && attacker != currentTarget && WarlockDotTargetAllowed(ai, attacker, true))
-        {
-			if (!ai->HasAura("curse of agony", attacker, false, true) &&
-				!ai->HasAura("curse of doom", attacker, false, true) &&
-				!ai->HasAura("curse of recklessness", attacker, false, true) &&
-				!ai->HasAura("curse of shadow", attacker, false, true) &&
-				!ai->HasAura("curse of the elements", attacker, false, true) &&
-				!ai->HasAura("curse of weakness", attacker, false, true) &&
-				!ai->HasAura("curse of tongues", attacker, false, true) &&
-				!ai->HasAura("curse of exhaustion", attacker, false, true))
-			{
-				return true;
-			}
-        }
+        if (attacker && attacker != currentTarget && WarlockDotTargetAllowed(ai, attacker, true) &&
+            !SpreadCurseOnAttacker(ai, attacker))
+            return true;
     }
 
 	return false;
@@ -541,6 +544,46 @@ bool FearPvpTrigger::IsActive()
 	return false;
 }
 
+bool BaneOfHavocTrigger::IsActive()
+{
+    if (!SpellCanBeCastedTrigger::IsActive())
+        return false;
+
+    Unit* target = GetTarget();
+    if (!target || !target->IsAlive())
+        return false;
+
+    HavocInputs inputs;
+    inputs.primaryHealthPct = int(target->GetHealthPct());
+
+    std::list<ObjectGuid> attackers = AI_VALUE(std::list<ObjectGuid>, "possible attack targets");
+    for (std::list<ObjectGuid>::iterator i = attackers.begin(); i != attackers.end(); ++i)
+    {
+        Unit* unit = ai->GetUnit(*i);
+        if (!unit || !unit->IsAlive())
+            continue;
+        // A Bane on a mob that stepped out of cast range still sits in that
+        // mob's curse slot and still copies the damage; counting only in-range
+        // attackers would recast it the moment it walks back in.
+        if (ai->HasAura(HAVOC_AURA_ID, unit, true))
+            inputs.havocActiveSomewhere = true;
+        if (bot->GetDistance(unit) > ai->GetRange("spell"))
+            continue;
+        ++inputs.attackersInRange;
+    }
+
+    if (Unit* candidate = AI_VALUE(Unit*, "bane of havoc target"))
+    {
+        inputs.candidate = true;
+        inputs.candidateHealthPct = int(candidate->GetHealthPct());
+        inputs.candidateCcBlocked = DotTargetBlockedByCc(ai, candidate);
+        inputs.candidateHasOwnBane = ai->HasAura("curse of agony", candidate, false, true) ||
+                                     ai->HasAura("curse of doom", candidate, false, true);
+    }
+
+    return ShouldCastBaneOfHavoc(inputs);
+}
+
 bool ConflagrateTrigger::IsActive()
 {
 	Unit* target = AI_VALUE(Unit*, "current target");
@@ -551,7 +594,7 @@ bool ConflagrateTrigger::IsActive()
 		if (aura)
 		{
 			// Check if immolate is about to expire
-			if (aura->GetAuraDuration() <= 7000)
+			if (aura->GetDuration() <= 7000)
 			{
 				return true;
 			}
@@ -820,9 +863,9 @@ bool RainOfFireChannelCheckTrigger::IsActive()
 {
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
-        if (GetSpellEntryCompat(spell->m_spellInfo))
+        if (spell->m_spellInfo)
         {
-            uint32 id = GetSpellEntryCompat(spell->m_spellInfo)->Id;
+            uint32 id = spell->m_spellInfo->Id;
             if (id == 5740 || id == 6219 || id == 11677 || id == 11678 || id == 27212)
             {
                 // A unit under our crowd control inside the rain breaks the
@@ -874,7 +917,7 @@ bool DarkHarvestChannelCheckTrigger::IsActive()
 {
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
-        if (GetSpellEntryCompat(spell->m_spellInfo) && GetSpellEntryCompat(spell->m_spellInfo)->Id == 52550)
+        if (spell->m_spellInfo && spell->m_spellInfo->Id == 52550)
         {
             // A dying target refunds the cooldown: keep channeling it. Cancel
             // only when a LIVE target has lost every own DoT.
@@ -920,7 +963,7 @@ bool SufferingTrigger::IsActive()
     // Pack on the pet, not the owner: a tanking Voidwalker holds the mobs
     // while the warlock stands free, so the owner's attacker set is empty
     // exactly when Suffering is most needed.
-    gate.attackerCount = static_cast<uint8_t>(pet->GetAttackers().size());
+    gate.attackerCount = static_cast<uint8_t>(pet->getAttackers().size());
     if (gate.attackerCount < 3)
         return false;
     gate.petTauntAllowed = ai::WarlockPetTauntAllowed(ai, bot);

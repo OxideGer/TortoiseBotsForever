@@ -1,32 +1,57 @@
 #!/bin/sh
 # Checks for the ForeverLua test toolkit, no server needed: syntax (luac -p, Lua 5.4), luacheck when installed, and the
 # mock test (fake Cmd/World/Timer/Json and handles, the real tt/*.lua). Run from anywhere: bash forever/lua/check.sh
+# Exit: 0 every check ran and passed, 1 a check failed, 2 every check that could run passed but at least one was skipped
+# (no Lua 5.4 interpreter or luac, or no luacheck), so a green call here is not full coverage.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
 cd "${ROOT}"
 
 rc=0
-for f in "${HERE}"/tt/*.lua "${HERE}"/tests/*.lua; do
-    if command -v luac5.4 >/dev/null 2>&1; then
-        luac5.4 -p "${f}" || { echo "FAIL luac5.4 ${f}"; rc=1; }
-    elif command -v luac >/dev/null 2>&1; then
-        luac -p "${f}" || { echo "FAIL luac ${f}"; rc=1; }
-    fi
-done
+skipped=0
+# The toolkit is written for Lua 5.4 (math.type, bitwise operators). A 5.1/5.2 `lua` or `luac` is not a substitute: it
+# would reject valid files and pass code 5.4 refuses, so both steps need the real 5.4 tool.
+LUA54=""
+if command -v lua5.4 >/dev/null 2>&1; then
+    LUA54=lua5.4
+elif command -v lua >/dev/null 2>&1 && lua -v 2>&1 | grep -q '^Lua 5\.4'; then
+    LUA54=lua
+fi
+LUAC54=""
+if command -v luac5.4 >/dev/null 2>&1; then
+    LUAC54=luac5.4
+elif command -v luac >/dev/null 2>&1 && luac -v 2>&1 | grep -q '^Lua 5\.4'; then
+    LUAC54=luac
+fi
+
+if [ -n "${LUAC54}" ]; then
+    for f in "${HERE}"/tt/*.lua "${HERE}"/tests/*.lua; do
+        "${LUAC54}" -p "${f}" || { echo "FAIL ${LUAC54} ${f}"; rc=1; }
+    done
+else
+    echo "SKIPPED: the syntax check needs luac 5.4"
+    skipped=1
+fi
 
 if command -v luacheck >/dev/null 2>&1; then
     luacheck --config "${HERE}/.luacheckrc" "${HERE}"/tt/*.lua "${HERE}"/tests/*.lua || rc=1
 else
     echo "SKIPPED: luacheck is not installed"
+    skipped=1
 fi
 
-if command -v lua5.4 >/dev/null 2>&1; then
-    lua5.4 forever/lua/tests/mock_tt_test.lua || rc=1
-elif command -v lua >/dev/null 2>&1; then
-    lua forever/lua/tests/mock_tt_test.lua || rc=1
+if [ -n "${LUA54}" ]; then
+    "${LUA54}" forever/lua/tests/mock_tt_test.lua || rc=1
 else
-    echo "SKIPPED: no lua interpreter on PATH"
+    echo "SKIPPED: the mock test needs a Lua 5.4 interpreter"
+    skipped=1
 fi
 
-exit ${rc}
+if [ "${rc}" -ne 0 ]; then
+    exit ${rc}
+fi
+if [ "${skipped}" -ne 0 ]; then
+    exit 2
+fi
+exit 0

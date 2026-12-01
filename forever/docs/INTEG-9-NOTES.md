@@ -141,7 +141,7 @@ Builds:
 | Full `worldserver` link, `slot-sync-build.sh <slot> worldserver -DTORTOISEBOTS_SLICE1=ON` | slot 5, final tree: `combined build: slot 5 key core-9b88bd2d6584-opt-85c8cb4e`, `build token 1 of 3 (slot 5)`, `module sync: 0 changed/new/deleted files`, `CMAKE_RC=0`, `MAKE_RC=0`, `TOTAL_SECONDS=11` (the full link of the same tree: `TOTAL_SECONDS=1251`); the link has no undefined reference |
 | `bash tools/verify_all.sh` | steps 1-6 pass: OKF, `.bot` command table, released migrations, module surface, action/trigger wiring, `Ran 2673 tests in 310.8s` OK, `483 standalone policy tests verified` (incl. `synthetic-pull: pass (40/40 ticks)`), decision trail; step 7 (host contract) fails on the checkout's missing `src/game/SessionTransport.h`, the same pre-existing failure recorded for W0-A (no host seam is touched by this batch) |
 | Turtle `vm-build ~/wt-integ9 --wait` | `QUEUE_RC=0`, `COMPILE_SECONDS=274`, `CMAKE_RC=0`, `MAKE_RC=0`, `TOTAL_SECONDS=277`, `module-tree-hash=65eeaa5a25808be3`, job `1-1795257038907487036-1533175`, tree `fec560202` (dirty=0, 4227 files) |
-| Turtle `vm-test tb ~/wt-integ9` RESULT line | `RESULT: PASS  kind=tb wt=wt-integ9 sha=fec560202 dirty=1 files=4227 runner=yulon-ubuntu2` (the one dirty entry is this notes file) |
+| Turtle `vm-test tb ~/wt-integ9` RESULT line | `RESULT: PASS  kind=tb wt=wt-integ9 sha=fec560202 dirty=1 files=4227 runner=<build-host>` (the one dirty entry is this notes file) |
 
 Not run: a live server/run (the brief asks for none; the WC round's live checks are the lead's), and `vm-test`'s live oracle (not part of `tb`). No PR is opened (the lead does that); `integ/batch-9` is pushed.
 

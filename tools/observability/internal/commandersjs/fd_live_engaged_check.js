@@ -33,7 +33,7 @@ const warder = { id: "17379391165513648980", entry: 12129, name: "Onyxian Warder
 
 // ---- a parked raid: casts and heals, no damage, a hostile mob near it that fights nobody --------------------------
 const parked = {
-  commander: "Glacienne", bots: bots, mobs: [warder],
+  commander: "Auralyn", bots: bots, mobs: [warder],
   combat: { win_s: 10, fight_ms: 173 * 60000 + 23000, bots: window10 },
 };
 assert.strictEqual(F.liveEngaged(parked), false, "buffs and heals on a parked raid are not engagement");

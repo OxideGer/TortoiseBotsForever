@@ -1,7 +1,9 @@
 // Standalone unit tests for forever/src/host/TbTalentsPure.h.
 #include "forever/src/host/TbTalentsPure.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <string>
@@ -57,29 +59,75 @@ int main()
         check(seen.size() == 3, "fresh pick covers all 3 tabs across 200 guids");
     }
 
+    // 4b. The pool's census spec roll (TortoiseBots.Pool.CensusSpec): 1000 guids per class land within 3
+    // percentage points of the live spec share (spec-population.csv, per mille in kCensusSpecWeights).
+    for (uint8_t cls : classes)
+    {
+        int counts[3] = {};
+        for (uint32_t g = 1; g <= 1000; ++g)
+        {
+            int const tab = PickSpecTabForBot(cls, g, -1, 0, 0, 0, true);
+            if (tab >= 0 && tab <= 2)
+                ++counts[tab];
+        }
+        for (int tab = 0; tab < 3; ++tab)
+        {
+            double const expected = CensusSpecSharePm(cls, tab) / 10.0;
+            double const got = counts[tab] / 10.0;
+            check(counts[tab] > 0, "census spec roll reaches every tab");
+            if (std::fabs(got - expected) > 3.0)
+                std::printf("FAIL: class %u tab %d: pool %.1f%% census %.1f%%\n", unsigned(cls), tab, got, expected);
+            check(std::fabs(got - expected) <= 3.0, "census spec roll within 3 points of the file");
+        }
+    }
+
     // 5. PlanNextSteps for Warrior Arms (class 1, tab 0) produces single-point steps in build order.
     {
         std::unordered_map<uint32_t, uint8_t> empty;
         auto steps = PlanNextSteps(1, 0, empty);
         check(steps.size() == 51, "warrior arms has 51 single-point steps");
-        if (steps.size() >= 8)
+        if (steps.size() >= 9)
         {
-            // First 5 points are talent 641, next 2 points are talent 127, then 126 (from talent-builds.csv).
-            for (int i = 0; i < 5; ++i)
-                check(steps[i] == 641, "arms first 5 points are 641");
-            for (int i = 5; i < 7; ++i)
-                check(steps[i] == 127, "arms next 2 points are 127");
-            check(steps[7] == 126, "arms 8th point is 126");
+            // Improved Rend 127 x3, Deflection 130 x3, Improved Overpower 131 x2, then Improved Tactical Mastery
+            // 641 (talent-builds.csv: the order follows the level-group picks of real players).
+            for (int i = 0; i < 3; ++i)
+                check(steps[i] == 127, "arms first 3 points are 127");
+            for (int i = 3; i < 6; ++i)
+                check(steps[i] == 130, "arms next 3 points are 130");
+            for (int i = 6; i < 8; ++i)
+                check(steps[i] == 131, "arms next 2 points are 131");
+            check(steps[8] == 641, "arms 9th point is 641");
         }
 
-        // Partial progress: 3 points already in 641 -> next 2 should be 641, then 127.
-        std::unordered_map<uint32_t, uint8_t> partial = { { 641, 3 } };
+        // Partial progress: 3 points already in 127 -> next 3 should be 130, then 131.
+        std::unordered_map<uint32_t, uint8_t> partial = { { 127, 3 } };
         auto rem = PlanNextSteps(1, 0, partial);
         check(rem.size() == 48, "partial progress leaves 48 steps");
-        if (rem.size() >= 3)
+        if (rem.size() >= 4)
         {
-            check(rem[0] == 641 && rem[1] == 641 && rem[2] == 127, "partial progress resumes at point 4");
+            check(rem[0] == 130 && rem[1] == 130 && rem[2] == 130 && rem[3] == 131,
+                "partial progress resumes after the filled step");
         }
+    }
+
+    // 5b. Every class and tab spends exactly 51 points at level 60.
+    for (uint8_t cls : classes)
+        for (int tab = 0; tab < 3; ++tab)
+            if (PlanNextSteps(cls, tab, {}).size() != 51)
+            {
+                std::printf("FAIL: class %u tab %d does not plan 51 points\n", unsigned(cls), tab);
+                ++fails;
+            }
+
+    // 5c. A Forever-only talent is named by its trait node ID (Weaponmaster, node 105944, warrior arms), and its
+    //     progress is read under that ID.
+    {
+        check(IsTraitNodeStepId(105944) && !IsTraitNodeStepId(641), "node ids and Talent.db2 ids are told apart");
+        auto steps = PlanNextSteps(1, 0, {});
+        check(std::count(steps.begin(), steps.end(), 105944u) == 5, "arms plans 5 points of Weaponmaster by node id");
+        std::unordered_map<uint32_t, uint8_t> done = { { 105944, 5 } };
+        auto rem = PlanNextSteps(1, 0, done);
+        check(std::count(rem.begin(), rem.end(), 105944u) == 0, "a filled node-id step is not planned again");
     }
 
     // 6. SpecName returns known names and "none" for unset/out-of-range tab.
@@ -118,6 +166,73 @@ int main()
             check(ordered[4].traitNodeId == 10, "other tab 0 row 1 fifth");
             check(ordered[5].traitNodeId == 30, "other tab 2 row 0 sixth");
         }
+    }
+
+    // 9. A respec keeps the class-granted ranks only; the spent entries leave the config list.
+    //    The core checks every entry it is handed, rank 0 included: its row's spent-points gate (TraitCond type
+    //    Available with SpentAmountRequired) must be met and its parent edges (TraitEdge) need a filled parent, so a
+    //    rank-0 copy of a spent build is rejected and no point can be re-spent. Player::HandleTraitsCommitConfig
+    //    erases an entry committed at rank 0 for the same reason.
+    {
+        struct Row
+        {
+            int32_t node;
+            int32_t rank;
+            int32_t granted;
+            int32_t maxRank;
+            int32_t gate;
+            int32_t parent;
+        };
+        // TraitMgr::ValidateConfig over this small tree: total spent is the sum of ranks; a gate above it fails the
+        // entry, and an entry with a parent needs that parent filled (rank + granted == maxRank).
+        auto coreAccepts = [](std::vector<Row> const& entries) -> bool
+        {
+            int32_t spent = 0;
+            for (Row const& e : entries)
+                spent += e.rank;
+            for (Row const& e : entries)
+            {
+                if (e.gate > spent)
+                    return false;
+                if (e.parent)
+                {
+                    auto p = std::find_if(entries.begin(), entries.end(), [&](Row const& o) { return o.node == e.parent; });
+                    if (p == entries.end() || p->rank + p->granted < p->maxRank)
+                        return false;
+                }
+            }
+            return true;
+        };
+        auto resetEntries = [](std::vector<Row> const& entries)
+        {
+            std::vector<Row> kept;
+            for (Row const& e : entries)
+                if (RespecKeepsEntry(e.granted))
+                    kept.push_back({ e.node, 0, e.granted, e.maxRank, e.gate, e.parent });
+            return kept;
+        };
+
+        check(!RespecKeepsEntry(0), "a respec drops an entry with no granted ranks");
+        check(RespecKeepsEntry(2), "a respec keeps a class-granted entry");
+
+        // A two-row tree, fully spent: 5 in the ungated root and 5 behind a 5-point row gate.
+        std::vector<Row> const build = { { 101, 5, 0, 5, 0, 0 }, { 102, 5, 0, 5, 5, 101 } };
+        check(coreAccepts(build), "the fully spent build itself passes");
+
+        std::vector<Row> zeroed = build; // what the first cut did: keep every entry and drop its rank
+        for (Row& e : zeroed)
+            e.rank = 0;
+        check(!coreAccepts(zeroed), "rank-0 entries are still checked: the gate and the parent reject the config");
+
+        std::vector<Row> const fresh = resetEntries(build);
+        check(fresh.empty(), "no granted entries, so the respec starts from an empty list");
+        check(coreAccepts(fresh), "the emptied config passes, so the build can be re-spent");
+
+        Row const grantedRoot = { 103, 0, 1, 1, 0, 0 };
+        std::vector<Row> const withGrant = resetEntries({ build[0], build[1], grantedRoot });
+        check(withGrant.size() == 1 && withGrant[0].node == 103 && withGrant[0].rank == 0,
+              "only the granted entry is kept, at rank 0");
+        check(coreAccepts(withGrant), "the granted entry alone passes");
     }
 
     if (fails == 0)

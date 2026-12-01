@@ -27,12 +27,15 @@ struct OrderSpec
     std::string verb;
     std::string arg;
     ObjectGuid unit;
+    ObjectGuid who;             // assist: the member whose victim the bot takes (the `.tb order assist` form)
     float x = 0, y = 0, z = 0;
     uint32 map = 0;
     uint32 instance = 0;        // move-direct: the Map instance the point was made in (0 = not recorded); two copies of a dungeon share the map id
+    bool placeMaintenance = false; // automatic walk-back or release, not a new player command
     bool fromRun = false;
     bool disengage = false;     // come: a fall back. Stops the swing, the cast and the pet's attack, and holds the bot passive on the way.
     bool placed = false;        // come: a placement's own order (`.tb cmd place`). Only this one keeps the combat-time behaviour: no Reset mid-fight and no `stay` in the combat state.
+    uint32 passiveToken = 0;    // come: a walk back carries its row's passive owner; it adds `passive` only while that token still owns the record (0: the fall back's own come)
 };
 
 // Everything the queue could refuse later, asked now and changing nothing: engine present, the legacy actions the verb needs registered, queue not full,
@@ -43,6 +46,42 @@ bool PreflightOrder(Player* bot, OrderSpec const& spec, std::string& code, std::
 // Preflight, then queue (the bot's engine runs it at its next tick). `seq` is the order's number for `h3::LastOrder`.
 bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::string& detail, uint32& seq);
 
+// What `.tb order` does right after it queues a verb (HandleOrder's own rule, TBF-B2): the Onyxia ground watch survives only the bot's own pull
+// at its ground boss; any other queued order drops it (`onyxia::ForgetGround`), so a later pull is not still watched as the old one. A caller that
+// queues the `.tb order` verbs without a command line (the ForeverLua provider) calls this at the same point the console does. World thread only.
+void AfterOrderQueued(Player* bot, std::string const& verb, ObjectGuid unit);
+
+// TBF-B2 (SPEC-forever-lua-bot-api.md section 7, item 4): the newest result word of an order by its sequence number, from the bounded
+// per-order outcome ring TbOrders.cpp writes at every site that sets an order's result (`queued`, `ok`, `fail:<code>`,
+// `pending:interrupt`, `fail:cancelled`). False when the ring holds no entry for it (0 = a synchronous verb has no sequence; a seq
+// older than the ring's 4096 orders was dropped, and its ticket reads `fail:evicted` instead). The ForeverLua provider's outcomes()
+// answers from it; world thread only.
+bool OrderOutcome(uint32 seq, std::string& result);
+
+// TBF-B2: a number from the queue's own counter for an order that answers in more than one step without being queued (a run stop that waits
+// for the fight to end keeps its ticket open under it). A later PublishOrderOutcome gives it its terminal word; world thread only.
+uint32 ReserveOrderSeq();
+
+// The newest number the queue's counter has handed out (0 before the first order); reads only, never reserves one. The place command's
+// cursor request compares a bot's last order against it (#383 review: a newer order wins over a late ping). World thread only.
+uint32 LatestOrderSeq();
+
+// TBF-B2: the terminal word of a sequence ReserveOrderSeq handed out, written to the same bounded ring OrderOutcome reads (and to the bot's
+// transition ring when it still has one, exactly as a queued order's result is). World thread only.
+void PublishOrderOutcome(ObjectGuid bot, uint32 seq, std::string const& verb, std::string const& result);
+
+// TBF-B1 (review finding 7): the bot's per-bot order state goes with it at logout: the order record and its transition ring, and the
+// accept and role-check wait clocks (the three maps the review found growing with every bot guid). Before the record goes, every sequence
+// it still owed ends with one terminal word (`fail:logged-out`, or the errand's own finished word) through the same helper normal
+// cancellation uses: the queued orders, the pending interrupt and the multi-tick errand. Called from BotMgr::OnPlayerLogout (while the
+// bot's errands still exist).
+void ForgetBotRecords(Player* bot);
+
+// A bound bot's kit follows its binding (the commanded threat back-off, AiFactory.cpp:633-642): queues the `rekit` order,
+// which a running engine rebuilds at its next tick. False with `code` when the bot has no running engine or its queue is
+// full (a bot without an engine keeps the kit it has). World thread only.
+bool QueueRekit(Player* bot, std::string& code, uint32* seq = nullptr);
+
 // The two role calls the dungeon finder's fill needs, the same ones `.tb role` makes. `BotNaturalRoles` is the bot's own spec mask
 // (ai::BotRoles from AiFactory::GetPlayerRoles; 0 for no bot). `SetBotRole` commits a role now: the stored role, the role map, the
 // strategy snapshots and the kit rebuild, then `follow` of its master; a tank order on a class this slice gives no tank kit is
@@ -50,12 +89,38 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
 uint8 BotNaturalRoles(Player* bot);
 bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail);
 
+// One role and/or spec write, the same one `.tb role` and `.tb spec` make. `roleSet` false leaves the stored role and the role map
+// alone (a spec-only change); `specTab` -2 leaves the forced spec tab alone, -1 clears it, 0..2 forces that tab. A tank role is
+// refused (`no-tank-kit`) for a class this slice gives no tank kit, and a tank bit already on the bot is cleared, as `.tb role` does.
+// A bot with a running engine takes the change now: the strategy snapshots are invalidated, the kit is rebuilt from the new role and
+// tab (the movement mode kept), and a changed forced tab refits the gear mode the bot was last geared in. A bot without an engine
+// keeps the stored values for its first engine tick. A real player's character only stores the values (there is no bot kit to rebuild).
+// Empty code = done, else the refusal code and detail. World thread only.
+struct RoleSpecWrite
+{
+    bool roleSet = false;
+    uint8 role = 0;
+    int8 specTab = -2;
+};
+bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std::string& code, std::string& detail);
+
+// Issue #331: puts a role a run start set back, also when the bot is offline or has no engine. A bot in the world with an engine takes
+// the role now (SetBotRole: the stored role, the role map, the kit, `follow`), `how` = "engine"; without one the stored role and the role
+// map are written by guid and the kit follows at the bot's next engine tick (the BeforeEngineTick rule), `how` = "stored". No DB access.
+// World thread only.
+bool RestoreBotRole(ObjectGuid guid, uint8 role, std::string& how);
+
 // R6 (review item 1): the run's cancel. `CancelRunOrders` removes the orders the run's executor queued for this bot (OrderSpec::fromRun) and have not run yet
 // (a hand-typed `.tb order` stays); the bot's last result becomes `fail:cancelled`. Returns how many. `EndRunPull` ends a pull the run started on this bot: the
 // pull strategy's "end pull" (tank) and the bot's own pull join window / hold (every member), so no pull hold or pullback return outlives the run.
 // Both are safe on a bot with no queue, no engine or no pull. World thread only.
 uint32 CancelRunOrders(ObjectGuid bot);
 void EndRunPull(Player* bot);
+
+// Automatic placement movement must not undo a successful guard. World thread only.
+uint32 CancelPlaceWalkBackOrders(ObjectGuid bot);
+// Unlike LastOrder, automatic walk-backs/releases cannot hide a newer explicit order.
+uint32 LastCommandSeq(ObjectGuid bot);
 
 // Issue #15: clears the stay a `place`/`fall back` `come` order wrote, but only while that order (by `seq`) is still the bot's last one and it was a
 // `come`: a bot whose commander changed is left to its new master, never given an order by the old one. Safe with no engine.

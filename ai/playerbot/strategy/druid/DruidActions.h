@@ -105,6 +105,21 @@ namespace ai
         }
     };
 
+    // Group heal-over-time on the most wounded member (their party is the
+    // splash). Instant, on a 6 s cooldown, 550 mana at the top rank: not
+    // worth starting from a low bar that the next direct heal needs.
+    class CastWildGrowthAction : public CastAoeHealSpellAction
+    {
+    public:
+        CastWildGrowthAction(PlayerbotAI* ai) : CastAoeHealSpellAction(ai, "wild growth", 25, HealManaEfficiency::HIGH) {}
+        bool isUseful() override
+        {
+            if (AI_VALUE2(uint8, "mana", "self target") < sPlayerbotAIConfig.lowMana)
+                return false;
+            return CastAoeHealSpellAction::isUseful();
+        }
+    };
+
 	class CastReviveAction : public ResurrectPartyMemberAction
 	{
 	public:
@@ -306,7 +321,7 @@ namespace ai
             Unit* target = GetTarget();
             bool ok = CastSpellTargetAction::Execute(event);
             if (ok && target && bot->GetGroup() && target != bot)
-                BuffClaimRegistry::Claim(bot->GetObjectGuid(), target->GetObjectGuid(), "innervate");
+                BuffClaimRegistry::Claim(bot->GetGUID(), target->GetGUID(), "innervate");
             return ok;
         }
 
@@ -342,7 +357,7 @@ namespace ai
             float maxRange = 0.0f;
             if (!ai->GetSpellRange("innervate", &maxRange))
                 return false;
-            if (sServerFacade.getDistance2d(bot, target) > maxRange)
+            if (sServerFacade.GetDistance2d(bot, target) > maxRange)
                 return false;
             return CastSpellAction::isUseful();
         }
@@ -464,6 +479,14 @@ namespace ai
     {
     public:
         CastTigersFuryAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "tiger's fury") {}
+    };
+
+    // Forever's Feral energy refill: a self-cast with no aura, so the trigger
+    // owns the "worth it" decision (cat form, low energy, enough mana).
+    class CastShiftingPowerAction : public CastBuffSpellAction
+    {
+    public:
+        CastShiftingPowerAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "shifting power") {}
     };
 
     class CastRakeAction : public CastMeleeDebuffSpellAction
@@ -644,6 +667,18 @@ namespace ai
     {
     public:
         CastSavageBiteAction(PlayerbotAI* ai) : CastMeleeSpellAction(ai, "savage bite") {}
+    };
+
+    class CastPrimalBiteAction : public CastMeleeSpellAction
+    {
+    public:
+        CastPrimalBiteAction(PlayerbotAI* ai) : CastMeleeSpellAction(ai, "primal bite") {}
+    };
+
+    class CastLacerateAction : public CastMeleeSpellAction
+    {
+    public:
+        CastLacerateAction(PlayerbotAI* ai) : CastMeleeSpellAction(ai, "lacerate") {}
     };
 
     class CastBashAction : public CastMeleeInterruptSpellAction

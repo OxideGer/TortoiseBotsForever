@@ -8,7 +8,7 @@ using namespace ai;
 
 NextAction** FrostMageStrategy::GetDefaultCombatActions()
 {
-    return NextAction::array(0, new NextAction("frostbolt", ACTION_IDLE), NULL);
+    return NextAction::array(0, new NextAction("frostbolt filler", ACTION_IDLE), NULL);
 }
 
 void FrostMageStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
@@ -19,13 +19,18 @@ void FrostMageStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "frostbolt",
         NextAction::array(0, new NextAction("frostbolt", ACTION_NORMAL + 1), NULL)));
 
+    // Forever Ice Lance (talent node 105767): instant, 8 s cooldown, triple
+    // damage on a frozen target (or on a Fingers of Frost proc). Above
+    // Frostbolt: it is instant, so it never costs the filler a cast.
+    triggers.push_back(new TriggerNode(
+        "ice lance",
+        NextAction::array(0, new NextAction("ice lance", ACTION_NORMAL + 2), NULL)));
+
     triggers.push_back(new TriggerNode(
         "icicles channel check",
         NextAction::array(0, new NextAction("cancel channel", ACTION_HIGH + 3), NULL)));
 
-    triggers.push_back(new TriggerNode(
-        "icicles",
-        NextAction::array(0, new NextAction("icicles", ACTION_HIGH), NULL)));
+    // Turtle-only spell: no Forever class can learn it (no SkillLineAbility row on 70959).
 
     // The filler has no "shoot" fallback (a GCD or threat-veto refusal
     // must not start the wand); wand only while its mana cost is out of

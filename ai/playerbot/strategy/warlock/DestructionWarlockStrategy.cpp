@@ -9,7 +9,13 @@ using namespace ai;
 
 ai::NextAction** DestructionWarlockStrategy::GetDefaultCombatActions()
 {
-    return NextAction::array(0, new NextAction("shadow bolt", ACTION_IDLE), NULL);
+    // Incinerate (talent node 105874) is the Forever destruction nuke, extra
+    // damage while Immolate ticks. Shadow Bolt stays the fallback before the
+    // node is spent and for fire-immune targets (the school veto).
+    return NextAction::array(0,
+        new NextAction("incinerate", 5.6f),
+        new NextAction("shadow bolt filler", 5.5f),
+        NULL);
 }
 
 void DestructionWarlockStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
@@ -23,6 +29,13 @@ void DestructionWarlockStrategy::InitCombatTriggers(std::list<TriggerNode*>& tri
     triggers.push_back(new TriggerNode(
         "immolate",
         NextAction::array(0, new NextAction("immolate", ACTION_NORMAL + 1), NULL)));
+
+    // Destruction talent Bane of Havoc, above Conflagrate: the trigger owns
+    // the second-target rule (a single mob, a crowd-controlled candidate or
+    // one that already carries this warlock's curse all keep it quiet).
+    triggers.push_back(new TriggerNode(
+        "bane of havoc",
+        NextAction::array(0, new NextAction("bane of havoc", ACTION_NORMAL + 3), NULL)));
 
     triggers.push_back(new TriggerNode(
         "immolate on attacker",

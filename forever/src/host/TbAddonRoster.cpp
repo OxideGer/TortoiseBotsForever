@@ -13,7 +13,10 @@
 #include "host/TbAddonInfo.h"
 #include "host/TbAddonRosterPure.h"
 #include "host/player/TbPlayerAuthPure.h"
+#include "runtime/ClaimLifecycle.h"
+#include "runtime/HireLifecycle.h"
 #include "TbBotMgr.h"
+#include "host/TbHostAltBots.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRunHooks.h"
 #include "host/TbH3.h"
@@ -166,6 +169,54 @@ RosterRow ToRosterRow(Player* bot, bool grouped)
     return row;
 }
 
+ClaimedRow ToClaimedRow(Player* requester, std::uint32_t guidLow, bool isAlt)
+{
+    ClaimedRow row;
+    row.guidLow = guidLow;
+    row.isAlt = isAlt ? 1 : 0;
+    ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(guidLow);
+    Player* bot = ObjectAccessor::FindPlayer(guid);
+    if (bot && bot->IsInWorld())
+    {
+        row.name = bot->GetName();
+        row.classId = bot->GetClass();
+        row.level = bot->GetLevel();
+        row.grouped = InRequesterGroup(requester, bot);
+        row.location = RosterLocation(bot->GetMapId(), bot->GetZoneId(), bot->GetAreaId());
+    }
+    else if (CharacterCacheEntry const* entry = sCharacterCache->GetCharacterCacheByGuid(guid))
+    {
+        row.name = entry->Name;
+        row.classId = entry->Class;
+        row.level = entry->Level;
+        row.location = "-";
+    }
+    row.state = RosterStateOf(bot && bot->IsInWorld());
+    row.className = ClassName(std::uint8_t(row.classId));
+    return row;
+}
+
+// The Guild tab: the guild bots the caller controls, then the caller's own alts playing on their own in the caller's guild
+// (they take guild orders too).
+std::vector<ClaimedRow> ClaimedRows(Player* requester, std::uint32_t callerBnet)
+{
+    std::vector<ClaimedRow> rows;
+    for (std::uint32_t guidLow : ClaimLifecycle::Instance().GetControlledBots(requester))
+        rows.push_back(ToClaimedRow(requester, guidLow, false));
+    if (!requester->GetGuildId() || !callerBnet)
+        return rows;
+    for (ObjectGuid const& guid : BotMgr::Instance().BotGuids())
+    {
+        std::uint32_t const guidLow = std::uint32_t(guid.GetCounter());
+        if (!tbhost::altbots::IsAutonomous(guid) || tbhost::altbots::OwnerBnetOf(guidLow) != callerBnet)
+            continue;
+        Player* alt = ObjectAccessor::FindPlayer(guid);
+        if (alt && alt->GetGuildId() == requester->GetGuildId())
+            rows.push_back(ToClaimedRow(requester, guidLow, true));
+    }
+    return rows;
+}
+
 std::string TransportFor(Player* requester)
 {
     // TB's AddonCommandChannel exactly: the pre-BG group first, then the
@@ -207,9 +258,17 @@ void HandleRoster(Player* requester, std::string_view /*args*/)
     caller.account = scope.bnet;
 
     std::vector<Player*> const bots = VisibleBots(requester, caller, scope);
-    std::vector<RosterRow> rows;
-    rows.reserve(bots.size());
+    // A hire is not a roster row (TortoiseBots parity): its Logout would delete the character, so the
+    // addon must not offer the roster's lifecycle buttons for it. It stays a bot target through
+    // BOTSTATE below, so the party/bot panels keep working.
+    std::vector<Player*> rosterBots;
+    rosterBots.reserve(bots.size());
     for (Player* bot : bots)
+        if (!HireLifecycle::Instance().IsHired(bot->GetGUID()))
+            rosterBots.push_back(bot);
+    std::vector<RosterRow> rows;
+    rows.reserve(rosterBots.size());
+    for (Player* bot : rosterBots)
         rows.push_back(ToRosterRow(bot, InRequesterGroup(requester, bot)));
 
     addon::Send(requester, RosterBegin(rows.size()));
@@ -217,21 +276,16 @@ void HandleRoster(Player* requester, std::string_view /*args*/)
         addon::Send(requester, RosterLine(row));
     addon::Send(requester, "TBM:ROSTER_END");
 
-    // TBF has no autonomous-alt store yet; the line still rides along (empty)
-    // so older parsers see TB's shape. Free bots are the closest TBF has to
-    // alts playing on their own.
-    std::vector<std::string> away;
-    for (Player* bot : bots)
-        if (BotMgr::Instance().IsFreeBot(bot->GetGUID()))
-            away.push_back(bot->GetName());
-    std::sort(away.begin(), away.end());
-    addon::Send(requester, AltBotsLine(away));
+    // A player's alts playing on their own, TB's #872 line: the autonomous rows, comma-joined, empty when none.
+    addon::Send(requester, AltBotsLine(tbhost::altbots::Names(caller.account)));
 
     // The CC stream rides here (TB Info.cpp:501-505); f-info owns the lines.
     addoninfo::AppendCcAssign(requester);
 
-    // No claimed-guild-bot store on TBF yet; same well-formed empty pair.
-    addon::Send(requester, ClaimedBegin(0));
+    std::vector<ClaimedRow> const claimed = ClaimedRows(requester, caller.account);
+    addon::Send(requester, ClaimedBegin(claimed.size()));
+    for (ClaimedRow const& row : claimed)
+        addon::Send(requester, ClaimedLine(row));
     addon::Send(requester, "TBM:CLAIMED_END");
 
     std::vector<BotStateLine> states;
@@ -264,21 +318,16 @@ void HandleAlts(Player* requester, std::string_view /*args*/)
     OwnerScope const scope = ScopeOf(requester);
     caller.account = scope.bnet;
 
-    // TB reports alts playing on their own with progress sentences; TBF has
-    // no away store, so each free owned bot reports one plain line.
-    std::vector<AltSumLine> lines;
-    for (Player* bot : VisibleBots(requester, caller, scope))
+    // TB's away summary: one progress line per alt playing on its own, over the owner's last-logout window.
+    auto const away = tbhost::altbots::AwayLines(caller.account);
+    for (auto const& named : away)
     {
-        if (!BotMgr::Instance().IsFreeBot(bot->GetGUID()))
-            continue;
         AltSumLine line;
-        line.name = bot->GetName();
-        line.text = bot->GetName() + " is playing on its own (free mode)";
-        lines.push_back(line);
-    }
-    for (AltSumLine const& line : lines)
+        line.name = named.first;
+        line.text = named.second;
         addon::Send(requester, AltSumLineText(line));
-    addon::Send(requester, AltSumEnd(lines.size()));
+    }
+    addon::Send(requester, AltSumEnd(away.size()));
 }
 } // namespace
 

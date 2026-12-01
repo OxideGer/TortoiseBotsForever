@@ -1,5 +1,6 @@
 // The `professions` addon verb (TBF #134 piece P134-D): mirrors TB's `.bot professions <bot>`
 // (TortoiseBots/commands/Professions.cpp) over the TBM addon channel.
+#include "runtime/ClaimLifecycle.h"
 #include "host/TbAddonProfessions.h"
 #include "host/TbAddonProfessionsPure.h"
 
@@ -83,6 +84,7 @@ player::BotFacts FactsFor(Player* requester, Player* bot, std::uint32_t bnet)
         facts.leaderIsBot = BotMgr::Instance().IsBot(leader);
     }
     facts.inRun = run::BotInRunningRun(bot);
+    facts.guildControl = ClaimLifecycle::Instance().MayControl(std::uint32_t(bot->GetGUID().GetCounter()), requester);
     return facts;
 }
 
@@ -120,6 +122,14 @@ std::unordered_map<uint32_t, uint32_t> const& RecipeItemBySpell()
             {
                 if (!eff || eff->SpellID <= 0)
                     continue;
+                if (eff->TriggerType == ITEM_SPELLTRIGGER_ON_LEARN)
+                {
+                    uint32_t const learned = uint32_t(eff->SpellID);
+                    auto [it, inserted] = out.emplace(learned, entry);
+                    if (!inserted && entry < it->second)
+                        it->second = entry;
+                    continue;
+                }
                 SpellInfo const* use = sSpellMgr->GetSpellInfo(uint32(eff->SpellID), DIFFICULTY_NONE);
                 if (!use)
                     continue;

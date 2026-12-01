@@ -1,6 +1,6 @@
 # S1-R1 (chat links): one core-free parser, a compat pair, `.tb link`
 
-Round S1-R1 of `~/TortoiseBots-audit/FOREVER-SMALL-SLICES-SPEC.md` (section 3), the five Lead decisions accepted (D3 here is
+Round S1-R1 of `FOREVER-SMALL-SLICES-SPEC.md` (section 3), the five Lead decisions accepted (D3 here is
 prepared, not made: the quest branch's `ExtractQuestIdCompat` is untouched). Worktree `~/wt-s1r1`, branch `slice/s1r1` off
 `tbf/main` 495ffd943; the fix round's gates use core d02645dd21 and slot 6 (the lead moved the round off slot 2, whose core predates `IsKickRequested`). Zero core changes.
 
@@ -26,7 +26,7 @@ the pin: `itemId, EnchantId, GemItemId[0..2], ...`), while 1.12 writes the rando
 (`ItemQualifier::ItemQualifier`, `ai/playerbot/strategy/values/ItemUsageValue.cpp:71`, reads field 3 as `randomPropertyId`). The port has no
 random property (`item random properties` row, `UNPORTED.md`), so keeping the modern field would name items with a random property of 1-5
 that does not exist. The real client proves the split: a Turtle client writes `|cff1eff00|Hitem:10090:0:960:0|h[Gothic Plate Helmet of the
-Gorilla]|h|r` (960 = the Gorilla random property, from `~/TortoiseBots-audit/donated/exports-20261103/data/upload_11021/WoWCombatLog.txt`).
+Gorilla]|h|r` (960 = the Gorilla random property, from `donated/exports-20261103/data/upload_11021/WoWCombatLog.txt`).
 
 ## 2. The compat pair and the two call sites
 
@@ -133,7 +133,7 @@ New files only elsewhere: the parser, the pair, the wrapper, the shared scan (`a
   (`WorldSession.cpp` sha256 `c80cc70...`).
 
 * Turtle unit tests on the final tree: `vm-test tb ~/wt-s1r1` (log
-  `~/TortoiseBots-audit/vm-test-logs/wt-s1r1-20261121-004900-690549-091f.log`) -> `Ran 2673 tests`,
+  `vm-test-logs/wt-s1r1-20261121-004900-690549-091f.log`) -> `Ran 2673 tests`,
   `FAILED (failures=1, skipped=61)`, the one failure `test_guild_order_relist_wiring.test_mail_take_settles_the_ledger_at_any_order_state`
   (`HandleMailTakeMoney(` absent from `MailAction.cpp`): it fails identically on tbf/main's own files (checked by running that test against
   `git show tbf/main:...` copies), a W2/guilds leftover, not this round. The live action oracle flagged `Mage stay FAILED x9+ at 4.0s` in 2 of
@@ -190,7 +190,7 @@ run under `timeout 10 /tmp/old_loop` printed `len=511 last=416` and then `rc=124
 * `python3 forever/tools/slice_gen_context.py --check` -> `SliceAiObjectContext.cpp is up to date`; `python3 forever/tools/slice_registry_check.py --quiet` ->
   `summary: (a)=0  (b)=228 keys to register or stub later` (unchanged from `tbf/main`).
 * ForeverCore ON build, through the slot-6 lock (the lead's slot; slot 2's core predates `IsKickRequested`):
-  `tar -C ~/wt-s1r1 --exclude=.git -cf - . | ssh yulon-ubuntu2 "~/forever-build/slot-sync-build.sh 6 tortoisebots -DTORTOISEBOTS_SLICE1=ON"`
+  `tar -C ~/wt-s1r1 --exclude=.git -cf - . | ssh <build-host> "~/forever-build/slot-sync-build.sh 6 tortoisebots -DTORTOISEBOTS_SLICE1=ON"`
   -> `combined build: slot 6 key core-9b88bd2d6584-opt-85c8cb4e`, `build token 1 of 3 (slot 6)`,
   `module sync: 325 changed/new/deleted files`, `CMAKE_RC=0`, `MAKE_RC=0`, `TOTAL_SECONDS=1694`.
 * ForeverCore OFF build, the same command with no extra -> `combined build: slot 6 key core-9b88bd2d6584-opt-78bf025f`,
@@ -207,12 +207,12 @@ run under `timeout 10 /tmp/old_loop` printed `len=511 last=416` and then `rc=124
   (run folder `wt-s1r1-s6-SLICE-CH-20261121T020912Z-2709193`).
 * Turtle unit tests: `vm-test tb ~/wt-s1r1` -> `Ran 2673 tests`, `FAILED (failures=1, skipped=61)`, the same
   `test_mail_take_settles_the_ledger_at_any_order_state` failure (`RESULT: FAIL kind=tb wt=wt-s1r1 sha=ff1747009`, log
-  `~/TortoiseBots-audit/vm-test-logs/wt-s1r1-20261121-021516-1959063-679a.log`); the live oracle's `Mage stay FAILED x9+ at 4.0s` in
+  `vm-test-logs/wt-s1r1-20261121-021516-1959063-679a.log`); the live oracle's `Mage stay FAILED x9+ at 4.0s` in
   2 of 3 runs is the pre-existing flake recorded in §7. This round's two tests are in the 2673. The brief did not ask for a live run.
 
 ## Round 2 fix round (the last one): narrow indexes, signed random property, throwing conversions
 
-Review `~/TortoiseBots-audit/reviews/claude-s1r1-final.md`. The parsers are in `ai/playerbot/ChatLinkScan.h` (core-free), so one test proves what the world thread runs.
+Review `reviews/claude-s1r1-final.md`. The parsers are in `ai/playerbot/ChatLinkScan.h` (core-free), so one test proves what the world thread runs.
 
 1. HIGH `ChatHelper.cpp` `parseMoney` (`for (uint8 i ...)` over `text.length()`, spun forever from 256 characters made of digits and g/s/c): now `ai::chatlink::ParseMoney`
    (`size_t`, sums saturate at 2^32-1 instead of wrapping; same result for every ordinary amount). Reached from `ChatHelper::parseable` (the text filter, ChatHelper.cpp:~890),

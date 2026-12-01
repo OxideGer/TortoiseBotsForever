@@ -2,59 +2,34 @@
 #include "WorldBuffAction.h"
 #include "playerbot/AiFactory.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/WorldBuffPolicy.h"
 #include "GameEventMgr.h"
 
 using namespace ai;
 
-bool WorldBuffAction::Execute(Event& event)
+bool WorldBuffAction::Execute(Event&)
 {
-    std::string text = event.GetParam();
-
-    for (auto& wb : NeedWorldBuffs(bot))
-    {
-        ai->AddAura(bot, wb);
-    }
-
-    return false;
+    std::vector<uint32> const buffs = NeedWorldBuffs(bot);
+    bool cast = false;
+    for (uint32 spellId : buffs)
+        cast = PlayerbotAI::AddAura(bot, spellId) || cast;
+    return cast;
 }
 
 std::vector<uint32> WorldBuffAction::NeedWorldBuffs(Unit* unit)
 {
-    std::vector<uint32> retVec;
+    if (!unit || sPlayerbotAIConfig.worldBuffs.empty())
+        return {};
 
-    if (sPlayerbotAIConfig.worldBuffs.empty())
-        return retVec;
+    Player* player = unit->ToPlayer();
 
-    Player* plr = static_cast<Player*>(unit);
+    ai::worldbuff::Bot state;
+    state.factionId = PlayerbotAI::GetFactionReaction(unit->GetFactionTemplateEntry(), GetFactionTemplateEntryCompat(1)) >= REP_NEUTRAL ? 1 : 2;
+    state.classId = unit->GetClass();
+    state.specId = player ? uint32(AiFactory::GetPlayerSpecTab(player) + 1) : 0;
+    state.level = unit->GetLevel();
 
-    FactionTemplateEntry const* humanFaction = sFactionTemplateStore.LookupEntry(1);
-    uint32 factionId = PlayerbotAI::GetFactionReaction(unit->GetFactionTemplateEntry(), humanFaction) >= REP_NEUTRAL ? 1 : 2;
-
-    for (auto& wb : sPlayerbotAIConfig.worldBuffs)
-    {
-        if (wb.factionId != 0 && wb.factionId != factionId)
-            continue;
-
-        if (wb.classId != 0 && wb.classId != unit->GetClass())
-            continue;
-
-        if (plr && wb.specId != 0 && wb.specId != (AiFactory::GetPlayerSpecTab(plr) + 1))
-            continue;
-
-        if (wb.minLevel != 0 && wb.minLevel > unit->GetLevel())
-            continue;
-
-        if (wb.maxLevel != 0 && wb.maxLevel < unit->GetLevel())
-            continue;
-
-        if (wb.eventId != 0 && !sGameEventMgr.IsActiveEvent(wb.eventId))
-            continue;
-
-        if (unit->HasAura(wb.spellId))
-            continue;
-
-        retVec.push_back(wb.spellId);
-    }
-
-    return retVec;
+    return ai::worldbuff::MissingBuffs(sPlayerbotAIConfig.worldBuffs, state,
+        [](uint32 eventId) { return sGameEventMgr->IsActiveEvent(uint16(eventId)); },
+        [unit](uint32 spellId) { return unit->HasAura(spellId); });
 }

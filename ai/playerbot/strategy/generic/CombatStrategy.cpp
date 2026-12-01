@@ -1,7 +1,10 @@
 
 #include "playerbot/playerbot.h"
 #include "playerbot/strategy/actions/PatchwerkSoakerActions.h"
-#include "CombatStrategy.h"
+#include "playerbot/strategy/generic/CombatStrategy.h"
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+#include "playerbot/BossTacticsFiveManPolicy.h"
+#endif
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
@@ -45,7 +48,7 @@ float AvoidAoeStrategyMultiplier::GetValue(Action* action)
         return 1.0f;
 
     uint32 spellId = AI_VALUE2(uint32, "spell id", name);
-    const SpellEntry* const pSpellInfo = sServerFacade.LookupSpellInfo(spellId);
+    SpellInfo const* const pSpellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
     if (!pSpellInfo) return 1.0f;
 
     if (spellId && pSpellInfo->Targets & TARGET_FLAG_DEST_LOCATION)
@@ -53,7 +56,7 @@ float AvoidAoeStrategyMultiplier::GetValue(Action* action)
     else if (spellId && pSpellInfo->Targets & TARGET_FLAG_SOURCE_LOCATION)
         return 1.0f;
 
-    uint32 CastingTime = !IsChanneledSpell(pSpellInfo) ? GetSpellCastTime(pSpellInfo, bot) : GetSpellDuration(pSpellInfo);
+    uint32 CastingTime = !pSpellInfo->IsChanneled() ? pSpellInfo->CalcCastTime() : pSpellInfo->GetDuration();
 
     if (AI_VALUE2(bool, "has area debuff", "self target") && spellId && CastingTime > 0)
     {
@@ -226,6 +229,11 @@ float WaitForAttackMultiplier::GetValue(Action* action)
 {
     // Allow some movement and targeting actions
     const std::string& actionName = action->getName();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (BossTacticsMap(ai->GetBot()->GetMapId()) && FiveManPullWaitAllowed(actionName) &&
+        ai->HasStrategy("boss tactics",BotState::BOT_STATE_COMBAT) && ai->HasPullWindow() &&
+        ai->PullWindowLeadKeyed() && !ai->HasEngagePullWindow() && !ai->PullWindowFightStart()) return 1.0f;
+#endif
     if ((actionName != "wait for attack keep safe distance") &&
         (actionName != "dps assist") &&
         (actionName != "set facing") &&

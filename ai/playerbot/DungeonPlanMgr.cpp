@@ -1,9 +1,15 @@
 #include "playerbot/playerbot.h"
 #include "DungeonPlanMgr.h"
 #include "BossTacticsMgr.h"
+#include "DungeonPlanDataCheck.h"
 
+#include "DB2Stores.h"
+
+#include <array>
 #include <functional>
 #include <memory>
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace ai;
 
@@ -24,6 +30,95 @@ namespace
     // A move this much longer than the one before it is logged (the exporter
     // should cut the leg into via points).
     constexpr float kLongHopYd = 60.0f;
+
+    // TBF #546: the world data check (DungeonPlanDataCheck.h): a plan whose map, creature/object/item ids or unit-row
+    // spawns this world does not have is refused whole, one line per plan, instead of pausing mid-run. It runs before the
+    // seal, on the world thread at startup and on `.bot run reloadplans`, through the core's own stores.
+    void RefusePlansWithoutWorldData(DungeonPlanTable& table, PlanLoadCounts& counts)
+    {
+        // The unit rows are the host's table (ai_dungeon_step_unit, TbPlanUnits.h): read here for the check only, and a
+        // missing table or column (a database without the module's own migrations) means no unit rows to check. The host
+        // reads them again on its own; one extra read at load is cheaper than a plan that pauses in an instance.
+        std::unordered_map<std::string, std::vector<PlanUnitRow>> units;
+        if (auto result = WorldQueryCompat(
+            "SELECT `plan`, `leg`, `seq`, `entry`, `x`, `y`, `z` FROM `ai_dungeon_step_unit`"))
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                PlanUnitRow row;
+                std::string const plan = fields[0].GetString();
+                row.leg = static_cast<std::uint8_t>(fields[1].GetUInt32());
+                row.seq = static_cast<std::uint16_t>(fields[2].GetUInt32());
+                row.entry = fields[3].GetUInt32();
+                row.x = fields[4].GetFloat();
+                row.y = fields[5].GetFloat();
+                row.z = fields[6].GetFloat();
+                units[plan].push_back(row);
+            } while (result->NextRow());
+        }
+
+        // One pass over the creature data for the entries the unit rows name: whether the map has a spawn of the entry at
+        // all (a summoned creature has none), and where its spawns stand.
+        std::unordered_set<std::uint32_t> wanted;
+        for (auto const& planRows : units)
+            for (PlanUnitRow const& row : planRows.second)
+                wanted.insert(row.entry);
+        struct Spawns
+        {
+            bool any = false;
+            std::vector<std::array<float, 3>> points;
+        };
+        std::unordered_map<std::uint64_t, Spawns> spawns;
+        if (!wanted.empty())
+        {
+            for (auto const& spawn : sObjectMgr->GetAllCreatureData())
+            {
+                CreatureData const& data = spawn.second;
+                if (!wanted.count(data.id))
+                    continue;
+                Spawns& of = spawns[(static_cast<std::uint64_t>(data.mapId) << 32) | data.id];
+                of.any = true;
+                of.points.push_back({data.spawnPoint.GetPositionX(), data.spawnPoint.GetPositionY(),
+                    data.spawnPoint.GetPositionZ()});
+            }
+        }
+
+        PlanDataSupports world;
+        world.hasMap = [](std::uint32_t map) { return sMapStore.LookupEntry(map) != nullptr; };
+        world.hasCreature = [](std::uint32_t entry) { return sObjectMgr->GetCreatureTemplate(entry) != nullptr; };
+        world.hasGameObject = [](std::uint32_t entry) { return sObjectMgr->GetGameObjectTemplate(entry) != nullptr; };
+        world.hasItem = [](std::uint32_t entry) { return sObjectMgr->GetItemTemplate(entry) != nullptr; };
+        world.hasAreaTrigger = [](std::uint32_t entry) { return sAreaTriggerStore.LookupEntry(entry) != nullptr; };
+        world.hasSpawnOnMap = [&spawns](std::uint32_t map, std::uint32_t entry)
+        {
+            auto it = spawns.find((static_cast<std::uint64_t>(map) << 32) | entry);
+            return it != spawns.end() && it->second.any;
+        };
+        world.hasSpawnNear = [&spawns](std::uint32_t map, std::uint32_t entry, float x, float y, float z)
+        {
+            auto it = spawns.find((static_cast<std::uint64_t>(map) << 32) | entry);
+            if (it == spawns.end())
+                return false;
+            for (std::array<float, 3> const& p : it->second.points)
+                if (PlanDistance(p[0], p[1], p[2], x, y, z) <= kPlanUnitSpawnYd)
+                    return true;
+            return false;
+        };
+
+        static std::vector<PlanUnitRow> const none;
+        for (DungeonPlan const* plan : table.UnsealedPlans())
+        {
+            auto it = units.find(plan->name);
+            std::string const why = CheckPlanData(*plan, it == units.end() ? none : it->second, world);
+            if (why.empty())
+                continue;
+            ++counts.refusedPlans;
+            counts.Note("ai_dungeon_plan '" + plan->name + "': " + why + " (refused)");
+            sLog.outError("ai_dungeon_plan: plan '%s' refused: %s", plan->name.c_str(), why.c_str());
+            table.RemovePlan(plan->name);
+        }
+    }
 }
 
 // One pass over each table into `table` (empty, not sealed), then the seal: the startup load and `.bot run reloadplans`
@@ -43,7 +138,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
         {
             Field* fields = result->Fetch();
             ++counts.planRows;
-            std::string const plan = FieldTextCompat(fields[0]);
+            std::string const plan = fields[0].GetString();
             if (!table.AddPlan(plan, fields[1].GetUInt32()))
             {
                 ++skippedPlans;
@@ -53,8 +148,8 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
             else
             {
                 std::string unitsError;
-                if (!table.SetUnits(plan, FieldTextCompat(fields[2]), FieldTextCompat(fields[3]), FieldTextCompat(fields[4]),
-                        FieldTextCompat(fields[5]), unitsError))
+                if (!table.SetUnits(plan, fields[2].GetString(), fields[3].GetString(), fields[4].GetString(),
+                        fields[5].GetString(), unitsError))
                 {
                     ++counts.badUnits;
                     counts.Note("ai_dungeon_plan '" + plan + "': " + unitsError);
@@ -70,8 +165,8 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
         {
             Field* fields = result->Fetch();
             ++counts.legRows;
-            std::string const plan = FieldTextCompat(fields[0]);
-            if (!table.AddLeg(plan, fields[1].GetUInt8(), FieldTextCompat(fields[2])))
+            std::string const plan = fields[0].GetString();
+            if (!table.AddLeg(plan, fields[1].GetUInt8(), fields[2].GetString()))
             {
                 // Skipped at startup as before (the plan runs without that leg's name); a reload refuses on it.
                 ++counts.skippedLegs;
@@ -92,11 +187,11 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
         {
             Field* fields = result->Fetch();
             ++counts.stepRows;
-            std::string const plan = FieldTextCompat(fields[0]);
+            std::string const plan = fields[0].GetString();
             PlanStep step;
             step.leg = fields[1].GetUInt8();
             step.seq = fields[2].GetUInt16();
-            ParsePlanStepRowKind(FieldTextCompat(fields[3]), step.kind, step.exactLaunch, step.openProof);
+            ParsePlanStepRowKind(fields[3].GetString(), step.kind, step.exactLaunch, step.openProof);
             step.entry = fields[4].GetUInt32();
             step.x = fields[5].GetFloat();
             step.y = fields[6].GetFloat();
@@ -106,16 +201,16 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
             step.param = fields[10].GetUInt32();
             step.flags = fields[11].GetUInt32();
             step.timeoutS = fields[12].GetUInt16();
-            step.label = FieldTextCompat(fields[14]);
-            PlanStepRefusal refusal = ParsePlanEntries(FieldTextCompat(fields[13]), step.entries)
+            step.label = fields[14].GetString();
+            PlanStepRefusal refusal = ParsePlanEntries(fields[13].GetString(), step.entries)
                 ? table.AddStep(plan, step) : PlanStepRefusal::BadEntries;
             if (refusal != PlanStepRefusal::None)
             {
                 ++skippedSteps;
                 counts.Note("ai_dungeon_step '" + plan + "' leg " + std::to_string(uint32(step.leg)) + " seq " +
-                    std::to_string(uint32(step.seq)) + " (" + FieldTextCompat(fields[3]) + "): " + PlanStepRefusalName(refusal));
+                    std::to_string(uint32(step.seq)) + " (" + fields[3].GetString() + "): " + PlanStepRefusalName(refusal));
                 sLog.outError("ai_dungeon_step: plan '%s' leg %u seq %u (%s) skipped (%s)", plan.c_str(),
-                    uint32(step.leg), uint32(step.seq), FieldTextCompat(fields[3]).c_str(), PlanStepRefusalName(refusal));
+                    uint32(step.leg), uint32(step.seq), fields[3].GetString().c_str(), PlanStepRefusalName(refusal));
             }
         } while (result->NextRow());
     }
@@ -130,15 +225,15 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
         {
             Field* fields = result->Fetch();
             ++counts.needRows;
-            std::string const plan = FieldTextCompat(fields[0]);
+            std::string const plan = fields[0].GetString();
             PlanLegNeed need;
             need.leg = fields[1].GetUInt8();
             need.item = fields[2].GetUInt32();
             need.mode = static_cast<LegNeedMode>(fields[3].GetUInt8());
             need.pick = fields[4].GetUInt16();
             need.object = fields[5].GetUInt32();
-            need.name = FieldTextCompat(fields[6]);
-            need.how = FieldTextCompat(fields[7]);
+            need.name = fields[6].GetString();
+            need.how = fields[7].GetString();
             PlanNeedRefusal refusal = table.AddLegNeed(plan, need);
             if (refusal != PlanNeedRefusal::None)
             {
@@ -169,6 +264,8 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     }
 
     table.JoinBossTactics(tactics);
+    // Before the seal: a plan this world cannot run is refused whole (one log line), so the run never meets it.
+    RefusePlansWithoutWorldData(table, counts);
     // Sealed even when the tables are empty or missing: `.bot run` then finds no plan.
     table.Seal();
     for (const DungeonPlan* plan : table.All())
@@ -279,8 +376,6 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
     // (SetSeekFightReconciler), and CommitPlanReload calls it before the old tactics table is retired. A build with no boss tactics
     // registers none: there are no records to re-key, and the empty function is skipped (CommitPlanReload: `if (beforeInstall)`).
     SeekFightReconciler const reconcile = GetSeekFightReconciler();
-    if (!reconcile)
-        SeekReconcilerMissingCompat(); // the Turtle core always registers it (an error is logged there); ForeverCore has no boss tactics
     report.outcome = CommitPlanReload(DungeonPlanHolder(), std::move(next), counts, BossTacticsHolder(), std::move(nextTactics),
         skippedTactics, reads, inUse, reconcile ? std::function<void(const BossTacticTable&)>(reconcile) : std::function<void(const BossTacticTable&)>(),
         haveHost ? &extra : nullptr);

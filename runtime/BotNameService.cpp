@@ -1,9 +1,10 @@
+#include "host/TbCoreGlue.h"
 #include "BotNameService.h"
 #include "BotNameData.h"
 #include "BotNames.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "ObjectMgr.h"
-#include "playerbot/TbCompatWL0.h"
+#include "host/TbPoolNameHelpers.h"
 #include "Pet.h"
 #include "Log.h"
 #include "Util.h"
@@ -75,7 +76,7 @@ bool UsableCharacterName(std::string const& name)
 {
     return !name.empty() &&
         CheckPlayerNameCompat(name) &&
-        !sObjectMgr.IsReservedName(name) &&
+        !sObjectMgr->IsReservedName(name) &&
         !PlayerGuidByNameCompat(name);
 }
 
@@ -98,13 +99,29 @@ std::string PickBotCharacterName(uint8_t race, uint8_t cls, uint8_t gender)
     return std::string();
 }
 
+std::string PickBotCharacterSurname(uint8_t race)
+{
+    std::string surname = Pools().GenerateSurname(race, Roll);
+    if (surname.empty())
+        return std::string();
+    if (!sObjectMgr->IsReservedName(surname))
+        return surname;
+    for (int attempt = 0; attempt < 10; ++attempt)
+    {
+        surname = Pools().GenerateSurname(race, Roll, 0);
+        if (!surname.empty() && !sObjectMgr->IsReservedName(surname))
+            return surname;
+    }
+    return std::string();
+}
+
 std::string PickBotPetName()
 {
     std::vector<std::string> const& names = Pools().Words("pet:hunter");
     for (int attempt = 0; attempt < 10 && !names.empty(); ++attempt)
     {
         std::string name = NormalizeBotName(names[urand(0, uint32(names.size() - 1))]);
-        if (!name.empty() && ObjectMgr::CheckPetName(name) == PET_NAME_SUCCESS && !sObjectMgr.IsReservedName(name))
+        if (!name.empty() && ObjectMgr::CheckPetName(name) == PET_NAME_SUCCESS && !sObjectMgr->IsReservedName(name))
             return name;
     }
     return std::string();

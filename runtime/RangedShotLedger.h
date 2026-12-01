@@ -1,20 +1,16 @@
 #pragma once
 
-// The authoritative count of ranged shots a player fired (Auto Shot, a wand's Shoot): the participation clock of the
-// wedged rescue (commands/Commander.cpp, DungeonRun::MemberParticipates) compares it between run ticks.
+// The count of ranged shots each player actually fired (a hunter's Auto Shot, a wand's Shoot): the run leader's
+// evidence of real progress for a member on another floor (DungeonRun::MemberFact::actedMs, MemberParticipates).
 //
-// Why a counter, never a timer snapshot: the run reads a bot about once a second, and a shot every 1.4 to 3 s can
-// fall between two reads whatever the ranged attack timer shows at the two instants, so a bot that keeps firing
-// can look idle and the destructive rescue (combat drop + summon) hits a bot that is fighting. The count moves on
-// every shot that executed, so any read after a shot sees it, at any phase.
+// Why a counter, never a snapshot of the ranged attack or auto-repeat state: Auto Shot and a wand are auto-repeating,
+// so the auto-repeat spell pointer stays set between shots (and, for Auto Shot, while the shot keeps failing out of
+// range), and a shot every 1.4 to 3 s can fall between two 1 Hz reads whatever the timer shows at the two instants. A
+// counter moves only when a shot executes, so any read after a shot sees it, at any phase.
 //
-// The host side (host/RangedShotAdapter.cpp) records a shot from the core's PlayerScript OnSpellCast hook, which
-// Spell::cast runs for the auto-repeat spell once its targets are filled in, i.e. a shot that actually fired and
-// not one CheckCast refused. The hook runs on the map threads, so the ledger is locked. No Player pointer is kept.
-//
-// Evidence unavailable: until the host side has armed the ledger, no shot is ever recorded, so a bot that is
-// shooting looks idle. RangedShotEvidenceMissing says so, and the glue then treats a bot with auto-repeat on as
-// NOT eligible for the rescue (fail safe) and writes a note.
+// The host side (forever/src/TbScripts.cpp, PlayerScript::OnSpellCast) records a shot from the core's player spell-cast
+// hook, which Spell::cast runs once the spell's targets are filled in: a shot CheckCast refused is never counted. The
+// hook runs on map threads, so the ledger is locked. Keys are player guids (ObjectGuid::GetCounter), never pointers.
 
 #include <cstddef>
 #include <cstdint>
@@ -26,16 +22,16 @@ namespace TortoiseBots
 namespace DungeonRun
 {
 
-// Whether a shot fired between the last read of a bot and this one. `observed` is false for the first read of a
-// bot (no earlier count to compare with). The count is compared for inequality: it wraps, and the ledger may have
-// dropped an entry under its bound (the count restarts at zero), which reads as a shot: the safe direction.
+// Whether a shot fired between the last read of a player and this one. `observed` is false for the first read (no
+// earlier count to compare with). The counts are compared for inequality: a count wraps, and the ledger may have
+// dropped an entry under its bound (the count then restarts at zero), which reads as a shot: the safe direction.
 inline bool RangedShotFiredSince(bool observed, std::uint32_t lastCount, std::uint32_t count)
 {
     return observed && count != lastCount;
 }
 
-// The shot evidence cannot be trusted: the ledger was never armed by its host hook. A bot with an auto-repeat spell
-// on is then not eligible for the destructive rescue, since nothing can tell its shots from silence.
+// The shot evidence cannot be trusted: no host hook ever armed the ledger, so no shot can be counted. A player with
+// an auto-repeat spell on is then held out of the rescue, since nothing can tell its shots from silence.
 inline bool RangedShotEvidenceMissing(bool armed, bool autoRepeatOn)
 {
     return !armed && autoRepeatOn;
@@ -65,20 +61,20 @@ public:
         return m_armed;
     }
 
-    // A shot of `guid` executed.
-    void Record(std::uint64_t guid)
+    // A shot of the player with this guid executed.
+    void Record(std::uint32_t guid)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_counts.size() >= kMaxEntries && m_counts.find(guid) == m_counts.end())
-            m_counts.erase(m_counts.begin()); // bounded: any entry goes; its bot restarts at 0 (reads as a shot)
+            m_counts.erase(m_counts.begin());   // bounded: any entry goes; its player restarts at 0 (reads as a shot)
         ++m_counts[guid];
     }
 
-    // The shots recorded for `guid` so far (0 for none).
-    std::uint32_t Count(std::uint64_t guid) const
+    // The shots recorded for this guid so far (0 for none).
+    std::uint32_t Count(std::uint32_t guid) const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        auto it = m_counts.find(guid);
+        auto const it = m_counts.find(guid);
         return it == m_counts.end() ? 0 : it->second;
     }
 
@@ -91,7 +87,7 @@ public:
 private:
     mutable std::mutex m_mutex;
     bool m_armed = false;
-    std::unordered_map<std::uint64_t, std::uint32_t> m_counts;
+    std::unordered_map<std::uint32_t, std::uint32_t> m_counts;
 };
 
 } // namespace DungeonRun

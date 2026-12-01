@@ -6,7 +6,7 @@ what decides what, why, and what has to be checked live.
 
 * Corpus: TortoiseBots on ForeverCore d02645dd21, module only — **no core change** (the ping is read through `ServerScript::OnPacketReceive`, the chat
   form through `PlayerScript::OnChat`/`OnChatSent`; nothing in `src/` of the core was touched).
-* Source: issue #15 (`~/TortoiseBots-audit/notes/issue15.md`, ForeverCore parity analysis, 2026-11-18). The original Turtle `dev` has no `place`/`fallback`
+* Source: issue #15 (`notes/issue15.md`, ForeverCore parity analysis, 2026-11-18). The original Turtle `dev` has no `place`/`fallback`
   command of its own, so nothing was harvested from a donor tree; the built-on parts are the module's own: `.tb cmd` (P3), the order queue (`come`,
   `follow`), the stay/formation machinery and the `run` judge's ground/path helpers.
 
@@ -40,7 +40,9 @@ what decides what, why, and what has to be checked live.
    tank row `targetHalf + gap` clear of it (nearest the target) and the rest behind it. No slot is ever inside the target. `cursor`: centred on the player's ping, facing away from the player; the ping is only read.
 4. **The cursor wait does not block the world thread.** The command answers `status=waiting` + `pending=yes` at once and parks the request; the server's
    packet hook completes it on the commander's `CMSG_MINIMAP_PING` (the same opcode, read with `MinimapPingClient::Read`'s layout: an optional flags
-   byte with bit 7 = a party index after the floats, plus the vanilla 8-byte two-float body) and the 1 Hz tick expires it after `kCursorWaitSeconds = 30`
+   byte with bit 7 = a party index after the floats, plus the vanilla 8-byte two-float body). The hook's packet still holds the 4-byte opcode
+   the socket read (`WorldSocket::ReadDataHandler`): `data()`/`size()` include it and the body starts at `rpos()`, so the hook reads through
+   `ParseMinimapPingPacket(data, size, rpos)` (until Nov 27 it passed `data()`/`size()` straight in and every ping was refused). The 1 Hz tick expires it after `kCursorWaitSeconds = 30`
    with `error code=timeout`. The completion and the timeout reply with the command's own `#token`, and no bot is touched before the ping.
 5. **One order per slot, not one order string.** The lifted judge (`run::Issue`) issues one order to a party; `place` needs a different destination per
    bot, so it queues the module's own `come` order per bot (`h3::QueueOrder`: pre-flight, then stay position + stay movement + ordered walk + AI reset,
@@ -52,16 +54,19 @@ what decides what, why, and what has to be checked live.
    and the bot returns to the slot when the fight ends; a fall back keeps `stay` and adds `passive` until the bot reaches its spot. `place::Update()` adds the net under the cases that walk gives up in: outside combat, more than 3 yd
    (`kSlotToleranceYd`) from the slot, not casting, not moving, at most a fresh `come` every 5 s. A bot that leaves the map/instance, dies, is unbound or
    logs out drops out of the hold, and so does a bot a dungeon run drives (the run owns its movement; a walk-back `come` would read as an outside order and
-   pause the run) or one a newer order of someone else left off its stay. A place command typed while a run goes on still moves the bots — the run pauses
-   itself with `outside-order`, exactly as for a hand-typed `.tb cmd` order. `follow` and `place follow` release the hold; `attack`/`pull`/`pullback` do not (the placed bots must keep their slots
-   through every fight).
+   pause the run) or one a newer order of someone else left off its stay — a whisper shortcut (`follow`, `free`, …) counts: it runs in the engine's chat path and advances no order number, so the row ends on the stay being gone (only its own `come` still in the queue is exempt, #316). Any other loss of the stay ends the row the same way, including a rebuilt tank kit: `ApplyKit` (`.tb role`, and the 1 Hz check that re-applies the kit the bot's spec asks for) resets the strategies, so the bot gets a new kit and is not walked back against it. A place command typed while a run goes on still moves the bots — the run pauses
+   itself with `outside-order`, exactly as for a hand-typed `.tb cmd` order. `follow`, `place follow` and `resume` release the hold; `attack`/`pull`/`pullback` do not (the placed bots must keep their slots
+   through every fight). `guard` on one placed bot replaces that bot's row (team decision: the latest player order wins): `place::NoteBotOrdered`
+   drops the row before the guard runs (`TbTactics` guard branch), so no walk back pulls the bot off its guard spot, and a fall back row's passive is
+   released with it.
 7. **Fall back.** The rally point is memory per commander (`rally here`: the player's position, map, instance). `fallback` uses it while the player is on the
    same map and instance, else the player's position; the reply says which (`from=memory|commander`). The formation is `FallbackSlots` (pure): a tank row
    half a gap ahead of the point, a melee row half a gap behind, ranged and healers on a 140° arc behind them (the healers at the ends), so nobody stands on
    the rally point. The front is the direction from a stored rally point towards the commander (the side the group came from, so the tanks are nearest the
    enemy); without a stored point it is the commander's facing. Rows run through the same floor/path judgement and the same `come` order. The hold is
    flagged `fallback`: `attack`, `pull`, `pullback`, `resume` or `follow` ends it (the first four by `place::NoteOrdered`, queued nothing; `resume` sends
-   `follow` to every bot that formed up after re-checking that it still answers to this commander).
+   `follow` to every bot that formed up after re-checking that it still answers to this commander). `resume` ends a placement the same way
+   (team decision): any hold, not only a fall back (`ResumeHasWork`).
 8. **Only the commander's own bots.** `cmd::ResolveBinding` is the binding (the existing commander check `.tb cmd` uses) and every bot is re-checked with
    `cmd::IsCommandedBy` before it may take a slot; a bound bot that fails it (or is not in the world) is a refused row, never placed. The chat form only
    counts for a commander's own chat: a whisper to one of its own bots, or party/raid chat that holds at least one of the commander's bots; it runs
@@ -73,7 +78,7 @@ what decides what, why, and what has to be checked live.
    order, so the old commander never orders a bot it no longer owns. A placement replaces only the rows of the bots it addressed; a placement that put
    nobody leaves the hold exactly as it was (a fall back always replaces the whole hold).
 10. **The clock and the walk-back.** `Update` gates on a `uint32` clock with a wrap-safe compare (`TimeReached`, `int32(now - target) >= 0`), never an
-   `int64` wall comparison. A walk-back re-runs the placement's own `VerdictFor` first (no-path, liquid path and detour included) and gives up after three failed checks, logging the rule that refused; the row is then released.
+   `int64` wall comparison. A walk-back re-runs the placement's own `VerdictFor` first (no-path, liquid path and detour included) and gives up after three failed checks, logging the rule that refused; the row is then released. The queued order outlives the cap (it may run up to 15 s, the fall back's cap is 10 s), so it carries the row's passive owner (`OrderSpec::passiveToken`): once the cap released that record the come only moves the bot, where before it claimed the passive under its own new number and left the bot passive for good.
 11. **The cursor request is cancellable.** A pending `place ... cursor` is ended by any later command from the commander — every `.tb cmd` verb, every
    `.tb order`, and the place/chat forms — with `error code=cancelled` on its own token. A malformed ping leaves the request waiting. Logout forgets the
    commander's rallies, holds and pending request.
@@ -144,11 +149,27 @@ Builds and the Turtle build: see the "Gate lines" section at the end (copied ver
    to the old slot. `.tb cmd place circle` a second time on the same commander replaces the hold (no two slots fight over one bot).
 5. **Chat form.** Whisper `place arc here` to one of the bots: the reply lines arrive as system messages and the whole group forms the arc; whisper `back`
    to one bot after a fight: the group falls back to the stored rally point; a non-commander player's party chat "back" does nothing.
+6. **A whispered `follow` ends a placed hold (#316).** `.tb cmd place circle here`, then whisper `follow` to one of the placed bots: within a
+   second the bot's `mv=` is follow and it never walks back to its slot (`slot=` gone from `.tb commander status`); before the fix the hold
+   survived and pulled it back. Same with a whisper `free`. Then `.tb cmd fallback` and whisper `follow` to a bot on the way: its `passive`
+   ends with the hold, and a `fallback` whose walk-back order never runs (engine off, `.tb engine <bot> off`, then `fallback`) still has no
+   `passive` left on the bot at the 10 s cap (`state` shows `passive` neither in reaction nor in combat).
 
 ## Open items
 
 * The add-on "Positions" tab (issue #15's addon line) — later add-on round.
-* `resume` is accepted by `.tb cmd` only for the fall back; the run's own `resume` is `.tb run resume` and is untouched.
+* `resume` ends a fall back or a placement; the run's own `resume` is `.tb run resume` and is untouched.
+* `.bot place|rally|fallback|resume` (team decisions): the same words go to `place::Handle` through `place::HandleBotCommand` (`.bot` dispatch in
+  `TbPlayerCmd.cpp`), with the chat form's control check, and the `cursor` anchor allowed (the player's own session sends the ping).
+  Who may use it (decided on #383): only the bots bound to the player (`.tb master`), the same as chat; a group member who commands
+  no bots is refused `not-bound` (wiring `test_bot_form_refuses_an_unbound_player`).
+* Review #383: a late ping never beats a newer order. The cursor request stores the order queue's newest number when it is parked
+  (`h3::LatestOrderSeq`); on the ping, `PickBots` refuses (`newer-order`) a bot whose last order is newer (`OrderedSincePark`; the walk
+  back of the commander's earlier hold is not a newer order). A whispered order runs in the engine's chat path and advances no order
+  number, so it is not seen here; the hold's stay check still ends such a bot's row.
+* Review #383: `resume` keeps each released row until its `follow` has run (`HoldRow::resumeSeq`, `ResumeProgress`): no walk back
+  meanwhile; `ok` or a newer order drops the row (`RowEnd::Resumed`: only its own stay and passive are cleared), a failed follow leaves
+  the hold as it was.
 * A `place` hold is memory only: a server restart forgets the slots (the bots keep their stay positions for the life of the engine session).
 
 ## Gate lines
@@ -623,3 +644,73 @@ with `StartRowClock`; mutation mode adds "the fall back's cap restarts with ever
 
 Open for the live re-run: why the bots did not walk to their slots at all (positions unchanged for 40 s). The engine's passive multiplier
 lets `return to stay position` through ("stay" part), so the passive alone does not explain it; the re-run must show whether the bots walk.
+
+## Round 6 (bug round, #316): a hold a whisper superseded, and the passive's owner
+
+Found by an adversarial review of the code already on dev; both are placements only, no new verb, no setting.
+
+**(1) A whispered `follow` did not end a placed hold.** The row ended only on a newer order number (`last.seq > row.seq`) whose stay was gone.
+A chat shortcut (`follow`, `free`, `stay`, …) runs in the engine's chat path (`PlayerbotAI::HandleCommand` -> the shortcut actions): it drops
+the stay, advances no `h3` order number, so the row's `come` was still the bot's last order and the row survived; once the bot had followed far
+enough, the walk back queued another `come` and pulled it to the old slot. The row now ends on **the stay being gone** (`RowStayGone`), whatever
+removed it: only its own `come` still waiting in the queue is exempt (its stay has not been written yet), and a bot with no engine reads no
+strategy and is left as before. `RowEnd::NewerOrder` became `RowEnd::StayGone` (same release: `ClearStay`, never a `follow` that would fight
+the newer word). Limit, documented: a whisper that lands inside the same second in which a walk back was already queued is still overridden by
+that one queued `come`; the row then ends on the next loss of the stay.
+
+**(2) A walk back that never ran stranded the bot passive.** `AfterWalkBack` replaced the row's `seq` with the new `come`, while the fall back's
+passive record (`BotRec::placePassiveSeq`) still named the fall back's first `come`. The 10 s cap then called `ReleasePlacePassive` with the new
+number: it found no record, answered "nothing to release" (true), the `||` short-circuited and `row.disengage` was cleared - the passive stayed
+on the bot with nothing left to remove it. `HoldRow::passiveSeq` now names the order that OWNS the passive (`StartRowClock` sets it from the
+fall back's own `come`; `AfterWalkBack` never moves it), every passive release site asks `PassiveOwner(row)`, and the flag clears only through
+`DisengageSettled(row, passiveGone)`, which keeps it for the next 1 Hz pass when the release could not run (no engine). The cap therefore still
+removes the passive when the walk-back order never runs.
+
+Tests:
+
+* `TestWhisperFollowEndsTheHold` (`test_place_plan.cpp`): place, then a whispered follow, driven across three walk-back intervals at Update's
+  1 s step: the row ends on the first pass and no walk-back `come` is queued (the old rule's condition is checked to be false in that state); the
+  queued-`come` exemption, the live stay and the no-engine case.
+* `TestWalkBackPassiveOwner` (`test_place_plan.cpp`): fall back `seq` 7 owns the passive, the walk back moves `seq` to 9 and the owner stays 7;
+  the cap still fires; the settled flag clears only on a release that ran, and a release that could not run keeps the row for the next pass.
+* Wiring (`test_place_wiring.py`): the seven passive-exit sites all pass `PassiveOwner(row)` and none passes `row.seq`; `DisengageSettled` is
+  the only place the flag clears; Update ends a row through `RowStayGone(ai != nullptr, ai && …stay, ownComeQueued)`. Mutation mode adds "a
+  whispered follow leaves the placed hold standing", "the walk back hands the passive to its own new order" and "the cap clears the flag without
+  dropping the passive" (15 of 15 caught).
+
+Fail-before: mutation mode restores exactly the pre-fix lines (`last.seq > row.seq && …`, `row.passiveSeq = seq` in the walk back,
+`row.disengage = false`) and each pin fails on it; the pure tests' failing states are the pre-fix ones (no newer order yet the hold lived; the
+passive's record naming another number than the one the release asked with).
+
+## Round 7 (review fix, #321): the walk back that runs keeps the row's passive
+
+Review of round 6: the fix covered a walk-back order that never ran, and regressed the ordinary case where it does run. When the queued
+`come` executed, `TbOrders` saw a carried record, wrote the walk back's new number into `BotRec::placePassiveSeq` and noted it as the last
+order that set `passive` itself. The cap then called `ReleasePlacePassive` with the row's owner (number 7), the record said 12, so the release
+answered "not the row's" (true), `DisengageSettled` cleared the flag, and the bot stayed passive for good - the live symptom of (2), on the
+normal path.
+
+**One record, one token.** The bot's record is now `place::PassiveBook` (`owner`, `last`) beside the row rules in `TbPlacePlan.h`, with the
+three transitions the host uses:
+
+* `RanComePassiveOwner(book, alreadyPassive, seq)`: the `come` that just ran owns the passive only if it added it (`PlaceClaimsPassive`); a
+  walk back carries the row's token, never its own newer number.
+* `NoteRanPassive(book, verb, arg, disengage, seq)`: a `come` records its owner's token as the last order that set `passive`; `hold`, `flee`
+  and `co/nc +passive` still become the newer owner and take the row's record away.
+* `TakeOwnerPassive(book, token)`: drops `passive` only for the record's owner and only while no newer `passive` order took it over; the
+  record is consumed either way, so a second pass drops nothing.
+
+`TbOrders.cpp` keeps `place::PassiveBook placePassive` in `BotRec` and calls these; the row (`HoldRow::passiveSeq`, `PassiveOwner`) is
+unchanged. The release site's request is therefore the same number the record holds, in all three cases.
+
+Tests: `TestExecutedWalkBackPassiveOwner` (`test_place_plan.cpp`) drives the row helpers and the record together: the fall back with no walk
+back, the walk back that runs (new `row.seq`, unchanged owner and `last`), and the walk back that stays queued - each drops the passive exactly
+once and settles the row; a `flee` or `hold` after the executed walk back owns the passive and the row's release drops nothing; a bot the
+owner already held passive never gets a record (its walk back included). Wiring (`test_place_wiring.py`): the release asks
+`TakeOwnerPassive`, the `come` claims through `RanComePassiveOwner`, the runner notes through `NoteRanPassive`, and `passive_book_pin` pins the
+three bodies. Mutation mode adds "the walk back's come takes the passive over" and "the fall back drops passive whatever set it" (18 of 18 caught).
+
+Fail-before: with `RanComePassiveOwner` returning the new number for a carried `come`, `TestExecutedWalkBackPassiveOwner` fails five checks
+(owner, last, the release and its one-shot behaviour) while the no-walk-back and never-run cases pass.
+
+#315 (the battleground bind's authorisation) is recorded in `forever/docs/BG2-NOTES.md`; the same round, a separate commit.

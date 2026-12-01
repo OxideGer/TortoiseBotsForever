@@ -1,7 +1,8 @@
 // Standalone test of the startup pool reset (forever/src/host/pool/TbPoolReset.cpp) against a fake core:
 //   g++ -std=c++17 -O0 -DTORTOISEBOTS_SLICE1 -I forever/tools/pool_registry_fakes -I forever/src -I .
 //       forever/tools/pool_reset_check.cpp forever/src/host/pool/TbPoolRegistry.cpp
-//       forever/src/host/pool/TbPoolCreate.cpp forever/src/host/pool/TbPoolReset.cpp -o /tmp/pool_reset_check
+//       forever/src/host/pool/TbPoolCreate.cpp forever/src/host/pool/TbPoolLineageStore.cpp
+//       forever/src/host/pool/TbPoolReset.cpp -o /tmp/pool_reset_check
 //       && /tmp/pool_reset_check
 //
 // The three translation units are the module's own; the fake core is pool_registry_fakes (characters and auth
@@ -28,8 +29,10 @@
 #include "runtime/BotNameService.h"
 
 #include "host/pool/TbPoolCreate.h"
+#include "host/pool/TbPoolLineageStore.h"
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
+#include "runtime/ClaimLifecycle.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -77,7 +80,9 @@ void Reset()
     CharacterDatabase.extraTables["ai_playerbot_custom_strategy"] = { "owner" };
     CharacterDatabase.extraTables["tb_commander_binding"] = { "commander_guid" };
     CharacterDatabase.extraTables["tortoise_bots_guild_order"] = { "bot_guid" };
+    CharacterDatabase.extraTables["tortoise_bots_guild_order_refund"] = { "bot_guid" };
     CharacterDatabase.extraTables["tortoise_bots_guild_disenchant"] = { "bot_guid" };
+    CharacterDatabase.extraTables["tortoise_bots_lineage"] = { "guid", "parent_guid", "founder_guid", "name", "race", "class", "created_at", "reached_60_at" };
     pool::LoadConfig();
     pool::LoadConfig();          // a reload: keys, schema cache and rows start from the fake database
     pool::Reset::Shutdown();
@@ -252,6 +257,7 @@ void TestOnceResetRunsOnceAndKeepsUntrackedCharacters()
     CharacterDatabase.moduleCommanderGuids = { 101 };
     CharacterDatabase.moduleOrderBotGuids = { 101 };
     CharacterDatabase.moduleDisenchantBotGuids = { 101 };
+    CharacterDatabase.lineageRows.push_back(FakePoolDatabase::LineageRow{ 101, 100, 100, "Altone", 1, 1, 5, 0 });
 
     pool::Reset::PlanAtStartup("once:t-ok");
     CHECK(pool::Reset::Active());
@@ -276,6 +282,8 @@ void TestOnceResetRunsOnceAndKeepsUntrackedCharacters()
     CHECK(CharacterDatabase.moduleCommanderGuids.empty());
     CHECK(CharacterDatabase.moduleOrderBotGuids.empty());
     CHECK(CharacterDatabase.moduleDisenchantBotGuids.empty());
+    // The new world has no lineage history: the alt row went with the pool's characters.
+    CHECK(CharacterDatabase.lineageRows.empty());
     // Every ready pool row is gone; the kept character has no row.
     for (FakePoolDatabase::CharacterRow const& row : CharacterDatabase.characters)
         CHECK(row.state != "ready");
@@ -307,10 +315,202 @@ void TestAnEmptyPoolStillRecordsTheGeneration()
     CHECK(HasCoreCharacter(900));
 }
 
+// A lineage claim written before the character, a crash before its lineage row: the reconciliation finishes the character
+// and writes the row from the claim's intent.
+void TestAReconciledLineageClaimRecordsItsLineageRow()
+{
+    Reset();
+    pool::lineage::store::Reset();                 // the store's memory matches the fresh fake database
+    fakeAccounts.push_back(FakeAccount{ 1, "TBPOOL0001", kStampOne });
+    FakePoolDatabase::AccountRow account;
+    account.username = "TBPOOL0001";
+    account.hasId = true;
+    account.id = 1;
+    account.stamp = kStampOne;
+    account.state = "ready";
+    account.created = 1;
+    CharacterDatabase.accounts.push_back(account);
+
+    FakePoolDatabase::CharacterRow claim;
+    claim.name = "Altclaim";
+    claim.accountId = 1;
+    claim.race = 1;
+    claim.klass = 2;
+    claim.state = "creating";
+    claim.created = 5;
+    claim.lineageParent = 200;
+    claim.lineageFounder = 200;
+    CharacterDatabase.characters.push_back(claim);
+    CharacterDatabase.coreCharacters.push_back(FakePoolDatabase::CoreCharacterRow{ "Altclaim", 105, 1, false });
+
+    pool::Reconcile();
+
+    CHECK(CharacterDatabase.characters.size() == 1);
+    CHECK(CharacterDatabase.characters[0].state == "ready");
+    CHECK(CharacterDatabase.characters[0].guid == 105);
+    CHECK(CharacterDatabase.lineageRows.size() == 1);
+    if (!CharacterDatabase.lineageRows.empty())
+    {
+        FakePoolDatabase::LineageRow const& alt = CharacterDatabase.lineageRows[0];
+        CHECK(alt.guid == 105 && alt.parentGuid == 200 && alt.founderGuid == 200);
+        CHECK(alt.name == "Altclaim" && alt.race == 1 && alt.klass == 2 && alt.createdAt == 5);
+    }
+    CHECK(pool::lineage::store::IsAlt(105));   // the store indexed it too
+}
+
+// A characters database from before the lineage claim: the pool's schema check adds the two columns itself (the guarded ALTER),
+// so updating the module without the migration does not take the pool offline.
+void TestAnOldCharacterTableGetsTheClaimColumns()
+{
+    Reset();
+    CharacterDatabase.characterColumns.erase("lineage_parent");
+    CharacterDatabase.characterColumns.erase("lineage_founder");
+    pool::LoadConfig();                        // a reload: the one-time upgrade may run again
+    CHECK(pool::Enabled());
+    CHECK(CharacterDatabase.characterColumns.count("lineage_parent") == 1);
+    CHECK(CharacterDatabase.characterColumns.count("lineage_founder") == 1);
+    CHECK(std::find(fakePoolEvents.begin(), fakePoolEvents.end(), std::string("ALTER tb_pool_character")) != fakePoolEvents.end());
+}
+
+// The pool's own names for a refill job; the fake core answers them in order.
+void RefillNames(int count)
+{
+    TortoiseBots::fakeBotNames.clear();
+    for (int i = 0; i < count; ++i)
+        TortoiseBots::fakeBotNames.push_back("Refill" + std::to_string(i));
+    TortoiseBots::fakeBotNameIndex = 0;
+}
+
+void RunCreation()
+{
+    for (int i = 0; i < 40 && pool::Creating(); ++i)
+        pool::CreateUpdate(1000000);
+}
+
+// A restart in the middle of the reset's refill: the generation is recorded, so no reset runs, but the pool is short of
+// the online target. The startup refill starts the same cap-filling job the reset's rebuild would have.
+void TestStartupRefillResumesAShortPool()
+{
+    Reset();
+    SeedTwoPoolCharacters();                 // 2 present, cap 6
+    pool::Reset::PlanAtStartup("off");
+    RefillNames(8);
+
+    pool::CreateStart const start = pool::RefillAtStartup(4);
+    CHECK(start.started);
+    CHECK(pool::Creating());
+    CHECK(start.message.find("the 4 that fit") != std::string::npos);   // the reset's sizing: ask for the cap, clamp to what fits
+
+    RunCreation();
+    CHECK(!pool::Creating());
+    CHECK(pool::PoolCharacters() == 6);
+}
+
+void TestStartupRefillLeavesAnEnoughPoolAlone()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    pool::Reset::PlanAtStartup("off");
+
+    pool::CreateStart const start = pool::RefillAtStartup(2);
+    CHECK(!start.started);
+    CHECK(start.message.empty());
+    CHECK(!pool::Creating());
+}
+
+// The target may exceed the cap: the pool grows to the cap, never past it, and a pool at the cap asks for nothing.
+void TestStartupRefillRespectsTheCap()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    fakeConfig.ints["TortoiseBots.Pool.MaxCharacters"] = 3;
+    pool::LoadConfig();
+    pool::LoadConfig();
+    pool::Reset::PlanAtStartup("off");
+    RefillNames(4);
+
+    pool::CreateStart const start = pool::RefillAtStartup(10);
+    CHECK(start.started);
+    RunCreation();
+    CHECK(pool::PoolCharacters() == 3);
+
+    pool::CreateStart const again = pool::RefillAtStartup(10);
+    CHECK(!again.started);
+    CHECK(again.message.empty());
+}
+
+void TestStartupRefillWaitsForTheReset()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    pool::Reset::PlanAtStartup("once:t-refill");
+    CHECK(pool::Reset::Active());
+    CHECK(!pool::Reset::PoolAvailable());
+
+    pool::CreateStart const start = pool::RefillAtStartup(6);
+    CHECK(!start.started);
+    CHECK(start.message.empty());
+    CHECK(!pool::Creating());
+}
+
+void TestStartupRefillWaitsForAFailedReset()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    pool::Reset::PlanAtStartup("once:t-refill-fail");
+    CHECK(pool::Reset::Active());
+    fakeSessions[1] = WorldSession(false);   // a human session appears after the plan: the drain fails
+    pool::Reset::Update(1000);
+    CHECK(pool::Reset::StatusLine().find("phase=failed") != std::string::npos);
+    CHECK(!pool::Reset::PoolAvailable());
+
+    pool::CreateStart const start = pool::RefillAtStartup(6);
+    CHECK(!start.started);
+    CHECK(start.message.empty());
+    CHECK(!pool::Creating());
+}
+
+void TestStartupRefillIsOffWhenCreationIsOff()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    fakeConfig.ints["TortoiseBots.Pool.CreatePerMinute"] = 0;
+    pool::LoadConfig();
+    pool::LoadConfig();
+    pool::Reset::PlanAtStartup("off");
+
+    pool::CreateStart const start = pool::RefillAtStartup(6);
+    CHECK(!start.started);
+    CHECK(!pool::Creating());
+}
+
 } // namespace
+
+void TestAGuildBotSurvivesTheReset()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    TortoiseBots::fakeClaimedBots = { 102 };
+
+    pool::Reset::PlanAtStartup("once:t-guild");
+    CHECK(pool::Reset::StatusLine().find("targets=1") != std::string::npos);
+    RunToCompletion();
+    CHECK(pool::Reset::StatusLine().find("phase=complete") != std::string::npos);
+    CHECK(fakeDeletes.size() == 1 && fakeDeletes[0] == 101);
+    CHECK(!HasCoreCharacter(101));
+    CHECK(HasCoreCharacter(102));                 // the guild bot stays
+    TortoiseBots::fakeClaimedBots.clear();
+}
 
 int main()
 {
+    TestStartupRefillResumesAShortPool();
+    TestStartupRefillLeavesAnEnoughPoolAlone();
+    TestStartupRefillRespectsTheCap();
+    TestStartupRefillWaitsForTheReset();
+    TestStartupRefillWaitsForAFailedReset();
+    TestStartupRefillIsOffWhenCreationIsOff();
+
     TestRealPlayerGuildRefusesBeforeAnyDeletion();
     TestDanglingGuildMemberRefuses();
     TestAnUnprovenReadyRowRefuses();
@@ -318,7 +518,10 @@ int main()
     TestHumanSessionRefuses();
     TestMovedAccountRefuses();
     TestOnceResetRunsOnceAndKeepsUntrackedCharacters();
+    TestAGuildBotSurvivesTheReset();
     TestAnEmptyPoolStillRecordsTheGeneration();
+    TestAReconciledLineageClaimRecordsItsLineageRow();
+    TestAnOldCharacterTableGetsTheClaimColumns();
 
     if (g_fail)
     {

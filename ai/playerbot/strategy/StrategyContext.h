@@ -14,6 +14,7 @@
 #include "generic/QuestStrategies.h"
 #include "generic/LootNonCombatStrategy.h"
 #include "generic/DuelStrategy.h"
+#include "generic/RaidConsumablesStrategy.h"
 #include "generic/KiteStrategy.h"
 #include "generic/FleeStrategy.h"
 #include "generic/FollowMasterStrategy.h"
@@ -22,6 +23,7 @@
 #include "generic/UseFoodStrategy.h"
 #include "generic/ConserveManaStrategy.h"
 #include "generic/EmoteStrategy.h"
+#include "generic/SayStrategy.h"
 #include "generic/TankAssistStrategy.h"
 #include "generic/DpsAssistStrategy.h"
 #include "generic/AutoCcStrategy.h"
@@ -36,6 +38,7 @@
 #include "generic/AttackEnemyPlayersStrategy.h"
 #include "generic/WorldPvpStrategy.h"
 #include "generic/MarkRtiStrategy.h"
+#include "generic/ResistGearStrategy.h"
 #include "generic/MeleeCombatStrategy.h"
 #include "generic/PullStrategy.h"
 #include "generic/RangedCombatStrategy.h"
@@ -91,6 +94,7 @@ namespace ai
             creators["roll"] = [](PlayerbotAI* ai) { return new RollStrategy(ai); };
             creators["delayed roll"] = [](PlayerbotAI* ai) { return new DelayedRollStrategy(ai); };
             creators["emote"] = [](PlayerbotAI* ai) { return new EmoteStrategy(ai); };
+            creators["say"] = [](PlayerbotAI* ai) { return new SayStrategy(ai); };
             creators["passive"] = [](PlayerbotAI* ai) { return new PassiveStrategy(ai); };
             creators["conserve mana"] = [](PlayerbotAI* ai) { return new ConserveManaStrategy(ai); };
             creators["food"] = [](PlayerbotAI* ai) { return new UseFoodStrategy(ai); };
@@ -108,6 +112,7 @@ namespace ai
             creators["start duel"] = [](PlayerbotAI* ai) { return new StartDuelStrategy(ai); };
             creators["kite"] = [](PlayerbotAI* ai) { return new KiteStrategy(ai); };
             creators["potions"] = [](PlayerbotAI* ai) { return new UsePotionsStrategy(ai); };
+            creators["raid consumables"] = [](PlayerbotAI* ai) { return new RaidConsumablesStrategy(ai); };
             creators["cast time"] = [](PlayerbotAI* ai) { return new CastTimeStrategy(ai); };
             creators["threat"] = [](PlayerbotAI* ai) { return new ThreatStrategy(ai); };
             creators["focus"] = [](PlayerbotAI* ai) { return new FocusStrategy(ai); };
@@ -146,6 +151,7 @@ namespace ai
             creators["warsong"] = [](PlayerbotAI* ai) { return new WarsongStrategy(ai); };
             creators["alterac"] = [](PlayerbotAI* ai) { return new AlteracStrategy(ai); };
             creators["arathi"] = [](PlayerbotAI* ai) { return new ArathiStrategy(ai); };
+            creators["resist gear"] = [](PlayerbotAI* ai) { return new ResistGearStrategy(ai); };
             creators["mount"] = [](PlayerbotAI* ai) { return new MountStrategy(ai); };
             creators["attack tagged"] = [](PlayerbotAI* ai) { return new AttackTaggedStrategy(ai); };
             creators["debug"] = [](PlayerbotAI* ai) { return new DebugStrategy(ai); };
@@ -195,6 +201,7 @@ namespace ai
             // Dungeon Strategies
             creators["dungeon"] = [](PlayerbotAI* ai) { return new DungeonStrategy(ai); };
             creators["boss tactics"] = [](PlayerbotAI* ai) { return new BossTacticsStrategy(ai); };
+            creators["raid boss fight"] = [](PlayerbotAI* ai) { return new RaidBossFightStrategy(ai); };
             creators["onyxia's lair"] = [](PlayerbotAI* ai) { return new OnyxiasLairDungeonStrategy(ai); };
             creators["molten core"] = [](PlayerbotAI* ai) { return new MoltenCoreDungeonStrategy(ai); };
             creators["blackwing lair"] = [](PlayerbotAI* ai) { return new BlackwingLairDungeonStrategy(ai); };

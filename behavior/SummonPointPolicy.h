@@ -5,10 +5,12 @@ namespace TortoiseBots {
 
 constexpr float kMaxSummonGroundDrop = 4.0f;
 
-// A summon point next to the anchor is used only when the core found a floor under it (Map::GetHeight above
-// INVALID_HEIGHT), that floor is within kMaxSummonGroundDrop of the anchor's z, and the anchor sees it. No floor
-// found within the core's height search (10 yd) means a drop: the old code kept the anchor's z there and the bot
-// fell (Wailing Caverns, the Serpentis foot, 47 yd).
+// "Is this point beside the summoner safe to land on?"
+//
+// A summon point is used only when the core found a floor under it (Map::GetHeight above INVALID_HEIGHT), that floor
+// is within kMaxSummonGroundDrop of the summoner's z, and the summoner sees it. No floor found within the core's height
+// search (10 yd) means a drop: keeping the summoner's z there teleports the bot into mid-air (Wailing Caverns, the
+// Serpentis foot, 47 yd below).
 //
 // Plain data, no core types, so tools/test_summon_point_policy.cpp can
 // exercise it standalone.

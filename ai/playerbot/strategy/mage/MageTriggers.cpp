@@ -1,9 +1,11 @@
 
 #include "playerbot/playerbot.h"
+#include "host/TbSpellHelpers.h"
 #include "playerbot/policy/class/ArcaneRupturePolicy.h"
 #include "playerbot/policy/class/FlamestrikeWindowPolicy.h"
 #include "playerbot/policy/class/MageAoeSafetyPolicy.h"
 #include "playerbot/strategy/values/LastSpellCastValue.h"
+#include "playerbot/policy/class/HeatingUpPolicy.h"
 #include "playerbot/policy/class/HotStreakPolicy.h"
 #include "playerbot/strategy/values/AoeValues.h"
 #include "playerbot/strategy/values/TargetValue.h"
@@ -29,11 +31,15 @@ bool BlinkBackTrigger::IsActive()
     if (target->GetVictim() != bot)
         return false;
     // Inside ~8 yd melee reach of the bot: blink away, then resume nuking.
-    return sServerFacade.getDistance2d(bot, target) <= 8.0f;
+    return sServerFacade.GetDistance2d(bot, target) <= 8.0f;
 }
 
 namespace
 {
+// Forever proc auras. Both talents name their passive and their proc aura
+// alike, so a name check would read the permanent passive instead.
+uint32 const MISSILE_BARRAGE_PROC = 400589;  // Missile Barrage talent, 15 s
+uint32 const FINGERS_OF_FROST_PROC = 400669; // Fingers of Frost talent, 15 s
 // Too little mana for this nuke (NukeUnaffordable, WandPolicy.h); false for
 // a spell the bot does not know or one that costs no mana.
 bool ManaShortForNuke(PlayerbotAI* ai, Player* bot, std::string const& nuke)
@@ -44,10 +50,10 @@ bool ManaShortForNuke(PlayerbotAI* ai, Player* bot, std::string const& nuke)
     uint32 const spellId = ai->GetAiObjectContext()->GetValue<uint32>("spell id", nuke)->Get();
     if (!spellId)
         return false;
-    SpellEntry const* spellInfo = sServerFacade.LookupSpellInfo(spellId);
-    if (!spellInfo || spellInfo->powerType != POWER_MANA)
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+    if (!spellInfo || TbSpellHelpers::PowerType(spellInfo) != POWER_MANA)
         return false;
-    uint32 const cost = SpellPowerCostCompat(spellInfo, bot);
+    uint32 const cost = TbSpellHelpers::PowerCost(spellInfo, bot);
     return NukeUnaffordable(true, bot->GetPower(POWER_MANA), cost);
 }
 
@@ -149,6 +155,25 @@ bool ManaShieldTrigger::IsActive()
     return !ai->HasAura("mana shield", bot) && AI_VALUE2(uint8, "mana", "self target") > sPlayerbotAIConfig.mediumMana;
 }
 
+bool MissileBarrageTrigger::IsActive()
+{
+    Unit* target = AI_VALUE(Unit*, "current target");
+    if (!target || !target->IsAlive() || !ai->HasSpell("arcane missiles"))
+        return false;
+    return ai->HasAura(MISSILE_BARRAGE_PROC, bot);
+}
+
+bool IceLanceTrigger::IsActive()
+{
+    if (!SpellCanBeCastedTrigger::IsActive())
+        return false;
+
+    Unit* target = GetTarget();
+    if (!target || !target->IsAlive())
+        return false;
+    return sServerFacade.IsFrozen(target) || ai->HasAura(FINGERS_OF_FROST_PROC, bot);
+}
+
 bool HotStreakTrigger::IsActive()
 {
     // Proc auras only (51930/51931): the talent auras 51927/51928 share
@@ -168,6 +193,30 @@ bool HotStreakTrigger::IsActive()
         state.procRank2Stacks = aura->GetStackAmount();
     }
     return ShouldCastHotStreakPyroblast(state);
+}
+
+bool HeatingUpTrigger::IsActive()
+{
+    // The Pyroblast lands on the current target; this trigger's own target is
+    // the bot, so it cannot answer whether there is something to hit.
+    Unit* target = AI_VALUE(Unit*, "current target");
+    if (!target || !target->IsAlive())
+        return false;
+    if (!ai->HasSpell("pyroblast"))
+        return false;
+
+    // Own aura only: the proc is the bot's charge, not something another
+    // mage's crit put there.
+    Aura* aura = ai->GetAura(HEATING_UP_PROC, bot);
+    if (!aura)
+        return false;
+
+    // The stack cap is the spell's own StackAmount (CumulativeAura, 3 on 70959); a store without the row
+    // (0) accepts any stack rather than never firing. A partial stack is spent once the aura is about to
+    // expire, which is the branch that makes the row fire at the bots' crit rate.
+    SpellInfo const* proc = aura->GetSpellInfo();
+    HeatingUpState state{true, aura->GetStackAmount(), aura->GetDuration()};
+    return ShouldCastHeatingUpPyroblast(state, proc ? proc->StackAmount : 0);
 }
 
 bool NoImprovedScorchDebuffTrigger::IsActive()
@@ -240,9 +289,9 @@ bool IciclesChannelCheckTrigger::IsActive()
 {
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
-        if (GetSpellEntryCompat(spell->m_spellInfo))
+        if (spell->m_spellInfo)
         {
-            uint32 id = GetSpellEntryCompat(spell->m_spellInfo)->Id;
+            uint32 id = spell->m_spellInfo->Id;
             if (id == 52516 || id == 51991 || id == 51995 || id == 51997)
             {
                 Unit* target = AI_VALUE(Unit*, "current target");
@@ -257,7 +306,7 @@ bool EvocationChannelCheckTrigger::IsActive()
 {
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
-        if (GetSpellEntryCompat(spell->m_spellInfo) && GetSpellEntryCompat(spell->m_spellInfo)->Id == 12051)
+        if (spell->m_spellInfo && spell->m_spellInfo->Id == 12051)
         {
             // Evocation restores mana; channeling at full mana wastes the
             // vulnerable window. Target-death does not apply (self channel).
@@ -358,7 +407,7 @@ bool FrostNovaWindowTrigger::IsActive()
             continue;
 
         // Nova reaches 10yd; a mob beyond it cannot be rooted by this cast.
-        if (!sServerFacade.IsDistanceLessOrEqualThan(sServerFacade.getDistance2d(bot, unit), 10.0f))
+        if (!sServerFacade.IsDistanceLessOrEqualThan(sServerFacade.GetDistance2d(bot, unit), 10.0f))
             continue;
 
         if (unit->GetVictim() == bot)
@@ -371,12 +420,12 @@ bool BlizzardChannelCheckTrigger::IsActive()
 {
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
-        if (GetSpellEntryCompat(spell->m_spellInfo))
+        if (spell->m_spellInfo)
         {
             // Per-rank Blizzard channel ids (effect spells): 10 rank 1,
             // 6141 rank 2, 8427 rank 3, 10185/10186/10187 ranks 4-6.
             // Matches mod-playerbots BlizzardChannelCheckTrigger ids.
-            uint32 id = GetSpellEntryCompat(spell->m_spellInfo)->Id;
+            uint32 id = spell->m_spellInfo->Id;
             if (id == 10 || id == 6141 || id == 8427 ||
                 id == 10185 || id == 10186 || id == 10187)
             {

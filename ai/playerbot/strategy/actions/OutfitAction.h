@@ -1,6 +1,5 @@
 #pragma once
 #include "playerbot/PlayerbotAI.h"
-#include "playerbot/LootObjectStack.h"
 #include "EquipAction.h"
 
 namespace ai
@@ -14,7 +13,7 @@ namespace ai
 
     private:
         void List(Player* requester);
-        void Save(std::string name, ItemIds outfit);
-        void Update(std::string name);
+        void Save(std::string const& name, ItemIds const& outfit);
+        void Update(std::string const& name);
     };
 }

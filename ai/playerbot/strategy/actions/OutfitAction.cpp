@@ -1,170 +1,198 @@
-
 #include "playerbot/playerbot.h"
 #include "OutfitAction.h"
-#include "playerbot/strategy/values/OutfitListValue.h"
 #include "playerbot/strategy/ItemVisitors.h"
+#include "playerbot/strategy/values/OutfitListValue.h"
+#include "UnequipAction.h"
+#include "host/cmd/TbOutfitCommandPure.h"
 
 using namespace ai;
+using TortoiseBots::outfit::Command;
+using TortoiseBots::outfit::Verb;
 
 bool OutfitAction::Execute(Event& event)
 {
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
-    std::string param = event.GetParam();
+    Command const command = TortoiseBots::outfit::Parse(event.GetParam());
 
-    if (param == "?")
+    switch (command.verb)
     {
-        List(requester);
-        ai->TellPlayer(requester, "outfit <name> +[item] to add items");
-        ai->TellPlayer(requester, "outfit <name> -[item] to remove items");
-        ai->TellPlayer(requester, "outfit <name> equip/replace to equip items");
-    }
-    else
-    {
-        std::string name = ai->InventoryParseOutfitName(param);
-        ItemIds items = ai->InventoryParseOutfitItems(param);
-        if (!name.empty())
+        case Verb::Usage:
+            ai->TellPlayer(requester, "outfit <name> <item links> to save items");
+            ai->TellPlayer(requester, "outfit <name> to wear the set");
+            ai->TellPlayer(requester, "outfit <name> -<item links> to remove items");
+            ai->TellPlayer(requester, "outfit list, outfit <name> reset to forget one");
+            return true;
+
+        case Verb::List:
+            List(requester);
+            return true;
+
+        case Verb::Save:
         {
-            Save(name, items);
+            // The stored `name=id,id` form, as the list prints it: saved back verbatim.
+            ItemIds const items = ai->InventoryParseOutfitItems(command.items);
+            Save(command.name, items);
             std::ostringstream out;
-            out << "Setting outfit " << name << " as " << param;
+            out << "Setting outfit " << command.name;
             ai->TellPlayer(requester, out);
             return true;
         }
 
-        items = chat->parseItems(param);
-
-        int space = param.find(" ");
-        if (space == -1)
-            return false;
-
-        name = param.substr(0, space);
-        ItemIds outfit = ai->InventoryFindOutfitItems(name);
-        std::string command = param.substr(space + 1);
-        if (command == "equip")
+        case Verb::Equip:
         {
+            ItemIds const outfit = ai->InventoryFindOutfitItems(command.name);
+            if (outfit.empty())
+            {
+                ai->TellPlayer(requester, "I have no outfit named " + command.name);
+                return true;
+            }
+
             std::ostringstream out;
-            out << "Equipping outfit " << name;
+            out << "Equipping outfit " << command.name;
             ai->TellPlayer(requester, out);
             EquipItems(requester, outfit);
             return true;
         }
-        else if (command == "replace")
+
+        case Verb::Replace:
         {
-            std::ostringstream out;
-            out << "Replacing current equip with outfit " << name;
-            ai->TellPlayer(requester, out);
-            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; slot++)
+            ItemIds const outfit = ai->InventoryFindOutfitItems(command.name);
+            if (outfit.empty())
             {
-                Item* const pItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-                if (!pItem)
-                    continue;
+                ai->TellPlayer(requester, "I have no outfit named " + command.name);
+                return true;
+            }
 
-                uint8 bagIndex = pItem->GetBagSlot();
-                uint8 dstBag = NULL_BAG;
-
-                WorldPacket packet(CMSG_AUTOSTORE_BAG_ITEM, 3);
-                packet << bagIndex << slot << dstBag;
-                bot->GetSession()->HandleAutoStoreBagItemOpcode(packet);
+            std::ostringstream out;
+            out << "Replacing current equip with outfit " << command.name;
+            ai->TellPlayer(requester, out);
+            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            {
+                if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                    UnequipAction::UnequipItem(ai, requester, item, true);
             }
             EquipItems(requester, outfit);
             return true;
         }
-        else if (command == "reset")
+
+        case Verb::Reset:
         {
+            // The "forget this set" verb: an empty set is what Save() erases.
             std::ostringstream out;
-            out << "Resetting outfit " << name;
+            out << "Resetting outfit " << command.name;
             ai->TellPlayer(requester, out);
-            Save(name, ItemIds());
-            return true;
-        }
-        else if (command == "update")
-        {
-            std::ostringstream out;
-            out << "Updating with current items outfit " << name;
-            ai->TellPlayer(requester, out);
-            Update(name);
+            Save(command.name, ItemIds());
             return true;
         }
 
-        bool remove = param.size() > 1 && param.substr(space + 1, 1) == "-";
-        for (ItemIds::iterator i = items.begin(); i != items.end(); i++)
+        case Verb::Update:
         {
-            uint32 itemid = *i;
-            ItemPrototype const *proto = sItemStorage.LookupEntry<ItemPrototype>(*i);
             std::ostringstream out;
-            out << chat->formatItem(proto);
-            if (remove)
-            {
-                std::set<uint32>::iterator j = outfit.find(itemid);
-                if (j != outfit.end())
-                    outfit.erase(j);
-
-                out << " removed from ";
-            }
-            else
-            {
-                outfit.insert(itemid);
-                out << " added to ";
-            }
-            out << name;
-            ai->TellPlayer(requester, out.str());
+            out << "Updating outfit " << command.name << " with the worn items";
+            ai->TellPlayer(requester, out);
+            Update(command.name);
+            return true;
         }
-        Save(name, outfit);
+
+        case Verb::Add:
+        case Verb::Remove:
+        {
+            ItemIds const items = chat->parseItems(command.items);
+            if (items.empty())
+            {
+                ai->TellPlayer(requester, "No item links in that line");
+                return true;
+            }
+
+            ItemIds outfit = ai->InventoryFindOutfitItems(command.name);
+            for (ItemIds::const_iterator i = items.begin(); i != items.end(); ++i)
+            {
+                ItemTemplate const* proto = sObjectMgr->GetItemTemplate(*i);
+                std::ostringstream out;
+                if (proto)
+                    out << ChatHelper::formatItem(proto);
+                else
+                    out << *i;
+                if (command.verb == Verb::Remove)
+                {
+                    outfit.erase(*i);
+                    out << " removed from ";
+                }
+                else
+                {
+                    outfit.insert(*i);
+                    out << " added to ";
+                }
+                out << command.name;
+                ai->TellPlayer(requester, out);
+            }
+            Save(command.name, outfit);
+            return true;
+        }
     }
 
     return true;
 }
 
-void OutfitAction::Save(std::string name, ItemIds items)
+void OutfitAction::Save(std::string const& name, ItemIds const& items)
 {
-    std::list<std::string>& outfits = AI_VALUE(std::list<std::string>&, "outfit list");
-    for (std::list<std::string>::iterator i = outfits.begin(); i != outfits.end(); ++i)
+    Outfit& outfits = AI_VALUE(Outfit&, "outfit list");
+    for (Outfit::iterator i = outfits.begin(); i != outfits.end(); ++i)
     {
-        std::string outfit = *i;
-        if (name == ai->InventoryParseOutfitName(outfit))
+        if (name == ai->InventoryParseOutfitName(*i))
         {
             outfits.erase(i);
             break;
         }
     }
 
-    if (items.empty()) return;
+    if (items.empty())
+    {
+        if (!sPlayerbotAIConfig.bExplicitDbStoreSave)
+            sPlayerbotDbStore.Save(ai);
+        return;
+    }
 
     std::ostringstream out;
     out << name << "=";
     bool first = true;
-    for (ItemIds::iterator i = items.begin(); i != items.end(); i++)
+    for (ItemIds::const_iterator i = items.begin(); i != items.end(); ++i)
     {
         if (first) first = false; else out << ",";
         out << *i;
     }
     outfits.push_back(out.str());
+
+    if (!sPlayerbotAIConfig.bExplicitDbStoreSave)
+        sPlayerbotDbStore.Save(ai);
 }
 
 void OutfitAction::List(Player* requester)
 {
-    std::list<std::string>& outfits = AI_VALUE(std::list<std::string>&, "outfit list");
-    for (std::list<std::string>::iterator i = outfits.begin(); i != outfits.end(); ++i)
+    Outfit& outfits = AI_VALUE(Outfit&, "outfit list");
+    if (outfits.empty())
     {
-        std::string outfit = *i;
-        std::string name = ai->InventoryParseOutfitName(outfit);
-        ItemIds items = ai->InventoryParseOutfitItems(outfit);
+        ai->TellPlayer(requester, "No outfits saved");
+        return;
+    }
+
+    for (Outfit::iterator i = outfits.begin(); i != outfits.end(); ++i)
+    {
+        std::string const name = ai->InventoryParseOutfitName(*i);
+        ItemIds const items = ai->InventoryParseOutfitItems(*i);
 
         std::ostringstream out;
         out << name << ": ";
-        for (ItemIds::iterator j = items.begin(); j != items.end(); ++j)
+        for (ItemIds::const_iterator j = items.begin(); j != items.end(); ++j)
         {
-            ItemPrototype const *proto = sItemStorage.LookupEntry<ItemPrototype>(*j);
-            if (proto)
-            {
-                out << chat->formatItem(proto) << " ";
-            }
+            if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(*j))
+                out << ChatHelper::formatItem(proto) << " ";
         }
         ai->TellPlayer(requester, out);
     }
 }
 
-void OutfitAction::Update(std::string name)
+void OutfitAction::Update(std::string const& name)
 {
     ListItemsVisitor visitor;
     ai->InventoryIterateItems(&visitor, IterateItemsMask::ITERATE_ITEMS_IN_EQUIP);

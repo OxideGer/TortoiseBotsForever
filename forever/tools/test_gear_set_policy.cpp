@@ -36,12 +36,12 @@ ai::GearItemCandidate MakeItem(uint32_t id,
 
 int main()
 {
-    // 1. Failing case first: pool contains a higher-scoring non-classic item (RequiredExpansion > 0)
-    //    and an item >= 25000; level-60 warrior must pick the classic item instead.
+    // 1. Failing case first: pool contains a higher-scoring non-classic item (RequiredExpansion > 0), an id
+    //    outside every gear band and an item that must not be picked; a level-60 warrior picks the legal plate.
     {
         std::vector<ai::GearItemCandidate> pool = {
             MakeItem(24000, 1, 3, 70, 60, 1, 4, 4, 9999),  // TBC expansion=1, highest score -> MUST NOT PICK
-            MakeItem(28000, 0, 3, 70, 60, 1, 4, 4, 8888),  // id >= 25000 -> MUST NOT PICK
+            MakeItem(28000, 0, 3, 70, 60, 1, 4, 4, 8888),  // 25000-199999 is outside the band -> MUST NOT PICK
             MakeItem(16922, 0, 4, 76, 60, 1, 4, 4, 7777),  // trap item -> MUST NOT PICK
             MakeItem(12640, 0, 4, 61, 56, 1, 4, 4, 6000),  // epic, requires quality=4 -> skipped at default rare
             MakeItem(12587, 0, 3, 63, 58, 1, 4, 4, 500),   // classic rare plate helm -> MUST PICK
@@ -132,6 +132,127 @@ int main()
         assert(rankedEmpty[0].itemId == 18727);
     }
 
-    std::cout << "PASS: test_gear_set_policy (8 checks, 0 failed)\n";
+    // 9. Gear band: the classic range plus Forever's own item range, nothing between or after.
+    {
+        assert(ai::IsItemInGearBand(19019));
+        assert(ai::IsItemInGearBand(24999));
+        assert(!ai::IsItemInGearBand(0));
+        assert(!ai::IsItemInGearBand(25000));
+        assert(!ai::IsItemInGearBand(199999));
+        assert(ai::IsItemInGearBand(200000));
+        assert(ai::IsItemInGearBand(291874));
+        assert(!ai::IsItemInGearBand(292000));
+
+        std::vector<ai::GearItemCandidate> pool = {
+            MakeItem(24999, 0, 3, 62, 57, 1, 4, 4, 100),
+            MakeItem(200001, 0, 3, 62, 57, 1, 4, 4, 900), // new Forever plate helm -> MUST PICK
+            MakeItem(292001, 0, 3, 62, 57, 1, 4, 4, 9999), // past the band -> MUST NOT PICK
+        };
+        auto ranked = ai::RankCandidatesForSlot(pool, 1, "arms", 60, 0, 3, false, false);
+        assert(ranked.size() == 2);
+        assert(ranked[0].itemId == 200001);
+    }
+
+    // 10. RequiredLevel 0 uses the effective level from the item level; a real requirement is kept.
+    {
+        std::vector<ai::GearItemCandidate> pool = {
+            MakeItem(13000, 0, 2, 16, 0, 5, 4, 1, 900), // req 0, ilvl 16 -> effective 11 > 10 -> refused
+            MakeItem(13001, 0, 1, 9, 0, 5, 4, 1, 800),  // req 0, ilvl 9 -> effective 4 -> allowed
+            MakeItem(13002, 0, 2, 10, 20, 5, 4, 1, 700), // stored req 20 > 10 -> refused
+        };
+        auto ranked = ai::RankCandidatesForSlot(pool, 8, "frost", 10, 4, 2, false, false);
+        assert(ranked.size() == 1);
+        assert(ranked[0].itemId == 13001);
+
+        std::vector<ai::GearItemCandidate> level20 = {
+            MakeItem(13003, 0, 2, 25, 0, 5, 4, 1, 900), // effective 20 <= 20 -> allowed
+        };
+        auto ranked20 = ai::RankCandidatesForSlot(level20, 8, "frost", 20, 4, 2, false, false);
+        assert(ranked20.size() == 1);
+    }
+
+    // 11. Tank shield specs (prot warrior, prot paladin, shaman tank): 1H main hand (no 2H) and shield-only off hand
+    //     (never dual-wield weapons or caster holdables even when they outscore the shield).
+    {
+        std::vector<ai::GearItemCandidate> mhPool = {
+            MakeItem(13044, 0, 3, 60, 55, 17, 2, 8, 9999), // 2H sword -> refused for tanks
+            MakeItem(13182, 0, 3, 60, 55, 13, 2, 7, 500),  // 1H sword -> allowed for warrior/paladin
+            MakeItem(18376, 0, 3, 60, 55, 13, 2, 4, 450),  // 1H mace -> allowed for all tanks
+        };
+        std::vector<ai::GearItemCandidate> ohPool = {
+            MakeItem(13182, 0, 3, 60, 55, 13, 2, 7, 9999), // 1H sword -> refused in off-hand for prot warrior
+            MakeItem(18392, 0, 3, 60, 55, 22, 2, 15, 9500), // OH dagger -> refused in off-hand for prot warrior
+            MakeItem(18523, 0, 3, 60, 55, 23, 4, 0, 9000), // Holdable frill -> refused for all tank specs
+            MakeItem(13375, 0, 3, 60, 55, 14, 4, 6, 400),  // Shield -> MUST PICK
+        };
+
+        // Prot warrior with Dual Wield learned
+        auto warMh = ai::RankCandidatesForSlot(mhPool, 1, "prot", 60, 15, 3, true, false);
+        assert(warMh.size() == 2);
+        assert(warMh[0].itemId == 13182);
+        auto warOh = ai::RankCandidatesForSlot(ohPool, 1, "protection", 60, 16, 3, true, false);
+        assert(warOh.size() == 1);
+        assert(warOh[0].itemId == 13375);
+
+        // Prot paladin
+        auto palMh = ai::RankCandidatesForSlot(mhPool, 2, "prot", 60, 15, 3, false, false);
+        assert(palMh.size() == 2);
+        assert(palMh[0].itemId == 13182);
+        auto palOh = ai::RankCandidatesForSlot(ohPool, 2, "protection", 60, 16, 3, false, false);
+        assert(palOh.size() == 1);
+        assert(palOh[0].itemId == 13375);
+
+        // Shaman tank
+        auto shaMh = ai::RankCandidatesForSlot(mhPool, 7, "shamantank", 60, 15, 3, false, false);
+        assert(shaMh.size() == 1);
+        assert(shaMh[0].itemId == 18376);
+        auto shaOh = ai::RankCandidatesForSlot(ohPool, 7, "shamantank", 60, 16, 3, false, false);
+        assert(shaOh.size() == 1);
+        assert(shaOh[0].itemId == 13375);
+
+        // Fury's off hand is a second one-hander, never a shield or a frill; holy paladin still accepts both.
+        auto furyOh = ai::RankCandidatesForSlot(ohPool, 1, "fury", 60, 16, 3, true, false);
+        assert(furyOh.size() == 2);
+        assert(furyOh[0].itemId == 13182);
+        assert(furyOh[1].itemId == 18392);
+        auto holyOh = ai::RankCandidatesForSlot(ohPool, 2, "holy", 60, 16, 3, false, false);
+        assert(holyOh.size() == 2);
+        assert(holyOh[0].itemId == 18523);
+    }
+
+    // 12. Dual-wield spec weapon set: fury seeds a 1H main hand plus 1H off hand once Dual Wield is learned, and
+    //     keeps the 2H stand-in before that; arms still takes a 2H.
+    {
+        std::vector<ai::GearItemCandidate> mhPool = {
+            MakeItem(13044, 0, 3, 60, 55, 17, 2, 8, 9999), // 2H sword
+            MakeItem(13182, 0, 3, 60, 55, 13, 2, 7, 520),  // 1H sword
+            MakeItem(18376, 0, 3, 60, 55, 13, 2, 4, 450),  // 1H mace
+            MakeItem(18392, 0, 3, 60, 55, 21, 2, 15, 500), // main-hand dagger
+        };
+        auto furyDw = ai::RankCandidatesForSlot(mhPool, 1, "fury", 60, 15, 3, true, false);
+        assert(furyDw.size() == 3);
+        assert(furyDw[0].itemId == 13182); // the 2H is gone even though it scores highest
+        auto furyNoDw = ai::RankCandidatesForSlot(mhPool, 1, "fury", 60, 15, 3, false, false);
+        assert(furyNoDw.size() == 4);
+        assert(furyNoDw[0].itemId == 13044); // stand-in before Dual Wield
+        auto arms = ai::RankCandidatesForSlot(mhPool, 1, "arms", 60, 15, 3, true, false);
+        assert(arms.size() == 4);
+        assert(arms[0].itemId == 13044);
+
+        std::vector<ai::GearItemCandidate> ohPool = {
+            MakeItem(13182, 0, 3, 60, 55, 13, 2, 7, 9999), // 1H sword
+            MakeItem(18392, 0, 3, 60, 55, 22, 2, 15, 9500), // off-hand dagger
+            MakeItem(18523, 0, 3, 60, 55, 23, 4, 0, 9000), // holdable frill
+            MakeItem(13375, 0, 3, 60, 55, 14, 4, 6, 400),  // shield
+        };
+        auto furyOhDw = ai::RankCandidatesForSlot(ohPool, 1, "fury", 60, 16, 3, true, false);
+        assert(furyOhDw.size() == 2);
+        assert(furyOhDw[0].itemId == 13182);
+        assert(furyOhDw[1].itemId == 18392);
+        auto furyOhNoDw = ai::RankCandidatesForSlot(ohPool, 1, "fury", 60, 16, 3, false, false);
+        assert(furyOhNoDw.empty());
+    }
+
+    std::cout << "PASS: test_gear_set_policy (12 checks, 0 failed)\n";
     return 0;
 }

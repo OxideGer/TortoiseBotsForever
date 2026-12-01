@@ -5,6 +5,7 @@
 #include "forever/src/host/cmd/TbCmdBindingLifePure.h"
 
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -277,6 +278,17 @@ void TestBgBind()
         live.botOnline = false;
         live.commanderOnline = false;
         CHECK(L::CheckBg(book, { live }, true).at(0).end == L::End::BgBotLeft);      // the bot's own departure first
+        // #321 follow-up: a mid-match transfer puts them on different teams. The order gate refuses every command then, and the bind must be
+        // released, not left standing to the end of the match.
+        live.botOnline = true;
+        live.commanderOnline = true;
+        live.sameTeam = false;
+        auto const transferred = L::CheckBg(book, { live }, true);
+        CHECK(transferred.size() == 1 && transferred[0].release && transferred[0].end == L::End::BgTeamChanged);
+        CHECK(std::string(L::EndCode(L::End::BgTeamChanged)) == "bg-team-changed");
+        CHECK(std::string(L::EndText(L::End::BgTeamChanged)).find("different teams") != std::string::npos);
+        live.sameTeam = true;
+        CHECK(L::CheckBg(book, { live }, true).empty());     // one team again: the bind stands
     }
     // The direct rule, without a stored row: the bind survives only while both are inside the very instance it was made in.
     {
@@ -294,6 +306,12 @@ void TestBgBind()
         facts.botInstance = 42;
         facts.commanderInstance = 42;
         CHECK(L::BgBindEnd(facts) == L::BgEnd::MatchEnded);       // both somewhere else: this match is gone
+        facts.botInstance = 41;
+        facts.commanderInstance = 41;
+        facts.sameTeam = false;
+        CHECK(L::BgBindEnd(facts) == L::BgEnd::TeamChanged);      // same instance, opposite sides
+        facts.botOnline = false;
+        CHECK(L::BgBindEnd(facts) == L::BgEnd::BotLeft);          // leaving the match still reads first
     }
     // Outside the kind nothing changes: a normal binding in a battleground group is released as before (the live row's failure, kept as a test).
     {
@@ -500,6 +518,203 @@ void TestMayCommand()
     CHECK(!L::MayCommand(true, false, true, false));
 }
 
+void TestBindingPresent()
+{
+    L::PresentFacts none;
+    CHECK(!L::BindingPresent(none));
+    // THE STALE WINDOW: a group hook recorded the release (the lead changed, the lead left, a player joined) and the 1 Hz tick has not run it.
+    // The record and h3's table still say "bound"; a bind accepted now would be judged against the new party alone and its record write drops
+    // the pending cleanup, leaving the old bots bound inside the new binding.
+    L::PresentFacts pending;
+    pending.releasePending = true;
+    CHECK(L::BindingPresent(pending));
+    // A stored record whose party is not back yet: no live pair, still a binding.
+    L::PresentFacts stored;
+    stored.recordHolds = true;
+    CHECK(L::BindingPresent(stored));
+    // h3 still binds bots to the commander.
+    L::PresentFacts bound;
+    bound.boundCount = 2;
+    CHECK(L::BindingPresent(bound));
+}
+
+void TestReleaseSet()
+{
+    // The saved record holds a member that left the lead's party (Heal); h3 still binds the lead and a bot the record never saw (Dps). The
+    // unbind releases all three, the lead first, each once - ResolveBinding's live-party list would have dropped Heal.
+    {
+        auto const all = L::ReleaseSet(Tank, { Tank, Heal }, { Dps, Tank });
+        CHECK((all == std::vector<uint64_t>{ Tank, Heal, Dps }));
+    }
+    // The record's own order is kept after the lead, whatever h3's table order.
+    {
+        auto const all = L::ReleaseSet(Tank, { Tank, Heal, Dps }, { Dps, Heal });
+        CHECK((all == std::vector<uint64_t>{ Tank, Heal, Dps }));
+    }
+    // Every member offline: no live pair, the saved record alone is the release.
+    {
+        auto const all = L::ReleaseSet(Heal, { Heal, Tank }, {});
+        CHECK((all == std::vector<uint64_t>{ Heal, Tank }));
+    }
+    // An empty guid is no bot, and a set of empties is empty.
+    {
+        CHECK(L::ReleaseSet(0, { 0, Tank }, { 0 }).size() == 1);
+        CHECK(L::ReleaseSet(0, {}, {}).empty());
+    }
+}
+
+// A miniature of h3's commander table and its filtered read: `master` is a bot's live host master (absent = logged out, as it is for a bot that
+// is not in the world), `table` the entry SetCommander wrote. CommanderGuid answers an entry only while the live master still names it, so an
+// offline member reads unbound while its entry is still there.
+struct MiniTable
+{
+    std::map<uint64_t, uint64_t> table;
+    std::map<uint64_t, uint64_t> master;
+
+    uint64_t Live(uint64_t bot) const
+    {
+        auto const entry = table.find(bot);
+        auto const live = master.find(bot);
+        return entry != table.end() && live != master.end() && live->second == entry->second && entry->second ? entry->second : 0;
+    }
+    std::vector<uint64_t> BoundTo(uint64_t commander) const
+    {
+        std::vector<uint64_t> bots;
+        for (auto const& [bot, entry] : table)
+            if (Live(bot) == commander)
+                bots.push_back(bot);
+        return bots;
+    }
+    void ReleaseLiveOnly(uint64_t commander)    // the rule this round removed: only a pair the filtered read still answers
+    {
+        for (auto& [bot, entry] : table)
+            if (Live(bot) == commander)
+                entry = 0;
+    }
+    void Release(uint64_t commander)            // the rule: every entry this commander wrote, an offline member's included
+    {
+        for (auto& [bot, entry] : table)
+            if (L::ReleaseClearsEntry(entry, commander))
+                entry = 0;
+    }
+};
+
+void TestReleaseEntries()
+{
+    // THE FAILING CASE (an offline member): the record holds Tank and Heal, the table binds both to Cmd, and Heal has logged out - no live
+    // master, so the filtered read answers unbound. A release that clears only the live pairs leaves Heal's entry behind: when the member is
+    // back under the same master the pair reads valid again, so "you no longer command" is false and a fresh bind answers already-bound.
+    {
+        MiniTable t;
+        t.table = { { Tank, Cmd }, { Heal, Cmd } };
+        t.master = { { Tank, Cmd }, { Heal, 0 } };
+        CHECK((t.BoundTo(Cmd) == std::vector<uint64_t>{ Tank }));
+        t.ReleaseLiveOnly(Cmd);
+        t.master[Heal] = Cmd;                               // the member logs back in under the same master
+        CHECK((t.BoundTo(Cmd) == std::vector<uint64_t>{ Heal }));   // what the live-pair-only release left: the binding is back
+    }
+    // The release clears the entry the binding really wrote, so the re-login cannot revive it; another commander's entry stays theirs.
+    {
+        MiniTable t;
+        t.table = { { Tank, Cmd }, { Heal, Cmd }, { Dps, LeadOther } };
+        t.master = { { Tank, Cmd }, { Heal, 0 }, { Dps, LeadOther } };
+        t.Release(Cmd);
+        CHECK(t.table[Heal] == 0);
+        CHECK(t.table[Tank] == 0);
+        CHECK(t.table[Dps] == LeadOther);
+        t.master[Heal] = Cmd;
+        CHECK(t.BoundTo(Cmd).empty());
+        CHECK(!L::BindingPresent(L::PresentFacts{ false, t.BoundTo(Cmd).size(), false }));
+        CHECK(t.Live(Dps) == LeadOther);
+    }
+    // The live unbind: four saved members, one of them logged out. The filtered read answers three, the record names four; the release must
+    // clear all four entries (the offline member's included), and the count the answer reports is what was really cleared. After the member logs
+    // back in under the same master the pair must not read valid again.
+    {
+        constexpr uint64_t Mage = 0x000000000000000Dull;
+        MiniTable t;
+        t.table = { { Tank, Cmd }, { Heal, Cmd }, { Dps, Cmd }, { Mage, Cmd } };
+        t.master = { { Tank, Cmd }, { Dps, Cmd }, { Mage, Cmd }, { Heal, 0 } };
+        std::vector<uint64_t> const live = t.BoundTo(Cmd);
+        CHECK((live == std::vector<uint64_t>{ Tank, Dps, Mage }));
+        std::vector<uint64_t> const all = L::ReleaseSet(Tank, { Tank, Heal, Dps, Mage }, live);
+        CHECK((all == std::vector<uint64_t>{ Tank, Heal, Dps, Mage }));
+        std::vector<uint64_t> cleared;
+        for (uint64_t bot : all)
+            if (L::ReleaseClearsEntry(t.table[bot], Cmd))
+            {
+                t.table[bot] = 0;
+                cleared.push_back(bot);
+            }
+        CHECK((cleared == all));                    // the answer's count is the bots really cleared, offline ones included
+        CHECK(L::BindingPresent(L::PresentFacts{ false, live.size(), true }));   // the binding still stands before the release
+        t.master[Heal] = Cmd;                       // the member logs back in under the same master
+        CHECK(t.BoundTo(Cmd).empty());
+        CHECK(!L::BindingPresent(L::PresentFacts{ false, t.BoundTo(Cmd).size(), false }));
+    }
+    // The rule itself: only an entry the releasing commander wrote, never an empty guid as the commander.
+    {
+        CHECK(L::ReleaseClearsEntry(Cmd, Cmd));
+        CHECK(!L::ReleaseClearsEntry(LeadOther, Cmd));
+        CHECK(!L::ReleaseClearsEntry(0, Cmd));
+        CHECK(!L::ReleaseClearsEntry(Cmd, 0));
+    }
+}
+
+void TestHoldAfterRelease()
+{
+    // The stay order goes only to a lead the release really took: a record lead another commander holds now is not part of this release, and a
+    // stay order queued for it would be owned by that commander.
+    CHECK(!L::MayHoldAfterRelease(false, true));
+    // ... and only while the caller is still the bot's host master: the engine can move a master under the entry.
+    CHECK(!L::MayHoldAfterRelease(true, false));
+    CHECK(L::MayHoldAfterRelease(true, true));
+}
+
+void TestBindReleaseTakes()
+{
+    // The end of a commander's binding takes every host bot of the party, and clears every released bot's master - except a companion the
+    // commander hired: the hire ledger records the hirer, the hire lifecycle reads a removed hire as a dismissal (the character is deleted),
+    // and the master is what the hire follows. A hire of anybody else is no bot of this binding and is taken as before.
+    CHECK(L::ReleaseTakes(true, false));
+    CHECK(!L::ReleaseTakes(true, true));
+    CHECK(!L::ReleaseTakes(false, true));
+    CHECK(!L::ReleaseTakes(false, false));       // a real player was never a bot of the party to take
+}
+
+void TestBgCommandGate()
+{
+    // A bg member bound to this commander, both in the record's instance, both online, one team: commands may use it.
+    L::BgCommandFacts here;
+    here.botOnline = here.commanderOnline = here.botInInstance = here.commanderInInstance = here.sameTeam = true;
+    CHECK(L::MayCommandBg(true, here));
+    // h3 no longer binds the bot to this commander.
+    CHECK(!L::MayCommandBg(false, here));
+
+    // THE LEAVE BETWEEN TWO MAINTENANCE TICKS (#315): the commander left the match (or logged out, or was moved to the other side) and the 1 Hz
+    // CheckBg has not run yet - the stored member still names him, so an authorisation that read only the member (and h3's row) answered true.
+    {
+        L::BgCommandFacts left = here;
+        left.commanderInInstance = false;
+        CHECK(!L::MayCommandBg(true, left));
+        L::BgCommandFacts offline = here;
+        offline.commanderOnline = false;
+        CHECK(!L::MayCommandBg(true, offline));
+        L::BgCommandFacts transferred = here;
+        transferred.sameTeam = false;
+        CHECK(!L::MayCommandBg(true, transferred));
+    }
+    // The bot's own leave counts the same way, and so does its logout.
+    {
+        L::BgCommandFacts botLeft = here;
+        botLeft.botInInstance = false;
+        CHECK(!L::MayCommandBg(true, botLeft));
+        L::BgCommandFacts botOffline = here;
+        botOffline.botOnline = false;
+        CHECK(!L::MayCommandBg(true, botOffline));
+    }
+}
+
 void TestPickLead()
 {
     // A named host bot this commander commands is the lead the command asked for.
@@ -598,6 +813,42 @@ void TestRestore()
     }
 }
 
+void TestDropEnded()
+{
+    L::Stored const party = Party();
+    // Nobody ended: every member stays and the row is not ended.
+    {
+        auto const kept = L::DropEnded(party, {});
+        CHECK(!kept.leadEnded);
+        CHECK((kept.members == party.members));
+    }
+    // A member merely offline is not in `gone`: it stays in the row and the restore keeps waiting for its login.
+    CHECK((L::DropEnded(party, { Heal }).members == std::vector<uint64_t>{ Tank, Dps }));
+    // THE FAILING CASE: the saved lead's character is gone (a hire is deleted with the restart it was hired in), so the row can never restore and
+    // must not wait - the lead's end ends the row whole.
+    {
+        auto const kept = L::DropEnded(party, { Tank });
+        CHECK(kept.leadEnded);
+        CHECK((kept.members == std::vector<uint64_t>{ Heal, Dps }));
+    }
+    // A gone member drops only itself, the lead and the rest stay in stored order.
+    CHECK((L::DropEnded(party, { Dps }).members == std::vector<uint64_t>{ Tank, Heal }));
+    CHECK(!L::DropEnded(party, { Dps }).leadEnded);
+    // A guid the row does not name (the commander's, another's) prunes nothing.
+    CHECK((L::DropEnded(party, { Cmd, LeadOther }).members == party.members));
+    CHECK(!L::DropEnded(party, { Cmd }).leadEnded);
+    // The pruned row is still a valid row, and the members still here restore as they would have: gone is not offline, but the retry path for a
+    // member that is merely offline is untouched.
+    {
+        L::Stored pruned = party;
+        pruned.members = L::DropEnded(party, { Dps }).members;
+        CHECK(L::Valid(pruned));
+        auto const plan = L::PlanRestore(pruned, true, { Tank, Heal });
+        CHECK(plan.ready);
+        CHECK((plan.bind == std::vector<uint64_t>{ Tank, Heal }));
+    }
+}
+
 void TestClaim()
 {
     L::Stored const party = Party();
@@ -647,9 +898,16 @@ int main()
     TestKindPerBot();
     TestDeferredRelease();
     TestMayCommand();
+    TestBindingPresent();
+    TestReleaseSet();
+    TestReleaseEntries();
+    TestHoldAfterRelease();
+    TestBindReleaseTakes();
+    TestBgCommandGate();
     TestPickLead();
     TestDepartedFollowers();
     TestRestore();
+    TestDropEnded();
     TestClaim();
     std::printf("cmd_binding_life_check: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

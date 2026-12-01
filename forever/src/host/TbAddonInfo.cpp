@@ -3,10 +3,15 @@
 #include "host/TbAddonInfo.h"
 #include "host/TbAddonChannel.h"
 #include "host/TbAddonInfoPure.h"
+#include "host/player/TbPlayerCmd.h"
+#include "host/player/TbPlayerCommander.h"
 
 #include "TbBotMgr.h"
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/TbCc.h"
+#include "host/cmd/TbCmdBinding.h"
+#include "host/TbHostAltBots.h"
+#include "host/hire/TbHireProvision.h"
 #include "host/run/TbRun.h"
 #include "runtime/DungeonRunPolicy.h"
 
@@ -44,7 +49,15 @@ Feature const kFeatures[] = {
     { "bg", "TortoiseBots.Bg.Enable", true, 0, "Battlegrounds" },
     { "tactical-orders", "TortoiseBots.Orders.Tactical", true, 1, "Tactical orders" },
     { "player-commands", "TortoiseBots.Player.Commands", true, 1, "Player .bot commands" },
+    { "addon-hint", "TortoiseBots.Player.AddonHint", true, 0, "Add-on hint for new players" },
+    { "quest-group-offer", "TortoiseBots.World.QuestGroupOffer", true, 0, "Quest group offers" },
+    { "texts-localize", "TortoiseBots.Texts.Localize", true, 0, "Bot whispers in your language" },
+    { "bot-texts", "TortoiseBots.BotTexts.Enable", true, 0, "Bot reply lines" },
     { "max-bots", "TortoiseBots.Player.MaxBots", false, 4, "Bots per player" },
+    { "ritual-fill", "TortoiseBots.RitualFill.Enable", true, 0, "Bots fill multi-user objects" },
+    { "ritual-fill-range", "TortoiseBots.RitualFill.Range", false, 30, "Fill range (yd)" },
+    { "ritual-fill-hold", "TortoiseBots.RitualFill.HoldSeconds", false, 120, "Fill hold (s)" },
+    { "object-use", "TortoiseBots.ObjectUse.Commands", true, 0, "use/ritual/soulstone" },
     { "follow-distance", "TortoiseBots.Spike.FollowDistance", false, 3, "Follow distance (yd)" },
     { "master-grace", "TortoiseBots.Slice.MasterGraceSeconds", false, 300, "Master grace (s)" },
     { "auto-learn", "TortoiseBots.AutoLearnOnLevel", true, 1, "Auto-learn spells" },
@@ -54,7 +67,7 @@ Feature const kFeatures[] = {
     { "auto-pet", "TortoiseBots.AutoHunterPet", true, 1, "Hunter starter pet" },
     { "auto-food", "TortoiseBots.AutoFood", true, 1, "Auto food" },
     { "class-quests", "TortoiseBots.ClassQuestSpells", true, 0, "Class quest spells" },
-    { "world-gather", "TortoiseBots.World.Professions", true, 0, "Free-bot gathering" },
+    { "world-gather", "TortoiseBots.World.Professions", true, 1, "Gathering" },
     { "world-fishing", "TortoiseBots.World.Fishing", true, 1, "Free-bot fishing" },
     { "world-disenchant", "TortoiseBots.World.Disenchant", true, 1, "Free-bot disenchanting" },
     { "world-enchant-gear", "TortoiseBots.World.EnchantGear", true, 1, "Free-bot gear enchanting" },
@@ -62,6 +75,7 @@ Feature const kFeatures[] = {
     { "group-quests", "TortoiseBots.World.GroupQuests", true, 1, "Group quests" },
     { "capital-errands", "TortoiseBots.World.CapitalErrands", true, 1, "Capital errands" },
     { "guild-mail", "TortoiseBots.World.GuildMail", true, 1, "Guild mail" },
+    { "guild-accept-players", "TortoiseBots.World.GuildAcceptPlayers", true, 0, "Join bot guilds by whisper" },
     { "world-pickpocket", "TortoiseBots.World.Pickpocket", true, 1, "Rogue pickpocket" },
     { "world-lockboxes", "TortoiseBots.World.Lockboxes", true, 1, "Rogue lockbox opening" },
     { "world-lockbox-mail", "TortoiseBots.World.LockboxMail", true, 1, "Lockbox by guild mail" },
@@ -96,6 +110,15 @@ void HandleFeatures(Player* requester, std::string_view args)
     {
         for (Feature const& feature : kFeatures)
             addon::Send(requester, FeatureLine(feature.id, FeatureValue(feature), feature.label));
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        // The hire switches live in the engine's own config file (AiPlayerbot.*), which sConfigMgr does not read: the
+        // hire piece answers their live values so the Info window never shows a stale default.
+        for (std::string const& line : hire::FeatureLines())
+            addon::Send(requester, line);
+        // Same file: the two alt-bot switches.
+        for (std::string const& line : tbhost::altbots::FeatureLines())
+            addon::Send(requester, line);
+#endif
         return;
     }
     std::vector<std::string> keys = sConfigMgr->GetKeysByString("");
@@ -117,9 +140,10 @@ void HandleFeatures(Player* requester, std::string_view args)
 }
 
 // The run the requester's party is walking: the first group member (bots
-// lead runs; a player never does) whose guid holds one.
+// lead runs; a player never does) whose guid holds one. Runs exist only in the slice build.
 run::RunRec* PartyRun(Player* requester)
 {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     Group* group = requester ? requester->GetGroup() : nullptr;
     if (!group)
         return nullptr;
@@ -131,12 +155,28 @@ run::RunRec* PartyRun(Player* requester)
         if (run::RunRec* rec = run::Find(member->GetGUID()))
             return rec;
     }
+#endif
     return nullptr;
 }
 
+void HandlePlayerRunVerb(Player* requester, std::string_view args);
+
 void HandleRunStatus(Player* requester)
 {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     run::RunRec* rec = PartyRun(requester);
+    if (!rec)
+    {
+        // A Remote binding commands a party the caller stands outside; a player-led run is in the caller's own party and was
+        // found above. Fall back to the player run surface only when a binding stands, so the old no-run line stays for others.
+        ObjectGuid lead;
+        std::vector<ObjectGuid> members;
+        if (requester && cmd::ResolveBinding(requester->GetGUID(), lead, members))
+        {
+            HandlePlayerRunVerb(requester, "status");
+            return;
+        }
+    }
     if (!rec || !rec->run.plan)
     {
         addon::Send(requester, NoRunLine());
@@ -149,10 +189,15 @@ void HandleRunStatus(Player* requester)
     addon::Send(requester, RaidLayoutLine(std::to_string(rec->bound.size() + 1), "-", "-", "-", "-"));
     TortoiseBots::DungeonRun::StatusFields const fields = TortoiseBots::DungeonRun::StatusParts(rec->run);
     addon::Ack(requester, "run status", "party", std::uint32_t(fields.step), fields.plan);
+#else
+    addon::Send(requester, NoRunLine());
+    addon::Ack(requester, "run status", "party", 0, "");
+#endif
 }
 
 void HandleRunHere(Player* requester)
 {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     ai::DungeonPlanTable& table = ai::GetDungeonPlans();
     if (requester && table.Sealed())
     {
@@ -173,13 +218,15 @@ void HandleRunHere(Player* requester)
             return;
         }
     }
+#endif
     addon::Send(requester, NoRunHereLine());
 }
 
 void HandleRunList(Player* requester)
 {
-    ai::DungeonPlanTable& table = ai::GetDungeonPlans();
     std::vector<PlanEntry> plans;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    ai::DungeonPlanTable& table = ai::GetDungeonPlans();
     if (table.Sealed())
     {
         std::vector<ai::DungeonPlan const*> all = table.All();
@@ -196,8 +243,27 @@ void HandleRunList(Player* requester)
             plans.push_back(entry);
         }
     }
+#endif
     addon::Send(requester, RunListLine(plans));
     addon::Ack(requester, "run list", "plans", std::uint32_t(plans.size()), "");
+}
+
+// The mutations are the player commander's run surface, so the addon and chat answer one way: the handler's human lines and its
+// one ACK/ERR go through the reply sink as addon messages.
+void HandlePlayerRunVerb(Player* requester, std::string_view args)
+{
+    std::vector<std::string> lines;
+    player::SetReplySink(&lines);
+    bool const claimed = player::cmdr::HandleRunCommand(requester, args);
+    player::SetReplySink(nullptr);
+    if (!claimed)
+    {
+        addon::Err(requester, "run", "disabled", "the bot module is off");
+        return;
+    }
+    for (std::string const& line : lines)
+        if (!line.empty())
+            addon::Send(requester, line);
 }
 
 void HandleRun(Player* requester, std::string_view args)
@@ -210,9 +276,7 @@ void HandleRun(Player* requester, std::string_view args)
         case RunReader::List: HandleRunList(requester); return;
         case RunReader::Other: break;
     }
-    // Mutations (start/pause/...) belong to no v1 piece yet: fail closed so
-    // the addon keeps them on bridge instead of hanging the click.
-    addon::Err(requester, "run " + request.sub, "unsupported", "not available on this server yet");
+    HandlePlayerRunVerb(requester, args);
 }
 std::vector<std::string> BuildFeaturesChatLines()
 {
@@ -228,8 +292,8 @@ void AppendCcAssign(Player* requester)
 {
     // TB's roster trailer shape: BEGIN, one row per party bot holding a
     // crowd-control mark, END. TBF reads the mark from the bot's own order
-    // values (host/TbCc.h); the M4 party-wide pick (open PR #208) writes the
-    // same values, so it shows up here with no change.
+    // values (host/TbCc.h); the party-wide pick (`action cc`, `.tb cmd cc`)
+    // writes the same values, so it shows up here with no change.
     std::vector<std::pair<std::string, std::string>> rows;
     Group* group = requester ? requester->GetGroup() : nullptr;
     if (group)
@@ -241,9 +305,12 @@ void AppendCcAssign(Player* requester)
             std::string mark, family;
             h8::CcOrderValues(member, mark, family);
             // TB's gate (commands/Info.cpp:495): the mark alone never lists
-            // a bot, since "rti cc" reads moon on every fresh bot.
+            // a bot, since "rti cc" reads moon on every fresh bot. The strategy
+            // question exists only with the engine, so the option-OFF build lists none.
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
             if (CcRowVisible(h8::HasCombatCcStrategy(member), mark))
                 rows.emplace_back(member->GetName(), mark);
+#endif
         }
     addon::Send(requester, CcBeginLine(rows.size()));
     for (auto const& row : rows)

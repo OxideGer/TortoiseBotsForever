@@ -1,4 +1,5 @@
 #pragma once
+#include "ItemTemplate.h"
 #include "playerbot/strategy/triggers/GenericTriggers.h"
 #include "playerbot/BattleShoutPolicy.h"
 #include "playerbot/WarriorRageGatePolicy.h"
@@ -52,10 +53,12 @@ namespace ai
                 return false;
 
             if (Player* playerTarget = target->ToPlayer())
-                return GetWeaponForAttackCompat(playerTarget, BASE_ATTACK, true, true) != nullptr;
+                return playerTarget->GetWeaponForAttack(BASE_ATTACK, true) != nullptr;
 
             Creature* creatureTarget = target->ToCreature();
-            return creatureTarget && CreatureHasWeaponCompat(creatureTarget);
+            uint32 const mainHandId = creatureTarget ? creatureTarget->GetVirtualItemId(0) : 0;
+            ItemTemplate const* mainHand = mainHandId ? sObjectMgr->GetItemTemplate(mainHandId) : nullptr;
+            return mainHand && mainHand->GetClass() == ITEM_CLASS_WEAPON;
         }
     };
     DEBUFF_TRIGGER(DemoralizingShoutDebuffTrigger, "demoralizing shout");
@@ -97,6 +100,27 @@ namespace ai
     SNARE_TRIGGER(ConcussionBlowTrigger, "concussion blow");
     SNARE_TRIGGER(HamstringTrigger, "hamstring");
     SNARE_TRIGGER(MockingBlowTrigger, "mocking blow");
+    // Spearing Strike is Battle Stance only (client SpellShapeshift mask
+    // 65536) and a 20 s cooldown: arm it only from the stance that casts it,
+    // so an Arms warrior inside a Berserker dance does not fail the cast.
+    class SpearingStrikeTrigger : public SpellCanBeCastedTrigger
+    {
+    public:
+        SpearingStrikeTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "spearing strike") {}
+        bool IsActive() override
+        {
+            return ai->HasAura("battle stance", bot) && SpellCanBeCastedTrigger::IsActive();
+        }
+    };
+    // Victory Rush (402927, class-line taught): free damage and a self heal, but
+    // only inside the window a killing blow opens (aura 402975). The window is
+    // the spell's own usable state, so it is read by id rather than by name.
+    class VictoryRushTrigger : public SpellCanBeCastedTrigger
+    {
+    public:
+        VictoryRushTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "victory rush") {}
+        bool IsActive() override;
+    };
     class MockingBlowTauntTrigger : public LoseAggroTrigger
     {
     public:
@@ -116,7 +140,7 @@ namespace ai
                 bot->HasSpell(WARRIOR_TACTICAL_MASTERY_RANK_4), bot->HasSpell(WARRIOR_TACTICAL_MASTERY_RANK_5));
             return ShouldMockingBlow(ai->HasSpell("mocking blow"), LoseAggroTrigger::IsActive(),
                 taunt && sServerFacade.IsSpellReady(bot, taunt), mocking && sServerFacade.IsSpellReady(bot, mocking),
-                target && bot->CanReachWithMeleeAutoAttack(target),
+                target && bot->IsWithinMeleeRange(target),
                 RageAfterStanceSwap(ai->HasAura("battle stance", bot), rage, tmRank));
         }
     };
@@ -196,12 +220,12 @@ namespace ai
                 BattleShoutAttackPower(AI_VALUE2(uint32, "spell id", "battle shout")), talentBonus);
             if (Aura* might = ai->GetAura("blessing of might", bot))
             {
-                if (!ShouldBattleShout(shoutAp, true, BlessingOfMightAttackPower(GetSpellEntryCompat(might->GetSpellProto())->Id)))
+                if (!ShouldBattleShout(shoutAp, true, BlessingOfMightAttackPower(might->GetSpellInfo()->Id)))
                     return false;
             }
             if (Aura* greaterMight = ai->GetAura("greater blessing of might", bot))
             {
-                if (!ShouldBattleShout(shoutAp, true, BlessingOfMightAttackPower(GetSpellEntryCompat(greaterMight->GetSpellProto())->Id)))
+                if (!ShouldBattleShout(shoutAp, true, BlessingOfMightAttackPower(greaterMight->GetSpellInfo()->Id)))
                     return false;
             }
             return true;
@@ -262,13 +286,12 @@ namespace ai
         HeroicStrikeTrigger(PlayerbotAI* ai) : SpellCanBeCastedTrigger(ai, "heroic strike") {}
         bool IsActive() override
         {
-            // Rage dump, not a builder: hold heroic strike until 40+ rage so
-            // bloodthirst/whirlwind (30/25 rage) fire first, then dump every
-            // spare swing above that (donor FuryWarriorStrategy runs HS on
-            // "medium rage available" = 40, 79bd4281). The old 60-rage floor
-            // almost never held on a boss: heroic strike fired 6 times in a
-            // 77 s Patchwerk window while rage sat in the 40-60 band.
-            if (AI_VALUE2(uint8, "rage", "self target") < 40)
+            // Rage dump, not a builder: hold heroic strike until the bar also
+            // pays for the best builder the level has (HeroicStrikeRageFloor
+            // explains the three steps), then dump every spare swing above
+            // that (donor FuryWarriorStrategy runs HS on "medium rage
+            // available" = 40, 79bd4281, which stays the level-40+ floor).
+            if (!ShouldHeroicStrike(bot->GetLevel(), AI_VALUE2(uint8, "rage", "self target")))
                 return false;
             return SpellCanBeCastedTrigger::IsActive()
                 && (AI_VALUE2(uint8, "health", "current target") > 20 || ai->IsTank(bot));
@@ -295,7 +318,7 @@ namespace ai
             Unit* target = GetTarget();
             if (!target || !target->IsAlive())
                 return false;
-            return GetWeaponForAttackCompat(bot, BASE_ATTACK, true, true) != nullptr;
+            return bot->GetWeaponForAttack(BASE_ATTACK, true) != nullptr;
         }
     };
 }

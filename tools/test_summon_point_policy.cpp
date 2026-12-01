@@ -1,13 +1,14 @@
-// Standalone regression test for the summon point policy: where a summoned or
-// newly hired bot lands next to its summoner.
+// Standalone test of the summon point policy (behavior/SummonPointPolicy.h): where a summoned or newly hired bot lands
+// next to its summoner.
 //
-// Build and run:
-//   g++ -std=c++17 -Wall -Wextra tools/test_summon_point_policy.cpp -o /tmp/test_summon_point_policy
-//   /tmp/test_summon_point_policy
+//   g++ -std=c++17 -Wall -Wextra tools/test_summon_point_policy.cpp -o /tmp/test_summon_point_policy && /tmp/test_summon_point_policy
+//
+// The rule used before this policy read the z that WorldObject::UpdateGroundPositionZ leaves alone when Map::GetHeight
+// finds no floor (the summoner's own z) as "no drop", and the open-air line of sight passed, so a point over a pit was
+// taken (Wailing Caverns, the Serpentis foot, 47 yd).
 
 #include "../behavior/SummonPointPolicy.h"
 
-#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -24,17 +25,13 @@ int main()
 {
     std::cout << "Starting TortoiseBots summon point policy tests...\n";
 
-    // The rule used before this policy, for the failing-first case: it read
-    // the z that UpdateGroundPositionZ left alone when no floor was found
-    // (the anchor's own z) as "no drop", and the open-air line of sight
-    // passed, so the point over the pit was taken.
+    // The rule used before this policy, for the failing-first case.
     auto OldRule = [](float originZ, float destZ, bool los) {
         return std::fabs(destZ - originZ) <= 4.0f && los;
     };
 
-    // Wailing Caverns, the Serpentis foot (z -58.4): the pit floor is 48 yd
-    // down, outside the core's 10 yd height search, so no floor is found and
-    // the old code kept destZ = originZ. The old rule says safe; it is the bug.
+    // Wailing Caverns, the Serpentis foot (z -58.4): the pit floor is 48 yd down, outside the core's 10 yd height
+    // search, so no floor is found and the old code kept destZ = originZ. The old rule says safe; it is the bug.
     CHECK(OldRule(-58.4f, -58.4f, true) == true);
     CHECK(SummonPointIsSafe(false, -58.4f, -58.4f, true) == false);
     std::cout << "  [PASS] no floor under the point within the height search is a drop\n";
@@ -55,6 +52,11 @@ int main()
     // No line of sight to the point: the summoner's exact spot instead.
     CHECK(SummonPointIsSafe(true, 0.0f, 0.0f, false) == false);
     std::cout << "  [PASS] a point the summoner cannot see is not used\n";
+
+    // The beside-spot ring asks for its own, wider limit, and it is a parameter, not a second rule.
+    CHECK(SummonPointIsSafe(true, 0.0f, -5.0f, true, 5.0f) == true);
+    CHECK(SummonPointIsSafe(true, 0.0f, -5.01f, true, 5.0f) == false);
+    std::cout << "  [PASS] the beside-spot ring's limit is a parameter\n";
 
     std::cout << "All summon point policy checks PASSED!\n";
     return 0;

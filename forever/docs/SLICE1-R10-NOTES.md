@@ -41,7 +41,7 @@ must work when the engine is not built in).
 
 ## 4. Live evidence
 
-The shared test server (`~/forever-run`, VM `yulon-ubuntu2`) was running another worker's `forever-world` when the code and the builds were done. It was not touched; I checked every 30 s from 19:45 and it was free at 20:09 (CET). Two boots
+The shared test server (`~/forever-run`, VM `<build-host>`) was running another worker's `forever-world` when the code and the builds were done. It was not touched; I checked every 30 s from 19:45 and it was free at 20:09 (CET). Two boots
 of mine, both stopped, binary and conf put back as found. Characters as before (Tbbeta priest = master, Tbalpha and Tbgamma warriors = engine bots) plus three new level 1 warriors for the party tests (Tbdelta, Tbepsilon, Tbzeta: `.tb create 1#1 <name> 1 1`;
 they stay in the characters table). All bots are console-driven bot sessions on map 0 (Northshire). Grace set to 30 s in the VM's conf for the test (`TortoiseBots.Slice.MasterGraceSeconds = 30`).
 

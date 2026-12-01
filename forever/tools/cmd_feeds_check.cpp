@@ -270,6 +270,20 @@ void TestWireId()
     CHECK(FD::WireId(creature, 5) != 0 && FD::WireId(creature, 0) != 0);
     // The counter's top bits never leak into the type bits: a counter past 40 bits is masked, not added to another type's id.
     CHECK(FD::WireId(creature, 0x10000000005ULL) == FD::WireId(creature, 5));
+    // The way back: an order can name the unit a frame showed by the same id. The type and counter come back unmasked and whole.
+    uint32_t type = 0;
+    uint64_t counter = 0;
+    CHECK(FD::ParseWireId(FD::WireId(creature, 5), type, counter) && type == creature && counter == 5);
+    CHECK(FD::ParseWireId(FD::WireId(player, 0xFFFFFFFFFFULL), type, counter) && type == player && counter == 0xFFFFFFFFFFULL);
+    CHECK(FD::ParseWireId(FD::WireId(vehicle, 1), type, counter) && type == vehicle && counter == 1);
+    // An id no unit wears: zero, the null type, or counter 0 (no guid's counter is 0).
+    CHECK(!FD::ParseWireId(0, type, counter));
+    CHECK(!FD::ParseWireId(FD::WireId(0, 5), type, counter));
+    CHECK(!FD::ParseWireId(FD::WireId(creature, 0), type, counter));
+    // A creature and a pet with the same counter read back as their own kinds (the resolution must not cross kinds).
+    uint32_t otherType = 0;
+    uint64_t otherCounter = 0;
+    CHECK(FD::ParseWireId(FD::WireId(pet, 5), otherType, otherCounter) && otherType == pet && otherCounter == 5);
 }
 
 void TestKeepStanding()

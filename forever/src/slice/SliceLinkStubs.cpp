@@ -13,29 +13,24 @@
 // Choice (c) of the R6B brief in the notes: the slice does not need the call on the warrior's follow / assist / melee path
 // (raid boss rules, travel, looting, pets, trade, guild orders), and routing every call site through a feature helper would
 // edit about two hundred sites of shared files, so the symbol is answered here once instead.
-#include "compat/botpch_forever.h"
 
 #include "playerbot/playerbot.h"
-#include "../../../behavior/PlayerConvenience.h"
+#include "host/TbHostDowntime.h"   // the downtime gate forwards to the host window
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/BossTacticsStand.h"
 #include "playerbot/BotAreaTriggers.h"
 #include "playerbot/CastCancelLog.h"
-#include "playerbot/ChatFilter.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/FankrissGauntletPolicy.h"
 #include "playerbot/GuildOrderEnchants.h"
 #include "playerbot/GuildOrderSources.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotFactory.h"
-#include "playerbot/PlayerbotHelpMgr.h"
-#include "playerbot/PlayerbotTextMgr.h"
 #include "playerbot/RandomItemMgr.h"
 #include "playerbot/Talentspec.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/actions/CheatAction.h"
-#include "playerbot/strategy/actions/EmoteAction.h"
 #include "playerbot/strategy/actions/EquipAction.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
 #include "playerbot/strategy/actions/FankrissRaidActions.h"
@@ -56,7 +51,6 @@
 #include "playerbot/strategy/triggers/RpgTriggers.h"
 #include "playerbot/strategy/actions/TellLosAction.h"
 #include "playerbot/strategy/actions/UseMeetingStoneAction.h"
-#include "playerbot/strategy/actions/WorldBuffAction.h"
 #include "playerbot/strategy/actions/ViscidusActions.h"
 #include "playerbot/strategy/generic/ThreatStrategy.h"
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
@@ -87,11 +81,9 @@ inline void NoteBoss()
         tbcompat::Unported(tbcompat::Feature::BossTactics);
 }
 inline void NoteItems()     { tbcompat::Unported(tbcompat::Feature::RandomItems); }
-inline void NoteTexts()     { tbcompat::Unported(tbcompat::Feature::BotTexts); }
 inline void NoteSpecs()     { tbcompat::Unported(tbcompat::Feature::TalentSpecs); }
 inline void NotePool()      { tbcompat::Unported(tbcompat::Feature::PoolServices); }
 inline void NoteFactory()   { tbcompat::Unported(tbcompat::Feature::BotFactory); }
-inline void NoteFilters()   { tbcompat::Unported(tbcompat::Feature::ChatFilters); }
 inline void NoteMisc()      { tbcompat::Unported(tbcompat::Feature::MiscLegacyServices); }
 }
 
@@ -104,51 +96,19 @@ inline void NoteMisc()      { tbcompat::Unported(tbcompat::Feature::MiscLegacySe
 namespace ai
 {
 // BossTacticsMgr.cpp / DungeonPlanMgr.cpp are real files now (slice 5): GetBossTactics, GetDungeonPlans, LoadBossTactics and LoadDungeonPlans
-// are theirs. BossStandMgr.cpp is not in the slice: its loader stays a stand-in.
-void LoadBossStands() { NoteBoss(); }
+// and BossStandMgr.cpp now own their real loaders.
 
 // BossTacticsActions.cpp
-// The per-update bracket PlayerbotAI::UpdateAI opens around the scan (PlayerbotAI.cpp:383): it opens no scan slot here, so it is not counted
-// (it was the hottest unported counter: once per bot per tick, no feature behind it; R8).
-BossTacticsScanScope::BossTacticsScanScope() {}
-BossTacticsScanScope::~BossTacticsScanScope() {}
+// The loose-add area-taunt count is not part of the boss rules and stays with the engine's own trigger (it would change
+// every five-man fight): the stand-in answers "no area taunt is needed".
 bool AoeTauntStillNeeded(PlayerbotAI*, Player*) { NoteBoss(); return false; }
-bool AreaTauntRefusedByPost(PlayerbotAI*, Player*, const char*) { NoteBoss(); return false; }
-// R9: the real function answers true when there is no live anchor row (the move is allowed, the point is left as it is); false means "the clamped
-// point has no floor", which refuses the move. There is never an anchor here.
-bool ClampMoveToBossAnchor(PlayerbotAI*, Player*, float&, float&, float&) { NoteBoss(); return true; }
-bool DispelCastBlocked(PlayerbotAI*, Unit*, std::uint32_t) { NoteBoss(); return false; }
-BossStandTarget FindBossStand(PlayerbotAI*, Player*) { NoteBoss(); return BossStandTarget{}; }
-TankPostHealDuty FindTankPostHealDuty(PlayerbotAI*, Player*) { NoteBoss(); return TankPostHealDuty{}; }
-std::uint32_t GateHoldFighters(PlayerbotAI*, std::uint32_t, float) { NoteBoss(); return 0; }
-// "Whether a healer may top up the target": with no boss row (no live heal reserve) the real answer is today's mana rule, `mana >= mediumMana`
-// (BossTacticsActions.cpp:9550), not "yes" (R9: the old stand-in answered true at any mana).
-bool HealTopUpAllowedFor(PlayerbotAI* ai, Player* bot, Unit*)
-{
-    NoteBoss();
-    if (!ai || !bot)
-        return true;
-    std::uint8_t const mediumManaPct = static_cast<std::uint8_t>(std::min<std::uint32_t>(100, sPlayerbotAIConfig.mediumMana));
-    AiObjectContext* context = ai->GetAiObjectContext();
-    return AI_VALUE2(std::uint8_t, "mana", "self target") >= mediumManaPct;
-}
-bool HealReserveRefusesTopUp(PlayerbotAI*, Player*, Unit*, float) { NoteBoss(); return false; }
-std::uint32_t HoldKillBlockers(PlayerbotAI*, std::uint32_t) { NoteBoss(); return 0; }
-bool IsDpsHeld(PlayerbotAI*, Player*, Unit*, DpsHoldTrigger*) { NoteBoss(); return false; }
+// The action layer's per-bot reads (the target gates, the anchor, the hold, the heal reserve, the taunt gate, the dispel
+// ban and the potion) are real now in forever/src/slice/SliceBossTactics.cpp.
 bool IsLiveWalkoutPuller(Player*) { NoteBoss(); return false; }
-bool IsRangedOnlyHeld(PlayerbotAI*, Player*, Unit*, float*) { NoteBoss(); return false; }
-bool IsSeekSourceForTankPickup(PlayerbotAI*, Player*, Unit*) { NoteBoss(); return false; }
-bool IsSoughtCloudFor(PlayerbotAI*, Player*, DynamicObject*) { NoteBoss(); return false; }
-bool LiveBossAnchor(PlayerbotAI*, Player*, BossAnchorCircle&) { NoteBoss(); return false; }
 bool MeetSonChaseExempt(PlayerbotAI*, Player*, Unit*) { NoteBoss(); return false; }
 void ReleaseWalkoutPet(Player*) { NoteBoss(); }
-BossLinkedDeathScan ScanBossLinkedDeath(PlayerbotAI*, Player*) { NoteBoss(); return BossLinkedDeathScan{}; }
 std::uint64_t SeekMeetHealPuller(std::uint32_t) { NoteBoss(); return 0; }
 bool SeekMeetPrePlaceHoldsChase(PlayerbotAI*, Player*, Unit*, const char*) { NoteBoss(); return false; }
-std::uint64_t SoleKillGuid(PlayerbotAI*, std::uint32_t) { NoteBoss(); return 0; }
-bool TankIgnoresTarget(PlayerbotAI*, Player*, Unit*) { NoteBoss(); return false; }
-std::uint64_t TankPostLatchedUnit(Player*) { NoteBoss(); return 0; }
-bool TauntRefusedByGate(PlayerbotAI*, Player*, Unit*, const char*) { NoteBoss(); return false; }
 // Not boss logic (R9): the real body (BossTacticsActions.cpp:6865) is a victim check through the shared policy; a taunt stands down when another tank holds the target.
 bool TauntTargetHeldByOtherTank(Player* bot, Unit* target)
 {
@@ -234,32 +194,9 @@ void UpdateBotAreaTriggers(Player*, BotAreaTriggerState&, std::vector<uint32_t> 
 
 // CheatAction.cpp: the mask of cheats a config string names. 0 = none (the cheat actions are not in the slice).
 BotCheatMask CheatAction::GetCheatMask(std::string) { NoteMisc(); return BotCheatMask(0); }
-// EmoteAction.cpp: how many chat variants a text emote has. 1 = only the plain one.
-uint32 EmoteActionBase::GetNumberOfEmoteVariants(TextEmotes, uint8, uint8) { NoteMisc(); return 1; }
 // UseMeetingStoneAction.cpp: no spot found beside the summoner.
 bool SummonAction::FindSpotBeside(Player*, Player*, float, float, float&, float&, float&) { NoteMisc(); return false; }
 // ItemUsageValue.cpp: the reagent and vendor tables are not built.
-
-// ChatFilter.cpp: the base filter is the real body (ChatFilter.cpp:11, it strips the "@..." prefix). The chain of role, class, race, rti, level and group filters
-// is not ported, so a line that opens with "@" (a command for a role or a group the bot cannot check) is refused (R9): the empty text means "not for this bot".
-// Any other line is returned as it comes, as the real chain does for a line no filter touches.
-std::string ChatFilter::Filter(std::string message, std::string filter)
-{
-    NoteFilters();
-    if (message.find("@") == std::string::npos)
-        return message;
-    if (filter.empty())
-        return message.substr(message.find(" ") + 1);
-    return message.substr(message.find(filter) + filter.size() + 1);
-}
-CompositeChatFilter::CompositeChatFilter(PlayerbotAI* ai) : ChatFilter(ai) {}
-CompositeChatFilter::~CompositeChatFilter() {}
-std::string CompositeChatFilter::Filter(std::string message)
-{
-    NoteFilters();
-    return !message.empty() && message[0] == '@' ? std::string() : message;
-}
-
 
 // LootObjectStack.cpp (slice 2): the real file is in the slice now; its seven stand-ins and the `loot object stack` row are gone (R3).
 
@@ -269,25 +206,13 @@ std::string CompositeChatFilter::Filter(std::string message)
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
 // BossTacticsActions.cpp (feature "boss and raid tactics": counted once per second, like the slice-1 stand-ins above).
-// ScanBossTactics: absent = a fight with no boss row. Value: no units, no rows. Effect (PartyMemberToDispel.cpp): `rows` is empty, so the dispel pick is the
-// plain tier search (`ranked` false); CollectDispelAuras / NearestGroupMemberYd / LogDispel* below are only reached when rows exist, so never.
-BossTacticsFight ScanBossTactics(PlayerbotAI*, Player*) { NoteBoss(); return BossTacticsFight{}; }
-// Absent = the unit carries no dispellable aura. Value: `out` left as the caller passed it (empty). Effect: no aura is offered to the dispel verdict (LESS).
-void CollectDispelAuras(Unit*, uint32, std::vector<AuraOnMember>&) { NoteBoss(); }
-// Absent = "a large value when the unit has none" (BossTacticsActions.h:55): the carrier counts as alone, i.e. clear. Value: the largest float, the same
-// "no group member near" the caller's own non-ranked branch uses. Effect: unreachable without rows; if reached, a `clear` row would release the dispel
-// (the only case where this is MORE than the real answer, and it needs a boss row, which the slice never has).
-float NearestGroupMemberYd(Unit*) { NoteBoss(); return std::numeric_limits<float>::max(); }
+// The dispel predicate, the aura collectors and the clear-distance read are real now (SliceBossTactics.cpp); only the
+// bot_events.csv rows stay unwritten here.
 // Absent = nothing to log. Value: nothing. Effect: one bot_events.csv row not written.
 void LogDispelPick(PlayerbotAI*, Player*, DispelVerdict const&, Unit*, float) {}
 void LogDispelExcluded(PlayerbotAI*, Player*, DispelVerdict const&, Unit*, float) {}
-// Absent = no live spread row names a potion for this bot (BossTacticsActions.h:743: "Nothing unless ... the map has a spread row"). Value: kNoProtectionPotion
-// (item 0). Effect (UseItemAction.cpp:1171): no boss protection potion is chosen or drunk (LESS).
-ProtectionPotion BossRowProtectionPotion(PlayerbotAI*, Player*) { NoteBoss(); return kNoProtectionPotion; }
-
-// WorldBuffAction.cpp (feature "other legacy services"): absent = the unit needs no world buff. Value: empty list. Effect: NeedWorldBuffTrigger (CureTriggers.cpp)
-// is never active; the trigger key itself is not registered in the slice either (LESS: no buff is asked for).
-std::vector<uint32> WorldBuffAction::NeedWorldBuffs(Unit*) { NoteMisc(); return {}; }
+// WorldBuffAction.cpp is in the slice: it answers NeedWorldBuffs from the AiPlayerbot.WorldBuff lines, so the feature
+// no longer counts here.
 
 // TellLosAction.cpp's three stand-ins (ParseLosModifiers, GoGuidListToObjList, FilterGameObjects) are gone: S1-R2 compiles the real file for
 // the `los` chat command, so the "use gos <modifiers>" form of the use command reads the real ones too. The `GameObjectUse` counter itself
@@ -303,12 +228,9 @@ std::vector<uint32> WorldBuffAction::NeedWorldBuffs(Unit*) { NoteMisc(); return 
 // spec may wear anything), so nothing is looted or rolled for equipping, and no mount, auction listing or repair price is known.
 // =====================================================================================================================
 // RandomItemMgr.cpp (feature "random item tables"): weights and spec rules now live in RandomItemWeights.cpp.
-// RandomBotFacade (runtime/PlayerbotRuntimeFacade.cpp): the pool's price multipliers, trade discounts, auction prices and the unseen-item equip check. Absent =
-// neutral multipliers (1.0), no discount, no listing, the equip is refused.
-double RandomBotFacade::GetBuyMultiplier(Player*) { NotePool(); return 1.0; }
-double RandomBotFacade::GetSellMultiplier(Player*) { NotePool(); return 1.0; }
-void RandomBotFacade::AddTradeDiscount(Player*, Player*, int32) { NotePool(); }
-int32 RandomBotFacade::GetValueValidTime(uint32, std::string) { NotePool(); return 0; }
+// RandomBotFacade (runtime/PlayerbotRuntimeFacade.cpp): the auction prices and the unseen-item equip check. Absent = no
+// listing, the equip is refused. (The per-bot value store, price multipliers and trade discount live in
+// host/pool/TbPoolValues.cpp.)
 std::vector<AuctionEntry> RandomBotFacade::GetAhPrices(uint32, Player*) const { NotePool(); return {}; }
 // The core checks an item it has not created through a temporary Item (Player::CanEquipNewItem); swap=true as on Turtle:
 // the caller compares old and new itself, and an occupied slot must not reject every upgrade.
@@ -331,8 +253,8 @@ void RandomBotFacade::PrintTeleportCache() { NotePool(); }
 bool ai::QueryItemUsageAction::Execute(Event&) { NoteMisc(); return false; }
 
 // =====================================================================================================================
-// Managers with tables (owner files: ai/playerbot/RandomItemMgr.cpp, PlayerbotTextMgr.cpp, PlayerbotHelpMgr.cpp,
-// Talentspec.cpp, PlayerbotFactory.cpp, PlayerbotDbStore.cpp, RandomBotFacade loaders in runtime/PlayerbotRuntimeFacade.cpp).
+// Managers with tables (owner files: ai/playerbot/RandomItemMgr.cpp, PlayerbotTextMgr.cpp, Talentspec.cpp,
+// PlayerbotFactory.cpp, PlayerbotDbStore.cpp, RandomBotFacade loaders in runtime/PlayerbotRuntimeFacade.cpp).
 // =====================================================================================================================
 RandomItemMgr::RandomItemMgr() {}
 RandomItemMgr::~RandomItemMgr() {}
@@ -344,41 +266,11 @@ uint32 RandomItemMgr::GetRandomPotion(uint32, uint32) { NoteItems(); return 0; }
 uint32 RandomItemMgr::GetLiveStatWeight(Player*, uint32, uint32) { NoteItems(); return 0; }
 uint8 RandomItemMgr::GetSourceFlags(uint32) { NoteItems(); return ITEM_SOURCE_FLAG_NONE; }
 
-// With no text table the real GetBotText(name) answers the empty text (PlayerbotTextMgr.cpp:65; R9: the old stand-in answered the key, so a bot whispered raw
-// keys such as "hello"); every caller of it skips an empty text. The placeholder form falls back to the name with the placeholders replaced, as the real one does.
-// The locale priority is "none".
-PlayerbotTextMgr::PlayerbotTextMgr() {}
-PlayerbotTextMgr::~PlayerbotTextMgr() {}
-void PlayerbotTextMgr::LoadBotTexts() { NoteTexts(); }
-std::string PlayerbotTextMgr::GetBotText(std::string) { NoteTexts(); return std::string(); }
-std::string PlayerbotTextMgr::GetBotText(std::string name, std::map<std::string, std::string> placeholders)
-{
-    NoteTexts();
-    std::string text = std::move(name);
-    for (auto const& placeholder : placeholders)
-        for (std::size_t at = text.find(placeholder.first); at != std::string::npos && !placeholder.first.empty(); at = text.find(placeholder.first, at + placeholder.second.size()))
-            text.replace(at, placeholder.first.size(), placeholder.second);
-    return text;
-}
-// -1 = no locale has priority: the default (English) text and names. (The real function answers -1 too whenever a real player is online and no text locale was counted;
-// it answers 0 only when no session is online, and index 0 is a real client locale, never "none".) R9: was 0.
-int32 PlayerbotTextMgr::GetLocalePriority() { return -1; }
+// PlayerbotTextMgr is real (slice/SliceBotTexts.cpp, host/text/TbBotTexts.*): it answers the rows of `ai_playerbot_texts`
+// when TortoiseBots.BotTexts.Enable = 1 and the stand-in's empty text when it is 0.
 
-PlayerbotHelpMgr::PlayerbotHelpMgr() {}
-PlayerbotHelpMgr::~PlayerbotHelpMgr() {}
-void PlayerbotHelpMgr::LoadBotHelpTexts() { NoteTexts(); }
-
-// S1-R2 (chat commands in): the text side of the "help" chat command (HelpAction.cpp is in the build now). The texts are the "bot texts and help"
-// row (ai_playerbot_texts and help topics are not ported, R6B), so every lookup answers what the real manager answers with no rows: no text,
-// no topic, and the format helpers are unreachable (HelpAction calls them only for a text that came back). LESS: `help` whispers the command
-// and strategy lists, never the text topics.
-void PlayerbotHelpMgr::replace(std::string&, const std::string, const std::string) { NoteTexts(); }
-std::string PlayerbotHelpMgr::makeList(std::vector<std::string> const, std::string, uint32) { NoteTexts(); return std::string(); }
-void PlayerbotHelpMgr::FormatHelpTopic(std::string&) { NoteTexts(); }
-void PlayerbotHelpMgr::FormatHelpTopics() { NoteTexts(); }
-std::string PlayerbotHelpMgr::GetBotText(std::string) { NoteTexts(); return std::string(); }
-bool PlayerbotHelpMgr::GetBotText(std::string, std::string&) { NoteTexts(); return false; }
-std::vector<std::string> PlayerbotHelpMgr::FindBotText(std::string) { NoteTexts(); return {}; }
+// PlayerbotHelpMgr is real (slice/SliceHelpTexts.cpp, host/text/TbHelpTexts.*): it answers the topics of
+// `ai_playerbot_help_texts`, formatted into clickable chat links.
 
 // Talentspec.cpp: no spec is read, no spec checks pass or fail (the premade spec config is not loaded).
 void TalentSpec::GetTalents(uint32) { NoteSpecs(); }
@@ -418,18 +310,12 @@ bool SeekCycleSnapshot(std::uint32_t, std::uint64_t, SeekCycleView& out) { NoteB
 
 }
 
-// behavior/PlayerConvenience.cpp:207 (read by the stay / guard chat shortcuts): tells the pending-summon bookkeeping that the bot was ordered to hold, so the
-// summon's restore does not put it back on follow. The real function returns false when the bot has no summon record, which is always
-// the case here (ForeverCore keeps no summon bookkeeping): the host's BotMgr::Think places a far bot next to its master itself.
-// If the host adds it next to the other PlayerConvenience stand-ins in host/TbHostOwnership.cpp, delete this one (duplicate symbol at link).
-bool TortoiseBots::PlayerConvenience::NoteHoldOrder(ObjectGuid) { return false; }
-
 // =====================================================================================================================
 // W2 (town: sell, buy, repair, trainer, mail read): symbols referenced by the W2 action files whose owners (MaintenanceValues,
 // GuildOrders, TravelMgr) are not in the slice yet (waits for W1/W4).
 // =====================================================================================================================
 #include "playerbot/strategy/values/MaintenanceValues.h"
-#include "compat/TbCompat_W2Town.h"
+#include "host/TbTownActionHelpers.h"
 #include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/TravelMgr.h"
@@ -512,28 +398,20 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player*, uint32_t, T
 void AdvanceGuildOrderAfterAuction(PlayerbotAI*, Player*, TortoiseBots::GuildOrders::OrderRecord const&, TortoiseBots::GuildOrders::OrderReason) { NotePool(); }
 }
 
-// DowntimeService (runtime/DowntimeService.cpp) is not in the slice: no errand window is ever open, so the rpg quest
-// verbs stay on (the same answer a server without `.tb downtime` gives).
+// DowntimeService (runtime/DowntimeService.cpp) is not in the slice: the window is the host's (host/TbHostDowntime.cpp),
+// so the rpg quest verbs ask it through the same one-line gate.
 namespace TortoiseBots
 {
-bool DowntimeService::IsDowntimeActive(PlayerbotAI*) { NoteMisc(); return false; }
-}
-
-// RandomBotFacade (runtime/PlayerbotRuntimeFacade.cpp): no per-bot value store and no pinned-bot set.
-std::string RandomBotFacade::GetData(uint32, std::string) { NotePool(); return std::string(); }
-bool RandomBotFacade::IsPinnedBot(uint32) { NotePool(); return false; }
-
-// =====================================================================================================================
-// W3 (quests): the alt-bot service and the random-bot value store are not ported, so the quest actions record nothing in
-// them: no quest is "taken by an alt" and a drop leaves no pool value behind.
-// =====================================================================================================================
-#include "runtime/AltBotService.h"
-namespace TortoiseBots
+bool DowntimeService::IsDowntimeActive(PlayerbotAI* ai)
 {
-void AltBotService::AddTakenQuest(Player*, uint32_t) { NotePool(); }
-bool AltBotService::IsTakenQuest(uint32_t, uint32_t) const { NotePool(); return false; }
+    return ai && ai->GetBot() && tbhost::downtime::IsActive(ai->GetBot()->GetGUID());
 }
-void RandomBotFacade::SetValue(Player*, std::string, uint32, std::string, int32) { NotePool(); }
+}
+
+// =====================================================================================================================
+// W3 (quests): the alt-bot service is real since #299 (host/TbHostAltBots.cpp): AddTakenQuest/IsTakenQuest record the
+// quests an autonomous alt took. The random-bot value store the quest actions read and write is host/pool/TbPoolValues.cpp.
+// =====================================================================================================================
 
 // =====================================================================================================================
 // Free-bot life: the shared value context the rpg/quest/town values reach also builds the trainer table and the
@@ -541,4 +419,4 @@ void RandomBotFacade::SetValue(Player*, std::string, uint32, std::string, int32)
 // =====================================================================================================================
 #include "playerbot/strategy/values/PvpValues.h"
 ai::trainableSpellMap* ai::TrainableSpellMapValue::Calculate() { NoteMisc(); return new trainableSpellMap(); }
-std::list<CreatureDataPair const*> ai::BgMastersValue::Calculate() { NoteMisc(); return {}; }
+std::list<std::pair<ObjectGuid::LowType const, CreatureData> const*> ai::BgMastersValue::Calculate() { NoteMisc(); return {}; }

@@ -1,4 +1,7 @@
 #pragma once
+#include "host/TbSpellHelpers.h"
+
+#include <algorithm>
 
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/GenericActions.h"
@@ -59,6 +62,18 @@ namespace ai
         CastArcaneMissilesAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane missiles") {}
     };
 
+    class CastArcaneBlastAction : public CastSpellAction
+    {
+    public:
+        CastArcaneBlastAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane blast") {}
+    };
+
+    class CastArcaneWrathAction : public CastSpellAction
+    {
+    public:
+        CastArcaneWrathAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane wrath") {}
+    };
+
     // Turtle Arcane Rupture (51949-51954): direct damage that lands the
     // self buff (52502/52588, +19% missiles, 8s). Builder half of the
     // arcane rupture->missiles rhythm (MAG-5).
@@ -97,11 +112,11 @@ namespace ai
             Unit* target = GetTarget();
             if (!target || !target->IsInWorld() || sServerFacade.IsFrozen(target))
                 return false;
-            if (SpellEntry const* spellInfo = sServerFacade.LookupSpellInfo(GetSpellID()))
+            if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE))
             {
-                for (int32 i = EFFECT_INDEX_0; i <= EFFECT_INDEX_2; ++i)
+                for (size_t i = 0, n = std::min<size_t>(3, spellInfo->GetEffects().size()); i < n; ++i)
                 {
-                    if (IsImmuneToSpellEffectCompat(target, spellInfo, i, false, bot))
+                    if (TbSpellHelpers::IsImmuneToSpellEffect(target, spellInfo, uint32(i), false, bot))
                         return false;
                 }
             }
@@ -114,6 +129,20 @@ namespace ai
 	public:
 		CastFrostboltAction(PlayerbotAI* ai) : CastSpellAction(ai, "frostbolt") {}
 	};
+
+    // Instant, 8 s cooldown, triple damage on a frozen target: the shatter
+    // button, not a Frostbolt replacement.
+    class CastIceLanceAction : public CastSpellAction
+    {
+    public:
+        CastIceLanceAction(PlayerbotAI* ai) : CastSpellAction(ai, "ice lance") {}
+    };
+
+    class CastArcaneBarrageAction : public CastSpellAction
+    {
+    public:
+        CastArcaneBarrageAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane barrage") {}
+    };
 
 	class CastBlizzardAction : public CastSpellAction
 	{

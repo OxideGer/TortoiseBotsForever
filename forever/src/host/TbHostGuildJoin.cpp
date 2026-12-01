@@ -3,7 +3,11 @@
 // the core and calls the guild host seams (host/TbHostGuild.h).
 #include "host/TbHostGuildJoin.h"
 #include "host/TbHostGuild.h"
+#include "host/TbHostGuildOrderAccess.h"
+#include "host/claim/TbClaim.h"
 #include "host/TbHostGuildJoinPure.h"
+#include "host/TbHostGuildRequestPure.h"
+#include "host/TbText.h"
 #include "TbBotMgr.h"
 
 #include "CharacterCache.h"
@@ -27,6 +31,7 @@
 #include <list>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace tbhost
 {
@@ -47,6 +52,10 @@ constexpr float kSignerRangeYd = 30.0f;
 constexpr uint32_t kAcceptRetryMs = 30000;
 constexpr uint32_t kFoundingIntervalMs = 5000;
 constexpr uint32_t kCharterRefusedRetryMs = 600000;
+
+// The refusal reason of a roster word in a guild whose bots share one rank; the
+// handler answers it with its own whisper line.
+char const* const kMixedGuildReason = "mixed-guild";
 
 struct BotTimers
 {
@@ -110,11 +119,7 @@ bool MemberGuidByName(uint64_t guildId, std::string rawName, ObjectGuid& out)
     return false;
 }
 
-void Tell(Player* bot, Player* sender, std::string const& text)
-{
-    if (bot && sender)
-        bot->Whisper(text, LANG_UNIVERSAL, sender);
-}
+namespace tbtext = TortoiseBots::tbtext;
 
 // The invite leg: accept what the policy allows, decline the rest so an unwanted invite does not sit on the bot
 // and get re-read every tick.
@@ -161,6 +166,7 @@ void AcceptOrDecline(Player* bot)
     }
     timers.acceptRetryMs = 0;
     TC_LOG_INFO("tortoisebots", "[W9] guild-accept bot={} guild={} name={}", bot->GetName(), invited, guild->GetName());
+    TortoiseBots::claim::NoteGuildJoined(bot, invited);
 }
 
 // The stay leg: a free bot does not outlive the member limit in a guild, so the rank never takes the seats a
@@ -221,7 +227,7 @@ void FoundGuild(Player* bot)
         {
             if (guid == bot->GetGUID())
                 continue;
-            if (!TortoiseBots::BotMgr::Instance().IsFreeBot(guid))
+            if (!TortoiseBots::BotMgr::Instance().IsFreePoolBot(guid))
                 continue;
             Player* signer = TortoiseBots::BotMgr::Instance().FindBot(guid);
             if (!signer || !signer->IsInWorld() || signer->GetGuildId() != 0 || signer->GetGuildIdInvited() != 0)
@@ -259,25 +265,31 @@ void FoundGuild(Player* bot)
         bot->GetName(), petitioner->GetName(), guildName, tbhost::guild::CharterCost());
 }
 
-std::string DoneText(Command command, std::string const& name)
+void WhisperDone(Player* bot, Player* sender, Command command, std::string const& name)
 {
     switch (command)
     {
-        case Command::Invite: return "Invited " + name + ".";
-        case Command::Join: return "Joined the guild.";
-        case Command::Leave: return "Left the guild.";
-        case Command::Promote: return "Promoted " + name + ".";
-        case Command::Demote: return "Demoted " + name + ".";
-        case Command::Remove: return "Removed " + name + " from the guild.";
-        case Command::Leader: return "Made " + name + " the guild master.";
+        case Command::Invite: tbtext::Whisper(bot, sender, "tb_guild_done_invite", { name }); break;
+        case Command::Join: tbtext::Whisper(bot, sender, "tb_guild_done_join"); break;
+        case Command::Leave: tbtext::Whisper(bot, sender, "tb_guild_done_leave"); break;
+        case Command::Promote: tbtext::Whisper(bot, sender, "tb_guild_done_promote", { name }); break;
+        case Command::Demote: tbtext::Whisper(bot, sender, "tb_guild_done_demote", { name }); break;
+        case Command::Remove: tbtext::Whisper(bot, sender, "tb_guild_done_remove", { name }); break;
+        case Command::Leader: tbtext::Whisper(bot, sender, "tb_guild_done_leader", { name }); break;
         case Command::None: break;
     }
-    return std::string();
 }
 
 bool RunWhisperCommand(Player* bot, Whisper const& whisper, std::string& reason, std::string& targetName)
 {
     targetName = whisper.argument;
+    if (RefuseManagementWord(
+            tbhost::guild_order_access::BotRankBlocksManagement(static_cast<uint32_t>(bot->GetGuildId())),
+            whisper.command))
+    {
+        reason = kMixedGuildReason;
+        return false;
+    }
     switch (whisper.command)
     {
         case Command::Invite:
@@ -307,7 +319,7 @@ bool RunWhisperCommand(Player* bot, Whisper const& whisper, std::string& reason,
                 reason = "no-such-player";
                 return false;
             }
-            return tbhost::guild::InviteByName(bot, targetName, &reason);
+            return tbhost::guild::InviteSucceeded(tbhost::guild::InviteByName(bot, targetName, &reason));
         }
         case Command::Join:
         {
@@ -380,6 +392,116 @@ char const* CommandName(Command command)
     return "none";
 }
 
+// ---- TBF #30: the join-by-whisper request; the rules are in host/TbHostGuildRequestPure.h ----
+
+// The askers that made a handled request and when: world thread only, like the guild timers.
+RequestCooldowns& RequestTimes()
+{
+    static RequestCooldowns times;
+    return times;
+}
+
+InviteLedger& Ledger()
+{
+    static InviteLedger ledger;
+    return ledger;
+}
+
+// The guild's side as the asker has to match it: a bot in the guild is of the guild's faction.
+char const* GuildSideWord(Player* bot)
+{
+    return bot->GetTeam() == TEAM_ALLIANCE ? "Alliance" : "Horde";
+}
+
+// The inviter: the whispered bot when its own rank may invite; else the online pool bot member with that right and
+// the lowest rank (the guild master's is the lowest). A player's owned alt is never an inviter even when it has the
+// right: it is not a pool bot, so only the fleet's own bots speak for the guild.
+Player* PickInviter(Player* bot, uint64_t guildId, Guild* guild)
+{
+    auto const& mgr = TortoiseBots::BotMgr::Instance();
+    std::vector<InviterCandidate> candidates;
+    std::vector<Player*> players;
+    for (auto const& entry : guild->GetMembers())
+    {
+        ObjectGuid const& guid = entry.first;
+        InviterCandidate candidate;
+        candidate.preferred = guid == bot->GetGUID();
+        candidate.bot = mgr.IsFreePoolBot(guid);
+        std::uint8_t rank = 0;
+        candidate.canInvite = tbhost::guild::GetMemberRankId(guildId, guid, rank)
+            && tbhost::guild::HasAnyRankRight(guildId, guid, GR_RIGHT_INVITE);
+        candidate.rank = rank;
+        Player* member = candidate.bot ? mgr.FindBot(guid) : nullptr;
+        candidate.online = member && member->IsInWorld() && tbhost::guild::IsMemberOnline(guildId, guid);
+        candidates.push_back(candidate);
+        players.push_back(member);
+    }
+    int const picked = PickInviterIndex(candidates);
+    return picked < 0 ? nullptr : players[std::size_t(picked)];
+}
+
+// The one whisper a request is answered with; nothing for the silent and not-handled verdicts.
+void WhisperRequestAnswer(Player* bot, Player* asker, RequestVerdict verdict, std::string const& guildName,
+    char const* side, Player* inviter, std::uint32_t minLevel)
+{
+    switch (verdict)
+    {
+        case RequestVerdict::NotInGuild: tbtext::Whisper(bot, asker, "tb_guild_req_not_in_guild"); break;
+        case RequestVerdict::NotBotRun: tbtext::Whisper(bot, asker, "tb_guild_req_not_bot_run"); break;
+        case RequestVerdict::AlreadyInGuild: tbtext::Whisper(bot, asker, "tb_guild_req_already_in_guild"); break;
+        case RequestVerdict::WrongFaction: tbtext::Whisper(bot, asker, "tb_guild_req_wrong_faction", { side }); break;
+        case RequestVerdict::TooLow: tbtext::Whisper(bot, asker, "tb_guild_req_too_low", { std::to_string(minLevel) }); break;
+        case RequestVerdict::DeclinedRecently: tbtext::Whisper(bot, asker, "tb_guild_req_declined_recently"); break;
+        case RequestVerdict::Full: tbtext::Whisper(bot, asker, "tb_guild_req_full"); break;
+        case RequestVerdict::GuildBusy: tbtext::Whisper(bot, asker, "tb_guild_req_guild_busy"); break;
+        case RequestVerdict::NoOfficer: tbtext::Whisper(bot, asker, "tb_guild_req_no_officer", { guildName }); break;
+        case RequestVerdict::Invite:
+            if (!inviter || inviter == bot)
+                tbtext::Whisper(bot, asker, "tb_guild_req_invited_self", { guildName });
+            else
+                tbtext::Whisper(bot, asker, "tb_guild_req_invited_other", { inviter->GetName(), guildName });
+            break;
+        case RequestVerdict::NotHandled:
+        case RequestVerdict::Silent:
+            break;
+    }
+}
+
+void WhisperInviteRefusal(Player* bot, Player* asker, tbhost::guild::InviteOutcome outcome,
+    std::string const& guildName, char const* side, std::string const& inviterName)
+{
+    using tbhost::guild::InviteOutcome;
+    switch (outcome)
+    {
+        case InviteOutcome::Ok:
+            return;
+        case InviteOutcome::TargetIgnoring:
+            tbtext::Whisper(bot, asker, "tb_guild_inv_ignoring", { inviterName });
+            return;
+        case InviteOutcome::TargetAlreadyInvited:
+            tbtext::Whisper(bot, asker, "tb_guild_inv_already_invited");
+            return;
+        case InviteOutcome::TargetInGuild:
+            tbtext::Whisper(bot, asker, "tb_guild_inv_in_guild");
+            return;
+        case InviteOutcome::WrongFaction:
+            tbtext::Whisper(bot, asker, "tb_guild_inv_wrong_faction", { side });
+            return;
+        case InviteOutcome::NoInviteRight:
+            tbtext::Whisper(bot, asker, "tb_guild_inv_no_right", { guildName });
+            return;
+        case InviteOutcome::TargetNotFound:
+            tbtext::Whisper(bot, asker, "tb_guild_inv_not_found");
+            return;
+        case InviteOutcome::NotInWorld:
+        case InviteOutcome::NotInGuild:
+        case InviteOutcome::EmptyTarget:
+        case InviteOutcome::CoreRefused:
+            break;
+    }
+    tbtext::Whisper(bot, asker, "tb_guild_inv_failed");
+}
+
 } // namespace
 
 void TickFreeBotGuild(Player* bot, bool formingEnabled)
@@ -419,7 +541,7 @@ bool HandleWhisper(Player* bot, Player* sender, std::string const& text)
     {
         TC_LOG_INFO("tortoisebots", "[W9] guild-whisper bot={} from={} cmd={} result=denied",
             bot->GetName(), sender->GetName(), CommandName(whisper.command));
-        Tell(bot, sender, "Only my owner can manage my guild.");
+        tbtext::Whisper(bot, sender, "tb_guild_owner_only");
         return true;
     }
 
@@ -430,9 +552,90 @@ bool HandleWhisper(Player* bot, Player* sender, std::string const& text)
         bot->GetName(), sender->GetName(), CommandName(whisper.command), targetName,
         ok ? std::string("ok") : ("fail:" + reason));
     if (ok)
-        Tell(bot, sender, DoneText(whisper.command, targetName));
+        WhisperDone(bot, sender, whisper.command, targetName);
+    else if (reason == kMixedGuildReason)
+        tbtext::Whisper(bot, sender, "tb_guild_mixed_guild");
     else
-        Tell(bot, sender, "I cannot do that: " + reason + ".");
+        tbtext::Whisper(bot, sender, "tb_guild_cannot_do", { reason });
+    return true;
+}
+
+bool HandleJoinRequest(Player* bot, Player* asker, std::string const& text)
+{
+    if (!bot || !asker || bot == asker)
+        return false;
+
+    auto const& mgr = TortoiseBots::BotMgr::Instance();
+    RequestFacts facts;
+    facts.featureOn = mgr.GuildAcceptPlayersEnabled() && mgr.GuildsEnabled();
+    facts.isRequest = IsJoinRequest(text);
+    if (!facts.featureOn || !facts.isRequest)
+        return false;
+
+    // One handled request per asker per cooldown, keyed by the asker's guid counter; a repeat inside it is handled
+    // silently without logging, and either way the line never joins the inbox (also for an owner).
+    uint32_t const askerKey = asker->GetGUID().GetCounter();
+    uint32_t const nowMs = GameTime::GetGameTimeMS();
+    facts.rateLimited = !RequestTimes().Admit(askerKey, nowMs);
+    if (facts.rateLimited)
+    {
+        return true;
+    }
+
+    Ledger().Resolve(askerKey, asker->GetGuildId(), asker->GetGuildIdInvited(), nowMs);
+
+    uint64_t const guildId = bot->GetGuildId();
+    Guild* guild = guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
+    facts.botInGuild = guild != nullptr;
+    facts.askerInGuild = asker->GetGuildId() != 0;
+    facts.askerLevel = asker->GetLevel();
+    facts.minLevel = mgr.GuildAcceptPlayersMinLevel();
+    if (guild)
+    {
+        facts.guildBotRun = tbhost::guild::IsPoolCharacter(guild->GetLeaderGUID());
+        facts.sameTeam = static_cast<uint32_t>(bot->GetTeam()) == asker->GetTeam();
+        facts.twoSideGuilds = sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GUILD);
+        facts.declinedRecently = Ledger().DeclinedRecently(askerKey, guildId, nowMs);
+        facts.memberCount = guild->GetMembersCount();
+        facts.guildBusy = Ledger().GuildBusy(guildId, nowMs);
+    }
+
+    // The inviter is looked for only once every other check passed; the pure policy keeps its NoOfficer verdict for
+    // a caller that has no inviter at all.
+    facts.inviterFound = true;
+    RequestVerdict verdict = DecideRequest(facts);
+    Player* inviter = nullptr;
+    if (verdict == RequestVerdict::Invite)
+    {
+        inviter = PickInviter(bot, guildId, guild);
+        if (!inviter)
+            verdict = RequestVerdict::NoOfficer;
+    }
+
+    std::string const guildName = guild ? guild->GetName() : std::string();
+    char const* const side = GuildSideWord(bot);
+
+    if (verdict == RequestVerdict::Invite)
+    {
+        std::string why;
+        tbhost::guild::InviteOutcome const outcome = tbhost::guild::InviteByName(inviter, asker->GetName(), &why);
+        if (!tbhost::guild::InviteSucceeded(outcome))
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] guild-request bot={} from={} guild={} inviter={} result=invite-refused reason={}",
+                bot->GetName(), asker->GetName(), guildId, inviter->GetName(), tbhost::guild::InviteOutcomeCode(outcome));
+            WhisperInviteRefusal(bot, asker, outcome, guildName, side, inviter->GetName());
+            return true;
+        }
+        Ledger().RecordInvite(askerKey, guildId, nowMs);
+        WhisperRequestAnswer(bot, asker, RequestVerdict::Invite, guildName, side, inviter, facts.minLevel);
+        TC_LOG_INFO("tortoisebots", "[W9] guild-request bot={} from={} guild={} inviter={} result=invited",
+            bot->GetName(), asker->GetName(), guildId, inviter->GetName());
+        return true;
+    }
+
+    WhisperRequestAnswer(bot, asker, verdict, guildName, side, nullptr, facts.minLevel);
+    TC_LOG_INFO("tortoisebots", "[W9] guild-request bot={} from={} guild={} inviter=- result={}",
+        bot->GetName(), asker->GetName(), guildId, RequestCode(verdict));
     return true;
 }
 

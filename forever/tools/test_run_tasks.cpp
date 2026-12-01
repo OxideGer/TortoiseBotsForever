@@ -80,6 +80,13 @@ static void TestMethod()
         CHECK(tk::ChooseLootMaster(m, true) == tk::LootMasterTarget::Empty);
         CHECK(tk::ChooseLootMaster(m, false) == tk::LootMasterTarget::Empty);
     }
+    // The packet goes through a session whose own character leads the group (the core's handler refuses any other): the
+    // caller in a player-led party, the lead bot in a bot-led one, no actor when someone else leads.
+    // case: lootmethod_actor_follows_the_group_leader
+    CHECK(tk::LootMethodActorFor(true, false) == tk::LootMethodActor::Caller);
+    CHECK(tk::LootMethodActorFor(false, true) == tk::LootMethodActor::Lead);
+    CHECK(tk::LootMethodActorFor(true, true) == tk::LootMethodActor::Caller);
+    CHECK(tk::LootMethodActorFor(false, false) == tk::LootMethodActor::None);
     tk::MethodVerdict v = tk::JudgeLootMethod(order("lootmethod group common"));      // the core refuses a threshold below uncommon
     CHECK(!v.ok && v.code == "invalid");
     // the core's methods as the policy reads them: PERSONAL_LOOT (5) and anything unknown are "no method"
@@ -441,6 +448,8 @@ static void TestGossip()
     od::Parsed p = Parse("gossip 3678 Mtank 1");
     CHECK(p.verb == od::Verb::Gossip && p.task.verb == tk::Verb::Gossip && p.task.bot == "Mtank");
     CHECK(p.task.gossip.entry == 3678 && p.task.gossip.byIndex && p.task.gossip.index == 1);
+    // the target is the NPC by entry, never a handle of an earlier read (Shadowfang Keep, 2026-11-23: refused invalid-target)
+    CHECK(p.task.spec.ByEntry() && p.task.spec.entry == 3678 && !p.task.spec.hasPoint);
     Parse("gossip 3678 Mtank 0", false);
     Parse("gossip 3678 Mtank 16", false);
     Parse("gossip 0 Mtank 1", false);

@@ -1,7 +1,7 @@
 # ForeverCore port, slice 2, package V2: corpse money loot, loot values, the loot object stack, quest relation names
 
-Branch `slice2/v` (worktree `~/wt-slice2-v`), build slot 1. T = Turtle core (`~/playerbots-references/penqle-tortoise-wow-modsys/src/game`), F = pinned
-ForeverCore (`~/ForeverCore/src/server/game`). Lead's decision D2: the bot loots MONEY from the corpses of creatures its group killed; item decisions,
+Branch `slice2/v` (worktree `~/wt-slice2-v`), build slot 1. T = the Turtle core (`tortoise-wow`, <https://github.com/tortoise-wow/tortoise-wow>) `src/game`, F = the pinned
+ForeverCore `src/server/game`. Lead's decision D2: the bot loots MONEY from the corpses of creatures its group killed; item decisions,
 game object loot, gathering and skinning are named unported features.
 
 ## 1. Numbers
