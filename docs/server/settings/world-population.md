@@ -40,7 +40,7 @@ Free pool bots run the bot engine automatically once `TortoiseBots.Enable = 1` a
 | `AiPlayerbot.LineagePerHour` | `10` | Alts per hour at most, spaced evenly; `0` rolls none. |
 | `AiPlayerbot.LineagePoolCeiling` | `10` | Pool-size ceiling as a multiple of `TargetOnline`: at or above it no alt is rolled (and nothing is deleted). |
 | `AiPlayerbot.LineageJoinParentGuild` | `1` | An alt joins its parent's guild when every member of that guild is a pool character; a real player's guild is never joined unasked. |
-| `AiPlayerbot.GuildMaxBotLimit` | `1000` | A guild at or above this many members takes no new lineage alt, and a free bot already in one leaves it. `0` turns both checks off. |
+| `AiPlayerbot.GuildMaxBotLimit` | `1000` | A guild at or above this many members takes no new lineage alt, and a free bot already in one leaves it. `0` keeps free bots in their guild; the lineage check then never joins one. |
 | `AiPlayerbot.RelocateHopelessDeaths` | `1` | `aiplayerbot.conf`: a masterless bot that keeps dying where its level cannot survive is moved once to level-fitting ground after a revival, and a sub-10 bot woken outside its band is sent home. `0` turns both off. |
 | `TortoiseBots.Pool.Reset` | `"off"` | Rebuilds the pool on world startup. Read only at startup. |
 

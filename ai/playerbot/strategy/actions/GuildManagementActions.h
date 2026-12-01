@@ -5,8 +5,8 @@
 namespace ai
 {
     // The guild kit's nearby-management row: the bot invites an unguilded real player it passes into its own guild,
-    // when its rank holds the invite right and the guild still has room. TB's promote/demote offers and the guild-order
-    // errands are separate features and stay out of this row.
+    // when its rank holds the invite right and the guild still has room. Promote/demote offers and guild-order errands
+    // are separate features and stay out of this row.
     class GuildManageNearbyAction : public Action
     {
     public:

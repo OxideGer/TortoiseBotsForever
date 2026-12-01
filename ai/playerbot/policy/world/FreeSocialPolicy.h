@@ -1,7 +1,7 @@
 #pragma once
 
-// The free bot's social kit, as pure decisions: whether it may leave the group it stands in, invite a nearby player or a
-// guildmate to it, invite an unguilded player into its guild, buy the guild tabard, and leave a guild that grew too large.
+// The free bot's social kit, as pure decisions: whether it may leave the group it stands in, follow its master out of a
+// party, invite a nearby player or a guildmate to it, invite an unguilded player into its guild, and buy the guild tabard.
 //
 // TortoiseBots runs this kit from the `group` and `guild` strategies of every free bot. The slice registers those strategies
 // again (SliceAiFactory.cpp, GroupStrategy.cpp, GuildStrategy.cpp), but the facts the rows weigh are gathered here so the
@@ -16,15 +16,8 @@ namespace ai
 namespace social
 {
 
-// A bot-owned party has lost its head: the leader stood still long enough for the engine to toggle its AFK flag, so the
-// members can leave on their own. A real player master is never abandoned this way.
-inline bool LeaderIsAfkGone(bool hasRealPlayerMaster, bool leaderFound, bool leaderAfk)
-{
-    return !hasRealPlayerMaster && leaderFound && leaderAfk;
-}
-
-// A player's own master left the party: the bots he owned leave with him (TortoiseBots's "party command" row) unless an
-// owner already holds them (a hire, a commanded group, a dungeon crew).
+// A player's own master left the party: the bots he owned leave with him unless an owner already holds them (a hire, a
+// commanded group, a dungeon crew).
 inline bool LeavesWithMaster(bool masterLeftParty, bool inGroup, bool hired, bool inCommandedGroup, bool dungeonCrew)
 {
     return masterLeftParty && inGroup && !hired && !inCommandedGroup && !dungeonCrew;
@@ -75,12 +68,15 @@ struct GuildInviteFacts
     bool enabled = false;             // RandomBotGuildNearby
     bool hasGuild = false;
     bool mayInvite = false;           // the bot's rank holds GR_RIGHT_INVITE
+    bool claimedGuildBot = false;     // a claimed bot never recruits into its player's guild
     bool targetIsBot = false;
     bool targetInGuild = false;
     bool targetInvited = false;
     std::uint32_t guildMembers = 0;
     std::uint32_t guildLimit = 0;     // AiPlayerbot.GuildMaxBotLimit, 0 means no cap
-    std::uint32_t preferredMembers = 0;
+    std::uint32_t preferredMembers = 0;   // the bot's own guild-size preference, 0 means it recruits nothing
+    float distanceYd = 0.0f;
+    float reachYd = 0.0f;
 };
 
 inline bool GuildHasInviteRoom(GuildInviteFacts const& facts)
@@ -89,17 +85,19 @@ inline bool GuildHasInviteRoom(GuildInviteFacts const& facts)
         return false;
     if (facts.guildLimit && facts.guildMembers >= facts.guildLimit)
         return false;
-    return facts.preferredMembers == 0 || facts.guildMembers < facts.preferredMembers;
+    return facts.preferredMembers != 0 && facts.guildMembers < facts.preferredMembers;
 }
 
 inline bool CanInviteToGuild(GuildInviteFacts const& facts)
 {
-    if (!facts.enabled || !GuildHasInviteRoom(facts))
+    if (!facts.enabled || facts.claimedGuildBot || !GuildHasInviteRoom(facts))
         return false;
-    return !facts.targetIsBot && !facts.targetInGuild && !facts.targetInvited;
+    if (facts.targetIsBot || facts.targetInGuild || facts.targetInvited)
+        return false;
+    return facts.distanceYd <= facts.reachYd;
 }
 
-// The guild tabard: a guilded bot in a capital with the price in its purse, not already holding one and not on a trip.
+// The guild tabard: a guilded bot in a capital, not already wearing one and not on a trip.
 struct TabardFacts
 {
     bool hasGuild = false;
@@ -117,12 +115,6 @@ inline bool WantsGuildTabard(TabardFacts const& facts)
     if (!facts.hasGuild || !facts.inCapital || facts.wearingTabard || facts.traveling)
         return false;
     return facts.ownsTabard || facts.money >= facts.price;
-}
-
-// The stay rule for a guild that outgrew its configured size (AiPlayerbot.GuildMaxBotLimit).
-inline bool GuildTooLarge(std::uint32_t members, std::uint32_t limit)
-{
-    return limit != 0 && members >= limit;
 }
 
 } // namespace social

@@ -326,7 +326,7 @@ relates_to:
 | `AiPlayerbot.LootDelayDelay` | `1000` | int | yes | `ai/playerbot/strategy/actions/LootAction.cpp` |
 | `AiPlayerbot.FarDistance` | `20.0` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp`, `ai/playerbot/strategy/actions/EmoteAction.cpp`, `ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp` +2 more |
 | `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +60 more |
-| `AiPlayerbot.SpellDistance` | `26.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +11 more |
+| `AiPlayerbot.SpellDistance` | `26.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +12 more |
 | `AiPlayerbot.ShootDistance` | `26.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistance` | `30.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistanceBg` | `25.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/strategy/triggers/GenericTriggers.cpp`, `ai/playerbot/strategy/values/PartyMemberToHeal.cpp` |

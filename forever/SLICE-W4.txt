@@ -521,9 +521,9 @@ ai/playerbot/strategy/generic/ReturnStrategy.cpp
 ai/playerbot/strategy/actions/FactionAction.cpp
 ai/playerbot/strategy/actions/MimicConsumableAction.cpp
 # The free-bot social kit: the group and guild strategies a free pool bot runs again, and the rows they need.
-# The invite, guild-management and tabard files are TB's classes reduced to real-player invites, the guild invite with the
-# rank right, and the tabard purchase/wear; the leave rules are the already-compiled LeaveFarAwayAction and
-# LeaveGroupAction. The staying rules are pure in ai/playerbot/policy/world/FreeSocialPolicy.h. Registered keys:
+# The invite, guild-management and tabard rows are reduced to real-player invites, the guild invite behind the rank
+# right, and the tabard purchase/wear; the leave rules are the already-compiled LeaveFarAwayAction and LeaveGroupAction.
+# The staying rules are pure in ai/playerbot/policy/world/FreeSocialPolicy.h. Registered keys:
 # FREE_SOCIAL_KEYS in forever/tools/slice_gen_context.py.
 ai/playerbot/strategy/generic/GroupStrategy.cpp
 ai/playerbot/strategy/generic/GuildStrategy.cpp

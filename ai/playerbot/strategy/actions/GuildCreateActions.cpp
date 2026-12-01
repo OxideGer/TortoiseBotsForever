@@ -5,8 +5,6 @@
 #include "playerbot/policy/world/CapitalErrandPolicy.h"
 #include "playerbot/policy/world/FreeSocialPolicy.h"
 #include "DB2Stores.h"
-#include "Guild.h"
-#include "GuildMgr.h"
 #include "Item.h"
 #include "Player.h"
 
@@ -15,7 +13,7 @@ using namespace ai;
 namespace
 {
 constexpr uint32 kGuildTabardItem = 5976;
-constexpr uint64 kGuildTabardPrice = 10000;   // 1 gold, the price TortoiseBots reserves for the tabard
+constexpr uint64 kGuildTabardPrice = 10000;   // 1 gold
 }
 
 bool BuyTabardAction::Execute(Event& event)

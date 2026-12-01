@@ -2,7 +2,6 @@
 #include "InviteToGroupAction.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/policy/world/FreeSocialPolicy.h"
-#include "playerbot/GroupMembers.h"
 #include "../../../../runtime/PlayerbotAIStorage.h"
 #include "../../../../runtime/ClaimLifecycle.h"
 #include "../../../../runtime/BotActivityLease.h"
@@ -11,7 +10,6 @@
 #include "ObjectAccessor.h"
 #include "PartyPackets.h"
 
-#include <cmath>
 #include <cstdlib>
 
 using namespace ai;
@@ -95,6 +93,9 @@ bool InviteToGroupAction::isUseful()
 bool InviteToGroupAction::Invite(Player* player)
 {
     if (!player || player == bot)
+        return false;
+
+    if (!ai->GetSecurity()->CheckLevelFor(PlayerbotSecurityLevel::PLAYERBOT_SECURITY_INVITE, true, player))
         return false;
 
     Group* group = bot->GetGroup();

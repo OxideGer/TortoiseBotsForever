@@ -1,6 +1,6 @@
 // The free bot's social kit (ai/playerbot/policy/world/FreeSocialPolicy.h), plus the leave rules it reuses from
-// ai/playerbot/policy/rpg/GroupHygienePolicy.h: who may leave a group on its own, the far-away and AFK-leader leaves, the
-// two group-invite switches, the nearby guild invite with its rank right, the guild tabard and the overfull-guild leave.
+// ai/playerbot/policy/rpg/GroupHygienePolicy.h: who may leave a group on its own, the far-away and master-left exemptions,
+// the two group-invite switches, the nearby guild invite with its rank and guild-size gates, and the guild tabard.
 //
 //   g++ -std=c++17 -Wall -Wextra -I. tools/test_free_social_policy.cpp -o /tmp/test_free_social_policy
 //   /tmp/test_free_social_policy
@@ -31,14 +31,6 @@ static void TestLeaveExemptions()
     CHECK(GroupFarAwayLeave(false, 0.0f, 250.0f));          // another map
     CHECK(!GroupFarAwayLeave(true, 499.0f, 250.0f));        // inside twice the roam distance
     CHECK(GroupFarAwayLeave(true, 500.0f, 250.0f));         // exactly twice is already out
-}
-
-static void TestLeaderAfkLeave()
-{
-    CHECK(social::LeaderIsAfkGone(false, true, true));
-    CHECK(!social::LeaderIsAfkGone(false, true, false));
-    CHECK(!social::LeaderIsAfkGone(false, false, true));    // no leader to read
-    CHECK(!social::LeaderIsAfkGone(true, true, true));      // a real player master is never abandoned
 }
 
 static void TestLeavesWithMaster()
@@ -155,6 +147,8 @@ static social::GuildInviteFacts GoodGuildInvite()
     facts.guildMembers = 10;
     facts.guildLimit = 1000;
     facts.preferredMembers = 70;
+    facts.distanceYd = 20.0f;
+    facts.reachYd = 26.0f;
     return facts;
 }
 
@@ -185,6 +179,18 @@ static void TestGuildInvite()
     social::GuildInviteFacts invited = GoodGuildInvite();
     invited.targetInvited = true;
     CHECK(!social::CanInviteToGuild(invited));
+
+    social::GuildInviteFacts claimed = GoodGuildInvite();
+    claimed.claimedGuildBot = true;
+    CHECK(!social::CanInviteToGuild(claimed));           // a player's guild is not the bot's to fill
+
+    social::GuildInviteFacts tooFar = GoodGuildInvite();
+    tooFar.distanceYd = 26.1f;
+    CHECK(!social::CanInviteToGuild(tooFar));
+
+    social::GuildInviteFacts noPreference = GoodGuildInvite();
+    noPreference.preferredMembers = 0;
+    CHECK(!social::CanInviteToGuild(noPreference));      // no preference means it recruits nobody
 
     social::GuildInviteFacts atCap = GoodGuildInvite();
     atCap.guildMembers = 1000;
@@ -237,24 +243,14 @@ static void TestTabard()
     CHECK(!social::WantsGuildTabard(unguilded));
 }
 
-static void TestGuildTooLarge()
-{
-    CHECK(!social::GuildTooLarge(999, 1000));
-    CHECK(social::GuildTooLarge(1000, 1000));
-    CHECK(social::GuildTooLarge(1001, 1000));
-    CHECK(!social::GuildTooLarge(5000, 0));   // 0 means no cap
-}
-
 int main()
 {
     TestLeaveExemptions();
-    TestLeaderAfkLeave();
     TestLeavesWithMaster();
     TestGroupInviteSwitch();
     TestGroupInviteRefusals();
     TestGuildInvite();
     TestTabard();
-    TestGuildTooLarge();
 
     std::printf("RESULT: PASS (%d checks)\n", checks);
     return 0;
