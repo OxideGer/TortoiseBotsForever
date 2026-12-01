@@ -33,8 +33,9 @@ def check_rows(features, unported):
             raise AssertionError("UnportedFeatures.h still lists " + name)
         if "Feature::" + name in F_UNPORTED + F_S3:
             raise AssertionError("a ForeverCore helper still counts Feature::" + name)
-    if features.count("    X(") != 49:
-        raise AssertionError("the boot line is not 49 features")
+    # 48 since #577: the transports row left the table (the follow step boards and leaves platforms itself).
+    if features.count("    X(") != 48:
+        raise AssertionError("the boot line is not 48 features")
     for row in UNPORTED_ROWS:
         if "| " + row + " |" in unported:
             raise AssertionError("UNPORTED.md still has the row " + row)
