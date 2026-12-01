@@ -1618,6 +1618,9 @@ AiPlayerbot.GearScoreCheck = 0
 # AiPlayerbot.LevelCheck  (int, PlayerbotAIConfig.cpp:1451)
 AiPlayerbot.LevelCheck = 30
 
+# AiPlayerbot.PoolBotTradeMode  (int, PlayerbotAIConfig.cpp:1454)
+AiPlayerbot.PoolBotTradeMode = 0
+
 # AiPlayerbot.RandomBotInvitePlayer  (bool, PlayerbotAIConfig.cpp:1456)
 AiPlayerbot.RandomBotInvitePlayer = 0
 

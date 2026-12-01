@@ -663,7 +663,7 @@ relates_to:
 | `AiPlayerbot.RandomBotStartLevelMax` | `60` | int | yes | `forever/src/host/pool/TbPoolSpawn.cpp` |
 | `AiPlayerbot.GearScoreCheck` | `0` | bool | yes | `ai/playerbot/PlayerbotSecurity.cpp` |
 | `AiPlayerbot.LevelCheck` | `30` | int | yes | `ai/playerbot/PlayerbotSecurity.cpp` |
-| `AiPlayerbot.PoolBotTradeMode` | `0` | int | no | **not wired** — nothing in the Forever build reads it |
+| `AiPlayerbot.PoolBotTradeMode` | `0` | int | yes | `forever/src/host/TbAddonTrade.cpp` |
 | `AiPlayerbot.TradeActionExcludedPrefixes` | `RPLL_H_,DBMv4` | string | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.RandomBotInvitePlayer` | `0` | bool | yes | `forever/src/host/TbEngineBrain.cpp` |
 | `AiPlayerbot.RandomBotGroupNearby` | `0` | bool | yes | `ai/playerbot/strategy/actions/LeaveGroupAction.cpp`, `forever/src/host/TbEngineBrain.cpp`, `forever/src/host/TbHostSummonFlow.cpp` |
