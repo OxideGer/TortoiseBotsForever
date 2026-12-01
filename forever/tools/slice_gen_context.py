@@ -706,7 +706,38 @@ WORLDBUFF_KEYS = {
     "trigger": "need world buff",
     "value": "",
 }
-KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, CAST_KEYS, WORLDBUFF_KEYS)
+# TBF #619 (the `keep` whisper word): the pin command and its word trigger. The action
+# (actions/KeepItemAction.cpp, on forever/SLICE-W4.txt) writes the same per-item `force item usage` value
+# (registered since slice 2) that the sell, equip and loot-roll decisions already read, and saves the
+# bot's AI values on a change; the word is already in the chat strategy's pass-through list. The parsed
+# policy words and their labels are pure (actions/KeepItemPolicy.h, tools/test_keep_item_policy.cpp).
+KEEP_KEYS = {
+    "strategy": "",
+    "action": "keep",
+    "trigger": "keep",
+    "value": "",
+}
+# TBF #623 (the gear words): `outfit` saves, wears, lists and forgets named item sets; `destroy` removes one item
+# from the bags; `reward`/`r` are the `quest reward` action's aliases. The outfit storage is TB's `outfit list`
+# manual value (values/OutfitListValue.cpp) read by PlayerbotAI::InventoryFindOutfitItems; OutfitAction.cpp and
+# OutfitListValue.cpp are on forever/SLICE-W4.txt. `outfit` and `destroy` were already in the compiled chat
+# strategy's supported list; `reward` joins it there so the word has a row of its own, and `r`'s existing row
+# fires the same action.
+GEAR_WORDS_KEYS = {
+    "strategy": "",
+    "action": "outfit, destroy, reward",
+    "trigger": "outfit, destroy, reward, r",
+    "value": "outfit list",
+}
+# The whisper `talents [reset]` word: the action runs the module's own talent build table (host/TbTalents.cpp),
+# the same pass `.tb talents` and `.bot talents` make, and the trigger routes the word through the chat strategy.
+TALENTS_KEYS = {
+    "strategy": "",
+    "action": "talents",
+    "trigger": "talents",
+    "value": "",
+}
+KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, CAST_KEYS, TALENTS_KEYS, WORLDBUFF_KEYS)
 
 # Local context class names and the full-build context class each one copies the shape of (order = registration order).
 KIND_ORDER = ("strategy", "action", "trigger", "value")
