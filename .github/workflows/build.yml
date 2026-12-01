@@ -207,7 +207,7 @@ jobs:
             -DSCRIPTS=none `
             -DTOOLS=0 -DBUILD_PLAYERBOT_V2=0 `
             -DBUILD_TORTOISEBOTS=1 -DTORTOISEBOTS_SLICE1=ON `
-            -DCMAKE_CXX_FLAGS="/wd4100"
+            -DCMAKE_CXX_FLAGS="/EHsc /wd4100"
 
       - name: Build
         working-directory: core
