@@ -14,6 +14,7 @@ import importlib.util
 import io
 import pathlib
 import re
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -81,19 +82,24 @@ def typed(value):
 
 
 def parse_upsert(text):
-    """(columns, rows, updated_columns) of the migration's one INSERT ... ON DUPLICATE KEY UPDATE."""
+    """(columns, rows, updated_columns) of the migration's one INSERT (IGNORE) statement."""
     live = strip_line_comments(text)
     match = re.search(
-        r"INSERT\s+INTO\s+`ai_boss_tactic`\s*\(([^)]*)\)\s*VALUES\s*(.*?)\s*ON\s+DUPLICATE\s+KEY\s+UPDATE\s+([^;]*);",
+        r"INSERT\s+(?:IGNORE\s+)?INTO\s+`ai_boss_tactic`\s*\(([^)]*)\)\s*VALUES\s*(.*?);",
         live, re.I | re.S)
     if not match:
-        raise AssertionError("no ai_boss_tactic upsert found")
+        raise AssertionError("no ai_boss_tactic insert found")
     columns = [c.strip().strip("`") for c in match.group(1).split(",")]
+    body = match.group(2)
+    updated = []
+    clause = re.search(r"ON\s+DUPLICATE\s+KEY\s+UPDATE\s+(.*)$", body, re.I | re.S)
+    if clause:
+        updated = re.findall(r"`(\w+)`\s*=\s*VALUES\s*\(\s*`\w+`\s*\)", clause.group(1))
+        body = body[:clause.start()]
     rows = []
-    for raw in split_tuples(match.group(2)):
+    for raw in split_tuples(body):
         fields = next(csv.reader(io.StringIO(raw), quotechar="'", skipinitialspace=True))
         rows.append(dict(zip(columns, (typed(f) for f in fields))))
-    updated = re.findall(r"`(\w+)`\s*=\s*VALUES\s*\(\s*`\w+`\s*\)", match.group(3))
     return columns, rows, updated
 
 
@@ -175,18 +181,29 @@ class Converter(unittest.TestCase):
         self.assertNotIn((100, 122), mapped_spells)
         self.assertNotIn((100, 124), mapped_spells)
 
+    def test_declared_counts_must_match_the_arrays(self):
+        text = (FIXTURES / "DungeonTacticsData_stockade.cpp").read_text()
+        broken = text.replace("kSpells_stockade_100, 15,", "kSpells_stockade_100, 14,")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "DungeonTacticsData_stockade.cpp"
+            path.write_text(broken)
+            with self.assertRaises(ValueError):
+                self.conv.load_dungeon(path)
+
     def test_report_lists_trash_for_the_plans(self):
         report = self.conv.render_report(self.rows, self.drops, self.dungeons)
         self.assertIn("Trash Caster (200)", report)
         self.assertIn("CcPriority and priority 5", report)
         self.assertNotIn("Test Boss (100) | 1 |", report)
 
-    def test_converter_sql_is_an_exact_key_upsert(self):
+    def test_converter_sql_is_an_exact_key_insert_ignore(self):
         sql = self.conv.render_sql(self.rows)
-        self.assertNotIn("DELETE", strip_line_comments(sql).upper())
+        live = strip_line_comments(sql).upper()
+        self.assertNotIn("DELETE", live)
+        self.assertIn("INSERT IGNORE INTO `AI_BOSS_TACTIC`", live)
+        self.assertNotIn("ON DUPLICATE", live)
         columns, rows, updated = parse_upsert(sql)
-        self.assertEqual(set(updated), {"priority", "param", "comment"})
-        self.assertTrue(set(updated).isdisjoint(PK))
+        self.assertEqual(updated, [])
         self.assertEqual(set(PK) - set(columns), set())
         self.assertEqual(len(rows), 8)
 
@@ -215,7 +232,8 @@ class ShippedMigration(unittest.TestCase):
         live = strip_line_comments(self.text).upper()
         for statement in ("DELETE", "TRUNCATE", "DROP ", "UPDATE `AI_BOSS_TACTIC`"):
             self.assertNotIn(statement, live)
-        self.assertEqual(len(re.findall(r"INSERT\s+INTO", live)), 1)
+        self.assertEqual(len(re.findall(r"INSERT\s+(?:IGNORE\s+)?INTO", live)), 1)
+        self.assertIn("INSERT IGNORE INTO", live)
 
     def test_attribution_header(self):
         for needle in ("Karrz", "forever-bots", "b441bf74e0", "GPL-2.0", "used with permission",
@@ -232,17 +250,17 @@ class ShippedMigration(unittest.TestCase):
             self.assertEqual(fact["exists"], "yes", fact)
             self.assertNotIn("no static evidence", fact["cast_on_forever"], fact)
 
-    def test_upsert_twice_keeps_an_operator_row(self):
-        operator_key = (34, 1717, "avoid_cast", 0, 9999, 0, 100)
+    def test_insert_ignore_leaves_an_operator_row_alone(self):
+        # A same-key operator row must survive untouched, and the second apply must change nothing.
+        operator_key = (34, 1717, "interrupt", 0, 421, 0, 100)
         operator = dict(zip(PK, operator_key), priority=7, param=12.0, comment="operator row")
         table = {operator_key: dict(operator)}
         apply_upsert(self.text, table)
+        self.assertEqual(table[operator_key], operator, "a same-key operator row was touched")
+        self.assertEqual(len(table), len(self.rows))
         after_first = {key: dict(value) for key, value in table.items()}
         apply_upsert(self.text, table)
         self.assertEqual(table, after_first, "the second run changed the table")
-        self.assertEqual(table[operator_key], operator, "the operator row was touched")
-        self.assertEqual(len(table), 5)
-        self.assertEqual(len(table) - 1, len(self.rows))
 
 
 if __name__ == "__main__":
