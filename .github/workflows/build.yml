@@ -115,11 +115,27 @@ jobs:
           ref: ${{ env.CORE_REF }}
           path: core
 
+      # Pin ForeverCore file mtimes to its commit timestamp so Ninja reuses cached core objects
+      # across runs while always recompiling the freshly checked-out TortoiseBots module.
+      - name: Pin ForeverCore mtimes and SHA
+        id: core-info
+        shell: pwsh
+        run: |
+          $sha = (git -C core rev-parse HEAD).Trim()
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          python -c "import os, subprocess; ts = int(subprocess.check_output(['git', '-C', 'core', 'log', '-1', '--format=%ct'])); [os.utime(os.path.join(r, f), (ts, ts)) for r, dirs, files in os.walk('core') if '.git' not in r.split(os.sep) for f in files]"
+
       - name: Checkout module
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.module_ref || github.sha }}
           path: core/src/modules/TortoiseBots
+
+      - name: Cache ForeverCore build directory
+        uses: actions/cache@v4
+        with:
+          path: core/build
+          key: forever-win-core-build-${{ steps.core-info.outputs.sha }}-v1
 
       - name: Avoid NTFS clash between module VERSION file and C++20 <version>
         shell: pwsh
@@ -196,3 +212,10 @@ jobs:
       - name: Build
         working-directory: core
         run: cmake --build build
+
+      # Keep the cached core/build small: drop module objects and final executables before cache save.
+      - name: Trim module outputs from build cache
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force core/build/src/server/modules/TortoiseBots -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force core/build/bin -ErrorAction SilentlyContinue
