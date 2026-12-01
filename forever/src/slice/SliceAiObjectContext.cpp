@@ -47,6 +47,7 @@
 #include "playerbot/strategy/actions/GreetAction.h"
 #include "playerbot/strategy/actions/HelpAction.h"
 #include "playerbot/strategy/actions/ImbueAction.h"
+#include "playerbot/strategy/actions/InventoryChangeFailureAction.h"
 #include "playerbot/strategy/actions/KeepItemAction.h"
 #include "playerbot/strategy/actions/LeaveGroupAction.h"
 #include "playerbot/strategy/actions/ListQuestsActions.h"
@@ -92,6 +93,7 @@
 #include "playerbot/strategy/actions/TellCastFailedAction.h"
 #include "playerbot/strategy/actions/TellItemCountAction.h"
 #include "playerbot/strategy/actions/TellLosAction.h"
+#include "playerbot/strategy/actions/TellMasterAction.h"
 #include "playerbot/strategy/actions/TellReputationAction.h"
 #include "playerbot/strategy/actions/TellTargetAction.h"
 #include "playerbot/strategy/actions/TrainerAction.h"
@@ -152,6 +154,7 @@
 #include "playerbot/strategy/generic/SayStrategy.h"
 #include "playerbot/strategy/generic/StayStrategy.h"
 #include "playerbot/strategy/generic/TankAssistStrategy.h"
+#include "playerbot/strategy/generic/TellTargetStrategy.h"
 #include "playerbot/strategy/generic/ThreatStrategy.h"
 #include "playerbot/strategy/generic/TravelStrategy.h"
 #include "playerbot/strategy/generic/UseFoodStrategy.h"
@@ -280,7 +283,7 @@ namespace ai
 {
 namespace slice
 {
-    // the registry of StrategyContext (91 of its keys)
+    // the registry of StrategyContext (92 of its keys)
     class SliceStrategyContext : public NamedObjectContext<Strategy>
     {
     public:
@@ -377,6 +380,7 @@ namespace slice
             creators["wbuff"] = [](PlayerbotAI* ai) { return new WorldBuffStrategy(ai); };
             creators["nowar"] = [](PlayerbotAI* ai) { return new NoWarStrategy(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnStrategy(ai); };
+            creators["tell target"] = [](PlayerbotAI* ai) { return new TellTargetStrategy(ai); };
         }
     };
 
@@ -420,7 +424,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (182 of its keys)
+    // the registry of ActionContext (176 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -600,18 +604,12 @@ namespace slice
             creators["add gathering loot"] = [](PlayerbotAI* ai) { return new AddGatheringLootAction(ai); };
             creators["outfit"] = [](PlayerbotAI* ai) { return new OutfitAction(ai); };
             creators["world buff"] = [](PlayerbotAI* ai) { return new WorldBuffAction(ai); };
-            creators["thistle tea"] = [](PlayerbotAI* ai) { return new UseThistleTeaAction(ai); };
-            creators["goblin sapper"] = [](PlayerbotAI* ai) { return new UseGoblinSapperChargeAction(ai); };
-            creators["stoneshield potion"] = [](PlayerbotAI* ai) { return new UseStoneshieldPotionAction(ai); };
-            creators["free action potion"] = [](PlayerbotAI* ai) { return new UseFreeActionPotionAction(ai); };
-            creators["rocket boots"] = [](PlayerbotAI* ai) { return new UseRocketBootsAction(ai); };
-            creators["bg banner"] = [](PlayerbotAI* ai) { return new UseBgBannerAction(ai); };
             creators["set return position"] = [](PlayerbotAI* ai) { return new SetReturnPositionAction(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnAction(ai); };
         }
     };
 
-    // the registry of ChatActionContext (76 of its keys)
+    // the registry of ChatActionContext (77 of its keys)
     class SliceChatActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -693,10 +691,11 @@ namespace slice
             creators["cast"] = [](PlayerbotAI* ai) { return new CastCustomSpellAction(ai); };
             creators["talents"] = [](PlayerbotAI* ai) { return new ChangeTalentsAction(ai); };
             creators["faction"] = [](PlayerbotAI* ai) { return new FactionAction(ai); };
+            creators["tell target"] = [](PlayerbotAI* ai) { return new TellTargetAction(ai); };
         }
     };
 
-    // the registry of WorldPacketActionContext (16 of its keys)
+    // the registry of WorldPacketActionContext (20 of its keys)
     class SliceWorldPacketActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -718,10 +717,14 @@ namespace slice
             creators["check mount state"] = [](PlayerbotAI* ai) { return new CheckMountStateAction(ai); };
             creators["ready check"] = [](PlayerbotAI* ai) { return new ReadyCheckAction(ai); };
             creators["mimic consumable"] = [](PlayerbotAI* ai) { return new MimicConsumableAction(ai); };
+            creators["tell not enough money"] = [](PlayerbotAI* ai) { return new TellMasterAction(ai, "Not enough money"); };
+            creators["tell not enough reputation"] = [](PlayerbotAI* ai) { return new TellMasterAction(ai, "Not enough reputation"); };
+            creators["tell cannot equip"] = [](PlayerbotAI* ai) { return new InventoryChangeFailureAction(ai); };
+            creators["inventory change failure"] = [](PlayerbotAI* ai) { return new InventoryChangeFailureAction(ai); };
         }
     };
 
-    // the registry of TriggerContext (204 of its keys)
+    // the registry of TriggerContext (205 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -931,6 +934,7 @@ namespace slice
             creators["out of react range"] = [](PlayerbotAI* ai) { return new OutOfReactRangeTrigger(ai); };
             creators["at war"] = [](PlayerbotAI* ai) { return new AtWarTrigger(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnTrigger(ai); };
+            creators["target changed"] = [](PlayerbotAI* ai) { return new TargetChangedTrigger(ai); };
         }
     };
 
@@ -1022,7 +1026,7 @@ namespace slice
         }
     };
 
-    // the registry of WorldPacketTriggerContext (11 of its keys)
+    // the registry of WorldPacketTriggerContext (17 of its keys)
     class SliceWorldPacketTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -1039,6 +1043,12 @@ namespace slice
             creators["duel requested"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "duel requested"); };
             creators["ready check"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "ready check"); };
             creators["master use item"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "master use item"); };
+            creators["receive text emote"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "receive text emote"); };
+            creators["receive emote"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "receive emote"); };
+            creators["not enough money"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "not enough money"); };
+            creators["not enough reputation"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "not enough reputation"); };
+            creators["cannot equip"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "cannot equip"); };
+            creators["inventory change failure"] = [](PlayerbotAI* ai) { return new WorldPacketTrigger(ai, "inventory change failure"); };
         }
     };
 
@@ -1332,7 +1342,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 104, kActions = 274, kTriggers = 294, kValues = 280;
+    constexpr unsigned kStrategies = 105, kActions = 273, kTriggers = 301, kValues = 280;
 }
 }
 
