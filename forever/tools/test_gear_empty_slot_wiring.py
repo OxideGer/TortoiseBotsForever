@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The gear generator runs the empty-slot backstop after the normal pass (#592).
+"""The gear generator runs the empty-slot backstop after the normal pass.
 
 The pure rule is runtime/policy/gear/EmptySlotFillPolicy.h; this pins that
 TbGearGen.cpp actually includes it and calls its ranking helper from

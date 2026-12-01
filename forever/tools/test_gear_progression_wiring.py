@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The milestone gear table is generated, shipped and fired (#592).
+"""The milestone gear table is generated, shipped and fired.
 
 Pins the data file against its generator, the shipped AiPlayerbot.GearProgressionSystem
 rows against that data, the action's registration in the slice context, and the
@@ -19,6 +19,7 @@ CONF = ROOT / "forever/conf/aiplayerbot.conf.dist"
 SLICE_CONTEXT = ROOT / "forever/src/slice/SliceAiObjectContext.cpp"
 MAINTENANCE = ROOT / "ai/playerbot/strategy/generic/MaintenanceStrategy.cpp"
 ACTION = ROOT / "ai/playerbot/strategy/actions/UpdateGearAction.cpp"
+EQUIP = ROOT / "ai/playerbot/strategy/actions/EquipAction.cpp"
 POLICY = ROOT / "runtime/policy/gear/GearProgressionPolicy.h"
 
 
@@ -75,6 +76,16 @@ class GearProgressionTableIsShipped(unittest.TestCase):
         start = text.index('"equipment audit",')
         row = text[start:text.index("NULL)))", start)]
         self.assertIn('new NextAction("update gear"', row)
+
+    def test_the_loot_audit_leaves_the_set_alone(self):
+        # The table pass runs before the loot audit in the same five-minute tick:
+        # without this gate a bag upgrade would swap pieces back out of the set.
+        equip = read(EQUIP)
+        start = equip.index("bool EquipUpgradesAction::Execute(")
+        body = equip[start:start + 4000]
+        self.assertIn("GearProgressionEligible(", body)
+        self.assertIn("ExplicitEquipOrderFlag()", body)
+        self.assertIn('#include "../../../../runtime/policy/gear/GearProgressionPolicy.h"', equip)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A pinned bot's item-level cap is real, and the equip audit refuses loot above it (#592).
+"""A pinned bot's item-level cap is real, and the equip audit refuses loot above it.
 
 The pin is the remembered gear mode (host/gear/TbGearMode.cpp) that
-`.bot autogear ... ilvl=<n>` writes; BotGearService::PinnedCap used to answer 0,
-so the guard in EquipAction never fired.
+`.bot autogear ... ilvl=<n>` writes; BotGearService::PinnedCap answers it and
+the guard in EquipAction stops an above-cap weapon or armour piece.
 
 Run: python3 -m unittest forever/tools/test_gear_cap_wiring.py
 """

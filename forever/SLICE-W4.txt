@@ -278,8 +278,6 @@ ai/playerbot/FleeManager.cpp
 ai/playerbot/RandomItemWeights.cpp
 ai/playerbot/strategy/actions/EquipAction.cpp
 ai/playerbot/strategy/generic/MaintenanceStrategy.cpp
-# The milestone gear table pass, fired by the maintenance equipment audit.
-ai/playerbot/strategy/actions/UpdateGearAction.cpp
 ai/playerbot/strategy/actions/SellAction.cpp
 ai/playerbot/strategy/actions/BuyAction.cpp
 ai/playerbot/strategy/actions/RepairAllAction.cpp
@@ -522,3 +520,8 @@ ai/playerbot/strategy/values/LineTargetValue.cpp
 ai/playerbot/strategy/generic/ReturnStrategy.cpp
 ai/playerbot/strategy/actions/FactionAction.cpp
 ai/playerbot/strategy/actions/MimicConsumableAction.cpp
+
+# The milestone gear table pass (AiPlayerbot.GearProgressionSystem.Enable), fired by the maintenance
+# equipment audit; appended after the W1 list so that list stays a prefix. Registered keys: GEAR_PROGRESSION_KEYS
+# in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/actions/UpdateGearAction.cpp
