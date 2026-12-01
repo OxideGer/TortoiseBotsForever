@@ -88,6 +88,7 @@ class UpdateCheckWiring(unittest.TestCase):
     def test_start_reads_the_key_and_runs_once_off_thread(self):
         cpp = read(IMPL)
         start = body(cpp, "void Start()")
+        self.assertIn("!engine::ConfigReady()", start, "the key is unread until the engine's config has loaded")
         self.assertIn("sPlayerbotAIConfig.updateCheck", start)
         self.assertIn("cache.started", start)
         self.assertIn("std::thread(LookUp).detach()", start)

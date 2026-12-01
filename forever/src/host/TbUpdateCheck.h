@@ -14,7 +14,7 @@ namespace TortoiseBots
 {
 namespace updatecheck
 {
-// No-op when AiPlayerbot.UpdateCheck is off or the lookup already started.
+// No-op when the engine's config is not loaded, when AiPlayerbot.UpdateCheck is off, or when the lookup already started.
 void Start();
 
 // The newest release tag without its "v", or "" when unknown.

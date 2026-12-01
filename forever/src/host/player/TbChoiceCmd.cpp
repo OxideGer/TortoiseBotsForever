@@ -855,7 +855,8 @@ bool HandleService(Player* player, player::Caller const& caller, player::OwnerSc
         player::Refuse(player, verb, "usage", usage);
         return true;
     }
-    ParsedScope const parsed = ParseScope(words[0]);
+    // `service`'s two-scope grammar keeps `raid` a bot name, not the group scope.
+    ParsedScope const parsed = ParseScope(words[0], false);
     std::string const sub = words.size() > 1 ? words[1] : std::string();
     std::vector<Target> targets;
     if (!TargetsOf(player, caller, scope, verb, parsed, TierOfChoice(verb, sub), targets))

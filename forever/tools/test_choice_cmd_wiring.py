@@ -108,10 +108,13 @@ def check_raid_scope(cpp, pure):
     assert "Raid" in pure, "the scope enum has no Raid kind"
     assert "inline bool IsGroupScope(" in pure, "the group-scope rule is the pure one"
     assert "inline std::string_view ScopeWord(" in pure, "the reply names the typed scope"
+    assert "inline ParsedScope ParseScope(std::string_view word, bool raidScope = true)" in pure, \
+        "raid is a scope word only where the grammar offers it"
     body = function_body(cpp, TARGETS_SIG)
     assert "if (IsGroupScope(parsed.kind))" in body, "raid and party must share the group resolution path"
     assert cpp.count("<bot|party|raid>") == 6, "the four usages (totem's three lines included) must offer raid"
     service = function_body(cpp, SERVICE_SIG)
+    assert "ParseScope(words[0], false)" in service, "service keeps its two scopes"
     assert "<bot|party>" in service and "<bot|party|raid>" not in service, "service keeps its two scopes"
 
 

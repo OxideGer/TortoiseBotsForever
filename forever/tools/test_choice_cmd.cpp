@@ -151,6 +151,12 @@ int main()
         CHECK(c::IsGroupScope(raid.kind));
         CHECK(c::ScopeWord(raid) == "raid");
 
+        // A command that keeps two scopes reads `raid` as a bot name, and the lookup then refuses it.
+        c::ParsedScope twoScopes = c::ParseScope("raid", false);
+        CHECK(twoScopes.kind == c::ScopeKind::Bot);
+        CHECK(twoScopes.name == "raid");
+        CHECK(!c::IsGroupScope(twoScopes.kind));
+
         // The tokenizer: whitespace-split, lowered, the scope first.
         std::vector<std::string> const words = c::ChoiceWords("  Bob   EARTH  strength of EARTH totem ");
         CHECK(words.size() == 6);

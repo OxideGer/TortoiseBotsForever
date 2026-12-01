@@ -94,7 +94,8 @@ inline bool ToggleAppliesToClass(Toggle const& toggle, bool classHasOffSpec)
 }
 
 // The leading word of a choice tail: `party` and `raid` are the caller's group (both resolve every member of the group,
-// every raid subgroup included), and any other word is a bot's name (the host's bot lookup normalizes it).
+// every raid subgroup included), and any other word is a bot's name (the host's bot lookup normalizes it). `raidScope`
+// is false for a command whose grammar keeps two scopes; there the word stays a bot name.
 enum class ScopeKind
 {
     Bot,
@@ -108,11 +109,11 @@ struct ParsedScope
     std::string name;
 };
 
-inline ParsedScope ParseScope(std::string_view word)
+inline ParsedScope ParseScope(std::string_view word, bool raidScope = true)
 {
     if (word == "party")
         return ParsedScope{ ScopeKind::Party, std::string() };
-    if (word == "raid")
+    if (raidScope && word == "raid")
         return ParsedScope{ ScopeKind::Raid, std::string() };
     return ParsedScope{ ScopeKind::Bot, std::string(word) };
 }

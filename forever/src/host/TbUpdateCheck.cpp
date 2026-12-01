@@ -4,7 +4,7 @@
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
-#include "host/TbCoreGlue.h"
+#include "host/TbEngineBrain.h"
 #include "host/TbUpdateCheckPure.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
@@ -79,8 +79,9 @@ void LookUp()
 
 void Start()
 {
-    // The key is aiplayerbot.conf's (default on); off means no thread and no curl at all.
-    if (!sPlayerbotAIConfig.updateCheck)
+    // The key is aiplayerbot.conf's (default on), read when the engine's config loaded. Without that read there is
+    // nothing to gate on, so no lookup at all: off means no thread and no curl.
+    if (!engine::ConfigReady() || !sPlayerbotAIConfig.updateCheck)
         return;
     Cache& cache = Store();
     {

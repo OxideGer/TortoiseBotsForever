@@ -64,7 +64,7 @@ The addon sends short verbs over the addon channel, not chat text. The Forever s
 | `alts` | One line per owned bot playing on its own (free mode). |
 | `inv` / `inventory` / `item` | The inventory snapshot, and item moves into and out of a bot's bags. |
 | `trade` | Drives a trade window with a bot. |
-| `behavior`, `totem`, `blessing`, `choice`, `service` | The class and behaviour orders behind those `.bot` verbs; their chat forms take `bot`, `party` or `raid`, and `raid` resolves every bot in the raid, not only your subgroup. |
+| `behavior`, `totem`, `blessing`, `choice`, `service` | The class and behaviour orders behind those `.bot` verbs. `behavior`, `totem`, `blessing` and `choice` take `bot`, `party` or `raid`, and `raid` resolves every bot in the raid, not only your subgroup; `service` takes `bot` or `party`. |
 | `professions` | A bot's profession skills, known recipes and the recipes it could learn. |
 | `lootlog` | Paged loot and roll history. |
 | `order` | Guild orders: list, search, preview, steps and the guild-bot rank report. |
