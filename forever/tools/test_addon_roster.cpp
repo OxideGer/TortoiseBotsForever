@@ -201,6 +201,7 @@ int main()
         CHECK(roster::RosterStateOf(false) == "offline");
         CHECK(roster::RosterStateOf(false, true) == "starting");
         CHECK(roster::RosterStateOf(true, false, true) == "removing");
+        CHECK(roster::RosterStateOf(true, true, true) == "removing");   // a requested logout wins over a load
         CHECK(roster::VersionLine("abc") == "TBM:VERSION|abc");
     }
 
