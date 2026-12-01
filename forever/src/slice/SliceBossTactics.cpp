@@ -140,11 +140,16 @@ class CheckedMove : public MovementAction
 {
 public:
     explicit CheckedMove(PlayerbotAI* ai):MovementAction(ai,"five-man checked move") { }
+    // The refusals that say "not now" (a cast, a spline still running, a hold), not "no path there".
+    bool Busy() const
+    {
+        if (!ai->CanMove() || bot->IsNonMeleeSpellCast(false) || !bot->movespline->Finalized()) return true;
+        if (ai->HasStrategy("stay",BotState::BOT_STATE_COMBAT) && !ai->HasPullWindow()) return true;
+        return ai->HasStrategy("passive",BotState::BOT_STATE_COMBAT);
+    }
     bool Run(float x,float y,float z,Unit* facing=nullptr)
     {
-        if (!ai->CanMove() || bot->IsNonMeleeSpellCast(false) || !bot->movespline->Finalized()) return false;
-        if (ai->HasStrategy("stay",BotState::BOT_STATE_COMBAT) && !ai->HasPullWindow()) return false;
-        if (ai->HasStrategy("passive",BotState::BOT_STATE_COMBAT)) return false;
+        if (Busy()) return false;
         float height=bot->GetMap()->GetHeight(bot->GetPhaseShift(),x,y,z+3);
         if (!std::isfinite(height) || std::abs(height-z)>4 || !IsMovingAllowed(bot->GetMapId(),x,y,height)) return false;
         PathGenerator path(bot);
@@ -1323,6 +1328,8 @@ bool BossTacticsStepBehindAction::Execute(Event&)
     Unit* boss=FindBossFrontDanger(ai,bot,ScanBossTactics(ai,bot));
     if (!boss) return false;
     float radius=std::max(3.f,bot->GetExactDist2d(boss));
+    // A cast or an escape spline still running is not a refused flank: try again next update, the claim stays.
+    if (CheckedMove(ai).Busy()) return false;
     for (float side:{1.f,-1.f})
     {
         float angle=boss->GetOrientation()+side*1.9f;
@@ -2167,7 +2174,16 @@ TankPostRecord TankPostRecordOf(Player* bot)
 }
 }
 
+static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight);
+// The post task once per bot per tick: the owner's claim, the trigger and the action share one grid search.
 BossTankPost FindBossTankPost(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
+{
+    if (!ai || !bot) return FindBossTankPostRead(ai,bot,fight);
+    static thread_local TickMemo<BossTankPost> memo;
+    return memo.Get(ai,bot,ai->UpdateTick(),[&]{ return FindBossTankPostRead(ai,bot,fight); });
+}
+
+static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
 {
     BossTankPost task;
     if (!ai || !bot || !sPlayerbotAIConfig.dungeonRunTankPost || !bot->IsAlive() ||
@@ -2307,14 +2323,7 @@ TankPostHealDuty FindTankPostHealDuty(PlayerbotAI* ai,Player* bot)
 // the mover's state, not its "needs to walk" test (see the policy header).
 namespace
 {
-struct OwnerCache
-{
-    PlayerbotAI* ai=nullptr;
-    Player* bot=nullptr;
-    uint32 tick=0;
-    BossMover owner=BossMover::None;
-};
-thread_local OwnerCache ownerCache;
+thread_local TickMemo<BossMover> ownerMemo;
 
 bool OwnershipOn()
 {
@@ -2390,14 +2399,18 @@ BossMoverClaims ReadBossMoverClaims(PlayerbotAI* ai,Player* bot)
 BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)
 {
     if (!ai || !bot || !OwnershipOn() || !Ready(ai,bot)) return BossMover::None;
-    uint32 const tick=ai->UpdateTick();
-    if (ownerCache.ai==ai && ownerCache.bot==bot && ownerCache.tick==tick) return ownerCache.owner;
-    BossMover const owner=BossMovementOwner(ReadBossMoverClaims(ai,bot));
-    ownerCache.ai=ai;
-    ownerCache.bot=bot;
-    ownerCache.tick=tick;
-    ownerCache.owner=owner;
-    return owner;
+    return ownerMemo.Get(ai,bot,ai->UpdateTick(),[&]{ return BossMovementOwner(ReadBossMoverClaims(ai,bot)); });
+}
+
+bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
+{
+    if (!ai || !bot || !OwnershipOn()) return false;
+    BossMover const owner=BossMovementOwnerOf(ai,bot);
+    if (owner==BossMover::None) return false;
+    bool targetIsKillPick=false;
+    if (owner==BossMover::KillPickReach && target)
+        targetIsKillPick=FindBossKillFirst(ai,bot,ScanBossTactics(ai,bot))==target;
+    return CasterReachHeld(owner,targetIsKillPick);
 }
 
 bool BossSeatVetoesReach(PlayerbotAI* ai,Player* bot)

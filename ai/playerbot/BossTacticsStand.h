@@ -11,6 +11,7 @@
 
 class PlayerbotAI;
 class Player;
+class Unit;
 
 namespace ai
 {
@@ -31,4 +32,8 @@ namespace ai
     // Whether this bot's seat stops the caster reach: the seat is valid and, with the movement owner rule on
     // (BossMovementOwnerPolicy.h), the kill-pick reach does not own the bot. Rule off: the seat alone, as before.
     bool BossSeatVetoesReach(PlayerbotAI* ai, Player* bot);
+
+    // With the movement owner rule on, whether the owner keeps the caster reach from moving the bot (or stopping its
+    // spline) toward `target` this tick. Rule off: false, the reach runs as before.
+    bool BossOwnerHoldsCasterReach(PlayerbotAI* ai, Player* bot, Unit* target);
 }

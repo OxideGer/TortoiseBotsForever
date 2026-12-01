@@ -186,10 +186,52 @@ void ARefusedKillPickReleasesTheSeat()
     c.killPickReach = KillPickReachClaims(true, true && !refused, 45.0f, 30.0f);
     CHECK(BossMovementOwner(c) == BossMover::Stand);
 }
+// #727 review (high): the caster reach asks the owner before it moves or stops a spline, with its own target.
+void TheCasterReachAsksTheOwnerFirst()
+{
+    // Owners that keep the bot: the reach never moves it, whatever the target.
+    for (BossMover m : { BossMover::Survival, BossMover::TankPost, BossMover::DutyHealer, BossMover::Gather,
+                         BossMover::Stand })
+    {
+        CHECK(CasterReachHeld(m, false));
+        CHECK(CasterReachHeld(m, true));
+    }
+    // The kill-pick owner: only the walk to its own pick (a reach prerequisite for another unit waits).
+    CHECK(!CasterReachHeld(BossMover::KillPickReach, true));
+    CHECK(CasterReachHeld(BossMover::KillPickReach, false));
+    // Nobody owns the bot (rule off, or no claim), or the spread does: the reach is free, as before.
+    CHECK(!CasterReachHeld(BossMover::None, false));
+    CHECK(!CasterReachHeld(BossMover::None, true));
+    CHECK(!CasterReachHeld(BossMover::Spread, false));
+    // Survival pre-empts a reach already scheduled: the escape spline is not stopped by it.
+    BossMoverClaims c;
+    c.survival = true;
+    c.killPickReach = true;
+    CHECK(CasterReachHeld(BossMovementOwner(c), true));
+}
+
+// #727 review (medium): one read per bot per tick; the claim, the trigger and the action share it.
+void OneReadPerBotPerTick()
+{
+    TickMemo<int> memo;
+    int reads = 0;
+    int const aiA = 0, aiB = 0, botA = 0, botB = 0;
+    auto read = [&] { return ++reads; };
+    CHECK(memo.Get(&aiA, &botA, 7, read) == 1);   // claim
+    CHECK(memo.Get(&aiA, &botA, 7, read) == 1);   // trigger: same tick, no new read
+    CHECK(memo.Get(&aiA, &botA, 7, read) == 1);   // action
+    CHECK(reads == 1);
+    CHECK(memo.Get(&aiA, &botA, 8, read) == 2);   // next tick reads again
+    CHECK(memo.Get(&aiB, &botB, 8, read) == 3);   // another bot reads its own
+    CHECK(memo.Get(&aiA, &botA, 8, read) == 4);   // and back: one slot, so the first bot reads again
+    CHECK(reads == 4);
+}
 } // namespace
 
 int main()
 {
+    TheCasterReachAsksTheOwnerFirst();
+    OneReadPerBotPerTick();
     AFailedStepBehindReleasesTheSeat();
     ARefusedKillPickReleasesTheSeat();
     TheHoldFollowsTheOwner();

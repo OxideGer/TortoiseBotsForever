@@ -966,6 +966,22 @@ namespace ai
     public:
         ReachSpellAction(PlayerbotAI* ai) : ReachTargetAction(ai, "reach spell", ai->GetRange("spell")) {}
 
+        // The boss movement owner is asked before anything moves (BossMovementOwnerPolicy.h CasterReachHeld): the
+        // base Execute can stop the current spline, step off a ledge or walk to a friend before MoveIntoRange.
+        bool isUseful() override
+        {
+            if (BossOwnerHoldsCasterReach(ai, bot, GetTarget()))
+                return false;
+            return ReachTargetAction::isUseful();
+        }
+
+        bool Execute(Event& event) override
+        {
+            if (BossOwnerHoldsCasterReach(ai, bot, GetTarget()))
+                return false;
+            return ReachTargetAction::Execute(event);
+        }
+
         // A stand set that seats this bot (ai_boss_stand) wins over the walk into range: the bot is on its way to
         // its seat (the stand action, a higher row) or standing on it, and a walk back to the target would undo the
         // seat. The reach does nothing until the row stops applying, unless the kill-pick reach owns the bot (its

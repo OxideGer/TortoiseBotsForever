@@ -110,6 +110,55 @@ namespace ai
         return inFront && !stepRecentlyFailed;
     }
 
+    // The caster reach (ReachSpellAction) with the rule on, asked before it moves or stops a spline at all (#727 review:
+    // its early branches stop the current spline, step off a ledge or walk to a friend before MoveIntoRange):
+    // survival, the post tank, the post healer, the gatherer and the seated bot are not moved by it; the kill-pick
+    // owner is moved only toward its pick; nobody owning the bot, or the spread owning it, leaves the reach free.
+    inline bool CasterReachHeld(BossMover owner, bool targetIsKillPick)
+    {
+        switch (owner)
+        {
+            case BossMover::None:
+            case BossMover::Spread:
+                return false;
+            case BossMover::KillPickReach:
+                return !targetIsKillPick;
+            case BossMover::Survival:
+            case BossMover::TankPost:
+            case BossMover::DutyHealer:
+            case BossMover::Gather:
+            case BossMover::Stand:
+                return true;
+        }
+        return false;
+    }
+
+    // One read per bot per AI tick: the owner, and the post task whose grid search the claim, the trigger and the action
+    // would each pay (#727 review). A new bot or a new tick reads again.
+    template <class T>
+    struct TickMemo
+    {
+        void const* ai = nullptr;
+        void const* bot = nullptr;
+        std::uint32_t tick = 0;
+        bool has = false;
+        T value{};
+
+        template <class Read>
+        T const& Get(void const* forAi, void const* forBot, std::uint32_t forTick, Read&& read)
+        {
+            if (!has || forAi != ai || forBot != bot || forTick != tick)
+            {
+                value = read();
+                ai = forAi;
+                bot = forBot;
+                tick = forTick;
+                has = true;
+            }
+            return value;
+        }
+    };
+
     // The seat stops the generic caster reach (ReachSpellAction) unless the kill-pick reach owns the bot.
     inline bool SeatVetoesReach(bool seatValid, BossMover owner)
     {

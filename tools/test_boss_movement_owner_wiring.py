@@ -134,9 +134,42 @@ class BossMovementOwnerWiring(unittest.TestCase):
 
     def test_owner_is_read_once_per_tick(self):
         owner = body(SLICE, "BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)\n{")
-        self.assertIn("ownerCache.tick==tick", owner)
-        self.assertIn("ai->UpdateTick()", owner)
-        self.assertRegex(SLICE, r"thread_local OwnerCache ownerCache;")
+        self.assertIn("ownerMemo.Get(ai,bot,ai->UpdateTick(),", owner)
+        self.assertRegex(SLICE, r"thread_local TickMemo<BossMover> ownerMemo;")
+
+    def test_the_post_grid_search_runs_once_per_tick(self):
+        # #727 review: the claim, the trigger and the action each called the 200 yd grid search.
+        post = body(SLICE, "BossTankPost FindBossTankPost(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)\n{")
+        self.assertIn("static thread_local TickMemo<BossTankPost> memo;", post)
+        self.assertIn("memo.Get(ai,bot,ai->UpdateTick(),[&]{ return FindBossTankPostRead(ai,bot,fight); })", post)
+        read = body(SLICE, "static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)\n{")
+        self.assertIn("Cell::VisitGridObjects(bot,searcher,kTankPostSearchYd);", read)
+        self.assertEqual(SLICE.count("FindBossTankPostRead(ai,bot,fight)"), 2)  # the memo and the null guard only
+
+    def test_the_caster_reach_asks_before_moving(self):
+        # #727 review (high): the base Execute stops the spline, steps off a ledge or walks to a friend before
+        # MoveIntoRange, so the owner is asked in isUseful and Execute, with the reach's own target.
+        spell = REACH[REACH.index("class ReachSpellAction"):]
+        spell = spell[:spell.index("\n    };\n")]
+        useful = spell[spell.index("bool isUseful() override"):spell.index("bool Execute(Event& event) override")]
+        execute = spell[spell.index("bool Execute(Event& event) override"):spell.index("bool MoveIntoRange(")]
+        self.assertLess(useful.index("BossOwnerHoldsCasterReach(ai, bot, GetTarget())"), useful.index("ReachTargetAction::isUseful()"))
+        self.assertLess(execute.index("BossOwnerHoldsCasterReach(ai, bot, GetTarget())"), execute.index("ReachTargetAction::Execute(event)"))
+        hold = body(SLICE, "bool BossOwnerHoldsCasterReach(")
+        self.assertIn("if (!ai || !bot || !OwnershipOn()) return false;", hold)  # keys off: the reach as before
+        self.assertIn("FindBossKillFirst(ai,bot,ScanBossTactics(ai,bot))==target", hold)
+        self.assertIn("return CasterReachHeld(owner,targetIsKillPick);", hold)
+        self.assertIn("bool BossOwnerHoldsCasterReach(PlayerbotAI* ai, Player* bot, Unit* target);", STAND_H)
+
+    def test_a_busy_step_behind_is_not_a_refused_flank(self):
+        # #727 review: a cast or a running spline made both flanks "fail" and parked the frontal claim.
+        step = body(SLICE, "bool BossTacticsStepBehindAction::Execute(")
+        busy = "if (CheckedMove(ai).Busy()) return false;"
+        self.assertIn(busy, step)
+        self.assertLess(step.index(busy), step.index("for (float side:{1.f,-1.f})"))
+        self.assertLess(step.index(busy), step.index('GetValue<time_t>("manual time",kFrontStepFailedPark)'))
+        run = SLICE[SLICE.index("    bool Run(float x,float y,float z,Unit* facing=nullptr)"):]
+        self.assertIn("if (Busy()) return false;", run[:run.index("\n    }\n")])
 
     def test_no_claim_reader_calls_back_into_the_owner(self):
         # The owner reads the finders; no finder may ask the owner, or the read would recurse.
