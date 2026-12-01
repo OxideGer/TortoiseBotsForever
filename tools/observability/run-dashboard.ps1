@@ -75,8 +75,22 @@ if ((-not (Test-Path $Bin)) -or ($HaveTag -ne $WantTag)) {
     exit 0
   } catch { }
   Write-Host "downloading tortoise-observability $WantTag ..."
-  $url = "https://github.com/${Repo}/releases/download/${WantTag}/tortoise-observability-windows-amd64.exe"
-  Invoke-WebRequest $url -OutFile "$Bin.new" -UseBasicParsing
+  $base = "https://github.com/${Repo}/releases/download/${WantTag}"
+  Invoke-WebRequest "$base/tortoise-observability-windows-amd64.exe" -OutFile "$Bin.new" -UseBasicParsing
+  try {
+    Invoke-WebRequest "$base/tortoise-observability-sha256.txt" -OutFile "$Bin.sha256" -UseBasicParsing
+  } catch {
+    Remove-Item "$Bin.new", "$Bin.sha256" -Force -ErrorAction SilentlyContinue
+    throw "no checksum published for $WantTag: refusing to install"
+  }
+  $line = Get-Content "$Bin.sha256" | Where-Object { $_ -match 'tortoise-observability-windows-amd64\.exe$' } | Select-Object -First 1
+  $want = if ($line) { ($line -split '\s+')[0].ToLower() } else { "" }
+  $have = (Get-FileHash "$Bin.new" -Algorithm SHA256).Hash.ToLower()
+  if (-not $want -or $want -ne $have) {
+    Remove-Item "$Bin.new", "$Bin.sha256" -Force -ErrorAction SilentlyContinue
+    throw "checksum mismatch for $WantTag: refusing to install"
+  }
+  Remove-Item "$Bin.sha256" -Force
   Move-Item "$Bin.new" $Bin -Force
   Set-Content "$Bin.tag" $WantTag -NoNewline
 } else {

@@ -88,6 +88,69 @@ func getEnvInt(key string, fallback int) int {
 	return fallback
 }
 
+// defaultIconCacheDir is per-user, not a shared temporary path: the icon cache is writable state, so every account on the
+// host must not be able to see or replace it.
+func defaultIconCacheDir() string {
+	if dir, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(dir, "tortoise-observability", "icons")
+	}
+	return filepath.Join(os.TempDir(), "tortoise-observability", "icons")
+}
+
+// iconCacheDir returns the directory the icon cache lives in, created 0700, or "" when it is unusable. A symlink at that
+// path is refused rather than followed.
+func iconCacheDir() string {
+	dir := getEnv("ICON_CACHE_DIR", "")
+	if dir == "" {
+		dir = defaultIconCacheDir()
+	}
+	info, err := os.Lstat(dir)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return ""
+		}
+		return dir
+	}
+	if !os.IsNotExist(err) || os.MkdirAll(dir, 0700) != nil {
+		return ""
+	}
+	return dir
+}
+
+// iconFileIsRegular reports whether the cache entry is a regular file, never a symlink.
+func iconFileIsRegular(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// writeIconFile publishes one icon through a temporary file and a rename, so a reader never sees a half-written icon. An
+// existing path that is not a regular file is refused, so a symlink in the cache never receives the bytes.
+func writeIconFile(dir, name string, data []byte) bool {
+	target := filepath.Join(dir, name+".jpg")
+	if info, err := os.Lstat(target); err == nil && !info.Mode().IsRegular() {
+		return false
+	}
+	tmp, err := os.CreateTemp(dir, ".icon-*.tmp")
+	if err != nil {
+		return false
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return false
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return false
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Remove(tmpName)
+		return false
+	}
+	return true
+}
+
 func main() {
 	httpPort := flag.Int("http-port", getEnvInt("HTTP_PORT", 8095), "HTTP server port")
 	// The worldserver's auto-start picks a free port that is none of its own (world, RA, SOAP, status) and passes it with
@@ -149,7 +212,7 @@ func main() {
 	// by default (the only writable persistent path the deployment gives the
 	// daemon) and is rewritten once a minute.
 	activityStateFile := flag.String("activity-state-file",
-		getEnv("ACTIVITY_STATE_FILE", filepath.Join(getEnv("ICON_CACHE_DIR", filepath.Join(os.TempDir(), "tortoise_icons")), "activity-state.json")),
+		getEnv("ACTIVITY_STATE_FILE", filepath.Join(getEnv("ICON_CACHE_DIR", defaultIconCacheDir()), "activity-state.json")),
 		"Where to persist the per-bot activity counters across dashboard restarts (empty disables)")
 	// The fight history sits next to the activity state file by default (the same writable mount); an empty path turns it off.
 	// The default is filled after Parse: it depends on this run's -activity-state-file, which the flag package cannot see while
@@ -615,8 +678,7 @@ func main() {
 	}
 
 	// On-demand icon cache: serves local cached icons, or downloads once from CDN into disk cache
-	iconCacheDir := getEnv("ICON_CACHE_DIR", filepath.Join(os.TempDir(), "tortoise_icons"))
-	_ = os.MkdirAll(iconCacheDir, 0755)
+	iconCache := iconCacheDir()
 
 	mux.HandleFunc("/static/icons/", func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/static/icons/")
@@ -626,20 +688,26 @@ func main() {
 			return
 		}
 		rawName := strings.TrimSuffix(name, filepath.Ext(name))
-		targetFile := filepath.Join(iconCacheDir, rawName+".jpg")
-		if _, err := os.Stat(targetFile); os.IsNotExist(err) {
-			client := &http.Client{Timeout: 8 * time.Second}
-			cdnURL := fmt.Sprintf("https://wow.zamimg.com/images/wow/icons/medium/%s.jpg", strings.ToLower(rawName))
-			resp, err := client.Get(cdnURL)
-			if err == nil && resp.StatusCode == http.StatusOK {
-				defer resp.Body.Close()
-				data, err := io.ReadAll(resp.Body)
-				if err == nil && len(data) > 0 {
-					_ = os.WriteFile(targetFile, data, 0644)
+		targetFile := filepath.Join(iconCache, rawName+".jpg")
+		hasIcon := false
+		if iconCache != "" {
+			info, statErr := os.Lstat(targetFile)
+			hasIcon = statErr == nil && info.Mode().IsRegular()
+			if !hasIcon && os.IsNotExist(statErr) {
+				client := &http.Client{Timeout: 8 * time.Second}
+				cdnURL := fmt.Sprintf("https://wow.zamimg.com/images/wow/icons/medium/%s.jpg", strings.ToLower(rawName))
+				resp, err := client.Get(cdnURL)
+				if err == nil && resp.StatusCode == http.StatusOK {
+					defer resp.Body.Close()
+					data, err := io.ReadAll(resp.Body)
+					if err == nil && len(data) > 0 {
+						_ = writeIconFile(iconCache, rawName, data)
+						hasIcon = iconFileIsRegular(targetFile)
+					}
 				}
 			}
 		}
-		if _, err := os.Stat(targetFile); err == nil {
+		if hasIcon {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			http.ServeFile(w, r, targetFile)
 			return
