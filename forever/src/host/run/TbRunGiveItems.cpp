@@ -137,6 +137,11 @@ bool OnRoster(RunRec const& rec, ObjectGuid guid)
 // The instance and its ledger row go in ONE committed transaction: DestroyItem only marks the item ITEM_REMOVED for the
 // next inventory save, so a crash before that save could load a still-persisted item back with no ledger row left to
 // find it. Deleting the instance rows here makes the removal durable before the ledger row goes with it.
+//
+// The commit runs on the asynchronous path: the core prepares the item deletes for the async connection only
+// (CHAR_DEL_ITEM_INSTANCE and CHAR_DEL_CHAR_INVENTORY_BY_ITEM are CONNECTION_ASYNC), and a direct commit executes the
+// transaction on the synchronous one, where those statements do not exist (Execute asserts on m_mStmt). Both
+// statements and the ledger delete are queued as one transaction, so the database still has both or neither.
 void DropGivenItem(uint32 itemGuidLow)
 {
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
@@ -147,7 +152,7 @@ void DropGivenItem(uint32 itemGuidLow)
         std::string const sql = "DELETE FROM `ai_run_given_item` WHERE `item_guid` = " + std::to_string(itemGuidLow);
         trans->Append(sql.c_str());
     }
-    CharacterDatabase.DirectCommitTransaction(trans);
+    CharacterDatabase.CommitTransaction(trans);
     RunGivenItems::Erase(itemGuidLow);
 }
 
