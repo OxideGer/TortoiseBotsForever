@@ -60,7 +60,7 @@ ai::RescueScope ScopeFor(Player* bot)
     scope.headlessSession = bot->GetSession() && bot->GetSession()->IsBot();
     scope.inWorld = bot->IsInWorld();
     scope.beingTeleported = bot->IsBeingTeleported();
-    scope.battleground = bot->InBattleGround();
+    scope.battleground = bot->InBattleground();
     scope.groupedWithPlayer = GroupHasRealPlayer(bot);
     scope.autonomous = sRandomBotFacade.IsFreeBot(bot) ||
         AltBotService::Instance().IsAutonomous(bot->GetGUID());
