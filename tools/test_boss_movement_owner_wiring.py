@@ -202,7 +202,9 @@ class BossMovementOwnerWiring(unittest.TestCase):
         hold = body(SLICE, "bool BossOwnerHoldsMeleeReach(")
         self.assertIn("if (!ai || !bot || !OwnershipOn()) return false;", hold)
         self.assertIn("return MeleeReachHeld(owner,targetIsKillPick);", hold)
-        self.assertIn("if (owner == BossMover::TankPost)\n            return false;", POLICY)
+        # The post tank and the seated bot keep the melee reach (#727 extra review of 664ed4c74: a melee seat is not a
+        # melee spot; behaviour in tools/test_boss_movement_owner.cpp ASeatedMeleeStillClosesIn).
+        self.assertIn("if (owner == BossMover::TankPost || owner == BossMover::Stand)\n            return false;", POLICY)
 
     def test_every_direct_reach_call_lands_on_a_guarded_reach(self):
         # The engine's multipliers do not run for DoSpecificAction; every direct call into a reach must be one whose
