@@ -52,6 +52,7 @@
 #include "playerbot/policy/ah/AhBuyPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/GuildOrderBankPolicy.h"
 #include "runtime/GuildOrderBringPolicy.h"
 #include "runtime/GuildOrderContract.h"
 #include "runtime/GuildOrderDeliveryPolicy.h"
@@ -570,7 +571,9 @@ public:
     bool CanCraft(uint32_t botGuidLow, uint32_t itemId) const override
     {
         Player* bot = FindOnlineBot(botGuidLow);
-        return bot && tbhost::prof::FindCraftSpellForItem(bot, itemId) != 0;
+        // The recipe, not a cast that could start: a missing reagent is what
+        // the craft leg sources.
+        return bot && tbhost::prof::FindCraftRecipeForItem(bot, itemId) != 0;
     }
 
     bool StepGatherOrCraft(uint32_t botGuidLow, uint32_t itemId, uint32_t /*wantCount*/, std::string& outReason,
@@ -604,7 +607,9 @@ public:
         }
 
         uint32_t const beforeCount = BagItemCount(bot, itemId);
-        if (uint32_t const spellId = tbhost::prof::FindCraftSpellForItem(bot, itemId))
+        // The recipe, not a cast that could start: a missing reagent is what
+        // this leg exists to source.
+        if (uint32_t const spellId = tbhost::prof::FindCraftRecipeForItem(bot, itemId))
         {
             auto hasAllReagents = [&](uint32_t checkSpellId) -> bool
             {
@@ -624,6 +629,15 @@ public:
 
             if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
             {
+                std::optional<OrderRecord> const order = FindOrder(botGuidLow);
+                bool bankLane = false;
+                if (order && order->guildId && sPlayerbotAIConfig.guildOrderBankWithdraw &&
+                    tbhost::guild::GetGuildId(bot) == order->guildId)
+                {
+                    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+                    bankLane = !TortoiseBots::GuildOrders::BankLaneBlocked(
+                        order->needBankDenied, nowMs, order->bankEmptyMs);
+                }
                 std::vector<tbhost::craft_order::ReagentRequirement> reqs;
                 tbhost::craft_order::CraftAhBudget const ahBudget =
                     tbhost::craft_order::ResolveCraftAhBudget(hasGoldCap, remainingCopper);
@@ -651,12 +665,32 @@ public:
                         r.canCraftSub = (subSpell != 0 && hasAllReagents(subSpell));
                         r.canGather = tbhost::prof::HasGatherableNodeInSight(bot, 150.0f, rId);
                         r.canBuyAh = ahBudget.canBuy && AuctionBuy().CanBuyOnAuction(botGuidLow, rId, ahBudget.maxCopper);
+                        r.canBank = bankLane && order &&
+                            tbhost::guild::BankItemCount(order->guildId, rId) > 0;
                     }
                     reqs.push_back(r);
                 }
 
-                tbhost::craft_order::CraftReagentDecision const rdec =
+                tbhost::craft_order::CraftReagentDecision rdec =
                     tbhost::craft_order::DecideCraftReagentStep(reqs);
+                if (rdec.action == tbhost::craft_order::CraftReagentAction::WithdrawBank && order)
+                {
+                    // The bank leg is tried first; a refusal (or no banker in
+                    // reach) hands the tick back to the normal legs below.
+                    bool walking = false;
+                    bool const banked = TryWithdrawFromBank(bot, botGuidLow, *order, rdec.reagentItemId,
+                        rdec.missingCount, outReason, walking);
+                    if (walking)
+                        return false;
+                    if (banked)
+                    {
+                        ReleaseAuctionGold(botGuidLow);
+                        return true;
+                    }
+                    for (tbhost::craft_order::ReagentRequirement& r : reqs)
+                        r.canBank = false;
+                    rdec = tbhost::craft_order::DecideCraftReagentStep(reqs);
+                }
                 if (rdec.action == tbhost::craft_order::CraftReagentAction::CraftSub)
                 {
                     ReleaseAuctionGold(botGuidLow);
@@ -752,6 +786,103 @@ public:
     }
 
 private:
+    // Take the missing reagent from the guild bank. A banker within reach is
+    // walked to (outWalking) and a refused tab keeps the bank lane off this
+    // order for the retry window; both answers leave the normal legs to run
+    // once the helper returns false. True with outReason "bank-withdraw" when
+    // stock reached the bags.
+    bool TryWithdrawFromBank(Player* bot, uint32_t botGuidLow, OrderRecord const& order, uint32_t itemId,
+        uint32_t want, std::string& outReason, bool& outWalking)
+    {
+        outWalking = false;
+        if (!want || !order.guildId || tbhost::guild::GetGuildId(bot) != order.guildId)
+            return false;
+        GameObject* banker = tbhost::guild::FindGuildBanker(bot, kW2MaxVisitDistYd);
+        if (!banker)
+        {
+            outReason = "no-banker"; // the normal legs run here
+            return false;
+        }
+        if (!bot->GetGameObjectIfCanInteractWith(banker->GetGUID(), GAMEOBJECT_TYPE_GUILD_BANK))
+        {
+            bot->GetMotionMaster()->MovePoint(0, banker->GetPositionX(), banker->GetPositionY(), banker->GetPositionZ());
+            outReason = "walking";
+            outWalking = true;
+            return false;
+        }
+
+        std::vector<tbhost::guild::BankItemStack> const stacks = tbhost::guild::BankItemStacks(order.guildId, itemId);
+        if (stacks.empty())
+        {
+            // The cached count outlived the stack: an empty look is not a
+            // rank refusal, so the lane stays open and the normal legs run.
+            outReason = "bank-empty";
+            return false;
+        }
+
+        uint32_t moved = 0;
+        uint32_t remaining = want;
+        bool refused = false;
+        for (tbhost::guild::BankItemStack const& stack : stacks)
+        {
+            if (!remaining)
+                break;
+            uint32_t const take = std::min(stack.count, remaining);
+            std::string failReason;
+            uint32_t const got = tbhost::guild::WithdrawItem(bot, banker->GetGUID(), stack.tabId, stack.slotId,
+                itemId, take, &failReason);
+            if (!got)
+            {
+                if (failReason == "bags-full")
+                {
+                    outReason = failReason;
+                    break;
+                }
+                // This tab refused (rank right or daily slot budget). Another
+                // stack may sit in a tab the rank can use, so try it before
+                // the lane is called refused.
+                refused = true;
+                continue;
+            }
+            moved += got;
+            remaining = got >= remaining ? 0 : remaining - got;
+        }
+
+        if (!moved)
+        {
+            if (!refused)
+                return false;
+            // One refusal keeps the bank lane off the order for the retry
+            // window: one probe per ten minutes, never one per tick.
+            uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+            if (std::optional<OrderRecord> row = FindOrder(botGuidLow))
+            {
+                row->needBankDenied = true;
+                row->bankEmptyItemId = itemId;
+                row->bankEmptyMs = nowMs;
+                GiveOrder(*row);
+            }
+            outReason = "bank-denied";
+            TC_LOG_INFO("tortoisebots", "[W9] bank-denied bot={} guild={} item={}: the tabs refused the withdraw; the normal legs run",
+                bot->GetName(), order.guildId, itemId);
+            return false;
+        }
+        // Stock reached the bags: a stale denial must not keep the rest of the
+        // order off a lane that now works.
+        if (order.needBankDenied || order.bankEmptyItemId)
+        {
+            if (std::optional<OrderRecord> row = FindOrder(botGuidLow))
+            {
+                row->needBankDenied = false;
+                row->bankEmptyItemId = 0;
+                row->bankEmptyMs = 0;
+                GiveOrder(*row);
+            }
+        }
+        outReason = "bank-withdraw";
+        return true;
+    }
+
     // The farm leg's whole supply: the mailbox, a fishing spot or a node in
     // sight. A farm order never crafts, never buys and never delegates.
     bool StepFarmItem(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& outReason)
@@ -1254,6 +1385,7 @@ public:
         if (!deliveryItem)
             return false;
 
+        bool bankRefused = false;
         if (guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId)
         if (GameObject* banker = FindNearestGameObjectByType(bot, GAMEOBJECT_TYPE_GUILD_BANK, kW2MaxVisitDistYd))
         {
@@ -1274,6 +1406,8 @@ public:
                     outReason = "bank";
                     return true;
                 }
+                if (failReason == "bank-refused")
+                    bankRefused = true;
             }
         }
 
@@ -1319,7 +1453,9 @@ public:
             outReason = "mail-refused";
             return false;
         }
-        outReason = "mailed";
+        // Keep one reason on the row when the bank refused and the mail took
+        // the stock; a plain mailbox delivery stays `mailed`.
+        outReason = bankRefused ? "mailed-bank-denied" : "mailed";
         return true;
     }
 };
@@ -2335,8 +2471,9 @@ void TickBotOrder(Player* bot)
                 rec.reportedHave = rec.delivered + inBagsAfter;
                 if (rec.delivered >= rec.amount)
                 {
-                    rec.state = (reason == "mailed") ? OrderState::Mailed : OrderState::Done;
-                    rec.reason = OrderReason::None;
+                    bool const mailed = reason == "mailed" || reason == "mailed-bank-denied";
+                    rec.state = mailed ? OrderState::Mailed : OrderState::Done;
+                    rec.reason = reason == "mailed-bank-denied" ? OrderReason::BankDenied : OrderReason::None;
                     SetOrderWorking(botGuidLow, false);
                 }
                 else if (DeliveryLostItsStock(rec.state, rec.reason, rec.delivered, rec.amount, inBagsAfter))
@@ -2862,7 +2999,7 @@ bool HandleCraftOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
             return Fail(handler, words, "craftorder", "bad-item", words.w[2]);
         if (!amount)
             return Fail(handler, words, "craftorder", "bad-amount", words.w[3]);
-        if (!tbhost::prof::FindCraftSpellForItem(bot, itemId))
+        if (!tbhost::prof::FindCraftRecipeForItem(bot, itemId))
             return Fail(handler, words, "craftorder", "no-recipe", words.w[2]);
         if (!tbhost::guild_orders::IsOrderStoreAvailable())
             return Fail(handler, words, "craftorder", "store-unavailable", "tortoise_bots_guild_order missing");

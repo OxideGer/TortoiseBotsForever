@@ -101,10 +101,6 @@ jobs:
         id: generate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          OPENCODE_ENDPOINT: ${{ vars.OPENCODE_ENDPOINT || secrets.OPENCODE_ENDPOINT }}
-          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || secrets.OPENCODE_MODEL }}
-          OPENCODE_REASONING_EFFORT: ${{ vars.OPENCODE_REASONING_EFFORT || secrets.OPENCODE_REASONING_EFFORT }}
         run: |
           python3 tools/generate_changelog.py \
             --write \
@@ -148,6 +144,25 @@ jobs:
               --target main \
               --latest
           fi
+
+      - name: Checkout shared scripts
+        uses: actions/checkout@v4
+        with:
+          repository: TortoiseBots/gh-workflows
+          ref: main
+          path: .gh-workflows
+
+      - name: Post the release to Discord
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TAG: ${{ steps.version.outputs.release_tag }}
+        run: |
+          gh release view "$TAG" --json body --jq .body > /tmp/discord_notes.md
+          python3 .gh-workflows/scripts/discord_post.py --name TortoiseBotsForever --repo "${{ github.repository }}" \
+            --tag "$TAG" --notes /tmp/discord_notes.md \
+            --thread-id "${{ vars.DISCORD_RELEASES_THREAD_ID }}" \
+            --changelog-thread-id "${{ vars.DISCORD_CHANGELOG_THREAD_ID }}"
 
       - name: Set up Go
         uses: actions/setup-go@v5
