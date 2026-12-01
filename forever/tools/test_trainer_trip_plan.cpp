@@ -182,6 +182,8 @@ void TestDiscountAndSpellStateChanges()
     CHECK(T::RankFitsPurse(T::TrainerTripPrice(1000, .8f), 800));
     CHECK(!T::RankFitsPurse(T::TrainerTripPrice(1000, 1.0f), 800));
     CHECK(T::TrainerTripPrice(101, .95f) == 95);
+    CHECK(T::TrainerTripPrice(1000, .95f) == 950);       // the core's float product, not double's 949
+    CHECK(!T::RankFitsPurse(T::TrainerTripPrice(1000, .95f), 949));
     CHECK(!T::RankFitsPurse(T::TrainerTripPrice(1000, .8f), 799));
     // The map still has both IDs: removed/disabled entries change HasSpell, not its size.
     std::vector<uint32_t> relevant = {100, 200};

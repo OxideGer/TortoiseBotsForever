@@ -74,11 +74,16 @@ inline std::vector<uint32_t> TrainerSpellKnowledge(std::vector<uint32_t> const& 
     return known;
 }
 
-// Same rounding as TrainerRankDueAndAffordable (TownErrandPolicy.h): floor in double.
+// What the core charges (Trainer::TeachSpell, TrainerSpellPrice): floor of the float product. 1000 x 0.95f is 950
+// here, 949 in double; the trip must never think a rank is cheaper than the charge.
 inline uint32_t TrainerTripPrice(uint32_t listPrice, float discount)
 {
-    return uint32_t(std::floor(double(listPrice) * double(discount)));
+    return uint32_t(std::floor(float(listPrice) * discount));
 }
+
+// The need probe runs the chooser's full point gate (route A* on a cold cache) on at most this many active trainers,
+// nearest partition first, so one bot never walks the whole search window on the world thread.
+constexpr int kTrainerProbeGateBudget = 4;
 
 // The cached list is rebuilt only when there is none yet or the key moved.
 inline bool TrainerStateStale(bool cached, TrainerStateKey const& had, TrainerStateKey const& now)

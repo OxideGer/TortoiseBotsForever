@@ -339,13 +339,17 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
         ai::PlayerTravelInfo const info(bot);
         ai::PartitionedTravelList const found = ClassTrainerSearch(ai::WorldPosition(bot), info,
             std::vector<int32>(entries.begin(), entries.end()), window);
+        int gated = 0;
         for (auto const& [partition, points] : found)
             for (ai::TravelPoint const& point : points)
             {
                 ai::TravelDestination* trainer = std::get<0>(point);
                 ai::WorldPosition* position = std::get<1>(point);
-                if (trainer && trainer->IsActive(bot, info) &&
-                    !ClassTrainerPointRejection(ai, bot, trainer, position))
+                if (!trainer || !trainer->IsActive(bot, info))
+                    continue;
+                if (gated++ >= kTrainerProbeGateBudget)
+                    return false;
+                if (!ClassTrainerPointRejection(ai, bot, trainer, position))
                     return true;
             }
         return false;
