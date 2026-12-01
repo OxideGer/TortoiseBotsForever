@@ -4,7 +4,8 @@
 
 namespace ai
 {
-    // The `talk` whisper word: greets the requester's target NPC and lists (or picks) its gossip options.
+    // Handles both the `talk` whisper word (greet target NPC and list/pick gossip options) and the rpg gossip step
+    // (when triggered with a creature GUID packet, opens the menu through the core's hello path without selecting).
     class GossipHelloAction : public ChatCommandAction
     {
     public:
