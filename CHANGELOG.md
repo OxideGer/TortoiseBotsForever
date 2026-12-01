@@ -4,7 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
-- Every inn now has one hire NPC: the server removes the core's sellsword brokers from the spots our `<Mercenary Hire>` recruiters already stand on, so a player meets our recruiter and our prices, not two hire windows on one spot. The broker templates stay in the database; only their spawns are removed.
+- Every inn now has one hire NPC: the server removes the core's sellsword brokers from the spots our `<Mercenary Hire>` recruiters already stand on, so a player meets our recruiter and our prices, not two hire windows on one spot. The broker templates stay in the database; only their spawns are removed, and they are removed on an upgraded server too, where the core adds them after the servers' own cleanup already ran.
 - A bot that looks at a loot window after its contents were handed out can no longer crash the server: the bot's loot view is cleaned of freed windows before every read.
 - Stopping the server without its own countdown (a service stop or SIGTERM) no longer logs a pool bot back in while it shuts down.
 - Players can start, pause, resume, stop and read a dungeon run of the group they command, without a GameMaster: `.bot run start [plan]` leads the group's own tank through a loaded plan, `.bot run start [plan] lead=player` lets you lead and walk while the tank pulls, and `.bot run pause`, `resume`, `stop` and `status` drive or read it. A running run refuses `.bot cmd` orders until it is paused. The addon's `run` verb sends the same start, pause, resume and stop orders.

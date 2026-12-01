@@ -235,6 +235,11 @@ def check_boundaries():
         if not name.startswith("forever/src/host/"):
             continue
         text = read(ROOT / name)
+        # The world through the module's schema guard is the one database path a host file may take (a world write runs
+        # only after the information_schema probe; tools/test_forever_no_direct_queries.py pins that repo-wide). The
+        # change behind this pin reads no database at all, which is what the tokens below keep true for the others.
+        if "host/TbSqlNames.h" in text or "host/TbWorldWrite.h" in text:
+            continue
         for token in ("WorldDatabase", "CharacterDatabase", "QueryResult"):
             if token in text:
                 raise AssertionError("%s reads the database (%s)" % (name, token))

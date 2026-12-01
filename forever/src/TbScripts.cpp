@@ -70,6 +70,7 @@
 #endif
 #endif
 #include "host/gear/TbGearMode.h"
+#include "host/TbCoreHireBrokers.h"
 #include "host/TbSpellChains.h"
 #include "host/TbSpellHelpers.h"
 #include "AccountMgr.h"
@@ -403,6 +404,15 @@ public:
         TortoiseBots::DashRuns::LoadConfig();
         TortoiseBots::pool::LoadConfig();      // W0
         TortoiseBots::pool::PoolScheduler::LoadConfig();   // W0-B
+        // The core's hire brokers stand on our recruiters' spots (host/TbCoreHireBrokers.h). The database update ran
+        // before this hook, so the spawns go here, before the indexes below read the creature spawn store.
+        TortoiseBots::corecompat::HireBrokerCleanup const brokers = TortoiseBots::corecompat::RemoveCoreHireBrokers();
+        if (brokers.stored && brokers.submitted)
+            TC_LOG_INFO("tortoisebots", "TortoiseBots: removed {} core sellsword broker spawn(s) ({} off the loaded spawns) from the inns",
+                brokers.stored, brokers.loaded);
+        else if (brokers.loaded)
+            TC_LOG_WARN("tortoisebots", "TortoiseBots: {} core sellsword broker spawn(s) are off this run's loaded spawns, but the world table refused the delete; the next start tries again",
+                brokers.loaded);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         TortoiseBots::poolspawn::LoadConfig(); // the spawn kit key
 #endif

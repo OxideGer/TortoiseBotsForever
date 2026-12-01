@@ -6,7 +6,9 @@ that the module answers them:
 
   1 the core's world file 2026_10_31_20_world_forever_hire_brokers.sql spawns PlayerbotV2's sellsword brokers on the
     spots our <Mercenary Hire> recruiters already stand on. Our world migration deletes exactly those (guid, entry)
-    spawn rows and nothing else; the core's template rows stay, and the delete is a no-op on a 0.1.39.1 database;
+    spawn rows and nothing else, and the delete is a no-op on a 0.1.39.1 database, which records the file: the core
+    update comes later and the updater skips ours as unchanged, so the same pairs also go at world start
+    (host/TbCoreHireBrokers.h). The upgrade-order tests below stage both orders;
   2 0.1.40's Player::PruneDeadLootViews must run before every walk of GetAELootView. The 0.1.39.1 headers have no
     such member, so the call sits behind a compile-time check that has to stay dependent (tools/test_loot_view_compat.cpp
     builds and runs both shapes);
@@ -31,6 +33,10 @@ COMPAT_TEST = ROOT / "tools/test_loot_view_compat.cpp"
 LOOT_HELPERS = ROOT / "forever/src/host/TbLootHelpers.h"
 FISHING = ROOT / "forever/src/host/TbHostFishing.cpp"
 ALTBOTS = ROOT / "forever/src/host/TbHostAltBots.cpp"
+BROKER_START_PASS = ROOT / "forever/src/host/TbCoreHireBrokers.h"
+SCRIPTS = ROOT / "forever/src/TbScripts.cpp"
+# The core's own file, by the name the updater records: the world-start pass covers the upgrade its skip leaves behind.
+CORE_BROKERS_FILE_NAME = "2026_10_31_20_world_forever_hire_brokers.sql"
 
 # The (guid, entry) rows 2026_10_31_20_world_forever_hire_brokers.sql inserts: 30 sellsword captains, six veteran
 # recruiters, three black-market brokers (spawn guids 61100000-61100038).
@@ -125,6 +131,109 @@ class BrokerRowsMatchTheCoreFile(unittest.TestCase):
             self.skipTest("the core checkout has no %s" % core_file.name)
         inserted = [(int(g), int(e)) for g, e in re.findall(r"^\((\d{8}),(\d{7}),", read(core_file), re.MULTILINE)]
         self.assertEqual(inserted, CORE_BROKER_ROWS)
+
+
+def start_pass_pairs(text):
+    """The (spawn, entry) rows the module's world-start pass deletes, in its own table."""
+    return [(int(a), int(b)) for a, b in re.findall(r"\{\s*(\d{8}),\s*(\d{7})\s*\}", text)]
+
+
+def updater_pass(db, recorded, files):
+    """One world-database updater run: every available file by name, applied when its name is new or its text changed.
+
+    The module's directory is outside the fork's later-custom-file replay chain, so a file the database already holds
+    with the same text is skipped (UpdateFetcher.cpp), and that is the whole reason a migration that deleted nothing on
+    the old core never runs again on the new one.
+    """
+    for name in sorted(files):
+        text = files[name]
+        if recorded.get(name) == text:
+            continue
+        for statement in statements(text):
+            db.execute(statement)
+        recorded[name] = text
+
+
+def skeletons():
+    """A copy of the test databases' rows: the spawn table, our 55 recruiter spawns and the two spawns of the core's
+    guid range that are not broker rows."""
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE `creature` (`guid` INTEGER PRIMARY KEY, `id` INTEGER)")
+    for guid in sorted(recruiter_guids(read(RECRUITERS))):
+        db.execute("INSERT INTO `creature` VALUES (?, ?)", (guid, 1000000))
+    reused = (61100050, 12345)   # a spawn in the brokers' guid range that the core file does not insert
+    for guid, entry in [WESTFALL, reused]:
+        db.execute("INSERT INTO `creature` VALUES (?, ?)", (guid, entry))
+    return db
+
+
+def spawns(db):
+    return sorted(tuple(row) for row in db.execute("SELECT `guid`, `id` FROM `creature`"))
+
+
+def broker_rows(db):
+    return sorted(set(spawns(db)) & set(CORE_BROKER_ROWS))
+
+
+def apply_start_pass(db, pairs):
+    """The world-start pass's delete, as the module builds it from its pair table."""
+    db.execute("DELETE FROM `creature` WHERE (`guid`, `id`) IN (" + ", ".join("(%d, %d)" % pair for pair in pairs) + ")")
+
+
+# What the core's file leaves in a world database when the updater applies it (it inserts the 39 spawn rows).
+CORE_BROKERS_FILE = "INSERT INTO `creature` (`guid`, `id`) VALUES " + \
+    ", ".join("(%d, %d)" % pair for pair in CORE_BROKER_ROWS) + ";\n"
+
+
+class UpgradeOrder(unittest.TestCase):
+    """The migration's no-op is recorded before the core's file inserts a single row.
+
+    Our files and the core's are applied by the same updater but at different moments: a 0.1.39.1 server applies our
+    delete first (it removes nothing, and the file is recorded), and the move to 0.1.40 applies the core's new file
+    while ours is skipped as unchanged. The module's world-start pass must delete the same exact pairs after the core's
+    update, in both orders and on a database whose migration did delete what it could.
+    """
+
+    def setUp(self):
+        self.pairs = start_pass_pairs(read(BROKER_START_PASS))
+        self.assertEqual(sorted(self.pairs), sorted(CORE_BROKER_ROWS),
+                         "the world-start pass deletes exactly the core file's own (guid, entry) rows")
+
+    def test_an_upgrade_from_0_1_39_1_removes_the_brokers_the_skipped_migration_missed(self):
+        db = skeletons()
+        before = spawns(db)
+        recorded = {}
+        # 0.1.39.1: the module's file is applied and recorded; the core's brokers do not exist yet.
+        updater_pass(db, recorded, {MIGRATION.name: read(MIGRATION)})
+        self.assertEqual(spawns(db), before, "the migration deletes nothing on the old core")
+        # 0.1.40: the core's file is new and inserts the brokers; ours is skipped (same name, same text).
+        updater_pass(db, recorded, {CORE_BROKERS_FILE_NAME: CORE_BROKERS_FILE, MIGRATION.name: read(MIGRATION)})
+        self.assertEqual(broker_rows(db), sorted(CORE_BROKER_ROWS),
+                         "the updater skip leaves all 39 broker spawns in place")
+        # The world-start pass after the core's update.
+        apply_start_pass(db, self.pairs)
+        self.assertEqual(spawns(db), before, "the brokers are gone; Westfall, the recruiters and the reused guid stay")
+        # A second start repeats the pass on the same database.
+        apply_start_pass(db, self.pairs)
+        self.assertEqual(spawns(db), before)
+
+    def test_a_fresh_0_1_40_install_loses_the_brokers_whoever_applies_first(self):
+        db = skeletons()
+        before = spawns(db)
+        recorded = {}
+        # The core's file is new in the same run; the module's file sorts after it by name and deletes the rows.
+        updater_pass(db, recorded, {CORE_BROKERS_FILE_NAME: CORE_BROKERS_FILE, MIGRATION.name: read(MIGRATION)})
+        self.assertEqual(spawns(db), before, "the module migration alone covers the fresh install")
+        apply_start_pass(db, self.pairs)
+        self.assertEqual(spawns(db), before, "and the world-start pass changes nothing more")
+
+    def test_the_world_start_pass_runs_from_the_world_script(self):
+        self.assertIn("corecompat::RemoveCoreHireBrokers()", read(SCRIPTS),
+                      "the pass is part of the module's world start, after the core's database update")
+        self.assertIn("DeleteCreatureData", read(BROKER_START_PASS),
+                      "the loaded spawn goes too, so no map spawns a broker this run")
+        self.assertIn("cleanup.submitted = TbSqlNames::ExecuteIfSchema(", read(BROKER_START_PASS),
+                      "the guarded write's answer is kept, so the log never claims a delete it did not queue")
 
 
 class LootViewPrune(unittest.TestCase):

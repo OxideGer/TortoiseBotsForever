@@ -10,7 +10,9 @@
 -- the core owns those rows, and this file deletes `creature` rows only. The Westfall sellsword (guid 61100039, from
 -- 2026_11_25_30_world_forever_westfall_sellsword.sql) does not share a spot with a recruiter and is not in the list.
 --
--- On a 0.1.39.1 database none of these rows exist and the delete removes nothing. Idempotent: the file only deletes.
+-- On a 0.1.39.1 database none of these rows exist and the delete removes nothing. The updater records the file then,
+-- and skips it after the move to 0.1.40 while the core's file inserts the brokers, so the module deletes the same
+-- pairs again at world start (forever/src/host/TbCoreHireBrokers.h). Idempotent: the file only deletes.
 
 DELETE FROM `creature` WHERE (`guid`, `id`) IN (
 (61100000, 6110000),
