@@ -317,6 +317,39 @@ inline bool LiveSpawnPasses(bool errandParked, bool emptySpotRemembered, bool wi
     return !errandParked && !emptySpotRemembered && (!withinSight || nodeSeen);
 }
 
+// The same check in cost order (review of 776de27c3, medium): the parked and remembered-empty lookups first, and the
+// sight test (`seen`, a scan of the standing nodes) only for a spawn that passed both. Each is asked lazily.
+template <typename Parked, typename Empty, typename Seen>
+inline bool LiveSpawnPassesInOrder(Parked&& parked, Empty&& empty, bool withinSight, Seen&& seen)
+{
+    if (parked() || empty())
+        return false;
+    return !withinSight || seen();
+}
+
+// A herb or ore node standing in the bot's sight, resolved ONCE per collection from the bot's nearby game-object list
+// (review of 776de27c3, medium): before, every in-sight candidate copied and scanned that whole list again.
+struct StandingNode
+{
+    uint32_t entry = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+// Whether one of `standing` of entry `goEntry` stands at the spawn (NodeStandsAtSpawn on each node of that entry).
+inline bool NodeStandsAmong(std::vector<StandingNode> const& standing, uint32_t goEntry, float spawnX, float spawnY,
+    float spotRadiusYd)
+{
+    for (StandingNode const& node : standing)
+    {
+        float const dx = node.x - spawnX;
+        float const dy = node.y - spawnY;
+        if (NodeStandsAtSpawn(node.entry == goEntry, dx * dx + dy * dy, spotRadiusYd))
+            return true;
+    }
+    return false;
+}
+
 // Over the collected points, nearest first: the first that passes ends the walk (review of a024157fd, medium 2: no fixed
 // prefix, so 16 depleted nearer spawns cannot hide a 17th that stands). The walk is bounded by what the worker kept:
 // every spawn within sight (the sight circle bounds them) and at most kGatherSpawnsPerEntry beyond it per node in the

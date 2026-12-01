@@ -100,7 +100,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("f.wait_for(std::chrono::seconds(0)) == std::future_status::ready", fd)
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertLess(collect.index("guard.unlock();"), collect.index("FirstLivePass("))
-        self.assertIn("ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowWorldMs)", collect)
+        self.assertIn("ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(),\n                            nowWorldMs)", collect)
         self.assertIn("ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs)", collect)
         self.assertIn("constexpr uint32_t kGatherProbeBudget = 2;", PLAN)
 
@@ -191,9 +191,24 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertNotIn("points.push_back(", collect)
         self.assertNotIn("for (auto const& [partition, list] : found)", collect)
         self.assertIn("answer = FirstLivePass(points.size(), [&](std::size_t i)", collect)
-        self.assertIn("return LiveSpawnPasses(ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs),", collect)
+        # Review of 776de27c3 (medium): the cheap parked and empty lookups first, the sight test only after both pass,
+        # and the standing nodes read once per collection (lazily), not one sight-list scan per candidate.
+        self.assertIn("return LiveSpawnPassesInOrder(", collect)
+        self.assertLess(collect.index("ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs)"),
+                        collect.index("ai->IsEmptyGatherSpot("))
+        self.assertLess(collect.index("ai->IsEmptyGatherSpot("), collect.index("NodeStandsAmong("))
+        self.assertIn("std::optional<std::vector<StandingNode>> standing;", collect)
+        self.assertIn("if (!standing)\n                                standing = StandingGatherNodes(ai);", collect)
+        self.assertNotIn("GatherNodeStandsAt(", collect)
+        self.assertNotIn('"nearest game objects no los"', collect)
         # The node must stand at the collected spawn itself (review of a592825b0, medium 2).
-        self.assertIn("bool const nodeSeen = withinSight && GatherNodeStandsAt(ai, uint32(-node->GetEntry()), *position);", collect)
+        self.assertIn("return NodeStandsAmong(*standing, uint32(-node->GetEntry()), position->getX(),", collect)
+        nodes = function(HOST, "static std::vector<StandingNode> StandingGatherNodes(PlayerbotAI* ai)")
+        self.assertEqual(nodes.count('"nearest game objects no los"'), 1)
+        self.assertIn("(kGatherMiningPurpose | kGatherHerbalismPurpose)", nodes)
+        order = PLAN[PLAN.index("inline bool LiveSpawnPassesInOrder("):]
+        order = order[:order.index("\n}\n")]
+        self.assertLess(order.index("parked() || empty()"), order.index("seen()"))
         self.assertIn("bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);", need)
         self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))", need)
         self.assertNotIn("kGatherCollectPointBudget", PLAN)   # no fixed prefix (review of a024157fd)
@@ -481,6 +496,19 @@ class TravelGatherWiring(unittest.TestCase):
         at = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
         self.assertIn("return tbhost::travel::GatherNodeStandsAt(ai, goEntry, *point);", at)
         self.assertLess(at.index("GatherNodeStandsAt("), at.index('AI_VALUE(std::list<ObjectGuid>, "nearest game objects no los")'))
+
+    def test_order_search_reads_kept_area_keys_for_nodes(self):
+        # Review of 776de27c3 (high): the guild-order farm search runs on a worker with AsyncTravelPartitions; a herb or ore
+        # spawn is judged there only through its kept area key (no terrain read), and one without a key is left out.
+        body = function(MGR, "PartitionedTravelList TravelMgr::GetOrderZonePartitions(")
+        self.assertIn("if (GatherTravelDestination::AsNode(dest))", body)
+        self.assertIn("if (!tbhost::travel::KeptAreaKey(position, key))\n                    continue;", body)
+        self.assertIn("kept.emplace(*position, key);", body)
+        self.assertIn("AreaTableEntry const* area = judged->GetArea();", body)
+        self.assertIn("if (!IsLocationLevelValid(*judged, info, purposeFlag))", body)
+        self.assertNotIn("position->GetArea()", body)
+        self.assertNotIn("IsLocationLevelValid(*position", body)
+        self.assertLess(body.index("KeptAreaKey(position, key)"), body.index("judged->GetArea()"))
 
     def test_gather_trips_off_changes_nothing_from_dev(self):
         # Decision on #473 after #641: with TortoiseBots.World.GatherTrips off (the default) nothing of the trips runs.

@@ -45,6 +45,7 @@
 #include <functional>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <shared_mutex>
 #include <string>
@@ -595,6 +596,27 @@ KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* bo
     return KeptAreaPosition(*spawn, key);
 }
 
+// The herb and ore nodes standing in the bot's sight list, resolved once (one pass, one object lookup per guid): the
+// collection asks every in-sight candidate against this list (NodeStandsAmong) instead of re-reading the sight list.
+static std::vector<StandingNode> StandingGatherNodes(PlayerbotAI* ai)
+{
+    std::vector<StandingNode> out;
+    if (!ai)
+        return out;
+    auto const& purposes = PurposeMap();
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get())
+    {
+        if (!guid.IsGameObject())
+            continue;
+        auto const purpose = purposes.find(-int32(guid.GetEntry()));
+        if (purpose == purposes.end() || !(purpose->second & (kGatherMiningPurpose | kGatherHerbalismPurpose)))
+            continue;
+        if (GameObject* go = ai->GetGameObject(guid))
+            out.push_back({ guid.GetEntry(), go->GetPositionX(), go->GetPositionY() });
+    }
+    return out;
+}
+
 bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn)
 {
     if (!ai)
@@ -853,6 +875,10 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                 ai::TravelPointList const& points = result.nearest;
                 uint32 const nowWorldMs = WorldTimer::getMSTime();
                 float const sight = sPlayerbotAIConfig.sightDistance;
+                // The standing nodes in sight, read once for the whole walk and only if some candidate needs them
+                // (review of 776de27c3, medium): the walk is then candidates x a few standing nodes, not candidates x
+                // the whole sight list.
+                std::optional<std::vector<StandingNode>> standing;
                 answer = FirstLivePass(points.size(), [&](std::size_t i)
                 {
                     ai::TravelDestination* node = std::get<0>(points[i]);
@@ -861,11 +887,20 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                         return false;
                     bool const withinSight = position->GetMapId() == bot->GetMapId() &&
                         bot->GetExactDist(position->getX(), position->getY(), position->getZ()) <= sight;
-                    // Seen at this spawn itself, not just its entry somewhere in sight (review of a592825b0, medium 2).
-                    bool const nodeSeen = withinSight && GatherNodeStandsAt(ai, uint32(-node->GetEntry()), *position);
-                    return LiveSpawnPasses(ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs),
-                        ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(), nowWorldMs),
-                        withinSight, nodeSeen);
+                    // Parked and remembered empty first (map lookups); seen at this spawn itself, not just its entry
+                    // somewhere in sight (review of a592825b0, medium 2), only after both pass.
+                    return LiveSpawnPassesInOrder(
+                        [&] { return ai->IsErrandParked(purpose, node->GetEntry(), nowWorldMs); },
+                        [&] { return ai->IsEmptyGatherSpot(position->GetMapId(), position->getX(), position->getY(),
+                            nowWorldMs); },
+                        withinSight,
+                        [&]
+                        {
+                            if (!standing)
+                                standing = StandingGatherNodes(ai);
+                            return NodeStandsAmong(*standing, uint32(-node->GetEntry()), position->getX(),
+                                position->getY(), ai::kEmptyGatherSpotRadiusYd);
+                        });
                 });
                 // The spawns the worker could not judge: their area is read here, on the bot's own thread (high), within
                 // the shared allowance, so the next search can judge them.

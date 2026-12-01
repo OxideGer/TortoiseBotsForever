@@ -734,6 +734,57 @@ void TestHostileTownSpawnsDoNotFillTheKeptPlaces()
     CHECK(kept.size() == 1 && kept[0] == 4);
 }
 
+void TestTheLiveCheckIsCheapFirstAndReadsTheSightListOnce()
+{
+    // Review of 776de27c3 (medium): each in-sight candidate copied and scanned the whole sight list, before the cheap
+    // parked and empty lookups. Now the lookups come first, and the standing nodes are resolved once per collection.
+    int parkedAsked = 0, emptyAsked = 0, seenAsked = 0;
+    auto ask = [&](bool parked, bool empty, bool inSight, bool seen)
+    {
+        return T::LiveSpawnPassesInOrder([&] { ++parkedAsked; return parked; }, [&] { ++emptyAsked; return empty; },
+            inSight, [&] { ++seenAsked; return seen; });
+    };
+    // Same answers as LiveSpawnPasses for every input.
+    for (int bits = 0; bits < 16; ++bits)
+    {
+        bool const p = bits & 1, e = bits & 2, w = bits & 4, n = bits & 8;
+        CHECK(ask(p, e, w, n) == T::LiveSpawnPasses(p, e, w, n));
+    }
+    // A parked spawn never reaches the empty lookup or the sight test; an empty one never reaches the sight test.
+    parkedAsked = emptyAsked = seenAsked = 0;
+    CHECK(!ask(true, false, true, true));
+    CHECK(parkedAsked == 1 && emptyAsked == 0 && seenAsked == 0);
+    parkedAsked = emptyAsked = seenAsked = 0;
+    CHECK(!ask(false, true, true, true));
+    CHECK(emptyAsked == 1 && seenAsked == 0);
+    // Beyond sight the sight test is never asked.
+    seenAsked = 0;
+    CHECK(ask(false, false, false, false));
+    CHECK(seenAsked == 0);
+
+    // A dense, depleted patch: 40 spawns of one herb in sight, 39 remembered empty and one standing at the 40th. The
+    // walk scans the resolved standing list (here one node among many other objects already filtered out) only for
+    // the spawns that pass both lookups: once, not 40 times over the sight list.
+    std::vector<T::StandingNode> const standing = { { 1617u, 400.0f, 0.0f } };
+    std::size_t scans = 0;
+    std::size_t looked = 0;
+    bool const found = T::FirstLivePass(40, [&](std::size_t i)
+    {
+        float const x = 10.0f * float(i + 1);
+        return T::LiveSpawnPassesInOrder([] { return false; }, [&] { return i < 39; }, true,
+            [&] { ++scans; return T::NodeStandsAmong(standing, 1617u, x, 0.0f, 10.0f); });
+    }, &looked);
+    CHECK(found && looked == 40 && scans == 1);
+
+    // NodeStandsAmong: the node of this entry within the spot radius of this spawn, and nothing else.
+    std::vector<T::StandingNode> const mixed = { { 1617u, 0.0f, 60.0f }, { 1731u, 0.0f, 0.0f }, { 1617u, 3.0f, 0.0f } };
+    CHECK(T::NodeStandsAmong(mixed, 1617u, 0.0f, 0.0f, 10.0f));      // the 1617 at 3 yd
+    CHECK(!T::NodeStandsAmong(mixed, 1617u, 0.0f, 30.0f, 10.0f));    // both 1617s are 27-30 yd off
+    CHECK(T::NodeStandsAmong(mixed, 1731u, 0.0f, 0.0f, 10.0f));      // the ore at this spot
+    CHECK(!T::NodeStandsAmong(mixed, 2047u, 0.0f, 0.0f, 10.0f));     // no node of that entry
+    CHECK(!T::NodeStandsAmong({}, 1617u, 0.0f, 0.0f, 10.0f));
+}
+
 int main()
 {
     TestAFreeGathererWithHeadroomAndANodeGoes();
@@ -777,6 +828,7 @@ int main()
     TestDepletedSpawnsInSightDoNotHideAStandingOne();
     TestTheKeptAreaComesFromTheTerrainNotTheCache();
     TestHostileTownSpawnsDoNotFillTheKeptPlaces();
+    TestTheLiveCheckIsCheapFirstAndReadsTheSightListOnce();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

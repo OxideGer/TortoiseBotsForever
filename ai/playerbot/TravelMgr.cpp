@@ -31,6 +31,8 @@
 #include "host/travel/TbTravelCore.h"
 #include "host/travel/TbGatherTripPlan.h"
 #include "host/travel/TbSpawnAreaKeys.h"
+
+#include <optional>
 #include "playerbot/policy/travel/TravelGraphPolicy.h"
 
 using namespace ai;
@@ -3402,11 +3404,25 @@ PartitionedTravelList TravelMgr::GetOrderZonePartitions(const WorldPosition& cen
             auto found = bestByBand.find(band);
             if (found != bestByBand.end() && distance >= std::get<2>(found->second))
                 continue;
-            AreaTableEntry const* area = position->GetArea();
+            // A herb or ore spawn (#302) is judged through its kept area key, never the raw terrain (review of
+            // 776de27c3, high): this search runs on a worker thread with AsyncTravelPartitions, and the core frees
+            // unreferenced terrain grids on the world thread. A spawn without a kept key is left out here; the
+            // bot-thread fill (TbSpawnAreaKeys.h KeepAreaKey) keeps it, and a later search sees it.
+            std::optional<tbhost::travel::KeptAreaPosition> kept;
+            WorldPosition const* judged = position;
+            if (GatherTravelDestination::AsNode(dest))
+            {
+                uint16_t key = 0;
+                if (!tbhost::travel::KeptAreaKey(position, key))
+                    continue;
+                kept.emplace(*position, key);
+                judged = &*kept;
+            }
+            AreaTableEntry const* area = judged->GetArea();
             uint32 pointZoneId = AreaZoneOrSelf(area);
             if (pointZoneId != zoneId)
                 continue;
-            if (!IsLocationLevelValid(*position, info, purposeFlag))
+            if (!IsLocationLevelValid(*judged, info, purposeFlag))
                 continue;
             bestByBand[band] = TravelPoint(dest, position, distance);
         }
