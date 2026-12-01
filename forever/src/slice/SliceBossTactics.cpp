@@ -250,7 +250,11 @@ bool RowKindKeyOff(BossTacticKind kind)
     }
 }
 }
-BossTacticsScanScope::BossTacticsScanScope() { if (!cache.depth++) { cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
+// The memos of the owner rule (TickMemo) key on this epoch and are read only inside an open scope: a new scope is a
+// new epoch, so nothing they hold (a post task's Unit*) is reused after the update that read it.
+static thread_local uint32 scanScopeEpoch=0;
+BossTacticsScanScope::BossTacticsScanScope() { if (!cache.depth++) { ++scanScopeEpoch;cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
+static bool ScanScopeOpen() { return cache.depth>0; }
 BossTacticsScanScope::~BossTacticsScanScope() { if (cache.depth && !--cache.depth) { cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
 BossTacticsFight ScanBossTactics(PlayerbotAI* ai,Player* bot)
 {
@@ -2178,9 +2182,9 @@ static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTactics
 // The post task once per bot per tick: the owner's claim, the trigger and the action share one grid search.
 BossTankPost FindBossTankPost(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
 {
-    if (!ai || !bot) return FindBossTankPostRead(ai,bot,fight);
+    if (!ai || !bot || !ScanScopeOpen()) return FindBossTankPostRead(ai,bot,fight);
     static thread_local TickMemo<BossTankPost> memo;
-    return memo.Get(ai,bot,ai->UpdateTick(),[&]{ return FindBossTankPostRead(ai,bot,fight); });
+    return memo.Get(ai,bot,scanScopeEpoch,[&]{ return FindBossTankPostRead(ai,bot,fight); });
 }
 
 static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
@@ -2399,7 +2403,8 @@ BossMoverClaims ReadBossMoverClaims(PlayerbotAI* ai,Player* bot)
 BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)
 {
     if (!ai || !bot || !OwnershipOn() || !Ready(ai,bot)) return BossMover::None;
-    return ownerMemo.Get(ai,bot,ai->UpdateTick(),[&]{ return BossMovementOwner(ReadBossMoverClaims(ai,bot)); });
+    if (!ScanScopeOpen()) return BossMovementOwner(ReadBossMoverClaims(ai,bot));
+    return ownerMemo.Get(ai,bot,scanScopeEpoch,[&]{ return BossMovementOwner(ReadBossMoverClaims(ai,bot)); });
 }
 
 bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
@@ -2411,6 +2416,20 @@ bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
     if (owner==BossMover::KillPickReach && target)
         targetIsKillPick=FindBossKillFirst(ai,bot,ScanBossTactics(ai,bot))==target;
     return CasterReachHeld(owner,targetIsKillPick);
+}
+
+bool BossOwnerHoldsHealReach(PlayerbotAI* ai,Player* bot,Unit* target)
+{
+    if (!ai || !bot || !OwnershipOn()) return false;
+    BossMover const owner=BossMovementOwnerOf(ai,bot);
+    if (owner==BossMover::None) return false;
+    bool targetIsDutyFocus=false;
+    if (owner==BossMover::DutyHealer && target)
+    {
+        TankPostHealDuty const duty=FindTankPostHealDuty(ai,bot);
+        targetIsDutyFocus=target==duty.holder || (duty.unit && target==duty.unit);
+    }
+    return HealReachHeld(owner,targetIsDutyFocus);
 }
 
 bool BossSeatVetoesReach(PlayerbotAI* ai,Player* bot)

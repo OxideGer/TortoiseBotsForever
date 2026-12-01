@@ -133,8 +133,32 @@ namespace ai
         return false;
     }
 
-    // One read per bot per AI tick: the owner, and the post task whose grid search the claim, the trigger and the action
-    // would each pay (#727 review). A new bot or a new tick reads again.
+    // The heal reach (ReachPartyMemberToHealAction) with the rule on, asked as early as the caster reach: a post healer
+    // walks only toward its holder (or the holder's unit), every other owner keeps the bot, nobody or the spread owning
+    // it leaves the heal walk free. Rule off: the heal reach as before (its own seat veto in MoveIntoRange).
+    inline bool HealReachHeld(BossMover owner, bool targetIsDutyFocus)
+    {
+        switch (owner)
+        {
+            case BossMover::None:
+            case BossMover::Spread:
+                return false;
+            case BossMover::DutyHealer:
+                return !targetIsDutyFocus;
+            case BossMover::Survival:
+            case BossMover::TankPost:
+            case BossMover::Gather:
+            case BossMover::KillPickReach:
+            case BossMover::Stand:
+                return true;
+        }
+        return false;
+    }
+
+    // One read per bot per AI update: the owner, and the post task whose grid search the claim, the trigger and the
+    // action would each pay (#727 review). The key's `tick` is the AI update's scan-scope epoch, and the slice reuses a
+    // value only while that scope is open, so a held Unit* never outlives the update that read it. A new bot or a new
+    // epoch reads again.
     template <class T>
     struct TickMemo
     {

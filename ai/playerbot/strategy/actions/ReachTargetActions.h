@@ -1167,6 +1167,14 @@ namespace ai
         ReachPartyMemberToHealAction(PlayerbotAI* ai) : ReachTargetAction(ai, "reach party member to heal", ai->GetRange("heal")) {}
         virtual std::string GetTargetName() override { return "party member to heal"; }
 
+        // The boss movement owner first, before the base Execute's ledge step or spline stop (HealReachHeld).
+        bool Execute(Event& event) override
+        {
+            if (BossOwnerHoldsHealReach(ai, bot, GetTarget()))
+                return false;
+            return ReachTargetAction::Execute(event);
+        }
+
         // A stand set that seats this healer (ai_boss_stand) wins over the walk to its patient, as it does over the
         // caster reach: otherwise the heal walk and the stand walk pull the bot back and forth across the lane.
         bool MoveIntoRange(Unit* target, float distance) override
@@ -1182,6 +1190,8 @@ namespace ai
         // (issue #904, HealReachPolicy.h); with no covering healer it stays.
         virtual bool isUseful() override
         {
+            if (BossOwnerHoldsHealReach(ai, bot, GetTarget()))
+                return false;
             if (!ReachTargetAction::isUseful())
                 return false;
 

@@ -134,17 +134,22 @@ class BossMovementOwnerWiring(unittest.TestCase):
 
     def test_owner_is_read_once_per_tick(self):
         owner = body(SLICE, "BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)\n{")
-        self.assertIn("ownerMemo.Get(ai,bot,ai->UpdateTick(),", owner)
+        self.assertIn("if (!ScanScopeOpen()) return BossMovementOwner(ReadBossMoverClaims(ai,bot));", owner)
+        self.assertIn("ownerMemo.Get(ai,bot,scanScopeEpoch,", owner)
         self.assertRegex(SLICE, r"thread_local TickMemo<BossMover> ownerMemo;")
 
     def test_the_post_grid_search_runs_once_per_tick(self):
         # #727 review: the claim, the trigger and the action each called the 200 yd grid search.
         post = body(SLICE, "BossTankPost FindBossTankPost(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)\n{")
         self.assertIn("static thread_local TickMemo<BossTankPost> memo;", post)
-        self.assertIn("memo.Get(ai,bot,ai->UpdateTick(),[&]{ return FindBossTankPostRead(ai,bot,fight); })", post)
+        # Review round 1: reuse only inside the open scan scope, keyed on its epoch (no Unit* across updates).
+        self.assertIn("if (!ai || !bot || !ScanScopeOpen()) return FindBossTankPostRead(ai,bot,fight);", post)
+        self.assertIn("memo.Get(ai,bot,scanScopeEpoch,[&]{ return FindBossTankPostRead(ai,bot,fight); })", post)
+        self.assertNotIn("UpdateTick()", post)
+        self.assertIn("if (!cache.depth++) { ++scanScopeEpoch;", SLICE)
         read = body(SLICE, "static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)\n{")
         self.assertIn("Cell::VisitGridObjects(bot,searcher,kTankPostSearchYd);", read)
-        self.assertEqual(SLICE.count("FindBossTankPostRead(ai,bot,fight)"), 2)  # the memo and the null guard only
+        self.assertEqual(SLICE.count("FindBossTankPostRead(ai,bot,fight)"), 2)  # the memo and the guard only
 
     def test_the_caster_reach_asks_before_moving(self):
         # #727 review (high): the base Execute stops the spline, steps off a ledge or walks to a friend before
@@ -160,6 +165,18 @@ class BossMovementOwnerWiring(unittest.TestCase):
         self.assertIn("FindBossKillFirst(ai,bot,ScanBossTactics(ai,bot))==target", hold)
         self.assertIn("return CasterReachHeld(owner,targetIsKillPick);", hold)
         self.assertIn("bool BossOwnerHoldsCasterReach(PlayerbotAI* ai, Player* bot, Unit* target);", STAND_H)
+
+    def test_the_heal_reach_asks_before_moving(self):
+        heal = REACH[REACH.index("class ReachPartyMemberToHealAction"):]
+        heal = heal[:heal.index("\n    };\n")]
+        execute = heal[heal.index("bool Execute(Event& event) override"):]
+        self.assertLess(execute.index("BossOwnerHoldsHealReach(ai, bot, GetTarget())"), execute.index("ReachTargetAction::Execute(event)"))
+        useful = heal[heal.index("virtual bool isUseful() override"):]
+        self.assertLess(useful.index("BossOwnerHoldsHealReach(ai, bot, GetTarget())"), useful.index("ReachTargetAction::isUseful()"))
+        hold = body(SLICE, "bool BossOwnerHoldsHealReach(")
+        self.assertIn("if (!ai || !bot || !OwnershipOn()) return false;", hold)
+        self.assertIn("target==duty.holder || (duty.unit && target==duty.unit)", hold)
+        self.assertIn("return HealReachHeld(owner,targetIsDutyFocus);", hold)
 
     def test_a_busy_step_behind_is_not_a_refused_flank(self):
         # #727 review: a cast or a running spline made both flanks "fail" and parked the frontal claim.

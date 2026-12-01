@@ -226,10 +226,37 @@ void OneReadPerBotPerTick()
     CHECK(memo.Get(&aiA, &botA, 8, read) == 4);   // and back: one slot, so the first bot reads again
     CHECK(reads == 4);
 }
+// #727 review round 1: the heal reach asks the owner as early; a post healer walks only toward its holder.
+void TheHealReachAsksTheOwnerFirst()
+{
+    for (BossMover m : { BossMover::Survival, BossMover::TankPost, BossMover::Gather, BossMover::KillPickReach,
+                         BossMover::Stand })
+    {
+        CHECK(HealReachHeld(m, false));
+        CHECK(HealReachHeld(m, true));
+    }
+    CHECK(!HealReachHeld(BossMover::DutyHealer, true));    // toward its holder / the holder's unit
+    CHECK(HealReachHeld(BossMover::DutyHealer, false));    // another patient: the walk waits
+    CHECK(!HealReachHeld(BossMover::None, false));
+    CHECK(!HealReachHeld(BossMover::Spread, false));
+}
+
+// #727 review round 1: a memo value from an earlier update (epoch) is never reused, so a Unit* it holds cannot
+// outlive the update that read it.
+void AMemoNeverOutlivesItsUpdate()
+{
+    TickMemo<int const*> memo;
+    int const aiA = 0, botA = 0, first = 1, second = 2;
+    CHECK(memo.Get(&aiA, &botA, 41, [&] { return &first; }) == &first);
+    CHECK(memo.Get(&aiA, &botA, 41, [&] { return &second; }) == &first);   // same update: reused
+    CHECK(memo.Get(&aiA, &botA, 42, [&] { return &second; }) == &second);  // next update: read again
+}
 } // namespace
 
 int main()
 {
+    TheHealReachAsksTheOwnerFirst();
+    AMemoNeverOutlivesItsUpdate();
     TheCasterReachAsksTheOwnerFirst();
     OneReadPerBotPerTick();
     AFailedStepBehindReleasesTheSeat();

@@ -36,4 +36,7 @@ namespace ai
     // With the movement owner rule on, whether the owner keeps the caster reach from moving the bot (or stopping its
     // spline) toward `target` this tick. Rule off: false, the reach runs as before.
     bool BossOwnerHoldsCasterReach(PlayerbotAI* ai, Player* bot, Unit* target);
+
+    // The same question for the heal reach (HealReachHeld): a post healer may walk only toward its holder.
+    bool BossOwnerHoldsHealReach(PlayerbotAI* ai, Player* bot, Unit* target);
 }
