@@ -123,7 +123,7 @@ bool TauntTargetHeldByOtherTank(Player* bot, Unit* target)
 
 // The trap multiplier the slice's combat strategies push (CombatStrategy.cpp): 1.0 = no change.
 // The engine evaluates every multiplier for every action candidate on every tick, so counting them made them the hottest boss-tactics
-// counter by far (R8); it answers 1.0 without a count, the rows above and below stay counted.
+// counter by far; it answers 1.0 without a count, the rows above and below stay counted.
 float TrapHoldMultiplier::GetValue(Action*) { return 1.0f; }
 
 // Fankriss*Actions.cpp, FankrissSpawnTarget.cpp, FankrissGauntletPolicy

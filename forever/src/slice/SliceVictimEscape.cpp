@@ -75,9 +75,21 @@ bool CoreCastCheckOk(Player* caster, uint32 spellId, Unit* target)
     SpellInfo const* const info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
     if (!info)
         return false;
-    for (SpellPowerCost const& cost : info->CalcPowerCost(caster, info->GetSchoolMask()))
-        if (cost.Power != POWER_HEALTH && int32(caster->GetPower(cost.Power)) < cost.Amount)
+    // prepare() is what prices the cast and refuses a power-starved one, so the probe prices it here the way the bot's
+    // own cast check does (PlayerbotAISpells.cpp's CheckSpellPower).
+    if (SpellPowerEntry const* const power = info->PowerCosts[0])
+    {
+        Powers const powerType = Powers(power->PowerType);
+        Optional<SpellPowerCost> const cost = info->CalcPowerCost(powerType, false, caster, info->GetSchoolMask());
+        uint32 const amount = cost ? uint32(cost->Amount) : 0u;
+        if (powerType == POWER_HEALTH)
+        {
+            if (caster->GetHealth() <= amount)
+                return false;
+        }
+        else if (powerType >= 0 && powerType < MAX_POWERS && caster->GetPower(powerType) < amount)
             return false;
+    }
     Spell* const spell = new Spell(caster, info, TRIGGERED_NONE);
     spell->m_targets.SetUnitTarget(target);
     SpellCastResult result = spell->CheckCast(true);
@@ -85,7 +97,7 @@ bool CoreCastCheckOk(Player* caster, uint32 spellId, Unit* target)
     Spell* const own = caster->GetCurrentSpell(CURRENT_GENERIC_SPELL);
     if (VictimEscapeGcdOnlyRefusal(result == SPELL_FAILED_NOT_READY, own && own->getState() == SPELL_STATE_PREPARING,
                                    caster->GetSpellHistory()->HasCooldown(spellId),
-                                   caster->GetSpellHistory()->HasCooldown(info)))
+                                   HasSpellCategoryCooldownCompat(caster, info->GetCategory())))
         result = spell->CheckCast(false);
     delete spell;
     return result == SPELL_CAST_OK;
