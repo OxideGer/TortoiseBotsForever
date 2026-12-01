@@ -230,7 +230,7 @@ Each bot of the address gets the order QUEUED at once; the engine runs it right 
 | `stay` | - | `stay chat shortcut` | - |
 | `come` | - | the stay position = where the SENDER stands (the bound commander from the console), `stay` movement, a fresh stay walk | different map, or further than the engine's react distance (`too-far`; the host's own catch-up keeps a commanded bot within that distance, so it is not seen in practice) |
 | `attack` | `my` \| `skull`/`star`/... \| `mark` \| `mark:<word>` \| `spawn:<id>` \| 32-hex guid | the unit goes on the bot's rti mark for the call, `attack rti target` runs, the marks are put back (`marks=0` on `state-end`) | no such unit, dead, not attackable, the bot is in no party; `my` from the console |
-| `pull` | the same targets, then `[seconds 0-60]` and/or `ranged` \| `body` (any order, each once) | `pull my target` with the unit's guid as the event object (tank only); `ranged`/`body` are recorded on the pull for this command only and rolled back when the request refuses; then the party hold (package L: the other bots wait until the pull LANDED and the pack is on the tank: the order's seconds or 3 s, 10 s at the latest, at once when a mob hits them or the tank is under 60 %, 15 s after the order if it never lands) | as `attack`; the bot has no `pull` combat strategy; `ranged` and `body` together, a sign, more than 60 seconds or any other word (`bad-argument`) |
+| `pull` | the same targets, then `[seconds 0-60]` and/or `ranged` \| `body` (any order, each once) | `pull my target` with the unit's guid as the event object (tank only); `ranged`/`body` are recorded on the pull for this command only and rolled back when the request refuses; then the party hold (package L: the other bots wait until the pull LANDED and the pack is on the tank: the order's seconds or `AiPlayerbot.PullDpsJoinDelay` (10 s), the lead cap at the latest, at once when a mob hits them or the tank is under 60 %, 15 s after the order if it never lands) | as `attack`; the bot has no `pull` combat strategy; `ranged` and `body` together, a sign, more than 60 seconds or any other word (`bad-argument`) |
 | `interrupt` | the same targets | one bot is picked (the first in party order with a castable interrupt: `counterspell`, `silence`, `kick`, `pummel`, `shield bash`, `bash`, `hammer of justice`, `earth shock`, `death coil`); it selects the target and runs that action, queuing it as a mature pass-through action when the direct call refuses while the target still casts (issue #131, section 23) | `no-target`, `dead-target`, `not-casting`, `no-interrupt` (with one `name:reason` per probed bot in `msg`) |
 | `endpull` (or `end pull`) | - | `end pull` | - |
 | `hold` | - | strategy `+passive` in combat and non-combat (`hold=yes` in the state line) | the strategy is not registered |
@@ -1071,7 +1071,7 @@ cmd-end count=1 records=1 verb=engage lead=Mtank bots=5 ok=5 refused=0 #c2
 
 ### Pull options (M2)
 
-`pull|pullback <guid> [seconds 0-60] [ranged|body]` in `.tb cmd`; `pull <target> [seconds] [ranged|body]` in `.tb order`. `ai::ParsePullOrderOption` parses the words (any order, each once; `ranged` and `body` exclude each other) and the canonical text (`5 ranged`, `body`, ...) travels in the queued order. The seconds replace the party hold's join delay (`kPullJoinDelaySeconds`, 3 s, for both verbs when no seconds are given) and, for `pullback`, the strategy's DPS join delay (`AiPlayerbot.PullBackDpsJoinDelay` when no seconds are given). `ranged`/`body` call `PullStrategy::BeginCommand` for this command only, before `pull my target`, and are rolled back when the request refuses - for `pull` and `pullback` alike. The run policy's one body-pull retry after a ranged pullback refused as unreachable (`pull <guid> body`) now actually walks in (before M2 `body` was parsed and dropped). The kill switch does not cover these options: they are the judge's grammar.
+`pull|pullback <guid> [seconds 0-60] [ranged|body]` in `.tb cmd`; `pull <target> [seconds] [ranged|body]` in `.tb order`. `ai::ParsePullOrderOption` parses the words (any order, each once; `ranged` and `body` exclude each other) and the canonical text (`5 ranged`, `body`, ...) travels in the queued order. The seconds replace the party hold's join delay (`AiPlayerbot.PullDpsJoinDelay`, 10 s, for `pull`; `AiPlayerbot.PullBackDpsJoinDelay`, 5 s, for `pullback`; a pullback's strategy DPS join delay takes the same value), and the configured delay is also the earliest the party joins when the tank has the pack. `ranged`/`body` call `PullStrategy::BeginCommand` for this command only, before `pull my target`, and are rolled back when the request refuses - for `pull` and `pullback` alike. The run policy's one body-pull retry after a ranged pullback refused as unreachable (`pull <guid> body`) now actually walks in (before M2 `body` was parsed and dropped). The kill switch does not cover these options: they are the judge's grammar.
 
 ### Toggles and corpse run (M3)
 
@@ -1281,30 +1281,39 @@ Rules:
 * The `ORDER_ACCESS` gold bit comes from the bot rank's own `guild_rank.rights` withdraw-gold right and
   only when the guild has a bank tab.
 
-## Dungeon finder fill (#160)
+## Group Finder fill (#160, #715)
 
-The 1.60 client has no dungeon finder (the core answers its dungeon list empty), so the fill keeps its own queue and
-builds the party itself. A player queues as one role; every `AiPlayerbot.RandomBotLftUpdateInterval` (default 15000 ms,
-clamped to 5000-60000) the fill adds one free host bot until the party has the composition the core's finder asks for:
-one tank, one healer, three damage. The player's own role takes one of those slots, so a solo damage player gets a tank,
-a healer and two damage bots. `AiPlayerbot.RandomBotLftMaxFillsPerInterval` (default 1, at most 5) caps the bots one
-pass may add; with the defaults four bots take about a minute. `AiPlayerbot.RandomBotLftEnabled = 0` answers `disabled`
-and groups nobody.
+The Classic Group Finder is the listing board: a player posts a listing for a dungeon activity and others search it and
+apply. The module takes part through the core's own hooks. A player's listing starts the fill timer
+(`AiPlayerbot.RandomBotLftUpdateInterval`, default 15000 ms, clamped to 5000-60000); when it runs out, missing places are
+filled with free pool bots so real players who applied first are already in the party. A Group Finder search tops up the
+searcher's faction with bot-led groups (at most `AiPlayerbot.GroupFinderMaxBotListings` per faction, default 2), each four
+free bots in the activity's level band listed through `GroupFinderListings::PostBotListing`. A player who applies to, or
+invites a member of, a bot-led group joins it and becomes its leader.
+
+The manual `.tb lfg`/`.bot lfg` shortcut runs the same fill without a board listing. Every pass adds one free host bot
+until the party has the composition the core's finder asks for: one tank, one healer, three damage. The player's own role
+takes one of those slots, so a solo damage player gets a tank, a healer and two damage bots.
+`AiPlayerbot.RandomBotLftMaxFillsPerInterval` (default 1, at most 5) caps the bots one pass may add;
+`AiPlayerbot.RandomBotLftEnabled = 0` answers `disabled` and groups or lists nobody.
 
 A candidate is a host bot in the world with a running engine, free (`BotMgr::IsFreeBot`: no master, not grouped), level
 10 or more, of the player's team, not in a battleground or its queue, not teleporting, not on a taxi, not in combat and
-alive. It fills a slot its own spec covers (`AiFactory::GetPlayerRoles`); with `AiPlayerbot.RandomBotLftAllowRoleBorrow
-= 1` a bot of a class with a kit for the slot may borrow it (a warrior tank, a druid bear, a protection paladin). The
-fill prefers a natural spec, then the smallest level gap to the player, then the lowest guid.
+alive. A bot the player already owns is used too, with its master, and returns to the player when released. It fills a
+slot its own spec covers (`AiFactory::GetPlayerRoles`); with `AiPlayerbot.RandomBotLftAllowRoleBorrow = 1` a bot of a
+class with a kit for the slot may borrow it (a warrior tank, a druid bear, a protection paladin). The fill prefers a
+natural spec, then the smallest level gap to the player, then the lowest guid. A bot-led listing is removed when the group
+fills, enters an instance, loses a member, breaks up or the fill is switched off.
 
 Each bot joins through `BotMgr::GroupWith` (the core's own invite/accept path; the player leads), gets the group's LFG
 role bit (`Group::SetLfgRoles`, which the engine's role resolver reads) and its kit role (the `.tb role` commit, then
 `follow`). When the player leaves by `.tb lfg leave`, logs out or leaves the party, every bot of the fill is ungrouped,
-its role cleared and it plays free again. A bot taken over by someone else meanwhile is left where it is.
+its role cleared and it plays free again; a bot the player owns keeps its master. A bot taken over by someone else
+meanwhile is left where it is.
 
 | Command | What it does |
 |---|---|
-| `.tb lfg join <dungeon id> <tank\|healer\|dps> [#token]` | queues the sender's own character; the sender must lead the party (or have none). Refused `not-ready` (the engine config is not loaded), `disabled`, `bad-role`, `no-such-dungeon` (not in the client's dungeon list), `already-queued`, `raid`, `not-leader`, `party-full`, `needs-player` (from the console) |
+| `.tb lfg join <dungeon id> <tank\|healer\|dps> [#token]` | starts the fill for the sender's own character; the sender must lead the party (or have none). Refused `not-ready` (the engine config is not loaded), `disabled`, `bad-role`, `no-such-dungeon` (not in the client's dungeon list), `already-queued`, `raid`, `not-leader`, `party-full`, `needs-player` (from the console) |
 | `.tb lfg status [<player>] [#token]` | one `lfg` line per entry: player, dungeon id and name, role, `waiting|complete`, `need=` (tank first) and `filled=` |
 | `.tb lfg leave [#token]` | releases the bots and drops the entry; `not-queued` when there is none |
 
@@ -1321,13 +1330,16 @@ lfg player=Flivmage dungeon=39 dungeon_name=Stratholme role=dps state=complete n
 lfg-end count=1 records=1 state=ok entries=1 #f3
 ```
 
-The fill's `Server.log` lines (grep `LFG fill`):
+The fill's `Server.log` lines (grep `Group Finder fill`):
 ```
-TortoiseBots: LFG fill: Flivmage queued dps for dungeon 39 (Stratholme); need tank, healer, dps, dps
-TortoiseBots: LFG fill: Mtank joins as tank (Warrior 60), party 2/5
-TortoiseBots: LFG fill: party complete for Flivmage: tank=Mtank, healer=Mpriest, dps=Mmage,Mrogue
-TortoiseBots: LFG fill: released Mtank (player left)
+TortoiseBots: Group Finder fill: Flivmage queued dps for dungeon 39 (Stratholme); need tank, healer, dps, dps
+TortoiseBots: Group Finder fill: Mtank joins as tank (Warrior 60), party 2/5
+TortoiseBots: Group Finder fill: party complete for Flivmage: tank=Mtank, healer=Mpriest, dps=Mmage,Mrogue
+TortoiseBots: Group Finder fill: released Mtank (player left)
 ```
+
+Bot-led listings and the hooks log under `TortoiseBots: Group Finder:`: `listed <activity> for <faction>: <leader>
+(tank), ...`, `<player> joined the bot-led activity <id> and leads it`, and `listing of <bot> removed: <why>`.
 
 `.bot lfg` is the same service for the caller's own character: `TortoiseBots: lfg: queued dps for Stratholme (39); need
 tank, healer, dps, dps`, `TortoiseBots: lfg: waiting for Stratholme (39) as dps; need ...; filled ...`,

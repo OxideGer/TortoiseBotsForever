@@ -191,18 +191,9 @@ int8 ForcedSpecTab(ObjectGuid guid)
 #endif
 }
 
-struct SyncReport
+TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, bool reset)
 {
-    uint32 applied = 0;
-    int32 spent = 0;
-    int32 free = 0;
-    int tab = -1;
-    int tabCounts[3] = { 0, 0, 0 };
-};
-
-SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
-{
-    SyncReport report;
+    TalentsReport report;
     if (!bot || !BotMgr::Instance().IsBot(bot->GetGUID()))
         return report;
     if (!ignoreConfigFlag && !Enabled())
@@ -233,12 +224,13 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
         }
     };
 
-    countTabs(working);
     int32 const expectedTotal = bot->GetLevel() >= 10 ? int32(bot->GetLevel()) - 9 : 0;
-    report.free = std::max<int32>(0, expectedTotal - report.spent);
-
     int8 const forced = ForcedSpecTab(bot->GetGUID());
     bool const censusSpec = g_censusSpec.load(std::memory_order_relaxed) && BotMgr::Instance().IsPoolBot(bot->GetGUID());
+
+    // A respec re-spends the spec the bot already plays: the tab is picked from the points as they stand, before the
+    // spent entries go, so a bot without a forced tab does not roll into another tree.
+    countTabs(working);
     report.tab = PickSpecTabForBot(
         bot->GetClass(),
         bot->GetGUID().GetCounter(),
@@ -248,6 +240,19 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
         report.tabCounts[2],
         censusSpec);
 
+    // A respec removes the points the player spent, never the granted ranks a class entry carries on its own.
+    if (reset)
+    {
+        std::erase_if(working.Entries, [](WorldPackets::Traits::TraitEntry const& entry)
+        {
+            return !RespecKeepsEntry(entry.GrantedRanks);
+        });
+        for (WorldPackets::Traits::TraitEntry& entry : working.Entries)
+            entry.Rank = 0;
+    }
+
+    countTabs(working);
+    report.free = std::max<int32>(0, expectedTotal - report.spent);
     if (report.free <= 0)
         return report;
 
@@ -356,18 +361,12 @@ SyncReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag)
         runFallbackTabPass(false);
     }
 
+    // A respec commits only when it placed a point: an order that cannot place one leaves the old build.
     if (report.applied > 0)
     {
+        report.respecced = reset;
         countTabs(working);
         report.free = std::max<int32>(0, expectedTotal - report.spent);
-        report.tab = PickSpecTabForBot(
-            bot->GetClass(),
-            bot->GetGUID().GetCounter(),
-            forced,
-            report.tabCounts[0],
-            report.tabCounts[1],
-            report.tabCounts[2],
-            censusSpec);
         bot->UpdateTraitConfig(std::move(working), 0, false);
         TC_LOG_INFO("tortoisebots", "talents: {} spent {} point(s) in {} ({}/{}/{}, total {}/{}) on {}",
             bot->GetName(), report.applied, SpecName(bot->GetClass(), report.tab),
@@ -499,7 +498,27 @@ bool PoolCensusSpecEnabled()
 
 uint32_t Sync(Player* bot, char const* why)
 {
-    return ApplyTalents(bot, why, false).applied;
+    return ApplyTalents(bot, why, false, false).applied;
+}
+
+TalentsReport Apply(Player* bot, bool reset)
+{
+    TalentsReport const report = ApplyTalents(bot, reset ? "respec" : "talents", true, reset);
+    if (report.applied > 0 || report.respecced)
+        autogear::RefitRecordedGearMode(bot);
+    return report;
+}
+
+std::string Describe(Player* bot, TalentsReport const& report)
+{
+    std::ostringstream out;
+    if (report.respecced)
+        out << "reset and ";
+    out << "spent " << report.applied << " point(s)";
+    if (bot && report.tab >= 0)
+        out << " in " << SpecName(bot->GetClass(), report.tab);
+    out << " (" << report.tabCounts[0] << "/" << report.tabCounts[1] << "/" << report.tabCounts[2] << "), " << report.free << " free";
+    return out.str();
 }
 
 bool HandleTalentsCommand(ChatHandler* handler, Trinity::ChatCommands::Tail args)
@@ -536,7 +555,7 @@ bool HandleTalentsCommand(ChatHandler* handler, Trinity::ChatCommands::Tail args
         return false;
     }
 
-    SyncReport const r = ApplyTalents(bot, "command", true);
+    TalentsReport const r = ApplyTalents(bot, "command", true, false);
     autogear::RefitRecordedGearMode(bot);
     if (r.tab < 0)
     {

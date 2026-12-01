@@ -78,9 +78,9 @@ class TestLivingAuctionHouseWiring(unittest.TestCase):
         self.assertIn("Living auction house", self.living_world)
 
     def test_decision_record(self):
-        self.assertIn("[0007 The living auction house ships on", self.adr_index)
+        self.assertIn("[0008 The living auction house ships on", self.adr_index)
         self.assertTrue(os.path.exists(
-            os.path.join(ROOT, "docs/adr/0007-living-auction-house-defaults.md")))
+            os.path.join(ROOT, "docs/adr/0008-living-auction-house-defaults.md")))
 
 
 if __name__ == "__main__":

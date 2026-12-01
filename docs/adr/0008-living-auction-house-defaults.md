@@ -1,6 +1,6 @@
 ---
-id: developers-adr-0007
-title: "ADR 0007: The living auction house ships on; the offline seller keeps the owner's defaults"
+id: developers-adr-0008
+title: "ADR 0008: The living auction house ships on; the offline seller keeps the owner's defaults"
 category: developers
 summary: "Free bots use the auction house on a fresh server, including a lift onto a nearby auctioneer, while the standalone seller stays on with a few hundred listings per house instead of TortoiseBots' off/3000."
 tags: [adr, auction-house, economy, defaults]

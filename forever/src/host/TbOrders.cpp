@@ -26,6 +26,7 @@
 #include "host/TbOrderQueuePure.h"
 #include "host/TbOrderRingPure.h"
 #include "host/TbOrderOutcomePure.h"
+#include "host/TbPullJoinPure.h"
 #include "host/TbTactics.h"
 #include "host/TbTacticsPure.h"
 #include "host/cmd/TbCmdBinding.h"
@@ -83,8 +84,14 @@ namespace
 {
 constexpr uint32 OrderMaxAgeMs = 15000;     // an order the engine could not run within this long (no tick: the bot is teleporting, away) expires
 constexpr size_t OrderQueueMax = 16;
-constexpr uint32 kPullJoinDelaySeconds = 3;       // L2: the held bots' minimum wait after the pull landed (lead decision: 3 s)
 constexpr uint32 kPullApproachWindowSeconds = 15; // L2: how long the hold lasts when the pull never lands (AiPlayerbot.PullBackMaxReturnTime's default)
+
+// The held party's join delay: the order's own [seconds], else the configured
+// delay for the verb (AiPlayerbot.PullDpsJoinDelay / PullBackDpsJoinDelay).
+uint32 PullJoinDelay(bool pullback, ai::PullOrderOption const& option)
+{
+    return PullJoinSeconds(pullback, { sPlayerbotAIConfig.pullDpsJoinDelay, sPlayerbotAIConfig.pullBackDpsJoinDelay }, option);
+}
 
 uint32 NowMs()
 {
@@ -601,7 +608,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         // request refuses.
         ai::PullOrderOption option;
         ai::ParsePullOrderOption(o.arg, option);
-        uint32 const delay = option.hasSeconds ? option.seconds : kPullJoinDelaySeconds;
+        uint32 const delay = PullJoinDelay(false, option);
         bool const command = option.ranged || option.body;
         ai::PullStrategy* const pullStrategy = ai::PullStrategy::Get(ai);
         // A plain pull order is not a pullback: the tank attacks at the pack even when its kit carries "pull back" for
@@ -651,8 +658,9 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         // L2 (package L): `pull my target` places no hold (only the chat `pullback` and the command layer's PausePartyDpsForPull do), so the damage
         // bots and the healer's damage spells opened on a mob the tank had not reached (M package, observation d). The same party hold as the
         // legacy chat pull, lead-keyed: damage warriors stay on the commander's anchor, every member's window opens only after the pull LANDED
-        // (PullActions.cpp RestampPullParty) and ends when the whole pack is on the tank (the order's seconds, 3 s by default, and 10 s at the
-        // latest), at once when a mob hits a held bot or the tank is under 60 %, and at the latest 15 s after the order if the pull never lands.
+        // (PullActions.cpp RestampPullParty) and ends when the whole pack is on the tank (the order's seconds, AiPlayerbot.PullDpsJoinDelay by
+        // default, and the lead cap at the latest), at once when a mob hits a held bot or the tank is under 60 %, and at the latest 15 s after the
+        // order if the pull never lands.
         RelaxTankForPull(bot, ai, o.fromRun);
         ai::PausePartyPullHold(bot, delay, true, kPullApproachWindowSeconds);
         if (o.fromRun)
@@ -808,17 +816,14 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "role")
     {
-        // N4a: the role is committed HERE, when the queued order runs (the kit rebuild below reads the stored role first), never when the command
+        // N4a: the role is committed HERE, when the queued order runs (the kit rebuild reads the stored role first), never when the command
         // is typed: a refused or expired order must not change a role.
-        uint8 const role = uint8(std::atoi(o.arg.c_str()));
-        PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), role);
-        if (role)
-            Roles()[bot->GetGUID()] = role;
-        else
-            Roles().erase(bot->GetGUID());
-        sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
-        ApplyKit(ai, role, true);
-        return "ok";
+        RoleSpecWrite write;
+        write.roleSet = true;
+        write.role = uint8(std::atoi(o.arg.c_str()));
+        bool engineNow = false;
+        std::string code, detail;
+        return ApplyRoleSpec(bot, write, engineNow, code, detail) ? std::string("ok") : ("fail:" + code);
     }
     if (o.verb == "rekit")
     {
@@ -827,12 +832,11 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "spec")
     {
-        int8 const tab = int8(std::atoi(o.arg.c_str()));
-        PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(bot->GetGUID(), tab);
-        sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
-        ApplyKit(ai, ai->GetForcedRole(), false);
-        autogear::RefitRecordedGearMode(bot);
-        return "ok";
+        RoleSpecWrite write;
+        write.specTab = int8(std::atoi(o.arg.c_str()));
+        bool engineNow = false;
+        std::string code, detail;
+        return ApplyRoleSpec(bot, write, engineNow, code, detail) ? std::string("ok") : ("fail:" + code);
     }
     // ---- O6: the verbs the run leader needs (run/TbRunOrders.cpp), reached through QueueOrder only ----
     if (o.verb == "move-direct")
@@ -877,8 +881,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
         ai::PullOrderOption option;
         ai::ParsePullOrderOption(o.arg, option);
-        uint32 const delay = option.hasSeconds ? option.seconds : sPlayerbotAIConfig.pullBackDpsJoinDelay;
-        uint32 const holdDelay = option.hasSeconds ? option.seconds : kPullJoinDelaySeconds;   // review fix: no seconds, the hold keeps its 3 s
+        uint32 const delay = PullJoinDelay(true, option);
         bool const hadPullBack = ai->HasStrategy("pull back", BotState::BOT_STATE_COMBAT) || ai->HasStrategy("pull back", BotState::BOT_STATE_NON_COMBAT);
         ai::PullStrategy::CommandState commandBefore;
         bool hasCommandBefore = false;
@@ -904,7 +907,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
             return "fail:pullback";
         }
         RelaxTankForPull(bot, ai, o.fromRun);
-        ai::PausePartyPullHold(bot, holdDelay, true, kPullApproachWindowSeconds);   // L2: the same lead-keyed hold as `pull`, from the order's seconds
+        ai::PausePartyPullHold(bot, delay, true, kPullApproachWindowSeconds);   // L2: the same lead-keyed hold as `pull`, from the order's seconds or AiPlayerbot.PullBackDpsJoinDelay
         if (o.fromRun)
         {
             AnchorPullHoldOnTank(bot);
@@ -1699,6 +1702,77 @@ uint8 BotNaturalRoles(Player* bot)
     return bot ? uint8(AiFactory::GetPlayerRoles(bot)) : uint8(0);
 }
 
+bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std::string& code, std::string& detail)
+{
+    engineNow = false;
+    if (!bot)
+    {
+        code = "no-bot";
+        detail = "there is no such character in the world";
+        return false;
+    }
+    ObjectGuid const guid = bot->GetGUID();
+    bool const hostBot = BotMgr::Instance().IsBot(guid);
+    PlayerbotAI* ai = AiOf(bot);
+    bool const engine = ai && ai->GetAiObjectContext();
+
+    // Slice 10: a tank order is honoured only by a class this slice gives a tank kit. A real player has no bot kit, so the
+    // rule is about the bot characters only.
+    if (write.roleSet && hostBot)
+    {
+        TortoiseBots::slice::hybrid::TankOrderStep const plan = TortoiseBots::slice::hybrid::PlanTankOrder(
+            unsigned(bot->GetClass()), write.role == RoleTank,
+            PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid) == RoleTank,
+            ai && ai->GetForcedRole() == RoleTank);
+        if (plan.refuse)
+        {
+            if (plan.clearStored)
+                PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, 0);
+            if (auto stored = Roles().find(guid); stored != Roles().end() && stored->second == RoleTank)
+                Roles().erase(stored);
+            if (ai && plan.clearAi)
+                ApplyKit(ai, 0, true);
+            else if (ai && plan.clearStored)
+                ApplyKit(ai, ai->GetForcedRole(), false);   // the kit was built from the stored bit just cleared
+            code = "no-tank-kit";
+            detail = bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection, recorded only)";
+            return false;
+        }
+    }
+
+    if (write.roleSet)
+    {
+        PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, write.role);
+        if (hostBot)
+        {
+            if (write.role)
+                Roles()[guid] = write.role;
+            else
+                Roles().erase(guid);
+        }
+    }
+    int8 const oldSpecTab = PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid);
+    bool const specChanged = write.specTab >= -1 && write.specTab != oldSpecTab;
+    if (write.specTab >= -1)
+        PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, write.specTab);
+
+    if (engine)
+    {
+        engineNow = true;
+        sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
+        // A spec-only write rebuilds from the role the engine holds; a role write sets it first. The movement mode is kept.
+        ApplyKit(ai, write.roleSet ? write.role : ai->GetForcedRole(), write.roleSet);
+        if (specChanged)
+            autogear::RefitRecordedGearMode(bot);
+    }
+    else if (hostBot && specChanged)
+        ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());
+
+    code.clear();
+    detail.clear();
+    return true;
+}
+
 bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail)
 {
     PlayerbotAI* ai = bot ? AiOf(bot) : nullptr;
@@ -1708,35 +1782,14 @@ bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail)
         detail = "the bot has no running engine (`.tb engine <bot> on`)";
         return false;
     }
-    TortoiseBots::slice::hybrid::TankOrderStep const plan = TortoiseBots::slice::hybrid::PlanTankOrder(
-        unsigned(bot->GetClass()), role == RoleTank,
-        PlayerbotAIStorage::Instance().GetPlayerForcedRole(bot->GetGUID()) == RoleTank,
-        ai->GetForcedRole() == RoleTank);
-    if (plan.refuse)
-    {
-        if (plan.clearStored)
-            PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), 0);
-        if (auto stored = Roles().find(bot->GetGUID()); stored != Roles().end() && stored->second == RoleTank)
-            Roles().erase(stored);
-        if (plan.clearAi)
-            ApplyKit(ai, 0, true);
-        else if (plan.clearStored)
-            ApplyKit(ai, ai->GetForcedRole(), false);
-        code = "no-tank-kit";
-        detail = bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection, recorded only)";
+    RoleSpecWrite write;
+    write.roleSet = true;
+    write.role = role;
+    bool engineNow = false;
+    if (!ApplyRoleSpec(bot, write, engineNow, code, detail))
         return false;
-    }
-    PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), role);
-    if (role)
-        Roles()[bot->GetGUID()] = role;
-    else
-        Roles().erase(bot->GetGUID());
-    sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
-    ApplyKit(ai, role, true);
     // A bot taken out of free play keeps the free movement strategy through ApplyKit; a fill bot follows the player it was grouped with.
     ai->SetMovementStrategy("follow");
-    code.clear();
-    detail.clear();
     return true;
 }
 
