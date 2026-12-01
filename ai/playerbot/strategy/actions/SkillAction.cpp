@@ -1,5 +1,6 @@
 #include "playerbot/playerbot.h"
 #include "SkillAction.h"
+#include "DB2Stores.h"
 
 using namespace ai;
 
@@ -8,13 +9,8 @@ bool SkillAction::Execute(Event& event)
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
     std::string cmd = event.GetParam();
 
-    if (cmd.find("unlearn ") == 0)
-    {
-        ai->TellPlayer(requester, "I cannot unlearn a skill", PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false);
-        return false;
-    }
-
-    std::string skillName = cmd;
+    bool unlearn = (cmd.find("unlearn ") == 0);
+    std::string skillName = unlearn ? cmd.substr(8) : cmd;
 
     std::wstring wnamepart;
     if (!Utf8toWStr(skillName, wnamepart))
@@ -70,6 +66,25 @@ bool SkillAction::Execute(Event& event)
 
         if (skillName.empty() || skillIds.find(id) != skillIds.end() || (loc < TOTAL_LOCALES && skillIds.empty()))
         {
+            if (unlearn)
+            {
+                SkillRaceClassInfoEntry const* raceClass = sDB2Manager.GetSkillRaceClassInfo(id, bot->GetRace(), bot->GetClass());
+                if (!raceClass || !(raceClass->Flags & SKILL_FLAG_UNLEARNABLE))
+                {
+                    std::ostringstream out;
+                    out << "Unable to unlearn " << ChatHelper::formatSkill(id, bot);
+                    ai->TellPlayerNoFacing(requester, out);
+                    return false;
+                }
+
+                bot->SetSkill(id, 0, 0, 0);
+
+                std::ostringstream out;
+                out << "Unlearned " << ChatHelper::formatSkill(id, bot);
+                ai->TellPlayerNoFacing(requester, out);
+                return true;
+            }
+
             ai->TellPlayerNoFacing(requester, ChatHelper::formatSkill(id, bot));
             skillFound = true;
         }

@@ -36,7 +36,7 @@ Commands fall into three tiers, checked before the bot acts:
 
 Ownership is the Battle.net account, read fresh on every line: two game accounts of one Battle.net account own the same bots. An unknown word fails closed to Owner or GM.
 
-A line from someone the bot may not receive is dropped without a reply. An admitted line that fails its tier answers in chat (`Only this bot's owner (or a GameMaster) may do that.`); a GM-only word from a non-GM answers `That command is restricted to GameMasters.` Other chat kinds stay silent.
+A line from someone the bot may not receive is dropped without a reply. An admitted line that fails its tier answers in chat (`Only this bot's owner (or a GameMaster) may do that.`); a GM-only word from a non-GM answers `That command is restricted to GameMasters.` An admitted whisper that matches no word answers `I do not understand that command.` Other chat kinds stay silent.
 
 ## Chaining with `\\`
 
@@ -97,7 +97,7 @@ The rest of this page is the Forever word list, grouped the way the bot's own co
 | `outfit` | `<name> reset` | Owner or GM | Forgets the named set. |
 | `keep` | `[none\|keep\|equip\|bag\|greed\|need\|?] <item link or name>` | Owner or GM | Pins what the bot must do with the item (see [below](#pinning-an-item)); `keep ?` lists the pins. |
 | `loot` / `add all loot` | none | Owner or GM | Loots nearby corpses, nodes and chests. |
-| `ll` | `[?\|clear\|<item link or name>]` | Owner or GM | Shows the loot strategy and the always/skip lists; an item adds it to the always list, `!item` skips it, `-item` clears it, `?item` asks whether the bot would loot it, and `clear` empties the lists. |
+| `ll` | `[?\|clear\|<item link or name>]` | Owner or GM | `?` shows the loot strategy and the always/skip lists; an item adds it to the always list, `!item` skips it, `-item` clears it, `?item` asks whether the bot would loot it, `clear` empties the lists, and anything else sets the loot strategy. |
 
 <a id="pinning-an-item"></a>
 #### Pinning an item
@@ -234,7 +234,7 @@ The item is a link, a name from the bags or bank, or a bag/bank search; a bare `
 | `who` | `[skill or item]` | Group member | Prints a short character summary: spec, area and who it plays with; with a word, a skill or trade query. |
 | `rep` / `reputation` | none | Owner or GM | Reports reputation standings. |
 | `faction` | `[name\|+atwar <name>\|-atwar <name>]` | Owner or GM | Lists the factions the bot knows, or flags one at war / not at war. |
-| `skill` | `[name]` | Owner or GM | Lists the bot's skills and their levels, all of them or the named one. |
+| `skill` | `[name\|unlearn <name>]` | Owner or GM | Lists the bot's skills and their levels, all of them or the named one; `unlearn <name>` drops that profession. |
 | `leave` | none | Owner or GM | Leaves the current group. |
 | `invite` | `[player]` | Owner or GM | Asks that player into the bot's party (bare, you). |
 | `join` | none | Owner or GM | Accepts the bot's standing party invitation. |
