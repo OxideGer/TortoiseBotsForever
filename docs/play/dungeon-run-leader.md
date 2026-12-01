@@ -113,7 +113,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | Kind | Columns used | What it means |
 | :--- | :--- | :--- |
 | `move` | Point, exact flag 64, entry | Walks the navmesh to the point, `entry` fires that area trigger once, and with flag 64 the lead bot must stand on the point (1.5 yd, still 2 s) before the next step. |
-| `move_direct` | Point, entry | Walks a straight line over a navmesh gap, `entry` fires that area trigger once. |
+| `move_direct` | Point, entry | Walks a straight line over a navmesh gap, `entry` fires that area trigger once. The rest of the party takes the lead bot's line: each walks to its spot first, then across the gap on the same line. |
 | `move_hop_exact` | Point | Direct hop launched from the exact point before it, only on proof. |
 | `pull` | Centre, radius, entries, param, item | Every living unit of `entries` within `radius` of the centre, with flag 1 for a stealthed pack, flag 8192 pulls from the prior move stand with `param` as patrol-clear yards and `item` as body-count ceiling. |
 | `boss` | Entries first, then boss entry | Kills `entries` in order, then the boss entry, with flag 4096 ending skipped not paused when out of reach. |
@@ -203,7 +203,7 @@ Once a second the run reads the party and the current step's surroundings and an
 
 | Step | What the run does |
 | :--- | :--- |
-| Walks | Approach stands ring 15-25 yd, defer-off-floor packs, split too-far in 120 yd legs, walk back stops at the last cleared fight; island hops off twice per step, stranded rescue teleports once per step, 3-miss rewind; a direct step needs its own ground-and-height gather test; movement counts as walk progress up to 120 s. |
+| Walks | Approach stands ring 15-25 yd, defer-off-floor packs, split too-far in 120 yd legs, walk back stops at the last cleared fight; island hops off twice per step, stranded rescue teleports once per step, 3-miss rewind; before a direct step the party gathers and every member must be able to take the lead bot's line (a navmesh path of at most 40 yd to its spot, or within 5 yd of it on its floor in sight, or its own line to the point), and a member that cannot is refused by name, then summoned; movement counts as walk progress up to 120 s. |
 | `move`, `move_direct` | Done within 3 yd, or within 6 yd after 3 s stalled (12 s for `move_direct`), where 6 yd is measured on the ground plane when within 4.5 yd of height and in 3D beyond that. |
 | `pull` | Walks in hops toward the centre until within 60 yd, gathers the party within 20 yd (30 s), then sends pullback, where a pull with no fight in 25 s is retried once and then that unit is passed, and a unit surviving 3 pulled fights is left as out of reach. |
 | `boss` | Runs like a pull in kill order, pulls a neutral boss and leaves only a friendly one alone, needs the boss's death in sight (a dead unit in the step radius plus 60 yd, or within 60 yd of the lead bot once seen alive), and waits `timeout_s` for an absent boss before pausing. |

@@ -10,6 +10,7 @@
 
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
+#include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunLiquid.h"
 #include "slice/SliceHybridPolicy.h"
@@ -56,6 +57,7 @@
 #include "playerbot/strategy/generic/PullStrategy.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/strategy/values/PositionValue.h"
+#include "runtime/RemoteCommanderPolicy.h"
 #include "PlayerbotAIStorage.h"
 
 namespace TortoiseBots
@@ -331,6 +333,17 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
                 names.push_back(slot.name);
             }
     ai::DungeonPlan const* plan = c.rec->run.plan;
+    // The direct-step test (#718): read only while the policy asks for it (a direct step is current, or the walk back's next point is one), as TortoiseBots
+    // reads it before such a step. The lead bot reads it for every living member, so a follower that may not take the lead bot's line never passes the gate.
+    float joinX = 0.0f, joinY = 0.0f, joinZ = 0.0f, joinGround = 0.0f;
+    bool const joinWanted = DungeonRun::DirectJoinWanted(c.rec->run, joinX, joinY, joinZ) && lead->IsAlive() && lead->FindMap();
+    if (joinWanted)
+    {
+        float const ground = directjoin::StepGround(lead, joinX, joinY, joinZ);
+        joinGround = ground > INVALID_HEIGHT ? ground : joinZ;
+    }
+    f.directJoinSupported = true;
+    f.directJoinRead = joinWanted;
     std::map<ObjectGuid, RunRec::RaidRole> roles;   // this tick's last known raid roles (a raid run only)
     for (size_t i = 0; i < order.size(); ++i)
     {
@@ -426,6 +439,14 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.offMapReturnable = false;         // no return teleports on ForeverCore (GM power, forced off): "not returnable" is the do-less answer
         // Progress: ms since the member last actually acted (a cast, a melee swing or a fired ranged shot, ReadMemberParticipation).
         m.actedMs = ReadMemberParticipation(*c.state, bot, c.nowMs);
+        if (joinWanted && !e.isLead)
+        {
+            directjoin::FollowerRead const join = directjoin::ReadFollower(bot, lead, c.map, joinX, joinY, joinZ, joinGround);
+            c.R().pathQueries += join.pathQueries;
+            c.R().losQueries += join.losQueries;
+            m.withLead = RemoteCommander::ChooseDirectJoin(join.horizontalToLead, join.verticalToLead, join.seesLead, join.pathComplete,
+                join.pathLength, join.ownLine) != RemoteCommander::DirectJoin::None;
+        }
         // The count answers one question the policy asks (`attackers == 0`, `> 0`), and kMaxListed is far past that: a dense raid pull costs a member a
         // bounded pass over its attacker set (and its pet's), not the whole pack.
         uint32 looked = 0;
