@@ -55,8 +55,10 @@
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 #include "playerbot/strategy/values/LastSpellCastValue.h"
+#include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/TargetValue.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/BotManager.h"
 #include "runtime/HireLifecycle.h"
 #include "runtime/PoolBotIdentityPolicy.h"
 #include "TbBotMgr.h"
@@ -273,7 +275,10 @@ void Dispose(Brain* brain)
     onyxia::Forget(brain->guid);
     // The session's queue is only filled while the brain lives (no consumer afterwards).
     if (brain->session)
+    {
         brain->session->SetCastResultSink(false);
+        brain->session->SetSummonSink(false);
+    }
     // PlayerbotAIAdapter::Shutdown (:149-158): RemoveAI first (hooks resolve the AI through the registry, so none can
     // reach it afterwards), then the action log, then the AI itself.
     // Piece c-store: the saved values go to characters.ai_playerbot_db_store before the AI is gone (by guidLow: the
@@ -564,7 +569,11 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
 
     // From here on the core's cast failures for this bot are queued (TbBotSession.cpp SendPacket) and drained by Tick.
     if (brain->session)
+    {
         brain->session->SetCastResultSink(true);
+        // The summon requests and party invites the core sends this bot are kept for the summon flow (host/TbHostSummonFlow.cpp).
+        brain->session->SetSummonSink(true);
+    }
 
     sLog.outString("TortoiseBots engine: PlayerbotAI attached for %s (%s) master %s", bot->GetName().c_str(),
         bot->GetGUID().ToString().c_str(), master ? master->GetName().c_str() : "none (free)");
@@ -585,6 +594,9 @@ void Tick(Brain* brain, uint32 diff)
     // World thread, from BotMgr::Update (WorldScript::OnBeforeMapsUpdate): the maps are not updating at this moment.
     if (!Usable(brain))
         return;
+    // On every world pass, not only on a full engine step: a summon or Call Pet cast finished inside the last maps update, and
+    // the pet's own update in this pass would act on a spawn the bot cannot use. The step below is throttled; this is not.
+    BotManager::CheckNewPetSpawn(brain->bot, brain->ai);
     brain->pendingMs += diff;
     if (brain->pendingMs < kMinEngineStepMs)
         return;
@@ -679,6 +691,39 @@ void BindMaster(Brain* brain, Player* master)
     if (!brain->ai->IsJumping())     // a flight in the air is not cut by a rebind: it lands where it was thrown
         brain->ai->StopMoving();
     ReapplyStrategies(brain, false);
+}
+
+void FollowMaster(Player* bot, Player* master)
+{
+    PlayerbotAI* pai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!pai || !master || !master->IsInWorld())
+        return;
+    ai::Event event("host summon", std::string(), master);
+    pai->DoSpecificAction("follow chat shortcut", event, true);
+}
+
+void AnchorBotAt(Player* bot, uint32 mapId, float x, float y, float z)
+{
+    if (!bot)
+        return;
+    if (PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot))
+    {
+        if (AiObjectContext* context = pai->GetAiObjectContext())
+        {
+            ai::PositionMap& posMap = context->GetValue<ai::PositionMap&>("position")->Get();
+            ai::WorldPosition const landing(mapId, x, y, z, bot->GetOrientation());
+            for (char const* name : { "return", "stay", "guard" })
+            {
+                ai::PositionEntry pos = posMap[name];
+                if (!pos.isSet())
+                    continue;
+                pos.Set(landing);
+                posMap[name] = pos;
+            }
+        }
+    }
+    bot->GetMotionMaster()->Clear();
+    bot->StopMoving();
 }
 
 void HandleTeleportAck(Brain* brain)
@@ -919,6 +964,8 @@ Brain* Create(Player*, Player*, std::string& error, bool /*free*/)
 void ReapplyStrategies(Brain*, bool) {}
 void SetQuestGroupMember(Brain*, bool) {}
 void BindMaster(Brain*, Player*) {}
+void FollowMaster(Player*, Player*) {}
+void AnchorBotAt(Player*, uint32, float, float, float) {}
 void Tick(Brain*, uint32) {}
 void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}

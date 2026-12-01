@@ -25,6 +25,7 @@
 #include "host/TbHostProfessionUpkeep.h"
 #include "host/TbHostWorldPvp.h"
 #include "host/TbHostRitualFill.h"
+#include "host/TbHostSummonFlow.h"
 #include "host/TbHostShareMobs.h"
 #include "host/TbHostQuestOffer.h"
 #include "TbBotSession.h"
@@ -75,6 +76,9 @@
 #include "WorldSession.h"
 #include "WorldPacket.h"
 #include "BattlenetAccountMgr.h"
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+#include "playerbot/strategy/actions/ReviveFromCorpseAction.h"   // PickRepopEntrance: the door of a release inside a dungeon
+#endif
 #include <algorithm>
 #include <chrono>
 #include <future>
@@ -1858,7 +1862,24 @@ void BotMgr::DeadBackstop(Bot& bot, Player* me)
     TC_LOG_INFO("tortoisebots", "BotMgr: {} has lain dead for {} s in map {} (instance {}) with nothing raising it: it releases (the bounded wait); it comes back at the entrance",
         me->GetName(), bot.deadMs / 1000, map->GetId(), me->GetInstanceId());
     WorldPackets::Misc::RepopRequest packet{ WorldPacket(CMSG_REPOP_REQUEST) };
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // Scarlet Monastery and Uldaman have a door per wing: revive at the one nearest the body for this release, then put the
+    // instance's own entrance back (the script's entrance is shared with every player in the instance).
+    InstanceScript* const script = me->GetInstanceScript();
+    Corpse* const corpse = me->GetCorpse();
+    float const bodyX = corpse ? corpse->GetPositionX() : me->GetPositionX();
+    float const bodyY = corpse ? corpse->GetPositionY() : me->GetPositionY();
+    float const bodyZ = corpse ? corpse->GetPositionZ() : me->GetPositionZ();
+    uint32 const door = script
+        ? ai::PickRepopEntrance(me, map->GetId(), bodyX, bodyY, bodyZ) : 0;
+    if (door)
+        script->SetTemporaryEntranceLocation(door);
+#endif
     me->GetSession()->HandleRepopRequest(packet);
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (door)
+        script->SetTemporaryEntranceLocation(0);
+#endif
     bot.deadMs = 0;     // one try per bound
 }
 
@@ -2087,6 +2108,8 @@ void BotMgr::Update(uint32 diff)
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     // #14: the ritual fill's own once-a-second pass (the objects real players use, the summons that are channeled, the held bots).
     tbhost::ritualfill::Tick(diff);
+    // The summon service's arrivals and the meeting-stone/innkeeper clicks a real player made since the last pass.
+    tbhost::summon::Tick(diff);
 #endif
 
     ConfirmCreations();
@@ -2204,6 +2227,9 @@ void BotMgr::Update(uint32 diff)
         // and the brain is gone by then.
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         perfguard::Work("errands", "tick", "");
+        // A party invite or a summon request the core sent this bot: answered before the engine's own tick, so the engine follows
+        // the new master in the same tick (host/TbHostSummonFlow.h).
+        tbhost::summon::TickBot(me);
         // Every bot answers a duel, not only a free one: TB gives the duel strategy to any bot outside a battleground
         // (AiFactory.cpp:1489-1495), and the core's Player::duel is the only signal a socketless session gets.
         tbhost::errands::TickDuelResponse(me);
