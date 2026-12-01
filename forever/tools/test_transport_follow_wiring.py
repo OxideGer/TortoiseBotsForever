@@ -55,7 +55,7 @@ class TransportFollowWiring(unittest.TestCase):
         # Review of 1139adb93 (highs 1 and 2): the approach and the on-deck check are the host ride seam's own.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
         self.assertIn("in.botOnMasterDeck = masterPlatformObject && tbhost::ride::StandsOnDeck(bot, masterPlatformObject);", body)
-        self.assertIn("return masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject);", body)
+        self.assertIn("if (masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject))\n                return true;", body)
         seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
         on_deck = function(seam, "bool StandsOnDeck(Player const* bot, WorldObject const* platform)")
         self.assertIn("SampleTransportDeckZ(bot, platform, deckZ)", on_deck)
@@ -93,6 +93,24 @@ class TransportFollowWiring(unittest.TestCase):
         gate = approach[approach.index("if (!found.base || !found.stopped)"):]
         self.assertLess(gate.index("StopMoving();"), gate.index("return false;"))
         self.assertLess(approach.index("!found.stopped"), approach.index("if (bot->isMoving())\n        return true;"))
+
+
+class TransportFollowHolds(unittest.TestCase):
+    def test_waits_hold_and_consume_the_follow_step(self):
+        # Review of 3cd066baa: a wait, a refused approach and a refused exit used to return false, and Follow() then ran
+        # the core follow, which checks neither transports nor a falling target. They now stop and return true.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        wait = body[body.index("TransportFollowStep::Wait:"):body.index("TransportFollowStep::Approach:")]
+        self.assertIn("HoldTransportFollow();\n            return true;", wait)
+        approach = body[body.index("TransportFollowStep::Approach:"):body.index("TransportFollowStep::Board:")]
+        self.assertIn("HoldTransportFollow();\n            return true;", approach)
+        leave = body[body.index("TransportFollowStep::Leave:"):]
+        self.assertLess(leave.index("HoldTransportFollow();"), leave.index("RemovePassenger(bot);"))
+        hold = function(MOVE, "void MovementAction::HoldTransportFollow()")
+        self.assertIn("FOLLOW_MOTION_TYPE", hold)
+        self.assertIn("bot->StopMoving();", hold)
+        follow = MOVE[MOVE.index("if (FollowOnTransport(target))"):][:60]
+        self.assertIn("return true;", follow)
 
 
 if __name__ == "__main__":

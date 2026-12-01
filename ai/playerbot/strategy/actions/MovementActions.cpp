@@ -3437,6 +3437,17 @@ float MovementAction::MoveDelay(float distance)
     return distance / bot->GetSpeed(MOVE_RUN);
 }
 
+// The follow step's hold while a transport decision says wait: the walk under way stops and the follow generator goes,
+// so nothing carries the bot on until the decision changes (review of 3cd066baa).
+void MovementAction::HoldTransportFollow()
+{
+    if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE || !bot->movespline->Finalized())
+    {
+        bot->GetMotionMaster()->Clear();
+        bot->StopMoving();
+    }
+}
+
 bool MovementAction::FollowOnTransport(Unit* target)
 {
     if (!target || !bot->IsInWorld() || !target->IsInWorld() || bot->GetMapId() != target->GetMapId())
@@ -3476,15 +3487,23 @@ bool MovementAction::FollowOnTransport(Unit* target)
             ClearStaleTransportStateCompat(bot);
             return false;
         case ai::TransportFollowPolicy::TransportFollowStep::Wait:
-            // Out of reach in 3D, or a falling master: never snap across a
-            // shaft or after a jump; ordinary following walks the bot on and
-            // this step looks again next tick.
-            return false;
+            // Out of reach in 3D, or a falling master: a HOLD, not a hand-off
+            // (review of 3cd066baa): the core follow checks neither transports
+            // nor a falling target, so ordinary following would walk a
+            // passenger off toward the master. Stop and consume the follow
+            // step; this step looks again next tick.
+            HoldTransportFollow();
+            return true;
         case ai::TransportFollowPolicy::TransportFollowStep::Approach:
             // Onto the deck the way a ride walks onto one (review of 1139adb93,
             // high 1): a sampled deck point, the navmesh path to the dock edge,
-            // then a straight step. No deck point or no path: ordinary following.
-            return masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject);
+            // then a straight step. A refused approach (the platform left its stop, no deck point, no
+            // path) holds too: following would path toward a master on a
+            // departing lift or ship.
+            if (masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject))
+                return true;
+            HoldTransportFollow();
+            return true;
         case ai::TransportFollowPolicy::TransportFollowStep::Board:
         {
             // On the deck: a passenger where it stands (no relocation), and the
@@ -3520,7 +3539,11 @@ bool MovementAction::FollowOnTransport(Unit* target)
             Movement::PointsArray const points = path.GetPath();
             if (!ai::TransportFollowPolicy::ExitPathUsable(planned, path.GetPathType() == PATHFIND_NORMAL, points.size(),
                     points.empty() ? 1e9f : std::hypot(points.back().x - target->GetPositionX(), points.back().y - target->GetPositionY())))
-                return false;
+            {
+                // No way off: stay aboard and hold (not ordinary following).
+                HoldTransportFollow();
+                return true;
+            }
             botPlatform->RemovePassenger(bot);
             bot->GetMotionMaster()->LaunchMoveSpline([points](Movement::MoveSplineInit& init)
             {
