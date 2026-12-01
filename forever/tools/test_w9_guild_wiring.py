@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wiring test for W9 (guilds, rank rights, deposit-only bank, mail send, guarded order store, .tb guildorder).
+"""Wiring test for W9 (guilds, rank rights, bank items both ways, mail send, guarded order store, .tb guildorder).
 Run:
   python3 -m unittest forever/tools/test_w9_guild_wiring.py
   python3 forever/tools/test_w9_guild_wiring.py --mutate   # must FAIL (exit non-zero)
@@ -38,7 +38,7 @@ class TestW9GuildWiring(unittest.TestCase):
             self.assertTrue(f"`{col}`" in sql or f"`{col}`" in migrations,
                             f"missing column `{col}` in the guild order schema")
 
-    def test_host_guild_uses_core_handlers_items_deposit_only_no_mail_draft(self):
+    def test_host_guild_uses_core_handlers_items_both_ways_no_mail_draft(self):
         guild_cpp = read("forever/src/host/TbHostGuild.cpp")
         for sym in (
             "HandlePetitionBuy",
@@ -50,14 +50,16 @@ class TestW9GuildWiring(unittest.TestCase):
             "HandleGuildAssignRank",
             "HandleGuildBankDepositMoney",
             "HandleAutoGuildBankItem",
+            "HandleSplitGuildBankItemToInventory",
             "HandleGuildBankWithdrawMoney",
             "HandleSendMail",
             "MailSendConfirmed",
         ):
             self.assertIn(sym, guild_cpp, f"missing {sym} in TbHostGuild.cpp")
         self.assertNotIn("MailDraft", guild_cpp)
-        # Items stay deposit-only (bank contents are private in ForeverCore);
-        # gold moves both ways through the core's handlers.
+        # Items move both ways (deposit through the auto-store handler,
+        # withdraw through the split-to-inventory one); gold too. The
+        # explicit store handler is still not the seam used here.
         self.assertNotIn("HandleStoreGuildBankItem", guild_cpp)
 
     def test_order_store_guarded_and_rank_checked(self):
@@ -110,6 +112,26 @@ class TestW9GuildWiring(unittest.TestCase):
         self.assertIn("ResolveCraftAhBudget", orders_cpp)
         self.assertIn("EvaluatePendingStep", orders_cpp)
         self.assertIn("HasGatherableNodeInSight(bot, 150.0f, rId)", orders_cpp)
+
+    def test_craft_leg_uses_the_recipe_not_a_ready_cast(self):
+        """A missing reagent must not hide the recipe.
+
+        `CanCraft` decides whether a craft order's leg runs at all; asking for
+        a cast that could start now made the leg (and its bank withdrawal)
+        unreachable for every reagent that was not yet in the bags."""
+        orders_cpp = read("forever/src/host/TbHostGuildOrders.cpp")
+        prof_h = read("forever/src/host/TbHostProfession.h")
+        prof_cpp = read("forever/src/host/TbHostProfession.cpp")
+        if MUTATE:
+            orders_cpp = orders_cpp.replace("FindCraftRecipeForItem(bot, itemId)",
+                                            "FindCraftSpellForItem(bot, itemId)")
+        can_craft = orders_cpp.split("bool CanCraft(uint32_t botGuidLow, uint32_t itemId) const override")[1].split("}")[0]
+        self.assertIn("FindCraftRecipeForItem(bot, itemId)", can_craft)
+        craft_leg = orders_cpp.split("bool StepGatherOrCraft(")[1].split("bool CanFarm(")[0]
+        self.assertIn("FindCraftRecipeForItem(bot, itemId)", craft_leg)
+        self.assertNotIn("FindCraftSpellForItem(bot, itemId)", craft_leg)
+        self.assertIn("FindCraftRecipeForItem", prof_h)
+        self.assertIn("EvaluateCraftRecipe", prof_cpp)
 
 
 if __name__ == "__main__":

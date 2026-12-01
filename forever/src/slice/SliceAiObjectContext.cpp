@@ -25,6 +25,7 @@
 #include "playerbot/strategy/actions/CancelChannelAction.h"
 #include "playerbot/strategy/actions/CastCustomSpellAction.h"
 #include "playerbot/strategy/actions/ChangeStrategyAction.h"
+#include "playerbot/strategy/actions/ChangeTalentsAction.h"
 #include "playerbot/strategy/actions/ChatShortcutActions.h"
 #include "playerbot/strategy/actions/CheckMountStateAction.h"
 #include "playerbot/strategy/actions/CheckValuesAction.h"
@@ -45,6 +46,7 @@
 #include "playerbot/strategy/actions/GreetAction.h"
 #include "playerbot/strategy/actions/HelpAction.h"
 #include "playerbot/strategy/actions/ImbueAction.h"
+#include "playerbot/strategy/actions/KeepItemAction.h"
 #include "playerbot/strategy/actions/LeaveGroupAction.h"
 #include "playerbot/strategy/actions/ListQuestsActions.h"
 #include "playerbot/strategy/actions/ListSpellsAction.h"
@@ -55,6 +57,7 @@
 #include "playerbot/strategy/actions/MoveToRpgTargetAction.h"
 #include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
 #include "playerbot/strategy/actions/MovementActions.h"
+#include "playerbot/strategy/actions/OutfitAction.h"
 #include "playerbot/strategy/actions/PoolGearTopUpAction.h"
 #include "playerbot/strategy/actions/PositionAction.h"
 #include "playerbot/strategy/actions/PullActions.h"
@@ -231,6 +234,7 @@
 #include "playerbot/strategy/values/NearestUnitsValue.h"
 #include "playerbot/strategy/values/NewPlayerNearbyValue.h"
 #include "playerbot/strategy/values/OperatorValues.h"
+#include "playerbot/strategy/values/OutfitListValue.h"
 #include "playerbot/strategy/values/PartyMemberToDispel.h"
 #include "playerbot/strategy/values/PartyMemberToHeal.h"
 #include "playerbot/strategy/values/PartyMemberToResurrect.h"
@@ -410,7 +414,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (171 of its keys)
+    // the registry of ActionContext (172 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -586,11 +590,12 @@ namespace slice
             creators["boss protection potion"] = [](PlayerbotAI* ai) { return new UseBossProtectionPotionAction(ai); };
             creators["raid consumable"] = [](PlayerbotAI* ai) { return new RaidConsumableAction(ai); };
             creators["add gathering loot"] = [](PlayerbotAI* ai) { return new AddGatheringLootAction(ai); };
+            creators["outfit"] = [](PlayerbotAI* ai) { return new OutfitAction(ai); };
             creators["world buff"] = [](PlayerbotAI* ai) { return new WorldBuffAction(ai); };
         }
     };
 
-    // the registry of ChatActionContext (71 of its keys)
+    // the registry of ChatActionContext (75 of its keys)
     class SliceChatActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -666,7 +671,11 @@ namespace slice
             creators["set value"] = [](PlayerbotAI* ai) { return new SetValueAction(ai); };
             creators["repop"] = [](PlayerbotAI* ai) { return new RepopAction(ai); };
             creators["speak"] = [](PlayerbotAI* ai) { return new SpeakAction(ai); };
+            creators["keep"] = [](PlayerbotAI* ai) { return new KeepItemAction(ai); };
+            creators["destroy"] = [](PlayerbotAI* ai) { return new DestroyItemAction(ai); };
+            creators["reward"] = [](PlayerbotAI* ai) { return new QuestRewardAction(ai, "reward"); };
             creators["cast"] = [](PlayerbotAI* ai) { return new CastCustomSpellAction(ai); };
+            creators["talents"] = [](PlayerbotAI* ai) { return new ChangeTalentsAction(ai); };
         }
     };
 
@@ -901,7 +910,7 @@ namespace slice
         }
     };
 
-    // the registry of ChatTriggerContext (73 of its keys)
+    // the registry of ChatTriggerContext (79 of its keys)
     class SliceChatTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -979,7 +988,13 @@ namespace slice
             creators["log"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "log"); };
             creators["set value"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "set value"); };
             creators["speak"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "speak"); };
+            creators["keep"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "keep"); };
+            creators["outfit"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "outfit"); };
+            creators["destroy"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "destroy"); };
+            creators["reward"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "reward"); };
+            creators["r"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "r"); };
             creators["cast"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "cast"); };
+            creators["talents"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "talents"); };
         }
     };
 
@@ -1002,7 +1017,7 @@ namespace slice
         }
     };
 
-    // the registry of ValueContext (277 of its keys)
+    // the registry of ValueContext (278 of its keys)
     class SliceValueContext : public NamedObjectContext<UntypedValue>
     {
     public:
@@ -1285,11 +1300,12 @@ namespace slice
             creators["has enemy player targets"] = [](PlayerbotAI* ai) { return new HasEnemyPlayersValue(ai); };
             creators["enemy flag carrier"] = [](PlayerbotAI* ai) { return new FlagCarrierValue(ai, false, true); };
             creators["team flag carrier"] = [](PlayerbotAI* ai) { return new FlagCarrierValue(ai, true, true); };
+            creators["outfit list"] = [](PlayerbotAI* ai) { return new OutfitListValue(ai); };
         }
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 102, kActions = 257, kTriggers = 281, kValues = 277;
+    constexpr unsigned kStrategies = 102, kActions = 262, kTriggers = 287, kValues = 278;
 }
 }
 

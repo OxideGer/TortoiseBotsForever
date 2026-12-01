@@ -62,7 +62,7 @@ The class actions re-check range and castability on their own turn; a refusal en
 | Corpse run | A ghost walks to its body and reclaims it. A body inside an instance while the ghost stands outside: the ghost walks to the door on its own map whose destination lies nearest the body and steps into the instance. A run still in an instance five minutes after death revives the bot at the entrance before teleporting it. A ghost with no 5-yard headway for 60 s is hopped toward the body and keeps running; the spirit healer waits for a long dead time. `CorpseEntrancePolicy.h`, `GhostStallPolicy.h`, `ReviveFromCorpseAction.cpp`. |
 | Party facing | Tanks holding a mob sidestep so it faces away from the party (`tank face needed`); melee DPS sidestep out of frontal and tail cleaves (`rear flank`). |
 
-The legacy taxi and transport helpers remain unported (`forever/docs/UNPORTED.md`), so the engine's direct ride and fly calls answer "did not happen" rather than pretending to ride. The travel graph still gets bots onto boats and zeppelins and onto taxi flights through the host services (`host/TbHostTransport.cpp`, `host/TbHostTaxi.cpp`, wired in `compat/TbCompat_WL4n.h`). Jumping and falling stay unported.
+The legacy taxi-follow and transport-boarding helpers remain unported (`forever/docs/UNPORTED.md`), so a bot does not follow its player's taxi and cannot follow a unit onto a transport. Surfaced travel itself works: the travel graph chooses a walk, a flight path, a boat or zeppelin, the Deeprun Tram or a lift, and the host seams fly and ride it (`host/TbHostTaxi.cpp`, `host/TbHostTransport.cpp`, wired through `host/TbTravelNodeHelpers.h`; lifts in `MoveToTravelTargetAction`). Jumping and falling stay unported.
 
 ## 4. Sustenance and gear
 
