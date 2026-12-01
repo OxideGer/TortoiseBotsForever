@@ -107,6 +107,8 @@ int main()
 
         pc::CorpseRequest const all = pc::ParseCorpseRun("run");
         CHECK(all.ok && all.bot.empty());
+        pc::CorpseRequest const bare = pc::ParseCorpseRun("");
+        CHECK(bare.ok && bare.bot.empty());
         pc::CorpseRequest const one = pc::ParseCorpseRun("run Tank");
         CHECK(one.ok && one.bot == "Tank");
         CHECK(!pc::ParseCorpseRun("walk").ok);

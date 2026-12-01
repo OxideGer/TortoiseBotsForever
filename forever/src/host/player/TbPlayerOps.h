@@ -44,8 +44,9 @@ bool HandleCc(Player* player, std::string_view tail);
 bool HandleReady(Player* player, std::string_view tail);
 // `.bot loot [on|off]`: the corpse-looting toggle over the scope; a bare word flips it.
 bool HandleLoot(Player* player, std::string_view tail);
-// `.bot corpse run [bot]`: the dead bot's spirit walks back to its corpse.
-bool HandleCorpseRun(Player* player, std::string_view tail);
+// `.bot corpse run [bot]` (also a bare `.bot corpse` and `.bot corpserun [bot]`): the dead bot's spirit walks back to
+// its corpse.
+bool HandleCorpseRun(Player* player, std::string_view verb, std::string_view tail);
 // `.bot release [bot]` / `.bot learn [bot]`: the upkeep intents over the named bot or the current scope.
 bool HandleUpkeepOrder(Player* player, std::string_view verb, std::string_view tail);
 // `.bot focus <bot|party> <mark|clear|status>`: the per-bot raid mark a damage dealer or tank attacks first.

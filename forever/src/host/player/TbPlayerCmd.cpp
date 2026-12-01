@@ -74,6 +74,7 @@
 #include <cmath>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -2141,7 +2142,7 @@ bool Dispatch(Player* player, std::string_view rest)
     if (verb == "release" || verb == "learn")
         return playerops::HandleUpkeepOrder(player, verb, AfterFirstWord(rest));
     if (verb == "corpse")
-        return playerops::HandleCorpseRun(player, AfterFirstWord(rest));
+        return playerops::HandleCorpseRun(player, verb, AfterFirstWord(rest));
     if (verb == "corpserun")
     {
         // TortoiseBots' one-word spelling of `corpse run`; the same optional bot name follows it.
@@ -2152,7 +2153,7 @@ bool Dispatch(Player* player, std::string_view rest)
             words += ' ';
             words += name;
         }
-        return playerops::HandleCorpseRun(player, words);
+        return playerops::HandleCorpseRun(player, verb, words);
     }
     if (verb == "armory")
         return armory::HandleArmory(player, AfterFirstWord(rest));

@@ -525,11 +525,13 @@ std::vector<std::string> HeldCcMarksOf(Player* bot)
         PlayerbotAI* ai = AiOf(member);
         if (!ai)
             return;
+        if (!ai->HasStrategy("cc", BotState::BOT_STATE_COMBAT))
+            return;
         ai::Value<std::string>* cc = ai->GetAiObjectContext()->GetValue<std::string>("rti cc");
         if (!cc)
             return;
         std::string const mark = cc->Get();
-        if (!mark.empty() && mark != "none")
+        if (action::IsRaidTargetMark(mark))
             marks.push_back(mark);
     };
     read(bot);
@@ -575,15 +577,15 @@ bool HandleLoot(Player* player, std::string_view tail)
     return RunActionForPlayer(player, "loot", playercmd::LootIntent(request), std::string());
 }
 
-bool HandleCorpseRun(Player* player, std::string_view tail)
+bool HandleCorpseRun(Player* player, std::string_view verb, std::string_view tail)
 {
     playercmd::CorpseRequest const request = playercmd::ParseCorpseRun(tail);
     if (!request.ok)
     {
-        player::Refuse(player, "corpse", "usage", "Usage: .bot corpse run [bot]");
+        player::Refuse(player, std::string(verb), "usage", "Usage: .bot corpse run [bot]");
         return true;
     }
-    return RunActionForPlayer(player, "corpse", "corpse run", request.bot);
+    return RunActionForPlayer(player, verb, "corpse run", request.bot);
 }
 
 bool HandleUpkeepOrder(Player* player, std::string_view verb, std::string_view tail)
@@ -752,7 +754,7 @@ bool HandleDowntime(Player*, std::string_view) { return false; }
 bool HandleCc(Player*, std::string_view) { return false; }
 bool HandleReady(Player*, std::string_view) { return false; }
 bool HandleLoot(Player*, std::string_view) { return false; }
-bool HandleCorpseRun(Player*, std::string_view) { return false; }
+bool HandleCorpseRun(Player*, std::string_view, std::string_view) { return false; }
 bool HandleUpkeepOrder(Player*, std::string_view, std::string_view) { return false; }
 bool HandleFocus(Player*, std::string_view) { return false; }
 bool FocusMarkOf(Player*, std::string&) { return false; }

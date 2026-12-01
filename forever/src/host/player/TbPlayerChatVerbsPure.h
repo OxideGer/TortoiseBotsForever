@@ -1,6 +1,6 @@
 // The restored player chat verbs (`.bot command`, `status`, `lease`, `cc`, `ready`, `loot`, `focus`,
-// `release`, `corpse run`, `learn`) without the core: the argument shapes TortoiseBots accepts, and the intent each
-// one hands to the `action` executor. No core header and no legacy type; tested standalone by
+// `release`, `corpse run`, `learn`) without the core: the argument shapes TortoiseBots accepts, the `action` intent most
+// of them run, and the focus mark the live half writes. No core header and no legacy type; tested standalone by
 // tools/test_player_chat_verbs.cpp. The live half is host/player/TbPlayerCmd.cpp (reads and forwarding) and
 // host/player/TbPlayerOps.cpp (the action intents and the per-bot focus mark).
 #pragma once
@@ -182,7 +182,7 @@ inline ScopeRequest ParseScopeBot(std::string_view tail)
     return out;
 }
 
-// `corpse run [bot]`: the word `run` is required, a bot name is optional.
+// `corpse run [bot]`: the word `run` is required, a bot name is optional. A bare `corpse` is the same order.
 struct CorpseRequest
 {
     bool ok = false;
@@ -193,6 +193,11 @@ inline CorpseRequest ParseCorpseRun(std::string_view tail)
 {
     CorpseRequest out;
     std::string const input = TrimText(tail);
+    if (input.empty())
+    {
+        out.ok = true;
+        return out;
+    }
     std::size_t const separator = input.find_first_of(" \t");
     if (action::Lower(input.substr(0, separator)) != "run")
         return out;

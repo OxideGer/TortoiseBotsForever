@@ -1,9 +1,11 @@
 // The passthrough `.bot` verbs over the addon channel (TBF #130 piece f-verbs): the verbs the player layer answers
-// (add/logout/remove/summon/stats/who/maintenance/autogear/armory/role/talents) run through player::Dispatch with the reply sink set, so no
-// command text changes; the captured lines are mirrored verbatim and folded into one Ack/Err. `remove` keeps its sent word
-// as the intent while the layer prints `logout` lines; `who` and `armory` ack the roster scope with their row count; `add`
-// joins the party, so its Ack is party-scoped. A declined Dispatch sends nothing (the engine is off: the core answers over
-// chat); a Dispatch with no terminal line is an `unknown` Err so the addon status line always resolves.
+// (add/logout/remove/summon/stats/who/maintenance/autogear/armory/role/talents and the restored
+// status/lease/command/cc/ready/loot/focus/release/corpse/corpserun/learn words) run through player::Dispatch with the
+// reply sink set, so no command text changes; the captured lines are mirrored verbatim and folded into one Ack/Err.
+// `remove` keeps its sent word as the intent while the layer prints `logout` lines; `who` and `armory` ack the roster
+// scope with their row count; `add` joins the party, so its Ack is party-scoped. A declined Dispatch sends nothing (the
+// engine is off: the core answers over chat); a Dispatch with no terminal line is an `unknown` Err so the addon status
+// line always resolves.
 #include "host/TbAddonVerbs.h"
 #include "host/TbAddonVerbsPure.h"
 
