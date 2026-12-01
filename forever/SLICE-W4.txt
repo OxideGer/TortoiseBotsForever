@@ -279,7 +279,6 @@ ai/playerbot/RandomItemWeights.cpp
 ai/playerbot/strategy/actions/EquipAction.cpp
 ai/playerbot/strategy/generic/MaintenanceStrategy.cpp
 ai/playerbot/strategy/actions/SellAction.cpp
-ai/playerbot/strategy/actions/ServiceNpcsInReach.cpp
 ai/playerbot/strategy/actions/BuyAction.cpp
 ai/playerbot/strategy/actions/RepairAllAction.cpp
 ai/playerbot/strategy/actions/TrainerAction.cpp
@@ -311,6 +310,10 @@ ai/playerbot/strategy/actions/TellLosAction.cpp
 ai/playerbot/TravelMgr.cpp
 ai/playerbot/strategy/values/TravelValues.cpp
 ai/playerbot/strategy/actions/AhAction.cpp
+# TBF #619 (the `keep` whisper word): the pin command on the force item usage value the equip, sell and roll paths read.
+ai/playerbot/strategy/actions/KeepItemAction.cpp
+# Repair and sell look for their npc among the creatures within reach, so a summoned field repair bot works like a merchant.
+ai/playerbot/strategy/actions/ServiceNpcsInReach.cpp
 ai/playerbot/TravelNode.cpp
 # Round W4-A3 (the chooser, the walker and the travel action): the strategy rows that drive them, the
 # vendor/maintenance values they read, and the stock-worth check in MaintenanceValues.cpp.
@@ -487,6 +490,10 @@ ai/playerbot/strategy/actions/ReadyCheckAction.cpp
 # PlayerbotAI::CastSpell attempt, the same call the addon's service verb makes); the target choice is
 # ai/playerbot/CastRequestPolicy.h. Registered keys: CAST_KEYS in forever/tools/slice_gen_context.py.
 ai/playerbot/strategy/actions/CastCustomSpellAction.cpp
+# TBF #623 (the gear words): the `outfit` action and the saved-set value it reads (`outfit list`, persisted through
+# PlayerbotDbStore). The word's parser is header-only (forever/src/host/cmd/TbOutfitCommandPure.h), so it needs no line.
+ai/playerbot/strategy/actions/OutfitAction.cpp
+ai/playerbot/strategy/values/OutfitListValue.cpp
 # TBF #569 (the default follow spread): the `wander` movement strategy, added after
 # the W1 list so that list stays a prefix. Registered keys: WANDER_KEYS in
 # forever/tools/slice_gen_context.py; the factory picks the mode per bot
@@ -497,3 +504,19 @@ ai/playerbot/strategy/generic/WanderStrategy.cpp
 # compiled, and SliceAiFactory gives `wbuff` to every non-combat engine. Registered keys: WORLDBUFF_KEYS in
 # forever/tools/slice_gen_context.py.
 ai/playerbot/strategy/actions/WorldBuffAction.cpp
+# The player talent command and the whisper `talents` word: the action runs the module's own talent
+# build table (host/TbTalents.cpp). Registered keys: TALENTS_KEYS in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/actions/ChangeTalentsAction.cpp
+# Queue formation and the group-leader dungeon gate: the "line target" value QueueFormation::GetTargetName names,
+# which `follow target` reads, so each follower in `.bot formation queue` walks behind the party member ahead of
+# it. The order is pure (ai/playerbot/policy/group/LineTargetPolicy.h). LINE_KEYS in
+# forever/tools/slice_gen_context.py registers it together with "near leader" (IsNearLeaderValue in
+# GroupValues.cpp, already on this list).
+ai/playerbot/strategy/values/LineTargetValue.cpp
+# Player toggles: the nowar and return strategies with their two actions, and the mimic consumable action. Each
+# header sits beside the class it defines; the faction action registers with the chat actions (its creator is in
+# ChatActionContext.h) and the mimic action with the packet actions. The master's item use reaches the bot through
+# forever/src/host/TbHostMimic.*; the keys are TOGGLE_KEYS in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/generic/ReturnStrategy.cpp
+ai/playerbot/strategy/actions/FactionAction.cpp
+ai/playerbot/strategy/actions/MimicConsumableAction.cpp

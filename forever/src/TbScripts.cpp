@@ -58,10 +58,12 @@
 #include "host/TbHostWorldPvp.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbHostAbandoned.h"
+#include "host/TbHostMimic.h"
 #include "host/TbHostBehaviourFeed.h"
 #include "host/TbHostDowntime.h"
 #include "host/TbHostAltGuild.h"
 #include "host/TbHostRitualFill.h"
+#include "host/TbHostSummonFlow.h"
 #include "runtime/PassingBuffsService.h"
 #include "runtime/HireLifecycle.h"
 #if defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
@@ -493,6 +495,8 @@ public:
                 TortoiseBots::cmd::LoadFeeds();      // P4: the boss roster (the plans are sealed now) and the feeds' keys
                 tbhost::guild_orders::LoadOrders();  // W9: guarded characters-DB load of tortoise_bots_guild_order
                 tbhost::guild_order_access::LoadBotRankAtStartup();  // the stored guild bot ranks
+                tbhost::guild_order_access::OpenBotBankTabForNextStart();  // tab 1 for the bot rank, from the next start
+                tbhost::guild_order_access::LoadBotRankManagementAtStartup();  // the mixed-guild management gate
                 tbhost::guild_orders::LoadDisenchantQueue(); // W9: the disenchant service queue
                 TortoiseBots::h3::RebuildQuestEligibility();
             }
@@ -937,6 +941,8 @@ public:
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         // #14: a real player's use of a multi-user object; the packet is only read here (host/TbHostRitualFill.h).
         tbhost::ritualfill::OnPacket(session, packet);
+        // The summon routes a real player's use of a summoning ritual / meeting stone starts (host/TbHostSummonFlow.h).
+        tbhost::summon::OnPacket(session, packet);
         // #359: a charter offer names its sender only on the sending session (host/TbHostAltGuild.cpp).
         tbhost::altguild::OnPacket(session, packet);
 #endif
@@ -2436,6 +2442,7 @@ void AddSC_tortoisebots()
     TortoiseBots::hire::RegisterRecruiterScripts();   // #298 P3: the <Mercenary Hire> NPC gossip (host/hire/TbHireRecruiter.cpp)
     TortoiseBots::raidchat::AddScripts();             // the party/raid chat calls (inert while their switch is off)
     tbhost::abandoned::AddScripts();                  // PlayerScript::OnMapChanged -> owned bots follow their player out of an instance
+    tbhost::mimic::RegisterScripts();                 // the master's item use -> the mimic consumable row
 #endif
     TortoiseBots::addon::AddScripts();      // #130: PlayerScript::OnAddonMessageSent -> the TBM addon channel (host/TbAddonChannel.cpp)
     TortoiseBots::addoninfo::RegisterAddonVerbsInfo(); // #130 f-info: the "features" and "run" verbs (host/TbAddonInfo.cpp)
@@ -2459,6 +2466,7 @@ void AddSC_tortoisebots()
     TortoiseBots::lfg::RegisterScripts();           // #160: the dungeon-finder fill tick (inert while off)
     TortoiseBots::claim::AddScripts();              // guild bots: who invited a bot, a member leaving, a guild disbanding
 #ifdef TORTOISEBOTS_SLICE1
+    tbhost::guild_order_access::AddScripts();       // the mixed-guild management gate's join/leave/disband hooks
     TortoiseBots::hire::worldbuffs::AddScripts();   // world-buff aura/kill credit and the raid-entry rule (engine build only)
     TortoiseBots::hire::RegisterScripts();          // P4: the contract kill credit (boss kills, kill-store load/drop)
 #endif
