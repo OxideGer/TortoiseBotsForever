@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       core_ref:
-        description: 'Karrz1/TrinityCore branch, tag or commit'
+        description: 'Karrz1/ForeverCore branch, tag or commit'
         default: 'forever-bots'
       module_ref:
         description: 'TortoiseBotsForever ref to build (empty = the selected branch)'
@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  CORE_REPO: Karrz1/TrinityCore
+  CORE_REPO: Karrz1/ForeverCore
   CORE_REF: ${{ inputs.core_ref || 'forever-bots' }}
 
 jobs:
@@ -53,21 +53,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Verify ForeverCore token
-        env:
-          CORE_TOKEN: ${{ secrets.FOREVER_CORE_TOKEN }}
-        run: |
-          if [ -z "$CORE_TOKEN" ]; then
-            echo "ERROR: Repository secret FOREVER_CORE_TOKEN is missing (needs Contents: Read on Karrz1/TrinityCore)." >&2
-            exit 1
-          fi
-
       - name: Checkout ForeverCore
         uses: actions/checkout@v4
         with:
           repository: ${{ env.CORE_REPO }}
           ref: ${{ env.CORE_REF }}
-          token: ${{ secrets.FOREVER_CORE_TOKEN }}
           path: core
 
       - name: Checkout module
@@ -118,22 +108,11 @@ jobs:
       MYSQL_ROOT_DIR: C:/Program Files/MySQL/MySQL Server 8.0
       OPENSSL_ROOT_DIR: C:/libs/openssl
     steps:
-      - name: Verify ForeverCore token
-        shell: pwsh
-        env:
-          CORE_TOKEN: ${{ secrets.FOREVER_CORE_TOKEN }}
-        run: |
-          if ([string]::IsNullOrEmpty($env:CORE_TOKEN)) {
-            Write-Error "Repository secret FOREVER_CORE_TOKEN is missing (needs Contents: Read on Karrz1/TrinityCore)."
-            exit 1
-          }
-
       - name: Checkout ForeverCore
         uses: actions/checkout@v4
         with:
           repository: ${{ env.CORE_REPO }}
           ref: ${{ env.CORE_REF }}
-          token: ${{ secrets.FOREVER_CORE_TOKEN }}
           path: core
 
       - name: Checkout module
