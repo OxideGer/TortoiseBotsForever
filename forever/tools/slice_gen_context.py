@@ -301,6 +301,18 @@ COMBAT_ITEMS_KEYS = {
     "trigger": "has poison debuff, use trinket",
     "value": "party member to soulstone",
 }
+# The named class and battleground item rows: a rogue's Thistle Tea, an engineer's Goblin Sapper Charge, the tanks'
+# Stoneshield Potion, the PvP Free Action Potion, and the battleground Goblin Rocket Boots and Battle Standard.
+# `protection potion` is not a key in either build: the boss and fire potions are their own `boss protection potion` /
+# `fire protection potion` rows. A pool bot's item cheat covers a non-equipment row it carries no item for; the field
+# kit (host/TbFieldKit) stocks the real item for the bots without the cheat, so the row fires either way. The
+# battleground rows fire only where their tactics are compiled.
+NAMED_COMBAT_ITEMS_KEYS = {
+    "strategy": "",
+    "action": "thistle tea, goblin sapper, stoneshield potion, free action potion, rocket boots, bg banner",
+    "trigger": "",
+    "value": "",
+}
 CLASS_EXTRAS_KEYS = {
     "strategy": "",
     "action": "tame, use lightwell, reach party member for totem",
@@ -788,7 +800,7 @@ TOGGLE_KEYS = {
     "trigger": "at war, return, master use item",
     "value": "",
 }
-KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, CAST_KEYS, TALENTS_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, TOGGLE_KEYS)
+KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, SLICE9_KEYS, W1_KEYS, W6_KEYS, W2_KEYS, W3_KEYS, W8_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, WL0_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, GATHER_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, CAST_KEYS, TALENTS_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, NAMED_COMBAT_ITEMS_KEYS, TOGGLE_KEYS)
 
 # Local context class names and the full-build context class each one copies the shape of (order = registration order).
 KIND_ORDER = ("strategy", "action", "trigger", "value")
