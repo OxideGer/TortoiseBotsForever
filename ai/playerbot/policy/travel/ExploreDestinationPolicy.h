@@ -11,9 +11,9 @@
 namespace ai
 {
     // A creature spawn seeds an explore destination when its coordinates are valid, its area row exists, and the area carries
-    // an exploration bit (Turtle ExploreFlag, ForeverCore AreaBit; a negative one means the area cannot be explored). The
-    // destination is keyed by the area id, so every eligible spawn of one area shares one destination and one hub node.
-    inline bool ExploreSpawnEligible(bool validPoint, bool areaKnown, int32_t areaBit)
+    // an exploration bit (a negative one means the area cannot be explored). The destination is keyed by the area id, so every
+    // eligible spawn of one area shares one destination and one hub node.
+    inline bool ExploreSpawnEligible(bool validPoint, bool areaKnown, std::int32_t areaBit)
     {
         return validPoint && areaKnown && areaBit >= 0;
     }
