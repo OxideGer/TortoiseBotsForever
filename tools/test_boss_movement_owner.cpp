@@ -3,6 +3,7 @@
 //   g++ -std=c++17 -Wall -Wextra -I. tools/test_boss_movement_owner.cpp -o /tmp/t && /tmp/t
 #include "ai/playerbot/BossMovementOwnerPolicy.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -316,18 +317,53 @@ void AGatheringMeleeTakesTheAddButStaysAtTheSource()
     // The post tank keeps its melee reach (the post's engage is Attack + reach melee); the caster rule would hold it.
     CHECK(!MeleeReachHeld(BossMover::TankPost, false));
     CHECK(CasterReachHeld(BossMover::TankPost, false));
+    // The seated bot keeps it too (ASeatedMeleeStillClosesIn); the caster rule holds it.
+    CHECK(!MeleeReachHeld(BossMover::Stand, false));
+    CHECK(CasterReachHeld(BossMover::Stand, false));
     // Every other owner holds the melee reach exactly as the caster reach.
     for (BossMover m : { BossMover::Survival, BossMover::DutyHealer, BossMover::Gather, BossMover::KillPickReach,
-                         BossMover::Stand, BossMover::Spread, BossMover::None })
+                         BossMover::Spread, BossMover::None })
     {
         CHECK(MeleeReachHeld(m, true) == CasterReachHeld(m, true));
         CHECK(MeleeReachHeld(m, false) == CasterReachHeld(m, false));
     }
 }
+// Extra review of 664ed4c74: a melee seat is not a melee spot. Captain Greenskin (Deadmines, entry 647) ships a melee
+// seat 11.2 yd from his anchor (2026_11_29_00_tortoisebots_boss_tactics_five_mans.sql) and only an interrupt row, no
+// kill_first. A melee DPS seated there, its target the boss at the anchor: no kill pick, so the kill-pick walk never
+// claims and the seat owns the bot. The melee reach must still close in (dev behaviour), by the queued path and when
+// AttackAction runs it directly; the caster reach stays held by the seat.
+void ASeatedMeleeStillClosesIn()
+{
+    float const seatX = -58.42f, seatY = -811.72f;     // melee seat, row 107
+    float const anchorX = -68.98f, anchorY = -808.0f;  // the boss spawn
+    float const dx = seatX - anchorX, dy = seatY - anchorY;
+    float const seatToBossYd = std::sqrt(dx * dx + dy * dy);
+    float const meleeYd = 5.0f;                         // ATTACK_DISTANCE: outside it, "enemy out of melee" fires
+    CHECK(seatToBossYd > 11.0f && seatToBossYd < 11.4f);
+    CHECK(seatToBossYd > meleeYd);
+    BossMoverClaims c;
+    c.stand = true;                                          // FindBossStand seats melee DPS too
+    c.killPickReach = KillPickReachClaims(true, false, seatToBossYd, meleeYd);   // no kill_first row
+    CHECK(!c.killPickReach);
+    BossMover const owner = BossMovementOwner(c);
+    CHECK(owner == BossMover::Stand);
+    // Queued: "reach melee" is not held by the multiplier and asks the owner itself, which lets it walk.
+    CHECK(!BossMoverHoldsAction(owner, true, false, false, false));
+    CHECK(!MeleeReachHeld(owner, false));
+    // Direct: AttackAction::Attack runs "reach melee" toward the boss: the same answer.
+    CHECK(!MeleeReachHeld(owner, false));
+    // A caster on the same fight keeps its seat (the seat's veto on the caster reach is unchanged).
+    CHECK(CasterReachHeld(owner, false));
+    // A gather claim still outranks the seat and holds the melee walk.
+    c.gather = true;
+    CHECK(MeleeReachHeld(BossMovementOwner(c), false));
+}
 } // namespace
 
 int main()
 {
+    ASeatedMeleeStillClosesIn();
     AGatheringMeleeTakesTheAddButStaysAtTheSource();
     AGathererStillPicksTargets();
     AKillPickReRankKeepsTheClaim();

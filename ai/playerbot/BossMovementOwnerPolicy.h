@@ -140,10 +140,15 @@ namespace ai
 
     // The melee reach (ReachMeleeAction) with the rule on. It is also run directly, without the engine's multipliers, by
     // AttackAction::Attack (the kill-first and assist picks pass a walk distance) and the target choosers, so it asks the
-    // owner itself: as the caster reach, except that the post tank keeps it (the post's engage is Attack + this reach).
+    // owner itself: as the caster reach, except that the post tank keeps it (the post's engage is Attack + this reach)
+    // and so does the seated bot. A melee seat is not a melee spot: FindBossStand seats melee DPS too, only a tank seat
+    // asks for the boss in melee range, and a seat is released only by a kill_first pick, so holding the reach under
+    // Stand left a melee bot on a seat out of reach (Captain Greenskin's melee seat is 11.2 yd from his anchor and he has
+    // no kill_first row). The seated melee reach closes in as on dev, where it never asked the owner (#727 extra review
+    // of 664ed4c74).
     inline bool MeleeReachHeld(BossMover owner, bool targetIsKillPick)
     {
-        if (owner == BossMover::TankPost)
+        if (owner == BossMover::TankPost || owner == BossMover::Stand)
             return false;
         return CasterReachHeld(owner, targetIsKillPick);
     }
