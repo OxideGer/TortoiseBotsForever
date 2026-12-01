@@ -84,6 +84,24 @@ namespace ai
         return seatValid && targetIsKillPick && seatToTargetYd > reachYd;
     }
 
+    // The movement hold while the rule is on: only a gathering bot is held, and then every movement action but the seek
+    // and the survival movers waits (the reach, the follow, the formation walk), in place at the source included. Any
+    // other owner leaves the actions to their own triggers: survival's step behind must move, and the post tank and the
+    // kill-pick caster need the ordinary reach to close in.
+    inline bool BossMoverHoldsAction(BossMover owner, bool isMovementAction, bool isSeekAction, bool isSurvivalAction)
+    {
+        return owner == BossMover::Gather && isMovementAction && !isSeekAction && !isSurvivalAction;
+    }
+
+    // A flee row claims the bot only where its flee can act: a to_tank row never moves a tank (the trigger and the
+    // action both refuse it) nor a bot without a usable main tank; an away row claims every carrier while the aura is up.
+    inline bool FleeClaims(bool hasRow, bool toTank, bool botIsTank, bool mainTankUsable)
+    {
+        if (!hasRow) return false;
+        if (!toTank) return true;
+        return !botIsTank && mainTankUsable;
+    }
+
     // The seat stops the generic caster reach (ReachSpellAction) unless the kill-pick reach owns the bot.
     inline bool SeatVetoesReach(bool seatValid, BossMover owner)
     {

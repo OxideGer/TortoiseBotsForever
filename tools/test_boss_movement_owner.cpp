@@ -130,10 +130,44 @@ void TheKeysSwitchTheRule()
     CHECK(BossMovementOwnershipOn(false, false, false, true, false));
     CHECK(BossMovementOwnershipOn(false, false, false, false, true));
 }
+// Review 1 of 06f04e8b3: the hold follows the owner. Survival's step behind moves; a gathering bot is held in place
+// (reach, follow) whether or not it has a seat; any other owner holds nothing.
+void TheHoldFollowsTheOwner()
+{
+    // owner Survival: nothing is held, the step behind included (was: the seek hold froze it, a deadlock).
+    CHECK(!BossMoverHoldsAction(BossMover::Survival, true, false, true));
+    CHECK(!BossMoverHoldsAction(BossMover::Survival, true, false, false));
+    // owner Gather: every other movement waits, the seek and the survival movers do not; non-movement acts.
+    CHECK(BossMoverHoldsAction(BossMover::Gather, true, false, false));   // generic reach / follow
+    CHECK(!BossMoverHoldsAction(BossMover::Gather, true, true, false));   // the seek itself
+    CHECK(!BossMoverHoldsAction(BossMover::Gather, true, false, true));   // a survival mover
+    CHECK(!BossMoverHoldsAction(BossMover::Gather, false, false, false)); // a cast, an attack
+    // Every other owner: the movers' own triggers decide (the post tank and the kill-pick caster need the reach).
+    for (BossMover m : { BossMover::None, BossMover::TankPost, BossMover::DutyHealer, BossMover::KillPickReach,
+                         BossMover::Stand, BossMover::Spread })
+        CHECK(!BossMoverHoldsAction(m, true, false, false));
+    // Gather in place at the source: the claim holds (in-place read) and so does the hold, so the reach cannot walk
+    // the bot off the source and the seek walk it back.
+    BossMoverClaims c;
+    c.gather = true;
+    CHECK(BossMoverHoldsAction(BossMovementOwner(c), true, false, false));
+}
+
+// Review 1 of 06f04e8b3: a to_tank row never moves a tank, so it never claims one.
+void FleeClaimsOnlyWhereItCanAct()
+{
+    CHECK(!FleeClaims(false, false, false, true));   // no row
+    CHECK(FleeClaims(true, false, true, false));     // away row: every carrier, a tank too
+    CHECK(FleeClaims(true, true, false, true));      // to_tank: a non-tank with a usable main tank
+    CHECK(!FleeClaims(true, true, true, true));      // to_tank on a tank: no claim, the post/stand keep it
+    CHECK(!FleeClaims(true, true, false, false));    // to_tank without a usable main tank: no claim
+}
 } // namespace
 
 int main()
 {
+    TheHoldFollowsTheOwner();
+    FleeClaimsOnlyWhereItCanAct();
     OwnerByContenderMatrix();
     TheKnownPingPongsResolve();
     KillPickReachIsReadFromTheSeat();

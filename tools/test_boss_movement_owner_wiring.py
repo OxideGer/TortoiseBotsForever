@@ -53,7 +53,7 @@ class BossMovementOwnerWiring(unittest.TestCase):
 
     def test_claims_come_from_the_movers_own_finders(self):
         claims = body(SLICE, "BossMoverClaims ReadBossMoverClaims(")
-        for read in ("FreezeAuraOnBot(ai,bot,fight)", "ActiveFleeRow(ai,bot,fight)", "FindBossCastDanger(ai,bot,fight)",
+        for read in ("FreezeAuraOnBot(ai,bot,fight)", "FleeRowClaims(ai,bot,fight)", "FindBossCastDanger(ai,bot,fight)",
                      "FindBossFrontDanger(ai,bot,fight)", "FindBossTankPost(ai,bot,fight).valid",
                      "FindTankPostHealDuty(ai,bot).holder", "FindBossSeekRead(ai,bot,true).valid",
                      "FindBossStand(ai,bot)", "KillPickOutOfSeatReach(ai,bot,fight,seat)", "NearestGroupMember(bot,yd)"):
@@ -62,6 +62,19 @@ class BossMovementOwnerWiring(unittest.TestCase):
         order = [claims.index(k) for k in ("c.survival=", "c.tankPost=", "c.dutyHealer=", "c.gather=",
                                            "c.killPickReach=", "c.stand=", "c.spread=")]
         self.assertEqual(order, sorted(order))
+
+    def test_flee_claim_keeps_the_triggers_refusals(self):
+        flee = body(SLICE, "bool FleeRowClaims(")
+        self.assertIn("ActiveFleeRow(ai,bot,fight)", flee)
+        self.assertIn("row->mode==TacticMode::ToTank", flee)
+        self.assertIn("tank && tank!=bot && tank->IsAlive() && tank->GetMapId()==bot->GetMapId()", flee)
+        self.assertIn("FleeClaims(row!=nullptr,toTank,PlayerbotAI::IsTank(bot),tankUsable)", flee)
+
+    def test_the_hold_follows_the_owner(self):
+        hold = body(SLICE, "float BossTacticsSeekHoldMultiplier::GetValue(")
+        self.assertLess(hold.index("if (OwnershipOn())"), hold.index("return BossSeeking(ai,bot)"))
+        self.assertIn("dynamic_cast<BossTacticsStepBehindAction*>(action)", hold)
+        self.assertIn("BossMoverHoldsAction(BossMovementOwnerOf(ai,bot),dynamic_cast<MovementAction*>(action)!=nullptr,seek,", hold)
 
     def test_the_gather_claim_survives_arrival(self):
         seek = body(SLICE, "SeekTask FindBossSeekRead(")

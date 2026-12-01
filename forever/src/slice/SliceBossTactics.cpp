@@ -2326,11 +2326,25 @@ bool KillPickOutOfSeatReach(PlayerbotAI* ai,Player* bot,BossTacticsFight const& 
     return KillPickReachClaims(seat.valid,pick && pick==target,seatToTarget,reach);
 }
 
+// The flee trigger's own refusals, without its distance test (a carrier that ran clear keeps the claim).
+bool FleeRowClaims(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
+{
+    BossTacticRow const* row=ActiveFleeRow(ai,bot,fight);
+    bool const toTank=row && row->mode==TacticMode::ToTank;
+    bool tankUsable=false;
+    if (toTank)
+    {
+        Player* tank=GetRaidTankRoles(ai).MainTank();
+        tankUsable=tank && tank!=bot && tank->IsAlive() && tank->GetMapId()==bot->GetMapId();
+    }
+    return FleeClaims(row!=nullptr,toTank,PlayerbotAI::IsTank(bot),tankUsable);
+}
+
 BossMoverClaims ReadBossMoverClaims(PlayerbotAI* ai,Player* bot)
 {
     BossMoverClaims c;
     BossTacticsFight const fight=ScanBossTactics(ai,bot);
-    c.survival=FreezeAuraOnBot(ai,bot,fight)!=0 || ActiveFleeRow(ai,bot,fight)!=nullptr ||
+    c.survival=FreezeAuraOnBot(ai,bot,fight)!=0 || FleeRowClaims(ai,bot,fight) ||
         FindBossCastDanger(ai,bot,fight).caster!=nullptr || FindBossFrontDanger(ai,bot,fight)!=nullptr;
     if (c.survival) return c;
     c.tankPost=FindBossTankPost(ai,bot,fight).valid;
@@ -2480,6 +2494,16 @@ float BossTacticsFreezeMultiplier::GetValue(Action* action)
 float BossTacticsSeekHoldMultiplier::GetValue(Action* action)
 {
     if (!action || !sPlayerbotAIConfig.dungeonRunSeekAura) return 1.0f;
+    // With the owner rule on, the hold follows the owner (BossMovementOwnerPolicy.h): a gathering bot is held in place
+    // at the source too, and a survival owner's step behind is never held.
+    if (OwnershipOn())
+    {
+        bool const seek=dynamic_cast<BossTacticsSeekAction*>(action)!=nullptr;
+        bool const survival=dynamic_cast<BossTacticsFleeAction*>(action) || dynamic_cast<BossTacticsAvoidCastAction*>(action) ||
+            dynamic_cast<BossTacticsFreezeAction*>(action) || dynamic_cast<BossTacticsStepBehindAction*>(action);
+        return BossMoverHoldsAction(BossMovementOwnerOf(ai,bot),dynamic_cast<MovementAction*>(action)!=nullptr,seek,
+            survival)?0.0f:1.0f;
+    }
     if (dynamic_cast<BossTacticsSeekAction*>(action) || dynamic_cast<BossTacticsFleeAction*>(action) ||
         dynamic_cast<BossTacticsAvoidCastAction*>(action) || dynamic_cast<BossTacticsFreezeAction*>(action))
         return 1.0f;
