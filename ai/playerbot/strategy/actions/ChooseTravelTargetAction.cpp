@@ -1,6 +1,8 @@
 #include "host/ModuleLog.h"
 #include "host/TbHostTravelPurposes.h"
 #include "host/travel/TbClassTrainerSearch.h"
+#include "host/travel/TbGatherNodeSearch.h"
+#include "host/travel/TbSpawnAreaKeys.h"
 #include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
@@ -47,6 +49,7 @@
 #include "playerbot/RandomBotFacade.h"
 #include "runtime/HireLifecycle.h"
 #include "GuildMgr.h"
+#include <optional>
 #include <iomanip>
 #include <mutex>
 #include "Globals/ObjectMgr.h"
@@ -1573,7 +1576,23 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                 scan.cursor.distanceChecked = true;
             }
 
-            if (target->IsForced() || (isActive[destination] = destination->IsActive(bot, travelInfo)))
+            // A herb or ore node is judged at this spawn (review of 64145bd1f, medium 2): its template verdict looks at the
+            // closest spawn, which could refuse the farther one the probe found passing. Not cached per template; the
+            // spawn's area is its kept key (this is the bot's own update thread).
+            GatherTravelDestination const* gatherNode = GatherTravelDestination::AsNode(destination);
+            // Every area-dependent check of a herb or ore pick reads the spawn through its kept area (review of b9c09a130,
+            // medium): the raw position's GetArea, GetAreaLevel, HasAreaFlag and IsEnemyHomeZoneFor read the terrain,
+            // which can load a cold tile on this thread. Distances and spawn-data checks keep the raw position.
+            std::optional<tbhost::travel::KeptAreaPosition> keptAt;
+            if (gatherNode && position)
+                keptAt.emplace(tbhost::travel::SpawnWithKeptArea(position, bot->GetMap()));
+            WorldPosition const* areaAt = keptAt ? &*keptAt : position;
+            bool active = target->IsForced();
+            if (!active && gatherNode && position)
+                active = gatherNode->IsActiveAt(bot, travelInfo, &*keptAt);
+            else if (!active)
+                active = isActive[destination] = destination->IsActive(bot, travelInfo);
+            if (active)
             {
                 // A forced workshop pick skips the leisure gates below, but
                 // never its own memory: a forge this bot already failed to
@@ -1617,7 +1636,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
-                    if (position->IsEnemyHomeZoneFor(bot->GetTeam()))
+                    if (areaAt->IsEnemyHomeZoneFor(bot->GetTeam()))
                     {
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - enemy home zone", "debug travel");
                         ++rejects["enemyzone"];
@@ -1650,7 +1669,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                     // vendors/trainers/AH/bank run through other purposes.
                     if (destination->GetPurpose() == TravelDestinationPurpose::Grind &&
                         !ai->HasRealPlayerMaster() && sRandomBotFacade.IsFreeBot(bot) &&
-                        position->HasAreaFlag(AreaFlags::LinkedChat))
+                        areaAt->HasAreaFlag(AreaFlags::LinkedChat))
                     {
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - capital grind spot", "debug travel");
                         ++rejects["capital"];
@@ -1658,7 +1677,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
-                    AreaTableEntry const* area = position->GetArea();
+                    AreaTableEntry const* area = areaAt->GetArea();
                     uint32 zoneId = AreaZoneOrSelf(area);
                     if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
                         (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
@@ -1669,7 +1688,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
-                    int32 posAreaLevel = position->GetAreaLevel();
+                    int32 posAreaLevel = areaAt->GetAreaLevel();
                     // Starter-valley exemption for the grind pick (GrindSpotPolicy.h):
                     // the valley average sits far above a level 1-4 bot while its
                     // mobs are vetted in-cap by the destination band, so the
@@ -1755,6 +1774,8 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         }
                         ++rejects["route"];
                         if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        if (gatherNode)   // the next node search skips it and reaches farther spawns (review of a592825b0)
+                            tbhost::travel::NoteGatherSpawnUnreachable(ai, bot, (uint32)destination->GetPurpose(), *position);
                         continue;
                     }
                     // Off-mesh points (night2 movestuck: 103 of 119 grind
@@ -1778,6 +1799,8 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - off the navmesh", "debug travel");
                         ++rejects["offmesh"];
                         if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        if (gatherNode)
+                            tbhost::travel::NoteGatherSpawnUnreachable(ai, bot, (uint32)destination->GetPurpose(), *position);
                         continue;
                     }
                 }
@@ -2052,6 +2075,16 @@ bool RefreshTravelTargetAction::Execute(Event& event)
     if (!oldDestination) //Does this target have a destination?
         return false;
 
+    // A herb or ore trip is never re-pointed here (review of 2de4d5ef8, medium 1): GetNextPoint picks any spawn of the
+    // node, unbounded, without the pick's refusals (empty spots, death spots, the kept area), and its level check reads the
+    // raw position's terrain. The trip ends instead, and the next gather request takes the need's bounded, gated result.
+    if (oldDestination->GetPurpose() == TravelDestinationPurpose::GatherMining ||
+        oldDestination->GetPurpose() == TravelDestinationPurpose::GatherHerbalism)
+    {
+        ai->TellDebug(requester, "A gather trip is chosen again, not refreshed.", "debug travel");
+        return false;
+    }
+
     if (!target->IsDestinationActive()) //Is the destination still valid?
     {
         ai->TellDebug(requester, "Old destination was no longer valid.", "debug travel");
@@ -2271,7 +2304,18 @@ bool RequestTravelTargetAction::Execute(Event& event)
     else if (actionPurpose == TravelDestinationPurpose::GenericRpg)
         requestMaxDistance = CampRequestMaxDistance(masterless, bot->GetLevel(), requestMaxDistance);
 
-    *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, purpose = actionPurpose, outgrownFloor, outgrownExcludeZone, onlyPossible, requestMaxDistance]() { return sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)purpose, {}, onlyPossible, requestMaxDistance, outgrownFloor, outgrownExcludeZone); });
+    // #302: a herb or ore node trip walks from the gather need's own collected result (GatherCandidates): no search here,
+    // deferred or not, so nothing of it runs on this thread; the need was raised from exactly these candidates.
+    if (actionPurpose == TravelDestinationPurpose::GatherMining || actionPurpose == TravelDestinationPurpose::GatherHerbalism)
+    {
+        std::promise<PartitionedTravelList> collected;
+        collected.set_value(tbhost::travel::GatherCandidates(bot, (uint32)actionPurpose));
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = collected.get_future();
+    }
+    else
+    {
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, purpose = actionPurpose, outgrownFloor, outgrownExcludeZone, onlyPossible, requestMaxDistance]() { return sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)purpose, {}, onlyPossible, requestMaxDistance, outgrownFloor, outgrownExcludeZone); });
+    }
 
     AI_VALUE(TravelTarget*, "travel target")->SetStatus(TravelStatus::TRAVEL_STATUS_PREPARE);
     SET_AI_VALUE2(std::string, "manual string", "future travel purpose", getQualifier());

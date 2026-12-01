@@ -325,7 +325,7 @@ relates_to:
 | `AiPlayerbot.ReturnDelay` | `7000` | int | yes | `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/generic/FleeStrategy.cpp`, `ai/playerbot/strategy/triggers/GenericTriggers.h` |
 | `AiPlayerbot.LootDelayDelay` | `1000` | int | yes | `ai/playerbot/strategy/actions/LootAction.cpp` |
 | `AiPlayerbot.FarDistance` | `20.0` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp`, `ai/playerbot/strategy/actions/EmoteAction.cpp`, `ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp` +2 more |
-| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +59 more |
+| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +60 more |
 | `AiPlayerbot.SpellDistance` | `26.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +10 more |
 | `AiPlayerbot.ShootDistance` | `26.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistance` | `30.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/PlayerbotAI.cpp` |
@@ -496,7 +496,7 @@ relates_to:
 | `AiPlayerbot.PoolGearTopUpOnLevel` | `0` | bool | yes | `ai/playerbot/strategy/actions/PoolGearTopUpAction.cpp` |
 | `AiPlayerbot.PoolMoneyTopUp` | `0` | bool | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.MountBreakEvenFactor` | `1.5` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp` |
-| `AiPlayerbot.AvoidHostileTowns` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp`, `ai/playerbot/strategy/values/AttackersValue.cpp` +3 more |
+| `AiPlayerbot.AvoidHostileTowns` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp`, `ai/playerbot/strategy/values/AttackersValue.cpp` +5 more |
 | `AiPlayerbot.UnstuckHearthLevelFit` | `1` | bool | yes | `ai/playerbot/strategy/actions/UnstuckAction.cpp` |
 | `AiPlayerbot.UnstuckHearthMinDistance` | `300.0` | float | yes | `ai/playerbot/strategy/actions/UnstuckAction.cpp` |
 | `AiPlayerbot.StuckTravelTeleport` | `1` | bool | yes | `ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp` |

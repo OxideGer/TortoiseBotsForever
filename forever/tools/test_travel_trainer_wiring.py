@@ -26,8 +26,11 @@ CHOOSER = (ROOT / "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp").
 
 
 def function(text, signature):
+    # The body ends at the first closing brace at the class-member or file level, whichever comes first (searching the
+    # whole rest of the file for the member-level one cut a free function at an unrelated later block).
     fn = text[text.index(signature):]
-    return fn[:fn.index("\n    }\n") if "\n    }\n" in fn else fn.index("\n}\n")]
+    ends = [fn.index(mark) for mark in ("\n    }\n", "\n}\n") if mark in fn]
+    return fn[:min(ends)]
 
 
 class TravelTrainerWiring(unittest.TestCase):
