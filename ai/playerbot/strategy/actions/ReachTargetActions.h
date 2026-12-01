@@ -941,6 +941,15 @@ namespace ai
         ReachMeleeAction(PlayerbotAI* ai) : ReachTargetAction(ai, "reach melee") {}
         bool RequiresAttackableTarget() const override { return true; }
 
+        // The boss movement owner first (MeleeReachHeld): this reach is also run directly, past the multipliers, by
+        // AttackAction::Attack (kill-first, assist) and the target choosers.
+        bool Execute(Event& event) override
+        {
+            if (BossOwnerHoldsMeleeReach(ai, bot, GetTarget()))
+                return false;
+            return ReachTargetAction::Execute(event);
+        }
+
         // Nothing to walk for while the target is in melee reach. A melee
         // strike (CastMeleeSpellAction, range ATTACK_DISTANCE) is castable
         // exactly when the bot can reach the target with melee auto-attack, and
@@ -954,6 +963,8 @@ namespace ai
         bool isUseful() override
         {
             Unit* target = GetTarget();
+            if (BossOwnerHoldsMeleeReach(ai, bot, target))
+                return false;
             if (target && bot->IsWithinMeleeRange(target) && bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS))
                 return false;
 

@@ -39,4 +39,7 @@ namespace ai
 
     // The same question for the heal reach (HealReachHeld): a post healer may walk only toward its holder.
     bool BossOwnerHoldsHealReach(PlayerbotAI* ai, Player* bot, Unit* target);
+
+    // The same for the melee reach (MeleeReachHeld), which AttackAction and the target choosers also run directly.
+    bool BossOwnerHoldsMeleeReach(PlayerbotAI* ai, Player* bot, Unit* target);
 }

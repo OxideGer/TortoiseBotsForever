@@ -290,10 +290,45 @@ void AGathererStillPicksTargets()
     CHECK(BossMoverHoldsAction(BossMover::Gather, true, false, false, false));   // the reach: held
     CHECK(!BossMoverHoldsAction(BossMover::Stand, true, false, false, true));
 }
+// Extra review of 17a75960e: kill-first's Attack(..., 100) runs "reach melee" directly, past the multipliers. The
+// scenario: a melee DPS gathering at the source gets a kill-first add out of melee range. Its target switch goes
+// through (the pick is not held), and the nested melee reach asks the owner itself and is held: it never leaves.
+void AGatheringMeleeTakesTheAddButStaysAtTheSource()
+{
+    BossMoverClaims c;
+    c.gather = true;            // in place at the source, buff not landed yet
+    c.killPickReach = false;    // a gatherer's claim outranks the kill-pick walk
+    BossMover const owner = BossMovementOwner(c);
+    CHECK(owner == BossMover::Gather);
+    // 1. The kill-first action (an AttackAction child) runs: the target switches.
+    bool const pickRuns = !BossMoverHoldsAction(owner, true, false, false, true);
+    CHECK(pickRuns);
+    // 2. Attack() calls "reach melee" directly toward the add: the reach asks the owner and is held.
+    bool const reachMoves = !MeleeReachHeld(owner, true);
+    CHECK(!reachMoves);
+    // 3. The queued path agrees: the reach as a movement action is held by the multiplier too.
+    CHECK(BossMoverHoldsAction(owner, true, false, false, false));
+    // The same add once the buff lands: no gather claim, the kill-pick walk (from a seat) or nobody owns the bot.
+    c.gather = false;
+    c.killPickReach = true;
+    CHECK(!MeleeReachHeld(BossMovementOwner(c), true));
+    CHECK(!MeleeReachHeld(BossMover::None, true));
+    // The post tank keeps its melee reach (the post's engage is Attack + reach melee); the caster rule would hold it.
+    CHECK(!MeleeReachHeld(BossMover::TankPost, false));
+    CHECK(CasterReachHeld(BossMover::TankPost, false));
+    // Every other owner holds the melee reach exactly as the caster reach.
+    for (BossMover m : { BossMover::Survival, BossMover::DutyHealer, BossMover::Gather, BossMover::KillPickReach,
+                         BossMover::Stand, BossMover::Spread, BossMover::None })
+    {
+        CHECK(MeleeReachHeld(m, true) == CasterReachHeld(m, true));
+        CHECK(MeleeReachHeld(m, false) == CasterReachHeld(m, false));
+    }
+}
 } // namespace
 
 int main()
 {
+    AGatheringMeleeTakesTheAddButStaysAtTheSource();
     AGathererStillPicksTargets();
     AKillPickReRankKeepsTheClaim();
     ARefusedAvoidCastReleasesTheSeat();

@@ -2463,6 +2463,20 @@ bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
     return CasterReachHeld(owner,targetIsKillPick);
 }
 
+bool BossOwnerHoldsMeleeReach(PlayerbotAI* ai,Player* bot,Unit* target)
+{
+    if (!ai || !bot || !OwnershipOn()) return false;
+    BossMover const owner=BossMovementOwnerOf(ai,bot);
+    if (owner==BossMover::None) return false;
+    bool targetIsKillPick=false;
+    if (owner==BossMover::KillPickReach && target)
+    {
+        BossTacticsFight const fight=ScanBossTactics(ai,bot);
+        targetIsKillPick=FindBossKillFirst(ai,bot,fight)==target || KillFirstListed(fight,target);
+    }
+    return MeleeReachHeld(owner,targetIsKillPick);
+}
+
 bool BossOwnerHoldsHealReach(PlayerbotAI* ai,Player* bot,Unit* target)
 {
     if (!ai || !bot || !OwnershipOn()) return false;

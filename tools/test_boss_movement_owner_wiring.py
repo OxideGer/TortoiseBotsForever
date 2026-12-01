@@ -191,6 +191,39 @@ class BossMovementOwnerWiring(unittest.TestCase):
         self.assertIn(park, avoid)
         self.assertLess(avoid.index("if (move.Busy()) return false;"), avoid.index(park))
 
+    def test_the_melee_reach_asks_before_moving(self):
+        # Extra review of 17a75960e: AttackAction::Attack runs "reach melee" directly, past the multipliers.
+        melee = REACH[REACH.index("class ReachMeleeAction"):]
+        melee = melee[:melee.index("\n    };\n")]
+        execute = melee[melee.index("bool Execute(Event& event) override"):]
+        self.assertLess(execute.index("BossOwnerHoldsMeleeReach(ai, bot, GetTarget())"), execute.index("ReachTargetAction::Execute(event)"))
+        useful = melee[melee.index("bool isUseful() override"):]
+        self.assertLess(useful.index("BossOwnerHoldsMeleeReach(ai, bot, target)"), useful.index("ReachTargetAction::isUseful()"))
+        hold = body(SLICE, "bool BossOwnerHoldsMeleeReach(")
+        self.assertIn("if (!ai || !bot || !OwnershipOn()) return false;", hold)
+        self.assertIn("return MeleeReachHeld(owner,targetIsKillPick);", hold)
+        self.assertIn("if (owner == BossMover::TankPost)\n            return false;", POLICY)
+
+    def test_every_direct_reach_call_lands_on_a_guarded_reach(self):
+        # The engine's multipliers do not run for DoSpecificAction; every direct call into a reach must be one whose
+        # class asks the owner itself. "reach pull" is the tank's pre-pull (tanks never gather or take caster seats).
+        import re
+        guarded = {"reach spell", "reach melee"}
+        allowed = guarded | {"reach pull"}
+        found = []
+        for path in list(ROOT.glob("ai/**/*.cpp")) + list(ROOT.glob("ai/**/*.h")) + list(ROOT.glob("forever/src/**/*.cpp")):
+            text = path.read_text(errors="ignore")
+            for call in re.findall(r"DoSpecificAction\(([^;]*?),", text):
+                for name in re.findall(r'"(reach[^"]*)"', call, re.I):
+                    found.append((path.name, name.lower()))
+        self.assertTrue(found)
+        for where, name in found:
+            self.assertIn(name, allowed, "%s runs %r directly without an owner guard" % (where, name))
+        for cls, call in (("class ReachSpellAction", "BossOwnerHoldsCasterReach("),
+                          ("class ReachMeleeAction", "BossOwnerHoldsMeleeReach(")):
+            part = REACH[REACH.index(cls):]
+            self.assertIn(call, part[:part.index("\n    };\n")])
+
     def test_a_busy_step_behind_is_not_a_refused_flank(self):
         # #727 review: a cast or a running spline made both flanks "fail" and parked the frontal claim.
         step = body(SLICE, "bool BossTacticsStepBehindAction::Execute(")

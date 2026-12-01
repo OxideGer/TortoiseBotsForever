@@ -138,6 +138,16 @@ namespace ai
         return false;
     }
 
+    // The melee reach (ReachMeleeAction) with the rule on. It is also run directly, without the engine's multipliers, by
+    // AttackAction::Attack (the kill-first and assist picks pass a walk distance) and the target choosers, so it asks the
+    // owner itself: as the caster reach, except that the post tank keeps it (the post's engage is Attack + this reach).
+    inline bool MeleeReachHeld(BossMover owner, bool targetIsKillPick)
+    {
+        if (owner == BossMover::TankPost)
+            return false;
+        return CasterReachHeld(owner, targetIsKillPick);
+    }
+
     // The heal reach (ReachPartyMemberToHealAction) with the rule on, asked as early as the caster reach: a post healer
     // walks only toward its holder (or the holder's unit), every other owner keeps the bot, nobody or the spread owning
     // it leaves the heal walk free. Rule off: the heal reach as before (its own seat veto in MoveIntoRange).
