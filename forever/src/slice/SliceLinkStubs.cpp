@@ -19,7 +19,6 @@
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/BossTacticsStand.h"
-#include "playerbot/BotAreaTriggers.h"
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/FankrissGauntletPolicy.h"
@@ -30,7 +29,6 @@
 #include "playerbot/RandomItemMgr.h"
 #include "playerbot/Talentspec.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
-#include "playerbot/strategy/actions/CheatAction.h"
 #include "playerbot/strategy/actions/EquipAction.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
 #include "playerbot/strategy/actions/FankrissRaidActions.h"
@@ -39,7 +37,6 @@
 #include "playerbot/strategy/actions/PatchwerkSafety.h"
 #include "playerbot/strategy/actions/PatchwerkSoakerActions.h"
 #include "playerbot/strategy/actions/PositionAction.h"
-#include "playerbot/strategy/actions/QueryItemUsageAction.h"
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
 #include "playerbot/strategy/values/BudgetValues.h"
@@ -185,11 +182,7 @@ std::vector<GuildOrderEntrySource> GuildOrderSourcesFor(uint32_t) { NotePool(); 
 // =====================================================================================================================
 // FishAction.cpp
 void EndFishingSession(PlayerbotAI*, char const*) { NoteMisc(); }
-// BotAreaTriggers.cpp
-void UpdateBotAreaTriggers(Player*, BotAreaTriggerState&, std::vector<uint32_t> const*) { NoteMisc(); }
 
-// CheatAction.cpp: the mask of cheats a config string names. 0 = none (the cheat actions are not in the slice).
-BotCheatMask CheatAction::GetCheatMask(std::string) { NoteMisc(); return BotCheatMask(0); }
 // UseMeetingStoneAction.cpp: no spot found beside the summoner.
 bool SummonAction::FindSpotBeside(Player*, Player*, float, float, float&, float&, float&) { NoteMisc(); return false; }
 // ItemUsageValue.cpp: the reagent and vendor tables are not built.
@@ -245,8 +238,6 @@ bool ai::GuildOrderMailWaiting(Player*) { NotePool(); return false; }
 bool ai::GuildOrderEntryUsableFor(uint32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t, bool) { NotePool(); return false; }
 // RandomBotFacade (runtime/PlayerbotRuntimeFacade.cpp): no teleport cache is built, so the overlay export writes nothing.
 void RandomBotFacade::PrintTeleportCache() { NotePool(); }
-// QueryItemUsageAction.cpp: the `query item usage` chat reply (a debug answer) is not built; the class is the base of the roll actions, which override Execute.
-bool ai::QueryItemUsageAction::Execute(Event&) { NoteMisc(); return false; }
 
 // =====================================================================================================================
 // Managers with tables (owner files: ai/playerbot/RandomItemMgr.cpp, PlayerbotTextMgr.cpp, Talentspec.cpp,
@@ -277,7 +268,7 @@ bool TalentSpec::CheckTalentLink(std::string, std::ostringstream*) { NoteSpecs()
 uint32 TalentSpec::LeveltoPoints(uint32) { NoteSpecs(); return 0; }
 void TalentSpec::SetPublicNote(Player*) { NoteSpecs(); }
 
-// PlayerbotFactory.cpp: the five pet and ammo members are real since slice 11 (forever/src/host/TbHostPetFactory.cpp).
+// PlayerbotFactory.cpp: the five pet and ammo members are real since slice 11 (forever/src/host/TbHostPetFactory.cpp); InitThrown is real there too now.
 
 // PlayerbotDbStore.cpp: real implementation lives in forever/src/slice/SliceDbStore.cpp.
 

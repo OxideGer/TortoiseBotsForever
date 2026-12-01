@@ -68,10 +68,10 @@ The player `.bot` surface (rounds R1-R3 in `forever/docs/PC-R1-NOTES.md` .. `PC-
 | `.bot revive <bot\|all> [here]` | raises one dead bot of the caller (or a hire the caller made), or every dead bot the caller may raise (`all`: its own and its hires, at most 40; a GM's `all` is the bots bound to it), where its body or ghost stands: `Player::ResurrectPlayer(1.0f, false)` then the body is converted on the map it lies on, in every loaded copy of that map (also when the released ghost stands elsewhere, and an instance included), and its saved row goes with it, so full health and mana, no resurrection sickness and no corpse; no party, raid or master binding is needed, and where the bot stands is no rule; `here` then brings it over through the summon path. Refused `revive-off` (`TortoiseBots.Player.Revive = 0`, GMs exempt), `not-dead`, `hardcore` (everyone), `in-battleground` (the bot stands in one, everyone), `teleporting`, `requester-dead`, `in-combat` (the last two and the per-bot wait are lifted for a non-GM by `TortoiseBots.Player.ReviveTestMode = 1`). The raise marks the bot `practice` until its next combat ends; the `all` reply is the aggregate `ok <n> raised, <m> refused` line then one `revive-row` per bot |
 | `.bot goto <bot>` | takes the caller to one of its own bots through the same `.tb tele` path, with the source and destination swapped. Owner or GM, and a hire whose recorded master is the caller; a running dungeon run still refuses it. Off unless `AiPlayerbot.PlayerGotoOwnBot = 1` (default 0); the caller's own state, the battleground rule, the wait and the fee are described below |
 | `.bot maintenance <bot>` | refresh one owned bot's kit (reagents, potions, food and drink, the class consumable, bandages, hunter ammo, a thrown weapon for warriors and rogues), repair it for free, save it. Owner tier only (the caller owns the bot, or a GameMaster); pool bots are refused. Off unless `AiPlayerbot.OwnedBotMaintenanceEnabled = 1` (default 0, in `forever/conf/aiplayerbot.conf.dist`). The steps are the shared field kit (`host/TbFieldKit.cpp`), food and drink through the vendor ladder (`host/TbAutoFood.cpp`), and the class-consumable lines of `runtime/policy/fieldkit/FieldKitPolicy.h` |
-| `.bot totem <bot\|party> <earth\|fire\|water\|air> <totem\|auto\|none>`, `set <earth>,<fire>,<water>,<air>`, `mode <auto\|prepull\|manual>`, `status` | a shaman's per-slot totem orders, read by the totem triggers (`ShamanTotemCommandPolicy.h`): `auto` keeps the subgroup pick, `none` leaves the slot empty, a totem name holds that totem (short names work: `mana spring`). `set` sets all four at once. Shamans only (`not-shaman`); a totem the bot never trained is refused `not-known`, and a `set` is validated for every slot before any slot of that bot changes. Owner tier; `status` is tactical. Values live until logout (#135 adds persistence) |
-| `.bot behavior <bot\|party> <toggle> <on\|off>`, `status` | the old TB behaviour toggles (`loot`, `aoe` = "no aoe", `autocc`, `savemana` = "conserve mana", `boost`, `threat`, `potions`, `mimic`, `spread`, `hold`, `noblink`, `offheal`, `offdps`): `ChangeStrategy` on the toggle's state, read back with `HasStrategy`. Off-spec toggles (`offheal`, `offdps`) need paladin, priest, shaman or druid (`class`); a strategy this build does not register is `not-in-build`; a change that does not hold is `failed`. Owner tier; `status` is tactical and lists the toggles the class has. Values live until logout (#135 adds persistence) |
-| `.bot blessing <bot\|party> <class> <blessing\|auto>`, `player <name> <blessing\|auto>`, `status` | a paladin's blessing orders (`PaladinBlessingOrderPolicy.h`): the blessing each class gets (`might`, `wisdom`, `kings`, `salvation`, `sanctuary`, `light`, or `auto` for the automatic coverage pick), or a per-character exception (`player <name> <blessing\|auto>`; it wins over the class row). A non-paladin is refused `not-paladin`; a blessing the paladin has not trained is refused `not-known` and never stored. Owner tier; `status` is tactical and lists the class rows, the blessings the bot knows and its player exceptions. Values live until logout (#135 adds persistence) |
-| `.bot choice <bot\|party> <kind> <value\|auto>`, `status` | one ordered choice per kind (`ClassChoicePolicy.h`): `aura` (paladin), `aspect` and `sting` (hunter), `curse` and `pet` (warlock), `poison_mh` and `poison_oh` (rogue, by a usable poison item for that hand). `auto` keeps the automatic pick. A kind the class does not have is refused `class`; a word the bot cannot use is refused `not-known` and never stored. Owner tier; `status` is tactical and lists the kinds of the bot's class with the words it can use. Values live until logout (#135 adds persistence) |
+| `.bot totem <bot\|party\|raid> <earth\|fire\|water\|air> <totem\|auto\|none>`, `set <earth>,<fire>,<water>,<air>`, `mode <auto\|prepull\|manual>`, `status` | a shaman's per-slot totem orders, read by the totem triggers (`ShamanTotemCommandPolicy.h`): `auto` keeps the subgroup pick, `none` leaves the slot empty, a totem name holds that totem (short names work: `mana spring`). `set` sets all four at once. `party` and `raid` both resolve every bot of the caller's group, a raid's every subgroup included. Shamans only (`not-shaman`); a totem the bot never trained is refused `not-known`, and a `set` is validated for every slot before any slot of that bot changes. Owner tier; `status` is tactical. Values live until logout (#135 adds persistence) |
+| `.bot behavior <bot\|party\|raid> <toggle> <on\|off>`, `status` | the old TB behaviour toggles (`loot`, `aoe` = "no aoe", `autocc`, `savemana` = "conserve mana", `boost`, `threat`, `potions`, `mimic`, `spread`, `hold`, `noblink`, `offheal`, `offdps`): `ChangeStrategy` on the toggle's state, read back with `HasStrategy`. Off-spec toggles (`offheal`, `offdps`) need paladin, priest, shaman or druid (`class`); a strategy this build does not register is `not-in-build`; a change that does not hold is `failed`. Owner tier; `status` is tactical and lists the toggles the class has. Values live until logout (#135 adds persistence) |
+| `.bot blessing <bot\|party\|raid> <class> <blessing\|auto>`, `player <name> <blessing\|auto>`, `status` | a paladin's blessing orders (`PaladinBlessingOrderPolicy.h`): the blessing each class gets (`might`, `wisdom`, `kings`, `salvation`, `sanctuary`, `light`, or `auto` for the automatic coverage pick), or a per-character exception (`player <name> <blessing\|auto>`; it wins over the class row). A non-paladin is refused `not-paladin`; a blessing the paladin has not trained is refused `not-known` and never stored. Owner tier; `status` is tactical and lists the class rows, the blessings the bot knows and its player exceptions. Values live until logout (#135 adds persistence) |
+| `.bot choice <bot\|party\|raid> <kind> <value\|auto>`, `status` | one ordered choice per kind (`ClassChoicePolicy.h`): `aura` (paladin), `aspect` and `sting` (hunter), `curse` and `pet` (warlock), `poison_mh` and `poison_oh` (rogue, by a usable poison item for that hand). `auto` keeps the automatic pick. A kind the class does not have is refused `class`; a word the bot cannot use is refused `not-known` and never stored. Owner tier; `status` is tactical and lists the kinds of the bot's class with the words it can use. Values live until logout (#135 adds persistence) |
 | `.bot service <bot>` | the bare query (tactical): one line `food=<0\|1> water=<0\|1> healthstone=<0\|1> portals=<id:City,...\|->`, any rank of a conjure line counting |
 | `.bot service <bot> portal <spellId>` | a mage's portal (owner tier): the policy decides first (`MagePortalPolicy.h`: `dead`, `combat`, `busy` while casting, `unknown` for a non-mage, an unknown city or a portal not learned, `group` when the caller is not in the bot's raid), then the rune is granted, the bot stops and stands, and the engine's `cast` action casts it. A build without that action answers `action-not-registered` |
 | `.bot service <bot> conjure <food\|water\|healthstone>` | the highest known rank of the line through the same `cast` action (owner tier): `dead`, `not-known` when the bot has no rank of the line, `action-not-registered` without the action |
@@ -1281,30 +1281,39 @@ Rules:
 * The `ORDER_ACCESS` gold bit comes from the bot rank's own `guild_rank.rights` withdraw-gold right and
   only when the guild has a bank tab.
 
-## Dungeon finder fill (#160)
+## Group Finder fill (#160, #715)
 
-The 1.60 client has no dungeon finder (the core answers its dungeon list empty), so the fill keeps its own queue and
-builds the party itself. A player queues as one role; every `AiPlayerbot.RandomBotLftUpdateInterval` (default 15000 ms,
-clamped to 5000-60000) the fill adds one free host bot until the party has the composition the core's finder asks for:
-one tank, one healer, three damage. The player's own role takes one of those slots, so a solo damage player gets a tank,
-a healer and two damage bots. `AiPlayerbot.RandomBotLftMaxFillsPerInterval` (default 1, at most 5) caps the bots one
-pass may add; with the defaults four bots take about a minute. `AiPlayerbot.RandomBotLftEnabled = 0` answers `disabled`
-and groups nobody.
+The Classic Group Finder is the listing board: a player posts a listing for a dungeon activity and others search it and
+apply. The module takes part through the core's own hooks. A player's listing starts the fill timer
+(`AiPlayerbot.RandomBotLftUpdateInterval`, default 15000 ms, clamped to 5000-60000); when it runs out, missing places are
+filled with free pool bots so real players who applied first are already in the party. A Group Finder search tops up the
+searcher's faction with bot-led groups (at most `AiPlayerbot.GroupFinderMaxBotListings` per faction, default 2), each four
+free bots in the activity's level band listed through `GroupFinderListings::PostBotListing`. A player who applies to, or
+invites a member of, a bot-led group joins it and becomes its leader.
+
+The manual `.tb lfg`/`.bot lfg` shortcut runs the same fill without a board listing. Every pass adds one free host bot
+until the party has the composition the core's finder asks for: one tank, one healer, three damage. The player's own role
+takes one of those slots, so a solo damage player gets a tank, a healer and two damage bots.
+`AiPlayerbot.RandomBotLftMaxFillsPerInterval` (default 1, at most 5) caps the bots one pass may add;
+`AiPlayerbot.RandomBotLftEnabled = 0` answers `disabled` and groups or lists nobody.
 
 A candidate is a host bot in the world with a running engine, free (`BotMgr::IsFreeBot`: no master, not grouped), level
 10 or more, of the player's team, not in a battleground or its queue, not teleporting, not on a taxi, not in combat and
-alive. It fills a slot its own spec covers (`AiFactory::GetPlayerRoles`); with `AiPlayerbot.RandomBotLftAllowRoleBorrow
-= 1` a bot of a class with a kit for the slot may borrow it (a warrior tank, a druid bear, a protection paladin). The
-fill prefers a natural spec, then the smallest level gap to the player, then the lowest guid.
+alive. A bot the player already owns is used too, with its master, and returns to the player when released. It fills a
+slot its own spec covers (`AiFactory::GetPlayerRoles`); with `AiPlayerbot.RandomBotLftAllowRoleBorrow = 1` a bot of a
+class with a kit for the slot may borrow it (a warrior tank, a druid bear, a protection paladin). The fill prefers a
+natural spec, then the smallest level gap to the player, then the lowest guid. A bot-led listing is removed when the group
+fills, enters an instance, loses a member, breaks up or the fill is switched off.
 
 Each bot joins through `BotMgr::GroupWith` (the core's own invite/accept path; the player leads), gets the group's LFG
 role bit (`Group::SetLfgRoles`, which the engine's role resolver reads) and its kit role (the `.tb role` commit, then
 `follow`). When the player leaves by `.tb lfg leave`, logs out or leaves the party, every bot of the fill is ungrouped,
-its role cleared and it plays free again. A bot taken over by someone else meanwhile is left where it is.
+its role cleared and it plays free again; a bot the player owns keeps its master. A bot taken over by someone else
+meanwhile is left where it is.
 
 | Command | What it does |
 |---|---|
-| `.tb lfg join <dungeon id> <tank\|healer\|dps> [#token]` | queues the sender's own character; the sender must lead the party (or have none). Refused `not-ready` (the engine config is not loaded), `disabled`, `bad-role`, `no-such-dungeon` (not in the client's dungeon list), `already-queued`, `raid`, `not-leader`, `party-full`, `needs-player` (from the console) |
+| `.tb lfg join <dungeon id> <tank\|healer\|dps> [#token]` | starts the fill for the sender's own character; the sender must lead the party (or have none). Refused `not-ready` (the engine config is not loaded), `disabled`, `bad-role`, `no-such-dungeon` (not in the client's dungeon list), `already-queued`, `raid`, `not-leader`, `party-full`, `needs-player` (from the console) |
 | `.tb lfg status [<player>] [#token]` | one `lfg` line per entry: player, dungeon id and name, role, `waiting|complete`, `need=` (tank first) and `filled=` |
 | `.tb lfg leave [#token]` | releases the bots and drops the entry; `not-queued` when there is none |
 
@@ -1321,13 +1330,16 @@ lfg player=Flivmage dungeon=39 dungeon_name=Stratholme role=dps state=complete n
 lfg-end count=1 records=1 state=ok entries=1 #f3
 ```
 
-The fill's `Server.log` lines (grep `LFG fill`):
+The fill's `Server.log` lines (grep `Group Finder fill`):
 ```
-TortoiseBots: LFG fill: Flivmage queued dps for dungeon 39 (Stratholme); need tank, healer, dps, dps
-TortoiseBots: LFG fill: Mtank joins as tank (Warrior 60), party 2/5
-TortoiseBots: LFG fill: party complete for Flivmage: tank=Mtank, healer=Mpriest, dps=Mmage,Mrogue
-TortoiseBots: LFG fill: released Mtank (player left)
+TortoiseBots: Group Finder fill: Flivmage queued dps for dungeon 39 (Stratholme); need tank, healer, dps, dps
+TortoiseBots: Group Finder fill: Mtank joins as tank (Warrior 60), party 2/5
+TortoiseBots: Group Finder fill: party complete for Flivmage: tank=Mtank, healer=Mpriest, dps=Mmage,Mrogue
+TortoiseBots: Group Finder fill: released Mtank (player left)
 ```
+
+Bot-led listings and the hooks log under `TortoiseBots: Group Finder:`: `listed <activity> for <faction>: <leader>
+(tank), ...`, `<player> joined the bot-led activity <id> and leads it`, and `listing of <bot> removed: <why>`.
 
 `.bot lfg` is the same service for the caller's own character: `TortoiseBots: lfg: queued dps for Stratholme (39); need
 tank, healer, dps, dps`, `TortoiseBots: lfg: waiting for Stratholme (39) as dps; need ...; filled ...`,
