@@ -647,7 +647,7 @@ struct BossSpawnObs
 inline void ReadBossSearch(Facts& f, ai::PlanStep const& step, std::vector<BossSpawnObs> const& spawns)
 {
     f.bossSearchRead = true;
-    float corpseFromSpot = 0.0f;
+    float nearestCorpseYd = 0.0f;
     for (BossSpawnObs const& s : spawns)
     {
         if (!s.loaded && !s.respawnPending)
@@ -658,9 +658,12 @@ inline void ReadBossSearch(Facts& f, ai::PlanStep const& step, std::vector<BossS
         }
         if (!s.loaded)
         {
-            // Dead and gone: counts as his own corpse when it is the step's own spawn; no place is known.
+            // Dead and gone: the body has despawned. The step's own spawn still supplies the place; any other spawn of the entry
+            // proves the kill alone (the corpse fields stay 0), which is how a pooled boss is recorded at whichever spot he died.
             if (s.isOwn)
                 f.bossSearchOwnDead = true;
+            else
+                f.bossSearchDead = true;
             continue;
         }
         if (s.alive)
@@ -678,14 +681,16 @@ inline void ReadBossSearch(Facts& f, ai::PlanStep const& step, std::vector<BossS
         float const fromSpot = Dist3(s.x, s.y, s.z, step.x, step.y, step.z);
         if (s.isOwn)
             f.bossSearchOwnDead = true;
-        if (s.isOwn || (!f.bossSearchOwnDead && (!f.bossSearchDead || fromSpot < corpseFromSpot)))
+        // The corpse fields are chosen apart from the kill evidence: a dead-and-gone spawn sets bossSearchDead with no place, so a
+        // loaded corpse later in the list must still be recorded (the nearest to the spot wins among non-own corpses).
+        if (s.isOwn || (!f.bossSearchOwnDead && (!f.bossSearchCorpseGuid || fromSpot < nearestCorpseYd)))
         {
             f.bossSearchDead = true;
             f.bossSearchCorpseGuid = s.handle;
             f.bossSearchCorpseX = s.x;
             f.bossSearchCorpseY = s.y;
             f.bossSearchCorpseZ = s.z;
-            corpseFromSpot = fromSpot;
+            nearestCorpseYd = fromSpot;
         }
     }
 }
