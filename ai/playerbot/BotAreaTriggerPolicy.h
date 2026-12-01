@@ -107,6 +107,34 @@ inline bool IsBotAreaTriggerPartyAllowed(bool commandedParty, bool humanNearby)
     return commandedParty || humanNearby;
 }
 
+// What the module does with a trigger the bot just entered. A player's client
+// triggers the script only after the core counted the player inside
+// (Player::IsInAreaTrigger: map phase visibility, the declared shape, the
+// dead/ghost rules) and after the trigger's client-triggered conditions passed;
+// the module asks the same questions before it calls the script. A one-shot
+// event is also recorded per instance (InstanceScript::IsAreaTriggerDone): the
+// core records a trigger a human's OnlyOnceAreaTriggerScript ran, the module
+// records the ones it ran, so a second bot in the party does not run it again.
+// A fresh instance has no record and can fire it again.
+enum class BotAreaTriggerDispatch
+{
+    Run,
+    NotInside,
+    ConditionsFailed,
+    AlreadyDone
+};
+
+inline BotAreaTriggerDispatch DecideBotAreaTriggerDispatch(bool coreInside, bool conditionsMet, bool instanceDone)
+{
+    if (!coreInside)
+        return BotAreaTriggerDispatch::NotInside;
+    if (!conditionsMet)
+        return BotAreaTriggerDispatch::ConditionsFailed;
+    if (instanceDone)
+        return BotAreaTriggerDispatch::AlreadyDone;
+    return BotAreaTriggerDispatch::Run;
+}
+
 // Outside this margin a trigger the bot was inside counts as left, so a bot
 // standing on the edge does not fire it again on every check.
 constexpr float kBotAreaTriggerLeaveMargin = 2.0f;

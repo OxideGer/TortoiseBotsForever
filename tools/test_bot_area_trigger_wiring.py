@@ -38,6 +38,18 @@ class BotAreaTriggerWiringTest(unittest.TestCase):
         self.assertIn("sObjectMgr->IsTavernAreaTrigger(at->ID)", BOT)
         self.assertIn("index[at->ContinentID].push_back(shape);", BOT)
 
+    def test_the_player_gates_run_before_the_script(self):
+        self.assertIn("if (!at || !bot->IsInAreaTrigger(at))", BOT)
+        self.assertIn("CONDITION_SOURCE_TYPE_AREATRIGGER_CLIENT_TRIGGERED", BOT)
+        self.assertIn("IsObjectMeetingNotGroupedConditions", BOT)
+        self.assertIn("DecideBotAreaTriggerDispatch(coreInside, conditionsMet, instanceDone)", BOT)
+        self.assertIn("!= BotAreaTriggerDispatch::Run", BOT)
+
+    def test_one_dispatch_per_instance(self):
+        self.assertIn("InstanceScript* instance = bot->GetInstanceScript();", BOT)
+        self.assertIn("instance && instance->IsAreaTriggerDone(id)", BOT)
+        self.assertIn("instance->MarkAreaTriggerDone(id);", BOT)
+
     def test_the_script_entry_replaces_the_link_stand_in(self):
         self.assertNotIn("UpdateBotAreaTriggers", STUBS)
         self.assertNotIn("area trigger run", (AI / "UnportedFeatures.h").read_text())

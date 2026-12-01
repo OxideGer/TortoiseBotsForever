@@ -1,8 +1,10 @@
 #include "playerbot/playerbot.h"
 #include "BotAreaTriggers.h"
 
+#include "ConditionMgr.h"
 #include "DB2Stores.h"
 #include "Group.h"
+#include "InstanceScript.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -96,8 +98,14 @@ void ai::UpdateBotAreaTriggers(Player* bot, BotAreaTriggerState& state, std::vec
     {
         if (!IsBotAreaTriggerArmed(shape.listed, shape.id, runArmed))
             continue;
-        if (IsInsideAreaTriggerShape(shape, x, y, z, 0.0f))
-            insideNow.push_back(shape.id);
+        // The core's inside test, not the index's sphere/box copy: phase visibility,
+        // the declared shape (a polygon trigger too) and the dead/ghost rules. A
+        // trigger the bot cannot see is not one it stands in, so a phase change on
+        // the way in does not count as an entry.
+        AreaTriggerEntry const* at = sAreaTriggerStore.LookupEntry(shape.id);
+        if (!at || !bot->IsInAreaTrigger(at))
+            continue;
+        insideNow.push_back(shape.id);
         if (IsInsideAreaTriggerShape(shape, x, y, z, kBotAreaTriggerLeaveMargin))
             nearNow.push_back(shape.id);
     }
@@ -134,9 +142,26 @@ void ai::UpdateBotAreaTriggers(Player* bot, BotAreaTriggerState& state, std::vec
         AreaTriggerEntry const* at = sAreaTriggerStore.LookupEntry(id);
         if (!at)
             continue;
+        // The player opcode's own gates: its inside test and the trigger's
+        // client-triggered conditions. A trigger a player in the bot's place would
+        // be refused never reaches its script.
+        InstanceScript* instance = bot->GetInstanceScript();
+        bool const coreInside = bot->IsInAreaTrigger(at);
+        bool const conditionsMet =
+            coreInside && sConditionMgr->IsObjectMeetingNotGroupedConditions(
+                              CONDITION_SOURCE_TYPE_AREATRIGGER_CLIENT_TRIGGERED, at->ID, bot);
+        // The core records a one-shot trigger a human already ran in this instance;
+        // the module records its own, so a second bot does not run the same event.
+        bool const instanceDone = instance && instance->IsAreaTriggerDone(id);
+        if (DecideBotAreaTriggerDispatch(coreInside, conditionsMet, instanceDone) != BotAreaTriggerDispatch::Run)
+            continue;
         sLog.outDetail("TortoiseBots: %s fires area trigger %u (map %u).", bot->GetName().c_str(), id, bot->GetMapId());
         bool const armedByRun = std::find(armedIds.begin(), armedIds.end(), id) != armedIds.end();
         bool const ran = sScriptMgr->OnAreaTrigger(bot, at, true);
+        // One event per instance, however many bots (or a human's own client) walked
+        // in: a fresh instance starts empty and can fire it again.
+        if (ran && instance)
+            instance->MarkAreaTriggerDone(id);
         // A run-armed trigger counts as fired for the run only when its script ran
         // (at_zumrah returns false while Zum'rah is not within 30 yd); a refusal keeps
         // it armed and this bot tries again in kBotAreaTriggerRetryMs while it stays inside.

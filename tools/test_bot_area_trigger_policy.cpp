@@ -103,6 +103,41 @@ int main()
     CHECK(IsBotAreaTriggerPartyAllowed(true, true));
     CHECK(!IsBotAreaTriggerPartyAllowed(false, false)); // follower alone, no run
 
+    // Dispatch gates: the player opcode's own checks. A bot inside the trigger's
+    // geometry but outside its phase, or failing the trigger's client-triggered
+    // conditions, never reaches the callback; a trigger already done in this
+    // instance is skipped, and a fresh instance (no record) runs it again.
+    CHECK(DecideBotAreaTriggerDispatch(true, true, false) == BotAreaTriggerDispatch::Run);
+    CHECK(DecideBotAreaTriggerDispatch(false, true, false) == BotAreaTriggerDispatch::NotInside);
+    CHECK(DecideBotAreaTriggerDispatch(true, false, false) == BotAreaTriggerDispatch::ConditionsFailed);
+    CHECK(DecideBotAreaTriggerDispatch(true, true, true) == BotAreaTriggerDispatch::AlreadyDone);
+    CHECK(DecideBotAreaTriggerDispatch(false, false, false) == BotAreaTriggerDispatch::NotInside);
+    CHECK(DecideBotAreaTriggerDispatch(true, false, true) == BotAreaTriggerDispatch::ConditionsFailed);
+    {
+        // Two bots enter the same listed trigger in one instance: the first runs the
+        // script and the record makes the second skip it. A human's OnlyOnce script
+        // may have set the record before either bot; a fresh instance starts empty.
+        bool done = false;
+        int callback = 0;
+        auto enter = [&]()
+        {
+            if (DecideBotAreaTriggerDispatch(true, true, done) == BotAreaTriggerDispatch::Run)
+            {
+                ++callback;
+                done = true;
+            }
+        };
+        enter(); // bot 1
+        enter(); // bot 2
+        CHECK(callback == 1);
+        done = true; // a human's OnlyOnce trigger already ran in this instance
+        enter();
+        CHECK(callback == 1);
+        done = false; // a fresh instance: the core's record starts empty
+        enter();
+        CHECK(callback == 2);
+    }
+
     // Edge detection: fires once on entry, not while inside, again after leaving.
     BotAreaTriggerState st;
     CHECK(st.Update(209, 7, {}, {}).empty());
