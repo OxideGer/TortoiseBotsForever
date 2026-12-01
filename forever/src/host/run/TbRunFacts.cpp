@@ -1014,10 +1014,9 @@ void ReadLead(Ctx& c, Facts& f)
 }
 
 // ---- the current step ----
-// The matched spawn ids of the plan's step (S5 unit rows against this instance): the boss's own spawn and the boss search read them.
+// The boss step's own spawn (S5 unit rows against this instance): the boss search and OwnBoss read it.
 struct StepSpawns
 {
-    std::vector<uint32> all;        // spawn ids of the members matched or near, any role
     uint32 own = 0;                 // the boss row's spawn (role boss, entry = the step's)
 };
 
@@ -1035,7 +1034,6 @@ StepSpawns SpawnsOfStep(Ctx& c, ai::PlanStep const& step)
     {
         if (u.leg != step.leg || u.seq != step.seq || u.result == UnitResult::Missing || !u.spawnId)
             continue;
-        out.all.push_back(u.spawnId);
         if (u.role == "boss" && u.entry == step.entry)
             out.own = u.spawnId;
     }
@@ -1148,9 +1146,14 @@ public:
 
     bool BossSpawns(ai::PlanStep const& step, std::vector<fx::BossSpawnObs>& out) override
     {
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        if (!step.entry || !_c.map || !plan || _c.map->GetId() != plan->map)
+            return false;
+        // Every spawn row of the boss entry on the run's map and difficulty, not only the step's own rows: a pooled boss spawns one of
+        // several rows per reset, and the one that died may belong to another step (or to no step). `own` stays the row nearest the point.
         StepSpawns const spawns = SpawnsOfStep(_c, step);
-        for (uint32 spawnId : spawns.all)
-            out.push_back(ObserveSpawn(_c, spawnId, spawnId == spawns.own));
+        for (SpawnRef const& spawn : SpawnsOfEntryOnMap(_c.map, step.entry))
+            out.push_back(ObserveSpawn(_c, spawn.spawnId, spawn.spawnId == spawns.own));
         return !out.empty();
     }
 
