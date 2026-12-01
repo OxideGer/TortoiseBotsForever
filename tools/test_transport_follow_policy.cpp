@@ -59,8 +59,8 @@ static void TestOtherMap()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::None);
 }
 
-// The master steps onto a docked boat near the bot: walk to it, and become a passenger only once beside it (never a
-// teleport onto the deck).
+// The master steps onto a docked boat near the bot: walk onto the deck, and become a passenger only once the deck is
+// under the bot's feet (never a teleport, never by nearness alone: review of 1139adb93, high 2).
 static void TestBoardNear()
 {
     TransportFollowInput in = Base();
@@ -68,10 +68,14 @@ static void TestBoardNear()
     in.sameTransport = false;
     in.distance3d = 4.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
-    in.distance3d = 3.0f;
+    in.distance3d = 0.5f;          // beside the master at the railing, but on the dock
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
+    in.botOnMasterDeck = true;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
-    in.distance3d = 0.5f;
+    in.distance3d = 12.0f;         // on the far end of the deck
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+    in.distance3d = 20.0f;         // a deck reading beyond reach is never boarded from here
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
 }
 
 // The platform is beside the bot in 2D but high above (or deep below): the
@@ -145,8 +149,9 @@ static void TestDifferentPlatforms()
     in.masterAboard = true;
     in.sameTransport = false;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
-    in.distance3d = 2.0f;
+    in.botOnMasterDeck = true;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+    in.botOnMasterDeck = false;
 
     in.distance3d = 30.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);

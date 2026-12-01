@@ -314,6 +314,49 @@ bool FindBoardingPoint(Player const* bot, WorldObject const* transportObj, ai::D
 
 } // namespace
 
+WorldObject* PlatformObjectOf(Unit const* unit)
+{
+    if (!unit || !unit->GetTransport() || !unit->IsInWorld())
+        return nullptr;
+    FoundTransport const found = FindByGuid(unit->GetMap(), unit->GetTransGUID());
+    return found.base ? found.obj : nullptr;
+}
+
+bool StandsOnDeck(Player const* bot, WorldObject const* platform)
+{
+    float deckZ = 0.0f;
+    bool const hasDeckZ = platform && SampleTransportDeckZ(bot, platform, deckZ);
+    return ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd);
+}
+
+bool ApproachDeck(Player* bot, WorldObject const* platform)
+{
+    if (!bot || !platform)
+        return false;
+    if (bot->isMoving())
+        return true;
+    ai::DeckPoint p;
+    if (!FindBoardingPoint(bot, platform, p))
+        return false;
+    float const d = Dist2D(bot->GetPositionX(), bot->GetPositionY(), p.x, p.y);
+    if (ai::ChooseDeckApproach(d, kDirectStepYd) == ai::DeckApproachMode::Direct)
+    {
+        bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
+        return true;
+    }
+    PathGenerator path(bot);
+    path.CalculatePath(p.x, p.y, p.z, false);
+    if (!ai::IsApproachPathUsable(static_cast<uint32_t>(path.GetPathType()), path.GetPath().size()))
+        return false;
+    // The navmesh path ends at the dock edge nearest the deck point; standing there already, the rest is the straight step.
+    G3D::Vector3 const& end = path.GetPath().back();
+    if (Dist2D(bot->GetPositionX(), bot->GetPositionY(), end.x, end.y) < 2.0f)
+        bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
+    else
+        bot->GetMotionMaster()->MovePoint(0, end.x, end.y, end.z, /*generatePath=*/true);
+    return true;
+}
+
 bool StartRide(Player* bot, uint32_t transportEntry, std::string* stateOut, uint32_t orderSeq)
 {
     if (stateOut)

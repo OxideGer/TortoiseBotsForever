@@ -6,6 +6,8 @@
 #include <string>
 
 class Player;
+class Unit;
+class WorldObject;
 
 namespace tbhost
 {
@@ -36,6 +38,17 @@ bool IsOnBoard(Player const* bot);
 
 // Returns the GUID of the transport the bot is currently aboard (or Empty).
 ObjectGuid CurrentTransportGuid(Player const* bot);
+
+// #577: the follow step onto a master's platform uses the ride's own deck rules, so a follower and a ride board alike.
+// The platform a unit stands on as a world object (a ship or zeppelin, or the type-11 game object of the Deeprun Tram or
+// a city lift), or null (none, or a vehicle seat).
+WorldObject* PlatformObjectOf(Unit const* unit);
+// Whether the bot stands on that platform's deck: the deck surface under its feet, within the ride's vertical band.
+bool StandsOnDeck(Player const* bot, WorldObject const* platform);
+// One approach step toward the platform's deck, as the ride walks onto a deck: a sampled deck point nearest the bot, the
+// navmesh path toward it (it ends at the dock edge), then a straight step onto the deck. Nothing is relaunched while the bot
+// is already moving. False when no deck point is found or no usable path leads there.
+bool ApproachDeck(Player* bot, WorldObject const* platform);
 
 } // namespace ride
 } // namespace tbhost

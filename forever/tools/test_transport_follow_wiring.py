@@ -42,12 +42,38 @@ class TransportFollowWiring(unittest.TestCase):
         # Boards where it stands, beside the master; leaves where it stands, then walks.
         self.assertIn("masterPlatform->AddPassenger(bot, masterPlatform->GetPositionOffsetTo(bot->GetPosition()));", body)
         leave = body[body.index("TransportFollowStep::Leave:"):]
-        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("MovePoint("))
+        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("init.MoveTo("))
 
     def test_safe_step_off_inputs(self):
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
         self.assertIn("in.masterFalling = target->HasUnitMovementFlag(MOVEMENTFLAG_FALLING);", body)
-        self.assertIn("in.stepOnDistance = kTransportStepOnDistance;", body)
+        # Feet to feet, not the combat-reach distance (review of 1139adb93).
+        self.assertIn("in.distance3d = bot->GetExactDist(target);", body)
+        self.assertIn("in.distance2d = bot->GetExactDist2d(target);", body)
+
+    def test_deck_rules_are_the_ride_seams(self):
+        # Review of 1139adb93 (highs 1 and 2): the approach and the on-deck check are the host ride seam's own.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        self.assertIn("in.botOnMasterDeck = masterPlatformObject && tbhost::ride::StandsOnDeck(bot, masterPlatformObject);", body)
+        self.assertIn("return masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject);", body)
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        on_deck = function(seam, "bool StandsOnDeck(Player const* bot, WorldObject const* platform)")
+        self.assertIn("SampleTransportDeckZ(bot, platform, deckZ)", on_deck)
+        self.assertIn("ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd)", on_deck)
+        approach = function(seam, "bool ApproachDeck(Player* bot, WorldObject const* platform)")
+        self.assertIn("FindBoardingPoint(bot, platform, p)", approach)
+        self.assertIn("ai::IsApproachPathUsable(", approach)
+
+    def test_clients_are_told_on_enter_and_exit(self):
+        # Review of 1139adb93 (high 3): the core's transport enter and exit movement, as a vehicle seat is entered and left.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        board = body[body.index("TransportFollowStep::Board:"):body.index("TransportFollowStep::Leave:")]
+        self.assertLess(board.index("AddPassenger("), board.index("LaunchMoveSpline("))
+        self.assertIn("init.SetTransportEnter();", board)
+        self.assertIn("init.DisableTransportPathTransformations();", board)
+        leave = body[body.index("TransportFollowStep::Leave:"):]
+        self.assertLess(leave.index("RemovePassenger(bot);"), leave.index("LaunchMoveSpline("))
+        self.assertIn("init.SetTransportExit();", leave)
 
 
 if __name__ == "__main__":

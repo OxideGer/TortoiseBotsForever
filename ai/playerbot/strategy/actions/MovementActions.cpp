@@ -35,6 +35,7 @@
 #include "playerbot/JumpPolicy.h"
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
 #include "../../../../runtime/policy/movement/TransportFollowPolicy.h"
+#include "host/TbHostTransport.h"
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
@@ -479,8 +480,6 @@ static constexpr float kMountedFollowSpacing = 3.0f;
 // the shaft edge and a docked platform, small enough that the bot waits for it
 // instead of teleporting across the shaft.
 static constexpr float kTransportBoardDistance = 15.0f;
-// Beside the master on its platform: the bot stands on the deck and becomes a passenger where it stands.
-static constexpr float kTransportStepOnDistance = 3.0f;
 
 // "Move to loot" give-up watchdog: when navmesh pathing degrades to a direct spline
 // (MovementAction::ResolveMovePath appends the end position), MoveTo reports success while the
@@ -3451,17 +3450,21 @@ bool MovementAction::FollowOnTransport(Unit* target)
     if ((bot->GetTransport() && !botPlatform) || (target->GetTransport() && !masterPlatform))
         return false;
 
+    WorldObject* const masterPlatformObject = masterPlatform ? tbhost::ride::PlatformObjectOf(target) : nullptr;
+
     ai::TransportFollowPolicy::TransportFollowInput in;
     in.botAboard = botPlatform != nullptr;
     in.masterAboard = masterPlatform != nullptr;
     in.sameTransport = botPlatform == masterPlatform;
     in.botStaleTransport = !bot->GetTransport() && !bot->m_movementInfo.transport.guid.IsEmpty();
     in.masterFalling = target->HasUnitMovementFlag(MOVEMENTFLAG_FALLING);
-    in.distance2d = sServerFacade.GetDistance2d(bot, target);
+    // Feet to feet (review of 1139adb93): GetDistance subtracts both combat reaches.
+    in.distance2d = bot->GetExactDist2d(target);
     in.sightDistance = sPlayerbotAIConfig.sightDistance;
-    in.distance3d = bot->GetDistance(target);
+    in.distance3d = bot->GetExactDist(target);
     in.boardDistance = kTransportBoardDistance;
-    in.stepOnDistance = kTransportStepOnDistance;
+    // The deck surface under the bot's feet, by the ride's own check (TbHostTransport.cpp StandsOnDeck).
+    in.botOnMasterDeck = masterPlatformObject && tbhost::ride::StandsOnDeck(bot, masterPlatformObject);
 
     switch (ai::TransportFollowPolicy::DecideTransportFollow(in))
     {
@@ -3478,40 +3481,48 @@ bool MovementAction::FollowOnTransport(Unit* target)
             // this step looks again next tick.
             return false;
         case ai::TransportFollowPolicy::TransportFollowStep::Approach:
-            // Walk to the master on its platform with ordinary movement (the
-            // clients that see the bot get the walk), as the host ride seam
-            // approaches a deck; boarding happens once beside the master. A
-            // walk already heading there (within 1 yd) is not relaunched.
-            if (!bot->movespline->Finalized())
-            {
-                G3D::Vector3 const end = bot->movespline->FinalDestination();
-                float const dx = end.x - target->GetPositionX();
-                float const dy = end.y - target->GetPositionY();
-                if (dx * dx + dy * dy <= 1.0f)
-                    return true;
-            }
-            bot->GetMotionMaster()->MovePoint(0, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
-                /*generatePath=*/true);
-            return true;
+            // Onto the deck the way a ride walks onto one (review of 1139adb93,
+            // high 1): a sampled deck point, the navmesh path to the dock edge,
+            // then a straight step. No deck point or no path: ordinary following.
+            return masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject);
         case ai::TransportFollowPolicy::TransportFollowStep::Board:
-            // Beside the master on its platform: a passenger where it stands,
-            // as the ride seam boards (no relocation, no teleport).
+        {
+            // On the deck: a passenger where it stands (no relocation), and the
+            // core's transport-enter movement in the platform's frame, as a
+            // vehicle seat is entered, so every client that sees the bot learns
+            // it is aboard (review of 1139adb93, high 3).
             bot->GetMotionMaster()->Clear();
-            bot->StopMoving();
             if (botPlatform)
                 botPlatform->RemovePassenger(bot);
             masterPlatform->AddPassenger(bot, masterPlatform->GetPositionOffsetTo(bot->GetPosition()));
+            Position const local = bot->GetTransOffset();
+            bot->GetMotionMaster()->LaunchMoveSpline([local](Movement::MoveSplineInit& init)
+            {
+                init.DisableTransportPathTransformations();
+                init.MoveTo(local.GetPositionX(), local.GetPositionY(), local.GetPositionZ(), false, true);
+                init.SetFacing(local.GetOrientation());
+                init.SetTransportEnter();
+            });
             sLog.outDetail("[BOT TRANSPORT] %s boards with %s", bot->GetName().c_str(), target->GetName().c_str());
             return true;
+        }
         case ai::TransportFollowPolicy::TransportFollowStep::Leave:
+        {
             // The master stands on the ground within reach: no longer a
-            // passenger where the bot stands, then walk to the master (a
-            // normal movement the clients see), as the ride seam leaves.
+            // passenger where the bot stands, and the core's transport-exit
+            // movement walks it to the master, as a vehicle seat is left.
             botPlatform->RemovePassenger(bot);
-            bot->GetMotionMaster()->MovePoint(0, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
-                /*generatePath=*/true);
+            float const x = target->GetPositionX();
+            float const y = target->GetPositionY();
+            float const z = target->GetPositionZ();
+            bot->GetMotionMaster()->LaunchMoveSpline([x, y, z](Movement::MoveSplineInit& init)
+            {
+                init.MoveTo(x, y, z, true);
+                init.SetTransportExit();
+            });
             sLog.outDetail("[BOT TRANSPORT] %s steps off with %s", bot->GetName().c_str(), target->GetName().c_str());
             return true;
+        }
     }
     return false;
 }
