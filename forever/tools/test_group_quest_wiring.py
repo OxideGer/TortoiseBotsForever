@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wiring pins for the masterless group quest gate (#565).
+"""Wiring pins for the masterless group quest gate.
 
 A free bot with no real master takes a group or dungeon quest only when
 "can fight boss" answers true: four or more members, every member able to
@@ -11,8 +11,8 @@ down. The pins:
   * the key stays in slice_gen_context.py's quest values, and the generated
     SliceAiObjectContext.cpp registers it with the full build's creator;
   * both fight readings share the pure GroupCanFight rule (`can fight elite`
-    needs a group, `can fight boss` four members); the standalone truth table
-    is tools/test_group_quest_policy.cpp;
+    needs a group, `can fight boss` four members), and
+    tools/test_group_quest_policy.cpp is compiled and run as its truth table;
   * the accept gate still passes the answer to QuestAcceptSoloCapable, and the
     travel snapshot still carries the name in its bool table;
   * no slice source's missing-value report (b) names it any more.
@@ -21,7 +21,9 @@ Run: python3 -m unittest forever/tools/test_group_quest_wiring.py
 """
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +37,7 @@ VALUES_H = "ai/playerbot/strategy/values/MaintenanceValues.h"
 POLICY = "ai/playerbot/policy/group/GroupFightReadinessPolicy.h"
 ACCEPT = "ai/playerbot/strategy/actions/AcceptQuestAction.cpp"
 TRAVEL_H = "ai/playerbot/TravelMgr.h"
+POLICY_TEST = os.path.join(ROOT, "tools", "test_group_quest_policy.cpp")
 
 
 def read(rel):
@@ -60,8 +63,8 @@ class Registered(unittest.TestCase):
                       read(CONTEXT))
 
     def test_no_slice_read_of_it_falls_to_the_stand_in(self):
-        # The (b) report is every referenced key the registry or the class contexts do not answer: a name there is
-        # answered by the inert stand-in.
+        # AcceptQuestAction and TravelMgr still reference the name; the registry answers it, so the missing-value
+        # report no longer lists it and no read reaches the inert stand-in.
         self.assertIn(("value", "can fight boss"), chk.referenced())
         self.assertIn("can fight boss", chk.slice_registry()["value"])
         self.assertNotIn("can fight boss", chk.warrior_keys()["value"])
@@ -80,8 +83,15 @@ class PartyRule(unittest.TestCase):
         self.assertIn('AI_VALUE(bool, "can fight boss")', accept)
         self.assertIn("QuestAcceptSoloCapable", accept)
 
-    def test_the_truth_table_is_a_standalone_test(self):
-        self.assertTrue(os.path.isfile(os.path.join(ROOT, "tools/test_group_quest_policy.cpp")))
+    def test_the_truth_table_builds_and_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "test_group_quest_policy")
+            built = subprocess.run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra",
+                                    POLICY_TEST, "-o", exe], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertIn("All masterless group quest acceptance tests passed.", ran.stdout)
 
 
 class TravelSnapshot(unittest.TestCase):

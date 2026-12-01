@@ -278,10 +278,14 @@ namespace ai
         virtual bool Calculate() override
         {
             Group* group = bot->GetGroup();
-            return group && GroupCanFight(group->GetMembersCount(), 1,
-                AI_VALUE2(bool, "group and", "can fight equal"),
-                AI_VALUE2(bool, "group and", "following party"),
-                ShouldSellValue::GroupMemberLeavingForVendor(ai));
+            if (!group)
+                return false;
+            bool const canFightEqual = AI_VALUE2(bool, "group and", "can fight equal");
+            bool const followingParty = AI_VALUE2(bool, "group and", "following party");
+            // The party scan is pointless once the two answers above already say no.
+            bool const leavingForVendor = canFightEqual && followingParty &&
+                ShouldSellValue::GroupMemberLeavingForVendor(ai);
+            return GroupCanFight(group->GetMembersCount(), 1, canFightEqual, followingParty, leavingForVendor);
         }
     };
 
@@ -292,10 +296,14 @@ namespace ai
         virtual bool Calculate() override
         {
             Group* group = bot->GetGroup();
-            return group && GroupCanFight(group->GetMembersCount(), 4,
-                AI_VALUE2(bool, "group and", "can fight equal"),
-                AI_VALUE2(bool, "group and", "following party"),
-                ShouldSellValue::GroupMemberLeavingForVendor(ai));
+            if (!group)
+                return false;
+            bool const canFightEqual = AI_VALUE2(bool, "group and", "can fight equal");
+            bool const followingParty = AI_VALUE2(bool, "group and", "following party");
+            // The party scan is pointless once the two answers above already say no.
+            bool const leavingForVendor = canFightEqual && followingParty &&
+                ShouldSellValue::GroupMemberLeavingForVendor(ai);
+            return GroupCanFight(group->GetMembersCount(), 4, canFightEqual, followingParty, leavingForVendor);
         }
     };
 

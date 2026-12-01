@@ -6,10 +6,10 @@
 // together: every member able to fight an equal-level mob ("can fight equal"),
 // the party following ("following party"), and nobody leaving for a vendor.
 // `can fight elite` asks for any group, `can fight boss` for four or more
-// members; the quest accept gate reads the boss answer to keep a group or
-// dungeon quest for a free bot whose party can actually run it
-// (MaintenanceValues.h). Kept pure (no core includes) so the truth table has a
-// standalone test.
+// members (MaintenanceValues.h); the quest accept gate reads the boss answer to
+// keep a group or dungeon quest for a free bot whose party can actually run it
+// (AcceptQuestAction.cpp). Kept pure (no core includes) so the truth table has
+// a standalone test.
 
 namespace ai
 {
