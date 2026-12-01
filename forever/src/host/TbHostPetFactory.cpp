@@ -309,15 +309,29 @@ void PlayerbotFactory::InitThrown()
         return;
 
     uint32 const entry = TortoiseBots::fieldkit::ThrownForLevel(bot->GetLevel());
-    if (!entry || !sObjectMgr->GetItemTemplate(entry))
+    ItemTemplate const* tierTpl = entry ? sObjectMgr->GetItemTemplate(entry) : nullptr;
+    if (!tierTpl)
         return;
+
+    // Retire strictly worse spares from the bags; a gift or raid drop at or
+    // above the tier stays.
+    {
+        ai::FindThrownVisitor spares(bot);
+        ai->InventoryIterateItems(&spares, IterateItemsMask::ITERATE_ITEMS_IN_BAGS);
+        for (Item* spare : spares.GetResult())
+        {
+            ItemTemplate const* spareTpl = spare ? spare->GetTemplate() : nullptr;
+            if (!spareTpl || spare->GetEntry() == entry)
+                continue;
+            if (spareTpl->GetBaseRequiredLevel() < tierTpl->GetBaseRequiredLevel())
+                bot->DestroyItem(spare->GetBagSlot(), spare->GetSlot(), true);
+        }
+    }
 
     if (bot->GetItemCount(entry) == 0)
     {
-        // A bow, gun or crossbow in the ranged slot is already the pulling
-        // weapon; a thrown stack beside it would only take a bag slot.
-        if (rangedTpl)
-            return;
+        // A worn bow, gun or crossbow is never replaced: the stack goes to
+        // the bags and is left there while that weapon holds the slot.
         if (!bot->StoreNewItemInBestSlots(entry, 1, ItemContext::NONE))
             return;
     }

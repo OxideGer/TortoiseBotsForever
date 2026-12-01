@@ -169,7 +169,7 @@ Two settings list small quality-of-life cheats, one word per comma. `AiPlayerbot
 | :--- | :--- |
 | `repair` | Repairs all worn equipment for free whenever a piece is below full durability. |
 | `breath` | Accepted but inert: ForeverCore has no per-bot water-breathing interval. |
-| `item` | Refills the equipped ammo stack on every update, keeps a pool bot's food and drink full, keeps the tools its fights need stocked, and hands a pool rogue or warrior with an empty ranged slot the level's thrown weapon (a bow, gun or crossbow is left alone). |
+| `item` | Refills the equipped ammo stack on every update, keeps a pool bot's food and drink full, keeps the tools its fights need stocked, and hands a pool rogue or warrior the level's thrown weapon (equipped when the ranged slot is empty; a worn bow, gun or crossbow is never replaced). |
 | `health` | Sets health to maximum on every update. |
 | `mana` / `power` | Sets mana (or the bot's non-mana power) to maximum on every update. |
 | `cooldown` | Clears all spell cooldowns on every update. |

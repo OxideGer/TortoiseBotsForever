@@ -21,7 +21,7 @@ static_assert(uint32(TortoiseBots::cheatmask::kAttackSpeed) == uint32(BotCheatMa
 static_assert(uint32(TortoiseBots::cheatmask::kBreath) == uint32(BotCheatMask::breath), "cheat word order");
 static_assert(uint32(TortoiseBots::cheatmask::kQuest) == uint32(BotCheatMask::quest), "cheat word order");
 
-BotCheatMask CheatAction::GetCheatMask(std::string cheat)
+BotCheatMask ai::CheatAction::GetCheatMask(std::string cheat)
 {
     std::vector<std::string> unknown;
     uint32 const mask = TortoiseBots::cheatmask::ParseCheatMask(cheat, &unknown);
