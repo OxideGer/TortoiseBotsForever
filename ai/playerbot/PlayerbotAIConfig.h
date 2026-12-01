@@ -563,18 +563,19 @@ public:
     // touched. 1.0 = off (no extra roll at all).
     float botLootRateUncommon = 1.0f;
     float botLootRateRare = 1.0f;
-    // Default-on bounded LFT fill: observe native queue (GetQueuedPlayers),
-    // identify human groups/instances and missing 1/1/3 roles, filter in-memory
-    // Headless random candidates by authoritative Turtle client LFT ranges,
-    // team/hardcore/state/role (AiFactory), and call core QueuePlayer through
-    // native offers. Unknown ranges fail closed; no role hook or DB tick scan.
+    // Default-on bounded Group Finder fill: a player's listing starts the timer,
+    // the same pass tops up the missing 1/1/3 roles from free pool bots (or the
+    // player's own bots), and a search posts bot-led listings. No per-tick world
+    // scan and nothing writes sLFGMgr.
     bool randomBotLftEnabled = true;
     uint32 randomBotLftUpdateInterval = 15000;
     uint32 randomBotLftMaxFillsPerInterval = 1;
-    // Issue #189: LFT role borrowing (respec a bot into a missing role) is
-    // opt-in and default-off. Default keeps each bot's own spec; a missing
+    // Role borrowing (respec a bot into a missing role) is opt-in and default-off. Default keeps each bot's own spec; a missing
     // role stays empty with a logged reason.
     bool randomBotLftAllowRoleBorrow = false;
+    // The Classical Group Finder: how many bot-led listings one faction may have on the board at once. A search tops the
+    // board up to this bound; 0 turns bot-led listings off while the player listing fill stays on.
+    uint32 groupFinderMaxBotListings = 2;
     // Issue #192: on-demand companion hiring (.bot hire + <Mercenary Hire>
     // recruiters). All costs are data, never hardcoded; the calculator in
     // runtime/HireCost.h is the single formula (party escalation for hires
