@@ -1865,7 +1865,7 @@ void BotMgr::DeadBackstop(Bot& bot, Player* me)
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     // Scarlet Monastery and Uldaman have a door per wing: revive at the one nearest the body for this release, then put the
     // instance's own entrance back (the script's entrance is shared with every player in the instance).
-    InstanceScript* const script = map->GetInstanceScript();
+    InstanceScript* const script = me->GetInstanceScript();
     Corpse* const corpse = me->GetCorpse();
     uint32 const door = (script && corpse)
         ? ai::PickRepopEntrance(me, map->GetId(), corpse->GetPositionX(), corpse->GetPositionY(), corpse->GetPositionZ()) : 0;
