@@ -209,7 +209,7 @@ bool BuyAction::Execute(Event& event)
                     uint32 money = AI_VALUE2(uint32, "free money for", moneyKey);
                     if (price > money)
                     {
-                        // The bot decided it wants this and has not got the gold: the failure TB's tell row reports. The
+                        // The bot decided it wants this and has not got the gold: the failure the tell row reports. The
                         // purchase never reaches the core (the budget gate stops it), so the notice is queued here.
                         if (!moneyNoted)
                         {

@@ -5,8 +5,9 @@ using namespace ai;
 
 namespace
 {
-// TB's lines, keyed by ForeverCore's InventoryResult (src/server/game/Entities/Item/ItemDefines.h). nullptr: TB has no
-// line for it, or it is not an equip/bag problem the owner can act on (the operation succeeded, a generic error).
+// The message lines, keyed by ForeverCore's InventoryResult (src/server/game/Entities/Item/ItemDefines.h). nullptr:
+// there is no line for it, or it is not an equip/bag problem the owner can act on (the operation succeeded, a generic
+// error).
 char const* MessageFor(InventoryResult result)
 {
     switch (result)

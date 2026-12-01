@@ -696,8 +696,8 @@ bool EmoteAction::Execute(Event& event)
         bool isPaused = time(0) < lastEmote;
 
         // A player who aims the emote at this bot gets the answer; the host delivers only targeted text emotes, within
-        // the emote range (host/TbEmoteIn.cpp). TB's licence below was for an emote the bot merely overheard, where
-        // hundreds of pool bots answering one player would be a wall of waves, and it also silenced a bot whose master
+        // the emote range (host/TbEmoteIn.cpp). The old random chance was licensed for an emote the bot merely overheard,
+        // where hundreds of pool bots answering one player would be a wall of waves; it also silenced a bot whose master
         // is a real player - which is exactly the bot an owner waves at here. The `last emote` stamp still spaces replies.
         bool shouldReply = isTarget && !isPaused;
 

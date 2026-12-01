@@ -9,10 +9,10 @@ non-combat kit and to a free bot's kit. The pins:
   * every key stays in the generator and the generated SliceAiObjectContext.cpp registers it with the full build's own
     creator; slice_registry_check.py (a) is empty and none of the keys is left in (b);
   * the strategy is in a commanded bot's non-combat kit and in the free kit (the free kit test pins the array too);
-  * only the rows that need no packet are live in the greeting round: the greeting row and (TBF #209 round 3) the
-    periodic emote and the mount animation (their pins are in test_w209d_emote_wiring.py). `talk` names a trigger no
-    Forever code feeds, so the engine skips it, and a bot that a real player owns stays quiet on the ambient rows. The
-    two `receive * emote` rows are registered and fed by the text-emote hook (host/TbEmoteIn.cpp);
+  * only the rows that need no packet are live in the greeting round: the greeting row and the periodic emote and the
+    mount animation (their pins are in test_w209d_emote_wiring.py). `talk` names a trigger no Forever code feeds, so the
+    engine skips it, and a bot that a real player owns stays quiet on the ambient rows. The two `receive * emote` rows
+    are registered and fed by the text-emote hook (host/TbEmoteIn.cpp);
   * the three config keys ship with the code's defaults: EnableGreet on, GreetCooldown 600 s, RandomBotGreet off (TB
     parity), and the shipped file equals the code fallbacks;
   * the guards that make the behaviour safe stay in the sources: EnableGreet gates the strategy row, GreetAction's own

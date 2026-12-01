@@ -7,9 +7,8 @@ using namespace ai;
 
 namespace
 {
-// The answer to an emote aimed at the bot. TB kept these in the non-combat list only; a player can wave at their bot
-// during a fight too, and the reply never competes with the fight (relevance 10, and the action only runs for a
-// received-emote event).
+// The answer to an emote aimed at the bot, shared by both kits: a player can wave at their bot during a fight too, and
+// the reply never competes with the fight (relevance 10, and the action only runs for a received-emote event).
 void AddEmoteReplyTriggers(std::list<TriggerNode*> &triggers)
 {
     triggers.push_back(new TriggerNode(

@@ -1,8 +1,8 @@
 // The bot's own failed purchase or equip on ForeverCore: the BotSession copies the core's SMSG_BUY_FAILED and
 // SMSG_INVENTORY_CHANGE_FAILURE into its bounded failure queue (forever/src/TbBotSession.cpp), and the default
-// strategy's tell triggers take them here, on the world thread, each check. The row that fires is TB's: `not enough
-// money` / `not enough reputation` whisper a fixed line (TellMasterAction), `inventory change failure` whispers the
-// message its table has for the core's InventoryResult (InventoryChangeFailureAction).
+// strategy's tell triggers take them here, on the world thread, each check. The row that fires is the default
+// strategy's: `not enough money` / `not enough reputation` whisper a fixed line (TellMasterAction), `inventory change
+// failure` whispers the message its table has for the core's InventoryResult (InventoryChangeFailureAction).
 //
 // The packet handed to the trigger carries the core's result code; the tell actions read it (the inventory one) or do
 // not look at the packet at all. A notice is taken at raise time: the trigger copies the packet, so an event the

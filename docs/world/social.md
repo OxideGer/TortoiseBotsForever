@@ -33,7 +33,7 @@ When a bot's own purchase or equipment change fails, it whispers its master the 
 <a id="target-announcements"></a>
 ## Target announcements
 
-Off by default. `.bot strategy +tell target` makes each scoped bot whisper `Attacking <mob>` the first time it takes a new combat target; `.bot strategy -tell target` stops it. The bot reports changes of its own combat target only, so it does not talk about a mob it merely sees. See [Party actions](../play/commands/party-actions.md).
+Off by default. `.bot strategy +tell target` makes each scoped bot whisper `Attacking <mob>` whenever its combat target changes; `.bot strategy -tell target` stops it. The bot reports changes of its own combat target only, so it does not talk about a mob it merely sees. See [Party actions](../play/commands/party-actions.md).
 
 
 <a id="battle-calls"></a>

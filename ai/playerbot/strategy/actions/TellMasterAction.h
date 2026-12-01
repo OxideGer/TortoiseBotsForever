@@ -7,7 +7,7 @@
 
 namespace ai
 {
-    // TB's fixed-line whisper to the bot's master (the failed-buy tells): the line is the action's whole behaviour.
+    // The fixed-line whisper to the bot's master (the failed-buy tells): the line is the action's whole behaviour.
     class TellMasterAction : public Action
     {
     public:

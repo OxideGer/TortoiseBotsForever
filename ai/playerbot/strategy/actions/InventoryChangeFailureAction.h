@@ -4,7 +4,7 @@
 
 namespace ai
 {
-    // TB's failed-equip whisper: the core's InventoryResult picks the line the bot's master reads.
+    // The failed-equip whisper: the core's InventoryResult picks the line the bot's master reads.
     class InventoryChangeFailureAction : public Action
     {
     public:
