@@ -52,12 +52,15 @@ static void TestHeightDifference()
 {
     CHECK(!ShouldPullNewPetToOwner(Inputs(1.0f, 1.0f, 5.0f, true)));
     CHECK(ShouldPullNewPetToOwner(Inputs(1.0f, 1.0f, 5.5f, true)));
+    CHECK(!ShouldPullNewPetToOwner(Inputs(1.0f, 1.0f, -5.0f, true)));
     CHECK(ShouldPullNewPetToOwner(Inputs(1.0f, 1.0f, -6.0f, true)));
 }
 
 static void TestDistance()
 {
     CHECK(!ShouldPullNewPetToOwner(Inputs(29.0f, 0.0f, 0.0f, true)));
+    CHECK(!ShouldPullNewPetToOwner(Inputs(30.0f, 0.0f, 0.0f, true)));
+    CHECK(ShouldPullNewPetToOwner(Inputs(30.5f, 0.0f, 0.0f, true)));
     CHECK(ShouldPullNewPetToOwner(Inputs(31.0f, 0.0f, 0.0f, true)));
     CHECK(ShouldPullNewPetToOwner(Inputs(22.0f, 22.0f, 0.0f, true)));
 }

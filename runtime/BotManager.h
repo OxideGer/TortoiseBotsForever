@@ -122,8 +122,8 @@ public:
     // Checks the bot's current pet once per pet guid and moves a pet that
     // appeared out of the bot's sight, on another floor or far away onto the
     // bot (runtime/policy/pet/PetSpawnPolicy.h). Called on the world thread at
-    // the end of each engine turn, before the maps update. A pet that appears
-    // later, inside a map update, is checked on the next turn.
+    // the start of every engine pass, before the maps update, so a pet a cast
+    // created in the previous maps update is moved before its own update.
     static void CheckNewPetSpawn(::Player* bot, ::PlayerbotAI* ai);
     // Any thread: queue wanted guild public-note text for a bot (key = bot
     // guid raw). Map threads call this after computing the text; the world

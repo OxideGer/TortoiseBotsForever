@@ -157,8 +157,6 @@ void BotManager::CheckNewPetSpawn(Player* bot, PlayerbotAI* ai)
     uint64 const petKey = GuidKeyCompat(petGuid);
     if (!IsUncheckedPet(petKey, ai->lastSpawnCheckedPetGuid))
         return;
-    // Map lookup, not Player::GetPet: that one clears the owner's pet guid
-    // when the pet is not on the map yet.
     Map* map = bot->GetMap();
     Pet* pet = map ? map->GetPet(petGuid) : nullptr;
     if (!pet || !pet->IsInWorld() || pet->GetMap() != map)

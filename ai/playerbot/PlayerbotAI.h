@@ -727,8 +727,9 @@ public:
 
     // GuidKeyCompat key of the last pet BotManager::CheckNewPetSpawn checked
     // (0 = none). Each summon makes a new pet object with a new guid, so a pet
-    // is checked once. World thread only: the engine turn runs before the maps
-    // update, so the pet has not acted yet.
+    // is checked once. World thread only: the check runs at the start of every
+    // engine pass, before the maps update, so a pet a cast finished creating in
+    // the previous maps update has not acted yet.
     uint64 lastSpawnCheckedPetGuid = 0;
 
     // BotActionLog: track last combat state so we only log STATE snapshots

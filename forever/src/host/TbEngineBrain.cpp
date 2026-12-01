@@ -594,6 +594,9 @@ void Tick(Brain* brain, uint32 diff)
     // World thread, from BotMgr::Update (WorldScript::OnBeforeMapsUpdate): the maps are not updating at this moment.
     if (!Usable(brain))
         return;
+    // On every world pass, not only on a full engine step: a summon or Call Pet cast finished inside the last maps update, and
+    // the pet's own update in this pass would act on a spawn the bot cannot use. The step below is throttled; this is not.
+    BotManager::CheckNewPetSpawn(brain->bot, brain->ai);
     brain->pendingMs += diff;
     if (brain->pendingMs < kMinEngineStepMs)
         return;
@@ -620,9 +623,6 @@ void Tick(Brain* brain, uint32 diff)
         TortoiseBots::perfguard::Work("engine", "ai", "");
         if (!tbhost::ride::HoldsMovement(brain->bot) || brain->bot->IsInCombat())
             brain->ai->UpdateAI(diff, false);
-        // Before the maps update: a pet the turn just summoned must be moved
-        // before its own update can act on a spawn the bot cannot use.
-        BotManager::CheckNewPetSpawn(brain->bot, brain->ai);
         NoteCastStart(brain);
     }
     catch (ByteBufferException const&)
