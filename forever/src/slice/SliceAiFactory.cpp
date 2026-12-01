@@ -443,11 +443,11 @@ void ApplyBattlegroundNonCombatKit(Player* player, PlayerbotAI* const facade, En
     }
 }
 
-// The automatic hops of the full factory (AiFactory.cpp:978-993, :1501-1512). The combat side is `chase jump`
-// behind JumpChase for every bot, plus the `rpg jump` melee roll (only a free bot or an AI-driven player, a melee
-// kit, and the master/battleground gate); the non-combat side is the `rpg jump` roll and `follow jump` outside a
-// battleground behind JumpFollow. Both strategies only hold triggers or a marker: JumpAction and FollowActions still
-// refuse automatic hops in dungeons and raids (JumpPolicy.h).
+// The automatic hops of the class kit. The combat side is `chase jump` behind JumpChase for every bot, plus the
+// `rpg jump` melee roll (only a free bot or an AI-driven player, a melee kit, and the master/battleground gate);
+// the non-combat side is the `rpg jump` roll and `follow jump` outside a battleground behind JumpFollow. Both
+// strategies only hold triggers or a marker: JumpAction and FollowActions still refuse automatic hops in dungeons
+// and raids (JumpPolicy.h).
 void ApplyJumpCombatKit(Player* player, PlayerbotAI* const facade, Engine* combatEngine)
 {
     if (!player || !facade || !combatEngine)
