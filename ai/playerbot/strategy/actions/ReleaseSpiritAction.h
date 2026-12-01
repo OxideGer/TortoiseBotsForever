@@ -72,15 +72,18 @@ namespace ai
             if (!session)
                 return false;
             // A release inside a multi-door dungeon revives at the door nearest the body
-            // (CorpseEntrancePolicy.h; Scarlet Monastery and Uldaman only), remembered by
-            // WakeStaleCorpseBones because waking the body drops the corpse. The core's
-            // repop reads the instance script's entrance, which is shared with every
-            // player in the instance, so the pick is a temporary one swapped in for
-            // this release and cleared again: the same-map teleport has already copied
-            // its destination by then.
-            InstanceScript* const script = repopDoor_ ? bot->GetInstanceScript() : nullptr;
+            // (CorpseEntrancePolicy.h; Scarlet Monastery and Uldaman only). A fresh death has
+            // no Corpse object yet (BuildPlayerRepop creates it during HandleRepopRequest), so
+            // fall back to the dead bot's own position when WakeStaleCorpseBones had no stale
+            // corpse to read. The core's repop reads the instance script's entrance, which is
+            // shared with every player in the instance, so swap in the pick for this release
+            // and clear it again: the same-map teleport has already copied its destination.
+            uint32 const door = repopDoor_
+                ? repopDoor_
+                : PickRepopEntrance(bot, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            InstanceScript* const script = door ? bot->GetInstanceScript() : nullptr;
             if (script)
-                script->SetTemporaryEntranceLocation(repopDoor_);
+                script->SetTemporaryEntranceLocation(door);
             WorldPackets::Misc::RepopRequest packet{ WorldPacket(CMSG_REPOP_REQUEST) };
             session->HandleRepopRequest(packet);
             if (script)

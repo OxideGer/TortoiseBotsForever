@@ -1867,8 +1867,11 @@ void BotMgr::DeadBackstop(Bot& bot, Player* me)
     // instance's own entrance back (the script's entrance is shared with every player in the instance).
     InstanceScript* const script = me->GetInstanceScript();
     Corpse* const corpse = me->GetCorpse();
-    uint32 const door = (script && corpse)
-        ? ai::PickRepopEntrance(me, map->GetId(), corpse->GetPositionX(), corpse->GetPositionY(), corpse->GetPositionZ()) : 0;
+    float const bodyX = corpse ? corpse->GetPositionX() : me->GetPositionX();
+    float const bodyY = corpse ? corpse->GetPositionY() : me->GetPositionY();
+    float const bodyZ = corpse ? corpse->GetPositionZ() : me->GetPositionZ();
+    uint32 const door = script
+        ? ai::PickRepopEntrance(me, map->GetId(), bodyX, bodyY, bodyZ) : 0;
     if (door)
         script->SetTemporaryEntranceLocation(door);
 #endif
