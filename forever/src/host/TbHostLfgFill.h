@@ -42,6 +42,8 @@ struct ListingFill
     bool ok = false;
     std::string code;
     std::string detail;
+    std::string dungeonName;
+    std::vector<std::string> need;
 };
 
 ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string const& dungeonName, std::uint8_t role,
