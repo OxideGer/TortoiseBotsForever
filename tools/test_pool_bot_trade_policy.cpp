@@ -60,10 +60,6 @@ int main()
     std::cout << "  [PASS] safe modes keep strangers out, masters in\n";
 
     // 4. Open modes let strangers open a window (settle gate restricts).
-    // Review regression pin: TradeStatusAction reconciles this with the
-    // legacy master/group shouldTrade block, so modes 2/3/4 and ungrouped
-    // owners/hire-masters actually reach CheckTrade instead of being
-    // cancelled by the legacy block.
     CHECK(PoolBotTradeAllowed(PoolBotTradeMode::BuyOnly, true, false, false, false));
     CHECK(PoolBotTradeAllowed(PoolBotTradeMode::SellOnly, true, false, false, false));
     CHECK(PoolBotTradeAllowed(PoolBotTradeMode::On, true, false, false, false));
@@ -88,16 +84,16 @@ int main()
     // 6. Host gate per mode: non-pool bots keep the ordinary owner rule,
     // a pool bot's master/group always passes, and open modes admit a
     // stranger. Completion follows the same split.
-    CHECK(!PoolBotTradeWindowAllowed(PoolBotTradeMode::On, false, false, false));
-    CHECK(!PoolBotTradeWindowAllowed(PoolBotTradeMode::On, false, false, true));
-    CHECK(!PoolBotTradeCompletionAllowed(PoolBotTradeMode::On, false, false, false, false, true));
-    CHECK(!PoolBotTradeCompletionAllowed(PoolBotTradeMode::On, false, false, true, false, true));
-    CHECK(PoolBotTradeWindowAllowed(PoolBotTradeMode::Off, false, true, false));
-    CHECK(PoolBotTradeCompletionAllowed(PoolBotTradeMode::Off, false, true, false, true, true));
-
     for (PoolBotTradeMode const mode : { PoolBotTradeMode::Off, PoolBotTradeMode::Trusted,
              PoolBotTradeMode::BuyOnly, PoolBotTradeMode::SellOnly, PoolBotTradeMode::On })
     {
+        CHECK(!PoolBotTradeWindowAllowed(mode, false, false, false));
+        CHECK(!PoolBotTradeWindowAllowed(mode, false, false, true));
+        CHECK(!PoolBotTradeCompletionAllowed(mode, false, false, false, true, true));
+        CHECK(!PoolBotTradeCompletionAllowed(mode, false, false, true, true, true));
+        CHECK(PoolBotTradeWindowAllowed(mode, false, true, false));
+        CHECK(PoolBotTradeCompletionAllowed(mode, false, true, false, true, true));
+
         CHECK(PoolBotTradeWindowAllowed(mode, true, true, false));
         CHECK(PoolBotTradeCompletionAllowed(mode, true, true, false, true, true));
         CHECK(PoolBotTradeWindowAllowed(mode, true, false, true));
