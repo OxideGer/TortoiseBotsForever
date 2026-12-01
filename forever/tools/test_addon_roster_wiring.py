@@ -117,6 +117,18 @@ class Wiring(unittest.TestCase):
         self.assertIn("PlayerbotAIStorage::Instance().GetAI(", roster)  # move= word reads the live strategies
         self.assertIn("h3::LastOrder(", self.cpp)  # fallback move= word when the bot has no engine
 
+    def test_lifecycle_and_profession_rows(self):
+        # `starting`/`removing` come from the bot session, not a guess: the
+        # claimed row counts a loading session and a requested logout.
+        claimed = function_body(self.cpp, r"ClaimedRow ToClaimedRow\(Player\* requester, std::uint32_t guidLow, bool isAlt\)\s*\{")
+        self.assertIn("BotMgr::Instance().LoginPending(", claimed)
+        self.assertIn("BotMgr::Instance().LogoutRequested(", claimed)
+        self.assertIn("RosterStateOf(inWorld,", claimed)
+        self.assertIn("ClaimedProfsOf(bot)", claimed)
+        self.assertIn("sSkillLineStore", self.cpp)
+        roster_row = function_body(self.cpp, r"RosterRow ToRosterRow\(Player\* bot, bool grouped\)\s*\{")
+        self.assertIn("BotMgr::Instance().LogoutRequested(", roster_row)
+
     def test_gm_sees_what_a_player_sees(self):
         # No `all` widening over the addon: the pure rule carries no GM branch
         visible = function_body(self.pure, r"inline bool RosterVisible\(player::Caller const& caller, player::BotFacts const& bot\)\s*\{")

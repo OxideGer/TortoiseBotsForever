@@ -59,8 +59,9 @@ void SendTaskLiveLines(ChatHandler* handler, std::string_view verb, Player* bot,
         return;
     std::string const intent = "cmd " + std::string(verb);
     std::string const scope = "bot:" + bot->GetName();
-    std::uint64_t const raw = (std::uint64_t(target.GetRawValue(1)) << 32) | target.GetRawValue(0);
-    std::string const guid = std::to_string(raw);
+    // The guid in the same 32-hex form the `.tb` reply's target= field uses, so a
+    // client can hand it back to `cmd ... <guid>` later.
+    std::string const guid = h3::GuidText(target);
     handler->SendSysMessage(addon::TargetLine(intent, scope, guid, target.GetEntry()));
     handler->SendSysMessage(addon::PendingLine(intent, scope, run::tasks::kTaskCapMs / 1000, guid));
 }
