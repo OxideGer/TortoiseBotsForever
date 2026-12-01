@@ -398,6 +398,30 @@ void NoteBotLevelChanged(Player* bot)
     travelTarget->SetExpireIn(1000);
 }
 
+AuctionHouseTrip ReadAuctionHouseTrip(Player* bot)
+{
+    AuctionHouseTrip trip;
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!ai || !ai->GetAiObjectContext())
+        return trip;
+    TravelTarget* travelTarget = ai->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+    if (!travelTarget || !travelTarget->IsActive())
+        return trip;
+    TravelDestination* destination = travelTarget->GetDestination();
+    if (!destination || destination->GetPurpose() != TravelDestinationPurpose::AH)
+        return trip;
+    WorldPosition* position = travelTarget->getPosition();
+    if (!position || !position->isValid())
+        return trip;
+    trip.active = true;
+    trip.mapId = position->getMapId();
+    trip.x = position->getX();
+    trip.y = position->getY();
+    trip.z = position->getZ();
+    trip.orientation = position->getO();
+    return trip;
+}
+
 uint32 DuelMinimumLevel()
 {
     // The member carries no in-class default; before the config is read the key's own default applies.
@@ -1001,6 +1025,7 @@ float BotXpRate() { return 1.0f; }
 void NoteBotSelfKill(Player*) {}
 void ApplyBotXpRate(Player*, uint32&) {}
 void NoteBotLevelChanged(Player*) {}
+AuctionHouseTrip ReadAuctionHouseTrip(Player*) { return {}; }
 uint32 DuelMinimumLevel() { return 10; }
 bool TryGetValidatedAreaLevel(uint32, int32&) { return false; }
 bool AvoidHostileTowns() { return true; }

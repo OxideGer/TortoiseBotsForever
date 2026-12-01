@@ -4,12 +4,16 @@
 
 namespace ai
 {
-    // The rpg gossip step. A bot has no client, so the action opens the NPC's menu through the core's own hello path
-    // and selects nothing: the row only wants the bot to talk. Quests, taxis and vendor lines are their own rpg actions.
+    // Handles both the `talk` whisper word (greet target NPC and list/pick gossip options) and the rpg gossip step
+    // (when triggered with a creature GUID packet, opens the menu through the core's hello path without selecting).
     class GossipHelloAction : public ChatCommandAction
     {
     public:
         GossipHelloAction(PlayerbotAI* ai) : ChatCommandAction(ai, "gossip hello") {}
         virtual bool Execute(Event& event) override;
+
+    private:
+        void TellGossipMenus(Player* requester);
+        bool ProcessGossip(Player* requester, ObjectGuid creatureGuid, int menuToSelect);
     };
 }
