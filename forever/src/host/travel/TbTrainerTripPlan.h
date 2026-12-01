@@ -82,7 +82,8 @@ inline uint32_t TrainerTripPrice(uint32_t listPrice, float discount)
 }
 
 // The need probe runs the chooser's full point gate (route A* on a cold cache) on at most this many active trainers,
-// nearest partition first, so one bot never walks the whole search window on the world thread.
+// nearest partition first, so one bot never walks the whole search window on the world thread. With more active trainers
+// than that it answers yes and leaves them to the chooser (SetBestTargetSliced: deadline + resume), so none is hidden.
 constexpr int kTrainerProbeGateBudget = 4;
 
 // The cached list is rebuilt only when there is none yet or the key moved.

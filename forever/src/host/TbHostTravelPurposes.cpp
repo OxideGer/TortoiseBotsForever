@@ -348,7 +348,7 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
                 if (!trainer || !trainer->IsActive(bot, info))
                     continue;
                 if (gated++ >= kTrainerProbeGateBudget)
-                    return false;
+                    return true;   // more left than the budget: the sliced chooser has its own deadline and decides
                 if (!ClassTrainerPointRejection(ai, bot, trainer, position))
                     return true;
             }

@@ -132,7 +132,7 @@ class TravelTrainerWiring(unittest.TestCase):
     def test_probe_and_pick_share_the_remaining_point_gates(self):
         need = HOST[HOST.index("bool NamedPurposeNeeded("):]
         self.assertIn("!ClassTrainerPointRejection(ai, bot, trainer, position)", need)
-        self.assertIn("if (gated++ >= kTrainerProbeGateBudget)", need)
+        self.assertIn("if (gated++ >= kTrainerProbeGateBudget)\n                    return true;", need)
         self.assertIn("constexpr int kTrainerProbeGateBudget = 4;", PLAN)
         self.assertIn("std::floor(float(listPrice) * discount)", PLAN)
         pick = CHOOSER[CHOOSER.index("ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced("):]
