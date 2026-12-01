@@ -968,10 +968,11 @@ namespace ai
 
         // A stand set that seats this bot (ai_boss_stand) wins over the walk into range: the bot is on its way to
         // its seat (the stand action, a higher row) or standing on it, and a walk back to the target would undo the
-        // seat. The reach does nothing until the row stops applying.
+        // seat. The reach does nothing until the row stops applying, unless the kill-pick reach owns the bot (its
+        // kill_first pick is out of reach from the seat; BossMovementOwnerPolicy.h).
         bool MoveIntoRange(Unit* target, float distance) override
         {
-            if (FindBossStand(ai, bot).valid)
+            if (BossSeatVetoesReach(ai, bot))
                 return false;
             return ReachTargetAction::MoveIntoRange(target, distance);
         }

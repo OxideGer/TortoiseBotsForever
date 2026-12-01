@@ -1,0 +1,144 @@
+// One movement owner per bot per tick (BossMovementOwnerPolicy.h): the owner x contender matrix, the kill-pick reach
+// read from the seat, the seat's veto on the caster reach, and the keys that switch the rule on.
+//   g++ -std=c++17 -Wall -Wextra -I. tools/test_boss_movement_owner.cpp -o /tmp/t && /tmp/t
+#include "ai/playerbot/BossMovementOwnerPolicy.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+static int g_checks = 0;
+static int g_fail = 0;
+#define CHECK(cond) do { ++g_checks; if (!(cond)) { ++g_fail; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+using namespace ai;
+
+namespace
+{
+std::vector<BossMover> const kMovers = {
+    BossMover::Survival, BossMover::TankPost, BossMover::DutyHealer, BossMover::Gather,
+    BossMover::KillPickReach, BossMover::Stand, BossMover::Spread };
+
+void Claim(BossMoverClaims& c, BossMover m)
+{
+    switch (m)
+    {
+        case BossMover::Survival: c.survival = true; break;
+        case BossMover::TankPost: c.tankPost = true; break;
+        case BossMover::DutyHealer: c.dutyHealer = true; break;
+        case BossMover::Gather: c.gather = true; break;
+        case BossMover::KillPickReach: c.killPickReach = true; break;
+        case BossMover::Stand: c.stand = true; break;
+        case BossMover::Spread: c.spread = true; break;
+        case BossMover::None: break;
+    }
+}
+
+// Every pair: the higher one owns the bot, the lower one yields (trigger and action read the same answer), the
+// owner itself never yields, and every mover above the owner is free.
+void OwnerByContenderMatrix()
+{
+    for (std::size_t i = 0; i < kMovers.size(); ++i)
+    {
+        BossMoverClaims alone;
+        Claim(alone, kMovers[i]);
+        CHECK(BossMovementOwner(alone) == kMovers[i]);
+        CHECK(!BossMoverYields(BossMovementOwner(alone), kMovers[i]));
+        for (std::size_t j = 0; j < kMovers.size(); ++j)
+        {
+            if (i == j) continue;
+            BossMoverClaims both;
+            Claim(both, kMovers[i]);
+            Claim(both, kMovers[j]);
+            BossMover const owner = BossMovementOwner(both);
+            BossMover const high = i < j ? kMovers[i] : kMovers[j];
+            BossMover const low = i < j ? kMovers[j] : kMovers[i];
+            CHECK(owner == high);
+            CHECK(!BossMoverYields(owner, high));
+            CHECK(BossMoverYields(owner, low));
+        }
+    }
+    // All seven claiming: Survival owns, everything else yields.
+    BossMoverClaims all;
+    for (BossMover m : kMovers) Claim(all, m);
+    CHECK(BossMovementOwner(all) == BossMover::Survival);
+    for (BossMover m : kMovers)
+        CHECK(BossMoverYields(BossMover::Survival, m) == (m != BossMover::Survival));
+    // Nobody claims: the owner is None and no mover yields (the rule changes nothing).
+    CHECK(BossMovementOwner(BossMoverClaims()) == BossMover::None);
+    for (BossMover m : kMovers)
+        CHECK(!BossMoverYields(BossMover::None, m));
+}
+
+// The pairs that ping-ponged in the #537 rounds, by name.
+void TheKnownPingPongsResolve()
+{
+    BossMoverClaims c;
+    c.stand = true; c.killPickReach = true;   // round 12: stand <-> reach
+    CHECK(BossMovementOwner(c) == BossMover::KillPickReach);
+    CHECK(BossMoverYields(BossMovementOwner(c), BossMover::Stand));
+    c = BossMoverClaims(); c.stand = true; c.spread = true;   // round 10: stand <-> spread (stand keeps the seat)
+    CHECK(BossMovementOwner(c) == BossMover::Stand);
+    CHECK(BossMoverYields(BossMovementOwner(c), BossMover::Spread));
+    c = BossMoverClaims(); c.stand = true; c.gather = true;   // round 11: stand <-> seek
+    CHECK(BossMovementOwner(c) == BossMover::Gather);
+    c = BossMoverClaims(); c.stand = true; c.dutyHealer = true;   // round 6: stand <-> post healer
+    CHECK(BossMovementOwner(c) == BossMover::DutyHealer);
+    c = BossMoverClaims(); c.spread = true; c.dutyHealer = true;  // a duty healer is not a spread mover
+    CHECK(BossMovementOwner(c) == BossMover::DutyHealer);
+    c = BossMoverClaims(); c.gather = true; c.tankPost = true;    // the post tank never gathers
+    CHECK(BossMovementOwner(c) == BossMover::TankPost);
+}
+
+// The kill-pick claim is read from the seat: walking to the pick does not end it, so the seat cannot pull the bot
+// back mid-kill. It ends when the pick dies or stops being the target, or when the pick comes within reach of the seat.
+void KillPickReachIsReadFromTheSeat()
+{
+    float const reach = 30.0f;
+    CHECK(KillPickReachClaims(true, true, 45.0f, reach));     // pick 45 yd from the seat: walk
+    CHECK(!KillPickReachClaims(true, true, 25.0f, reach));    // in reach of the seat: cast from the seat
+    CHECK(!KillPickReachClaims(true, true, 30.0f, reach));    // the edge counts as in reach
+    CHECK(!KillPickReachClaims(false, true, 45.0f, reach));   // no seat: the generic reach was never stopped
+    CHECK(!KillPickReachClaims(true, false, 45.0f, reach));   // the target is not the kill pick
+    // The bot walks from the seat to the pick: the seat-to-pick distance is unchanged, so the claim holds every step.
+    for (int step = 0; step <= 10; ++step)
+        CHECK(KillPickReachClaims(true, true, 45.0f, reach));
+    // The pick dies (no longer the target): the claim ends and the stand owns the bot again.
+    BossMoverClaims c;
+    c.stand = true;
+    c.killPickReach = KillPickReachClaims(true, false, 45.0f, reach);
+    CHECK(BossMovementOwner(c) == BossMover::Stand);
+}
+
+void TheSeatVetoesTheReachUnlessTheKillPickOwns()
+{
+    CHECK(!SeatVetoesReach(false, BossMover::None));
+    CHECK(!SeatVetoesReach(false, BossMover::Stand));
+    CHECK(SeatVetoesReach(true, BossMover::None));
+    CHECK(SeatVetoesReach(true, BossMover::Stand));
+    CHECK(SeatVetoesReach(true, BossMover::Gather));
+    CHECK(SeatVetoesReach(true, BossMover::Survival));
+    CHECK(!SeatVetoesReach(true, BossMover::KillPickReach));
+}
+
+void TheKeysSwitchTheRule()
+{
+    CHECK(!BossMovementOwnershipOn(false, false, false, false, false));   // all off: unchanged
+    CHECK(BossMovementOwnershipOn(true, false, false, false, false));
+    CHECK(BossMovementOwnershipOn(false, true, false, false, false));
+    CHECK(BossMovementOwnershipOn(false, false, true, false, false));
+    CHECK(BossMovementOwnershipOn(false, false, false, true, false));
+    CHECK(BossMovementOwnershipOn(false, false, false, false, true));
+}
+} // namespace
+
+int main()
+{
+    OwnerByContenderMatrix();
+    TheKnownPingPongsResolve();
+    KillPickReachIsReadFromTheSeat();
+    TheSeatVetoesTheReachUnlessTheKillPickOwns();
+    TheKeysSwitchTheRule();
+    std::printf("test_boss_movement_owner: %d checks, %d failed\n", g_checks, g_fail);
+    return g_fail ? EXIT_FAILURE : EXIT_SUCCESS;
+}

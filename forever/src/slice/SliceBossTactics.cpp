@@ -25,6 +25,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/ProtectionPotionPolicy.h"
 #include "playerbot/HealReservePolicy.h"
+#include "playerbot/BossMovementOwnerPolicy.h"
 #include "runtime/CommandedGroupQuery.h"
 #include "runtime/PlayerbotAIStorage.h"
 #include "Pet.h"
@@ -353,6 +354,13 @@ BossCastDanger FindBossCastDanger(PlayerbotAI* ai,Player* bot,BossTacticsFight c
     }
     return {};
 }
+// The one movement owner of this bot this tick (BossMovementOwnerPolicy.h); defined after the movers' finders.
+BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot);
+bool MoverYields(PlayerbotAI* ai,Player* bot,BossMover self)
+{
+    return BossMoverYields(BossMovementOwnerOf(ai,bot),self);
+}
+
 BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
 {
     if (!Ready(ai,bot)) { ForgetStandMemory(GuidKeyCompat(bot->GetGUID()));return {}; }
@@ -1332,6 +1340,7 @@ bool BossTacticsAvoidCastAction::Execute(Event&)
 bool BossTacticsStandAction::isPossible() { return Ready(ai,bot) && ai->CanMove(); }
 bool BossTacticsStandAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::Stand)) return false;
     auto seat=FindBossStand(ai,bot);
     if (!seat.valid || bot->GetExactDist(seat.x,seat.y,seat.z)<1.5f) return false;
     Unit* boss=nullptr;
@@ -1931,7 +1940,9 @@ bool BossTacticsObjectAnchorTrigger::IsActive()
     return FindBossUseObjectAnchor(ai,bot).valid;
 }
 
-SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
+// claimOnly: the gather claim (BossMover::Gather) holds from the order until the buff lands or the source is gone,
+// standing in place included, so the distance tests that end the walk do not end the claim.
+SeekTask FindBossSeekRead(PlayerbotAI* ai,Player* bot,bool claimOnly)
 {
     SeekTask task;
     if (!ai || !bot || !sPlayerbotAIConfig.dungeonRunSeekAura || !bot->IsAlive()) return task;
@@ -1954,7 +1965,7 @@ SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
         if (source)
         {
             float const dist=bot->GetDistance2d(source);
-            if (dist<=row->param) continue;
+            if (!claimOnly && dist<=row->param) continue;
             task.valid=true;
             task.phase=SeekTask::Phase::Gather;
             task.row=row;
@@ -1970,7 +1981,7 @@ SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
         if (!cloud || !cloud->IsInWorld()) continue;
         float const dist=bot->GetDistance2d(cloud);
         float const radius=std::max(1.0f,cloud->GetRadius());
-        if (dist<=radius) continue;
+        if (!claimOnly && dist<=radius) continue;
         task.valid=true;
         task.phase=SeekTask::Phase::Cloud;
         task.row=row;
@@ -1983,6 +1994,11 @@ SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
         return task;
     }
     return task;
+}
+
+SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
+{
+    return FindBossSeekRead(ai,bot,false);
 }
 
 bool BossSeeking(PlayerbotAI* ai,Player* bot)
@@ -2010,7 +2026,7 @@ bool IsSeekSourceForTankPickup(PlayerbotAI* ai,Player* bot,Unit* unit)
 
 bool BossTacticsSeekAction::isUseful()
 {
-    return FindBossSeek(ai,bot).valid;
+    return !MoverYields(ai,bot,BossMover::Gather) && FindBossSeek(ai,bot).valid;
 }
 
 bool BossTacticsSeekAction::isPossible()
@@ -2020,6 +2036,7 @@ bool BossTacticsSeekAction::isPossible()
 
 bool BossTacticsSeekAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::Gather)) return false;
     SeekTask const task=FindBossSeek(ai,bot);
     if (!task.valid) return false;
     float x=task.x,y=task.y,z=task.z;
@@ -2034,7 +2051,7 @@ bool BossTacticsSeekAction::Execute(Event&)
 
 bool BossTacticsSeekTrigger::IsActive()
 {
-    return FindBossSeek(ai,bot).valid;
+    return !MoverYields(ai,bot,BossMover::Gather) && FindBossSeek(ai,bot).valid;
 }
 
 float BossSpreadYd(PlayerbotAI* ai,Player* bot,float fallback)
@@ -2077,7 +2094,7 @@ Player* NearestGroupMember(Player* bot,float& ydOut)
 
 bool BossTacticsSpreadSlotAction::isUseful()
 {
-    if (!BossSpreadLive(ai,bot) || PlayerbotAI::IsTank(bot) || BossSeeking(ai,bot)) return false;
+    if (!BossSpreadLive(ai,bot) || PlayerbotAI::IsTank(bot) || BossSeeking(ai,bot) || MoverYields(ai,bot,BossMover::Spread)) return false;
     float yd=0.0f;
     Player* member=NearestGroupMember(bot,yd);
     return member && yd<BossSpreadYd(ai,bot,0.0f);
@@ -2090,7 +2107,7 @@ bool BossTacticsSpreadSlotAction::isPossible()
 
 bool BossTacticsSpreadSlotAction::Execute(Event&)
 {
-    if (!BossSpreadLive(ai,bot)) return false;
+    if (!BossSpreadLive(ai,bot) || MoverYields(ai,bot,BossMover::Spread)) return false;
     float yd=0.0f;
     Player* member=NearestGroupMember(bot,yd);
     if (!member) return false;
@@ -2111,7 +2128,7 @@ bool BossTacticsSpreadSlotAction::Execute(Event&)
 
 bool BossTacticsSpreadSlotTrigger::IsActive()
 {
-    if (!BossSpreadLive(ai,bot) || PlayerbotAI::IsTank(bot) || BossSeeking(ai,bot)) return false;
+    if (!BossSpreadLive(ai,bot) || PlayerbotAI::IsTank(bot) || BossSeeking(ai,bot) || MoverYields(ai,bot,BossMover::Spread)) return false;
     float yd=0.0f;
     Player* member=NearestGroupMember(bot,yd);
     return member && yd<BossSpreadYd(ai,bot,0.0f);
@@ -2277,8 +2294,88 @@ TankPostHealDuty FindTankPostHealDuty(PlayerbotAI* ai,Player* bot)
     return duty;
 }
 
+// The claims of BossMovementOwnerPolicy.h, read from the movers' own finders, once per bot per AI tick. Each claim is
+// the mover's state, not its "needs to walk" test (see the policy header).
+namespace
+{
+struct OwnerCache
+{
+    PlayerbotAI* ai=nullptr;
+    Player* bot=nullptr;
+    uint32 tick=0;
+    BossMover owner=BossMover::None;
+};
+thread_local OwnerCache ownerCache;
+
+bool OwnershipOn()
+{
+    return BossMovementOwnershipOn(sPlayerbotAIConfig.dungeonRunTankPost,sPlayerbotAIConfig.dungeonRunTankPostHealers,
+        sPlayerbotAIConfig.dungeonRunSeekAura,sPlayerbotAIConfig.dungeonRunBossSpread,
+        sPlayerbotAIConfig.dungeonRunAuraTactics);
+}
+
+bool KillPickOutOfSeatReach(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight,BossStandTarget const& seat)
+{
+    if (!seat.valid) return false;
+    Unit* target=CurrentTarget(ai);
+    if (!target || !target->IsAlive()) return false;
+    Unit* pick=FindBossKillFirst(ai,bot,fight);
+    float const reach=ai->IsRanged(bot)?ai->GetRange("spell"):bot->GetCombatReach()+5.0f;
+    float const seatToTarget=std::max(0.0f,std::hypot(seat.x-target->GetPositionX(),seat.y-target->GetPositionY())-
+        target->GetCombatReach());
+    return KillPickReachClaims(seat.valid,pick && pick==target,seatToTarget,reach);
+}
+
+BossMoverClaims ReadBossMoverClaims(PlayerbotAI* ai,Player* bot)
+{
+    BossMoverClaims c;
+    BossTacticsFight const fight=ScanBossTactics(ai,bot);
+    c.survival=FreezeAuraOnBot(ai,bot,fight)!=0 || ActiveFleeRow(ai,bot,fight)!=nullptr ||
+        FindBossCastDanger(ai,bot,fight).caster!=nullptr || FindBossFrontDanger(ai,bot,fight)!=nullptr;
+    if (c.survival) return c;
+    c.tankPost=FindBossTankPost(ai,bot,fight).valid;
+    if (c.tankPost) return c;
+    c.dutyHealer=FindTankPostHealDuty(ai,bot).holder!=nullptr;
+    if (c.dutyHealer) return c;
+    c.gather=FindBossSeekRead(ai,bot,true).valid;
+    if (c.gather) return c;
+    BossStandTarget const seat=FindBossStand(ai,bot);
+    c.killPickReach=KillPickOutOfSeatReach(ai,bot,fight,seat);
+    c.stand=seat.valid;
+    if (c.killPickReach || c.stand) return c;
+    if (BossSpreadLive(ai,bot) && !PlayerbotAI::IsTank(bot))
+    {
+        float yd=0.0f;
+        Player* member=NearestGroupMember(bot,yd);
+        c.spread=member && yd<BossSpreadYd(ai,bot,0.0f);
+    }
+    return c;
+}
+}
+
+BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)
+{
+    if (!ai || !bot || !OwnershipOn() || !Ready(ai,bot)) return BossMover::None;
+    uint32 const tick=ai->UpdateTick();
+    if (ownerCache.ai==ai && ownerCache.bot==bot && ownerCache.tick==tick) return ownerCache.owner;
+    BossMover const owner=BossMovementOwner(ReadBossMoverClaims(ai,bot));
+    ownerCache.ai=ai;
+    ownerCache.bot=bot;
+    ownerCache.tick=tick;
+    ownerCache.owner=owner;
+    return owner;
+}
+
+bool BossSeatVetoesReach(PlayerbotAI* ai,Player* bot)
+{
+    bool const seatValid=FindBossStand(ai,bot).valid;
+    if (!seatValid || !OwnershipOn()) return seatValid;
+    return SeatVetoesReach(seatValid,BossMovementOwnerOf(ai,bot));
+}
+
 bool BossTacticsTankPostAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::TankPost)) return false;
     BossTankPost const task=FindBossTankPost(ai,bot,ScanBossTactics(ai,bot));
     if (!task.valid) return false;
     if (task.step==TankPostDecision::Walk || task.step==TankPostDecision::Hold ||
@@ -2305,6 +2402,7 @@ bool BossTacticsTankPostAction::Execute(Event&)
 
 bool BossTacticsTankPostHealerAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::DutyHealer)) return false;
     TankPostHealDuty const duty=FindTankPostHealDuty(ai,bot);
     if (!duty.holder) return false;
     Unit* focus=duty.unit?duty.unit:duty.holder;
@@ -2318,6 +2416,7 @@ bool BossTacticsTankPostHealerAction::Execute(Event&)
 
 bool BossTacticsTankPostHealerTrigger::IsActive()
 {
+    if (MoverYields(ai,bot,BossMover::DutyHealer)) return false;
     TankPostHealDuty const duty=FindTankPostHealDuty(ai,bot);
     if (!duty.holder) return false;
     Unit* focus=duty.unit?duty.unit:duty.holder;
@@ -2326,7 +2425,7 @@ bool BossTacticsTankPostHealerTrigger::IsActive()
 
 bool BossTacticsTankPostTrigger::IsActive()
 {
-    return FindBossTankPost(ai,bot,ScanBossTactics(ai,bot)).valid;
+    return !MoverYields(ai,bot,BossMover::TankPost) && FindBossTankPost(ai,bot,ScanBossTactics(ai,bot)).valid;
 }
 
 bool AreaTauntRefusedByPost(PlayerbotAI* ai,Player* bot,const char*)
@@ -2365,6 +2464,7 @@ bool BossTacticsFrontTrigger::IsActive() { return FindBossFrontDanger(ai,bot,Sca
 bool BossTacticsAvoidCastTrigger::IsActive() { return FindBossCastDanger(ai,bot,ScanBossTactics(ai,bot)).caster!=nullptr; }
 bool BossTacticsStandTrigger::IsActive()
 {
+    if (MoverYields(ai,bot,BossMover::Stand)) return false;
     auto seat=FindBossStand(ai,bot);
     return seat.valid && bot->GetExactDist(seat.x,seat.y,seat.z)>=1.5f && bot->movespline->Finalized();
 }

@@ -27,4 +27,8 @@ namespace ai
     // invalid: no row applies (map, strategy, boss, role, window), or every
     // seat is taken. Invalid changes nothing for the bot.
     BossStandTarget FindBossStand(PlayerbotAI* ai, Player* bot);
+
+    // Whether this bot's seat stops the caster reach: the seat is valid and, with the movement owner rule on
+    // (BossMovementOwnerPolicy.h), the kill-pick reach does not own the bot. Rule off: the seat alone, as before.
+    bool BossSeatVetoesReach(PlayerbotAI* ai, Player* bot);
 }

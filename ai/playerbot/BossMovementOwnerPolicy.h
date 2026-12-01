@@ -1,0 +1,92 @@
+#pragma once
+
+// One movement owner per bot per tick for the boss-tactics movers (Karrz port step 1, out of the #537 rounds).
+//
+// Before: seven movers (survival, tank post, post healer, gather, stand, spread, the generic reach) competed only by
+// action priority. The winner took the tick, the loser stayed valid and fired back the next one (stand<->reach,
+// stand<->spread, stand<->seek, stand<->post healer), and every fix was one more pairwise "if X return false".
+//
+// Now: the claims are read top-down and the first one owns the bot. A mover below the owner does nothing, trigger and
+// action alike. Each claim is a state, not a "needs to move" test, so it holds until its own end condition (the aura
+// is gone, the post is done, the buff landed, the pick died) and a finished walk does not hand the bot back.
+//
+// Karrz keeps the move order, the post and the attack target apart (Karrz1/Karrz-playerbots-wow-forever@f61b4b4,
+// GPL-2.0, design read only, no code copied: Bot/Raid/RaidOrder.h:18-100, RaidCombat.cpp:73-160,
+// RaidBrain.cpp:3570-3625): a post only stops the generic formation walk, and a caster near its post casts from there.
+// The kill-pick rule below is that separation for our seats. RaidOrder.h's `at_post` also keeps the spacing step off a
+// posted bot ("each would walk it off the post, and the next brain pass walk it back"): our Stand above Spread.
+//
+// No core includes: forever/src/slice/SliceBossTactics.cpp reads the claims, tools/test_boss_movement_owner.cpp tests
+// the order (owner x contender).
+
+#include <cstdint>
+
+namespace ai
+{
+    // Highest first. Stand sits above Spread: a spread step is measured from the nearest member and ignores the seat,
+    // so with Spread on top two seats closer than the spacing never settle; with Stand on top the seated bot sits and
+    // the spread places the unseated ones.
+    enum class BossMover : std::uint8_t
+    {
+        None = 0,
+        Survival = 1,      // freeze, flee (while the flee aura is up), avoid cast, step out of a frontal
+        TankPost = 2,      // the assigned tank belongs to its post (walk, hold, leash, drag, engage)
+        DutyHealer = 3,    // a post's healer belongs to its holder
+        Gather = 4,        // seek: from the order until the buff lands or the source is gone (in place included)
+        KillPickReach = 5, // a seated caster whose kill_first pick is out of reach from the seat
+        Stand = 6,         // a valid seat
+        Spread = 7,        // ranged spacing for bots without a higher claim
+    };
+
+    struct BossMoverClaims
+    {
+        bool survival = false;
+        bool tankPost = false;
+        bool dutyHealer = false;
+        bool gather = false;
+        bool killPickReach = false;
+        bool stand = false;
+        bool spread = false;
+    };
+
+    inline BossMover BossMovementOwner(BossMoverClaims const& c)
+    {
+        if (c.survival) return BossMover::Survival;
+        if (c.tankPost) return BossMover::TankPost;
+        if (c.dutyHealer) return BossMover::DutyHealer;
+        if (c.gather) return BossMover::Gather;
+        if (c.killPickReach) return BossMover::KillPickReach;
+        if (c.stand) return BossMover::Stand;
+        if (c.spread) return BossMover::Spread;
+        return BossMover::None;
+    }
+
+    // A mover acts only while nothing above it owns the bot. Survival never yields.
+    inline bool BossMoverYields(BossMover owner, BossMover self)
+    {
+        return owner != BossMover::None && static_cast<std::uint8_t>(owner) < static_cast<std::uint8_t>(self);
+    }
+
+    // The ownership rule runs only while a mover it orders is switched on by its own key (tank post, post healers,
+    // seek, spread, aura tactics). All of them off: the owner is always None and every mover behaves as before.
+    inline bool BossMovementOwnershipOn(bool tankPost, bool tankPostHealers, bool seekAura, bool bossSpread,
+        bool auraTactics)
+    {
+        return tankPost || tankPostHealers || seekAura || bossSpread || auraTactics;
+    }
+
+    // Kill-pick reach: the bot has a seat, its current target is the fight's kill_first pick, and the pick is out of the
+    // bot's reach measured from the seat. Read from the seat, not from where the bot stands: the walk to the pick does
+    // not end the claim, so the seat cannot pull the bot back mid-kill (the #537 round-12 stand<->reach ping-pong). A
+    // pick in reach of the seat leaves the bot on its seat to cast from there.
+    inline bool KillPickReachClaims(bool seatValid, bool targetIsKillPick, float seatToTargetYd, float reachYd)
+    {
+        return seatValid && targetIsKillPick && seatToTargetYd > reachYd;
+    }
+
+    // The seat stops the generic caster reach (ReachSpellAction) unless the kill-pick reach owns the bot.
+    inline bool SeatVetoesReach(bool seatValid, BossMover owner)
+    {
+        return seatValid && owner != BossMover::KillPickReach;
+    }
+}

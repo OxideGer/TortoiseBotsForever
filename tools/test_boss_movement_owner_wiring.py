@@ -1,0 +1,119 @@
+"""Wiring of the boss movement owner rule (ai/playerbot/BossMovementOwnerPolicy.h).
+
+The order itself is tested in tools/test_boss_movement_owner.cpp; these checks pin that every boss-tactics mover
+asks the same owner in its trigger and in its action, that the claims come from the movers' own finders, that the
+gather claim survives arrival, that the caster reach asks the owner instead of the bare seat, and that the rule is
+off unless one of its movers' keys is on.
+
+Run: python3 -m unittest tools.test_boss_movement_owner_wiring
+"""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SLICE = (ROOT / "forever/src/slice/SliceBossTactics.cpp").read_text()
+REACH = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
+STAND_H = (ROOT / "ai/playerbot/BossTacticsStand.h").read_text()
+POLICY = (ROOT / "ai/playerbot/BossMovementOwnerPolicy.h").read_text()
+
+
+def body(text, signature):
+    start = text.index(signature)
+    return text[start:text.index("\n}\n", start)]
+
+
+class BossMovementOwnerWiring(unittest.TestCase):
+    MOVERS = {
+        "bool BossTacticsTankPostTrigger::IsActive()": "BossMover::TankPost",
+        "bool BossTacticsTankPostAction::Execute(": "BossMover::TankPost",
+        "bool BossTacticsTankPostHealerTrigger::IsActive()": "BossMover::DutyHealer",
+        "bool BossTacticsTankPostHealerAction::Execute(": "BossMover::DutyHealer",
+        "bool BossTacticsSeekTrigger::IsActive()": "BossMover::Gather",
+        "bool BossTacticsSeekAction::isUseful()": "BossMover::Gather",
+        "bool BossTacticsSeekAction::Execute(": "BossMover::Gather",
+        "bool BossTacticsStandTrigger::IsActive()": "BossMover::Stand",
+        "bool BossTacticsStandAction::Execute(": "BossMover::Stand",
+        "bool BossTacticsSpreadSlotTrigger::IsActive()": "BossMover::Spread",
+        "bool BossTacticsSpreadSlotAction::isUseful()": "BossMover::Spread",
+        "bool BossTacticsSpreadSlotAction::Execute(": "BossMover::Spread",
+    }
+
+    def test_every_mover_asks_the_owner_in_trigger_and_action(self):
+        for signature, mover in self.MOVERS.items():
+            with self.subTest(signature):
+                self.assertIn("MoverYields(ai,bot,%s)" % mover, body(SLICE, signature))
+
+    def test_survival_movers_never_yield(self):
+        for signature in ("bool BossTacticsFreezeTrigger::IsActive()", "bool BossTacticsFleeTrigger::IsActive()",
+                          "bool BossTacticsFleeAction::Execute(", "bool BossTacticsAvoidCastAction::Execute(",
+                          "bool BossTacticsStepBehindAction::Execute("):
+            with self.subTest(signature):
+                self.assertNotIn("MoverYields(", body(SLICE, signature))
+
+    def test_claims_come_from_the_movers_own_finders(self):
+        claims = body(SLICE, "BossMoverClaims ReadBossMoverClaims(")
+        for read in ("FreezeAuraOnBot(ai,bot,fight)", "ActiveFleeRow(ai,bot,fight)", "FindBossCastDanger(ai,bot,fight)",
+                     "FindBossFrontDanger(ai,bot,fight)", "FindBossTankPost(ai,bot,fight).valid",
+                     "FindTankPostHealDuty(ai,bot).holder", "FindBossSeekRead(ai,bot,true).valid",
+                     "FindBossStand(ai,bot)", "KillPickOutOfSeatReach(ai,bot,fight,seat)", "NearestGroupMember(bot,yd)"):
+            self.assertIn(read, claims)
+        # In the policy's order, so the read can stop at the first claim.
+        order = [claims.index(k) for k in ("c.survival=", "c.tankPost=", "c.dutyHealer=", "c.gather=",
+                                           "c.killPickReach=", "c.stand=", "c.spread=")]
+        self.assertEqual(order, sorted(order))
+
+    def test_the_gather_claim_survives_arrival(self):
+        seek = body(SLICE, "SeekTask FindBossSeekRead(")
+        self.assertIn("if (!claimOnly && dist<=row->param) continue;", seek)
+        self.assertIn("if (!claimOnly && dist<=radius) continue;", seek)
+        self.assertIn("return FindBossSeekRead(ai,bot,false);", body(SLICE, "SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)"))
+
+    def test_kill_pick_reach_is_measured_from_the_seat(self):
+        pick = body(SLICE, "bool KillPickOutOfSeatReach(")
+        self.assertIn("std::hypot(seat.x-target->GetPositionX(),seat.y-target->GetPositionY())", pick)
+        self.assertIn("FindBossKillFirst(ai,bot,fight)", pick)
+        self.assertIn("KillPickReachClaims(seat.valid,pick && pick==target,seatToTarget,reach)", pick)
+        self.assertNotIn("bot->GetDistance", pick)  # never from where the bot stands
+
+    def test_the_caster_reach_asks_the_owner(self):
+        spell = REACH[REACH.index("class ReachSpellAction"):]
+        spell = spell[:spell.index("\n    };\n")]
+        self.assertIn("if (BossSeatVetoesReach(ai, bot))", spell)
+        self.assertNotIn("FindBossStand(ai, bot).valid", spell)
+        self.assertIn("bool BossSeatVetoesReach(PlayerbotAI* ai, Player* bot);", STAND_H)
+        veto = body(SLICE, "bool BossSeatVetoesReach(")
+        self.assertIn("if (!seatValid || !OwnershipOn()) return seatValid;", veto)  # rule off: the seat alone
+        self.assertIn("SeatVetoesReach(seatValid,BossMovementOwnerOf(ai,bot))", veto)
+        # The heal reach keeps the plain seat veto: a healer's walk to its patient is no kill pick.
+        heal = REACH[REACH.index("class ReachPartyMemberToHealAction"):]
+        self.assertIn("if (FindBossStand(ai, bot).valid)", heal[:heal.index("isUseful")])
+
+    def test_off_keys_leave_every_mover_unchanged(self):
+        on = body(SLICE, "bool OwnershipOn()")
+        for key in ("dungeonRunTankPost,", "dungeonRunTankPostHealers", "dungeonRunSeekAura", "dungeonRunBossSpread",
+                    "dungeonRunAuraTactics"):
+            self.assertIn(key, on)
+        owner = body(SLICE, "BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)\n{")
+        self.assertIn("if (!ai || !bot || !OwnershipOn() || !Ready(ai,bot)) return BossMover::None;", owner)
+        self.assertIn("return tankPost || tankPostHealers || seekAura || bossSpread || auraTactics;", POLICY)
+
+    def test_owner_is_read_once_per_tick(self):
+        owner = body(SLICE, "BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)\n{")
+        self.assertIn("ownerCache.tick==tick", owner)
+        self.assertIn("ai->UpdateTick()", owner)
+        self.assertRegex(SLICE, r"thread_local OwnerCache ownerCache;")
+
+    def test_no_claim_reader_calls_back_into_the_owner(self):
+        # The owner reads the finders; no finder may ask the owner, or the read would recurse.
+        for signature in ("SeekTask FindBossSeekRead(", "BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)",
+                          "BossTankPost FindBossTankPost(", "TankPostHealDuty FindTankPostHealDuty(",
+                          "BossMoverClaims ReadBossMoverClaims(", "bool KillPickOutOfSeatReach("):
+            with self.subTest(signature):
+                text = body(SLICE, signature)
+                self.assertNotIn("MoverYields(", text)
+                self.assertNotIn("BossMovementOwnerOf(", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
