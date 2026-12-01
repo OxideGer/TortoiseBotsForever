@@ -128,11 +128,10 @@ SLICE10_KEYS = {
 # warlock kits fire, and the hunter's dead-zone and range keys. Left unregistered on purpose (each one makes the bot do less, spec section 3): the chat `tame` action and
 # trigger (TameAction.cpp stays out), `flee with pet`, `boss tactics seek pet`, `thaddius *`, the `choice pet` / `choice sting` / `choice aspect` rows
 # (so `.bot choice` stays off, as S10 D5), `apply oil`, `apply stone`, `equip upgrades`, `dispel enrage` (Tranquilizing Shot is level 60), `player has flag`,
-# `warlock spread attacker my aura` (the raid DoT spread), `aoe fear`. `pet target` is registered since slice 1. `nearest stealthed unit` is the single-unit
-# form of `nearest stealthed units` (NearestStealthedSingleUnitValue, values/NearestUnitsValue.h): the hunter's `stealthed nearby` trigger and its `flare`
-# action read it, and only the list form was registered, so the trigger read the missing-value stand-in (null) and the row never fired.
-# (so `.bot choice` stays off, as S10 D5), `apply oil`, `apply stone`, `equip upgrades`, `dispel enrage` (Tranquilizing Shot is level 60), `player has flag`, `nearest stealthed unit`,
-# `warlock spread attacker my aura` (the raid DoT spread). `pet target` is registered since slice 1.
+# `warlock spread attacker my aura` (the raid DoT spread), `aoe fear`. `pet target` is registered since slice 1. `nearest stealthed unit` is registered:
+# it is the single-unit form of `nearest stealthed units` (NearestStealthedSingleUnitValue, values/NearestUnitsValue.h), and the hunter's
+# `stealthed nearby` trigger and its `flare` action read it, so with only the list form in the context the trigger read the missing-value
+# stand-in (null) and the row never fired.
 SLICE11_KEYS = {
     "strategy": "",
     "action": "initialize pet, toggle pet spell, set pet stance, pet attack, pet, cancel channel, switch to melee, switch to ranged",

@@ -49,9 +49,10 @@ separate buy package; this note covers the ride decision.
   `max mount speed`, `travel target traveling`, `travel target working`.
 - `mounted` is the trigger of that name, read by the class and combat strategies:
   while it holds (the bot is mounted) they schedule `check mount state` at
-  `ACTION_EMERGENCY`, so a bot already in the saddle when a fight starts
-  dismounts instead of fighting from it. The value of the same name was
-  registered earlier; the trigger was not, so those rows could not fire.
+  90 on the class strategy (`ACTION_EMERGENCY`) and 88 on the combat one,
+  so a bot already in the saddle when a fight starts dismounts instead of
+  fighting from it. The value of the same name was registered earlier; the
+  trigger was not, so those rows could not fire.
 - Every non-combat kit gets the `mount` strategy
   (`forever/src/slice/SliceAiFactory.cpp`), which
   `CheckMountStateAction::isUseful` requires before an unmounted bot may mount.

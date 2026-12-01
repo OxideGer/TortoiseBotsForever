@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wiring pins for the hunter's Flare row and the combat mount-state trigger (TBF #564).
+"""Wiring pins for the hunter's Flare row and the combat mount-state trigger.
 
 Two object kinds the slice never registered, each one a row that could not fire:
 
