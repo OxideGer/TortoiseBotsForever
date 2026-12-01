@@ -2599,8 +2599,9 @@ float BossTacticsSeekHoldMultiplier::GetValue(Action* action)
         bool const survival=dynamic_cast<BossTacticsFleeAction*>(action) || dynamic_cast<BossTacticsAvoidCastAction*>(action) ||
             dynamic_cast<BossTacticsFreezeAction*>(action) || dynamic_cast<BossTacticsStepBehindAction*>(action) ||
             dynamic_cast<AvoidAoeAction*>(action) || dynamic_cast<FleeFromAreaAction*>(action);
+        bool const targetPick=dynamic_cast<AttackAction*>(action)!=nullptr;
         return BossMoverHoldsAction(BossMovementOwnerOf(ai,bot),dynamic_cast<MovementAction*>(action)!=nullptr,seek,
-            survival)?0.0f:1.0f;
+            survival,targetPick)?0.0f:1.0f;
     }
     if (dynamic_cast<BossTacticsSeekAction*>(action) || dynamic_cast<BossTacticsFleeAction*>(action) ||
         dynamic_cast<BossTacticsAvoidCastAction*>(action) || dynamic_cast<BossTacticsFreezeAction*>(action))

@@ -75,6 +75,8 @@ class BossMovementOwnerWiring(unittest.TestCase):
         self.assertLess(hold.index("if (OwnershipOn())"), hold.index("return BossSeeking(ai,bot)"))
         self.assertIn("dynamic_cast<BossTacticsStepBehindAction*>(action)", hold)
         self.assertIn("BossMoverHoldsAction(BossMovementOwnerOf(ai,bot),dynamic_cast<MovementAction*>(action)!=nullptr,seek,", hold)
+        self.assertIn("bool const targetPick=dynamic_cast<AttackAction*>(action)!=nullptr;", hold)
+        self.assertIn("survival,targetPick)?0.0f:1.0f;", hold)
 
     def test_ground_hazard_escapes_are_never_held(self):
         hold = body(SLICE, "float BossTacticsSeekHoldMultiplier::GetValue(")

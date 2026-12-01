@@ -135,22 +135,22 @@ void TheKeysSwitchTheRule()
 void TheHoldFollowsTheOwner()
 {
     // owner Survival: nothing is held, the step behind included (was: the seek hold froze it, a deadlock).
-    CHECK(!BossMoverHoldsAction(BossMover::Survival, true, false, true));
-    CHECK(!BossMoverHoldsAction(BossMover::Survival, true, false, false));
+    CHECK(!BossMoverHoldsAction(BossMover::Survival, true, false, true, false));
+    CHECK(!BossMoverHoldsAction(BossMover::Survival, true, false, false, false));
     // owner Gather: every other movement waits, the seek and the survival movers do not; non-movement acts.
-    CHECK(BossMoverHoldsAction(BossMover::Gather, true, false, false));   // generic reach / follow
-    CHECK(!BossMoverHoldsAction(BossMover::Gather, true, true, false));   // the seek itself
-    CHECK(!BossMoverHoldsAction(BossMover::Gather, true, false, true));   // a survival mover
-    CHECK(!BossMoverHoldsAction(BossMover::Gather, false, false, false)); // a cast, an attack
+    CHECK(BossMoverHoldsAction(BossMover::Gather, true, false, false, false));   // generic reach / follow
+    CHECK(!BossMoverHoldsAction(BossMover::Gather, true, true, false, false));   // the seek itself
+    CHECK(!BossMoverHoldsAction(BossMover::Gather, true, false, true, false));   // a survival mover
+    CHECK(!BossMoverHoldsAction(BossMover::Gather, false, false, false, false)); // a cast
     // Every other owner: the movers' own triggers decide (the post tank and the kill-pick caster need the reach).
     for (BossMover m : { BossMover::None, BossMover::TankPost, BossMover::DutyHealer, BossMover::KillPickReach,
                          BossMover::Stand, BossMover::Spread })
-        CHECK(!BossMoverHoldsAction(m, true, false, false));
+        CHECK(!BossMoverHoldsAction(m, true, false, false, false));
     // Gather in place at the source: the claim holds (in-place read) and so does the hold, so the reach cannot walk
     // the bot off the source and the seek walk it back.
     BossMoverClaims c;
     c.gather = true;
-    CHECK(BossMoverHoldsAction(BossMovementOwner(c), true, false, false));
+    CHECK(BossMoverHoldsAction(BossMovementOwner(c), true, false, false, false));
 }
 
 // Review 1 of 06f04e8b3: a to_tank row never moves a tank, so it never claims one.
@@ -282,10 +282,19 @@ void ARefusedAvoidCastReleasesTheSeat()
     c.survival = EscapeClaims(true, true);
     CHECK(BossMovementOwner(c) == BossMover::Stand);
 }
+// Review after the dev merge: an attack/kill-first/assist action inherits MovementAction in this engine but does not
+// move the bot; a gatherer may still switch targets in place while every real walk (the reach) stays held.
+void AGathererStillPicksTargets()
+{
+    CHECK(!BossMoverHoldsAction(BossMover::Gather, true, false, false, true));   // AttackAction child: free
+    CHECK(BossMoverHoldsAction(BossMover::Gather, true, false, false, false));   // the reach: held
+    CHECK(!BossMoverHoldsAction(BossMover::Stand, true, false, false, true));
+}
 } // namespace
 
 int main()
 {
+    AGathererStillPicksTargets();
     AKillPickReRankKeepsTheClaim();
     ARefusedAvoidCastReleasesTheSeat();
     TheHealReachAsksTheOwnerFirst();

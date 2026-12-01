@@ -88,9 +88,13 @@ namespace ai
     // and the survival movers waits (the reach, the follow, the formation walk), in place at the source included. Any
     // other owner leaves the actions to their own triggers: survival's step behind must move, and the post tank and the
     // kill-pick caster need the ordinary reach to close in.
-    inline bool BossMoverHoldsAction(BossMover owner, bool isMovementAction, bool isSeekAction, bool isSurvivalAction)
+    // A target pick (AttackAction and its kill-first and assist children inherit MovementAction but never move the bot:
+    // the walk is the reach's, which stays held) is never held, so a gatherer can still switch to the source or the
+    // kill-first add from where it stands (#727 review after the dev merge).
+    inline bool BossMoverHoldsAction(BossMover owner, bool isMovementAction, bool isSeekAction, bool isSurvivalAction,
+        bool isTargetPick)
     {
-        return owner == BossMover::Gather && isMovementAction && !isSeekAction && !isSurvivalAction;
+        return owner == BossMover::Gather && isMovementAction && !isSeekAction && !isSurvivalAction && !isTargetPick;
     }
 
     // A flee row claims the bot only where its flee can act: a to_tank row never moves a tank (the trigger and the
