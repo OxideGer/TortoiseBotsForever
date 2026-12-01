@@ -92,9 +92,10 @@ class CorpseEntranceWiringTest(unittest.TestCase):
         self.assertIn("repopDoor_ = PickRepopEntrance(bot,", wake)
         self.assertLess(wake.index("repopDoor_ = PickRepopEntrance("), wake.index("bot->SpawnCorpseBones();"))
         release = func(RELEASE, "bool RepopRequest()")
-        self.assertIn("script->SetTemporaryEntranceLocation(repopDoor_);", release)
+        self.assertIn("script->SetTemporaryEntranceLocation(door);", release)
+        self.assertIn("PickRepopEntrance(bot, bot->GetMapId(),", release)
         self.assertIn("script->SetTemporaryEntranceLocation(0);", release)
-        self.assertLess(release.index("SetTemporaryEntranceLocation(repopDoor_)"), release.index("HandleRepopRequest(packet)"))
+        self.assertLess(release.index("SetTemporaryEntranceLocation(door)"), release.index("HandleRepopRequest(packet)"))
         self.assertLess(release.index("HandleRepopRequest(packet)"), release.index("SetTemporaryEntranceLocation(0)"))
         # The host's bounded release (DeadBackstop) uses the same pick.
         self.assertIn("ai::PickRepopEntrance(me, map->GetId(),", MGR)
