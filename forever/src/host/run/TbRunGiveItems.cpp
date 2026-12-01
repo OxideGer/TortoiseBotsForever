@@ -6,6 +6,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "TbBotMgr.h"
+#include "host/TbCharStore.h"
 #include "runtime/RunGivenItemRegistry.h"
 #include "runtime/RunItemNeedFacts.h"
 #include "runtime/RunItemNeedPolicy.h"
@@ -91,17 +92,39 @@ std::vector<RunItemNeed::Member> ReadNeedParty(Player* lead, std::vector<uint32>
     return out;
 }
 
-// The crash ledger's row. ForeverCore's DirectPExecute answers no result, so the row is written before the item is stored and a
-// failed statement is the pool's own error line (the item then sits without a row and a later restart leaves it unclaimed).
+// ForeverCore aborts the world on a statement that names a missing table or column, so every statement on the run's
+// crash ledger asks the schema first: a character database without the migration refuses the give and has nothing to
+// clean up. A probe that could not ask (the pool down) is asked again on the next call.
+bool RunGivenTableReady()
+{
+    static int state = 0;   // 0 = not answered yet, 1 = the table has the columns, -1 = it does not
+    if (state == 0)
+    {
+        bool answered = false;
+        bool const there = TbCharStore::HasColumns("ai_run_given_item", { "item_guid", "guid", "item" }, &answered);
+        if (answered)
+            state = there ? 1 : -1;
+        return there;
+    }
+    return state > 0;
+}
+
+// The crash ledger's row: the row is written before the item is stored, so a crash mid-give leaves it for the bot's
+// login cleanup. A failed statement is the pool's own error line (the item then sits without a row and a later restart
+// leaves it unclaimed).
 void RunGivenRowInsert(uint32 itemGuidLow, uint32 botGuidLow, uint32 item)
 {
-    CharacterDatabase.DirectPExecute("INSERT INTO ai_run_given_item (`item_guid`, `guid`, `item`) VALUES ({}, {}, {})",
-        itemGuidLow, botGuidLow, item);
+    if (!RunGivenTableReady())
+        return;
+    TbCharStore::Execute("INSERT INTO `ai_run_given_item` (`item_guid`, `guid`, `item`) VALUES (" +
+        std::to_string(itemGuidLow) + ", " + std::to_string(botGuidLow) + ", " + std::to_string(item) + ")");
 }
 
 void RunGivenRowDelete(uint32 itemGuidLow)
 {
-    CharacterDatabase.DirectPExecute("DELETE FROM ai_run_given_item WHERE `item_guid` = {}", itemGuidLow);
+    if (!RunGivenTableReady())
+        return;
+    TbCharStore::Execute("DELETE FROM `ai_run_given_item` WHERE `item_guid` = " + std::to_string(itemGuidLow));
 }
 
 Player* PartyBotNamed(Player* lead, std::string const& name)
@@ -183,6 +206,11 @@ void GiveNeeded(RunRec& rec, Player* lead, std::vector<RunItemNeed::GiveOrder> c
 {
     if (!InWorldPlayer(lead) || !lead->GetGroup())
         return;
+    if (!orders.empty() && !RunGivenTableReady())
+    {
+        sLog.outString("TortoiseBots run: the ai_run_given_item table is missing (run the characters migration): no item is given");
+        return;
+    }
     for (RunItemNeed::GiveOrder const& order : orders)
     {
         if (!order.item || order.bot.empty())
@@ -304,8 +332,10 @@ void CleanupGivenOnLogin(Player* player)
     for (RunRec* rec : All())
         if (!Ended(*rec) && rec->given.count(guid))
             return;     // a live run still owns this bot's items
+    if (!RunGivenTableReady())
+        return;
     std::string const sql = "SELECT `item_guid` FROM `ai_run_given_item` WHERE `guid` = " + std::to_string(guid.GetCounter());
-    QueryResult rows = CharacterDatabase.Query(sql.c_str());
+    QueryResult rows = TbCharStore::Query(sql);
     if (!rows)
         return;
     std::vector<uint32> itemGuids;
