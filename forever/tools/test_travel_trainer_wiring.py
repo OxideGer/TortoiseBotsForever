@@ -131,15 +131,27 @@ class TravelTrainerWiring(unittest.TestCase):
 
     def test_probe_and_pick_share_the_remaining_point_gates(self):
         need = HOST[HOST.index("bool NamedPurposeNeeded("):]
-        self.assertIn("!ClassTrainerPointRejection(ai, bot, trainer, position)", need)
-        self.assertIn("if (gated++ >= kTrainerProbeGateBudget)\n                    return true;", need)
+        # PR #723 review: the probe reads route verdicts from the cache only and hands cold ones to the chooser.
+        self.assertIn("return TrainerReachProbe(ordered,", need)
+        self.assertIn("ClassTrainerPointRejection(ai, bot, std::get<0>(*point), std::get<1>(*point), true)", need)
+        self.assertIn("reason == kTrainerRouteCold ? TrainerPointVerdict::Cold : TrainerPointVerdict::Reject", need)
+        self.assertNotIn("SharedRouteIsSurvivable", need)
         self.assertIn("constexpr int kTrainerProbeGateBudget = 4;", PLAN)
+        self.assertIn("inline constexpr char kTrainerRouteCold[]", PLAN)
         self.assertIn("std::floor(float(listPrice) * discount)", PLAN)
         pick = CHOOSER[CHOOSER.index("ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced("):]
         self.assertIn("tbhost::travel::ClassTrainerPointRejection(ai, bot, destination, position)", pick)
         self.assertIn("destination->GetPurpose() == TravelDestinationPurpose::Trainer", pick)
         gate = CHOOSER[CHOOSER.index("char const* tbhost::travel::ClassTrainerPointRejection("):]
         gate = gate[:gate.index("\n}\n")]
+        cache_only = gate[gate.index("if (routeCacheOnly)"):gate.index("else if (!SharedRouteIsSurvivable(")]
+        self.assertIn("ai::SharedRouteVerdictCached(bot, position, blocker)", cache_only)
+        self.assertIn("return kTrainerRouteCold;", cache_only)
+        self.assertNotIn("SharedRouteIsSurvivable", cache_only)
+        peek = CHOOSER[CHOOSER.index("int ai::SharedRouteVerdictCached("):]
+        peek = peek[:peek.index("\n}\n")]
+        self.assertNotIn("RouteIsSurvivableUncached", peek)  # a peek never searches
+        self.assertIn("CachedRouteVerdict(", peek)
         for required in ("IsErrandParked", "IsEnemyHomeZoneFor", "IsGuardedHostileTownFor",
                          "IsIsolatedCustomZone", "GetAreaLevel", "SharedRouteIsSurvivable", "DestinationPointOnMesh"):
             self.assertIn(required, gate)

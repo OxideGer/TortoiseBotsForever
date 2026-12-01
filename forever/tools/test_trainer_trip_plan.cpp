@@ -198,10 +198,53 @@ void TestDiscountAndSpellStateChanges()
     now.knownSpells = T::TrainerSpellKnowledge(relevant, [](uint32_t id) { return id == 100; });
     CHECK(!T::TrainerStateStale(true, had, now));
 }
+// PR #723 review (hypeerAI): the need probe must not start route work. The host verdict reads the route cache only and
+// says Cold when nothing is cached; the probe then answers yes and stops, so the sliced chooser does the search.
+void TestReachProbeHandsColdRoutesToTheChooser()
+{
+    using V = T::TrainerPointVerdict;
+    std::vector<int> const points = {0, 1, 2, 3, 4, 5};
+    auto active = [](int) { return true; };
+    int asked = 0;
+
+    // Nearest point cold: yes after one look, nothing past it is touched.
+    std::vector<V> verdicts = {V::Cold, V::Accept, V::Accept, V::Accept, V::Accept, V::Accept};
+    CHECK(T::TrainerReachProbe(points, active, [&](int i) { ++asked; return verdicts[i]; }));
+    CHECK(asked == 1);
+
+    // A cached reject, then a cold one: yes, two looks.
+    asked = 0;
+    verdicts = {V::Reject, V::Cold, V::Reject, V::Reject, V::Reject, V::Reject};
+    CHECK(T::TrainerReachProbe(points, active, [&](int i) { ++asked; return verdicts[i]; }));
+    CHECK(asked == 2);
+
+    // Every point cached and rejected, fewer than the budget: no.
+    asked = 0;
+    std::vector<int> const three = {0, 1, 2};
+    verdicts = {V::Reject, V::Reject, V::Reject};
+    CHECK(!T::TrainerReachProbe(three, active, [&](int i) { ++asked; return verdicts[i]; }));
+    CHECK(asked == 3);
+
+    // More active points than the budget, all rejected so far: yes after the budget, the rest left to the chooser.
+    asked = 0;
+    verdicts = {V::Reject, V::Reject, V::Reject, V::Reject, V::Accept, V::Accept};
+    CHECK(T::TrainerReachProbe(points, active, [&](int i) { ++asked; return verdicts[i]; }));
+    CHECK(asked == T::kTrainerProbeGateBudget);
+
+    // Inactive points cost no verdict and no budget.
+    asked = 0;
+    verdicts = {V::Accept, V::Accept, V::Accept, V::Accept, V::Accept, V::Accept};
+    CHECK(!T::TrainerReachProbe(points, [](int) { return false; }, [&](int i) { ++asked; return verdicts[i]; }));
+    CHECK(asked == 0);
+
+    // An empty search: no.
+    CHECK(!T::TrainerReachProbe(std::vector<int>(), active, [&](int) { return V::Accept; }));
+}
 } // namespace
 
 int main()
 {
+    TestReachProbeHandsColdRoutesToTheChooser();
     TestDiscountAndSpellStateChanges();
     TestAFreeBotWithAnAffordableRankGoes();
     TestOnlyFreePoolBotsGo();

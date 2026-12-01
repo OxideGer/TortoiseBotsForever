@@ -81,10 +81,36 @@ inline uint32_t TrainerTripPrice(uint32_t listPrice, float discount)
     return uint32_t(std::floor(float(listPrice) * discount));
 }
 
-// The need probe runs the chooser's full point gate (route A* on a cold cache) on at most this many active trainers,
-// nearest partition first, so one bot never walks the whole search window on the world thread. With more active trainers
-// than that it answers yes and leaves them to the chooser (SetBestTargetSliced: deadline + resume), so none is hidden.
+// The need probe's reach answer over the search's points, nearest partition first. It never computes a route: the host
+// verdict reads the route cache only (ClassTrainerPointRejection with routeCacheOnly), and a point whose route verdict is
+// not cached is Cold. Cold, or more active points than the budget, answers yes and hands the pick to the sliced chooser
+// (SetBestTargetSliced: deadline + resume), which computes and caches the route. Reject moves on; Accept answers yes.
+enum class TrainerPointVerdict { Accept, Reject, Cold };
+
 constexpr int kTrainerProbeGateBudget = 4;
+inline constexpr char kTrainerRouteCold[] = "routecold";   // one address in every TU (C++17 inline variable)
+
+template <class Points, class IsActive, class Verdict>
+inline bool TrainerReachProbe(Points const& points, IsActive isActive, Verdict verdict, int budget = kTrainerProbeGateBudget)
+{
+    int gated = 0;
+    for (auto const& point : points)
+    {
+        if (!isActive(point))
+            continue;
+        if (gated++ >= budget)
+            return true;
+        switch (verdict(point))
+        {
+            case TrainerPointVerdict::Accept:
+            case TrainerPointVerdict::Cold:
+                return true;
+            case TrainerPointVerdict::Reject:
+                break;
+        }
+    }
+    return false;
+}
 
 // The cached list is rebuilt only when there is none yet or the key moved.
 inline bool TrainerStateStale(bool cached, TrainerStateKey const& had, TrainerStateKey const& now)
