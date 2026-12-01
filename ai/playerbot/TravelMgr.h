@@ -495,9 +495,6 @@ namespace ai
 		bool IsUnreachablePointRefused(WorldPosition const& pos) const;
 
 		void LoadFishLocations();
-		void GetFishLocations();
-		void GetFishLocations(uint32 mapId);
-		void SaveFishLocations();
 
 		WorldPosition* GetFishSpot(WorldPosition start, bool onlyNearestGrid = false);
 

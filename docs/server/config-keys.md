@@ -734,7 +734,7 @@ relates_to:
 | `AiPlayerbot.AutoShareConjuredOnTrade` | `1` | bool | yes | `forever/src/host/TbAddonTrade.cpp` |
 | `AiPlayerbot.GenerateTravelNodes` | `1` | bool | yes | `ai/playerbot/TravelNode.cpp`, `forever/src/host/TbTravelHelpers.cpp`, `forever/src/host/travel/TbTravelCore.cpp` |
 | `AiPlayerbot.TravelGraphBuildPause` | `5` | int | yes | `ai/playerbot/TravelNode.cpp` |
-| `AiPlayerbot.GenerateFishLocations` | `0` | bool | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/TravelMgr.cpp` |
+| `AiPlayerbot.GenerateFishLocations` | `0` | bool | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.AsyncTravelPartitions` | `0` | bool | yes | `ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp` |
 | `AiPlayerbot.SyncAltLevelToMaster` | `0` | bool | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.TalentsInPublicNote` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp` |
