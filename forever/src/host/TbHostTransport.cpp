@@ -333,6 +333,19 @@ bool ApproachDeck(Player* bot, WorldObject const* platform)
 {
     if (!bot || !platform)
         return false;
+    // Only in the boarding window, as a ride boards (review of 05d514bec, high): the platform stands at its stop. Once it
+    // leaves (a lift going up, a zeppelin departing), a walk already under way toward its deck is stopped, never carried
+    // on into the shaft or the water.
+    FoundTransport const found = FindByGuid(bot->GetMap(), platform->GetGUID());
+    if (!found.base || !found.stopped)
+    {
+        if (bot->isMoving())
+        {
+            bot->GetMotionMaster()->Clear();
+            bot->StopMoving();
+        }
+        return false;
+    }
     if (bot->isMoving())
         return true;
     ai::DeckPoint p;

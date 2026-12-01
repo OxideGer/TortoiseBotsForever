@@ -17,6 +17,7 @@
 // dimensions is boarded - a lift or zeppelin far above or below the bot is
 // waited for, never snapped onto.
 
+#include <cstddef>
 #include <cstdint>
 
 namespace ai::TransportFollowPolicy
@@ -45,6 +46,15 @@ namespace ai::TransportFollowPolicy
         bool botOnMasterDeck = false;   // the deck surface of the master's platform is under the bot's feet
         float boardDistance = 15.0f;
     };
+
+    // Whether the planned way off a platform may be walked (review of 05d514bec, medium): the path was calculated, is a
+    // complete navmesh path (not the straight fallback a failed path leaves), has at least two points, and ends within
+    // kExitPathEndYd of the master. Otherwise the bot stays aboard.
+    constexpr float kExitPathEndYd = 2.0f;
+    inline bool ExitPathUsable(bool calculated, bool completePath, std::size_t points, float endToMasterYd)
+    {
+        return calculated && completePath && points >= 2 && endToMasterYd <= kExitPathEndYd;
+    }
 
     inline TransportFollowStep DecideTransportFollow(TransportFollowInput const& in)
     {

@@ -42,7 +42,7 @@ class TransportFollowWiring(unittest.TestCase):
         # Boards where it stands, beside the master; leaves where it stands, then walks.
         self.assertIn("masterPlatform->AddPassenger(bot, masterPlatform->GetPositionOffsetTo(bot->GetPosition()));", body)
         leave = body[body.index("TransportFollowStep::Leave:"):]
-        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("init.MoveTo("))
+        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("init.MovebyPath(points);"))
 
     def test_safe_step_off_inputs(self):
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
@@ -74,6 +74,25 @@ class TransportFollowWiring(unittest.TestCase):
         leave = body[body.index("TransportFollowStep::Leave:"):]
         self.assertLess(leave.index("RemovePassenger(bot);"), leave.index("LaunchMoveSpline("))
         self.assertIn("init.SetTransportExit();", leave)
+
+    def test_exit_path_is_planned_before_detaching(self):
+        # Review of 05d514bec (medium): a failed path must not become a straight walk after the bot left the platform.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        leave = body[body.index("TransportFollowStep::Leave:"):]
+        self.assertLess(leave.index("path.CalculatePath("), leave.index("RemovePassenger(bot);"))
+        self.assertLess(leave.index("ExitPathUsable("), leave.index("RemovePassenger(bot);"))
+        self.assertIn("path.GetPathType() == PATHFIND_NORMAL", leave)
+        self.assertIn("init.MovebyPath(points);", leave)
+        self.assertNotIn("init.MoveTo(", leave)
+
+    def test_approach_only_in_the_boarding_window(self):
+        # Review of 05d514bec (high): no walk toward a deck that has left its stop; a walk under way is stopped.
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        approach = function(seam, "bool ApproachDeck(Player* bot, WorldObject const* platform)")
+        self.assertIn("FoundTransport const found = FindByGuid(bot->GetMap(), platform->GetGUID());", approach)
+        gate = approach[approach.index("if (!found.base || !found.stopped)"):]
+        self.assertLess(gate.index("StopMoving();"), gate.index("return false;"))
+        self.assertLess(approach.index("!found.stopped"), approach.index("if (bot->isMoving())\n        return true;"))
 
 
 if __name__ == "__main__":

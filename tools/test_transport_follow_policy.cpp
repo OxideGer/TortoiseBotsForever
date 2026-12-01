@@ -189,6 +189,19 @@ static void TestNoLeaveToAFallingOrDistantMaster()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
 }
 
+// Review of 05d514bec (medium): the way off a platform is walked only along a complete navmesh path ending at the
+// master; a failed or partial path (a railing, a gap) keeps the bot aboard.
+static void TestExitPathMustBeComplete()
+{
+    using ai::TransportFollowPolicy::ExitPathUsable;
+    CHECK(ExitPathUsable(true, true, 5, 0.5f));
+    CHECK(ExitPathUsable(true, true, 2, 2.0f));
+    CHECK(!ExitPathUsable(false, true, 5, 0.5f));    // no path calculated
+    CHECK(!ExitPathUsable(true, false, 2, 0.5f));    // the core's straight fallback (not a normal path)
+    CHECK(!ExitPathUsable(true, true, 1, 0.0f));
+    CHECK(!ExitPathUsable(true, true, 6, 2.5f));     // ends short of the master (behind the railing)
+}
+
 int main()
 {
     TestNothingToDo();
@@ -202,6 +215,7 @@ int main()
     TestDifferentPlatforms();
     TestStaleTransport();
     TestNoLeaveToAFallingOrDistantMaster();
+    TestExitPathMustBeComplete();
     std::printf("transport_follow_policy: %d checks passed\n", checks);
     return 0;
 }

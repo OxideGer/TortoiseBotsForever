@@ -47,7 +47,8 @@ WorldObject* PlatformObjectOf(Unit const* unit);
 bool StandsOnDeck(Player const* bot, WorldObject const* platform);
 // One approach step toward the platform's deck, as the ride walks onto a deck: a sampled deck point nearest the bot, the
 // navmesh path toward it (it ends at the dock edge), then a straight step onto the deck. Nothing is relaunched while the bot
-// is already moving. False when no deck point is found or no usable path leads there.
+// is already moving. Only while the platform stands at its stop (the ride's boarding window): once it leaves, a walk under
+// way is stopped and the answer is false. False too when no deck point is found or no usable path leads there.
 bool ApproachDeck(Player* bot, WorldObject const* platform);
 
 } // namespace ride

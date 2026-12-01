@@ -3508,16 +3508,23 @@ bool MovementAction::FollowOnTransport(Unit* target)
         }
         case ai::TransportFollowPolicy::TransportFollowStep::Leave:
         {
-            // The master stands on the ground within reach: no longer a
-            // passenger where the bot stands, and the core's transport-exit
-            // movement walks it to the master, as a vehicle seat is left.
+            // The master stands on the ground within reach. The way there is
+            // planned FIRST (review of 05d514bec, medium): a complete navmesh
+            // path ending at the master, or the bot stays aboard and looks
+            // again next tick (MoveTo would fall back to a straight line
+            // through a railing or across a gap). Then it stops being a
+            // passenger where it stands, and the core's transport-exit
+            // movement walks exactly that path, as a vehicle seat is left.
+            PathGenerator path(bot);
+            bool const planned = path.CalculatePath(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+            Movement::PointsArray const points = path.GetPath();
+            if (!ai::TransportFollowPolicy::ExitPathUsable(planned, path.GetPathType() == PATHFIND_NORMAL, points.size(),
+                    points.empty() ? 1e9f : std::hypot(points.back().x - target->GetPositionX(), points.back().y - target->GetPositionY())))
+                return false;
             botPlatform->RemovePassenger(bot);
-            float const x = target->GetPositionX();
-            float const y = target->GetPositionY();
-            float const z = target->GetPositionZ();
-            bot->GetMotionMaster()->LaunchMoveSpline([x, y, z](Movement::MoveSplineInit& init)
+            bot->GetMotionMaster()->LaunchMoveSpline([points](Movement::MoveSplineInit& init)
             {
-                init.MoveTo(x, y, z, true);
+                init.MovebyPath(points);
                 init.SetTransportExit();
             });
             sLog.outDetail("[BOT TRANSPORT] %s steps off with %s", bot->GetName().c_str(), target->GetName().c_str());
