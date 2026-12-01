@@ -15,8 +15,7 @@ namespace TortoiseBots
 namespace ReagentCount
 {
 
-// The answer for a cast no reagent limits, and the cap on the count: far
-// above any stack a bot's bags pay for.
+// The count a spell with no limiting reagent answers, and the cap on any count.
 constexpr std::uint32_t kUnlimitedCasts = 9999;
 
 struct ReagentStock

@@ -19,8 +19,8 @@ uint32 HasReagentsForValue::Calculate()
     if (ai->HasCheat(BotCheatMask::item))
         return TortoiseBots::ReagentCount::kUnlimitedCasts;
 
-    // The debug value dump can create this key with a text qualifier; a
-    // throwing parse would take the worldserver down, so a bad id answers 0.
+    // A read without a qualifier, or with a non-numeric one, answers 0 instead
+    // of throwing out of Calculate.
     uint32 const spellId = uint32(std::strtoul(getQualifier().c_str(), nullptr, 10));
     SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
     if (!spellInfo)
