@@ -1,9 +1,9 @@
 // The automatic auction-house seller sweep: once per AiPlayerbot.AhMarketInterval, up to AhMarketBatchSize free
-// bots with sellable loot either post at the auctioneer they stand next to, are lifted onto a same-map auctioneer
-// they are already heading for or standing near, or walk to one within 500 yd of their own zone, then post through
-// the priced seller action (`ah vendor`, AhSellPolicy). A lifted bot holds a trading lease until the post, so the
-// engine leaves it alone. No item is created and no auction is written directly: the existing host seam and the
-// core handlers do the work.
+// bots with sellable loot either post at the auctioneer they stand next to, are lifted onto the same-map auctioneer
+// their trip is heading for or onto a same-map house within reach, or walk to one within 500 yd of their own zone,
+// then post through the priced seller action (`ah vendor`, AhSellPolicy). A lifted bot holds a trading lease until
+// the post, so the engine leaves it alone. No item is created and no auction is written directly: the existing host
+// seam and the core handlers do the work.
 #include "host/TbCoreGlue.h"
 #include "host/TbBackpackSlots.h"
 #include "host/TbHostAhMarket.h"
@@ -53,6 +53,8 @@ namespace
 using ::ai::slice::LogInfo;
 
 constexpr float kAuctioneerSearchYd = 500.0f;
+// A lift lands on the auctioneer's own spawn point; this bound only has to cover the landing offset.
+constexpr float kLiftPostSearchYd = 30.0f;
 
 struct BotMarketState
 {
@@ -179,6 +181,17 @@ void StartWalk(Player* bot, Creature* auctioneer, BotMarketState& state, uint64_
         auctioneer->GetPositionZ());
 }
 
+// A lift stores the house it moved the bot to, when it had one. A trip lift lands on the destination itself, so the
+// house is found beside the bot once the teleport has finished (an empty target).
+void StartLift(Player* bot, ObjectGuid const& target, BotMarketState& state, uint64_t nowMs, uint32_t intervalMs)
+{
+    state.walking = false;
+    state.target = target;
+    state.nextTryMs = nowMs + intervalMs;
+    state.leaseUntilMs = nowMs + ai::TradingTripLeaseMs(intervalMs);
+    LogInfo(std::string("[W8] ah-market bot=") + bot->GetName() + " kind=sell result=lifted");
+}
+
 void ContinueWalk(Player* bot, BotMarketState& state, uint64_t nowMs, uint64_t retryMs)
 {
     auto finish = [&](char const* result, std::string const& reason)
@@ -229,8 +242,8 @@ void ContinueWalk(Player* bot, BotMarketState& state, uint64_t nowMs, uint64_t r
     finish(posted ? "posted" : "refused", reason);
 }
 
-// A lifted bot stands at the house with its engine paused. The post is attempted on the next visit, once the
-// teleport has finished; the trading lease bounds the wait if the house or the bot disappears first.
+// A lifted bot stands at the house with its engine paused until the next seller pass, then posts through the same
+// action as a walk arrival. The trading lease bounds the wait if the house or the bot disappears first.
 void ContinueLift(Player* bot, BotMarketState& state, uint64_t nowMs, uint64_t retryMs)
 {
     auto finish = [&](char const* result, std::string const& reason)
@@ -242,6 +255,11 @@ void ContinueLift(Player* bot, BotMarketState& state, uint64_t nowMs, uint64_t r
         ClearBotAhMarket(bot->GetGUID());
     };
 
+    if (!bot->IsAlive() || bot->IsInCombat() || bot->duel != nullptr)
+    {
+        finish("failed", "interrupted");
+        return;
+    }
     if (!ah::IsWorldAuctionEnabled())
     {
         finish("failed", "auction-disabled");
@@ -252,15 +270,24 @@ void ContinueLift(Player* bot, BotMarketState& state, uint64_t nowMs, uint64_t r
         finish("failed", "lease-expired");
         return;
     }
+    if (nowMs < state.nextTryMs)
+        return;
 
-    Creature* auctioneer = ObjectAccessor::GetCreature(*bot, state.target);
+    Creature* auctioneer = state.target.IsEmpty()
+        ? ah::FindNearestFactionAuctioneer(bot, kLiftPostSearchYd)
+        : ObjectAccessor::GetCreature(*bot, state.target);
     if (!auctioneer || !auctioneer->IsInWorld() || auctioneer->GetMap() != bot->FindMap())
     {
         finish("failed", "no-auctioneer");
         return;
     }
     if (bot->GetDistance(auctioneer) > INTERACTION_DISTANCE)
+    {
+        if (!bot->isMoving())
+            bot->GetMotionMaster()->MovePoint(0, auctioneer->GetPositionX(), auctioneer->GetPositionY(),
+                auctioneer->GetPositionZ());
         return;
+    }
 
     bot->StopMoving();
     bool const posted = TortoiseBots::engine::RunAction(bot, "ah", "vendor");
@@ -326,14 +353,19 @@ void RunCycle(uint64_t nowMs)
         ++considered;
 
         auto& state = States()[bot->GetGUID()];
-        if (nowMs < state.nextTryMs)
+        if (nowMs < state.nextTryMs || state.walking || state.leaseUntilMs != 0)
         {
             ++skipped;
             continue;
         }
 
         Creature* auctioneer = ah::FindNearestFactionAuctioneer(bot, kAuctioneerSearchYd);
-        if (!auctioneer)
+        // A bot already on an auction-house trip has a house to lift it onto even when that house is out of the
+        // search window: the trip's own destination, on the bot's map only (AhSellerTeleportPolicy).
+        TortoiseBots::engine::AuctionHouseTrip const trip = TortoiseBots::engine::ReadAuctionHouseTrip(bot);
+        bool const tripLiftAllowed = trip.active &&
+            ai::AhSellerTeleportAllowed(bot->GetMapId(), trip.mapId, true, 0.0f);
+        if (!auctioneer && !tripLiftAllowed)
         {
             state.nextTryMs = nowMs + retryMs;
             ++skipped;
@@ -343,8 +375,8 @@ void RunCycle(uint64_t nowMs)
         }
 
         ++picked;
-        float const distanceToHouseYd = bot->GetDistance(auctioneer);
-        if (distanceToHouseYd <= INTERACTION_DISTANCE)
+        float const distanceToHouseYd = auctioneer ? bot->GetDistance(auctioneer) : 0.0f;
+        if (auctioneer && distanceToHouseYd <= INTERACTION_DISTANCE)
         {
             bot->StopMoving();
             bool const ok = TortoiseBots::engine::RunAction(bot, "ah", "vendor");
@@ -360,23 +392,32 @@ void RunCycle(uint64_t nowMs)
             }
             LogInfo(line);
         }
-        else if (ai::AhSellerTeleportAllowed(bot->GetMapId(), auctioneer->GetMapId(),
-                     TortoiseBots::engine::IsAuctionHouseTrip(bot), distanceToHouseYd) &&
+        else if (auctioneer && ai::AhSellerTeleportAllowed(bot->GetMapId(), auctioneer->GetMapId(),
+                     trip.active, distanceToHouseYd) &&
                  bot->TeleportTo(auctioneer->GetMapId(), auctioneer->GetPositionX(),
                      auctioneer->GetPositionY(), auctioneer->GetPositionZ(), auctioneer->GetOrientation()))
         {
-            state.target = auctioneer->GetGUID();
-            state.nextTryMs = nowMs + retryMs;
-            state.leaseUntilMs = nowMs +
-                ai::TradingTripLeaseMs(static_cast<uint32_t>(IntervalMs(intervalSeconds)));
+            StartLift(bot, auctioneer->GetGUID(), state, nowMs, static_cast<uint32_t>(retryMs));
             ++lifted;
-            LogInfo(std::string("[W8] ah-market bot=") + bot->GetName() + " kind=sell result=lifted");
         }
-        else
+        else if (tripLiftAllowed &&
+                 bot->TeleportTo(trip.mapId, trip.x, trip.y, trip.z, trip.orientation))
+        {
+            StartLift(bot, ObjectGuid(), state, nowMs, static_cast<uint32_t>(retryMs));
+            ++lifted;
+        }
+        else if (auctioneer)
         {
             StartWalk(bot, auctioneer, state, nowMs, retryMs);
             ++walking;
             LogInfo(std::string("[W8] ah-market bot=") + bot->GetName() + " kind=sell result=walking");
+        }
+        else
+        {
+            state.nextTryMs = nowMs + retryMs;
+            ++skipped;
+            LogInfo(std::string("[W8] ah-market bot=") + bot->GetName() +
+                " kind=sell result=skipped reason=no-auctioneer");
         }
     }
 
@@ -401,7 +442,12 @@ void Tick(Player* bot, uint32_t /*diffMs*/)
     if (!bot || !bot->IsInWorld() || !bot->FindMap() || bot->IsBeingTeleported())
         return;
     if (!sPlayerbotAIConfig.ahMarketEnabled)
+    {
+        // A walk or lift owns the bot's engine; dropping the state hands it back instead of freezing it.
+        if (States().find(bot->GetGUID()) != States().end())
+            ClearBotAhMarket(bot->GetGUID());
         return;
+    }
 
     uint64_t const nowMs = GameTime::GetGameTimeMS();
     auto state = States().find(bot->GetGUID());

@@ -34,7 +34,7 @@ def check_sweep_wiring(pure, source, botmgr):
                      "MovePoint(", "ah::IsWorldAuctionEnabled", "sPlayerbotAIConfig.ahMarketEnabled",
                      "sPlayerbotAIConfig.ahMarketInterval", "sPlayerbotAIConfig.ahMarketBatchSize",
                      "ClearBotAhMarket", "ai::AhSellerTeleportAllowed(", "ai::TradingTripLeaseMs(",
-                     "TortoiseBots::engine::IsAuctionHouseTrip(bot)", "->TeleportTo("):
+                     "TortoiseBots::engine::ReadAuctionHouseTrip(bot)", "->TeleportTo("):
         if required not in source:
             raise AssertionError(f"TbHostAhMarket.cpp missing {required}")
     for forbidden in ("AddAuction(", "RemoveAuction(", "Item::CreateItem", "WorldDatabase"):

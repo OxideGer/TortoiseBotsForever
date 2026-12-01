@@ -49,7 +49,7 @@ Lets free bots post their surplus on the Auction House.
 <details>
 <summary>How it works in detail</summary>
 
-Also needs [`TortoiseBots.World.Auction = 1`](../configuration.md#forevercore-module-keys-tortoisebotsconf) (the shipped default). When both are on, a free bot whose bags hold sellable stock posts at once if it already stands at an auctioneer. A bot already on an auction-house trip, or within 300 yards of a same-map faction auctioneer, is lifted onto the nearest one and posts on a later pass under a trading lease. A bot farther out walks to a faction auctioneer within 500 yards in its own zone and posts on arrival. Listings go through the core's auction handlers, so deposits and throttles are the core's.
+Also needs [`TortoiseBots.World.Auction = 1`](../configuration.md#forevercore-module-keys-tortoisebotsconf) (the shipped default). When both are on, a free bot whose bags hold sellable stock posts at once if it already stands at an auctioneer. A bot already on an auction-house trip is lifted onto the auctioneer it is heading for, wherever that house stands on its map; a bot within 300 yards of a same-map faction auctioneer is lifted onto the nearest one. Either posts on a later pass under a trading lease. A bot farther out walks to a faction auctioneer within 500 yards in its own zone and posts on arrival. Listings go through the core's auction handlers, so deposits and throttles are the core's.
 
 The bots must be online, which means the pool has characters and a target; see [Managing & Resetting the Bot Pool](../bot-pool.md) for `TortoiseBots.Pool.Enable` and `TortoiseBots.Pool.TargetOnline`. A failed attempt is retried no sooner than the next interval.
 

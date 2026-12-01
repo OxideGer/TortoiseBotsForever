@@ -396,16 +396,28 @@ void NoteBotLevelChanged(Player* bot)
     travelTarget->SetExpireIn(1000);
 }
 
-bool IsAuctionHouseTrip(Player* bot)
+AuctionHouseTrip ReadAuctionHouseTrip(Player* bot)
 {
+    AuctionHouseTrip trip;
     PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
     if (!ai || !ai->GetAiObjectContext())
-        return false;
+        return trip;
     TravelTarget* travelTarget = ai->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
     if (!travelTarget || !travelTarget->IsActive())
-        return false;
+        return trip;
     TravelDestination* destination = travelTarget->GetDestination();
-    return destination && destination->GetPurpose() == TravelDestinationPurpose::AH;
+    if (!destination || destination->GetPurpose() != TravelDestinationPurpose::AH)
+        return trip;
+    WorldPosition* position = travelTarget->getPosition();
+    if (!position || !position->isValid())
+        return trip;
+    trip.active = true;
+    trip.mapId = position->getMapId();
+    trip.x = position->getX();
+    trip.y = position->getY();
+    trip.z = position->getZ();
+    trip.orientation = position->getO();
+    return trip;
 }
 
 uint32 DuelMinimumLevel()
@@ -994,7 +1006,7 @@ float BotXpRate() { return 1.0f; }
 void NoteBotSelfKill(Player*) {}
 void ApplyBotXpRate(Player*, uint32&) {}
 void NoteBotLevelChanged(Player*) {}
-bool IsAuctionHouseTrip(Player*) { return false; }
+AuctionHouseTrip ReadAuctionHouseTrip(Player*) { return {}; }
 uint32 DuelMinimumLevel() { return 10; }
 bool TryGetValidatedAreaLevel(uint32, int32&) { return false; }
 bool AvoidHostileTowns() { return true; }

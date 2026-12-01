@@ -2,7 +2,7 @@
 id: developers-adr-0008
 title: "ADR 0008: The living auction house ships on; the offline seller keeps the owner's defaults"
 category: developers
-summary: "Free bots use the auction house on a fresh server, including a lift onto a nearby auctioneer, while the standalone seller stays on with a few hundred listings per house instead of TortoiseBots' off/3000."
+summary: "Free bots use the auction house on a fresh server, including a lift onto the house they are already heading for or a nearby one, while the standalone seller stays on with a few hundred listings per house instead of TortoiseBots' off/3000."
 tags: [adr, auction-house, economy, defaults]
 relates_to:
   - developers-adr-index
@@ -26,8 +26,9 @@ Two defaults therefore disagreed with the behaviour reference, and only one of t
 
 - The living market ships on: `TortoiseBots.World.Auction = 1`, with `AiPlayerbot.AhMarketEnabled` and
   `AiPlayerbot.AhMarketBuyer` already shipping on. Each switch still turns its side off.
-- The organic seller lift ships with it: a free bot already on an auction-house trip, or within 300 yards of a
-  same-map faction auctioneer, is moved onto the nearest one and keeps a trading lease (two seller passes plus a
+- The organic seller lift ships with it: a free bot already on an auction-house trip is moved onto the auctioneer
+  it is heading for, wherever that house stands on its map; a bot within 300 yards of a same-map faction
+  auctioneer is moved onto the nearest one. The lifted bot keeps a trading lease (two seller passes plus a
   minute, clamped to three to ten minutes) until it posts. A bot farther out still walks to a house within 500
   yards, as TBF did before.
 - The standalone seller keeps the owner's defaults: on, and about 300 listings per house on ForeverCore. This is
@@ -39,8 +40,8 @@ Two defaults therefore disagreed with the behaviour reference, and only one of t
   the seller was ported, and a fresh server should not depend on the organic pool alone for a stocked house.
 - Ship only the organic market on and leave the lift out: rejected. The lift is what makes a bot heading to a
   house actually post instead of walking away from its other errand, and the ticket calls for it.
-- Lift every candidate regardless of distance: rejected. A bot far from any house would be pulled across the map
-  and could not walk back to what it was doing; the same-map and 300-yard bounds keep the lift local.
+- Lift a bot that is not heading to a house, regardless of distance: rejected. Such a bot would be pulled across
+  the map and could not walk back to what it was doing; the same-map and 300-yard bounds keep that lift local.
 
 ## Consequences
 

@@ -1,9 +1,9 @@
 #pragma once
 
-// Automatic auction-house market sweep: a free bot with sellable loot is lifted onto a same-map faction auctioneer
-// it is already heading for or standing near, or walks to one, then posts with the priced seller action (`ah
-// vendor`). The sweep is paced by AiPlayerbot.AhMarketInterval and AiPlayerbot.AhMarketBatchSize and gated by
-// TortoiseBots.World.Auction. Implemented in TbHostAhMarket.cpp.
+// Automatic auction-house market sweep: a free bot with sellable loot is lifted onto the same-map faction auctioneer
+// its trip is heading for, or onto one within reach when it is standing near, or walks to one, then posts with the
+// priced seller action (`ah vendor`). The sweep is paced by AiPlayerbot.AhMarketInterval and
+// AiPlayerbot.AhMarketBatchSize and gated by TortoiseBots.World.Auction. Implemented in TbHostAhMarket.cpp.
 //
 // The header stays core-free so TbBotMgr.cpp can include it in the build without the engine slice.
 

@@ -123,7 +123,7 @@ void AppendItemsFromResult(Player const* bot, AuctionHouseObject* house,
 
 bool IsWorldAuctionEnabled()
 {
-    // On: the living auction house is part of a fresh server, as it is in the Turtle build; the key turns it off.
+    // On: a fresh server ships the living auction house; the key turns it off.
     return sConfigMgr->GetBoolDefault("TortoiseBots.World.Auction", true);
 }
 
