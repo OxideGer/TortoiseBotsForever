@@ -84,17 +84,20 @@ class BossMovementOwnerWiring(unittest.TestCase):
     def test_a_failed_step_behind_rests_the_front_claim(self):
         step = body(SLICE, "bool BossTacticsStepBehindAction::Execute(")
         park = 'GetValue<time_t>("manual time",kFrontStepFailedPark)'
-        self.assertIn(park + "->Set(time(nullptr)+kFrontStepRestSec);", step)
+        self.assertIn(park + "->Set(time(nullptr)+kEscapeRestSec);", step)
         self.assertLess(step.rindex('Note(bot,"behind",boss);return true;'), step.index(park))
         claims = body(SLICE, "BossMoverClaims ReadBossMoverClaims(")
-        self.assertIn("FrontClaims(FindBossFrontDanger(ai,bot,fight)!=nullptr,", claims)
+        self.assertIn("EscapeClaims(FindBossFrontDanger(ai,bot,fight)!=nullptr,", claims)
+        self.assertIn("EscapeClaims(FindBossCastDanger(ai,bot,fight).caster!=nullptr,", claims)
+        self.assertIn('GetValue<time_t>("manual time",kAvoidCastFailedPark)->Get()>time(nullptr)', claims)
         self.assertIn(park + "->Get()>time(nullptr)", claims)
 
     def test_a_refused_kill_pick_does_not_claim(self):
         pick = body(SLICE, "bool KillPickOutOfSeatReach(")
         self.assertIn("CollectDamagingDynObjHazards(ai,bot,rings,true);", pick)
-        self.assertIn("InsideAoeHazard(ring,target->GetPositionX(),target->GetPositionY(),target->GetPositionZ())", pick)
-        self.assertIn("pick && pick==target && !refused", pick)
+        self.assertIn("InsideAoeHazard(ring,unit->GetPositionX(),unit->GetPositionY(),unit->GetPositionZ())", pick)
+        self.assertIn("bool const targetListed=target && KillFirstListed(fight,target) && !refused(target);", pick)
+        self.assertIn("bool const pickPending=pick && pick!=target && !refused(pick);", pick)
 
     def test_the_gather_claim_survives_arrival(self):
         seek = body(SLICE, "SeekTask FindBossSeekRead(")
@@ -104,9 +107,10 @@ class BossMovementOwnerWiring(unittest.TestCase):
 
     def test_kill_pick_reach_is_measured_from_the_seat(self):
         pick = body(SLICE, "bool KillPickOutOfSeatReach(")
-        self.assertIn("std::hypot(seat.x-target->GetPositionX(),seat.y-target->GetPositionY())", pick)
+        self.assertIn("std::hypot(seat.x-unit->GetPositionX(),seat.y-unit->GetPositionY())", pick)
         self.assertIn("FindBossKillFirst(ai,bot,fight)", pick)
-        self.assertIn("KillPickReachClaims(seat.valid,pick && pick==target && !refused,seatToTarget,reach)", pick)
+        self.assertIn("KillPickReachClaims(seat.valid,targetListed,targetListed?seatTo(target):0.0f,reach) ||", pick)
+        self.assertIn("KillPickReachClaims(seat.valid,pickPending,pickPending?seatTo(pick):0.0f,reach)", pick)
         self.assertNotIn("bot->GetDistance", pick)  # never from where the bot stands
         self.assertNotIn("bot->GetExactDist", pick)
 
@@ -162,7 +166,7 @@ class BossMovementOwnerWiring(unittest.TestCase):
         self.assertLess(execute.index("BossOwnerHoldsCasterReach(ai, bot, GetTarget())"), execute.index("ReachTargetAction::Execute(event)"))
         hold = body(SLICE, "bool BossOwnerHoldsCasterReach(")
         self.assertIn("if (!ai || !bot || !OwnershipOn()) return false;", hold)  # keys off: the reach as before
-        self.assertIn("FindBossKillFirst(ai,bot,ScanBossTactics(ai,bot))==target", hold)
+        self.assertIn("FindBossKillFirst(ai,bot,fight)==target || KillFirstListed(fight,target)", hold)
         self.assertIn("return CasterReachHeld(owner,targetIsKillPick);", hold)
         self.assertIn("bool BossOwnerHoldsCasterReach(PlayerbotAI* ai, Player* bot, Unit* target);", STAND_H)
 
@@ -177,6 +181,13 @@ class BossMovementOwnerWiring(unittest.TestCase):
         self.assertIn("if (!ai || !bot || !OwnershipOn()) return false;", hold)
         self.assertIn("target==duty.holder || (duty.unit && target==duty.unit)", hold)
         self.assertIn("return HealReachHeld(owner,targetIsDutyFocus);", hold)
+
+    def test_a_refused_avoid_cast_rests_its_claim(self):
+        avoid = body(SLICE, "bool BossTacticsAvoidCastAction::Execute(")
+        park = 'GetValue<time_t>("manual time",kAvoidCastFailedPark)->Set(time(nullptr)+kEscapeRestSec);'
+        self.assertIn("if (move.Busy()) return false;", avoid)
+        self.assertIn(park, avoid)
+        self.assertLess(avoid.index("if (move.Busy()) return false;"), avoid.index(park))
 
     def test_a_busy_step_behind_is_not_a_refused_flank(self):
         # #727 review: a cast or a running spline made both flanks "fail" and parked the frontal claim.

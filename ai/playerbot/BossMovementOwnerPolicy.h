@@ -75,8 +75,8 @@ namespace ai
         return tankPost || tankPostHealers || seekAura || bossSpread || auraTactics;
     }
 
-    // Kill-pick reach: the bot has a seat, its current target is the fight's kill_first pick, and the pick is out of the
-    // bot's reach measured from the seat. Read from the seat, not from where the bot stands: the walk to the pick does
+    // Kill-pick reach: the bot has a seat, and its kill_first target (the pick, the one a re-rank just left behind, or the
+    // pending pick) is out of the bot's reach measured from the seat. Read from the seat, not from where the bot stands: the walk to the pick does
     // not end the claim, so the seat cannot pull the bot back mid-kill (the #537 round-12 stand<->reach ping-pong). A
     // pick in reach of the seat leaves the bot on its seat to cast from there.
     inline bool KillPickReachClaims(bool seatValid, bool targetIsKillPick, float seatToTargetYd, float reachYd)
@@ -102,12 +102,13 @@ namespace ai
         return !botIsTank && mainTankUsable;
     }
 
-    // A frontal danger claims the bot unless its step behind just failed both flanks (a wall, a ledge): the claim rests
-    // kFrontStepRestSec so the seat or the reach, held below it, can move the bot out instead.
-    constexpr int kFrontStepRestSec = 3;
-    inline bool FrontClaims(bool inFront, bool stepRecentlyFailed)
+    // A frontal or cast danger claims the bot unless its own escape just found no route (step behind refused both flanks,
+    // the avoid-cast radial was refused: a wall, a ledge; a cast or a running spline is not a refusal): the claim rests
+    // kEscapeRestSec so the seat or the reach, held below it, can move the bot out instead.
+    constexpr int kEscapeRestSec = 3;
+    inline bool EscapeClaims(bool inDanger, bool escapeRecentlyRefused)
     {
-        return inFront && !stepRecentlyFailed;
+        return inDanger && !escapeRecentlyRefused;
     }
 
     // The caster reach (ReachSpellAction) with the rule on, asked before it moves or stops a spline at all (#727 review:

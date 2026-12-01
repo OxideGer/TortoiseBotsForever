@@ -165,13 +165,13 @@ void FleeClaimsOnlyWhereItCanAct()
 // Review 2 of 61f636e13: a frontal claim the step behind cannot resolve (both flanks refused) rests, so the seat runs.
 void AFailedStepBehindReleasesTheSeat()
 {
-    CHECK(FrontClaims(true, false));
-    CHECK(!FrontClaims(true, true));    // both flanks refused just now: rest
-    CHECK(!FrontClaims(false, false));
-    CHECK(kFrontStepRestSec > 0 && kFrontStepRestSec <= 5);
+    CHECK(EscapeClaims(true, false));
+    CHECK(!EscapeClaims(true, true));    // both flanks refused just now: rest
+    CHECK(!EscapeClaims(false, false));
+    CHECK(kEscapeRestSec > 0 && kEscapeRestSec <= 5);
     BossMoverClaims c;
     c.stand = true;
-    c.survival = FrontClaims(true, true);
+    c.survival = EscapeClaims(true, true);
     CHECK(BossMovementOwner(c) == BossMover::Stand);   // the seat walks the bot out of the cone
     CHECK(!BossMoverYields(BossMovementOwner(c), BossMover::Stand));
 }
@@ -251,10 +251,43 @@ void AMemoNeverOutlivesItsUpdate()
     CHECK(memo.Get(&aiA, &botA, 41, [&] { return &second; }) == &first);   // same update: reused
     CHECK(memo.Get(&aiA, &botA, 42, [&] { return &second; }) == &second);  // next update: read again
 }
+// Review after merging #674: the pick can re-rank (healer victim, distance) while the old kill-first target lives.
+// Either the target walked to or the pending pick out of seat reach keeps the claim, so the seat never takes the
+// bot back in between; the reach may walk to either, nowhere else.
+void AKillPickReRankKeepsTheClaim()
+{
+    float const reach = 30.0f;
+    auto claim = [&](bool targetListed, float seatToTarget, bool pickPending, float seatToPick) {
+        return KillPickReachClaims(true, targetListed, seatToTarget, reach) ||
+            KillPickReachClaims(true, pickPending, seatToPick, reach);
+    };
+    CHECK(claim(true, 45.0f, false, 0.0f));    // walking to the pick
+    CHECK(claim(true, 45.0f, true, 50.0f));    // re-rank: old target still listed, new pick pending: still claimed
+    CHECK(claim(false, 0.0f, true, 50.0f));    // old target died, the new pick out of seat reach: still claimed
+    CHECK(claim(true, 20.0f, true, 50.0f));    // old target in seat reach, the pending pick is not: claimed
+    CHECK(!claim(true, 20.0f, true, 25.0f));   // both in reach of the seat: the seat owns, cast from there
+    CHECK(!claim(false, 0.0f, false, 0.0f));   // nothing listed: the seat owns
+    // The reach under the kill-pick owner: toward the pick or the listed target only.
+    CHECK(!CasterReachHeld(BossMover::KillPickReach, true));
+    CHECK(CasterReachHeld(BossMover::KillPickReach, false));
+}
+
+// Review after merging #674: an avoid-cast with no route rests its claim like the step behind does.
+void ARefusedAvoidCastReleasesTheSeat()
+{
+    CHECK(EscapeClaims(true, false));
+    CHECK(!EscapeClaims(true, true));
+    BossMoverClaims c;
+    c.stand = true;
+    c.survival = EscapeClaims(true, true);
+    CHECK(BossMovementOwner(c) == BossMover::Stand);
+}
 } // namespace
 
 int main()
 {
+    AKillPickReRankKeepsTheClaim();
+    ARefusedAvoidCastReleasesTheSeat();
     TheHealReachAsksTheOwnerFirst();
     AMemoNeverOutlivesItsUpdate();
     TheCasterReachAsksTheOwnerFirst();

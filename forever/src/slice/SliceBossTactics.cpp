@@ -1339,6 +1339,7 @@ bool BossTacticsKillFirstAction::Execute(Event&)
 namespace
 {
 char const* const kFrontStepFailedPark="boss front step failed";
+char const* const kAvoidCastFailedPark="boss avoid cast failed";
 }
 bool BossTacticsStepBehindAction::isPossible() { return Ready(ai,bot) && ai->CanMove(); }
 bool BossTacticsStepBehindAction::Execute(Event&)
@@ -1356,8 +1357,8 @@ bool BossTacticsStepBehindAction::Execute(Event&)
         { Note(bot,"behind",boss);return true; }
     }
     // Both flanks refused: the frontal claim on the movement owner rests a few seconds, so a seat (or the reach) can
-    // move the bot out instead of the owner holding it in the cone (BossMovementOwnerPolicy.h FrontClaims).
-    ai->GetAiObjectContext()->GetValue<time_t>("manual time",kFrontStepFailedPark)->Set(time(nullptr)+kFrontStepRestSec);
+    // move the bot out instead of the owner holding it in the cone (BossMovementOwnerPolicy.h EscapeClaims).
+    ai->GetAiObjectContext()->GetValue<time_t>("manual time",kFrontStepFailedPark)->Set(time(nullptr)+kEscapeRestSec);
     return false;
 }
 bool BossTacticsAvoidCastAction::isUseful() { return FindBossCastDanger(ai,bot,ScanBossTactics(ai,bot)).caster!=nullptr; }
@@ -1368,7 +1369,15 @@ bool BossTacticsAvoidCastAction::Execute(Event&)
     if (!danger.caster) return false;
     float angle=std::atan2(bot->GetPositionY()-danger.caster->GetPositionY(),bot->GetPositionX()-danger.caster->GetPositionX());
     CheckedMove move(ai);
-    if (!move.Run(danger.caster->GetPositionX()+(danger.radius+3)*std::cos(angle),danger.caster->GetPositionY()+(danger.radius+3)*std::sin(angle),bot->GetPositionZ())) return false;
+    // A cast or a running spline is "not now", not a refused route: the claim stays and the next update retries.
+    if (move.Busy()) return false;
+    if (!move.Run(danger.caster->GetPositionX()+(danger.radius+3)*std::cos(angle),danger.caster->GetPositionY()+(danger.radius+3)*std::sin(angle),bot->GetPositionZ()))
+    {
+        // The one radial route is refused (a wall, a ledge): the cast-danger claim rests, so the seat or the reach,
+        // held below it, can take the bot out instead (BossMovementOwnerPolicy.h EscapeClaims).
+        ai->GetAiObjectContext()->GetValue<time_t>("manual time",kAvoidCastFailedPark)->Set(time(nullptr)+kEscapeRestSec);
+        return false;
+    }
     Note(bot,"avoid-cast",danger.caster);return true;
 }
 bool BossTacticsStandAction::isPossible() { return Ready(ai,bot) && ai->CanMove(); }
@@ -2350,25 +2359,42 @@ bool OwnershipOn()
         sPlayerbotAIConfig.dungeonRunAuraTactics);
 }
 
+// Whether `unit` is a live kill_first subject of this fight (any row's priority): the target a re-rank left behind
+// still counts until the kill-first action switches it (#727 review after #674's distance/healer re-rank).
+bool KillFirstListed(BossTacticsFight const& fight,Unit* unit)
+{
+    if (!unit || !unit->IsAlive() || unit->HasBreakableByDamageCrowdControlAura()) return false;
+    for (auto* row:fight.rows)
+        if (row->kind==BossTacticKind::KillFirst && TacticSubjectEntry(*row)==unit->GetEntry()) return true;
+    return false;
+}
+
 bool KillPickOutOfSeatReach(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight,BossStandTarget const& seat)
 {
     if (!seat.valid) return false;
     Unit* target=CurrentTarget(ai);
-    if (!target || !target->IsAlive()) return false;
     Unit* pick=FindBossKillFirst(ai,bot,fight);
     // The reach refuses a walk while the bot or its target stands in a hostile ground ring (ReachTargetAction::isUseful);
     // a claim it cannot act on would only hold the bot off its seat, so it rests until the ring is gone.
     std::vector<AoeHazardCircle> rings;
     CollectDamagingDynObjHazards(ai,bot,rings,true);
-    bool refused=false;
-    for (AoeHazardCircle const& ring:rings)
-        if (InsideAoeHazard(ring,bot->GetPositionX(),bot->GetPositionY(),bot->GetPositionZ()) ||
-            InsideAoeHazard(ring,target->GetPositionX(),target->GetPositionY(),target->GetPositionZ()))
-            refused=true;
+    auto refused=[&](Unit* unit){
+        for (AoeHazardCircle const& ring:rings)
+            if (InsideAoeHazard(ring,bot->GetPositionX(),bot->GetPositionY(),bot->GetPositionZ()) ||
+                InsideAoeHazard(ring,unit->GetPositionX(),unit->GetPositionY(),unit->GetPositionZ()))
+                return true;
+        return false;
+    };
     float const reach=ai->IsRanged(bot)?ai->GetRange("spell"):bot->GetCombatReach()+5.0f;
-    float const seatToTarget=std::max(0.0f,std::hypot(seat.x-target->GetPositionX(),seat.y-target->GetPositionY())-
-        target->GetCombatReach());
-    return KillPickReachClaims(seat.valid,pick && pick==target && !refused,seatToTarget,reach);
+    auto seatTo=[&](Unit* unit){
+        return std::max(0.0f,std::hypot(seat.x-unit->GetPositionX(),seat.y-unit->GetPositionY())-unit->GetCombatReach());
+    };
+    // The kill-first target being walked to (the pick, or the one a re-rank just left behind), and the pending pick:
+    // either out of reach from the seat keeps the claim, so the handoff between them never hands the bot to the seat.
+    bool const targetListed=target && KillFirstListed(fight,target) && !refused(target);
+    bool const pickPending=pick && pick!=target && !refused(pick);
+    return KillPickReachClaims(seat.valid,targetListed,targetListed?seatTo(target):0.0f,reach) ||
+        KillPickReachClaims(seat.valid,pickPending,pickPending?seatTo(pick):0.0f,reach);
 }
 
 // The flee trigger's own refusals, without its distance test (a carrier that ran clear keeps the claim).
@@ -2390,8 +2416,9 @@ BossMoverClaims ReadBossMoverClaims(PlayerbotAI* ai,Player* bot)
     BossMoverClaims c;
     BossTacticsFight const fight=ScanBossTactics(ai,bot);
     c.survival=FreezeAuraOnBot(ai,bot,fight)!=0 || FleeRowClaims(ai,bot,fight) ||
-        FindBossCastDanger(ai,bot,fight).caster!=nullptr ||
-        FrontClaims(FindBossFrontDanger(ai,bot,fight)!=nullptr,
+        EscapeClaims(FindBossCastDanger(ai,bot,fight).caster!=nullptr,
+            ai->GetAiObjectContext()->GetValue<time_t>("manual time",kAvoidCastFailedPark)->Get()>time(nullptr)) ||
+        EscapeClaims(FindBossFrontDanger(ai,bot,fight)!=nullptr,
             ai->GetAiObjectContext()->GetValue<time_t>("manual time",kFrontStepFailedPark)->Get()>time(nullptr));
     if (c.survival) return c;
     c.tankPost=FindBossTankPost(ai,bot,fight).valid;
@@ -2428,7 +2455,11 @@ bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
     if (owner==BossMover::None) return false;
     bool targetIsKillPick=false;
     if (owner==BossMover::KillPickReach && target)
-        targetIsKillPick=FindBossKillFirst(ai,bot,ScanBossTactics(ai,bot))==target;
+    {
+        // The walk may go to the pending pick or to the kill-first target a re-rank left behind, nowhere else.
+        BossTacticsFight const fight=ScanBossTactics(ai,bot);
+        targetIsKillPick=FindBossKillFirst(ai,bot,fight)==target || KillFirstListed(fight,target);
+    }
     return CasterReachHeld(owner,targetIsKillPick);
 }
 
