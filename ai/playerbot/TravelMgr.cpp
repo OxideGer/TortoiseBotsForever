@@ -2755,17 +2755,9 @@ void TravelMgr::LoadFishLocations()
 
     if (!result || !result->GetRowCount())
     {
-        if (!sPlayerbotAIConfig.generateFishLocations)
-        {
-            sLog.outString("No persisted fish locations; apply the named-location migration "
-                           "(forever/sql/world/2026_11_30_00_tortoisebots_named_locations.sql); using direct fishing fallback.");
-            return;
-        }
-
-        sTravelNodeMap.setHasToGen();
-        GetFishLocations();
-        sTravelNodeMap.setHasToGen(false);
-        SaveFishLocations();
+        sLog.outError("No persisted fish locations; apply "
+                      "forever/sql/world/2026_11_30_00_tortoisebots_named_locations.sql. Pool bots fall back to "
+                      "fishing where they stand.");
         return;
     }
 
@@ -2809,46 +2801,6 @@ void TravelMgr::LoadFishLocations()
         sLog.outError("TortoiseBots: none of the %u named-location fish rows maps to a fishing zone on this core's "
                       "area table; pool bots have no fishing destination.", count);
     sLog.outString();
-}
-
-void TravelMgr::GetFishLocations()
-{
-    sLog.outError("TortoiseBots: fish-location generation is unavailable with the pinned core PathInfo area query; use persisted locations or direct fishing.");
-}
-
-void TravelMgr::GetFishLocations(uint32 mapId)
-{
-    (void)mapId;
-    sLog.outError("TortoiseBots: fish-location generation is unavailable with the pinned core PathInfo area query; use persisted locations or direct fishing.");
-}
-
-void TravelMgr::SaveFishLocations()
-{
-    sLog.outString("Saving Fish locations.");
-
-    //Save fishpoints sorted by mapId, areaFlag, X, Y.
-    fishPoints.sort([](AsyncGuidPosition i, AsyncGuidPosition j) {
-        if (i.WorldPosition::GetMapId() != j.WorldPosition::GetMapId()) return i.WorldPosition::GetMapId() > j.WorldPosition::GetMapId();
-        if (i.GetAreaFlag() != j.GetAreaFlag()) return i.GetAreaFlag() > j.GetAreaFlag();
-        if (i.getX() != j.getX()) return i.getX() > j.getX();
-        return i.getY() > j.getY(); });
-
-    BarGoLink bar(fishPoints.size());
-
-    uint32 count = 0;
-
-    for (auto& fishPoint : fishPoints)
-    {
-        std::string name = "FISH_LOCATION_" + std::to_string(fishPoint.WorldPosition::GetMapId()) + "_" + std::to_string(fishPoint.GetAreaFlag()) + "_" + std::to_string(count);
-        std::string description = std::to_string(fishPoint.GetAreaFlag());
-        name.erase(remove(name.begin(), name.end(), '\''), name.end());
-
-        WorldDatabase.PExecute("INSERT INTO `ai_playerbot_named_location` (`name`, `map_id`, `position_x`, `position_y`, `position_z`, `orientation`, `description`) VALUES ('%s', '%d', '%f', '%f', '%f', '%f', '%s')"
-            , name.c_str(), fishPoint.WorldPosition::GetMapId(), fishPoint.getX(), fishPoint.getY(), fishPoint.getZ(), fishPoint.getO(), description.c_str());
-
-        bar.step();
-        count++;
-    }
 }
 
 WorldPosition* TravelMgr::GetFishSpot(WorldPosition start, bool onlyNearestGrid)

@@ -16,13 +16,14 @@
 --   The AV_* points are the named locations the Alterac Valley tactics look up.
 --   Without this file both lookups find nothing.
 --
--- Idempotency: CREATE TABLE IF NOT EXISTS, then each set is deleted and inserted
---   again, so a rerun ends in the same state. The fish DELETE matches the loader's
---   own 'FISH_LOCATION%' filter, so dungeon or sentinel rows an earlier manual
---   import left behind are removed too. The AV DELETE removes only AV_* names
---   (the underscore is escaped). The INSERTs are plain, not IGNORE: a conflicting
---   name fails the migration loudly instead of skipping rows. The core runs each
---   migration file in one transaction, so this file has no START TRANSACTION.
+-- Idempotency: CREATE TABLE IF NOT EXISTS (outside the transaction, because DDL
+--   commits implicitly), then one transaction deletes and inserts each set, so a
+--   rerun ends in the same state and a failed run leaves the old rows in place.
+--   The fish DELETE matches the loader's own 'FISH_LOCATION%' filter, so dungeon
+--   or sentinel rows an earlier manual import left behind are removed too. The AV
+--   DELETE removes only AV_* names (the underscore is escaped). The INSERTs are
+--   plain, not IGNORE: a conflicting name fails the migration loudly instead of
+--   skipping rows.
 
 CREATE TABLE IF NOT EXISTS `ai_playerbot_named_location` (
   `name` varchar(128) NOT NULL,
@@ -34,6 +35,8 @@ CREATE TABLE IF NOT EXISTS `ai_playerbot_named_location` (
   `description` varchar(255) NOT NULL DEFAULT '',
   PRIMARY KEY (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+START TRANSACTION;
 
 DELETE FROM `ai_playerbot_named_location` WHERE `name` LIKE 'FISH_LOCATION%';
 
@@ -52904,3 +52907,4 @@ INSERT INTO `ai_playerbot_named_location` (`name`, `map_id`, `position_x`, `posi
 ('AV_STORMPIKE_GRAVEYARD', 30, 669.00726318359375000000, -294.07827758789062500000, 30.29091072082519531000, 2.77507352828979492100, 'AV - Stormpike Graveyard'),
 ('AV_TOWERPOINT', 30, -768.08728027343750000000, -362.66607666015625000000, 90.89485931396484375000, 1.11701071262359619100, 'AV - Towerpoint'),
 ('AV_WEST_FROSTWOLF_TOWER', 30, -1297.71545410156250000000, -266.74148559570312500000, 114.15122222900390620000, -2.96705961227416992000, 'AV - West Frostwolf Tower');
+COMMIT;

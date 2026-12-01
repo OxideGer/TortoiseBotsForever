@@ -7,9 +7,11 @@ pool bot that decides to fish walks to a stored spot. The same table carries the
 Checks:
   * forever/sql/world/2026_11_30_00_tortoisebots_named_locations.sql is what its generator produces (--check);
   * it creates a `ai_playerbot_named_location` aware of a server that already has TB's table, deletes each set
-    before inserting it, holds 52,766 FISH_LOCATION rows on maps 0 and 1 only, 17 AV_* rows on map 30, every fish
-    description an area flag, no duplicate names, and ends with one statement and a newline;
-  * the loader query is the one this file answers (`ai_playerbot_named_location` filtered by FISH_LOCATION);
+    before inserting it inside one transaction, holds 52,766 FISH_LOCATION rows on maps 0 and 1 only, 17 AV_*
+    rows on map 30, every fish description an area flag, no duplicate names, and ends with one statement and a
+    newline;
+  * the loader query is the one this file answers (`ai_playerbot_named_location` filtered by FISH_LOCATION) and
+    turns the rows into a `GatherFishing` travel destination;
   * the install page and the SQL catalogue name the migration;
   * the generator refuses drift: a missing row, a fish row off the overworld maps, a non-numeric area flag, an AV
     row off map 30, or a donor body with a DDL statement (which would break the replace-only idempotency).
@@ -55,6 +57,14 @@ class ShippedFile(unittest.TestCase):
         self.assertIn("DEFAULT CHARSET=utf8mb4", self.text[create:self.text.index(";", create)])
         self.assertNotIn("DROP ", self.text)
 
+    def test_replace_runs_in_one_transaction(self):
+        # The core applies update files statement by statement, not in a transaction.
+        self.assertEqual(self.text.count("START TRANSACTION;"), 1)
+        self.assertTrue(self.text.rstrip().endswith("COMMIT;"))
+        self.assertLess(self.text.index("CREATE TABLE IF NOT EXISTS"), self.text.index("START TRANSACTION;"))
+        self.assertLess(self.text.index("START TRANSACTION;"), self.text.index(gen.FISH_DELETE))
+        self.assertGreater(self.text.index("COMMIT;"), self.text.index(gen.AV_DELETE))
+
     def test_fishing_rows(self):
         body = self.text[self.text.index(gen.FISH_DELETE):self.text.index(gen.AV_DELETE)]
         rows = gen.rows(body, SQL)
@@ -82,6 +92,12 @@ class ShippedFile(unittest.TestCase):
         source = read(TRAVEL_MGR)
         self.assertRegex(source, r"SELECT[^;]*`name`[^;]*`description`[^;]*FROM `ai_playerbot_named_location`"
                                  r"[^;]*LIKE 'FISH_LOCATION%'")
+
+    def test_loader_builds_a_fishing_destination(self):
+        source = read(TRAVEL_MGR)
+        self.assertIn("AddDestination<GatherTravelDestination>(zone, TravelDestinationPurpose::GatherFishing)", source)
+        self.assertIn("dest->AddPoint(point);", source)
+        self.assertIn("fishSpotsByZone[zone].emplace_back(", source)
 
     def test_install_page_and_catalogue_name_the_migration(self):
         name = SQL.name

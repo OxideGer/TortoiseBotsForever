@@ -36,6 +36,8 @@ AV_DELETE = "DELETE FROM `ai_playerbot_named_location` WHERE `name` LIKE 'AV\\_%
 
 ROW = re.compile(r"^\('([^']*)', (\d+), (-?[\d.]+), (-?[\d.]+), (-?[\d.]+), (-?[\d.]+), '([^']*)'\)[,;]$", re.M)
 
+COLUMNS = ("name", "map_id", "position_x", "position_y", "position_z", "orientation", "description")
+
 HEADER = """\
 -- Named locations: the travel/fishing spots pool bots use, and the Alterac Valley points.
 -- Source: T-imothy/tortoise-wow, branch mantech-turtle at 0fb4d7c,
@@ -55,13 +57,14 @@ HEADER = """\
 --   The AV_* points are the named locations the Alterac Valley tactics look up.
 --   Without this file both lookups find nothing.
 --
--- Idempotency: CREATE TABLE IF NOT EXISTS, then each set is deleted and inserted
---   again, so a rerun ends in the same state. The fish DELETE matches the loader's
---   own 'FISH_LOCATION%' filter, so dungeon or sentinel rows an earlier manual
---   import left behind are removed too. The AV DELETE removes only AV_* names
---   (the underscore is escaped). The INSERTs are plain, not IGNORE: a conflicting
---   name fails the migration loudly instead of skipping rows. The core runs each
---   migration file in one transaction, so this file has no START TRANSACTION.
+-- Idempotency: CREATE TABLE IF NOT EXISTS (outside the transaction, because DDL
+--   commits implicitly), then one transaction deletes and inserts each set, so a
+--   rerun ends in the same state and a failed run leaves the old rows in place.
+--   The fish DELETE matches the loader's own 'FISH_LOCATION%' filter, so dungeon
+--   or sentinel rows an earlier manual import left behind are removed too. The AV
+--   DELETE removes only AV_* names (the underscore is escaped). The INSERTs are
+--   plain, not IGNORE: a conflicting name fails the migration loudly instead of
+--   skipping rows.
 
 """
 
@@ -140,12 +143,25 @@ def check_av(body):
     return found
 
 
+def check_schema():
+    """The donor schema must name the seven columns this module's CREATE and loader use."""
+    text = read(SCHEMA)
+    at = text.find("CREATE TABLE IF NOT EXISTS `ai_playerbot_named_location`")
+    if at < 0:
+        raise SystemExit("%s: no ai_playerbot_named_location CREATE" % SCHEMA)
+    block = text[at:text.index(";", at)]
+    missing = [column for column in COLUMNS if ("`%s`" % column) not in block]
+    if missing:
+        raise SystemExit("%s: ai_playerbot_named_location lacks %s" % (SCHEMA, ", ".join(missing)))
+
+
 def render():
+    check_schema()
     fish = donor_body(FISH, FISH_DELETE)
     av = donor_body(AV, AV_DELETE)
     check_fish(fish)
     check_av(av)
-    return HEADER + CREATE + "\n" + fish + "\n" + av
+    return HEADER + CREATE + "\nSTART TRANSACTION;\n\n" + fish + "\n" + av + "COMMIT;\n"
 
 
 def main():
