@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wiring pins for the `wander` strategy and its two radius keys (TBF #570).
+"""Wiring pins for the `wander` strategy and its two radius keys.
 
 The wander strategy is only as good as its registry: a key dropped from the generated slice context is refused by
 `.bot strategy +wander`, and a trigger that stops reading `wandermin`/`wandermax` makes both config keys tune nothing.
@@ -10,7 +10,7 @@ The pins:
   * the movement context stays a sibling group holding both `follow` and `wander`, so adding one drops the other;
   * WanderStrategy.cpp keeps the three rows on the existing actions;
   * the triggers read `can free move` at both radii through the pure band policy;
-  * the radii map to AiPlayerbot.WanderMinDistance/WanderMaxDistance with TB's defaults and ship in the config;
+  * the radii map to AiPlayerbot.WanderMinDistance/WanderMaxDistance with the shipped defaults and ship in the config;
   * a battleground strips wander from a bot without a real player master.
 
 Run: python3 -m unittest forever/tools/test_wander_wiring.py

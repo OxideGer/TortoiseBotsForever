@@ -27,12 +27,13 @@ int main()
     CHECK(WanderBandFromFreeMove(false, false) == WanderBand::Far);
     std::cout << "  [PASS] within the near radius, between the radii, past the far radius\n";
 
-    // A band with the minimum above the maximum used to fire the far and near
-    // rows together; the outer radius wins so the bot is put back on its leash.
+    // A band with the minimum above the maximum must still put the bot back
+    // on its leash: the outer radius wins, so the far and near rows cannot
+    // both fire.
     CHECK(WanderBandFromFreeMove(true, false) == WanderBand::Far);
     std::cout << "  [PASS] an inverted band still follows back\n";
 
-    // Exactly one row fires per tick, whatever the two answers are.
+    // Exactly one band is reported per tick, whatever the two answers are.
     for (int near = 0; near < 2; ++near)
         for (int far = 0; far < 2; ++far)
         {
