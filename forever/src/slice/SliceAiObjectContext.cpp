@@ -24,6 +24,7 @@
 #include "playerbot/strategy/actions/BuyAction.h"
 #include "playerbot/strategy/actions/CancelChannelAction.h"
 #include "playerbot/strategy/actions/CastCustomSpellAction.h"
+#include "playerbot/strategy/actions/ChangeChatAction.h"
 #include "playerbot/strategy/actions/ChangeStrategyAction.h"
 #include "playerbot/strategy/actions/ChangeTalentsAction.h"
 #include "playerbot/strategy/actions/ChatShortcutActions.h"
@@ -44,9 +45,13 @@
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
 #include "playerbot/strategy/actions/GiveItemAction.h"
+#include "playerbot/strategy/actions/GiveLeaderAction.h"
+#include "playerbot/strategy/actions/GoAction.h"
+#include "playerbot/strategy/actions/GossipHelloAction.h"
 #include "playerbot/strategy/actions/GreetAction.h"
 #include "playerbot/strategy/actions/HelpAction.h"
 #include "playerbot/strategy/actions/ImbueAction.h"
+#include "playerbot/strategy/actions/InviteToGroupAction.h"
 #include "playerbot/strategy/actions/KeepItemAction.h"
 #include "playerbot/strategy/actions/LeaveGroupAction.h"
 #include "playerbot/strategy/actions/ListQuestsActions.h"
@@ -54,8 +59,10 @@
 #include "playerbot/strategy/actions/LogLevelAction.h"
 #include "playerbot/strategy/actions/LootAction.h"
 #include "playerbot/strategy/actions/LootRollAction.h"
+#include "playerbot/strategy/actions/LootStrategyAction.h"
 #include "playerbot/strategy/actions/MailAction.h"
 #include "playerbot/strategy/actions/MimicConsumableAction.h"
+#include "playerbot/strategy/actions/MoveStyleAction.h"
 #include "playerbot/strategy/actions/MoveToRpgTargetAction.h"
 #include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
 #include "playerbot/strategy/actions/MovementActions.h"
@@ -63,6 +70,8 @@
 #include "playerbot/strategy/actions/PoolGearTopUpAction.h"
 #include "playerbot/strategy/actions/PositionAction.h"
 #include "playerbot/strategy/actions/PullActions.h"
+#include "playerbot/strategy/actions/QueryItemUsageAction.h"
+#include "playerbot/strategy/actions/QueryQuestAction.h"
 #include "playerbot/strategy/actions/QuestRewardActions.h"
 #include "playerbot/strategy/actions/RaidConsumableAction.h"
 #include "playerbot/strategy/actions/RaidStrategyActions.h"
@@ -70,6 +79,7 @@
 #include "playerbot/strategy/actions/ReachTargetActions.h"
 #include "playerbot/strategy/actions/ReadyCheckAction.h"
 #include "playerbot/strategy/actions/ReleaseSpiritAction.h"
+#include "playerbot/strategy/actions/RemoveAuraAction.h"
 #include "playerbot/strategy/actions/RepairAllAction.h"
 #include "playerbot/strategy/actions/ResetAiAction.h"
 #include "playerbot/strategy/actions/ResistGearActions.h"
@@ -81,19 +91,24 @@
 #include "playerbot/strategy/actions/SayAction.h"
 #include "playerbot/strategy/actions/SellAction.h"
 #include "playerbot/strategy/actions/ServiceNearbyNpcAction.h"
+#include "playerbot/strategy/actions/SetHomeAction.h"
 #include "playerbot/strategy/actions/SetValueAction.h"
 #include "playerbot/strategy/actions/ShareQuestAction.h"
+#include "playerbot/strategy/actions/SkillAction.h"
+#include "playerbot/strategy/actions/SkipSpellsListAction.h"
 #include "playerbot/strategy/actions/SpreadDistanceAction.h"
 #include "playerbot/strategy/actions/StatsAction.h"
 #include "playerbot/strategy/actions/StayActions.h"
 #include "playerbot/strategy/actions/SuggestAction.h"
 #include "playerbot/strategy/actions/TalkToQuestGiverAction.h"
 #include "playerbot/strategy/actions/TameAction.h"
+#include "playerbot/strategy/actions/TaxiAction.h"
 #include "playerbot/strategy/actions/TellCastFailedAction.h"
 #include "playerbot/strategy/actions/TellItemCountAction.h"
 #include "playerbot/strategy/actions/TellLosAction.h"
 #include "playerbot/strategy/actions/TellReputationAction.h"
 #include "playerbot/strategy/actions/TellTargetAction.h"
+#include "playerbot/strategy/actions/TradeAction.h"
 #include "playerbot/strategy/actions/TrainerAction.h"
 #include "playerbot/strategy/actions/TravelAction.h"
 #include "playerbot/strategy/actions/UnequipAction.h"
@@ -188,8 +203,10 @@
 #include "playerbot/strategy/values/AvailableLootValue.h"
 #include "playerbot/strategy/values/BudgetValues.h"
 #include "playerbot/strategy/values/CcTargetValue.h"
+#include "playerbot/strategy/values/ChatValue.h"
 #include "playerbot/strategy/values/CollisionValue.h"
 #include "playerbot/strategy/values/CombatStartTimeValue.h"
+#include "playerbot/strategy/values/CraftValues.h"
 #include "playerbot/strategy/values/CurrentCcTargetValue.h"
 #include "playerbot/strategy/values/CurrentTargetValue.h"
 #include "playerbot/strategy/values/DeadValues.h"
@@ -221,6 +238,7 @@
 #include "playerbot/strategy/values/LastSpellCastTimeValue.h"
 #include "playerbot/strategy/values/LastSpellCastValue.h"
 #include "playerbot/strategy/values/LeastHpTargetValue.h"
+#include "playerbot/strategy/values/LineTargetValue.h"
 #include "playerbot/strategy/values/LogLevelValue.h"
 #include "playerbot/strategy/values/LootStrategyValue.h"
 #include "playerbot/strategy/values/LootValues.h"
@@ -420,7 +438,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (176 of its keys)
+    // the registry of ActionContext (179 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -602,10 +620,13 @@ namespace slice
             creators["world buff"] = [](PlayerbotAI* ai) { return new WorldBuffAction(ai); };
             creators["set return position"] = [](PlayerbotAI* ai) { return new SetReturnPositionAction(ai); };
             creators["return"] = [](PlayerbotAI* ai) { return new ReturnAction(ai); };
+            creators["ra"] = [](PlayerbotAI* ai) { return new RemoveAuraAction(ai); };
+            creators["pullback my target"] = [](PlayerbotAI* ai) { return new PullbackMyTargetAction(ai); };
+            creators["pull rti target"] = [](PlayerbotAI* ai) { return new PullRTITargetAction(ai); };
         }
     };
 
-    // the registry of ChatActionContext (76 of its keys)
+    // the registry of ChatActionContext (103 of its keys)
     class SliceChatActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -687,6 +708,33 @@ namespace slice
             creators["cast"] = [](PlayerbotAI* ai) { return new CastCustomSpellAction(ai); };
             creators["talents"] = [](PlayerbotAI* ai) { return new ChangeTalentsAction(ai); };
             creators["faction"] = [](PlayerbotAI* ai) { return new FactionAction(ai); };
+            creators["wait for attack time"] = [](PlayerbotAI* ai) { return new SetWaitForAttackTimeAction(ai); };
+            creators["grind chat shortcut"] = [](PlayerbotAI* ai) { return new GrindChatShortcutAction(ai); };
+            creators["runaway chat shortcut"] = [](PlayerbotAI* ai) { return new GoawayChatShortcutAction(ai); };
+            creators["move style"] = [](PlayerbotAI* ai) { return new MoveStyleAction(ai); };
+            creators["chat"] = [](PlayerbotAI* ai) { return new ChangeChatAction(ai); };
+            creators["ll"] = [](PlayerbotAI* ai) { return new LootStrategyAction(ai); };
+            creators["ss"] = [](PlayerbotAI* ai) { return new SkipSpellsListAction(ai); };
+            creators["trade"] = [](PlayerbotAI* ai) { return new TradeAction(ai); };
+            creators["query quest"] = [](PlayerbotAI* ai) { return new QueryQuestAction(ai); };
+            creators["query item usage"] = [](PlayerbotAI* ai) { return new QueryItemUsageAction(ai); };
+            creators["gossip hello"] = [](PlayerbotAI* ai) { return new GossipHelloAction(ai); };
+            creators["doquest"] = [](PlayerbotAI* ai) { return new FocusTravelTargetAction(ai); };
+            creators["skill"] = [](PlayerbotAI* ai) { return new SkillAction(ai); };
+            creators["home"] = [](PlayerbotAI* ai) { return new SetHomeAction(ai); };
+            creators["taxi"] = [](PlayerbotAI* ai) { return new TaxiAction(ai); };
+            creators["go"] = [](PlayerbotAI* ai) { return new GoAction(ai); };
+            creators["where"] = [](PlayerbotAI* ai) { return new GoAction(ai, "where"); };
+            creators["give leader"] = [](PlayerbotAI* ai) { return new GiveLeaderAction(ai); };
+            creators["focus heal targets"] = [](PlayerbotAI* ai) { return new SetFocusHealTargetsAction(ai); };
+            creators["buff targets"] = [](PlayerbotAI* ai) { return new SetBuffTargetsAction(ai); };
+            creators["boost targets"] = [](PlayerbotAI* ai) { return new SetBoostTargetsAction(ai); };
+            creators["revive targets"] = [](PlayerbotAI* ai) { return new SetReviveTargetsAction(ai); };
+            creators["join"] = [](PlayerbotAI* ai) { return new JoinGroupAction(ai); };
+            creators["invite"] = [](PlayerbotAI* ai) { return new InviteToGroupAction(ai); };
+            creators["save ai"] = [](PlayerbotAI* ai) { return new SaveAiAction(ai); };
+            creators["load ai"] = [](PlayerbotAI* ai) { return new LoadAiAction(ai); };
+            creators["list ai"] = [](PlayerbotAI* ai) { return new ListAiAction(ai); };
         }
     };
 
@@ -928,7 +976,7 @@ namespace slice
         }
     };
 
-    // the registry of ChatTriggerContext (79 of its keys)
+    // the registry of ChatTriggerContext (117 of its keys)
     class SliceChatTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -1013,6 +1061,44 @@ namespace slice
             creators["r"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "r"); };
             creators["cast"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "cast"); };
             creators["talents"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "talents"); };
+            creators["buff"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "buff"); };
+            creators["chat"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "chat"); };
+            creators["emote"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "emote"); };
+            creators["grind"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "grind"); };
+            creators["guard"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "guard"); };
+            creators["move style"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "move style"); };
+            creators["pull back"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "pull back"); };
+            creators["runaway"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "runaway"); };
+            creators["stance"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "stance"); };
+            creators["wait for attack time"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "wait for attack time"); };
+            creators["ll"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "ll"); };
+            creators["ss"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "ss"); };
+            creators["t"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "t"); };
+            creators["nt"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "nt"); };
+            creators["q"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "q"); };
+            creators["talk"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "talk"); };
+            creators["doquest"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "doquest"); };
+            creators["skill"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "skill"); };
+            creators["home"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "home"); };
+            creators["taxi"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "taxi"); };
+            creators["go"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "go"); };
+            creators["where"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "where"); };
+            creators["warning"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "warning"); };
+            creators["faction"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "faction"); };
+            creators["ra"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "ra"); };
+            creators["self res"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "self res"); };
+            creators["give leader"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "give leader"); };
+            creators["focus heal"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "focus heal"); };
+            creators["buff target"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "buff target"); };
+            creators["boost target"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "boost target"); };
+            creators["revive target"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "revive target"); };
+            creators["pullback"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "pullback"); };
+            creators["pull rti"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "pull rti"); };
+            creators["join"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "join"); };
+            creators["invite"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "invite"); };
+            creators["save ai"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "save ai"); };
+            creators["load ai"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "load ai"); };
+            creators["list ai"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "list ai"); };
         }
     };
 
@@ -1036,7 +1122,7 @@ namespace slice
         }
     };
 
-    // the registry of ValueContext (279 of its keys)
+    // the registry of ValueContext (283 of its keys)
     class SliceValueContext : public NamedObjectContext<UntypedValue>
     {
     public:
@@ -1320,12 +1406,16 @@ namespace slice
             creators["has enemy player targets"] = [](PlayerbotAI* ai) { return new HasEnemyPlayersValue(ai); };
             creators["enemy flag carrier"] = [](PlayerbotAI* ai) { return new FlagCarrierValue(ai, false, true); };
             creators["team flag carrier"] = [](PlayerbotAI* ai) { return new FlagCarrierValue(ai, true, true); };
+            creators["has reagents for"] = [](PlayerbotAI* ai) { return new HasReagentsForValue(ai); };
             creators["outfit list"] = [](PlayerbotAI* ai) { return new OutfitListValue(ai); };
+            creators["line target"] = [](PlayerbotAI* ai) { return new LineTargetValue(ai); };
+            creators["near leader"] = [](PlayerbotAI* ai) { return new IsNearLeaderValue(ai); };
+            creators["chat"] = [](PlayerbotAI* ai) { return new ChatValue(ai); };
         }
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 104, kActions = 268, kTriggers = 294, kValues = 279;
+    constexpr unsigned kStrategies = 104, kActions = 298, kTriggers = 332, kValues = 283;
 }
 }
 
