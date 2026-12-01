@@ -427,6 +427,10 @@ runtime/PassingBuffsService.cpp
 # skipped. The masters/pool split is GreetAction's own (RandomBotGreet gates pool bots).
 ai/playerbot/strategy/actions/GreetAction.cpp
 ai/playerbot/strategy/generic/EmoteStrategy.cpp
+# Bot feedback: the failed-buy and failed-equip lines the tell/inventory rows whisper (the rows live in
+# WorldPacketHandlerStrategy) and the opt-in `tell target` announcement strategy.
+ai/playerbot/strategy/actions/InventoryChangeFailureAction.cpp
+ai/playerbot/strategy/generic/TellTargetStrategy.cpp
 # Say rows (TBF #335): the four generic rows of the Turtle build, opt-in with TortoiseBots.Chat.Say. The action gets the
 # line from host/TbBotSay.cpp and the strategy is added by the slice factory only while that key is on. The hunter's two
 # ammo rows in HunterStrategy.cpp use the same action.
@@ -495,6 +499,13 @@ ai/playerbot/strategy/actions/CastCustomSpellAction.cpp
 # PlayerbotDbStore). The word's parser is header-only (forever/src/host/cmd/TbOutfitCommandPure.h), so it needs no line.
 ai/playerbot/strategy/actions/OutfitAction.cpp
 ai/playerbot/strategy/values/OutfitListValue.cpp
+# Town role-play steps: the rpg rows' `rpg spell`, `rpg craft` and `rpg gossip talk` were compiled but every key they
+# call was unregistered, so a free bot idled through them. The two cast actions live in CastCustomSpellAction.cpp; the
+# gossip step opens the NPC menu through the core's own hello handler (the bot has no client packet), and the craft
+# values (`craft spells`, `can craft spell`, `should craft spell`) are re-derived on ForeverCore's spell data.
+# Registered keys: RPG_TOWN_KEYS in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/actions/GossipHelloAction.cpp
+ai/playerbot/strategy/values/CraftValues.cpp
 # TBF #569 (the default follow spread): the `wander` movement strategy, added after
 # the W1 list so that list stays a prefix. Registered keys: WANDER_KEYS in
 # forever/tools/slice_gen_context.py; the factory picks the mode per bot
@@ -521,3 +532,20 @@ ai/playerbot/strategy/values/LineTargetValue.cpp
 ai/playerbot/strategy/generic/ReturnStrategy.cpp
 ai/playerbot/strategy/actions/FactionAction.cpp
 ai/playerbot/strategy/actions/MimicConsumableAction.cpp
+
+# The milestone gear table pass (AiPlayerbot.GearProgressionSystem.Enable), fired by the maintenance
+# equipment audit; appended after the W1 list so that list stays a prefix. Registered keys: GEAR_PROGRESSION_KEYS
+# in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/actions/UpdateGearAction.cpp
+
+# The free-bot social kit: the group and guild strategies a free pool bot runs again, and the rows they need.
+# The invite, guild-management and tabard rows are reduced to real-player invites, the guild invite behind the rank
+# right, and the tabard purchase/wear; the leave rules are the already-compiled LeaveFarAwayAction and LeaveGroupAction.
+# The staying rules are pure in ai/playerbot/policy/world/FreeSocialPolicy.h. Registered keys:
+# FREE_SOCIAL_KEYS in forever/tools/slice_gen_context.py.
+ai/playerbot/strategy/generic/GroupStrategy.cpp
+ai/playerbot/strategy/generic/GuildStrategy.cpp
+ai/playerbot/strategy/actions/InviteToGroupAction.cpp
+ai/playerbot/strategy/actions/GuildManagementActions.cpp
+ai/playerbot/strategy/actions/GuildCreateActions.cpp
+ai/playerbot/strategy/triggers/GuildTriggers.cpp
