@@ -1709,9 +1709,6 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     if (start == goal)
         return TravelNodeRoute();
 
-    // The node walk below cannot see the hearthstone and class-teleport edges (they are built per bot for this search),
-    // so reachability is decided by the A* itself; the no-edge case still returns after the edges are added.
-
     //Basic A* algoritm
     std::unordered_map<TravelNode*, TravelNodeStub> m_stubs;
 
@@ -1735,6 +1732,8 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     };
 
     std::vector<TravelNode*> portNodes;
+    // Where the per-bot teleport edges land: the only nodes outside `start` they can enter the static graph through.
+    std::vector<TravelNode*> teleportLandings;
 
     // Everything the edge costs need to know about the bot, resolved once for
     // the whole search instead of on every edge.
@@ -1812,6 +1811,7 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
                     std::push_heap(open.begin(), open.end(), openLess);
                     childNode->open = true;
                     portNodes.push_back(portNode);
+                    teleportLandings.push_back(homeNode);
                 }
             }
         }
@@ -1859,10 +1859,25 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             std::push_heap(open.begin(), open.end(), openLess);
             childNode->open = true;
             portNodes.push_back(portNode);
+            teleportLandings.push_back(landingNode);
         }
     }
 
-    if (open.size() == 0 && !start->hasRouteTo(goal))
+    // The node walk cannot see the per-bot teleport edges, so the goal counts as reachable when the static walk reaches
+    // it or when one of their landing nodes does. Settling that first keeps an unreachable goal from expanding the start
+    // continent's graph in the A* for nothing.
+    bool reachable = start->hasRouteTo(goal);
+    if (!reachable)
+    {
+        for (TravelNode* landing : teleportLandings)
+            if (landing == goal || landing->hasRouteTo(goal))
+            {
+                reachable = true;
+                break;
+            }
+    }
+
+    if (!reachable)
     {
         sLog.outDetail("TortoiseBots: Travel route unreachable from '%s' to '%s': no connected route",
             start->getName().c_str(), goal->getName().c_str());

@@ -6,9 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-// Which links of the travel node graph count as a route (W4 review fixes, decisions 1 and 2 of the W4 A1+A2 round;
-// W5T made flight and transport legs routes, and the parity round restored the hearthstone/class-teleport edges and
-// spellcaster portals).
+// Which links of the travel node graph count as a route.
 //
 // The graph loads every link the node store holds (walk, area trigger, transport, flight path, teleport spell, static
 // portal), and the A* (TravelNodePath::getCost) may take all of them. A link the A* refuses is not a route, and nothing
@@ -18,8 +16,8 @@
 //    "finite" because of a link nobody can take (the bot would re-pick that destination on every pick).
 // A flight link is usable only for a bot that knows both ends and can pay the fare, an area trigger only when its record,
 // map, conditions and tram rule pass for the bot, a teleport spell only when the bot can cast it, and a static portal only
-// when the object exists: those per-bot checks live in getCost (TravelLinkPolicy.h). This gate only names the types the
-// A* may take at all, because reachability and map transfers are asked without a bot.
+// when the object is still a spellcaster: those per-bot checks live in getCost (TravelLinkPolicy.h). This gate only names
+// the types the A* may take at all, because reachability and map transfers are asked without a bot.
 // `type` is TravelNodePathType as its number.
 namespace ai
 {

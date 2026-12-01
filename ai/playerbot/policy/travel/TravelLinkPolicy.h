@@ -10,8 +10,8 @@ namespace ai
 {
     namespace travel_link
     {
-        // The class teleports the planner may add as an edge. The ids are ForeverCore's own (spell_target_position);
-        // the mage rows are the teleport halves of ai/playerbot/MagePortalPolicy.h, 18960 is the druid's Moonglade.
+        // The class teleports the planner may add as an edge. The ids are ForeverCore's own (spell_target_position):
+        // the six mage city teleports ai/playerbot/MagePortalPolicy.h also names, and the druid's Moonglade.
         constexpr std::uint32_t kTeleportSpells[] = { 3561, 3562, 3563, 3565, 3566, 3567, 18960 };
 
         // The hearthstone's cast spell. It is an item use, not a learned spell: its landing point is the bot's bind point,

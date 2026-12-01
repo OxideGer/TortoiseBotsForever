@@ -187,10 +187,10 @@ inline void AreaTriggerBoxPosCompat(AreaTriggerEntry const* entry, float& x, flo
     z = entry ? entry->Pos.Z : 0.0f;
 }
 
-// Is there a record for this area trigger id? ForeverCore has the DBC entries (sAreaTriggerStore) and the world DB's
-// areatrigger_teleport rows (ObjectMgr::GetAreaTrigger); both must exist. The bot's own conditions are asked at planning
-// time in TravelCostContext::canUseAreaTrigger (CONDITION_SOURCE_TYPE_AREATRIGGER_CLIENT_TRIGGERED, the source the core
-// checks when the bot crosses the trigger). Turtle keeps the legacy teleport-record lookup of the path code.
+// Does the DBC know this area trigger id? ForeverCore's teleport needs both this entry and the world DB's
+// areatrigger_teleport row (ObjectMgr::GetAreaTrigger). The bot's own conditions are asked at planning time in
+// TravelCostContext::canUseAreaTrigger (CONDITION_SOURCE_TYPE_AREATRIGGER_CLIENT_TRIGGERED, the source the core checks
+// when the bot crosses the trigger). Turtle keeps the legacy teleport-record lookup of the path code.
 inline bool AreaTriggerKnownCompat(uint32 id)
 {
     return sAreaTriggerStore.LookupEntry(id) != nullptr;

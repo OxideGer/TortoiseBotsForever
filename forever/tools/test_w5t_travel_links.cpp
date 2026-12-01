@@ -1,5 +1,5 @@
-// W5T: the W4 travel graph uses W5 flight and transport links (forever/docs/REVIEW-W5T-NOTES.md).
-// Step 1 (fails before the wiring): the static link gate must let flight and transport links count as routes.
+// The travel graph's static link gate: every known link type counts as a route candidate, and the per-bot checks that
+// can still refuse one live in TravelNodePath::getCost (TravelLinkPolicy.h).
 // Build & run from repo root:
 //   g++ -std=c++17 -O1 -Wall -Wextra -I. -Iai forever/tools/test_w5t_travel_links.cpp -o /tmp/test_w5t_travel_links && /tmp/test_w5t_travel_links
 #include "ai/playerbot/policy/travel/TaxiChoicePolicy.h"
@@ -25,9 +25,9 @@ int main()
     assert(ai::travel_graph::LinkUsableOnForever(ai::travel_graph::kAreaTrigger));
     ++passed;
 
-    // Teleports stay refused (decision D4: the host's logged rescue is the only travel teleport).
-    assert(!ai::travel_graph::LinkUsableOnForever(ai::travel_graph::kTeleportSpell));
-    assert(!ai::travel_graph::LinkUsableOnForever(ai::travel_graph::kStaticPortal));
+    // Teleport spells (the hearthstone and the class teleports) and spellcaster portals are route candidates too.
+    assert(ai::travel_graph::LinkUsableOnForever(ai::travel_graph::kTeleportSpell));
+    assert(ai::travel_graph::LinkUsableOnForever(ai::travel_graph::kStaticPortal));
     ++passed;
 
     // One stored flight link: unknown from or to node refuses, even with money and faction.
