@@ -2001,11 +2001,8 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     PlayerLedConfigure(rec->pl);
     rec->roleChanges = std::move(changes);
     rec->giveRun = needs.giveRun;
-    GiveNeeded(*rec, tank, needs.give);
-    if (!needs.warn.empty())
-        out.warn = needs.warn;
-    // Nothing is bound: every bot keeps the player as its commander. The run only watches them (`bound` is the list the party-wide reads and the end-of-run
-    // order walk; the release of an entry leaves the binding alone because the commander is not the tank).
+    // Nothing is bound: every bot keeps the player as its commander. The run only watches them (`bound` is the list the party-wide reads, the hand-out
+    // roster and the end-of-run order walk; the release of an entry leaves the binding alone because the commander is not the tank).
     for (Player* bot : bots)
     {
         if (bot == tank)
@@ -2015,6 +2012,9 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
         entry.commanded = true;
         rec->bound[bot->GetGUID()] = entry;
     }
+    GiveNeeded(*rec, tank, needs.give);
+    if (!needs.warn.empty())
+        out.warn = needs.warn;
     rec->run.liveTactics = &ai::GetBossTactics();
     rec->instanceId = tank->GetInstanceId();
     rec->lastTickMs = nowMs;
@@ -2148,6 +2148,13 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
         out.detail = "the run has no plan step to skip";
         return out;
     }
+    // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
+    if (PartyInCombat(rec))
+    {
+        out.code = "in-fight";
+        out.detail = "the party is in a fight: skip once it is over";
+        return out;
+    }
     bool skipped = false;
     if (IsPlayerLed(rec) && rec.pl.picked == PlayerLed::kNone)
     {
@@ -2176,7 +2183,12 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
     if (rec.run.state == State::Done)
         Finish(rec, nowMs, false, rec.run.note);
     else
+    {
+        // R6: the skipped step's queued orders, pending results, open/loot tasks and pull die with it, so nothing it queued
+        // runs against the next step (a late order failure would reach the policy after the cursor moved).
+        CancelRunWork(rec, true);
         Observe(rec, nowMs, nullptr);
+    }
     return out;
 }
 

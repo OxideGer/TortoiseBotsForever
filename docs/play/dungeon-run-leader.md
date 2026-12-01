@@ -39,7 +39,7 @@ The command is a GameMaster command: in game, on the console, over remote access
 ### Controls while the run goes on
 
 - `until boss|step <N>|leg <leg>` (a bot-led start only) stops the run before that step: the party stays where it stands and the done note says `stopped before step N (until ...)`. The status line carries `until ... (step N)` while the stop has not come. A player-led run follows the player, so it takes no `until`.
-- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared. A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
+- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared, the step's queued orders, tasks and pull are dropped with it, and a fight already going on ends first (the skip answers `in-fight` until then). A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
 - `list [<leader>]` prints the loaded plans (map, legs, steps) and, with a leader, the legs of its run's plan.
 - `mode <leader>` prints `mode=bot|player` (or `no-run`) and the player-led sentence.
 - `here [<leader>]` prints the plan whose route passes nearest the named bot, or the sender when no leader is named; a player-led run's commander is preferred.

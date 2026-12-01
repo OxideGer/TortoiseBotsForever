@@ -127,6 +127,30 @@ void RunGivenRowDelete(uint32 itemGuidLow)
     TbCharStore::Execute("DELETE FROM `ai_run_given_item` WHERE `item_guid` = " + std::to_string(itemGuidLow));
 }
 
+// The run orders only its roster: its leader, or a member it bound. A player-led run's later joiner, and a member whose
+// commander changed, drop out of it at once, so no hand-out or reclaim may reach them.
+bool OnRoster(RunRec const& rec, ObjectGuid guid)
+{
+    return guid == rec.leader || rec.bound.count(guid) != 0;
+}
+
+// The instance and its ledger row go in ONE committed transaction: DestroyItem only marks the item ITEM_REMOVED for the
+// next inventory save, so a crash before that save could load a still-persisted item back with no ledger row left to
+// find it. Deleting the instance rows here makes the removal durable before the ledger row goes with it.
+void DropGivenItem(uint32 itemGuidLow)
+{
+    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    Item::DeleteFromDB(trans, itemGuidLow);
+    Item::DeleteFromInventoryDB(trans, itemGuidLow);
+    if (RunGivenTableReady())
+    {
+        std::string const sql = "DELETE FROM `ai_run_given_item` WHERE `item_guid` = " + std::to_string(itemGuidLow);
+        trans->Append(sql.c_str());
+    }
+    CharacterDatabase.DirectCommitTransaction(trans);
+    RunGivenItems::Erase(itemGuidLow);
+}
+
 Player* PartyBotNamed(Player* lead, std::string const& name)
 {
     if (!lead || !lead->GetGroup())
@@ -216,7 +240,7 @@ void GiveNeeded(RunRec& rec, Player* lead, std::vector<RunItemNeed::GiveOrder> c
         if (!order.item || order.bot.empty())
             continue;
         Player* bot = PartyBotNamed(lead, order.bot);
-        if (!InWorldPlayer(bot) || !BotMgr::Instance().IsBot(bot->GetGUID()))
+        if (!InWorldPlayer(bot) || !BotMgr::Instance().IsBot(bot->GetGUID()) || !OnRoster(rec, bot->GetGUID()))
             continue;
         if (bot->HasItemCount(order.item, 1, false))
             continue;   // its own copy: nothing given, and the take-back never touches it (by item GUID)
@@ -269,8 +293,7 @@ void TakeGiven(RunRec& rec, ObjectGuid bot)
             {
                 if (Item* item = player->GetItemByGuid(ObjectGuid::Create<HighGuid::Item>(row.itemGuid)))
                     player->DestroyItem(item->GetBagSlot(), item->GetSlot(), true);
-                RunGivenRowDelete(row.itemGuid);
-                RunGivenItems::Erase(row.itemGuid);
+                DropGivenItem(row.itemGuid);
             }
         it = rec.given.erase(it);
         if (!bot.IsEmpty())
@@ -294,11 +317,11 @@ void TickGiven(RunRec& rec, Player* lead, bool realPlayer)
     in.done = Ended(rec) || rec.run.state == DungeonRun::State::Done;
     for (auto const& entry : rec.given)
         in.givenBots.push_back(entry.first.GetCounter());
-    if (Group* group = lead->GetGroup())
-        for (Group::MemberSlot const& slot : group->GetMemberSlots())
-            in.groupBots.push_back(slot.guid.GetCounter());
-    else
-        in.groupBots.push_back(rec.leader.GetCounter());
+    // The run's authorized roster, not every member of the lead bot's group: a bot off the roster (a player-led run's
+    // later joiner, a member whose commander changed) may not hold a plan item, so its grants are reclaimed.
+    in.groupBots.push_back(rec.leader.GetCounter());
+    for (auto const& entry : rec.bound)
+        in.groupBots.push_back(entry.first.GetCounter());
     RunItemNeed::GiveTickPlan const plan = RunItemNeed::DecideGiveTick(in);
     for (uint64 left : plan.takeBots)
     {
@@ -347,8 +370,7 @@ void CleanupGivenOnLogin(Player* player)
     {
         if (Item* item = player->GetItemByGuid(ObjectGuid::Create<HighGuid::Item>(itemGuidLow)))
             player->DestroyItem(item->GetBagSlot(), item->GetSlot(), true);
-        RunGivenRowDelete(itemGuidLow);
-        RunGivenItems::Erase(itemGuidLow);
+        DropGivenItem(itemGuidLow);
     }
 }
 }

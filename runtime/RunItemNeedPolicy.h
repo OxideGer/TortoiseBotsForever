@@ -331,12 +331,12 @@ struct GiveTickIn
     bool running = false;    // the run's state is Running
     bool done = false;       // the run's state is Done
     std::vector<std::uint64_t> givenBots; // the bots holding the run's given items
-    std::vector<std::uint64_t> groupBots; // every member of the lead bot's group now (online or not)
+    std::vector<std::uint64_t> groupBots; // the run's authorized roster: its leader and every bound member
 };
 
 struct GiveTickPlan
 {
-    std::vector<std::uint64_t> takeBots; // given bots no longer in the group: take back from each, this tick
+    std::vector<std::uint64_t> takeBots; // given bots no longer on the roster: take back from each, this tick
     bool takeAll = false;        // done, or a real player is in the party (flag 0): take back every given item
     bool pauseForPlayer = false; // a non-system running run whose items were taken THIS tick for a joined player:
                                  // the glue rechecks CheckStart from the current step and pauses with its warning
