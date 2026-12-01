@@ -513,9 +513,9 @@ namespace ai
             return false;
         }
 
-        // Does a service errand this core serves still stand in the capital? The trainer, auction, mail, vendor and
-        // repair purposes are the ones the legacy rule listed; each answers false while its slice is not merged, so a
-        // capital with no real business for this bot lets it go.
+        // Does a service errand this core serves still stand in the capital? Trainer, auction, mail, vendor and
+        // repair: each answers false while its value is not registered, so a capital with no real business for this
+        // bot lets it go.
         bool CapitalErrand(PlayerbotAI* ai)
         {
             AiObjectContext* context = ai->GetAiObjectContext();
@@ -542,9 +542,9 @@ namespace ai
         }
     }
 
-    // Outgrown-zone leave for pool bots: the zone's level against the bot's own, plus the holds the legacy rule had
-    // (guild order, targetless latch, hand-in quest, capital service, grind dry streak). Every hold is bounded: a bot
-    // whose errand never starts a trip still leaves, or the rule would wait forever.
+    // Outgrown-zone leave for pool bots: the zone's level against the bot's own, plus the holds (guild order,
+    // targetless latch, hand-in quest, capital service, grind dry streak). Every hold is bounded: a bot whose errand
+    // never starts a trip still leaves, or the rule would wait forever.
     bool TravelLeaveOutgrownCompat(PlayerbotAI* ai)
     {
         Player* bot = ai ? ai->GetBot() : nullptr;
@@ -625,7 +625,7 @@ namespace ai
         else if (facts.outgrownSince)
             SET_AI_VALUE2(time_t, "manual time", "outgrown since", (time_t)0);
 
-        facts.capital = WorldPosition(bot).HasAreaFlag();
+        facts.capital = WorldPosition(bot).HasAreaFlag(AreaFlags::LinkedChat);
         facts.handInAbleQuest = HasHandInAbleQuest(ai, bot);
         facts.capitalErrand = facts.capital && CapitalErrand(ai);
         facts.grindEmptyStreak = AI_VALUE2(int32, "manual int", "grind empty streak");

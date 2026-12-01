@@ -6,6 +6,7 @@
 #include "host/TbHostAltLevelZone.h"
 #include "TbBotMgr.h"
 #include "runtime/AltBotService.h"
+#include "runtime/BotActivityLease.h"
 #include "runtime/PlayerbotAIStorage.h"
 
 #include "playerbot/LowbieGraveyardPolicy.h"
@@ -65,6 +66,8 @@ ai::RescueScope ScopeFor(Player* bot)
         AltBotService::Instance().IsAutonomous(bot->GetGUID());
     scope.hasMaster = !BotMgr::Instance().MasterOf(bot->GetGUID()).IsEmpty();
     scope.pinned = sRandomBotFacade.IsPinnedBot(bot->GetGUID().GetCounter());
+    scope.dungeonCrew = BotActivityLeaseManager::Instance().GetActivity(bot->GetGUID().GetCounter()) ==
+        BotActivity::Dungeon;
     return scope;
 }
 
@@ -157,7 +160,7 @@ bool Hopeless(Player* bot, PlayerbotAI* ai, ai::RescueScope const& scope)
 // walking back through mobs it cannot survive. The home area must itself fit (ShouldSendLowbieHome fails closed).
 bool LowbieHome(Player* bot)
 {
-    // Run after a hopeless move too: that teleport is still pending, and a second one would fight it.
+    // A rescue already queued a teleport (or the bot is mid-transfer): a second one would fight it.
     if (!bot->IsInWorld() || bot->IsBeingTeleported())
         return false;
     if (bot->GetLevel() >= ai::LOWBIE_GRAVEYARD_MAX_LEVEL)

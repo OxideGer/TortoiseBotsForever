@@ -90,6 +90,9 @@ int main()
         scope = GoodScope();
         scope.pinned = true;
         CHECK(CheckRescueScope(scope) == RelocateRefusal::Pinned);
+        scope = GoodScope();
+        scope.dungeonCrew = true;
+        CHECK(CheckRescueScope(scope) == RelocateRefusal::DungeonCrew);
     }
     std::cout << "  [PASS] rescue scope refusals\n";
 
@@ -111,13 +114,16 @@ int main()
     }
     std::cout << "  [PASS] an outlevelled area needs two deaths\n";
 
-    // A sub-10 bot in a 20+ area needs one death: it cannot fight back at all.
+    // A sub-10 bot in a 20+ area needs one death: it cannot fight back at all. An isolated start zone needs one at
+    // any level (there is no walk out).
     {
         CHECK(RelocateDeathMinimum(9, 20, false, false) == 1);
         CHECK(RelocateDeathMinimum(9, 19, false, false) == 2);
         CHECK(RelocateDeathMinimum(10, 20, false, false) == 2);
         CHECK(RelocateDeathMinimum(1, 0, true, false) == 1);    // isolated custom start
+        CHECK(RelocateDeathMinimum(40, 0, true, false) == 1);
         CHECK(RelocateDeathMinimum(1, 0, false, true) == 1);    // guarded hostile town
+        CHECK(RelocateDeathMinimum(40, 0, false, true) == 2);
         HopelessFacts facts = GoodFacts();
         facts.botLevel = 9;
         facts.areaLevel = 20;
@@ -125,8 +131,14 @@ int main()
         CHECK(RelocateEligible(CheckHopeless(GoodScope(), facts)));
         facts.areaLevel = 16;   // outlevelled, but not the 20+ shortcut: two deaths
         CHECK(CheckHopeless(GoodScope(), facts).refusal == RelocateRefusal::NotEnoughDeaths);
+        facts = GoodFacts();
+        facts.botLevel = 40;
+        facts.areaLevel = 0;
+        facts.isolatedZone = true;
+        facts.deathCount = 1;
+        CHECK(RelocateEligible(CheckHopeless(GoodScope(), facts)));
     }
-    std::cout << "  [PASS] a sub-10 bot in a 20+ area moves after one death\n";
+    std::cout << "  [PASS] a sub-10 bot in a 20+ area and any bot in an isolated zone move after one death\n";
 
     // A guarded hostile town is evidence of its own (it has no usable area level), and an isolated start zone is
     // moved whatever its area level.

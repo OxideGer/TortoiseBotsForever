@@ -169,7 +169,7 @@ int main()
         CHECK(DecideOutgrownLeave(d) == OutgrownLeaveReason::GrindDry);
         d.grindEmptyAt = d.now - 600;               // exactly ten minutes: window closed
         CHECK(DecideOutgrownLeave(d) == OutgrownLeaveReason::Stay);
-        // A stamp ahead of the clock (a clock step back) still counts while it is inside the window, as on Turtle.
+        // A stamp ahead of the clock (a clock step back) still counts while it is inside the window.
         d.grindEmptyAt = d.now + 1;
         CHECK(DecideOutgrownLeave(d) == OutgrownLeaveReason::GrindDry);
         d.grindEmptyAt = d.now - 10;

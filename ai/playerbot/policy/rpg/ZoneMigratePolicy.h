@@ -127,8 +127,7 @@ namespace ai
     }
 
     // The outgrown-zone leave decision (ShouldLeaveOutgrownZoneValue), the part below the scope and guild-order questions the
-    // caller already answered (leave switch, free bot without a real master, alive, level 10+). The order is the one the rule
-    // always had:
+    // caller already answered (leave switch, free bot without a real master, alive, level 10+). The order is deliberate:
     //  * the targetless trip the leave rule itself started, and the latch that waits for it, outrank every hold (else a bot
     //    whose hand-in or capital errand never starts a trip resets forever);
     //  * a finished, rewardable quest holds a bot that has not been outgrown for ten minutes - bounded, because an

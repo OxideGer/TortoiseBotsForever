@@ -1,7 +1,6 @@
 #pragma once
 
-// Post-revive rescue for masterless pool bots (TortoiseBots BotManager::RelocateHopelessBot and
-// SendStrandedLowbieHome, ported to the host layer). Two rules:
+// Post-revive rescue for masterless pool bots. Two rules:
 //
 //  * a bot that keeps dying where its level cannot survive is moved once to level-fitting ground: the area it
 //    stands in is rated more than five levels above it, or it is a guarded hostile town, or a custom starting zone
@@ -36,6 +35,7 @@ namespace ai
         NotAutonomous,
         HasMaster,
         Pinned,
+        DungeonCrew,
         Instance,
         NoAreaLevel,
         Fits,
@@ -56,6 +56,7 @@ namespace ai
             case RelocateRefusal::NotAutonomous: return "not a pool bot or autonomous alt";
             case RelocateRefusal::HasMaster: return "has a master";
             case RelocateRefusal::Pinned: return "pinned bot";
+            case RelocateRefusal::DungeonCrew: return "on a dungeon crew";
             case RelocateRefusal::Instance: return "in an instance";
             case RelocateRefusal::NoAreaLevel: return "the area has no validated level";
             case RelocateRefusal::Fits: return "the area fits the bot's level";
@@ -65,7 +66,8 @@ namespace ai
     }
 
     // What both rescues ask before anything else: the switch, a bot-only headless pool bot (or an alt playing on
-    // its own) with no master, not mid-teleport, not in a battleground, not grouped with a real player, not pinned.
+    // its own) with no master, not mid-teleport, not in a battleground, not grouped with a real player, not pinned,
+    // not held for a dungeon group.
     struct RescueScope
     {
         bool switchOn = false;
@@ -77,6 +79,7 @@ namespace ai
         bool autonomous = false;
         bool hasMaster = false;
         bool pinned = false;
+        bool dungeonCrew = false;       // the activity lease holds the bot for a dungeon group
     };
 
     // None = a rescue may act. The order is the order the host reads the facts.
@@ -100,6 +103,8 @@ namespace ai
             return RelocateRefusal::HasMaster;
         if (scope.pinned)
             return RelocateRefusal::Pinned;
+        if (scope.dungeonCrew)
+            return RelocateRefusal::DungeonCrew;
         return RelocateRefusal::None;
     }
 
@@ -127,13 +132,15 @@ namespace ai
         return decision.refusal == RelocateRefusal::None;
     }
 
-    // Deaths needed before a misplaced bot is moved. A guarded town reports no area level of its own (the guards,
-    // not the zone, are the evidence), so it takes the sub-10 shortcut instead.
+    // Deaths needed before a misplaced bot is moved (a town loop overrides this). An isolated custom start has no
+    // walk out at any level, so one death there is enough; a guarded town reports no area level of its own (the
+    // guards, not the zone, are the evidence), so only a sub-10 bot takes the one-death shortcut there.
     inline std::uint32_t RelocateDeathMinimum(std::uint32_t botLevel, std::int32_t areaLevel, bool isolatedZone,
         bool hostileTown)
     {
-        if (botLevel < LOWBIE_GRAVEYARD_MAX_LEVEL &&
-            (areaLevel >= RELOCATE_LOWBIE_DEATHS_AREA || isolatedZone || hostileTown))
+        if (isolatedZone)
+            return 1;
+        if (botLevel < LOWBIE_GRAVEYARD_MAX_LEVEL && (areaLevel >= RELOCATE_LOWBIE_DEATHS_AREA || hostileTown))
             return 1;
         return RELOCATE_BASE_DEATHS;
     }
