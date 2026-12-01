@@ -6,6 +6,7 @@
 #include "host/travel/TbGatherTripPlan.h"
 #include "host/travel/TbSpawnAreaKeys.h"
 #include "host/travel/TbTrainerTripPlan.h"
+#include "host/travel/TbTravelCore.h"
 
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
