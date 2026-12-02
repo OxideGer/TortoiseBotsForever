@@ -4,6 +4,7 @@
 #include "host/TbHostGuildOrderAccess.h"
 #include "host/TbHostGuildOrderAccessPure.h"
 #include "host/TbHostGuildOrders.h"
+#include "host/TbHostProfession.h"
 
 #include "Log.h"
 #include "ObjectAccessor.h"
@@ -151,6 +152,12 @@ bool ReassignOrder(uint32_t fromBotGuidLow, uint32_t toBotGuidLow,
     }
     OrderRecord moved = original;
     moved.botGuidLow = toBotGuidLow;
+    // A sub-order follows the new bot's own ability: one that knows the recipe
+    // crafts it, otherwise it farms the item. A top-level order keeps the type
+    // the player gave.
+    if (original.parentBotGuidLow && target)
+        moved.type = tbhost::prof::FindCraftRecipeForItem(target, original.itemId) != 0
+            ? OrderType::Craft : OrderType::Farm;
     // Unspent guild gold on either bot stays with the bot whose purse holds
     // it: the old bot keeps a refund stub, and GiveOrder moves any prior debt
     // on `toBotGuidLow` into the separate refund ledger.

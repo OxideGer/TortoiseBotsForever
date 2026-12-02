@@ -1,10 +1,11 @@
 #pragma once
 
-// The guild gold refund queue (TBF #155): unspent guild gold an order still
-// holds, including the stub a reassign leaves behind, is repaid to the guild
-// bank at the next reachable banker. The deposit-only money seam keeps the
-// guild from losing gold the order never spent; the rules themselves are the
-// pure policy in runtime/GuildOrderRefundPolicy.h.
+// The guild order queues (TBF #155, #609): the world-thread banker pass of the
+// gold refund queue. The sub-order placement tick runs beside it from the bot
+// manager (TickSubOrderPlacement in TbHostGuildOrders.h). The refund rules are
+// the pure policy in runtime/GuildOrderRefundPolicy.h; the sub-order queue and
+// scan rules are runtime/GuildOrderSubOrderQueue.h and
+// runtime/GuildOrderSubOrderPolicy.h.
 #include <cstdint>
 
 class Player;

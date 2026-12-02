@@ -2377,6 +2377,10 @@ void BotMgr::Update(uint32 diff)
             tbhost::social::Tick(me);
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             tbhost::guild_orders::TickBotOrder(me);
+        // Sub-order placement is store-wide, not per bot: an idle bot's pass
+        // runs the due requests, and the store gates the roster scan itself.
+        if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
+            tbhost::guild_orders::TickSubOrderPlacement(uint32_t(GameTime::GetGameTimeMS()));
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             tbhost::guild_orders::TickGuildOrderQueues(me);
         tbhost::guild_orders::TickEnchantOrder(me);

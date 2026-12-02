@@ -136,6 +136,51 @@ bool IsOrderWorking(uint32_t botGuidLow);
 void TickBotOrder(Player* bot);
 void OnBotLogout(uint32_t botGuidLow);
 
+// Sub-orders between guild bots: a craft order that cannot source a reagent
+// asks another guild bot to make or farm it. Requests queue under the store
+// lock and place on the world thread (TickSubOrderPlacement), which enforces
+// the configured depth and the branch loop guard; a rejected request lands on
+// the parent's need list through NoteSubOrderFailed.
+// World thread only. Returns false when sub-orders are off, the parent is
+// finished or guildless; true when a request is queued or a direct child for
+// the item already runs.
+bool RequestSupply(uint32_t parentBotGuidLow, uint32_t itemId, uint32_t count);
+// The parent took a direct sub-order's delivered stock (a guild-bank
+// withdrawal): its finished rows stop covering the item, so a later shortage
+// may delegate it again. True once per delivered row.
+bool SubOrderDelivered(uint32_t parentBotGuidLow, uint32_t itemId);
+// A queued request could not be placed, a child ended without delivering, or
+// a child was cancelled: the item joins the parent's need list, and a craft
+// parent keeps working (its supplier is re-planned) while a farm or buy
+// parent parks. World thread only.
+void NoteSubOrderFailed(uint32_t parentBotGuidLow, uint32_t itemId, uint32_t count);
+// The bot itself and every sub-order below it (depth first, cancelled refund
+// stubs included so a live grandchild is never orphaned).
+std::vector<uint32_t> BranchBots(uint32_t botGuidLow);
+// The bot's depth in its branch, counting the top-level order as 1.
+uint32_t OrderDepth(uint32_t botGuidLow);
+// Items already delegated to direct sub-orders: running rows plus delivered
+// rows not yet taken, and queued requests still inside their staleness window.
+std::vector<uint32_t> CoveredSubOrderItems(uint32_t botGuidLow);
+// Delivered direct sub-orders waiting for the parent's bank withdrawal.
+std::vector<uint32_t> CollectableSubOrderItems(uint32_t botGuidLow);
+// Items whose direct child is still working, or whose request still sits in
+// the queue inside its staleness window: the craft ladder skips these while it
+// sources the other components.
+std::vector<uint32_t> UnfinishedSubOrderItems(uint32_t botGuidLow);
+// Whether a live bot can take a sub-order for the item now: it knows the
+// recipe, or can reach the item (farm it in sight, fish it, or take a delivery
+// already waiting in its mailbox). `gathers` says the bot would farm it with
+// its own gathering skill rather than craft it.
+bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& canFarm, bool& gathers);
+// Wear off the reagent the craft leg just failed to source (set by the host
+// provider); consumed once. World thread only.
+bool TakeMissingReagentRequest(uint32_t botGuidLow, uint32_t& itemId, uint32_t& count);
+// World thread, from the per-bot queue pass: place due sub-order requests on
+// free guild bots, one roster scan slice and a bounded number of candidate
+// evaluations per pass.
+void TickSubOrderPlacement(uint32_t nowMs);
+
 // W8 trade-good reserve helper: true if any open order in `guildId` needs `itemId` (directly or as a craft reagent).
 bool IsItemNeededByGuildOrder(uint64_t guildId, uint32_t itemId);
 
