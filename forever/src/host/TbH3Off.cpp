@@ -87,6 +87,7 @@ bool HandleUnequip(ChatHandler* handler, Trinity::ChatCommands::Tail args)  { re
 bool HandleItemScan(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "itemscan"); }
 bool HandleStatCensus(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "statcensus"); }
 bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail args)     { return NotBuilt(handler, args, "gear"); }
+bool HandleGearup(ChatHandler* handler, Trinity::ChatCommands::Tail args)   { return NotBuilt(handler, args, "gearup"); }
 bool HandleQuest(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "quest"); }
 bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "guildorder"); }
 bool HandleCraftOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "craftorder"); }

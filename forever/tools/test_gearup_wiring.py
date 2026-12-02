@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Wiring pins for `.tb gearup` (#778): the command row, the test-kit permission gate, the equip path and the option-OFF stub.
+
+The core calls cannot run without a server, so this reads the handler's own line: it must resolve its target through the test-kit rule
+(`ResolveAddress`, which refuses another real player's character), grant through the additem path (`items::Grant`), and move the instance
+with the core's own equip calls (`CanEquipItem`, `SwapItem`). It also pins the docs and changelog entry a user can see.
+
+Run: python3 -m unittest forever/tools/test_gearup_wiring.py
+"""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "forever/src/TbScripts.cpp"
+HANDLER = ROOT / "forever/src/host/TbGearup.cpp"
+PURE = ROOT / "forever/src/host/cmd/TbGearupPure.h"
+STUB = ROOT / "forever/src/host/TbH3Off.cpp"
+DOC = ROOT / "docs/server/admin-commands.md"
+COMMANDS = ROOT / "docs/play/commands/README.md"
+CHANGELOG = ROOT / "CHANGELOG.md"
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+class CommandRow(unittest.TestCase):
+    def test_registered_under_the_tb_table_with_the_gm_permission(self):
+        text = read(SCRIPTS)
+        row = re.search(r'\{\s*"gearup"\s*,\s*TortoiseBots::h3::HandleGearup\s*,\s*rbac::RBAC_PERM_COMMAND_GM\s*,\s*Console::Yes\s*\}', text)
+        self.assertIsNotNone(row, "`.tb gearup` is not registered with the GM permission")
+
+    def test_option_off_build_answers_with_the_engine_refusal(self):
+        text = read(STUB)
+        row = re.search(r'bool HandleGearup\(ChatHandler\* handler, Trinity::ChatCommands::Tail args\)\s*\{\s*return NotBuilt\(handler, args, "gearup"\);',
+                        text)
+        self.assertIsNotNone(row, "the option-OFF stub must answer engine-not-built")
+
+
+class PermissionGate(unittest.TestCase):
+    def setUp(self):
+        self.text = read(HANDLER)
+
+    def test_engine_and_test_target_gate(self):
+        self.assertIn('RequireBuilt(handler, args, "gearup")', self.text)
+        self.assertIn("ResolveAddress(args, pos, SenderPlayer(handler), false, true)", self.text)
+        # The target rule is the test kit's: a host bot or the sender's own character, never another real player.
+        self.assertNotIn("ObjectAccessor::FindPlayer", self.text)
+        self.assertNotIn("sWorld", self.text)
+
+    def test_no_database_write_from_the_world_thread(self):
+        for word in ("DirectExecute", "DirectCommitTransaction", "CharacterDatabase", "LoginDatabase", "WorldDatabase"):
+            self.assertNotIn(word, self.text)
+
+
+class EquipPath(unittest.TestCase):
+    def setUp(self):
+        self.text = read(HANDLER)
+
+    def test_choice_comes_from_the_pure_rule_and_the_gear_index(self):
+        self.assertIn("gearup::ChooseBest(", self.text)
+        self.assertIn("gear::SlotCandidates(slot)", self.text)
+        self.assertIn("ai::GearSetSlotOrder()", self.text)
+
+    def test_grant_and_swaps_like_additem_and_equip(self):
+        self.assertIn("items::Grant(", self.text)
+        # The intended slot is passed on, so a paired slot cannot undo one this command keeps.
+        self.assertIn("target->CanEquipItem(wantedSlot, dest, fresh, true)", self.text)
+        self.assertIn("target->SwapItem(fresh->GetPos(), dest)", self.text)
+        # A candidate the live character cannot use is not a candidate (weapon skill, unique, two-hand state).
+        self.assertIn("target->CanEquipNewItem(slot, probe, candidate.itemId, true)", self.text)
+        # A grant that auto-equipped a sibling slot is moved to the slot the command chose.
+        self.assertIn("target->SwapItem(fresh->GetPos(), wantedPos)", self.text)
+        # A unique piece worn in the slot under test stays eligible, so `replace` cannot swap it for a weaker fallback.
+        self.assertIn("candidate.unique && candidate.itemId != wornEntry", self.text)
+        # A refused slot must not leave the granted instance in the bags, and no off hand is destroyed or mailed.
+        self.assertIn("DestroyGranted(target, guid)", self.text)
+        self.assertNotIn("ReleaseReplacedItem", self.text)
+
+    def test_blue_before_green_and_lower_id_break_the_tie(self):
+        text = read(PURE)
+        self.assertIn("candidate.quality > other.quality", text)
+        self.assertIn("candidate.itemId < other.itemId", text)
+
+
+class Docs(unittest.TestCase):
+    def test_admin_commands_lists_the_command(self):
+        self.assertIn(".tb gearup", read(DOC))
+
+    def test_command_index_lists_the_command(self):
+        self.assertIn(".tb gearup", read(COMMANDS))
+
+    def test_changelog_names_the_test_kit_change(self):
+        self.assertIn(".tb gearup", read(CHANGELOG))
+
+
+if __name__ == "__main__":
+    unittest.main()
