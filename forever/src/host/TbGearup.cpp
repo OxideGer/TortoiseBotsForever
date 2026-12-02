@@ -128,6 +128,17 @@ std::string EquipFailureName(InventoryResult result)
     }
 }
 
+// Gear stacks one deep, so two pieces cannot share a bag position: a shared position means the swap has room for one of them,
+// not both.
+bool BagRoomsOverlap(ItemPosCountVec const& first, ItemPosCountVec const& second)
+{
+    for (ItemPosCount const& a : first)
+        for (ItemPosCount const& b : second)
+            if (a.pos == b.pos)
+                return true;
+    return false;
+}
+
 // Grants the piece (the additem path), then puts that instance on the slot it was chosen for through the core's own checks and swap. The
 // exact slot is passed on: with two rings or two trinkets worn, the core would otherwise pick the lower item-level one and could undo a
 // slot this command meant to keep. A displaced piece rides the swap into the bags; a two-hander's off hand is moved by the core's own
@@ -185,17 +196,26 @@ bool EquipGranted(Player* target, uint32 itemId, uint8 wantedSlot, EquipAnswer& 
     uint8 const slot = uint8(dest & 255);
     Item* const displaced = target->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
     ObjectGuid const displacedGuid = displaced ? displaced->GetGUID() : ObjectGuid::Empty;
-    // The displaced piece must fit in the bags: the core's own store check, with the slot the incoming piece leaves counted as free.
+    // The pieces the swap moves off the body into the bags must fit before anything moves: the destination slot's piece (with the
+    // slot the incoming piece leaves counted as free) and, for a two-hander onto the main hand, the off hand the core's
+    // AutoUnequipOffhandIfNeed moves too (it mails the piece when the bags are full). The two may not claim the same position.
+    Item* const offhand = gearup::OffhandMovesForSwap(slot, fresh->GetTemplate()->GetInventoryType(), target->CanTitanGrip(fresh))
+        ? target->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND)
+        : nullptr;
+    ItemPosCountVec displacedRoom;
+    ItemPosCountVec offhandRoom;
+    InventoryResult fits = EQUIP_ERR_OK;
     if (displaced)
+        fits = target->CanStoreItem(fresh->GetBagSlot(), fresh->GetSlot(), displacedRoom, displaced, true);
+    if (fits == EQUIP_ERR_OK && offhand)
+        fits = target->CanStoreItem(NULL_BAG, NULL_SLOT, offhandRoom, offhand, false);
+    if (fits == EQUIP_ERR_OK && displaced && offhand && BagRoomsOverlap(displacedRoom, offhandRoom))
+        fits = EQUIP_ERR_INV_FULL;
+    if (fits != EQUIP_ERR_OK)
     {
-        ItemPosCountVec room;
-        InventoryResult const fits = target->CanStoreItem(fresh->GetBagSlot(), fresh->GetSlot(), room, displaced, true);
-        if (fits != EQUIP_ERR_OK)
-        {
-            DestroyGranted(target, guid);
-            answer.why = EquipFailureName(fits);
-            return false;
-        }
+        DestroyGranted(target, guid);
+        answer.why = EquipFailureName(fits);
+        return false;
     }
     target->SwapItem(fresh->GetPos(), dest);
     Item* const worn = target->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);

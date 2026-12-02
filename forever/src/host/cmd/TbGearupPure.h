@@ -342,6 +342,13 @@ inline bool Preferred(Candidate const& candidate, Candidate const& other)
     return candidate.itemId < other.itemId;
 }
 
+// Whether the equip swap moves the worn off hand into the bags: only a two-hander onto the main hand, and only when Titan Grip
+// cannot keep the pair (the core mails the off hand when it finds no room). Numbers so this header needs no core include.
+inline bool OffhandMovesForSwap(uint8_t slot, uint8_t inventoryType, bool titanGrip)
+{
+    return slot == 15 /* EQUIPMENT_SLOT_MAINHAND */ && inventoryType == 17 /* INVTYPE_2HWEAPON */ && !titanGrip;
+}
+
 // Whether a worn piece gives way: the same role score, then the higher item level. An equal piece stays, which is the "only empty or
 // worse slots" rule (the id tie-break is for choosing between candidates, not for churning equal gear). Quality is deliberately not
 // a gate: a high-level green is not swapped for a low-level blue.

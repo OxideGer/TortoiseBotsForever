@@ -83,6 +83,12 @@ class EquipPath(unittest.TestCase):
         self.assertIn("candidate.quality > other.quality", text)
         self.assertIn("candidate.itemId < other.itemId", text)
 
+    def test_bag_room_counts_the_offhand_a_two_hander_moves(self):
+        # A two-hander onto the main hand moves the worn off hand into the bags too; with no room the core mails it, so the handler
+        # probes both pieces before the swap.
+        self.assertIn("gearup::OffhandMovesForSwap(", self.text)
+        self.assertIn("target->CanStoreItem(NULL_BAG, NULL_SLOT, offhandRoom", self.text)
+
 
 class Docs(unittest.TestCase):
     def test_admin_commands_lists_the_command(self):

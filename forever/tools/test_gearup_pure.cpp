@@ -158,6 +158,16 @@ void TestWeaponChoice()
     }
 }
 
+void TestOffhandRoom()
+{
+    // Only a two-hander onto the main hand moves the worn off hand, and only when Titan Grip cannot keep the pair.
+    CHECK(g::OffhandMovesForSwap(kMainHand, kInvTwoHand, false));
+    CHECK(!g::OffhandMovesForSwap(kMainHand, kInvTwoHand, true));
+    CHECK(!g::OffhandMovesForSwap(kOffhand, kInvTwoHand, false));
+    CHECK(!g::OffhandMovesForSwap(kMainHand, kInvOneHand, false));
+    CHECK(!g::OffhandMovesForSwap(kMainHand, kInvShield, false));
+}
+
 void TestReplacementRule()
 {
     g::Candidate worn = Make(1700, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 50);
@@ -271,6 +281,7 @@ int main()
     TestRoleWeights();
     TestQualityAndDeterminism();
     TestWeaponChoice();
+    TestOffhandRoom();
     TestReplacementRule();
     TestProficiency();
     TestLevelCap();
