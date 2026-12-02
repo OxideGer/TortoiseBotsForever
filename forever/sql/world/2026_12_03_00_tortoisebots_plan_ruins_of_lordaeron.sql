@@ -1,5 +1,5 @@
 -- Core pin 909a69a07dc19bec30bbe5729f566aee2a34fe3f (forever/PINNED_CORE, 0.1.40); the export is forever-agent
--- commit 79de8cc5e (dungeons/ruins_of_lordaeron.json), re-anchored to forever/data/plans/spawns-map2999.tsv.
+-- commit 150c45d6 (dungeons/ruins_of_lordaeron.json), re-anchored to forever/data/plans/spawns-map2999.tsv.
 -- TBF #159: re-anchored to this world by forever/tools/plan_rows_forever.py from the export below: every unit row
 -- stands on a spawn of the pinned world DB (forever/data/plans/spawns-map<N>.tsv); see the script for the rules.
 -- Dungeon plan rows for a server module that runs dungeon plans, exported by forever-agent (plan-export --forever).
@@ -21,7 +21,7 @@ DELETE FROM `ai_dungeon_step` WHERE `plan` = 'ruins_of_lordaeron';
 DELETE FROM `ai_dungeon_leg` WHERE `plan` = 'ruins_of_lordaeron';
 DELETE FROM `ai_dungeon_plan` WHERE `plan` = 'ruins_of_lordaeron';
 INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`) VALUES
-('ruins_of_lordaeron', 2999, '', '', '', 'forever-agent 79de8cc5e dungeons/ruins_of_lordaeron.json', 'plan v1, draft (not live-checked)');
+('ruins_of_lordaeron', 2999, '', '', '', 'forever-agent 150c45d6 dungeons/ruins_of_lordaeron.json', 'plan v1, draft (not live-checked)');
 INSERT INTO `ai_dungeon_leg` (`plan`, `leg`, `name`, `comment`) VALUES
 ('ruins_of_lordaeron', 0, 'witherfang', ''),
 ('ruins_of_lordaeron', 1, 'the_baron', ''),
