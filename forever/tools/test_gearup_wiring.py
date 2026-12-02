@@ -94,6 +94,14 @@ class EquipPath(unittest.TestCase):
         self.assertIn("gearup::ReserveSlot(current->GetEntry(), picked)", self.text)
         self.assertEqual(self.text.count("gearup::ReserveSlot("), 4)
 
+    def test_paired_slots_do_not_duplicate_a_worn_piece(self):
+        # The piece worn in the other finger or trinket slot is not a candidate for its pair.
+        self.assertIn("gearup::DuplicatesPairedSlot(", self.text)
+
+    def test_scoring_reads_the_core_caster_power(self):
+        # A flagged caster weapon's implicit spell power or healing is part of its tooltip value, so the score reads it.
+        self.assertIn("GetClassicCasterPower(", self.text)
+
 
 class Docs(unittest.TestCase):
     def test_admin_commands_lists_the_command(self):

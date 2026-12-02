@@ -1,6 +1,6 @@
 // `.tb gearup`: a level-appropriate dungeon set for a test character or a party of host bots. The item pool is the module's own gear
 // index (host/gear/TbGearGen.cpp), the class/level/proficiency gate is the gear passes' policy, and the choice itself is the pure
-// host/cmd/TbGearupPure.h (role weights, weapon damage, blue before green, item-level/item-id tie-breaks).
+// host/cmd/TbGearupPure.h (role weights, weapon damage and implicit caster power, blue before green, item-level/item-id tie-breaks).
 //
 // Nothing is written to the database from here: the pieces are granted through the same Player::StoreNewItemInBestSlots path `.tb additem`
 // uses (host/TbTestKitItems.h), then the core's own Player::CanEquipItem/Player::SwapItem move the instance onto the body and the displaced
@@ -66,6 +66,7 @@ gearup::ItemFacts FactsOf(ItemTemplate const* proto)
         float maxDamage = 0.0f;
         if (tbhost::GetSafeItemDamage(proto, minDamage, maxDamage) && maxDamage > 0.0f && proto->GetDelay() > 0)
             facts.weaponDps = uint32((minDamage + maxDamage) / (proto->GetDelay() / 1000.0f) / 2.0f);
+        proto->GetClassicCasterPower(proto->GetBaseItemLevel(), facts.spellPower, facts.spellHealing, facts.spellDamage);
     }
     for (uint32 i = 0; i < MAX_ITEM_PROTO_STATS; ++i)
     {
@@ -263,6 +264,9 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         Item* const current = target->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
         ItemTemplate const* const currentProto = current ? current->GetTemplate() : nullptr;
         uint32 const wornEntry = current ? current->GetEntry() : 0;
+        uint8 const pairedSlot = gearup::PairedSlot(slot);
+        Item* const paired = pairedSlot != 255 ? target->GetItemByPos(INVENTORY_SLOT_BAG_0, pairedSlot) : nullptr;
+        uint32 const pairedEntry = paired ? paired->GetEntry() : 0;
 
         std::vector<gearup::Candidate> pool;
         for (ai::GearItemCandidate const& candidate : gear::SlotCandidates(slot))
@@ -273,6 +277,10 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                     candidate.randomBonusListTemplateId, candidate.allowableClass, candidate.itemLevel,
                     candidate.requiredLevel, candidate.quality, candidate.inventoryType, candidate.itemClass,
                     candidate.subClass, 0 }, level))
+                continue;
+            // The piece already worn in the other finger or trinket slot is never granted again: a second copy would displace it
+            // for no gain (two slots holding one entry is not an upgrade).
+            if (gearup::DuplicatesPairedSlot(candidate.itemId, wornEntry, pairedEntry))
                 continue;
             // A unique piece the character already owns cannot be granted again - except the one it is wearing in the slot under test.
             // Dropping that one would rank a worse fallback first and a `replace` run would swap the unique piece out for it.

@@ -179,6 +179,38 @@ void TestSlotReservation()
     CHECK(picked[0] == 2400 && picked[1] == 2401);
 }
 
+void TestPairedSlots()
+{
+    CHECK(g::PairedSlot(10) == 11);   // FINGER1 <-> FINGER2
+    CHECK(g::PairedSlot(11) == 10);
+    CHECK(g::PairedSlot(12) == 13);   // TRINKET1 <-> TRINKET2
+    CHECK(g::PairedSlot(13) == 12);
+    CHECK(g::PairedSlot(15) == 255);  // not a pair
+
+    // The piece worn in the other finger slot is not granted again, unless both slots already hold it.
+    CHECK(g::DuplicatesPairedSlot(3000, 3001, 3000));
+    CHECK(!g::DuplicatesPairedSlot(3000, 3000, 3000));
+    CHECK(!g::DuplicatesPairedSlot(3000, 3001, 3002));
+    CHECK(!g::DuplicatesPairedSlot(0, 0, 0));
+}
+
+void TestImplicitCasterPower()
+{
+    g::ItemFacts bare;
+    g::ItemFacts healing;
+    healing.spellHealing = 100;
+    g::ItemFacts spellPower;
+    spellPower.spellPower = 100;
+    g::ItemFacts spellDamage;
+    spellDamage.spellDamage = 100;
+
+    // A weapon flagged with implicit healing, spell power or spell damage is worth its tooltip line.
+    CHECK(g::ScoreItem(healing, g::Role::Healer) > g::ScoreItem(bare, g::Role::Healer));
+    CHECK(g::ScoreItem(spellPower, g::Role::Healer) > g::ScoreItem(bare, g::Role::Healer));
+    CHECK(g::ScoreItem(spellPower, g::Role::Caster) > g::ScoreItem(bare, g::Role::Caster));
+    CHECK(g::ScoreItem(spellDamage, g::Role::Caster) > g::ScoreItem(bare, g::Role::Caster));
+}
+
 void TestReplacementRule()
 {
     g::Candidate worn = Make(1700, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 50);
@@ -294,6 +326,8 @@ int main()
     TestWeaponChoice();
     TestOffhandRoom();
     TestSlotReservation();
+    TestPairedSlots();
+    TestImplicitCasterPower();
     TestReplacementRule();
     TestProficiency();
     TestLevelCap();

@@ -5,8 +5,8 @@
 //
 // The item pool is the module's existing bot gear index (host/gear/TbGearGen.cpp, `gear::SlotCandidates`), and the class/level rules are
 // the same `ai::CandidateFitsSlotPolicy` the gear passes use. This file adds only what a test kit needs: the role weights (stats, tank
-// armour, weapon damage), the blue-before-green quality order and the item-level/item-id tie-breaks, so the same character, level and
-// role always get the same piece.
+// armour, weapon damage, a caster weapon's implicit power), the blue-before-green quality order and the item-level/item-id tie-breaks, so
+// the same character, level and role always get the same piece.
 
 #include "ai/playerbot/policy/item/GearSetPolicy.h"
 #include "runtime/GearEffectiveLevelPolicy.h"
@@ -159,7 +159,7 @@ inline std::string_view SpecForRole(uint8_t playerClass, Role role)
     }
 }
 
-// The item facts the scorer reads: armour, weapon DPS and at most ten (ItemModType, value) pairs.
+// The item facts the scorer reads: armour, weapon DPS, the core's implicit caster power and at most ten (ItemModType, value) pairs.
 struct ItemFacts
 {
     struct Stat
@@ -170,6 +170,10 @@ struct ItemFacts
 
     uint32_t armour = 0;
     uint32_t weaponDps = 0;
+    // ItemTemplate::GetClassicCasterPower, the tooltip's implicit spell power or healing (and its third as spell damage).
+    int32_t spellPower = 0;
+    int32_t spellHealing = 0;
+    int32_t spellDamage = 0;
     uint8_t statCount = 0;
     std::array<Stat, kMaxItemStats> stats{};
 
@@ -265,6 +269,10 @@ inline int32_t ScoreItem(ItemFacts const& facts, Role role)
     if (role == Role::Tank)
         score += int32_t((facts.armour * 3) / 10);
     score += int32_t(facts.weaponDps) * DpsWeight(role);
+    // The core applies a flagged weapon's implicit caster power on equip; the role's spell weights read it like a stat line.
+    score += facts.spellPower * StatWeight(role, StatSpellPower);
+    score += facts.spellHealing * StatWeight(role, StatSpellHealing);
+    score += facts.spellDamage * StatWeight(role, StatSpellDamage);
     return score;
 }
 
@@ -356,6 +364,26 @@ inline void ReserveSlot(uint32_t itemId, std::vector<uint32_t>& picked)
 {
     if (itemId && std::find(picked.begin(), picked.end(), itemId) == picked.end())
         picked.push_back(itemId);
+}
+
+// The other slot of a pair (two rings, two trinkets), or 255 for a single-slot position. Numbers so this header needs no core include.
+inline uint8_t PairedSlot(uint8_t slot)
+{
+    switch (slot)
+    {
+    case 10: return 11; // FINGER1 <-> FINGER2
+    case 11: return 10;
+    case 12: return 13; // TRINKET1 <-> TRINKET2
+    case 13: return 12;
+    default: return 255;
+    }
+}
+
+// Whether granting this candidate into the slot would duplicate the piece worn in its pair. A non-unique ring or trinket the core lets
+// the character wear twice would otherwise be granted again and displace the piece already worn in the other slot.
+inline bool DuplicatesPairedSlot(uint32_t candidateId, uint32_t wornHereId, uint32_t wornPairedId)
+{
+    return candidateId != 0 && candidateId == wornPairedId && candidateId != wornHereId;
 }
 
 // Whether a worn piece gives way: the same role score, then the higher item level. An equal piece stays, which is the "only empty or
