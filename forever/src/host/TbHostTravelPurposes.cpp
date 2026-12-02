@@ -713,7 +713,7 @@ time_t ManualTime(ai::AiObjectContext* context, std::string const& key)
 
 float TrainerTripWindow(Player const* bot, PlayerbotAI* ai, TrainerType type)
 {
-    bool const masterless = sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster();
+    bool const masterless = sRandomBotFacade.IsFreeBot(bot->GetGUID().GetCounter()) && !ai->HasRealPlayerMaster();
     if (type == TRAINER_TYPE_CLASS)
         return ClassTrainerRequestMaxDistance(masterless, bot->GetLevel(), LearnableClassSpells(bot), 10000.0f);
     return CampRequestMaxDistance(masterless, bot->GetLevel(), 10000.0f);
@@ -1432,7 +1432,7 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
     {
         if (!bot->GetGuildId())
             return false;
-        Guild* guild = sGuildMgr.GetGuildById(bot->GetGuildId());
+        Guild* guild = sGuildMgr->GetGuildById(bot->GetGuildId());
         if (!guild)
             return false;
 
