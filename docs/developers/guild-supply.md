@@ -27,7 +27,13 @@ The Forever build runs guild orders in the host, not in the legacy order actions
 1. Count `delivered + in bags` against the ordered amount.
 2. When the amount is reached, deliver to the guild bank, else by mail.
 3. Otherwise acquire: a craft order takes a missing reagent from the guild bank first, then crafts, then uses the auction house, then gathers (its own farm is the last resort); a buy order only uses the auction house.
-4. With nothing to try, the order ends `cant` with reason `no source` (or a fishing-specific verdict).
+4. With nothing to try, the shortfall goes on the need list and the row parks as `waiting`/`needitems` (a fishing-specific refusal still ends `cant`/`noskill`).
+
+## Need list
+
+`AddNeedItem` merges a material the giver can bring into `OrderRecord::needItems` and leaves the row working: a craft order keeps sourcing the other reagents and only parks when no reagent is sourceable. `SetNeedItems` replaces the list and parks, `ReplaceNeedItems` is the compare-and-set the prune uses, and `ClearNeedItems` drops the list and resumes a parked row. All are thin host wrappers over `runtime/GuildOrderNeedPolicy.h` (`MergeNeedItem`, `ShrinkNeedItems`, `NeedListResumes`, `NeedListNeedsWhisper`).
+
+`MaintainNeedItems` runs from `TickBotOrder` before the step choice. It counts each listed item in bags, delivered member mail and the guild bank (when the order's bank lane is open) and shrinks the list; an emptied list resumes a parked row on the same tick. A parked row that still needs items re-runs the ladder after `kNeedLadderCheckMs` (ten minutes), so a restocked bank or a new listing resumes it. `FlushNeedWhisper` names the items and counts once per new fact (`NeedWhisperDue`, `NeedListNeedsWhisper`, `NeedWhisperTokenUnion`); an offline giver is retried by the next tick, and shrinking or clearing the list never re-whispers. The enchant leg maintains its own list from `MissingMaterials` and shares the same whisper gate. The addon ORDER row already carries the token as the `need` field.
 
 The auction leg on a craft order pays guild gold first when `GuildOrderBankGold` is on and the order carries a `gold=` cap; otherwise the bot pays from its own purse, inside that same cap.
 
@@ -92,7 +98,7 @@ The hours clock is memory-only: it survives neither a restart nor a relog, like 
 
 ## Not in this build
 
-Sub-orders, the need list, keep/restock rounds and the farm and craft order time limit are not compiled here; their host files are replaced by the single store, the providers above and the addon refusal paths. An enchant order does carry its own hours limit (the `TickEnchantOrder` gather clock above). The Turtle order engine's own travel values (`guild order`, `has guild travel order`, `guild order farm item`) are not registered on this core: the host farm leg above owns the zone plan and the move.
+Sub-orders, keep/restock rounds and the farm and craft order time limit are not compiled here; their host files are replaced by the single store, the providers above and the addon refusal paths. An enchant order does carry its own hours limit (the `TickEnchantOrder` gather clock above). The need list lives in the single store (`AddNeedItem` and the tick's shrink/resume pass above). The Turtle order engine's own travel values (`guild order`, `has guild travel order`, `guild order farm item`) are not registered on this core: the host farm leg above owns the zone plan and the move.
 
 The nearby-management errand (`guild manage nearby`) is not registered here either: the legacy action is outside the slice, so no bot promotes, demotes or invites members on its own. The owner's whispered roster words above are the only path, and the management gate refuses those in a mixed guild.
 
