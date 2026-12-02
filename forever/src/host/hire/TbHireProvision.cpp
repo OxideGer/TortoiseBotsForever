@@ -52,6 +52,7 @@
 #include "playerbot/ChatHelper.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -104,8 +105,18 @@ struct Pending
     bool claimed = false;
     bool charged = false;
     bool provisioned = false;
+    bool portalOpened = false;
+    bool loginStarted = false;
+    uint32_t portalElapsedMs = 0;
+    uint32_t portalMapId = 0;
+    float portalX = 0.0f;
+    float portalY = 0.0f;
+    float portalZ = 0.0f;
     time_t started = 0;
 };
+
+constexpr uint32_t kSummonPortalEntry = 179944; // Meeting Stone Summoning Portal
+constexpr uint32_t kSummonPortalDelayMs = 5000;
 
 std::vector<Pending> g_pending;
 uint32_t g_elapsedMs = 0;
@@ -252,6 +263,9 @@ void Provision(Player* bot, Pending const& pending)
     // Field kit after the kit and the tier set: a bag slot the gear pass filled is not taken by a stack, and the
     // reagent/potion/food/bandage/thrown grants are the ones the hourly sweep re-runs.
     fieldkit::Stock(bot);
+    bot->SetFullHealth();
+    if (bot->GetMaxPower(POWER_MANA) > 0)
+        bot->SetFullPower(POWER_MANA);
     bot->SaveToDB();
 }
 
@@ -262,39 +276,7 @@ void SendParty(Group* group, Player* speaker, std::string const& text)
     group->BroadcastPacket(packet.Write(), true);
 }
 
-// Highest rank the bot knows in the chain holding `head`. The spellbook keeps
-// every learned rank while the client activates the top one, so the intro names
-// that; rank ids do not sort by rank, so the depth comes from the core chain.
-uint32_t HighestKnownRankInChain(Player* bot, uint32_t head)
-{
-    uint32_t const first = sSpellMgr->GetFirstSpellInChain(head);
-    uint32_t best = 0;
-    uint32_t bestDepth = 0;
-    for (auto const& known : bot->GetSpellMap())
-    {
-        if (known.second.state == PLAYERSPELL_REMOVED || known.second.disabled)
-            continue;
-        if (sSpellMgr->GetFirstSpellInChain(known.first) != first)
-            continue;
-        uint32_t depth = 0;
-        for (uint32_t p = known.first; p; ++depth)
-        {
-            uint32_t const prev = sSpellMgr->GetPrevSpellInChain(p);
-            if (!prev || prev == p)
-                break;
-            p = prev;
-        }
-        if (!best || depth > bestDepth)
-        {
-            best = known.first;
-            bestDepth = depth;
-        }
-    }
-    return best;
-}
-
-// What the hire is and what it brought: the live spec, its three talent-point
-// counts, then the class/role wishlist resolved to the highest known rank. The
+// What the hire is: the live spec and its three talent-point counts. The
 // pending entry is dropped as soon as this returns, so the intro posts once.
 void SendIntro(Player* bot, Pending const& pending)
 {
@@ -307,18 +289,6 @@ void SendIntro(Player* bot, Pending const& pending)
         ai::ChatHelper::formatClass(bot->GetClass()),
         ai::ChatHelper::formatRole(static_cast<ai::BotRoles>(role)),
         tabs.at(0), tabs.at(1), tabs.at(2)));
-
-    std::vector<std::string> const names = CollectHireKeySpells(bot->GetClass(), role,
-        [bot](uint32_t head) -> std::string
-        {
-            uint32_t const rank = HighestKnownRankInChain(bot, head);
-            SpellInfo const* info = rank ? sSpellMgr->GetSpellInfo(rank, DIFFICULTY_NONE) : nullptr;
-            if (!info || info->IsPassive())
-                return "";
-            return ai::ChatHelper::formatSpell(info);
-        });
-    if (!names.empty())
-        SendParty(group, bot, "Key spells: " + FormatHireSpellList(names));
 }
 
 // One step of a mustering hire. True when the entry is finished (joined or aborted).
@@ -376,13 +346,17 @@ bool StepCreate(Pending& pending)
         hirer->SaveToDB();
         pending.charged = true;
     }
-    std::string const error = BotMgr::Instance().Login(guid, pending.master, false, false, false, true,
-        pending.raidSlot);
-    if (!error.empty())
-    {
-        Abort(pending, error);
-        return true;
-    }
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    hirer->GetClosePoint(px, py, pz, 1.5f);
+    float const facing = Position::NormalizeOrientation(std::atan2(hirer->GetPositionY() - py, hirer->GetPositionX() - px));
+    hirer->SummonGameObject(kSummonPortalEntry, Position(px, py, pz, facing),
+        QuaternionData::fromEulerAnglesZYX(facing, 0.0f, 0.0f), Seconds(6), GO_SUMMON_TIMED_DESPAWN);
+    pending.portalOpened = true;
+    pending.portalElapsedMs = 0;
+    pending.portalMapId = hirer->GetMapId();
+    pending.portalX = px;
+    pending.portalY = py;
+    pending.portalZ = pz;
     return false;
 }
 
@@ -395,7 +369,7 @@ bool StepCreate(Pending& pending)
 // instance entry, cooldown, landing-spot search). True once the bot stands on the hirer's map (the same instance) within
 // 30 yd of it; until then every step sends the teleport again unless one is already under way, because a started teleport can
 // still be turned away on arrival.
-bool PlaceBesideHirer(Player* bot, Player* master)
+bool PlaceBesideHirer(Player* bot, Player* master, Pending const& pending)
 {
     if (!bot->IsInWorld() || !master->IsInWorld())
         return false;
@@ -404,8 +378,17 @@ bool PlaceBesideHirer(Player* bot, Player* master)
     if (bot->IsBeingTeleported() || master->IsBeingTeleported())
         return false;
     float x = 0.0f, y = 0.0f, z = 0.0f;
-    master->GetClosePoint(x, y, z, bot->GetCombatReach());
-    WorldLocation const landing(master->GetMapId(), x, y, z, master->GetOrientation());
+    if (pending.portalOpened && master->GetMapId() == pending.portalMapId
+        && master->GetExactDist2d(pending.portalX, pending.portalY) <= 25.0f)
+    {
+        x = pending.portalX;
+        y = pending.portalY;
+        z = pending.portalZ;
+    }
+    else
+        master->GetClosePoint(x, y, z, bot->GetCombatReach());
+    float const facing = Position::NormalizeOrientation(std::atan2(master->GetPositionY() - y, master->GetPositionX() - x));
+    WorldLocation const landing(master->GetMapId(), x, y, z, facing);
     bool const started = master->GetMap()->Instanceable()
         ? bot->TeleportTo(landing, TELE_TO_NONE, master->GetInstanceId())
         : bot->TeleportTo(landing, TELE_TO_NONE);
@@ -414,8 +397,24 @@ bool PlaceBesideHirer(Player* bot, Player* master)
     return false;
 }
 
-bool StepLogin(Pending& pending)
+bool StepLogin(Pending& pending, uint32_t stepMs)
 {
+    if (!pending.loginStarted)
+    {
+        pending.portalElapsedMs += stepMs;
+        if (pending.portalElapsedMs < kSummonPortalDelayMs)
+            return false;
+        std::string const error = BotMgr::Instance().Login(pending.botGuid, pending.master, false, false, false, true,
+            pending.raidSlot);
+        if (!error.empty())
+        {
+            Abort(pending, error);
+            return true;
+        }
+        pending.loginStarted = true;
+        return false;
+    }
+
     Player* bot = BotMgr::Instance().FindBot(pending.botGuid);
     switch (DecideLoginWait(bot != nullptr, BotMgr::Instance().IsBot(pending.botGuid),
         time(nullptr) - pending.started > kPendingTimeoutSec))
@@ -441,9 +440,8 @@ bool StepLogin(Pending& pending)
     Group* group = bot->GetGroup();
     bool const grouped = group && master && master->GetGroup() == group;
     // Placed only once grouped: inside a dungeon the copy belongs to the hirer's party, and the core turns away a bot that
-    // arrives before it joined (live, 2026-12-02: of four hires made in the Deadmines only the first, hired while the player
-    // was still alone, stayed in).
-    bool const beside = grouped && PlaceBesideHirer(bot, master);
+    // arrives before it joined.
+    bool const beside = grouped && PlaceBesideHirer(bot, master, pending);
     if (grouped && !beside && time(nullptr) - pending.started <= kPendingTimeoutSec)
         return false;                 // joined, not beside the hirer yet: teleport (again) on the next step
     if (grouped && !beside)
@@ -451,6 +449,8 @@ bool StepLogin(Pending& pending)
             bot->GetName(), master->GetName());
     if (grouped)
     {
+        if (master)
+            bot->SetFacingToObject(master);
         HireLifecycle::Instance().MarkGrouped(pending.botGuid);
         SendIntro(bot, pending);
         return true;
@@ -463,7 +463,7 @@ bool StepLogin(Pending& pending)
     return false;
 }
 
-bool Step(Pending& pending)
+bool Step(Pending& pending, uint32_t stepMs)
 {
     // Creation is not cancellable: the character commit answers on a later tick. A commit that never
     // answers leaves nothing charged; the character, if it lands afterwards, is on a hire account P1
@@ -482,7 +482,7 @@ bool Step(Pending& pending)
         Abort(pending, "it did not arrive in time");
         return true;
     }
-    return pending.claimed ? StepLogin(pending) : StepCreate(pending);
+    return pending.claimed ? StepLogin(pending, stepMs) : StepCreate(pending);
 }
 
 } // namespace
@@ -716,6 +716,7 @@ void Update(uint32_t diff)
     g_elapsedMs += diff;
     if (g_elapsedMs < kUpdateStepMs)
         return;
+    uint32_t const stepMs = g_elapsedMs;
     g_elapsedMs = 0;
 
     uint32_t finished = 0;
@@ -727,7 +728,7 @@ void Update(uint32_t diff)
             it = g_pending.erase(it);
             continue;
         }
-        if (Step(*it))
+        if (Step(*it, stepMs))
         {
             it = g_pending.erase(it);
             ++finished;
