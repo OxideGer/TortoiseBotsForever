@@ -11,6 +11,7 @@
 #include "host/TbH3.h"          // h3::Rec, for the `.tb state` block
 #include "host/TbHostGuildJoin.h"   // TBF #30: a player's whisper asking a bot-run guild for an invite
 #include "host/TbHostBotLfg.h"      // a player's whisper to a server-formed bot LFG crew leader
+#include "host/TbHostMail.h"        // a player's `sendmail` and `trade <money>` whispers
 #include "host/TbHostObjectUse.h"   // #14: `use`, `ritual`, `soulstone` claimed before the inbox
 #endif
 
@@ -187,6 +188,12 @@ void Resolve(Arrival const& line)
         if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
             && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
             && tbhost::objuse::HandleChat(receiver, sender, false, line.text))
+            return;
+        // `sendmail <name> <item link|money>` and `trade <money>`: the mail and trade-gold words answer here
+        // (owner/GM only) and never join the engine's inbox.
+        if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
+            && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
+            && tbhost::mail::HandleWhisper(receiver, sender, line.text))
             return;
         // A whisper to a waiting bot LFG crew's leader is the crew's (`inv`, a hint, a refusal), never the engine's
         // chat commands.
