@@ -18,29 +18,29 @@ pinned ForeverCore commit 909a69a07d (`forever/PINNED_CORE`). All module line nu
 
 | # | Path | Call site | Cost class | Bounded by | Evidence |
 |:--|:-----|:----------|:-----------|:-----------|:---------|
-| 1 | `BotSession::Tick` → `AcknowledgeTeleports` | `forever/src/TbBotSession.cpp:601` | plain | one bot per world tick | ticked from `BotMgr::Update`'s `updateOne` |
-| 2 | gate for the live A/B (`FarTeleportAcksPerPass`) | `TbBotSession.cpp:634` | plain | one branch; no work at 0 | `MayAckFarTeleport` returns before the queue |
-| 3 | `WorldSession::HandleMoveWorldportAck()` | `TbBotSession.cpp:650`; core `Handlers/MovementHandler.cpp:189` | map creation + grid/vmap/mmap file IO + packet build | once per far teleport; first arrival per map/instance | core `CreateMap`/`FindMap` at MovementHandler.cpp:211-213 |
-| 4 | `CreateMap` / `FindMap` (maps lock) | core `MovementHandler.cpp:211-213`, `MapManager.cpp:232/365` | map object creation; instance-lock and group lookups | one map lookup; lock held for the call | live 12-02: the two >1 s windows are here |
-| 5 | `CannotEnter` (instance rules) | core `MovementHandler.cpp:224` | instance/group scan | members of the destination instance | `InstanceMap::CannotEnter` |
-| 6 | `SendInitialPacketsBeforeAddToMap` | core `MovementHandler.cpp:245` | packet build for N | player's own data | core packet writers |
+| 1 | `BotSession::Tick` → `AcknowledgeTeleports` | `forever/src/TbBotSession.cpp:724` | plain | one bot per world tick | ticked from `BotMgr::Update`'s `updateOne` |
+| 2 | gate for the live A/B (`FarTeleportAcksPerPass`) | `TbBotSession.cpp:644` | plain | one branch; no work at 0 | `MayAckFarTeleport` returns before the queue |
+| 3 | `WorldSession::HandleMoveWorldportAck()` | `TbBotSession.cpp:664`; core `Handlers/MovementHandler.cpp:189` | map creation + grid/vmap/mmap file IO + packet build | once per far teleport; first arrival per map/instance | core `FindMap`/`CreateMap` at MovementHandler.cpp:215-217 |
+| 4 | `CreateMap` / `FindMap` (maps lock) | core `MovementHandler.cpp:215-217`, `MapManager.cpp:232/365` | map object creation; instance-lock and group lookups | one map lookup; lock held for the call | live 12-02: the two >1 s windows are here |
+| 5 | `CannotEnter` (instance rules) | core `MovementHandler.cpp:231` | instance/group scan | members of the destination instance | `InstanceMap::CannotEnter` |
+| 6 | `SendInitialPacketsBeforeAddToMap` | core `MovementHandler.cpp:260` | packet build for N | player's own data | core packet writers |
 | 7 | `Map::AddPlayerToMap` → `EnsureGridLoadedForActiveObject` | core `Map.cpp:394`, grid line 404 | file IO (terrain, vmaps, mmaps tiles) | the one destination grid | the core's own loading path |
 | 8 | `Map::AddPlayerToMap` → `UpdateObjectVisibility` | core `Map.cpp:420` | packet build for N | objects in visibility range | visible-object update |
 | 9 | `Map::AddPlayerToMap` → `ScriptMgr::OnPlayerEnterMap` → module `OnMapChanged` | core `Map.cpp:429`, `ScriptMgr.cpp:1643` | see A.2 | three module scripts | rows 10-12 |
-| 10 | `SendInitialPacketsAfterAddToMap` | core `MovementHandler.cpp:293` | packet build for N | player's own data | core packet writers |
-| 11 | zone/PvP/pet/delayed operations | core `MovementHandler.cpp:360-385` | plain | fixed work | `UpdateZone`, `Resummon...`, `ProcessDelayedOperations` |
-| 12 | `_teleportAckHook` → `engine::HandleTeleportAck` | `TbBotMgr.cpp:470-476`, `TbEngineBrain.cpp:785-799` | plain | one brain | `brain->ai->HandleTeleportAck()` |
-| 13 | `PlayerbotAI::HandleTeleportAck` | `ai/playerbot/PlayerbotAI.cpp:2579-2664` | plain | one bot | `StopMoving`, generation, near-branch skipped on a far ack |
-| 14 | `PlayerbotAI::Reset(false)` | `PlayerbotAI.cpp:2657-2767` | plain (values, engine `Init`) | one bot | no DB call, no world scan |
-| 15 | engine's own far ack branch (already acked; `IsBeingTeleportedFar()` false) | `PlayerbotAI.cpp:2646-2651` | plain | never taken twice | the session acks first |
+| 10 | `SendInitialPacketsAfterAddToMap` | core `MovementHandler.cpp:307` | packet build for N | player's own data | core packet writers |
+| 11 | zone/PvP/pet/delayed operations | core `MovementHandler.cpp:379-394` | plain | fixed work | `UpdateZone`, `Resummon...`, `ProcessDelayedOperations` |
+| 12 | `_teleportAckHook` → `engine::HandleTeleportAck` | `TbBotMgr.cpp:470-476`, `TbEngineBrain.cpp:786-799` | plain | one brain | `brain->ai->HandleTeleportAck()` |
+| 13 | `PlayerbotAI::HandleTeleportAck` | `ai/playerbot/PlayerbotAI.cpp:2580-2655` | plain | one bot | `StopMoving`, generation, near-branch skipped on a far ack |
+| 14 | `PlayerbotAI::Reset(false)` | `PlayerbotAI.cpp:2658-2767` | plain (values, engine `Init`) | one bot | no DB call, no world scan |
+| 15 | engine's own far ack branch (already acked; `IsBeingTeleportedFar()` false) | `PlayerbotAI.cpp:2647-2652` | plain | never taken twice | the session acks first |
 
 ### A.2 (b) The three `OnMapChanged` scripts
 
 | # | Script | Call site | Cost class | Bounded by | Evidence |
 |:--|:-------|:----------|:-----------|:-----------|:---------|
-| 16 | abandoned instance | `host/TbHostAbandoned.cpp:282` → `OnPlayerMapChanged` `:294` | party scan | bots of one master | loops `BotsOfMaster`; returns for bots and non-instance maps |
-| 17 | hire world buffs | `host/hire/TbHireWorldBuffs.cpp:468-480` | plain | a fixed spell list | `RaidStripSpells` count, `RemoveAurasDueToSpell` |
-| 18 | `.bot goto` admission | `host/player/TbPlayerCmd.cpp:2237-2242` → `RecordGotoAdmission` `:1386` | plain | one player | records the admitted map under a lock |
+| 16 | abandoned instance | `host/TbHostAbandoned.cpp:283` → `OnPlayerMapChanged` `:294` | party scan | bots of one master | loops `BotsOfMaster`; returns for bots and non-instance maps |
+| 17 | hire world buffs | `host/hire/TbHireWorldBuffs.cpp:469-480` | plain | a fixed spell list | `RaidStripSpells` count, `RemoveAurasDueToSpell` |
+| 18 | `.bot goto` admission | `host/player/TbPlayerCmd.cpp:2239-2244` → `RecordGotoAdmission` `:1386` | plain | one player | records the admitted map under a lock |
 
 ### A.3 (c) First Think / EnsureEntrance / engine turn on the new map
 
@@ -48,7 +48,7 @@ pinned ForeverCore commit 909a69a07d (`forever/PINNED_CORE`). All module line nu
 |:--|:-----|:----------|:-----------|:-----------|:---------|
 | 19 | landing bookkeeping / `UpdateEntry` | `TbBotMgr.cpp:2282-2305`, `:1519` | plain | one bot, a 500 ms step | `sMapMgr->FindInstanceIdForPlayer` (MapManager.cpp:365; no DB) |
 | 20 | `Think` → `TrackLife`/`EnsureEntrance`/`DeadBackstop`/`Think` | `TbBotMgr.cpp:2300-2306`, `:1871-1938`, `:2670` | plain | `ThinkIntervalMs` = 500 ms per bot | `sObjectMgr` lookups are in-memory stores |
-| 21 | engine turn | `TbEngineBrain.cpp:821` `engine::Tick` | plain, existing budget | tick budget | engine's own tick and strategy graph |
+| 21 | engine turn | `TbBotMgr.cpp:2363` → `engine::Tick` (`TbEngineBrain.cpp:649`) | plain, existing budget | tick budget | engine's own tick and strategy graph |
 | 22 | engine (re)build on landing | `TbEngineBrain.cpp:526-604` | plain but can be tens of ms | one per brain | existing `brain of X built in N ms` log |
 | 23 | post-engine host services | `TbBotMgr.cpp:2370-2430` | plain per-service work | not budgeted for a commanded/teleporting bot | the services that run every tick, not specifically map entry |
 
@@ -69,8 +69,8 @@ pinned ForeverCore commit 909a69a07d (`forever/PINNED_CORE`). All module line nu
 
 | # | Path | Call site | Cost class | Bounded by | Evidence |
 |:--|:-----|:----------|:-----------|:-----------|:---------|
-| 32 | `BotSession::BeginLogin` | `TbBotSession.cpp:51-78` | async DB | one holder per login | `CharacterDatabase.DelayQueryHolder`; callback in the session tick |
-| 33 | login callback → `HandlePlayerLogin` | `TbBotSession.cpp:69-76`; core `WorldSession.cpp` | async results consumed (memory) + map load + packet build | one login | the holder's results are already loaded |
+| 32 | `BotSession::BeginLogin` | `TbBotSession.cpp:61-78` | async DB | one holder per login | `CharacterDatabase.DelayQueryHolder`; callback in the session tick |
+| 33 | login callback → `HandlePlayerLogin` | `TbBotSession.cpp:77-78`; core `WorldSession.cpp` | async results consumed (memory) + map load + packet build | one login | the holder's results are already loaded |
 | 34 | player placed on its start map | core `Map::AddPlayerToMap` | map/grid/vmap file IO + visibility packets | one grid | rows 7-9 |
 | 35 | module `PlayerScript::OnLogin` block | `TbScripts.cpp:800-880` | plain, many in-memory syncs | one login | start level, ammo, professions, talents, bags, mounts, cosmetics |
 | 36 | `poolspawn::Resolve` → `StoredSpawn` | `TbPoolSpawn.cpp:104-108`, via `ApplyStartLevel`/`SeedSpawnKit` | sync DB (one SELECT) | first login of a fresh spawn, once per server run | `TbCharStore::Query` |
