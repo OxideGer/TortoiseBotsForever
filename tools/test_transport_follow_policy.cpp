@@ -16,6 +16,7 @@
 using ai::TransportFollowPolicy::DecideTransportFollow;
 using ai::TransportFollowPolicy::TransportFollowInput;
 using ai::TransportFollowPolicy::TransportFollowStep;
+using ai::TransportFollowPolicy::DeckSampleReusable;
 
 static int checks = 0;
 #define CHECK(cond) do { \
@@ -34,6 +35,9 @@ static TransportFollowInput Base()
     in.sightDistance = 60.0f;
     in.distance3d = 5.0f;
     in.boardDistance = 15.0f;
+    // A docked platform, its origin within the ride's board reach: the boarding window is open.
+    in.platformStopped = true;
+    in.distanceToPlatform = 8.0f;
     return in;
 }
 
@@ -106,6 +110,45 @@ static void TestDockedBoatMasterFarAlongTheDeck()
     in.distance3d = 40.0f;         // the far end of a zeppelin deck, still in sight
     in.distance2d = 40.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+}
+
+// Review of 87349867f (medium): the deck under the feet is not enough to board. A platform with no collision model
+// reports its origin height as the deck (the host's StandsOnDeck now refuses it), and the follow step asked only "on
+// the deck?", so a bot at that height near a moving ship became a passenger at a large offset. Board now asks the
+// ride's own window too: the platform at its stop and its origin within the ride's 30 yd board reach. Outside it the
+// bot holds and boards once the window opens.
+static void TestNoBoardOutsideTheWindow()
+{
+    TransportFollowInput closed;   // the defaults are closed: a moving platform, out of reach
+    CHECK(!closed.platformStopped);
+    CHECK(closed.distanceToPlatform > closed.maxBoardRange);
+
+    TransportFollowInput in = Base();
+    in.masterAboard = true;
+    in.sameTransport = false;
+    in.botOnMasterDeck = true;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+    in.platformStopped = false;    // the ship left its dock
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.distanceToPlatform = 55.0f; // and the bot is 55 yd from its origin
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.platformStopped = true;     // docked, but still beyond the board reach
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.distanceToPlatform = 30.0f; // at the reach
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+    in.distanceToPlatform = 30.1f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+}
+
+// Review of 87349867f (low): the ~530-ray deck sample is reused only while nothing moved and it is fresh.
+static void TestDeckSampleReuse()
+{
+    CHECK(DeckSampleReusable(true, 0, 0.0f, 0.0f));
+    CHECK(DeckSampleReusable(true, 1999, 0.49f, 0.49f));
+    CHECK(!DeckSampleReusable(false, 0, 0.0f, 0.0f));   // another platform
+    CHECK(!DeckSampleReusable(true, 2000, 0.0f, 0.0f)); // stale
+    CHECK(!DeckSampleReusable(true, 0, 0.5f, 0.0f));    // the bot moved
+    CHECK(!DeckSampleReusable(true, 0, 0.0f, 0.5f));    // the platform moved (left its stop)
 }
 
 // The platform is beside the bot in 2D but high above (or deep below): the
@@ -249,6 +292,8 @@ int main()
     TestNothingToDo();
     TestOtherMap();
     TestDockedBoatMasterFarAlongTheDeck();
+    TestNoBoardOutsideTheWindow();
+    TestDeckSampleReuse();
     TestBoardNear();
     TestPlatformOutOfReach();
     TestBoardLimit();

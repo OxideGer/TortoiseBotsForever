@@ -44,7 +44,12 @@ ObjectGuid CurrentTransportGuid(Player const* bot);
 // a city lift), or null (none, or a vehicle seat).
 WorldObject* PlatformObjectOf(Unit const* unit);
 // Whether the bot stands on that platform's deck: the deck surface under its feet, within the ride's vertical band.
+// Never for a platform without a collision model (no deck surface to sample).
 bool StandsOnDeck(Player const* bot, WorldObject const* platform);
+// The ride's boarding window for that platform (review of 87349867f, medium): whether it stands at its stop, and the
+// bot's 2D distance to its origin, compared by the caller with MaxBoardReachYd(). False when the platform is not found.
+bool BoardingWindow(Player const* bot, WorldObject const* platform, bool& stopped, float& distanceToPlatform);
+float MaxBoardReachYd();
 // Whether the ride's sampler finds a deck point of that platform at the bot's own height (the boarding point ApproachDeck
 // walks to). The follow step's approach gate (#577 review of a56efce9f): measured from the platform, not the master.
 bool HasBoardingPoint(Player const* bot, WorldObject const* platform);

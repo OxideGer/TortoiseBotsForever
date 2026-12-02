@@ -52,7 +52,30 @@ namespace ai::TransportFollowPolicy
         bool approachUnderWay = false;  // the bot is already walking (the sampler is not rerun mid-walk)
         float heightGap = 0.0f;         // |bot z - master z|: the vertical guard for a walk under way
         float boardDistance = 15.0f;
+        // The ride's own boarding window (TransportWaitPolicy DecideTransportWait, review of 87349867f, medium): a bot
+        // on the deck becomes a passenger only while the platform stands at its stop and within the ride's board reach
+        // of its origin. Defaults are closed: a moving platform, out of reach.
+        bool platformStopped = false;   // the master's platform stands at its stop (FindByGuid(...).stopped)
+        float distanceToPlatform = 1.0e9f; // 2D from the bot to the platform's origin
+        float maxBoardRange = 30.0f;    // the ride's kMaxBoardReachYd
     };
+
+    // Whether a bot that stands on the master's deck may become a passenger now: the ride's boarding window.
+    inline bool BoardingWindowOpen(TransportFollowInput const& in)
+    {
+        return in.platformStopped && in.distanceToPlatform <= in.maxBoardRange;
+    }
+
+    // #577 review of 87349867f (low): the deck sampler (~530 ray casts) is reused for one bot while neither the bot nor
+    // the platform moved past kDeckSampleMoveYd and the sample is younger than kDeckSampleReuseMs. A moving platform or
+    // a walking bot samples again.
+    constexpr float kDeckSampleMoveYd = 0.5f;
+    constexpr std::uint32_t kDeckSampleReuseMs = 2000;
+    inline bool DeckSampleReusable(bool samePlatform, std::uint32_t ageMs, float botMovedYd, float platformMovedYd)
+    {
+        return samePlatform && ageMs < kDeckSampleReuseMs && botMovedYd < kDeckSampleMoveYd &&
+            platformMovedYd < kDeckSampleMoveYd;
+    }
 
     // Whether the planned way off a platform may be walked (review of 05d514bec, medium): the path was calculated, is a
     // complete navmesh path (not the straight fallback a failed path leaves), has at least two points, and ends within
@@ -92,8 +115,10 @@ namespace ai::TransportFollowPolicy
         // under the feet (a master at the railing, a lift passing a landing). Standing on it is enough, wherever on the
         // deck the master is (review of a56efce9f: the master-distance gate came first and kept a bot on the deck from
         // registering).
+        // Not outside the ride's boarding window (review of 87349867f, medium): a platform under way, or a bot far from
+        // its origin, would make a passenger at a large offset. The bot holds there and boards once the window opens.
         if (in.botOnMasterDeck)
-            return TransportFollowStep::Board;
+            return BoardingWindowOpen(in) ? TransportFollowStep::Board : TransportFollowStep::Wait;
         // The approach is judged by the platform's boarding point, not by the master: a deck point at the bot's own
         // height is reachable however far along the deck the master stands (the stopped-platform guard is the
         // approach's own boarding window, TbHostTransport.cpp ApproachDeck). A walk under way keeps going while the

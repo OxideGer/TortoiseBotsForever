@@ -14,6 +14,7 @@
 #include "VMapDefinitions.h"
 #include "VehicleDefines.h"
 #include "playerbot/policy/travel/TransportWaitPolicy.h"
+#include "runtime/policy/movement/TransportFollowPolicy.h"
 
 #include <G3D/Ray.h>
 #include <G3D/Vector3.h>
@@ -292,7 +293,7 @@ bool SampleTransportDeckZ(Player const* bot, WorldObject const* transportObj, fl
 
 // #215: the boarding point: the deck is sampled on a grid around the transport's origin at the bot's height band, and the
 // sample nearest the bot is the place it walks to (approaching the origin itself ended at the tower edge).
-bool FindBoardingPoint(Player const* bot, WorldObject const* transportObj, ai::DeckPoint& out)
+bool SampleBoardingPoint(Player const* bot, WorldObject const* transportObj, ai::DeckPoint& out)
 {
     if (!bot || !transportObj || !transportObj->ToGameObject() || !transportObj->ToGameObject()->m_model)
         return false;
@@ -312,6 +313,52 @@ bool FindBoardingPoint(Player const* bot, WorldObject const* transportObj, ai::D
     return ai::PickBoardingPoint(samples, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), kMaxDeckZDiffYd, out);
 }
 
+// The last deck sample per bot (#577 review of 87349867f, low): a follower waiting beside its master's platform asks for
+// the boarding point every follow tick, and ApproachDeck asks again; ~530 ray casts each. The sample is reused while
+// neither the bot nor the platform moved, its stop state is the same, and it is fresh (TransportFollowPolicy
+// DeckSampleReusable). Per thread: a map
+// updates its bots on one thread, so no lock; a bot read on another thread just samples again.
+struct DeckSampleMemo
+{
+    ObjectGuid platform;
+    float bx = 0.0f, by = 0.0f, bz = 0.0f;
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    uint32_t atMs = 0;
+    bool stopped = false;
+    bool found = false;
+    ai::DeckPoint point;
+};
+
+bool FindBoardingPoint(Player const* bot, WorldObject const* transportObj, ai::DeckPoint& out)
+{
+    if (!bot || !transportObj)
+        return false;
+    static thread_local std::unordered_map<uint64_t, DeckSampleMemo> memos;
+    uint32_t const now = GameTime::GetGameTimeMS();
+    DeckSampleMemo& memo = memos[bot->GetGUID().GetCounter()];
+    float const botMoved = std::sqrt((bot->GetPositionX() - memo.bx) * (bot->GetPositionX() - memo.bx) +
+        (bot->GetPositionY() - memo.by) * (bot->GetPositionY() - memo.by) + (bot->GetPositionZ() - memo.bz) * (bot->GetPositionZ() - memo.bz));
+    float const platformMoved = std::sqrt((transportObj->GetPositionX() - memo.px) * (transportObj->GetPositionX() - memo.px) +
+        (transportObj->GetPositionY() - memo.py) * (transportObj->GetPositionY() - memo.py) +
+        (transportObj->GetPositionZ() - memo.pz) * (transportObj->GetPositionZ() - memo.pz));
+    // A type-11 lift or the tram keeps its object position while its animation runs: the stop state is part of the key.
+    bool const stopped = FindByGuid(bot->GetMap(), transportObj->GetGUID()).stopped;
+    if (memo.atMs != 0 && ai::TransportFollowPolicy::DeckSampleReusable(
+            memo.platform == transportObj->GetGUID() && memo.stopped == stopped, now - memo.atMs, botMoved, platformMoved))
+    {
+        out = memo.point;
+        return memo.found;
+    }
+    memo.platform = transportObj->GetGUID();
+    memo.bx = bot->GetPositionX(); memo.by = bot->GetPositionY(); memo.bz = bot->GetPositionZ();
+    memo.px = transportObj->GetPositionX(); memo.py = transportObj->GetPositionY(); memo.pz = transportObj->GetPositionZ();
+    memo.atMs = now ? now : 1;
+    memo.stopped = stopped;
+    memo.found = SampleBoardingPoint(bot, transportObj, memo.point);
+    out = memo.point;
+    return memo.found;
+}
+
 } // namespace
 
 WorldObject* PlatformObjectOf(Unit const* unit)
@@ -324,9 +371,33 @@ WorldObject* PlatformObjectOf(Unit const* unit)
 
 bool StandsOnDeck(Player const* bot, WorldObject const* platform)
 {
+    // No collision model, no deck to stand on (review of 87349867f, medium): SampleDeckZAt answers the origin height for
+    // such a platform, so any bot near that height would read as on the deck. FindBoardingPoint refuses it the same way.
+    GameObject const* go = platform ? platform->ToGameObject() : nullptr;
+    if (!bot || !go || !go->m_model)
+        return false;
     float deckZ = 0.0f;
     bool const hasDeckZ = platform && SampleTransportDeckZ(bot, platform, deckZ);
     return ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd);
+}
+
+bool BoardingWindow(Player const* bot, WorldObject const* platform, bool& stopped, float& distanceToPlatform)
+{
+    stopped = false;
+    distanceToPlatform = std::numeric_limits<float>::max();
+    if (!bot || !platform)
+        return false;
+    FoundTransport const found = FindByGuid(bot->GetMap(), platform->GetGUID());
+    if (!found.base)
+        return false;
+    stopped = found.stopped;
+    distanceToPlatform = Dist2D(bot->GetPositionX(), bot->GetPositionY(), platform->GetPositionX(), platform->GetPositionY());
+    return true;
+}
+
+float MaxBoardReachYd()
+{
+    return kMaxBoardReachYd;
 }
 
 bool HasBoardingPoint(Player const* bot, WorldObject const* platform)

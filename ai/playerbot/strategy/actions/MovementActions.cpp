@@ -3592,6 +3592,13 @@ bool MovementAction::FollowOnTransport(Unit* target)
     in.boardDistance = kTransportBoardDistance;
     // The deck surface under the bot's feet, by the ride's own check (TbHostTransport.cpp StandsOnDeck).
     in.botOnMasterDeck = masterPlatformObject && tbhost::ride::StandsOnDeck(bot, masterPlatformObject);
+    // Board only inside the ride's own boarding window (review of 87349867f, medium): the platform at its stop and its
+    // origin within the ride's board reach, as a ride boards (TransportWaitPolicy DecideTransportWait).
+    if (in.botOnMasterDeck)
+    {
+        tbhost::ride::BoardingWindow(bot, masterPlatformObject, in.platformStopped, in.distanceToPlatform);
+        in.maxBoardRange = tbhost::ride::MaxBoardReachYd();
+    }
     // The approach is judged by the platform's boarding point, not the master's distance (review of a56efce9f): a
     // master 20 yd along a docked deck no longer strands the bot at the gangway. The deck is sampled only while the
     // bot stands; a walk under way is judged by the height gap to the master's deck.

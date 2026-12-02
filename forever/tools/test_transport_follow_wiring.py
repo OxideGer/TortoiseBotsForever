@@ -111,6 +111,31 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertNotIn("in.distance3d", aboard)
 
 
+    def test_board_only_on_a_modeled_deck_in_the_boarding_window(self):
+        # Review of 87349867f (medium): a platform without a collision model answers its origin height as the deck, so
+        # the on-deck check refuses it first; and Board asks the ride's own window (stopped, within the board reach).
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        on_deck = function(seam, "bool StandsOnDeck(Player const* bot, WorldObject const* platform)")
+        self.assertLess(on_deck.index("if (!bot || !go || !go->m_model)\n        return false;"),
+                        on_deck.index("SampleTransportDeckZ("))
+        window = function(seam, "bool BoardingWindow(Player const* bot, WorldObject const* platform, bool& stopped, float& distanceToPlatform)")
+        self.assertIn("stopped = found.stopped;", window)
+        self.assertIn("return kMaxBoardReachYd;", function(seam, "float MaxBoardReachYd()"))
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        self.assertIn("tbhost::ride::BoardingWindow(bot, masterPlatformObject, in.platformStopped, in.distanceToPlatform);", body)
+        self.assertIn("in.maxBoardRange = tbhost::ride::MaxBoardReachYd();", body)
+        self.assertLess(body.index("BoardingWindow("), body.index("DecideTransportFollow(in)"))
+        policy = (ROOT / "runtime/policy/movement/TransportFollowPolicy.h").read_text()
+        self.assertIn("return BoardingWindowOpen(in) ? TransportFollowStep::Board : TransportFollowStep::Wait;", policy)
+
+    def test_the_deck_sample_is_reused_while_nothing_moved(self):
+        # Review of 87349867f (low): ~530 ray casts per sample, asked every follow tick while a bot waits.
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        find = function(seam, "bool FindBoardingPoint(Player const* bot, WorldObject const* transportObj, ai::DeckPoint& out)")
+        self.assertIn("ai::TransportFollowPolicy::DeckSampleReusable(", find)
+        self.assertIn("memo.stopped == stopped", find)
+        self.assertLess(find.index("DeckSampleReusable("), find.index("SampleBoardingPoint(bot, transportObj, memo.point)"))
+
 class TransportFollowHolds(unittest.TestCase):
     def test_waits_hold_and_consume_the_follow_step(self):
         # Review of 3cd066baa: a wait, a refused approach and a refused exit used to return false, and Follow() then ran
