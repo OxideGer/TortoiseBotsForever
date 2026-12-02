@@ -560,6 +560,7 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
     PlayerbotAI* pai = nullptr;
     try
     {
+        TortoiseBots::perfguard::ScopedStep perfBuild("brain-build");
         auto const started = std::chrono::steady_clock::now();
         auto const lap = [&started]() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(); };
         pai = new PlayerbotAI(bot);
