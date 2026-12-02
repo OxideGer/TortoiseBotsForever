@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) Karrz (Karrz1). From WoW Forever Bots (Karrz-playerbots-wow-forever, Api/BotSwim.h, e06b9e2), GPL-2.0-or-later; used in
+// this AGPL-3.0 module under the "or later" grant.
+
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+
+// Pure rules for a bot in deep water; no core types, so tools/test_bot_swim_policy.cpp builds it standalone.
+//
+// A player's client swims deep water for him: it sets the swimming flag and floats the body with the head out. A bot has no client,
+// so its z is whatever made its last move: the navmesh holds water as polygons on the surface (a bot stood and ran on top of the
+// lake) and a goal's ground probe finds the lake floor (a bot walked down and stood under the water until it drowned). These rules
+// say where a bot floats, when a goal is a dive rather than a swim, and which route points are lowered to the swim depth. The
+// caller owns the map reads, the movement-generator checks and the spline.
+
+namespace ai::BotSwimPolicy
+{
+    // How far under the surface a swimming bot floats. The core reports LIQUID_MAP_IN_WATER from the surface down to the collision
+    // height and UNDER_WATER past it, so the head stays out; the 1.6 yd cap stays under the 2.03 yd snapshot drowning height
+    // whatever the race.
+    inline constexpr float kSwimFrac = 0.6f;
+    inline constexpr float kSwimMinDepth = 0.5f;
+    inline constexpr float kSwimMaxDepth = 1.6f;
+
+    inline float SwimDepth(float collisionHeight)
+    {
+        return std::clamp(collisionHeight * kSwimFrac, kSwimMinDepth, kSwimMaxDepth);
+    }
+
+    // The z a bot swims at under a surface at `level`.
+    inline float SwimZ(float level, float collisionHeight)
+    {
+        return level - SwimDepth(collisionHeight);
+    }
+
+    // Deep water: a bot standing on the floor would have its head under, because the floor lies more than a body height below the
+    // surface. Shallower water is waded on the floor.
+    inline bool IsDeep(float level, float floorZ, float collisionHeight)
+    {
+        return level - floorZ > collisionHeight;
+    }
+
+    // An ask this far above the surface is for something above the water (a bridge, a pier, a deck, a ledge over a pool), not a
+    // goal in the water.
+    inline constexpr float kAboveSurfaceAsk = 3.0f;
+    inline bool AskedFromAbove(float askZ, float level)
+    {
+        return askZ > level + kAboveSurfaceAsk;
+    }
+
+    // A goal in deep water swims, except a deliberate point well under the swim depth that is also not the bot's own level: an
+    // object or creature on the lake floor, which the bot dives for (the caller surfaces an idle bot for breath). A walk step at the
+    // bot's own z, a wander point and a surface ask all swim.
+    inline constexpr float kDiveMargin = 1.5f;
+    inline bool IsPurposefulDive(float askZ, float botZ, float swimZ)
+    {
+        return askZ < swimZ - kDiveMargin && std::fabs(askZ - botZ) > kDiveMargin;
+    }
+
+    // A bot standing still this far off its swim z is settled onto it: up from the lake floor before it drowns, or down from the
+    // top of the water where a navmesh route left it.
+    inline constexpr float kSettleTolerance = 0.75f;
+    inline bool NeedsSettle(float botZ, float swimZ)
+    {
+        return std::fabs(botZ - swimZ) > kSettleTolerance;
+    }
+
+    // A route point over deep water above the swim z is lowered to it; the navmesh puts deep water on its surface, so a route over
+    // it runs on top of the water. A point at or under the swim z (a dive to the floor) keeps its depth, and a point already lowered
+    // stays lowered: a second pass changes nothing.
+    inline constexpr float kRouteLowerSlack = 0.05f;
+    inline bool RoutePointNeedsLowering(float pointZ, float swimZ)
+    {
+        return pointZ > swimZ + kRouteLowerSlack;
+    }
+
+    // A leg sample this far under the ground there runs through the bank: a lowered route point next to a shore can cut into the
+    // slope between them, so the caller restores it.
+    inline constexpr float kRouteGroundSlack = 0.3f;
+    inline bool UnderGround(float z, float groundZ)
+    {
+        return z < groundZ - kRouteGroundSlack;
+    }
+
+    // A follower settles only where it stays inside its follow generator's 3D range (combat reaches plus follow distance), with a
+    // margin for the leader's next step. Out of range the generator paths the follower back to the surface by the leader and the
+    // settle repeats.
+    inline constexpr float kFollowRangeMargin = 0.5f;
+    inline bool SettleKeepsFollowRange(float dx, float dy, float dz, float followRange)
+    {
+        float const limit = followRange - kFollowRangeMargin;
+        return limit > 0.0f && dx * dx + dy * dy + dz * dz < limit * limit;
+    }
+}
