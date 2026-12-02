@@ -2016,7 +2016,7 @@ public:
         // The completed module passes: pathfind/travel scopes per pass at most, and the pass that held the world
         // thread longest with the work it ended in. Both windows are reset by whichever report runs first.
         TortoiseBots::perfguard::WindowCounters const counters = TortoiseBots::perfguard::Counters();
-        handler->PSendSysMessage("TortoiseBots: perf: pathing per pass at most %u pathfind, %u travel; slowest pass %s.",
+        handler->PSendSysMessage("TortoiseBots: perf: paths=%u travel=%u worst=%s (calls per pass at most; slowest pass).",
             counters.maxPaths, counters.maxTravel,
             TortoiseBots::perfguard::WorstField(counters.worst, counters.worstMs).c_str());
         TortoiseBots::perfguard::ResetCounters();

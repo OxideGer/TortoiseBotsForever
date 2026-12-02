@@ -115,10 +115,22 @@ a bot's map load from module work, which the next live run needs.
   `.tb perf` print `paths=`, `travel=` and `worst=<phase>/<step>/<detail>:<ms>`.
 - `AiPlayerbot.FarTeleportAcksPerPass` (0 = unlimited, 1..20) is a pure `AckLimiter`: a bot waits when
   `limit` acks that became due before it are still waiting; it acks in a later pass, in due order. The
-  fixed queue fails open when full and lets a logging-out bot's place go. The key is read when the
-  engine config loads; `0` costs one branch.
+  fixed queue fails open when full and lets a logging-out bot's place go; an entry not asked about for a
+  whole pass is dropped, so a session that left cannot hold the queue. The key is read when the engine
+  config loads; `0` costs one branch.
 
-## D. Not done / for the live session
+## D. Tests
+
+`forever/tools/test_perf_guard_pure.cpp` and `test_bot_perf.cpp` pass; `test_perf_guard_wiring.py` passes
+(11 tests). The red-first check was the three mutations the round asks for, run against the pure test:
+
+| Mutation | Red |
+|:---------|:----|
+| `WindowCounters::BeginPass` does not reset the pass counts | `Assertion failed: counters.paths == 0` |
+| `AckLimiter::MayAck` returns true whatever the key says | `Assertion failed: pass1.size() == 2 && pass1[0] == 1 && pass1[1] == 2` |
+| `created` is always 0 | `Assertion failed: worldport.find(" map=369 instance=0 created=1 ms=1980")` |
+
+## E. Not done / for the live session
 
 No server run was possible in this worktree (no live database, no slot-5 session). The branch is built
 and gated for the lead's live run: baseline map load, party acks at 0 and at 1, cold login, 30 min of

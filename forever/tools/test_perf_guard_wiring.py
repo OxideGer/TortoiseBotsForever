@@ -324,6 +324,7 @@ class PerfGuardWiring(unittest.TestCase):
         self.assertIn("botPerf.travelMax = counters.maxTravel;", scripts)
         self.assertIn("botPerf.worst = TortoiseBots::perfguard::WorstField(counters.worst, counters.worstMs);", scripts)
         self.assertIn("TortoiseBots::perfguard::ResetCounters();", scripts)
+        self.assertIn('paths=%u travel=%u worst=%s', scripts)
 
         # The audited paths gained no synchronous database call on the world thread.
         for text, signature in (

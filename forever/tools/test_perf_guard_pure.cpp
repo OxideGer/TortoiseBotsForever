@@ -350,6 +350,16 @@ int main()
     forgotten.Forget(9);
     forgotten.BeginPass();
     CHECK(forgotten.MayAck(10));
+    // A bot that stops asking (its session left) is dropped after a pass and does not starve the next one.
+    AckLimiter stale;
+    stale.limit = 1;
+    stale.BeginPass();
+    CHECK(stale.MayAck(1));      // this pass is spent
+    CHECK(!stale.MayAck(2));     // 2 is due but waits
+    stale.BeginPass();
+    CHECK(!stale.MayAck(3));     // 2 is still ahead of 3 this pass
+    stale.BeginPass();           // 2 was not asked for a pass: it left without an ack
+    CHECK(stale.MayAck(3));      // so 3 is not held behind it for ever
     std::cout << "  [PASS] the ack limiter runs the due acks in order over passes and starves none\n";
 
     // The split far-teleport line names the half, the destination and whether the core had to make the map.

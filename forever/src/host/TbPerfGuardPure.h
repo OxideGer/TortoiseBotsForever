@@ -322,15 +322,31 @@ struct AckLimiter
     {
         std::uint32_t id = 0;
         std::uint64_t seq = 0;
+        std::uint64_t lastSeenPass = 0;
     };
 
     std::uint32_t limit = 0;
     std::uint32_t ackedThisPass = 0;
+    std::uint64_t passNo = 0;
     std::uint64_t nextSeq = 1;
     std::size_t count = 0;
     Pending pending[kMaxPending];
 
-    void BeginPass() { ackedThisPass = 0; }
+    void BeginPass()
+    {
+        ackedThisPass = 0;
+        ++passNo;
+        // A waiting bot asks every pass. One that was not asked for a whole pass stopped waiting without an
+        // acknowledgement (its session left), and must not keep the bots behind it from acking for ever.
+        std::size_t i = 0;
+        while (i < count)
+        {
+            if (pending[i].lastSeenPass + 1 < passNo)
+                pending[i] = pending[--count];
+            else
+                ++i;
+        }
+    }
 
     // True: this bot's ack may run now (and it leaves the queue). False: it stays pending for a later pass.
     bool MayAck(std::uint32_t id)
@@ -346,8 +362,11 @@ struct AckLimiter
                 return true;   // full table: fail open, never hold a bot behind an untracked one
             pending[count].id = id;
             pending[count].seq = nextSeq++;
+            pending[count].lastSeenPass = passNo;
             index = count++;
         }
+        else
+            pending[index].lastSeenPass = passNo;
         std::uint32_t ahead = 0;
         for (std::size_t i = 0; i < count; ++i)
             if (pending[i].seq < pending[index].seq)
