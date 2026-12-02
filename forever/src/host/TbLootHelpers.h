@@ -30,6 +30,7 @@
 
 #include "host/TbLootInspect.h"
 #include "host/TbHostMoved.h"
+#include "host/TbLootViewCompat.h"
 #include "host/TbBackpackSlots.h"
 #include "host/TbRollMethodsPure.h"
 #include "host/TbRollWon.h"
@@ -228,6 +229,7 @@ inline void PollPacketEvent(Player* bot, std::string const& name, TriggerType& t
         return;
     }
 
+    lootview::PruneDeadViews(bot);
     for (std::pair<ObjectGuid const, Loot*> const& view : bot->GetAELootView())
     {
         Loot const* loot = view.second;
@@ -282,6 +284,7 @@ inline bool CastRollVote(Player* bot, ObjectGuid const& ownerGuid, uint32 slot, 
     if (!bot || !bot->GetSession() || !bot->IsInWorld() || slot > 255)
         return false;
     Loot* loot = nullptr;
+    lootview::PruneDeadViews(bot);
     for (std::pair<ObjectGuid const, Loot*> const& view : bot->GetAELootView())
         if (view.second && view.second->GetOwnerGUID() == ownerGuid)
             loot = view.second;
@@ -374,6 +377,7 @@ inline void ReleaseWindow(Player* bot, ObjectGuid const& guid)
 inline void ReleaseAllWindows(Player* bot, ObjectGuid const& guid)
 {
     std::vector<ObjectGuid> owners;
+    lootview::PruneDeadViews(bot);
     for (std::pair<ObjectGuid const, Loot*> const& view : bot->GetAELootView())
         if (view.second && view.second->GetOwnerGUID() != guid)
             owners.push_back(view.second->GetOwnerGUID());
@@ -389,6 +393,7 @@ inline void ReleaseAllWindows(Player* bot, ObjectGuid const& guid)
 inline bool TakeMoney(Player* bot)
 {
     Group* group = bot->GetGroup();
+    lootview::PruneDeadViews(bot);
     for (std::pair<ObjectGuid const, Loot*> const& view : bot->GetAELootView())
     {
         Loot const* loot = view.second;
