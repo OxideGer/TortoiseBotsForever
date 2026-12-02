@@ -89,6 +89,25 @@ bool RecordGuildGoldRefunded(uint32_t botGuidLow, uint32_t guildId, uint32_t mov
 // up front.
 bool IsUnlimitedShopItem(uint32_t itemId);
 
+// Need list: what the bot cannot source and the giver may bring. The list is
+// valid on a working row too, so AddNeedItem never parks; the row keeps
+// sourcing its other components. SetNeedItems replaces the list and parks the
+// row in waiting/needitems; ClearNeedItems drops it and resumes a parked row.
+// All three write only on a real change (the tick calls AddNeedItem for the
+// same missing reagent until it arrives). World thread only.
+void AddNeedItem(uint32_t botGuidLow, uint32_t itemId, uint32_t count, bool bankDenied = false);
+void SetNeedItems(uint32_t botGuidLow, std::vector<TortoiseBots::GuildOrders::NeedItem> const& items,
+    bool bankDenied = false);
+// Compare-and-set: the whole-tree walk pruned a snapshot, so a merge or clear
+// in between wins. False leaves the caller's copy stale; it re-reads the row.
+bool ReplaceNeedItems(uint32_t botGuidLow,
+    std::vector<TortoiseBots::GuildOrders::NeedItem> const& expected,
+    std::vector<TortoiseBots::GuildOrders::NeedItem> const& items);
+void ClearNeedItems(uint32_t botGuidLow);
+// One whisper per list the giver has not heard yet (a new item or a larger
+// count); an offline giver is retried by the next tick. World thread only.
+void FlushNeedWhisper(uint32_t botGuidLow);
+
 // Fulfilment seams (Step 5): default implementations answer "cannot" (false)
 // until W7 (gather/craft), W8 (auction buy), and W4 (travel/delivery) are wired.
 class IGatherCraftProvider

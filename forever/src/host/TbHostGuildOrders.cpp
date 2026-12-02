@@ -26,6 +26,7 @@
 #include "host/TbHostGuildPure.h"
 #include "host/TbHostProfession.h"
 #include "host/TbHostTown.h"
+#include "host/TbText.h"
 
 #include "Bag.h"
 #include "CellImpl.h"
@@ -42,12 +43,14 @@
 #include "GridNotifiersImpl.h"
 #include "Item.h"
 #include "ItemDefines.h"
+#include "ItemTemplate.h"
 #include "Log.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "StringFormat.h"
+#include "World.h"
 
 #include "playerbot/policy/ah/AhBuyPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
@@ -689,6 +692,47 @@ public:
                     }
                     for (tbhost::craft_order::ReagentRequirement& r : reqs)
                         r.canBank = false;
+                    rdec = tbhost::craft_order::DecideCraftReagentStep(reqs);
+                }
+
+                // A missing reagent none of the legs can reach is the giver's
+                // to bring. It joins the need list without parking while
+                // another missing reagent still has a source; when it is the
+                // only work left the row waits for the items.
+                bool anySourceable = false;
+                std::vector<NeedItem> blocked;
+                for (tbhost::craft_order::ReagentRequirement const& r : reqs)
+                {
+                    if (r.needPerCraft == 0 || r.inBags >= r.needPerCraft)
+                        continue;
+                    if (r.canBank || r.canCraftSub || r.canBuyAh || r.canGather)
+                    {
+                        anySourceable = true;
+                        continue;
+                    }
+                    blocked.push_back(NeedItem{ r.itemId, r.needPerCraft - r.inBags });
+                }
+                if (!blocked.empty())
+                {
+                    bool const bankDenied = order && order->needBankDenied;
+                    if (!anySourceable && order)
+                    {
+                        std::vector<NeedItem> list = order->needItems;
+                        for (NeedItem const& need : blocked)
+                            MergeNeedItem(list, need.itemId, need.count);
+                        SetNeedItems(botGuidLow, list, bankDenied);
+                        FlushNeedWhisper(botGuidLow);
+                        ReleaseAuctionGold(botGuidLow);
+                        outReason = "needitems";
+                        return false;
+                    }
+                    for (NeedItem const& need : blocked)
+                        AddNeedItem(botGuidLow, need.itemId, need.count, bankDenied);
+                    FlushNeedWhisper(botGuidLow);
+                    for (tbhost::craft_order::ReagentRequirement& r : reqs)
+                        for (NeedItem const& need : blocked)
+                            if (r.itemId == need.itemId)
+                                r.inBags = r.needPerCraft;
                     rdec = tbhost::craft_order::DecideCraftReagentStep(reqs);
                 }
                 if (rdec.action == tbhost::craft_order::CraftReagentAction::CraftSub)
@@ -1681,6 +1725,158 @@ std::vector<OrderRecord> ListOrdersForGuild(uint32_t guildId)
 
 namespace
 {
+void ClearSupplyLeg(OrderRecord& record)
+{
+    record.supplyStep = SupplyStep::None;
+    record.supplyReturnStep = SupplyStep::None;
+    record.supplyItemId = 0;
+    record.supplyCount = 0;
+    record.supplyGoldCount = 0;
+}
+} // namespace
+
+void AddNeedItem(uint32_t botGuidLow, uint32_t itemId, uint32_t count, bool bankDenied)
+{
+    if (!botGuidLow || !itemId || !count)
+        return;
+    std::optional<OrderRecord> record = FindOrder(botGuidLow);
+    if (!record || record->cancelled || IsFinished(record->state))
+        return;
+
+    std::vector<NeedItem> merged = record->needItems;
+    MergeNeedItem(merged, itemId, count);
+    bool const grew = !NeedItemsEqual(merged, record->needItems);
+    bool const denialChanged = bankDenied && !record->needBankDenied;
+    // A working row drops the leg that failed for this item: the ladder
+    // re-plans around the material the giver will bring, and the dead-end
+    // reason that leg produced must not drop the next candidate's sources.
+    OrderReason const reason = record->state == OrderState::Working
+        ? ResetDeadEndReasonOnWorking(record->reason) : record->reason;
+    bool const legClears = record->state == OrderState::Working &&
+        (record->supplyStep != SupplyStep::None || record->supplyReturnStep != SupplyStep::None ||
+         record->supplyItemId != 0 || record->supplyCount != 0 || record->supplyGoldCount != 0 ||
+         record->reason != reason);
+    if (!grew && !denialChanged && !legClears)
+        return;
+
+    record->needItems = std::move(merged);
+    if (bankDenied)
+        record->needBankDenied = true;
+    if (record->state == OrderState::Working)
+    {
+        record->reason = reason;
+        ClearSupplyLeg(*record);
+    }
+    record->needWhispered = !NeedListNeedsWhisper(record->lastNeedWhisper, record->needItems);
+    GiveOrder(*record);
+}
+
+void SetNeedItems(uint32_t botGuidLow, std::vector<NeedItem> const& items, bool bankDenied)
+{
+    if (!botGuidLow)
+        return;
+    if (items.empty())
+    {
+        ClearNeedItems(botGuidLow);
+        return;
+    }
+    std::optional<OrderRecord> record = FindOrder(botGuidLow);
+    if (!record || record->cancelled || IsFinished(record->state))
+        return;
+    bool const parked = record->state == OrderState::Waiting && record->reason == OrderReason::NeedItems;
+    if (parked && record->supplyStep == SupplyStep::Need && record->needBankDenied == bankDenied &&
+        NeedItemsEqual(record->needItems, items))
+        return;
+
+    record->needItems = items;
+    record->state = OrderState::Waiting;
+    record->reason = OrderReason::NeedItems;
+    record->supplyStep = SupplyStep::Need;
+    record->supplyReturnStep = SupplyStep::None;
+    record->supplyItemId = 0;
+    record->supplyCount = 0;
+    record->supplyGoldCount = 0;
+    record->needBankDenied = bankDenied;
+    record->needWhispered = !NeedListNeedsWhisper(record->lastNeedWhisper, record->needItems);
+    // The slow ladder check starts at the park: an immediate retry would
+    // re-plan every tick.
+    record->lastBankCheckMs = uint32_t(GameTime::GetGameTimeMS());
+    GiveOrder(*record);
+}
+
+bool ReplaceNeedItems(uint32_t botGuidLow, std::vector<NeedItem> const& expected,
+    std::vector<NeedItem> const& items)
+{
+    std::optional<OrderRecord> record = FindOrder(botGuidLow);
+    if (!record || record->cancelled || IsFinished(record->state))
+        return false;
+    if (!NeedItemsEqual(record->needItems, expected))
+        return false;
+    if (NeedItemsEqual(record->needItems, items))
+        return true;
+    record->needItems = items;
+    record->needWhispered = !NeedListNeedsWhisper(record->lastNeedWhisper, record->needItems);
+    GiveOrder(*record);
+    return true;
+}
+
+void ClearNeedItems(uint32_t botGuidLow)
+{
+    std::optional<OrderRecord> record = FindOrder(botGuidLow);
+    if (!record || record->cancelled || IsFinished(record->state))
+        return;
+    bool const parked = record->state == OrderState::Waiting && record->reason == OrderReason::NeedItems;
+    if (record->needItems.empty() && !parked && !record->needBankDenied)
+        return;
+
+    record->needItems.clear();
+    record->needBankDenied = false;
+    record->needWhispered = true;
+    if (parked)
+    {
+        record->state = OrderState::Working;
+        record->reason = OrderReason::None;
+        ClearSupplyLeg(*record);
+        record->lastBankCheckMs = 0;
+    }
+    GiveOrder(*record);
+}
+
+void FlushNeedWhisper(uint32_t botGuidLow)
+{
+    std::optional<OrderRecord> record = FindOrder(botGuidLow);
+    if (!record || record->cancelled || IsFinished(record->state))
+        return;
+    if (!NeedWhisperDue(record->state, record->reason, !record->needItems.empty(), record->needWhispered))
+        return;
+
+    Player* bot = FindOnlineBot(botGuidLow);
+    uint32_t const giverGuidLow = record->rootGiverGuidLow ? record->rootGiverGuidLow : record->giverGuidLow;
+    Player* giver = FindOnlineBot(giverGuidLow);
+    if (!bot || !giver || bot == giver)
+        return;
+
+    std::string listed;
+    for (NeedItem const& need : record->needItems)
+    {
+        ItemTemplate const* tpl = sObjectMgr->GetItemTemplate(need.itemId);
+        std::string const name = tpl
+            ? std::string(tpl->GetName(sWorld->GetDefaultDbcLocale())) : std::to_string(need.itemId);
+        if (!listed.empty())
+            listed += ", ";
+        listed += std::to_string(need.count) + " " + name;
+    }
+    if (listed.empty())
+        return;
+
+    TortoiseBots::tbtext::Whisper(bot, giver, "tb_guildorder_need", { listed });
+    record->needWhispered = true;
+    record->lastNeedWhisper = NeedWhisperTokenUnion(record->lastNeedWhisper, record->needItems);
+    GiveOrder(*record);
+}
+
+namespace
+{
 std::string OrderUpsertSql(OrderRecord const& record)
 {
     return Trinity::StringFormat(
@@ -2351,6 +2547,104 @@ bool IsItemNeededByGuildOrder(uint64_t guildId, uint32_t itemId)
     return false;
 }
 
+namespace
+{
+bool NeedListParked(OrderRecord const& record)
+{
+    return record.state == OrderState::Waiting && record.reason == OrderReason::NeedItems;
+}
+
+// What the bot now holds of every listed item: bags, mail already delivered
+// (a package still travelling is not a delivery) and the guild bank when the
+// order's bank lane can use it.
+void CollectNeedHeld(Player* bot, OrderRecord const& record, std::vector<NeedArrival>& arrivals)
+{
+    std::unordered_map<uint32_t, uint32_t> mailCounts;
+    time_t const now = std::time(nullptr);
+    for (town::MailView const& mail : town::GetMails(bot))
+    {
+        if (mail.state == 2 || mail.cod != 0 || now < mail.deliverTime)
+            continue;
+        for (auto const& [itemGuid, templateId] : mail.items)
+        {
+            Item* item = town::GetMailItem(bot, itemGuid);
+            mailCounts[templateId] += item ? item->GetCount() : 1;
+        }
+    }
+
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    bool const bankUsable = record.guildId && sPlayerbotAIConfig.guildOrderBankWithdraw &&
+        guild::GetGuildId(bot) == record.guildId &&
+        !BankLaneBlocked(record.needBankDenied, nowMs, record.bankEmptyMs);
+
+    arrivals.reserve(record.needItems.size());
+    for (NeedItem const& need : record.needItems)
+    {
+        uint32_t held = BagItemCount(bot, need.itemId);
+        auto const mailIt = mailCounts.find(need.itemId);
+        if (mailIt != mailCounts.end())
+            held += mailIt->second;
+        if (bankUsable)
+            held += guild::BankItemCount(record.guildId, need.itemId);
+        arrivals.push_back(NeedArrival{ need.itemId, need.count, held });
+    }
+}
+
+// Shrinks the list as the items arrive and resumes a parked row once it is
+// empty. A parked row that still needs items re-runs the ladder on the slow
+// clock, so a restocked bank or a new listing resumes it without waiting on
+// the player. Returns true when the tick may keep working the row.
+bool MaintainNeedItems(Player* bot, OrderRecord& record, uint32_t nowMs)
+{
+    bool const parked = NeedListParked(record);
+    if (record.needItems.empty())
+    {
+        if (!parked)
+            return true;
+        record.state = OrderState::Working;
+        record.reason = OrderReason::None;
+        ClearSupplyLeg(record);
+        record.needBankDenied = false;
+        record.lastBankCheckMs = 0;
+        GiveOrder(record);
+        return true;
+    }
+
+    std::vector<NeedArrival> held;
+    CollectNeedHeld(bot, record, held);
+    std::vector<NeedItem> const shrunk = ShrinkNeedItems(record.needItems, held);
+    if (!NeedItemsEqual(shrunk, record.needItems))
+    {
+        record.needItems = shrunk;
+        record.needWhispered = !NeedListNeedsWhisper(record.lastNeedWhisper, record.needItems);
+        if (NeedListResumes(parked, record.needItems))
+        {
+            record.state = OrderState::Working;
+            record.reason = OrderReason::None;
+            ClearSupplyLeg(record);
+            record.needBankDenied = false;
+            record.lastBankCheckMs = 0;
+        }
+        GiveOrder(record);
+        if (record.needItems.empty())
+            return true;
+    }
+
+    if (!parked)
+        return true;
+    if (NeedLadderCheckDue(nowMs, record.lastBankCheckMs))
+    {
+        record.state = OrderState::Working;
+        record.reason = OrderReason::None;
+        ClearSupplyLeg(record);
+        record.lastBankCheckMs = nowMs;
+        GiveOrder(record);
+        return true;
+    }
+    return false;
+}
+} // namespace
+
 void TickBotOrder(Player* bot)
 {
     if (!bot || !bot->IsInWorld() || !bot->FindMap())
@@ -2378,6 +2672,19 @@ void TickBotOrder(Player* bot)
     OrderRecord rec = *ordOpt;
     if (rec.type == OrderType::Enchant)
         return; // TickEnchantOrder owns this row: its itemId is a spell
+
+    // An offline giver is retried here; a delivered item shrinks the list and
+    // an empty one resumes a parked row.
+    if (!rec.needWhispered && !rec.needItems.empty())
+    {
+        FlushNeedWhisper(botGuidLow);
+        if (auto const fresh = FindOrder(botGuidLow))
+            rec = *fresh;
+    }
+    if ((!rec.needItems.empty() || NeedListParked(rec)) &&
+        !MaintainNeedItems(bot, rec, uint32_t(nowMs)))
+        return;
+
     if (rec.type == OrderType::Farm)
         tbhost::fishing::EnsureOrderFishing(bot, rec.itemId);
     uint32_t const inBagsBefore = BagItemCount(bot, rec.itemId);
@@ -2628,6 +2935,19 @@ void TickBotOrder(Player* bot)
                         rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, ReasonToken(*fishReason));
                     return;
                 }
+            }
+            // Nothing can source the shortfall: the giver may bring it. A
+            // row waiting on delivery (remaining 0, no banker or mailbox)
+            // keeps its old refusal instead.
+            if (dec.remaining > 0)
+            {
+                std::vector<NeedItem> list = rec.needItems;
+                MergeNeedItem(list, rec.itemId, dec.remaining);
+                SetNeedItems(botGuidLow, list, rec.needBankDenied);
+                FlushNeedWhisper(botGuidLow);
+                TC_LOG_INFO("tortoisebots", "[W9] need id={} bot={} item={} have={} want={} reason=needitems",
+                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount);
+                return;
             }
             rec.state = OrderState::Cant;
             rec.reason = OrderReason::NoSource;

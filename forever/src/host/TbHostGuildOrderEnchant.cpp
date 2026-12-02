@@ -614,6 +614,12 @@ void TickEnchantOrder(Player* bot)
     }
 
     OrderRecord record = *stored;
+    if (!record.needWhispered && !record.needItems.empty())
+    {
+        FlushNeedWhisper(botGuidLow);
+        if (auto const fresh = FindOrder(botGuidLow))
+            record = *fresh;
+    }
     if (!session.giverGuidLow)
     {
         session.giverGuidLow = record.giverGuidLow;
@@ -646,6 +652,8 @@ void TickEnchantOrder(Player* bot)
             {
                 SetState(record, OrderState::Ready, OrderReason::None);
                 record.needItems.clear();
+                record.needWhispered = true;
+                record.needBankDenied = false;
                 GiveOrder(record);
                 LogLine(bot, record, BotSkill(bot), "ready", "-");
                 if (Player* giver = OnlinePlayer(record.giverGuidLow))
@@ -661,6 +669,7 @@ void TickEnchantOrder(Player* bot)
             {
                 SetState(record, OrderState::Waiting, OrderReason::NeedItems);
                 record.needItems = missing;
+                record.needWhispered = !NeedListNeedsWhisper(record.lastNeedWhisper, record.needItems);
                 GiveOrder(record);
                 LogLine(bot, record, BotSkill(bot), "waiting", "needitems");
                 std::string detail;
@@ -668,6 +677,9 @@ void TickEnchantOrder(Player* bot)
                     detail += (detail.empty() ? "" : ",") + std::to_string(need.itemId) + ":" + std::to_string(need.count);
                 TC_LOG_INFO("tortoisebots", "[W9] enchant-need bot={} spell={} missing={}", bot->GetName(),
                     record.itemId, detail.empty() ? "-" : detail);
+                FlushNeedWhisper(botGuidLow);
+                if (auto const fresh = FindOrder(botGuidLow))
+                    record = *fresh;
             }
         }
     }
