@@ -29,6 +29,19 @@ bool SayAction::isUseful()
     return TortoiseBots::botsay::pure::MaySay(AI_VALUE(time_t, "last said"), time(nullptr));
 }
 
+bool SayItAction::Execute(Event& /*event*/)
+{
+    if (!tbhost::botsay::Enabled())
+        return false;
+    std::string const text = tbhost::botsay::SayItLine();
+    return !text.empty() && ai->Say(text);
+}
+
+bool SayItAction::isUseful()
+{
+    return tbhost::botsay::Enabled();
+}
+
 bool SpeakAction::Execute(Event& event)
 {
     bool botsTalkLikePlayers = true;

@@ -95,8 +95,20 @@ static void TableCoversEveryRow()
     }
 }
 
+// The `say it` chat command's line is its own key, outside the strategy rows: no strategy row can fire it and the table's
+// row count is unchanged.
+static void SayItIsNotASayRow()
+{
+    CHECK(std::string_view(pure::kSayItLine) == "tb_say_it");
+    CHECK(pure::FindKind("say it") == nullptr);
+    for (std::size_t i = 0; i < pure::kSayKindCount; ++i)
+        for (std::size_t n = 0; n < pure::kKinds[i].count; ++n)
+            CHECK(std::string_view(pure::kKinds[i].lines[n]) != pure::kSayItLine);
+}
+
 int main()
 {
+    SayItIsNotASayRow();
     QualifiersMapToRows();
     PicksWrapInsideTheRow();
     RepeatWindowIsThirtySeconds();
