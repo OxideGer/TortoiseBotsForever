@@ -20,7 +20,7 @@ Guild orders use the guild bank and one shared bot rank. The rank switch lives i
 | [`TortoiseBots.World.GuildOrderBotRank`](#tortoisebotsworldguildorderbotrank) | `1` | Gives every bot in a guild with a real player one shared rank. |
 | [`AiPlayerbot.CraftToolsAlways`](#aiplayerbotcrafttoolsalways) | `1` | Keeps the tools crafting recipes need in the bot's bags. |
 | [`AiPlayerbot.GuildOrderBankWithdraw`](#aiplayerbotguildorderbankwithdraw) | `1` | Lets a craft order take a missing reagent out of the guild bank. |
-| [`AiPlayerbot.GuildOrderBankGold`](#aiplayerbotguildorderbankgold) | `0` | Lets a capped order spend guild gold on auction purchases before its own gold. Off by default; turn it on after your own live check. |
+| [`AiPlayerbot.GuildOrderBankGold`](#aiplayerbotguildorderbankgold) | `1` | Lets a capped order spend guild gold on auction purchases before its own gold. |
 
 ## Settings
 
@@ -47,17 +47,10 @@ Off, the guild bank is not read for reagents: a craft order crafts, buys and gat
 
 See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items) and [guild bank access](../../play/guild-orders.md#guild-bank-access).
 
-## Features not in the Forever build
-
-### `AiPlayerbot.GuildOrderPlayerBuy`
-**Not on ForeverCore yet.** Players cannot give Buy orders from the addon: it refuses one with `buy-disabled`, whatever this key says. Only the GM command `.tb guildorder create <bot> <item> <amount> buy` accepts a Buy order. Farm and craft orders still buy missing materials on the auction house themselves.
-
 ### `AiPlayerbot.GuildOrderBankGold`
 Whether an order may draw guild gold from the guild bank to pay for auction purchases.
 
-**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** no
-
-Off by default; turn it on after your own live check.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no
 
 On, an auction purchase spends guild gold first, up to the order's `gold=<copper>` cap, and the bot's own gold only for the rest (still within that cap). Only an order that carries a `gold=<copper>` cap draws bank gold: without one it pays with the bot's own gold only. The record of the right is not enough on its own, either: the giver's rank right is checked again at every banker visit, so a demoted giver or one who left the guild stops the draw. The bot draws the gold at a guild banker within 80 yards of the auctioneer, one visit per purchase, and pays back whatever it did not spend on its next banker visit. Only an order whose giver held the guild's withdraw-gold rank right when the order was created may draw bank gold: giving an order needs the officer-notes right, which is not the same permission. Orders given before that right was recorded, or from the console, use the bot's own gold. The core's own rules still apply: the bot rank must have the withdraw-gold right and stay inside its daily withdrawal limit; when the bank has nothing, the rank may not withdraw or the banker cannot be reached, the bot gives the bank visit up after three trips (so it never shuttles between banker and auctioneer), the purchase uses the bot's own gold, and the order reports the bank refusal (`bankdenied`) until the leg moves on. Off, orders spend only the bot's own gold.
 
@@ -65,12 +58,17 @@ Auction purchases also refuse a listing priced far above the item's reference: t
 
 Without `gold=<copper>` an order has no spending cap; `gold=0` lets an order spend nothing at all. See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items).
 
+## Features not in the Forever build
+
+### `AiPlayerbot.GuildOrderPlayerBuy`
+**Not on ForeverCore yet.** Players cannot give Buy orders from the addon: it refuses one with `buy-disabled`, whatever this key says. Only the GM command `.tb guildorder create <bot> <item> <amount> buy` accepts a Buy order. Farm and craft orders still buy missing materials on the auction house themselves.
+
 ### Sub-orders
 
 **Not on ForeverCore yet.** A craft order does not ask another guild bot for a missing material; an item it cannot make or farm ends the order. `AiPlayerbot.GuildOrderSubOrders` and `AiPlayerbot.GuildOrderSubOrderDepth` do nothing.
 
 ### `AiPlayerbot.GuildOrderAuctionVisits`
-**Not on ForeverCore yet.** The Forever auction step is one search at the nearest faction auctioneer within 300 yards, so there is no counted-visit exit.
+**Not on ForeverCore yet.** The Forever auction leg makes one listing search at the nearest faction auctioneer within 300 yards, then hands off; a reagent's leg is entered at most twice per order round, fixed in the host policy. This key still drives the legacy travel path only, so setting it does not change a Forever order.
 
 ### `AiPlayerbot.GuildOrderBotRank`
 **Not on ForeverCore yet.** This key has no effect; the switch is `TortoiseBots.World.GuildOrderBotRank` above.
