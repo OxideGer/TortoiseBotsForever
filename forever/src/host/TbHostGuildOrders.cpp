@@ -979,7 +979,7 @@ public:
                         std::vector<NeedItem> list = order->needItems;
                         for (NeedItem const& need : blocked)
                             MergeNeedItem(list, need.itemId, need.count);
-                        SetNeedItems(botGuidLow, list, bankDenied);
+                        tbhost::guild_orders::SetNeedItems(botGuidLow, list, bankDenied);
                         FlushNeedWhisper(botGuidLow);
                         ReleaseAuctionGold(botGuidLow);
                         outReason = "needitems";
@@ -3502,7 +3502,7 @@ void PayRelistRow(Player* bot, RelistLedgerEntry const& row, ObjectGuid const& b
     reserved.heldGold -= gold;
     reserved.heldCount -= items;
     bool const reservedOk = RelistNeedsDeposit(reserved)
-        ? SaveRelistRow(reserved) : DeleteRelistRow(botGuidLow, row.seq);
+        ? tbhost::guild_orders::SaveRelistRow(reserved) : DeleteRelistRow(botGuidLow, row.seq);
     if (!reservedOk)
         return;
 
@@ -3537,7 +3537,7 @@ void PayRelistRow(Player* bot, RelistLedgerEntry const& row, ObjectGuid const& b
         owed.heldGold -= paidGold;
         owed.heldCount -= paidItems;
         if (RelistNeedsDeposit(owed))
-            SaveRelistRow(owed);
+            tbhost::guild_orders::SaveRelistRow(owed);
         else
             DeleteRelistRow(botGuidLow, row.seq);
     }
@@ -4208,7 +4208,7 @@ void TickSubOrderPlacement(uint32_t nowMs)
         refreshRows();
         TC_LOG_INFO("tortoisebots", "[W9] sub-order parent={} child={} item={} want={} type={}",
             parent.botGuidLow, child.botGuidLow, child.itemId, child.amount,
-            GuildOrders::TypeToken(child.type));
+            TortoiseBots::GuildOrders::TypeToken(child.type));
     }
     if (drainedParent)
     {
@@ -4950,7 +4950,7 @@ void TickBotOrder(Player* bot)
             {
                 std::vector<NeedItem> list = rec.needItems;
                 MergeNeedItem(list, rec.itemId, dec.remaining);
-                SetNeedItems(botGuidLow, list, rec.needBankDenied);
+                tbhost::guild_orders::SetNeedItems(botGuidLow, list, rec.needBankDenied);
                 FlushNeedWhisper(botGuidLow);
                 TC_LOG_INFO("tortoisebots", "[W9] need id={} bot={} item={} have={} want={} reason=needitems",
                     rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount);

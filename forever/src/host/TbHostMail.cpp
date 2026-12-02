@@ -41,12 +41,12 @@
 #include <string>
 #include <string_view>
 
-namespace TortoiseBots
-{
 namespace tbhost
 {
 namespace mail
 {
+using namespace TortoiseBots;
+using namespace TortoiseBots::mail;
 namespace
 {
 std::string Lower(std::string_view word)
@@ -301,6 +301,5 @@ bool HandleWhisper(Player* bot, Player* sender, std::string const& text)
 
 } // namespace mail
 } // namespace tbhost
-} // namespace TortoiseBots
 
 #endif

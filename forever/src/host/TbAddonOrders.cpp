@@ -21,6 +21,7 @@
 #include "host/TbHostGuildOrderAccess.h"
 #include "host/TbHostGuildOrderRead.h"
 #include "host/TbHostGuildOrderReassign.h"
+#include "host/TbHostGuildOrderEnchant.h"
 #include "host/TbHostGuildOrders.h"
 #include "host/TbHostTown.h"
 

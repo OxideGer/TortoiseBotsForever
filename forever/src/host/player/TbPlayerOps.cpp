@@ -434,7 +434,7 @@ bool HandleTrade(Player* player, std::string_view tail)
     }
 
     std::uint64_t copper = 0;
-    if (words.size() == 2 && !tbhost::mail::ParseMoney(words[1], copper))
+    if (words.size() == 2 && !TortoiseBots::mail::ParseMoney(words[1], copper))
     {
         player::Refuse(player, "trade", "invalid", "Usage: .bot trade [bot] [money]");
         return true;
@@ -443,7 +443,7 @@ bool HandleTrade(Player* player, std::string_view tail)
     std::string code, detail, openedWith;
     if (copper != 0)
     {
-        tbhost::mail::TradeGoldPlan const plan = tbhost::mail::JudgeTradeGold(copper, bot ? bot->GetMoney() : 0);
+        TortoiseBots::mail::TradeGoldPlan const plan = TortoiseBots::mail::JudgeTradeGold(copper, bot ? bot->GetMoney() : 0);
         if (!plan.ok)
         {
             player::Refuse(player, "trade", plan.code, plan.text);

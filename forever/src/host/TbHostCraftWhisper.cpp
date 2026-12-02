@@ -53,7 +53,6 @@ namespace craftwhisper
 {
 namespace
 {
-using namespace TortoiseBots::craftwhisper;
 
 // 15 minutes without a whisper or a window action ends a plan; the bot must not wait forever for a player who walked away.
 constexpr std::uint32_t kIdleExpiryMs = 15u * 60u * 1000u;

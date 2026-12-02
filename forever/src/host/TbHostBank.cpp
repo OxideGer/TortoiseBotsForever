@@ -36,6 +36,7 @@
 
 #include "TbBotMgr.h"
 #include "runtime/PlayerbotAIStorage.h"
+#include "playerbot/WorldPosition.h"
 #include "playerbot/ChatHelper.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"

@@ -8,8 +8,6 @@
 
 class Player;
 
-namespace TortoiseBots
-{
 namespace tbhost
 {
 namespace mail
@@ -19,4 +17,3 @@ namespace mail
 bool HandleWhisper(Player* bot, Player* sender, std::string const& text);
 } // namespace mail
 } // namespace tbhost
-} // namespace TortoiseBots

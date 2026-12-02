@@ -1,3 +1,4 @@
+#include "runtime/GuildOrderNeedPolicy.h"
 // Enchant orders on the ForeverCore build (TBF #155).
 //
 // The giver places one permanent enchant on their own item. The bot reserves
@@ -706,7 +707,7 @@ void TickEnchantOrder(Player* bot)
             {
                 SetState(record, OrderState::Waiting, OrderReason::NeedItems);
                 record.needItems = missing;
-                record.needWhispered = !NeedListNeedsWhisper(record.lastNeedWhisper, record.needItems);
+                record.needWhispered = !TortoiseBots::GuildOrders::NeedListNeedsWhisper(record.lastNeedWhisper, record.needItems);
                 GiveOrder(record);
                 LogLine(bot, record, BotSkill(bot), "waiting", "needitems");
                 std::string detail;
