@@ -342,13 +342,14 @@ inline bool Preferred(Candidate const& candidate, Candidate const& other)
     return candidate.itemId < other.itemId;
 }
 
-// Whether a worn piece gives way: a better quality, or the same quality with a higher role score. An equal piece stays, which is the
-// "only empty or worse slots" rule (the id tie-break is for choosing between candidates, not for churning equal gear).
+// Whether a worn piece gives way: the same role score, then the higher item level. An equal piece stays, which is the "only empty or
+// worse slots" rule (the id tie-break is for choosing between candidates, not for churning equal gear). Quality is deliberately not
+// a gate: a high-level green is not swapped for a low-level blue.
 inline bool Replaces(Candidate const& candidate, Candidate const& worn)
 {
-    if (candidate.quality != worn.quality)
-        return candidate.quality > worn.quality;
-    return candidate.score > worn.score;
+    if (candidate.score != worn.score)
+        return candidate.score > worn.score;
+    return candidate.itemLevel > worn.itemLevel;
 }
 
 // The best item id for the slot, or 0 when the pool holds nothing usable.

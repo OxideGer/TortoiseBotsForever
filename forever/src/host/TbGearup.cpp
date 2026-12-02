@@ -339,10 +339,13 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         bool want = !current || replace;
         if (!want && currentProto)
         {
-            // Only a worse piece is replaced: blue before green, then the role score; an equal piece stays.
+            // Only a worse piece is replaced: the role score, then the item level; an equal piece stays.
             want = gearup::Replaces(
-                gearup::Candidate{ best, 0, 0, 0xFFFFFFFFu, 0, 0, bestQuality, 0, 0, 0, bestScore },
-                gearup::Candidate{ current->GetEntry(), 0, 0, 0xFFFFFFFFu, 0, 0,
+                gearup::Candidate{ best, 0, 0, 0xFFFFFFFFu,
+                    static_cast<uint16>(bestProto ? bestProto->GetBaseItemLevel() : 0), 0, bestQuality,
+                    0, 0, 0, bestScore },
+                gearup::Candidate{ current->GetEntry(), 0, 0, 0xFFFFFFFFu,
+                    static_cast<uint16>(currentProto->GetBaseItemLevel()), 0,
                     static_cast<uint8>(currentProto->GetQuality()), 0, 0, 0,
                     ScoreItem(current->GetEntry(), role) });
         }

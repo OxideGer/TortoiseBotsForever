@@ -160,17 +160,26 @@ void TestWeaponChoice()
 
 void TestReplacementRule()
 {
-    g::Candidate worn = Make(1700, g::kQualityRare, 60, 55, kChest, kArmor, kPlate, 50);
-    g::Candidate same = Make(1600, g::kQualityRare, 60, 55, kChest, kArmor, kPlate, 50);
+    g::Candidate worn = Make(1700, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 50);
+    g::Candidate same = Make(1600, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 50);
     CHECK(!g::Replaces(same, worn));   // equal piece stays even when its id is lower
 
-    g::Candidate better = Make(1601, g::kQualityRare, 60, 55, kChest, kArmor, kPlate, 51);
+    g::Candidate better = Make(1601, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 51);
     CHECK(g::Replaces(better, worn));
 
-    g::Candidate blue = Make(1602, g::kQualityRare, 60, 55, kChest, kArmor, kPlate, 1);
-    g::Candidate green = Make(1603, g::kQualityUncommon, 60, 55, kChest, kArmor, kPlate, 999);
-    CHECK(g::Replaces(blue, green));    // blue before green, whatever the score
-    CHECK(!g::Replaces(green, blue));
+    // Quality alone no longer decides: the worn high-level green keeps its slot against a low-level blue with the same score.
+    g::Candidate wornGreen = Make(1602, g::kQualityUncommon, 45, 55, kChest, kArmor, kPlate, 60);
+    g::Candidate blueLow = Make(1603, g::kQualityRare, 30, 25, kChest, kArmor, kPlate, 60);
+    CHECK(!g::Replaces(blueLow, wornGreen));
+    // Same score, higher item level: replaced, whatever the quality.
+    g::Candidate greenHigh = Make(1604, g::kQualityUncommon, 50, 55, kChest, kArmor, kPlate, 50);
+    CHECK(g::Replaces(greenHigh, worn));
+    // A heavier score still wins over a higher item level.
+    g::Candidate blueHeavy = Make(1605, g::kQualityRare, 38, 55, kChest, kArmor, kPlate, 61);
+    CHECK(g::Replaces(blueHeavy, wornGreen));
+    // Lower score and lower item level: the worn piece stays.
+    g::Candidate blueLight = Make(1606, g::kQualityRare, 30, 25, kChest, kArmor, kPlate, 59);
+    CHECK(!g::Replaces(blueLight, wornGreen));
 }
 
 void TestProficiency()
