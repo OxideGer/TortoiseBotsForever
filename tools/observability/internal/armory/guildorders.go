@@ -73,8 +73,14 @@ type GuildOrder struct {
 	WorkedSec   uint32           `json:"worked_sec"`
 	NoGainSec   uint32           `json:"nogain_sec"`
 	GoldCap     uint32           `json:"gold_cap"`
-	GoldUsed    uint32           `json:"guild_gold_used"`
+	GoldCapSet  bool             `json:"gold_cap_set"`
+	GoldDrawn   uint32           `json:"guild_gold_withdrawn"`
+	GoldHeld    uint32           `json:"guild_gold_held"`
+	AhGoldSpent uint32           `json:"ah_gold_spent"`
+	StockTarget uint32           `json:"stock_target"`
 	Need        []GuildOrderNeed `json:"need"`
+	Bring       []GuildOrderNeed `json:"bring,omitempty"`
+	Given       []GuildOrderNeed `json:"given,omitempty"`
 	Cancelled   bool             `json:"cancelled"`
 	CreatedAt   int64            `json:"created_at"`
 	UpdatedAt   int64            `json:"updated_at"`
@@ -196,17 +202,12 @@ func orderKey(guid uint32, created int64) string {
 // Poll reads the table once and records the changes.
 func (t *GuildOrderTracker) Poll() {
 	now := time.Now()
-	if t.svc != nil && t.svc.isForever() {
-		t.mu.Lock()
-		t.view = GuildOrdersView{Orders: []GuildOrder{}, Relists: []GuildRelist{}, Polled: now.Unix(), Note: "not available on ForeverCore"}
-		t.mu.Unlock()
-		return
-	}
 	orders, err := t.load()
 	if err != nil {
 		t.mu.Lock()
 		if isMissingTableErr(err) {
-			t.view = GuildOrdersView{Orders: []GuildOrder{}, Relists: []GuildRelist{}, Polled: now.Unix(), Note: "not available on ForeverCore"}
+			t.view = GuildOrdersView{Orders: []GuildOrder{}, Relists: []GuildRelist{}, Polled: now.Unix(),
+				Note: "Guild order tables are not installed yet: apply the module's character-database SQL."}
 		} else {
 			t.view.Error = err.Error()
 			t.view.Polled = now.Unix()
@@ -267,6 +268,20 @@ func needText(need []GuildOrderNeed) string {
 	return strings.Join(parts, ", ")
 }
 
+// parseBring reads the module's ticked-reagent list: ids joined by "," (or "-"
+// when the giver brings nothing). The ticked reagents carry no count.
+func parseBring(s string) []GuildOrderNeed {
+	var out []GuildOrderNeed
+	for _, part := range strings.Split(s, ",") {
+		id, err := strconv.ParseUint(strings.TrimSpace(part), 10, 32)
+		if err != nil || id == 0 {
+			continue
+		}
+		out = append(out, GuildOrderNeed{ItemID: uint32(id)})
+	}
+	return out
+}
+
 // parseNeed reads the module's "itemId:count;itemId:count" list.
 func parseNeed(s string) []GuildOrderNeed {
 	var out []GuildOrderNeed
@@ -286,6 +301,62 @@ func parseNeed(s string) []GuildOrderNeed {
 }
 
 func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
+	if t.svc != nil && t.svc.isForever() {
+		return t.loadForever()
+	}
+	return t.loadTurtle()
+}
+
+// loadForever reads the module's ForeverCore row. There created_at and
+// updated_at are unix seconds, and the row carries the giver's ticked
+// reagents and its remaining share plus the guild gold ledger.
+func (t *GuildOrderTracker) loadForever() ([]GuildOrder, error) {
+	q := `SELECT o.bot_guid, o.guild_id, o.giver_guid, o.parent_bot, o.type, o.item_id, o.amount, o.hours, o.keep,
+		o.delivered, o.carried, o.state, o.reason, o.supply_step, o.supply_item, o.supply_count, o.farm_zone,
+		o.farm_item, o.farm_chance, o.deaths_in_zone, o.worked_total, o.worked_nogain, o.gold_cap, o.gold_cap_set,
+		o.guild_gold_withdrawn, o.guild_gold_held, o.ah_gold_spent, o.need_items, o.cancelled,
+		o.bring, o.given, o.stock_target, o.created_at, o.updated_at
+		FROM tortoise_bots_guild_order o`
+	rows, err := t.svc.db.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var orders []GuildOrder
+	var farmItems []uint32
+	for rows.Next() {
+		var o GuildOrder
+		var keep, cancelled, goldCapSet uint8
+		var needRaw, bringRaw, givenRaw string
+		var farmItem uint32
+		var created, updated int64
+		if err := rows.Scan(&o.BotGUID, &o.GuildID, &o.giverGUID, &o.ParentGUID, &o.Type, &o.ItemID, &o.Amount, &o.Hours, &keep,
+			&o.Delivered, &o.Carried, &o.State, &o.Reason, &o.Step, &o.SupplyID, &o.SupplyCount, &o.FarmZone,
+			&farmItem, &o.FarmChance, &o.DeathsZone, &o.WorkedSec, &o.NoGainSec, &o.GoldCap, &goldCapSet,
+			&o.GoldDrawn, &o.GoldHeld, &o.AhGoldSpent, &needRaw, &cancelled,
+			&bringRaw, &givenRaw, &o.StockTarget, &created, &updated); err != nil {
+			return nil, err
+		}
+		o.Keep, o.Cancelled, o.GoldCapSet = keep != 0, cancelled != 0, goldCapSet != 0
+		o.CreatedAt, o.UpdatedAt = created, updated
+		o.Need = parseNeed(needRaw)
+		o.Bring = parseBring(bringRaw)
+		o.Given = parseNeed(givenRaw)
+		if farmItem != 0 {
+			o.FarmItem = strconv.FormatUint(uint64(farmItem), 10)
+			farmItems = append(farmItems, farmItem)
+		}
+		orders = append(orders, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return t.nameOrders(orders, farmItems)
+}
+
+// loadTurtle reads the module's 1.12 row, whose timestamps are datetime.
+func (t *GuildOrderTracker) loadTurtle() ([]GuildOrder, error) {
 	db := t.svc.db
 	carried := "0"
 	t.mu.RLock()
@@ -304,7 +375,7 @@ func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
 		t.mu.Lock()
 		t.carried = false
 		t.mu.Unlock()
-		return t.load()
+		return t.loadTurtle()
 	}
 	if err != nil {
 		return nil, err
@@ -322,7 +393,7 @@ func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
 		if err := rows.Scan(&o.BotGUID, &o.GuildID, &o.giverGUID, &o.ParentGUID, &o.Type, &o.ItemID, &o.Amount, &o.Hours, &keep,
 			&o.Delivered, &o.Carried, &o.State, &o.Reason, &o.Step, &o.SupplyID, &o.SupplyCount, &o.FarmZone,
 			&farmItem, &o.FarmChance, &o.DeathsZone, &o.WorkedSec, &o.NoGainSec, &o.GoldCap,
-			&o.GoldUsed, &needRaw, &cancelled, &created, &updated); err != nil {
+			&o.GoldDrawn, &needRaw, &cancelled, &created, &updated); err != nil {
 			return nil, err
 		}
 		o.Keep, o.Cancelled = keep != 0, cancelled != 0
@@ -337,15 +408,20 @@ func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	return t.nameOrders(orders, farmItems)
+}
+
+// nameOrders fills bot, guild and item names in a few keyed reads. characters
+// is MyISAM and large, so it is never joined to anything, only looked up by
+// primary key. A ForeverCore enchant order's item_id is a spell, not an item.
+func (t *GuildOrderTracker) nameOrders(orders []GuildOrder, farmItems []uint32) ([]GuildOrder, error) {
 	if len(orders) == 0 {
 		return orders, nil
 	}
-
-	// Names in two short keyed reads: characters is MyISAM and large, so it
-	// is never joined to anything, only looked up by primary key.
 	guids := map[uint32]bool{}
 	guilds := map[uint32]bool{}
 	items := map[uint32]bool{}
+	var enchantIDs []uint32
 	for _, o := range orders {
 		guids[o.BotGUID] = true
 		if o.ParentGUID != 0 {
@@ -353,11 +429,21 @@ func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
 		}
 		guids[o.giverGUID] = true
 		guilds[o.GuildID] = true
-		items[o.ItemID] = true
+		if o.Type == "enchant" {
+			enchantIDs = append(enchantIDs, o.ItemID)
+		} else {
+			items[o.ItemID] = true
+		}
 		if o.SupplyID != 0 {
 			items[o.SupplyID] = true
 		}
 		for _, n := range o.Need {
+			items[n.ItemID] = true
+		}
+		for _, n := range o.Bring {
+			items[n.ItemID] = true
+		}
+		for _, n := range o.Given {
 			items[n.ItemID] = true
 		}
 	}
@@ -370,6 +456,10 @@ func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
 	}
 	guildNames, _ := t.svc.guildNames(keysOf(guilds))
 	names := t.itemNames(keysOf(items))
+	var turtleSpells map[uint32]string
+	if len(enchantIDs) > 0 && !t.svc.isForever() {
+		turtleSpells = t.svc.spellNames(enchantIDs)
+	}
 
 	for i := range orders {
 		o := &orders[i]
@@ -379,6 +469,16 @@ func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
 		o.Giver = chars[o.giverGUID].name
 		o.Guild = guildNames[o.GuildID]
 		o.ItemName, o.Quality = names[o.ItemID].name, names[o.ItemID].quality
+		if o.Type == "enchant" {
+			o.Quality = 0
+			o.ItemName = t.spellName(o.ItemID)
+			if o.ItemName == "" {
+				o.ItemName = turtleSpells[o.ItemID]
+			}
+			if o.ItemName == "" {
+				o.ItemName = fmt.Sprintf("Spell #%d", o.ItemID)
+			}
+		}
 		o.SupplyName, o.SupplyVend = names[o.SupplyID].name, names[o.SupplyID].vendor
 		if o.FarmItem != "" {
 			id, _ := strconv.ParseUint(o.FarmItem, 10, 32)
@@ -387,9 +487,27 @@ func (t *GuildOrderTracker) load() ([]GuildOrder, error) {
 		for j := range o.Need {
 			o.Need[j].Name = names[o.Need[j].ItemID].name
 		}
+		for j := range o.Bring {
+			o.Bring[j].Name = names[o.Bring[j].ItemID].name
+		}
+		for j := range o.Given {
+			o.Given[j].Name = names[o.Given[j].ItemID].name
+		}
 	}
 	sort.SliceStable(orders, func(i, j int) bool { return orders[i].CreatedAt > orders[j].CreatedAt })
 	return orders, nil
+}
+
+// spellName resolves an enchant order's spell id from the module's ForeverCore
+// spell catalog (ForeverCore keeps spell names in client data, not a world table).
+func (t *GuildOrderTracker) spellName(id uint32) string {
+	if t.svc == nil || t.svc.cfg.Lookups == nil {
+		return ""
+	}
+	if sp, ok := t.svc.cfg.Lookups.GetSpell(id); ok {
+		return sp.Name
+	}
+	return ""
 }
 
 type charInfo struct {
@@ -474,35 +592,58 @@ func (t *GuildOrderTracker) itemNames(ids []uint32) map[uint32]itemName {
 	}
 	t.mu.RUnlock()
 	if len(missing) > 0 {
-		ph, args := inList(missing)
-		rows, err := t.svc.db.Query(fmt.Sprintf("SELECT entry, name, quality FROM %s.item_template WHERE entry IN (%s)",
-			t.svc.cfg.WorldDB, ph), args...)
-		if err == nil {
-			t.mu.Lock()
-			for rows.Next() {
-				var id uint32
-				var n itemName
-				if rows.Scan(&id, &n.name, &n.quality) == nil {
-					t.names[id] = n
+		// ForeverCore keeps item data in the module's catalogue, not a world
+		// table; the installed file is the authoritative names there.
+		var inSQL []uint32
+		if t.svc.isForever() && t.svc.cfg.Items != nil {
+			found := make(map[uint32]itemName, len(missing))
+			for _, id := range missing {
+				if it, ok := t.svc.cfg.Items.Get(id); ok {
+					found[id] = itemName{name: it.Name, quality: uint8(it.Quality)}
 				}
 			}
-			t.mu.Unlock()
-			rows.Close()
-			vrows, err := t.svc.db.Query(fmt.Sprintf("SELECT DISTINCT item FROM %s.npc_vendor WHERE maxcount = 0 AND item IN (%s)",
+			if len(found) > 0 {
+				t.mu.Lock()
+				for id, n := range found {
+					t.names[id] = n
+				}
+				t.mu.Unlock()
+			}
+		} else {
+			inSQL = missing
+		}
+		if len(inSQL) > 0 {
+			ph, args := inList(inSQL)
+			rows, err := t.svc.db.Query(fmt.Sprintf("SELECT entry, name, quality FROM %s.item_template WHERE entry IN (%s)",
 				t.svc.cfg.WorldDB, ph), args...)
 			if err == nil {
 				t.mu.Lock()
-				for vrows.Next() {
+				for rows.Next() {
 					var id uint32
-					if vrows.Scan(&id) == nil {
-						n := t.names[id]
-						n.vendor = true
+					var n itemName
+					if rows.Scan(&id, &n.name, &n.quality) == nil {
 						t.names[id] = n
 					}
 				}
 				t.mu.Unlock()
-				vrows.Close()
+				rows.Close()
 			}
+		}
+		ph, args := inList(missing)
+		vrows, err := t.svc.db.Query(fmt.Sprintf("SELECT DISTINCT item FROM %s.npc_vendor WHERE maxcount = 0 AND item IN (%s)",
+			t.svc.cfg.WorldDB, ph), args...)
+		if err == nil {
+			t.mu.Lock()
+			for vrows.Next() {
+				var id uint32
+				if vrows.Scan(&id) == nil {
+					n := t.names[id]
+					n.vendor = true
+					t.names[id] = n
+				}
+			}
+			t.mu.Unlock()
+			vrows.Close()
 		}
 	}
 	t.mu.RLock()

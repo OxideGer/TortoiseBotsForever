@@ -3523,6 +3523,7 @@
   const GO_STATE = {
     working: ['Working', 'go-s-work'], waiting: ['Waiting', 'go-s-wait'], delivering: ['Delivering', 'go-s-work'],
     done: ['Done', 'go-s-done'], mailed: ['Mailed', 'go-s-done'], stocked: ['Stocked', 'go-s-done'],
+    ready: ['Ready', 'go-s-wait'], coming: ['Coming', 'go-s-work'], enchanting: ['Enchanting', 'go-s-work'],
     cant: ['Failed', 'go-s-fail'], noskill: ['Failed', 'go-s-fail']
   };
   const GO_REASON = {
@@ -3531,7 +3532,9 @@
     norecipe: 'does not know the recipe', stuck: 'got stuck', bagsfull: 'bags are full', nobank: 'no guild bank access',
     elite: 'only drops from elites', timeout: 'farm time ran out', noprogress: '3 hours without a single item',
     needitems: 'needs items from you', bankdenied: 'the guild bank refused', nobanker: 'cannot reach a guild banker',
-    noauctioneer: 'cannot reach an auctioneer', nolisting: 'nothing fitting on the auction house'
+    noauctioneer: 'cannot reach an auctioneer', nolisting: 'nothing fitting on the auction house',
+    enchant: 'could not enchant the item', bound: 'the item is bound to someone else',
+    needsprofession: 'needs the enchanting profession', cooldown: 'just came and went, try again later'
   };
   const GO_HOW = {
     bags: 'Looked in its bags and mail for', bank: 'Took from the guild bank:', ah: 'Bought on the auction house:',
@@ -3586,6 +3589,9 @@
     if (o.state === 'done') return `Delivered ${goB(o.amount + '× ' + o.item_name)} to the guild bank.`;
     if (o.state === 'mailed') return `Mailed ${goB(o.item_name)} to the guild master.`;
     if (o.state === 'stocked') return 'The guild bank holds the amount; refills when it drops.';
+    if (o.state === 'ready') return 'The enchant is ready; meet the bot with the item.';
+    if (o.state === 'coming') return 'Coming to you to cast the enchant.';
+    if (o.state === 'enchanting') return 'Enchanting your item.';
     if (o.state === 'cant' || o.state === 'noskill') return `Gave up: ${esc(GO_REASON[o.reason] || o.reason)}.`;
     if ((o.need || []).length) return `Waiting for you: bring ${o.need.map(x => goB(x.count + '× ' + (x.name || x.item_id))).join(', ')} (trade, mail or guild bank).`;
     if (o.reason === 'grouped') return 'Paused while in a group.';
@@ -3678,6 +3684,17 @@
       `worked ${esc(goDur(o.worked_sec))}`,
       o.hours ? `time limit ${esc(o.hours)} h` : 'no time limit'
     ];
+    if (o.keep) facts.push(`keeps the bank at ${esc(o.stock_target || o.amount)} (refills when it drops)`);
+    if (o.gold_cap) facts.push(`auction cap ${formatMoney(o.gold_cap)}`);
+    if (o.ah_gold_spent) facts.push(`spent ${formatMoney(o.ah_gold_spent)} on the auction house`);
+    if (o.guild_gold_withdrawn || o.guild_gold_held) {
+      let gold = `${formatMoney(o.guild_gold_withdrawn || 0)} of guild gold drawn`;
+      if (o.guild_gold_held) gold += `, ${formatMoney(o.guild_gold_held)} still held`;
+      facts.push(gold);
+    }
+    const supply = list => (list || []).map(x => `${x.count ? x.count + '× ' : ''}${x.name || x.item_id}`).join(', ');
+    if ((o.bring || []).length) facts.push(`you bring ${esc(supply(o.bring))}`);
+    if ((o.given || []).length) facts.push(`your share ${esc(supply(o.given))}`);
     return `<div class="go-details">
       <div class="go-facts">${goWhere(o)}<br><span class="go-muted">${facts.join(' · ')}</span></div>
       ${goPlan(o)}
@@ -3743,21 +3760,21 @@
       return goRow(o, ch, depth) + ch.map(c => tree(c, depth + 1)).join('');
     };
     list.innerHTML = shown.length ? shown.map(o => `<div class="card go-order">${tree(o, 0)}</div>`).join('')
-      : `<div class="card"><div class="table-empty">${all.length ? 'No orders here. Pick "All" to see finished ones.' : 'No guild orders yet.'}</div></div>`;
+      : `<div class="card"><div class="table-empty">${d.note ? esc(d.note) : all.length ? 'No orders here. Pick "All" to see finished ones.' : 'No guild orders yet.'}</div></div>`;
 
     const rel = d.relists || [];
     document.getElementById('go-relist-card').style.display = rel.length ? '' : 'none';
+    const relistState = r => {
+      if (r.state === 2) return 'Collected, goes to the guild bank next visit' + (r.held_gold || r.held_count ? ` (${formatMoney(r.held_gold || 0)}${r.held_count ? `, ${esc(r.held_count)} items` : ''} in hand)` : '');
+      if (r.state === 1) return 'Sale or return mail being collected';
+      return 'On the auction house';
+    };
     document.getElementById('go-relist-body').innerHTML = rel.map(r => `<tr><td>${esc(r.bot)}</td><td>${esc(r.item_name)}</td><td class="mono">${esc(r.count)}</td>
       <td class="mono">${formatMoney(r.buyout)}</td><td>${esc(goAgo(r.posted_at))}</td>
-      <td>${r.state === 2 ? 'Collected, goes to the guild bank next visit' : r.state === 1 ? 'Sale or return mail being collected' : 'On the auction house'}</td></tr>`).join('');
+      <td>${relistState(r)}</td></tr>`).join('');
   }
 
   function initGuildOrders() {
-    if (isForever) {
-      const tabLink = document.querySelector('.menu-item[data-tab="guildorders"]');
-      if (tabLink) tabLink.style.display = 'none';
-      return;
-    }
     let typing = null;
     document.getElementById('go-search').addEventListener('input', e => {
       clearTimeout(typing);
