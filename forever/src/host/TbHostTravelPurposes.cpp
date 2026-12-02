@@ -614,8 +614,8 @@ bool RowDueIgnoringMoney(Player const* bot, CatalogRow const& row)
 
 bool TradeRowFitsBot(Player const* bot, CatalogRow const& row)
 {
-    // A pool bot's trip must not chase a first-rank primary outside its AutoProfessions pair: the visit would refuse it
-    // so the need, the chooser and the visit agree.
+    // A pool bot's trip must not chase a first-rank primary outside its AutoProfessions pair: the visit would refuse
+    // it, so the need, the chooser and the visit agree.
     if (!TortoiseBots::autoprofs::TrainerRowFitsPlan(bot, row.spellId))
         return false;
     if (!row.reqSkillLine)
