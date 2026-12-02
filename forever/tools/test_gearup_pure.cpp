@@ -168,6 +168,17 @@ void TestOffhandRoom()
     CHECK(!g::OffhandMovesForSwap(kMainHand, kInvShield, false));
 }
 
+void TestSlotReservation()
+{
+    std::vector<uint32_t> picked;
+    g::ReserveSlot(2400, picked);
+    g::ReserveSlot(2400, picked);   // a kept slot reserves its piece once
+    g::ReserveSlot(0, picked);      // no piece, nothing reserved
+    g::ReserveSlot(2401, picked);
+    CHECK(picked.size() == 2);
+    CHECK(picked[0] == 2400 && picked[1] == 2401);
+}
+
 void TestReplacementRule()
 {
     g::Candidate worn = Make(1700, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 50);
@@ -282,6 +293,7 @@ int main()
     TestQualityAndDeterminism();
     TestWeaponChoice();
     TestOffhandRoom();
+    TestSlotReservation();
     TestReplacementRule();
     TestProficiency();
     TestLevelCap();

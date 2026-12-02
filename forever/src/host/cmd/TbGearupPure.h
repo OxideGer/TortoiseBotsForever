@@ -11,6 +11,7 @@
 #include "ai/playerbot/policy/item/GearSetPolicy.h"
 #include "runtime/GearEffectiveLevelPolicy.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdint>
@@ -347,6 +348,14 @@ inline bool Preferred(Candidate const& candidate, Candidate const& other)
 inline bool OffhandMovesForSwap(uint8_t slot, uint8_t inventoryType, bool titanGrip)
 {
     return slot == 15 /* EQUIPMENT_SLOT_MAINHAND */ && inventoryType == 17 /* INVTYPE_2HWEAPON */ && !titanGrip;
+}
+
+// A slot's final piece is reserved for the rest of the run, equipped or kept: the paired slot must not grant a second copy of a
+// piece already worn (a rerun of an unchanged character then makes no change).
+inline void ReserveSlot(uint32_t itemId, std::vector<uint32_t>& picked)
+{
+    if (itemId && std::find(picked.begin(), picked.end(), itemId) == picked.end())
+        picked.push_back(itemId);
 }
 
 // Whether a worn piece gives way: the same role score, then the higher item level. An equal piece stays, which is the "only empty or

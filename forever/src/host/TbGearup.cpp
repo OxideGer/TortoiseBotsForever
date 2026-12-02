@@ -337,6 +337,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             if (current)
             {
                 ++tally.kept;
+                gearup::ReserveSlot(current->GetEntry(), picked);
                 say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role) : 0);
             }
             else
@@ -352,6 +353,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         if (current && current->GetEntry() == best)
         {
             ++tally.kept;
+            gearup::ReserveSlot(best, picked);
             say("kept", best, bestScore);
             continue;
         }
@@ -372,6 +374,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         if (!want)
         {
             ++tally.kept;
+            gearup::ReserveSlot(current->GetEntry(), picked);
             say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role) : 0, {}, 0, best);
             continue;
         }
@@ -386,7 +389,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         ++tally.equipped;
         if (answer.replaced)
             ++tally.replaced;
-        picked.push_back(best);
+        gearup::ReserveSlot(best, picked);
         if (answer.slot == EQUIPMENT_SLOT_MAINHAND)
         {
             ItemTemplate const* const wornProto = sObjectMgr->GetItemTemplate(best);

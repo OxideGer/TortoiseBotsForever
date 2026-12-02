@@ -89,6 +89,11 @@ class EquipPath(unittest.TestCase):
         self.assertIn("gearup::OffhandMovesForSwap(", self.text)
         self.assertIn("target->CanStoreItem(NULL_BAG, NULL_SLOT, offhandRoom", self.text)
 
+    def test_every_slot_reserves_its_final_piece(self):
+        # A kept slot reserves its piece for the paired slot too, so a rerun cannot grant a second copy of a non-unique ring or trinket.
+        self.assertIn("gearup::ReserveSlot(current->GetEntry(), picked)", self.text)
+        self.assertEqual(self.text.count("gearup::ReserveSlot("), 4)
+
 
 class Docs(unittest.TestCase):
     def test_admin_commands_lists_the_command(self):
