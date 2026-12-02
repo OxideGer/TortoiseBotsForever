@@ -57,9 +57,6 @@ constexpr int kStopPollMs = 50;
 
 #ifdef _WIN32
 constexpr bool kIsWindows = true;
-// On Windows the launcher confirms for this long that the daemon took the stop request before it waits out the rest
-// (see Stop): a program from before the request keeps answering on its web port and is ended at once instead.
-constexpr int kStopRequestConfirmMs = 2000;
 #else
 constexpr bool kIsWindows = false;
 #endif
@@ -93,7 +90,6 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_stopping{false};
 std::atomic<bool> g_running{false};
 std::atomic<uint16_t> g_httpPort{0};
-std::string g_httpHost; // the address the child answers on, for the Windows stop confirmation in Stop()
 // Declared before the worker: static destruction runs in reverse, so the worker's last join cannot run after this
 // mutex is gone (the start worker locks it while spawning).
 std::mutex g_procMutex;
@@ -154,6 +150,9 @@ std::string GetExecutableDir()
 // has no console for a control event to reach. Linux stops it with SIGTERM and passes the variable off.
 #ifdef _WIN32
 void* g_childStdinWrite = nullptr;
+// The child writes one byte here at startup when it understands the stop request. A program from before the handshake
+// never writes, so Stop() can end it at once instead of waiting out a flush it will never do.
+void* g_childReadyRead = nullptr;
 #endif
 
 // ForeverCore's config spells the same setting two ways; either name works.
@@ -386,6 +385,27 @@ void Worker(LaunchConfig cfg)
                 kv.value = "0";
     }
 
+    // The stop-request handshake: the child writes one byte here as it starts, before any database or network work. Only
+    // a program that knows the stop request answers; a program from before it never writes, so Stop() can end it at once.
+    HANDLE hReadyRead = INVALID_HANDLE_VALUE;
+    HANDLE hReadyWrite = INVALID_HANDLE_VALUE;
+    if (!CreatePipe(&hReadyRead, &hReadyWrite, &sa, 0) ||
+        !SetHandleInformation(hReadyRead, HANDLE_FLAG_INHERIT, 0))
+    {
+        if (hReadyRead != INVALID_HANDLE_VALUE)
+            CloseHandle(hReadyRead);
+        if (hReadyWrite != INVALID_HANDLE_VALUE)
+            CloseHandle(hReadyWrite);
+        hReadyRead = INVALID_HANDLE_VALUE;
+        hReadyWrite = INVALID_HANDLE_VALUE;
+    }
+    if (hReadyWrite != INVALID_HANDLE_VALUE)
+    {
+        for (auto& kv : plan.env)
+            if (kv.key == "TBDASH_READY_HANDLE")
+                kv.value = std::to_string(reinterpret_cast<std::uintptr_t>(hReadyWrite));
+    }
+
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
@@ -417,6 +437,12 @@ void Worker(LaunchConfig cfg)
     // end, so the child would never see EOF.
     if (hChildStdin != INVALID_HANDLE_VALUE)
         CloseHandle(hChildStdin);
+    // The child holds the handshake write end from here on; the parent only reads the answer.
+    if (hReadyWrite != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(hReadyWrite);
+        hReadyWrite = INVALID_HANDLE_VALUE;
+    }
 
     if (!ok)
     {
@@ -424,6 +450,8 @@ void Worker(LaunchConfig cfg)
             uint32(createError));
         if (hStdinWrite != INVALID_HANDLE_VALUE)
             CloseHandle(hStdinWrite);
+        if (hReadyRead != INVALID_HANDLE_VALUE)
+            CloseHandle(hReadyRead);
         return;
     }
 
@@ -447,7 +475,8 @@ void Worker(LaunchConfig cfg)
         g_childProcess = pi.hProcess;
         g_jobObject = hJob;
         g_childStdinWrite = (hStdinWrite != INVALID_HANDLE_VALUE) ? hStdinWrite : nullptr;
-        g_httpHost = cfg.httpHost;
+        g_childReadyRead = (hReadyRead != INVALID_HANDLE_VALUE) ? hReadyRead : nullptr;
+        hReadyRead = INVALID_HANDLE_VALUE;
         hStdinWrite = INVALID_HANDLE_VALUE;
     }
     if (hStdinWrite != INVALID_HANDLE_VALUE)
@@ -602,6 +631,19 @@ void Stop()
 
     std::lock_guard<std::mutex> lock(g_procMutex);
 #ifdef _WIN32
+    bool answered = false;
+    bool checked = false;
+    if (g_childReadyRead)
+    {
+        DWORD available = 0;
+        if (PeekNamedPipe(static_cast<HANDLE>(g_childReadyRead), nullptr, 0, nullptr, &available, nullptr))
+        {
+            checked = true;
+            answered = available > 0;
+        }
+        CloseHandle(static_cast<HANDLE>(g_childReadyRead));
+        g_childReadyRead = nullptr;
+    }
     bool requested = false;
     if (g_childStdinWrite)
     {
@@ -614,18 +656,13 @@ void Stop()
     if (g_childProcess)
     {
         HANDLE proc = static_cast<HANDLE>(g_childProcess);
+        // A child that answered the handshake reads stdin; give it the daemon's full shutdown budget (5 s HTTP drain +
+        // 10 s history flush, plus delivery and exit). A program from before the stop request never answered and cannot
+        // flush, so it is ended at once as before instead of waiting out a budget it will never spend. When the answer
+        // could not be read, nobody can tell, and the queued flush is worth the wait.
         bool exited = false;
-        if (requested)
-        {
-            // Give the daemon a moment to take the request, then ask its web port. A daemon that took it closes that
-            // listener before it drains (main.go serve -> shutdown), so the port no longer answers; a program from
-            // before the request ignores stdin and keeps answering. Nobody can then save the queued fights, so it is
-            // ended now instead of waiting out a budget it will never spend.
-            exited = WaitForSingleObject(proc, kStopRequestConfirmMs) == WAIT_OBJECT_0;
-            if (!exited &&
-                dashboard_probe::Probe(g_httpHost, g_httpPort.load()) != dashboard_autostart::PortState::Dashboard)
-                exited = WaitForSingleObject(proc, kStopGraceMs - kStopRequestConfirmMs) == WAIT_OBJECT_0;
-        }
+        if (requested && (!checked || answered))
+            exited = WaitForSingleObject(proc, kStopGraceMs) == WAIT_OBJECT_0;
         if (!exited)
             TerminateProcess(proc, 0);
         WaitForSingleObject(proc, 1000);

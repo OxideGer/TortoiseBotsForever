@@ -102,24 +102,32 @@ class DashboardAutostartWiring(unittest.TestCase):
         win = stop[stop.index("#ifdef _WIN32"):stop.index("#else")]
         self.assertNotIn("GenerateConsoleCtrlEvent(", win)
         self.assertIn("CloseHandle(static_cast<HANDLE>(g_childStdinWrite));", win)
-        self.assertIn("exited = WaitForSingleObject(proc, kStopRequestConfirmMs) == WAIT_OBJECT_0;", win)
-        self.assertIn("dashboard_probe::Probe(g_httpHost, g_httpPort.load()) != dashboard_autostart::PortState::Dashboard", win)
-        self.assertIn("WaitForSingleObject(proc, kStopGraceMs - kStopRequestConfirmMs)", win)
+        # The handshake decides the wait; Stop() never probes the network or guesses from timing.
+        self.assertIn("PeekNamedPipe(static_cast<HANDLE>(g_childReadyRead)", win)
+        self.assertIn("if (requested && (!checked || answered))", win)
+        self.assertIn("WaitForSingleObject(proc, kStopGraceMs)", win)
+        self.assertNotIn("dashboard_probe::Probe(", win)
+        self.assertNotIn("kStopRequestConfirmMs", cpp)
         self.assertLess(win.index("CloseHandle(static_cast<HANDLE>(g_childStdinWrite))"),
                         win.index("TerminateProcess(proc, 0)"),
                         "the stop request must go out before the hard stop")
-        self.assertIn("constexpr int kStopRequestConfirmMs = 2000;", cpp)
         # The daemon reads stdin only when the Windows launch plan asks it to, and never the server's own stdin when the
         # pipe could not be made.
         policy = text(POLICY)
         self.assertIn('plan.env.push_back({"TBDASH_STOP_ON_STDIN_EOF", in.windows ? "1" : "0"});', policy)
+        self.assertIn('plan.env.push_back({"TBDASH_READY_HANDLE", "0"});', policy)
         self.assertIn("kv.value = \"0\";", cpp)
+        self.assertIn("kv.value = std::to_string(reinterpret_cast<std::uintptr_t>(hReadyWrite));", cpp)
         main_go = text(ROOT / "tools/observability/cmd/server/main.go")
         self.assertIn('flag.Bool("stop-on-stdin-eof"', main_go)
+        self.assertIn("acknowledgeStopRequest()", main_go)
+        self.assertIn('os.Getenv("TBDASH_READY_HANDLE")', main_go)
         self.assertIn("stopOnStdinEnd(ctx, os.Stdin)", main_go)
         self.assertIn("io.Copy(io.Discard, in)", main_go)
         shutdown = text(ROOT / "tools/observability/cmd/server/shutdown_test.go")
         self.assertIn("TestStdinEndFlushesQueuedFight", shutdown)
+        handshake = text(ROOT / "tools/observability/cmd/server/stoprequest_test.go")
+        self.assertIn("TestAcknowledgeStopHandleWritesOneByte", handshake)
         self.assertNotIn("no stop request can reach it on Windows", text(DOC))
 
     def test_stop_aborts_the_port_scan(self):

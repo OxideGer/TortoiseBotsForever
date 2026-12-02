@@ -447,6 +447,9 @@ inline LaunchPlan BuildLaunchPlan(LaunchInputs const& in)
     // Linux uses SIGTERM and passes the request off. Explicit on both so a variable in the server's environment cannot
     // change what the server chose, and an older dashboard ignores an unknown variable instead of failing on a flag.
     plan.env.push_back({"TBDASH_STOP_ON_STDIN_EOF", in.windows ? "1" : "0"});
+    // The child answers this handshake before it does any work when it knows the stop request; the Windows worker
+    // replaces 0 with the inherited pipe handle. Explicit so an inherited variable cannot point the daemon elsewhere.
+    plan.env.push_back({"TBDASH_READY_HANDLE", "0"});
     return plan;
 }
 

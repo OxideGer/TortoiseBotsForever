@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -52,6 +53,36 @@ import (
 	"tortoise-observability/internal/ws"
 	"tortoise-observability/web"
 )
+
+// acknowledgeStopRequest answers the worldserver's Windows stop-request handshake. The launcher passes the write end of a
+// pipe here; one byte before any database or network work tells it this program reads stdin for its stop request. A
+// program from before the handshake never answers, so the launcher ends it at once instead of waiting for a flush it
+// cannot do. Elsewhere the variable is neither set nor read.
+func acknowledgeStopRequest() {
+	acknowledgeStopHandle(os.Getenv("TBDASH_READY_HANDLE"), runtime.GOOS == "windows")
+}
+
+// acknowledgeStopHandle is acknowledgeStopRequest without the platform check, so a test can exercise the parsing and the
+// write. "0" and an empty value mean no handshake.
+func acknowledgeStopHandle(raw string, enabled bool) {
+	if !enabled || raw == "" || raw == "0" {
+		return
+	}
+	handle, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		log.Printf("[HTTP] ignoring TBDASH_READY_HANDLE=%q: %v", raw, err)
+		return
+	}
+	f := os.NewFile(uintptr(handle), "tbdash-ready")
+	if f == nil {
+		log.Printf("[HTTP] ignoring TBDASH_READY_HANDLE=%q: not a usable handle", raw)
+		return
+	}
+	if _, err := f.Write([]byte{1}); err != nil {
+		log.Printf("[HTTP] could not answer the worldserver's stop-request handshake: %v", err)
+	}
+	_ = f.Close()
+}
 
 func getEnv(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {
@@ -152,6 +183,7 @@ func writeIconFile(dir, name string, data []byte) bool {
 }
 
 func main() {
+	acknowledgeStopRequest()
 	httpPort := flag.Int("http-port", getEnvInt("HTTP_PORT", 8095), "HTTP server port")
 	// The worldserver's auto-start picks a free port that is none of its own (world, RA, SOAP, status) and passes it with
 	// this flag: moving to a higher port here could land on a port the worldserver opens right after.
