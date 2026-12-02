@@ -226,6 +226,13 @@ class BossMovementOwnerWiring(unittest.TestCase):
             part = REACH[REACH.index(cls):]
             self.assertIn(call, part[:part.index("\n    };\n")])
 
+    def test_a_melee_seat_out_of_the_boss_melee_range_lets_go(self):
+        # Sneed's Shredder (hypeer, #727 build): the rogue's melee seat lay out of reach, the melee reach (free under
+        # Stand) walked it in and the stand walked it back: 99 `stand` lines. The seat itself now lets go.
+        find = body(SLICE, "BossStandTarget FindBossStand(")
+        self.assertIn("StandSeatHolds(role,bot->IsWithinMeleeRangeAt(Position(seat.x,seat.y,seat.z),boss))", find)
+        self.assertLess(find.index("StandSeatHolds("), find.index("if (!seat.valid) return {};"))
+
     def test_a_busy_step_behind_is_not_a_refused_flank(self):
         # #727 review: a cast or a running spline made both flanks "fail" and parked the frontal claim.
         step = body(SLICE, "bool BossTacticsStepBehindAction::Execute(")

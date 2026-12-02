@@ -462,6 +462,8 @@ BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
     // A seat the mover refused three times in a row is given up on (the reach and the dodge take over) until the
     // window re-seats the bot.
     if (seat.valid && StandSeatGivenUp(memory.failure,seat.x,seat.y)) seat.valid=false;
+    // A melee seat out of the boss's melee range is no seat (the reach and the stand would trade the bot forever).
+    if (seat.valid && !StandSeatHolds(role,bot->IsWithinMeleeRangeAt(Position(seat.x,seat.y,seat.z),boss))) seat.valid=false;
     if (memory.hold.armed || memory.failure.count) WriteStandMemory(self,&memory.hold,&memory.failure);
     else ForgetStandMemory(self);
     if (!seat.valid) return {};

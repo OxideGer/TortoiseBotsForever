@@ -1478,6 +1478,17 @@ int main()
         CHECK(!FleeYieldsToStand(false, false));
     }
 
+    // Sneed's Shredder (hypeer, #727 build: 99 `stand` lines from one rogue): a melee seat out of the boss's melee range
+    // lets go, so the melee reach and the stand stop trading the bot. A ranged or healer seat always holds.
+    {
+        CHECK(!StandSeatHolds(StandRole::Melee, false));
+        CHECK(StandSeatHolds(StandRole::Melee, true));
+        CHECK(StandSeatHolds(StandRole::Ranged, false));
+        CHECK(StandSeatHolds(StandRole::Healer, false));
+        CHECK(StandSeatHolds(StandRole::Tank, false));
+        CHECK(StandRoleOf(true, false, false) == StandRole::Melee); // a tank is read as melee: its seat obeys it too
+    }
+
     std::cout << "All boss stand policy tests passed.\n";
     return 0;
 }
