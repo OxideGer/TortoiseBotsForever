@@ -226,18 +226,16 @@ def check_boundaries():
         names.update(line.strip() for line in out.stdout.splitlines() if line.strip())
     # A port deletes its row from the closed table (UnportedFeatures.h), so that one shared file is meant to change.
     # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
-    settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h"}
-    # The shared-file half of this pin is about the run/raid wiring change
-    # itself (that change promised not to move the engine's shared policy, its
-    # command list or the compat layer). A branch that does not touch the run
-    # code at all is a different feature and owns its engine edits; the rule
-    # would otherwise fail every unrelated PR that changes ai/. The compat and
-    # database rules below still cover every branch.
-    touches_run_wiring = any(name.startswith("forever/src/host/run/") for name in names)
+    # The formation slot walk is the formation feature's own engine code: its
+    # policy, shapes, trigger and action change with it.
+    settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
+               "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
+               "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
+               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h"}
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
-        if touches_run_wiring and name.startswith(("runtime/", "ai/", "commands/")) and name not in settled:
+        if name.startswith(("runtime/", "ai/", "commands/")) and name not in settled:
             raise AssertionError("a shared file changed: " + name)
     for name in sorted(names):
         if not name.startswith("forever/src/host/"):
