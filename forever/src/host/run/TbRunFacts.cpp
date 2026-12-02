@@ -144,6 +144,13 @@ bool MemberInCombat(Player* bot)
     return bot->IsInCombat() || (pet && pet->IsAlive() && pet->IsInWorld() && pet->IsInCombat());
 }
 
+// A critter or a one-hp ambient creature (TbRunFactsPure.h AmbientUnit): never an engaged unit, and combat with only
+// these is no fight. The bots' own combat AI leaves them alone, so a party held by one would run the fight ceiling.
+bool IsAmbientCritter(Unit const* unit)
+{
+    return unit && unit->IsCreature() && (unit->GetCreatureType() == CREATURE_TYPE_CRITTER || unit->GetMaxHealth() == 1);
+}
+
 // A player the engine runs: a host bot with a brain (BotMgr), in the world and on a map.
 bool InWorldPlayer(Player* player)
 {
@@ -697,6 +704,7 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     if (Unit* victim = other->GetVictim())
         e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
     e.caster = other->GetMaxPower(POWER_MANA) > 0;
+    e.creature = other->IsCreature();
     e.creatureType = other->GetCreatureType();
     e.normalRank = other->IsCreature() && CreatureRankCompat(static_cast<Creature*>(other)) == 0;
     e.level = other->GetLevel();
@@ -726,6 +734,11 @@ void ReadEngaged(Ctx& c, Facts& f)
     // spends one, and the budget stops the pass (fx::CombatBudget). In a dense pull 40 bots can all carry the same pack on their sets; past the budget
     // the tick stops reading and says the read was incomplete.
     fx::CombatBudget budget;
+    // One line per living bot for CritterOnlyCombat: the bot's combat flag, and whether every combat partner it contributed is an ambient unit
+    // (a critter or a one-hp creature). A candidate is noted before the engaged filters, so a party member or a friendly still reads as a real
+    // partner (a charmed bot fighting the party keeps the fight real).
+    std::vector<fx::CombatPartners> partners;
+    partners.reserve(c.bots.size());
     auto visit = [&](Unit* unit) -> bool
     {
         if (!unit)
@@ -739,12 +752,29 @@ void ReadEngaged(Ctx& c, Facts& f)
     {
         if (!bot->IsAlive())
             continue;
+        Pet* const pet = bot->GetPet();
+        bool const petInCombat = pet && pet->IsAlive() && pet->IsInWorld() && pet->IsInCombat();
+        bool const botInCombat = bot->IsInCombat();
+        bool botSaw = false, botReal = false, petSaw = false, petReal = false;
+        auto note = [&](Unit* unit, bool petSide)
+        {
+            if (!unit)
+                return;
+            (petSide ? petSaw : botSaw) = true;
+            if (!IsAmbientCritter(unit))
+                (petSide ? petReal : botReal) = true;
+        };
+        auto visitPartner = [&](Unit* unit, bool petSide) -> bool
+        {
+            note(unit, petSide);
+            return visit(unit);
+        };
         bool ok = true;
         for (Unit* attacker : bot->getAttackers())
-            if (!(ok = visit(attacker)))
+            if (!(ok = visitPartner(attacker, false)))
                 break;
         if (ok)
-            ok = visit(bot->GetVictim());
+            ok = visitPartner(bot->GetVictim(), false);
         // A unit in combat with the bot that neither attacks it nor is its victim: one that only holds it on its threat
         // list. Shadowfang Keep live run 3 (2026-11-23): Arugal 10000 on the courtyard wall (IMMUNE_TO_PC, nobody can
         // fight him) held the tank and the healer in combat at 0 threat; this read never saw him, the fight read as a stale
@@ -760,20 +790,29 @@ void ReadEngaged(Ctx& c, Facts& f)
                     ok = false;
                     break;
                 }
+                Unit* other = ref.second ? ref.second->GetOther(bot) : nullptr;
+                note(other, false);
                 if (ref.second && ref.second->IsSuppressedFor(bot))
                     continue;
-                AddEngaged(c, ref.second ? ref.second->GetOther(bot) : nullptr, seen, obs, victims);
+                AddEngaged(c, other, seen, obs, victims);
             }
         if (ok)
-            if (Pet* pet = bot->GetPet())
-                if (pet->IsAlive() && pet->IsInWorld())
-                {
-                    for (Unit* attacker : pet->getAttackers())
-                        if (!(ok = visit(attacker)))
-                            break;
-                    if (ok)
-                        ok = visit(pet->GetVictim());
-                }
+            if (pet && pet->IsAlive() && pet->IsInWorld())
+            {
+                for (Unit* attacker : pet->getAttackers())
+                    if (!(ok = visitPartner(attacker, true)))
+                        break;
+                if (ok)
+                    ok = visitPartner(pet->GetVictim(), true);
+            }
+        // The bot and its pet carry the combat flag separately: each one in combat must have a partner read to explain it, and every
+        // partner must be ambient. A pet in combat with a unit of a kind this read does not list (a PvE reference of the pet) keeps
+        // the fight, never a critter-only answer.
+        fx::CombatPartners read;
+        read.inCombat = botInCombat || petInCombat;
+        read.read = (!botInCombat || botSaw) && (!petInCombat || petSaw);
+        read.allAmbient = !botReal && !petReal;
+        partners.push_back(std::move(read));
         if (!ok)
             break;
     }
@@ -799,7 +838,9 @@ void ReadEngaged(Ctx& c, Facts& f)
     }
     size_t cut = 0;
     bool const complete = budget.Complete();
-    fx::ReadFightFacts(f, plan, obs, ownFightRead ? &ownFight : nullptr, &cut, complete);
+    // A complete read whose every partner is an ambient unit: the party's combat flag is a critter's, not a fight.
+    bool const critterOnly = complete && fx::CritterOnlyCombat(partners);
+    fx::ReadFightFacts(f, plan, obs, ownFightRead ? &ownFight : nullptr, &cut, complete, critterOnly);
     c.R().listsCut += uint32(cut + budget.cut);
     // The members' own engaged lists (CombatDropTick): in combat only, the units on the member's and its pet's attacker sets. Every candidate spends
     // the visit budget before the filter (a filtered one included), each member's list stops at kMaxListed, and a member whose list was cut stays
@@ -863,7 +904,7 @@ void ReadEngaged(Ctx& c, Facts& f)
                         listVisit(pet->GetVictim());
                 }
         for (fx::EngagedObs const& e : mobs)
-            if (m.engaged.size() < fx::kMaxListed)
+            if (!fx::AmbientUnit(e) && m.engaged.size() < fx::kMaxListed)
                 m.engaged.push_back(fx::EngagedFact(e));
         m.engagedRead = read;
         if (budgetOut)
