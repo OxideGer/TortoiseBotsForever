@@ -211,6 +211,36 @@ void TestImplicitCasterPower()
     CHECK(g::ScoreItem(spellDamage, g::Role::Caster) > g::ScoreItem(bare, g::Role::Caster));
 }
 
+void TestImprovementBeforeQuality()
+{
+    // A worn piece at 80: the uncommon 90 improves it, the rare 70 does not. Rare-first alone would pick the rare and then keep
+    // the worn piece, hiding the uncommon upgrade on every rerun.
+    std::vector<g::Candidate> pool = {
+        Make(1200, g::kQualityRare, 40, 38, kChest, kArmor, kMail, 70),
+        Make(1201, g::kQualityUncommon, 40, 38, kChest, kArmor, kMail, 90),
+    };
+    g::Candidate worn = Make(1100, g::kQualityUncommon, 38, 36, kChest, kArmor, kMail, 80);
+    g::Context ctx = Slot(1, g::Role::Melee, 38, 4);
+    CHECK(g::ChooseBest(pool, ctx) == 1200);                     // an empty slot still prefers the rare
+    CHECK(g::ChooseBest(pool, ctx, &worn) == 1201);              // replacing looks for an improvement first
+    // Equal score, higher item level still improves the worn piece.
+    g::Candidate higher = Make(1202, g::kQualityUncommon, 42, 38, kChest, kArmor, kMail, 80);
+    std::vector<g::Candidate> level = { higher };
+    CHECK(g::ChooseBest(level, ctx, &worn) == 1202);
+    // Nothing better than the worn piece: no candidate.
+    std::vector<g::Candidate> worse = { Make(1203, g::kQualityRare, 36, 30, kChest, kArmor, kMail, 79) };
+    CHECK(g::ChooseBest(worse, ctx, &worn) == 0);
+}
+
+void TestTwoHandBeatsPair()
+{
+    // A two-hander must beat the worn main hand and the worn off hand together unless replace asks for the best set.
+    CHECK(g::TwoHandBeatsPair(120, 60, 40));
+    CHECK(!g::TwoHandBeatsPair(100, 60, 40));
+    CHECK(!g::TwoHandBeatsPair(99, 60, 40));
+    CHECK(g::TwoHandBeatsPair(61, 0, 60));
+}
+
 void TestReplacementRule()
 {
     g::Candidate worn = Make(1700, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 50);
@@ -328,6 +358,8 @@ int main()
     TestSlotReservation();
     TestPairedSlots();
     TestImplicitCasterPower();
+    TestImprovementBeforeQuality();
+    TestTwoHandBeatsPair();
     TestReplacementRule();
     TestProficiency();
     TestLevelCap();

@@ -267,6 +267,12 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         uint8 const pairedSlot = gearup::PairedSlot(slot);
         Item* const paired = pairedSlot != 255 ? target->GetItemByPos(INVENTORY_SLOT_BAG_0, pairedSlot) : nullptr;
         uint32 const pairedEntry = paired ? paired->GetEntry() : 0;
+        // A two-hander onto the main hand also takes the worn off hand: without `replace` it must improve the whole weapon setup,
+        // not just the main-hand slot, so a two-hander that loses to the worn pair never enters the pool (a one-hander can still win).
+        Item* const wornOffhand = target->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        bool const gateTwoHand = !replace && slot == EQUIPMENT_SLOT_MAINHAND && wornOffhand != nullptr;
+        int32 const wornMainScore = current ? ScoreItem(wornEntry, role) : 0;
+        int32 const wornOffhandScore = wornOffhand ? ScoreItem(wornOffhand->GetEntry(), role) : 0;
 
         std::vector<gearup::Candidate> pool;
         for (ai::GearItemCandidate const& candidate : gear::SlotCandidates(slot))
@@ -277,6 +283,10 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                     candidate.randomBonusListTemplateId, candidate.allowableClass, candidate.itemLevel,
                     candidate.requiredLevel, candidate.quality, candidate.inventoryType, candidate.itemClass,
                     candidate.subClass, 0 }, level))
+                continue;
+            int32 const candidateScore = ScoreItem(candidate.itemId, role);
+            if (gateTwoHand && candidate.inventoryType == INVTYPE_2HWEAPON &&
+                !gearup::TwoHandBeatsPair(candidateScore, wornMainScore, wornOffhandScore))
                 continue;
             // The piece already worn in the other finger or trinket slot is never granted again: a second copy would displace it
             // for no gain (two slots holding one entry is not an upgrade).
@@ -308,7 +318,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             entry.inventoryType = candidate.inventoryType;
             entry.itemClass = candidate.itemClass;
             entry.subClass = candidate.subClass;
-            entry.score = ScoreItem(candidate.itemId, role);
+            entry.score = candidateScore;
             pool.push_back(entry);
         }
 
@@ -320,7 +330,18 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         context.canDualWield = canDualWield;
         context.mainHandIsTwoHanded = mainHandIsTwoHanded;
 
-        uint32 const best = gearup::ChooseBest(pool, context);
+        // Without `replace` a worn piece restricts the pool to real improvements, so the best rare cannot hide an uncommon that would
+        // improve the slot; an empty slot or `replace` ranks the whole pool.
+        gearup::Candidate worn;
+        bool const replacing = current && currentProto && !replace;
+        if (replacing)
+        {
+            worn.itemId = wornEntry;
+            worn.itemLevel = static_cast<uint16>(currentProto->GetBaseItemLevel());
+            worn.quality = static_cast<uint8>(currentProto->GetQuality());
+            worn.score = ScoreItem(wornEntry, role);
+        }
+        uint32 const best = gearup::ChooseBest(pool, context, replacing ? &worn : nullptr);
 
         auto const say = [&](char const* result, uint32 itemId, int32 score, std::string const& why = {}, uint32 replaced = 0,
                              uint32 candidateId = 0, int reportSlot = -1)

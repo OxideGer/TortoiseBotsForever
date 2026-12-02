@@ -102,6 +102,13 @@ class EquipPath(unittest.TestCase):
         # A flagged caster weapon's implicit spell power or healing is part of its tooltip value, so the score reads it.
         self.assertIn("GetClassicCasterPower(", self.text)
 
+    def test_a_worn_slot_ranks_improvements_first(self):
+        # Without replace a worn piece restricts the pool, so a weaker rare cannot hide an uncommon upgrade.
+        self.assertIn("gearup::ChooseBest(pool, context, replacing ? &worn : nullptr)", self.text)
+
+    def test_a_two_hander_must_beat_the_worn_pair(self):
+        self.assertIn("gearup::TwoHandBeatsPair(", self.text)
+
 
 class Docs(unittest.TestCase):
     def test_admin_commands_lists_the_command(self):

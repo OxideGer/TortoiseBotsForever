@@ -396,13 +396,24 @@ inline bool Replaces(Candidate const& candidate, Candidate const& worn)
     return candidate.itemLevel > worn.itemLevel;
 }
 
-// The best item id for the slot, or 0 when the pool holds nothing usable.
-inline uint32_t ChooseBest(std::vector<Candidate> const& pool, Context const& context)
+// Whether granting a two-hander onto the main hand improves the worn weapon setup: it also takes the off hand, so without `replace`
+// it must beat the worn main hand and the worn off hand together (no worn main hand scores 0). The two scores add because they are the
+// same role value per slot.
+inline bool TwoHandBeatsPair(int32_t candidateScore, int32_t wornMainScore, int32_t wornOffhandScore)
+{
+    return candidateScore > wornMainScore + wornOffhandScore;
+}
+
+// The best item id for the slot, or 0 when the pool holds nothing usable. A worn piece passed in restricts the pool to pieces that
+// replace it (the same rule as Replaces), so a weaker rare cannot hide an uncommon that would improve the slot.
+inline uint32_t ChooseBest(std::vector<Candidate> const& pool, Context const& context, Candidate const* worn = nullptr)
 {
     Candidate const* best = nullptr;
     for (Candidate const& candidate : pool)
     {
         if (!Eligible(candidate, context))
+            continue;
+        if (worn && !Replaces(candidate, *worn))
             continue;
         if (!best || Preferred(candidate, *best))
             best = &candidate;
