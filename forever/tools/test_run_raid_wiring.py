@@ -233,7 +233,10 @@ def check_boundaries():
         diff = git("diff", "--unified=0", base_sha, "--", name)
         if diff.returncode != 0:
             return False
-        allowed = ("TbPerfGuard", "perfguard::", "FarTeleportAcksPerPass", "config.GetIntDefault")
+        # Instrumentation, its include, and exactly one config read: the key this lever adds. Any other
+        # config.GetIntDefault line is a real engine change and must still fail the boundary.
+        allowed = ("TbPerfGuard", "perfguard::", "SetFarTeleportAcksPerPass",
+                   'config.GetIntDefault("AiPlayerbot.FarTeleportAcksPerPass"')
         for line in diff.stdout.splitlines():
             if line.startswith("-") and not line.startswith("---"):
                 if line[1:].strip():
