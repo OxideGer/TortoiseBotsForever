@@ -278,7 +278,7 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot interrupt <bot> - it interrupts your selected caster");
     Say(player, "TortoiseBots: help: .bot pullback - the tank opens from range and returns to you");
     Say(player, "TortoiseBots: help: .bot repair | .bot sell | .bot rest (also drink, eat) - the camp chores at a nearby vendor");
-    Say(player, "TortoiseBots: help: .bot formation [bot] <default|melee|queue|chaos|circle|line|shield|arrow|near|far> - party formation");
+    Say(player, "TortoiseBots: help: .bot formation [bot] <default|melee|queue|chaos|circle|line|shield|arrow|near|far> (or <word> [bot]) - party formation");
     Say(player, "TortoiseBots: help: .bot strategy <+/-/~>name[,name...] [@tank|@heal|@dps|@melee|@ranged|bot] | reset - the bot's strategies");
     Say(player, "TortoiseBots: help: .bot use [bot] - the nearest usable object is used for you");
     Say(player, "TortoiseBots: help: .bot trade [bot] - open a trade window with the bot");

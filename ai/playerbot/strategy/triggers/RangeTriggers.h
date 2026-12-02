@@ -9,6 +9,7 @@
 #include "playerbot/strategy/generic/CombatStrategy.h"
 #include "playerbot/strategy/values/PossibleAttackTargetsValue.h"
 #include "playerbot/strategy/values/Formations.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/FormationStationPolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/WorldPosition.h"
@@ -474,40 +475,62 @@ namespace ai
         }
     };
 
-    // Idle station-keeping for formations. "update follow" only fires past
-    // 5 yd from the master, but a formation slot sits ~1.5 yd out, so an
-    // idle bot inside the dead zone never walks to a newly set formation
-    // (queue, circle, shield, ... visibly do nothing). This fires once per
-    // formation change or leader stop while the bot stands off its slot, and "follow" then
-    // walks it there with the formation's angle/offset. Later ticks stay quiet:
-    // chaos re-rolls its slot every 3 s, and chasing each new roll would
-    // fidget the bot in place.
+    // Formation slot-keeping, idle or moving. The follow generator parks a
+    // follower inside its own dead zone (the combat reaches plus the asked
+    // range, about 4.5 yd), so a bot left to the core follow stands out of
+    // formation and the shape disappears as soon as the party walks. This
+    // fires while the bot stands more than kFormationStationExitYd off its
+    // slot (the formation's location, which moves with the leader's facing)
+    // and "formation station" then walks it there; the follow action yields
+    // while that walk owns the bot. FormationStationPolicy.h owns the
+    // hysteresis (walk past 1.5 yd, settle inside 1 yd, re-aim a moving slot
+    // on a throttle, stay put around a still leader) and the per-bot memory
+    // lives in the last movement value, so this trigger, the walk and the
+    // follow action read one state.
     class FormationStationTrigger : public Trigger
     {
     public:
-        FormationStationTrigger(PlayerbotAI* ai) : Trigger(ai, "formation station", 3) {}
+        FormationStationTrigger(PlayerbotAI* ai) : Trigger(ai, "formation station", 1) {}
 
         virtual bool IsActive() override
         {
+            LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
+            FormationStationMemory& memory = lastMove.formationStation;
+            // This tick's verdict only: a stale walk is never replayed.
+            memory.slotFresh = false;
+            memory.wantWalk = false;
+
             if (ai->IsStateActive(BotState::BOT_STATE_COMBAT))
+            {
+                memory.walking = false;
                 return false;
+            }
             Unit* followTarget = AI_VALUE(Unit*, "follow target");
             if (!followTarget || !ai->IsSafe(followTarget))
-                return false;
-            // A walking leader is the core follow's job; a slot point taken
-            // mid-walk is stale by the time the bot gets there. Each stop
-            // re-arms one station walk, so the party lines up again after a move.
-            if (sServerFacade.isMoving(followTarget))
             {
-                memory = FormationStationMemory();
+                memory.walking = false;
+                return false;
+            }
+            // Farther out the follow action's own walk is the cheaper route:
+            // a slot aimed at from there is stale by the time the bot arrives.
+            if (sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(bot, followTarget),
+                    kFormationStationOwnYd))
+            {
+                memory.walking = false;
                 return false;
             }
             Formation* formation = AI_VALUE(Formation*, "formation");
             if (!formation)
+            {
+                memory.walking = false;
                 return false;
+            }
             WorldPosition loc = formation->GetLocation();
             if (Formation::IsNullLocation(loc) || loc.mapId == -1 || bot->GetMapId() != loc.mapId)
+            {
+                memory.walking = false;
                 return false;
+            }
             // A slot whose CORE move point sinks is no station: a point over
             // a thin floor above magma is dry at the navmesh z and liquid
             // level - 2 at the clamp (MagmaHazardPolicy.h, MagmaAtMoveZ). A
@@ -528,14 +551,19 @@ namespace ai
                     }
                     if (ai::PlanMagmaMoveZ(true, move.moveInMagma, move.navmeshDry, move.navmeshZ, move.moveZ) ==
                         ai::MagmaMoveZPlan::Refuse)
+                    {
+                        memory.walking = false;
                         return false;
+                    }
                 }
             }
-            return FormationStationStep(memory, formation->GetSerial(), bot->GetPositionX(), bot->GetPositionY(), loc.x, loc.y);
+            FormationStationTick(memory, formation->GetSerial(), bot->GetPositionX(), bot->GetPositionY(),
+                followTarget->GetPositionX(), followTarget->GetPositionY(), loc.x, loc.y, loc.z, loc.mapId,
+                sServerFacade.isMoving(bot), WorldTimer::getMSTime());
+            return memory.wantWalk;
         }
 
     private:
-        FormationStationMemory memory;
         time_t stationMagmaLogAt = 0;
     };
 
