@@ -435,12 +435,15 @@ void TestLaunchPlan()
         CHECK(FindEnv(barePlan, "DB_PASSWORD") == "secret");
     }
     {
-        // Windows keeps the platform separator in the counter folder.
+        // Windows keeps the platform separator in the counter folder, and asks the daemon to read stdin for its stop
+        // request (Stop() closes that pipe); Linux stops it with SIGTERM and passes the request off.
         dash::LaunchInputs win = in;
         win.dataDir = "C:\\Forever\\logs";
         win.windows = true;
         dash::LaunchPlan winPlan = dash::BuildLaunchPlan(win);
         CHECK(FindEnv(winPlan, "ICON_CACHE_DIR") == "C:\\Forever\\logs\\.icon-cache");
+        CHECK(FindEnv(winPlan, "TBDASH_STOP_ON_STDIN_EOF") == "1");
+        CHECK(FindEnv(plan, "TBDASH_STOP_ON_STDIN_EOF") == "0");
     }
     {
         // The bind host reaches the daemon in the form net.Listen needs.

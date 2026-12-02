@@ -443,6 +443,10 @@ inline LaunchPlan BuildLaunchPlan(LaunchInputs const& in)
     if (!in.login.password.empty())
         plan.env.push_back({"DB_PASSWORD", in.login.password});
     plan.env.push_back({"ICON_CACHE_DIR", IconCacheDir(in.dataDir, in.windows)});
+    // Windows stops the child through the stdin pipe the launcher closes (no signal reaches a CREATE_NO_WINDOW child);
+    // Linux uses SIGTERM and passes the request off. Explicit on both so a variable in the server's environment cannot
+    // change what the server chose, and an older dashboard ignores an unknown variable instead of failing on a flag.
+    plan.env.push_back({"TBDASH_STOP_ON_STDIN_EOF", in.windows ? "1" : "0"});
     return plan;
 }
 

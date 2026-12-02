@@ -23,16 +23,25 @@ type quietHub struct{}
 
 func (quietHub) Broadcast(string, interface{}) {}
 
-// TestShutdownFlushesQueuedFight runs the daemon's shutdown in process: HTTP and UDP ingestion are up, a fight is still inside
-// the writer's six-second wait, and cancelling the context (what SIGTERM does) must leave the fight on disk.
-func TestShutdownFlushesQueuedFight(t *testing.T) {
-	dir := t.TempDir()
+// One registry for the whole test binary: metrics.New registers on Prometheus's default registry, so a second call panics.
+var shutdownMetrics = metrics.New()
+
+type daemonFixture struct {
+	ln       net.Listener
+	server   *http.Server
+	listener *udp.Listener
+	fights   *history.Store
+}
+
+// newDaemonFixture starts HTTP and UDP ingestion and a history writer in dir, the parts shutdown stops.
+func newDaemonFixture(t *testing.T, dir string) daemonFixture {
+	t.Helper()
 	zp, err := zoneproject.New([]byte(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	listener := udp.NewListener("127.0.0.1", 0, state.New(state.Config{RosterTTL: 30 * time.Second}, ringbuf.New(16)),
-		metrics.New(), zp, quietHub{})
+		shutdownMetrics, zp, quietHub{})
 	fights, err := history.Open(history.Config{Dir: dir}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -41,32 +50,32 @@ func TestShutdownFlushesQueuedFight(t *testing.T) {
 	if err := listener.Start(); err != nil {
 		t.Fatal(err)
 	}
-
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http.Server{Handler: http.NewServeMux()}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- serve(ctx, server, ln, listener, fights) }()
+	return daemonFixture{
+		ln:       ln,
+		server:   &http.Server{Handler: http.NewServeMux()},
+		listener: listener,
+		fights:   fights,
+	}
+}
 
+// enqueueFight queues one finished fight and returns its start time.
+func (f daemonFixture) enqueueFight(t *testing.T) int64 {
+	t.Helper()
 	start := time.Now().Unix() - 60
 	fight := combat.Fight{ID: "f1", Commander: "Auralyn", Group: 1, Map: 249, Kind: "commander", Start: start, DurMS: 60000, Outcome: "kill"}
-	if !fights.Enqueue(history.Item{Session: 3, Fight: fight, At: time.Now()}) {
+	if !f.fights.Enqueue(history.Item{Session: 3, Fight: fight, At: time.Now()}) {
 		t.Fatal("Enqueue refused the fight")
 	}
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("serve: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("shutdown did not finish")
-	}
+	return start
+}
 
+// assertFightOnDisk checks that the queued fight was flushed by a clean shutdown.
+func assertFightOnDisk(t *testing.T, dir string, start int64) {
+	t.Helper()
 	day := time.Unix(start, 0).UTC().Format("2006-01-02")
 	data, err := os.ReadFile(filepath.Join(dir, history.DirName("Auralyn"), day+".jsonl"))
 	if err != nil {
@@ -84,7 +93,63 @@ func TestShutdownFlushesQueuedFight(t *testing.T) {
 	if stored.Key != combat.Key("Auralyn", 3, "f1") || stored.Fight.ID != "f1" {
 		t.Fatalf("stored line = %+v", stored)
 	}
-	if fights.Enqueue(history.Item{Session: 3, Fight: fight, At: time.Now()}) {
+}
+
+// TestShutdownFlushesQueuedFight runs the daemon's shutdown in process: HTTP and UDP ingestion are up, a fight is still inside
+// the writer's six-second wait, and cancelling the context (what SIGTERM does) must leave the fight on disk.
+func TestShutdownFlushesQueuedFight(t *testing.T) {
+	dir := t.TempDir()
+	f := newDaemonFixture(t, dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, f.server, f.ln, f.listener, f.fights) }()
+
+	start := f.enqueueFight(t)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown did not finish")
+	}
+
+	assertFightOnDisk(t, dir, start)
+	if f.fights.Enqueue(history.Item{Session: 3, Fight: combat.Fight{ID: "f2"}, At: time.Now()}) {
 		t.Error("Enqueue after Close accepted a fight")
 	}
+}
+
+// TestStdinEndFlushesQueuedFight is the same shutdown through the Windows stop request: the worldserver's auto-start cannot
+// send a signal there, so it closes the stdin pipe it gave the child instead. The daemon must treat that end of file as the
+// stop and still flush the fight still queued.
+func TestStdinEndFlushesQueuedFight(t *testing.T) {
+	dir := t.TempDir()
+	f := newDaemonFixture(t, dir)
+	stdinRead, stdinWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdinRead.Close()
+	ctx, cancel := stopOnStdinEnd(context.Background(), stdinRead)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, f.server, f.ln, f.listener, f.fights) }()
+
+	start := f.enqueueFight(t)
+	if err := stdinWrite.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown did not finish")
+	}
+
+	assertFightOnDisk(t, dir, start)
 }

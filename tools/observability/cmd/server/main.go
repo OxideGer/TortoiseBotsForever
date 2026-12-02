@@ -156,6 +156,9 @@ func main() {
 	// The worldserver's auto-start picks a free port that is none of its own (world, RA, SOAP, status) and passes it with
 	// this flag: moving to a higher port here could land on a port the worldserver opens right after.
 	httpPortExact := flag.Bool("http-port-exact", getEnv("TBDASH_HTTP_PORT_EXACT", "") == "1", "Listen on -http-port only and exit if it is taken, never on a higher port (the worldserver's auto-start sets it; env TBDASH_HTTP_PORT_EXACT=1)")
+	// Windows has no SIGTERM; the worldserver's auto-start holds the write end of this process's stdin and closes it to
+	// ask for a clean stop. Off by default, so a hand-started daemon keeps its console input.
+	stopOnStdinEOF := flag.Bool("stop-on-stdin-eof", getEnv("TBDASH_STOP_ON_STDIN_EOF", "") == "1", "Treat the end of stdin as a stop request, then drain HTTP and flush queued fights (the worldserver's auto-start sets it; env TBDASH_STOP_ON_STDIN_EOF=1)")
 	// 127.0.0.1 by default: the dashboard is a management surface, so it must
 	// not silently listen on all interfaces. Containers and LAN setups set
 	// 0.0.0.0 (HTTP_HOST) to make the port publishable.
@@ -1346,9 +1349,28 @@ func main() {
 	// waiting in the history writer.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *stopOnStdinEOF {
+		// Windows has no SIGTERM to deliver, so the worldserver's auto-start closes the stdin pipe it gave the child.
+		var stopStdin context.CancelFunc
+		ctx, stopStdin = stopOnStdinEnd(ctx, os.Stdin)
+		defer stopStdin()
+	}
 	if err := serve(ctx, server, httpListener, udpListener, historyStore); err != nil {
 		log.Fatalf("HTTP server failed: %v", err)
 	}
+}
+
+// stopOnStdinEnd cancels the returned context when in reaches its end. The worldserver's auto-start asks its dashboard
+// child to stop this way on Windows: it holds the write end of the child's stdin and closes it, and the daemon then takes
+// the same shutdown path as SIGTERM (HTTP drain, then the history flush) before the server's hard stop.
+func stopOnStdinEnd(parent context.Context, in io.Reader) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		_, _ = io.Copy(io.Discard, in)
+		log.Printf("[HTTP] Stopping on stdin end of file")
+		cancel()
+	}()
+	return ctx, cancel
 }
 
 // shutdownTimeout bounds the HTTP drain (an open SSE stream may never go idle; the rest of the shutdown still runs), and

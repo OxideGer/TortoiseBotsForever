@@ -86,19 +86,31 @@ class DashboardAutostartWiring(unittest.TestCase):
         self.assertIn("waited < kStopGraceMs", stop)
         self.assertIn("CreatePipe(&hChildStdin, &hStdinWrite", cpp)
 
-    def test_windows_stop_terminates_at_once(self):
-        # Windows live check of 55e74e901: the stop took 17 s instead of 2 s. A CREATE_NO_WINDOW child runs on a hidden
-        # console of its own, GenerateConsoleCtrlEvent reaches only the caller's console yet reported success, and Stop()
-        # waited the whole grace period for a Ctrl+Break that never arrived. Nothing can ask the child to stop today (#510).
+    def test_windows_stop_asks_the_daemon_then_kills_it(self):
+        # Windows has no SIGTERM, and a CREATE_NO_WINDOW child runs on a hidden console of its own that Ctrl+Break never
+        # reaches (the Windows live check of 55e74e901). The launcher closes the child's stdin pipe instead; the daemon
+        # reads it (TBDASH_STOP_ON_STDIN_EOF) and takes its normal shutdown, and the hard stop waits that budget out.
         cpp = text(LAUNCHER_CPP)
         stop = re.search(r"void Stop\(\)\s*\{(.*)\n\}", cpp, re.S).group(1)
         win = stop[stop.index("#ifdef _WIN32"):stop.index("#else")]
         self.assertNotIn("GenerateConsoleCtrlEvent(", win)
-        self.assertNotIn("kStopGraceMs", win)
-        self.assertIn("TerminateProcess(proc, 0);", win)
-        self.assertIn("#510", win)
-        # stdin EOF still goes first, then the kill.
-        self.assertLess(win.index("g_childStdinWrite"), win.index("TerminateProcess(proc, 0)"))
+        self.assertIn("CloseHandle(static_cast<HANDLE>(g_childStdinWrite));", win)
+        self.assertIn("if (!requested || WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0)", win)
+        self.assertLess(win.index("CloseHandle(static_cast<HANDLE>(g_childStdinWrite))"),
+                        win.index("TerminateProcess(proc, 0)"),
+                        "the stop request must go out before the hard stop")
+        # The daemon reads stdin only when the Windows launch plan asks it to, and never the server's own stdin when the
+        # pipe could not be made.
+        policy = text(POLICY)
+        self.assertIn('plan.env.push_back({"TBDASH_STOP_ON_STDIN_EOF", in.windows ? "1" : "0"});', policy)
+        self.assertIn("kv.value = \"0\";", cpp)
+        main_go = text(ROOT / "tools/observability/cmd/server/main.go")
+        self.assertIn('flag.Bool("stop-on-stdin-eof"', main_go)
+        self.assertIn("stopOnStdinEnd(ctx, os.Stdin)", main_go)
+        self.assertIn("io.Copy(io.Discard, in)", main_go)
+        shutdown = text(ROOT / "tools/observability/cmd/server/shutdown_test.go")
+        self.assertIn("TestStdinEndFlushesQueuedFight", shutdown)
+        self.assertNotIn("no stop request can reach it on Windows", text(DOC))
 
     def test_stop_aborts_the_port_scan(self):
         # Stop() joins the worker, which may sit in the ten-port probe loop; the flag check keeps the join short.
