@@ -46,6 +46,7 @@ The bot population is the main driver of CPU and memory use. When hosting hundre
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging to grouped bots. |
 | [`AiPlayerbot.PerfSlowStepMs`](#aiplayerbotperfslowstepms) | `250` | Writes one line when a single bot's update step takes longer than this. |
 | [`AiPlayerbot.PerfWatchdogMs`](#aiplayerbotperfwatchdogms) | `5000` | Names the work a stalled module pass is in, every 5 s while it lasts. |
+| [`AiPlayerbot.FarTeleportAcksPerPass`](#aiplayerbotfarteleportacksperspass) | `0` | Bot far-teleport acknowledgements one pass may run (`0` = all); a diagnostic stagger lever. |
 
 ### Core settings (`worldserver.conf`)
 
