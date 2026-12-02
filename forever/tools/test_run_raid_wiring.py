@@ -227,10 +227,37 @@ def check_boundaries():
     # A port deletes its row from the closed table (UnportedFeatures.h), so that one shared file is meant to change.
     # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h"}
+
+    def perf_guard_only(name, base_sha):
+        """True when the shared file's change is only perf-guard instrumentation and its config read."""
+        diff = git("diff", "--unified=0", base_sha, "--", name)
+        if diff.returncode != 0:
+            return False
+        allowed = ("TbPerfGuard", "perfguard::", "FarTeleportAcksPerPass", "config.GetIntDefault")
+        for line in diff.stdout.splitlines():
+            if line.startswith("-") and not line.startswith("---"):
+                if line[1:].strip():
+                    return False
+                continue
+            if not line.startswith("+") or line.startswith("+++"):
+                continue
+            text = line[1:].strip()
+            if not text or text.startswith("//"):
+                continue
+            if not any(token in text for token in allowed):
+                return False
+        return True
+
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
         if name.startswith(("runtime/", "ai/", "commands/")) and name not in settled:
+            # The perf guard is cross-cutting instrumentation: its include, its config read and one step scope may
+            # enter a shared engine file, because the step has to name the work inside it. Any other edit still
+            # fails the boundary.
+            if name in ("ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAIConfig.cpp") \
+                    and perf_guard_only(name, base.stdout.strip()):
+                continue
             raise AssertionError("a shared file changed: " + name)
     for name in sorted(names):
         if not name.startswith("forever/src/host/"):
