@@ -433,10 +433,10 @@ Extra spell ids every pool bot should know.
 The same spell sync teaches each listed id the core's spell store resolves, on login, level-up and `.tb train <bot>`. An id the store does not know is skipped and logged once per server run. Hires and a player's own alts are not affected.
 
 ### `AiPlayerbot.ForceRebuffOnReadyCheck`
-The Turtle engine's deferred ready-check confirmation, not ported.
+Hold a bot's answer to an incoming party ready check until its buff and food top-off settles.
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
 
-Read, but no effect on this build: a bot answers a ready check as soon as it runs, mid-fight too, and never holds the answer back for a rebuff.
+With `1`, an incoming check that finds the bot out of combat is reported at once (the readiness line still goes out) and answered after the top-off: at least 8 seconds for buffs, food and drink to land, or as soon as the bot is idle and fully buffed, and at most 30 seconds so the answer still beats ForeverCore's 35-second ready check. A bot in combat answers at once, and a manual `ready` order from a player always answers at once and cancels a pending deferred answer. The bot's normal out-of-combat upkeep runs while it waits. With `0` the answer is immediate, as before.
 
 ## Immersion settings in `tortoisebots.conf`
 

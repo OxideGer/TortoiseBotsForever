@@ -710,12 +710,14 @@ RESIST_KEYS = {
 # own response handler and reports readiness with TB's checkers and thresholds (host/TbReadyCheckPure.h). The trigger
 # comes from the default strategy's pass-through list (WorldPacketHandlerStrategy.cpp `supported`), so no strategy key is
 # new. Left out on purpose: TB's `ready check` strategy and its `timer` row (TB's chat handler used them to run the
-# action once; the host runs it directly), `finish ready check` (`ready check finished` is not read) and `ready reply` +
-# `force rebuff` (the deferred force-rebuff confirm, AiPlayerbot.ForceRebuffOnReadyCheck, is not part of this port).
+# action once; the host runs it directly), `finish ready check` (`ready check finished` is not read) and `force rebuff`
+# (the manual order opens the window through the host; no strategy gate is compiled). `ready reply` and its
+# `force rebuff pending` trigger carry the deferred confirm: with AiPlayerbot.ForceRebuffOnReadyCheck on, the incoming
+# check is held while the bot tops up and the reply answers it by serial, inside the core's 35-second check.
 READY_KEYS = {
     "strategy": "",
-    "action": "ready check",
-    "trigger": "ready check",
+    "action": "ready check, ready reply",
+    "trigger": "ready check, force rebuff pending",
     "value": "",
 }
 # Chat conjure/portal: the `cast` action the two `.bot service` branches run and the `cast` whisper word's
