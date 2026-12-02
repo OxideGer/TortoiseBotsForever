@@ -281,7 +281,12 @@ class PerfGuardWiring(unittest.TestCase):
         self.assertIn('perfguard::ScopedStep worldportStep("worldport");', session)
         self.assertIn('perfguard::ScopedStep hookStep("teleport-hook");', session)
         self.assertIn("!sMapMgr->FindMap(destMapId, destInstanceId)", session)
-        self.assertIn("dest.InstanceId ? *dest.InstanceId : 0", session)
+        # An entry without an explicit instance is routed by the core through FindInstanceIdForPlayer; probing instance 0
+        # would report created=1 for every bot after the first. The resolution must precede the map lookup it feeds.
+        self.assertIn("dest.InstanceId ? *dest.InstanceId : sMapMgr->FindInstanceIdForPlayer(destMapId, player)", session)
+        self.assertLess(session.index("FindInstanceIdForPlayer(destMapId, player)"),
+                        session.index("!sMapMgr->FindMap(destMapId, destInstanceId)"))
+        self.assertNotIn("dest.InstanceId ? *dest.InstanceId : 0", session)
         worldport = session.index('worldportStep("worldport")')
         ack = session.index("HandleMoveWorldportAck();")
         hook = session.index('hookStep("teleport-hook")')

@@ -654,7 +654,10 @@ void BotSession::AcknowledgeTeleports()
                 {
                     TeleportLocation const& dest = player->GetTeleportDest();
                     destMapId = dest.Location.GetMapId();
-                    destInstanceId = dest.InstanceId ? *dest.InstanceId : 0;
+                    // Most dungeon entries name no instance: the core routes them on arrival, in CreateMap, through
+                    // FindInstanceIdForPlayer (group instance, lock, BG, garrison). Probing instance 0 instead would call every
+                    // such arrival a first one, including the 2nd-5th bot into an instance that already exists.
+                    destInstanceId = dest.InstanceId ? *dest.InstanceId : sMapMgr->FindInstanceIdForPlayer(destMapId, player);
                     created = !sMapMgr->FindMap(destMapId, destInstanceId);
                 }
 
