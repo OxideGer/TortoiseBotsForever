@@ -27,6 +27,7 @@
 
 #include "host/TbAddonChannel.h"
 #include "host/TbAddonInfoPure.h"
+#include "runtime/policy/hire/HireIntroPolicy.h"
 
 #include "TbBotMgr.h"
 
@@ -41,10 +42,13 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "SpellMgr.h"
 #include "Util.h"
 #include "World.h"
 #include "WorldSession.h"
 
+#include "playerbot/AiFactory.h"
+#include "playerbot/ChatHelper.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
 #include <cstdint>
@@ -74,6 +78,11 @@ constexpr time_t kPendingTimeoutSec = 120;
 constexpr uint32_t kUpdateStepMs = 250;
 constexpr uint32_t kProvisionPerStep = 2;
 
+// The intro prints the pending role through ai::ChatHelper::formatRole, so the
+// two role tables must keep the same bits.
+static_assert(kHireRoleTank == ai::BOT_ROLE_TANK && kHireRoleHealer == ai::BOT_ROLE_HEALER &&
+    kHireRoleDps == ai::BOT_ROLE_DPS, "HireSpecPolicy role bits must match ai::BotRoles");
+
 struct Pending
 {
     ObjectGuid master;
@@ -88,6 +97,7 @@ struct Pending
     int specTab = -1;
     uint8_t gearTier = 0;
     uint8_t level = 1;
+    bool raidSlot = false;
     uint32_t cost = 0;
     ObjectGuid botGuid;
     bool claimed = false;
@@ -147,23 +157,6 @@ std::string MoneyText(uint32_t copper)
         text += std::to_string(silver) + "s ";
     text += std::to_string(rest) + "c";
     return text;
-}
-
-std::string ClassName(uint8_t classId)
-{
-    ChrClassesEntry const* entry = sChrClassesStore.LookupEntry(classId);
-    if (entry && entry->Name[LOCALE_enUS])
-        return entry->Name[LOCALE_enUS];
-    return "class " + std::to_string(classId);
-}
-
-std::string RoleWord(uint8_t role)
-{
-    if (role == kHireRoleTank)
-        return "tank";
-    if (role == kHireRoleHealer)
-        return "healer";
-    return "damage";
 }
 
 bool CrossFactionHireEnabled()
@@ -261,16 +254,70 @@ void Provision(Player* bot, Pending const& pending)
     bot->SaveToDB();
 }
 
+void SendParty(Group* group, Player* speaker, std::string const& text)
+{
+    WorldPackets::Chat::Chat packet;
+    packet.Initialize(CHAT_MSG_PARTY, LANG_UNIVERSAL, speaker, nullptr, text);
+    group->BroadcastPacket(packet.Write(), true);
+}
+
+// Highest rank the bot knows in the chain holding `head`. The spellbook keeps
+// every learned rank while the client activates the top one, so the intro names
+// that; rank ids do not sort by rank, so the depth comes from the core chain.
+uint32_t HighestKnownRankInChain(Player* bot, uint32_t head)
+{
+    uint32_t const first = sSpellMgr->GetFirstSpellInChain(head);
+    uint32_t best = 0;
+    uint32_t bestDepth = 0;
+    for (auto const& known : bot->GetSpellMap())
+    {
+        if (known.second.state == PLAYERSPELL_REMOVED || known.second.disabled)
+            continue;
+        if (sSpellMgr->GetFirstSpellInChain(known.first) != first)
+            continue;
+        uint32_t depth = 0;
+        for (uint32_t p = known.first; p; ++depth)
+        {
+            uint32_t const prev = sSpellMgr->GetPrevSpellInChain(p);
+            if (!prev || prev == p)
+                break;
+            p = prev;
+        }
+        if (!best || depth > bestDepth)
+        {
+            best = known.first;
+            bestDepth = depth;
+        }
+    }
+    return best;
+}
+
+// What the hire is and what it brought: the live spec, its three talent-point
+// counts, then the class/role wishlist resolved to the highest known rank. The
+// pending entry is dropped as soon as this returns, so the intro posts once.
 void SendIntro(Player* bot, Pending const& pending)
 {
     Group* group = bot->GetGroup();
     if (!group)
         return;
-    std::string text = bot->GetName() + " reporting for duty: " + RoleWord(pending.role) + " " +
-        ClassName(bot->GetClass()) + ", level " + std::to_string(bot->GetLevel()) + ".";
-    WorldPackets::Chat::Chat packet;
-    packet.Initialize(CHAT_MSG_PARTY, LANG_UNIVERSAL, bot, nullptr, text);
-    group->BroadcastPacket(packet.Write(), true);
+    uint8_t const role = pending.role ? pending.role : DefaultRoleForClass(bot->GetClass());
+    auto const tabs = AiFactory::GetPlayerSpecTabs(bot);
+    SendParty(group, bot, ComposeHireSpecLine(ai::ChatHelper::specName(bot),
+        ai::ChatHelper::formatClass(bot->GetClass()),
+        ai::ChatHelper::formatRole(static_cast<ai::BotRoles>(role)),
+        tabs.at(0), tabs.at(1), tabs.at(2)));
+
+    std::vector<std::string> const names = CollectHireKeySpells(bot->GetClass(), role,
+        [bot](uint32_t head) -> std::string
+        {
+            uint32_t const rank = HighestKnownRankInChain(bot, head);
+            SpellInfo const* info = rank ? sSpellMgr->GetSpellInfo(rank, DIFFICULTY_NONE) : nullptr;
+            if (!info || info->IsPassive())
+                return "";
+            return ai::ChatHelper::formatSpell(info);
+        });
+    if (!names.empty())
+        SendParty(group, bot, "Key spells: " + FormatHireSpellList(names));
 }
 
 // One step of a mustering hire. True when the entry is finished (joined or aborted).
@@ -328,7 +375,8 @@ bool StepCreate(Pending& pending)
         hirer->SaveToDB();
         pending.charged = true;
     }
-    std::string const error = BotMgr::Instance().Login(guid, pending.master, false, false, false, true);
+    std::string const error = BotMgr::Instance().Login(guid, pending.master, false, false, false, true,
+        pending.raidSlot);
     if (!error.empty())
     {
         Abort(pending, error);
@@ -409,6 +457,27 @@ bool Enabled()
 bool HireAnywhere()
 {
     return sPlayerbotAIConfig.hireAnywhere;
+}
+
+uint32_t HiredOrMustering(Player* hirer)
+{
+    return hirer ? ActiveHires(hirer->GetGUID()) : 0;
+}
+
+uint32_t MusteringNotInGroup(Player* hirer, Group* group)
+{
+    if (!hirer)
+        return 0;
+    uint32_t count = 0;
+    for (Pending const& pending : g_pending)
+    {
+        if (pending.master != hirer->GetGUID())
+            continue;
+        if (group && !pending.botGuid.IsEmpty() && group->IsMember(pending.botGuid))
+            continue;
+        ++count;
+    }
+    return count;
 }
 
 uint32_t QuoteFee(Player* hirer, uint8_t level, uint8_t gearTier)
@@ -505,8 +574,10 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     facts.hireLevel = level;
     facts.activeHires = ActiveHires(hirer->GetGUID());
     facts.maxHires = sPlayerbotAIConfig.hireMaxBotsPerPlayer;
-    facts.groupMembers = group ? group->GetMembersCount() : 0;
-    facts.groupIsRaid = group && group->isRaidGroup();
+    // A raid-slot hire was authorized by a running raid job: the job owns the seat checks and the raid it
+    // joins may already be a raid. Every other hire still sees a full party or a raid as no room.
+    facts.groupMembers = selection.raidSlot ? 0 : (group ? group->GetMembersCount() : 0);
+    facts.groupIsRaid = !selection.raidSlot && group && group->isRaidGroup();
     uint32_t const cost = ChargeableHireFee(QuoteHireFee(FeeConfig(), facts.activeHires, level, tier),
         SecurityOf(hirer), sPlayerbotAIConfig.hireFreeMinSecurity);
     facts.canAfford = hirer->GetMoney() >= cost;
@@ -579,6 +650,7 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     pending.specTab = specTab;
     pending.gearTier = tier;
     pending.level = static_cast<uint8_t>(level);
+    pending.raidSlot = selection.raidSlot;
     pending.cost = cost;
     pending.started = time(nullptr);
     g_pending.push_back(pending);
@@ -600,6 +672,7 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
 
 void Update(uint32_t diff)
 {
+    UpdateRaid(diff);   // accepted raid jobs hire a couple of slots before the mustering pass
     if (g_pending.empty())
         return;
     g_elapsedMs += diff;
