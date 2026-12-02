@@ -225,6 +225,7 @@ fx::Config ReadConfig()
     c.standClearance = sPlayerbotAIConfig.dungeonRunStandClearance;
     c.standDiscipline = sPlayerbotAIConfig.dungeonRunStandDiscipline;
     c.walkBackRescue = sPlayerbotAIConfig.dungeonRunWalkBackRescue;
+    c.stallGuards = sPlayerbotAIConfig.dungeonRunStallGuards;
     c.aggroEstimate = sPlayerbotAIConfig.dungeonRunAggroEstimate;
     c.aggroCeiling = sPlayerbotAIConfig.dungeonRunAggroCeiling;
     c.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroWalkRing;

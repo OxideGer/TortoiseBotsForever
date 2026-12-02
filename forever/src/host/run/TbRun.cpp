@@ -44,6 +44,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <set>
 #include <utility>
@@ -1584,6 +1585,74 @@ TickTotals const& TickCost()
     return TickCostRw();
 }
 
+// [tank_still] (AiPlayerbot.DungeonRunStallGuards): the run's tank standing out of combat in the instance says why, once every 30 s
+// (TankStillPolicy.h). Log only: it changes nothing the tank does, and nothing is ordered from it. With the key off the line is a debug
+// line: the watcher is there to find a pause, so it computes the same answer and does not fill the normal log.
+void TankStillNote(RunRec& rec, uint32 nowMs)
+{
+    Player* tank = InWorld(rec.leader);
+    bool const watching = tank && tank->IsAlive() && tank->GetMap() && tank->GetMap()->IsDungeon() && !tank->IsInCombat() &&
+        rec.run.state == DungeonRun::State::Running;
+    float const x = tank ? tank->GetPositionX() : 0.0f;
+    float const y = tank ? tank->GetPositionY() : 0.0f;
+    float const z = tank ? tank->GetPositionZ() : 0.0f;
+    uint32 const map = tank ? tank->GetMapId() : 0u;
+    uint32 const stoodMs = ai::stall::TankStillDue(rec.tankStill, watching, map, x, y, z, nowMs);
+    if (!stoodMs)
+        return;
+
+    auto const pct = [](Player* p, Powers power) -> int
+    {
+        if (!p || p->GetMaxPower(power) == 0)
+            return -1;
+        return int(std::lround(p->GetPowerPct(power)));
+    };
+    ai::stall::TankStillSelf self;
+    self.hpPct = int(std::lround(tank->GetHealthPct()));
+    self.manaPct = pct(tank, POWER_MANA);
+
+    // Every member of the party (the tank itself is `self`): the reasons are the marks the run's own rest and pull gates wait for, read
+    // once here, not the tank's own decision.
+    std::vector<ai::stall::TankStillMember> members;
+    if (Group* group = tank->GetGroup())
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            if (slot.guid == tank->GetGUID())
+                continue;
+            ai::stall::TankStillMember m;
+            Player* member = ObjectAccessor::FindPlayer(slot.guid);
+            m.online = member != nullptr;
+            m.name = member ? member->GetName() : slot.name;
+            if (member)
+            {
+                m.alive = member->IsAlive();
+                m.ghost = member->HasPlayerFlag(PLAYER_FLAGS_GHOST);
+                m.otherMap = member->GetMapId() != tank->GetMapId();
+                m.healer = PlayerbotAI::IsHeal(member);
+                float const dx = member->GetPositionX() - x, dy = member->GetPositionY() - y, dz = member->GetPositionZ() - z;
+                m.yd = std::sqrt(dx * dx + dy * dy + dz * dz);
+                m.hpPct = int(std::lround(member->GetHealthPct()));
+                m.manaPct = pct(member, POWER_MANA);
+            }
+            members.push_back(std::move(m));
+        }
+    DungeonRun::RestLines const rest;
+    ai::stall::TankStillLimits lim;
+    lim.lowHpPct = int(rest.endHealth);
+    lim.healerFarYd = DungeonRun::kPullHealerMaxYd;
+    lim.otherFarYd = DungeonRun::kGatherYd;
+    lim.healerManaPct = int(rest.endHealerMana);
+    lim.otherManaPct = int(rest.endMana);
+    std::string const why = ai::stall::TankStillReasons(self, members, lim);
+    char const* rule = rec.run.note.empty() ? "none" : rec.run.note.c_str();
+    if (sPlayerbotAIConfig.dungeonRunStallGuards)
+        sLog.outString("[tank_still] %s has stood %us at (%.1f, %.1f, %.1f) map %u (last rule %s): %s", tank->GetName().c_str(),
+            unsigned(stoodMs / 1000u), x, y, z, map, rule, why.empty() ? "nothing to wait for: nobody hurt, dry, dead or far" : why.c_str());
+    else
+        sLog.outDebug("[tank_still] %s has stood %us at (%.1f, %.1f, %.1f) map %u (last rule %s): %s", tank->GetName().c_str(),
+            unsigned(stoodMs / 1000u), x, y, z, map, rule, why.empty() ? "nothing to wait for: nobody hurt, dry, dead or far" : why.c_str());
+}
+
 void Update(uint32 diffMs)
 {
     static uint32 accumulatedMs = 0;
@@ -1614,6 +1683,7 @@ void Update(uint32 diffMs)
     {
         auto const started = std::chrono::steady_clock::now();
         TickRun(*rec, nowMs);
+        TankStillNote(*rec, nowMs);
         uint32 const us = uint32(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
         TickTotals& totals = TickCostRw();
         ++totals.ticks;

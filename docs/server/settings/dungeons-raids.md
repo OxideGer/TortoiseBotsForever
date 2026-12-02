@@ -51,6 +51,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) | `1` | A member revived away from the party walks the plan's cleared points back instead of following the lead through unpulled packs. |
 | [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `30` | A walking-back member with no progress for this long stops, and the run pauses naming it. |
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `60` | A revived member starts the walk back only this far from the lead bot (or at the entrance). |
+| [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause instead of being retried forever. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorKeepsAway`](#aiplayerbotdungeonrunthreatsuccessorkeepsaway) | `0` | A cursed tank still counts as on the boss for the threat line. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorNotHolder`](#aiplayerbotdungeonrunthreatsuccessornotholder) | `0` | The threat line is drawn against the tank the boss is not hitting. |
@@ -423,6 +424,23 @@ How far from the lead bot a revived member must be, or at the instance entrance,
 Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A resurrection in place leaves a member within about
 30 yd of its party (the spell's reach), so it is no walk back: the member just follows. A member at least this far away, or within 40 yd of the plan's first
 point (the entrance a release comes back at), walks the route.
+
+### `AiPlayerbot.DungeonRunStallGuards`
+A walk the party never moves on, or a partial route it keeps looping, is given up with a pause instead of being retried forever.
+**Default:** `0` · **Values:** `0` off (the walk keeps its own retry rule), `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Before it moves the party to the next step, the run watches the lead bot's own position. A goal the run keeps asking for while the lead bot has not moved
+3 yards over 8 seconds, four windows in a row (about 32 seconds), is abandoned: the run pauses with `stall:no-motion` and names the point. A move whose
+path came back partial is also counted, and after eight such partials toward one goal without getting 5 yards closer the run pauses with `stall:partial`,
+so a walk that keeps looping between two local minima stops instead of running out the plan. Either pause is an ordinary pause: `.tb run resume` goes on,
+the walk is not retried, and nothing is teleported. Waiting for the party is not counted (a hold is not a move). With the key on, the run's tank also
+writes one `[tank_still]` line every 30 seconds of standing out of combat in the instance, naming what it is waiting for; with the key off that line is
+written only at debug log level.
+
+</details>
 
 ### `AiPlayerbot.DungeonRunRetreatAt2Dead`
 With two dead in a losing fight, the living pull back to the run's last stand once.

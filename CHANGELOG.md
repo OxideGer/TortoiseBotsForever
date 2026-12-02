@@ -4,6 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## v0.2.0-beta (2026-12-02)
 
+- Dungeon runs can give up a walk they cannot move on: with `AiPlayerbot.DungeonRunStallGuards = 1` a goal the party has not moved toward for about 32 seconds, or a partial route it keeps looping without getting closer, is abandoned and the run pauses naming it, so `.tb run resume` or the run's own recovery takes over instead of retrying forever. The run's tank also says, once every 30 seconds it stands out of combat in the instance, what it is waiting for. Off by default; the stall rules are ported from Karrz's bots with credit.
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
 - Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)
 - Test kit: .tb removeitem by instance, and unequip/equip no longer wakes the item-push poll [#739](https://github.com/TortoiseBots/TortoiseBotsForever/pull/739)

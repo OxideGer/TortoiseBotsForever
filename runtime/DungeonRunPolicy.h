@@ -59,6 +59,8 @@
 #include "../ai/playerbot/GuardGracePolicy.h"
 #include "../ai/playerbot/PullAggroEstimatePolicy.h"
 #include "../ai/playerbot/policy/combat/RangedApproachPolicy.h"
+#include "../ai/playerbot/policy/dungeon/NoMotionGuardPolicy.h"
+#include "../ai/playerbot/policy/dungeon/PartialRouteStallPolicy.h"
 #include "../ai/playerbot/policy/dungeon/ReturnHoldPolicy.h"
 #include "CcOrderFamily.h"
 #include "GossipOrderPolicy.h"
@@ -1717,6 +1719,9 @@ struct Facts
     // AiPlayerbot.DungeonRunWalkBackRescue (default 1): a stuck walk back, and a placed run's lead bot revived behind
     // its start step, are teleported to a safe point (WalkBackStuckRescue, PlacedRunRescue). Off: the old pause.
     bool walkBackRescue = true;
+    // AiPlayerbot.DungeonRunStallGuards (default 0): the walk to the next step abandons a goal re-sent without motion (and a partial route
+    // re-driven without closing in) with a `stall:` pause note. Off: the walk keeps its own retry rule and nothing else changes.
+    bool stallGuards = false;
     // AiPlayerbot.DungeonRunReviveRouteReturn (default 1): a member revived away from the party walks the plan's own
     // cleared points back (RouteReturnTick), one `walk` per point, instead of following the lead on the navmesh's
     // shortest path through packs the party never cleared. Off: the old follow.
@@ -2983,6 +2988,11 @@ struct Run
     // the walk has been kept alive by movement alone (no new best distance to the point).
     float walkMoveX = 0.0f, walkMoveY = 0.0f, walkMoveZ = 0.0f;
     std::uint32_t walkMovingMs = 0;
+    // The walk's stall guards (AiPlayerbot.DungeonRunStallGuards, off by default): a goal re-sent without motion, and a partial route
+    // re-driven without closing in, are abandoned with a `stall:` pause note instead of being walked forever.
+    ai::stall::NoMotionGuard noMotion;
+    ai::stall::PartialRouteStall partialStall;
+    bool walkPathPartial = false;   // the last plain move of this walk came back a partial route (NoteMovePathType)
     // The route checkpoint (run-wide: kept across steps, wipes and regroups):
     // the plan index of the move or direct step point the lead bot reached
     // last, its step done or a walk back's point (npos: none yet). The lead
@@ -8512,6 +8522,58 @@ inline float StandDistance(float lx, float ly, float lz, float x, float y, float
 // on the 3D rule it added nothing.)
 static_assert(kStalledArriveYd >= 4.0f, "a stall inside the executor's 4.0 yd stay range must count as arrived");
 
+// The walk's stall guards (AiPlayerbot.DungeonRunStallGuards, off by default), the pure rules in ai/playerbot/policy/dungeon/
+// NoMotionGuardPolicy.h and PartialRouteStallPolicy.h. A walk the lead bot is asked for but never moves toward is abandoned
+// instead of re-sent forever, and a partial route re-driven without closing in stops after its budget. Both answer with the
+// pause note the run then raises (`stall:no-motion`, `stall:partial`), which its own pause/resume path handles: the walk is not
+// retried, and nothing is teleported.
+constexpr std::uint32_t kStallPathIncomplete = 0x04; // PathGenerator.h PATHFIND_INCOMPLETE: a partial route
+
+// A walk goal's key: its point at a quarter yard, so a plan point and the same point re-sent share it and a new point does not.
+inline std::uint64_t StallGoalKey(float x, float y, float z)
+{
+    auto const q = [](float v) { return static_cast<std::uint64_t>(std::llround(double(v) * 4.0)) & 0x1FFFFF; };
+    return (q(x) << 42) | (q(y) << 21) | q(z);
+}
+
+inline std::string NoMotionPauseNote(float x, float y, float z, const Facts& f)
+{
+    return "stall:no-motion: the lead bot was asked for " + Num(x) + " " + Num(y) + " " + Num(z) + " " +
+        std::to_string(ai::stall::kNoMotionMaxWindows) + " times in a row without moving " + Num(ai::stall::kNoMotionMinMoveYd) +
+        " yd (it stands at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + "): the walk is abandoned";
+}
+
+inline std::string PartialStallPauseNote(float x, float y, float z, float dist)
+{
+    return "stall:partial: " + std::to_string(ai::stall::kPartialRouteMaxPartials) + " partial routes toward " + Num(x) + " " +
+        Num(y) + " " + Num(z) + " without closing in " + Num(ai::stall::kPartialRouteMinGainYd) + " yd (the lead bot is " +
+        Num(dist) + " yd away, the last move's path was partial): the routes loop";
+}
+
+// One tick of the no-motion guard inside WalkTo. False: the goal is abandoned and the caller pauses with `why`. The key off
+// answers true and touches nothing.
+inline bool StallNoMotionAllowsRun(Run& r, const Facts& f, float x, float y, float z, std::string& why)
+{
+    if (!f.stallGuards)
+        return true;
+    if (ai::stall::NoMotionAllows(r.noMotion, StallGoalKey(x, y, z), f.leadX, f.leadY, static_cast<std::uint32_t>(r.runMs)))
+        return true;
+    why = NoMotionPauseNote(x, y, z, f);
+    return false;
+}
+
+// Before re-driving a move that came back a partial route. False: the budget is spent and the caller pauses with `why`. The key
+// off answers true and touches nothing.
+inline bool StallPartialRouteAllowsRun(Run& r, const Facts& f, float x, float y, float z, float dist, std::string& why)
+{
+    if (!f.stallGuards || !r.walkPathPartial)
+        return true;
+    if (ai::stall::AllowPartialRoute(r.partialStall, StallGoalKey(x, y, z), dist))
+        return true;
+    why = PartialStallPauseNote(x, y, z, dist);
+    return false;
+}
+
 // A plain `cmd move` the run sent was acked: keep the path type its check saw
 // (RemoteCommander::CheckMove's facts) for the stuck note.
 inline void NoteMovePathType(Run& r, const std::string& order, std::uint32_t pathType)
@@ -8520,6 +8582,7 @@ inline void NoteMovePathType(Run& r, const std::string& order, std::uint32_t pat
         return;
     r.movePathKnown = true;
     r.movePathType = pathType;
+    r.walkPathPartial = (pathType & kStallPathIncomplete) != 0;
 }
 
 // What the stuck pause adds about the lead bot (Blackfathom Deeps 2026-10-23:
@@ -8971,6 +9034,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.walkBestYd = dist;
         r.stallFallback = 0;
         r.stallStandInWanted = false;
+        r.walkPathPartial = false;
         r.legOn = false;
         r.walkLegs = 0;
         r.walkDryLegs = 0;
@@ -8988,6 +9052,13 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     }
     if (SpeedLeashTick(r, f, x, y, z, direct, dist, dt, order))
         return false;
+    // A goal re-sent without motion (AiPlayerbot.DungeonRunStallGuards): abandoned at once with its own pause note instead of the
+    // retry rule below walking it forever. A hold (the leash) returns above, so waiting for the party is never counted.
+    if (std::string stallWhy; !StallNoMotionAllowsRun(r, f, x, y, z, stallWhy))
+    {
+        Pause(r, stallWhy);
+        return false;
+    }
     r.walkStillMs += dt;
     bool const moved = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkMoveX, r.walkMoveY, r.walkMoveZ) >= kWalkProgressYd;
     if (dist < r.walkBestYd - kWalkProgressYd)
@@ -9059,6 +9130,13 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     {
         if (StallFallback(r, f, x, y, z, direct, order))
             return false;
+        // A partial route re-driven without closing in (AiPlayerbot.DungeonRunStallGuards): the budget is spent, so the walk stops
+        // here with its own pause note instead of looping between two local minima.
+        if (std::string stallWhy; !StallPartialRouteAllowsRun(r, f, x, y, z, dist, stallWhy))
+        {
+            Pause(r, stallWhy);
+            return false;
+        }
         if (r.walkTries >= kWalkTries)
         {
             if (WalkBackStuckRescue(r, f, dist, x, y, z))
