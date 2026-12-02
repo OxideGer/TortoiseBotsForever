@@ -1,5 +1,9 @@
 {
   "spells": {
+    "13376": {
+      "name": "Fire Shield",
+      "castMs": 0
+    },
     "96": {
       "name": "Dismember",
       "castMs": 0
@@ -4732,6 +4736,24 @@
     }
   },
   "creatures": {
+    "250483": {
+      "name": "Witherfang"
+    },
+    "250657": {
+      "name": "Rath'mael"
+    },
+    "250660": {
+      "name": "The Baron"
+    },
+    "250631": {
+      "name": "The Abandoned"
+    },
+    "256097": {
+      "name": "Bjork"
+    },
+    "256035": {
+      "name": "Viktor the Vile"
+    },
     "2139": {
       "name": "Loktanag the Vile"
     },
