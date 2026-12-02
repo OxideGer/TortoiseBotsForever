@@ -119,7 +119,7 @@ class GuildOrderOptionsWiring(unittest.TestCase):
         # Bags and mailbox are still collected and the remainder is recorded.
         self.assertIn("AddNeedItem(botGuidLow, rdec.reagentItemId, rdec.missingCount);", host)
         self.assertIn("void AddNeedItem(uint32_t botGuidLow, uint32_t itemId, uint32_t count, bool bankDenied)", host)
-        self.assertIn("MergeNeedItem(row->needItems, itemId, count);", host)
+        self.assertIn("MergeNeedItem(merged, itemId, count);", host)
 
     def test_player_and_developer_pages_state_the_behaviour(self):
         play = read("docs/play/guild-orders.md")
