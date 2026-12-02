@@ -236,9 +236,14 @@ def check_boundaries():
         if not name.startswith("forever/src/host/"):
             continue
         text = read(ROOT / name)
-        for token in ("WorldDatabase", "CharacterDatabase", "QueryResult"):
+        # A host file reaches the world only through the module's schema guard: TbSqlNames::Query for a read and
+        # TbWorldWrite's ExecuteIfSchema for the one guarded write. tools/test_forever_no_direct_queries.py counts every
+        # raw pool call repo-wide; these tokens keep the other host files off the database entirely.
+        for token in ("WorldDatabase", "CharacterDatabase"):
             if token in text:
-                raise AssertionError("%s reads the database (%s)" % (name, token))
+                raise AssertionError("%s reads the database directly (%s)" % (name, token))
+        if "QueryResult" in text and "host/TbSqlNames.h" not in text:
+            raise AssertionError("%s reads a query result without the schema guard" % name)
     return None
 
 
