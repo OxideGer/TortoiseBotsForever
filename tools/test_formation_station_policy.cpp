@@ -104,13 +104,12 @@ static void TestLeaderStopReArms()
 // While the leader walks, every wanted walk aims at the slot as it stands
 // then, and the walk is re-aimed on the throttle, not every tick. After the
 // stop the bot lands on the slot and stays there.
-static void TestWalkingLeaderKeepsSlot(unsigned int formation, float slotAngle, float slotRange)
+static void TestWalkingLeaderKeepsSlot(unsigned int formation, float slotAngle, float slotRange,
+    float speed = 2.5f, float botSpeed = 7.0f, float settleSeconds = 2.0f, float maxErrorYd = 2.0f)
 {
     FormationStationMemory memory;
-    float const speed = 2.5f;          // leader, walking
-    float const botSpeed = 7.0f;       // bot, running to its slot
     float const dt = 0.1f;
-    float const walkSeconds = 12.0f;   // 30 yd of walking
+    float const walkSeconds = 12.0f;   // 30 yd of walking at 2.5 yd/s
     float const standSeconds = 3.0f;
 
     float botX = 0.0f, botY = 0.0f;
@@ -167,14 +166,15 @@ static void TestWalkingLeaderKeepsSlot(unsigned int formation, float slotAngle, 
         }
 
         float const error = FormationStationDistance(botX, botY, slotX, slotY);
-        if (leaderWalking && i * dt > 2.0f && error > worstMoving)
+        if (leaderWalking && i * dt > settleSeconds && error > worstMoving)
             worstMoving = error;
         now += (std::uint32_t)(dt * 1000.0f);
     }
 
     // While walking the bot stays inside the moving band (with the throttle's
-    // travel); it never runs off behind the leader.
-    CHECK(worstMoving <= 2.0f);
+    // travel); it never runs off behind the leader. A running leader travels
+    // farther per re-aim window, so those cases pass a wider bound.
+    CHECK(worstMoving <= maxErrorYd);
 
     // A moving slot is re-aimed on the throttle: about one walk per re-aim
     // window, not one per tick.
@@ -238,6 +238,49 @@ static void TestUnreachableSlotGivesUp()
 
     // The leader moved: a fresh attempt.
     Tick(memory, 5, 0.0f, 0.0f, leaderX, leaderY + 1.0f, slotX, slotY + 1.0f, false, now + 2100);
+    CHECK(memory.wantWalk && memory.walking);
+}
+
+// A walk MoveTo accepted but that never lands is bounded too: once the bot
+// keeps stopping short, the station gives the slot up and the follow action
+// takes over until the leader moves.
+static void TestShortWalkGivesUp()
+{
+    FormationStationMemory memory;
+    float const leaderX = 0.0f, leaderY = 0.0f;
+    float const slotX = 4.0f, slotY = 0.0f;
+    float const botX = 1.5f, botY = 0.0f;   // stops 2.5 yd short, outside the band
+    std::uint32_t now = 1000;
+
+    Tick(memory, 6, botX, botY, leaderX, leaderY, slotX, slotY, false, now);
+    CHECK(memory.wantWalk && memory.walking);
+    FormationStationAimed(memory, botX, botY, now, true);
+    memory.wantWalk = false;
+
+    // Each landed-short tick re-sends once per re-aim window; the budget runs
+    // out on the kFormationStationAims-th landing.
+    int resends = 0;
+    for (int i = 0; i < 10 && memory.walking; ++i)
+    {
+        now += kFormationStationReaimMs;
+        Tick(memory, 6, botX, botY, leaderX, leaderY, slotX, slotY, false, now);
+        if (memory.wantWalk)
+        {
+            ++resends;
+            FormationStationAimed(memory, botX, botY, now, true);
+            memory.wantWalk = false;
+        }
+    }
+    CHECK(!memory.walking && memory.settled);
+    CHECK(resends == kFormationStationAims - 1);
+    CHECK(!FormationStationOwns(memory, 6));
+
+    // The same slot again: no walk, even after the re-aim window.
+    Tick(memory, 6, botX, botY, leaderX, leaderY, slotX, slotY, false, now + 2000);
+    CHECK(!memory.wantWalk && !memory.walking);
+
+    // The leader moved: a fresh attempt.
+    Tick(memory, 6, botX, botY, leaderX + 1.0f, leaderY, slotX + 1.0f, slotY, false, now + 2100);
     CHECK(memory.wantWalk && memory.walking);
 }
 
@@ -309,8 +352,19 @@ int main()
     TestWalkingLeaderKeepsSlot(2, 2.5918f, 1.5f);   // circle: 148.5 degrees, 1.5 yd
     TestWalkingLeaderKeepsSlot(3, 1.5708f, 1.5f);   // line: abreast, 1.5 yd
     TestWalkingLeaderKeepsSlot(4, 3.1416f, 1.5f);   // queue: behind, 1.5 yd
+    // Dungeons and raids follow at 4 yd and a running leader is the live case:
+    // the line's outer slot stands 8 yd out, and the station still keeps it.
+    TestWalkingLeaderKeepsSlot(3, 1.5708f, 4.0f, 7.0f, 12.0f, 2.5f, 3.5f);   // line, inner column
+    TestWalkingLeaderKeepsSlot(3, 1.5708f, 8.0f, 7.0f, 12.0f, 2.5f, 3.5f);   // line, outer column
+    // The station's reach follows the slot out from the leader, not a flat
+    // distance: a bot 12 yd from the leader still reaches an 8 yd slot.
+    CHECK(FormationStationInReach(12.0f, 8.0f));
+    CHECK(!FormationStationInReach(15.0f, 8.0f));
+    CHECK(FormationStationInReach(4.5f, 1.5f));
+    CHECK(!FormationStationInReach(8.0f, 1.5f));
     TestStillLeaderIgnoresReRolledSlot();
     TestUnreachableSlotGivesUp();
+    TestShortWalkGivesUp();
     TestFormationChangeStartsOver();
     TestOwnership();
     TestDegenerate();

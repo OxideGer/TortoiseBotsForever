@@ -528,31 +528,55 @@ namespace ai
                 memory.walking = false;
                 return false;
             }
-            // Farther out the follow action's own walk is the cheaper route:
-            // a slot aimed at from there is stale by the time the bot arrives.
-            if (sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(bot, followTarget),
-                    kFormationStationOwnYd))
-            {
-                memory.walking = false;
-                return false;
-            }
             Formation* formation = AI_VALUE(Formation*, "formation");
             if (!formation)
             {
                 memory.walking = false;
                 return false;
             }
+
+            float const botX = bot->GetPositionX();
+            float const botY = bot->GetPositionY();
+            float const leaderX = followTarget->GetPositionX();
+            float const leaderY = followTarget->GetPositionY();
+
+            // The common case after a walk: the bot stands on its slot beside a
+            // leader that has not moved since, so this tick needs no formation
+            // location (a vmap floor search), no navmesh probe and no tick.
+            if (memory.formation == formation->GetSerial() && memory.settled && !memory.walking &&
+                FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) <=
+                    kFormationStationLeaderStillYd &&
+                FormationStationDistance(botX, botY, memory.settleBotX, memory.settleBotY) <=
+                    kFormationStationExitYd)
+                return false;
+
             WorldPosition loc = formation->GetLocation();
             if (Formation::IsNullLocation(loc) || loc.mapId == -1 || bot->GetMapId() != loc.mapId)
             {
                 memory.walking = false;
                 return false;
             }
+            // The station owns the bot only near its slot: the slot can stand
+            // well out from the leader (the outer column of a five-wide line at
+            // the dungeon follow range is 8 yd out), so the reach follows the
+            // slot instead of a flat distance from the leader.
+            if (!FormationStationInReach(sServerFacade.GetDistance2d(bot, followTarget),
+                    FormationStationDistance(loc.x, loc.y, leaderX, leaderY)))
+            {
+                memory.walking = false;
+                return false;
+            }
+            FormationStationTick(memory, formation->GetSerial(), botX, botY, leaderX, leaderY, loc.x, loc.y, loc.z,
+                loc.mapId, sServerFacade.isMoving(bot), WorldTimer::getMSTime());
+            if (!memory.wantWalk)
+                return false;
+
             // A slot whose CORE move point sinks is no station: a point over
             // a thin floor above magma is dry at the navmesh z and liquid
             // level - 2 at the clamp (MagmaHazardPolicy.h, MagmaAtMoveZ). A
             // dry navmesh z above the clamp is a floor MoveTo walks, so only
-            // a clamp the navmesh cannot rescue skips the station.
+            // a clamp the navmesh cannot rescue skips the station. The probe
+            // runs only when a walk is needed, never on a settled bot.
             if (MagmaGuardApplies(bot->GetMap()->IsDungeon()))
             {
                 ai::MagmaMoveProbe const move = ai::MagmaAtMoveZ(bot, loc.x, loc.y, loc.z);
@@ -570,14 +594,12 @@ namespace ai
                         ai::MagmaMoveZPlan::Refuse)
                     {
                         memory.walking = false;
+                        memory.wantWalk = false;
                         return false;
                     }
                 }
             }
-            FormationStationTick(memory, formation->GetSerial(), bot->GetPositionX(), bot->GetPositionY(),
-                followTarget->GetPositionX(), followTarget->GetPositionY(), loc.x, loc.y, loc.z, loc.mapId,
-                sServerFacade.isMoving(bot), WorldTimer::getMSTime());
-            return memory.wantWalk;
+            return true;
         }
 
     private:
