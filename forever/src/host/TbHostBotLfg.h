@@ -13,6 +13,7 @@
 
 #include <string>
 
+class ObjectGuid;
 class Player;
 
 namespace TortoiseBots
@@ -26,5 +27,8 @@ void RegisterScripts();
 // A real player's whisper to a crew leader. True when the line belonged to a crew (an answer may still have been
 // skipped by the reply gap); the engine's inbox must not see it then. World thread only.
 bool HandleWhisper(Player* leader, Player* sender, std::string const& text);
+
+// True while the bot belongs to an active server-formed LFG crew (exempts waiting crews from the abandoned-party sweep).
+bool IsCrewMember(ObjectGuid const& guid);
 } // namespace botlfg
 } // namespace TortoiseBots

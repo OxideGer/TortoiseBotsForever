@@ -1112,5 +1112,20 @@ bool HandleWhisper(Player* leader, Player* sender, std::string const& text)
     return true;
 }
 
+bool IsCrewMember(ObjectGuid const& guid)
+{
+    if (guid.IsEmpty())
+        return false;
+    for (Crew const& crew : S().crews)
+    {
+        for (Member const& member : crew.members)
+        {
+            if (member.guid == guid)
+                return true;
+        }
+    }
+    return false;
+}
+
 } // namespace botlfg
 } // namespace TortoiseBots
