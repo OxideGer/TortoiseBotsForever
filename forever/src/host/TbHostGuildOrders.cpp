@@ -2369,6 +2369,18 @@ void NoteBagsFull(uint32_t botGuidLow)
     GiveOrder(*record);
 }
 
+static std::vector<OrderRecord> AllOrders()
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    std::vector<OrderRecord> out;
+    out.reserve(s.orders.size());
+    for (auto const& [_, rec] : s.orders)
+        if (!rec.cancelled)
+            out.push_back(rec);
+    return out;
+}
+
 std::vector<OrderRecord> ListOrdersForGuild(uint32_t guildId)
 {
     StoreState& s = State();
@@ -3990,7 +4002,7 @@ void TickSubOrderPlacement(uint32_t nowMs)
         return;
 
     uint32_t const maxDepth = SubOrderMaxDepth();
-    std::vector<OrderRecord> rows = All();
+    std::vector<OrderRecord> rows = AllOrders();
     std::unordered_map<uint32_t, OrderRecord const*> byBot;
     auto refreshRows = [&rows, &byBot]()
     {
@@ -4204,7 +4216,7 @@ void TickSubOrderPlacement(uint32_t nowMs)
             continue;
         }
         SetOrderWorking(child.botGuidLow, true);
-        rows = All();
+        rows = AllOrders();
         refreshRows();
         TC_LOG_INFO("tortoisebots", "[W9] sub-order parent={} child={} item={} want={} type={}",
             parent.botGuidLow, child.botGuidLow, child.itemId, child.amount,
