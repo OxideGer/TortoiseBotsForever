@@ -70,7 +70,7 @@ What you need:
 
 ### Automatic start with `worldserver`
 
-The server starts the dashboard by itself. A normal build (the `TORTOISEBOTS_DASHBOARD_DOWNLOAD` option, on by default) downloads this module's release dashboard for the platform into the build folder, checks it against the release's `tortoise-observability-sha256.txt`, and installs it next to `worldserver`, with the generated zone art in `maps/` beside it. A server started from the build folder finds the downloaded program too. See [Install](install.md#dashboard-program-and-map-art) for the build side.
+The server starts the dashboard by itself. A normal build (the `TORTOISEBOTS_DASHBOARD_DOWNLOAD` option, on by default) downloads this module's release dashboard for the platform into the build folder, checks it against the release's `tortoise-observability-sha256.txt`, and installs it next to `worldserver`, with the generated art set in `forever-art/` beside it. A server started from the build folder finds the downloaded program too. See [Install](install.md#dashboard-program-and-map-art) for the build side.
 
 Then start the server as usual. With `TortoiseBots.Enable = 1`, `TortoiseBots.Dashboard.Enable = 1` and `TortoiseBots.Dashboard.AutoStart = 1` (all default), the server:
 
@@ -148,7 +148,7 @@ Set the variables for your server, then open `http://localhost:8095` and sign in
 | **Commanders** | Who leads a bot party? | Bound commanders, party health, orders, live fight view and map layers. |
 | **Dungeon runs** | How did the traced runs go? | Run summaries from `-trace-dir`: success rate, clear times, boss kills, wipes, deaths. |
 | **Dungeons** | What is running now? | Instance copies with bots, member health, player badges. |
-| **Raids** | What raid copies hold bots? | Raid copies by group; a bound group links to its Commanders card. |
+| **Raids** | What raid copies hold bots? | Raid copies by group; a bound group links to its Commanders card, an unbound one carries its live fight window with `AiPlayerbot.ObservabilityRaids` on. |
 | **Raid coverage** | Which boss abilities have an answer? | The coded answers and the gaps. |
 | **Progress** | Are bots levelling? | XP per hour, level-up timeline, average gear item level. |
 | **Activity** | What happened? | Quests, rare loot, gathered nodes, kills. |
@@ -158,6 +158,8 @@ Set the variables for your server, then open `http://localhost:8095` and sign in
 | **Server** | What settings are live? | Rates and the engine's live configuration flags. |
 
 **What the Forever sender does not send:** per-bot AI visit counters. That panel reads empty or says so; everything else in the roster is filled from the live engine and the core. The pool's level-band health and lineages are sent in `SERVER_INFO.pool` (below).
+
+The Server tab draws the module's live bot settings from `SERVER_INFO.bots` beside the slice rows: the pool block (`SERVER_INFO.pool`: characters against the ceiling and each level band's target), the alone-time share, the tick budget and the dashboard interval; the tuning flags (XP rate, loot rates, the auction market, the three auto-learn keys, level-up mounts and the turtle mount level); group and raid behaviour; the world flags (LFT, battlegrounds, auction buyer, level ladder, activity priorities, camps); and the diagnostics log switches. All are read from the loaded engine config, so they match what the server runs.
 
 ### Pool health and lineages (Server tab)
 
@@ -237,7 +239,7 @@ The module serves no scene geometry yet. The server has the navigation-mesh file
 ### Dungeons and raids
 
 - **Dungeons** groups live copies by instance id, so two runs of the same dungeon stay apart. Selecting one shows the map, the party and the first living tank as the anchor.
-- **Raids** groups copies by raid and group. An unbound group shows roster data only; a bound group links to its Commanders card and its run line.
+- **Raids** groups copies by raid and group. A bound group links to its Commanders card and its run line. An unbound group shows its roster and, with `AiPlayerbot.ObservabilityRaids` on, its live fight window and its finished fights; with `AiPlayerbot.ObservabilityRaidsDetail` on it also shows the ready check and boss-debuff rows, refreshed at most every 5 s. Both keys default off, and `AiPlayerbot.ObservabilityRaids` turns on the shared fight book the Commanders cards use, so `AiPlayerbot.CombatMonitor` is not needed for the raid window. The rows are sent every 2 s; past 40 raid groups they take turns.
 
 ### Commanders and maps
 
