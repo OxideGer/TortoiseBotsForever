@@ -112,6 +112,8 @@ static void TestPurposefulDives()
     CHECK(!IsPurposefulDive(swimZ, swimZ, swimZ));
     // Exactly the dive margin under the swim z is not yet a dive.
     CHECK(!IsPurposefulDive(swimZ - kDiveMargin, swimZ, swimZ));
+    // Exactly the dive margin from the bot's own level is not a dive either.
+    CHECK(!IsPurposefulDive(swimZ - 2.0f, swimZ - 0.5f, swimZ));
     // Deep enough but too close to the bot's own level: not a dive.
     CHECK(!IsPurposefulDive(7.4f, 8.8f, swimZ));
 }
