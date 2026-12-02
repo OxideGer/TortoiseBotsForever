@@ -160,39 +160,47 @@ bool EquipGranted(Player* target, uint32 itemId, uint8 wantedSlot, EquipAnswer& 
         answer.why = "not-stored";
         return false;
     }
-    // A free slot of the item's type is equipped by the grant itself; it only ever takes an empty one, so nothing is displaced. When the
-    // intended slot holds a piece and a sibling slot was free, the core may have put the new piece on the sibling: swap the two, so the
-    // slot this command chose is the one that changes (the displaced piece rides along into the sibling).
-    if (Player::IsEquipmentPos(fresh->GetBagSlot(), fresh->GetSlot()))
+    // A free slot of the item's type is equipped by the grant itself; it only ever takes an empty one, so nothing is displaced. It can
+    // still land on the other hand of a dual wielder when the chosen slot is occupied. Put it on the chosen slot when the core will
+    // trade the two (two rings, two trinkets); otherwise stage it in the bags and let the checked move below carry it to the slot the
+    // command chose, with the displaced piece going into the slot it leaves.
+    bool onBody = Player::IsEquipmentPos(fresh->GetBagSlot(), fresh->GetSlot());
+    if (onBody && fresh->GetSlot() != wantedSlot)
     {
-        uint8 actual = fresh->GetSlot();
-        bool onWantedSlot = actual == wantedSlot;
-        if (!onWantedSlot)
+        if (Item* const wantedCurrent = target->GetItemByPos(INVENTORY_SLOT_BAG_0, wantedSlot))
         {
-            if (Item* const wantedCurrent = target->GetItemByPos(INVENTORY_SLOT_BAG_0, wantedSlot))
+            uint32 const oldEntry = wantedCurrent->GetEntry();
+            uint16 const wantedPos = uint16((INVENTORY_SLOT_BAG_0 << 8) | wantedSlot);
+            target->SwapItem(fresh->GetPos(), wantedPos);
+            Item* const after = target->GetItemByPos(INVENTORY_SLOT_BAG_0, wantedSlot);
+            if (after && after->GetGUID() == guid)
             {
-                uint32 const oldEntry = wantedCurrent->GetEntry();
-                uint16 const wantedPos = uint16((INVENTORY_SLOT_BAG_0 << 8) | wantedSlot);
-                target->SwapItem(fresh->GetPos(), wantedPos);
-                Item* const after = target->GetItemByPos(INVENTORY_SLOT_BAG_0, wantedSlot);
-                if (after && after->GetGUID() == guid)
-                {
-                    actual = wantedSlot;
-                    onWantedSlot = true;
-                    answer.replaced = oldEntry;
-                }
+                answer.equipped = true;
+                answer.slot = wantedSlot;
+                answer.replaced = oldEntry;
+                return true;
             }
         }
-        if (!onWantedSlot)
+        ItemPosCountVec storeRoom;
+        if (target->CanStoreItem(NULL_BAG, NULL_SLOT, storeRoom, fresh, false) == EQUIP_ERR_OK && !storeRoom.empty())
         {
-            // The grant put the piece on another body slot (a dual wielder's free off hand can take a one-hander meant for the main
-            // hand) and the core would not trade the two: undo the grant instead of counting an upgrade that never reached the slot.
-            target->DestroyItem(fresh->GetBagSlot(), fresh->GetSlot(), true);
+            target->SwapItem(fresh->GetPos(), storeRoom.front().pos);
+            fresh = target->GetItemByGuid(guid);
+            onBody = fresh && Player::IsEquipmentPos(fresh->GetBagSlot(), fresh->GetSlot());
+        }
+        if (onBody || !fresh)
+        {
+            // The grant is stuck on the wrong body slot and the bags cannot take it either: undo it and refuse the slot.
+            if (fresh)
+                target->DestroyItem(fresh->GetBagSlot(), fresh->GetSlot(), true);
             answer.why = "wrong-slot";
             return false;
         }
+    }
+    if (onBody)
+    {
         answer.equipped = true;
-        answer.slot = actual;
+        answer.slot = fresh->GetSlot();
         return true;
     }
 

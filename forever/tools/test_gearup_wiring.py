@@ -103,8 +103,9 @@ class EquipPath(unittest.TestCase):
         self.assertIn("GetClassicCasterPower(", self.text)
 
     def test_a_grant_on_the_wrong_body_slot_is_rolled_back(self):
-        # A dual wielder's free off hand can take a one-hander the command picked for the main hand; if the core refuses the trade,
-        # the grant must be undone instead of counted as an equip.
+        # A dual wielder's free off hand can take a one-hander the command picked for the main hand. The handler first stages it in the
+        # bags so the checked swap can place it, and only undoes the grant when that is impossible too.
+        self.assertIn("target->CanStoreItem(NULL_BAG, NULL_SLOT, storeRoom, fresh, false)", self.text)
         self.assertIn('answer.why = "wrong-slot"', self.text)
         self.assertIn("target->DestroyItem(fresh->GetBagSlot(), fresh->GetSlot(), true)", self.text)
 
