@@ -24,6 +24,7 @@ SCRIPTS = ROOT / "forever/src/TbScripts.cpp"
 CONF = ROOT / "forever/conf/tortoisebots.conf.dist"
 DOC = ROOT / "docs/server/dashboard.md"
 CMAKE = ROOT / "CMakeLists.txt"
+MAIN_GO = ROOT / "tools/observability/cmd/server/main.go"
 
 
 def text(path):
@@ -76,10 +77,16 @@ class DashboardAutostartWiring(unittest.TestCase):
         self.assertIn("dashboard_autostart::NormalizeBindHost(", text(LAUNCHER_CPP))
 
     def test_stop_lets_the_dashboard_flush_before_killing_it(self):
-        # The daemon spends up to 5 s draining HTTP and 10 s flushing queued fights; a 1 s kill loses them.
+        # The daemon spends up to 5 s draining HTTP and 10 s flushing queued fights; a 1 s kill loses them. The
+        # launcher's own wait starts at the request, before the daemon reads it, so it must outlast both budgets.
         cpp = text(LAUNCHER_CPP)
-        self.assertIn("constexpr int kStopGraceMs = 15000;", cpp)
+        self.assertIn("constexpr int kStopGraceMs = 20000;", cpp)
         self.assertIn("CREATE_NEW_PROCESS_GROUP", cpp)
+        main_go = text(MAIN_GO)
+        self.assertIn("shutdownTimeout        = 5 * time.Second", main_go)
+        self.assertIn("historyShutdownTimeout = 10 * time.Second", main_go)
+        grace = int(re.search(r"constexpr int kStopGraceMs = (\d+);", cpp).group(1))
+        self.assertGreater(grace, 15000, "the hard stop must leave room beyond the daemon's 5 s + 10 s budgets")
         stop = re.search(r"void Stop\(\)\s*\{(.*)\n\}", cpp, re.S).group(1)  # greedy: Stop is the last function; a lazy match ends at the first inner block
         self.assertIn("g_childStdinWrite", stop)
         # Linux: SIGTERM, then up to the grace period for the daemon's own shutdown.
@@ -95,10 +102,13 @@ class DashboardAutostartWiring(unittest.TestCase):
         win = stop[stop.index("#ifdef _WIN32"):stop.index("#else")]
         self.assertNotIn("GenerateConsoleCtrlEvent(", win)
         self.assertIn("CloseHandle(static_cast<HANDLE>(g_childStdinWrite));", win)
-        self.assertIn("if (!requested || WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0)", win)
+        self.assertIn("exited = WaitForSingleObject(proc, kStopRequestConfirmMs) == WAIT_OBJECT_0;", win)
+        self.assertIn("dashboard_probe::Probe(g_httpHost, g_httpPort.load()) != dashboard_autostart::PortState::Dashboard", win)
+        self.assertIn("WaitForSingleObject(proc, kStopGraceMs - kStopRequestConfirmMs)", win)
         self.assertLess(win.index("CloseHandle(static_cast<HANDLE>(g_childStdinWrite))"),
                         win.index("TerminateProcess(proc, 0)"),
                         "the stop request must go out before the hard stop")
+        self.assertIn("constexpr int kStopRequestConfirmMs = 2000;", cpp)
         # The daemon reads stdin only when the Windows launch plan asks it to, and never the server's own stdin when the
         # pipe could not be made.
         policy = text(POLICY)

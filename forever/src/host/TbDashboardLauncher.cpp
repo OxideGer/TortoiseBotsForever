@@ -49,14 +49,17 @@ namespace
 constexpr uint16_t kDefaultHttpPort = 8095;
 constexpr uint16_t kDefaultUdpPort = 9195;
 // The daemon stops its HTTP server with a 5 s budget and then flushes queued fights with a 10 s budget
-// (tools/observability/cmd/server/main.go shutdownTimeout/historyShutdownTimeout), so it needs the full 15 s after a
-// stop request: SIGTERM on Linux, the closed stdin pipe on Windows (TBDASH_STOP_ON_STDIN_EOF). Killing it earlier
-// loses the fights it was trying to save.
-constexpr int kStopGraceMs = 15000;
+// (tools/observability/cmd/server/main.go shutdownTimeout/historyShutdownTimeout). The launcher's wait starts at the
+// stop request, before the daemon has read it and stopped UDP, so it must outlast those 15 s with room for delivery
+// and process exit; killing earlier loses the fights the daemon was trying to save.
+constexpr int kStopGraceMs = 20000;
 constexpr int kStopPollMs = 50;
 
 #ifdef _WIN32
 constexpr bool kIsWindows = true;
+// On Windows the launcher confirms for this long that the daemon took the stop request before it waits out the rest
+// (see Stop): a program from before the request keeps answering on its web port and is ended at once instead.
+constexpr int kStopRequestConfirmMs = 2000;
 #else
 constexpr bool kIsWindows = false;
 #endif
@@ -90,6 +93,7 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_stopping{false};
 std::atomic<bool> g_running{false};
 std::atomic<uint16_t> g_httpPort{0};
+std::string g_httpHost; // the address the child answers on, for the Windows stop confirmation in Stop()
 // Declared before the worker: static destruction runs in reverse, so the worker's last join cannot run after this
 // mutex is gone (the start worker locks it while spawning).
 std::mutex g_procMutex;
@@ -443,6 +447,7 @@ void Worker(LaunchConfig cfg)
         g_childProcess = pi.hProcess;
         g_jobObject = hJob;
         g_childStdinWrite = (hStdinWrite != INVALID_HANDLE_VALUE) ? hStdinWrite : nullptr;
+        g_httpHost = cfg.httpHost;
         hStdinWrite = INVALID_HANDLE_VALUE;
     }
     if (hStdinWrite != INVALID_HANDLE_VALUE)
@@ -609,10 +614,19 @@ void Stop()
     if (g_childProcess)
     {
         HANDLE proc = static_cast<HANDLE>(g_childProcess);
-        // No timeout on the request itself; the wait is the daemon's own shutdown budget (5 s HTTP drain + 10 s history
-        // flush). A dashboard from before the stop request ignores stdin, so it is ended after that budget; without a
-        // pipe the request could not be made at all and the child ends at once, as before.
-        if (!requested || WaitForSingleObject(proc, kStopGraceMs) != WAIT_OBJECT_0)
+        bool exited = false;
+        if (requested)
+        {
+            // Give the daemon a moment to take the request, then ask its web port. A daemon that took it closes that
+            // listener before it drains (main.go serve -> shutdown), so the port no longer answers; a program from
+            // before the request ignores stdin and keeps answering. Nobody can then save the queued fights, so it is
+            // ended now instead of waiting out a budget it will never spend.
+            exited = WaitForSingleObject(proc, kStopRequestConfirmMs) == WAIT_OBJECT_0;
+            if (!exited &&
+                dashboard_probe::Probe(g_httpHost, g_httpPort.load()) != dashboard_autostart::PortState::Dashboard)
+                exited = WaitForSingleObject(proc, kStopGraceMs - kStopRequestConfirmMs) == WAIT_OBJECT_0;
+        }
+        if (!exited)
             TerminateProcess(proc, 0);
         WaitForSingleObject(proc, 1000);
         CloseHandle(proc);
