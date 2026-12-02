@@ -279,8 +279,13 @@ static void TestShortWalkGivesUp()
     Tick(memory, 6, botX, botY, leaderX, leaderY, slotX, slotY, false, now + 2000);
     CHECK(!memory.wantWalk && !memory.walking);
 
+    // The follow action moving the bot is not the leader: the slot stays
+    // given up instead of oscillating with the core follow.
+    Tick(memory, 6, botX - 2.0f, botY, leaderX, leaderY, slotX, slotY, false, now + 2050);
+    CHECK(!memory.wantWalk && !memory.walking);
+
     // The leader moved: a fresh attempt.
-    Tick(memory, 6, botX, botY, leaderX + 1.0f, leaderY, slotX + 1.0f, slotY, false, now + 2100);
+    Tick(memory, 6, botX - 2.0f, botY, leaderX + 1.0f, leaderY, slotX + 1.0f, slotY, false, now + 2100);
     CHECK(memory.wantWalk && memory.walking);
 }
 

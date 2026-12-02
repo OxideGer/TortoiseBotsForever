@@ -542,12 +542,17 @@ namespace ai
 
             // The common case after a walk: the bot stands on its slot beside a
             // leader that has not moved since, so this tick needs no formation
-            // location (a vmap floor search), no navmesh probe and no tick.
-            if (memory.formation == formation->GetSerial() && memory.settled && !memory.walking &&
+            // location (a vmap floor search), no navmesh probe and no tick. A
+            // slot the station gave up on stays quiet whatever the follow
+            // action does with the bot, until the leader moves.
+            bool const leaderStillSinceSettle =
                 FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) <=
-                    kFormationStationLeaderStillYd &&
+                    kFormationStationLeaderStillYd;
+            bool const botStillSinceSettle =
                 FormationStationDistance(botX, botY, memory.settleBotX, memory.settleBotY) <=
-                    kFormationStationExitYd)
+                    kFormationStationExitYd;
+            if (memory.formation == formation->GetSerial() && memory.settled && !memory.walking &&
+                leaderStillSinceSettle && (memory.gaveUp || botStillSinceSettle))
                 return false;
 
             WorldPosition loc = formation->GetLocation();

@@ -69,6 +69,7 @@ namespace ai
         unsigned int formation = 0; // serial of the formation this memory is for
         bool walking = false;       // the station walks this bot to its slot
         bool settled = false;       // leave the bot alone until the leader moves
+        bool gaveUp = false;        // the slot failed: only the leader re-arms it
         float settleLeaderX = 0.0f; // leader when the bot last settled
         float settleLeaderY = 0.0f;
         float settleBotX = 0.0f;    // bot when it last settled
@@ -111,6 +112,7 @@ namespace ai
     {
         memory.walking = false;
         memory.settled = true;
+        memory.gaveUp = true;
         memory.stopWalkDue = false;
         memory.settleLeaderX = memory.leaderX;
         memory.settleLeaderY = memory.leaderY;
@@ -193,14 +195,21 @@ namespace ai
         // The leader moving on, or the bot itself leaving the slot it settled
         // on (a formation change, a knockback), arms the walk again. A slot
         // that only moved under the bot is the chaos re-roll and stays quiet.
-        bool const armed = !memory.settled ||
+        // A slot the station gave up on waits for the leader: the follow
+        // action moving the bot must not re-arm it (that would oscillate).
+        bool const leaderMovedSinceSettle =
             FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) >
-                kFormationStationLeaderStillYd ||
+                kFormationStationLeaderStillYd;
+        bool const botMovedSinceSettle =
             FormationStationDistance(botX, botY, memory.settleBotX, memory.settleBotY) > kFormationStationExitYd;
+        if (memory.gaveUp && leaderMovedSinceSettle)
+            memory.gaveUp = false;
+        bool const armed = !memory.settled || leaderMovedSinceSettle ||
+            (!memory.gaveUp && botMovedSinceSettle);
 
         if (!memory.walking)
         {
-            bool const stopWalk = memory.stopWalkDue;
+            bool const stopWalk = memory.stopWalkDue && !memory.gaveUp;
             // Walking needs the enter band; the leader's own stop re-arms a
             // walk down to the exit tolerance so the followers re-take their
             // slots. Otherwise the still-leader gate keeps a re-rolled slot
