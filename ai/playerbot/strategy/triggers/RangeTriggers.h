@@ -511,6 +511,16 @@ namespace ai
                 memory.walking = false;
                 return false;
             }
+            // A mounted pair keeps the follow action's wider mounted spacing,
+            // and a flying or taxi leader is the follow action's own case: a
+            // ground slot walk would ride into the follower's mount or drag it
+            // down.
+            if (bot->IsMounted() || followTarget->IsMounted() ||
+                bot->IsFlying() || followTarget->IsFlying() || followTarget->IsInFlight())
+            {
+                memory.walking = false;
+                return false;
+            }
             // Farther out the follow action's own walk is the cheaper route:
             // a slot aimed at from there is stale by the time the bot arrives.
             if (sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(bot, followTarget),
