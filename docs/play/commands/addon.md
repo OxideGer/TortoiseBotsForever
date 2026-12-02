@@ -68,6 +68,7 @@ The addon sends short verbs over the addon channel, not chat text. The Forever s
 | `professions` | A bot's profession skills, known recipes and the recipes it could learn. |
 | `lootlog` | Paged loot and roll history. Rows for new loot and roll votes are also pushed live as bots find them. |
 | `order` | Guild orders: list, search, preview, steps, the guild-bot rank report, and the give (`farm`, `craft`, `buy`, `enchant`), `cancel`, `reassign` and `meet` mutations. |
+| `command <bot> bank [query]` | The bank panel's transport: `command <bot> bank` lists the bot's personal bank at a nearby banker, `command <bot> bank <item>` deposits and `command <bot> bank -<item>` withdraws, exactly as the [whisper words](whispers.md#banking) do. The bank words are claimed by the whisper path; any other `command` tail runs as the `.bot command` proxy. |
 | `ai` | Saved strategy presets. |
 | `features` | The server's player-facing switches; `features all <text>` searches the module's settings. |
 | `run` | Run status, the nearest plan (`run here`) and the plan list; `run start [<plan>] ...`, `run pause`, `run resume`, `run stop [reason]` and `run events [since=<seq>]` drive the player commander's run (`.bot run`) and answer its lines plus the one `TBM:ACTION_ACK`/`TBM:ACTION_ERR`. |
