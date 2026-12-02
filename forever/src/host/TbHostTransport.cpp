@@ -329,6 +329,12 @@ bool StandsOnDeck(Player const* bot, WorldObject const* platform)
     return ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd);
 }
 
+bool HasBoardingPoint(Player const* bot, WorldObject const* platform)
+{
+    ai::DeckPoint p;
+    return bot && platform && FindBoardingPoint(bot, platform, p);
+}
+
 bool ApproachDeck(Player* bot, WorldObject const* platform)
 {
     if (!bot || !platform)

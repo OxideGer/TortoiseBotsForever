@@ -13,9 +13,10 @@
 // movement tells the clients that see the bot (reviews of 666975d9f and 1139adb93).
 //
 // The gates are the donor's: only a master on a different transport starts
-// anything, only within sight, and only a platform within reach in three
-// dimensions is boarded - a lift or zeppelin far above or below the bot is
-// waited for, never snapped onto.
+// anything, only within sight, and only a platform with a deck at the bot's own
+// height is approached - a lift or zeppelin far above or below the bot is
+// waited for, never snapped onto. The step off still asks for a master on the
+// ground within reach in three dimensions.
 
 #include <cstddef>
 #include <cstdint>
@@ -44,6 +45,12 @@ namespace ai::TransportFollowPolicy
         float sightDistance = 60.0f;
         float distance3d = 0.0f;        // the platform gap: the bot's feet to the master's (exact, no combat reach)
         bool botOnMasterDeck = false;   // the deck surface of the master's platform is under the bot's feet
+        // The boarding side (review of a56efce9f, medium): measured from the platform, not from the master, so a master
+        // walking 20 yd along a docked deck does not strand the bot at the gangway.
+        bool deckPointFound = false;    // the ride's sampler found a deck point of the master's platform at the bot's
+                                        // own height (2.5 yd band): a stopped lift far above or below has none
+        bool approachUnderWay = false;  // the bot is already walking (the sampler is not rerun mid-walk)
+        float heightGap = 0.0f;         // |bot z - master z|: the vertical guard for a walk under way
         float boardDistance = 15.0f;
     };
 
@@ -81,10 +88,21 @@ namespace ai::TransportFollowPolicy
             return TransportFollowStep::Leave;
         }
 
-        if (in.distance3d > in.boardDistance)
-            return TransportFollowStep::Wait;
         // Only a bot that stands on the deck boards (review of 1139adb93, high 2): nearness to the master is no deck
-        // under the feet (a master at the railing, a lift passing a landing).
-        return in.botOnMasterDeck ? TransportFollowStep::Board : TransportFollowStep::Approach;
+        // under the feet (a master at the railing, a lift passing a landing). Standing on it is enough, wherever on the
+        // deck the master is (review of a56efce9f: the master-distance gate came first and kept a bot on the deck from
+        // registering).
+        if (in.botOnMasterDeck)
+            return TransportFollowStep::Board;
+        // The approach is judged by the platform's boarding point, not by the master: a deck point at the bot's own
+        // height is reachable however far along the deck the master stands (the stopped-platform guard is the
+        // approach's own boarding window, TbHostTransport.cpp ApproachDeck). A walk under way keeps going while the
+        // master's deck is within reach in height; a lift far above or below, with no deck point at the bot's height,
+        // is waited for.
+        if (in.deckPointFound)
+            return TransportFollowStep::Approach;
+        if (in.approachUnderWay && in.heightGap <= in.boardDistance)
+            return TransportFollowStep::Approach;
+        return TransportFollowStep::Wait;
     }
 }

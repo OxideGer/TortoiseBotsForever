@@ -66,6 +66,7 @@ static void TestBoardNear()
     TransportFollowInput in = Base();
     in.masterAboard = true;
     in.sameTransport = false;
+    in.deckPointFound = true;
     in.distance3d = 4.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
     in.distance3d = 0.5f;          // beside the master at the railing, but on the dock
@@ -74,36 +75,73 @@ static void TestBoardNear()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
     in.distance3d = 12.0f;         // on the far end of the deck
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
-    in.distance3d = 20.0f;         // a deck reading beyond reach is never boarded from here
+    // No deck point at the bot's height and no walk under way: nothing to walk to, hold.
+    in.botOnMasterDeck = false;
+    in.deckPointFound = false;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+}
+
+// Review of a56efce9f (medium): the master boards a docked boat and walks 20 yd along the deck while the bot is still at
+// the gangway. The approach is measured from the boarding point, not the master: the bot walks on, and once the deck is
+// under its feet it registers as a passenger, however far along the deck the master stands. The old 15 yd master gate
+// said Wait here (a hold since ff828eb5f): the bot stood at the gangway and never boarded.
+static void TestDockedBoatMasterFarAlongTheDeck()
+{
+    TransportFollowInput in = Base();
+    in.masterAboard = true;
+    in.sameTransport = false;
+    in.distance2d = 20.0f;
+    in.distance3d = 20.0f;         // the master, beyond the 15 yd board distance
+    in.heightGap = 1.0f;
+    in.deckPointFound = true;      // the gangway's deck point, 2 yd from the bot
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
+    // Mid-walk (no resample): the deck is at the bot's height, keep walking.
+    in.deckPointFound = false;
+    in.approachUnderWay = true;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
+    // On the deck, the master still 20 yd away: board.
+    in.approachUnderWay = false;
+    in.botOnMasterDeck = true;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+    in.distance3d = 40.0f;         // the far end of a zeppelin deck, still in sight
+    in.distance2d = 40.0f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
 }
 
 // The platform is beside the bot in 2D but high above (or deep below): the
 // bot holds at the edge and never snaps across the shaft.
 static void TestPlatformOutOfReach()
 {
+    // The sampler finds no deck point at the bot's height (the lift is above or below): hold.
     TransportFollowInput above = Base();
     above.masterAboard = true;
     above.sameTransport = false;
     above.distance2d = 6.0f;
     above.distance3d = 22.0f;
+    above.heightGap = 22.0f;
+    CHECK(DecideTransportFollow(above) == TransportFollowStep::Wait);
+    // A walk already under way stops too: the deck is beyond reach in height.
+    above.approachUnderWay = true;
     CHECK(DecideTransportFollow(above) == TransportFollowStep::Wait);
 
     TransportFollowInput below = above;
     below.distance3d = 40.0f;
+    below.heightGap = 40.0f;
     CHECK(DecideTransportFollow(below) == TransportFollowStep::Wait);
 }
 
 // The board gate is inclusive: a platform exactly at the limit is still reachable.
 static void TestBoardLimit()
 {
+    // The height gate of a walk under way is inclusive.
     TransportFollowInput atLimit = Base();
     atLimit.masterAboard = true;
     atLimit.sameTransport = false;
-    atLimit.distance3d = 15.0f;
+    atLimit.approachUnderWay = true;
+    atLimit.heightGap = 15.0f;
     CHECK(DecideTransportFollow(atLimit) == TransportFollowStep::Approach);
 
-    atLimit.distance3d = 15.1f;
+    atLimit.heightGap = 15.1f;
     CHECK(DecideTransportFollow(atLimit) == TransportFollowStep::Wait);
 }
 
@@ -113,6 +151,7 @@ static void TestMasterOutOfSight()
     TransportFollowInput in = Base();
     in.masterAboard = true;
     in.sameTransport = false;
+    in.deckPointFound = true;
     in.distance2d = 65.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::None);
 
@@ -148,12 +187,15 @@ static void TestDifferentPlatforms()
     in.botAboard = true;
     in.masterAboard = true;
     in.sameTransport = false;
+    in.deckPointFound = true;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
     in.botOnMasterDeck = true;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
     in.botOnMasterDeck = false;
 
+    in.deckPointFound = false;     // the master's platform has no deck at the bot's height
     in.distance3d = 30.0f;
+    in.heightGap = 30.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
 }
 
@@ -206,6 +248,7 @@ int main()
 {
     TestNothingToDo();
     TestOtherMap();
+    TestDockedBoatMasterFarAlongTheDeck();
     TestBoardNear();
     TestPlatformOutOfReach();
     TestBoardLimit();

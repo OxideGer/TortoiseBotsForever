@@ -94,6 +94,22 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertLess(gate.index("StopMoving();"), gate.index("return false;"))
         self.assertLess(approach.index("!found.stopped"), approach.index("if (bot->isMoving())\n        return true;"))
 
+    def test_approach_is_judged_by_the_boarding_point(self):
+        # Review of a56efce9f (medium): the approach is measured from the platform's boarding point, not the master;
+        # the deck is sampled by the ride's own boarding-point search, only while the bot stands.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        self.assertIn("in.deckPointFound = !in.approachUnderWay && tbhost::ride::HasBoardingPoint(bot, masterPlatformObject);", body)
+        self.assertIn("in.heightGap = std::fabs(bot->GetPositionZ() - target->GetPositionZ());", body)
+        self.assertLess(body.index("HasBoardingPoint("), body.index("DecideTransportFollow(in)"))
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        self.assertIn("return bot && platform && FindBoardingPoint(bot, platform, p);",
+                      function(seam, "bool HasBoardingPoint(Player const* bot, WorldObject const* platform)"))
+        policy = (ROOT / "runtime/policy/movement/TransportFollowPolicy.h").read_text()
+        decide = policy[policy.index("if (!in.masterAboard)"):]
+        aboard = decide[decide.index("if (in.botOnMasterDeck)"):]
+        # Boarding comes before any distance gate, and the master's 3D distance gates only the step off.
+        self.assertNotIn("in.distance3d", aboard)
+
 
 class TransportFollowHolds(unittest.TestCase):
     def test_waits_hold_and_consume_the_follow_step(self):

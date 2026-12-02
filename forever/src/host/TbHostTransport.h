@@ -45,6 +45,9 @@ ObjectGuid CurrentTransportGuid(Player const* bot);
 WorldObject* PlatformObjectOf(Unit const* unit);
 // Whether the bot stands on that platform's deck: the deck surface under its feet, within the ride's vertical band.
 bool StandsOnDeck(Player const* bot, WorldObject const* platform);
+// Whether the ride's sampler finds a deck point of that platform at the bot's own height (the boarding point ApproachDeck
+// walks to). The follow step's approach gate (#577 review of a56efce9f): measured from the platform, not the master.
+bool HasBoardingPoint(Player const* bot, WorldObject const* platform);
 // One approach step toward the platform's deck, as the ride walks onto a deck: a sampled deck point nearest the bot, the
 // navmesh path toward it (it ends at the dock edge), then a straight step onto the deck. Nothing is relaunched while the bot
 // is already moving. Only while the platform stands at its stop (the ride's boarding window): once it leaves, a walk under

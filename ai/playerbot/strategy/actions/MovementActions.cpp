@@ -3592,6 +3592,15 @@ bool MovementAction::FollowOnTransport(Unit* target)
     in.boardDistance = kTransportBoardDistance;
     // The deck surface under the bot's feet, by the ride's own check (TbHostTransport.cpp StandsOnDeck).
     in.botOnMasterDeck = masterPlatformObject && tbhost::ride::StandsOnDeck(bot, masterPlatformObject);
+    // The approach is judged by the platform's boarding point, not the master's distance (review of a56efce9f): a
+    // master 20 yd along a docked deck no longer strands the bot at the gangway. The deck is sampled only while the
+    // bot stands; a walk under way is judged by the height gap to the master's deck.
+    if (masterPlatformObject && !in.botOnMasterDeck)
+    {
+        in.approachUnderWay = bot->isMoving();
+        in.heightGap = std::fabs(bot->GetPositionZ() - target->GetPositionZ());
+        in.deckPointFound = !in.approachUnderWay && tbhost::ride::HasBoardingPoint(bot, masterPlatformObject);
+    }
 
     switch (ai::TransportFollowPolicy::DecideTransportFollow(in))
     {
