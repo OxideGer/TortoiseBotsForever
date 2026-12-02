@@ -156,6 +156,10 @@ void ApplyBotXpRate(Player* bot, uint32& amount);
 // kit top-ups run from the player script's syncs and the engine's own level-up packet handler. No-op without a brain.
 void NoteBotLevelChanged(Player* bot);
 
+// True while the engine holds a travel target the bot is walking or working (the travel chooser owns the capital
+// services then). False without a brain, or when the target is null, expired or cooling down.
+bool HasActiveTravelTarget(Player* bot);
+
 // The bot's active auction-house trip and the house it is heading for. `active` is false without a brain, an
 // inactive travel target, a non-auction-house purpose, or a destination without a valid map position.
 struct AuctionHouseTrip

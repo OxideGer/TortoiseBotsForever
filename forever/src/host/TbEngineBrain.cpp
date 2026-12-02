@@ -385,6 +385,23 @@ void ApplyBotXpRate(Player* bot, uint32& amount)
         amount = BoostedKillXp(amount, rate);
 }
 
+bool HasActiveTravelTarget(Player* bot)
+{
+    if (!bot)
+        return false;
+    PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!pai || !pai->GetAiObjectContext())
+        return false;
+    ai::Value<ai::TravelTarget*>* value = pai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target");
+    ai::TravelTarget* target = value ? value->Get() : nullptr;
+    if (!target)
+        return false;
+    ai::TravelStatus const status = target->GetStatus();
+    return status != ai::TravelStatus::TRAVEL_STATUS_NONE &&
+        status != ai::TravelStatus::TRAVEL_STATUS_EXPIRED &&
+        status != ai::TravelStatus::TRAVEL_STATUS_COOLDOWN;
+}
+
 void NoteBotLevelChanged(Player* bot)
 {
     PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
@@ -1025,6 +1042,7 @@ float BotXpRate() { return 1.0f; }
 void NoteBotSelfKill(Player*) {}
 void ApplyBotXpRate(Player*, uint32&) {}
 void NoteBotLevelChanged(Player*) {}
+bool HasActiveTravelTarget(Player*) { return false; }
 AuctionHouseTrip ReadAuctionHouseTrip(Player*) { return {}; }
 uint32 DuelMinimumLevel() { return 10; }
 bool TryGetValidatedAreaLevel(uint32, int32&) { return false; }
