@@ -41,6 +41,7 @@
 #include "Mail.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Map.h"
 #include "Player.h"
 #include "SpellMgr.h"
 #include "Util.h"
@@ -385,6 +386,34 @@ bool StepCreate(Pending& pending)
     return false;
 }
 
+// A hire appears where it was hired: beside the hirer, whether that is at a recruiter or out in the world (the authors' intent).
+// The character itself is created at its race's start like any new character (BotMgr::CreateCharacter), so it is moved here as
+// soon as it is in the world and in the hirer's party. Without this the hire relied on the open-world catch-up in
+// BotMgr::Think, which on the same continent waits for 10 s out of line of sight; the core's line of sight sees only loaded
+// buildings, never terrain, so a hire made in Dun Morogh for a player in Westfall was "in sight" and walked the whole way.
+// This placement must always happen, so it is a plain core teleport with none of the module's own rules (combat, death,
+// instance entry, cooldown, landing-spot search). True once the bot stands on the hirer's map (the same instance) within
+// 30 yd of it; until then every step sends the teleport again unless one is already under way, because a started teleport can
+// still be turned away on arrival.
+bool PlaceBesideHirer(Player* bot, Player* master)
+{
+    if (!bot->IsInWorld() || !master->IsInWorld())
+        return false;
+    if (bot->GetMap() == master->GetMap() && bot->IsWithinDist(master, 30.0f))
+        return true;
+    if (bot->IsBeingTeleported() || master->IsBeingTeleported())
+        return false;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    master->GetClosePoint(x, y, z, bot->GetCombatReach());
+    WorldLocation const landing(master->GetMapId(), x, y, z, master->GetOrientation());
+    bool const started = master->GetMap()->Instanceable()
+        ? bot->TeleportTo(landing, TELE_TO_NONE, master->GetInstanceId())
+        : bot->TeleportTo(landing, TELE_TO_NONE);
+    LogAt("tortoisebots", LOG_LEVEL_INFO, "hire: {} {} beside {} (map {} {:.1f},{:.1f},{:.1f})", bot->GetName(),
+        started ? "teleported" : "refused by the core:", master->GetName(), master->GetMapId(), x, y, z);
+    return false;
+}
+
 bool StepLogin(Pending& pending)
 {
     Player* bot = BotMgr::Instance().FindBot(pending.botGuid);
@@ -411,6 +440,15 @@ bool StepLogin(Pending& pending)
     Player* master = ObjectAccessor::FindPlayer(pending.master);
     Group* group = bot->GetGroup();
     bool const grouped = group && master && master->GetGroup() == group;
+    // Placed only once grouped: inside a dungeon the copy belongs to the hirer's party, and the core turns away a bot that
+    // arrives before it joined (live, 2026-12-02: of four hires made in the Deadmines only the first, hired while the player
+    // was still alone, stayed in).
+    bool const beside = grouped && PlaceBesideHirer(bot, master);
+    if (grouped && !beside && time(nullptr) - pending.started <= kPendingTimeoutSec)
+        return false;                 // joined, not beside the hirer yet: teleport (again) on the next step
+    if (grouped && !beside)
+        LogAt("tortoisebots", LOG_LEVEL_ERROR, "hire: {} could not be put beside {} in time; the catch-up takes over",
+            bot->GetName(), master->GetName());
     if (grouped)
     {
         HireLifecycle::Instance().MarkGrouped(pending.botGuid);
