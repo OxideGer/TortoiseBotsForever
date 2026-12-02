@@ -14,6 +14,7 @@
 #include "host/player/TbPlayerAuthPure.h"
 #include "host/run/TbRunHooks.h"
 #include "host/TbHostGuildOrderEnchant.h"
+#include "host/TbHostCraftWhisper.h"
 #include "host/TbHostThievery.h"
 #include "TbBotMgr.h"
 #include "playerbot/PlayerbotAI.h"
@@ -383,6 +384,10 @@ public:
             // the giver is not the bot owner, and the window's spell and
             // accept are driven there (TbHostGuildOrderEnchant.cpp).
             if (trader && tbhost::guild_orders::IsEnchantOrderTrader(bot, trader))
+                continue;
+            // A craft-for-hire plan drives both its windows itself (reagents, then the fee): leaving the window to the
+            // generic driver would accept the fee window before the player paid.
+            if (trader && tbhost::craftwhisper::HandlesTrade(bot, trader))
                 continue;
 
             TradeData* hisTrade = trader ? trader->GetTradeData() : nullptr;

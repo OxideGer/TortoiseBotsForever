@@ -172,6 +172,7 @@
 #include "host/TbAddonInv.h"
 #include "host/TbAddonBehaviorService.h"
 #include "host/TbAddonTrade.h"
+#include "host/TbHostCraftWhisper.h"
 #include "host/TbAddonProfessions.h"
 #include "host/TbAddonLootLog.h"
 #include "host/TbAddonOrders.h"
@@ -2512,6 +2513,9 @@ void AddSC_tortoisebots()
     TortoiseBots::behsvc::RegisterAddonVerbsBehaviorService(); // #133 c-behsvc: `behavior` + `service` addon verbs
     TortoiseBots::inv::RegisterAddonVerbsInv();   // #134 i-inv: the `inv`/`inventory`/`item` verbs + `inventory` cap (host/TbAddonInv.cpp)
     TortoiseBots::trade::RegisterAddonVerbsTrade(); // #134 P134-C: `trade` addon verb + trade window driver
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    tbhost::craftwhisper::RegisterScripts();        // the `craft` plan windows and the pool `wts` answer
+#endif
     TortoiseBots::professions::RegisterAddonVerbsProfessions(); // #134 P134-D: `professions` verb + `professions` cap (host/TbAddonProfessions.cpp)
     TortoiseBots::lootlog::RegisterAddonVerbsLootLog(); // #134 i-loot: `lootlog` verb + `loot-log` cap (host/TbAddonLootLog.cpp)
     TortoiseBots::aipreset::RegisterAddonVerbsAi(); // #135 P135-C: `ai` verb + `ai` cap (host/TbAddonAi.cpp)

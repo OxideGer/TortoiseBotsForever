@@ -12,6 +12,7 @@
 #include "host/TbHostGuildJoin.h"   // TBF #30: a player's whisper asking a bot-run guild for an invite
 #include "host/TbHostBotLfg.h"      // a player's whisper to a server-formed bot LFG crew leader
 #include "host/TbHostObjectUse.h"   // #14: `use`, `ritual`, `soulstone` claimed before the inbox
+#include "host/TbHostCraftWhisper.h"   // `craft` and pool `wts` claimed before the inbox
 #endif
 
 #include "Group.h"
@@ -194,6 +195,11 @@ void Resolve(Arrival const& line)
             && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
             && botlfg::HandleWhisper(receiver, sender, line.text))
             return;
+        // The owner's `craft` plan and a pool bot's occasional `wts` buy offer answer here, before the engine.
+        if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
+            && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
+            && tbhost::craftwhisper::HandleChat(receiver, sender, line.text))
+            return;
 #endif
         Consider(receiver, sender, line.kind, line.lang, line.text, false);
         return;
@@ -297,6 +303,13 @@ Verdict Hear(Player* bot, Player* sender, unsigned kind, std::string const& text
     // #14: `.tb hear` runs the object-word claim a real line gets, so the manual test exercises it; a claimed line is answered,
     // not queued.
     if (tbhost::objuse::HandleChat(bot, sender, kind != KindWhisper, text))
+    {
+        Verdict claimed;
+        claimed.code = Code::Claimed;
+        claimed.kind = kind;
+        return claimed;
+    }
+    if (tbhost::craftwhisper::HandleChat(bot, sender, text))
     {
         Verdict claimed;
         claimed.code = Code::Claimed;
