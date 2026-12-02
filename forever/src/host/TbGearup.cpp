@@ -166,7 +166,8 @@ bool EquipGranted(Player* target, uint32 itemId, uint8 wantedSlot, EquipAnswer& 
     if (Player::IsEquipmentPos(fresh->GetBagSlot(), fresh->GetSlot()))
     {
         uint8 actual = fresh->GetSlot();
-        if (actual != wantedSlot)
+        bool onWantedSlot = actual == wantedSlot;
+        if (!onWantedSlot)
         {
             if (Item* const wantedCurrent = target->GetItemByPos(INVENTORY_SLOT_BAG_0, wantedSlot))
             {
@@ -177,9 +178,18 @@ bool EquipGranted(Player* target, uint32 itemId, uint8 wantedSlot, EquipAnswer& 
                 if (after && after->GetGUID() == guid)
                 {
                     actual = wantedSlot;
+                    onWantedSlot = true;
                     answer.replaced = oldEntry;
                 }
             }
+        }
+        if (!onWantedSlot)
+        {
+            // The grant put the piece on another body slot (a dual wielder's free off hand can take a one-hander meant for the main
+            // hand) and the core would not trade the two: undo the grant instead of counting an upgrade that never reached the slot.
+            target->DestroyItem(fresh->GetBagSlot(), fresh->GetSlot(), true);
+            answer.why = "wrong-slot";
+            return false;
         }
         answer.equipped = true;
         answer.slot = actual;

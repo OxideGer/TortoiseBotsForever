@@ -102,6 +102,12 @@ class EquipPath(unittest.TestCase):
         # A flagged caster weapon's implicit spell power or healing is part of its tooltip value, so the score reads it.
         self.assertIn("GetClassicCasterPower(", self.text)
 
+    def test_a_grant_on_the_wrong_body_slot_is_rolled_back(self):
+        # A dual wielder's free off hand can take a one-hander the command picked for the main hand; if the core refuses the trade,
+        # the grant must be undone instead of counted as an equip.
+        self.assertIn('answer.why = "wrong-slot"', self.text)
+        self.assertIn("target->DestroyItem(fresh->GetBagSlot(), fresh->GetSlot(), true)", self.text)
+
     def test_a_worn_slot_ranks_improvements_first(self):
         # Without replace a worn piece restricts the pool, so a weaker rare cannot hide an uncommon upgrade.
         self.assertIn("gearup::ChooseBest(pool, context, replacing ? &worn : nullptr)", self.text)
