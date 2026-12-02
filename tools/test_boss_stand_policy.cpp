@@ -1486,7 +1486,7 @@ int main()
         CHECK(StandSeatHolds(StandRole::Ranged, false));
         CHECK(StandSeatHolds(StandRole::Healer, false));
         CHECK(StandSeatHolds(StandRole::Tank, false));
-        CHECK(StandRoleOf(true, false, false) == StandRole::Melee); // a tank is read as melee: its seat obeys it too
+        CHECK(StandSeatHolds(StandRole::Tank, true)); // a tank seat (StandRoleFor: Tank) already needs the boss in melee
     }
 
     std::cout << "All boss stand policy tests passed.\n";
