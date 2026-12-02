@@ -8,7 +8,8 @@ The engine cannot run without a server, so these pin the chain in the source:
     (ChatCommandHandlerStrategy `supported`), so the whole line wins over a shorter `say` prefix
   2 ChatActionContext creates SayItAction, which says through PlayerbotAI::Say with the host line only
   3 the action and the host line both refuse while TortoiseBots.Chat.Say is 0, the existing default
-  4 the command skips the say rows' 30 s window and never writes `last said`
+  4 the command skips the say rows' 30 s window and never touches `last said`, but has its own 10 s floor per bot and a
+    dead bot stays silent (review of 9922cba08)
   5 the catalog carries tb_say_it as enUS text with the other locale cells empty
   6 the slice generator joins SAYIT_KEYS once and the generated context registers the action and the trigger
   7 `say` is in no permission list, so the word fails closed to Owner or GM (only your own bots obey it)
@@ -59,19 +60,31 @@ class SayItWiring(unittest.TestCase):
         self.assertNotIn("SayToParty", execute)
 
     def test_switch_gates_action_and_line(self):
-        self.assertIn("if (!tbhost::botsay::Enabled())\n        return false;", function(SAY_CPP, "bool SayItAction::Execute("))
-        self.assertIn("return tbhost::botsay::Enabled();", function(SAY_CPP, "bool SayItAction::isUseful("))
+        self.assertIn("if (!tbhost::botsay::Enabled() || !bot->IsAlive())\n        return false;", function(SAY_CPP, "bool SayItAction::Execute("))
+        self.assertIn("return tbhost::botsay::Enabled() && bot->IsAlive();", function(SAY_CPP, "bool SayItAction::isUseful("))
         self.assertIn("std::string SayItLine();", HOST_H)
         line = function(HOST_CPP, "std::string SayItLine()")
         self.assertIn("if (!Enabled())\n        return std::string();", line)
         self.assertIn("pure::kSayItLine", line)
         self.assertIn('GetBoolDefault("TortoiseBots.Chat.Say", false)', HOST_CPP)  # default off
 
-    def test_command_skips_the_say_window(self):
+    def test_command_has_its_own_floor_not_the_say_window(self):
+        # Review of 9922cba08: Say skips the core's flood checks and `do say it` can be chained, so the command keeps its
+        # own per-bot floor, on its own stamp; the say rows' "last said" is never read or written.
+        execute = function(SAY_CPP, "bool SayItAction::Execute(")
+        self.assertIn('char const* const kSayItStamp = "say it said";', SAY_CPP)
+        self.assertIn('GetValue<time_t>("manual time", kSayItStamp)', execute)
+        self.assertIn("pure::kSayItCooldownSeconds", execute)
+        self.assertLess(execute.index("MaySay("), execute.index("ai->Say(text)"))
+        self.assertLess(execute.index("ai->Say(text)"), execute.index("stamp->Set(now);"))
+        self.assertIn("inline constexpr std::int64_t kSayItCooldownSeconds = 10;", PURE)
         for name in ("bool SayItAction::Execute(", "bool SayItAction::isUseful("):
-            body = function(SAY_CPP, name)
-            self.assertNotIn("MaySay", body)
-            self.assertNotIn("last said", body)
+            self.assertNotIn("last said", function(SAY_CPP, name))
+
+    def test_a_dead_bot_stays_silent(self):
+        # Review of 9922cba08: the core's own /say refuses a dead sender; Player::Say does not.
+        self.assertIn("!bot->IsAlive()", function(SAY_CPP, "bool SayItAction::Execute("))
+        self.assertIn("bot->IsAlive()", function(SAY_CPP, "bool SayItAction::isUseful("))
 
     def test_catalog_line(self):
         self.assertIn('inline constexpr char const* kSayItLine = "tb_say_it";', PURE)

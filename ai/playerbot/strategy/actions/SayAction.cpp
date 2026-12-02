@@ -29,17 +29,32 @@ bool SayAction::isUseful()
     return TortoiseBots::botsay::pure::MaySay(AI_VALUE(time_t, "last said"), time(nullptr));
 }
 
+namespace
+{
+// The command's own stamp ("manual time" under its own name), never the say rows' "last said".
+char const* const kSayItStamp = "say it said";
+}
+
 bool SayItAction::Execute(Event& /*event*/)
 {
-    if (!tbhost::botsay::Enabled())
+    // Re-checked here too: `do say it` runs the action directly, past isUseful.
+    if (!tbhost::botsay::Enabled() || !bot->IsAlive())
+        return false;
+    ai::Value<time_t>* stamp = context->GetValue<time_t>("manual time", kSayItStamp);
+    time_t const now = time(nullptr);
+    if (!TortoiseBots::botsay::pure::MaySay(stamp->Get() ? stamp->Get() : -1, now,
+            TortoiseBots::botsay::pure::kSayItCooldownSeconds))
         return false;
     std::string const text = tbhost::botsay::SayItLine();
-    return !text.empty() && ai->Say(text);
+    if (text.empty() || !ai->Say(text))
+        return false;
+    stamp->Set(now);
+    return true;
 }
 
 bool SayItAction::isUseful()
 {
-    return tbhost::botsay::Enabled();
+    return tbhost::botsay::Enabled() && bot->IsAlive();
 }
 
 bool SpeakAction::Execute(Event& event)
