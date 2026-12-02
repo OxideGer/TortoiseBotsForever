@@ -151,9 +151,10 @@ These are the party orders both the `.tb order` console command and the addon's 
 | Free bots seek world PvP | Yes | `AiPlayerbot.WorldPvpSeek = 2`, `AiPlayerbot.WorldPvpSeekBotPercent = 25` | [PvP](../world/queues.md) |
 | Free bots chase rare spawns | Yes | `AiPlayerbot.HuntRares = 1` | [Living world](../world/living-world.md) |
 | Free bots pick a destination and travel there by foot, flight path, boat, zeppelin, tram or lift, a known class teleport, a hearthstone trip home or a spellcaster portal | Always | — (`AiPlayerbot.GenerateTravelNodes = 1` builds and saves the graph) | [Travel](../world/living-world.md) |
-| Travel for quests, grind spots, towns, vendors and repairs, and leaving an outgrown zone | Yes | — | [Living world](../world/living-world.md) |
-| Free bots travel to a class trainer that teaches them a spell they can learn and pay for | Yes | — | [Living world](../world/living-world.md) |
-| Travel to the auction house, mail or bosses as a destination | No | — | [Not on ForeverCore yet](#not-on-forevercore-yet) |
+| Travel for quests, grind spots, towns, vendors, repairs, auction houses, mailboxes, bosses and leaving an outgrown zone | Yes | `TortoiseBots.World.Auction = 1` gates auction-house trips | [Living world](../world/living-world.md) |
+| Free bots travel to the class, mount, trade or pet trainer that teaches them a rank they can learn and pay for | Yes | — | [Living world](../world/living-world.md) |
+| Free bots travel to a guild meeting announced in the guild message of the day | Yes | — | [Living world](../world/living-world.md) |
+| Free bots travel to their own race's mount vendor when they want a mount | Yes | — (arises with `AiPlayerbot.LevelUpMounts = 0`) | [Living world](../world/living-world.md) |
 | Autonomous alt-bots (your alt keeps playing after it leaves your group) | No | `AiPlayerbot.AltBots = 0`; `TortoiseBots.AltBots.LevelZone = 1` starts it in a zone that fits its level | [Settings](../server/settings/party.md#alt-bots) |
 | Camp spots and Traveler's Tents | No | — | [Not on ForeverCore yet](#not-on-forevercore-yet) |
 
@@ -227,7 +228,6 @@ These are part of the Turtle WoW build that this page used to describe, or of ol
 - **Raid hiring.** `.bot hire raid` and whole-composition hires are not built; ordinary companion hiring, the gear-tier contracts and the capital recruiters' world buffs are.
 - **Boss and raid tactics.** No per-boss interrupt, positioning or add rules, and the boss-tactic tables are not loaded. The universal reactions (bomb runout, dragon flank, raid spread, Four Horsemen rotation, hazard step-out) work behind `AiPlayerbot.RaidReactions`, which is off by default.
 - **Turtle custom raids and dungeons.**
-- **Travel destinations outside the reduced set.** Bots travel for quests, grind spots, towns, vendors, repairs, a class trainer and leaving an outgrown zone, and to a herb or ore node when `TortoiseBots.World.Professions = 1`; an auction house, mailbox or boss is not a travel destination.
 - **Camp spots.**
 - **Adopting old bot accounts.** The Forever pool creates and resets its own characters; it does not take over accounts or characters it did not make. Level 60s do roll level-1 lineage alts (see [Population settings](../server/settings/world-population.md)).
 - **`Enemy player` battleground roles.** WSG, AB and (opt-in) AV can be filled; only AV has objective tactics ([`TortoiseBots.Bg.Av.Tactics`](../server/settings/queues.md#tortoisebotsbgavtactics)), WSG and AB have no objective roles yet.
