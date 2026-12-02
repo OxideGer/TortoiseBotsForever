@@ -60,6 +60,7 @@
 #include "runtime/GuildOrderAuctionPolicy.h"
 #include "runtime/GuildOrderBankPolicy.h"
 #include "runtime/GuildOrderBringPolicy.h"
+#include "runtime/GuildOrderCancelDepositPolicy.h"
 #include "runtime/GuildOrderContract.h"
 #include "runtime/GuildOrderDeliveryPolicy.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
@@ -69,6 +70,7 @@
 #include "runtime/GuildOrderSourcesPolicy.h"
 #include "runtime/GuildOrderStore.h"
 #include "runtime/GuildOrderStoreColumns.h"
+#include "runtime/GuildOrderSubOrderQueue.h"
 #include "runtime/GuildOrderWorkPolicy.h"
 
 #include <algorithm>
@@ -81,6 +83,7 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 // The engine's room-making pass (ai/playerbot/strategy/actions/LootRollAction.cpp).
 // Declared here, not included: that header pulls the bot-brain tree and the cmangos
@@ -190,6 +193,8 @@ struct StoreState
     // Farm-leg travel targets the navmesh could not reach, per bot and zone:
     // key (botGuidLow << 32) | zoneId. Memory only (a restart forgets them).
     std::unordered_map<uint64_t, std::vector<FarmZoneTargetFailure>> farmZoneFailures;
+    SubOrderQueue subOrders;
+    uint32_t nextSubOrderScanMs = 0;
 };
 
 StoreState& State()
@@ -602,8 +607,16 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
         bool isCraft = false;
         bool isFish = false;
     };
+    struct MissingReagent
+    {
+        uint32_t itemId = 0;
+        uint32_t count = 0;
+    };
     std::unordered_map<uint32_t, PendingStep> _pending;
     std::unordered_map<uint32_t, uint32_t> _pendingAhMail;
+    // The reagent the craft leg just found no source for: the order tick asks
+    // this after a "missing-reagents" result and queues a sub-order for it.
+    std::unordered_map<uint32_t, MissingReagent> _missingReagent;
 
     static bool HasMailWithItem(Player* bot, uint32_t itemId, bool deliverableOnly = false)
     {
@@ -740,10 +753,50 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
     }
 
 public:
+    struct FarmAbility
+    {
+        bool canFarm = false;
+        bool gathers = false;
+    };
+
+    // What the farm leg could use for the item right now: a takeable mail
+    // delivery, a node in sight or a fishing spot. `gathers` names the wild
+    // source proper, so a maker that only gathers rates as a gatherer.
+    static FarmAbility FarmAbilityFor(Player* bot, uint32_t itemId)
+    {
+        FarmAbility out;
+        if (!bot || !itemId)
+            return out;
+        out.gathers = tbhost::prof::HasGatherableNodeInSight(bot, 150.0f, itemId) ||
+            tbhost::fishing::CanFishOrder(bot, itemId) ||
+            tbhost::guild_order_farm::HasFarmPlan(bot, itemId);
+        // Mail counts only once it can be taken and a mailbox can be reached;
+        // otherwise the order would wait on a fetch it cannot make instead of
+        // ending its verdict.
+        out.canFarm = out.gathers ||
+            guild_order_supply::FarmDefersToMail(HasDeliverableMailWithItem(bot, itemId),
+                tbhost::town::FindNearestMailbox(bot) || tbhost::town::FindNearestMailbox(bot, kW2MaxVisitDistYd));
+        return out;
+    }
+
     void ClearPending(uint32_t botGuidLow)
     {
         _pending.erase(botGuidLow);
         _pendingAhMail.erase(botGuidLow);
+        _missingReagent.erase(botGuidLow);
+    }
+
+    // The craft leg's last "missing-reagents" item, consumed by the order
+    // tick; a later tick without a request does not see a stale one.
+    bool TakeMissingReagent(uint32_t botGuidLow, uint32_t& itemId, uint32_t& count)
+    {
+        auto const it = _missingReagent.find(botGuidLow);
+        if (it == _missingReagent.end())
+            return false;
+        itemId = it->second.itemId;
+        count = it->second.count;
+        _missingReagent.erase(it);
+        return itemId != 0 && count != 0;
     }
 
     bool CanGather(uint32_t botGuidLow, uint32_t itemId) const override
@@ -771,6 +824,7 @@ public:
             outReason = "not-in-world";
             return false;
         }
+        _missingReagent.erase(botGuidLow);
 
         if (tbhost::prof::HasActiveErrand(bot))
         {
@@ -823,6 +877,7 @@ public:
                     bankLane = !TortoiseBots::GuildOrders::BankLaneBlocked(
                         order->needBankDenied, nowMs, order->bankEmptyMs);
                 }
+                std::vector<uint32_t> const activeSubOrders = UnfinishedSubOrderItems(botGuidLow);
                 std::vector<tbhost::craft_order::ReagentRequirement> reqs;
                 tbhost::craft_order::CraftAhBudget const ahBudget =
                     tbhost::craft_order::ResolveCraftAhBudget(hasGoldCap, remainingCopper);
@@ -861,6 +916,8 @@ public:
                         }
                         r.canBank = bankLane && order &&
                             tbhost::guild::BankItemCount(order->guildId, rId) > 0;
+                        r.blocked = (order && NeedListHas(order->needItems, rId)) ||
+                            std::find(activeSubOrders.begin(), activeSubOrders.end(), rId) != activeSubOrders.end();
                     }
                     reqs.push_back(r);
                 }
@@ -878,11 +935,22 @@ public:
                         return false;
                     if (banked)
                     {
+                        // A direct sub-order delivered this reagent to the
+                        // bank: the row stops covering the item now that it
+                        // reached the parent's bags.
+                        SubOrderDelivered(botGuidLow, rdec.reagentItemId);
                         ReleaseAuctionGold(botGuidLow);
                         return true;
                     }
+                    // The bank look failed (no banker, a refused tab or a
+                    // stale empty count): the bank lane is off for this pass,
+                    // and this component steps aside so the ladder can work
+                    // the others. A later tick retries the bank.
                     for (tbhost::craft_order::ReagentRequirement& r : reqs)
                         r.canBank = false;
+                    for (tbhost::craft_order::ReagentRequirement& r : reqs)
+                        if (r.itemId == rdec.reagentItemId)
+                            r.blocked = true;
                     rdec = tbhost::craft_order::DecideCraftReagentStep(reqs);
                 }
 
@@ -967,9 +1035,11 @@ public:
                     ReleaseAuctionGold(botGuidLow);
                     // A ticked reagent nothing local could supply is the
                     // giver's remainder: it joins the need list so the player
-                    // sees the count, instead of the order spinning on it.
+                    // sees the count, instead of delegating or spinning on it.
                     if (order && BringTickedBlocksLeg(order->bringItems, rdec.reagentItemId))
                         AddNeedItem(botGuidLow, rdec.reagentItemId, rdec.missingCount);
+                    else
+                        _missingReagent[botGuidLow] = { rdec.reagentItemId, rdec.missingCount };
                     outReason = "missing-reagents";
                     return false;
                 }
@@ -994,20 +1064,7 @@ public:
     bool CanFarm(uint32_t botGuidLow, uint32_t itemId) const override
     {
         Player* bot = FindOnlineBot(botGuidLow);
-        if (!bot)
-            return false;
-        // Mail counts only once it can be taken and a mailbox can be reached;
-        // otherwise the order would wait on a fetch it cannot make instead of
-        // ending its verdict.
-        if (guild_order_supply::FarmDefersToMail(HasDeliverableMailWithItem(bot, itemId),
-                tbhost::town::FindNearestMailbox(bot) || tbhost::town::FindNearestMailbox(bot, kW2MaxVisitDistYd)))
-            return true;
-        if (tbhost::prof::HasGatherableNodeInSight(bot, 150.0f, itemId) ||
-            tbhost::fishing::CanFishOrder(bot, itemId))
-            return true;
-        // A node that does not grow here: the farm leg walks to the nearest
-        // planned zone on the bot's continent instead of ending no-source.
-        return tbhost::guild_order_farm::HasFarmPlan(bot, itemId);
+        return bot && FarmAbilityFor(bot, itemId).canFarm;
     }
 
     bool StepFarm(uint32_t botGuidLow, uint32_t itemId, std::string& outReason) override
@@ -1994,8 +2051,15 @@ public:
         if (!deliveryItem)
             return false;
 
+        // A sub-order's giver is the parent bot. When the bank lane is off a
+        // delivered reagent could never be taken back out, so the child mails
+        // it to the parent instead of parking the branch in a bank it cannot
+        // withdraw from.
+        bool const recipientIsBot = recipientGuidLow != 0 &&
+            TortoiseBots::BotMgr::Instance().IsBot(ObjectGuid::Create<HighGuid::Player>(recipientGuidLow));
+        bool const mailOnly = recipientIsBot && !sPlayerbotAIConfig.guildOrderBankWithdraw;
         bool bankRefused = false;
-        if (guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId)
+        if (!mailOnly && guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId)
         if (GameObject* banker = FindNearestGameObjectByType(bot, GAMEOBJECT_TYPE_GUILD_BANK, kW2MaxVisitDistYd))
         {
             // Walk to the vault only when no mailbox can take the delivery where the bot stands: a guild without bank tabs (or a
@@ -2082,6 +2146,32 @@ IDeliveryProvider* g_delivery = &g_hostDelivery;
 uint32_t BotBagItemCount(Player* bot, uint32_t itemId)
 {
     return BagItemCount(bot, itemId);
+}
+
+bool TakeMissingReagentRequest(uint32_t botGuidLow, uint32_t& itemId, uint32_t& count)
+{
+    return g_hostGatherCraft.TakeMissingReagent(botGuidLow, itemId, count);
+}
+
+bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& canFarm, bool& gathers)
+{
+    canMake = false;
+    canFarm = false;
+    gathers = false;
+    if (!bot || !bot->IsInWorld() || !itemId)
+        return false;
+    // The recipe, not a cast that could start: the child's own craft leg
+    // sources its missing reagents, exactly like the parent's.
+    canMake = tbhost::prof::FindCraftRecipeForItem(bot, itemId) != 0;
+    // The farm probe walks the grid and the mailbox list: a maker without a
+    // gathering skill can never outrank its own recipe, so it skips the probe.
+    if (canMake && !bot->HasSkill(SKILL_SKINNING) && !bot->HasSkill(SKILL_HERBALISM) &&
+        !bot->HasSkill(SKILL_MINING) && !bot->HasSkill(SKILL_FISHING))
+        return true;
+    HostGatherCraftProvider::FarmAbility const farm = HostGatherCraftProvider::FarmAbilityFor(bot, itemId);
+    canFarm = farm.canFarm;
+    gathers = farm.gathers;
+    return canMake || canFarm;
 }
 
 namespace
@@ -2207,6 +2297,8 @@ void LoadOrders()
     s.orders.clear();
     s.refunds.clear();
     s.pendingAuctionGold.clear();
+    s.subOrders.ClearAll();
+    s.nextSubOrderScanMs = 0;
     TortoiseBots::h3::guild_read::ForgetAllOrderHistory();
     s.loaded = true;
     s.available = false;
@@ -2282,11 +2374,56 @@ std::vector<OrderRecord> ListOrdersForGuild(uint32_t guildId)
     StoreState& s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
     std::vector<OrderRecord> out;
+    std::unordered_map<uint32_t, OrderRecord const*> byBot;
     for (auto const& [_, rec] : s.orders)
     {
         if (rec.guildId == guildId && !rec.cancelled)
+        {
             out.push_back(rec);
+            byBot.emplace(rec.botGuidLow, &rec);
+        }
     }
+
+    // A branch reads top first, then each child under its parent, so the
+    // status and addon views can indent a sub-order by its depth without
+    // sorting again. A row whose parent is not in the list (another guild,
+    // removed) counts as a top-level row.
+    auto rootAndDepth = [&byBot](uint32_t botGuidLow, uint32_t& root, uint32_t& depth)
+    {
+        root = botGuidLow;
+        depth = 0;
+        uint32_t current = botGuidLow;
+        for (uint32_t guard = 0; guard < 64 && current; ++guard)
+        {
+            auto const found = byBot.find(current);
+            if (found == byBot.end())
+                break;
+            ++depth;
+            root = current;
+            current = found->second->parentBotGuidLow;
+        }
+    };
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> order;
+    order.reserve(out.size());
+    for (OrderRecord const& rec : out)
+    {
+        uint32_t root = rec.botGuidLow;
+        uint32_t depth = 1;
+        rootAndDepth(rec.botGuidLow, root, depth);
+        order.emplace(rec.botGuidLow, std::make_pair(root, depth));
+    }
+    std::stable_sort(out.begin(), out.end(), [&order](OrderRecord const& left, OrderRecord const& right)
+    {
+        auto const l = order.find(left.botGuidLow);
+        auto const r = order.find(right.botGuidLow);
+        if (l == order.end() || r == order.end())
+            return left.botGuidLow < right.botGuidLow;
+        if (l->second.first != r->second.first)
+            return l->second.first < r->second.first;
+        if (l->second.second != r->second.second)
+            return l->second.second < r->second.second;
+        return left.botGuidLow < right.botGuidLow;
+    });
     return out;
 }
 
@@ -2588,6 +2725,10 @@ bool GiveOrderImpl(OrderRecord record)
     if (!record.createdAt)
         record.createdAt = now;
     record.updatedAt = now;
+    // A replaced order no longer needs the components the old one asked for:
+    // dropping its outgoing requests also keeps a stale child off the roster.
+    if (replacing)
+        s.subOrders.Clear(record.botGuidLow);
     // Unspent guild gold outlives the order: the row parks as a refund stub
     // instead of disappearing, and the refund pass pays it from any banker
     // visit, then deletes the stub. A stocked row is not over: it keeps
@@ -2649,6 +2790,7 @@ bool DeleteOrderRow(uint32_t botGuidLow)
 
     s.orders.erase(botGuidLow);
     s.pendingAuctionGold.erase(botGuidLow);
+    s.subOrders.Clear(botGuidLow);
     TortoiseBots::h3::guild_read::ForgetOrderHistory(botGuidLow);
     return true;
 }
@@ -2893,31 +3035,66 @@ bool GiverMayDrawGuildGold(uint32_t guildId, uint32_t giverGuidLow)
         ObjectGuid::Create<HighGuid::Player>(giverGuidLow), GR_RIGHT_WITHDRAW_GOLD);
 }
 
-bool CancelOrder(uint32_t botGuidLow)
+namespace
 {
-    if (!botGuidLow)
-        return false;
-    ForgetBankerLeg(botGuidLow);
+// The rows below `botGuidLow` (itself first), cancelled refund stubs included so
+// a live grandchild under one is still reached by a branch cancel. Caller holds
+// the store lock.
+std::vector<OrderRecord> BranchRowsLocked(StoreState& s, uint32_t botGuidLow)
+{
+    std::vector<OrderRecord> out;
+    auto const root = s.orders.find(botGuidLow);
+    if (root == s.orders.end())
+        return out;
+    out.push_back(root->second);
+    for (size_t i = 0; i < out.size(); ++i)
+        for (auto const& [guid, row] : s.orders)
+            if (row.parentBotGuidLow == out[i].botGuidLow)
+                out.push_back(row);
+    return out;
+}
 
-    std::optional<OrderRecord> heldGoldRow;
+// A cancelled child that already carries its quota detaches into a final
+// top-level delivery: the branch stops, the stock still reaches the bank (or
+// the giver by mail), and the normal delivery path owns the row from here.
+void DetachForFinalDelivery(OrderRecord& row)
+{
+    uint32_t const rootGiver = row.rootGiverGuidLow ? row.rootGiverGuidLow : row.giverGuidLow;
+    row.parentBotGuidLow = 0;
+    row.rootGiverGuidLow = rootGiver;
+    row.giverGuidLow = rootGiver;
+    row.cancelled = false;
+    row.state = OrderState::Delivering;
+    row.reason = OrderReason::None;
+    row.supplyStep = SupplyStep::Deliver;
+    row.supplyReturnStep = SupplyStep::None;
+    row.supplyItemId = row.itemId;
+    row.supplyCount = 0;
+    row.supplyGoldCount = 0;
+    row.needItems.clear();
+    row.needWhispered = false;
+    row.needBankDenied = false;
+    row.handedOver = false;
+}
+
+// One cancelled row: unspent guild gold stays a refund stub, a carrying
+// delivery detaches, and anything else is removed. Returns false only when the
+// row write failed.
+bool CancelBranchRow(OrderRecord const& row, std::string& outAction)
+{
+    // A cancelled row is a refund stub the pass is done with: there is no
+    // delivery or branch left to keep.
+    if (row.cancelled)
     {
-        StoreState& s = State();
-        std::lock_guard<std::mutex> lock(s.mutex);
-        if (!EnsureSchema(s))
-            return false;
-        auto const it = s.orders.find(botGuidLow);
-        if (it == s.orders.end())
-            return false;
-        if (it->second.guildGoldHeld > 0)
-            heldGoldRow = it->second;
+        outAction = "removed";
+        return DeleteOrderRow(row.botGuidLow);
     }
-
     // Unspent guild gold outlives the order: cancelling parks the row as a
     // refund stub the refund pass pays at the next banker visit, instead of
     // dropping a debt the guild is still owed.
-    if (heldGoldRow)
+    if (row.guildGoldHeld > 0)
     {
-        OrderRecord stub = *heldGoldRow;
+        OrderRecord stub = row;
         stub.cancelled = true;
         stub.state = OrderState::Working;
         stub.reason = OrderReason::None;
@@ -2930,9 +3107,81 @@ bool CancelOrder(uint32_t botGuidLow)
         stub.needWhispered = false;
         stub.needBankDenied = false;
         stub.reportedHave = 0;
+        outAction = "refund-stub";
         return GiveOrder(stub);
     }
-    return DeleteOrderRow(botGuidLow);
+
+    Player* bot = FindOnlineBot(row.botGuidLow);
+    uint32_t const bagCount = bot ? BagItemCount(bot, row.itemId) : 0;
+    if (CancelledChildDeposits(row.state, row.reason, row.delivered, bagCount, 0, row.amount))
+    {
+        OrderRecord live = row;
+        DetachForFinalDelivery(live);
+        outAction = "delivering";
+        if (!GiveOrder(live))
+            return false;
+        // The row now delivers on its own; a handler that clears the work
+        // flag after a cancel must not strand it (TickBotOrder also picks a
+        // detached delivery up without the flag).
+        SetOrderWorking(row.botGuidLow, true);
+        return true;
+    }
+    outAction = "removed";
+    return DeleteOrderRow(row.botGuidLow);
+}
+} // namespace
+
+bool CancelOrder(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return false;
+    ForgetBankerLeg(botGuidLow);
+
+    std::optional<OrderRecord> target;
+    std::vector<OrderRecord> branch;
+    {
+        StoreState& s = State();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!EnsureSchema(s))
+            return false;
+        auto const it = s.orders.find(botGuidLow);
+        if (it == s.orders.end())
+            return false;
+        target = it->second;
+        branch = BranchRowsLocked(s, botGuidLow);
+        for (OrderRecord const& row : branch)
+            s.subOrders.Clear(row.botGuidLow);
+    }
+
+    // Cancelling a parent cancels its whole branch first: the children stop,
+    // and a child already carrying its quota detaches so its delivery still
+    // lands. Only the row the caller named can fail the branch.
+    std::string action;
+    for (size_t i = 1; i < branch.size(); ++i)
+    {
+        if (!CancelBranchRow(branch[i], action))
+            TC_LOG_WARN("tortoisebots", "[W9] branch cancel could not write bot={} action={}",
+                branch[i].botGuidLow, action);
+        else
+            TC_LOG_INFO("tortoisebots", "[W9] branch cancel bot={} parent={} item={} action={}",
+                branch[i].botGuidLow, branch[i].parentBotGuidLow, branch[i].itemId, action);
+    }
+
+    if (!CancelBranchRow(*target, action))
+        return false;
+
+    // A cancelled child leaves its item on the parent's need list; a parent
+    // cancelled with the branch has no parent to tell.
+    if (target->parentBotGuidLow)
+    {
+        uint32_t const missing = target->amount > target->delivered ? target->amount - target->delivered : target->amount;
+        NoteSubOrderFailed(target->parentBotGuidLow, target->itemId, missing);
+    }
+    // A branch row that was cancelled by its parent and is now live again
+    // (detached) must not be taken for a removed target above.
+    if (action != "delivering")
+        SetOrderWorking(botGuidLow, false);
+    return true;
 }
 
 void ReserveGuildGoldForPurchase(uint32_t botGuidLow)
@@ -3371,6 +3620,9 @@ void SetOrderWorking(uint32_t botGuidLow, bool working)
             if (s.workingBots.erase(botGuidLow))
                 s.workingCount.fetch_sub(1, std::memory_order_relaxed);
             s.pendingAuctionGold.erase(botGuidLow);
+            // A bot that stopped working places no more children: its pending
+            // requests would otherwise wake up against an order nobody runs.
+            s.subOrders.Clear(botGuidLow);
         }
     }
     // An order that starts, stops or is replaced must not keep the previous
@@ -3502,6 +3754,468 @@ bool IsOrderWorking(uint32_t botGuidLow)
     StoreState& s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
     return s.workingBots.count(botGuidLow) > 0;
+}
+
+namespace
+{
+// Depth of a branch: the top-level order counts 1, each parent link one more.
+size_t BranchDepthLocked(StoreState& s, uint32_t botGuidLow)
+{
+    size_t depth = 0;
+    uint32_t current = botGuidLow;
+    for (uint32_t guard = 0; guard < 64 && current; ++guard)
+    {
+        auto const it = s.orders.find(current);
+        if (it == s.orders.end())
+            break;
+        ++depth;
+        current = it->second.parentBotGuidLow;
+    }
+    return depth;
+}
+
+std::vector<uint32_t> BranchBotsLocked(StoreState& s, uint32_t botGuidLow)
+{
+    std::vector<uint32_t> out;
+    if (s.orders.find(botGuidLow) == s.orders.end())
+        return out;
+    out.push_back(botGuidLow);
+    for (size_t i = 0; i < out.size(); ++i)
+        for (auto const& [guid, row] : s.orders)
+            if (row.parentBotGuidLow == out[i])
+                out.push_back(guid);
+    return out;
+}
+
+uint32_t SubOrderMaxDepth()
+{
+    uint32_t maxDepth = sPlayerbotAIConfig.guildOrderSubOrderDepth;
+    if (maxDepth < 1 || maxDepth > 16)
+        maxDepth = kSubOrderDefaultDepth;
+    return maxDepth;
+}
+
+// Only a running row or a stocked keep watch makes a candidate busy; a
+// finished row or a parked refund stub may be replaced.
+bool SubOrderRowBusy(OrderRecord const* row)
+{
+    return row && !row->cancelled && (!IsFinished(row->state) || row->state == OrderState::Stocked);
+}
+} // namespace
+
+bool RequestSupply(uint32_t parentBotGuidLow, uint32_t itemId, uint32_t count)
+{
+    if (!sPlayerbotAIConfig.guildOrderSubOrders || !parentBotGuidLow || !itemId || !count)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const parent = s.orders.find(parentBotGuidLow);
+    if (parent == s.orders.end() || parent->second.cancelled || IsFinished(parent->second.state))
+        return false;
+    // A personal craft order has no guild roster to ask.
+    if (!parent->second.guildId)
+        return false;
+    // The depth limit and the branch loop guard are the placer's call: an
+    // over-deep or repeating request still queues so the failure lands on
+    // this parent's need list instead of silently stalling it.
+    // Only a direct child can feed this parent: a deeper delivery goes to its
+    // own parent, so it must not make this request look covered.
+    for (auto const& [childGuid, row] : s.orders)
+    {
+        if (row.parentBotGuidLow != parentBotGuidLow || row.cancelled || row.itemId != itemId)
+            continue;
+        if (!IsFinished(row.state))
+            return true;
+    }
+    return s.subOrders.Queue(parentBotGuidLow, itemId, count, uint32_t(GameTime::GetGameTimeMS()));
+}
+
+bool SubOrderDelivered(uint32_t parentBotGuidLow, uint32_t itemId)
+{
+    if (!parentBotGuidLow || !itemId)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    bool any = false;
+    for (auto& [_, row] : s.orders)
+    {
+        if (row.parentBotGuidLow != parentBotGuidLow || row.itemId != itemId || row.cancelled || row.handedOver)
+            continue;
+        if (row.state == OrderState::Done || row.state == OrderState::Stocked)
+        {
+            row.handedOver = true;
+            any = true;
+        }
+    }
+    return any;
+}
+
+void NoteSubOrderFailed(uint32_t parentBotGuidLow, uint32_t itemId, uint32_t count)
+{
+    if (!parentBotGuidLow || !itemId || !count)
+        return;
+    OrderRecord row;
+    {
+        StoreState& s = State();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        auto const it = s.orders.find(parentBotGuidLow);
+        if (it == s.orders.end() || it->second.cancelled || IsFinished(it->second.state))
+            return;
+        // A parent already handing its finished stock over no longer needs a
+        // component, and a late child failure must not put one on its list.
+        if (it->second.state == OrderState::Delivering)
+            return;
+        row = it->second;
+    }
+    // The failed supplier leaves its item on the parent's need list. #610 owns
+    // the whisper and park rules; this only keeps the list current and lets a
+    // craft parent plan its other components instead of retrying the dead one.
+    MergeNeedItem(row.needItems, itemId, count);
+    row.needWhispered = !NeedListNeedsWhisper(row.lastNeedWhisper, row.needItems);
+    if (row.type == OrderType::Craft)
+    {
+        if (row.state == OrderState::Working && !KeepLegOnNeedClear(row.supplyItemId, row.needItems))
+        {
+            row.reason = ResetDeadEndReasonOnWorking(row.reason);
+            row.supplyStep = SupplyStep::None;
+            row.supplyReturnStep = SupplyStep::None;
+            row.supplyItemId = 0;
+            row.supplyCount = 0;
+            row.supplyGoldCount = 0;
+        }
+    }
+    else
+    {
+        row.state = OrderState::Waiting;
+        row.reason = OrderReason::NeedItems;
+        row.supplyStep = SupplyStep::Need;
+        row.supplyReturnStep = SupplyStep::None;
+        row.supplyGoldCount = 0;
+    }
+    GiveOrder(row);
+}
+
+std::vector<uint32_t> BranchBots(uint32_t botGuidLow)
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return BranchBotsLocked(s, botGuidLow);
+}
+
+uint32_t OrderDepth(uint32_t botGuidLow)
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return uint32_t(BranchDepthLocked(s, botGuidLow));
+}
+
+std::vector<uint32_t> CoveredSubOrderItems(uint32_t botGuidLow)
+{
+    std::vector<uint32_t> out;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    for (auto const& [_, row] : s.orders)
+    {
+        if (row.parentBotGuidLow != botGuidLow || row.cancelled || !row.itemId)
+            continue;
+        if (!IsFinished(row.state))
+        {
+            out.push_back(row.itemId);
+            continue;
+        }
+        // A delivered row covers the item until the parent fetches it; after
+        // that a later shortage may delegate again instead of bouncing off the
+        // same finished row.
+        if ((row.state == OrderState::Done || row.state == OrderState::Stocked) && !row.handedOver)
+            out.push_back(row.itemId);
+    }
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    for (uint32_t itemId : s.subOrders.FreshItems(botGuidLow, nowMs))
+        out.push_back(itemId);
+    return out;
+}
+
+std::vector<uint32_t> CollectableSubOrderItems(uint32_t botGuidLow)
+{
+    std::vector<uint32_t> out;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    for (auto const& [_, row] : s.orders)
+    {
+        if (row.parentBotGuidLow != botGuidLow || row.cancelled || !row.itemId || row.handedOver)
+            continue;
+        if (row.state == OrderState::Done || row.state == OrderState::Stocked)
+            out.push_back(row.itemId);
+    }
+    return out;
+}
+
+std::vector<uint32_t> UnfinishedSubOrderItems(uint32_t botGuidLow)
+{
+    std::vector<uint32_t> out;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    for (auto const& [_, row] : s.orders)
+    {
+        if (row.parentBotGuidLow != botGuidLow || row.cancelled || !row.itemId)
+            continue;
+        if (!IsFinished(row.state))
+            out.push_back(row.itemId);
+    }
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    for (uint32_t itemId : s.subOrders.FreshItems(botGuidLow, nowMs))
+        out.push_back(itemId);
+    return out;
+}
+
+void TickSubOrderPlacement(uint32_t nowMs)
+{
+    if (!sPlayerbotAIConfig.guildOrderSubOrders)
+        return;
+
+    std::vector<QueuedSubOrder> due;
+    {
+        StoreState& s = State();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.subOrders.Empty())
+            return;
+        // The roster scan is world work shared by every idle bot's pass: one
+        // slice per second, never one scan per bot per pass.
+        if (int32_t(s.nextSubOrderScanMs - nowMs) > 0)
+            return;
+        s.nextSubOrderScanMs = nowMs + kSubOrderSliceRetryMs;
+        due = s.subOrders.TakeDue(nowMs);
+    }
+    if (due.empty())
+        return;
+
+    uint32_t const maxDepth = SubOrderMaxDepth();
+    std::vector<OrderRecord> rows = All();
+    std::unordered_map<uint32_t, OrderRecord const*> byBot;
+    auto refreshRows = [&rows, &byBot]()
+    {
+        byBot.clear();
+        byBot.reserve(rows.size());
+        for (OrderRecord const& row : rows)
+            byBot.emplace(row.botGuidLow, &row);
+    };
+    refreshRows();
+    auto depthOf = [&byBot](uint32_t botGuidLow)
+    {
+        size_t depth = 0;
+        uint32_t current = botGuidLow;
+        for (uint32_t guard = 0; guard < 64 && current; ++guard)
+        {
+            auto const found = byBot.find(current);
+            if (found == byBot.end())
+                break;
+            ++depth;
+            current = found->second->parentBotGuidLow;
+        }
+        return depth;
+    };
+    auto branchItems = [&byBot](uint32_t parentBotGuidLow)
+    {
+        std::vector<uint32_t> items;
+        uint32_t current = parentBotGuidLow;
+        for (uint32_t guard = 0; guard < 64 && current; ++guard)
+        {
+            auto const found = byBot.find(current);
+            if (found == byBot.end())
+                break;
+            items.push_back(found->second->itemId);
+            current = found->second->parentBotGuidLow;
+        }
+        return items;
+    };
+
+    std::unordered_map<uint32_t, std::vector<uint32_t>> rosterByGuild;
+    auto rosterFor = [&rosterByGuild](uint32_t guildId, uint32_t parentBotGuidLow)
+        -> std::vector<uint32_t> const&
+    {
+        auto const cached = rosterByGuild.find(guildId);
+        if (cached != rosterByGuild.end())
+            return cached->second;
+        std::vector<uint32_t> roster;
+        Guild* guild = sGuildMgr->GetGuildById(guildId);
+        if (guild)
+        {
+            for (auto const& entry : guild->GetMembers())
+            {
+                uint32_t const guidLow = entry.first.GetCounter();
+                if (guidLow && guidLow != parentBotGuidLow)
+                    roster.push_back(guidLow);
+            }
+            std::sort(roster.begin(), roster.end());
+        }
+        return rosterByGuild.emplace(guildId, std::move(roster)).first->second;
+    };
+
+    size_t plannerEvals = 0;
+    uint32_t drainedParent = 0;
+    uint32_t drainedItem = 0;
+    for (QueuedSubOrder const& request : due)
+    {
+        auto const parentIt = byBot.find(request.parentBotGuidLow);
+        if (parentIt == byBot.end())
+            continue;
+        OrderRecord const parent = *parentIt->second;
+        if (parent.cancelled || IsFinished(parent.state))
+            continue;
+
+        // Every terminal path reports through the failure entry: the parent
+        // never waits on a request that cannot become a running row.
+        if (!SubOrderDepthAllows(depthOf(parent.botGuidLow), maxDepth))
+        {
+            NoteSubOrderFailed(parent.botGuidLow, request.itemId, request.count);
+            continue;
+        }
+        std::vector<uint32_t> const branch = branchItems(parent.botGuidLow);
+        if (!SubOrderLoopFree(request.itemId, branch.data(), branch.size()))
+        {
+            NoteSubOrderFailed(parent.botGuidLow, request.itemId, request.count);
+            continue;
+        }
+
+        std::vector<uint32_t> const& roster = rosterFor(parent.guildId, parent.botGuidLow);
+        SubOrderScanPlan const plan = PlanSubOrderScan(roster.data(), roster.size(),
+            request.scan.lastMember, request.scan.scanStart);
+        SubOrderScanBest best;
+        if (request.scan.scanStart)
+        {
+            best.guid = request.scan.bestGuid;
+            best.rank = request.scan.bestRank;
+            best.canMake = request.scan.bestCanMake;
+            best.sawBusyUsable = request.scan.sawBusyUsable;
+        }
+
+        size_t const evalsBefore = plannerEvals;
+        size_t looked = 0;
+        for (; looked < plan.remaining; ++looked)
+        {
+            if (plannerEvals >= kSubOrderPlannerEvalsPerTick)
+                break;
+            uint32_t const guidLow = roster[(plan.begin + looked) % roster.size()];
+            Player* bot = FindOnlineBot(guidLow);
+            if (!bot || bot->GetGuildId() != parent.guildId)
+                continue;
+            if (!tbhost::guild_order_access::IsOrderBot(guidLow))
+                continue;
+
+            SubOrderCandidate candidate;
+            candidate.botGuidLow = guidLow;
+            candidate.online = true;
+            auto const existing = byBot.find(guidLow);
+            candidate.hasOrder = existing != byBot.end() && SubOrderRowBusy(existing->second);
+            candidate.keepHolder = candidate.hasOrder && existing->second->state == OrderState::Stocked &&
+                existing->second->keep;
+            ++plannerEvals;
+            if (!SubOrderCandidateUsable(bot, request.itemId, candidate.canMake, candidate.canFarm,
+                    candidate.gathers))
+                continue;
+            candidate.queuedBusy = candidate.hasOrder;
+            NoteSubOrderCandidate(best, candidate);
+        }
+        if (plannerEvals > evalsBefore)
+        {
+            drainedParent = request.parentBotGuidLow;
+            drainedItem = request.itemId;
+        }
+
+        SubOrderScanCursor const cursor = AdvanceSubOrderScan(roster.data(), roster.size(), plan,
+            request.scan.lastMember, looked);
+        SubOrderScanState const scan{ cursor.lastGuid, cursor.startGuid, best.guid, best.rank,
+            best.canMake, best.sawBusyUsable, request.scan.busyScans };
+        if (!cursor.complete)
+        {
+            // The planner budget ran out with roster left: carry the best
+            // candidate and the busy verdict into the next slice instead of
+            // placing a member a later slice would outrank.
+            SubOrderScanState next = scan;
+            {
+                StoreState& s = State();
+                std::lock_guard<std::mutex> lock(s.mutex);
+                s.subOrders.Retry(parent.botGuidLow, request.itemId, request.count,
+                    nowMs + kSubOrderSliceRetryMs, request.queuedAtMs, next);
+            }
+            continue;
+        }
+
+        SubOrderPick const pick = ClassifySubOrderScan(best, request.scan.busyScans + 1);
+        if (pick == SubOrderPick::Queued)
+        {
+            // Only busy members could take it: keep the request and scan again
+            // until the busy-only streak runs out and the item joins the need
+            // list instead of holding the parent forever.
+            SubOrderScanState next;
+            next.busyScans = request.scan.busyScans + 1;
+            StoreState& s = State();
+            std::lock_guard<std::mutex> lock(s.mutex);
+            s.subOrders.Retry(parent.botGuidLow, request.itemId, request.count,
+                nowMs + kSubOrderRetryMs, request.queuedAtMs, next);
+            continue;
+        }
+        if (pick != SubOrderPick::Take)
+        {
+            NoteSubOrderFailed(parent.botGuidLow, request.itemId, request.count);
+            continue;
+        }
+
+        // The scan may have carried this candidate across ticks, and GiveOrder
+        // replaces whatever row the bot holds now: re-run the live checks and
+        // restart the walk when it went stale in between.
+        Player* bestBot = FindOnlineBot(best.guid);
+        auto const bestRow = byBot.find(best.guid);
+        SubOrderRecheck recheck;
+        recheck.found = bestBot != nullptr;
+        recheck.inWorld = bestBot && bestBot->IsInWorld();
+        recheck.sameGuild = bestBot && bestBot->GetGuildId() == parent.guildId;
+        recheck.durable = tbhost::guild_order_access::IsOrderBot(best.guid);
+        recheck.hasOrder = bestRow != byBot.end() && SubOrderRowBusy(bestRow->second);
+        if (!SubOrderRecheckPasses(recheck))
+        {
+            StoreState& s = State();
+            std::lock_guard<std::mutex> lock(s.mutex);
+            s.subOrders.Retry(parent.botGuidLow, request.itemId, request.count,
+                nowMs + kSubOrderSliceRetryMs, request.queuedAtMs, SubOrderScanState{});
+            continue;
+        }
+
+        OrderRecord child;
+        child.botGuidLow = best.guid;
+        child.guildId = parent.guildId;
+        child.giverGuidLow = parent.botGuidLow;
+        child.parentBotGuidLow = parent.botGuidLow;
+        child.rootGiverGuidLow = parent.rootGiverGuidLow ? parent.rootGiverGuidLow : parent.giverGuidLow;
+        child.type = best.canMake ? OrderType::Craft : OrderType::Farm;
+        child.itemId = request.itemId;
+        child.amount = request.count;
+        child.hours = kDefaultOrderHours;
+        child.state = OrderState::Working;
+        child.reason = OrderReason::None;
+        child.goldCap = parent.goldCap;
+        child.hasGoldCap = parent.hasGoldCap;
+        if (!GiveOrder(child))
+        {
+            StoreState& s = State();
+            std::lock_guard<std::mutex> lock(s.mutex);
+            s.subOrders.Retry(parent.botGuidLow, request.itemId, request.count,
+                nowMs + kSubOrderRetryMs, request.queuedAtMs, SubOrderScanState{});
+            continue;
+        }
+        SetOrderWorking(child.botGuidLow, true);
+        rows = All();
+        refreshRows();
+        TC_LOG_INFO("tortoisebots", "[W9] sub-order parent={} child={} item={} want={} type={}",
+            parent.botGuidLow, child.botGuidLow, child.itemId, child.amount,
+            GuildOrders::TypeToken(child.type));
+    }
+    if (drainedParent)
+    {
+        StoreState& s = State();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.subOrders.NoteDrained(drainedParent, drainedItem);
+    }
 }
 
 bool IsItemNeededByGuildOrder(uint64_t guildId, uint32_t itemId)
@@ -3686,6 +4400,46 @@ void RearmKeepRound(OrderRecord& record, uint32_t amount, uint32_t nowMs)
     record.workedTotalSec = 0;
     record.workedNoGainSec = 0;
 }
+
+// Queue a sub-order for the reagent the craft leg just failed to source. The
+// ladder already tried the parent's own sources, so the request goes to a
+// guild bot that knows the recipe or can reach the item; a component already
+// delegated (or delivered and waiting in the bank) is left alone.
+bool TryDelegateCraftReagent(uint32_t botGuidLow, OrderRecord& rec)
+{
+    uint32_t itemId = 0;
+    uint32_t count = 0;
+    if (!TakeMissingReagentRequest(botGuidLow, itemId, count))
+        return false;
+    if (NeedListHas(rec.needItems, itemId))
+        return false;
+    std::vector<uint32_t> const covered = CoveredSubOrderItems(botGuidLow);
+    if (std::find(covered.begin(), covered.end(), itemId) != covered.end())
+        return false;
+    if (!RequestSupply(botGuidLow, itemId, count))
+        return false;
+    rec.supplyStep = SupplyStep::Sub;
+    rec.supplyReturnStep = SupplyStep::None;
+    rec.supplyItemId = itemId;
+    rec.supplyCount = count;
+    rec.supplyGoldCount = 0;
+    GiveOrder(rec);
+    TC_LOG_INFO("tortoisebots", "[W9] sub-order request parent={} item={} want={}",
+        botGuidLow, itemId, count);
+    return true;
+}
+
+// A child that ended without handing its stock over (refused, stranded or out
+// of sources) gives its item to the parent's need list instead of failing the
+// parent too.
+void NoteSubOrderEnded(OrderRecord const& rec)
+{
+    if (!rec.parentBotGuidLow || !IsFinished(rec.state) || HandOffSucceeded(rec.state) ||
+        rec.state == OrderState::Stocked)
+        return;
+    uint32_t const missing = rec.amount > rec.delivered ? rec.amount - rec.delivered : rec.amount;
+    NoteSubOrderFailed(rec.parentBotGuidLow, rec.itemId, missing ? missing : rec.amount);
+}
 } // namespace
 
 void TickBotOrder(Player* bot)
@@ -3694,7 +4448,14 @@ void TickBotOrder(Player* bot)
         return;
     uint32_t const botGuidLow = bot->GetGUID().GetCounter();
     if (!IsOrderWorking(botGuidLow))
-        return;
+    {
+        // A detached final delivery (a cancelled sub-order that already holds
+        // its share) keeps running without the work flag, also after a
+        // restart or a login.
+        std::optional<OrderRecord> const row = FindOrder(botGuidLow);
+        if (!row || row->cancelled || row->state != OrderState::Delivering)
+            return;
+    }
 
     uint64_t const nowMs = GameTime::GetGameTimeMS();
     {
@@ -3945,6 +4706,7 @@ void TickBotOrder(Player* bot)
                     }
                     GiveOrder(rec);
                     SetOrderWorking(botGuidLow, false);
+                    NoteSubOrderEnded(rec);
                     TC_LOG_INFO("tortoisebots", "[W9] refuse id={} bot={} item={} have={} want={} reason={}",
                         rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, reason);
                 }
@@ -4046,6 +4808,7 @@ void TickBotOrder(Player* bot)
                     rec.reason = OrderReason::BagsFull;
                     GiveOrder(rec);
                     SetOrderWorking(botGuidLow, false);
+                    NoteSubOrderEnded(rec);
                     TC_LOG_INFO("tortoisebots", "[W9] refuse id={} bot={} item={} have={} want={} reason=bags-full",
                         rec.itemId, bot->GetName(), rec.itemId, inBagsBefore, rec.amount);
                     return;
@@ -4071,6 +4834,8 @@ void TickBotOrder(Player* bot)
                 GiveOrder(rec);
             }
             std::string const res = ok ? reason : (reason.empty() ? "fail" : reason);
+            if (!ok && !farmOrder && res == "missing-reagents" && TryDelegateCraftReagent(botGuidLow, rec))
+                return;
             bool const inProgress = !ok && (res == "casting" || res == "walking" || res == "gathering" ||
                 res == "fishing" || res == "bank-gold");
             bool const logInfo = ok || recordTick(false, inProgress, res);
@@ -4172,6 +4937,7 @@ void TickBotOrder(Player* bot)
                     rec.reason = *fishReason;
                     GiveOrder(rec);
                     SetOrderWorking(botGuidLow, false);
+                    NoteSubOrderEnded(rec);
                     TC_LOG_INFO("tortoisebots", "[W9] refuse id={} bot={} item={} have={} want={} reason={} fishing=1",
                         rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, ReasonToken(*fishReason));
                     return;
@@ -4194,6 +4960,7 @@ void TickBotOrder(Player* bot)
             rec.reason = OrderReason::NoSource;
             GiveOrder(rec);
             SetOrderWorking(botGuidLow, false);
+            NoteSubOrderEnded(rec);
             TC_LOG_INFO("tortoisebots", "[W9] refuse id={} bot={} item={} have={} want={} reason=cannot:%20travel",
                 rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount);
             return;
@@ -4514,6 +5281,7 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
             Rec r("guildorder");
             r.S("op", "list").N("botguid", o.botGuidLow).N("guild", o.guildId).N("item", o.itemId)
                 .N("have", o.delivered).N("want", o.amount)
+                .N("parent", o.parentBotGuidLow).N("depth", tbhost::guild_orders::OrderDepth(o.botGuidLow))
                 .S("type", GuildOrders::TypeToken(o.type)).S("state", GuildOrders::StateToken(o.state))
                 .S("zone", OrderZoneName(o.farmZoneId));
             reply.Line(r);
@@ -4566,6 +5334,8 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         if (ord)
         {
             r.N("item", ord->itemId).N("have", ord->delivered).N("want", ord->amount)
+                .N("parent", ord->parentBotGuidLow)
+                .N("depth", tbhost::guild_orders::OrderDepth(ord->botGuidLow))
                 .S("type", GuildOrders::TypeToken(ord->type))
                 .S("state", GuildOrders::StateToken(ord->state))
                 .S("reason", GuildOrders::ReasonToken(ord->reason))

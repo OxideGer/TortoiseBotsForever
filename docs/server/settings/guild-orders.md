@@ -22,6 +22,8 @@ Guild orders use the guild bank and one shared bot rank. The rank switch lives i
 | [`AiPlayerbot.GuildOrderBankWithdraw`](#aiplayerbotguildorderbankwithdraw) | `1` | Lets a craft order take a missing reagent out of the guild bank. |
 | [`AiPlayerbot.GuildOrderBankGold`](#aiplayerbotguildorderbankgold) | `1` | Lets a capped order spend guild gold on auction purchases before its own gold. |
 | [`AiPlayerbot.GuildOrderPlayerBuy`](#aiplayerbotguildorderplayerbuy) | `0` | Lets a player give a Buy order from the addon. Off, the addon refuses one with `buy-disabled`. |
+| [`AiPlayerbot.GuildOrderSubOrders`](#aiplayerbotguildordersuborders) | `1` | Lets a craft order ask another free guild bot for a reagent it cannot source. |
+| [`AiPlayerbot.GuildOrderSubOrderDepth`](#aiplayerbotguildordersuborderdepth) | `3` | Deepest sub-order chain (the top order counts as 1). |
 
 ## Settings
 
@@ -44,7 +46,7 @@ Whether a craft order may take a missing reagent out of the guild bank.
 
 On, a craft order checks the guild bank for a missing reagent before it crafts, buys or gathers it. The bot must stand near a guild banker (within 300 yards) and walks to one it can see; the withdrawal uses the bot rank's tab rights and its daily withdrawal allowance, so a tab it cannot open or an allowance already spent refuses the withdraw. A refusal keeps the bank off that order for ten minutes and the order works the other sources in the meantime. The bank count is read from the characters database at most once per guild every 30 seconds, never per bot tick.
 
-Off, the guild bank is not read for reagents: a craft order crafts, buys and gathers only. Bank delivery of finished items is not affected, and neither is `AiPlayerbot.GuildOrderBankGold`, which funds auction purchases.
+Off, the guild bank is not read for reagents: a craft order crafts, buys and gathers only. A sub-order's delivery then goes by mail to the parent instead of the bank, because the parent could not take a banked reagent back out. Bank delivery of a top-level order's finished items is not affected, and neither is `AiPlayerbot.GuildOrderBankGold`, which funds auction purchases.
 
 See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items) and [guild bank access](../../play/guild-orders.md#guild-bank-access).
 
@@ -71,14 +73,21 @@ Auction purchases also refuse a listing priced far above the item's reference: t
 
 Without `gold=<copper>` an order has no spending cap; `gold=0` lets an order spend nothing at all. See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items).
 
-## Features not in the Forever build
+### `AiPlayerbot.GuildOrderSubOrders`
+Whether a craft order may ask another guild bot for a reagent it cannot source.
 
-### `AiPlayerbot.GuildOrderPlayerBuy`
-**Not on ForeverCore yet.** Players cannot give Buy orders from the addon: it refuses one with `buy-disabled`, whatever this key says. Only the GM command `.tb guildorder create <bot> <item> <amount> buy` accepts a Buy order. Farm and craft orders still buy missing materials on the auction house themselves.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no
 
-### Sub-orders
+On, a craft order that has no source for a missing reagent queues a child order for a free guild bot that knows the recipe or can reach the item. The child delivers into the guild bank (or mails the parent when no banker can be reached), and the parent keeps working its other components while it waits. The full rules are on [guild orders](../../play/guild-orders.md#sub-orders).
 
-**Not on ForeverCore yet.** A craft order does not ask another guild bot for a missing material; an item it cannot make or farm ends the order. `AiPlayerbot.GuildOrderSubOrders` and `AiPlayerbot.GuildOrderSubOrderDepth` do nothing.
+Off, a missing reagent with no source leaves the order as it does with no sub-orders: the item stays unsupplied and the parent keeps retrying its own sources. Nothing is ever asked of another bot.
+
+### `AiPlayerbot.GuildOrderSubOrderDepth`
+How deep a chain of sub-orders may go.
+
+**Default:** `3` · **Values:** `1`-`16` · **Restart:** no
+
+The top-level order counts as 1, so the default allows the top order plus two levels of children. A request that would pass the limit goes to the parent's need list instead of creating a child. Values outside `1`-`16` fall back to `3`.
 
 ### `AiPlayerbot.GuildOrderAuctionVisits`
 **Not on ForeverCore yet.** The Forever auction leg makes one listing search at the nearest faction auctioneer within 300 yards, then hands off; a reagent's leg is entered at most twice per order round, fixed in the host policy. This key still drives the legacy travel path only, so setting it does not change a Forever order.

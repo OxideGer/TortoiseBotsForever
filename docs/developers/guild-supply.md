@@ -17,7 +17,7 @@ The Forever build runs guild orders in the host, not in the legacy order actions
 ## Store and contract
 
 - `forever/src/host/TbHostGuildOrders.cpp` owns the order store. Rows live in the characters table `tortoise_bots_guild_order` (`forever/sql/characters/2026_11_20_01_tb_guild_orders.sql`). Every characters read is guarded by `information_schema` first, because the core aborts the world on a missing table or column; a missing table disables orders with one log line naming the migration.
-- `runtime/GuildOrderContract.h` is the shared record (`OrderRecord`), the state and reason enums, and the token formatters both the `.tb` verbs and the addon use.
+- `runtime/GuildOrderContract.h` is the shared record (`OrderRecord`), the state and reason enums, and the token formatters both the `.tb` verbs and the addon use. `parentBotGuidLow` and `rootGiverGuidLow` carry a sub-order's parent and the player who gave the top order; the characters table stores both.
 - `LoadOrders` reads the rows once at world start. `GiveOrder` writes a row and feeds the step history (below). `SetOrderWorking` starts and stops the per-bot tick.
 
 ## Per-tick step choice
@@ -42,6 +42,19 @@ A farm order never reaches step 3's craft or auction legs: `IGatherCraftProvider
 Mail with cash on delivery is never an order's supply (`MailOffersOrderItem`): taking a COD attachment charges the bot the sender's price, so the order neither walks to that mail nor takes it. A farm order also ignores mail still in transit: `FarmDefersToMail` needs the attachment to have arrived before the bot walks to a mailbox, so a player package on its one-hour trip does not park the order — it gathers instead.
 
 A full-bags farm order first tries `ai::MakeRoomForGuildOrderLoot` (`ai/playerbot/strategy/actions/LootRollAction.cpp`): it destroys grey items first, cheapest stack first, and never touches green or better, quest items, tools, ammo, reagents, keys, the hearthstone or bags. With nothing to destroy the order ends `cant` with reason `bagsfull`.
+
+## Sub-orders
+
+A craft order's reagent leg records the first reagent it found no source for (`HostGatherCraftProvider`). `TickBotOrder` then asks `RequestSupply`; the store queues one request per (parent, item) in `runtime/GuildOrderSubOrderQueue.h` and returns true when a running child already covers it.
+
+- `TickGuildOrderQueues` calls `TickSubOrderPlacement` on every idle guilded bot's pass. The store gates the world work itself: one roster-scan slice per second, at most `kSubOrderPlannerEvalsPerTick` candidate evaluations, and the drain rotates past the request that used the last slice's budget (`SubOrderDrainOffset`).
+- The roster comes from the loaded `Guild` object (`GetMembers`), sorted by guid, never a database read. A candidate must be an order bot (`guild_order_access::IsOrderBot`: pool or claimed, never a player character or a hire), online in the order's guild, and either know the recipe (`FindCraftRecipeForItem`) or be able to farm the item now (`FarmAbilityFor`: node in sight, fishing spot, or takeable mail). A busy bot is retried at `kSubOrderRetryMs` and stops holding the request after `kSubOrderBusyScanLimit` busy-only scans.
+- `RequestSupply` and placement both enforce the branch rules: depth counts the top order as 1 and may not pass `AiPlayerbot.GuildOrderSubOrderDepth` (default 3), and `SubOrderLoopFree` refuses an item already on the branch. `runtime/GuildOrderSubOrderPolicy.h` holds these pure rules and the scan/ranking state machine; `forever/tools/test_guild_order_sub_order_queue.cpp` covers the queue beside them.
+- A placed child is an ordinary row: `parentBotGuidLow` = the parent, `giverGuidLow` = the parent bot, `rootGiverGuidLow` = the top giver, type craft when the candidate knows the recipe else farm, and the parent's gold cap. It is armed with `SetOrderWorking` and runs through the same `TickBotOrder`. Its delivery reaches the guild bank; the parent's reagent bank leg withdraws it and calls `SubOrderDelivered`, which stops the finished row covering the item. With no banker (or `GuildOrderBankWithdraw` off) the delivery mails to the parent and the craft leg's existing mail collection takes it.
+- Parallel components: the craft leg marks a reagent `blocked` while a direct child is unfinished or a fresh request queues for it (`UnfinishedSubOrderItems`), and the player's need entries are blocked too. `DecideCraftReagentStep` skips blocked components and sources the rest, so one missing component no longer stops the others; when only blocked components remain the leg waits instead of starting a craft whose reagents are absent.
+- `NoteSubOrderFailed` merges the item into the parent's need list (`MergeNeedItem`). A craft parent stays working and drops only the supply leg for that item, so the row is not failed and the ladder re-plans against the visible need entry; a farm or buy parent parks as `waiting/needitems`. `#610` owns the whisper and park refinements on top of this hook.
+- `CancelOrder` walks `BranchBots` first: each unfinished child is removed, a child that already carries its quota detaches (`GuildOrderCancelDepositPolicy.h`) into a top-level `delivering` row and still delivers, and unspent guild gold still parks as a refund stub. Cancelling a child reports the item to its parent's need list.
+- `ReassignOrder` already moves the children with the row; for a sub-order it also recomputes the type from the new bot's recipe, so a craft child does not stay craft on a bot that cannot make it. The list reply sorts a guild's rows top-first by branch and depth, and `.tb guildorder list|status` carry `parent` and `depth`; the TBM `ORDER` line already carries the parent name.
 
 ## Providers
 
@@ -104,7 +117,7 @@ The hours clock is memory-only: it survives neither a restart nor a relog, like 
 
 ## Not in this build
 
-Sub-orders are not compiled here yet; their host files are replaced by the single store, the providers above and the addon refusal paths. The Turtle order engine's own travel values (`guild order`, `has guild travel order`, `guild order farm item`) are not registered on this core: the host farm leg above owns the zone plan and the move.
+The Turtle order engine's own travel values (`guild order`, `has guild travel order`, `guild order farm item`) are not registered on this core: the host farm leg above owns the zone plan and the move. Sub-orders, the need list, keep/restock rounds, the order time limit and the relist ledger are all wired in the single host store above.
 
 The nearby-management errand (`guild manage nearby`) is not registered here either: the legacy action is outside the slice, so no bot promotes, demotes or invites members on its own. The owner's whispered roster words above are the only path, and the management gate refuses those in a mixed guild.
 
