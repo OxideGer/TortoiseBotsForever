@@ -771,7 +771,7 @@ namespace slice
         }
     };
 
-    // the registry of WorldPacketActionContext (20 of its keys)
+    // the registry of WorldPacketActionContext (21 of its keys)
     class SliceWorldPacketActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -792,6 +792,7 @@ namespace slice
             creators["accept quest share"] = [](PlayerbotAI* ai) { return new AcceptQuestShareAction(ai); };
             creators["check mount state"] = [](PlayerbotAI* ai) { return new CheckMountStateAction(ai); };
             creators["ready check"] = [](PlayerbotAI* ai) { return new ReadyCheckAction(ai); };
+            creators["ready reply"] = [](PlayerbotAI* ai) { return new ReadyReplyAction(ai); };
             creators["mimic consumable"] = [](PlayerbotAI* ai) { return new MimicConsumableAction(ai); };
             creators["tell not enough money"] = [](PlayerbotAI* ai) { return new TellMasterAction(ai, "Not enough money"); };
             creators["tell not enough reputation"] = [](PlayerbotAI* ai) { return new TellMasterAction(ai, "Not enough reputation"); };
@@ -800,7 +801,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (212 of its keys)
+    // the registry of TriggerContext (213 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -1010,6 +1011,7 @@ namespace slice
             creators["immune boss victim"] = [](PlayerbotAI* ai) { return new ImmuneBossVictimTrigger(ai); };
             creators["immune boss victim protect"] = [](PlayerbotAI* ai) { return new ImmuneBossVictimProtectTrigger(ai); };
             creators["raid consumable due"] = [](PlayerbotAI* ai) { return new RaidConsumableDueTrigger(ai); };
+            creators["force rebuff pending"] = [](PlayerbotAI* ai) { return new ForceRebuffPendingTrigger(ai); };
             creators["need world buff"] = [](PlayerbotAI* ai) { return new NeedWorldBuffTrigger(ai); };
             creators["out of react range"] = [](PlayerbotAI* ai) { return new OutOfReactRangeTrigger(ai); };
             creators["seldom"] = [](PlayerbotAI* ai) { return new RandomTrigger(ai, "seldom", 300); };
@@ -1470,7 +1472,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 110, kActions = 320, kTriggers = 346, kValues = 287;
+    constexpr unsigned kStrategies = 110, kActions = 321, kTriggers = 347, kValues = 287;
 }
 }
 

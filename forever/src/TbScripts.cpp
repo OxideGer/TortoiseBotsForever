@@ -18,6 +18,7 @@
 #include "host/cmd/TbPlace.h"
 #include "host/cmd/TbCmdFeeds.h"
 #include "host/cmd/TbCmdCombat.h"
+#include "host/raids/TbObservedRaids.h"
 #include "host/cmd/TbCmdTrace.h"
 #include "host/run/TbPlanCommands.h"
 #include "host/run/TbRunCommands.h"
@@ -58,6 +59,7 @@
 #include "host/hire/TbHireProvision.h"
 #include "host/TbHostProfession.h"
 #include "host/TbHostWorldPvp.h"
+#include "host/TbHostCosmetic.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbHostAbandoned.h"
 #include "host/TbHostMimic.h"
@@ -72,6 +74,7 @@
 #include "host/TbLuaBots.h"
 #endif
 #endif
+#include "host/TbLootBoost.h"
 #include "host/gear/TbGearMode.h"
 #include "host/TbCoreHireBrokers.h"
 #include "host/TbSpellChains.h"
@@ -616,6 +619,7 @@ public:
         TortoiseBots::cmd::UpdateFeeds(diff);   // P4: the live position report (TortoiseBots.Commander.PosMs, 100 ms)
         TortoiseBots::cmd::UpdateView(diff);    // the `.bot commander view on|off` TBM:VIEW feed (AiPlayerbot.RemoteCommanderViewMs)
         TortoiseBots::cmd::combat::Update(diff);   // P5: the fight monitor's 1 Hz sample, 250 ms cast poll and COMBAT_FIGHT/EVENTS
+        TortoiseBots::raids::Update(diff);         // the Raids tab's observed-raid fight books (AiPlayerbot.ObservabilityRaids)
         TortoiseBots::RunTraceService::Instance().Update(diff);   // run trace: the frame, the end poll, listener detach
         TortoiseBots::WhyTraceService::Instance().Update(diff);   // why trace: the timeout, a bot gone, strategy lines
         TortoiseBots::DecisionCaptureService::Instance().Update();   // decision capture: reap finished segment writers
@@ -850,6 +854,10 @@ public:
 #endif
             // A free pool bot already at 40/60 enters on the riding and mount grant.
             tbhost::mountshop::SyncMounts(player, "login");
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+            // After the spawn kit: a kit helm or cloak is equipped and drawn.
+            tbhost::cosmetic::ApplyOnLogin(player);
+#endif
         }
         TortoiseBots::cmd::NoteLogin(player);     // P2: a commander back inside the grace, or the last member of a stored binding
         // A GM can open the dashboard that this server runs; the port is the one it actually picked (the next free one
@@ -884,6 +892,19 @@ public:
             return;
         TortoiseBots::engine::NoteBotSelfKill(player);
         TortoiseBots::engine::ApplyBotXpRate(player, amount);
+        // The bot-only green/blue boost: its own personal loot was rolled at death, moments before this hook.
+        if (Creature* creature = victim->ToCreature())
+        {
+            BotMgr& manager = BotMgr::Instance();
+            TortoiseBots::BotIdentityFlags identity;
+            identity.bot = manager.IsBot(player->GetGUID());
+            identity.pool = manager.IsPoolBot(player->GetGUID());
+            identity.owned = manager.IsOwnedBot(player->GetGUID());
+            identity.free = manager.IsFreeBot(player->GetGUID());
+            identity.master = !manager.MasterOf(player->GetGUID()).IsEmpty();
+            TortoiseBots::engine::LootBoostRates const rates = TortoiseBots::engine::BotLootBoostRates();
+            tbhost::loot::ApplyBotLootBonus(player, creature, identity, { rates.uncommon, rates.rare });
+        }
     }
 
     // A level gained any way (XP, `.character level`, `.tb level`) teaches the class-quest spells the new level earns.
