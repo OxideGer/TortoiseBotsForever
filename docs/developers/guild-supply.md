@@ -66,11 +66,23 @@ A full-bags farm order first tries `ai::MakeRoomForGuildOrderLoot` (`ai/playerbo
 
 ## Addon transport
 
-`host/TbAddonOrders.cpp` registers the `order` verb on the TBM addon channel. It reshapes the read handlers (`host/TbHostGuildOrderRead.cpp`) into TBM lines so the two transports cannot drift, and mutates through the same store and permission gates as `.tb guildorder`. It advertises `guild-orders`, `guild-order-steps` and `guild-order-nobuy`.
+`host/TbAddonOrders.cpp` registers the `order` verb on the TBM addon channel. It reshapes the read handlers (`host/TbHostGuildOrderRead.cpp`) into TBM lines so the two transports cannot drift, and mutates through the same store and permission gates as `.tb guildorder`. It advertises `guild-orders` and `guild-order-steps`; `guild-order-nobuy` is appended at handshake time while `AiPlayerbot.GuildOrderPlayerBuy` is off, so the switch is read live.
 
-- Farm and craft orders are accepted. A Buy order is refused with `buy-disabled`; an enchant order is refused as not available on this server.
-- Search, preview, list, access and steps are read-only. Search returns at most 30 rows, usable rows first, then by name match, then name.
+- Farm, craft and Buy orders are accepted; the Buy give, preview and search are refused with `buy-disabled` while that switch is off. An enchant order is accepted through the same `tbhost::guild_orders::HandleEnchantCreate` the GameMaster command runs, with the same record and lifecycle.
+- Search, preview, list, access and steps are read-only. Search returns at most 30 rows, usable rows first, then by name match, then name. Enchant search returns `TBM:ORDER_ENCHANT` rows over `TBM:ORDER_ENCHANTS_BEGIN`/`_END`; the guild-wide search returns `TBM:ORDER_WHO` rows with `kind=enchant`.
+- `order <bot> meet` runs the same `HandleEnchantMeet` decision as `.tb guildorder meet` and answers `TBM:ACTION_ACK` or `TBM:ACTION_ERR` with the refusal code.
 - `.tb guildorder` remains the GM/debug path for the same store.
+
+## Enchant orders
+
+One enchant order is one row of type `Enchant` whose `itemId` is the enchant spell. `HandleEnchantCreate` (GM and addon share it) stores the spell, the optional hours, `gold=` cap and `bring=` list, and the giver; `AiPlayerbot.GuildOrderEnchants` supplies the permanent-enchant catalogue and each spell's reagents. `TickEnchantOrder` (`host/TbHostGuildOrderEnchant.cpp`, called from the bot manager's pass) owns the lifecycle after that:
+
+1. Materials are counted from the bot's bags only. With one cast together the row is `Ready` and the giver is whispered; otherwise it waits `Waiting`/`needitems` with the missing reagents and stops here. There is no bank or auction leg for enchant reagents.
+2. `HandleEnchantMeet` checks the giver's capital, the failed-meeting cooldown, the bot's tie-up state and the missing materials, then records the Meet request in memory.
+3. The bot teleports back to the capital inn, walks to the giver and opens the trade; a giver-opened window works the same. A materials trade takes only the spell's reagents and no gold; once the giver has traded any over, the order's hours clock stops so their materials are never stranded.
+4. The enchant trade requires the giver's item in the not-traded slot, fits it against the spell's own masks (`EnchantFitsItem`) and sets the window spell; the core casts it on accept. The row ends `Done` only when the item carries the ordered enchant.
+
+The hours clock is memory-only: it survives neither a restart nor a relog, like the Meet request. `AiPlayerbot.GuildOrderPlayerBuy` has no effect on enchant orders; they have no extra switch.
 
 ## Step history
 
@@ -78,6 +90,6 @@ A full-bags farm order first tries `ai::MakeRoomForGuildOrderLoot` (`ai/playerbo
 
 ## Not in this build
 
-Sub-orders, the need list, keep/restock rounds, the order time limit, the relist ledger and the farm-zone planner described in the Turtle order engine are not compiled here; their host files are replaced by the single store, the providers above and the addon refusal paths.
+Sub-orders, the need list, keep/restock rounds, the farm and craft order time limit, the relist ledger and the farm-zone planner described in the Turtle order engine are not compiled here; their host files are replaced by the single store, the providers above and the addon refusal paths. An enchant order does carry its own hours limit (the `TickEnchantOrder` gather clock above).
 
 The nearby-management errand (`guild manage nearby`) is not registered here either: the legacy action is outside the slice, so no bot promotes, demotes or invites members on its own. The owner's whispered roster words above are the only path, and the management gate refuses those in a mixed guild.

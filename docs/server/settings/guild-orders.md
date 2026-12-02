@@ -21,6 +21,7 @@ Guild orders use the guild bank and one shared bot rank. The rank switch lives i
 | [`AiPlayerbot.CraftToolsAlways`](#aiplayerbotcrafttoolsalways) | `1` | Keeps the tools crafting recipes need in the bot's bags. |
 | [`AiPlayerbot.GuildOrderBankWithdraw`](#aiplayerbotguildorderbankwithdraw) | `1` | Lets a craft order take a missing reagent out of the guild bank. |
 | [`AiPlayerbot.GuildOrderBankGold`](#aiplayerbotguildorderbankgold) | `0` | Lets a capped order spend guild gold on auction purchases before its own gold. Off by default; turn it on after your own live check. |
+| [`AiPlayerbot.GuildOrderPlayerBuy`](#aiplayerbotguildorderplayerbuy) | `0` | Lets a player give a Buy order from the addon. Off, the addon refuses one with `buy-disabled`. |
 
 ## Settings
 
@@ -47,10 +48,18 @@ Off, the guild bank is not read for reagents: a craft order crafts, buys and gat
 
 See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items) and [guild bank access](../../play/guild-orders.md#guild-bank-access).
 
-## Features not in the Forever build
-
 ### `AiPlayerbot.GuildOrderPlayerBuy`
-**Not on ForeverCore yet.** Players cannot give Buy orders from the addon: it refuses one with `buy-disabled`, whatever this key says. Only the GM command `.tb guildorder create <bot> <item> <amount> buy` accepts a Buy order. Farm and craft orders still buy missing materials on the auction house themselves.
+Whether a player may give a Buy order from the addon.
+
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** no, read on demand (`.reload config` applies it)
+
+On, a player's Buy order goes through the same preview and order store as a farm or craft order: the bot checks its bags and mailbox, then buys the item at the auction house (guild gold first within the order's `gold=` cap, then its own gold). A Buy order never farms the item, so a listing it cannot find or afford ends the order. The addon advertises the `guild-orders` capability without `guild-order-nobuy`, so its Buy option stays visible, and the give is accepted.
+
+Off, the addon and the chat command refuse a Buy order with `buy-disabled` and the addon hides the option. Farm and craft orders still buy missing materials on the auction house themselves; this key only gates a Buy order a player gives directly.
+
+See [Buy orders](../../play/guild-orders.md#buy-orders).
+
+## Features not in the Forever build
 
 ### `AiPlayerbot.GuildOrderBankGold`
 Whether an order may draw guild gold from the guild bank to pay for auction purchases.

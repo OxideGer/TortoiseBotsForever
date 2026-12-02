@@ -1,5 +1,5 @@
 // Standalone test of the addon order window rule (forever/src/host/TbAddonOrdersPure.h).
-//   g++ -std=c++17 -O1 -Wall -Wextra -I forever/src forever/tools/test_addon_orders.cpp -o /tmp/test_addon_orders && /tmp/test_addon_orders
+//   g++ -std=c++17 -O1 -Wall -Wextra -I forever/src -I . forever/tools/test_addon_orders.cpp -o /tmp/test_addon_orders && /tmp/test_addon_orders
 //
 // The expected lines are copied from the addon's own parser tests, so the
 // shapes are pinned to what TortoiseBotsForeverManager already reads:
@@ -265,6 +265,72 @@ int main()
         orders::PreviewArgs noBring;
         CHECK(orders::ParsePreviewArgs("Goldie preview craft 3860 5", noBring));
         CHECK(noBring.bring.empty());
+    }
+
+    // Enchant search rows: the search reply is `orderitem` with `spell`, and
+    // the addon reads the ORDER_ENCHANT shape the enchant catalogue emits.
+    // case: enchant_lines
+    {
+        std::vector<orders::Record> const reply = orders::ParseReply({
+            "guildorder-begin",
+            "orderitem bot=Goldie spell=7428 name=Enchant%20Bracer%20-%20Stamina slot=bracer reqskill=265 "
+            "verdict=ok skill=333:300 reagents=10940:2:1;10938:1:0",
+            "orderitem bot=Goldie spell=7429 name=Enchant%20Bracer%20-%20Greater%20Stamina slot=bracer "
+            "reqskill=300 verdict=noskill",
+            "guildorder-end bot=Goldie found=2",
+        });
+        std::vector<std::string> const lines = orders::EnchantLines(reply);
+        CHECK(lines.size() == 4);
+        CHECK_EQ(lines[0], "TBM:ORDER_ENCHANTS_BEGIN|2");
+        CHECK_EQ(lines[1],
+            "TBM:ORDER_ENCHANT|7428|Enchant Bracer - Stamina|bracer|265|ok|10940:2:1;10938:1:0");
+        CHECK_EQ(lines[2], "TBM:ORDER_ENCHANT|7429|Enchant Bracer - Greater Stamina|bracer|300|noskill|-");
+        CHECK_EQ(lines[3], "TBM:ORDER_ENCHANTS_END");
+    }
+
+    // Guild-wide enchant search: `orderwho` rows carry `spell`, plus the slot
+    // and the bot's skill floor.
+    // case: who_enchant
+    {
+        std::vector<orders::Record> const reply = orders::ParseReply({
+            "guildorder-begin",
+            "orderwho guild=1 spell=7428 name=Enchant%20Bracer%20-%20Stamina type=enchant slot=bracer "
+            "reqskill=265 bots=Goldie:300:2:2:0",
+            "guildorder-end guild=1 found=1",
+        });
+        std::vector<std::string> const lines = orders::WhoLines(reply);
+        CHECK(lines.size() == 3);
+        CHECK_EQ(lines[0], "TBM:ORDER_WHO_BEGIN|enchant|1");
+        CHECK_EQ(lines[1], "TBM:ORDER_WHO|enchant|7428|Enchant Bracer - Stamina|-|bracer|265|Goldie:300:2:2:0");
+        CHECK_EQ(lines[2], "TBM:ORDER_WHO_END");
+    }
+
+    // Enchant give grammar: spell then the same optional hours, gold and
+    // bring list the other order types take, in any order.
+    // case: enchant_give_args
+    {
+        orders::EnchantGiveArgs args;
+        CHECK(orders::ParseEnchantGiveArgs("Goldie enchant 7428 5 gold=100 bring=10940,10938", args));
+        CHECK_EQ(args.bot, "Goldie");
+        CHECK_EQ(args.spellToken, "7428");
+        CHECK(args.hasHours);
+        CHECK_EQ(std::to_string(args.hours), "5");
+        CHECK(args.hasGold);
+        CHECK_EQ(std::to_string(args.gold), "100");
+        CHECK(args.bring.size() == 2);
+
+        orders::EnchantGiveArgs inf;
+        CHECK(orders::ParseEnchantGiveArgs("Goldie enchant |Hspell:7428|h inf", inf));
+        CHECK_EQ(inf.spellToken, "|Hspell:7428|h");
+        CHECK(inf.hasHours);
+        CHECK_EQ(std::to_string(inf.hours), "0");
+
+        orders::EnchantGiveArgs badSpell;
+        CHECK(!orders::ParseEnchantGiveArgs("Goldie enchant bananas", badSpell));
+        orders::EnchantGiveArgs badHours;
+        CHECK(!orders::ParseEnchantGiveArgs("Goldie enchant 7428 25", badHours));
+        orders::EnchantGiveArgs unknown;
+        CHECK(!orders::ParseEnchantGiveArgs("Goldie enchant 7428 keep", unknown));
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

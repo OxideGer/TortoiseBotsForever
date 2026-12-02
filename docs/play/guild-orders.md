@@ -36,10 +36,21 @@ Example: 20 Copper Ore from a bot:
 | :--- | :--- |
 | Farm | Only farms: it takes the item from its bags or mailbox, then gathers a herb or ore node it can see, or fishes. For a skinning item, the mobs it fights while the order runs can fill it. It never crafts, never buys at a shop or the auction house and never asks another bot. Works in the area it is already in; it does not plan a trip to a distant zone. An item every shop sells without a stock limit is refused up front with `nosource`. |
 | Craft | Crafts the item if it knows the recipe. It collects missing reagents from its bags and mailbox, takes a missing reagent from the guild bank when a banker is in reach (see [Guild bank access](#guild-bank-access)), crafts a missing intermediate, buys a missing reagent on the auction house, and only then gathers a reagent node in reach. With no recipe, it buys the item, then gathers or fishes for it. |
+| Buy | Checks its bags and mailbox, then buys the item at the auction house (guild gold first within the order's `gold=` cap, then its own gold). It never farms the item, so a listing it cannot find or afford ends the order. The server must allow player Buy orders: see [Buy orders](#buy-orders). |
+| Enchant | One permanent enchant on your own item from a bot that knows it. The bot uses the reagents already in its bags and waits for you to bring the rest; it meets you in its capital and enchants the item in a trade. See [Enchant orders](#enchant-orders). |
 
-The addon preview checks the order before it is created: an item the bot cannot source, or a craft it cannot make, is refused there.
+The addon preview checks the order before it is created: an item the bot cannot source, or a craft it cannot make, is refused there. A Buy order is only offered when the server's Buy switch is on; an enchant order lists the enchant spells the bot knows.
 
-**Not on ForeverCore yet:** Buy orders (the server refuses them), enchant orders (refused), sub-orders to other guild bots, the order time limit, keep/restock orders and the materials-you-bring option. The last three are stored but do not change what the bot does.
+**Not on ForeverCore yet:** sub-orders to other guild bots, the order time limit for farm and craft orders, keep/restock orders and the materials-you-bring option for craft orders. Those are read but do not change what the bot does. An enchant order does honour its own hours limit, and its materials trade takes only the spell's reagents.
+
+## Buy orders
+
+A Buy order buys the item on the auction house instead of farming or crafting it. It is off by default because the guild pays real gold: a server owner turns it on with [`AiPlayerbot.GuildOrderPlayerBuy`](../server/settings/guild-orders.md#aiplayerbotguildorderplayerbuy) and a config reload (or restart).
+
+- With the switch on, the addon offers **Buy** in the order window and lets the give through. With it off, the give is refused with `buy-disabled` and the addon hides the option; a Farm or Craft order still works.
+- The bot checks its own bags and mailbox first. It then buys the item at the auction house: guild gold first, within the order's `gold=<copper>` cap, then its own gold (still inside that cap). A Buy order never farms or crafts the item, so when no listing it can afford is found the order stops instead.
+- Bought items arrive by mail, and the delivery to the guild bank or your mailbox is the same as for any other order.
+- The preview shows the auction house listings and the cheapest price it can see, so you know what the order will cost before giving it.
 
 ## States
 
@@ -73,6 +84,34 @@ When the amount is reached, the bot walks to a guild banker within reach and dep
 
 - The bank may get a few more than ordered: deposits move whole stacks.
 - If neither a banker nor a mailbox can be reached, the order ends `cant`.
+
+## Enchant orders
+
+An enchanter bot puts one permanent enchant on your own item, from real materials, meeting you in its capital (Stormwind for the Alliance, Orgrimmar for the Horde). Any guild member who may give orders may ask for one.
+
+Give the order in the addon: search the enchant (the window lists the permanent enchants an enchanter in the guild knows), pick the slot and the spell, and send it. The order takes the same options as the other types:
+
+- **Hours:** `1`-`24`, or `inf` for no time limit (the default). The clock counts gathering time only, pauses while the bot waits for Meet and stops once you trade materials over.
+- **Gold cap:** `gold=<copper>`, stored and shown on the order. An enchant order never spends gold: it uses the reagents in its bags and waits for the rest at the materials trade.
+- **Materials you bring:** `bring=<item>,<item>` names the spell's own reagents you will hand over yourself. The bot never sources reagents; anything missing from its bags waits as `waiting` with reason `needitems`, and you bring it to the materials trade.
+
+The bot reserves the spell's reagents while the order runs, so it never sells, auctions, disenchants, mails away or uses them. While it works or waits, the row is `working` or `waiting`; when one cast's materials are together it turns `ready` and whispers you to meet. If you never meet, the order stays `ready`; the hours limit only runs while the bot still gathers or waits for materials, and ends the row as `cant` with reason `timeout`.
+
+An unfinished enchant order blocks other givers: a new order on that bot is refused `busy` ("<Bot> is busy with an enchant order for <Giver>."). You may always replace your own order, and the guild master (or a rank that may remove members) may replace anyone's. The order store and lifecycle are the same ones the GameMaster command uses.
+
+## Meet (enchant orders)
+
+Press **Meet** in the addon once your enchant order is ready and you stand in the bot's capital. Only the giver who placed the order may press it.
+
+- Outside the capital the bot answers "Meet me in Stormwind." (or Orgrimmar) and stays where it is.
+- While the bot is in a dungeon, raid or battleground, or grouped with a real player, it answers "I'll come when I'm out." The request is kept and it comes when free.
+- While the bot is still gathering it answers "Still gathering, I'll tell you."; the request is kept.
+- Otherwise it answers "On my way.", teleports back to the capital inn if needed and walks to you.
+- A meeting that ended without the enchant blocks the next Meet for a few minutes.
+
+When the trade opens, put your item in the **Will not be traded** slot and accept. The bot enchants it and hands it back in the same trade. If materials are still missing it takes them first in a materials trade (anything else, or gold, is refused); hand over only the spell's reagents. If the item already carries an enchant the bot asks you to bring a clean one. The order ends `done` once the enchant is verified on your item.
+
+The Meet request is not stored: press Meet again after a server restart or a relog.
 
 ## Guild bank access
 

@@ -51,11 +51,50 @@ class Wiring(unittest.TestCase):
     def test_capability_tokens_are_the_addon_gate(self):
         cpp = strip_comments(self.cpp)
         self.assertIn('addon::AdvertiseCap("guild-orders");', cpp)
-        self.assertIn('addon::AdvertiseCap(GuildOrders::PlayerBuyCapToken());', cpp)
         self.assertIn('addon::AdvertiseCap("guild-order-steps");', cpp)
-        # The owner rule: no player Buy option.
+        # Player Buy orders follow a live config switch, so the refusal token
+        # is computed at handshake time, never advertised once at startup.
+        self.assertNotIn('addon::AdvertiseCap(GuildOrders::PlayerBuyCapToken());', cpp)
+        self.assertIn("void AppendDynamicOrderCaps(std::vector<std::string>& caps)", cpp)
+        roster = strip_comments(read(HOST / "TbAddonRoster.cpp"))
+        self.assertIn("addonorders::AppendDynamicOrderCaps(caps);", roster)
+        self.assertIn('#include "host/TbAddonOrders.h"', roster)
         self.assertIn("PlayerBuyOrderRefused", strip_comments(read(
             ROOT / "runtime" / "GuildOrderPlayerBuyPolicy.h")))
+
+    def test_buy_switch_is_read_live(self):
+        cpp = strip_comments(self.cpp)
+        self.assertIn("sPlayerbotAIConfig.guildOrderPlayerBuy", cpp)
+        self.assertIn("PlayerBuyAllowed()", cpp)
+        # Create, preview and search consult the gate; the create path maps
+        # the accepted kind to a stored Buy order.
+        self.assertGreaterEqual(cpp.count('args.kind == "buy" && !PlayerBuyAllowed()'), 2)
+        self.assertIn('kind == "buy" && !PlayerBuyAllowed()', cpp)
+        self.assertIn("OrderType::Buy", cpp)
+        self.assertIn('addon::Err(requester, kIntent, GuildOrders::PlayerBuyRefusalCode(), '
+                      'GuildOrders::PlayerBuyRefusal());', cpp)
+
+    def test_player_enchant_flow_shares_the_gm_path(self):
+        cpp = strip_comments(self.cpp)
+        # The addon runs the same `.tb guildorder` handlers the GameMaster does
+        # instead of forking the record or the lifecycle.
+        self.assertIn("tbhost::guild_orders::HandleEnchantCreate(&handler, words, requester);", cpp)
+        self.assertIn("tbhost::guild_orders::HandleEnchantMeet(&handler, meetWords, requester);", cpp)
+        self.assertIn("ParseEnchantGiveArgs(tail, args)", cpp)
+        self.assertNotIn("Enchant orders are not available on this server yet.", cpp)
+        # The verb dispatcher sends the give, meet and enchant search paths.
+        self.assertIn('verb == "meet"', cpp)
+        self.assertIn('verb == "enchant"', cpp)
+        self.assertIn('kind == "enchant" ? EnchantLines(reply) : ItemLines(reply)', cpp)
+
+    def test_enchant_reply_shapes(self):
+        pure = strip_comments(self.pure)
+        self.assertIn('"TBM:ORDER_ENCHANT|"', pure)
+        self.assertIn("EnchantLines(std::vector<Record> const& reply)", pure)
+        self.assertIn("EnchantGiveArgs", pure)
+        unit = read(UNIT)
+        self.assertIn("TBM:ORDER_ENCHANT|7428|Enchant Bracer - Stamina|bracer|265|ok|10940:2:1;10938:1:0", unit)
+        self.assertIn("TBM:ORDER_WHO|enchant|7428|Enchant Bracer - Stamina|-|bracer|265|Goldie:300:2:2:0", unit)
 
     def test_every_verb_uses_the_existing_order_functions(self):
         cpp = strip_comments(self.cpp)

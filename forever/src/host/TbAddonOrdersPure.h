@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "host/TbAddonPure.h"
+#include "runtime/GuildOrderEnchantPolicy.h"
 
 namespace TortoiseBots
 {
@@ -397,7 +398,60 @@ inline std::vector<std::string> ItemLines(std::vector<Record> const& reply)
     return out;
 }
 
-// The captured `orderwho` rows of a `.tb guildorder who` answer.
+// TBM:ORDER_ENCHANT|spellId|name|slot|reqSkill|verdict|reagents.
+struct EnchantView
+{
+    std::uint32_t spellId = 0;
+    std::string name;
+    std::string slot = "-";
+    std::uint32_t reqSkill = 0;
+    std::string verdict = "ok";
+    std::string reagents = "-";
+};
+
+inline std::string EnchantLine(EnchantView const& v)
+{
+    auto const& safe = addon::pure::Safe;
+    return "TBM:ORDER_ENCHANT|" + std::to_string(v.spellId) + "|" + safe(v.name) + "|" +
+        safe(v.slot) + "|" + std::to_string(v.reqSkill) + "|" + safe(v.verdict) + "|" + safe(v.reagents);
+}
+
+// The captured `orderitem` rows of a `.tb guildorder search <bot> enchant`
+// answer, in the same shape the enchant search emits (`FormatEnchantRow`).
+inline std::vector<std::string> EnchantLines(std::vector<Record> const& reply)
+{
+    std::vector<EnchantView> rows;
+    for (Record const& rec : reply)
+    {
+        if (rec.kind != "orderitem")
+            continue;
+        EnchantView row;
+        row.spellId = ParseUintOr(Field(rec, "spell"));
+        row.name = Field(rec, "name");
+        if (row.spellId == 0 || row.name.empty())
+            continue;
+        row.slot = Field(rec, "slot");
+        row.reqSkill = ParseUintOr(Field(rec, "reqskill"));
+        row.verdict = Field(rec, "verdict");
+        row.reagents = Field(rec, "reagents");
+        if (row.slot.empty())
+            row.slot = "-";
+        if (row.verdict.empty())
+            row.verdict = "ok";
+        if (row.reagents.empty())
+            row.reagents = "-";
+        rows.push_back(std::move(row));
+    }
+    std::vector<std::string> out;
+    out.push_back(EnchantsBegin(static_cast<std::uint32_t>(rows.size())));
+    for (EnchantView const& row : rows)
+        out.push_back(EnchantLine(row));
+    out.push_back(EnchantsEnd());
+    return out;
+}
+
+// The captured `orderwho` rows of a `.tb guildorder who` answer. Enchant rows
+// carry `spell` where item rows carry `item`, plus the slot and skill floor.
 inline std::vector<std::string> WhoLines(std::vector<Record> const& reply)
 {
     std::vector<WhoView> rows;
@@ -410,8 +464,12 @@ inline std::vector<std::string> WhoLines(std::vector<Record> const& reply)
         if (row.kind != "craft" && row.kind != "enchant")
             row.kind = "craft";
         row.itemId = ParseUintOr(Field(rec, "item"));
+        if (row.itemId == 0 && row.kind == "enchant")
+            row.itemId = ParseUintOr(Field(rec, "spell"));
         row.item = Field(rec, "name");
         row.quality = Field(rec, "quality");
+        row.slot = Field(rec, "slot");
+        row.reqSkill = ParseUintOr(Field(rec, "reqskill"));
         if (row.itemId == 0 || row.item.empty())
             continue;
         std::string const bots = Field(rec, "bots");
@@ -718,6 +776,100 @@ inline bool ParseGiveArgs(std::string_view tail, GiveArgs& out)
     {
         out.error = "bring= needs a craft order.";
         return false;
+    }
+    return true;
+}
+
+// `order <bot> enchant <spellId or spell link> [hours|inf] [gold=<copper>] [bring=<id>,<id>]`
+struct EnchantGiveArgs
+{
+    std::string bot;
+    std::string spellToken;
+    std::uint32_t hours = 0;   // 0 = `inf`
+    bool hasHours = false;
+    bool hasGold = false;
+    std::uint32_t gold = 0;
+    std::vector<std::uint32_t> bring;
+    std::string error;         // a plain refusal line; empty on success
+};
+
+inline bool ParseEnchantGiveArgs(std::string_view tail, EnchantGiveArgs& out)
+{
+    out = EnchantGiveArgs();
+    std::vector<std::string> const words = SplitWords(tail);
+    if (words.size() < 3)
+    {
+        out.error = "Usage: order <bot> enchant <spell link or id> [hours|inf] [gold=..] [bring=..].";
+        return false;
+    }
+    out.bot = words[0];
+    if (addon::pure::Lower(words[1]) != "enchant")
+    {
+        out.error = "Usage: order <bot> enchant <spell link or id> [hours|inf] [gold=..] [bring=..].";
+        return false;
+    }
+    out.spellToken = words[2];
+    std::uint32_t spellId = 0;
+    if (!GuildOrders::ParseEnchantSpellToken(out.spellToken, spellId))
+    {
+        out.error = "Unknown enchant: shift-click a spell link or pass its id.";
+        return false;
+    }
+    bool seenHours = false;
+    bool seenGold = false;
+    bool seenBring = false;
+    for (std::size_t i = 3; i < words.size(); ++i)
+    {
+        std::string const lower = addon::pure::Lower(words[i]);
+        if (lower == "inf" || GuildOrders::IsEnchantHoursToken(lower))
+        {
+            if (seenHours)
+            {
+                out.error = "Hours are given once.";
+                return false;
+            }
+            seenHours = true;
+            out.hasHours = true;
+            if (!GuildOrders::ParseEnchantHours(words[i], out.hours))
+            {
+                out.error = "Hours must be 1-24 or inf.";
+                return false;
+            }
+        }
+        else if (lower.rfind("gold=", 0) == 0)
+        {
+            if (seenGold)
+            {
+                out.error = "gold= is given once.";
+                return false;
+            }
+            seenGold = true;
+            out.hasGold = true;
+            if (!GuildOrders::ParseEnchantGoldCap(words[i].substr(5), out.gold))
+            {
+                out.error = "Guild gold cap must be copper from 0 to 4294967295.";
+                return false;
+            }
+        }
+        else if (lower.rfind("bring=", 0) == 0)
+        {
+            if (seenBring)
+            {
+                out.error = "bring= is given once.";
+                return false;
+            }
+            seenBring = true;
+            if (!ParseBringList(words[i].substr(6), out.bring))
+            {
+                out.error = "Bring list must be item ids joined by commas.";
+                return false;
+            }
+        }
+        else
+        {
+            out.error = "Unknown enchant option.";
+            return false;
+        }
     }
     return true;
 }
