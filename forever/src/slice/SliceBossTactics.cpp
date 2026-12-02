@@ -2621,6 +2621,11 @@ bool BossOwnerHoldsHealReach(PlayerbotAI* ai,Player* bot,Unit* target)
     return HealReachHeld(owner,targetIsDutyFocus);
 }
 
+bool BossHealerHeldOnPost(PlayerbotAI* ai,Player* bot)
+{
+    return ai && bot && FindTankPostHealDuty(ai,bot).holder!=nullptr;
+}
+
 bool BossSeatVetoesReach(PlayerbotAI* ai,Player* bot)
 {
     bool const seatValid=FindBossStand(ai,bot).valid;
