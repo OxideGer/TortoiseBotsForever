@@ -2,6 +2,29 @@
 
 All notable changes to TortoiseBotsForever are documented here.
 
+## v0.2.0-beta (2026-12-02)
+
+- Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
+- Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)
+- Test kit: .tb removeitem by instance, and unequip/equip no longer wakes the item-push poll [#739](https://github.com/TortoiseBots/TortoiseBotsForever/pull/739)
+- Run leader: join a direct step's followers onto the lead's line (Wailing Caverns Serpentis hop) [#733](https://github.com/TortoiseBots/TortoiseBotsForever/pull/733)
+- Run-leader controls: skip a step, start until, hand out plan (#545) [#729](https://github.com/TortoiseBots/TortoiseBotsForever/pull/729)
+- Run-leader controls: skip a step, start until, hand out plan items, rescue knobs, player orders during a run (WIP) [#680](https://github.com/TortoiseBots/TortoiseBotsForever/pull/680)
+- Merge train 2026-12-02: #730 Karrz dungeon tactics, #726 0.1.40 compatibility, #724 core pin 0.1.40 [#751](https://github.com/TortoiseBots/TortoiseBotsForever/pull/751)
+- Dungeon tactics ported from Karrz's bots: Stockade, Shadowfang Keep, Blackfathom Deeps [#730](https://github.com/TortoiseBots/TortoiseBotsForever/pull/730)
+- ForeverCore 0.1.40 compatibility: our hire recruiters win, loot view prune, shutdown guard [#726](https://github.com/TortoiseBots/TortoiseBotsForever/pull/726)
+- Core pin: ForeverCore 0.1.40 [#724](https://github.com/TortoiseBots/TortoiseBotsForever/pull/724)
+- Beta polish, living world, LFG crews & dashboard install batch (10 issues) [#753](https://github.com/TortoiseBots/TortoiseBotsForever/pull/753)
+- fix(eat-drink): stop bots freezing permanently after eating or drinking [#758](https://github.com/TortoiseBots/TortoiseBotsForever/pull/758)
+- Protection paladin tanks: Seal of Fury, Righteous Fury, and Judgement as the taunt [#756](https://github.com/TortoiseBots/TortoiseBotsForever/pull/756)
+- fix(travel): fix Clang SLICE1=ON build in RowMatchesTrainerType [#760](https://github.com/TortoiseBots/TortoiseBotsForever/pull/760)
+- feat: raid hiring, offline armory, pool training stipend, populated defaults & config docs [#762](https://github.com/TortoiseBots/TortoiseBotsForever/pull/762)
+- ci(windows): fix OpenSSL 3.x download in build workflow [#763](https://github.com/TortoiseBots/TortoiseBotsForever/pull/763)
+- ci(windows): use preinstalled OpenSSL 3.x on windows-latest [#764](https://github.com/TortoiseBots/TortoiseBotsForever/pull/764)
+- Hire: a new hire appears beside its hirer [#766](https://github.com/TortoiseBots/TortoiseBotsForever/pull/766)
+
+---
+
 ## v0.1.0-beta (2026-12-02)
 
 - chore: update the local dev folder path in dev scripts [#3](https://github.com/TortoiseBots/TortoiseBotsForever/pull/3)
