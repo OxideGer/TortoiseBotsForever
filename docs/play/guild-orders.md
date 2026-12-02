@@ -39,7 +39,13 @@ Example: 20 Copper Ore from a bot:
 
 The addon preview checks the order before it is created: an item the bot cannot source, or a craft it cannot make, is refused there.
 
-**Not on ForeverCore yet:** Buy orders (the server refuses them), enchant orders (refused), sub-orders to other guild bots, the order time limit, keep/restock orders and the materials-you-bring option. The last three are stored but do not change what the bot does.
+**Not on ForeverCore yet:** Buy orders (the server refuses them), enchant orders (refused) and sub-orders to other guild bots.
+
+**Order options.** Three extra switches change how the bot works an order:
+
+- **Working time (`hours`):** whole hours 1–24, or `inf` for no limit (the default). Only time the bot actually works counts. When the limit runs out it brings what it already holds to the guild bank (or mails it) and the order ends `cant` with reason `timeout`; whatever it did not finish stays unfinished.
+- **Keep in stock (`keep`):** after the ordered amount lands in the guild bank the order does not end. It watches the bank and starts another round when the stock drops below the ordered amount. The watch lasts until you cancel the order.
+- **Materials you bring (`bring=`):** craft orders only. Tick the base materials you will supply yourself: the bot never buys, gathers, crafts or asks another bot for those, it counts only what sits in its bags, its mailbox and the guild bank, and the part still missing appears in the order's `need` list.
 
 ## States
 
@@ -50,12 +56,13 @@ The order row shows a state and, for a refusal, a reason.
 
 | State | Meaning |
 | :--- | :--- |
-| `working` | The bot is crafting, gathering, fishing or buying. |
-| `delivering` | Amount reached (or bags full): on the way to a guild banker or a mailbox. |
+| `working` | The bot is crafting, gathering, fishing or buying. A material in the `need` list is one the bot cannot get itself: bring it, mail it, or leave it in a guild bank tab the bots can reach. |
+| `delivering` | Amount reached, bags full, or the working time ran out: on the way to a guild banker or a mailbox. |
 | `done` | Deposited in the guild bank. |
 | `mailed` | The bank refused or could not be reached; items mailed to the giver. Reason `bankdenied` means the bank refused the deposit and the mail took the stock. |
+| `stocked` | A keep order whose round landed in the bank. Nothing runs; the bot watches the bank and starts a new round when the stock falls below the amount you ordered. |
 | `noskill` | The item needs a profession the bot lacks, or its skill is too low. |
-| `cant` | No source the bot can use, no reachable banker or mailbox, or no room in the bags (`bagsfull`). |
+| `cant` | No source the bot can use, no reachable banker or mailbox, no room in the bags (`bagsfull`), or the working time ran out (`timeout`). |
 
 ## Where the bot gets items
 

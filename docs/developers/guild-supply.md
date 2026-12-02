@@ -76,8 +76,14 @@ A full-bags farm order first tries `ai::MakeRoomForGuildOrderLoot` (`ai/playerbo
 
 `OrderHistory` (in `TbHostGuildOrderRead.cpp`) keeps up to 16 entries per bot, memory only. `GiveOrder` appends one entry per `(state, reason, supplyStep, supplyItemId)` change; `.tb guildorder steps` and the addon's `order <bot> steps` read it oldest first with an age in seconds. It is not persisted, so a restart, a new order or a reassign starts empty.
 
+## Order options
+
+- **Worked time and timeout.** `TickOrderWorkClock` runs from the bot manager's per-bot pass, before the idle gate, and counts each bot turn while its row is `working` and the bot is alive and ungrouped. Seconds wait in memory and flush to `worked_total`/`worked_sec`/`worked_nogain` at most once a minute (`kWorkClockFlushMs`), plus once at logout. `TickBotOrder` adds the unflushed seconds and asks `IsOrderTimeout` (`runtime/GuildOrderGiveUpPolicy.h`); at the limit the bot delivers what it holds (state `delivering`, reason `timeout`, supply step `deliver`) and ends `cant`/`timeout` when the bags are empty. A keep round that lands the full amount still starts its watch; a round that times out short drops the keep.
+- **Keep watch.** A delivered keep round moves the row to `stocked` (`StartKeepWatch`): the ordered amount becomes the stock target, the round counters reset, and the bot stays working. `TickBotOrder` asks `KeepCheckDue` (`runtime/GuildOrderKeepPolicy.h`) and then reads the bank once with `tbhost::guild::BankItemCount` (cached per guild); `KeepMissing` gives the next round quota, which `RearmKeepRound` installs with fresh clocks and plan. The row is written on each ten-minute look, never per tick. A mailed hand-over has no bank to watch, so the keep is dropped with the order.
+- **Materials the giver brings.** `bring=` ids live on `bring_items` and in the `TBM:ORDER` row. The craft reagent ladder asks `BringTickedBlocksLeg` (`runtime/GuildOrderBringPolicy.h`) per reagent: a ticked reagent is given no sub-craft, node or auction leg (`canCraftSub`/`canGather`/`canBuyAh` stay false). Bags and mailbox are still counted, and the guild bank stays open because a delivery through it is collected like any other need item. When nothing local can supply the ticked reagent, `AddNeedItem` merges the remainder onto the row's need list.
+
 ## Not in this build
 
-Sub-orders, the need list, keep/restock rounds, the order time limit, the relist ledger and the farm-zone planner described in the Turtle order engine are not compiled here; their host files are replaced by the single store, the providers above and the addon refusal paths.
+Sub-orders, the relist ledger and the farm-zone planner described in the Turtle order engine are not compiled here; their host files are replaced by the single store, the providers above and the addon refusal paths.
 
 The nearby-management errand (`guild manage nearby`) is not registered here either: the legacy action is outside the slice, so no bot promotes, demotes or invites members on its own. The owner's whispered roster words above are the only path, and the management gate refuses those in a mixed guild.

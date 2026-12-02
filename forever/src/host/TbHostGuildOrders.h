@@ -28,6 +28,10 @@ bool HasOpenOrder(uint32_t botGuidLow);
 void NoteBagsFull(uint32_t botGuidLow);
 std::vector<TortoiseBots::GuildOrders::OrderRecord> ListOrdersForGuild(uint32_t guildId);
 bool GiveOrder(TortoiseBots::GuildOrders::OrderRecord record);
+// Records one material the player must bring: merged by item id with the
+// larger count winning, written only when the list changed. A working row
+// drops its failed supply leg so the next tick re-plans around the item.
+void AddNeedItem(uint32_t botGuidLow, uint32_t itemId, uint32_t count, bool bankDenied = false);
 // A reassignment as one write: the destination row (and the refund carry a
 // replaced target row needs), the children that follow it and the source's
 // refund stub (or its removal) land in one transaction, and memory follows the
@@ -133,6 +137,9 @@ void SetDeliveryProvider(IDeliveryProvider* provider);
 // Per-tick order loop for `.tb guildorder work <bot> [id]`.
 void SetOrderWorking(uint32_t botGuidLow, bool working);
 bool IsOrderWorking(uint32_t botGuidLow);
+// Counts the bot's turn while it works an order: the per-order clocks that end
+// the order at its `hours` limit. Memory-only between minute flushes.
+void TickOrderWorkClock(Player* bot, uint32_t elapsedMs);
 void TickBotOrder(Player* bot);
 void OnBotLogout(uint32_t botGuidLow);
 
