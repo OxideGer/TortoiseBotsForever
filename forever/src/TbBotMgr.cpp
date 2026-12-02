@@ -2375,6 +2375,8 @@ void BotMgr::Update(uint32 diff)
         // this host; the rule is FreeSocialPolicy.h, the cleanup is LeaveGroupAction's).
         if (!bot.master.IsEmpty())
             tbhost::social::Tick(me);
+        if (me->IsAlive())
+            tbhost::guild_orders::TickOrderWorkClock(me, sinceLastMs);
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             tbhost::guild_orders::TickBotOrder(me);
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
