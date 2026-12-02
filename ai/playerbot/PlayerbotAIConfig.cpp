@@ -1018,6 +1018,7 @@ bool PlayerbotAIConfig::Initialize()
     randomBotLftUpdateInterval = config.GetIntDefault("AiPlayerbot.RandomBotLftUpdateInterval", 15000);
     randomBotLftMaxFillsPerInterval = config.GetIntDefault("AiPlayerbot.RandomBotLftMaxFillsPerInterval", 1);
     randomBotLftAllowRoleBorrow = config.GetBoolDefault("AiPlayerbot.RandomBotLftAllowRoleBorrow", false);
+    groupFinderMaxBotListings = config.GetIntDefault("AiPlayerbot.GroupFinderMaxBotListings", 2);
     // Issue #192: on-demand companion hiring (see PlayerbotAIConfig.h). All
     // bounds keep the level-scaled copper math inside 32 bits (multiplier x
     // base x level/60 can never overflow a uint32 at sane values).
@@ -1230,8 +1231,8 @@ bool PlayerbotAIConfig::Initialize()
     randomChangeMultiplier = config.GetFloatDefault("AiPlayerbot.RandomChangeMultiplier", 1.0);
 
     randomBotCombatStrategies = config.GetStringDefault("AiPlayerbot.RandomBotCombatStrategies", "+dps assist,-threat");
-    // TB's pool list also names `tfish` and `rpg craft`; the slice builds neither the fishing rows nor the
-    // `craft spells` value, so the engine would drop both names - add them back with that port.
+    // TB's pool list also names `tfish` and `rpg craft`; the slice does not build the fishing rows, and a free bot's
+    // `rpg craft` arrives with its `rpg` kit (SliceAiFactory.cpp), so only `tfish` stays out of the default list.
     randomBotNonCombatStrategies = config.GetStringDefault("AiPlayerbot.RandomBotNonCombatStrategies", "+grind,+loot,+custom::say,+wander");
     randomBotReactStrategies = config.GetStringDefault("AiPlayerbot.RandomBotReactStrategies", "");
     randomBotDeadStrategies = config.GetStringDefault("AiPlayerbot.RandomBotDeadStrategies", "");
