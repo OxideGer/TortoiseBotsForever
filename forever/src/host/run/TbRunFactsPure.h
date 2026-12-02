@@ -885,6 +885,7 @@ struct EngagedObs
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
     bool caster = false;
+    bool creature = false;          // a creature (not a player)
     std::uint32_t creatureType = 0;
     bool normalRank = false;
     std::uint32_t level = 0;
@@ -919,17 +920,57 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     return u;
 }
 
+// A critter (creature type critter) or a one-hp ambient creature (a rat, a roach): no objective, cannot win a fight, and
+// the bots' own combat AI leaves it alone. It is never an engaged unit, and a combat flag it holds alone is no fight: the
+// flag would otherwise run the fight ceiling to its pause while nothing the party cares about is left alive.
+inline bool AmbientUnit(EngagedObs const& e)
+{
+    return e.creature && (e.creatureType == DungeonRun::kCreatureCritter || e.maxHealth == 1);
+}
+
+// One bot's combat partners as the glue read them: whether the bot (or its pet) carries the combat flag, whether a partner
+// was read at all, and whether every partner read is an ambient unit. `allAmbient` starts true: a read with no partner is
+// answered by `read`.
+struct CombatPartners
+{
+    bool inCombat = false;
+    bool read = false;
+    bool allAmbient = true;
+};
+
+// True when the party is in combat and every partner read on every in-combat bot is an ambient unit: the flag is the
+// critter's, not the party's fight. An in-combat bot whose partners were not read keeps the fight (a cut or unread set may
+// hide a real enemy), and a bot that is not in combat adds nothing.
+inline bool CritterOnlyCombat(std::vector<CombatPartners> const& bots)
+{
+    bool any = false;
+    for (CombatPartners const& b : bots)
+    {
+        if (!b.inCombat)
+            continue;
+        any = true;
+        if (!b.read || !b.allAmbient)
+            return false;
+    }
+    return any;
+}
+
 // The fight reads of one tick, as plain lists: the engaged units (one entry each), the fight's own units resolved by the glue and the plan's kill_first.
 // A read is full only when the glue visited every candidate (CombatBudget: `complete`) and listed every unit it found (kMaxListed): a cut read may have
 // missed an attackable enemy, and the rules that let a fight go (UnattackableOnlyFight, the member drops) require every engaged enemy read. A cut read
 // therefore sets neither engagedRead nor the stale flag (`staleCombat` is what lets the run treat a fight as kept on by nothing); it keeps the units it
-// did see for the notes.
+// did see for the notes. Ambient units (AmbientUnit) are dropped from every list: they are no engaged unit, and their place in the list cap is not
+// theirs. `critterOnlyCombat` (CritterOnlyCombat, a full read) says every combat partner the party has is such a unit: the combat flags are cleared,
+// and the run leaves the fight instead of running its ceiling to a pause over a critter.
 inline void ReadFightFacts(Facts& f, ai::DungeonPlan const* plan, std::vector<EngagedObs> const& engaged,
-    std::vector<DungeonRun::OwnUnitFact> const* ownFight, std::size_t* cut, bool complete = true)
+    std::vector<DungeonRun::OwnUnitFact> const* ownFight, std::size_t* cut, bool complete = true,
+    bool critterOnlyCombat = false)
 {
     bool listedAll = true;
     for (EngagedObs const& e : engaged)
     {
+        if (AmbientUnit(e))
+            continue;
         if (f.engagedUnits.size() >= kMaxListed)
         {
             if (cut)
@@ -942,9 +983,17 @@ inline void ReadFightFacts(Facts& f, ai::DungeonPlan const* plan, std::vector<En
     bool const full = complete && listedAll;
     f.engagedRead = full;
     f.staleCombat = full && f.engagedUnits.empty();
+    if (critterOnlyCombat && full)
+    {
+        f.anyInCombat = false;
+        f.leadInCombat = false;
+        f.staleCombat = false;
+        for (MemberFact& m : f.members)
+            m.inCombat = false;
+    }
     if (plan && !plan->killFirst.empty())
         for (EngagedObs const& e : engaged)
-            if (plan->KillFirstRank(e.entry) >= 0)
+            if (!AmbientUnit(e) && plan->KillFirstRank(e.entry) >= 0)
             {
                 UnitFact u = EngagedFact(e);
                 u.hostile = true;
