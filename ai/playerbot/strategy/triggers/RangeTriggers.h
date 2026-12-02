@@ -521,6 +521,13 @@ namespace ai
                 memory.walking = false;
                 return false;
             }
+            // The follow action owns a dead target's corpse walk; a shape round
+            // a corpse is not a formation.
+            if (!followTarget->IsAlive())
+            {
+                memory.walking = false;
+                return false;
+            }
             // Farther out the follow action's own walk is the cheaper route:
             // a slot aimed at from there is stale by the time the bot arrives.
             if (sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(bot, followTarget),

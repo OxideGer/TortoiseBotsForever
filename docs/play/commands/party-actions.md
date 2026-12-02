@@ -51,7 +51,8 @@ These are TB's party verbs; without a bot name they run over the dynamic scope (
 .bot repair
 .bot sell
 .bot rest            (also: .bot drink, .bot eat)
-.bot formation [botName] <default|melee|queue|chaos|circle|line|shield|arrow|near|far>   (the word may come first)
+.bot formation [botName] <default|melee|queue|chaos|circle|line|shield|arrow|near|far>
+.bot formation <default|melee|queue|chaos|circle|line|shield|arrow|near|far> [botName]
 .bot strategy <+/-/~>name[,name...] [@tank|@heal|@dps|@melee|@ranged|botName]
 .bot strategy reset
 .bot use [bot]
