@@ -13,7 +13,8 @@
 #include "host/TbHostBotLfg.h"      // a player's whisper to a server-formed bot LFG crew leader
 #include "host/TbHostMail.h"        // a player's `sendmail` and `trade <money>` whispers
 #include "host/TbHostObjectUse.h"   // #14: `use`, `ritual`, `soulstone` claimed before the inbox
-#include "host/TbHostBank.h"        // #617: `bank`, `gbank`/`gb` claimed before the inbox
+#include "host/TbHostBank.h"        // `bank`, `gbank`/`gb` claimed before the inbox
+#include "host/TbHostCraftWhisper.h"   // `craft` and pool `wts` claimed before the inbox
 #endif
 
 #include "Group.h"
@@ -202,10 +203,15 @@ void Resolve(Arrival const& line)
             && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
             && botlfg::HandleWhisper(receiver, sender, line.text))
             return;
-        // #617: `bank`, `gbank` and `gb` answer here too; the same claim runs in `.tb hear`.
+        // `bank`, `gbank` and `gb` answer here too; the same claim runs in `.tb hear`.
         if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
             && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
             && tbhost::bank::HandleChat(receiver, sender, false, line.text))
+            return;
+        // The owner's `craft` plan and a pool bot's occasional `wts` buy offer answer here, before the engine.
+        if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
+            && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
+            && tbhost::craftwhisper::HandleChat(receiver, sender, line.text))
             return;
 #endif
         Consider(receiver, sender, line.kind, line.lang, line.text, false);
@@ -321,8 +327,8 @@ Verdict Hear(Player* bot, Player* sender, unsigned kind, std::string const& text
         claimed.kind = kind;
         return claimed;
     }
-    // #617: the bank words run their claim in `.tb hear` too.
-    if (tbhost::bank::HandleChat(bot, sender, kind != KindWhisper, text))
+    if (tbhost::bank::HandleChat(bot, sender, kind != KindWhisper, text) ||
+        tbhost::craftwhisper::HandleChat(bot, sender, text))
     {
         Verdict claimed;
         claimed.code = Code::Claimed;

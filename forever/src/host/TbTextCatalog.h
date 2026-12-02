@@ -122,6 +122,22 @@ inline constexpr TextRow kTextRows[] = {
     { "tb_rpg_chat_4", { "Have you been to the capital lately?", "", "", "", "", "", "", "", "", "", "", "" } },
     { "tb_rpg_chat_5", { "Stay safe out there.", "", "", "", "", "", "", "", "", "", "", "" } },
     { "tb_rpg_chat_6", { "Busy day, is it?", "", "", "", "", "", "", "", "", "", "", "" } },
+
+    // host/TbHostCraftWhisper.cpp: the craft-for-hire plan and the pool bot's buy offer.
+    { "tb_craft_usage", { "Usage: 'craft <item link or id>', 'craft ?' or 'craft reset'.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_none", { "I cannot craft this.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_busy", { "I cannot do that right now.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_bags", { "My bags are full.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_reagents_only", { "Just the reagents for now, please.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_fee_only", { "Just the fee in this window, please.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_plan", { "I will craft {1} using reagents: {2} (craft fee: {3}).", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_known", { "I can craft: {1}.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_no_crafts", { "I do not know any craft I can make.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_reset", { "I will not craft anything.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_ready", { "Your {1} is ready; pay {2} in the trade window.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_failed", { "The craft failed.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_craft_expired", { "The craft offer has expired.", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_wts_offer", { "I'll buy {1} for {2}.", "", "", "", "", "", "", "", "", "", "", "" } },
 };
 
 } // namespace tbtext
