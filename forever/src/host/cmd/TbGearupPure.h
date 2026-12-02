@@ -4,8 +4,9 @@
 // item facts from the core's templates and calls in here; tested standalone by forever/tools/test_gearup_pure.cpp.
 //
 // The item pool is the module's existing bot gear index (host/gear/TbGearGen.cpp, `gear::SlotCandidates`), and the class/level rules are
-// the same `ai::CandidateFitsSlotPolicy` the gear passes use. This file adds only what a test kit needs: the role weights, the blue-before-
-// green quality order and the item-id tie-break, so the same character, level and role always get the same piece.
+// the same `ai::CandidateFitsSlotPolicy` the gear passes use. This file adds only what a test kit needs: the role weights (stats, tank
+// armour, weapon damage), the blue-before-green quality order and the item-level/item-id tie-breaks, so the same character, level and
+// role always get the same piece.
 
 #include "ai/playerbot/policy/item/GearSetPolicy.h"
 #include "runtime/GearEffectiveLevelPolicy.h"
@@ -157,7 +158,7 @@ inline std::string_view SpecForRole(uint8_t playerClass, Role role)
     }
 }
 
-// The item facts the scorer reads: armour plus at most ten (ItemModType, value) pairs.
+// The item facts the scorer reads: armour, weapon DPS and at most ten (ItemModType, value) pairs.
 struct ItemFacts
 {
     struct Stat
@@ -167,6 +168,7 @@ struct ItemFacts
     };
 
     uint32_t armour = 0;
+    uint32_t weaponDps = 0;
     uint8_t statCount = 0;
     std::array<Stat, kMaxItemStats> stats{};
 
@@ -239,6 +241,20 @@ inline int32_t StatWeight(Role role, uint8_t type)
     }
 }
 
+// One point of weapon DPS is worth this under the role. Without the term a weapon whose template carries no stat pair (many
+// random-stat and vendor greens) scores 0 whatever its damage, and the item-id tie-break then picks the lowest id.
+inline int32_t DpsWeight(Role role)
+{
+    switch (role)
+    {
+    case Role::Melee: return 4;   // a melee's damage tier is its main upgrade
+    case Role::Tank: return 2;    // threat, below the stamina and avoidance kit
+    case Role::Healer: return 1;
+    case Role::Caster: return 1;  // a wand or staff still hits
+    default: return 0;
+    }
+}
+
 inline int32_t ScoreItem(ItemFacts const& facts, Role role)
 {
     int32_t score = 0;
@@ -247,6 +263,7 @@ inline int32_t ScoreItem(ItemFacts const& facts, Role role)
     // Armour is the tank's own stat; a tenth of it keeps it beside the stat weights instead of drowning them.
     if (role == Role::Tank)
         score += int32_t((facts.armour * 3) / 10);
+    score += int32_t(facts.weaponDps) * DpsWeight(role);
     return score;
 }
 
@@ -312,13 +329,16 @@ inline bool Eligible(Candidate const& candidate, Context const& context)
         context.level, context.slot, kQualityRare, context.canDualWield, context.mainHandIsTwoHanded);
 }
 
-// The order the command picks by: blue before green, then the role score, then the lower item id (deterministic).
+// The order the command picks by: blue before green, then the role score, then the higher item level, then the lower item id
+// (deterministic).
 inline bool Preferred(Candidate const& candidate, Candidate const& other)
 {
     if (candidate.quality != other.quality)
         return candidate.quality > other.quality;
     if (candidate.score != other.score)
         return candidate.score > other.score;
+    if (candidate.itemLevel != other.itemLevel)
+        return candidate.itemLevel > other.itemLevel;
     return candidate.itemId < other.itemId;
 }
 

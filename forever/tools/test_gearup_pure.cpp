@@ -21,8 +21,9 @@ int g_fail = 0;
 // The core's values, kept local so this test stays a one-header build.
 constexpr uint8_t kArmor = 4;
 constexpr uint8_t kCloth = 1, kLeather = 2, kMail = 3, kPlate = 4, kShield = 6;
-constexpr uint8_t kChest = 5, kOffhand = 16;
-constexpr uint8_t kInvShield = 14, kInvHoldable = 23;
+constexpr uint8_t kChest = 5, kMainHand = 15, kOffhand = 16;
+constexpr uint8_t kInvShield = 14, kInvHoldable = 23, kInvOneHand = 13, kInvTwoHand = 17;
+constexpr uint8_t kWeapon = 2, kSword = 7;
 
 g::Candidate Make(uint32_t id, uint8_t quality, uint16_t ilvl, uint8_t required, uint8_t invType,
                   uint8_t itemClass, uint8_t subClass, int32_t score = 0)
@@ -113,6 +114,47 @@ void TestQualityAndDeterminism()
             Make(1402, g::kQualityUncommon, 60, 55, kChest, kArmor, kPlate, 1),
         };
         CHECK(g::ChooseBest(pool, Slot(1, g::Role::Melee, 60, 4)) == 1402);
+    }
+}
+
+void TestWeaponChoice()
+{
+    // A level-38 melee: two stat-less equal-quality weapons score alike, so the higher item level wins and never the lower id.
+    {
+        std::vector<g::Candidate> pool = {
+            Make(1001, g::kQualityRare, 26, 30, kInvOneHand, kWeapon, kSword),
+            Make(1002, g::kQualityRare, 40, 38, kInvOneHand, kWeapon, kSword),
+        };
+        CHECK(g::ChooseBest(pool, Slot(1, g::Role::Melee, 38, kMainHand)) == 1002);
+        std::swap(pool[0], pool[1]);
+        CHECK(g::ChooseBest(pool, Slot(1, g::Role::Melee, 38, kMainHand)) == 1002);
+    }
+    // A stat-less weapon still carries its damage: the higher DPS scores higher for every role that wields one.
+    {
+        g::ItemFacts slow;
+        slow.weaponDps = 20;
+        g::ItemFacts fast;
+        fast.weaponDps = 28;
+        CHECK(g::ScoreItem(fast, g::Role::Melee) > g::ScoreItem(slow, g::Role::Melee));
+        CHECK(g::ScoreItem(fast, g::Role::Tank) > g::ScoreItem(slow, g::Role::Tank));
+        CHECK(g::ScoreItem(fast, g::Role::Caster) > g::ScoreItem(slow, g::Role::Caster));
+    }
+    // A weapon's DPS does not drown the stat line of a heavier piece.
+    {
+        g::ItemFacts statted;
+        statted.weaponDps = 18;
+        statted.Add(g::StatStrength, 12);
+        g::ItemFacts bare;
+        bare.weaponDps = 22;
+        CHECK(g::ScoreItem(statted, g::Role::Melee) > g::ScoreItem(bare, g::Role::Melee));
+    }
+    // Equal quality, score and item level: the lower id still breaks the tie.
+    {
+        std::vector<g::Candidate> pool = {
+            Make(1102, g::kQualityRare, 40, 38, kInvOneHand, kWeapon, kSword),
+            Make(1101, g::kQualityRare, 40, 38, kInvOneHand, kWeapon, kSword),
+        };
+        CHECK(g::ChooseBest(pool, Slot(1, g::Role::Melee, 38, kMainHand)) == 1101);
     }
 }
 
@@ -219,6 +261,7 @@ int main()
 {
     TestRoleWeights();
     TestQualityAndDeterminism();
+    TestWeaponChoice();
     TestReplacementRule();
     TestProficiency();
     TestLevelCap();

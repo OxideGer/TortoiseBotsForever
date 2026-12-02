@@ -1,6 +1,6 @@
 // `.tb gearup`: a level-appropriate dungeon set for a test character or a party of host bots. The item pool is the module's own gear
 // index (host/gear/TbGearGen.cpp), the class/level/proficiency gate is the gear passes' policy, and the choice itself is the pure
-// host/cmd/TbGearupPure.h (role weights, blue before green, item-id tie-break).
+// host/cmd/TbGearupPure.h (role weights, weapon damage, blue before green, item-level/item-id tie-breaks).
 //
 // Nothing is written to the database from here: the pieces are granted through the same Player::StoreNewItemInBestSlots path `.tb additem`
 // uses (host/TbTestKitItems.h), then the core's own Player::CanEquipItem/Player::SwapItem move the instance onto the body and the displaced
@@ -52,7 +52,7 @@ std::string ItemName(uint32 itemId)
     return proto ? proto->GetName(LOCALE_enUS) : std::string();
 }
 
-// The role weights read armour and the at-most-ten stat pairs; the core's template gives the values.
+// The role weights read armour, weapon damage and the at-most-ten stat pairs; the core's template gives the values.
 gearup::ItemFacts FactsOf(ItemTemplate const* proto)
 {
     gearup::ItemFacts facts;
@@ -60,6 +60,13 @@ gearup::ItemFacts FactsOf(ItemTemplate const* proto)
         return facts;
     if (proto->GetClass() == ITEM_CLASS_ARMOR)
         facts.armour = proto->GetArmor(proto->GetBaseItemLevel());
+    if (proto->IsWeapon())
+    {
+        float minDamage = 0.0f;
+        float maxDamage = 0.0f;
+        if (tbhost::GetSafeItemDamage(proto, minDamage, maxDamage) && maxDamage > 0.0f && proto->GetDelay() > 0)
+            facts.weaponDps = uint32((minDamage + maxDamage) / (proto->GetDelay() / 1000.0f) / 2.0f);
+    }
     for (uint32 i = 0; i < MAX_ITEM_PROTO_STATS; ++i)
     {
         int32 const type = proto->GetStatModifierBonusStat(i);
