@@ -26,8 +26,10 @@
 #include "playerbot/policy/guild/EnchantGatherPolicy.h"
 #include "playerbot/policy/guild/EnchantTradePolicy.h"
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
+#include "runtime/GuildOrderBringPolicy.h"
 #include "runtime/GuildOrderEnchantLifecyclePolicy.h"
 #include "runtime/GuildOrderEnchantPolicy.h"
+#include "runtime/GuildOrderGiveUpPolicy.h"
 #include "runtime/GuildOrderMeetPolicy.h"
 #include "runtime/policy/guild/EnchantCapitalPolicy.h"
 
@@ -107,6 +109,9 @@ struct Session
     uint64_t parkedItemGuidLow = 0;
     uint64_t lastVerdictItemGuid = 0; // one whisper per verdict and item
     uint32_t lastVerdict = 0;
+    bool giverTraded = false;      // the giver handed materials over: the time limit no longer ends the row
+    uint32_t lastClockMs = 0;      // last gather-clock tick (server uptime ms)
+    uint32_t gatheringMs = 0;      // gathering time counted against the order's hours
 };
 
 std::unordered_map<uint32_t, Session>& Sessions()
@@ -305,6 +310,9 @@ void ResetSession(Session& session)
     session.meetRequestedMs = 0;
     session.nextTeleportMs = 0;
     session.tries = 0;
+    session.giverTraded = false;
+    session.lastClockMs = 0;
+    session.gatheringMs = 0;
 }
 
 void DropSession(Player* bot, uint32_t botGuidLow, Session& session)
@@ -407,6 +415,7 @@ void HandleMaterialsTrade(Player* bot, Player* giver, uint32_t botGuidLow, Sessi
     AcceptTrade(bot, giver);
     if (bot->GetTrader())
         return;
+    session.giverTraded = session.giverTraded || !state.offered.empty();
     ResetTrade(session);
     bool const complete = MaterialsComplete(bot, record.itemId);
     LogLine(bot, record, BotSkill(bot), complete ? "materials-ok" : "materials-short", "-");
@@ -629,6 +638,34 @@ void TickEnchantOrder(Player* bot)
             SetState(record, back, need ? OrderReason::NeedItems : OrderReason::None);
             GiveOrder(record);
             LogLine(bot, record, BotSkill(bot), StateToken(back), ReasonToken(record.reason));
+        }
+    }
+
+    // The chosen hours count gathering time only: the memory clock pauses in
+    // the meet states and stops once the giver has traded materials over.
+    if (record.hours)
+    {
+        uint32_t const clockNow = NowMs();
+        bool const pauses = EnchantStatePausesOrderClocks(true,
+            uint8_t(OrderState::Ready), uint8_t(OrderState::Coming),
+            uint8_t(OrderState::Enchanting), uint8_t(record.state));
+        if (session.lastClockMs)
+        {
+            uint32_t delta = clockNow - session.lastClockMs;
+            if (delta > 60000u)
+                delta = 60000u; // a stalled or relogged pass is not gathered time
+            if (!pauses && !session.giverTraded)
+                session.gatheringMs += delta;
+        }
+        session.lastClockMs = clockNow;
+        if (EnchantGatherTimedOut(session.giverTraded, pauses, session.gatheringMs, record.hours))
+        {
+            CancelTrade(bot);
+            ClearMeet(session);
+            SetState(record, OrderState::Cant, OrderReason::Timeout);
+            GiveOrder(record);
+            LogLine(bot, record, BotSkill(bot), "timeout", "-");
+            return;
         }
     }
 
@@ -880,9 +917,42 @@ bool HandleEnchantCreate(ChatHandler* handler, TortoiseBots::h3::Words const& wo
     using TortoiseBots::h3::Fail;
     if (words.w.size() < 4)
         return Fail(handler, words, "guildorder", "usage",
-            "create <bot> enchant <spell link or id>");
-    if (words.w.size() > 4)
-        return Fail(handler, words, "guildorder", "unexpected-argument", words.w[4]);
+            "create <bot> enchant <spell link or id> [hours|inf] [gold=<copper>] [bring=<item>,<item>]");
+
+    uint32_t hours = kDefaultOrderHours;
+    bool hasHours = false;
+    uint32_t goldCap = 0;
+    bool hasGoldCap = false;
+    std::vector<uint32_t> bring;
+    for (size_t i = 4; i < words.w.size(); ++i)
+    {
+        std::string const lower = TortoiseBots::h3::Lower(words.w[i]);
+        if (lower == "inf" || IsEnchantHoursToken(lower))
+        {
+            if (hasHours)
+                return Fail(handler, words, "guildorder", "bad-hours", "hours are given once");
+            hasHours = true;
+            if (!ParseEnchantHours(words.w[i], hours))
+                return Fail(handler, words, "guildorder", "bad-hours", "hours must be 1-24 or inf");
+        }
+        else if (lower.rfind("gold=", 0) == 0)
+        {
+            if (hasGoldCap)
+                return Fail(handler, words, "guildorder", "bad-gold", "gold= is given once");
+            hasGoldCap = true;
+            if (!ParseEnchantGoldCap(words.w[i].substr(5), goldCap))
+                return Fail(handler, words, "guildorder", "bad-gold", "guild gold cap must be copper 0-4294967295");
+        }
+        else if (lower.rfind("bring=", 0) == 0)
+        {
+            if (!bring.empty())
+                return Fail(handler, words, "guildorder", "bad-bring", "bring= is given once");
+            if (!ParseBringList(words.w[i].substr(6), bring))
+                return Fail(handler, words, "guildorder", "bad-bring", "bring= takes item ids joined by commas");
+        }
+        else
+            return Fail(handler, words, "guildorder", "unexpected-argument", words.w[i]);
+    }
 
     Player* bot = TortoiseBots::h3::FindOnline(words.w[1]);
     if (!bot || !TortoiseBots::h3::IsHostBot(bot))
@@ -914,6 +984,17 @@ bool HandleEnchantCreate(ChatHandler* handler, TortoiseBots::h3::Words const& wo
     if (OrderReason const verdict = EnchantGiveVerdict(args); verdict != OrderReason::None)
         return Fail(handler, words, "guildorder", ReasonToken(verdict), EnchantGiveRefusal(verdict));
 
+    // Only the spell's own reagents can be "materials I bring"; anything else
+    // was never the bot's to source and stays out of the stored set.
+    if (!bring.empty())
+    {
+        std::vector<uint32_t> baseIds;
+        for (ai::GuildOrderEnchantMaterial const& reagent : ai::GuildOrderEnchantReagents(spellId))
+            if (reagent.itemId)
+                baseIds.push_back(reagent.itemId);
+        bring = FilterBringToBaseReagents(bring, baseIds.data(), baseIds.size());
+    }
+
     // An unfinished enchant order of another giver blocks a new one; the
     // guild master or a rank that may remove members replaces it.
     std::optional<OrderRecord> const existing = FindOrder(bot->GetGUID().GetCounter());
@@ -941,10 +1022,14 @@ bool HandleEnchantCreate(ChatHandler* handler, TortoiseBots::h3::Words const& wo
     record.guildId = uint32_t(guildId);
     record.giverGuidLow = sender->GetGUID().GetCounter();
     record.rootGiverGuidLow = record.giverGuidLow;
+    record.giverCanWithdrawGold = GiverMayDrawGuildGold(record.guildId, record.giverGuidLow);
     record.type = OrderType::Enchant;
     record.itemId = spellId;
     record.amount = 1;
-    record.hours = 0;
+    record.hours = hasHours ? hours : kDefaultOrderHours;
+    record.goldCap = goldCap;
+    record.hasGoldCap = hasGoldCap;
+    record.bringItems = bring;
     record.state = OrderState::Working;
     record.reason = OrderReason::None;
     if (!GiveOrder(record))
