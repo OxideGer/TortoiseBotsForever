@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <vector>
 
 // Where a queue-formation follower walks: the party member ahead of it in the
@@ -58,5 +59,21 @@ namespace ai
         }
 
         return { LineTargetKind::Master, -1 };
+    }
+
+    // Where a queue follower stands: directly behind the member ahead, on that
+    // member's facing, at the follow range. The same rule for every follower
+    // makes the column single file; a fan angle would spread them round the
+    // member ahead instead. Kept pure so the slot has a standalone test.
+    struct QueueSlot
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+
+    inline QueueSlot QueueSlotBehind(float targetX, float targetY, float orientation, float range)
+    {
+        float const angle = orientation + 3.14159265358979323846f;
+        return QueueSlot{ targetX + std::cos(angle) * range, targetY + std::sin(angle) * range };
     }
 }
