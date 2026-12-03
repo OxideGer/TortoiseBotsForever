@@ -2372,6 +2372,7 @@ struct Run
     bool skipApproved = false;
     std::uint32_t skipMembersSent = 0;
     std::string skipMemberOrder;
+    std::string skipRoster; // the party's other members when the skip was approved (a different roster stops it)
     // A pull or boss step whose approach hops got no nearer (ApproachStand): a stand the
     // glue's NearestReachablePoint finds within kApproachStandYd of the pack, the party
     // walks there and pulls from it. Kept across a resume (ResetStep leaves it; NextStep
@@ -4158,6 +4159,7 @@ inline void ResetStep(Run& r)
     r.skipApproved = false;
     r.skipMembersSent = 0;
     r.skipMemberOrder.clear();
+    r.skipRoster.clear();
     r.strandOn = false;
     r.strandReplay = false;
     r.strandBotOnly = false;
@@ -8246,6 +8248,12 @@ constexpr std::uint32_t kRejoinTries = 3;        // rejoins a step per bot, then
 
 inline bool OffMapReturnTick(Run& r, const Facts& f, std::string& order);
 
+// A member's teleport order of an approach skip: "rescue <name> from ..." (the lead bot's has no name before "from").
+inline bool SkipIsMemberOrder(const std::string& order)
+{
+    return order.compare(0, 7, "rescue ") == 0 && order.compare(7, 5, "from ") != 0;
+}
+
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer)
 {
     // A refused straggler pull order (the tank's walk to the point, or its attack): that tank's try is over with that
@@ -8287,7 +8295,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // A member's teleport of an approach skip was refused. A late stay failure ("failed: ...") came after that member's teleport
         // and changes nothing. Before anybody moved, the skip is given back; after a member moved, the moved members stay, the lead
         // bot's teleport is not sent, and the step pauses with the reason.
-        if (!r.skipMemberOrder.empty() && order == r.skipMemberOrder)
+        if (SkipIsMemberOrder(order))
         {
             if (answer.rfind("failed: ", 0) == 0)
                 return;
@@ -9119,6 +9127,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.skipApproved = false;
     r.skipMembersSent = 0;
     r.skipMemberOrder.clear();
+    r.skipRoster.clear();
     r.strandIdx = target;
     // The glue reads the live hostiles around the point next tick: StrandedTeleportTick never sends the lead bot
     // alone onto a point they hold.
@@ -12874,6 +12883,15 @@ inline std::vector<const MemberFact*> SkipMemberList(const Facts& f)
     return out;
 }
 
+// The roster of an approach skip's party (its other members' names, in order): approved with the skip; a different roster later stops it.
+inline std::string SkipRosterKey(const Facts& f)
+{
+    std::string key;
+    for (const MemberFact* m : SkipMemberList(f))
+        key += m->name + "|";
+    return key;
+}
+
 // Every other member's landing beside the lead bot's (SkipMemberPoint) is dry, on the lead bot's floor (within kSkipSameFloorYd)
 // and on its map: the points the members' teleports are sent to.
 inline bool SkipMembersLanding(const Facts& f, float ox, float oy, float oz)
@@ -14754,7 +14772,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         return false;
     // An approved approach skip (its point passed the read and the guards) sends each other member's teleport, then the lead bot's,
     // one order a tick. A real player who joins stops it; a member who goes down is waited for (bounded).
-    if (r.strandApproach && r.skipApproved)
+    // An approved approach skip sends each other member's teleport, one order a tick, while members remain; the lead bot's own order
+    // waits for the regular path below, which judges its read and landing afresh. A real player who joins, a member who goes down, a
+    // fight anywhere in the party (held), or a roster that changed since the approval stops or holds it.
+    if (r.strandApproach && r.skipApproved && r.skipMembersSent < SkipMemberList(f).size())
     {
         if (!f.players.empty())
         {
@@ -14772,12 +14793,29 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             SkipWaitsForDead(r, "between teleports");
             return true;
         }
-        SkipApprovedStep(r, f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z), target, order);
+        if (f.anyInCombat || f.leadInCombat)
+        {
+            r.note = "approach skip: the party is in a fight, the next teleport waits for it to end";
+            return true;
+        }
+        if (SkipRosterKey(f) != r.skipRoster)
+        {
+            r.strandDue = false;
+            r.strandApproach = false;
+            r.skipApproved = false;
+            r.walkBack = false;
+            r.rescueScanWanted = false;
+            r.rescueHoldMs = 0;
+            Pause(r, "approach skip: the party changed before every teleport was sent (" + std::to_string(r.skipMembersSent) +
+                " member(s) moved)");
+            return true;
+        }
+        SkipNextMember(r, f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z), order);
         return true;
     }
     // An approach skip is for a point out of sight. While its read is pending the lead bot's walk is held back (RescueDue);
     // a point that comes into sight before anything is sent is walked to by the move step, so the skip is dropped unspent.
-    if (r.strandApproach && f.seen)
+    if (r.strandApproach && !r.skipApproved && f.seen)
     {
         r.strandDue = false;
         r.strandApproach = false;
@@ -14835,7 +14873,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // An approach skip's retry (its settle missed, or its send was refused and tried again) is one more send: the run's
     // skips are checked before it. A spent count pauses the step with the cap's note, so no fourth teleport is sent. (A
     // refused send gave its count back; a sent one that did not land kept it.)
-    if (r.strandApproach && r.approachSkips >= kMaxApproachSkips)
+    if (r.strandApproach && !r.skipApproved && r.approachSkips >= kMaxApproachSkips)
     {
         r.strandDue = false;
         r.strandApproach = false;
@@ -15082,6 +15120,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // The approach skip's point passed its read and guards: the skip is approved, and the members' teleports go first (SkipApprovedStep).
     if (r.strandApproach)
     {
+        if (r.skipMembersSent == 0)
+            r.skipRoster = SkipRosterKey(f);
         r.skipApproved = true;
         SkipApprovedStep(r, f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z), chosen, order);
         return true;

@@ -753,6 +753,11 @@ OrderAnswer DoRescueMember(Party const& ctx, ResolvedParty const& party, od::Par
         return Refuse("wait", NameOf(bot) + " is dead, on a taxi or teleporting.");
     if (bot->IsInCombat())
         return Refuse("wait", NameOf(bot) + " is in combat.");
+    if (lead->IsInCombat())
+        return Refuse("wait", "The lead bot is in combat.");
+    for (Player* other : party.bots)
+        if (other && other != lead && other->IsInWorld() && other->IsAlive() && other->IsInCombat())
+            return Refuse("wait", NameOf(other) + " is in combat.");
     Map* const map = lead->FindMap();
     PlayerbotAI* const botAi = AiOf(bot);
     if (!botAi || !map || bot->FindMap() != map)
