@@ -91,6 +91,8 @@ TEMPLATE_NOTES = {
         "0: the walk to the next point keeps its own retry rule. 1: a walk re-sent without motion is named at its pause "
         "(the retries, the stand-in search and the rescues run first), and a partial route driven nine times without "
         "closing in 5 yd pauses with stall:partial instead of the stuck pause",
+    "AiPlayerbot.DungeonRunBetweenRunsVendor":
+        "off: known quest-item gap, see issue. 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs.",
 }
 
 # Keys whose behaviour the census cannot show in a "consumed by" column, and that a reader needs in words.
@@ -98,6 +100,8 @@ DOC_NOTES = {
     "AiPlayerbot.XPRate": "a free pool bot's kill earns this multiple of the server's experience (`3.0` by default); "
                           "a hire, an owned alt, an autonomous alt and a bot with a player master stay at the server "
                           "rate, and `1` turns it off",
+    "AiPlayerbot.DungeonRunBetweenRunsVendor": "off: known quest-item gap, see issue (a completed quest's turn-in stack can be sold); "
+                                               "1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs",
 }
 
 # Wired keys that can still stay idle because the server data does not supply what they act on. Kept in a section under
