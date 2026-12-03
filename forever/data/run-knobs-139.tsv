@@ -107,7 +107,7 @@ DungeonRunStallGuards	0	read	forever/src/host/run/TbRunFacts.cpp:280; forever/sr
 DungeonRunDryWalk	0	hard-coded	0	forced off: no reader for the dry walk (ApplyConfig, forever/src/host/run/TbRunFactsPure.h)
 DungeonRunFightForward	1	read	forever/src/host/run/TbRunFacts.cpp:257	run glue
 DungeonRunLightRest	1	read	forever/src/host/run/TbRunFacts.cpp:258	run glue
-DungeonRunPullHoldHealer	1	read	forever/src/host/TbOrders.cpp:381	run glue: the run's own pull holds each healer where it stands under the pull window's release, and lets it go past the pull healer's reach or sight
+DungeonRunPullHoldHealer	1	read	forever/src/host/TbOrders.cpp:393	run glue: the run's own pull holds each healer where it stands under the pull window's release, and lets it go past the pull healer's reach or sight
 DungeonRunReviveRouteReturn	1	read	forever/src/host/run/TbRunFacts.cpp:259	run glue: a member revived away from the party walks the plan's cleared points back instead of following the lead
 DungeonRunRouteReturnStallSec	30	read	forever/src/host/run/TbRunFacts.cpp:260	run glue: no progress on that route for this long stops the member and pauses the run; a fight of its own is no stall (DungeonRunRouteReturnFightCeilingSec)
 DungeonRunRouteReturnFightCeilingSec	120	read	forever/src/host/run/TbRunFacts.cpp:262	run glue: a route-returning member in a fight of its own is never paused for until the fight has lasted this long with the enemy losing no health; the tank is sent to the enemy meanwhile

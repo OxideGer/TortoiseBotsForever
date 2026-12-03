@@ -291,6 +291,12 @@ The run protects itself with these rules:
 
 - It gathers the party before a pull and pulls only what is near.
 - It guards from the stand, attacking mobs that hit the party.
+- An add (a mob on a party member who is not the tank, a real player included) ends the careful pull for the whole party at
+  once: the held members are released, the pull's skull and attack orders on the pull target are cleared so the damage bots
+  assist the tank, and the tank takes the add, one on the healer before one on a damage dealer.
+- The run's own holds (a step's `stay`, `come` and direct move, the lead bot's hold between steps) bind out of combat only: in a
+  fight every member moves and fights, and walks back to its spot after. A `stay` a player gives a bot keeps it in the fight
+  too, and so do the pull's own holds until the pull ends.
 - Respawn-nest handling is **Not on ForeverCore yet** (`AiPlayerbot.DungeonRunRespawnNest` is not read): a unit that comes back in its nest is an ordinary unit for the run.
 - The nest-aware gather spot is off with the respawn-nest handling.
 - It never pulls what a later step owns.

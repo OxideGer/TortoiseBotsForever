@@ -33,6 +33,41 @@ namespace
         }
         return nullptr;
     }
+
+    // The tank's first job is the party: a mob on a group member who is not a tank (the value prefers the healer's,
+    // then the nearest; AttackerOfNonTankPick) is worth more than the pull's plan. Ending the pull and its anchor lets
+    // the rescue (a taunt and the walk to the mob) run: the anchor's stay switches every reach action off, so the tank
+    // stood at its spot while a mob beat on a player or the healer until the fight was over.
+    bool MobOnAPartyMember(PlayerbotAI* ai)
+    {
+        return ai->GetAiObjectContext()->GetValue<Unit*>("attacker of non-tank target")->Get() != nullptr;
+    }
+
+    // Go time: an add on a party member ended the careful pull, so the fight is on: the tank gets the add under control and
+    // the party assists the tank. The pull's own marks (the run's skull on the pull target, a bot's explicit attack order on
+    // it) rank above the tank's target in the damage bots' pick (DpsTargetValue::Calculate): left in place they send the
+    // party to the pulled mob, still on its way, instead of into the tank's fight. Only marks on the pull target go; a skull
+    // or an order on anything else (a player's own) stays.
+    void ClearPullMarks(Player* tank, Unit* pullTarget)
+    {
+        Group* group = tank ? tank->GetGroup() : nullptr;
+        if (!group || !pullTarget)
+            return;
+        ObjectGuid const guid = pullTarget->GetGUID();
+        if (group->GetTargetIcon(7) == guid)
+            group->SetTargetIcon(7, ObjectGuid::Empty, tank->GetGUID());
+        for (Player* member : LiveGroupMembers(group))
+        {
+            if (!member || member == tank)
+                continue;
+            PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(member);
+            if (!memberAi || !memberAi->GetAiObjectContext())
+                continue;
+            Value<ObjectGuid>* order = memberAi->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target");
+            if (order->Get() == guid)
+                order->Set(ObjectGuid::Empty);
+        }
+    }
 }  // namespace
 
 bool PullStartTrigger::IsActive()
@@ -104,6 +139,15 @@ bool PullEndTrigger::IsActive()
     // run out its full length first).
     if (!bot->IsAlive())
     {
+        ReleaseHeldPartyNow(bot);
+        return true;
+    }
+
+    // A mob on a party member ends the pull, on the way out and on the return leg: the fight is on, the held party
+    // joins it, and the tank goes for the mob (the anchor below lets go for the same reason).
+    if (MobOnAPartyMember(ai))
+    {
+        ClearPullMarks(bot, strategy->GetTarget());
         ReleaseHeldPartyNow(bot);
         return true;
     }
@@ -359,6 +403,14 @@ bool PullAnchorDoneTrigger::IsActive()
     PositionMap& posMap = AI_VALUE(PositionMap&, "position");
     if (!posMap["pull hold"].isSet())
         return false;
+
+    // A mob on a party member: the tank leaves the anchor to take it (MobOnAPartyMember), and a party still waiting out
+    // its join delay joins now.
+    if (MobOnAPartyMember(ai))
+    {
+        ReleaseHeldPartyNow(bot);
+        return true;
+    }
 
     // Hold the anchor only while the pulled mob is still on its way. Once it
     // has arrived (in melee), stopped short (a caster), or died, the anchor
