@@ -33,6 +33,15 @@ Credentials are never printed, written or taken from the command line. They come
 
 Keep credential files out of the repository and out of logs.
 
+Comparability caveats:
+
+- "Alive" means hp > 0. A released ghost may still report health, so death and
+  wipe semantics can differ between the two systems.
+- WC's last boss only appears after the Naralex event.
+- The 10-minute stop flag is only a flag. Any in-combat sample or one failed tank
+  poll cancels it, so both sides must be stopped by the same rule.
+- Boss index order is not verified against the instance scripts here.
+
 Tests (standard library only):
 
     python3 -m unittest tools/karrz-ab/test_karrz_ab.py

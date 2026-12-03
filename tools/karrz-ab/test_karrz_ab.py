@@ -171,8 +171,6 @@ class ReviewFixes(unittest.TestCase):
             None, None, 302, "Found", {}, "http://elsewhere.invalid/"))
         t = sampler.Transport("http://127.0.0.1:1/", "u", "p")
         self.assertTrue(any(isinstance(h, sampler._NoRedirect) for h in t._opener.handlers))
-        # no ProxyHandler in the opener, so environment proxies (which would see the login) are unused
-        self.assertFalse(any(type(h).__name__ == "ProxyHandler" for h in t._opener.handlers))
 
     def test_environment_proxy_is_not_used(self):
         old = os.environ.get("HTTP_PROXY")
@@ -197,6 +195,31 @@ class ReviewFixes(unittest.TestCase):
         res = score.score(p, "rfc")
         self.assertIsNone(res["stop_flag"])
         self.assertTrue(all(pz["end"] <= 200 for pz in res["pauses"]))
+
+    def test_clear_is_the_last_death_not_the_last_table_entry(self):
+        # kills in swapped order: the table's last boss (Bazzalan) dies before Jergosh
+        kill_at = {"Oggleflint": 120, "Taragaman": 240, "Bazzalan": 360, "Jergosh": 480}
+        rows = [base_row(t) for t in range(0, 620, 20)]
+        for r in rows:
+            for b, kt in kill_at.items():
+                r[f"{b}_alive"] = 0 if r["elapsed_s"] >= kt else 1
+        p = os.path.join(self.tmp.name, "swapped.csv")
+        write_csv(p, rows)
+        res = score.score(p, "rfc")
+        self.assertTrue(res["cleared"])
+        self.assertEqual(res["clear_time_s"], 480)
+
+    def test_partial_run_has_no_clear_time(self):
+        rows = [base_row(t) for t in range(0, 320, 20)]
+        for r in rows:
+            r["Oggleflint_alive"] = 0 if r["elapsed_s"] >= 100 else 1
+        p = os.path.join(self.tmp.name, "partial.csv")
+        write_csv(p, rows)
+        res = score.score(p, "rfc")
+        self.assertFalse(res["cleared"])
+        self.assertIsNone(res["clear_time_s"])
+        self.assertIsNone(res["clear_time_min"])
+        self.assertEqual(res["bosses_killed"], 1)
 
     def test_endpoint_must_be_https_or_loopback(self):
         self.assertTrue(sampler.endpoint_ok("https://soap.example/"))

@@ -2,7 +2,9 @@
 """Score a sampler CSV for the Karrz-vs-ours dungeon A/B.
 
 Metrics (one run):
-  clear time          first sample on the dungeon map to the last boss's death
+  clear time          first sample on the dungeon map to the last boss's death;
+                      reported only when every boss in the table died (a
+                      partial run is not cleared and has no clear time)
   bosses per minute   per-boss kill time and the cumulative count at each
                       whole minute after the start
   deaths              alive->dead transitions per member
@@ -218,9 +220,9 @@ def score(path: str, dungeon: str) -> dict:
     wp = wipes(deaths)
     ps = pauses(inside, tank)
     stop = stop_flag(inside, tank, kills, t0)
-    final = bosses[-1] if bosses else None
-    clear = kills.get(final) if final else None
-    clear_time = (clear - t0) if clear is not None else None
+    # cleared only when every boss in the table died; the clear is the last death, not the last table entry
+    cleared = bool(bosses) and all(b in kills for b in bosses)
+    clear_time = (max(kills.values()) - t0) if cleared else None
     return {
         "csv": path,
         "dungeon": dungeon,
@@ -232,6 +234,7 @@ def score(path: str, dungeon: str) -> dict:
                    for b in bosses},
         "bosses_killed": len(kills),
         "bosses_total": len(bosses),
+        "cleared": cleared,
         "clear_time_s": clear_time,
         "clear_time_min": clear_time / 60.0 if clear_time is not None else None,
         "deaths": len(deaths),
@@ -250,7 +253,7 @@ def render(res: dict) -> str:
         f"{res['dungeon']}  {res['csv']}",
         f"  start {res['start_s']:.0f}s  end {res['end_s']:.0f}s  duration {res['duration_s'] / 60:.1f} min",
         f"  bosses {res['bosses_killed']}/{res['bosses_total']}"
-        + (f"  clear {res['clear_time_min']:.1f} min" if res["clear_time_min"] is not None else "  clear: not killed"),
+        + (f"  clear {res['clear_time_min']:.1f} min" if res["clear_time_min"] is not None else "  not cleared"),
         f"  deaths {res['deaths']}  wipes {len(res['wipes'])}  pauses {len(res['pauses'])}"
         + (f"  STOP at {res['stop_flag']['t']:.0f}s (10 min no progress)" if res["stop_flag"] else ""),
     ]

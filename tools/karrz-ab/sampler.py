@@ -36,12 +36,12 @@ import argparse
 import base64
 import csv
 import datetime as _dt
+import http.client
 import json
 import os
 import re
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -202,11 +202,6 @@ def load_credentials(args) -> tuple[str, str, str]:
     url = args.soap_url or cfg.get("soap_url") or os.environ.get("SOAP_URL") or ""
     user = cfg.get("soap_user") or os.environ.get("SOAP_USER") or ""
     password = cfg.get("soap_password") or os.environ.get("SOAP_PASSWORD") or ""
-    if not user:
-        # one-entry-deep accounts map, as the harness files use
-        accounts = cfg.get("accounts")
-        if isinstance(accounts, dict) and accounts:
-            user, password = next(iter(accounts.items()))
     if not url:
         url = "http://127.0.0.1:7878/"
     if args.soap_user_file:
@@ -280,7 +275,7 @@ def sample(args, transport: Transport, started_monotonic: float) -> tuple[dict, 
         cmd = f".tb where {member}" if args.side == "a" else f".playerbot inspect {member}"
         try:
             text = transport.command(cmd)
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        except (OSError, http.client.HTTPException, TimeoutError) as exc:
             errors.append(f"{member}: {type(exc).__name__}")
             text = ""
         parsed = parse_a_where(text, member) if args.side == "a" else parse_b_inspect(text, member)
@@ -300,7 +295,7 @@ def sample(args, transport: Transport, started_monotonic: float) -> tuple[dict, 
     for i, _boss in enumerate(bosses):
         try:
             text = transport.command(f".instance getbossstate {i} {args.tank}")
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        except (OSError, http.client.HTTPException, TimeoutError) as exc:
             errors.append(f"boss{i}: {type(exc).__name__}")
             text = ""
         state = parse_boss_state(text)
@@ -360,23 +355,27 @@ def main(argv=None) -> int:
     with f:
         writer = csv.DictWriter(f, fieldnames=header)
         writer.writeheader()
-        while time.monotonic() < t_end:
-            tick = time.monotonic()
-            row, errors = sample(args, transport, started)
-            if errors:
-                failed += 1
-                print(f"sample {int(row['elapsed_s'])}s: {len(errors)} problem(s): {', '.join(errors[:3])}",
-                      file=sys.stderr)
-            else:
-                failed = 0
-            writer.writerow({k: row.get(k, "") for k in header})
-            f.flush()
-            if failed >= args.max_errors:
-                print(f"sampler: {failed} consecutive failed samples; stopping", file=sys.stderr)
-                return 3
-            wait = args.interval - (time.monotonic() - tick)
-            if wait > 0:
-                time.sleep(wait)
+        try:
+            while time.monotonic() < t_end:
+                tick = time.monotonic()
+                row, errors = sample(args, transport, started)
+                if errors:
+                    failed += 1
+                    print(f"sample {int(row['elapsed_s'])}s: {len(errors)} problem(s): {', '.join(errors[:3])}",
+                          file=sys.stderr)
+                else:
+                    failed = 0
+                writer.writerow({k: row.get(k, "") for k in header})
+                f.flush()
+                if failed >= args.max_errors:
+                    print(f"sampler: {failed} consecutive failed samples; stopping", file=sys.stderr)
+                    return 3
+                wait = args.interval - (time.monotonic() - tick)
+                if wait > 0:
+                    time.sleep(wait)
+        except KeyboardInterrupt:
+            print("sampler: stopped; the rows written so far are kept", file=sys.stderr)
+            return 0
     return 0
 
 
