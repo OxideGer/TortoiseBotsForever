@@ -781,6 +781,61 @@ static void TestNoSkipFlagOnBossRowsOnly()
     CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
 }
 
+// The loader marks a boss whose own leg reaches a door or object step before the leg's next fight step: his death opens
+// it, so the default waiver must not pass it. A door after the next fight step, in another leg, or with no gate at all
+// leaves the boss waivable; a legacy 4096 is upgraded (both flags on one row is refused).
+static void TestGatedBossesAreNeverWaivedByDefault()
+{
+    auto sealedFlags = [](std::vector<PlanStep> steps) -> std::uint32_t {
+        DungeonPlanTable table;
+        CHECK(table.AddPlan("p", 1));
+        for (PlanStep const& step : steps)
+            CHECK(table.AddStep("p", step) == PlanStepRefusal::None);
+        table.Seal();
+        const DungeonPlan* plan = table.Find("p");
+        return plan && !plan->steps.empty() ? plan->steps[0].flags : 0;
+    };
+    PlanStep boss = Step(0, 1, PlanStepKind::Boss, 1.0f, 2.0f, 3.0f);
+    boss.entry = 3653;
+    PlanStep move = Step(0, 2, PlanStepKind::Move, 4.0f, 5.0f, 6.0f);
+    PlanStep open = Step(0, 3, PlanStepKind::Open, 7.0f, 8.0f, 9.0f);
+    open.entry = 16400;
+    PlanStep wait = Step(0, 4, PlanStepKind::WaitObject, 7.0f, 8.0f, 9.0f);
+    wait.entry = 16400;
+    wait.param = 1;
+    // A door right behind the boss: the loader marks him, so a run that finds him away pauses instead of waiving.
+    CHECK((sealedFlags({boss, move, open}) & kPlanFlagNoSkip));
+    // A wait_object (and a use_on) is a gate too.
+    PlanStep useOn = Step(0, 5, PlanStepKind::UseOn, 7.0f, 8.0f, 9.0f);
+    useOn.entry = 141832;
+    useOn.item = 9240;
+    CHECK((sealedFlags({boss, wait}) & kPlanFlagNoSkip));
+    CHECK((sealedFlags({boss, useOn}) & kPlanFlagNoSkip));
+    // A pack between them: the door is that pack's business, not the boss's; nor is a door in another leg.
+    PlanStep pull = Step(0, 2, PlanStepKind::Pull, 4.0f, 5.0f, 6.0f);
+    pull.entries = {4851};
+    PlanStep door = open;
+    door.seq = 5;
+    CHECK(!(sealedFlags({boss, pull, door}) & kPlanFlagNoSkip));
+    PlanStep otherLegDoor = open;
+    otherLegDoor.leg = 1;
+    otherLegDoor.seq = 1;
+    CHECK(!(sealedFlags({boss, move, otherLegDoor}) & kPlanFlagNoSkip));
+    // A gate the route meets before the boss is not his.
+    PlanStep doorBefore = open;
+    doorBefore.seq = 0;
+    PlanStep laterBoss = boss;
+    laterBoss.seq = 1;
+    CHECK(!(sealedFlags({doorBefore, laterBoss}) & kPlanFlagNoSkip));
+    // A legacy 4096 on a gating boss is upgraded to 262144 (a skipped door boss would block the route).
+    boss.flags = kPlanFlagSkipUnreachable;
+    std::uint32_t const legacy = sealedFlags({boss, move, open});
+    CHECK((legacy & kPlanFlagNoSkip) && !(legacy & kPlanFlagSkipUnreachable));
+    // No gate at all: waivable by default, as the issue wants for a roaming boss.
+    boss.flags = 0;
+    CHECK(!(sealedFlags({boss, move}) & kPlanFlagNoSkip));
+}
+
 // ai::kPlanFlagWadeOk (131072): a move, pull or boss row may wade shallow water; any other kind is refused.
 static void TestWadeFlagOnRowHopsOnly()
 {
@@ -1031,6 +1086,7 @@ int main()
     TestPlainOpenUnchanged();
     TestStandPullFlagOnBossAndPull();
     TestNoSkipFlagOnBossRowsOnly();
+    TestGatedBossesAreNeverWaivedByDefault();
     TestWadeFlagOnRowHopsOnly();
     TestResetToGossipFlagOnlyOnUnitsHold();
     TestDeadGossipFlagOnlyOnUnitsHold();

@@ -4,7 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
-- Run leader: a boss still away after one full patrol round is skipped, not paused, and is named as waived in the end note and the status line; a row can opt out with flag 262144. Boss waits use the boss's own patrol round when it can be read ([#781](https://github.com/TortoiseBots/TortoiseBotsForever/issues/781))
+- Run leader: a boss still away after one full patrol round, or not found anywhere after it (no spawn row, a script summons him), is skipped, not paused, and is named as waived in the end note and the status line; a row can opt out with flag 262144, and the loader sets it by itself on a boss whose own leg reaches a door or object step before its next fight step. Boss waits use the boss's own patrol round when it can be read, its waypoint delays and a script's pause at a waypoint included ([#781](https://github.com/TortoiseBots/TortoiseBotsForever/issues/781))
 
 ## v0.2.0-beta (2026-12-02)
 

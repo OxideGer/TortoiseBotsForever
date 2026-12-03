@@ -2468,9 +2468,11 @@ struct Run
     // by FightStep; ResetStep clears it so a resumed step reads it again.
     bool bossPatrolRead = false;
     std::uint32_t bossPatrolCycleMs = 0;
-    // The boss steps the run waived (skipped, not cleared, while he was still alive), by step index: DoneNote
-    // annotates them and StatusLine names them, so a waived boss is never read as a kill.
+    // The boss steps the run waived (skipped, not cleared), by step index: DoneNote annotates them and StatusLine names
+    // them, so a waived boss is never read as a kill. waivedBossesAbsent holds the ones waived while he was not seen at
+    // all (no spawn row, or nowhere in the instance): the note says "not found" for them, not "still alive".
     std::vector<std::size_t> waivedBosses;
+    std::vector<std::size_t> waivedBossesAbsent;
     // The pull gate's hold (Facts::bossGate*, BossPullGated): time the boss step spends held off a boss that wears its
     // stake aura above the allowed stacks. ResetStep clears it, so a step change (or a resume of the same step) starts
     // the row's hold over; at the row's seconds the run ends.
@@ -4245,8 +4247,9 @@ inline std::string UnclearedBosses(const Run& r)
         if (s.kind != PlanStepKind::Boss)
             continue; // pulls: a deferral names them in DeferredReport, a skip says so in its own note
         bool const waived = std::find(r.waivedBosses.begin(), r.waivedBosses.end(), i) != r.waivedBosses.end();
+        bool const absent = std::find(r.waivedBossesAbsent.begin(), r.waivedBossesAbsent.end(), i) != r.waivedBossesAbsent.end();
         out += std::string(out.empty() ? "" : ", ") + "boss " + std::to_string(s.entry) + " (step " +
-            std::to_string(i + 1) + (waived ? ", waived: still alive" : "") + ")";
+            std::to_string(i + 1) + (waived ? (absent ? ", waived: not found" : ", waived: still alive") : "") + ")";
     }
     return out;
 }
@@ -15479,14 +15482,19 @@ inline std::size_t UnitsOutOfReach(const Run& r, const Facts& f)
     return n;
 }
 
-// A boss step the run ends without killing him, with him alive: remembered for DoneNote and StatusLine.
-inline void NoteWaivedBoss(Run& r)
+// A boss step the run ends without killing him, by default while he was seen alive: remembered for DoneNote and
+// StatusLine. `absent` (he was not found anywhere, no spawn row or no spawn showing him) makes the note say "not found".
+inline void NoteWaivedBoss(Run& r, bool alive = true)
 {
     const PlanStep* s = Current(r);
     if (!s || s->kind != PlanStepKind::Boss)
         return;
     if (std::find(r.waivedBosses.begin(), r.waivedBosses.end(), r.step) == r.waivedBosses.end())
         r.waivedBosses.push_back(r.step);
+    if (alive)
+        return;
+    if (std::find(r.waivedBossesAbsent.begin(), r.waivedBossesAbsent.end(), r.step) == r.waivedBossesAbsent.end())
+        r.waivedBossesAbsent.push_back(r.step);
 }
 
 inline void StandPullGiveUp(Run& r, const PlanStep& s, const std::string& why)
@@ -16459,7 +16467,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             return;
         }
         r.notCleared.insert(r.step);
-        NoteWaivedBoss(r);
+        NoteWaivedBoss(r, false);
         NextStep(r, absent + ": skipped, not cleared (he is not in the instance after his wait)");
     }
 }

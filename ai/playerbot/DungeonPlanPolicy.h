@@ -187,10 +187,12 @@ namespace ai
     // (UNDER_WATER); deep water, lava and a hop that is not this row's own point (an approach hop, a stand, a walk back) keep the rule as it was.
     // The generator sets it only on a row whose own hop a probe found wet (Wailing Caverns' rivers); a row without it pauses on liquid exactly as before.
     constexpr std::uint32_t kPlanFlagWadeOk = 131072;
-    // boss only: never waived. By default a boss still alive elsewhere after his away wait ends the step "skipped, not
-    // cleared" and the run goes on; a boss whose death gates a door or an event must not be left alive, so its row sets
-    // this and pauses as before. kPlanFlagSkipUnreachable is the old explicit skip and keeps that meaning on the rows
-    // that carry it; both on one row is refused (BadParam). Any other kind with this flag is refused (BadParam).
+    // boss only: never waived. By default a boss still alive elsewhere, or not in the instance at all, after his away
+    // wait ends the step "skipped, not cleared" and the run goes on; a boss whose death gates a door or an event must
+    // not be left alive, so its row sets this and pauses as before. The loader sets it too on a boss whose own leg
+    // reaches a door or object step before its next fight step (MarkGatedBosses: the plan's order says the door opens on
+    // his death). kPlanFlagSkipUnreachable is the old explicit skip and keeps that meaning on the rows that carry it;
+    // both on one row is refused (BadParam). Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoSkip = 262144;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
@@ -408,6 +410,36 @@ namespace ai
             return out;
         }
     };
+
+    // A step the route cannot pass before it is done: a door or object step. A boss whose own leg reaches one of these
+    // before its next fight step is read as gating it (the exported plan puts the door right behind the boss whose death
+    // opens it; a door a key or a script opens without him is not read as his).
+    inline bool PlanStepIsRouteGate(PlanStepKind kind)
+    {
+        return kind == PlanStepKind::Open || kind == PlanStepKind::WaitObject || kind == PlanStepKind::UseOn;
+    }
+
+    // Sets kPlanFlagNoSkip on every boss row a later route gate of its own leg depends on. The plan's own order is the
+    // data: the gate stands after the boss and before the leg's next pull or boss. A legacy kPlanFlagSkipUnreachable is
+    // cleared (both flags on one row is refused, and the gate must pause, not skip).
+    inline void MarkGatedBosses(std::vector<PlanStep>& steps)
+    {
+        for (std::size_t i = 0; i < steps.size(); ++i)
+        {
+            if (steps[i].kind != PlanStepKind::Boss)
+                continue;
+            for (std::size_t j = i + 1; j < steps.size() && steps[j].leg == steps[i].leg; ++j)
+            {
+                if (steps[j].kind == PlanStepKind::Pull || steps[j].kind == PlanStepKind::Boss)
+                    break;
+                if (!PlanStepIsRouteGate(steps[j].kind))
+                    continue;
+                steps[i].flags |= kPlanFlagNoSkip;
+                steps[i].flags &= ~kPlanFlagSkipUnreachable;
+                break;
+            }
+        }
+    }
 
     // "4851,4852 ,7175" -> {4851, 4852, 7175}. False for an empty token, a
     // non-number, a zero, or more than kPlanMaxEntries entries.
@@ -879,6 +911,9 @@ namespace ai
                 {
                     return a.leg != b.leg ? a.leg < b.leg : a.seq < b.seq;
                 });
+                // After the sort: a boss whose leg reaches a door or object step before its next fight step is never
+                // waived (a reload reads the same rows into the same flags, so it is no change).
+                MarkGatedBosses(steps);
                 std::sort(entry.second.legs.begin(), entry.second.legs.end(),
                     [](const PlanLeg& a, const PlanLeg& b) { return a.leg < b.leg; });
                 std::sort(entry.second.needs.begin(), entry.second.needs.end(),
