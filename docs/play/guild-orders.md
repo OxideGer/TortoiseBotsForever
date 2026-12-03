@@ -180,6 +180,8 @@ Whisper an order bot `gbank` (or `gb`) while it stands beside a guild banker and
 
 You must be a real player in the bot's guild, and your guild rank must be allowed to edit officer notes (set in the normal guild rank settings). Anyone else gets an error. Notes are only the permission check: orders are given in the addon, and anything written in officer notes is ignored.
 
+Only the guild's own bots take orders: bots that joined the guild. A hired companion does not, even when it is in your guild; it stays with your party.
+
 ## Known limitations
 
 - A farm order walks to a planned zone only on the bot's own continent. A bot told to `stay` or `guard` keeps its place: with no node, water, skinnable animal or dropping creature in sight its farm order ends `cant` with reason `nosource`, so release the stay (whisper `follow`) and give the order again. While it walks an order route a grouped bot stops following you and follows again when the order hands off.

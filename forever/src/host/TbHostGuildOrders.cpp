@@ -5991,6 +5991,8 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         uint64_t const guildId = tbhost::guild::GetGuildId(bot);
         if (!guildId)
             return Fail(handler, words, "guildorder", "not-in-guild", bot->GetName());
+        if (!tbhost::guild_order_access::IsOrderBot(bot->GetGUID().GetCounter()))
+            return Fail(handler, words, "guildorder", "hired", "a hired companion does not take guild orders");
         if (sender)
         {
             std::string code, detail;

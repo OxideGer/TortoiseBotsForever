@@ -6,6 +6,7 @@
 #include "host/TbHostGuild.h"
 #include "host/TbHostGuildOrderAccessPure.h"
 #include "host/pool/TbPoolRegistry.h"
+#include "runtime/HireLifecycle.h"
 
 #include "Config.h"
 #include "DatabaseEnv.h"
@@ -324,6 +325,9 @@ bool IsOrderBot(uint32_t guidLow)
     if (!guidLow)
         return false;
     ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(guidLow);
+    // A hired companion belongs to its master's party, not to the guild's work force.
+    if (TortoiseBots::HireLifecycle::Instance().IsHired(guid))
+        return false;
     if (TortoiseBots::BotMgr::Instance().IsPoolBot(guid))
         return IsGuildOrderBot(true, false);
     for (TortoiseBots::pool::Character const& character : TortoiseBots::pool::Characters())
