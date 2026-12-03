@@ -1,5 +1,5 @@
 // Standalone check of the stall guards ported from Karrz's bots (ai/playerbot/policy/dungeon/*Stall*Policy.h, TankStillPolicy.h) and of
-// the run engine's wiring of them (runtime/DungeonRunPolicy.h: WalkTo, StallNoMotionAllowsRun, StallPartialRouteAllowsRun,
+// the run engine's wiring of them (runtime/DungeonRunPolicy.h: WalkTo, StallNoMotionAllowsRun, StallPartialAnswerAllowsRun,
 // NoteMovePathType). The key AiPlayerbot.DungeonRunStallGuards is off in every case that is not about the guards themselves: with the key
 // at 0 WalkTo keeps its own retry rule and the guard state is never touched.
 //   g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_karrz_stall_guards.cpp -o /tmp/test_karrz_stall_guards && /tmp/test_karrz_stall_guards
@@ -203,48 +203,146 @@ static void TestWalkToKeyOffIsUnchanged()
     CHECK(r.partialStall.stalled == 0 && r.partialStall.goalKey == 0);
 }
 
-static void TestWalkToGuardOnPausesNoMotion()
+static void TestNoMotionWaitsForTheChain()
 {
+    // Key on, the lead bot never moving: the guard drops the goal after its four windows (about 33 s), but the walk pauses
+    // only when the engine's own retries are spent (36 s), with the guard's note. The old wiring paused at the guard's answer.
     DR::Run r;
     DR::Facts const f = StaticLeadFacts(true);
     std::string order;
-    bool paused = false;
-    for (int i = 0; i < 40 && !paused; ++i)
+    for (int i = 0; i < 35; ++i)
     {
         r.runMs += 1000;
         DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
-        paused = r.state == DR::State::Paused;
     }
-    CHECK(paused);
+    CHECK(r.state == DR::State::Running);
+    CHECK(r.noMotionDue);
+    for (int i = 0; i < 10 && r.state == DR::State::Running; ++i)
+    {
+        r.runMs += 1000;
+        DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+    }
+    CHECK(r.state == DR::State::Paused);
     CHECK(StartsWith(r.note, "stall:no-motion:"));
 }
 
-static void TestPartialWiringKeyOffAndOn()
+static void TestNoMotionMotionClearsTheDrop()
+{
+    DR::Run r;
+    DR::Facts f = StaticLeadFacts(true);
+    std::string order;
+    for (int i = 0; i < 35; ++i)
+    {
+        r.runMs += 1000;
+        DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+    }
+    CHECK(r.noMotionDue);
+    f.leadX = 3.0f; // it moved after the guard dropped the goal: that drop is not a standstill any more
+    r.runMs += 1000;
+    DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+    CHECK(!r.noMotionDue);
+}
+
+static void TestPartialWalkGetsItsBudget()
+{
+    // Key on, every accepted move comes back a partial route: the walk is re-sent past its own three tries and pauses with
+    // stall:partial only when the guard's budget (nine answers) is spent; the old wiring paused at the third 12 s retry.
+    DR::Run r;
+    DR::Facts const f = StaticLeadFacts(true);
+    std::string order;
+    int moves = 0;
+    for (int i = 0; i < 140 && r.state == DR::State::Running; ++i)
+    {
+        r.runMs += 1000;
+        order.clear();
+        DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+        if (!order.empty() && order.compare(0, 5, "move ") == 0)
+        {
+            DR::NoteMovePathType(r, order, 0x04);
+            ++moves;
+        }
+        if (i == 40)
+            CHECK(r.state == DR::State::Running); // 36 s: the old pause point, the budget is not spent yet
+    }
+    CHECK(r.state == DR::State::Paused);
+    CHECK(StartsWith(r.note, "stall:partial:"));
+    CHECK(moves >= int(st::kPartialRouteMaxPartials) + 1);
+}
+
+static void TestPartialKeyOffIgnoresAnswers()
+{
+    DR::Run r;
+    DR::Facts const f = StaticLeadFacts(false);
+    std::string order;
+    for (int i = 0; i < 40; ++i)
+    {
+        r.runMs += 1000;
+        order.clear();
+        DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+        if (!order.empty() && order.compare(0, 5, "move ") == 0)
+            DR::NoteMovePathType(r, order, 0x04);
+    }
+    CHECK(r.state == DR::State::Paused);
+    CHECK(StartsWith(r.note, "the lead bot is stuck"));
+    CHECK(r.partialStall.stalled == 0 && r.partialStall.goalKey == 0);
+}
+
+static void TestPartialAnswerKeyOffAndOn()
 {
     DR::Run off;
     DR::Facts const fOff = StaticLeadFacts(false);
     std::string why;
-    for (int i = 0; i < 20; ++i)
-        CHECK(DR::StallPartialRouteAllowsRun(off, fOff, 50.0f, 0.0f, 0.0f, 60.0f, why));
-    CHECK(off.partialStall.stalled == 0 && why.empty());
+    off.walkPartialAnswerDue = true;
+    off.walkPartialX = 50.0f;
+    off.walkPartialY = 0.0f;
+    off.walkPartialZ = 0.0f;
+    CHECK(DR::StallPartialAnswerAllowsRun(off, fOff, why));
+    CHECK(!off.walkPartialAnswerDue);
+    CHECK(off.partialStall.stalled == 0 && off.partialStall.goalKey == 0);
 
+    // no answer queued: nothing is counted
     DR::Run on;
     DR::Facts const fOn = StaticLeadFacts(true);
-    on.walkPathPartial = true;
-    CHECK(DR::StallPartialRouteAllowsRun(on, fOn, 50.0f, 0.0f, 0.0f, 60.0f, why));
-    for (std::uint32_t i = 0; i < st::kPartialRouteMaxPartials; ++i)
-        CHECK(DR::StallPartialRouteAllowsRun(on, fOn, 50.0f, 0.0f, 0.0f, 60.0f, why));
-    CHECK(!DR::StallPartialRouteAllowsRun(on, fOn, 50.0f, 0.0f, 0.0f, 60.0f, why));
-    CHECK(StartsWith(why, "stall:partial:"));
+    CHECK(DR::StallPartialAnswerAllowsRun(on, fOn, why));
+    CHECK(on.partialStall.goalKey == 0);
 
-    // a walk whose moves are not partial is never charged
-    DR::Run whole;
-    DR::Facts const fWhole = StaticLeadFacts(true);
-    why.clear();
-    for (int i = 0; i < 20; ++i)
-        CHECK(DR::StallPartialRouteAllowsRun(whole, fWhole, 50.0f, 0.0f, 0.0f, 60.0f, why));
-    CHECK(whole.partialStall.stalled == 0);
+    // the first answer opens the budget; the ninth spends it; the tenth is refused
+    for (std::uint32_t i = 0; i <= st::kPartialRouteMaxPartials; ++i)
+    {
+        on.walkPartialAnswerDue = true;
+        on.walkPartialX = 50.0f;
+        on.walkPartialY = 0.0f;
+        on.walkPartialZ = 0.0f;
+        CHECK(DR::StallPartialAnswerAllowsRun(on, fOn, why));
+    }
+    on.walkPartialAnswerDue = true;
+    on.walkPartialX = 50.0f;
+    on.walkPartialY = 0.0f;
+    on.walkPartialZ = 0.0f;
+    CHECK(!DR::StallPartialAnswerAllowsRun(on, fOn, why));
+    CHECK(StartsWith(why, "stall:partial:"));
 }
+
+static void TestPartialBudgetAndGoal()
+{
+    DR::Run r;
+    DR::Facts const f = StaticLeadFacts(true);
+    std::string why;
+    // no answer for this goal yet: no budget to extend
+    CHECK(!DR::StallPartialGoalSeen(r, 50.0f, 0.0f, 0.0f));
+    CHECK(!DR::StallPartialBudgetLeft(r, 50.0f, 0.0f, 0.0f));
+    // the first answer leaves the whole budget
+    r.walkPartialAnswerDue = true;
+    r.walkPartialX = 50.0f;
+    r.walkPartialY = 0.0f;
+    r.walkPartialZ = 0.0f;
+    CHECK(DR::StallPartialAnswerAllowsRun(r, f, why));
+    CHECK(DR::StallPartialGoalSeen(r, 50.0f, 0.0f, 0.0f));
+    CHECK(DR::StallPartialBudgetLeft(r, 50.0f, 0.0f, 0.0f));
+    // a different goal (a leg, a new point) is not this walk's goal
+    CHECK(!DR::StallPartialGoalSeen(r, 51.0f, 0.0f, 0.0f));
+}
+
 
 static void TestNoMotionWiringKeyOffAndOn()
 {
@@ -295,8 +393,12 @@ int main()
     TestTankStillDue();
     TestTankStillReasons();
     TestWalkToKeyOffIsUnchanged();
-    TestWalkToGuardOnPausesNoMotion();
-    TestPartialWiringKeyOffAndOn();
+    TestNoMotionWaitsForTheChain();
+    TestNoMotionMotionClearsTheDrop();
+    TestPartialWalkGetsItsBudget();
+    TestPartialKeyOffIgnoresAnswers();
+    TestPartialAnswerKeyOffAndOn();
+    TestPartialBudgetAndGoal();
     TestNoMotionWiringKeyOffAndOn();
     TestGoalKey();
     std::printf("test_karrz_stall_guards: %d checks, %d failed\n", g_checks, g_fail);
