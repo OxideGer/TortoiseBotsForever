@@ -9,6 +9,7 @@
 #include "playerbot/strategy/values/NearestGameObjects.h"
 #include "playerbot/ServerFacade.h"
 #include "DB2Stores.h"
+#include "MapDefines.h"
 #include "MoveSpline.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
