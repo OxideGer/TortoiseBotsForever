@@ -119,7 +119,6 @@ constexpr float kSkipFloorBelowYd = 2.0f;        // the approach skip's landing:
 constexpr float kSkipFloorAboveYd = 0.5f;        // ... and at most this far above it (an overhead floor is no landing)
 constexpr std::uint32_t kMaxApproachSkips = 3;   // the approach cap's teleport skips per run (Run::approachSkips)
 constexpr float kSkipSpreadYd = 2.0f;            // an approach skip moves each other member to its own landing this far around the lead bot's
-constexpr float kSkipSameFloorYd = 1.0f;         // ... on the lead bot's floor: its floor within this of the lead bot's
 constexpr float kStalledArriveYd = 6.0f;          // ... or this close once it stopped gaining ground (a point
                                                   // just off the mesh or on a ledge the bot cannot reach)
 constexpr float kStandZTolYd = 4.5f;              // a stand this far above or below the lead bot or less is judged on the ground plane
@@ -9119,12 +9118,34 @@ inline bool StallFallback(Run& r, const Facts& f, float x, float y, float z, boo
 inline std::size_t SafePointAtOrBefore(const Run& r, std::uint32_t team, std::size_t last, const Facts* live = nullptr);
 inline bool ApproachWalkStuck(Run& r, const Facts& f, float dist, float x, float y, float z);
 
-// The rescue teleport's bounds (StrandedLead's): out of combat, at most once a step, kStrandTries failed tries a step,
-// AiPlayerbot.DungeonRunWalkBackRescue on. Then it is due to plan point `target` (the walk back goes on from there).
+// Why the rescue teleport is not allowed here (nullptr: it is): out of combat, at most once a step, kStrandTries
+// failed tries a step, AiPlayerbot.DungeonRunWalkBackRescue on. The caller that pauses names the reason (the move
+// step's cap, a pause that used to give no reason at all).
+inline char const* RescueRefusal(const Run& r, const Facts& f)
+{
+    if (!f.walkBackRescue)
+        return "the walk-back rescue is off";
+    if (r.state != State::Running)
+        return "the run is not running";
+    if (!r.plan)
+        return "the run has no plan";
+    if (f.anyInCombat)
+        return "the party is in combat";
+    if (r.strandDue)
+        return "a rescue is already due";
+    if (r.strandOn)
+        return "a rescue is on";
+    if (r.strandStep == r.step)
+        return "the step was already teleported to";
+    if (r.strandCountStep == r.step && r.strandTries >= kStrandTries)
+        return "the step's teleport tries are spent";
+    return nullptr;
+}
+
+// The rescue teleport's bounds (StrandedLead's): then it is due to plan point `target` (the walk back goes on from there).
 inline bool RescueAllowed(const Run& r, const Facts& f)
 {
-    return f.walkBackRescue && r.state == State::Running && r.plan && !f.anyInCombat && !r.strandDue && !r.strandOn &&
-        r.strandStep != r.step && !(r.strandCountStep == r.step && r.strandTries >= kStrandTries);
+    return RescueRefusal(r, f) == nullptr;
 }
 
 // Asks the glue for the live read of plan point `idx` (Facts::rescueRead on the tick after): a rescue never sends
@@ -12884,14 +12905,15 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
     return true;
 }
 
-// The member offsets of an approach skip: each other member of the party lands on its own point kSkipSpreadYd around the lead bot's
-// landing (ox, oy), the members spread evenly round it, ordered to one decimal as the order carries it.
-inline void SkipMemberPoint(std::size_t k, std::size_t n, float ox, float oy, float& mx, float& my)
+// The member offsets of an approach skip: each other member of the party lands on its own point `spread` yd around the lead
+// bot's landing (ox, oy), the members spread evenly round it, ordered to one decimal as the order carries it.
+inline void SkipMemberPoint(std::size_t k, std::size_t n, float ox, float oy, float& mx, float& my,
+    float spread = kSkipSpreadYd)
 {
     constexpr float kTau = 6.28318530718f;
     float const angle = kTau * static_cast<float>(k) / static_cast<float>(n ? n : 1);
-    mx = OrderedCoord(ox + kSkipSpreadYd * std::cos(angle));
-    my = OrderedCoord(oy + kSkipSpreadYd * std::sin(angle));
+    mx = OrderedCoord(ox + spread * std::cos(angle));
+    my = OrderedCoord(oy + spread * std::sin(angle));
 }
 
 // The other members of an approach skip's party, in the party's order: every named member but the lead bot. f.members lists the
@@ -12914,25 +12936,32 @@ inline std::string SkipRosterKey(const Facts& f)
     return key;
 }
 
-// Every other member's landing beside the lead bot's (SkipMemberPoint) is dry, on the lead bot's floor (within kSkipSameFloorYd)
-// and on its map: the points the members' teleports are sent to.
-inline bool SkipMembersLanding(const Facts& f, float ox, float oy, float oz)
+// A member's landing of an approach skip (used again by SkipNextMember for the order): the widest ring point round the lead
+// bot's landing that is dry and on its floor at the ordered height, and the lead bot's own landing when even the narrowest
+// ring is not. A ledge or a step under the party has no room for the full ring, and a member's landing is judged like the
+// lead bot's: one it cannot have is never a reason to pause a skip the lead bot's own landing allows. Two bots may stand on
+// one point (the teleport puts them there; the party walks on from it).
+constexpr float kSkipNarrowSpreadYd = 1.0f; // the second try of a member's landing ring, when kSkipSpreadYd is off its floor
+inline void SkipMemberLanding(const Facts& f, std::size_t k, std::size_t n, float ox, float oy, float oz, float& mx, float& my)
 {
-    std::vector<const MemberFact*> const members = SkipMemberList(f);
-    if (members.empty())
-        return true;
-    if (!f.pointFloorZ)
-        return false;
-    float const leadFloor = f.pointFloorZ(ox, oy, oz);
-    for (std::size_t k = 0; k < members.size(); ++k)
-    {
-        if (members[k]->yd >= 1000.0f) // another map: the lead bot's teleport does not carry it
+    SkipMemberPoint(k, n, ox, oy, mx, my);
+    if (SkipLandingDry(f, mx, my, oz))
+        return;
+    SkipMemberPoint(k, n, ox, oy, mx, my, kSkipNarrowSpreadYd);
+    if (SkipLandingDry(f, mx, my, oz))
+        return;
+    mx = ox;
+    my = oy;
+}
+
+// Every other member can be moved by the skip: a member on another map (MemberFact::yd 1000) would stay behind (its
+// teleport is the lead bot's map only). Its landing is picked by SkipMemberLanding, which never fails where the lead bot's
+// own landing stands. A dead or absent member counts in Facts::dead, which blocks the skip too.
+inline bool SkipMembersLanding(const Facts& f)
+{
+    for (const MemberFact* m : SkipMemberList(f))
+        if (m->yd >= 1000.0f)
             return false;
-        float mx = 0.0f, my = 0.0f;
-        SkipMemberPoint(k, members.size(), ox, oy, mx, my);
-        if (!SkipLandingDry(f, mx, my, oz) || !(std::fabs(f.pointFloorZ(mx, my, oz) - leadFloor) <= kSkipSameFloorYd))
-            return false;
-    }
     return true;
 }
 
@@ -12947,7 +12976,7 @@ inline bool SkipNextMember(Run& r, const Facts& f, float ox, float oy, float oz,
     std::size_t const k = r.skipMembersSent;
     MemberFact const& m = *members[k];
     float mx = 0.0f, my = 0.0f;
-    SkipMemberPoint(k, members.size(), ox, oy, mx, my);
+    SkipMemberLanding(f, k, members.size(), ox, oy, oz, mx, my);
     order = "rescue " + m.name + " from " + Num(m.x) + " " + Num(m.y) + " " + Num(m.z) + " to " + Num(mx) + " " + Num(my) + " " +
         Num(oz) + " skip";
     if (k == 0 && !WipeSkip(r))
@@ -13026,11 +13055,30 @@ inline void SkipWaitsForDead(Run& r, const std::string& when)
 // player is in the party (a player is not walked back for: the pause keeps him with the run), and a rescue is allowed
 // here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back, and never a
 // direct move: its launch and crossing rules (ExactLaunchBroken, the gather) belong to MoveStep after the hops.
+inline char const* MoveSkipRefusal(const Run& r, const Facts& f, const PlanStep& s)
+{
+    if (r.walkBack)
+        return "a walk back is on";
+    if (s.kind != PlanStepKind::Move)
+        return "the step is not a move";
+    if (char const* why = RescueRefusal(r, f))
+        return why;
+    if (!f.players.empty())
+        return "a real player is in the party";
+    if (f.unreadMemberSlots != 0)
+        return "a member slot is unread";
+    if (f.dead != 0)
+        return "a member is dead or absent";
+    if (!SkipLandingDry(f, OrderedCoord(s.x), OrderedCoord(s.y), OrderedCoord(s.z)))
+        return "its point is wet or off its floor";
+    if (!SkipMembersLanding(f))
+        return "a member is on another map";
+    return nullptr;
+}
+
 inline bool MoveSkipAllowed(const Run& r, const Facts& f, const PlanStep& s)
 {
-    float const ox = OrderedCoord(s.x), oy = OrderedCoord(s.y), oz = OrderedCoord(s.z);
-    return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
-        f.unreadMemberSlots == 0 && f.dead == 0 && SkipLandingDry(f, ox, oy, oz) && SkipMembersLanding(f, ox, oy, oz);
+    return MoveSkipRefusal(r, f, s) == nullptr;
 }
 
 // The skip is taken when MoveSkipAllowed holds and the run has fewer than kMaxApproachSkips counted skips. The count goes
@@ -13120,10 +13168,17 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
             r.note = why + ": skipped by a teleport to its point";
             return;
         }
-        // A dry move point the run has no skips left for pauses with the count, not the hops' note.
-        std::string const stop = skipByTele && r.approachSkips >= kMaxApproachSkips && MoveSkipAllowed(r, f, s)
-            ? "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step " + std::to_string(r.step + 1)
-            : why;
+        // A dry move point the run has no skips left for pauses with the count, not the hops' note; one the skip's own
+        // guards refuse names the guard, so the pause says what to change (a live run paused here with no reason).
+        std::string stop = why;
+        if (skipByTele)
+        {
+            if (r.approachSkips >= kMaxApproachSkips && MoveSkipAllowed(r, f, s))
+                stop = "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step " +
+                    std::to_string(r.step + 1);
+            else if (char const* refused = MoveSkipRefusal(r, f, s))
+                stop = why + " (the skip is not taken: " + refused + ")";
+        }
         if (r.approachStandStep == r.step)
             PauseApproach(r, f, stop); // the stand was tried: a resume searches it again (ApproachStand)
         else
@@ -14989,7 +15044,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         SkipWaitsForDead(r, "before the first teleport");
         return true;
     }
-    if (r.strandApproach && (!SkipLandingDry(f, ordX, ordY, ordZ) || !SkipMembersLanding(f, ordX, ordY, ordZ)))
+    if (r.strandApproach && (!SkipLandingDry(f, ordX, ordY, ordZ) || !SkipMembersLanding(f)))
     {
         WholePartyStops(r, f, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
             " is not taken: the point or a member's landing is in liquid or off the lead bot's floor");

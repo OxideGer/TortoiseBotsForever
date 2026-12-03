@@ -4,7 +4,9 @@
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
 
+#include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <iostream>
 
@@ -2108,6 +2110,94 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     dmf.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(dm, dmf);
     CHECK(!dm.strandDue && dm.state == State::Paused);
+}
+
+// The 12-03 live hop cap (Razorfen Kraul leg 4, step 152: a move point on the ledge chain, the party 134.8 yd out,
+// five bots alive and together, out of combat, no player): the point is dry and on its floor, but the ledge has no
+// room for the 2 yd ring of member landings (the ground off it is open air). The skip still goes: each other member
+// lands on the widest ring point that is on a floor, or on the lead bot's own landing, and a landing the lead bot
+// itself has never pauses the step. A second cap after the skip pauses (the step was already teleported to).
+static void TestApproachHopCapSkipsNarrowLedgeWholeParty()
+{
+    constexpr float kPx = 1989.7f, kPy = 1801.5f, kPz = 77.78f;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, kPx, kPy, kPz)};
+    // The ledge: floor at the point's height for a yard round it, open air beyond (NaN: no floor).
+    auto ledge = [](float x, float y, float) {
+        float const dx = x - kPx, dy = y - kPy;
+        return dx * dx + dy * dy <= 1.0f ? kPz : std::numeric_limits<float>::quiet_NaN();
+    };
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.members = {Mem("Priest", 3), Mem("Pally", 4), Mem("Mage", 5), Mem("Rogue", 6)};
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = ledge;
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach);
+    CHECK(r.state == State::Running);
+    CHECK(r.approachSkips == 0); // charged at its first teleport, not when armed
+    // The lead bot's point is read (no live hostile there) and approved; every other member's teleport goes out first,
+    // each to a landing on the ledge (a yard round the lead bot's, not two: two is open air), never off it.
+    f.rescueRead = true;
+    f.rescueReadX = kPx;
+    f.rescueReadY = kPy;
+    f.rescueReadZ = kPz;
+    f.rescueReach.clear();
+    std::vector<std::string> orders;
+    for (int i = 0; i < 20 && orders.size() < 5; ++i)
+    {
+        std::string order;
+        StrandedTeleportTick(r, f, kTickMs, order);
+        if (!order.empty())
+            orders.push_back(order);
+    }
+    CHECK(orders.size() == 5);
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        CHECK(orders[i].find("rescue ") == 0 && orders[i].find(" skip") != std::string::npos);
+        char const* though = orders[i].find("Priest") != std::string::npos ? "Priest"
+            : orders[i].find("Pally") != std::string::npos ? "Pally"
+            : orders[i].find("Mage") != std::string::npos ? "Mage"
+            : "Rogue";
+        CHECK(orders[i].find(std::string("rescue ") + though) == 0);
+        // The landing it names is on the ledge: within the yard the floor reaches and at the point's height.
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        CHECK(std::sscanf(orders[i].c_str(), "rescue %*s from %*f %*f %*f to %f %f %f", &x, &y, &z) == 3);
+        CHECK(ledge(x, y, z) == kPz);
+        CHECK(std::fabs(z - kPz) <= 0.1f); // the ordered height, rounded as the order carries it
+    }
+    CHECK(orders[4].find("rescue from ") == 0); // the lead bot goes last
+    CHECK(r.approachSkips == 1);
+    // The lead bot arrives (the step's teleport is used: Run::strandStep). A second cap at the same step pauses with
+    // the hop text and names the guard, instead of hopping and skipping again.
+    r.strandDue = false;
+    r.strandOn = false;
+    r.strandApproach = false;
+    r.walkBack = false;
+    r.strandStep = r.step;
+    f.leadX = 0;
+    f.leadY = 0;
+    f.leadZ = 0;
+    dragBack(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(!r.strandDue);
+    CHECK(r.approachSkips == 1);
+    CHECK(r.note.find("8 approach hops did not bring the party within 60.0 yd of the next point") == 0);
+    CHECK(r.note.find("the step was already teleported to") != std::string::npos);
 }
 
 // The approach cap's teleport skips are counted per run (Run::approachSkips, kMaxApproachSkips): a skip counts when its
@@ -41232,6 +41322,7 @@ int main()
     TestFarPackHopIsNotUndoneByTheGatherBack();
     TestApproachHopCapCountsHopsWithoutProgress();
     TestApproachHopCapSkipsMoveStepByTeleport();
+    TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachSkipsStopAtThreePerRun();
     TestApproachSkipCountIsSentNotLanded();
     TestApproachSkipRetryKeepsTheCap();
