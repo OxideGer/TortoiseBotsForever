@@ -2369,13 +2369,56 @@ static void TestApproachSkipRetryKeepsTheCap()
     CHECK(order.find("rescue from ") == 0 && r.approachSkips == 3);
     f.leadX = 0.0f;
     StrandedTeleportTick(r, f, kStrandSettleMs, order);
-    CHECK(r.strandDue && r.state == State::Running && r.approachSkips == 3);
-    // The retry is not sent: the count is spent, so the step pauses with the cap's note.
-    RescueReadClear(f, r);
+    // No retry (it would be a fourth teleport): the step pauses with the cap's note, and no hostile scan is asked for.
+    CHECK(r.state == State::Paused && !r.strandDue && !r.rescueScanWanted && r.approachSkips == 3);
+    CHECK(r.note == "approach skips used up (3) at step 3");
     order.clear();
     StrandedTeleportTick(r, f, 0, order);
-    CHECK(order.empty() && r.state == State::Paused && !r.strandDue);
-    CHECK(r.note == "approach skips used up (3) at step 3" && r.approachSkips == 3);
+    CHECK(order.empty());
+}
+
+// A refusal the executor gives before the teleport gives the count back whatever its code (a full queue, a stay the preflight
+// refuses): with two skips spent, a third send refused as queue-full leaves one skip available.
+static void TestApproachSkipQueueFullGivesItBack()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000), Step(PlanStepKind::Move, 3000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    for (int n = 0; n < 2; ++n)
+    {
+        dragBack(r, f);
+        RescueReadClear(f, r);
+        std::string order;
+        StrandedTeleportTick(r, f, 0, order);
+        f.leadX = r.plan->steps[r.strandIdx].x;
+        StrandedTeleportTick(r, f, kStrandSettleMs, order);
+        NextStep(r, "skipped to its point");
+    }
+    CHECK(r.approachSkips == 2 && r.step == 2);
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 3);
+    OrderRefused(r, order, "queue-full: the bot's order queue is full");
+    CHECK(r.approachSkips == 2 && r.strandDue && r.state == State::Running);
 }
 
 // The landing is judged on the coordinates the rescue order carries (one decimal, Num), at arming and at the send: a floor in
@@ -40504,6 +40547,7 @@ int main()
     TestApproachSkipCancelsWhenThePointIsInSight();
     TestApproachSkipLateFailureKeepsItsCount();
     TestApproachSkipIgnoresTheRawWaypointLiquid();
+    TestApproachSkipQueueFullGivesItBack();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();

@@ -8167,6 +8167,16 @@ inline void StrandFailed(Run& r, const std::string& why)
     r.strandParty = false;
     r.rescueHoldMs = 0;
     r.rescueScanWanted = false; // a re-arm asks again
+    // An approach skip with its three spent is not tried again (a retry would be a fourth teleport): the step pauses with the
+    // cap's note, and no hostile scan of the point is asked for.
+    if (r.strandApproach && r.approachSkips >= kMaxApproachSkips)
+    {
+        r.strandApproach = false;
+        r.strandDue = false;
+        r.walkBack = false;
+        Pause(r, "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step " + std::to_string(r.step + 1));
+        return;
+    }
     ++r.strandTries;
     if (r.strandTries < kStrandTries)
     {
@@ -8263,17 +8273,12 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // failed try (StrandFailed). The step is marked done only on arrival.
     if (order.compare(0, 7, "rescue ") == 0)
     {
-        // An approach skip was counted when it was sent (StrandedTeleportTick). Only a refusal the executor gives before it
-        // teleports the lead bot gives the count back (DoRescue's own codes); a late failure of the queued stay ("failed: ...")
-        // came after the teleport, so it keeps the count.
-        auto const beforeTeleport = [&answer]()
-        {
-            for (char const* code : { "wait: ", "landing: ", "lead-unavailable: ", "no-engine: ", "invalid: " })
-                if (answer.rfind(code, 0) == 0)
-                    return true;
-            return false;
-        };
-        if (beforeTeleport() && order.size() > 5 && order.compare(order.size() - 5, 5, " skip") == 0 && r.approachSkips > 0)
+        // An approach skip was counted when it was sent (StrandedTeleportTick). A late failure of the queued stay is the only
+        // refusal that comes after the teleport, and it is always the "failed" code (Settle): it keeps the count. Every other
+        // refusal is the executor's answer before it teleports the lead bot (DoRescue answers nothing after it), so it gives the
+        // count back.
+        bool const lateFailure = answer.rfind("failed: ", 0) == 0;
+        if (!lateFailure && order.size() > 5 && order.compare(order.size() - 5, 5, " skip") == 0 && r.approachSkips > 0)
             --r.approachSkips;
         r.strandOn = false;
         r.strandMs = 0;
