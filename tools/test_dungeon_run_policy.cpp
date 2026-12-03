@@ -8191,6 +8191,11 @@ static void TestGatherGoesBackToTheAnchorAfterARidgeChase()
     f.anyInCombat = false;
     f.units = {Unit(2, 5650, 30)};
     f.maxMemberYd = 29.1f;
+    // The way back is read first: only a path that cannot reach the anchor is off the way.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.anchorPathWanted && r.note.find("checking the way back") == 0);
+    f.anchorPathRead = true;
+    f.anchorReachable = false;
     // The gather walks the lead bot back down to the anchor, not up the hill.
     CHECK(Tick(r, f) == "move 1622.0 1051.0 18.0");
     CHECK(r.phase == Phase::Gather && r.note.find("gathering back at 1622.0 1051.0 18.0") == 0);
@@ -8224,6 +8229,30 @@ static void TestGatherGoesBackToTheAnchorAfterARidgeChase()
     h.maxMemberYd = 30;
     h.units = {Unit(2, 5650, 30)};
     CHECK(Tick(q, h) == "move 1630.0 1060.0 20.0");
+}
+
+// Shadowfang Keep's Fenrus tower: a fight left the lead bot 10-13 yd up the spiral stairs, the party stood together
+// within 5 yd, and the gather walked everyone back down to the anchor because the height alone said "off the way".
+// A stair climb a navmesh path can undo is on the way: the next pull goes out from where the party stands. The path
+// is read lazily, as for every off-anchor case.
+static void TestAnchorStairClimbWithAPathIsOnTheWay()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(1639.4f, {5649, 5650})};
+    plan.steps[0].y = 1106.8f;
+    plan.steps[0].z = 41.0f;
+    Run r = Start(&plan);
+    r.anchorKnown = true;
+    r.anchorX = 1622; r.anchorY = 1051; r.anchorZ = 18;
+    Facts f = Party(0);
+    f.leadX = 1625; f.leadY = 1057; f.leadZ = 30; // 12 yd up the tower's stairs
+    f.units = {Unit(1, 5649, 25)};
+    f.maxMemberYd = 5;
+    CHECK(Tick(r, f).empty() && r.anchorPathWanted); // the way back is read first
+    f.anchorPathRead = true;
+    f.anchorReachable = true;
+    CHECK(Tick(r, f) == "pullback 1"); // no gather back down the stairs
+    CHECK(r.step == 0 && r.phase != Phase::Gather);
 }
 
 // Codex on #1000: the shortest navmesh path back ignores packs. A direct walk
@@ -8353,8 +8382,10 @@ static void TestHopWaiverEndsWhenCombatStartsDuringCrowdControl()
     f.anyInCombat = true;
     Tick(r, f);
     CHECK(!r.gatherWaived && r.hopWaiveUnits.empty());
-    // The fight is over; the next pull gathers first, back at the anchor.
+    // The fight is over; the next pull gathers first, back at the anchor (no path back down: off the way).
     f.anyInCombat = false;
+    f.anchorPathRead = true;
+    f.anchorReachable = false;
     std::string order;
     for (int i = 0; i < 40 && order.empty() && r.state == State::Running; ++i)
         order = Tick(r, f);
@@ -18427,6 +18458,8 @@ static void TestStuckStandChecksTheWayBackFirst()
         CHECK(!r.shotStandPrep && r.shotStandTries[11] == kShotStandTries && r.state == State::Running);
         if (otherFloor)
         {
+            f.anchorPathRead = true; // the glue's read: no path back up from the floor below
+            f.anchorReachable = false;
             CHECK(Tick(r, f) == "move 0.0 0.0 0.0"); // the gather back to the anchor
             CHECK(r.phase == Phase::Gather);
         }
@@ -23312,9 +23345,12 @@ static void TestNoSummonOntoALeadOffTheFloor()
     // Banish's hover: the pit floor 12.3 yd down is outside the probe's box (it spans 4 yd under the feet), so the
     // map's floor decides, and it is off the floor.
     CHECK(LeadOffFloor(90.0f, 77.68f, false, 90.0f, false));
-    // The probe's own answer: 4 yd down is off the floor, 2.5 yd is not.
-    CHECK(LeadOffFloor(90.0f, 77.68f, true, 86.0f, false));
-    CHECK(!LeadOffFloor(90.0f, 77.68f, true, 87.5f, false));
+    // A stair flight: the map's height read answers with the floor under the stairs, a few yards down. Shadowfang
+    // Keep's Fenrus tower read 3.2 yd and the run refused every summon as if the lead bot hovered.
+    CHECK(!LeadOffFloor(105.9f, 0.0f, true, 102.7f, false));
+    CHECK(!LeadOffFloor(90.0f, 77.68f, true, 86.0f, false)); // 4 yd down: a stair flight, not a hover
+    CHECK(LeadOffFloor(90.0f, 77.68f, true, 84.9f, false));  // 5.1 yd down: off the floor
+    CHECK(!LeadOffFloor(90.0f, 77.68f, true, 87.5f, false)); // 2.5 yd down: not
     // A swimmer: the probe excludes water polygons, so its own depth is no hover.
     CHECK(!LeadOffFloor(90.0f, 60.0f, false, 60.0f, true));
 
@@ -40033,6 +40069,7 @@ int main()
     TestStragglerOnAnotherFloorIsSummoned();
     TestResumeFromTheEntranceWalksBack();
     TestGatherGoesBackToTheAnchorAfterARidgeChase();
+    TestAnchorStairClimbWithAPathIsOnTheWay();
     TestDirectWalkBackAvoidsUnclearedPacks();
     TestStalledAnchorAndSkippedPacks();
     TestHopWaiverEndsWhenCombatStartsDuringCrowdControl();

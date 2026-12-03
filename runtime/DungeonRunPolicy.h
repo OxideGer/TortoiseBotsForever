@@ -4701,10 +4701,13 @@ inline void PauseOtherPart(Run& r, const Facts& f, OtherPartBlock why)
 // down, the landing's own feet probe (centred kFeetProbeDepth below the feet and kFeetProbeRange wide, so only ground
 // at or under it is found). The higher walkable floor wins: the probe can answer with a lower storey under the deck
 // the lead bot stands on. More than kOffFloorYd of air between the feet and that floor, and the lead bot stands off
-// it. A lead bot in water is not hovering: the probe excludes water polygons, so the water's own depth would read as a
-// floor gap, and a summon into water is survivable (the run's water rules handle it). The caller leaves the flag clear
-// for a map whose mesh is not loaded: nothing there can judge.
-constexpr float kOffFloorYd = 3.0f;
+// it. The margin covers stairs and ramps: their collision is not in the height read, so a bot climbing one reads the
+// floor under the flight, a few yards down (Shadowfang Keep's Fenrus tower read 3.2 yd). A hovering bot is a storey
+// down (Jin'do's Banish 12.3 yd), which the margin still catches. A lead bot in water is not hovering: the probe
+// excludes water polygons, so the water's own depth would read as a floor gap, and a summon into water is survivable
+// (the run's water rules handle it). The caller leaves the flag clear for a map whose mesh is not loaded: nothing
+// there can judge.
+constexpr float kOffFloorYd = 5.0f;
 inline float LeadFloorZ(float mapFloorZ, bool probeFound, float probeZ)
 {
     return probeFound ? std::max(mapFloorZ, probeZ) : mapFloorZ;
@@ -5601,19 +5604,17 @@ inline bool SummonRevived(Run& r, const Facts& f, std::string& order)
 }
 
 
-// Where the lead bot stands against the run's anchor: on it (or no anchor),
-// off it (more than kStragglerDzYd above or below: a fight chased it up a
-// ridge; or no navmesh path back), or not known yet (away on the anchor's
-// floor and the path back not read: asked for, the glue reads it next tick).
+// Where the lead bot stands against the run's anchor: on it (or no anchor), off it (no navmesh path back), or not
+// known yet (away from the anchor and the path back not read: asked for, the glue reads it next tick). The height
+// alone is no test: a staircase or a ramp climbs more than kStragglerDzYd and is still on the way when a path leads
+// back down (Shadowfang Keep's Fenrus tower: a fight left the lead bot 10-13 yd up the stairs and the run gathered
+// the whole party back down before every pull).
 enum class AnchorState : std::uint8_t { On, Off, Unknown };
 
 inline AnchorState CheckAnchor(Run& r, const Facts& f)
 {
     if (!r.anchorKnown)
         return AnchorState::On;
-    float const dz = f.leadZ > r.anchorZ ? f.leadZ - r.anchorZ : r.anchorZ - f.leadZ;
-    if (dz > kStragglerDzYd)
-        return AnchorState::Off;
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.anchorX, r.anchorY, r.anchorZ) <= kArriveYd)
         return AnchorState::On;
     if (!f.anchorPathRead)
