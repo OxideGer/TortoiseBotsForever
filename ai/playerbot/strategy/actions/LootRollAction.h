@@ -26,6 +26,14 @@ namespace ai
     // or chest without modifying inventory. False when nothing was queued.
     bool ServicePendingWonLoot(PlayerbotAI* ai, bool explicitPlayerOrder = false);
 
+    // A dungeon run's start: the bag slots the bot's own disposable junk can
+    // free (the won-roll picks; 0 for an autonomous alt, which throws nothing
+    // out), and the sweep that frees exactly `wantFreeSlots` of them, cheapest
+    // grey first, telling the master what went. FreeRunBagRoom answers the
+    // stacks it destroyed.
+    uint32 CountRunBagRelief(PlayerbotAI* ai, Player* bot);
+    uint32 FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots);
+
     class LootStartRollAction : public ChatCommandAction
     {
     public:

@@ -1263,6 +1263,56 @@ namespace
     }
 }
 
+uint32 ai::CountRunBagRelief(PlayerbotAI* ai, Player* bot)
+{
+    if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
+        return 0;
+
+    std::vector<WonLootReliefCandidate> candidates;
+    uint32 unusedPartialFit = 0;
+    CollectWonLootReliefCandidates(ai, bot, 0, candidates, unusedPartialFit, 1);
+    uint32 count = 0;
+    for (WonLootReliefCandidate const& candidate : candidates)
+        if (IsWonLootReliefEligible(candidate, false))
+            ++count;
+    return count;
+}
+
+uint32 ai::FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots)
+{
+    if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
+        return 0;
+
+    AiObjectContext* context = ai->GetAiObjectContext();
+    uint32 destroyed = 0;
+    while (bot->GetFreeInventorySlotCount() < wantFreeSlots)
+    {
+        std::vector<WonLootReliefCandidate> candidates;
+        uint32 unusedPartialFit = 0;
+        CollectWonLootReliefCandidates(ai, bot, 0, candidates, unusedPartialFit, 1);
+        int const pick = SelectWonLootReliefIndex(candidates.data(), candidates.size(), false);
+        if (pick < 0)
+            break;
+
+        WonLootReliefCandidate const& chosen = candidates[pick];
+        if (!bot->GetItemByPos(chosen.bag, chosen.slot))
+            break;
+
+        bot->DestroyItem(chosen.bag, chosen.slot, true);
+        RESET_AI_VALUE(uint8, "bag space");
+        ++destroyed;
+    }
+    if (!destroyed)
+        return 0;
+
+    std::string const note = std::string(bot->GetName()) + ": destroyed " + std::to_string(destroyed) +
+        (destroyed == 1 ? " junk item" : " junk items") + " to make room for the dungeon run";
+    ai->TellPlayerNoFacing(ai->GetMaster() ? ai->GetMaster() : bot, note,
+        PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false, false);
+    sLog.outDetail("[BOT BAGS] %s", note.c_str());
+    return destroyed;
+}
+
 bool ai::MakeRoomForGuildOrderLoot(PlayerbotAI* ai, Player* bot, uint32 itemId, uint32 count)
 {
     return MakeRoomForItem(ai, bot, itemId, count, false);
