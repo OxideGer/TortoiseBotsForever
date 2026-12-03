@@ -2040,6 +2040,16 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     std::string joined;
     StrandedTeleportTick(pj, pk, 0, joined);
     CHECK(pj.state == State::Paused && joined.empty() && !pj.strandDue);
+    // A dry waypoint whose landing (the floor, 0.5 yd above it) is in liquid: the skip is not taken.
+    Run wl = Start(&plan);
+    wl.restDue = false;
+    Facts wlf = Party(0);
+    wlf.seen = false;
+    wlf.approachKnown = true;
+    wlf.pointLiquid = [](float, float, float z) { return z < -0.25f; };
+    wlf.pointFloorZ = [](float, float, float z) { return z - 1.0f; };
+    dragBack(wl, wlf);
+    CHECK(!wl.strandDue && wl.state == State::Paused);
     // A member slot with no in-world player object (a human loading or offline) keeps its place: the skip is not taken.
     Run us = Start(&plan);
     us.restDue = false;

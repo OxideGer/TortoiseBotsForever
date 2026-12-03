@@ -2145,6 +2145,16 @@ inline bool PointOnFloor(const Facts* f, float x, float y, float z)
     return h == h && h >= z - kSkipFloorBelowYd && h <= z + kSkipFloorAboveYd; // h == h: not NaN
 }
 
+// The skip's landing is dry: the point is on a floor (PointOnFloor), out of liquid at its own z, and out of liquid at the
+// height the teleport puts the lead bot on (the floor plus kSkipFloorAboveYd, the executor's landing).
+inline bool SkipLandingDry(const Facts& f, float x, float y, float z)
+{
+    if (!PointOnFloor(&f, x, y, z) || PointInLiquid(&f, x, y, z))
+        return false;
+    float const landing = f.pointFloorZ(x, y, z) + kSkipFloorAboveYd;
+    return !PointInLiquid(&f, x, y, landing);
+}
+
 // A member the run may not move: a bot carrying a freeze_on_aura row's aura is held still by the tactics themselves
 // (every one of its actions is multiplied to 0), and a run order walks it anyway (ExecuteAction applies no multiplier),
 // so every pick that names a bot to walk, attack or be summoned skips it.
@@ -12436,7 +12446,7 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
 inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
 {
     return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
-        f.unreadMemberSlots == 0 && PointOnFloor(&f, s.x, s.y, s.z) && !PointInLiquid(&f, s.x, s.y, s.z);
+        f.unreadMemberSlots == 0 && SkipLandingDry(f, s.x, s.y, s.z);
 }
 
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
@@ -14318,7 +14328,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // kRescueScanWaitMs), a point off its floor, or a player who joined the party after the arming pauses the step here.
     // Never a party join or an earlier point: their landings are read for neither liquid nor hostiles at their own spot,
     // and the walk back after one would redo the capped approach.
-    if (r.strandApproach && (held || !f.players.empty() || f.unreadMemberSlots != 0 || !PointOnFloor(&f, p.x, p.y, p.z)))
+    if (r.strandApproach && (held || !f.players.empty() || f.unreadMemberSlots != 0 || !SkipLandingDry(f, p.x, p.y, p.z)))
     {
         r.strandDue = false;
         r.strandApproach = false;
