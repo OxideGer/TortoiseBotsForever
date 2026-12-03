@@ -197,6 +197,36 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("if (!deliveryKept)", addon)
         self.assertIn("will still be delivered", addon)
 
+    def test_a_stalled_delivery_walk_hands_over_from_where_it_stands(self):
+        leg = read(DELIVER)
+        # A walk that keeps fighting or dying at the same place runs out of
+        # budget and reports no walk; the host then mails the stock from where
+        # the bot stands (the DeliverMail fallback asserted above).
+        self.assertIn("DeliveryWalkStalled(onPointSec)", leg)
+        self.assertIn("(GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000", leg)
+        self.assertIn("trip.armedAtMs = GameTime::GetGameTimeMS();", leg)
+        stall = leg[leg.index("DeliveryWalkStalled(onPointSec)"):]
+        stall = stall[:stall.index("// A point the bot already reached")]
+        self.assertIn('outReason = "cannot: travel";', stall)
+        self.assertIn("DropTarget(bot, trip);", stall)
+
+    def test_cancel_while_delivering_hands_over_at_once(self):
+        orders = read(ORDERS)
+        detach = orders[orders.index("void DetachForFinalDelivery(OrderRecord& row)"):]
+        detach = detach[:detach.index("\n}\n")]
+        self.assertIn("row.deliverNow = true;", detach)
+        tick = orders[orders.index("void TickBotOrder(Player* bot)"):]
+        self.assertIn("bool const handOverNow = rec.state == OrderState::Delivering && rec.deliverNow;", tick)
+        self.assertIn("else if (handOverNow)", tick)
+        hand = tick[tick.index("else if (handOverNow)"):tick.index("else", tick.index("else if (handOverNow)") + 10)]
+        self.assertIn("dec.action = OrderStepAction::DeliverMail;", hand)
+        self.assertNotIn("DeliverBags", hand)
+        # The hand-over itself skips the vault and the mailbox walk: instant
+        # mail needs neither.
+        self.assertIn("bool const handOverAtOnce = row && row->deliverNow;", orders)
+        self.assertIn("if (!mailOnly && bankUsable && !handOverAtOnce)", orders)
+        self.assertIn("GameObject* mailbox = handOverAtOnce ? nullptr : tbhost::town::FindNearestMailbox(bot);", orders)
+
     def test_destination_dropped_before_it_is_freed(self):
         # The travel target keeps a raw pointer to the leg's destination; every
         # reset must drop the target first (worldserver crash otherwise).

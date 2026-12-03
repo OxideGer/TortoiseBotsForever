@@ -160,6 +160,14 @@ inline OrderStepDecision DecideOrderStep(OrderStepInput const& in)
     return out;
 }
 
+// A bot bound to a real player whose movement kit will not leave (a stay, a
+// guard, a wander leash) never walks an order leg: the give is refused up
+// front instead of storing a row that only ever answers "cannot: travel".
+inline bool OrderTravelBlockedByMaster(bool hasRealPlayerMaster, bool canDriveTrip)
+{
+    return hasRealPlayerMaster && !canDriveTrip;
+}
+
 // What a tick does when the step choice found no source for the shortfall.
 enum class SourceFailureAction : uint8_t
 {

@@ -2345,6 +2345,10 @@ public:
         bool const mailOnly = recipientIsBot && !sPlayerbotAIConfig.guildOrderBankWithdraw;
         bool const bankUsable = guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId &&
             tbhost::guild_order_deliver::HasUsableBankTab(bot, guildId);
+        // A cancelled order hands the stock over where the bot stands: neither
+        // a vault nor a box it must walk to first, just the instant mail.
+        std::optional<OrderRecord> const row = FindOrder(botGuidLow);
+        bool const handOverAtOnce = row && row->deliverNow;
         bool bankRefused = false;
         bool mailedAny = false;
         // A delivery that moved part of the stock still counts: the row keeps
@@ -2372,7 +2376,7 @@ public:
             return tbhost::guild::PlanDeliveryPass(stackCounts, missing);
         };
 
-        if (!mailOnly && bankUsable)
+        if (!mailOnly && bankUsable && !handOverAtOnce)
         if (GameObject* banker = FindNearestGameObjectByType(bot, GAMEOBJECT_TYPE_GUILD_BANK, kW2MaxVisitDistYd))
         {
             // Walk to the vault only when no mailbox can take the delivery where the bot stands: a guild without bank tabs (or a
@@ -2418,8 +2422,8 @@ public:
 
         // A mailbox the core accepts right here wins; the far search can name one the bot never reaches (two spawns on one spot,
         // a box behind geometry), and walking to it every tick kept the bot from mailing at the box it stood at.
-        GameObject* mailbox = tbhost::town::FindNearestMailbox(bot);
-        if (!mailbox)
+        GameObject* mailbox = handOverAtOnce ? nullptr : tbhost::town::FindNearestMailbox(bot);
+        if (!mailbox && !handOverAtOnce)
             mailbox = tbhost::town::FindNearestMailbox(bot, kW2MaxVisitDistYd);
         // With no mailbox at all the hand-over still goes out from where the
         // bot stands: a bot that already holds the order's stock must never be
@@ -2618,6 +2622,12 @@ OrderRecord ParseOrderRow(Field* fields)
     record.ahGoldSpent = fields[StoreColumns::kCount].GetUInt32();
     return record;
 }
+
+std::string OrderDeleteSql(uint32_t botGuidLow)
+{
+    return Trinity::StringFormat(
+        "DELETE FROM `tortoise_bots_guild_order` WHERE `bot_guid` = {}", botGuidLow);
+}
 } // namespace
 
 void LoadOrders()
@@ -2653,12 +2663,31 @@ void LoadOrders()
     if (!result)
         return;
 
+    std::vector<uint32_t> orphans;
     do
     {
         OrderRecord record = ParseOrderRow(result->Fetch());
-        if (record.botGuidLow && record.itemId && record.amount)
-            s.orders[record.botGuidLow] = std::move(record);
+        if (!record.botGuidLow || !record.itemId || !record.amount)
+            continue;
+        // A row whose bot is gone from the characters table can never run
+        // and cannot be cancelled by name; the cache holds only live
+        // characters, so a miss is a deleted bot. Drop the row for good.
+        std::string name;
+        if (!sCharacterCache->GetCharacterNameByGuid(
+                ObjectGuid::Create<HighGuid::Player>(record.botGuidLow), name))
+        {
+            orphans.push_back(record.botGuidLow);
+            continue;
+        }
+        s.orders[record.botGuidLow] = std::move(record);
     } while (result->NextRow());
+
+    // After the result set is done: the deletes use the store's connection.
+    for (uint32_t botGuidLow : orphans)
+    {
+        TbCharStore::Execute(OrderDeleteSql(botGuidLow));
+        TC_LOG_INFO("tortoisebots", "[W9] dropped guild order of missing bot={}", botGuidLow);
+    }
 
     // The keep set's vendor rule is built once here, not on the first bot
     // that asks under the store lock.
@@ -3033,12 +3062,6 @@ bool SameStoredOrder(OrderRecord const& want, OrderRecord const& got)
         got.reportedCarry == want.reportedCarry && got.bringItems == want.bringItems &&
         SameNeedItems(got.given, want.given) && got.giverCanWithdrawGold == want.giverCanWithdrawGold &&
         got.ahGoldSpent == want.ahGoldSpent;
-}
-
-std::string OrderDeleteSql(uint32_t botGuidLow)
-{
-    return Trinity::StringFormat(
-        "DELETE FROM `tortoise_bots_guild_order` WHERE `bot_guid` = {}", botGuidLow);
 }
 
 enum class RowPresence : uint8_t { Absent, Present, Unknown };
@@ -3438,6 +3461,9 @@ void DetachForFinalDelivery(OrderRecord& row)
     row.needWhispered = false;
     row.needBankDenied = false;
     row.handedOver = false;
+    // A cancel is the player saying stop: the stock still owed goes out from
+    // where the bot stands on the next tick, no walk to a mailbox.
+    row.deliverNow = true;
 }
 
 // One cancelled row: unspent guild gold stays a refund stub, a carrying
@@ -4967,6 +4993,7 @@ void RearmKeepRound(OrderRecord& record, uint32_t amount, uint32_t nowMs)
     record.bankEmptyMs = 0;
     record.reportedHave = 0;
     record.reportedCarry = 0;
+    record.deliverNow = false;
     record.workedSinceNewItemSec = 0;
     record.workedTotalSec = 0;
     record.workedNoGainSec = 0;
@@ -5199,6 +5226,9 @@ void TickBotOrder(Player* bot)
     };
 
     OrderStepDecision dec;
+    // A cancelled delivery hands the carried stock over where the bot stands:
+    // no walk to a mailbox, then the row ends mailed/done on this tick.
+    bool const handOverNow = rec.state == OrderState::Delivering && rec.deliverNow;
     if (stopping)
     {
         // Nothing is sourced any more: hand over what is held, then stop.
@@ -5219,6 +5249,13 @@ void TickBotOrder(Player* bot)
             dec.action = OrderStepAction::DeliverBags;
             dec.reason = "timeout";
         }
+    }
+    else if (handOverNow)
+    {
+        dec.have = rec.delivered + inBagsBefore;
+        dec.remaining = dec.have >= rec.amount ? 0u : (rec.amount - dec.have);
+        dec.action = OrderStepAction::DeliverMail;
+        dec.reason = "deliver-here";
     }
     else
     {
@@ -6045,6 +6082,11 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
             return Fail(handler, words, "guildorder", "not-in-guild", bot->GetName());
         if (!tbhost::guild_order_access::TakesGuildOrders(bot->GetGUID().GetCounter()))
             return Fail(handler, words, "guildorder", "hired", "a hired companion does not take guild orders");
+        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+            ai && GuildOrders::OrderTravelBlockedByMaster(ai->HasRealPlayerMaster(),
+                tbhost::guild_order_farm::CanDriveFarmTrip(ai)))
+            return Fail(handler, words, "guildorder", "grouped",
+                "That bot is following a player, so it cannot travel for an order. Release it and give the order again.");
         if (sender)
         {
             std::string code, detail;

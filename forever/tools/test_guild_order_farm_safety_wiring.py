@@ -14,6 +14,19 @@ class FarmSpotWiring(unittest.TestCase):
     def test_danger_grid_built_with_the_source_index(self):
         self.assertIn("IndexDangerSpawns(index);", FARM)
 
+    def test_hostile_town_spots_are_never_worked(self):
+        # The normal travel layer's town rule applies to the order leg too: a
+        # spot among the other faction's guards is never planned as safe and
+        # never walked to, and a zone with only such spots counts as a failed
+        # search so the plan moves on.
+        self.assertIn("constexpr float kHostileTownPointYd = 60.0f;", FARM)
+        self.assertIn("TortoiseBots::engine::AvoidHostileTowns()", FARM)
+        self.assertIn("TortoiseBots::engine::IsGuardedHostileTownFor(bot, mapId, x, y, z, kHostileTownPointYd)", FARM)
+        self.assertIn("if (SpotDangerousFor(spot, team, botLevel) ||", FARM)
+        self.assertIn("InGuardedHostileTown(bot, spot.mapId, spot.x, spot.y, spot.z))", FARM)
+        self.assertIn("if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))", FARM)
+        self.assertIn("// Every spot of this zone sits among guards of the other faction:", FARM)
+
     def test_zone_ranked_by_best_safe_spot(self):
         self.assertIn("zone.spotScore = spot->second;", FARM)
         self.assertIn("SpotDangerousFor(spot, team, botLevel)", FARM)

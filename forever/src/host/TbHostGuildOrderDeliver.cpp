@@ -15,6 +15,7 @@
 
 #include "Guild.h"
 #include "GuildMgr.h"
+#include "GameTime.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 
@@ -100,6 +101,10 @@ struct Trip
     uint32_t itemId = 0;
     bool built = false;
     bool lentTravelOnce = false;
+    // The walk to one candidate started here, in server uptime ms: a walk
+    // that outlives the stall budget hands the stock over from where the bot
+    // stands instead of walking the same hostile ground again.
+    uint32_t armedAtMs = 0;
     std::vector<Candidate> candidates;
     size_t index = 0;
     std::unique_ptr<DeliveryDestination> destination;
@@ -372,6 +377,23 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
 
     ai::WorldPosition const botPos(bot);
 
+    // A walk that keeps fighting or dying at the same place never reaches the
+    // box. The budget runs from the first arming of the current point (not
+    // from the last tick: a bot that is only free of combat now and then
+    // still spends it); on expiry the caller mails from where the bot stands.
+    if (trip.armedAtMs)
+    {
+        uint32_t const onPointSec = (GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000;
+        if (TortoiseBots::GuildOrders::DeliveryWalkStalled(onPointSec))
+        {
+            DropTarget(bot, trip);
+            trip.destination.reset();
+            trip.armedAtMs = 0;
+            outReason = "cannot: travel";
+            return false;
+        }
+    }
+
     // A point the bot already reached (but still could not hand in: the
     // spawn is gone, behind geometry, or across a zone line) is spent.
     if (trip.index < trip.candidates.size())
@@ -382,6 +404,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         {
             DropTarget(bot, trip);
             trip.destination.reset();
+            trip.armedAtMs = 0;
             ++trip.index;
         }
     }
@@ -401,6 +424,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
                 candidate.banker ? uint32(ai::TravelDestinationPurpose::GenericRpg)
                                  : uint32(ai::TravelDestinationPurpose::Mail),
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z));
+            trip.armedAtMs = GameTime::GetGameTimeMS();
         }
 
         ai::TravelTarget* target = TravelTargetFor(bot);

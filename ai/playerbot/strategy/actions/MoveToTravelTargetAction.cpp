@@ -659,14 +659,28 @@ void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
         botLocation.getZ(), botLocation.GetMapId(), bot->GetTeam());
     TaxiNodesEntry const* fromEntry = fromNode ? sTaxiNodesStore.LookupEntry(fromNode) : nullptr;
 
+    // An order trip farms where its order says, however low the zone: the
+    // source planner already vetted the ground, so the leisure outgrown rule
+    // does not veto flying there.
+    bool const orderTrip =
+        AI_VALUE2(std::string, "manual string", "future travel purpose") == "guild order";
+
     // A flight leg may only land on a node the bot knows. The nearest node to
     // the destination is often one it has never visited; the nearest KNOWN
     // node is what a player would fly to and walk the rest. When none is
-    // known the plain nearest node is kept for the refusal code alone.
+    // known the plain nearest node is kept for the refusal code alone. An
+    // order trip lands at a node whose remaining walk is clear of hostile
+    // town guards where there is one: the closest node can sit beyond an
+    // enemy camp the bot would then walk through.
     uint32 const destNearestNode = sObjectMgr->GetNearestTaxiNode(location.getX(), location.getY(),
         location.getZ(), location.GetMapId(), bot->GetTeam());
-    uint32 toNode = tbhost::taxi::NearestKnownNode(bot, location.GetMapId(), location.getX(),
-        location.getY(), location.getZ());
+    uint32 toNode = orderTrip
+        ? tbhost::taxi::NearestKnownNodeAvoidingTowns(bot, location.GetMapId(), location.getX(),
+            location.getY(), location.getZ())
+        : 0;
+    if (!toNode)
+        toNode = tbhost::taxi::NearestKnownNode(bot, location.GetMapId(), location.getX(),
+            location.getY(), location.getZ());
     if (!toNode)
         toNode = destNearestNode;
     TaxiNodesEntry const* toEntry = toNode ? sTaxiNodesStore.LookupEntry(toNode) : nullptr;
@@ -695,12 +709,6 @@ void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
     bool const destZoneIsCapital = destZone && (destZone->Flags[0] & uint32(AreaFlags::LinkedChat)) != 0;
     // Bot's own tile is always resident (the bot stands on it): no vmap load.
     bool const botInCapital = botLocation.HasAreaFlag(AreaFlags::LinkedChat);
-
-    // An order trip farms where its order says, however low the zone: the
-    // source planner already vetted the ground, so the leisure outgrown rule
-    // does not veto flying there.
-    bool const orderTrip =
-        AI_VALUE2(std::string, "manual string", "future travel purpose") == "guild order";
 
     ai::FlightPlanFacts facts;
     facts.boardingMaster = fromNode && fromEntry && fromEntry->MountCreatureID[teamIdx] &&

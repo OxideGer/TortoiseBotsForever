@@ -281,6 +281,13 @@ void AppendSurnameUpdate(CharacterDatabaseTransaction& trans, uint64 guidLow, st
     surnameStmt->setUInt64(1, guidLow);
     trans->Append(surnameStmt);
 }
+
+// A bot running a guild order walks on its own whether it keeps a free kit
+// or a master's: a dead body cannot, so the ghost rescue covers it too.
+bool OrderDrivesBot(Player* bot)
+{
+    return bot && tbhost::guild_orders::OrderLegDrivesBot(bot->GetGUID().GetCounter());
+}
 } // namespace
 
 BotMgr& BotMgr::Instance()
@@ -2002,7 +2009,7 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
             bot.ghostYd = -1.0f;
             bot.wasGhost = false;
             bot.diedAt = time(nullptr);
-            if (bot.free)
+            if (bot.free || OrderDrivesBot(me))
                 TC_LOG_INFO("tortoisebots", "[W1] death bot={} level={}", me->GetName(), me->GetLevel());
         }
         // The core's release teleports the ghost to the graveyard: count it as the bot's first teleport of this death.
@@ -2015,9 +2022,12 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
         // the area spirit healer (host/bg/TbBgQueue.cpp), so the stall clock is reset rather than left to fire on the way out. (The
         // slice's dead engine has no corpse-run action; a class slice that compiles ReviveFromCorpseAction is not touched here.)
         bool const inBattleground = me->GetMap() && me->GetMap()->IsBattleground();
-        if (bot.free && !inBattleground)
+        // A bound bot whose guild order is mid-leg is walking on its own too;
+        // a dead one is a stopped order, so the same rescue applies.
+        bool const rescueCovered = bot.free || OrderDrivesBot(me);
+        if (rescueCovered && !inBattleground)
             GhostRescue(bot, me);
-        else if (bot.free)
+        else if (rescueCovered)
         {
             bot.ghostRescue.Reset();
             bot.ghostYd = -1.0f;
@@ -2036,7 +2046,7 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
         bot.wasDead = false;
         bot.wasGhost = false;
         bot.runBack = follow && (follow->GetMap() != me->GetMap() || !me->IsWithinDist(follow, 30.0f));
-        if (bot.free)
+        if (bot.free || OrderDrivesBot(me))
         {
             char const* how = bot.rescuedThisDeath ? "rescue" : bot.reviveHow == 1 ? "healer" : "reclaim";
             long secs = bot.diedAt ? long(time(nullptr) - bot.diedAt) : 0;
@@ -2095,7 +2105,7 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
     // the one rescue would cover every later one too. The corpse's ghost time is the core's own once-per-death id.
     if (diedAt && diedAt != bot.rescueDeathTime)
     {
-        if (bot.rescueDeathTime && bot.free)
+        if (bot.rescueDeathTime && (bot.free || OrderDrivesBot(me)))
         {
             // The death between two turns: count it and restart the death clock, so `.tb state`, the revive line and its
             // `secs` name this death and not the one before it.

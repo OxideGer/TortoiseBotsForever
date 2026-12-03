@@ -159,6 +159,14 @@ int main()
     // never walk into the same wall again.
     CHECK(DeliveryTripStep(false, false, true) == DeliveryTripAction::Spend);
 
+    // A walk that keeps fighting or dying at the same place spends its
+    // budget and hands the stock over from where the bot stands.
+    CHECK(kDeliveryWalkStallSeconds == 8 * 60);
+    CHECK(!DeliveryWalkStalled(0));
+    CHECK(!DeliveryWalkStalled(7 * 60));
+    CHECK(DeliveryWalkStalled(8 * 60));
+    CHECK(DeliveryWalkStalled(9 * 60 + 59));
+
     // One request per bot pending; the drain takes all in arrival order.
     DeliveryQueue queue;
     CHECK(queue.PendingCount() == 0);

@@ -386,6 +386,17 @@ func (t *GuildOrderTracker) nameOrders(orders []GuildOrder, farmItems []uint32) 
 	if err != nil {
 		return nil, err
 	}
+	// A row whose bot is gone from the characters table has no name to show
+	// and no bot to cancel it: the module drops it on its next load, and the
+	// page must not carry it in the meantime either.
+	live := orders[:0]
+	for _, o := range orders {
+		if chars[o.BotGUID].name == "" {
+			continue
+		}
+		live = append(live, o)
+	}
+	orders = live
 	guildNames, _ := t.svc.guildNames(keysOf(guilds))
 	names := t.itemNames(keysOf(items))
 
