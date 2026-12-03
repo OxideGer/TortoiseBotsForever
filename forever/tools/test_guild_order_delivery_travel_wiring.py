@@ -123,6 +123,14 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("bool GuildOrderKeepsBotActive(Player* bot)", values)
         self.assertIn("!TortoiseBots::GuildOrders::IsFinished(row->state)", values)
 
+    def test_farm_waits_out_resurrection_sickness(self):
+        orders = read("forever/src/host/TbHostGuildOrders.cpp")
+        body = orders[orders.index("bool StepFarmItem("):]
+        gate = body.index("SPELL_ID_PASSIVE_RESURRECTION_SICKNESS")
+        self.assertLess(gate, body.index("StartGatherNearest("))
+        self.assertLess(gate, body.index("guild_order_farm::StepTravel("))
+        self.assertIn('outReason = "recovering"', body)
+
     def test_destination_dropped_before_it_is_freed(self):
         # The travel target keeps a raw pointer to the leg's destination; every
         # reset must drop the target first (worldserver crash otherwise).

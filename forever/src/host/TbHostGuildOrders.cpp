@@ -1323,6 +1323,17 @@ private:
             // parking the order on mail it cannot fetch.
         }
 
+        // Back from the spirit healer (or badly hurt) the bot waits it out where it
+        // stands: walking straight back to the mobs that killed it with a quarter of
+        // its stats turned one death into a dozen, each ending at the healer again.
+        if (bot->IsAlive() && !bot->IsInCombat() &&
+            (bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS) || bot->GetHealthPct() < 50.0f))
+        {
+            tbhost::guild_order_farm::ClearTrip(bot);
+            outReason = "recovering";
+            return false;
+        }
+
         // Junk fishing pools carry herbs too (Peacebloom): fish only when no
         // node or planned farm zone can supply the item.
         if (!tbhost::prof::HasGatherableNodeInSight(bot, 150.0f, itemId) &&
