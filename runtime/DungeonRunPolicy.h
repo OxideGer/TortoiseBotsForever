@@ -2403,12 +2403,14 @@ struct Run
     bool pullHop = false;           // the pull out is a hop pull (a move's or the walk back's)
     std::size_t openAtLastPull = 0;
     std::uint32_t fruitlessPulls = 0;
-    // The pull/rest/fight-end loop (kFruitlessFights): the step the run's fight rounds belong to, how many of them
-    // ended with every unit the row had open when the fight began still open (no unit of it went), and the guids
-    // of those units. Kept across a wipe's recovery at the same step (a revive into the pack is still the loop); a
-    // resume starts it over (Resume) and a fight that ends after the step moved on starts it over here.
+    // The pull/rest/fight-end loop (kFruitlessFights): the step the run's fight rounds belong to, how many non-wipe
+    // rounds engaged the step's own pack and ended with every unit the row had open when the fight began still open
+    // (no unit of it went), the guids of those units, and whether this fight engaged the pack's own units or hit a
+    // wipe / near-wipe. ResetStep and any wiping fight clear them so a pack is never skipped after wiping fights.
     std::size_t fightRoundStep = static_cast<std::size_t>(-1);
     std::set<std::uint64_t> fightOpen;
+    bool fightOwnEngaged = false;
+    bool fightWipe = false;
     std::uint32_t fruitlessFights = 0;
     std::uint32_t bossWaitMs = 0;   // a boss step: time at the spot with the boss neither alive nor dead in sight
     // The pull gate's hold (Facts::bossGate*, BossPullGated): time the boss step spends held off a boss that wears its
@@ -3864,6 +3866,11 @@ inline void ResetStep(Run& r)
     r.pullHop = false;
     r.openAtLastPull = 0;
     r.fruitlessPulls = 0;
+    r.fightRoundStep = static_cast<std::size_t>(-1);
+    r.fightOpen.clear();
+    r.fightOwnEngaged = false;
+    r.fightWipe = false;
+    r.fruitlessFights = 0;
     r.bossWaitMs = 0;
     r.bossGateHeldMs = 0; // the pull gate's hold counts this step's ticks
     // The run line's Hakkar notes belong to the fight: a step change or a resume starts them over.
@@ -12054,11 +12061,59 @@ inline bool UnitStillRead(const Facts& f, std::uint64_t guid)
 // keeps a fight on the party without losing a unit: the run sat in pull/rest/fight-end rounds at one step with the
 // row's pack whole. Those fights start without a pull of the run's, so kMaxPullsPerTarget and kFruitlessPulls (which
 // count pulls that went out) never saw them, and only the step's 300 s out-of-combat ceiling ended it, ten minutes
-// into the loop. Every fight that ends with every unit the row had open at its start still open counts a round
-// (Run::fruitlessFights, counted where the fight ends); kFruitlessFights of them end the row as kFruitlessPulls does:
-// a pack is left, not counted cleared, and a boss pauses for the party. The row's own end is read first: a pack
-// cleared, or a boss's death confirmed, during the rest after the third round is that end, not a skip. A row the
-// lead bot cannot see is not judged here (the split-party rules own that state): only a row in the read counts.
+// into the loop. Every non-wipe fight that engaged the pack's own units and ended with every unit the row had open at
+// its start still open counts a round (Run::fruitlessFights, counted where the fight ends); kFruitlessFights of them
+// end the row as kFruitlessPulls does: a pack is left, not counted cleared, and a boss pauses for the party. Fights
+// against unrelated patrols/respawns next to an untouched pack do not count, and wiping fights (wiped or near-wiped)
+// belong to the wipe-escalation path and clear the count so a pack is never skipped after wiping fights. The row's own
+// end is read first: a pack cleared, or a boss's death confirmed, during the rest after the third round is that end,
+// not a skip. A row the lead bot cannot see is not judged here (the split-party rules own that state): only a row in
+// the read counts.
+inline bool StepOwnEngagedUnit(const Run& r, const Facts& f, const UnitFact& u);
+inline bool FightEngagedOwnPack(const Run& r, const Facts& f)
+{
+    const PlanStep* const s = Current(r);
+    if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss))
+        return false;
+    bool const boss = s->kind == PlanStepKind::Boss;
+    auto isOwn = [&](std::uint64_t guid, const UnitFact* unit)
+    {
+        if (!guid)
+            return false;
+        if (r.fightOpen.count(guid))
+            return true;
+        if (unit)
+            return unit->hostile && (unit->attackable || boss) && StepOwnEngagedUnit(r, f, *unit);
+        UnitFact probe;
+        probe.guid = guid;
+        return StepOwnEngagedUnit(r, f, probe);
+    };
+    for (const UnitFact& u : f.engagedUnits)
+        if (isOwn(u.guid, &u))
+            return true;
+    for (const UnitFact& u : f.partyAttackers)
+        if (isOwn(u.guid, &u))
+            return true;
+    if (f.leadHasAttacker && isOwn(f.leadAttacker.guid, &f.leadAttacker))
+        return true;
+    for (const LeadAttackerFact& u : f.leadAttackers)
+        if (isOwn(u.guid, nullptr))
+            return true;
+    for (const MemberFact& m : f.members)
+        for (const UnitFact& u : m.engaged)
+            if (isOwn(u.guid, &u))
+                return true;
+    if (f.ccHeldRead)
+        for (const UnitFact& u : f.ccHeld)
+            if (isOwn(u.guid, &u))
+                return true;
+    for (const std::vector<UnitFact>* own : {&f.units, &f.packResidue, &f.patrollers})
+        for (const UnitFact& u : *own)
+            if ((u.engaged || u.hitsParty) && isOwn(u.guid, &u))
+                return true;
+    return false;
+}
+
 inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 {
     if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
@@ -22735,6 +22790,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A wipe also ends the run's own fight below (the bots' all-dead: a dead player cannot be revived by the run).
     bool const allDead = f.total > 0 && f.alive == 0;
     std::uint32_t const partyDead = PartyDead(f);
+    bool const wipeNow = WipeLevel(f, partyDead) || allDead || r.wipeEventOn || r.windowWiped;
+    if (wipeNow)
+    {
+        r.fightWipe = true;
+        r.fruitlessFights = 0;
+    }
     // The near-wipe stop: enough wipe events in the window pause the run once the fight is over, before any regroup
     // (a regroup would only walk the party back into the same cost).
     if (r.wipeStopDue && (!f.anyInCombat || OnlyGmFightOverDeadBots(f) || (f.staleCombat && r.staleMs > kStaleCombatGraceMs)))
@@ -23199,6 +23260,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 r.fightOpen.clear();
                 OpenGuids(r, f.units, r.fightOpen);
+                r.fightOwnEngaged = false;
+                r.fightWipe = wipeNow;
                 r.ccOpenDue = true; // the pull's opening: the marks are cast at once (RunAutoCcPrePullOpenTick)
                 r.ccOpenOrders = 0;
                 r.ccOpenSent.clear();
@@ -23222,6 +23285,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 DropHopWaiver(r);
             }
         }
+        if (!r.fightOwnEngaged && FightEngagedOwnPack(r, f))
+            r.fightOwnEngaged = true;
+        if (wipeNow)
+            r.fightWipe = true;
         // A stale flag (nothing hostile engaged) is waited out for a grace
         // period; past it the fight ceiling runs again, so a flag that never
         // clears still ends in a pause.
@@ -23500,11 +23567,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         return order;
     if (r.fighting)
     {
-        // The pull/rest/fight-end loop (FruitlessFightsTick): a fight that ends with every unit the row had open
-        // when it began still open killed nothing of the pack, and the next one would only repeat it (a newcomer is
-        // no loss, and a unit that moved to the residue or patroller read is still alive). A row the step moved on
-        // from during the fight broke the loop; its count starts over at the next fight, and a fight with nothing of
-        // the row in the read at either end is not judged.
+        // The pull/rest/fight-end loop (FruitlessFightsTick): only non-wipe fights where the step's own pack was
+        // engaged count, and a wiping fight (wiped or near-wiped) resets the count so a pack is never skipped after
+        // wiping fights. An unrelated fight (patrol/respawn next to an untouched pack) leaves the count alone unless
+        // a unit of the row's open set died/left.
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -23512,10 +23578,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             bool lost = false;
             for (std::uint64_t guid : r.fightOpen)
                 lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid));
-            if (!lost && (!r.fightOpen.empty() || !openNow.empty()))
-                ++r.fruitlessFights;
-            else
+            if (r.fightWipe || wipeNow || lost)
                 r.fruitlessFights = 0;
+            else if (r.fightOwnEngaged && (!r.fightOpen.empty() || !openNow.empty()))
+                ++r.fruitlessFights;
         }
         else
         {
@@ -23524,6 +23590,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         // Back to the step's start: it looks at what is left, and rests first.
         r.fighting = false;
+        r.fightOwnEngaged = false;
+        r.fightWipe = false;
         r.restDue = true;
         r.eatWaitMs = 0;
         r.pullGuid = 0;

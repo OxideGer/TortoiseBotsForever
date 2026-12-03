@@ -38625,6 +38625,8 @@ static void TestFruitlessFightsEndTheRow()
     Facts f = Party(0);
     f.seen = true;
     f.units = {PackUnit(42, 7078, 10)};
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(42, 7078, 10)};
     int rounds = 0;
     for (; rounds < 20 && r.step == 0 && r.state == State::Running; ++rounds)
         FightRound(r, f);
@@ -38635,6 +38637,25 @@ static void TestFruitlessFightsEndTheRow()
     CHECK(r.notCleared.count(0) == 1);
     CHECK(r.unreachable.count(42) == 1);
 
+    // Threat/combat read via partyAttackers or a member's engaged list also counts the pack as engaged, and a
+    // prior pullback that saw no kill does not reset fruitlessFights before the 3rd round.
+    {
+        Run pa = Start(&plan);
+        pa.restDue = false;
+        Facts pf = Party(0);
+        pf.seen = true;
+        pf.units = {PackUnit(42, 7078, 10)};
+        pf.partyAttackers = {PackUnit(42, 7078, 10)};
+        for (int i = 0; i < 4 && pa.step == 0 && pa.state == State::Running; ++i)
+        {
+            if (i == 2)
+                pa.pulls = 1;
+            FightRound(pa, pf);
+        }
+        CHECK(pa.state == State::Running && pa.step == 1);
+        CHECK(pa.notCleared.count(0) == 1);
+    }
+
     // A row that lost a unit is still making progress: one round with a kill starts the count over, and a unit
     // that walks into the read during the fight (a newcomer) is no loss.
     Run g = Start(&plan);
@@ -38643,6 +38664,8 @@ static void TestFruitlessFightsEndTheRow()
     h.seen = true;
     UnitFact second = PackUnit(43, 7078, 10);
     h.units = {PackUnit(42, 7078, 10), second};
+    h.engagedRead = true;
+    h.engagedUnits = {PackUnit(42, 7078, 10)};
     FightRound(g, h); // nothing lost: round 1
     h.anyInCombat = true;
     Tick(g, h);
@@ -38664,6 +38687,8 @@ static void TestFruitlessFightsEndTheRow()
     Facts n = Party(0);
     n.seen = true;
     n.units = {PackUnit(42, 7078, 10), PackUnit(43, 7078, 10)};
+    n.engagedRead = true;
+    n.engagedUnits = {PackUnit(43, 7078, 10)};
     int kept = 0;
     for (; kept < 6 && m.step == 0 && m.state == State::Running; ++kept)
     {
@@ -38686,11 +38711,14 @@ static void TestFruitlessFightsEndTheRow()
     Facts k = Party(0);
     k.seen = true;
     k.units = {PackUnit(42, 7078, 10)};
+    k.engagedRead = true;
+    k.engagedUnits = {PackUnit(42, 7078, 10)};
     k.minHealthPct = 50; // the party rests after each fight: the third round's end returns before the row's check
     for (int i = 0; i < 3; ++i)
         FightRound(c, k);
     CHECK(c.step == 0 && c.phase == Phase::Rest);
     k.units.clear(); // the last unit died as the fight broke off
+    k.engagedUnits.clear();
     k.minHealthPct = 100;
     for (int i = 0; i < 10 && c.step == 0; ++i)
         Tick(c, k);
@@ -38713,6 +38741,8 @@ static void TestFruitlessFightsBossPausesOrSkips()
     Facts f = Party(0);
     f.seen = true;
     f.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(1, 63131, 10)};
     for (int i = 0; i < 10 && r.state == State::Running && r.step == 0; ++i)
         FightRound(r, f);
     CHECK(r.state == State::Paused && r.step == 0);
@@ -38730,6 +38760,8 @@ static void TestFruitlessFightsBossPausesOrSkips()
     Facts d = Party(0);
     d.seen = true;
     d.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    d.engagedRead = true;
+    d.engagedUnits = {PackUnit(1, 63131, 10)};
     d.minHealthPct = 50; // the third round's end rests before the row's check
     for (int i = 0; i < 3; ++i)
         FightRound(down, d);
@@ -38740,6 +38772,7 @@ static void TestFruitlessFightsBossPausesOrSkips()
     CHECK(down.state == State::Running && down.step == 0);
     CHECK(down.note.find("out of reach") == std::string::npos);
     d.units.clear();
+    d.engagedUnits.clear();
     for (int i = 0; i < 5 && down.step == 0; ++i)
         Tick(down, d);
     CHECK(down.state == State::Running && down.step == 1); // the boss's own end
@@ -38754,6 +38787,8 @@ static void TestFruitlessFightsBossPausesOrSkips()
     Facts g = Party(0);
     g.seen = true;
     g.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    g.engagedRead = true;
+    g.engagedUnits = {PackUnit(1, 63131, 10)};
     for (int i = 0; i < 10 && s.state == State::Running && s.step == 0; ++i)
         FightRound(s, g);
     CHECK(s.state == State::Running && s.step == 1);
@@ -38769,9 +38804,265 @@ static void TestFruitlessFightsLeaveMoveStepsAlone()
     r.restDue = false;
     Facts f = Party(0);
     f.units = {PackUnit(42, 7078, 10)};
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(42, 7078, 10)};
     for (int i = 0; i < 6; ++i)
         FightRound(r, f);
     CHECK(r.state == State::Running && r.step == 0);
+}
+
+// Fights against unrelated patrols or respawns next to an untouched pack never count toward the frozen-loop
+// skip: only fights where the step's own pack units were engaged count.
+static void TestFruitlessFightsIgnoreUnrelatedPatrols()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+
+    // 1. Patrol/respawn next to the live pack (engagedUnits has only guid 99): 5 fights leave pack 42 alone.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(99, 7099, 8)};
+        for (int i = 0; i < 5; ++i)
+            FightRound(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(r.notCleared.empty());
+        CHECK(r.unreachable.empty());
+    }
+
+    // 2. Combat with no engaged pack units read at all (empty engagedUnits, or unread) does not skip the pack.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        for (int i = 0; i < 5; ++i)
+            FightRound(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(r.notCleared.empty());
+    }
+
+    // 3. Interleaved patrol fights neither increment nor reset the pack's own frozen-loop count: 1 pack fight + 3
+    // patrol fights stay at 1, then 2 more pack fights reach 3 and skip.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        FightRound(r, f);
+        CHECK(r.step == 0 && r.fruitlessFights == 1);
+
+        f.engagedUnits = {PackUnit(99, 7099, 8)};
+        for (int i = 0; i < 3; ++i)
+            FightRound(r, f);
+        CHECK(r.state == State::Running && r.step == 0 && r.fruitlessFights == 1);
+        CHECK(r.notCleared.empty());
+
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        FightRound(r, f);
+        CHECK(r.step == 0 && r.fruitlessFights == 2);
+        FightRound(r, f);
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.notCleared.count(0) == 1);
+    }
+}
+
+// Wiping fights (wiped or near-wiped) belong to wipe escalation, never to the fruitless-fight skip:
+// wiping fights clear the round count and never skip a pack, while non-wipe frozen fights still take #813's path.
+static void TestFruitlessFightsExcludeWipingFights()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+
+    auto reviveAndRegroup = [](Run& r, Facts& f)
+    {
+        CHECK(r.state == State::Running && r.regroup);
+        CHECK(Tick(r, f) == "revive party");
+        f.leadAlive = true;
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        Tick(r, f); // finishes regroup
+        CHECK(!r.regroup);
+    };
+
+    // 1. Wipe loop (full wipes with the pack engaged): wipes 1-2 regroup, wipe 3 pauses on the wipe path, never skips.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+
+        for (int w = 0; w < 2; ++w)
+        {
+            f.anyInCombat = true;
+            Tick(r, f);
+            f.anyInCombat = false;
+            f.leadAlive = false;
+            f.dead = 5;
+            f.alive = 0;
+            f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+            Tick(r, f);
+            CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+            reviveAndRegroup(r, f);
+        }
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("regroups by itself at this step did not hold") != std::string::npos);
+        CHECK(r.fruitlessFights == 0 && r.notCleared.empty());
+    }
+
+    // 2. Near-wipe during the fight (3 dead = WipeLevel), even if 1 bot is battle-rezzed before combat ends
+    // (so autoRegroup does not fire at combat end): still a wiping fight, never counted and never skips.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        for (int i = 0; i < 4; ++i)
+        {
+            f.anyInCombat = true;
+            Tick(r, f);
+            f.dead = 3;
+            f.alive = 2;
+            f.deadNames = {"Mage", "Healer", "Rogue"};
+            Tick(r, f); // hits WipeLevel mid-fight
+            f.dead = 2;
+            f.alive = 3;
+            f.deadNames = {"Healer", "Rogue"};
+            f.anyInCombat = false;
+            Tick(r, f); // fight ends below WipeLevel
+            CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+            f.dead = 0;
+            f.alive = 5;
+            f.deadNames.clear();
+            for (int t = 0; t < 4 && r.regroup; ++t)
+                Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.step == 0 && r.notCleared.empty());
+    }
+
+    // 3. Rolling WindowWipe (every member died within 90 s and revived mid-fight): excluded and clears fruitlessFights.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        r.fruitlessFights = 2;
+        r.fightRoundStep = 0;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        f.members = {Mem("Tanky", 0), Mem("Mage", 0), Mem("Healer", 0), Mem("Rogue", 0), Mem("Paladin", 0)};
+        r.runMs = 10000;
+        r.diedAtMs = {{"Tanky", 5000}, {"Mage", 6000}, {"Healer", 7000}, {"Rogue", 8000}};
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.dead = 1;
+        f.alive = 4;
+        f.deadNames = {"Paladin"};
+        f.members = {Mem("Tanky", 0), Mem("Mage", 0), Mem("Healer", 0), Mem("Rogue", 0)};
+        f.anyInCombat = false;
+        Tick(r, f); // WindowWipe fires on combat end with only 1 currently dead
+        CHECK(r.wipes == 1);
+        CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+    }
+
+    // 4. Never skip a pack after wiping fights: 2 non-wipe frozen fights followed by a wipe reset the count to 0,
+    // so the next non-wipe frozen fight starts back at 1 instead of skipping.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        FightRound(r, f);
+        FightRound(r, f);
+        CHECK(r.fruitlessFights == 2 && r.step == 0);
+
+        // Wipe 3rd fight: resets fruitlessFights to 0 and enters regroup instead of skipping.
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+        reviveAndRegroup(r, f);
+
+        // One more non-wipe frozen fight after the wipe: only round 1, pack stays open.
+        FightRound(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.fruitlessFights == 1 && r.notCleared.empty());
+    }
+
+    // 5. Boss step with kPlanFlagSkipUnreachable: 3 wiping fights go to wipe escalation, never "boss skipped".
+    {
+        PlanStep boss = Step(PlanStepKind::Boss, 10);
+        boss.entry = 63131;
+        boss.flags = ai::kPlanFlagSkipUnreachable;
+        DungeonPlan bossPlan;
+        bossPlan.steps = {boss, Step(PlanStepKind::Move, 30)};
+        Run r = Start(&bossPlan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(1, 63131, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(1, 63131, 10)};
+        for (int w = 0; w < 2; ++w)
+        {
+            f.anyInCombat = true;
+            Tick(r, f);
+            f.anyInCombat = false;
+            f.leadAlive = false;
+            f.dead = 5;
+            f.alive = 0;
+            f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+            Tick(r, f);
+            reviveAndRegroup(r, f);
+        }
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("boss skipped") == std::string::npos);
+        CHECK(r.notCleared.empty());
+    }
 }
 
 static void TestBossStepDoesNotSkipOnFruitlessPullsOrOutOfReach()
@@ -40184,6 +40475,8 @@ int main()
     TestFruitlessFightsEndTheRow();
     TestFruitlessFightsBossPausesOrSkips();
     TestFruitlessFightsLeaveMoveStepsAlone();
+    TestFruitlessFightsIgnoreUnrelatedPatrols();
+    TestFruitlessFightsExcludeWipingFights();
     TestBossStepDoesNotSkipOnFruitlessPullsOrOutOfReach();
     TestPlayerPauseResumeKeepsNearestRoutePoint();
     TestInPlaceResumeSpendsThePauseRecovery();
