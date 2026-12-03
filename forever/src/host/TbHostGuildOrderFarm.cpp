@@ -1419,7 +1419,9 @@ uint32_t BotFarmZoneId(Player* bot)
 {
     if (!bot || !bot->IsInWorld())
         return 0;
-    return AreaZoneIdOrSelfWL4(WorldPosition(bot).GetArea());
+    // Some ground carries no area row (a seam between zones): no zone then.
+    AreaTableEntry const* area = WorldPosition(bot).GetArea();
+    return area ? AreaZoneIdOrSelfWL4(area) : 0;
 }
 
 bool DropHuntActive(Player* bot)
