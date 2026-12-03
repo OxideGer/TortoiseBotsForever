@@ -130,6 +130,8 @@ Forever raid groups: with `TortoiseBots.Raid.Enable = 1` the host's party comman
 
 Automatic gear upgrades, including `.tb gear <bot> upgrade`, do not replace a worn item with a broken copy. A healthy duplicate in the bags can still replace broken gear. Explicit item equip commands remain available.
 
+`.tb equip` wears the copy the bot already owns — the piece it wears, or the copy in its bags — and creates the item only when the bot owns none. `.tb additem` followed by `.tb equip` therefore leaves no second copy in the bags.
+
 ## Addon channel (TBM)
 
 The addon talks to the server as addon messages prefixed `TBM`, and the server answers on the TBM lines listed in the [Addon](addon.md) page. The verbs the server registers are `action`, `add`, `ai`, `alts`, `armory`, `autogear`, `behavior`, `blessing`, `cc`, `choice`, `command`, `corpse`, `corpserun`, `downtime`, `features`, `focus`, `formation`, `free`, `inv`, `inventory`, `item`, `learn`, `lease`, `list`, `logout`, `loot`, `lootlog`, `maintenance`, `order`, `professions`, `ready`, `release`, `remove`, `role`, `roster`, `run`, `service`, `stats`, `status`, `strategy`, `summon`, `talents`, `totem`, `trade` and `who`. Anything else answers `TBM:ACTION_ERR|<verb>|unsupported|not available on this server yet`.

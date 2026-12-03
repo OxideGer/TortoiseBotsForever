@@ -170,6 +170,27 @@ std::vector<replace::ActiveObjective> ActiveItemObjectives(Player* player)
     }
     return objectives;
 }
+
+// The bag instance of `entry` the id form wears, chosen by the pure rule target::FindBagCopy over the instances the character holds: the
+// backpack, the worn bags and the reagent bag, never an equipped, banked, keyring or child-equipment piece.
+Item* BagCopy(Player* bot, uint32 entry)
+{
+    uint8 const backpackSlots = uint8(bot->GetInventorySlotCount());
+    std::vector<Item*> items;
+    std::vector<target::HeldItem> held;
+    auto visit = [&](Item* item)
+    {
+        if (item->GetEntry() != entry)
+            return ItemSearchCallbackResult::Continue;
+        items.push_back(item);
+        held.push_back({item->GetEntry(), item->GetBagSlot(), item->GetSlot(), item->IsInTrade()});
+        return ItemSearchCallbackResult::Continue;
+    };
+    bot->ForEachItem(ItemSearchLocation::Inventory, visit);
+    bot->ForEachItem(ItemSearchLocation::ReagentBank, visit);
+    int const chosen = target::FindBagCopy(held, entry, backpackSlots);
+    return chosen >= 0 ? items[size_t(chosen)] : nullptr;
+}
 }
 
 // ---- `.tb learn <bot> <spell id>... [#token]` ----
@@ -411,12 +432,14 @@ bool EquipBagInstance(ChatHandler* handler, Words const& args, Player* bot, size
 }
 
 // ---- `.tb equip <bot> <item id> [replace] [#token]` ----
-// The core's own checks and calls: Player::CanEquipNewItem (Player.h:1604: class, level, skill, slot, two-hand rules, combat, stun) with swap = true,
-// so a worn piece does not make the item read as unwearable, then Player::EquipNewItem (:1621) into the free slot it found. When every slot of the
-// item's type is taken, the item goes to the bags and the core's own swap (Player::SwapItem, the call of a client's equip click) puts it on and the
-// worn piece into the bags. With `replace` a displaced piece the equipment makes disposable (start-outfit gear, or poor quality) is destroyed
-// instead of kept, only a single item (a stack stays in the bags, named in `note`), found again by GUID after the swap, only once the incoming piece
-// is confirmed in the slot; a quest item is never destroyed (TbReplacePure.h). The log line names a destroy and the record lists it.
+// The item the character already owns: a copy it wears is left alone (`note=already-worn`), a copy in the bags is worn from there through the
+// core's own calls (Player::CanEquipItem with swap = true names the slot, Player::SwapItem is the call of a client's equip click and moves the
+// piece it displaces into the bags), and only a character that owns neither creates one (Player::CanEquipNewItem with swap = true, so a worn
+// piece does not make the item read as unwearable, then Player::EquipNewItem into a free slot; when every slot of the item's type is taken the
+// created item goes to the bags and Player::SwapItem puts it on). With `replace` a displaced piece the equipment makes disposable (start-outfit
+// gear, or poor quality) is destroyed instead of kept, only a single item (a stack stays in the bags, named in `note`), found again by GUID after
+// the swap, only once the incoming piece is confirmed in the slot; a quest item is never destroyed (TbReplacePure.h). The log line names a
+// destroy and the record lists it.
 
 bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
@@ -480,47 +503,76 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return true;
     }
 
-    // The core's own check, told that a worn piece does not stand in the way (swap = true, the same check `.tb itemscan` makes): it names the
-    // slot the item goes to (a free one first when its type has several) and the real refusal (class, level, skill, combat). With swap = false
-    // the core answers a taken single slot with EQUIP_ERR_NOT_EQUIPPABLE, not EQUIP_ERR_NO_SLOT_AVAILABLE: FindEquipSlot finds no free slot
-    // before CanEquipItem reaches its NO_SLOT_AVAILABLE branch, so every piece the character already wears in that slot read as unwearable.
-    uint16 dest = 0;
-    InventoryResult result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+    // What the character already owns decides how the id form works: a worn copy is left alone (the item is already on), a bag copy is
+    // worn from its bag slot (the core's swap, never a new instance), and only a character that owns neither creates one. Creating a
+    // second copy is what left `.tb additem`'s item in the bags after every `.tb equip` (#788).
+    Item* const wornCopy = bot->GetItemByEntry(item, ItemSearchLocation::Equipment);
+    Item* const bagged = BagCopy(bot, item);
+    target::EquipSource const source = target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1);
+    if (source == target::EquipSource::AlreadyWorn)
+    {
+        say("equipped", "", int(wornCopy->GetSlot()), -1, "already-worn");
+        return true;
+    }
+    Item* fresh = source == target::EquipSource::BagCopy ? bagged : nullptr;
+    if (!fresh)
+    {
+        // The core's own check, told that a worn piece does not stand in the way (swap = true, the same check `.tb itemscan` makes): it names
+        // the slot the item goes to (a free one first when its type has several) and the real refusal (class, level, skill, combat). With
+        // swap = false the core answers a taken single slot with EQUIP_ERR_NOT_EQUIPPABLE, not EQUIP_ERR_NO_SLOT_AVAILABLE: FindEquipSlot
+        // finds no free slot before CanEquipItem reaches its NO_SLOT_AVAILABLE branch, so every piece the character already wears in that slot
+        // read as unwearable.
+        uint16 dest = 0;
+        InventoryResult result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+        if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON)
+        {
+            // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so
+            // it is released first (bags, then mailbox) and the check retried, as `.tb gear set` does.
+            if (Item* off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
+                ReleaseReplacedItem(bot, off);
+            result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+        }
+        if (result != EQUIP_ERR_OK)
+        {
+            say("refused", ResultName(result), -1, int(result));
+            return true;
+        }
+        uint8 const slot = uint8(dest & 255);
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+        {
+            Item* worn = bot->EquipNewItem(dest, item, ItemContext::NONE, true);
+            if (worn)
+                say("equipped", "", int(slot));
+            else
+                say("refused", "core-returned-no-item");
+            return true;
+        }
+        // The slot is taken: the new item goes to the bags and the core's own swap (the call of a client's equip click) puts it on and the
+        // worn piece into the bags.
+        if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
+        {
+            say("refused", "bags-full");
+            return true;
+        }
+        fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
+        if (!fresh)
+        {
+            say("refused", "item-not-in-bags", -1, -1, "item left in bags");
+            return true;
+        }
+    }
+    uint16 swapDest = 0;
+    InventoryResult result = bot->CanEquipItem(NULL_SLOT, swapDest, fresh, true);
     if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON)
     {
-        // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so it
-        // is released first (bags, then mailbox) and the check retried, as `.tb gear set` does.
+        // A bag copy meets the same off-hand reservation as a created one: release the off hand and ask again.
         if (Item* off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
             ReleaseReplacedItem(bot, off);
-        result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+        result = bot->CanEquipItem(NULL_SLOT, swapDest, fresh, true);
     }
     if (result != EQUIP_ERR_OK)
     {
-        say("refused", ResultName(result), -1, int(result));
-        return true;
-    }
-    uint8 const slot = uint8(dest & 255);
-    if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
-    {
-        Item* worn = bot->EquipNewItem(dest, item, ItemContext::NONE, true);
-        if (worn)
-            say("equipped", "", int(slot));
-        else
-            say("refused", "core-returned-no-item");
-        return true;
-    }
-    // The slot is taken: the item goes to the bags and the core's own swap (the call of a client's equip click) puts it on and the worn piece
-    // into the bags.
-    if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
-    {
-        say("refused", "bags-full");
-        return true;
-    }
-    Item* fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
-    uint16 swapDest = 0;
-    if (!fresh || (result = bot->CanEquipItem(NULL_SLOT, swapDest, fresh, true)) != EQUIP_ERR_OK)
-    {
-        say("refused", fresh ? ResultName(result) : std::string("item-not-in-bags"), -1, -1, "item left in bags");
+        say("refused", ResultName(result), -1, int(result), "item left in bags");
         return true;
     }
     // The pieces the swap will take off the body: the one in the named slot and, for a two-hander, the offhand (SwapItem's
