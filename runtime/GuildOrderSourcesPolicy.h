@@ -68,6 +68,13 @@ inline bool DropSourceLevelFits(uint32_t sourceLevel, uint32_t botLevel)
     return sourceLevel > 0 && sourceLevel <= botLevel + kDropLevelMargin;
 }
 
+// A drop-order bot hunts its own creatures around the spot it was sent to:
+// the free grind's 60 yd candidate scan only sees mobs that wandered close,
+// while a spawn point's creatures can stand this far out. The zone dwell and
+// the hunt target read the same reach, so the leg does not abandon a spot
+// the bot is still working.
+inline constexpr float kOrderDropHuntYd = 80.0f;
+
 // Skinning skill needed for a mob level. Mirrors the core rule the loot code
 // already copies (LootObjectStack.cpp), so the plan never promises a skin
 // the skin-after-loot chain would refuse for lack of skill.
@@ -100,24 +107,28 @@ inline bool FallbackSourceLevelFits(uint32_t sourceLevel, uint32_t botLevel)
     return sourceLevel > 0 && sourceLevel <= botLevel + kFallbackLevelMargin;
 }
 
-// A creature the bot cannot attack is no farm source: the grind hostility
-// gate (GrindTravelDestination::IsActive) would refuse it as inactive, so the
-// plan must not name it. Hostile means the faction-template reaction between
-// the bot's own template and the creature's template is hostile - the same
-// verdict the travel gate reads, minus the live unit (reputation at-war,
-// contested-PvP guards) it cannot see at plan time. Plain values in, so the
-// core lookups stay at the call site and the rule stays unit tested.
+// A creature the bot cannot attack is no farm source: the grind gate
+// (GrindTravelDestination::IsActive) would refuse it as inactive, so the
+// plan must not name it. Neutral creatures (boars, sheep) stay farmable: a
+// bot may start a fight the order chose for it, and only a friendly creature
+// is refused. The verdict is the faction-template reaction between the bot's
+// own template and the creature's - the same rule the grind reads, minus the
+// live unit (reputation at-war, contested-PvP guards) it cannot see at plan
+// time. Plain values in, so the core lookups stay at the call site and the
+// rule stays unit tested.
 struct FactionTemplateMasks
 {
     uint32_t faction = 0;
     uint32_t ourMask = 0;
     uint32_t hostileMask = 0;
+    uint32_t friendMask = 0;
     uint32_t enemyFaction[4] = { 0, 0, 0, 0 };
+    uint32_t friendFaction[4] = { 0, 0, 0, 0 };
 };
 
 // Mirror of the core reaction read (PlayerbotAI::GetFactionReaction, copied
 // from the reputation code): hostile when the mask pairs or either side's
-// enemy list says so. A neutral (non-hostile) creature is no farm source.
+// enemy list says so.
 inline bool FactionTemplatesHostile(FactionTemplateMasks const& bot, FactionTemplateMasks const& prey)
 {
     if (prey.ourMask & bot.hostileMask)
@@ -131,6 +142,36 @@ inline bool FactionTemplatesHostile(FactionTemplateMasks const& bot, FactionTemp
         if (enemy && enemy == bot.faction)
             return true;
     return false;
+}
+
+// Friendly when the mask pairs or either side's friend list says so. The
+// core checks hostility first, so a creature both listed friendly and
+// hostile still reads hostile; callers only use this to refuse a friendly
+// one.
+inline bool FactionTemplatesFriendly(FactionTemplateMasks const& bot, FactionTemplateMasks const& prey)
+{
+    if (bot.faction != 0 && bot.faction == prey.faction)
+        return true;
+    if (prey.ourMask & bot.friendMask)
+        return true;
+    for (uint32_t friendFaction : bot.friendFaction)
+        if (friendFaction && friendFaction == prey.faction)
+            return true;
+    if (bot.ourMask & prey.friendMask)
+        return true;
+    for (uint32_t friendFaction : prey.friendFaction)
+        if (friendFaction && friendFaction == bot.faction)
+            return true;
+    return false;
+}
+
+// The order-prey gate: a creature a bot may attack for an order. Hostile and
+// neutral are both allowed (a boar or sheep never attacks first, but the bot
+// chose it), only a friendly creature is refused. The core checks hostility
+// before friendship, so a creature both listed stays hostile and allowed.
+inline bool FactionTemplatesAttackable(FactionTemplateMasks const& bot, FactionTemplateMasks const& prey)
+{
+    return FactionTemplatesHostile(bot, prey) || !FactionTemplatesFriendly(bot, prey);
 }
 
 // Zone score: spawns x chance. A zone with twice the mobs at half the chance

@@ -103,9 +103,9 @@ class TestGuildOrderSkin(unittest.TestCase):
 
     def test_hostility_gate_is_real(self):
         farm = read(FARM_CPP)
-        self.assertIn("bool GuildOrderPreyHostileToBot(Player* bot, int32_t entry)", farm)
+        self.assertIn("bool GuildOrderPreyAttackableByBot(Player* bot, int32_t entry)", farm)
         stubs = read(ROOT / "forever/src/slice/SliceLinkStubs.cpp")
-        self.assertNotIn("bool GuildOrderPreyHostileToBot(Player*, int32_t) { NotePool(); return false; }", stubs)
+        self.assertNotIn("bool GuildOrderPreyAttackableByBot(Player*, int32_t) { NotePool(); return false; }", stubs)
 
     def test_player_doc_names_skinning(self):
         doc = read(ROOT / "docs/play/guild-orders.md")
