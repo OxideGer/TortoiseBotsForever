@@ -873,6 +873,7 @@ struct Trip
     // instead of retrying a node it cannot work.
     uint32_t gatherMissItemId = 0;
     uint32_t gatherMisses = 0;
+    uint32_t gatherMissMs = 0;
     std::unique_ptr<FarmZoneDestination> destination;
 };
 
@@ -1113,6 +1114,7 @@ void NoteGatherMiss(uint32_t botGuidLow, uint32_t itemId)
     }
     if (trip->gatherMisses < UINT32_MAX)
         ++trip->gatherMisses;
+    trip->gatherMissMs = uint32_t(GameTime::GetGameTimeMS());
 }
 
 bool LocalGatherBlocked(uint32_t botGuidLow, uint32_t itemId)
@@ -1121,7 +1123,8 @@ bool LocalGatherBlocked(uint32_t botGuidLow, uint32_t itemId)
     auto const it = Trips().find(botGuidLow);
     if (it == Trips().end() || !it->second || it->second->gatherMissItemId != itemId)
         return false;
-    return TortoiseBots::GuildOrders::LocalGatherBlocked(it->second->gatherMisses);
+    return TortoiseBots::GuildOrders::LocalGatherBlocked(it->second->gatherMisses, it->second->gatherMissMs,
+        uint32_t(GameTime::GetGameTimeMS()));
 }
 
 void NoteGatherLanded(uint32_t botGuidLow, uint32_t itemId)

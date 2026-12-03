@@ -950,8 +950,9 @@ void TickErrands(Player* bot, uint32_t diffMs)
 
         auto finishFail = [&](char const* failCode)
         {
-            TC_LOG_INFO("tortoisebots", "[W7] gather-fail bot={} node={} reason={}",
-                bot->GetName(), g.nodeEntry, failCode ? failCode : "unknown");
+            TC_LOG_INFO("tortoisebots", "[W7] gather-fail bot={} node={} reason={} phase={} dist={:.1f}",
+                bot->GetName(), g.nodeEntry, failCode ? failCode : "unknown", uint32_t(f.phase),
+                go ? bot->GetDistance(go) : -1.0f);
             if (g.orderSeq != 0)
                 entry.outcome = { g.orderSeq, std::string("fail:") + (failCode ? failCode : "unknown"), true };
             g.active = false;

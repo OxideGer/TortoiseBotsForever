@@ -189,11 +189,14 @@ int main()
     // Uptime wrapping keeps the subtraction meaningful.
     CHECK(FarmPlanGraceActive(0xFFFFFF00u, 0x00000010u));
 
-    // One failed local node search sends the leg to the planned zone.
+    // One failed local node search sends the leg to the planned zone for a
+    // short pause, never for the rest of the order.
     CHECK(kGatherMissesBeforeTrip == 1);
-    CHECK(!LocalGatherBlocked(0));
-    CHECK(LocalGatherBlocked(1));
-    CHECK(LocalGatherBlocked(9));
+    CHECK(!LocalGatherBlocked(0, 1000, 1000));
+    CHECK(LocalGatherBlocked(1, 1000, 1000));
+    CHECK(LocalGatherBlocked(9, 1000, 1000 + kGatherMissPauseMs - 1));
+    CHECK(!LocalGatherBlocked(1, 1000, 1000 + kGatherMissPauseMs));
+    CHECK(LocalGatherBlocked(1, 0xFFFFFF00u, 0x00000010u));
 
     if (failures == 0)
         std::printf("test_guild_order_giveup_policy ok\n");

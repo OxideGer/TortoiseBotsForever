@@ -127,12 +127,15 @@ inline bool FarmPlanGraceActive(uint32_t noPlanSinceMs, uint32_t nowMs)
 // The local 150-yard node search keeps offering a node the bot cannot work
 // (a cliff, a wall, another bot's claim): after this many failed attempts in
 // a row the leg walks to the planned zone instead of retrying the same spot.
-// A landed node resets the count.
+// The pause is short: the trip moves the bot on, and a permanent block left
+// a bot standing beside live nodes for the rest of the order. A landed node
+// resets the count.
 inline constexpr uint32_t kGatherMissesBeforeTrip = 1;
+inline constexpr uint32_t kGatherMissPauseMs = 2 * 60 * 1000;
 
-inline bool LocalGatherBlocked(uint32_t gatherMisses)
+inline bool LocalGatherBlocked(uint32_t gatherMisses, uint32_t lastMissMs, uint32_t nowMs)
 {
-    return gatherMisses >= kGatherMissesBeforeTrip;
+    return gatherMisses >= kGatherMissesBeforeTrip && nowMs - lastMissMs < kGatherMissPauseMs;
 }
 
 // Whether the failed-search count moves the zone. Counts only consecutive
