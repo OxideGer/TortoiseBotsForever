@@ -157,6 +157,40 @@ class Wiring(unittest.TestCase):
         self.assertIn("PercentDecode", pure)
         self.assertIn("kind.back() == '+'", pure)
 
+    def test_bot_first_dispatch_matches_the_addon(self):
+        pure = strip_comments(self.pure)
+        cpp = strip_comments(self.cpp)
+        # `order <bot> <verb>` keeps the bot as the first word; the parser is
+        # the one the live dispatcher and the unit test both read.
+        self.assertIn("OrderCall ParseOrderCall(std::string_view args)", pure)
+        self.assertIn("call.bot = words[0];", pure)
+        self.assertIn("call.verb = addon::pure::Lower(words[1]);", pure)
+        self.assertIn("call.tail = std::string(args);", pure)
+        # The dispatcher hands the bot-first give/preview parsers the whole
+        # line, never the bot-stripped tail, and never re-reads the indices.
+        verb = cpp[cpp.index("void HandleOrderVerb("):]
+        self.assertIn("HandlePreview(requester, call.tail);", verb)
+        self.assertIn("HandleCreate(requester, call.tail);", verb)
+        self.assertNotIn("TailAfterWord(args)", verb)
+
+        def body(start, end):
+            return cpp[cpp.index("void %s(" % start):cpp.index("void %s(" % end)]
+
+        self.assertIn("FindOnlineHostBot(words[0])", body("HandleCancel", "HandleEnchantCreateAddon"))
+        self.assertIn("FindOnlineHostBot(words[0])", body("HandleMeetAddon", "HandleCreate"))
+        self.assertIn('RunRead(requester, "steps " + words[0]', body("HandleSteps", "HandleSearch"))
+
+    def test_refused_plans_are_errors_both_transports(self):
+        cpp = strip_comments(self.cpp)
+        self.assertIn("bool RefusePlan(", cpp)
+        create = cpp[cpp.index("void HandleCreate("):cpp.index("void HandlePreview(")]
+        preview = cpp[cpp.index("void HandlePreview("):cpp.index("void HandleSteps(")]
+        for body in (create, preview):
+            self.assertIn("RefusePlan(requester,", body)
+            self.assertIn("RefuseHandoff(requester,", body)
+        # An empty who answer names the kind that was searched.
+        self.assertIn("WhoLines(reply, first)", cpp)
+
     def test_contract_samples_come_from_the_addon(self):
         self.assertIn("tests/regression.lua:3400", self.unit)
         self.assertIn("tests/regression.lua:5392", self.unit)

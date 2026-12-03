@@ -452,7 +452,9 @@ inline std::vector<std::string> EnchantLines(std::vector<Record> const& reply)
 
 // The captured `orderwho` rows of a `.tb guildorder who` answer. Enchant rows
 // carry `spell` where item rows carry `item`, plus the slot and skill floor.
-inline std::vector<std::string> WhoLines(std::vector<Record> const& reply)
+// An empty answer still has to name the searched kind, so the addon repaints
+// the right pick-a-bot tab.
+inline std::vector<std::string> WhoLines(std::vector<Record> const& reply, std::string const& requestedKind)
 {
     std::vector<WhoView> rows;
     for (Record const& rec : reply)
@@ -506,7 +508,9 @@ inline std::vector<std::string> WhoLines(std::vector<Record> const& reply)
         rows.push_back(std::move(row));
     }
     std::vector<std::string> out;
-    std::string kind = rows.empty() ? "craft" : rows.front().kind;
+    std::string kind = rows.empty() ? addon::pure::Lower(requestedKind) : rows.front().kind;
+    if (kind != "craft" && kind != "enchant")
+        kind = "craft";
     out.push_back(WhoBegin(kind, static_cast<std::uint32_t>(rows.size())));
     for (WhoView const& row : rows)
         out.push_back(WhoLine(row));
@@ -634,6 +638,50 @@ inline std::vector<std::string> StepLines(std::vector<Record> const& reply)
 }
 
 // ---- command argument helpers ----
+
+// Everything after the first whitespace-separated word, original spacing kept.
+inline std::string TailAfterWord(std::string_view text)
+{
+    std::size_t i = 0;
+    while (i < text.size() && !std::isspace(static_cast<unsigned char>(text[i])))
+        ++i;
+    while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i])))
+        ++i;
+    return std::string(text.substr(i));
+}
+
+// One `order ...` line as the addon sends it (BotOrder.lua:2099-2340): the
+// first word is `list|access|rank|reassign|search` for the botless verbs and
+// the named bot for every per-bot verb (`<bot> <farm|craft|buy|enchant|
+// preview|cancel|steps|meet>`). `tail` is the text the verb's parser reads:
+// the whole line for the bot-first verbs, the text after `search` otherwise.
+struct OrderCall
+{
+    std::string verb;   // lowercased; empty when the line names no verb
+    std::string bot;    // the named bot for a per-bot verb
+    std::string tail;
+};
+
+inline OrderCall ParseOrderCall(std::string_view args)
+{
+    OrderCall call;
+    std::vector<std::string> const words = SplitWords(args);
+    if (words.empty())
+        return call;
+    std::string const first = addon::pure::Lower(words[0]);
+    if (first == "list" || first == "access" || first == "rank" || first == "reassign" || first == "search")
+    {
+        call.verb = first;
+        call.tail = first == "search" ? TailAfterWord(args) : std::string(args);
+        return call;
+    }
+    if (words.size() < 2)
+        return call;
+    call.bot = words[0];
+    call.verb = addon::pure::Lower(words[1]);
+    call.tail = std::string(args);
+    return call;
+}
 
 // `order <bot> <farm|craft> <itemId> <n> [hours|inf] [keep] [gold=<copper>] [bring=<id>,<id>]`
 struct GiveArgs

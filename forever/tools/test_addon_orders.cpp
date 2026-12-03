@@ -175,7 +175,7 @@ int main()
             "orderwho guild=1 item=3860 name=Iron%20Buckle type=craft quality=2 cat=other bots=Goldie:165:3:3:yes;Silver:140:1:3:no",
             "guildorder-end guild=1 found=1",
         });
-        std::vector<std::string> const lines = orders::WhoLines(reply);
+        std::vector<std::string> const lines = orders::WhoLines(reply, "craft");
         CHECK(lines.size() == 3);
         CHECK_EQ(lines[0], "TBM:ORDER_WHO_BEGIN|craft|1");
         CHECK_EQ(lines[1], "TBM:ORDER_WHO|craft|3860|Iron Buckle|2|-|0|Goldie:165:3:3:1;Silver:140:1:3:0");
@@ -298,11 +298,25 @@ int main()
             "reqskill=265 bots=Goldie:300:2:2:0",
             "guildorder-end guild=1 found=1",
         });
-        std::vector<std::string> const lines = orders::WhoLines(reply);
+        std::vector<std::string> const lines = orders::WhoLines(reply, "enchant");
         CHECK(lines.size() == 3);
         CHECK_EQ(lines[0], "TBM:ORDER_WHO_BEGIN|enchant|1");
         CHECK_EQ(lines[1], "TBM:ORDER_WHO|enchant|7428|Enchant Bracer - Stamina|-|bracer|265|Goldie:300:2:2:0");
         CHECK_EQ(lines[2], "TBM:ORDER_WHO_END");
+    }
+
+    // An empty answer still names the kind that was searched, so the addon
+    // repaints the right pick-a-bot tab instead of falling back to craft.
+    // case: who_empty_kind
+    {
+        std::vector<orders::Record> const reply = orders::ParseReply({
+            "guildorder-begin",
+            "guildorder-end guild=1 found=0",
+        });
+        std::vector<std::string> const lines = orders::WhoLines(reply, "enchant");
+        CHECK(lines.size() == 2);
+        CHECK_EQ(lines[0], "TBM:ORDER_WHO_BEGIN|enchant|0");
+        CHECK_EQ(lines[1], "TBM:ORDER_WHO_END");
     }
 
     // Enchant give grammar: spell then the same optional hours, gold and
@@ -331,6 +345,71 @@ int main()
         CHECK(!orders::ParseEnchantGiveArgs("Goldie enchant 7428 25", badHours));
         orders::EnchantGiveArgs unknown;
         CHECK(!orders::ParseEnchantGiveArgs("Goldie enchant 7428 keep", unknown));
+    }
+
+    // The addon's `order` grammar (BotOrder.lua:2099-2340): per-bot verbs are
+    // bot-first, the botless ones start with the verb, and the per-bot tail
+    // stays bot-first so the give/preview parsers read it unchanged.
+    // case: order_call_grammar
+    {
+        auto const perBot = [](std::string_view line, std::string const& verb)
+        {
+            orders::OrderCall const call = orders::ParseOrderCall(line);
+            CHECK_EQ(call.bot, "Goldie");
+            CHECK_EQ(call.verb, verb);
+            CHECK_EQ(call.tail, std::string(line));
+            return call;
+        };
+
+        orders::OrderCall const farm = perBot("Goldie farm 2318 10 inf", "farm");
+        orders::GiveArgs farmArgs;
+        CHECK(orders::ParseGiveArgs(farm.tail, farmArgs));
+        CHECK_EQ(farmArgs.bot, "Goldie");
+        CHECK_EQ(farmArgs.kind, "farm");
+
+        orders::OrderCall const craft = perBot("Goldie craft 3860 5 keep", "craft");
+        orders::GiveArgs craftArgs;
+        CHECK(orders::ParseGiveArgs(craft.tail, craftArgs));
+        CHECK_EQ(craftArgs.bot, "Goldie");
+        CHECK(craftArgs.keep);
+
+        perBot("Goldie buy 2318 2", "buy");
+        perBot("Goldie cancel", "cancel");
+        perBot("Goldie steps", "steps");
+        perBot("Goldie meet", "meet");
+
+        orders::OrderCall const enchant = perBot("Goldie enchant 7428 inf", "enchant");
+        orders::EnchantGiveArgs enchantArgs;
+        CHECK(orders::ParseEnchantGiveArgs(enchant.tail, enchantArgs));
+        CHECK_EQ(enchantArgs.bot, "Goldie");
+
+        orders::OrderCall const preview = perBot("Goldie preview craft 3860 5 bring=2319", "preview");
+        orders::PreviewArgs previewArgs;
+        CHECK(orders::ParsePreviewArgs(preview.tail, previewArgs));
+        CHECK_EQ(previewArgs.bot, "Goldie");
+        CHECK_EQ(previewArgs.kind, "craft");
+        CHECK(previewArgs.bring.size() == 1);
+
+        auto const botless = [](std::string_view line, std::string const& verb)
+        {
+            orders::OrderCall const call = orders::ParseOrderCall(line);
+            CHECK(call.bot.empty());
+            CHECK_EQ(call.verb, verb);
+            return call;
+        };
+
+        botless("list", "list");
+        botless("access", "access");
+        botless("rank 2", "rank");
+        botless("reassign Goldie Silver", "reassign");
+
+        orders::OrderCall const search = botless("search Goldie enchant fire", "search");
+        CHECK_EQ(search.tail, "Goldie enchant fire");
+        orders::OrderCall const who = botless("search enchant", "search");
+        CHECK_EQ(who.tail, "enchant");
+
+        CHECK(orders::ParseOrderCall("").verb.empty());
+        CHECK(orders::ParseOrderCall("Goldie").verb.empty());
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
