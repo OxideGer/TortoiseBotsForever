@@ -868,6 +868,14 @@ public:
     // interrupt-cast effect and the victim's cast is not silence-prevented. Off = as before (only silence / interrupt
     // effects count, and the tank stun rows never fire).
     bool interruptAllowStun = false;
+    // The run-level interrupt rotation (InterruptRotationPolicy.h): the party's
+    // kickers are ranked once per fight and the first member of that order whose
+    // kick is ready takes a spell the run plan lists
+    // (`ai_dungeon_plan`.`interrupt_spells`) or a hand-authored ai_boss_tactic
+    // interrupt row names at once; a dead or cooling-down kicker passes the cast
+    // to the next ready one. Off, every interrupt row keeps the single-target
+    // pick and the claim rule, as before (default off).
+    bool dungeonRunInterruptOrder = false;
     // PlayerbotAI::CanCastSpell refuses a unit-target cast the target's facing makes impossible (Gouge from behind,
     // Backstab from the front) before it probes the core's CheckCast, which broadcasts a spell failure on every probe.
     // Off = as before (the probe runs, and a Gouge from behind reads as castable and fails in the real cast).

@@ -131,8 +131,17 @@ namespace
 static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts, const BossTacticTable& tactics)
 {
     std::uint32_t& skippedPlans = counts.skippedPlans;
-    if (auto result = WorldQueryCompat(
-        "SELECT `plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never` FROM `ai_dungeon_plan`"))
+    // `interrupt_spells` is an optional column: a database that has not applied the module's migration loads its plans
+    // without the lists instead of losing them all to the schema guard. With the rotation on, say why nothing is listed.
+    bool const listedSpells = WorldSchemaHasCompat("ai_dungeon_plan", {"interrupt_spells"});
+    if (!listedSpells && sPlayerbotAIConfig.dungeonRunInterruptOrder)
+        sLog.outError("ai_dungeon_plan: `interrupt_spells` is missing (apply the module's world migration); "
+            "the interrupt order sees no listed casts");
+    std::string planQuery = "SELECT `plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`";
+    if (listedSpells)
+        planQuery += ", `interrupt_spells`";
+    planQuery += " FROM `ai_dungeon_plan`";
+    if (auto result = WorldQueryCompat(planQuery.c_str()))
     {
         do
         {
@@ -154,6 +163,13 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
                     ++counts.badUnits;
                     counts.Note("ai_dungeon_plan '" + plan + "': " + unitsError);
                     sLog.outError("ai_dungeon_plan: %s", unitsError.c_str());
+                }
+                std::string spellsError;
+                if (listedSpells && !table.SetInterruptSpells(plan, fields[6].GetString(), spellsError))
+                {
+                    ++counts.badUnits;
+                    counts.Note("ai_dungeon_plan '" + plan + "': " + spellsError);
+                    sLog.outError("ai_dungeon_plan: %s", spellsError.c_str());
                 }
             }
         } while (result->NextRow());
@@ -326,17 +342,8 @@ static TableFingerprint ReadTableFingerprint(char const* table, char const* colu
 
 namespace
 {
-    // The six tables of a reload and the columns their loaders read.
-    struct ReloadTable { char const* table; char const* columns; };
-    constexpr ReloadTable kReloadTables[] = {
-        {"ai_dungeon_plan", "`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`"},
-        {"ai_dungeon_leg", "`plan`, `leg`, `name`"},
-        {"ai_dungeon_step", "`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
-            "`timeout_s`, `entries`, `door`"},
-        {"ai_dungeon_leg_need", "`plan`, `leg`, `item`, `mode`, `pick`, `object`, `name`, `how`"},
-        {"ai_dungeon_boss", "`map`, `entry`"},
-        {"ai_boss_tactic", "`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `healers`"},
-    };
+    // One table of a reload and the columns its loader reads.
+    struct ReloadTable { char const* table; std::string columns; };
 }
 
 // `.bot run reloadplans`, world thread: both tables are read into new ones through the startup loaders, and replace the
@@ -352,12 +359,28 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
         report.outcome.reason = "the dungeon plans were not loaded at startup (the AI is off): nothing to reload";
         return report;
     }
+    // The plan table's `interrupt_spells` is read only when the database has it: the fingerprint must name the
+    // same columns the loader reads.
+    std::string planColumns = "`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`";
+    if (WorldSchemaHasCompat("ai_dungeon_plan", {"interrupt_spells"}))
+        planColumns += ", `interrupt_spells`";
+    ReloadTable const reloadTables[] = {
+        {"ai_dungeon_plan", planColumns},
+        {"ai_dungeon_leg", "`plan`, `leg`, `name`"},
+        {"ai_dungeon_step", "`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
+            "`timeout_s`, `entries`, `comment`, `door`"},
+        {"ai_dungeon_leg_need", "`plan`, `leg`, `item`, `mode`, `pick`, `object`, `name`, `how`"},
+        {"ai_dungeon_boss", "`map`, `entry`"},
+        {"ai_boss_tactic", "`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `burn_order`, "
+            "`hp_min`, `hp_max`, `bot_aura`, `tactic_mode`, `window_s`, `cycle_spell`, `cycle_s`, `spot_x`, `spot_y`, "
+            "`spot_z`, `healers`"},
+    };
     std::vector<TableRead> reads;
-    for (ReloadTable const& t : kReloadTables)
+    for (ReloadTable const& t : reloadTables)
     {
         TableRead r;
         r.table = t.table;
-        r.before = ReadTableFingerprint(t.table, t.columns);
+        r.before = ReadTableFingerprint(t.table, t.columns.c_str());
         reads.push_back(r);
     }
     PlanReloadExtra extra;
@@ -377,7 +400,7 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
     std::uint64_t const rowsRead[] = {counts.planRows, counts.legRows, counts.stepRows, counts.needRows, counts.bossRows, tacticRowsRead};
     for (std::size_t i = 0; i < reads.size(); ++i)
     {
-        reads[i].after = ReadTableFingerprint(kReloadTables[i].table, kReloadTables[i].columns);
+        reads[i].after = ReadTableFingerprint(reloadTables[i].table, reloadTables[i].columns.c_str());
         reads[i].rowsRead = rowsRead[i];
     }
     if (haveHost)

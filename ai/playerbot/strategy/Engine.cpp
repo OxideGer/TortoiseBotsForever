@@ -127,6 +127,7 @@ bool Engine::Reset()
         delete trigger;
     }
     triggers.clear();
+    triggerActionNames.clear();
 
     for (std::list<Multiplier*>::iterator i = multipliers.begin(); i != multipliers.end(); i++)
     {
@@ -252,6 +253,10 @@ void Engine::Init()
         MultiplyAndPush(strategy->getDefaultActions(state), 0.0f, false, Event(), "default");
         MultiplyAndPush(strategy->getDefaultActions(), 0.0f, false, Event(), "default");
     }
+
+    for (TriggerNode* node : triggers)
+        for (NextAction* const* action = node->OwnActions(); action && *action; ++action)
+            triggerActionNames.insert((*action)->getName());
 
     // M2 anchor: one line per graph rebuild so topology changes (and only
     // topology changes) are visible in the trail. Proves the no-op

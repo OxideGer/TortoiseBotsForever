@@ -47,7 +47,7 @@ namespace DecisionCapture {
 #define TB_DCAP_FIELDS_Member(X) X(dead) X(name) X(rez) X(blocksDruid) X(healer) X(tank) X(inCombat) X(mana) X(rezCost) X(corpseYd) X(placed) X(bodyX) X(bodyY) X(bodyZ) X(x) X(y) X(z) X(seesBody)
 #define TB_DCAP_FIELDS_ApproachPoint(X) X(x) X(y) X(z)
 #define TB_DCAP_FIELDS_BossTacticRow(X) X(map) X(bossEntry) X(kind) X(targetEntry) X(spellId) X(priority) X(param) X(burnOrder) X(hpMin) X(hpMax) X(botAura) X(mode) X(windowSec) X(cycleSpell) X(cycleSec) X(spotX) X(spotY) X(spotZ) X(healers)
-#define TB_DCAP_FIELDS_DungeonPlan(X) X(name) X(map) X(legs) X(needs) X(steps) X(ccPriority) X(ccAlways) X(killFirst) X(ccNever)
+#define TB_DCAP_FIELDS_DungeonPlan(X) X(name) X(map) X(legs) X(needs) X(steps) X(ccPriority) X(ccAlways) X(killFirst) X(ccNever) X(interruptSpells)
 #define TB_DCAP_FIELDS_PlanLeg(X) X(leg) X(name)
 #define TB_DCAP_FIELDS_PlanLegNeed(X) X(leg) X(item) X(mode) X(pick) X(object) X(name) X(how)
 #define TB_DCAP_FIELDS_PlanStep(X) X(leg) X(seq) X(kind) X(entry) X(x) X(y) X(z) X(radius) X(item) X(param) X(door) X(flags) X(timeoutS) X(entries) X(exactLaunch) X(openProof) X(label) X(tacticEntries)
@@ -1342,6 +1342,7 @@ struct DungeonPlan
   ccAlways: std::vector<std::uint32_t>
   killFirst: std::vector<std::uint32_t>
   ccNever: std::vector<std::uint32_t>
+  interruptSpells: std::vector<std::uint32_t>
 struct PlanLeg
   leg: std::uint8_t
   name: std::string
@@ -1397,7 +1398,7 @@ enum PlanStepKind: None=0,Move=1,MoveDirect=2,Pull=3,Boss=4,Loot=5,Open=6,UseIte
 enum TacticMode: Default=0,Now=1,Clear=2,Never=3,Away=4,ToTank=5,Engage=6,Blink=7,UntilTank=8,Invalid=9,TankAnchor=10,Assigned=11,All=12,Strict=13,HoldSpot=14
 )TBSCHEMA";
 
-inline constexpr char kDecisionSchemaHash[] = "9519043974572583";
+inline constexpr char kDecisionSchemaHash[] = "4af881783f534864";
 
 struct DecisionSampleField
 {
@@ -1601,7 +1602,7 @@ inline constexpr DecisionSampleField kDecisionSamples_BossTacticRow[] = {
 };
 
 inline constexpr DecisionSampleField kDecisionSamples_DungeonPlan[] = {
-    {"name", R"TBSAMPLE("s")TBSAMPLE"}, {"map", R"TBSAMPLE(7)TBSAMPLE"}, {"legs", R"TBSAMPLE([{"leg":7,"name":"s"}])TBSAMPLE"}, {"needs", R"TBSAMPLE([{"leg":7,"item":7,"mode":1,"pick":7,"object":7,"name":"s","how":"s"}])TBSAMPLE"}, {"steps", R"TBSAMPLE([{"leg":7,"seq":7,"kind":1,"entry":7,"x":1.5,"y":1.5,"z":1.5,"radius":1.5,"item":7,"param":7,"door":7,"flags":7,"timeoutS":7,"entries":[7],"exactLaunch":true,"openProof":true,"label":"s","tacticEntries":[7]}])TBSAMPLE"}, {"ccPriority", R"TBSAMPLE([7])TBSAMPLE"}, {"ccAlways", R"TBSAMPLE([7])TBSAMPLE"}, {"killFirst", R"TBSAMPLE([7])TBSAMPLE"}, {"ccNever", R"TBSAMPLE([7])TBSAMPLE"},
+    {"name", R"TBSAMPLE("s")TBSAMPLE"}, {"map", R"TBSAMPLE(7)TBSAMPLE"}, {"legs", R"TBSAMPLE([{"leg":7,"name":"s"}])TBSAMPLE"}, {"needs", R"TBSAMPLE([{"leg":7,"item":7,"mode":1,"pick":7,"object":7,"name":"s","how":"s"}])TBSAMPLE"}, {"steps", R"TBSAMPLE([{"leg":7,"seq":7,"kind":1,"entry":7,"x":1.5,"y":1.5,"z":1.5,"radius":1.5,"item":7,"param":7,"door":7,"flags":7,"timeoutS":7,"entries":[7],"exactLaunch":true,"openProof":true,"label":"s","tacticEntries":[7]}])TBSAMPLE"}, {"ccPriority", R"TBSAMPLE([7])TBSAMPLE"}, {"ccAlways", R"TBSAMPLE([7])TBSAMPLE"}, {"killFirst", R"TBSAMPLE([7])TBSAMPLE"}, {"ccNever", R"TBSAMPLE([7])TBSAMPLE"}, {"interruptSpells", R"TBSAMPLE([7])TBSAMPLE"},
     {nullptr, nullptr},
 };
 

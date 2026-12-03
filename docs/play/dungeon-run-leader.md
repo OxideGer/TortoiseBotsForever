@@ -63,10 +63,15 @@ A plan is the route of one dungeon written as data: where to walk, which packs t
 | `plan` | Lower-case plan name, primary key. |
 | `map` | Instance map id. |
 | `cc_priority`, `cc_always`, `kill_first`, `cc_never` | Comma entry lists, `''` for none. `cc_never` lists entries the automatic crowd control under `AiPlayerbot.DungeonRunAutoCc` never marks (trivial non-eligible units are excluded by rank anyway, unless the plan lists them in `cc_priority`/`cc_always`). |
+| `interrupt_spells` | Comma spell-id list, `''` for none: the trash casts the party must kick (a pack healer's heal, a fear, a polymorph, a big AoE). Read only with `AiPlayerbot.DungeonRunInterruptOrder = 1`; a hand-authored `ai_boss_tactic` `interrupt` row for the caster wins over this list. |
 | `source` | Where the rows came from, for the reader. |
 | `comment` | Free text. |
 
-Each of the four lists is read on its own: a list with more than 16 entries keeps its first 16, any other bad list is dropped by itself, and the rest are kept. The server log names every cut or dropped list.
+Each list is read on its own: a list with more than 16 entries keeps its first 16, any other bad list is dropped by itself, and the rest are kept. The server log names every cut or dropped list.
+
+### Interrupt order
+
+With `AiPlayerbot.DungeonRunInterruptOrder = 1` (default `0`), the party's interrupt users are ranked once per fight: ready and in range of the cast first, then the nearest, with a guid tie-break. A kicker is ready only when it can cast its interrupt at that moment: off cooldown, the right form or stance (a druid's Bash outside bear form is not), not silenced, stunned or pacified, no other cast running, and the interrupt row in its active strategy. The first member of that order whose kick is ready and in reach takes a cast the plan's `interrupt_spells` lists (or a hand-authored `ai_boss_tactic` `interrupt` row names) at once; a dead or cooling-down member passes the cast to the next ready one, with no backup delay. One kicker claims a cast, and the claim follows the cast bar itself, so a second listed cast is a new cast even when the first was seconds ago. A claim that runs out without a kick passes that cast to the next ready member, and the member that let it go is not picked again for that cast. A member that was dead when the order was ranked joins its end once it is back, so a revive still gets a turn. The other ranked bots leave listed casts to that kicker and keep their own kicks for a cast nobody lists; a cast nobody lists keeps the old claim rule, where any ready interrupter may take it. A caster whose entry has hand `ai_boss_tactic` `interrupt` rows is the hand's: its plan list is not consulted. Off, every interrupt row behaves exactly as before. A rotation kick whose victim's cast bar is gone or changed afterwards appends an `interrupt` event to the run's ring (`.tb run events`), with the kicker's rank in the fight's order; a kick whose cast the core accepted but the bar did not change is not reported, and still counts as the cast's one kick.
 
 ### `ai_dungeon_leg`
 

@@ -15,6 +15,7 @@
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunGiveItems.h"
 #include "host/run/TbRunOrders.h"
+#include "host/run/TbRunPlan.h"
 #include "host/run/TbRunPlayerLed.h"
 #include "host/run/TbRunPlayerLedPure.h"
 #include "host/run/TbRunRaidPure.h"
@@ -46,6 +47,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <utility>
 
@@ -59,6 +61,30 @@ std::map<ObjectGuid, std::unique_ptr<RunRec>>& Table()
 {
     static std::map<ObjectGuid, std::unique_ptr<RunRec>> table;
     return table;
+}
+
+// Interrupt events come from bot AI, which can run on a map thread while the
+// run table belongs to the world thread. The map side only appends here; the
+// world tick drains and writes the ring, so no cross-thread write reaches a
+// RunRec.
+struct PendingInterruptNote
+{
+    ObjectGuid caster;
+    uint32 spellId = 0;
+    uint32 targetEntry = 0;
+    int rank = -1;
+};
+
+std::mutex& InterruptNoteMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::vector<PendingInterruptNote>& PendingInterruptNotes()
+{
+    static std::vector<PendingInterruptNote> notes;
+    return notes;
 }
 
 // pulls = the pull steps of the plan; done = the pull steps the run has passed (an index below the current step, all of them once the run is done by reaching the plan's end, not when it was stopped) that
@@ -1653,8 +1679,41 @@ void TankStillNote(RunRec& rec, uint32 nowMs)
             unsigned(stoodMs / 1000u), x, y, z, map, rule, why.empty() ? "nothing to wait for: nobody hurt, dry, dead or far" : why.c_str());
 }
 
+// The world-tick half of NoteInterrupt: the queued kicks are written to their
+// run's ring here, on the thread that owns the table.
+void DrainInterruptNotes()
+{
+    std::vector<PendingInterruptNote> notes;
+    {
+        std::lock_guard<std::mutex> lock(InterruptNoteMutex());
+        notes.swap(PendingInterruptNotes());
+    }
+    if (notes.empty())
+        return;
+    uint32 const nowMs = GameTime::GetGameTimeMS();
+    for (PendingInterruptNote const& note : notes)
+    {
+        for (auto const& entry : Table())
+        {
+            RunRec* rec = entry.second.get();
+            if (!rec || rec->endedMs)
+                continue;
+            if (rec->leader != note.caster && !rec->bound.count(note.caster))
+                continue;
+            std::string why = std::to_string(note.targetEntry) + " spell=" + std::to_string(note.spellId);
+            if (note.rank >= 0)
+                why += " rank=" + std::to_string(note.rank);
+            Note(*rec, nowMs, "interrupt", int32(rec->run.step), why);
+            break;
+        }
+    }
+}
+
 void Update(uint32 diffMs)
 {
+    // Before the empty-table return: a queue left by a run that ended still
+    // clears here.
+    DrainInterruptNotes();
     static uint32 accumulatedMs = 0;
     accumulatedMs += diffMs;
     bool const tick = accumulatedMs >= DungeonRun::kTickMs;
@@ -2387,6 +2446,40 @@ void SelfTestRecords(h3::Reply& reply)
     AddEvent(rec, 65000, "pull", 2, 0, 11321);
     reply.Line(RunRecord(rec, 126000));
     reply.Line(EventRecord(rec.events.back()));
+}
+
+ai::DungeonPlan const* PlanOfMember(Player* member)
+{
+    if (!member)
+        return nullptr;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || rec->endedMs)
+            continue;
+        if (rec->leader == guid || rec->bound.count(guid))
+            return rec->run.plan;
+    }
+    return nullptr;
+}
+
+void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)
+{
+    if (!caster)
+        return;
+    std::lock_guard<std::mutex> lock(InterruptNoteMutex());
+    std::vector<PendingInterruptNote>& notes = PendingInterruptNotes();
+    // One stalled world tick must not grow this without bound; a note lost
+    // here costs one diagnostic event, never the kick.
+    if (notes.size() >= 512)
+        return;
+    PendingInterruptNote note;
+    note.caster = caster->GetGUID();
+    note.spellId = spellId;
+    note.targetEntry = targetEntry;
+    note.rank = rank;
+    notes.push_back(note);
 }
 }
 }
