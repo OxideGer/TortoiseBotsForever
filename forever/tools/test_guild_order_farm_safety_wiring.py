@@ -19,6 +19,7 @@ class FarmSpotWiring(unittest.TestCase):
     def test_farm_order_nowhere_safe_is_refused(self):
         self.assertIn("if (type == OrderType::Farm && !spotZones.empty() && safeSpotZones.empty())", FARM)
         self.assertIn("too dangerous for this bot's level", ADDON)
+        self.assertIn("plan.verdict = OrderReason::Dangerous;", FARM)
 
     def test_next_point_by_score_not_distance(self):
         self.assertIn("float const score = FarmSpotScore(yield, std::sqrt(distance));", FARM)

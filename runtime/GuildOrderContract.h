@@ -47,6 +47,8 @@ enum class OrderReason : uint8_t
     Bound,
     NeedsProfession,
     Cooldown,
+    // Every place the item comes from has creatures too strong for the bot.
+    Dangerous,
 };
 
 struct NeedItem
@@ -215,13 +217,14 @@ inline char const* ReasonToken(OrderReason reason)
         case OrderReason::Bound:    return "bound";
         case OrderReason::NeedsProfession: return "needsprofession";
         case OrderReason::Cooldown: return "cooldown";
+        case OrderReason::Dangerous: return "dangerous";
     }
     return "-";
 }
 
 inline bool ParseReason(std::string const& token, OrderReason& out)
 {
-    for (uint8_t i = 0; i <= uint8_t(OrderReason::Cooldown); ++i)
+    for (uint8_t i = 0; i <= uint8_t(OrderReason::Dangerous); ++i)
         if (token == ReasonToken(OrderReason(i))) { out = OrderReason(i); return true; }
     return false;
 }
@@ -241,6 +244,7 @@ inline OrderState StateForReason(OrderReason reason)
         case OrderReason::LowSkill: return OrderState::NoSkill;
         case OrderReason::LowLevel:
         case OrderReason::NoRange:
+        case OrderReason::Dangerous:
         case OrderReason::NoSource:
         case OrderReason::NoRecipe:
         case OrderReason::Elite:

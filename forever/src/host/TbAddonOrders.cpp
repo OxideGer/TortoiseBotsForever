@@ -316,8 +316,7 @@ bool RefusePlan(Player* requester, std::vector<addonorders::Record> const& reply
         ? GuildOrders::CraftOrderRefusal(reason)
         : (kind == "farm" && tbhost::guild_orders::IsUnlimitedShopItem(itemId)
             ? "Every shop sells that item: a farm order only farms."
-            : (kind == "farm" && (reason == GuildOrders::OrderReason::NoRange ||
-                   reason == GuildOrders::OrderReason::Elite || reason == GuildOrders::OrderReason::LowLevel)
+            : (kind == "farm" && reason == GuildOrders::OrderReason::Dangerous
                 ? "Everywhere that item comes from is too dangerous for this bot's level."
                 : "The bot cannot get that item."));
     addon::Err(requester, kIntent, verdict, detail);

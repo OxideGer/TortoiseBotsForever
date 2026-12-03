@@ -3544,7 +3544,8 @@
     enchant: 'could not enchant the item', bound: 'the item is bound to someone else',
     needsprofession: 'needs the enchanting profession', cooldown: 'just came and went, try again later',
     'cannot: travel': 'could not find a route there', walking: 'still walking there',
-    recovering: 'recovering after a death before going back'
+    recovering: 'recovering after a death before going back',
+    dangerous: 'every source is too dangerous for the bot\'s level'
   };
   const GO_HOW = {
     bags: 'Looked in its bags and mail for', bank: 'Took from the guild bank:', ah: 'Bought on the auction house:',

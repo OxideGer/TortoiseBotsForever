@@ -960,7 +960,7 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
     {
         plan.sources = usableSources;
         plan.minLevel = usableMinLevel;
-        plan.verdict = OrderReason::NoRange;
+        plan.verdict = OrderReason::Dangerous;
         return plan;
     }
 
