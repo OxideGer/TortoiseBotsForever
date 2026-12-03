@@ -171,6 +171,20 @@ std::vector<replace::ActiveObjective> ActiveItemObjectives(Player* player)
     return objectives;
 }
 
+// An instance of `entry` the character wears: an equipment or profession slot (ItemSearchLocation::Equipment) or an equipped bag / the
+// reagent bag (bag 0 slots 30..34). A worn bag is not a bag stack, so the bag-copy rule never sees it; the id form must not create a
+// second one either.
+Item* WornCopy(Player* bot, uint32 entry)
+{
+    if (Item* worn = bot->GetItemByEntry(entry, ItemSearchLocation::Equipment))
+        return worn;
+    for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < REAGENT_BAG_SLOT_END; ++slot)
+        if (Item* worn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            if (worn->GetEntry() == entry)
+                return worn;
+    return nullptr;
+}
+
 // The bag instance of `entry` the id form wears, chosen by the pure rule target::FindBagCopy over the instances the character holds: the
 // backpack, the worn bags and the reagent bag, never an equipped, banked, keyring or child-equipment piece.
 Item* BagCopy(Player* bot, uint32 entry)
@@ -506,7 +520,7 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     // What the character already owns decides how the id form works: a worn copy is left alone (the item is already on), a bag copy is
     // worn from its bag slot (the core's swap, never a new instance), and only a character that owns neither creates one. Creating a
     // second copy is what left `.tb additem`'s item in the bags after every `.tb equip` (#788).
-    Item* const wornCopy = bot->GetItemByEntry(item, ItemSearchLocation::Equipment);
+    Item* const wornCopy = WornCopy(bot, item);
     Item* const bagged = BagCopy(bot, item);
     target::EquipSource const source = target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1);
     if (source == target::EquipSource::AlreadyWorn)
@@ -563,13 +577,6 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     }
     uint16 swapDest = 0;
     InventoryResult result = bot->CanEquipItem(NULL_SLOT, swapDest, fresh, true);
-    if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON)
-    {
-        // A bag copy meets the same off-hand reservation as a created one: release the off hand and ask again.
-        if (Item* off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
-            ReleaseReplacedItem(bot, off);
-        result = bot->CanEquipItem(NULL_SLOT, swapDest, fresh, true);
-    }
     if (result != EQUIP_ERR_OK)
     {
         say("refused", ResultName(result), -1, int(result), "item left in bags");

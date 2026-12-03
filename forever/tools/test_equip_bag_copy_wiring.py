@@ -34,7 +34,7 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
     fn = handler(kit)
     # The three-way choice is made before anything is created: the worn copy is read, the bag copy is chosen, and the choice is asked.
     for needle in (
-        "bot->GetItemByEntry(item, ItemSearchLocation::Equipment)",
+        "WornCopy(bot, item)",
         "BagCopy(bot, item)",
         "target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1)",
         "source == target::EquipSource::AlreadyWorn",
@@ -42,6 +42,11 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
     ):
         if needle not in fn:
             raise AssertionError(".tb equip is missing the owned-copy choice: %s" % needle)
+    # A worn bag is not an Equipment item, so the worn lookup also walks the equipped bag and reagent bag slots.
+    if "bot->GetItemByEntry(entry, ItemSearchLocation::Equipment)" not in kit:
+        raise AssertionError("the worn lookup must read the equipment and profession slots")
+    if "for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < REAGENT_BAG_SLOT_END; ++slot)" not in kit:
+        raise AssertionError("the worn lookup must read the equipped bag and reagent bag slots")
     # The create half runs only when the character owns neither copy, and it is the only place that stores a new instance.
     create = fn[fn.index("if (!fresh)"):]
     if "bot->CanEquipNewItem(NULL_SLOT, dest, item, true)" not in create:
@@ -80,7 +85,7 @@ class EquipBagCopyWiring(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check(kit=KIT.replace(WEAR_BAG, "Item* fresh = nullptr;"))
         with self.assertRaises(AssertionError):
-            check(kit=KIT.replace("Item* const wornCopy = bot->GetItemByEntry(item, ItemSearchLocation::Equipment);", "Item* const wornCopy = nullptr;"))
+            check(kit=KIT.replace("Item* const wornCopy = WornCopy(bot, item);", "Item* const wornCopy = nullptr;"))
         with self.assertRaises(AssertionError):
             check(kit=KIT.replace("target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1)", "target::ChooseEquipSource(false, bagged ? 0 : -1)"))
         with self.assertRaises(AssertionError):
