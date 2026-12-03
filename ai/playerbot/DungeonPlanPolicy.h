@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 262144 (8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). The next free bit: 524288 (8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
     // boss only: the boss may stand out of the party's reach by design (Stormwrought Ruins' Eldermaw 62661 swims a
@@ -189,6 +189,13 @@ namespace ai
     // (UNDER_WATER); deep water, lava and a hop that is not this row's own point (an approach hop, a stand, a walk back) keep the rule as it was.
     // The generator sets it only on a row whose own hop a probe found wet (Wailing Caverns' rivers); a row without it pauses on liquid exactly as before.
     constexpr std::uint32_t kPlanFlagWadeOk = 131072;
+    // boss only: never waived. By default a boss still alive elsewhere, or not in the instance at all, after his away
+    // wait ends the step "skipped, not cleared" and the run goes on; a boss whose death gates a door or an event must
+    // not be left alive, so its row sets this and pauses as before. The loader sets it too on a boss whose own leg
+    // reaches a door or object step before its next fight step (MarkGatedBosses: the plan's order says the door opens on
+    // his death). kPlanFlagSkipUnreachable is the old explicit skip and keeps that meaning on the rows that carry it;
+    // both on one row is refused (BadParam). Any other kind with this flag is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagNoSkip = 262144;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -414,6 +421,36 @@ namespace ai
         }
     };
 
+    // A step the route cannot pass before it is done: a door or object step. A boss whose own leg reaches one of these
+    // before its next fight step is read as gating it (the exported plan puts the door right behind the boss whose death
+    // opens it; a door a key or a script opens without him is not read as his).
+    inline bool PlanStepIsRouteGate(PlanStepKind kind)
+    {
+        return kind == PlanStepKind::Open || kind == PlanStepKind::WaitObject || kind == PlanStepKind::UseOn;
+    }
+
+    // Sets kPlanFlagNoSkip on every boss row a later route gate of its own leg depends on. The plan's own order is the
+    // data: the gate stands after the boss and before the leg's next pull or boss. A legacy kPlanFlagSkipUnreachable is
+    // cleared (both flags on one row is refused, and the gate must pause, not skip).
+    inline void MarkGatedBosses(std::vector<PlanStep>& steps)
+    {
+        for (std::size_t i = 0; i < steps.size(); ++i)
+        {
+            if (steps[i].kind != PlanStepKind::Boss)
+                continue;
+            for (std::size_t j = i + 1; j < steps.size() && steps[j].leg == steps[i].leg; ++j)
+            {
+                if (steps[j].kind == PlanStepKind::Pull || steps[j].kind == PlanStepKind::Boss)
+                    break;
+                if (!PlanStepIsRouteGate(steps[j].kind))
+                    continue;
+                steps[i].flags |= kPlanFlagNoSkip;
+                steps[i].flags &= ~kPlanFlagSkipUnreachable;
+                break;
+            }
+        }
+    }
+
     // "4851,4852 ,7175" -> {4851, 4852, 7175}. False for an empty token, a
     // non-number, a zero, or more than kPlanMaxEntries entries.
     inline bool ParsePlanEntries(const std::string& text, std::vector<std::uint32_t>& out)
@@ -514,6 +551,8 @@ namespace ai
                           // the exact flag on a step that is not a move; gossip with an option
                           // outside 1-15, a flag but 512/4096/2/4, or a door on another kind; use_on with a flag
                           // but 2/4 or a param; a stand_pull pull with param above kPlanMaxStandPullClear;
+                          // a boss with both the old skip flag and the never-skip flag;
+                          // the never-skip flag on a kind other than boss;
                           // the wade flag on a kind other than move, pull or boss;
                           // a pull row whose item (the bodies ceiling) is above kPlanMaxPullBodies;
                           // an open_proof whose proof equals its entry (no 2048), with param, a flag but
@@ -566,6 +605,10 @@ namespace ai
             step.kind != PlanStepKind::Gossip)
             return PlanStepRefusal::BadParam;
         if (step.door && step.kind != PlanStepKind::Gossip)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagNoSkip) && step.kind != PlanStepKind::Boss)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagNoSkip) && (step.flags & kPlanFlagSkipUnreachable))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagStandPull) && step.kind != PlanStepKind::Boss && step.kind != PlanStepKind::Pull)
             return PlanStepRefusal::BadParam;
@@ -797,6 +840,28 @@ namespace ai
             return PlanStepRefusal::None;
         }
 
+        // Loading only: the never-skip flag on the boss steps of `entry` in the plan (a required boss whose gate stands
+        // outside its own leg, or whose absence means the instance's own completion event failed). The row key is the
+        // plan and the entry, so a plan re-export that renumbers the step keeps the flag. False before the seal, for an
+        // unknown plan or entry, and when no boss step matches (a plan this world does not have).
+        bool MarkBossEntryNoSkip(const std::string& planName, std::uint32_t entry)
+        {
+            if (Sealed() || !entry)
+                return false;
+            auto it = plans_.find(planName);
+            if (it == plans_.end())
+                return false;
+            bool marked = false;
+            for (PlanStep& step : it->second.steps)
+                if (step.kind == PlanStepKind::Boss && step.entry == entry)
+                {
+                    step.flags |= kPlanFlagNoSkip;
+                    step.flags &= ~kPlanFlagSkipUnreachable;
+                    marked = true;
+                }
+            return marked;
+        }
+
          // Loading only (the loader reads needs after steps): one ai_dungeon_leg_need row.
         // At most one row per (plan, leg, item); Door rows carry the key door
         // (pick at most 300, object required), other modes carry neither.
@@ -882,6 +947,9 @@ namespace ai
                 {
                     return a.leg != b.leg ? a.leg < b.leg : a.seq < b.seq;
                 });
+                // After the sort: a boss whose leg reaches a door or object step before its next fight step is never
+                // waived (a reload reads the same rows into the same flags, so it is no change).
+                MarkGatedBosses(steps);
                 std::sort(entry.second.legs.begin(), entry.second.legs.end(),
                     [](const PlanLeg& a, const PlanLeg& b) { return a.leg < b.leg; });
                 std::sort(entry.second.needs.begin(), entry.second.needs.end(),

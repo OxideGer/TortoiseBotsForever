@@ -40,7 +40,9 @@
 #include "SpellMgr.h"
 #include "Player.h"
 #include "PathGenerator.h"
+#include "SmartScriptMgr.h"
 #include "Unit.h"
+#include "WaypointManager.h"
 #include "World.h"
 
 #include "TbBotMgr.h"
@@ -1284,6 +1286,74 @@ public:
         for (SpawnRef const& spawn : SpawnsOfEntryOnMap(_c.map, step.entry))
             out.push_back(ObserveSpawn(_c, spawn.spawnId, spawn.spawnId == spawns.own));
         return !out.empty();
+    }
+
+    // One full round of the step's own spawn patrol: its waypoint path, closed back to the first node unless it walks
+    // back along itself, at the path's speed (its Velocity, else the living unit's speed, else its template's).
+    bool BossPatrol(ai::PlanStep const& step, std::uint32_t& cycleMs) override
+    {
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        if (!step.entry || !_c.map || !plan || _c.map->GetId() != plan->map)
+            return false;
+        StepSpawns const spawns = SpawnsOfStep(_c, step);
+        // The living boss first (a pooled boss may be up at another spot, on his own path), then the step's own row.
+        std::vector<SpawnRef> const rows = SpawnsOfEntryOnMap(_c.map, step.entry);
+        std::uint32_t spawnId = 0;
+        for (SpawnRef const& spawn : rows)
+        {
+            Creature* living = _c.map->GetCreatureBySpawnId(spawn.spawnId);
+            if (living && living->IsAlive())
+            {
+                spawnId = spawn.spawnId;
+                break;
+            }
+        }
+        if (!spawnId)
+            spawnId = spawns.own;
+        if (!spawnId && !rows.empty())
+            spawnId = rows.front().spawnId;
+        if (!spawnId)
+            return false;
+        Creature* const creature = _c.map->GetCreatureBySpawnId(spawnId);
+        CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(spawnId);
+        if (!addon || !addon->PathId)
+            addon = sObjectMgr->GetCreatureTemplateAddon(creature ? creature->GetEntry() : step.entry);
+        if (!addon || !addon->PathId)
+            return false;
+        WaypointPath const* path = sWaypointMgr->GetPath(addon->PathId);
+        if (!path || path->Nodes.size() < 2)
+            return false;
+        bool const run = path->MoveType == WaypointMoveType::Run;
+        float speed = path->Velocity && *path->Velocity > 0.0f ? *path->Velocity : 0.0f;
+        if (!speed)
+        {
+            if (creature)
+                speed = creature->GetSpeed(run ? MOVE_RUN : MOVE_WALK);
+            else if (CreatureTemplate const* tmpl = sObjectMgr->GetCreatureTemplate(step.entry))
+                speed = (run ? baseMoveSpeed[MOVE_RUN] * tmpl->speed_run : baseMoveSpeed[MOVE_WALK] * tmpl->speed_walk);
+        }
+        if (!(speed > 0.0f))
+            return false;
+        std::vector<DungeonRun::WaypointCycleNode> nodes;
+        nodes.reserve(path->Nodes.size());
+        // The core's path delays come with the nodes; a script's pause at a waypoint adds to the round too (an escort
+        // script waits there before moving on). The core picks a spawn's own script before the entry's
+        // (SmartScript::GetScript), so the pause read is the one this spawn really runs.
+        std::vector<DungeonRun::WaypointScriptPause> scriptPauses;
+        SmartAIEventList events = sSmartScriptMgr->GetScript(-static_cast<int32>(spawnId), SMART_SCRIPT_TYPE_CREATURE);
+        if (events.empty())
+            events = sSmartScriptMgr->GetScript(static_cast<int32>(step.entry), SMART_SCRIPT_TYPE_CREATURE);
+        for (SmartScriptHolder const& e : events)
+            if (e.GetEventType() == SMART_EVENT_WAYPOINT_REACHED && e.GetActionType() == SMART_ACTION_WP_PAUSE)
+                scriptPauses.push_back(DungeonRun::WaypointScriptPause{e.event.waypoint.pointID,
+                    e.event.waypoint.pathID, e.action.wpPause.delay});
+        for (WaypointNode const& node : path->Nodes)
+            nodes.push_back(DungeonRun::WaypointCycleNode{node.X, node.Y, node.Z,
+                (node.Delay ? static_cast<std::uint32_t>(node.Delay->count()) : 0u) +
+                    DungeonRun::WaypointScriptPauseMs(scriptPauses, path->Id, node.Id)});
+        cycleMs = DungeonRun::WaypointCycleMs(nodes,
+            path->Flags.HasFlag(WaypointPathFlags::FollowPathBackwardsFromEndToStart), speed);
+        return cycleMs != 0;
     }
 
     void HopCandidates(float range, float, float, float, std::vector<fx::HopObs>& out) override

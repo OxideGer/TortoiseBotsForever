@@ -559,14 +559,73 @@ constexpr std::uint32_t kOpenProofWaitMs = 5000; // open_proof: after the task a
 constexpr float kUseOnSummonYd = 150.0f;          // use_on: how far around the lead bot the glue looks for the summoned boss
 constexpr std::uint32_t kStepIdleCapMs = 300000;  // out-of-combat time one step may take
 constexpr std::uint32_t kBossSearchMs = 60000;    // a boss not at his spot (a patrol) is waited for this long, then pause
-// ... unless his row says longer: a boss step's `timeout_s` (the plan's `wait_s`) is the wait at his point before
-// the instance search and the pause (1-kPlanMaxTimeoutS, 600 s; 0: kBossSearchMs). The rows carry no patrol path,
-// so the party can only stand where the patrol passes and wait for it: Wailing Caverns' Kresh walks a 525.9 yd
-// round in the river (about 210 s at the walk speed), and the 60 s default missed him 9 runs in 10.
-inline std::uint32_t BossAwayWaitMs(const PlanStep& s)
+// ... unless his row says longer: a boss step's `timeout_s` (the plan's `wait_s`) caps the wait at his point before
+// the instance search. The party stands where the patrol passes and waits: when the glue can read the boss's own
+// waypoint path, one full round at its speed sizes the wait (capped by timeout_s); without it the row's timeout_s
+// stands. Wailing Caverns' Kresh walks a 525.9 yd round in the river (about 210 s at the walk speed), and the 60 s
+// default missed him 9 runs in 10.
+// One node of a waypoint patrol, as the host reads it from sWaypointMgr.
+struct WaypointCycleNode
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::uint32_t delayMs = 0;
+};
+// One full round of a waypoint path at `speedYdPerSec`: the path's own segments, closed back to its first node
+// unless it walks back along itself (FollowPathBackwardsFromEndToStart), plus each node's delay. 0: fewer than two
+// nodes or no speed, so the row's timeout_s stands.
+inline std::uint32_t WaypointCycleMs(const std::vector<WaypointCycleNode>& nodes, bool backwards, float speedYdPerSec)
+{
+    if (nodes.size() < 2 || !(speedYdPerSec > 0.0f))
+        return 0;
+    double yards = 0.0;
+    double delay = 0.0;
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+    {
+        delay += nodes[i].delayMs;
+        if (i)
+            yards += ai::PlanDistance(nodes[i - 1].x, nodes[i - 1].y, nodes[i - 1].z, nodes[i].x, nodes[i].y, nodes[i].z);
+    }
+    if (backwards)
+    {
+        yards *= 2.0; // out along the path and back
+        delay *= 2.0;
+    }
+    else
+    {
+        yards += ai::PlanDistance(nodes.back().x, nodes.back().y, nodes.back().z, nodes.front().x, nodes.front().y,
+            nodes.front().z);
+    }
+    double const ms = std::ceil(yards / static_cast<double>(speedYdPerSec) * 1000.0 + delay);
+    if (ms >= 4294967295.0)
+        return 4294967295u;
+    return static_cast<std::uint32_t>(ms);
+}
+// A pause a script adds at a waypoint (SMART_ACTION_WP_PAUSE at SMART_EVENT_WAYPOINT_REACHED): pointId 0xFFFFFFFF is
+// every node of the path, pathId 0 every path. The core's own waypoint delays are in WaypointCycleNode::delayMs; these
+// are the ones an AI script adds on top while the boss walks his round, so one round counts them too.
+struct WaypointScriptPause
+{
+    std::uint32_t pointId = 0;
+    std::uint32_t pathId = 0;
+    std::uint32_t delayMs = 0;
+};
+constexpr std::uint32_t kWaypointAnyPoint = 0xFFFFFFFF;
+inline std::uint32_t WaypointScriptPauseMs(const std::vector<WaypointScriptPause>& pauses, std::uint32_t pathId,
+    std::uint32_t nodeId)
+{
+    std::uint32_t ms = 0;
+    for (const WaypointScriptPause& p : pauses)
+        if ((!p.pathId || p.pathId == pathId) && (p.pointId == kWaypointAnyPoint || p.pointId == nodeId))
+            ms += p.delayMs;
+    return ms;
+}
+// The away wait: one full round of the boss's own patrol when the glue read it, never past the row's timeout_s
+// (0: kBossSearchMs); without a patrol round the row's timeout_s alone, as before.
+inline std::uint32_t BossAwayWaitMs(const PlanStep& s, std::uint32_t patrolCycleMs = 0)
 {
     std::uint32_t const secs = s.timeoutS ? std::min(s.timeoutS, ai::kPlanMaxTimeoutS) : kBossSearchMs / 1000u;
-    return secs * 1000u;
+    std::uint32_t const capMs = secs * 1000u;
+    return patrolCycleMs ? std::min(patrolCycleMs, capMs) : capMs;
 }
 constexpr std::uint32_t kStandPullWaitMs = 600000;
 constexpr float kStandPullMarginYd = 1.0f;
@@ -1926,6 +1985,11 @@ struct Facts
     std::string bossSearchEventName;
     std::uint64_t bossSearchCorpseGuid = 0;
     float bossSearchCorpseX = 0.0f, bossSearchCorpseY = 0.0f, bossSearchCorpseZ = 0.0f;
+    // boss: the glue's read of the step's own spawn patrol (one full round of its waypoint path at its speed), asked
+    // once per step when the run first reads the boss step. bossPatrolCycleMs 0 (with bossPatrolRead set): no path
+    // could be read, so the row's timeout_s sizes the away wait.
+    bool bossPatrolRead = false;
+    std::uint32_t bossPatrolCycleMs = 0;
     // The boss step's pull gate (ai_boss_tactic's pull_gate row, AiPlayerbot.DungeonRunPullGate): the living boss wears
     // `bossGateSpell` with `bossGateStacks` stacks (the glue's read of the aura; -1: no gate, the key off, no row, or
     // the boss not seen alive). More than `bossGateMax` holds the pull, and after `bossGateHoldS` s the run ends (see
@@ -2416,6 +2480,15 @@ struct Run
     std::size_t openAtLastPull = 0;
     std::uint32_t fruitlessPulls = 0;
     std::uint32_t bossWaitMs = 0;   // a boss step: time at the spot with the boss neither alive nor dead in sight
+    // ... and the patrol round the glue read for this step (Facts::bossPatrolRead/bossPatrolCycleMs), latched once
+    // by FightStep; ResetStep clears it so a resumed step reads it again.
+    bool bossPatrolRead = false;
+    std::uint32_t bossPatrolCycleMs = 0;
+    // The boss steps the run waived (skipped, not cleared), by step index: DoneNote annotates them and StatusLine names
+    // them, so a waived boss is never read as a kill. waivedBossesAbsent holds the ones waived while he was not seen at
+    // all (no spawn row, or nowhere in the instance): the note says "not found" for them, not "still alive".
+    std::vector<std::size_t> waivedBosses;
+    std::vector<std::size_t> waivedBossesAbsent;
     // The pull gate's hold (Facts::bossGate*, BossPullGated): time the boss step spends held off a boss that wears its
     // stake aura above the allowed stacks. ResetStep clears it, so a step change (or a resume of the same step) starts
     // the row's hold over; at the row's seconds the run ends.
@@ -3902,6 +3975,8 @@ inline void ResetStep(Run& r)
     r.openAtLastPull = 0;
     r.fruitlessPulls = 0;
     r.bossWaitMs = 0;
+    r.bossPatrolRead = false;
+    r.bossPatrolCycleMs = 0;
     r.bossGateHeldMs = 0; // the pull gate's hold counts this step's ticks
     // The run line's Hakkar notes belong to the fight: a step change or a resume starts them over.
     r.bossBerserkSoonNoted = false;
@@ -4219,8 +4294,25 @@ inline std::string UnclearedBosses(const Run& r)
         const PlanStep& s = r.plan->steps[i];
         if (s.kind != PlanStepKind::Boss)
             continue; // pulls: a deferral names them in DeferredReport, a skip says so in its own note
-        out += std::string(out.empty() ? "" : ", ") + "boss " + std::to_string(s.entry) + " (step " + std::to_string(i + 1) + ")";
+        bool const waived = std::find(r.waivedBosses.begin(), r.waivedBosses.end(), i) != r.waivedBosses.end();
+        bool const absent = std::find(r.waivedBossesAbsent.begin(), r.waivedBossesAbsent.end(), i) != r.waivedBossesAbsent.end();
+        out += std::string(out.empty() ? "" : ", ") + "boss " + std::to_string(s.entry) + " (step " +
+            std::to_string(i + 1) + (waived ? (absent ? ", waived: not found" : ", waived: still alive") : "") + ")";
     }
+    return out;
+}
+// The boss steps waived while still alive, for StatusLine: "boss 3653 (step 4), ..."; "" when none.
+inline std::string WaivedBossList(const Run& r)
+{
+    if (!r.plan)
+        return std::string();
+    std::string out;
+    for (std::size_t i : r.waivedBosses)
+        if (i < r.plan->steps.size())
+        {
+            out += std::string(out.empty() ? "" : ", ") + "boss " + std::to_string(r.plan->steps[i].entry) +
+                " (step " + std::to_string(i + 1) + ")";
+        }
     return out;
 }
 
@@ -15608,11 +15700,27 @@ inline std::size_t UnitsOutOfReach(const Run& r, const Facts& f)
     return n;
 }
 
+// A boss step the run ends without killing him, by default while he was seen alive: remembered for DoneNote and
+// StatusLine. `absent` (he was not found anywhere, no spawn row or no spawn showing him) makes the note say "not found".
+inline void NoteWaivedBoss(Run& r, bool alive = true)
+{
+    const PlanStep* s = Current(r);
+    if (!s || s->kind != PlanStepKind::Boss)
+        return;
+    if (std::find(r.waivedBosses.begin(), r.waivedBosses.end(), r.step) == r.waivedBosses.end())
+        r.waivedBosses.push_back(r.step);
+    if (alive)
+        return;
+    if (std::find(r.waivedBossesAbsent.begin(), r.waivedBossesAbsent.end(), r.step) == r.waivedBossesAbsent.end())
+        r.waivedBossesAbsent.push_back(r.step);
+}
+
 inline void StandPullGiveUp(Run& r, const PlanStep& s, const std::string& why)
 {
-    if (s.flags & ai::kPlanFlagSkipUnreachable)
+    if (!(s.flags & ai::kPlanFlagNoSkip) && (s.flags & ai::kPlanFlagSkipUnreachable))
     {
         r.notCleared.insert(r.step);
+        NoteWaivedBoss(r);
         NextStep(r, why + ": skipped, not cleared (the plan marks him out of reach)");
         return;
     }
@@ -16336,7 +16444,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         if (r.fruitlessPulls >= kFruitlessPulls)
         {
-            if (s.kind == PlanStepKind::Boss && !(s.flags & ai::kPlanFlagSkipUnreachable))
+            if (s.kind == PlanStepKind::Boss && ((s.flags & ai::kPlanFlagNoSkip) || !(s.flags & ai::kPlanFlagSkipUnreachable)))
             {
                 Pause(r, "boss " + std::to_string(s.entry) + " out of reach after " +
                     std::to_string(kFruitlessPulls) +
@@ -16347,6 +16455,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 if (u.hostile && !r.passed.count(u.guid))
                     r.unreachable.insert(u.guid);
             r.notCleared.insert(r.step);
+            if (s.kind == PlanStepKind::Boss)
+                NoteWaivedBoss(r);
             NextStep(r, std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " skipped, not cleared: " +
                 std::to_string(open) + " units out of reach after " + std::to_string(kFruitlessPulls) +
                 " pulls that killed nothing");
@@ -16424,13 +16534,15 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     std::string const what = s.kind == PlanStepKind::Boss ? "boss" : "pack";
     if (end == FightEnd::OutOfReach)
     {
-        if (s.kind == PlanStepKind::Boss && !(s.flags & ai::kPlanFlagSkipUnreachable))
+        if (s.kind == PlanStepKind::Boss && ((s.flags & ai::kPlanFlagNoSkip) || !(s.flags & ai::kPlanFlagSkipUnreachable)))
         {
             Pause(r, "boss " + std::to_string(s.entry) +
                 " is out of reach: bring the party where it can reach him, then .bot run resume, or .bot run skip");
             return;
         }
         r.notCleared.insert(r.step);
+        if (s.kind == PlanStepKind::Boss)
+            NoteWaivedBoss(r);
         NextStep(r, what + " skipped, not cleared: " + std::to_string(UnitsOutOfReach(r, f)) + " units out of reach");
     }
     else if (end == FightEnd::Friendly)
@@ -16479,9 +16591,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 std::string const noFight = "boss " + std::to_string(s.entry) + " is alive by his spot, " +
                     FromLeadBot(u.distLead, u.z - f.leadZ) + ", and " +
                     std::to_string(tries == r.pullTries.end() ? 0u : tries->second) + " pulls drew no fight with him";
-                if (s.flags & ai::kPlanFlagSkipUnreachable)
+                if (!(s.flags & ai::kPlanFlagNoSkip) && (s.flags & ai::kPlanFlagSkipUnreachable))
                 {
                     r.notCleared.insert(r.step);
+                    NoteWaivedBoss(r);
                     NextStep(r, noFight + ": skipped, not cleared (the plan marks him out of reach)");
                     return;
                 }
@@ -16489,13 +16602,19 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 return;
             }
         // Not seen alive and not seen dead: he is away (a patrol, Theka in
-        // Zul'Farrak), not killed. The plan rows carry no patrol path: the
-        // party waits at his spot for him to come by (the row's timeout_s, or
-        // kBossSearchMs when it is 0: a round longer than that needs the
-        // plan's wait_s), then pauses.
-        std::uint32_t const awayMs = BossAwayWaitMs(s);
+        // Zul'Farrak), not killed. The party waits at his spot for him to come
+        // by: one full round of his own patrol when the glue read it, never
+        // past the row's timeout_s (kBossSearchMs when it is 0).
+        std::uint32_t const awayMs = BossAwayWaitMs(s, r.bossPatrolCycleMs);
         r.bossWaitMs += dt;
         r.note = "boss " + std::to_string(s.entry) + " not at his spot: waiting for him";
+        if (r.bossPatrolCycleMs)
+        {
+            r.note += " (one patrol round, " + std::to_string(r.bossPatrolCycleMs / 1000) + " s";
+            if (awayMs < r.bossPatrolCycleMs)
+                r.note += "; the row's wait caps it at " + std::to_string(awayMs / 1000) + " s";
+            r.note += ")";
+        }
         if (r.bossWaitMs < awayMs)
             return;
         // The window is over: the glue searches the whole instance for him once (next tick, Facts::bossSearch*).
@@ -16523,13 +16642,16 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 " yd from his spot (an instance search after " + std::to_string(awayMs / 1000) + " s), " +
                 FromLeadBot(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.bossAliveX, f.bossAliveY, f.bossAliveZ),
                     f.bossAliveZ - f.leadZ);
-            if (s.flags & ai::kPlanFlagSkipUnreachable)
+            if (s.flags & ai::kPlanFlagNoSkip)
             {
-                r.notCleared.insert(r.step);
-                NextStep(r, aliveAt + ": skipped, not cleared (the plan marks him out of reach)");
+                Pause(r, aliveAt + ": bring the party to him or wait for him, then .bot run resume, or .bot run skip");
                 return;
             }
-            Pause(r, aliveAt + ": bring the party to him or wait for him, then .bot run resume, or .bot run skip");
+            r.notCleared.insert(r.step);
+            NoteWaivedBoss(r);
+            NextStep(r, aliveAt + (s.flags & ai::kPlanFlagSkipUnreachable
+                ? ": skipped, not cleared (the plan marks him out of reach)"
+                : ": skipped, not cleared (he stays alive elsewhere after his wait)"));
             return;
         }
         if (f.bossSearchRead && f.bossSearchDead)
@@ -16550,9 +16672,21 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             : f.bossSearchNoSpawn ? std::string("; the instance was not searched: he has no spawn row on this map (a script summons him)")
             : f.bossSearchUnloaded ? std::string(" nor in the loaded parts of the instance (an unloaded area was not searched)")
                                    : std::string(" nor anywhere in the instance");
-        Pause(r, "boss " + std::to_string(s.entry) + " not found: not alive or dead within " + Num(s.radius) +
+        std::string const absent = "boss " + std::to_string(s.entry) + " not found: not alive or dead within " + Num(s.radius) +
             " yd of " + Num(s.x) + " " + Num(s.y) + " " + Num(s.z) + " for " +
-            std::to_string(awayMs / 1000) + " s" + searched + " (.bot run skip if he is already dead)");
+            std::to_string(awayMs / 1000) + " s" + searched;
+        // Not in the instance: no spawn row at all (a script summons him) or none of his spawns shows him alive, dead
+        // or coming back after the one wait. Like a boss alive elsewhere, he is waived by default so the run goes on; a
+        // row whose death a door or an event needs (kPlanFlagNoSkip) still pauses, and a search that could not look at
+        // an unloaded grid proves nothing, so a partial search keeps the pause too.
+        if (!(f.bossSearchRead && !f.bossSearchUnloaded) || (s.flags & ai::kPlanFlagNoSkip))
+        {
+            Pause(r, absent + " (.bot run skip if he is already dead)");
+            return;
+        }
+        r.notCleared.insert(r.step);
+        NoteWaivedBoss(r, false);
+        NextStep(r, absent + ": skipped, not cleared (he is not in the instance after his wait)");
     }
 }
 
@@ -22445,6 +22579,13 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // gather's ceiling waits for them meanwhile (HeldStragglerWait).
     std::string const dropNote = CombatDropTick(r, in, dt);
     const Facts& f = (unattackable || nestOnly) ? quiet : in;
+    // The boss's patrol round, read once by the glue for the current boss step: latched here so a paused tick does
+    // not ask the world again (ResetStep clears it for a resumed step).
+    if (f.bossPatrolRead && !r.bossPatrolRead)
+    {
+        r.bossPatrolRead = true;
+        r.bossPatrolCycleMs = f.bossPatrolCycleMs;
+    }
     // The gather's ceiling cannot end while no summon may go to a lead bot hanging off the floor: it starts the
     // gather over and resets its clock. Count that time here, on the tick's own clock, for the pause at 30 s.
     r.leadOffFloorMs = f.leadOffFloor ? r.leadOffFloorMs + dt : 0;
@@ -24284,6 +24425,7 @@ struct StatusFields
     std::size_t step = 0, steps = 0;
     std::size_t left = 0;
     std::string speed;
+    std::string waived;
 };
 inline StatusFields StatusParts(const Run& r)
 {
@@ -24308,6 +24450,7 @@ inline StatusFields StatusParts(const Run& r)
             c = ' ';
     f.left = r.deferGivenUp.size() + r.deferredPulls.size() + (DeferRetryOn(r) ? 1 : 0);
     f.speed = TrailLabel(r);
+    f.waived = WaivedBossList(r);
     return f;
 }
 inline std::string StatusLine(const Run& r)
@@ -24317,7 +24460,8 @@ inline std::string StatusLine(const Run& r)
         std::to_string(f.steps) + "|" + (f.leg.empty() ? "-" : f.leg) + "|" + (f.kind.empty() ? "-" : f.kind) +
         "|" + f.phase + "|" + (f.note.empty() ? "-" : f.note) +
         (f.left ? "|left " + std::to_string(f.left) : std::string()) +
-        (f.speed.empty() ? std::string() : "|" + f.speed);
+        (f.speed.empty() ? std::string() : "|" + f.speed) +
+        (f.waived.empty() ? std::string() : "|waived " + f.waived);
 }
 
 // Which steps the run leader does today; the rest pause the run.

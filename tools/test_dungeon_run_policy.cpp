@@ -7894,8 +7894,10 @@ static void TestBossSearchFindsChangedForm()
     found.bossSearchAliveEntry = 14509;
     found.bossAliveX = 130.0f;
     CHECK(Tick(r, found).empty());
-    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.state == State::Running && r.step == 1 && r.notCleared.count(0));
+    CHECK((r.waivedBosses == std::vector<std::size_t>{0}));
     CHECK(r.note.find("boss 14599 is alive (as 14509) at 130.0 0.0 0.0") == 0);
+    CHECK(r.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
     // The same as his own entry: the note says nothing about a form (the old line).
     Run p = Start(&plan);
     Facts g = Party(0);
@@ -7907,7 +7909,18 @@ static void TestBossSearchFindsChangedForm()
     plain.bossSearchAliveEntry = 14599;
     plain.bossAliveX = 130.0f;
     CHECK(Tick(p, plain).empty());
+    CHECK(p.state == State::Running && p.step == 1);
     CHECK(p.note.find("boss 14599 is alive at 130.0 0.0 0.0") == 0 && p.note.find("(as ") == std::string::npos);
+    // The row that opts out pauses with the same place note.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run q = Start(&plan);
+    Facts h = Party(0);
+    for (std::uint32_t i = 0; i < kBossSearchMs / kTickMs + 2 && !q.bossSearchWanted; ++i)
+        Tick(q, h);
+    CHECK(Tick(q, found).empty());
+    CHECK(q.state == State::Paused && q.step == 0 && q.waivedBosses.empty());
+    CHECK(q.note.find("boss 14599 is alive (as 14509) at 130.0 0.0 0.0") == 0);
+    CHECK(q.note.find(": bring the party to him or wait for him") != std::string::npos);
 }
 
 // Cold review on #1000: after a wipe the party stands at the entrance and the
@@ -10659,6 +10672,147 @@ static void TestBossAwayWaitIsTheRowsTimeout()
     ai::NormalizePlanStep(plain);
     CHECK(plain.timeoutS == ai::kPlanDefaultTimeoutS && BossAwayWaitMs(plain) == kBossSearchMs);
 }
+
+// #781: a boss still away after one full patrol round of his own path is waived by default: the step ends
+// "skipped, not cleared", the run goes on, and the waiver is named in the end note and the TBM:RUN status line.
+static void TestAwayBossIsWaivedAfterOnePatrolRound()
+{
+    DungeonPlan plan;
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3653;
+    boss.timeoutS = 300;
+    ai::NormalizePlanStep(boss);
+    plan.steps = {boss, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 210000;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note == "boss 3653 not at his spot: waiting for him (one patrol round, 210 s)");
+    // 210 ticks at the 1 s tick: the patrol round, not the row's 300 s.
+    std::uint32_t ticks = 1;
+    while (!r.bossSearchWanted && r.state == State::Running && ticks < 400)
+    {
+        Tick(r, f);
+        ++ticks;
+    }
+    CHECK(ticks == 210 && r.state == State::Running && r.step == 0 && r.bossSearchWanted);
+    CHECK(r.note == "boss 3653 not at his spot for 210 s: searching the instance for him");
+    // Alive elsewhere: the default waiver, not the old pause.
+    Facts alive = f;
+    alive.bossSearchRead = true;
+    alive.bossSearchAlive = true;
+    alive.bossAliveX = 30.0f;
+    CHECK(Tick(r, alive).empty());
+    CHECK(r.state == State::Running && r.step == 1 && r.notCleared.count(0));
+    CHECK((r.waivedBosses == std::vector<std::size_t>{0}));
+    CHECK(r.note.find("boss 3653 is alive at 30.0 0.0 0.0") == 0);
+    CHECK(r.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
+    CHECK(StatusParts(r).waived == "boss 3653 (step 1)");
+    CHECK(StatusLine(r).find("|waived boss 3653 (step 1)") != std::string::npos);
+    Facts done = Party(60);
+    CHECK(Tick(r, done).empty());
+    CHECK(r.state == State::Done);
+    CHECK(DoneNote(r) == "plan done (boss skipped, not seen killed: boss 3653 (step 1, waived: still alive))");
+}
+
+// ... unless the row opts out (a boss whose death gates a door or an event): it pauses as before, with no waiver.
+static void TestAwayBossNoSkipRowStillPauses()
+{
+    DungeonPlan plan;
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3653;
+    boss.timeoutS = 300;
+    boss.flags = ai::kPlanFlagNoSkip;
+    ai::NormalizePlanStep(boss);
+    CHECK(boss.flags == ai::kPlanFlagNoSkip);
+    plan.steps = {boss, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 10000;
+    for (std::uint32_t i = 0; i < 12 && !r.bossSearchWanted; ++i)
+        Tick(r, f);
+    CHECK(r.bossSearchWanted);
+    Facts alive = f;
+    alive.bossSearchRead = true;
+    alive.bossSearchAlive = true;
+    alive.bossAliveX = 30.0f;
+    Tick(r, alive);
+    CHECK(r.state == State::Paused && r.step == 0 && !r.notCleared.count(0));
+    CHECK(r.waivedBosses.empty());
+    CHECK(r.note.find(": bring the party to him or wait for him, then .bot run resume, or .bot run skip") !=
+        std::string::npos);
+    CHECK(StatusParts(r).waived.empty() && StatusLine(r).find("|waived ") == std::string::npos);
+}
+
+// The patrol round is one full cycle at the path's speed and delays, capped by the row's timeout_s.
+static void TestPatrolRoundSizesAndCapsTheAwayWait()
+{
+    std::vector<WaypointCycleNode> square = {{0, 0, 0, 0}, {10, 0, 0, 0}, {10, 10, 0, 500}, {0, 10, 0, 0}};
+    CHECK(WaypointCycleMs(square, false, 2.0f) == 20500); // 40 yd at 2 yd/s plus the 500 ms delay
+    CHECK(WaypointCycleMs(square, true, 2.0f) == 31000);  // 0-1-2-3-2-1-0: 60 yd, delays twice
+    CHECK(WaypointCycleMs({{0, 0, 0, 0}}, false, 2.0f) == 0 && WaypointCycleMs(square, false, 0.0f) == 0);
+    // A script's pause at a waypoint is part of the round: the node's own delay plus the script's (an any-node pause
+    // counts at every node, a path id limits it to that path).
+    std::vector<WaypointScriptPause> pauses = {{kWaypointAnyPoint, 0, 1000}, {2, 77, 3000}, {2, 78, 9000}};
+    CHECK(WaypointScriptPauseMs(pauses, 77, 1) == 1000);
+    CHECK(WaypointScriptPauseMs(pauses, 77, 2) == 4000);
+    CHECK(WaypointScriptPauseMs(pauses, 78, 2) == 10000);
+    CHECK(WaypointScriptPauseMs({}, 77, 2) == 0);
+    std::vector<WaypointCycleNode> withScript = square;
+    withScript[2].delayMs += WaypointScriptPauseMs(pauses, 77, 2); // 500 ms path delay + 4000 ms script pause
+    CHECK(WaypointCycleMs(withScript, false, 2.0f) == 24500);      // 40 yd at 2 yd/s plus 4500 ms
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3653;
+    boss.timeoutS = 300;
+    ai::NormalizePlanStep(boss);
+    CHECK(BossAwayWaitMs(boss) == 300000);
+    CHECK(BossAwayWaitMs(boss, 210000) == 210000);
+    CHECK(BossAwayWaitMs(boss, 400000) == 300000);
+    CHECK(BossAwayWaitMs(boss, 1000) == 1000);
+    // The note says the round and, when the row's wait is shorter, the cap.
+    DungeonPlan capped;
+    PlanStep shortRow = Step(PlanStepKind::Boss, 30);
+    shortRow.entry = 3653;
+    shortRow.timeoutS = 60;
+    ai::NormalizePlanStep(shortRow);
+    capped.steps = {shortRow, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&capped);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 400000;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note == "boss 3653 not at his spot: waiting for him (one patrol round, 400 s; the row's wait caps it at "
+        "60 s)");
+}
+
+// A pooled boss found dead at whichever spot he died is boss down, never waived, with or without the default waiver.
+static void TestPooledBossDeadAtAnySpotIsNeverWaived()
+{
+    DungeonPlan plan;
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3976;
+    ai::NormalizePlanStep(boss);
+    plan.steps = {boss, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 5000;
+    for (std::uint32_t i = 0; i < 7 && !r.bossSearchWanted; ++i)
+        Tick(r, f);
+    CHECK(r.bossSearchWanted);
+    Facts dead = f;
+    dead.bossSearchRead = true;
+    dead.bossSearchDead = true;
+    dead.bossSearchCorpseGuid = 0xF130000F88009C5Dull;
+    dead.bossSearchCorpseX = 330.0f;
+    Tick(r, dead);
+    CHECK(r.state == State::Running && r.step == 1 && !r.notCleared.count(0) && r.waivedBosses.empty());
+    CHECK(r.note.find("boss down: his corpse lies at 330.0") == 0);
+    CHECK(DoneNote(r) == "plan done");
+}
+
 
 // Fourth observe run (step 43 -> 45) and 19z5 step 57 (Sul'lithuz Hatchlings
 // 8130): a pullback refused invalid-target. The unit is left out for the
@@ -25729,6 +25883,7 @@ static void TestAliveSearchPauseSaysWhereTheLeadBotIs()
     DungeonPlan plan;
     PlanStep boss = Step(PlanStepKind::Boss, 30);
     boss.entry = 3976;
+    boss.flags = ai::kPlanFlagNoSkip; // the default waives an away boss; the pause still names where he stands
     ai::NormalizePlanStep(boss);
     plan.steps = {boss, Step(PlanStepKind::Move, 60)};
     Run a = Start(&plan);
@@ -27078,16 +27233,16 @@ static void TestSkippedBossNamedInDoneNoteAliveElsewhere()
     Facts g = Party(60);
     CHECK(Tick(r, g).empty());
     CHECK(r.state == State::Done);
-    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
     Run w = r;
     w.wipes = 1;
-    CHECK(DoneNote(w) == "plan done (1 wipe; boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(DoneNote(w) == "plan done (1 wipe; boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
     // Both features in one note (merge of test-speed and skip-unreachable): speed label first, skipped bosses last.
     w.testSpeed = 2.0f;
-    CHECK(DoneNote(w) == "plan done (speed 2.0 (test); 1 wipe; boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(DoneNote(w) == "plan done (speed 2.0 (test); 1 wipe; boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
     Run sp = r;
     sp.testSpeed = 2.0f;
-    CHECK(DoneNote(sp) == "plan done (speed 2.0 (test); boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(DoneNote(sp) == "plan done (speed 2.0 (test); boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
 }
 
 static void TestSkippedBossNamedInDoneNotePassedBySpot()
@@ -27111,7 +27266,7 @@ static void TestSkippedBossNamedInDoneNotePassedBySpot()
     Facts g = Party(60);
     CHECK(Tick(r, g).empty());
     CHECK(r.state == State::Done);
-    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
 }
 
 static void TestDoneNoteUnchangedWithNoSkippedBoss()
@@ -27131,7 +27286,7 @@ static void TestDoneNoteUnchangedWithNoSkippedBoss()
 // Scarlet Cathedral r23 slot 5, step 97 (fix 6): the party killed Mograine at the door, 290 yd from his spot, and the
 // boss step paused "not found" three times until the corpse decay moved him home 600 s later. After kBossSearchMs at
 // his spot the step asks the glue for one instance-wide search (next tick): dead anywhere is boss down with a note
-// and his corpse remembered; alive elsewhere pauses with his position and sends no move; nothing found pauses as before.
+// and his corpse remembered; alive elsewhere is waived by default (an opted-out row pauses) with his position; nothing found pauses as before.
 static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
 {
     DungeonPlan plan;
@@ -27159,7 +27314,7 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     CHECK(d.state == State::Running && d.step == 1);
     CHECK(d.note == "boss down: his corpse lies at 330.0 0.0 0.0, 300.0 yd from his spot (an instance search after 60 s)");
     CHECK(d.corpses.count(3976) && d.corpses[3976].guid == 0xF130000F88009C5Dull && d.corpses[3976].x == 330.0f);
-    // Alive elsewhere: a pause with his position, no order; alive wins over a corpse of another spawn.
+    // Alive elsewhere: waived by default with his position and no order; alive wins over a corpse of another spawn.
     Run a = Start(&plan);
     toWindow(a, f);
     Facts alive = dead;
@@ -27167,21 +27322,46 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     alive.bossAliveX = 130.0f;
     alive.bossAliveY = 5.0f;
     CHECK(Tick(a, alive).empty());
-    CHECK(a.state == State::Paused && a.step == 0 && !a.bossSearchWanted);
+    CHECK(a.state == State::Running && a.step == 1 && a.notCleared.count(0));
+    CHECK((a.waivedBosses == std::vector<std::size_t>{0}));
     CHECK(a.note.find("boss 3976 is alive at 130.0 5.0 0.0, 100.1 yd from his spot (an instance search after 60 s)") == 0);
+    CHECK(a.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
+    // A row that opts out pauses with his position and sends no order.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run p = Start(&plan);
+    toWindow(p, f);
+    CHECK(Tick(p, alive).empty());
+    CHECK(p.state == State::Paused && p.step == 0 && !p.bossSearchWanted && p.waivedBosses.empty());
+    CHECK(p.note.find("boss 3976 is alive at 130.0 5.0 0.0, 100.1 yd from his spot (an instance search after 60 s)") == 0);
     // Resume: a fresh window, and one search again at its end.
     LeadSpot spot;
     std::string refusal;
-    CHECK(ResumeChecked(a, spot, refusal) && refusal.empty() && !a.bossSearchWanted && a.bossWaitMs == 0);
-    // Read, nothing anywhere: the old pause, saying the instance was searched.
+    CHECK(ResumeChecked(p, spot, refusal) && refusal.empty() && !p.bossSearchWanted && p.bossWaitMs == 0);
+    plan.steps[0].flags = 0;
+    // Read, nothing anywhere: absent is waived by default now, with the waiver named as for an alive boss.
     Run n = Start(&plan);
     toWindow(n, f);
     Facts nothing = f;
     nothing.bossSearchRead = true;
     Tick(n, nothing);
-    CHECK(n.state == State::Paused && n.note.find("boss 3976 not found") == 0 &&
-        n.note.find("for 60 s nor anywhere in the instance (.bot run skip if he is already dead)") != std::string::npos);
-    // Read with a spawn in a grid that is not loaded: the note says only the loaded parts were searched.
+    CHECK(n.state == State::Running && n.step == 1 && n.notCleared.count(0) && !n.waivedBosses.empty());
+    CHECK((n.waivedBosses == std::vector<std::size_t>{0}));
+    CHECK(n.note.find("boss 3976 not found: not alive or dead within") == 0);
+    CHECK(n.note.find("for 60 s nor anywhere in the instance: skipped, not cleared (he is not in the instance after his wait)") !=
+        std::string::npos);
+    CHECK(StatusParts(n).waived == "boss 3976 (step 1)");
+    // ... and the end note names him as waived without claiming he is alive.
+    CHECK(DoneNote(n).find("boss 3976 (step 1, waived: not found)") != std::string::npos);
+    // An opted-out row keeps the old pause for nothing anywhere too.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run nn = Start(&plan);
+    toWindow(nn, f);
+    Tick(nn, nothing);
+    CHECK(nn.state == State::Paused && nn.step == 0 && nn.waivedBosses.empty() && !nn.notCleared.count(0));
+    CHECK(nn.note.find("for 60 s nor anywhere in the instance (.bot run skip if he is already dead)") != std::string::npos);
+    plan.steps[0].flags = 0;
+    // Read with a spawn in a grid that is not loaded: the note says only the loaded parts were searched, and the search
+    // proves nothing, so the pause stays even by default.
     Run un = Start(&plan);
     toWindow(un, f);
     Facts unloaded = nothing;
@@ -27197,14 +27377,25 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     ownDead.bossSearchOwnDead = true;
     Tick(ow, ownDead);
     CHECK(ow.state == State::Running && ow.step == 1 && ow.note.find("boss down: his corpse lies at 330.0") == 0);
-    // No spawn row on the map (a script summons him): the note says the instance was not searched.
+    // No spawn row on the map (a script summons him): the note says the instance was not searched, and he is waived by
+    // default as absent (the issue's Grubbis and Tuten'kash).
     Run ns = Start(&plan);
     toWindow(ns, f);
     Facts noSpawn = nothing;
     noSpawn.bossSearchNoSpawn = true;
     Tick(ns, noSpawn);
-    CHECK(ns.state == State::Paused && ns.note.find("for 60 s; the instance was not searched: he has no spawn row on this "
-        "map (a script summons him) (.bot run skip if he is already dead)") != std::string::npos);
+    CHECK(ns.state == State::Running && ns.step == 1 && ns.notCleared.count(0));
+    CHECK((ns.waivedBosses == std::vector<std::size_t>{0}));
+    CHECK(ns.note.find("for 60 s; the instance was not searched: he has no spawn row on this map (a script summons him): "
+        "skipped, not cleared (he is not in the instance after his wait)") != std::string::npos);
+    // A summoning boss a door needs (the loader's own 262144, or a hand-set row) pauses.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run nsn = Start(&plan);
+    toWindow(nsn, f);
+    Tick(nsn, noSpawn);
+    CHECK(nsn.state == State::Paused && nsn.waivedBosses.empty());
+    CHECK(nsn.note.find("(a script summons him) (.bot run skip if he is already dead)") != std::string::npos);
+    plan.steps[0].flags = 0;
     // Dead in a loaded part with another spawn unloaded: still boss down.
     Run du = Start(&plan);
     toWindow(du, f);
@@ -27237,13 +27428,15 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     eventOffNotRead.bossSearchRead = false;
     Tick(evNotRead, eventOffNotRead);
     CHECK(evNotRead.state == State::Paused && evNotRead.note.find("boss 3976 not found") == 0);
-    // An event spawn that is alive or dead after all (the event runs after all): the old outcomes win.
+    // An event spawn that is alive or dead after all (the event runs after all): the alive/dead outcomes win.
     Run evAlive = Start(&plan);
     toWindow(evAlive, f);
     Facts eventAlive = alive;
     eventAlive.bossSearchEventOff = true;
     Tick(evAlive, eventAlive);
-    CHECK(evAlive.state == State::Paused && evAlive.note.find("boss 3976 is alive at") == 0);
+    CHECK(evAlive.state == State::Running && evAlive.step == 1 && evAlive.notCleared.count(0));
+    CHECK(evAlive.note.find("boss 3976 is alive at") == 0);
+    CHECK(evAlive.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
     Run evDead = Start(&plan);
     toWindow(evDead, f);
     Facts eventDead = dead;
@@ -39719,6 +39912,10 @@ int main()
     TestWalkBackRefusalKinds();
     TestBossDownNeedsASeenDeath();
     TestBossAwayWaitIsTheRowsTimeout();
+    TestAwayBossIsWaivedAfterOnePatrolRound();
+    TestAwayBossNoSkipRowStillPauses();
+    TestPatrolRoundSizesAndCapsTheAwayWait();
+    TestPooledBossDeadAtAnySpotIsNeverWaived();
     TestSkipDropsTheRefusedPullTarget();
     TestBossKilledAwayFromHisSpot();
     TestBossChangedEntryEarlierStepIsDown();
