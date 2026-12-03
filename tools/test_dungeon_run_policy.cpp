@@ -5344,6 +5344,7 @@ static void TestOpenDoorEndsTheStep()
         Run r = Start(&plan);
         Facts f = Party(0);
         f.objectReadable = true;
+        f.objectIsDoor = true;
         f.objectState = 1;
         CHECK(Tick(r, f).empty());
         CHECK(r.step == 1 && r.state == State::Running);
@@ -5357,6 +5358,7 @@ static void TestOpenDoorEndsTheStep()
         Run r = Start(&plan);
         Facts f = Party(0);
         f.objectReadable = true;
+        f.objectIsDoor = true;
         f.objectState = 1;
         CHECK(Tick(r, f).empty());
         CHECK(r.step == 1 && r.state == State::Running);
@@ -5371,8 +5373,23 @@ static void TestOpenDoorEndsTheStep()
         Run r = Start(&plan);
         Facts f = Party(0);
         f.objectReadable = true;
+        f.objectIsDoor = true;
         f.objectState = 0;
         CHECK(Tick(r, f) == "open entry:18895@10.0,0.0,0.0 Tanky");
+        CHECK(r.step == 0 && r.orderSent);
+    }
+    {
+        // A lever, goober or chest is not a door: its active state is the effect of its use, not a door already open,
+        // so the step keeps its plain use order.
+        DungeonPlan plan;
+        PlanStep open = Step(PlanStepKind::Open, 10);
+        open.entry = 101832;
+        plan.steps = {open, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectState = 1;
+        CHECK(Tick(r, f) == "open entry:101832@10.0,0.0,0.0 Tanky");
         CHECK(r.step == 0 && r.orderSent);
     }
 }
@@ -5392,6 +5409,7 @@ static void TestGossipDoorClosedNamesTheDoor()
     f.taskReply = 2;
     f.taskText = "no-npc: No living NPC of entry 3849 is within 40 yd of Tanky.";
     f.objectReadable = true;
+    f.objectIsDoor = true;
     f.objectState = 0;
     Tick(r, f);
     CHECK(r.state == State::Paused && r.step == 0);
@@ -5406,6 +5424,7 @@ static void TestGossipDoorClosedNamesTheDoor()
     e.taskText = "no-npc: no living NPC of entry 3849: a dead one lies nearby: Deathstalker Adamant (3849) lies "
         "dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).";
     e.objectReadable = true;
+    e.objectIsDoor = true;
     e.objectState = 0;
     Tick(d, e);
     CHECK(d.state == State::Paused && d.note.find("door 18895 is closed") != std::string::npos);
@@ -5422,6 +5441,7 @@ static void TestGossipDoorClosedNamesTheDoor()
     g.taskReply = 2;
     g.taskText = "no-npc: No living NPC of entry 3849 is within 40 yd of Tanky.";
     g.objectReadable = true;
+    g.objectIsDoor = true;
     g.objectState = 0;
     Tick(s, g);
     CHECK(s.step == 1 && s.state == State::Running);

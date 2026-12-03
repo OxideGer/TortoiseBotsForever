@@ -1379,6 +1379,7 @@ public:
         {
             o.found = true;
             o.coreState = uint32(best->GetGoState());
+            o.door = best->GetGoType() == GAMEOBJECT_TYPE_DOOR;
         }
         return o;
     }

@@ -451,26 +451,36 @@ void TestDoorFacts()
 
     World w;
     w.object.found = true;
+    w.object.door = true;
     w.object.coreState = 0; // GO_STATE_ACTIVE: an open door is the plan's state 1
     w.object.readable = true;
     {
         Run r = Start(plan, 0);
         Facts f;
         Read(f, w, r, 10, 0);
-        CHECK(f.objectState == 1 && f.objectReadable);
+        CHECK(f.objectState == 1 && f.objectReadable && f.objectIsDoor);
     }
     {
         Run r = Start(plan, 1);
         Facts f;
         Read(f, w, r, 10, 0);
-        CHECK(f.objectState == 1 && f.objectReadable);
+        CHECK(f.objectState == 1 && f.objectReadable && f.objectIsDoor);
     }
     w.object.coreState = 1; // GO_STATE_READY: a closed door
     {
         Run r = Start(plan, 0);
         Facts f;
         Read(f, w, r, 10, 0);
-        CHECK(f.objectState == 0 && f.objectReadable);
+        CHECK(f.objectState == 0 && f.objectReadable && f.objectIsDoor);
+    }
+    // A lever, goober or chest reads active for its own reasons: the same state 1 is not a door standing open.
+    w.object.coreState = 0;
+    w.object.door = false;
+    {
+        Run r = Start(plan, 0);
+        Facts f;
+        Read(f, w, r, 10, 0);
+        CHECK(f.objectState == 1 && f.objectReadable && !f.objectIsDoor);
     }
 }
 

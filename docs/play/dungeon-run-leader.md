@@ -132,7 +132,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `pull` | Centre, radius, entries, param, item | Every living unit of `entries` within `radius` of the centre, with flag 1 for a stealthed pack, flag 8192 pulls from the prior move stand with `param` as patrol-clear yards and `item` as body-count ceiling. |
 | `boss` | Entries first, then boss entry | Kills `entries` in order, then the boss entry, with flag 4096 ending skipped not paused when out of reach. |
 | `loot` | Entry, near point, item | Loots and the item must be in the bags after, with flag 256 counting gone as done. |
-| `open` | Entry, near point, item, param, door object is `entry` | Uses the object with the item its lock needs, `param` is a second item in the same bags, with flag 256 counting gone as done. Ends at once when the object already reads open (state 1). |
+| `open` | Entry, near point, item, param | Uses the object with the item its lock needs, `param` is a second item in the same bags, with flag 256 counting gone as done. When the object is a door (`GAMEOBJECT_TYPE_DOOR`) that already reads open (state 1), the step ends at once; a lever, goober or chest keeps its use order. |
 | `open_proof` | Object plus separate proof entry and radius | Uses the object and finishes when the proof stands near the point, with flag 2048 for a living-creature proof. |
 | `use_item` | Entry, item, param | Uses the item from the bags and the made item must appear, `param` is a second item in the same bags. |
 | `use_on` | Object, near point (required), item | The carrier's item is used ON the object. |
@@ -156,20 +156,20 @@ The step kinds above already express the doors, levers and ordered objects the p
 
 The door is looked up by entry within 60 yd of the row's point (the courtyard door stands about 46 yd from the entrance cells), so the row's point stays on the NPC the talk walks to. Only the row for the party's team runs: the other one is skipped before any order (`gossip`, `open`, `use_item`, `use_on` and `wait_object` carry the same team flags as `pull` and `boss`). An `open` row on the door (with the key item its lock needs) is the alternative when the plan has no opener for a team.
 
-**A lever.** Deadmines' Heavy Door 17153 at (-290.3, -537.0) is opened for 15 s by the lever 101832 at (-287.3, -539.9) on its far side. A plan that must pass from that side uses the lever (an `open` row with `item` 0) and then reads the door:
+**A lever.** Deadmines' Heavy Door 16400 at (-290.294, -536.960, 49.435) is opened for 15 s by the lever 101832 at (-287.3, -539.9) on its far side (Sneed's death opens it too). A plan that must pass from that side uses the lever (an `open` row with `item` 0) and then reads the door:
 
 | kind | entry | x, y, z | item | param | timeout_s |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `open` | 101832 | -287.3, -539.9, 49.4 | 0 | 0 | 0 |
-| `wait_object` | 17153 | -290.3, -537.0, 49.4 | 0 | 1 | 60 |
+| `wait_object` | 16400 | -290.294, -536.960, 49.435 | 0 | 1 | 60 |
 
-The `open` ends at once when the lever already reads open; the `wait_object` waits for the door's active (open) state, which is how the shipped plan reads the doors Sneed's and Gilnid's deaths open.
+The lever is not a door, so its `open` row always sends the use (`open` ends early only on a door that already reads open); the `wait_object` then waits for the door's active (open) state, which is how the shipped plan reads the door Sneed's death opens.
 
 **Ordered use.** Sunken Temple's six Atal'ai statues 148830-148835 must be used in that exact entry order, and each use respawns the green light 148883; the right statue sets `GO_FLAG_NO_INTERACT` on itself. Each is an `open_proof` row in order, its proof being the light:
 
 | kind | entry | x, y, z | radius | entries |
 | :--- | :--- | :--- | :--- | :--- |
-| `open_proof` | 148830 | -515.553, 95.2582, -148.74 | 10 | `148883` |
+| `open_proof` | 148830 | -515.553, 95.258, -148.740 | 10 | `148883` |
 
 Rows 148831, 148832, 148833, 148834 and 148835 follow, in that order (the plan's leg 0). The step is done when the light stands within 10 yd of the statue's point after the use; ordering the rows is what orders the uses.
 
@@ -177,8 +177,8 @@ Rows 148831, 148832, 148833, 148834 and 148835 follow, in that order (the plan's
 
 | kind | entry | x, y, z | param | timeout_s |
 | :--- | :--- | :--- | :--- | :--- |
-| `boss` | 644 | -192.915, -448.211, 54.4339 | 0 | 0 |
-| `wait_object` | 13965 | -191.414, -457.446, 54.4391 | 1 | 60 |
+| `boss` | 644 | -192.915, -448.211, 54.434 | 0 | 0 |
+| `wait_object` | 13965 | -191.414, -457.446, 54.439 | 1 | 60 |
 
 Inside a scripted event, a `hold` whose done condition is the object (flag 16, `entry` the object, `param` the state) does the same in one row.
 
@@ -266,7 +266,7 @@ Once a second the run reads the party and the current step's surroundings and an
 | `boss` | Runs like a pull in kill order, pulls a neutral boss and leaves only a friendly one alone, needs the boss's death in sight (a dead unit in the step radius plus 60 yd, or within 60 yd of the lead bot once seen alive), and after waiting `timeout_s` for an absent boss searches the whole instance for him: any spawn of his there that lies dead, or whose body has already gone, records the kill, so a boss that spawns at one of several spots (one alive per reset) is down at whichever spot he died; only a boss alive elsewhere pauses, with his place. |
 | Team flags | Skips an other-team pull unless the party already stands within 60 yd and a unit of it is not friendly, and always walks to an other-team boss and skips it only when every unit there is friendly. An other-team `gossip`, `open`, `use_item`, `use_on` or `wait_object` row is skipped at once, before any order. |
 | `loot` | Counts the step done when any party bot already carries the item, else sends the loot order and pauses when the item is still missing after; a loot-rule refusal pauses. The free-for-all detour (`DungeonRunLootFfa`) is **Not on ForeverCore yet**: a run starts and goes on only on group loot or need-before-greed. |
-| `open` | Ends at once when the object already reads open; else pauses when the carrier lacks the key item, or sends the open order and waits for its task. |
+| `open` | Ends at once when its object is a door that already reads open; else pauses when the carrier lacks the key item, or sends the open order and waits for its task. |
 | `gossip` | Ends at once when its `door` already reads open; a gone or dead NPC with the door shut pauses naming the door (flag 4096 ends it skipped). Else sends the talk and waits for one answer. |
 | `use_item`, `use_on` | Sends the matching order once a carrier with the items is found, where a `use_on` ACK alone does not end the step because the object must change state or the boss must show within 30 s. |
 | `wait_object`, `wait_clear` | Waits as the Step kinds table says, bounded by `timeout_s`. |

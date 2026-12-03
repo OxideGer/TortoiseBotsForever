@@ -1940,6 +1940,10 @@ struct Facts
     // grid is loaded. A -1 read while this is false (a dead, released or teleporting lead bot, another map, too far, an
     // unloaded grid) never counts as gone.
     bool objectReadable = false;
+    // wait_object/open/gossip door: the object's own type is GAMEOBJECT_TYPE_DOOR. Only a door's active state means
+    // "open" at once; a lever, goober or chest reading active keeps its normal use order (its state is the effect of
+    // the use, not a door already standing open).
+    bool objectIsDoor = false;
     // hold (units: the living units of its `entries` within its radius, the
     // friendly, still dormant ones too):
     std::uint32_t eventDown = 0;        // dead units of its `entries` within its radius
@@ -7810,14 +7814,15 @@ inline std::uint32_t DoorObjectEntry(const PlanStep& s)
 }
 
 // The door read OPEN (the plan's state 1, a game object's active state; Facts::objectState). A closed door is state 0;
-// unread (the lead too far, a dead lead, the grid not loaded) leaves both false.
+// unread (the lead too far, a dead lead, the grid not loaded) leaves both false. Only a real door counts: an `open`
+// row's lever, goober or chest reads active for its own reasons and must keep the plain use order.
 inline bool DoorReadsOpen(const PlanStep& s, const Facts& f)
 {
-    return DoorObjectEntry(s) != 0 && f.objectReadable && f.objectState == 1;
+    return DoorObjectEntry(s) != 0 && f.objectIsDoor && f.objectReadable && f.objectState == 1;
 }
 inline bool DoorReadsClosed(const PlanStep& s, const Facts& f)
 {
-    return DoorObjectEntry(s) != 0 && f.objectReadable && f.objectState == 0;
+    return DoorObjectEntry(s) != 0 && f.objectIsDoor && f.objectReadable && f.objectState == 0;
 }
 
 // A gossip answer that says the NPC is gone or dead: the module's no-npc code (the by-entry search found none, the act

@@ -975,6 +975,8 @@ struct ObjectObs
 {
     bool found = false;             // a spawned object of the step's entry within the search radius of the step's point
     std::uint32_t coreState = 1;
+    // The object's own type is GAMEOBJECT_TYPE_DOOR: only then does its active state mean a door already stands open.
+    bool door = false;
     // "Not found" is authoritative only when the search could have found it: the lead alive, in the world on the plan's map, the step's point within
     // ReactDistance of it (the by-entry search covers only that) and the point's grid loaded. An unreadable read never counts as gone.
     bool readable = false;
@@ -983,6 +985,7 @@ struct ObjectObs
 inline void ReadWaitObject(Facts& f, ObjectObs const& o)
 {
     f.objectReadable = o.readable;
+    f.objectIsDoor = o.found && o.door;
     if (o.found)
         f.objectState = PlanObjectState(o.coreState);
 }
