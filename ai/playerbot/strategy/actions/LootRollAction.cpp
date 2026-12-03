@@ -1385,7 +1385,8 @@ namespace
         c.isSoulbound = c.isSoulbound || proto->GetBonding() == BIND_ON_ACQUIRE || proto->GetBonding() == BIND_QUEST;
         c.isEquipped = item->IsEquipped();
         c.onTestOrPoolAccount = onTestOrPoolAccount;
-        c.requiresHigherLevel = tbhost::GetItemRequiredLevel(proto) > bot->GetLevel();
+        // The item's own required level (instance bonuses included), the one the core checks when it equips the piece.
+        c.requiresHigherLevel = item->GetRequiredLevel() > int32(bot->GetLevel());
         // The template overload is asked without its level check (the level is the tier above), and it does not check
         // armour or weapon proficiency: the item's skill decides that (0 = none needed).
         uint32 const itemSkill = item->GetSkill();
@@ -1400,13 +1401,13 @@ namespace
         return c;
     }
 
-    // The spare green and blue gear of the bags, filtered by the run's rule like the junk picks.
-    std::vector<WonLootReliefCandidate> RunGearCandidates(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems)
+    // The spare green and blue gear of the bags, filtered by the run's rule like the junk picks. The caller reads the
+    // bot's account once for the walk (a synchronous login-database read), never per item.
+    std::vector<WonLootReliefCandidate> RunGearCandidates(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems,
+        bool onTestOrPoolAccount)
     {
         std::vector<WonLootReliefCandidate> candidates;
         TradeData* trade = bot->GetTradeData();
-        // The account is read once for the whole walk: the lookup is a synchronous login-database read, never one per item.
-        bool const onTestOrPoolAccount = BotOnTestOrPoolAccount(bot);
         auto visit = [&](Item* item)
         {
             ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
@@ -1491,7 +1492,9 @@ std::vector<ai::RunBagPick> ai::SelectRunBagRoom(PlayerbotAI* ai, Player* bot, u
     // unusable before the duplicates, cheapest vendor value first.
     if (picks.size() < slotsNeeded)
     {
-        std::vector<WonLootReliefCandidate> gear = RunGearCandidates(ai, bot, protectedItems);
+        // The account is read once for this walk over the bags; the gear picks keep the answer for the cleanup pass.
+        bool const onTestOrPoolAccount = BotOnTestOrPoolAccount(bot);
+        std::vector<WonLootReliefCandidate> gear = RunGearCandidates(ai, bot, protectedItems, onTestOrPoolAccount);
         while (picks.size() < slotsNeeded)
         {
             int const pick = SelectRunGearReliefIndex(gear.data(), gear.size(), false, protectedItems.data(), protectedItems.size());
@@ -1499,7 +1502,7 @@ std::vector<ai::RunBagPick> ai::SelectRunBagRoom(PlayerbotAI* ai, Player* bot, u
                 break;
             WonLootReliefCandidate const& chosen = gear[pick];
             if (Item* item = bot->GetItemByPos(chosen.bag, chosen.slot))
-                picks.push_back({ item->GetGUID(), chosen.itemId, uint8(RunGearReliefReasonFor(chosen)) });
+                picks.push_back({ item->GetGUID(), chosen.itemId, uint8(RunGearReliefReasonFor(chosen)), onTestOrPoolAccount });
             gear.erase(gear.begin() + pick);
         }
     }
@@ -1514,9 +1517,6 @@ uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPi
 
     AiObjectContext* context = ai->GetAiObjectContext();
     uint32 destroyed = 0;
-    // The account is read once for the pass, and only when a spare-gear pick needs it.
-    bool const anyGearPick = std::any_of(picks.begin(), picks.end(), [](RunBagPick const& pick) { return pick.gearReason != 0; });
-    bool const onTestOrPoolAccount = anyGearPick && BotOnTestOrPoolAccount(bot);
     for (RunBagPick const& pick : picks)
     {
         // One pick is one general-purpose slot, so the stacks destroy-count the floor's shortfall.
@@ -1524,7 +1524,7 @@ uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPi
             break;
         Item* item = bot->GetItemByGuid(pick.guid);
         if (!item || item->GetEntry() != pick.itemId ||
-            !RunBagItemEligible(ai, bot, item, protectedItems, pick.gearReason != 0, onTestOrPoolAccount))
+            !RunBagItemEligible(ai, bot, item, protectedItems, pick.gearReason != 0, pick.onTestOrPoolAccount))
             continue;
         if (destroyedOut)
         {

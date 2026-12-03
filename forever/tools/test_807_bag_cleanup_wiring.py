@@ -60,8 +60,10 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertLess(sel.index("SelectWonLootReliefIndex"), sel.index("SelectRunGearReliefIndex"))
         self.assertIn("if (picks.size() < slotsNeeded)", sel)
         self.assertIn("c.onTestOrPoolAccount = onTestOrPoolAccount;", LOOT_ROLL)
-        # the account name is read once per walk and once per destroy pass, never per item
-        self.assertEqual(LOOT_ROLL.count("BotOnTestOrPoolAccount(bot)"), 2)
+        # the account name is read once per run-start walk over the bags; the cleanup pass trusts the pick's answer
+        self.assertEqual(LOOT_ROLL.count("BotOnTestOrPoolAccount(bot)"), 1)
+        self.assertIn("pick.gearReason != 0, pick.onTestOrPoolAccount))", LOOT_ROLL)
+        self.assertIn("c.requiresHigherLevel = item->GetRequiredLevel() > int32(bot->GetLevel());", LOOT_ROLL)
         self.assertIn("CreateAccountAllowed(accountName, sConfigMgr->GetStringDefault(\"TortoiseBots.Create.TestAccounts\"", LOOT_ROLL)
         self.assertIn("c.isEquipped = item->IsEquipped();", LOOT_ROLL)
         # the level is its own tier: the core is asked without its level check; proficiency comes from the item's skill

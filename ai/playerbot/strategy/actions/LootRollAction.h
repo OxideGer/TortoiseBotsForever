@@ -38,6 +38,9 @@ namespace ai
         // 0 = grey or white junk (the first tier); otherwise the RunGearReliefReason of a spare green or blue
         // piece of gear the start may also throw out when the junk cannot reach the floor.
         uint8 gearReason = 0;
+        // Gear picks only: the bot's account was a pool or test account when the pick was made. The cleanup pass
+        // trusts that answer (same bot, same tick) instead of reading the account again.
+        bool onTestOrPoolAccount = false;
     };
 
     // One item a start destroyed, for the run's event ring.
