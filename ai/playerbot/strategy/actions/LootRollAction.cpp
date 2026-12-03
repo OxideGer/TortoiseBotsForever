@@ -1128,7 +1128,7 @@ namespace
                 SKILL_MINING, SKILL_SKINNING, SKILL_HERBALISM
             };
             for (uint32 skill : kProfessionSkills)
-                if (ai->HasSkill(skill) && ItemUsageValue::IsItemUsedBySkill(proto, skill))
+                if (ai->HasSkill((SkillType)skill) && ItemUsageValue::IsItemUsedBySkill(proto, skill))
                     return true;
         }
         return false;
