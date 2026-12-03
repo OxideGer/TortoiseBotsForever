@@ -413,6 +413,19 @@ TortoiseBots.Dashboard.RunSummaryDir = ""
 TortoiseBots.Dashboard.Behaviour = 1
 
 #
+#    TortoiseBots.World.AllFlightPaths
+#        Description: A bot knows every flight path its faction can use from login: it boards any flight
+#                     master it reaches and picks a route towards its destination without visiting the
+#                     others first. Guild orders and free travel rely on this. Fares, the money check and
+#                     the faction and classic-continent checks are unchanged, and a player's own
+#                     characters and alts keep the paths they learned themselves. Off, a bot learns a
+#                     flight master only when it talks to one.
+#        Default:     1
+#
+
+TortoiseBots.World.AllFlightPaths = 1
+
+#
 #    TortoiseBots.World.Professions
 #        Description: Every bot's automatic gathering: a herb or ore node it passes (or, for a bot
 #                     under a player, one near that player) goes onto its loot list and is harvested

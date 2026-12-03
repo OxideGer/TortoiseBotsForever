@@ -26,6 +26,7 @@
 #include "host/hire/TbHireWorldBuffs.h"
 #include "host/TbPet.h"
 #include "host/TbHostTravelPurposes.h"
+#include "host/TbHostTaxi.h"
 #include "host/TbAddonAi.h"
 #include "host/hire/TbHireRecruiter.h"
 #include "host/TbItemTemplateHelpers.h"
@@ -805,6 +806,11 @@ public:
         {
             TC_LOG_INFO("tortoisebots", "bot {} entered the world on map {}", player->GetName(), player->GetMapId());
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+            // Every flight path its team can use, learned once at login: the travel layer checks the taxi
+            // mask directly, and a bot has no player to visit each master. Owned characters and alts keep
+            // their own masks.
+            if (!BotMgr::Instance().IsOwnedBot(player->GetGUID()))
+                tbhost::taxi::LearnAllTeamNodes(player);
             // The start level before the level-bound spell, talent and profession syncs below.
             TortoiseBots::poolspawn::ApplyStartLevel(player);
             tbhost::prof::ClearBotErrands(player->GetGUID());
