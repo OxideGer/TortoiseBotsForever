@@ -22,6 +22,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PURE_TEST = ROOT / "forever/tools/test_guild_order_need_policy.cpp"
 HOST_HEADER = ROOT / "forever/src/host/TbHostGuildOrders.h"
 HOST_CPP = ROOT / "forever/src/host/TbHostGuildOrders.cpp"
+FARM_CPP = ROOT / "forever/src/host/TbHostGuildOrderFarm.cpp"
+WORK_POLICY = ROOT / "runtime/GuildOrderWorkPolicy.h"
 ENCHANT_CPP = ROOT / "forever/src/host/TbHostGuildOrderEnchant.cpp"
 CATALOG = ROOT / "forever/src/host/TbTextCatalog.h"
 ADDON = ROOT / "forever/src/host/TbAddonOrders.cpp"
@@ -103,6 +105,47 @@ class TestGuildOrderNeedList(unittest.TestCase):
         enchant = read(ENCHANT_CPP)
         self.assertIn("record.needWhispered = !NeedListNeedsWhisper(", enchant)
         self.assertIn("FlushNeedWhisper(botGuidLow);", enchant)
+
+    def test_farm_order_never_needs_its_own_item(self):
+        source = read(HOST_CPP)
+        policy = read(WORK_POLICY)
+        # The no-source decision is the pure policy; a farm order refuses
+        # instead of parking on the need list.
+        self.assertIn("DecideSourceFailure(OrderType type, uint32_t remaining, bool engineWaiting)", policy)
+        self.assertIn("SourceFailureAction::Refuse", policy)
+        self.assertIn("DecideSourceFailure(rec.type, dec.remaining, engineWaiting)", source)
+        self.assertIn("case SourceFailureAction::Retry:", source)
+        self.assertIn("MergeNeedItem(list, rec.itemId, dec.remaining);", source)
+        # A login's first ticks retry until the engine attaches.
+        self.assertIn("NoteLoginSourceWait(botGuidLow);", source)
+        self.assertIn("LoginSourceWaitActive(botGuidLow", source)
+        self.assertIn("s.sourceWaitFromMs.erase(botGuidLow);", source)
+        # A row an older park left holding its own item drops it and resumes.
+        self.assertIn("record.type == OrderType::Farm && !record.needItems.empty()", source)
+
+    def test_farm_trip_walks_grouped_bots(self):
+        farm = read(FARM_CPP)
+        # The trip plans a zone for any engine it can drive; the leisure travel
+        # strategy is no longer the gate.
+        plan = farm.split("bool HasFarmPlan(Player* bot, uint32_t itemId)")[1].split("\n}")[0]
+        self.assertNotIn('HasStrategy("travel"', plan)
+        self.assertIn("CanDriveFarmTrip(PlayerbotAIStorage::Instance().GetAI(bot))", plan)
+        # A kit without travel (a companion) is lent "travel once" and its
+        # follow row is lifted for the trip, or the leash row outranks the walk.
+        step = farm.split("bool StepTravel(Player* bot, uint32_t botGuidLow")[1]
+        self.assertIn('ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT)', step)
+        self.assertIn('ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT)', step)
+        self.assertIn("bool lentTravelOnce = false;", farm)
+        # The lifted follow row outlives the trip (a delivery still owns the
+        # walk) and comes back once the row is over.
+        self.assertIn("LiftedFollow().insert(botGuidLow);", farm)
+        self.assertIn("void RestoreLiftedFollow(Player* bot)", farm)
+        self.assertIn('ChangeStrategy("+follow", BotState::BOT_STATE_NON_COMBAT)', farm)
+        self.assertIn('ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT)', farm)
+        self.assertIn("RestoreLiftedFollow(bot);", read(HOST_CPP))
+        # A stay or guard is the player's own movement order: the leg does
+        # not fight it, and the order refuses instead of stalling.
+        self.assertIn('HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT)', farm)
 
     def test_rows_and_docs(self):
         self.assertIn("NeedItemsToken(order.needItems)", read(ADDON))

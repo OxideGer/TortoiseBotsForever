@@ -4,6 +4,7 @@
 // parked row. No core or database types are involved, so this builds with
 // plain g++.
 #include "runtime/GuildOrderNeedPolicy.h"
+#include "runtime/GuildOrderWorkPolicy.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -100,6 +101,30 @@ int main()
         CHECK(ResetDeadEndReasonOnWorking(OrderReason::NoSource) == OrderReason::None);
         CHECK(ResetDeadEndReasonOnWorking(OrderReason::BankDenied) == OrderReason::None);
         CHECK(ResetDeadEndReasonOnWorking(OrderReason::BagsFull) == OrderReason::BagsFull);
+    }
+
+    // What a no-source tick does. A farm order was given its own item to
+    // gather, so it never parks on the need list asking the giver for it: with
+    // no source it ends as a refusal. A craft order asks the giver as before.
+    {
+        CHECK(DecideSourceFailure(OrderType::Farm, 5, false) == SourceFailureAction::Refuse);
+        CHECK(DecideSourceFailure(OrderType::Farm, 5, false) != SourceFailureAction::NeedList);
+        CHECK(DecideSourceFailure(OrderType::Craft, 5, false) == SourceFailureAction::NeedList);
+        CHECK(DecideSourceFailure(OrderType::Buy, 1, false) == SourceFailureAction::NeedList);
+        // A row waiting on its delivery keeps the old refusal, not the list.
+        CHECK(DecideSourceFailure(OrderType::Craft, 0, false) == SourceFailureAction::Refuse);
+        CHECK(DecideSourceFailure(OrderType::Farm, 0, false) == SourceFailureAction::Refuse);
+    }
+
+    // A login's first ticks run before the engine attaches: the row retries
+    // instead of judging a bot that cannot read its plan yet, whatever the
+    // order type.
+    {
+        CHECK(DecideSourceFailure(OrderType::Farm, 5, true) == SourceFailureAction::Retry);
+        CHECK(DecideSourceFailure(OrderType::Craft, 5, true) == SourceFailureAction::Retry);
+        CHECK(DecideSourceFailure(OrderType::Buy, 5, true) == SourceFailureAction::Retry);
+        CHECK(DecideSourceFailure(OrderType::Farm, 0, true) == SourceFailureAction::Refuse);
+        CHECK(kSourceWaitAfterLoginMs >= 10 * 1000);
     }
 
     if (g_failed)

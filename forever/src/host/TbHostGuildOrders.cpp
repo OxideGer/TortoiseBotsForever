@@ -203,6 +203,9 @@ struct StoreState
     std::unordered_set<uint32_t> workingBots;
     std::unordered_set<uint32_t> pendingAuctionGold;
     std::unordered_map<uint32_t, OrderProtectedSet> protectedSets;
+    // When each bot logged in and its row was re-armed: the first ticks run
+    // before the engine exists, so a source verdict taken then waits instead.
+    std::unordered_map<uint32_t, uint32_t> sourceWaitFromMs;
     std::unordered_map<uint32_t, OrderWorkClock> workClocks;
     std::unordered_map<uint32_t, tbhost::guild::OrderTickThrottleState> tickThrottle;
     // Farm-leg travel targets the navmesh could not reach, per bot and zone:
@@ -3974,11 +3977,36 @@ void OnBotLogout(uint32_t botGuidLow)
             s.workingCount.fetch_sub(1, std::memory_order_relaxed);
         s.pendingAuctionGold.erase(botGuidLow);
         s.tickThrottle.erase(botGuidLow);
+        s.sourceWaitFromMs.erase(botGuidLow);
         s.workClocks.erase(botGuidLow);
     }
     if (flush)
         GiveOrder(*flush);
 }
+
+namespace
+{
+// A resumed row records when its bot logged in, so the ticks that run before
+// the engine attaches wait for it instead of reading an empty source plan as
+// a verdict. The stamp is memory-only and dies with the row's session.
+void NoteLoginSourceWait(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.sourceWaitFromMs[botGuidLow] = uint32_t(GameTime::GetGameTimeMS());
+}
+
+bool LoginSourceWaitActive(uint32_t botGuidLow, uint32_t nowMs)
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.sourceWaitFromMs.find(botGuidLow);
+    return it != s.sourceWaitFromMs.end() &&
+        nowMs - it->second < TortoiseBots::GuildOrders::kSourceWaitAfterLoginMs;
+}
+} // namespace
 
 void OnBotLogin(Player* bot)
 {
@@ -3995,6 +4023,7 @@ void OnBotLogin(Player* bot)
         case OrderState::Stocked:
         case OrderState::Delivering:
             SetOrderWorking(botGuidLow, true);
+            NoteLoginSourceWait(botGuidLow);
             return;
         default:
             return;
@@ -4673,6 +4702,22 @@ void CollectNeedHeld(Player* bot, OrderRecord const& record, std::vector<NeedArr
 bool MaintainNeedItems(Player* bot, OrderRecord& record, uint32_t nowMs)
 {
     bool const parked = NeedListParked(record);
+    // A farm order was given its own item to gather: the giver's need list can
+    // never answer that, so an entry for it (left by the old park path or a
+    // child's failed hand-off) is dropped and the row goes back to sourcing.
+    if (record.type == OrderType::Farm && !record.needItems.empty())
+    {
+        size_t const before = record.needItems.size();
+        record.needItems.erase(std::remove_if(record.needItems.begin(), record.needItems.end(),
+            [&record](NeedItem const& need) { return need.itemId == record.itemId; }),
+            record.needItems.end());
+        if (record.needItems.size() != before)
+        {
+            record.needWhispered = !NeedListNeedsWhisper(record.lastNeedWhisper, record.needItems);
+            if (!parked || !record.needItems.empty())
+                GiveOrder(record);
+        }
+    }
     if (record.needItems.empty())
     {
         if (!parked)
@@ -4828,6 +4873,9 @@ void TickBotOrder(Player* bot)
     if (!bot || !bot->IsInWorld() || !bot->FindMap())
         return;
     uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    // An order trip lifts a companion's follow row; a row that ended with the
+    // bot still walking to its banker gets it back on this pass.
+    tbhost::guild_order_farm::RestoreLiftedFollow(bot);
     if (!IsOrderWorking(botGuidLow))
     {
         // A detached final delivery (a cancelled sub-order that already holds
@@ -5403,18 +5451,30 @@ void TickBotOrder(Player* bot)
                     return;
                 }
             }
-            // Nothing can source the shortfall: the giver may bring it. A
-            // row waiting on delivery (remaining 0, no banker or mailbox)
-            // keeps its old refusal instead.
-            if (dec.remaining > 0)
+            // Nothing can source the shortfall. A craft or buy order asks the
+            // giver to bring it; a farm order's item is its own work and must
+            // never park on that list, and a tick that ran before the engine
+            // attached (a login) retries instead of judging the bot.
+            bool const engineWaiting = !PlayerbotAIStorage::Instance().GetAI(bot) &&
+                LoginSourceWaitActive(botGuidLow, uint32_t(nowMs));
+            switch (DecideSourceFailure(rec.type, dec.remaining, engineWaiting))
             {
-                std::vector<NeedItem> list = rec.needItems;
-                MergeNeedItem(list, rec.itemId, dec.remaining);
-                tbhost::guild_orders::SetNeedItems(botGuidLow, list, rec.needBankDenied);
-                FlushNeedWhisper(botGuidLow);
-                TC_LOG_INFO("tortoisebots", "[W9] need id={} bot={} item={} have={} want={} reason=needitems",
-                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount);
-                return;
+                case SourceFailureAction::Retry:
+                    recordTick(false, true, "not-ready");
+                    return;
+                case SourceFailureAction::NeedList:
+                {
+                    std::vector<NeedItem> list = rec.needItems;
+                    MergeNeedItem(list, rec.itemId, dec.remaining);
+                    tbhost::guild_orders::SetNeedItems(botGuidLow, list, rec.needBankDenied);
+                    FlushNeedWhisper(botGuidLow);
+                    TC_LOG_INFO("tortoisebots", "[W9] need id={} bot={} item={} have={} want={} reason=needitems",
+                        rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount);
+                    return;
+                }
+                case SourceFailureAction::Refuse:
+                default:
+                    break;
             }
             rec.state = OrderState::Cant;
             rec.reason = OrderReason::NoSource;
