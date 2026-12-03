@@ -1,3 +1,4 @@
+#include "AuctionHouseMgr.h"
 #include "host/TbOnyxia.h"
 // Script registration for the module: the world tick, the config load and the `.tb` chat commands.
 #include "TbBotMgr.h"
@@ -962,6 +963,10 @@ public:
 
     void OnLogout(Player* player) override
     {
+        // The core settles a posting's deposit on a later world tick; its branch for a poster who is already gone
+        // advances the iterator before reading it and crashes. Settling it now keeps every logout off that branch.
+        if (sAuctionMgr->PendingAuctionCount(player))
+            sAuctionMgr->PendingAuctionProcess(player);
         if (BotMgr::Instance().IsBot(player->GetGUID()))
             TC_LOG_INFO("tortoisebots", "bot {} left the world", player->GetName());
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
