@@ -73,6 +73,7 @@ public:
     bool GroundUnder(fx::CreatureObs const&, float, float&) override { return false; }
     void HostilesNear(float, std::vector<fx::ForwardObs>&) override {}
     fx::ObjectObs ObjectAt(ai::PlanStep const&) override { return object; }
+    fx::ObjectObs ObjectNear(std::uint32_t, float, float, float, float) override { return object; }
     void ClearHostiles(float, std::vector<fx::ClearObs>& out) override { out = hostiles; }
     bool TaskBags(ai::PlanStep const& step, fx::TaskView& out) override
     {

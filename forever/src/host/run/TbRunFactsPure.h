@@ -1241,6 +1241,13 @@ public:
     // S9 (F9): the wait_object step's object, the wait_clear step's hostiles and the party's bags for a task step. A world that cannot answer says so
     // (NotKnown) and the facts keep the "nothing there" value.
     virtual ObjectObs ObjectAt(ai::PlanStep const& /*step*/) { NotKnown("objectState"); return ObjectObs(); }
+    // A gossip row's door: the nearest spawned game object of `entry` within `radius` yd of x,y,z (the door may stand
+    // farther from the talk's point than a row's own object's 5 yd; Shadowfang Keep's courtyard). Same readability.
+    virtual ObjectObs ObjectNear(std::uint32_t /*entry*/, float /*x*/, float /*y*/, float /*z*/, float /*radius*/)
+    {
+        NotKnown("objectState");
+        return ObjectObs();
+    }
     virtual void ClearHostiles(float /*range*/, std::vector<ClearObs>& /*out*/) { NotKnown("clearUnits"); }
     virtual bool TaskBags(ai::PlanStep const& /*step*/, TaskView& /*out*/) { NotKnown("carrier"); return false; }
     // WC: a hold step done by instance data (the row's `entry` is the data id: CWC_TYPE_DISCIPLE and the like).
@@ -1421,13 +1428,10 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         }
         case ai::PlanStepKind::Gossip:
         {
-            // The door beside the NPC: the step is done when it reads open already, and a refusal names it.
+            // The door the talk opens: looked up by entry within kPlanDoorSearchYd of the row's point (it stands farther
+            // from the NPC than a wait step's own object). The step is done when it reads open already.
             if (step->door)
-            {
-                ai::PlanStep doorStep = *step;
-                doorStep.entry = step->door;
-                ReadWaitObject(f, w.ObjectAt(doorStep));
-            }
+                ReadWaitObject(f, w.ObjectNear(step->door, step->x, step->y, step->z, ai::kPlanDoorSearchYd));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;

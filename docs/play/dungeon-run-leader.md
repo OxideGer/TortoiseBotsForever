@@ -87,7 +87,7 @@ One row is one thing to do, run in `(leg, seq)` order with primary key `(plan, l
 | `radius` | Yards, by kind, at most 100. |
 | `item` | Item entry, by kind, `0` for none. |
 | `param` | By kind: `wait_object` state to wait for, `ritual` bot count (`0` = 3), `gossip` menu option (1-15), `hold` done value. |
-| `door` | `gossip` only: the game object beside the NPC that the talk opens, `0` for none. |
+| `door` | `gossip` only: the game object the talk opens, looked up by entry within 60 yd of the row's point, `0` for none. |
 | `flags` | Bitmask; see [Step flags](#step-flags). |
 | `timeout_s` | `0` means 60, at most 600 s, and hold steps up to 1800 s. |
 | `entries` | Comma creature entry list, at most 16, by kind. |
@@ -147,14 +147,14 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 
 The step kinds above already express the doors, levers and ordered objects the plans need; a new kind is not required. One worked example each, from the shipped plans:
 
-**One door row per team.** Shadowfang Keep's courtyard door 18895 is opened by Deathstalker Adamant (3849) for the Horde; an Alliance party kills him and opens the door itself. Two rows at the door's point, each for its team:
+**One door row per team.** Shadowfang Keep's courtyard door 18895 is opened by Deathstalker Adamant (3849) for the Horde and by Ashcrombe (3850) for the Alliance. Two rows, each at its team's NPC point and naming the same door:
 
 | kind | entry | param | door | flags | what it does |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `gossip` | 3849 | 1 | 18895 | `4` (Horde) | Talks to Adamant; the step ends at once when the door already reads open, and pauses naming door 18895 when he is gone or dead and it is shut. |
-| `open` | 18895 | 0 | 0 | `2` (Alliance) | Uses the door; `item` is the key its lock needs (0 when it has none). |
+| `gossip` | 3850 | 1 | 18895 | `2` (Alliance) | The same for Ashcrombe. `item` is unused on a gossip row. |
 
-Only the row for the party's team runs: the other one is skipped before any order (`gossip`, `open`, `use_item`, `use_on` and `wait_object` carry the same team flags as `pull` and `boss`).
+The door is looked up by entry within 60 yd of the row's point (the courtyard door stands about 46 yd from the entrance cells), so the row's point stays on the NPC the talk walks to. Only the row for the party's team runs: the other one is skipped before any order (`gossip`, `open`, `use_item`, `use_on` and `wait_object` carry the same team flags as `pull` and `boss`). An `open` row on the door (with the key item its lock needs) is the alternative when the plan has no opener for a team.
 
 **A lever.** Deadmines' Heavy Door 17153 at (-290.3, -537.0) is opened for 15 s by the lever 101832 at (-287.3, -539.9) on its far side. A plan that must pass from that side uses the lever (an `open` row with `item` 0) and then reads the door:
 

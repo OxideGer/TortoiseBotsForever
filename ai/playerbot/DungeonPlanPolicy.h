@@ -219,6 +219,10 @@ namespace ai
     // kGossipSearchYd of x,y,z (GossipOrder::kSearchYards).
     constexpr std::uint32_t kPlanMaxGossipOption = 15;
     constexpr float kGossipSearchYd = 40.0f;
+    // gossip `door`: the game object the talk opens is looked up by entry within this many yards of the row's point, not
+    // the 5 yd of a row's own object: Shadowfang Keep's Courtyard Door 18895 stands about 46 yd from Deathstalker
+    // Adamant (3849) and Ashcrombe (3850), and the door may already be open when the row runs.
+    constexpr float kPlanDoorSearchYd = 60.0f;
 
     // A row's `comment` as a step label: a UTF-8-safe clip at kPlanMaxLabel (never cut inside a multi-byte sequence).
     inline std::string PlanStepLabel(const std::string& comment)
@@ -241,9 +245,9 @@ namespace ai
         float radius = 0.0f;
         std::uint32_t item = 0;
         std::uint32_t param = 0;
-        // gossip only: the game object beside the NPC that the gossip opens (a door), or 0 none. The step is done
-        // when it reads open already, and an NPC that is gone or dead with it closed pauses naming it
-        // (kPlanFlagSkipUnreachable ends the step skipped instead).
+        // gossip only: the game object the talk opens (looked up by entry within kPlanDoorSearchYd of the row's point),
+        // or 0 none. The step is done when it reads open already, and an NPC that is gone or dead with it closed pauses
+        // naming it (kPlanFlagSkipUnreachable ends the step skipped instead).
         std::uint32_t door = 0;
         std::uint32_t flags = 0;
         std::uint32_t timeoutS = 0;
