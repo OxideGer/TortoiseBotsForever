@@ -388,13 +388,15 @@ struct DisenchantQueueEntry
 };
 
 // Protected item ids for the running order: the order item, the current
-// supply-leg item, and (craft orders) the whole reagent tree through recipes
-// the bot knows. Memory only (never persisted: recomputed from the bot's
-// known recipes after a restart); guarded by the store mutex. Every consumer
-// (sell, AH post, destroy, disenchant, equip, give, trade, mail, use/eat/
-// drink/potion) only asks the store whether an item id is protected: a set
-// lookup, no spell-map walk, no tree walk, no per-item recompute. A cancelled
-// (parked refund stub) or finished order protects nothing.
+// supply-leg item, the need and bring= lists, sub-order items, an enchant
+// order's reagents, and the whole reagent tree below the order and supply
+// items. Memory only (rebuilt on demand from the global recipe cache, so it
+// survives a restart by construction); guarded by the store mutex. Every
+// consumer (sell, AH post, destroy, disenchant, equip, give, trade, mail,
+// use/eat/drink/potion) only asks whether an item id is protected: a set
+// lookup, no bot spell-map walk, no per-item tree rebuild while the
+// fingerprint is unchanged. A cancelled (parked refund stub) or finished
+// order protects nothing.
 struct OrderProtectedSet
 {
     std::unordered_set<uint32_t> items;
@@ -402,6 +404,7 @@ struct OrderProtectedSet
     uint32_t supplyItemId = 0; // supply item the set was computed for
     bool orderIsCraft = false; // craft flag the set was computed for
     bool valid = false; // the set matches the keys above
+    uint64_t fingerprint = 0; // every input the set was built from (keys, need and bring lists, sub-order items)
 };
 
 // Source kinds, as listed in TBM:ORDER_ITEM <sources>.

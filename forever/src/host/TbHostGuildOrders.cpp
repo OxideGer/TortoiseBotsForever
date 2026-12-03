@@ -67,6 +67,7 @@
 #include "runtime/GuildOrderGiveUpPolicy.h"
 #include "runtime/GuildOrderKeepPolicy.h"
 #include "runtime/GuildOrderNeedPolicy.h"
+#include "runtime/GuildOrderProtectedItems.h"
 #include "runtime/GuildOrderRelistPolicy.h"
 #include "runtime/GuildOrderSourcesPolicy.h"
 #include "runtime/GuildOrderStore.h"
@@ -189,6 +190,7 @@ struct StoreState
     std::unordered_map<uint32_t, std::vector<RelistLedgerEntry>> relists;
     std::unordered_set<uint32_t> workingBots;
     std::unordered_set<uint32_t> pendingAuctionGold;
+    std::unordered_map<uint32_t, OrderProtectedSet> protectedSets;
     std::unordered_map<uint32_t, OrderWorkClock> workClocks;
     std::unordered_map<uint32_t, tbhost::guild::OrderTickThrottleState> tickThrottle;
     // Farm-leg travel targets the navmesh could not reach, per bot and zone:
@@ -2373,6 +2375,9 @@ void LoadOrders()
             s.orders[record.botGuidLow] = std::move(record);
     } while (result->NextRow());
 
+    // The keep set's vendor rule is built once here, not on the first bot
+    // that asks under the store lock.
+    (void)ShopStockIndex();
     TC_LOG_INFO("tortoisebots", "[W9] loaded {} guild orders", uint32_t(s.orders.size()));
 }
 
@@ -4307,28 +4312,155 @@ void TickSubOrderPlacement(uint32_t nowMs)
     }
 }
 
+namespace
+{
+bool OrderRowCrafts(OrderRecord const& record)
+{
+    return record.type == OrderType::Craft || record.type == OrderType::Enchant;
+}
+
+// A live row reserves its stock. A cancelled enchant row still walking its
+// reagents to the guild bank is still live until the drain reports back.
+bool OrderRowOpen(OrderRecord const& record)
+{
+    bool const depositing = record.type == OrderType::Enchant && record.state == OrderState::Delivering;
+    return (!record.cancelled || depositing) && !IsFinished(record.state);
+}
+
+void CollectRowReservedItems(OrderRecord const& record, std::unordered_set<uint32_t>& out)
+{
+    out.clear();
+    if (!OrderRowOpen(record) || !record.itemId)
+        return;
+    CollectOrderProtectedItems(record.itemId, false, OrderRowCrafts(record), record.supplyItemId,
+        [](uint32_t parent) { return tbhost::prof::RecipeReagentsFor(parent); },
+        [](uint32_t reagent) { return IsUnlimitedShopItem(reagent); }, out);
+    for (NeedItem const& need : record.needItems)
+        out.insert(need.itemId);
+    for (uint32_t bring : record.bringItems)
+        out.insert(bring);
+    if (record.type == OrderType::Enchant)
+        for (uint32_t reagent : EnchantReagentsFor(record.itemId))
+            out.insert(reagent);
+}
+
+bool RowReservesItem(OrderRecord const& record, uint32_t itemId)
+{
+    if (!itemId || !record.itemId || !OrderRowOpen(record))
+        return false;
+    if (itemId == record.itemId || (record.supplyItemId && itemId == record.supplyItemId))
+        return true;
+    for (NeedItem const& need : record.needItems)
+        if (need.itemId == itemId)
+            return true;
+    for (uint32_t bring : record.bringItems)
+        if (bring == itemId)
+            return true;
+    if (OrderRowCrafts(record) &&
+        OrderTreeContains(record.itemId, record.supplyItemId, itemId,
+            [](uint32_t parent) { return tbhost::prof::RecipeReagentsFor(parent); },
+            [](uint32_t reagent) { return IsUnlimitedShopItem(reagent); }))
+        return true;
+    return record.type == OrderType::Enchant && IsEnchantReagent(record.itemId, itemId);
+}
+
+uint64_t FingerprintStep(uint64_t hash, uint64_t value)
+{
+    hash ^= value;
+    return hash * 1099511628211ull;
+}
+
+uint64_t RowProtectedFingerprint(OrderRecord const& record, std::vector<uint32_t> const& childItems)
+{
+    uint64_t hash = 1469598103934665603ull;
+    hash = FingerprintStep(hash, record.itemId);
+    hash = FingerprintStep(hash, record.supplyItemId);
+    hash = FingerprintStep(hash, static_cast<uint64_t>(record.type));
+    for (NeedItem const& need : record.needItems)
+    {
+        hash = FingerprintStep(hash, need.itemId);
+        hash = FingerprintStep(hash, need.count);
+    }
+    for (uint32_t bring : record.bringItems)
+        hash = FingerprintStep(hash, bring);
+    for (uint32_t child : childItems)
+        hash = FingerprintStep(hash, child);
+    return hash;
+}
+
+// Builds the row's keep set under the store lock. The tree comes from the
+// global recipe cache, so the same answer is available on any thread without
+// a bot's spell map; the fingerprint covers every input, so a new need item
+// or sub-order row recomputes the set.
+void EnsureProtectedSetLocked(StoreState& s, uint32_t botGuidLow, OrderRecord const& record)
+{
+    std::vector<uint32_t> childItems;
+    for (auto const& [guid, row] : s.orders)
+        if (guid != botGuidLow && row.parentBotGuidLow == botGuidLow && !row.cancelled && row.itemId)
+            childItems.push_back(row.itemId);
+    uint64_t const fingerprint = RowProtectedFingerprint(record, childItems);
+    OrderProtectedSet& kept = s.protectedSets[botGuidLow];
+    if (kept.valid && kept.fingerprint == fingerprint)
+        return;
+    CollectRowReservedItems(record, kept.items);
+    for (uint32_t childItem : childItems)
+        kept.items.insert(childItem);
+    kept.orderItemId = record.itemId;
+    kept.supplyItemId = record.supplyItemId;
+    kept.orderIsCraft = OrderRowCrafts(record);
+    kept.fingerprint = fingerprint;
+    kept.valid = true;
+}
+} // namespace
+
 bool IsItemNeededByGuildOrder(uint64_t guildId, uint32_t itemId)
 {
     if (!guildId || !itemId)
         return false;
     auto const orders = ListOrdersForGuild(uint32_t(guildId));
     for (auto const& o : orders)
-    {
-        if (o.cancelled || o.state == OrderState::Done || o.state == OrderState::Mailed)
-            continue;
-        if (o.itemId == itemId)
+        if (RowReservesItem(o, itemId))
             return true;
-        if (o.type == OrderType::Craft && tbhost::prof::IsReagentForItem(o.itemId, itemId))
-            return true;
-        if (o.type == OrderType::Enchant && IsEnchantReagent(o.itemId, itemId))
-            return true;
-        for (auto const& ni : o.needItems)
-        {
-            if (ni.itemId == itemId)
-                return true;
-        }
-    }
     return false;
+}
+
+// One row's keep set, built on demand under the store lock from the global
+// recipe cache: no bot spell map, so the answer is right on the first call
+// and on any thread. A cancelled (parked refund stub) or finished row
+// reserves nothing, and a guild mismatch reserves nothing either.
+bool ProtectedItemForBot(Player const* bot, uint32_t itemId)
+{
+    if (!bot || !itemId || !bot->GetGuildId())
+        return false;
+    uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+    {
+        s.protectedSets.erase(botGuidLow);
+        return false;
+    }
+    OrderRecord const& record = it->second;
+    if (!OrderRowOpen(record) || record.guildId != bot->GetGuildId())
+    {
+        s.protectedSets.erase(botGuidLow);
+        return false;
+    }
+    if (itemId == record.itemId || (record.supplyItemId && itemId == record.supplyItemId))
+        return true;
+    EnsureProtectedSetLocked(s, botGuidLow, record);
+    return s.protectedSets[botGuidLow].items.count(itemId) != 0;
+}
+
+bool IsItemReservedForOrder(Player const* bot, uint32_t itemId)
+{
+    if (!bot || !itemId)
+        return false;
+    if (ProtectedItemForBot(bot, itemId))
+        return true;
+    return TortoiseBots::GuildOrders::DisenchantRowsHoldItem(
+        DisenchantQueued(bot->GetGUID().GetCounter()), itemId);
 }
 
 namespace

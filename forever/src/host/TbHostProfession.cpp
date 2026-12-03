@@ -1426,13 +1426,16 @@ bool IsReagentForBotProfessions(Player const* bot, uint32_t itemId)
     return false;
 }
 
-bool IsReagentForItem(uint32_t craftedItemId, uint32_t reagentItemId)
+std::vector<uint32_t> RecipeReagentsFor(uint32_t craftedItemId)
 {
-    if (!craftedItemId || !reagentItemId)
-        return false;
+    std::vector<uint32_t> reagents;
+    if (!craftedItemId)
+        return reagents;
     CraftReagentCache const& cache = GetCraftReagentCache();
     auto it = cache.byCreatedItem.find(craftedItemId);
-    return it != cache.byCreatedItem.end() && it->second.count(reagentItemId) > 0;
+    if (it != cache.byCreatedItem.end())
+        reagents.assign(it->second.begin(), it->second.end());
+    return reagents;
 }
 
 } // namespace prof
