@@ -18,11 +18,19 @@ func (s *Service) foreverBotFilter(alias string) (string, []interface{}) {
 }
 
 // botKindCase names a character's database-side kind: a claimed pool bot, a
-// pool bot, or a player character. The live roster overrides it with what the
-// module reports while the character is online.
+// pool bot, a bot of the core's own bot system, or a player character. The
+// live roster overrides it with what the module reports while it is online.
 const botKindCase = `CASE WHEN cl.bot_guid IS NOT NULL THEN 'claimed'
 	WHEN p.account_id IS NOT NULL THEN 'pool'
+	WHEN cb.id IS NOT NULL THEN 'corebot'
 	ELSE 'own' END`
+
+// coreBotJoin finds characters on the core's own bot accounts (Battle.net
+// logins on the PLAYERBOT-V2.LOCAL domain): bots, but not ours.
+func (s *Service) coreBotJoin() string {
+	return fmt.Sprintf(`LEFT JOIN %[1]s.account ca ON ca.id = c.account
+		LEFT JOIN %[1]s.battlenet_accounts cb ON cb.id = ca.battlenet_account AND cb.email LIKE '%%@PLAYERBOT-V2.LOCAL'`, s.cfg.LogonDB)
+}
 
 func (s *Service) listBotsForever(query string) ([]BotSummary, error) {
 	sqlQuery := `
@@ -31,6 +39,7 @@ func (s *Service) listBotsForever(query string) ([]BotSummary, error) {
 		FROM characters c
 		LEFT JOIN tb_pool_account p ON p.account_id = c.account
 		LEFT JOIN tortoise_bots_claimed cl ON cl.bot_guid = c.guid
+		` + s.coreBotJoin() + `
 		WHERE c.deleteDate IS NULL`
 	var args []interface{}
 	if query != "" {
@@ -181,6 +190,7 @@ func (s *Service) GetBotProfile(guid uint32) (*BotProfile, error) {
 		FROM characters c
 		LEFT JOIN tb_pool_account p ON p.account_id = c.account
 		LEFT JOIN tortoise_bots_claimed cl ON cl.bot_guid = c.guid
+		` + s.coreBotJoin() + `
 		WHERE c.guid = ? AND c.deleteDate IS NULL
 	`
 	err := s.db.QueryRow(summaryQuery, guid).Scan(
