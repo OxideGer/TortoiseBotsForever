@@ -85,6 +85,7 @@ void ResetWorkState(OrderRecord& record)
     record.zoneIndex = 0;
     record.farmItemId = 0;
     record.deathsInZone = 0;
+    record.farmZoneGathered = false;
     record.searchFailsInZone = 0;
     record.searchZoneMoves = 0;
     record.bankEmptyItemId = 0;

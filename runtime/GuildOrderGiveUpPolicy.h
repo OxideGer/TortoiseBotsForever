@@ -40,9 +40,20 @@ enum class ZoneMoveTrigger : uint8_t
     Deaths,     // three deaths in this zone: the zone is too dangerous
 };
 
-inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t deathsInZone)
+// A zone the order already gathered the item in is workable, so deaths there
+// are the cost of the zone, not a verdict on it: only a real dry spell (the
+// worked hour without a new item) moves the bot. The caller also passes the
+// stock it still carries, because the flag itself lives in memory and a
+// restart must not turn a gathered zone back into an unknown one.
+inline bool FarmZoneHasProgress(bool gatheredInZone, uint32_t heldOfItem)
 {
-    if (deathsInZone >= kZoneMoveDeaths)
+    return gatheredInZone || heldOfItem > 0;
+}
+
+inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t deathsInZone,
+    bool zoneGathered = false)
+{
+    if (!zoneGathered && deathsInZone >= kZoneMoveDeaths)
         return ZoneMoveTrigger::Deaths;
     if (workedSinceNewItemSec >= kZoneMoveWorkedSeconds)
         return ZoneMoveTrigger::NoProgress;
@@ -139,10 +150,12 @@ inline bool LocalGatherBlocked(uint32_t gatherMisses, uint32_t lastMissMs, uint3
 }
 
 // Whether the failed-search count moves the zone. Counts only consecutive
-// failures in one zone: a landed search resets it.
-inline bool SearchFailsMoveZone(uint32_t searchFailsInZone)
+// failures in one zone: a landed search resets it. A zone that already
+// yielded the item keeps the bot through a few empty spots; only the worked
+// hour without a new item re-plans it.
+inline bool SearchFailsMoveZone(uint32_t searchFailsInZone, bool zoneGathered = false)
 {
-    return searchFailsInZone >= kSearchFailZoneMove;
+    return !zoneGathered && searchFailsInZone >= kSearchFailZoneMove;
 }
 
 // Auction-house visits that never reach an auctioneer. The search layer
@@ -243,6 +256,16 @@ inline bool DeliveryLostItsStock(OrderState state, OrderReason reason, uint32_t 
 inline uint32_t ReportedHave(uint32_t delivered, uint32_t reportedHave)
 {
     return delivered > reportedHave ? delivered : reportedHave;
+}
+
+// The have figure a pass writes after a gain or a hand-off: what reached the
+// guild plus the leftover the bot still carries, capped at the amount the
+// order asked for. A leftover stack above the quota is stock for a later
+// round, not progress on this one (a finished row must never read 4/3).
+inline uint32_t ReportedHaveOnGain(uint32_t delivered, uint32_t inBags, uint32_t amount)
+{
+    uint32_t const have = delivered + inBags;
+    return amount > 0 && have > amount ? amount : have;
 }
 
 // What the bot carries and has not delivered yet: the live bag and mailbox

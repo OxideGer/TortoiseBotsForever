@@ -4907,6 +4907,7 @@ void RearmKeepRound(OrderRecord& record, uint32_t amount, uint32_t nowMs)
     record.farmItemId = 0;
     record.farmRest = false;
     record.deathsInZone = 0;
+    record.farmZoneGathered = false;
     record.searchFailsInZone = 0;
     record.searchZoneMoves = 0;
     record.committedAuctionZoneId = 0;
@@ -5309,7 +5310,7 @@ void TickBotOrder(Player* bot)
             if (moved > 0)
             {
                 rec.delivered += moved;
-                rec.reportedHave = rec.delivered + inBagsAfter;
+                rec.reportedHave = ReportedHaveOnGain(rec.delivered, inBagsAfter, rec.amount);
                 bool const mailed = reason == "mailed" || reason == "mailed-bank-denied";
                 if (rec.delivered >= rec.amount)
                 {
@@ -5420,7 +5421,14 @@ void TickBotOrder(Player* bot)
             uint32_t const haveAfter = rec.delivered + inBagsAfter;
             if (ok)
             {
-                rec.reportedHave = haveAfter;
+                // The zone proved it has the item: its death and empty-search
+                // budgets start over, and neither moves the bot off it.
+                if (farmOrder)
+                {
+                    rec.farmZoneGathered = true;
+                    rec.deathsInZone = 0;
+                }
+                rec.reportedHave = ReportedHaveOnGain(rec.delivered, inBagsAfter, rec.amount);
                 rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
                     inBagsAfter, MailItemCount(bot, rec.itemId), rec.reportedCarry);
                 GiveOrder(rec);
@@ -5674,7 +5682,7 @@ GuildBankVisit RunGuildBankVisit(Player* bot)
                 if (moved > 0)
                 {
                     rec.delivered += moved;
-                    rec.reportedHave = rec.delivered + inBagsAfter;
+                    rec.reportedHave = ReportedHaveOnGain(rec.delivered, inBagsAfter, rec.amount);
                     if (rec.delivered >= rec.amount)
                     {
                         rec.state = (reason == "mailed") ? OrderState::Mailed : OrderState::Done;
@@ -5760,6 +5768,7 @@ void FarmStoreSetZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint
     // The clocks belong to the zone that just ended: a fresh zone starts
     // with its own death and no-progress budgets.
     record.deathsInZone = 0;
+    record.farmZoneGathered = false;
     record.workedSinceNewItemSec = 0;
     PersistFarmRowLocked(s, record);
 }
@@ -5776,14 +5785,19 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     OrderRecord& record = it->second;
     if (record.state != OrderState::Working || record.farmZoneId != zoneId)
         return;
+    uint32_t const farmedItemId = record.farmItemId ? record.farmItemId : record.itemId;
+    Player* bot = FindOnlineBot(botGuidLow);
+    bool const gathered = FarmZoneHasProgress(record.farmZoneGathered,
+        (bot && farmedItemId) ? BagItemCount(bot, farmedItemId) : 0);
     ++record.searchFailsInZone;
-    if (SearchFailsMoveZone(record.searchFailsInZone))
+    if (SearchFailsMoveZone(record.searchFailsInZone, gathered))
     {
         ++record.zoneIndex;
         ++record.searchZoneMoves;
         record.farmZoneId = 0;
         record.farmChance = 0;
         record.searchFailsInZone = 0;
+        record.farmZoneGathered = false;
     }
     PersistFarmRowLocked(s, record);
 }
@@ -5808,6 +5822,7 @@ void FarmStoreNoteZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId)
     record.farmZoneId = 0;
     record.farmChance = 0;
     record.searchFailsInZone = 0;
+    record.farmZoneGathered = false;
     PersistFarmRowLocked(s, record);
 }
 
