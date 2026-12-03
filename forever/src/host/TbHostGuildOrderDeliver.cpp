@@ -342,6 +342,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         // to a working delivery than restarting this one forever.
         if (target->IsActive())
             break;
+        // The engine still holds this destination: let go of it before it is
+        // freed, or the next read of the travel target uses freed memory.
+        DropTarget(bot, trip);
         trip.destination.reset();
         ++trip.index;
     }

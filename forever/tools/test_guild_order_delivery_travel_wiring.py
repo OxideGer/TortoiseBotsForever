@@ -114,6 +114,16 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("rec.supplyStep = SupplyStep::Farm;", orders)
 
 
+    def test_destination_dropped_before_it_is_freed(self):
+        # The travel target keeps a raw pointer to the leg's destination; every
+        # reset must drop the target first (worldserver crash otherwise).
+        import re
+        for path in (DELIVER, DELIVER.replace("Deliver.cpp", "Farm.cpp")):
+            text = read(path)
+            for m in re.finditer(r"trip\.destination\.reset\(\);", text):
+                before = text[max(0, m.start() - 400):m.start()]
+                self.assertIn("DropTarget(bot, trip);", before, path)
+
 if __name__ == "__main__":
     MUTATE = "--mutate" in sys.argv
     unittest.main(argv=[sys.argv[0]], verbosity=2)
