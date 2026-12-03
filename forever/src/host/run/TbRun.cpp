@@ -1453,7 +1453,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
                 Issue(rec, "revive party", nowMs);
                 BaselineOrders(rec);
             }
-            DungeonRun::Resume(run);
+            DungeonRun::Resume(run, false); // the retry keeps the step's death rounds
             Note(rec, nowMs, "self-recover", at, verdict.why);
         }
         else if (!verdict.why.empty())

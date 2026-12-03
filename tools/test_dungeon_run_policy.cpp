@@ -4635,12 +4635,8 @@ static void TestMemberDeathLoopPauses()
         Facts f = Party(0);
         MemberDies(r, f, "Mage");
         MemberDies(r, f, "Mage");
-        MemberDies(r, f, "Healer"); // another member's death is its own count
         CHECK(r.state == State::Running);
-        f.deadNames = {"Mage"};
-        f.dead = 1;
-        f.alive = 4;
-        Tick(r, f);
+        MemberDies(r, f, "Mage");
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("a death loop: Mage died 3 times at this step") == 0);
         // A resume starts the count over: the same bot still dead is no new death, one more is the first.
@@ -4681,6 +4677,113 @@ static void TestMemberDeathLoopPauses()
             Tick(r, f);
         }
         CHECK(r.note.find("a death loop") == std::string::npos);
+    }
+}
+
+// The pack a party cannot clear kills a different member each pull (Armory step 24, Cathedral steps 18-19): three
+// death rounds at one step are a back-off, even when no member dies twice and the party never reaches the wipe
+// level. Deaths of one pull are one round; wipes keep their own bounds; the automatic self-recover's retry keeps
+// the count; a player's resume starts it over; another step starts it over.
+static void TestDeathRoundBackOff()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    {
+        // A different member each pull: the third round is the back-off. Before the back-off existed this run kept
+        // running and re-pulled the same step.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("a back-off: 3 death rounds at this step") == 0);
+        CHECK(r.note.find(".bot run skip") != std::string::npos);
+    }
+    {
+        // Two members dying in one pull are one round: the party has not stood up from it until everyone is alive.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.deadNames = {"Mage", "Healer"};
+        f.dead = 2;
+        f.alive = 3;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        Tick(r, f);
+        CHECK(r.stepDeathRounds == 1);
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        MemberDies(r, f, "Paladin");
+        CHECK(r.state == State::Paused && r.stepDeathRounds == 3);
+    }
+    {
+        // The pause waits for the fight to end, as the member death-loop pause does.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        f.anyInCombat = true;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 3);
+        f.anyInCombat = false;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.note.find("a back-off") == 0);
+    }
+    {
+        // Wipes are the wipe rules' business: they do not open a round.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 2; ++i)
+        {
+            f.deadNames = {"Tanky", "Mage", "Healer"};
+            f.dead = 3;
+            f.alive = 2;
+            Tick(r, f);
+            f.deadNames.clear();
+            f.dead = 0;
+            f.alive = 5;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.stepDeathRounds == 0);
+    }
+    {
+        // Another step starts the count over.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        r.step = 1;
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Running && r.stepDeathRounds == 1);
+    }
+    {
+        // The run's own self-recover retries the same step: its resume keeps the rounds. A player's resume starts
+        // them over.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        Pause(r, "test pause");
+        CHECK(Resume(r, false));
+        CHECK(r.stepDeathRounds == 2);
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Paused && r.note.find("a back-off") == 0);
+
+        Run p = Start(&plan);
+        Facts g = Party(0);
+        MemberDies(p, g, "Mage");
+        MemberDies(p, g, "Healer");
+        Pause(p, "test pause");
+        CHECK(Resume(p));
+        CHECK(p.stepDeathRounds == 0);
+        MemberDies(p, g, "Rogue");
+        CHECK(p.state == State::Running && p.stepDeathRounds == 1);
     }
 }
 
@@ -39202,6 +39305,7 @@ int main()
     TestHopNeverPullsAnEventUnit();
     TestWipeAndLeadDeathPause();
     TestMemberDeathLoopPauses();
+    TestDeathRoundBackOff();
     TestMemberDeathLoopEdges();
     TestDeadLeadPausesOnTheRegroupsRevive();
     TestFewDeadReviveBeforePull();

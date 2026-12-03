@@ -103,6 +103,7 @@ constexpr std::uint32_t kPlayerGatherWaitMs = 60000; // a regroup waits this lon
 constexpr std::uint32_t kPlayerHoldCapMs = 300000;   // a step held (or a regroup waiting) for a player this long pauses
 constexpr std::uint32_t kAutoRegroupsPerStep = 2; // regroups the run does by itself per step, then it pauses
 constexpr std::uint32_t kMemberDeathsPerStep = 3; // one member dead this often at one step: a death loop, the run pauses
+constexpr std::uint32_t kDeathRoundsPerStep = 3;  // death rounds (a death the party stood up from) at one step: the run backs off
 constexpr std::uint32_t kGatherTries = 2;         // a gather refused this often: the run goes on without it
 constexpr std::uint32_t kHeldSummonTries = 3;     // a held bot's summon refused this often: it stays held, the party walks back without it
 // A held bot's accepted summon that never brings it to the lead bot answers nothing: PlayerConvenience drops it
@@ -2720,6 +2721,11 @@ struct Run
     std::unordered_map<std::string, std::uint32_t> stepDeaths;
     std::size_t stepDeathsStep = static_cast<std::size_t>(-1);
     std::unordered_set<std::string> deadLastTick;
+    // Death rounds at one step (MemberDeathLoopTick): a death the party stood up from again, whatever member it was.
+    // kDeathRoundsPerStep of them are a back-off: the run pauses instead of sending the same pull once more.
+    std::uint32_t stepDeathRounds = 0;
+    std::size_t stepDeathRoundsStep = static_cast<std::size_t>(-1);
+    bool deathRoundOpen = false;     // a round started and the party has not stood up from it yet
     // A member revived away from the party walks the plan's own cleared points back (AiPlayerbot.DungeonRunReviveRouteReturn):
     // name -> where it is on that route. Started from Run::waitFor (the member was seen dead and is alive again, farther than
     // kGatherYd from the lead bot, on the plan's map); it drives the tick with one `walk` per point, never a `follow`.
@@ -4271,7 +4277,15 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // lead bot down or the party at the wipe level is not counted, and the pause waits for a tick with the lead bot
 // alive. A member out of the world (Facts::absentNames: teleporting, loading) is not dead: never counted, never
 // named. The pause waits for the fight to end, as the near-wipe stop does. The counts start over at another step
-// and on a resume. True: the run paused.
+// and on a resume.
+//
+// A pack the party cannot clear usually kills a different member each pull (Armory step 24, Cathedral steps 18-19:
+// 3+ death rounds with the party never at the wipe level), which the per-member count never sees. A death round is
+// one death the party stood up from again; kDeathRoundsPerStep of them at one step pause the run with a back-off,
+// so it stops re-pulling the same pack. The round stays open until the party is all alive (or a bot is only
+// teleporting), so the deaths of one pull are one round; wipes keep their own bounds and do not open one. The
+// automatic self-recover's resume keeps the count (it is the run's own retry, not a fresh one); a player's resume
+// starts it over. True: the run paused.
 inline bool MemberDeathLoopTick(Run& r, const Facts& f)
 {
     if (r.stepDeathsStep != r.step)
@@ -4279,13 +4293,34 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
         r.stepDeaths.clear();
         r.stepDeathsStep = r.step;
     }
+    if (r.stepDeathRoundsStep != r.step)
+    {
+        r.stepDeathRounds = 0;
+        r.stepDeathRoundsStep = r.step;
+        r.deathRoundOpen = false;
+    }
     std::unordered_set<std::string> const absent(f.absentNames.begin(), f.absentNames.end());
     bool const wipe = !f.leadAlive || WipeLevel(f, PartyDead(f)) || (f.total > 0 && f.alive == 0);
-    if (!wipe)
-        for (const std::string& name : f.deadNames)
-            if (!absent.count(name) && !r.deadLastTick.count(name))
-                ++r.stepDeaths[name];
+    bool realDead = false, newRealDead = false;
+    for (const std::string& name : f.deadNames)
+    {
+        if (absent.count(name))
+            continue;
+        realDead = true;
+        if (r.deadLastTick.count(name))
+            continue;
+        newRealDead = true;
+        if (!wipe)
+            ++r.stepDeaths[name];
+    }
     r.deadLastTick = std::unordered_set<std::string>(f.deadNames.begin(), f.deadNames.end());
+    if (!realDead)
+        r.deathRoundOpen = false;
+    else if (!wipe && newRealDead && !r.deathRoundOpen)
+    {
+        r.deathRoundOpen = true;
+        ++r.stepDeathRounds;
+    }
     if (!f.leadAlive)
         return false;
     if (f.anyInCombat && !(f.staleCombat && r.staleMs > kStaleCombatGraceMs))
@@ -4300,6 +4335,13 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
         Pause(r, "a death loop: " + name + " died " + std::to_string(it->second) + " times at this step (revived away "
             "from the party, it dies again on its way back): bring it to the party (or set "
             "AiPlayerbot.RunTeleportReturnYd), then .bot run resume");
+        return true;
+    }
+    if (r.stepDeathRounds >= kDeathRoundsPerStep)
+    {
+        Pause(r, "a back-off: " + std::to_string(r.stepDeathRounds) + " death rounds at this step (the party is not "
+            "clearing it): rest to full, use crowd control or another pull spot, .bot run skip leaves the step out, "
+            "or .bot run stop ends the run (.bot run resume tries it again)");
         return true;
     }
     return false;
@@ -6594,7 +6636,7 @@ inline bool PullMayBeDeferred(const Run& r)
     return true;
 }
 
-inline bool Resume(Run& r)
+inline bool Resume(Run& r, bool freshDeathRounds = true)
 {
     if (r.state != State::Paused || !Current(r))
         return false;
@@ -6608,7 +6650,13 @@ inline bool Resume(Run& r)
     r.fighting = false;
     r.autoRegroups = 0;
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
-    r.stepDeaths.clear(); // ... and a fresh death-loop count (MemberDeathLoopTick)
+    r.stepDeaths.clear(); // ... and a fresh per-member death-loop count (MemberDeathLoopTick)
+    // The run's own self-recover is a retry of the same step, not a player's fresh attempt: its death rounds stay.
+    if (freshDeathRounds)
+    {
+        r.stepDeathRounds = 0;
+        r.deathRoundOpen = false;
+    }
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
     r.otherPartRescues = 0; // a resume gives the lead bot in another part fresh rescue teleports
