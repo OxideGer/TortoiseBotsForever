@@ -37,7 +37,7 @@ enum class Verb : uint8_t
     Stay,           // stay          (not emitted by the policy: the run's stop and the glue use it)
     Follow,         // follow        (same)
     Hold,           // hold          (+passive in combat and non-combat)
-    Summon,         // summon <bot>: refused by decision D3
+    Summon,         // summon <bot>: the run walks it to the lead bot (no teleport, D3); a commander's is refused
     Cc,             // cc <mark> <handle> [<bot>|<family>] [family] (G8: h8::ApplyCcOrder; no bot: M4's pick)
     CcClear,        // cc clear [<bot> [<mark> <handle>]]           (G8: h8::ClearCcOrder; no bot: every bound bot)
     Open,           // S9 (O9): open <object> <bot>: a door, a lever, a chest (TbRunTasks)

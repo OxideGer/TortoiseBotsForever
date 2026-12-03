@@ -7070,12 +7070,12 @@ static void TestStillBotInsideSummonRangeIsSummoned()
     CHECK(r.note.find("Stoutster") != std::string::npos && r.note.find("has not moved") != std::string::npos);
 }
 
-// ... and a busy bot is not stuck: one in a fight, or with something on it
+// ... and a busy bot is not summoned: one in a fight, or with something on it
 // (units attacking it), is left alone, exactly as in a regroup
-// (SummonStuckInRegroup) and as the revived bot's summon does -- `cmd summon`
-// refuses a bot in combat, so the order would only be refused. The gather's
-// ceiling then pauses as before.
-static void TestStuckBotInCombatIsNotSummoned()
+// (SummonStuckInRegroup) and as the revived bot's summon does -- a summon of a
+// bot in combat would only be refused. The gather's ceiling waits for it to
+// come out of the fight (StragglerFightWait), then the pull goes out.
+static void TestStuckBotInCombatIsWaitedFor()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100, {1})};
@@ -7086,16 +7086,32 @@ static void TestStuckBotInCombatIsNotSummoned()
     f.members[1].inCombat = true;
     f.units = {Unit(7, 1, 50)};
     CHECK(Tick(r, f) == "move 0.0 0.0 0.0"); // the gather
-    std::string order;
-    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
     {
-        order = Tick(r, f);
-        CHECK(order.find("summon") == std::string::npos);
+        CHECK(Tick(r, f).find("summon") == std::string::npos);
+        CHECK(r.state == State::Running);
     }
-    CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
+    CHECK(r.note.find("Stoutster") != std::string::npos && r.note.find("in a fight") != std::string::npos);
+    // Its fight ends and it closes in: the pull goes out.
+    f.members[1].inCombat = false;
+    f.members[1].yd = 10;
+    f.members[1].x = 10;
+    f.maxMemberYd = 10;
+    CHECK(Tick(r, f) == "pullback 7");
+    // A fight that never ends: the wait is bounded, then the run pauses.
+    Run p = Start(&plan);
+    Facts g = Party(0);
+    g.maxMemberYd = 34.9f;
+    g.members = {Mem("Tanky", 0), Mem("Stoutster", 34.9f)};
+    g.members[1].inCombat = true;
+    g.units = {Unit(7, 1, 50)};
+    CHECK(Tick(p, g) == "move 0.0 0.0 0.0");
+    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 6 && p.state == State::Running; ++i)
+        CHECK(Tick(p, g).find("summon") == std::string::npos);
+    CHECK(p.state == State::Paused && p.note.find("did not gather") != std::string::npos);
 }
 
-static void TestStuckBotWithAttackersIsNotSummoned()
+static void TestStuckBotWithAttackersIsWaitedFor()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100, {1})};
@@ -7106,13 +7122,40 @@ static void TestStuckBotWithAttackersIsNotSummoned()
     f.members[1].attackers = 1; // a mob on it: it runs, it does not stand (RunBack)
     f.units = {Unit(7, 1, 50)};
     CHECK(Tick(r, f) == "move 0.0 0.0 0.0"); // the gather
-    std::string order;
-    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
     {
-        order = Tick(r, f);
-        CHECK(order.find("summon") == std::string::npos);
+        CHECK(Tick(r, f).find("summon") == std::string::npos);
+        CHECK(r.state == State::Running);
     }
+    CHECK(r.note.find("in a fight") != std::string::npos);
+    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 6 && r.state == State::Running; ++i)
+        Tick(r, f);
     CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
+}
+
+// A party that already stands together must not pause the run at the gather's ceiling: the gather can be held
+// by another cause (here a lead bot that stands 20 yd off the way back to its anchor). The ceiling waits for that
+// cause inside the coming budget; only a lead bot that never gets back pauses it, and the note says so.
+static void TestGatheredPartyDoesNotPauseOverTheAnchor()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {1})};
+    Run r = Start(&plan);
+    r.anchorKnown = true;
+    r.anchorX = 0; r.anchorY = 0; r.anchorZ = 20;
+    Facts f = Party(0);
+    f.leadZ = 0;
+    f.maxMemberYd = 5;
+    f.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+    f.units = {Unit(7, 1, 50)};
+    CHECK(Tick(r, f) == "move 0.0 0.0 20.0"); // the gather walks the lead bot back to the anchor
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.note.find("every bot stands within 5.0 yd") != std::string::npos &&
+        r.note.find("way back") != std::string::npos);
+    // The lead bot back on the anchor: the pull goes out.
+    f.leadZ = 20;
+    CHECK(Tick(r, f) == "pullback 7");
 }
 
 // Live r4-19z21 slot 2 step 102 (13:57:42): the gather paused "the party did not
@@ -7289,10 +7332,10 @@ static void TestComingStragglerIsSummonedAfterTheComingLimit()
     CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
 }
 
-// A bot that is not walking in is not waited for even if it is nearer than at
-// the last look: one that stands still in a fight (busy, `cmd summon` refuses
-// it) pauses the run as before.
-static void TestStillBotInAFightIsNotWaitedFor()
+// A bot that is not walking in is not waited for as coming even if it is nearer than at
+// the last look: one that stands still in a fight (busy, a summon of it would be refused)
+// is still waited for while the fight lasts (StragglerFightWait), then the run pauses.
+static void TestStillBotInAFightIsWaitedFor()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100, {1})};
@@ -7306,22 +7349,28 @@ static void TestStillBotInAFightIsNotWaitedFor()
     f.members[1] = Mem("Stoutster", 38); // nearer by 7 yd, then it stops
     f.members[1].inCombat = true;
     f.maxMemberYd = 38;
-    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
+    {
         CHECK(Tick(r, f).find("summon") == std::string::npos);
+        CHECK(r.state == State::Running);
+    }
+    CHECK(r.note.find("in a fight") != std::string::npos);
+    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 6 && r.state == State::Running; ++i)
+        Tick(r, f);
     CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
 }
 
 // A bot far from the lead bot (past kSummonYd, or on another floor) that is in
 // a fight, or has attackers on it, is never summoned by a gather's ceiling:
 // the summon would drag the encounter to the lead bot or leave the bot alone
-// in it, and `cmd summon` refuses a bot in combat. Walking or standing, it is
-// not waited for as stuck either: the run pauses as before.
+// in it, and a summon of a bot in combat would only be refused. The ceiling
+// waits for the fight to end, inside the coming budget, then pauses.
 static void TestFarBusyBotIsNeverSummonedAtTheCeiling()
 {
     for (int variant = 0; variant < 4; ++variant)
     {
         bool const inCombat = variant % 2 == 1; // attackers only, or in combat
-        bool const otherFloor = variant >= 2;   // 60 yd out, or 10 yd away but 12 yd up
+        bool const otherFloor = variant >= 2;   // 60 yd out, or 25 yd away but 12 yd up
         DungeonPlan plan;
         plan.steps = {PullStep(100, {1})};
         Run r = Start(&plan);
@@ -7331,11 +7380,21 @@ static void TestFarBusyBotIsNeverSummonedAtTheCeiling()
         f.members = {Mem("Tanky", 0), Mem("Busy", yd, otherFloor ? 12.0f : 0.0f)};
         f.units = {Unit(7, 1, 50)};
         CHECK(Tick(r, f) == "move 0.0 0.0 0.0");
-        for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+        std::uint32_t i = 0;
+        for (; i < kGatherCapMs / kTickMs + 2; ++i)
         {
             f.members[1] = Mem("Busy", yd, otherFloor ? 12.0f : 0.0f);
             if (i % 2 == 0)
                 f.members[1].x += 3.0f; // some ticks walking, then standing still for 6 s
+            f.members[1].inCombat = inCombat;
+            f.members[1].attackers = inCombat ? 0 : 2;
+            CHECK(Tick(r, f).find("summon") == std::string::npos);
+            CHECK(r.state == State::Running);
+        }
+        CHECK(r.note.find("in a fight") != std::string::npos);
+        for (; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 8 && r.state == State::Running; ++i)
+        {
+            f.members[1] = Mem("Busy", yd, otherFloor ? 12.0f : 0.0f);
             f.members[1].inCombat = inCombat;
             f.members[1].attackers = inCombat ? 0 : 2;
             CHECK(Tick(r, f).find("summon") == std::string::npos);
@@ -24083,11 +24142,16 @@ static void TestGatherWaitsForABotHeldByUnattackable()
         gc.note.find("held in combat") != std::string::npos);
     Facts gh = f;
     MemberFact hunter = Mem("Helmina", 36);
-    hunter.inCombat = true;
+    hunter.inCombat = true; // far, in a fight and not held: waited for, inside the same budget
     gh.members.push_back(hunter);
     Run gp = Start(&plan);
     CombatDropTick(gp, gh, kTickMs);
     GatherCeiling(gp, gh, gorder, "the party did not gather within 30 s");
+    CHECK(gp.state == State::Running && gorder.empty() && gp.note.find("Helmina") != std::string::npos &&
+        gp.note.find("in a fight") != std::string::npos);
+    // Both budgets out: the pause stands.
+    for (int i = 0; i < 12 && gp.state == State::Running; ++i)
+        GatherCeiling(gp, gh, gorder, "the party did not gather within 30 s");
     CHECK(gp.state == State::Paused && gp.note == "the party did not gather within 30 s");
     // Through the regroup: its gather ceiling past, the run does not pause while the held priest's budget lasts.
     Run q = Start(&plan);
@@ -24106,7 +24170,9 @@ static void TestGatherWaitsForABotHeldByUnattackable()
     n.regroupMs = kGatherCapMs + 1000;
     n.straggle["Helmina"].rung = 2; // the straggler ladder walked and summoned her already
     n.straggle["Helmina"].rungMs = kStragglerSettleMs;
-    Tick(n, g);
+    // Her fight still on: the regroup waits inside the coming budget, then pauses.
+    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 10 && n.state == State::Running; ++i)
+        Tick(n, g);
     CHECK(n.state == State::Paused && n.note.find("regroup: the party did not gather within") != std::string::npos);
 }
 
@@ -39250,13 +39316,14 @@ int main()
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();
-    TestStuckBotInCombatIsNotSummoned();
-    TestStuckBotWithAttackersIsNotSummoned();
+    TestStuckBotInCombatIsWaitedFor();
+    TestStuckBotWithAttackersIsWaitedFor();
+    TestGatheredPartyDoesNotPauseOverTheAnchor();
     TestMovingBotThatDoesNotGainIsSummoned();
     TestComingStragglerIsWaitedFor();
     TestComingStragglerIsWaitedForAtDirectGathers();
     TestComingStragglerIsSummonedAfterTheComingLimit();
-    TestStillBotInAFightIsNotWaitedFor();
+    TestStillBotInAFightIsWaitedFor();
     TestFarBusyBotIsNeverSummonedAtTheCeiling();
     TestRegroupSummonsAStuckFarBotEarly();
     TestStuckSummonCountsFromTheGather();

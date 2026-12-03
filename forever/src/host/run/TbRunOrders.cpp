@@ -1055,14 +1055,28 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
     std::string code, message;
     if (!od::ParseOrder(order, p, code, message))
         return Refuse(code, message);
-    if (p.verb == od::Verb::Summon)
-        return Refuse("unsupported", "summon is not carried out on this core (decision D3): no bot is teleported to the lead bot; the party walks to it.");
     if (p.verb == od::Verb::Rescue && !ctx.fromRun)
         return Refuse("unsupported", "rescue is the run leader's own order: a commander's `.tb cmd` does not teleport a party.");
     ResolvedParty party;
     OrderAnswer refusal;
     if (!ReadParty(ctx, party, refusal))
         return refusal;
+    if (p.verb == od::Verb::Summon)
+    {
+        // The run's own straggler order (a gather's ceiling, a revived member, a bot left behind the lead bot): on
+        // this core it is the walk to the lead bot, never a teleport of the bot (decision D3). The walk holds at
+        // the lead's spot, the same arrival a summon would give.
+        if (!ctx.fromRun)
+            return Refuse("unsupported", "summon is not carried out for a player's `.tb cmd` (decision D3): no bot is teleported to the lead bot; the party walks to it.");
+        if (!party.lead || !Usable(party.lead))
+            return Refuse("lead-unavailable", "The lead bot is not in the world.");
+        od::Parsed walk = p;
+        walk.verb = od::Verb::Walk;
+        walk.x = party.lead->GetPositionX();
+        walk.y = party.lead->GetPositionY();
+        walk.z = party.lead->GetPositionZ();
+        return DoWalk(ctx, party, walk, order, nowMs);
+    }
     switch (p.verb)
     {
         case od::Verb::Move:

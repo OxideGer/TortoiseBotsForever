@@ -4,9 +4,9 @@
 // The problem (M8, two pauses of the same kind in 80 minutes): after a death the revive puts the dead at the entrance and the others walk back to the lead (a
 // revived priest drinks first, a far member walks the cave's path); the run leader's regroup gives the gather `kRegroupGatherMs` (60 s, longer for a far bot) and
 // then PAUSES: "regroup: the party did not gather within 60 s (a bot is 72.5 yd from the lead bot)". The policy's way out is a `summon` (a teleport of the
-// straggler to the lead bot), which this host does not carry out (decision D3: no teleport of a bot to the lead bot, a GM power).
+// straggler to the lead bot), which this host carries out as a walk to the lead bot instead (decision D3: no teleport of a bot to the lead bot).
 //
-// The choice (the one that does LESS): no summon. The glue waits a BOUNDED time more, by the policy's own resume (`DungeonRun::Resume` -> `BeginRegroup`: a
+// The choice (the one that does LESS): no teleport (a summon is carried out as a walk). The glue waits a BOUNDED time more, by the policy's own resume (`DungeonRun::Resume` -> `BeginRegroup`: a
 // fresh regroup whose gather ceiling is the policy's own `RegroupGatherCap`, the time the farthest bot needs to walk in), instead of leaving the run paused.
 // Nothing is teleported, no policy rule changes (the Turtle header is untouched), and a gather that does not progress still ends in the pause the policy
 // gives it:

@@ -4723,6 +4723,26 @@ inline bool OutOfGather(const MemberFact& m)
     return m.yd > kGatherYd || std::fabs(m.dz) > kStragglerDzYd;
 }
 
+// A straggler still in a fight (or with attackers) when the gather's ceiling is due is waited for, not paused on:
+// it comes once its fight ends. The same budget as a straggler that keeps coming (kGatherComingMaxMs in all,
+// Run::gatherComingMs). A bot in a fight cannot be summoned or walked to the lead, so the ceiling would otherwise
+// pause at once on it while the rest of the party stands together. True when it waits (the note is set).
+inline bool StragglerFightWait(Run& r, const Facts& f)
+{
+    std::string held;
+    for (const MemberFact& m : f.members)
+    {
+        if (m.name.empty() || !OutOfGather(m) || !(m.inCombat || m.attackers > 0))
+            continue;
+        held += (held.empty() ? "" : ", ") + m.name + " (" + Num(m.yd) + " yd)";
+    }
+    if (held.empty() || kGatherCapMs + r.gatherComingMs >= kGatherComingMaxMs)
+        return false;
+    r.gatherComingMs += kGatherCapMs;
+    r.note = "gathering: " + held + " in a fight: waiting for it to come when the fight ends";
+    return true;
+}
+
 // The run waits for the party to gather: a pull's or a direct step's gather, or a regroup's once it went out.
 inline bool GatherWaiting(const Run& r)
 {
@@ -5283,10 +5303,36 @@ inline void GatherCeiling(Run& r, const Facts& f, std::string& order, const std:
         EnterPhase(r, Phase::Gather);
         return;
     }
+    if (StragglerFightWait(r, f))
+    {
+        EnterPhase(r, Phase::Gather);
+        return;
+    }
     // A straggler the ladder has not walked and summoned yet: no pause before both (StragglerLadderTick).
     if (StragglerLadderPending(r, f))
     {
         EnterPhase(r, Phase::Gather);
+        return;
+    }
+    if (!farthest && f.maxMemberYd <= kGatherYd)
+    {
+        // Nobody is out of the gather: the party stands with the lead bot, and the gather was entered for another
+        // cause (a lead bot off the way back to its anchor). The party's own spread is no reason to pause; wait for
+        // that cause inside the same budget a straggler that keeps coming gets.
+        if (kGatherCapMs + r.gatherComingMs < kGatherComingMaxMs)
+        {
+            r.gatherComingMs += kGatherCapMs;
+            EnterPhase(r, Phase::Gather);
+            r.note = "gathering: every bot stands within " + Num(f.maxMemberYd) + " yd of the lead bot" +
+                (r.anchorKnown ? " (the lead bot is off the way back to " + Num(r.anchorX) + " " + Num(r.anchorY) +
+                    " " + Num(r.anchorZ) + ")" : std::string()) + ": waiting for the lead bot";
+            return;
+        }
+        Pause(r, "every bot stands within " + Num(f.maxMemberYd) + " yd of the lead bot, but the lead bot did not "
+            "get back to the way back" +
+            (r.anchorKnown ? " at " + Num(r.anchorX) + " " + Num(r.anchorY) + " " + Num(r.anchorZ) : std::string()) +
+            " in " + std::to_string((kGatherComingMaxMs + kGatherCapMs) / 1000) +
+            " s: bring it back, then .bot run resume");
         return;
     }
     Pause(r, pauseText);
@@ -22902,7 +22948,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 if (r.regroupMs > r.regroupGatherCapMs)
                 {
-                    if (SummonStraggler(r, f, order) || HeldStragglerWait(r, f) || StragglerLadderPending(r, f))
+                    if (SummonStraggler(r, f, order) || HeldStragglerWait(r, f) || StragglerFightWait(r, f) ||
+                        StragglerLadderPending(r, f))
                         r.RestartRegroupClock();
                     else
                         Pause(r, "regroup: the party did not gather within " +
