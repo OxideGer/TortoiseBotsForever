@@ -616,6 +616,18 @@ TortoiseBots.World.PoolShareMobs.GiveUpSeconds = 600
 TortoiseBots.World.CapitalErrands = 1
 
 #
+#    TortoiseBots.World.IsolatedMapPortalExit
+#        Description: A free bot that has outgrown its zone - or found nothing to do - on a map with no walk, taxi or
+#                     portal link off it walks to a teleport portal on that map (the one that does not land in a town
+#                     hostile to its team, a capital first) and uses it. The real exit is a quest-gated teleport the
+#                     bots do not do yet, so when the object refuses the bot it is moved to the portal's own
+#                     destination. Never owned, hired or grouped bots, never a dungeon, raid or battleground.
+#        Default:     1
+#
+
+TortoiseBots.World.IsolatedMapPortalExit = 1
+
+#
 #    TortoiseBots.World.Downtime
 #        Description: Allow a player to send one of their own alts on a town errand (`.bot downtime`): the bot walks
 #                     to its class trainer, learns every rank it can pay for, sells its grey junk, repairs its gear,
