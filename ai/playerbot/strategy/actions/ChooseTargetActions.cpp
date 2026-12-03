@@ -12,6 +12,7 @@
 #include "playerbot/SurvivePolicy.h"
 #include "playerbot/strategy/values/PossibleAttackTargetsValue.h"
 #include "playerbot/strategy/values/GrindTargetValue.h"
+#include "playerbot/GuildOrderSources.h"
 #include "playerbot/strategy/values/WorldPvpSeekChecks.h"
 #include "playerbot/strategy/values/WorldPvpSeekLog.h"
 #include "../../../../runtime/policy/pvp/WorldPvpFightPolicy.h"
