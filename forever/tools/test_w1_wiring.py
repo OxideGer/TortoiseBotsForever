@@ -138,15 +138,22 @@ class CorpseRunTeleports(unittest.TestCase):
     def test_the_rescue_waits_for_the_policy_and_fires_once_per_death(self):
         rescue = func(MGR_CPP, "void BotMgr::GhostRescue(")
         self.assertLess(rescue.index("bot.ghostRescue.Observe("), rescue.index("bot.ghostRescue.Due()"))
-        self.assertLess(rescue.index("!bot.ghostRescue.Due() || bot.rescuedThisDeath"), rescue.index("RepopAtGraveyardCompat(me)"))
+        # Both clocks gate the rescue: the stall rule for a ghost that stops making headway, and the hard deadline for
+        # the one that crawls (each tick's yard keeps the stall clock reset). The rescue itself raises the bot through
+        # the spirit healer's path, so a graveyard without a healer NPC is no longer a dead end.
+        self.assertLess(rescue.index("!bot.ghostRescue.Due() && !overdue"), rescue.index("RepopAtGraveyardCompat(me)"))
+        self.assertIn("GhostReviveDeadlinePassed(", rescue)
+        self.assertIn("me->ResurrectPlayer(0.5f, false);", rescue)
+        self.assertIn("me->SpawnCorpseBones();", rescue)
         self.assertIn("++bot.rescues;", rescue)
         self.assertIn("++bot.teleports;", rescue)
-        self.assertIn('"[W1] rescue bot={} reason=ghost-stuck', rescue)
+        self.assertIn('"[W1] rescue bot={} reason={} secs={} yd={:.1f}"', rescue)
         self.assertIn("bot.rescuedThisDeath = false;", func(MGR_CPP, "void BotMgr::TrackLife("))
 
     def test_the_policy_is_five_minutes_and_five_yards(self):
         self.assertIn("5 * 60 * 1000", POLICY)
         self.assertIn("5.0f", POLICY)
+        self.assertIn("GHOST_REVIVE_DEADLINE_MS", POLICY)
         self.assertIn("corpseYd < _bestCorpse - GHOST_RESCUE_PROGRESS_YD", POLICY)
         self.assertIn("healerYd < _bestHealer - GHOST_RESCUE_PROGRESS_YD", POLICY)
 

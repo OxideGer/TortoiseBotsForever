@@ -378,6 +378,7 @@ private:
         uint32 rescues = 0;
         uint32 teleports = 0;
         bool rescuedThisDeath = false;
+        bool ghostReviveSent = false;     // the bounded revive already moved this ghost to the graveyard
         bool wasGhost = false;            // the release teleport was already counted for this death
         time_t diedAt = 0;
         int reviveHow = -1;

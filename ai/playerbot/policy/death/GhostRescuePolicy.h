@@ -15,6 +15,17 @@ namespace TortoiseBots
 inline constexpr std::uint32_t GHOST_RESCUE_STALL_MS = 5 * 60 * 1000;
 inline constexpr float GHOST_RESCUE_PROGRESS_YD = 5.0f;
 
+// The hard bound of a free bot's death, whatever the walk is doing. A slow crawl (a yard gained every few seconds) keeps the
+// stall clock reset, and many classic graveyards have no spirit healer NPC in the world data, so the walking rules alone can
+// leave a ghost standing for hours. Past this the host moves the ghost to the graveyard and revives it through the spirit
+// healer's own path, with no healer NPC needed.
+inline constexpr std::uint32_t GHOST_REVIVE_DEADLINE_MS = 5 * 60 * 1000;
+
+inline bool GhostReviveDeadlinePassed(std::uint64_t deadSecs)
+{
+    return deadSecs * 1000ULL >= GHOST_REVIVE_DEADLINE_MS;
+}
+
 class GhostRescueProgress
 {
 public:

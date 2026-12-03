@@ -84,7 +84,7 @@ The legacy taxi and transport helpers remain unported (`forever/docs/UNPORTED.md
 
 | Guard | Rule |
 | :--- | :--- |
-| Ghost rescue | A free bot's ghost that makes no 5-yard headway toward its corpse or the spirit healer for 5 minutes is repop'd once per death by the core. `GhostRescuePolicy.h`, `BotMgr::GhostRescue`. |
+| Ghost rescue | A free bot's ghost is never left dead: after 5 minutes without 5-yard headway toward its corpse or the spirit healer, or 5 minutes dead whatever the walk does, the host moves it to the graveyard and revives it there through the spirit healer's path (no healer NPC needed; a masterless pool bot pays no resurrection sickness). Once per death. `GhostRescuePolicy.h`, `BotMgr::GhostRescue`. |
 | Graveyard peace | An open-world PvP seeker starts no fight while it or its target stands within 80 yd of a spirit healer of either faction; a fight already under way still answers attacks. |
 | Stuck rescue | The registered `unstuck`, `hearthstone` and `repop` actions and the `move stuck` / `move long stuck` / `combat stuck` triggers form the rescue chain; `nopath` walks feed it. |
 | Health and mana lines | `AiPlayerbot.LowHealth` (50), `AiPlayerbot.MediumHealth` (70) and `AiPlayerbot.MediumMana` (40) are the shipped defaults; many triggers read them instead of hard-coded numbers. |

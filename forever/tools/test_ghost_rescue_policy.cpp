@@ -3,7 +3,9 @@
 //
 // The only teleport a free bot may take beyond the core's release is the rescue of a ghost that made no headway toward its corpse
 // or toward the spirit healer for five minutes (spec D2). The rule must not fire on the first observation, must count real ground
-// gained (5 yd) as progress toward either target, and must fire exactly at the five-minute mark.
+// gained (5 yd) as progress toward either target, and must fire exactly at the five-minute mark. The hard deadline is independent
+// of headway: past five minutes dead the ghost is raised at the graveyard whatever the walk does (a crawl would otherwise reset
+// the stall clock forever, and graveyards without a spirit healer NPC have no other way out).
 #include "ai/playerbot/policy/death/GhostRescuePolicy.h"
 
 #include <cstdio>
@@ -15,9 +17,15 @@ static int g_checks = 0, g_fail = 0;
 
 int main()
 {
-    // The constants are the decision: five minutes without headway, five yards count as headway.
+    // The constants are the decision: five minutes without headway, five yards count as headway, and five minutes dead is the
+    // hard bound whatever the walk does.
     CHECK(TortoiseBots::GHOST_RESCUE_STALL_MS == 300000u);
     CHECK(TortoiseBots::GHOST_RESCUE_PROGRESS_YD == 5.0f);
+    CHECK(TortoiseBots::GHOST_REVIVE_DEADLINE_MS == 300000u);
+    CHECK(!TortoiseBots::GhostReviveDeadlinePassed(0));
+    CHECK(!TortoiseBots::GhostReviveDeadlinePassed(299));
+    CHECK(TortoiseBots::GhostReviveDeadlinePassed(300));
+    CHECK(TortoiseBots::GhostReviveDeadlinePassed(22 * 60 * 60));
 
     {
         GhostRescueProgress p;
