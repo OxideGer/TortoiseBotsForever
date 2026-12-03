@@ -138,6 +138,7 @@ struct Mob
     float x = 0, y = 0, z = 0;
     bool alive = true;
     bool boss = false;
+    bool engaged = false;   // in a fight with a victim (a hold's wave unit: the escort NPC, or a party bot)
 };
 
 // The scripted world: one plan step at a time. The lead walks to its point, pulls and boss steps fight their pack for a few ticks, a hold's
@@ -240,6 +241,7 @@ public:
             c.distLead = Dist2(x, y, m.x, m.y);
             c.hasSpawn = true; c.spawnX = m.x; c.spawnY = m.y; c.spawnZ = m.z;
             c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 20; c.healthPct = 100.0f;
+            c.engaged = m.engaged;
             out.push_back(c);
         }
         return out;
@@ -935,6 +937,78 @@ void TestDiscipleDiesMidFight(ai::DungeonPlan const* plan)
     }
 }
 
+// An escort wave unit that is already fighting (the Disciple, or a pet) is pulled at once; the old "does not come" wait
+// still holds a unit that is not fighting (Wailing Caverns live: at step 283 the three Vipers were read awake at
+// 15:17:28 and the event stopped "dead or gone" at 15:17:49 -- the tank was never sent, and the Disciple died before
+// kHoldIdlePullMs ran out).
+void TestEscortWavePulledAtOnce(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    auto arm = [](World& w, ai::DungeonPlan const* p, std::size_t hold, bool engaged) {
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7600;
+        disciple.entry = 3678;
+        disciple.x = -134.965f; disciple.y = 125.402f; disciple.z = -78.094f;
+        w.mobs.push_back(disciple);
+        for (int i = 0; i < 3; ++i)
+        {
+            Mob wave;
+            wave.handle = 7601 + std::uint64_t(i);
+            wave.entry = 5755;
+            wave.x = p->steps[hold].x + 1.0f + float(i);
+            wave.y = p->steps[hold].y + 1.0f;
+            wave.z = p->steps[hold].z;
+            wave.engaged = engaged;
+            w.mobs.push_back(wave);
+        }
+    };
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    auto isPull = [](std::string const& order) {
+        return order.rfind("pull", 0) == 0 || order.rfind("pullback", 0) == 0;
+    };
+
+    // Not in a fight: the wave is waited for (the old idle rule).
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        arm(w, plan, vipers, false);
+        bool pulled = false;
+        for (int t = 0; t < 9 && !pulled; ++t)
+            pulled = isPull(Tick(at, readNow(w, at), 1000));
+        CHECK(!pulled);
+        CHECK(at.state == State::Running);
+    }
+    // In a fight: pulled on the first tick, not 10 s later.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        arm(w, plan, vipers, true);
+        bool pulled = false;
+        for (int t = 0; t < 3 && !pulled; ++t)
+            pulled = isPull(Tick(at, readNow(w, at), 1000));
+        CHECK(pulled);
+    }
+}
+
 // An old corpse of the entry (a Ravager pack killed on the way in) does not end a hold early; a corpse this hold saw die does.
 void TestOldCorpseHold(ai::DungeonPlan const* plan)
 {
@@ -1310,6 +1384,7 @@ int main(int argc, char** argv)
     TestHoldStandsSide(plan);
     TestEscortNpcGone(plan);
     TestDiscipleDiesMidFight(plan);
+    TestEscortWavePulledAtOnce(plan);
     TestOldCorpseHold(plan);
     std::printf("test_run_wc: %d checks, %d failed (plan: %zu steps, %zu legs, %d unit rows)\n", g_checks, g_fail,
         plan->steps.size(), plan->legs.size(), unitRows);

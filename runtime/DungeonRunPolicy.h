@@ -18571,10 +18571,23 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             r.holdFarTicks = 0;
         }
     }
-    // An awake unit of the event that does not come is pulled after a while.
-    const UnitFact* idle = PickPull(r, f.units, 0);
+    // An awake unit of the event that does not come is pulled after a while. An escort hold's waves run at the escort
+    // NPC (or a pet), not the party, so a unit already in that fight is pulled at once: the 10 s wait is the NPC's death
+    // (Wailing Caverns: the Viper wave killed the Disciple ~10 s after the hold first read it awake).
+    bool hurry = false;
+    const UnitFact* idle = nullptr;
+    if (s.flags & ai::kPlanFlagEscortNpc)
+        for (const UnitFact& u : f.units)
+            if (u.engaged && Pullable(r, u))
+            {
+                idle = &u;
+                hurry = true;
+                break;
+            }
+    if (!idle)
+        idle = PickPull(r, f.units, 0);
     r.eventIdleMs = idle ? r.eventIdleMs + dt : 0;
-    if (idle && r.eventIdleMs >= kHoldIdlePullMs)
+    if (idle && (hurry || r.eventIdleMs >= kHoldIdlePullMs))
     {
         r.eventIdleMs = 0;
         PullUnit(r, f, *idle, order);

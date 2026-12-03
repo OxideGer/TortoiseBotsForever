@@ -175,6 +175,12 @@ stops at a hold, so a later wave hold could not find it):
 The re-arm is once per event (`Run::eventRearmed`); a respawned Disciple can be gossiped to on `.bot run resume`, a second
 failure then pauses with the same words.
 
+A wave unit that is **already in a fight** is pulled at once, not after the hold's 10 s "it did not come" wait: the
+waves run at the Disciple (or a pet), not at the party, so a unit standing on him is not "coming" and the wait can be his
+death (live run 12-03 fix3: at step 283 the three Vipers were read awake at 15:17:28 and the dead-or-gone stop came at
+15:17:49 -- no pull went out, and the run went back to the gossip only to be told `no-npc 3678`). Units that are merely
+standing keep the 10 s wait.
+
 A Disciple who dies **mid-fight** is the same stop, not a success: his summons vanish on the tick he dies, and the units
 rule ("every unit of it is dead") would otherwise end the hold there. An escort hold now counts that rule as done only
 while the start NPC is read alive (`DungeonRunPolicy.h` HoldStep); the 10 s gone timer above is what names him, so the
@@ -822,3 +828,19 @@ Do this before the plan SQL and before the first boot of any core move, and reco
 ## 14. The fix round after live run 8 (2026-11-22)
 
 See `forever/docs/WC-R9-NOTES.md`: the pull's healer gate (the tank died first), the walk back that pulls the respawned packs one at a time (7200 s respawn), and the Deviate Shambler (5761) kill order.
+
+## 15. The fix after live run 12-03 (fix3, core 0.1.40)
+
+The live run (t2-dungeons-fix3 note) reached the Disciple at step 266 and started the escort; at step 283 (the Viper
+hold) the status read `0 of 3 down, 3 awake` at 15:17:28 and the run stopped the event `dead or gone` at 15:17:49. No
+pull went out for the Vipers: they spawn beside the Disciple, run at him (not at the party), and stand on him, so the
+hold's 10 s "the unit did not come" idle wait was still running when he died. The run went back to the gossip, `resume`
+was refused `no-npc 3678`, and both runs ended at the 90-minute cap with 6/8 bosses.
+
+An escort hold now pulls an awake wave unit that is already in a fight at once (`UnitFact::engaged`), before the idle
+wait; units that are merely standing keep the 10 s rule. The Disciple cannot be saved by waiting for the wave to come
+when the wave is already on him.
+
+Tests: `forever/tools/test_run_wc.cpp` `TestEscortWavePulledAtOnce` (an engaged Viper at step 283 is pulled on the first
+tick; three not-yet-fighting ones still wait) fails on the old hold and passes on the new one. `test_run_wc: 796 checks,
+0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
