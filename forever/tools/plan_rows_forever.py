@@ -352,7 +352,47 @@ EVENT_BOSSES = {
     15989: "Sapphiron: the Naxxramas wing event brings him in (classic_boss_sapphiron)",
 }
 
+def fix_razorfen_kraul(steps, units, log):
+    """Leg 4 pull group 9 approach (TBF #829). The Turtle route reaches the packs of pull groups 9 and 10 (z 56, 55) from a
+    ledge: four `approach` moves at z 77.8 -> 73.1 along y 1801 -> 1797 (x 1989.7 -> 1970.9), then a drop to the pack. This
+    world's mesh has no floor there: the nearest floor under those points is z 108.3 / 101.8 / 95.3 / 90.0 (the points hang
+    20-30 yd off it) and the pack's floor is a separate pocket with no link from the ledge side (live runs 2026-12-03: the
+    hop loop never got within 60 yd of step 152 and paused 3 times in a row). The only walkable way in is the long way round
+    the mesh: pull group 0's stand, back down the entry route and round through the south (2155 1493, 2043 1479, 2028 1523),
+    then up the z 55-65 corridor the leg's own `approach path` rows walk the other way afterwards (forever path-check, map 47:
+    complete, 1147 yd). The four ledge moves are replaced by waypoints of that route (every corner of the mesh path, one
+    every ~45 yd), so each hop is a short sight line and the 8-hop cap counts progress along it."""
+    way = [
+        (2113.330, 1709.870, 81.620), (2128.710, 1666.110, 82.650), (2161.900, 1631.510, 81.920),
+        (2177.160, 1585.890, 78.640), (2170.300, 1538.160, 72.200), (2155.490, 1492.810, 68.030),
+        (2125.300, 1456.180, 66.660), (2078.640, 1446.510, 66.940), (2043.200, 1479.300, 68.530),
+        (2028.440, 1522.570, 79.720), (2055.200, 1559.730, 68.520), (2061.730, 1606.030, 62.750),
+        (2067.970, 1653.620, 61.710), (2107.960, 1674.400, 59.150), (2150.150, 1696.060, 57.210),
+        (2115.870, 1727.590, 53.390), (2074.690, 1707.600, 57.410), (2045.310, 1743.160, 60.770),
+        (2069.130, 1782.050, 57.380), (2094.110, 1846.800, 50.810), (2046.860, 1855.210, 55.850),
+    ]
+    old = sorted((s for s in steps if s['leg'] == 4 and s['kind'] == 'move' and s['comment'] == 'pull group 9 approach'),
+                 key=lambda s: s['seq'])
+    if not old:
+        return
+    assert len(old) == 4 and [s['seq'] for s in old] == list(range(old[0]['seq'], old[0]['seq'] + 4)), 'leg 4 pull group 9 approach'
+    first = old[0]['seq']
+    for s in old:
+        steps.remove(s)
+    for s in steps:
+        if s['leg'] == 4 and s['seq'] > first:
+            s['seq'] -= 4
+    for u in units:
+        if u['leg'] == 4 and u['seq'] > first:
+            u['seq'] -= 4
+    for i, (x, y, z) in enumerate(way):
+        insert_step(steps, units, 4, first + i, dict(kind='move', x=x, y=y, z=z,
+                    comment='pull group 9 approach (the walkable way round: this world has no ledge route)'))
+    log.append(f"  fix: leg 4 pull group 9 approach: {len(old)} ledge moves (no floor, z 77.8-73.1) replaced by {len(way)} mesh waypoints")
+
+
 PLAN_FIXES = {
+    'razorfen_kraul': fix_razorfen_kraul,
     'deadmines': fix_deadmines,
     'shadowfang_keep': fix_shadowfang_keep,
 }
