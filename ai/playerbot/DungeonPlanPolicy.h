@@ -113,8 +113,8 @@ namespace ai
 
     // Step flags (column `flags`).
     constexpr std::uint32_t kPlanFlagAmbush = 1;    // pull: the pack is stealthed; walk through, fight what shows
-    constexpr std::uint32_t kPlanFlagAlliance = 2;  // pull/boss: only for an Alliance party
-    constexpr std::uint32_t kPlanFlagHorde = 4;     // pull/boss: only for a Horde party
+    constexpr std::uint32_t kPlanFlagAlliance = 2;  // only for an Alliance party (pull/boss, and the door and object rows: gossip, open, use_item, use_on, wait_object)
+    constexpr std::uint32_t kPlanFlagHorde = 4;     // only for a Horde party (the same kinds)
     // hold: what ends the event (at most one of the two; neither: every unit of
     // `entries` within `radius` is dead, after one was seen awake).
     constexpr std::uint32_t kPlanFlagDoneData = 8;     // the instance's data `entry` reads `param`
@@ -157,6 +157,8 @@ namespace ai
     // pool whose bed is the only navmesh, cut off from the shore; specs/sw-eldermaw.md). Where the step would pause on
     // him ALIVE (the instance search finds him away from his spot, or he stands by his spot and the pulls drew no
     // fight), it ends "not cleared" with a note instead. Any other kind with this flag is refused (BadParam).
+    // gossip too: an NPC that is gone or dead and whose `door` reads closed ends the step skipped with a note
+    // instead of pausing on it (the other team's door row is skipped by its team flag before the order, not here).
     constexpr std::uint32_t kPlanFlagSkipUnreachable = 4096;
     // boss or pull: pulled from the stand, the move row right before it, once in the tank's shot; no firing stand search;
     // specs/sw-eldermaw.md Spec B. On a pull row (a patrolling pack) also only while no other patrol stands within
@@ -217,6 +219,10 @@ namespace ai
     // kGossipSearchYd of x,y,z (GossipOrder::kSearchYards).
     constexpr std::uint32_t kPlanMaxGossipOption = 15;
     constexpr float kGossipSearchYd = 40.0f;
+    // gossip `door`: the game object the talk opens is looked up by entry within this many yards of the row's point, not
+    // the 5 yd of a row's own object: Shadowfang Keep's Courtyard Door 18895 stands about 46 yd from Deathstalker
+    // Adamant (3849) and Ashcrombe (3850), and the door may already be open when the row runs.
+    constexpr float kPlanDoorSearchYd = 60.0f;
 
     // A row's `comment` as a step label: a UTF-8-safe clip at kPlanMaxLabel (never cut inside a multi-byte sequence).
     inline std::string PlanStepLabel(const std::string& comment)
@@ -239,6 +245,10 @@ namespace ai
         float radius = 0.0f;
         std::uint32_t item = 0;
         std::uint32_t param = 0;
+        // gossip only: the game object the talk opens (looked up by entry within kPlanDoorSearchYd of the row's point),
+        // or 0 none. The step is done when it reads open already, and an NPC that is gone or dead with it closed pauses
+        // naming it (kPlanFlagSkipUnreachable ends the step skipped instead).
+        std::uint32_t door = 0;
         std::uint32_t flags = 0;
         std::uint32_t timeoutS = 0;
         std::vector<std::uint32_t> entries;
@@ -502,12 +512,12 @@ namespace ai
         BadParam,         // wait_object state other than 0-2; hold with both done flags, an encounter
                           // flag without the data flag or a state above 4, an object state above 2;
                           // the exact flag on a step that is not a move; gossip with an option
-                          // outside 1-15 or with any flag; use_on with any flag or param;
-                          // a stand_pull pull with param above kPlanMaxStandPullClear;
+                          // outside 1-15, a flag but 512/4096/2/4, or a door on another kind; use_on with a flag
+                          // but 2/4 or a param; a stand_pull pull with param above kPlanMaxStandPullClear;
                           // the wade flag on a kind other than move, pull or boss;
                           // a pull row whose item (the bodies ceiling) is above kPlanMaxPullBodies;
-                          // an open_proof whose proof equals its entry (no 2048), with param, a flag but 2048,
-                          // or 2048 on any row that is not open_proof
+                          // an open_proof whose proof equals its entry (no 2048), with param, a flag but
+                          // 2048/2/4, or 2048 on any row that is not open_proof
         BadPoint,         // not a finite point; a use_on or an open_proof without a point (0,0,0)
         BadEntries,       // `entries` is not a comma list of non-zero creature entries; an open_proof names exactly one
     };
@@ -552,7 +562,10 @@ namespace ai
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagNoDefer) && step.kind != PlanStepKind::Pull)
             return PlanStepRefusal::BadParam;
-        if ((step.flags & kPlanFlagSkipUnreachable) && step.kind != PlanStepKind::Boss)
+        if ((step.flags & kPlanFlagSkipUnreachable) && step.kind != PlanStepKind::Boss &&
+            step.kind != PlanStepKind::Gossip)
+            return PlanStepRefusal::BadParam;
+        if (step.door && step.kind != PlanStepKind::Gossip)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagStandPull) && step.kind != PlanStepKind::Boss && step.kind != PlanStepKind::Pull)
             return PlanStepRefusal::BadParam;
@@ -602,7 +615,7 @@ namespace ai
                         return PlanStepRefusal::BadRadius;
                     if (step.x == 0.0f && step.y == 0.0f && step.z == 0.0f)
                         return PlanStepRefusal::BadPoint;
-                    if (step.param != 0 || (step.flags & ~kPlanFlagProofCreature) != 0)
+                    if (step.param != 0 || (step.flags & ~(kPlanFlagProofCreature | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
                         return PlanStepRefusal::BadParam;
                     if (!(step.flags & kPlanFlagProofCreature) && step.entries.front() == step.entry)
                         return PlanStepRefusal::BadParam;
@@ -613,19 +626,20 @@ namespace ai
             case PlanStepKind::Gossip:
                 if (step.entry == 0)
                     return PlanStepRefusal::MissingEntry;
-                // The one flag read on a gossip is kPlanFlagDeadNpcIsDone (team flags come with a later change): any other set
-                // one is refused, not ignored.
-                if (step.param < 1 || step.param > kPlanMaxGossipOption || (step.flags & ~kPlanFlagDeadNpcIsDone) != 0)
+                // A gossip reads the dead-is-done and skip-unreachable flags (a door row per team carries 2 or 4): any
+                // other set one is refused, not ignored.
+                if (step.param < 1 || step.param > kPlanMaxGossipOption ||
+                    (step.flags & ~(kPlanFlagDeadNpcIsDone | kPlanFlagSkipUnreachable | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::UseOn:
                 // The object and the item used on it; the point names the object (the commander's entry:<id>@x,y,z).
-                // No flag or param is read: a set one is refused, not ignored.
+                // Only the team flags are read: any other set flag or a param is refused, not ignored.
                 if (step.entry == 0 || step.item == 0)
                     return PlanStepRefusal::MissingEntry;
                 if (step.x == 0.0f && step.y == 0.0f && step.z == 0.0f)
                     return PlanStepRefusal::BadPoint;
-                if (step.flags != 0 || step.param != 0)
+                if ((step.flags & ~(kPlanFlagAlliance | kPlanFlagHorde)) != 0 || step.param != 0)
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::WaitObject:
@@ -1008,9 +1022,9 @@ namespace ai
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    // Whether a pull or boss step is meant for a party of `team`
-    // (kPlanFlagAlliance or kPlanFlagHorde; 0 = unknown, everything is). A step
-    // with neither team flag is for both.
+    // Whether a step is meant for a party of `team` (kPlanFlagAlliance or kPlanFlagHorde; 0 = unknown, everything is).
+    // A pull or boss row is fought only for its team, and a gossip, open, use_item, use_on or wait_object row (a door
+    // per team) is skipped for the other one. A step with neither team flag is for both.
     inline bool StepForTeam(const PlanStep& step, std::uint32_t team)
     {
         std::uint32_t const teams = step.flags & (kPlanFlagAlliance | kPlanFlagHorde);

@@ -1947,6 +1947,10 @@ struct Facts
     // grid is loaded. A -1 read while this is false (a dead, released or teleporting lead bot, another map, too far, an
     // unloaded grid) never counts as gone.
     bool objectReadable = false;
+    // wait_object/open/gossip door: the object's own type is GAMEOBJECT_TYPE_DOOR. Only a door's active state means
+    // "open" at once; a lever, goober or chest reading active keeps its normal use order (its state is the effect of
+    // the use, not a door already standing open).
+    bool objectIsDoor = false;
     // hold (units: the living units of its `entries` within its radius, the
     // friendly, still dormant ones too):
     std::uint32_t eventDown = 0;        // dead units of its `entries` within its radius
@@ -7815,6 +7819,36 @@ inline bool GossipDeadIsDone(Run& r, const PlanStep* s, const std::string& answe
     NextStep(r, "gossip " + std::to_string(s->entry) + ": " + name + " lies dead, nothing to talk to: the step is counted done "
         "(the plan marks a dead NPC as done)");
     return true;
+}
+
+// The game object a gossip or open step treats as its door: a gossip's `door` (the object beside the NPC), an open's
+// own `entry` (the object it uses). 0 none (any other kind; an open_proof's statue is its proof, not a door).
+inline std::uint32_t DoorObjectEntry(const PlanStep& s)
+{
+    if (s.kind == PlanStepKind::Gossip)
+        return s.door;
+    if (s.kind == PlanStepKind::Open && !s.openProof)
+        return s.entry;
+    return 0;
+}
+
+// The door read OPEN (the plan's state 1, a game object's active state; Facts::objectState). A closed door is state 0;
+// unread (the lead too far, a dead lead, the grid not loaded) leaves both false. Only a real door counts: an `open`
+// row's lever, goober or chest reads active for its own reasons and must keep the plain use order.
+inline bool DoorReadsOpen(const PlanStep& s, const Facts& f)
+{
+    return DoorObjectEntry(s) != 0 && f.objectIsDoor && f.objectReadable && f.objectState == 1;
+}
+inline bool DoorReadsClosed(const PlanStep& s, const Facts& f)
+{
+    return DoorObjectEntry(s) != 0 && f.objectIsDoor && f.objectReadable && f.objectState == 0;
+}
+
+// A gossip answer that says the NPC is gone or dead: the module's no-npc code (the by-entry search found none, the act
+// found the NPC gone or a dead one nearby) or the dead-NPC wording (GossipNpcDeadNote's mark).
+inline bool GossipNpcGone(const std::string& answer)
+{
+    return answer.rfind("no-npc:", 0) == 0 || answer.find(kGossipNpcDeadMark) != std::string::npos;
 }
 
 // Uldaman r16-19z34 step 39: a guard return walked a partial path to its end and
@@ -17110,6 +17144,13 @@ inline bool OpenProofStep(Run& r, const Facts& f, const PlanStep& s)
 inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& order)
 {
     std::string const kind = ai::PlanStepKindName(s.kind);
+    // The door already reads open (a player opened it, an earlier event did): nothing to use.
+    if (s.kind == PlanStepKind::Open && DoorReadsOpen(s, f))
+    {
+        NextStep(r, "open " + std::to_string(s.entry) + ": door " + std::to_string(DoorObjectEntry(s)) +
+            " reads open: done");
+        return;
+    }
     if (s.kind == PlanStepKind::Loot && r.lootFfa != LootFfa::Idle && LootFfaStep(r, f, s, order))
         return;
     if (!r.orderSent)
@@ -17399,6 +17440,12 @@ inline void RitualStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
 inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
     std::string const what = "gossip " + std::to_string(s.entry) + " option " + std::to_string(s.param);
+    // The door beside the NPC is open already: no talk needed (a player opened it, or the other team's row did).
+    if (DoorReadsOpen(s, f))
+    {
+        NextStep(r, what + ": door " + std::to_string(s.door) + " reads open: done");
+        return;
+    }
     if (!r.orderSent)
     {
         float const dist = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
@@ -17430,6 +17477,20 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
     {
         if (GossipDeadIsDone(r, &s, f.taskText))
             return;
+        // A door row whose opener is gone or dead: the door decides. Open is handled above (done); closed pauses with
+        // the door named, or ends skipped when the row says so (kPlanFlagSkipUnreachable). Unread keeps the old answer.
+        if (s.door && GossipNpcGone(f.taskText) && DoorReadsClosed(s, f))
+        {
+            if (s.flags & ai::kPlanFlagSkipUnreachable)
+            {
+                NextStep(r, "gossip " + std::to_string(s.entry) + " left out: the NPC is gone or dead and door " +
+                    std::to_string(s.door) + " is closed");
+                return;
+            }
+            Pause(r, what + " cannot be done: the NPC is gone or dead and door " + std::to_string(s.door) +
+                " is closed; .bot run skip goes on without it, .bot run stop ends the run");
+            return;
+        }
         std::string const dead = GossipNpcDeadNote(what, f.taskText);
         Pause(r, dead.empty() ? what + " failed: " + f.taskText : dead);
         return;
@@ -22715,6 +22776,34 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.state = State::Done;
         r.note = DoneNote(r);
         return order;
+    }
+    // A door or object row for the other team is skipped before any order stands (a plan holds one row per team for a
+    // door, as Shadowfang Keep's courtyard does). Pull and boss rows keep their own team handling in FightStep.
+    switch (s->kind)
+    {
+        case PlanStepKind::Gossip:
+        case PlanStepKind::Open:
+        case PlanStepKind::UseItem:
+        case PlanStepKind::UseOn:
+        case PlanStepKind::WaitObject:
+            if (!ai::StepForTeam(*s, f.team))
+            {
+                // Its own wait goes too (the WaitObject case below), never a shared gate or another object's wait
+                // that happens to stand right after, and never one the plan assigns to the active team.
+                if (s->kind == PlanStepKind::Open && r.plan && r.step + 1 < r.plan->steps.size())
+                {
+                    const PlanStep& next = r.plan->steps[r.step + 1];
+                    if (next.kind == PlanStepKind::WaitObject && next.entry == s->entry &&
+                        !(next.flags & (ai::kPlanFlagAlliance | ai::kPlanFlagHorde)))
+                        r.skippedOpenStep = r.step;
+                }
+                NextStep(r, std::string(ai::PlanStepKindName(s->kind)) + " " + std::to_string(s->entry) +
+                    " is for the other team: skipped");
+                return order;
+            }
+            break;
+        default:
+            break;
     }
     r.runMs += dt;
     r.phaseMs += dt;

@@ -1026,6 +1026,8 @@ struct ObjectObs
 {
     bool found = false;             // a spawned object of the step's entry within the search radius of the step's point
     std::uint32_t coreState = 1;
+    // The object's own type is GAMEOBJECT_TYPE_DOOR: only then does its active state mean a door already stands open.
+    bool door = false;
     // "Not found" is authoritative only when the search could have found it: the lead alive, in the world on the plan's map, the step's point within
     // ReactDistance of it (the by-entry search covers only that) and the point's grid loaded. An unreadable read never counts as gone.
     bool readable = false;
@@ -1034,6 +1036,7 @@ struct ObjectObs
 inline void ReadWaitObject(Facts& f, ObjectObs const& o)
 {
     f.objectReadable = o.readable;
+    f.objectIsDoor = o.found && o.door;
     if (o.found)
         f.objectState = PlanObjectState(o.coreState);
 }
@@ -1292,6 +1295,13 @@ public:
     // S9 (F9): the wait_object step's object, the wait_clear step's hostiles and the party's bags for a task step. A world that cannot answer says so
     // (NotKnown) and the facts keep the "nothing there" value.
     virtual ObjectObs ObjectAt(ai::PlanStep const& /*step*/) { NotKnown("objectState"); return ObjectObs(); }
+    // A gossip row's door: the nearest spawned game object of `entry` within `radius` yd of x,y,z (the door may stand
+    // farther from the talk's point than a row's own object's 5 yd; Shadowfang Keep's courtyard). Same readability.
+    virtual ObjectObs ObjectNear(std::uint32_t /*entry*/, float /*x*/, float /*y*/, float /*z*/, float /*radius*/)
+    {
+        NotKnown("objectState");
+        return ObjectObs();
+    }
     virtual void ClearHostiles(float /*range*/, std::vector<ClearObs>& /*out*/) { NotKnown("clearUnits"); }
     virtual bool TaskBags(ai::PlanStep const& /*step*/, TaskView& /*out*/) { NotKnown("carrier"); return false; }
     // WC: a hold step done by instance data (the row's `entry` is the data id: CWC_TYPE_DISCIPLE and the like).
@@ -1453,6 +1463,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         case ai::PlanStepKind::Open:
         case ai::PlanStepKind::UseItem:
         {
+            // An open's object is its door: the run counts the step done when it reads open already.
+            if (step->kind == ai::PlanStepKind::Open && !step->openProof)
+                ReadWaitObject(f, w.ObjectAt(*step));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;
@@ -1469,6 +1482,11 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         }
         case ai::PlanStepKind::Gossip:
         {
+            // The door the talk opens: looked up by entry within kPlanDoorSearchYd of the row's point (it stands farther
+            // from the NPC than a wait step's own object), once the lead is close enough that the door area is loaded.
+            // The step is done when it reads open already.
+            if (step->door && f.seen)
+                ReadWaitObject(f, w.ObjectNear(step->door, step->x, step->y, step->z, ai::kPlanDoorSearchYd));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;

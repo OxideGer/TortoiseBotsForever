@@ -1377,28 +1377,40 @@ public:
     // never another object of the entry). `readable` says whether a "not found" proves it gone (Facts::objectReadable).
     fx::ObjectObs ObjectAt(ai::PlanStep const& step) override
     {
+        return ReadObject(step.entry, step.x, step.y, step.z, tasks::kEntrySearchYd);
+    }
+
+    // A gossip row's door by entry within `radius` of the row's point (the door may stand farther from the NPC than a
+    // row's own object; Shadowfang Keep's courtyard door is about 46 yd from the NPC).
+    fx::ObjectObs ObjectNear(std::uint32_t entry, float x, float y, float z, float radius) override
+    {
+        return ReadObject(entry, x, y, z, radius);
+    }
+
+    fx::ObjectObs ReadObject(std::uint32_t entry, float x, float y, float z, float radius)
+    {
         fx::ObjectObs o;
         Player* const lead = _c.lead;
         ai::DungeonPlan const* plan = _c.rec->run.plan;
-        float const toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), step.x, step.y, step.z);
+        float const toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), x, y, z);
         bool const reachable = RemoteCommander::EntryPointInReach(toPoint, sPlayerbotAIConfig.reactDistance);
         o.readable = lead->IsAlive() && !lead->IsBeingTeleported() && plan && lead->GetMapId() == plan->map && reachable && _c.map &&
-            _c.map->IsGridLoaded(step.x, step.y);
+            _c.map->IsGridLoaded(x, y);
         // A lead dead at a graveyard is on another map: the grid search would look for the plan's object around the graveyard's coordinates, not the
         // instance (and could find a spawn of the same entry there). "Not found" stays unreadable, as a dead lead's read is.
         if (!reachable || !plan || lead->GetMapId() != plan->map)
             return o;
         std::list<GameObject*> found;
         ++_c.R().gridScans;
-        lead->GetGameObjectListWithEntryInGrid(found, step.entry, toPoint + tasks::kEntrySearchYd + 1.0f);
+        lead->GetGameObjectListWithEntryInGrid(found, entry, toPoint + radius + 1.0f);
         GameObject* best = nullptr;
         float bestYd = 0.0f;
         for (GameObject* go : found)
         {
             if (!go || !go->isSpawned())
                 continue;
-            float const d = DistanceTo(go, step.x, step.y, step.z);
-            if (d > tasks::kEntrySearchYd)
+            float const d = DistanceTo(go, x, y, z);
+            if (d > radius)
                 continue;
             if (!best || d < bestYd)
             {
@@ -1410,6 +1422,7 @@ public:
         {
             o.found = true;
             o.coreState = uint32(best->GetGoState());
+            o.door = best->GetGoType() == GAMEOBJECT_TYPE_DOOR;
         }
         return o;
     }
