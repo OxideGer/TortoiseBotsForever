@@ -104,8 +104,9 @@ namespace ai
             }
 
             // The rescue this trigger starts leaves the map: inside a dungeon or raid the party's
-            // run owns the way out, so a still bot there is not "long stuck".
-            if (!StuckRescueMayRelocate(bot && bot->GetMap() && bot->GetMap()->Instanceable()))
+            // run owns a LIVING bot's place, so a still bot there is not "long stuck". Dead bots
+            // keep the trigger: DeadStrategy routes it to the repop that recovers them.
+            if (bot && bot->IsAlive() && !StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
                 return false;
 
             if (!ai->AllowActivity(ALL_ACTIVITY))
@@ -265,7 +266,7 @@ namespace ai
 
             // The rescue this trigger starts leaves the map: inside a dungeon or raid the party's
             // run owns the way out, so a long fight there is not "combat long stuck".
-            if (!StuckRescueMayRelocate(bot && bot->GetMap() && bot->GetMap()->Instanceable()))
+            if (bot && bot->IsAlive() && !StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
                 return false;
 
             WorldPosition botPos(bot);

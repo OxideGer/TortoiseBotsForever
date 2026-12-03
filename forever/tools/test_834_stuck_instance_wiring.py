@@ -25,6 +25,8 @@ TEST_CPP = ROOT / "forever/tools/test_long_stuck_rescue_policy.cpp"
 
 GUARD = "StuckRescueMayRelocate(bot"
 INSTANCE_EXPR = "GetMap()->Instanceable()"
+LIVE_TRIGGER_GUARD = "bot && bot->IsAlive() && !StuckRescueMayRelocate(bot"
+LIVE_REPOP_GUARD = "bot->IsAlive() && !StuckRescueMayRelocate(bot"
 
 
 def block(text, start_marker, end_marker):
@@ -81,18 +83,18 @@ class TriggersStayQuietInside(unittest.TestCase):
         self.assertIn('#include "playerbot/policy/travel/LongStuckRescuePolicy.h"', TRIGGERS)
         move = block(TRIGGERS, "class MoveLongStuckTrigger", "class CombatStuckTrigger")
         combat = block(TRIGGERS, "class CombatLongStuckTrigger", "class LeaderIsAfkTrigger")
-        self.assertIn(GUARD, move)
+        self.assertIn(LIVE_TRIGGER_GUARD, move)
         self.assertIn(INSTANCE_EXPR, move)
-        self.assertIn(GUARD, combat)
+        self.assertIn(LIVE_TRIGGER_GUARD, combat)
         self.assertIn(INSTANCE_EXPR, combat)
 
     def test_the_guard_is_read_before_the_stuck_clocks(self):
         # The guard has to come before the work that leads to the rescue (the progress reads and the
         # TellDebug rows), not after the action was already selected.
         move = block(TRIGGERS, "class MoveLongStuckTrigger", "class CombatStuckTrigger")
-        self.assertLess(move.index(GUARD), move.index('"time since last change", "experience"'))
+        self.assertLess(move.index(LIVE_TRIGGER_GUARD), move.index('"time since last change", "experience"'))
         combat = block(TRIGGERS, "class CombatLongStuckTrigger", "class LeaderIsAfkTrigger")
-        self.assertLess(combat.index(GUARD), combat.index('"time since last change", "experience"'))
+        self.assertLess(combat.index(LIVE_TRIGGER_GUARD), combat.index('"time since last change", "experience"'))
 
 
 class ActionsRefuseTheChainInside(unittest.TestCase):
@@ -110,9 +112,9 @@ class ActionsRefuseTheChainInside(unittest.TestCase):
         self.assertIn('#include "playerbot/policy/travel/LongStuckRescuePolicy.h"', RELEASE)
         repop = block(RELEASE, "class RepopAction", "class SelfResurrectAction")
         useful = func(repop, "virtual bool isUseful() override")
-        self.assertIn(GUARD, useful)
+        self.assertIn(LIVE_REPOP_GUARD, useful)
         self.assertIn(INSTANCE_EXPR, useful)
-        self.assertLess(useful.index(GUARD), useful.index("return true;"))
+        self.assertLess(useful.index(LIVE_REPOP_GUARD), useful.index("return true;"))
 
 
 class MutationCaught(unittest.TestCase):

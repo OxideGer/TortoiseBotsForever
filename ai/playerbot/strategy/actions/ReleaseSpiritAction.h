@@ -422,10 +422,11 @@ namespace ai
             if (bot->InBattleground())
                 return false;
 
-            // A repop is a world repair: graveyard, spawn and homebind all stand on a continent map,
-            // while a bot inside a dungeon or raid is kept there by its party's run
-            // (LongStuckRescuePolicy.h). Its revive is the release at the instance entrance.
-            if (!StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
+            // A repop of a LIVING bot is the unstuck chain's forced relocation, and its targets are
+            // world maps. A bot inside a dungeon or raid is kept there by its party's run
+            // (LongStuckRescuePolicy.h). A dead bot keeps the repop: an instance whose entrance is
+            // unknown has no other way out (the release and the dead backstop both wait).
+            if (bot->IsAlive() && !StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
                 return false;
 
             if (ai->HasActivePlayerMaster())
