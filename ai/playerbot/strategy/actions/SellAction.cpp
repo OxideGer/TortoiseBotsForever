@@ -332,6 +332,22 @@ bool SellAction::BetweenRunsVendorReady(PlayerbotAI* ai)
     return !BetweenRunsVendorStock(ai).empty();
 }
 
+// A cached usage verdict can predate a level-up or a trained proficiency, so each automatic sale takes a fresh one and
+// sells the piece only when that verdict is one the vendor takes.
+static bool StillBetweenRunsVendorStock(PlayerbotAI* ai, Item* item)
+{
+    ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+    if (!ai || !proto)
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (!context)
+        return false;
+    ItemQualifier qualifier(item);
+    RESET_AI_VALUE2(ItemUsage, "item usage", qualifier.GetQualifier());
+    ItemUsage const usage = AI_VALUE2_LAZY(ItemUsage, "item usage", qualifier.GetQualifier());
+    return ai::IsVendorUsageToSell(uint8(usage), proto->GetSellPrice());
+}
+
 bool SellAction::SellBetweenRuns(Player* requester)
 {
     if (!BetweenRunsVendorReady(ai))
@@ -342,6 +358,7 @@ bool SellAction::SellBetweenRuns(Player* requester)
         return false;
 
     std::list<Item*> items = BetweenRunsVendorStock(ai);
+    items.remove_if([&](Item* item) { return !StillBetweenRunsVendorStock(ai, item); });
     items.sort([](Item* i, Item* j)
     {
         return i->GetTemplate()->GetSellPrice() * i->GetCount() < j->GetTemplate()->GetSellPrice() * j->GetCount();

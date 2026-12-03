@@ -53,6 +53,20 @@ static void TestItemFilter()
     CHECK(ai::IsBetweenRunsVendorItem(0, 5, false, false, false, false, false));
 }
 
+static void TestVendorUsage()
+{
+    // a fresh verdict decides the sale: vendor, auction, or none on a piece the vendor buys
+    CHECK(ai::IsVendorUsageToSell(12, 0));
+    CHECK(ai::IsVendorUsageToSell(9, 100));
+    CHECK(ai::IsVendorUsageToSell(10, 100));
+    CHECK(ai::IsVendorUsageToSell(0, 5));
+    CHECK(!ai::IsVendorUsageToSell(0, 0));
+    // regression: a cached VENDOR or AH verdict on a piece that became an upgrade after a level-up. The fresh verdict is
+    // EQUIP (1), so the piece is kept; BAD_EQUIP (2) is not a vendor verdict either
+    CHECK(!ai::IsVendorUsageToSell(1, 500));
+    CHECK(!ai::IsVendorUsageToSell(2, 500));
+}
+
 static void TestFutureUse()
 {
     // equippable green or blue gear whose only blocker is its level stays out of the automatic vendor
@@ -75,6 +89,7 @@ int main()
     TestTriggerGate();
     TestItemFilter();
     TestFutureUse();
+    TestVendorUsage();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

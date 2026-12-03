@@ -100,6 +100,14 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertIn("bool IsKeptForFutureUse(", VENDOR_POLICY)
         self.assertIn("isGuildOrderProtected || isKeptForFutureUse)", VENDOR_POLICY)
 
+    def test_automatic_sale_takes_a_fresh_usage_verdict(self):
+        # a cached VENDOR or AH verdict may predate a level-up: each automatic sale re-reads the usage before it sells
+        fresh = SELL_CPP[SELL_CPP.index("static bool StillBetweenRunsVendorStock("):SELL_CPP.index("bool SellAction::SellBetweenRuns(")]
+        self.assertIn("RESET_AI_VALUE2(ItemUsage, \"item usage\", qualifier.GetQualifier());", fresh)
+        self.assertIn("ai::IsVendorUsageToSell(uint8(usage), proto->GetSellPrice())", fresh)
+        self.assertIn("items.remove_if([&](Item* item) { return !StillBetweenRunsVendorStock(ai, item); });", SELL_CPP)
+        self.assertIn("bool IsVendorUsageToSell(", VENDOR_POLICY)
+
     def test_run_start_names_every_destroyed_item_in_the_event_ring(self):
         self.assertIn('Note(rec, nowMs, "bag-clear"', TB_RUN)
         self.assertIn("&destroyed", TB_RUN)
