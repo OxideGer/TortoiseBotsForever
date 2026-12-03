@@ -90,7 +90,7 @@ The web dashboard's **Guild orders** tab lists the same orders. A row shows the 
 A farm order is solo work, so the bot picks safe ground:
 
 - It plans from the world's spawn table: for every place the item comes from it counts how many sources stand there, how likely each one is to give the item, and which creatures live around it. It goes where it expects the most items per minute, the walk there included, so a rich spot a little further out beats a lone node next door.
-- It leaves out a place with an elite, with several creatures three or more levels above it, or where the creatures average more than a level above it, and it prefers a zone that is not above its level.
+- It never plans a place inside the other faction's home territory, and only where the ground itself is safe: a place with an elite, with several creatures three or more levels above the bot, or where the creatures average more than a level above it is left out, and it prefers a zone that is not above its level.
 - If every place the item comes from is too dangerous for the bot, the order is refused when you give it ("too dangerous for this bot's level"), instead of the bot dying there.
 - It skips a node with an elite, a creature above its level or a pack beside it, and any spot where it has just died several times.
 - After a spirit healer revive, or below half health, it waits until it is healthy and the resurrection sickness is gone before it goes back. The order shows "recovering" meanwhile.
@@ -134,11 +134,12 @@ With [`AiPlayerbot.GuildOrderSubOrders`](../server/settings/guild-orders.md#aipl
 
 ## Delivery
 
-When the amount is reached, the bot hands the items in at the nearest delivery point on its own continent: a guild banker when the guild has an unlocked tab its rank may deposit into, otherwise a mailbox. A mailbox counts only when it is safe for the bot's faction: one inside the other faction's home territory or beside its town guards is skipped, so a bot working in the field does not walk into an enemy camp for it. If neither is within reach it walks there first, so an order filled out in the field still delivers instead of stopping with the stock in its bags. The bank must be unlocked and have a tab the bots' rank may deposit into; otherwise the bot mails the items to you. A bank that refuses the deposit and a mail that then takes the stock end the order `mailed` with reason `bankdenied`, so one row tells you why it went by mail; a plain mailbox delivery is just `mailed`. Order stock mailed to you (or to the parent bot of a sub-order) arrives at once, without the one-hour delay of a player letter carrying an attachment.
+When the amount is reached, the bot hands the items in at the nearest delivery point on its own continent: a guild banker when the guild has an unlocked tab its rank may deposit into, otherwise a mailbox. A mailbox counts only when it is safe for the bot's faction: one inside the other faction's home territory or beside its town guards is skipped, so a bot working in the field does not walk into an enemy camp for it. If neither is within reach it walks there first, so an order filled out in the field still delivers instead of stopping with the stock in its bags. A far point is flown to when the bot can: it walks to the flight master and rides, rather than crossing hostile ground on foot, and a mailbox it cannot fly to is passed over while a reachable one exists. The walk stays on its chosen point while the bot keeps closing the distance, so a fight or a death on the way does not send it to a farther mailbox. The bank must be unlocked and have a tab the bots' rank may deposit into; otherwise the bot mails the items to you. A bank that refuses the deposit and a mail that then takes the stock end the order `mailed` with reason `bankdenied`, so one row tells you why it went by mail; a plain mailbox delivery is just `mailed`. Order stock mailed to you (or to the parent bot of a sub-order) arrives at once, without the one-hour delay of a player letter carrying an attachment.
 
 - The bank may get a few more than ordered: deposits move whole stacks.
 - Items spread over several stacks leave in one pass, one mail per stack, so the order finishes without waiting for another trip between stacks.
 - If neither a banker nor a mailbox exists on the bot's continent, the order ends `cant`.
+- Cancelling an order that is already delivering does not stop that hand-over: the stock the bot carries still reaches the guild bank or your mailbox, and the addon tells you so.
 
 ## Enchant orders
 

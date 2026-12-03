@@ -24,6 +24,18 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("float const score = FarmSpotScore(yield, std::sqrt(distance));", FARM)
         self.assertIn("if (SpotDangerousFor(spot, bot->GetTeam(), bot->GetLevel()))", FARM)
 
+    def test_zone_team_inherits_its_parent(self):
+        # A spawn's area is usually a sub-area that carries no team; reading
+        # the row alone planned an enemy home zone (Durotar for an Alliance
+        # bot) as contested. The slice team must use the zone fallback the
+        # core's enemy-home rule uses.
+        self.assertIn("AreaTeamInheritedWL4(area)", FARM)
+        self.assertNotIn("uint32_t const team = AreaTeamWL4(area);", FARM)
+        helpers = (ROOT / "forever/src/host/TbTravelHelpers.h").read_text()
+        self.assertIn("inline uint32 AreaTeamInheritedWL4(AreaTableEntry const* area)", helpers)
+        self.assertIn("if (team != AREATEAM_NONE || !area || !area->ParentAreaID)", helpers)
+        self.assertIn("AreaTeamWL4(AreaDbEntryWL4(area->ParentAreaID))", helpers)
+
 
 if __name__ == "__main__":
     unittest.main()

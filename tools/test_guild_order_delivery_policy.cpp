@@ -145,6 +145,30 @@ int main()
     CHECK(!DeliverySkipsBanker(1));
     CHECK(!DeliverySkipsBanker(5));
 
+    // The delivery walk keeps a point it is still closing on: the engine's
+    // travel clock expires on fights, deaths and the flight staging, and a
+    // spent point each time sent the bot to a farther mailbox.
+    CHECK(kDeliveryProgressYd == 50.0f);
+    CHECK(DeliveryWalkProgressed(400.0f, 350.0f));   // exactly the threshold
+    CHECK(DeliveryWalkProgressed(400.0f, 300.0f));
+    CHECK(!DeliveryWalkProgressed(400.0f, 360.0f));  // 40 yd is not progress
+    CHECK(!DeliveryWalkProgressed(-1.0f, 300.0f));   // not measured yet
+    CHECK(!DeliveryWalkProgressed(400.0f, 420.0f));  // walked away
+
+    // A live target of ours just walks.
+    CHECK(DeliveryTripStep(true, true, false, 400.0f, 390.0f) == DeliveryTripAction::Keep);
+    // Our clock ran out while the gap kept closing: re-arm the same point.
+    CHECK(DeliveryTripStep(true, false, false, 400.0f, 300.0f) == DeliveryTripAction::ReArm);
+    // Our clock ran out with no progress: spend the point.
+    CHECK(DeliveryTripStep(true, false, false, 400.0f, 380.0f) == DeliveryTripAction::Spend);
+    CHECK(DeliveryTripStep(true, false, false, -1.0f, 380.0f) == DeliveryTripAction::Spend);
+    // Another purpose's pick holds the engine target: take ours back.
+    CHECK(DeliveryTripStep(false, true, false, -1.0f, 900.0f) == DeliveryTripAction::ReArm);
+    CHECK(DeliveryTripStep(false, false, false, -1.0f, 900.0f) == DeliveryTripAction::ReArm);
+    // The engine cleared the point after repeated failed moves: spend it,
+    // never walk into the same wall again.
+    CHECK(DeliveryTripStep(false, false, true, -1.0f, 900.0f) == DeliveryTripAction::Spend);
+
     // One request per bot pending; the drain takes all in arrival order.
     DeliveryQueue queue;
     CHECK(queue.PendingCount() == 0);

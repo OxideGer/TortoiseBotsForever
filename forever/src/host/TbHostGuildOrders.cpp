@@ -3467,8 +3467,10 @@ bool CancelBranchRow(OrderRecord const& row, std::string& outAction)
 }
 } // namespace
 
-bool CancelOrder(uint32_t botGuidLow)
+bool CancelOrder(uint32_t botGuidLow, bool* outDeliveryKept)
 {
+    if (outDeliveryKept)
+        *outDeliveryKept = false;
     if (!botGuidLow)
         return false;
     ForgetBankerLeg(botGuidLow);
@@ -3515,7 +3517,10 @@ bool CancelOrder(uint32_t botGuidLow)
     }
     // A branch row that was cancelled by its parent and is now live again
     // (detached) must not be taken for a removed target above.
-    if (action != "delivering")
+    bool const deliveryKept = action == "delivering";
+    if (outDeliveryKept)
+        *outDeliveryKept = deliveryKept;
+    if (!deliveryKept)
         SetOrderWorking(botGuidLow, false);
     return true;
 }

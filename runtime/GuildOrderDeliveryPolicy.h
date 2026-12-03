@@ -85,6 +85,48 @@ inline DeliveryOutcome ClassifyDelivery(uint32_t delivered, uint32_t amount, boo
     return DeliveryOutcome::BackToWork;
 }
 
+// The delivery walk is the engine's travel target, and that clock is twice
+// the straight-line walk. Fights, deaths and the flight-master staging make a
+// real trip take longer, so a target that runs out mid-walk is not a failed
+// point: one the bot is still closing on is re-armed. Only a point it stopped
+// getting closer to (or one the engine dropped after repeated failed moves)
+// is spent and the next candidate taken.
+inline constexpr float kDeliveryProgressYd = 50.0f;
+
+enum class DeliveryTripAction : uint8_t
+{
+    Keep,    // the target is still ours and walking
+    ReArm,   // set the same point again, a fresh travel clock
+    Spend,   // the point is done: take the next candidate
+};
+
+// Whether the current delivery point is being walked, re-armed or spent.
+// `samePoint`: the travel target still holds the leg's own destination.
+// `targetActive`: its status is not expired / none.
+// `nullDestination`: the engine cleared the target (its failed-move budget).
+// Both distances are the bot's distance to the candidate point, in yards;
+// `bestDistanceYd` is the closest it has come on this candidate (< 0 when the
+// candidate was just armed).
+inline bool DeliveryWalkProgressed(float bestDistanceYd, float nowDistanceYd)
+{
+    return bestDistanceYd >= 0.0f && bestDistanceYd - nowDistanceYd >= kDeliveryProgressYd;
+}
+
+inline DeliveryTripAction DeliveryTripStep(bool samePoint, bool targetActive, bool nullDestination,
+    float bestDistanceYd, float nowDistanceYd)
+{
+    if (samePoint)
+        return targetActive ? DeliveryTripAction::Keep
+            : (DeliveryWalkProgressed(bestDistanceYd, nowDistanceYd) ? DeliveryTripAction::ReArm
+                                                                    : DeliveryTripAction::Spend);
+    // A target the engine cleared after its failed-move budget is a point it
+    // proved it cannot walk: spend it.
+    if (!targetActive && nullDestination)
+        return DeliveryTripAction::Spend;
+    // Another purpose's pick holds the engine target: take ours back.
+    return DeliveryTripAction::ReArm;
+}
+
 // A timed-out (or gain-stalled) delivery never goes back to work: the farm
 // time is spent or the watchdog bit, so whatever reached the guild is the
 // final count and the order ends with the reason kept.

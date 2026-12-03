@@ -133,7 +133,8 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
 
     def test_cancel_walks_the_branch_and_keeps_a_carrying_delivery(self):
         store = store_text()
-        block = between(store, "bool CancelOrder(uint32_t botGuidLow)", "void ReserveGuildGoldForPurchase")
+        block = between(store, "bool CancelOrder(uint32_t botGuidLow, bool* outDeliveryKept)",
+            "void ReserveGuildGoldForPurchase")
         self.assertIn("BranchRowsLocked", block)
         self.assertIn("for (OrderRecord const& row : branch)", block)
         self.assertIn("Clear(row.botGuidLow)", block)
@@ -144,6 +145,10 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         self.assertIn("NoteSubOrderFailed(target->parentBotGuidLow", block)
         # A detached delivery runs without the work flag (also after restart).
         self.assertIn("row->state != OrderState::Delivering", store)
+        # The caller learns the row detached, so it can say the stock still
+        # arrives instead of reporting a plain removal.
+        self.assertIn("*outDeliveryKept = deliveryKept;", block)
+        self.assertIn('bool const deliveryKept = action == "delivering";', block)
 
     def test_reassign_recomputes_a_child_type(self):
         reassign = read(REASSIGN)
