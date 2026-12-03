@@ -206,6 +206,16 @@ namespace
         return true;
     }
 
+    // The map's floor under a point, with the retry of a vmap miss at the full search distance (the route lowering's floor).
+    float RouteFloorHeight(Map* map, float x, float y, float z)
+    {
+        PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
+        float height = map->GetHeight(phaseShift, map->GetId(), x, y, z + 2.0f, true, DEFAULT_HEIGHT_SEARCH);
+        if (height <= INVALID_HEIGHT)
+            height = map->GetHeight(phaseShift, map->GetId(), x, y, z + 2.0f, true, 10000.0f);
+        return height;
+    }
+
     // Lowers a route over deep water to the swim z (SwimPathPolicy.h LowerSwimRoute): the core's navmesh holds deep water on its
     // surface, so a route point over a pool would send the bot walking on top of the water. Only water and ocean count (the swim
     // line's own rule); a point over magma, slime or dry land keeps its z. The bot's collision height sets the float depth, as in
@@ -227,7 +237,7 @@ namespace
                 (data.typeFlags & (ai::kLiquidTypeMagma | ai::kLiquidTypeSlime)))
                 return false;
             level = data.level;
-            floorZ = WorldPosition::TerrainHeight(map, x, y, z, DEFAULT_HEIGHT_SEARCH);
+            floorZ = RouteFloorHeight(map, x, y, z);
             return true;
         };
         ai::LowerSwimRoute(path, levelFloorAt, bot->GetCollisionHeight());

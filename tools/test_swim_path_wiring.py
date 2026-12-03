@@ -51,7 +51,7 @@ class SwimPathWiringTest(unittest.TestCase):
         # so the bot would otherwise walk on top of it.
         self.assertIn("LowerSwimRouteFor(bot, retvec);\n            return retvec;", self.step)
         self.assertIn("ai::LowerSwimRoute(path, levelFloorAt, bot->GetCollisionHeight());", WORLDPOS)
-        self.assertIn("WorldPosition::TerrainHeight(map, x, y, z, DEFAULT_HEIGHT_SEARCH)", WORLDPOS)
+        self.assertIn("floorZ = RouteFloorHeight(map, x, y, z);", WORLDPOS)
         # DispatchMovement keeps a lowered swim z the core's clamp would raise.
         self.assertIn("if (point.isInWater() || point.isUnderWater())\n                p.z = navmeshZ;", MOVES)
 
