@@ -47,10 +47,9 @@ namespace ai
     // have changed since the selection).
     uint32 CountRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, std::vector<uint32> const& protectedItems);
 
-    // Deletes the still-eligible picks in order until the bags hold
-    // `wantFreeSlots`, tells the master what went and answers the stacks
-    // destroyed.
-    uint32 DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems);
+    // Deletes the still-eligible picks in order until `slotsToFree` stacks
+    // went, tells the master what went and answers the stacks destroyed.
+    uint32 DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems);
 
     class LootStartRollAction : public ChatCommandAction
     {

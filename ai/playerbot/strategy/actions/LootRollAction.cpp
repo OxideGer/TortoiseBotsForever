@@ -1335,7 +1335,7 @@ uint32 ai::CountRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick
     return count;
 }
 
-uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems)
+uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems)
 {
     if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
         return 0;
@@ -1344,7 +1344,8 @@ uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPi
     uint32 destroyed = 0;
     for (RunBagPick const& pick : picks)
     {
-        if (bot->GetFreeInventorySlotCount() >= wantFreeSlots)
+        // One pick is one general-purpose slot, so the stacks destroy-count the floor's shortfall.
+        if (destroyed >= slotsToFree)
             break;
         Item* item = bot->GetItemByGuid(pick.guid);
         if (!item || item->GetEntry() != pick.itemId || !RunBagItemEligible(ai, bot, item, protectedItems))

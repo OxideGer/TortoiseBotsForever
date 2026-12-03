@@ -7,6 +7,7 @@
 
 #include "ai/playerbot/BossTacticsMgr.h"
 #include "ai/playerbot/DungeonPlanMgr.h"
+#include "host/TbBackpackSlots.h"
 #include "host/TbCc.h"
 #include "host/TbCcPure.h"
 #include "host/run/TbPlanUnits.h"
@@ -26,6 +27,7 @@
 #include "runtime/SystemRunPolicy.h"
 #include "slice/SliceHybridPolicy.h"
 
+#include "Bag.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -1623,6 +1625,26 @@ void Update(uint32 diffMs)
     }
 }
 
+// The empty slots ordinary dungeon loot can use: the backpack plus every general-purpose bag. A quiver's or a profession bag's free slot holds
+// none of it, and GetFreeInventorySlotCount counts every bag, so the run's floor reads this instead (eleven free quiver slots are no room for loot).
+uint32 FreeLootBagSlots(Player* bot)
+{
+    uint32 freeSlots = 0;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            ++freeSlots;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = bot->GetBagByPos(bagSlot);
+        if (!bag || !bag->GetTemplate() || bag->GetTemplate()->GetBagFamily() != 0)
+            continue;
+        for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
+            if (!bag->GetItemByPos(slot))
+                ++freeSlots;
+    }
+    return freeSlots;
+}
+
 // S9 (C9, spec 5d): below the floor the loot code leaves items and a full carrier cannot take a plan item, so a start throws out the junk its bots
 // can spare (the won-roll picks: grey before white, cheapest first, nothing a bot needs, nothing an autonomous alt owns) and refuses only when that
 // cannot make the whole room. The check reads only; the sweep runs once every admission check has passed, so a refused start destroys nothing.
@@ -1633,7 +1655,7 @@ std::string CheckStartBags(std::vector<Player*> const& party, std::vector<tasks:
     if (!plan.refuse)
         return {};
     Player* member = party[plan.refuseAt];
-    return member->GetName() + " has " + std::to_string(member->GetFreeInventorySlotCount()) + " free bag slots: a run needs at least " +
+    return member->GetName() + " has " + std::to_string(facts[plan.refuseAt].freeSlots) + " free bag slots: a run needs at least " +
         std::to_string(tasks::kStartFreeSlots) + " (the loot code leaves items when two or fewer are free); its junk can free " +
         std::to_string(facts[plan.refuseAt].reliefSlots) + " more: make room first";
 }
@@ -1645,7 +1667,7 @@ std::string CheckStartBagPicks(std::vector<Player*> const& party, std::vector<st
 {
     for (size_t i = 0; i < party.size(); ++i)
     {
-        uint32 const freeSlots = party[i]->GetFreeInventorySlotCount();
+        uint32 const freeSlots = FreeLootBagSlots(party[i]);
         if (freeSlots >= tasks::kStartFreeSlots)
             continue;
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(party[i]);
@@ -1660,8 +1682,13 @@ std::string CheckStartBagPicks(std::vector<Player*> const& party, std::vector<st
 void ClearStartBags(std::vector<Player*> const& party, std::vector<std::vector<ai::RunBagPick>> const& picks, std::vector<uint32> const& protectedItems)
 {
     for (size_t i = 0; i < party.size(); ++i)
+    {
+        uint32 const freeSlots = FreeLootBagSlots(party[i]);
+        if (freeSlots >= tasks::kStartFreeSlots)
+            continue;
         if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(party[i]))
-            ai::DestroyRunBagPicks(ai, party[i], picks[i], tasks::kStartFreeSlots, protectedItems);
+            ai::DestroyRunBagPicks(ai, party[i], picks[i], tasks::kStartFreeSlots - freeSlots, protectedItems);
+    }
 }
 
 StartPreflight PreflightStart(ChatHandler* handler, Player* leader, std::string const& leaderLabel, std::string const& planName,
@@ -1858,7 +1885,7 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     bagFacts.reserve(bagParty.size());
     for (size_t i = 0; i < bagParty.size(); ++i)
     {
-        uint32 const freeSlots = bagParty[i]->GetFreeInventorySlotCount();
+        uint32 const freeSlots = FreeLootBagSlots(bagParty[i]);
         if (freeSlots < tasks::kStartFreeSlots)
             if (PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(bagParty[i]))
                 bagPicks[i] = ai::SelectRunBagRoom(memberAi, bagParty[i], tasks::kStartFreeSlots - freeSlots, needs.items);
@@ -2040,7 +2067,7 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     bagFacts.reserve(bots.size());
     for (size_t i = 0; i < bots.size(); ++i)
     {
-        uint32 const freeSlots = bots[i]->GetFreeInventorySlotCount();
+        uint32 const freeSlots = FreeLootBagSlots(bots[i]);
         if (freeSlots < tasks::kStartFreeSlots)
             if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bots[i]))
                 bagPicks[i] = ai::SelectRunBagRoom(botAi, bots[i], tasks::kStartFreeSlots - freeSlots, needs.items);
