@@ -2115,6 +2115,9 @@ struct Facts
     // refuses such a point: a walk through water reads as dry ground and strands the lead bot. Null: unread, no
     // point is liquid (the old behaviour).
     std::function<bool(float, float, float)> pointLiquid;
+    // The glue's floor read at a point: true when the map has a floor under it within a few yd of its z (a point off every
+    // floor would land a teleported lead bot on a lower floor). Unread (no callback): no point is on a floor, so no skip.
+    std::function<bool(float, float, float)> pointFloorOk;
 };
 
 // The glue's liquid read at a point (Facts::pointLiquid): true when the point is in or under liquid at its own z.
@@ -2123,6 +2126,12 @@ struct Facts
 inline bool PointInLiquid(const Facts* f, float x, float y, float z)
 {
     return f && f->pointLiquid && f->pointLiquid(x, y, z);
+}
+
+// The glue's floor read at a point (Facts::pointFloorOk): true when the point stands on a floor. Unread: false.
+inline bool PointOnFloor(const Facts* f, float x, float y, float z)
+{
+    return f && f->pointFloorOk && f->pointFloorOk(x, y, z);
 }
 
 // A member the run may not move: a bot carrying a freeze_on_aura row's aura is held still by the tactics themselves
@@ -12409,12 +12418,14 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
 }
 
 // A move step's point the approach hops got no nearer to (ApproachHop's cap: a loop that gets nowhere) is skipped with
-// a teleport to that point (RescueDue; its arrival check and tries follow it) when the point is dry and a rescue is
-// allowed here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back, and
-// never a direct move: its launch and crossing rules (ExactLaunchBroken, the gather) belong to MoveStep after the hops.
+// a teleport to that point (RescueDue; its arrival check and tries follow it) when the point is dry and on a floor, no
+// player is in the party (a player is not walked back for: the pause keeps him with the run), and a rescue is allowed
+// here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back, and never a
+// direct move: its launch and crossing rules (ExactLaunchBroken, the gather) belong to MoveStep after the hops.
 inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
 {
-    return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && !PointInLiquid(&f, s.x, s.y, s.z);
+    return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
+        PointOnFloor(&f, s.x, s.y, s.z) && !PointInLiquid(&f, s.x, s.y, s.z);
 }
 
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
@@ -14293,17 +14304,18 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             held = true; // no read answered (or an earlier point was just rejected): never the plan point's own word
     }
     // The approach skip (ApproachHop) goes to its own point only: a held point (live hostiles, liquid, or no read within
-    // kRescueScanWaitMs) pauses the step here. Never a party join or an earlier point: their landings are read for
-    // neither liquid nor hostiles at their own spot, and the walk back after one would redo the capped approach.
-    if (r.strandApproach && held)
+    // kRescueScanWaitMs), a point off its floor, or a player who joined the party after the arming pauses the step here.
+    // Never a party join or an earlier point: their landings are read for neither liquid nor hostiles at their own spot,
+    // and the walk back after one would redo the capped approach.
+    if (r.strandApproach && (held || !f.players.empty() || !PointOnFloor(&f, p.x, p.y, p.z)))
     {
         r.strandDue = false;
         r.strandApproach = false;
         r.walkBack = false;
         r.rescueScanWanted = false;
         r.rescueHoldMs = 0;
-        Pause(r, "the point of step " + std::to_string(r.strandIdx + 1) +
-            " is held by live hostiles or in liquid: the teleport to it is not taken");
+        Pause(r, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
+            " is not taken: the point is held, in liquid or off its floor, or a player is in the party");
         return true;
     }
     // The group of members out of combat is the party join (the walk-22 rule); with none the held point steps back to

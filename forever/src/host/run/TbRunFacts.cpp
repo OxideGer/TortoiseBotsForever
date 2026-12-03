@@ -1137,6 +1137,17 @@ void ReadLead(Ctx& c, Facts& f)
         Map* const m = sMapMgr->FindMap(mapId, instanceId);
         return !m || run::liquid::PointRefusedOnMap(m, x, y, z);
     };
+    // The approach skip's floor read (DungeonRunPolicy: PointOnFloor): a floor under the point within 4 yd of its z. GetHeightCompat
+    // searches down to any floor when none is near (10000 yd), so a point off every floor reads a lower floor and is refused here:
+    // the teleport would land the lead bot there. No map = refused.
+    f.pointFloorOk = [mapId, instanceId](float x, float y, float z)
+    {
+        Map* const m = sMapMgr->FindMap(mapId, instanceId);
+        if (!m)
+            return false;
+        float const h = GetHeightCompat(m, x, y, z, true, 4.0f);
+        return h > INVALID_HEIGHT && std::fabs(h - z) <= 4.0f;
+    };
 }
 
 // ---- the current step ----

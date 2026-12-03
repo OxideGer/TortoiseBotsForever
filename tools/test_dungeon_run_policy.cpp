@@ -1967,6 +1967,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     f.seen = false;
     f.approachKnown = true;
     f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorOk = [](float, float, float) { return true; };
     dragBack(r, f);
     CHECK(r.strandDue && r.strandIdx == 0);
     CHECK(r.state == State::Running);
@@ -1986,12 +1987,59 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     k.seen = false;
     k.approachKnown = true;
     k.pointLiquid = [](float, float, float) { return false; };
+    k.pointFloorOk = [](float, float, float) { return true; };
     dragBack(u, k);
     CHECK(u.strandDue && u.strandApproach);
     k.pointLiquid = [](float, float, float) { return true; };
     std::string order;
     StrandedTeleportTick(u, k, 0, order);
     CHECK(u.state == State::Paused && order.empty() && !u.strandDue && !u.strandApproach);
+    // A point off its floor is not skipped to: the step pauses as before.
+    Run o = Start(&plan);
+    o.restDue = false;
+    Facts oq = Party(0);
+    oq.seen = false;
+    oq.approachKnown = true;
+    oq.pointLiquid = [](float, float, float) { return false; };
+    oq.pointFloorOk = [](float, float, float) { return false; };
+    dragBack(o, oq);
+    CHECK(!o.strandDue && o.state == State::Paused);
+    // A player in the party is never walked back for: the cap pauses; a player who joins after the arming stops the
+    // dispatch (the teleport is not taken, no order).
+    Run pl = Start(&plan);
+    pl.restDue = false;
+    Facts pf = Party(0);
+    pf.seen = false;
+    pf.approachKnown = true;
+    pf.pointLiquid = [](float, float, float) { return false; };
+    pf.pointFloorOk = [](float, float, float) { return true; };
+    pf.players.push_back(PlayerFact());
+    dragBack(pl, pf);
+    CHECK(!pl.strandDue && pl.state == State::Paused);
+    Run pj = Start(&plan);
+    pj.restDue = false;
+    Facts pk = Party(0);
+    pk.seen = false;
+    pk.approachKnown = true;
+    pk.pointLiquid = [](float, float, float) { return false; };
+    pk.pointFloorOk = [](float, float, float) { return true; };
+    dragBack(pj, pk);
+    CHECK(pj.strandDue && pj.strandApproach);
+    // The point's read is answered (no live hostile there): the dispatch goes out unless a player is in the party.
+    pk.rescueRead = true;
+    pk.rescueReadX = 1000.0f;
+    pk.rescueReadY = 0.0f;
+    pk.rescueReadZ = 0.0f;
+    Facts pc = pk;
+    pc.players.clear();
+    Run pn = pj;
+    std::string sent;
+    StrandedTeleportTick(pn, pc, 0, sent);
+    CHECK(pn.strandOn && sent.find("rescue from ") == 0); // control: no player, the teleport is sent
+    pk.players.push_back(PlayerFact());
+    std::string joined;
+    StrandedTeleportTick(pj, pk, 0, joined);
+    CHECK(pj.state == State::Paused && joined.empty() && !pj.strandDue);
     // A wet point: the same loop pauses as before, with no teleport.
     Run w = Start(&plan);
     w.restDue = false;
@@ -2011,6 +2059,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     h.seen = false;
     h.approachKnown = true;
     h.pointLiquid = [](float, float, float) { return false; };
+    h.pointFloorOk = [](float, float, float) { return true; };
     dragBack(t, h);
     CHECK(!t.strandDue);
     CHECK(t.state == State::Paused);
@@ -2021,6 +2070,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     e.seen = false;
     e.approachKnown = true;
     e.pointLiquid = [](float, float, float) { return false; };
+    e.pointFloorOk = [](float, float, float) { return true; };
     dragBack(c, e);
     CHECK(c.strandDue && c.strandApproach);
     ResetStep(c);
@@ -2034,6 +2084,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     dmf.seen = false;
     dmf.approachKnown = true;
     dmf.pointLiquid = [](float, float, float) { return false; };
+    dmf.pointFloorOk = [](float, float, float) { return true; };
     dragBack(dm, dmf);
     CHECK(!dm.strandDue && dm.state == State::Paused);
 }
