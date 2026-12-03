@@ -1092,17 +1092,18 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
             return DoCc(ctx.runRec, ctx, party, p);
         case od::Verb::CcClear:
             return DoCcClear(ctx.runRec, ctx, party, p);
-        // S9 (O9): the object, loot and loot-method orders are the task module's (TbRunTasks.cpp); `use <item>` is refused with its reason.
+        // S9 (O9): the object, loot, use-item and loot-method orders are the task module's (TbRunTasks.cpp). A `use <item> <bot>`
+        // with no target is the run's own use_item step (the item is cast from the carrier's bags); at the console the item
+        // form stays refused (TbCmdTasks) and only an object use, with a resolved target, comes this way.
         case od::Verb::Open:
         case od::Verb::Loot:
+        case od::Verb::Use:
             return ctx.runRec ? tasks::Begin(*ctx.runRec, party.lead, party.bots, p.task, nowMs) : Refuse("unsupported", "The order `" + p.word + "` is not carried out by `.tb cmd`.");
         case od::Verb::LootMethod:
             return ctx.runRec ? tasks::SetLootMethod(*ctx.runRec, party.lead, party.bots, p.task) : Refuse("unsupported", "The order `lootmethod` is not carried out by `.tb cmd`.");
         case od::Verb::Gossip:
             return ctx.runRec ? tasks::BeginGossip(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
                               : Refuse("unsupported", "The order `gossip` is not carried out by `.tb cmd` (the run's own gossip steps are).");
-        case od::Verb::Use:
-            return Refuse("unsupported", tasks::UseUnsupportedText());
         default:
             break;
     }

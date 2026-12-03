@@ -30,6 +30,8 @@
 #include "GameObjectPackets.h"
 #include "GossipDef.h"
 #include "Group.h"
+#include "Item.h"
+#include "ItemTemplate.h"
 #include "Loot.h"
 #include "Map.h"
 #include "NPCPackets.h"
@@ -37,6 +39,7 @@
 #include "PartyPackets.h"
 #include "Player.h"
 #include "Spell.h"
+#include "SpellMgr.h"
 #include "WorldSession.h"
 
 #include "TbBotMgr.h"
@@ -298,7 +301,8 @@ void Finish(ObjectGuid owner, RunTasks& rt, Task const& task, bool ok, std::stri
         ++totals.failed;
     if (task.ownerKind == OwnerKind::Run)
         if (RunRec* rec = Find(owner))
-            NoteTaskEvent(*rec, nowMs, task.rec.kind == Kind::Gossip ? "gossip" : task.rec.lootLike ? "loot" : "open",
+            NoteTaskEvent(*rec, nowMs, task.rec.kind == Kind::Gossip ? "gossip" : task.rec.kind == Kind::Use ? "use"
+                    : task.rec.lootLike ? "loot" : "open",
                 int32(task.entry), (ok ? "done: " : "failed: ") + text);
 }
 
@@ -354,6 +358,34 @@ ActResult BeginObjectAct(Task& task, Player* bot, PlayerbotAI* ai, GameObject* g
     WorldPackets::GameObject::GameObjUse packet{ WorldPacket(CMSG_GAME_OBJ_USE) };
     packet.Guid = go->GetGUID();
     session->HandleGameObjectUseOpcode(packet);
+    return Started();
+}
+
+// A use_item step: the item's own on-use spell through the core's cast (Player::CastItemUseSpell, the call a client's use-item
+// packet ends in). No walk: the bot uses the item where it stands, and the step's made item is read by the run after the cast.
+ActResult BeginItemUseAct(Task& task, Player* bot, PlayerbotAI* ai)
+{
+    Item* item = bot->GetItemByEntry(task.entry, ItemSearchLocation::Inventory);
+    if (!item)
+        return ActFailed(RC::kCodeNoItem, "The bot no longer carries item " + std::to_string(task.entry) + ".");
+    if (item->GetTemplate()->HasFlag(ITEM_FLAG_LEGACY))
+        return ActFailed(RC::kCodeNoItem, "Item " + std::to_string(task.entry) + " is a legacy item: the core ignores its on-use effect.");
+    uint32 spellId = 0;
+    for (ItemEffectEntry const* effect : item->GetEffects())
+        if (effect->TriggerType == ITEM_SPELLTRIGGER_ON_USE && effect->SpellID > 0)
+        {
+            spellId = uint32(effect->SpellID);
+            break;
+        }
+    if (!spellId)
+        return ActFailed(RC::kCodeNoItem, "Item " + std::to_string(task.entry) + " has no on-use effect.");
+    if (bot->IsMounted())
+        ai->Unmount();
+    SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+    if (info && (info->CalcCastTime() > 0 || info->IsChanneled()))
+        ai->StopMoving();
+    SpellCastTargets targets;
+    bot->CastItemUseSpell(item, spellId, targets, ObjectGuid::Empty, { 0, 0, 0 });
     return Started();
 }
 
@@ -593,6 +625,7 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 o.inRange = o.distance <= kCorpseRangeYd;
         }
         o.moving = sServerFacade.isMoving(bot) || !bot->movespline->Finalized();
+        o.casting = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL) != nullptr || bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
         if (task.walkSeq)
         {
             h3::OrderStatus const status = h3::LastOrder(task.bot);
@@ -601,6 +634,14 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 o.walkOrderFailed = true;
                 o.walkOrderText = status.result;
             }
+        }
+        // Nothing to walk to (a use_item from the bags): the task clock's walk stage passes at this first look, so the cast
+        // starts at once (RC::MakeInPlaceTask).
+        if (!task.rec.state.walks)
+        {
+            o.targetPresent = true;
+            o.inRange = true;
+            o.distance = 0.0f;
         }
         o.objectPresent = target.go != nullptr;
         o.objectState = PackedState(target.go);
@@ -649,6 +690,8 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 else
                     result = ActFailed(GossipOrder::kCodeNoNpc, "The NPC is gone.");
             }
+            else if (task.rec.kind == Kind::Use)
+                result = BeginItemUseAct(task, bot, ai);
             else if (task.rec.lootLike)
                 result = BeginLootAct(task, bot, ai, lead ? lead : bot, target);
             else if (target.go)
@@ -721,50 +764,60 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     if (ownerKind == OwnerKind::Run && bot != lead && h3::CommanderGuid(bot->GetGUID()) != owner)
         return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`).");
 
+    // A use with no target is the run's use_item step: the item is cast from the carrier's bags, no walk and no object.
+    bool const itemUse = order.verb == Verb::Use && resolvedTarget.IsEmpty() && order.spec.guid == 0 && !order.spec.ByEntry();
+    if (itemUse && !bot->GetItemByEntry(order.itemId, ItemSearchLocation::Inventory))
+        return Refuse(RC::kCodeNoItem, NameOf(bot) + " does not carry item " + std::to_string(order.itemId) + ".");
+
     // The target: pre-resolved guid (commander), or a handle of ReadFacts / entry@point (run).
     ObjectGuid guid = resolvedTarget;
-    if (guid.IsEmpty())
+    Target target;
+    float distance = 0.0f;
+    if (!itemUse)
     {
-        if (order.spec.ByEntry())
+        if (guid.IsEmpty())
         {
-            float const px = order.spec.hasPoint ? order.spec.point.x : bot->GetPositionX();
-            float const py = order.spec.hasPoint ? order.spec.point.y : bot->GetPositionY();
-            float const pz = order.spec.hasPoint ? order.spec.point.z : bot->GetPositionZ();
-            if (!RC::EntryPointInReach(bot->GetDistance(px, py, pz), sPlayerbotAIConfig.reactDistance))
-                return Refuse(RC::kCodeTooFar, "That point is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
-            if (isGossip)
+            if (order.spec.ByEntry())
             {
-                if (!FindNpcByEntry(bot, order.spec.entry, GossipOrder::kSearchYards, guid))
-                    return Refuse(GossipOrder::kCodeNoNpc, "No living NPC of entry " + std::to_string(order.spec.entry) +
-                        " is within " + std::to_string(int(GossipOrder::kSearchYards)) + " yd of " + NameOf(bot) + ".");
+                float const px = order.spec.hasPoint ? order.spec.point.x : bot->GetPositionX();
+                float const py = order.spec.hasPoint ? order.spec.point.y : bot->GetPositionY();
+                float const pz = order.spec.hasPoint ? order.spec.point.z : bot->GetPositionZ();
+                if (!RC::EntryPointInReach(bot->GetDistance(px, py, pz), sPlayerbotAIConfig.reactDistance))
+                    return Refuse(RC::kCodeTooFar, "That point is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
+                if (isGossip)
+                {
+                    if (!FindNpcByEntry(bot, order.spec.entry, GossipOrder::kSearchYards, guid))
+                        return Refuse(GossipOrder::kCodeNoNpc, "No living NPC of entry " + std::to_string(order.spec.entry) +
+                            " is within " + std::to_string(int(GossipOrder::kSearchYards)) + " yd of " + NameOf(bot) + ".");
+                }
+                else if (!FindByEntry(bot, order.spec, isLoot, guid))
+                    return Refuse(RC::kCodeInvalidTarget, NotFoundText(order.spec.entry));
             }
-            else if (!FindByEntry(bot, order.spec, isLoot, guid))
-                return Refuse(RC::kCodeInvalidTarget, NotFoundText(order.spec.entry));
+            else if (!ResolveHandle(owner, order.spec.guid, guid))
+                return Refuse(RC::kCodeInvalidTarget, "No corpse or game object with that handle is on the group's map (the handle came from an earlier read and no longer resolves).");
         }
-        else if (!ResolveHandle(owner, order.spec.guid, guid))
-            return Refuse(RC::kCodeInvalidTarget, "No corpse or game object with that handle is on the group's map (the handle came from an earlier read and no longer resolves).");
-    }
 
-    Target const target = TargetOf(bot, guid, isLoot, isGossip);
-    if (!target.object())
-    {
-        if (isGossip)
-            return Refuse(GossipOrder::kCodeNoNpc, "No living NPC with that GUID is on the bot's map.");
-        return Refuse(RC::kCodeInvalidTarget, isLoot ? "No corpse or game object with that GUID is on the bot's map." : "No game object with that GUID is on the bot's map.");
+        target = TargetOf(bot, guid, isLoot, isGossip);
+        if (!target.object())
+        {
+            if (isGossip)
+                return Refuse(GossipOrder::kCodeNoNpc, "No living NPC with that GUID is on the bot's map.");
+            return Refuse(RC::kCodeInvalidTarget, isLoot ? "No corpse or game object with that GUID is on the bot's map." : "No game object with that GUID is on the bot's map.");
+        }
+        distance = bot->GetDistance(target.object());
+        if (!RC::WithinReactDistance(distance, sPlayerbotAIConfig.reactDistance))
+            return Refuse(RC::kCodeTooFar, "The object is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
+        if (target.go)
+        {
+            LockJudgement const lock = JudgeLock(GoLockFacts(bot, target.go));
+            if (!lock.ok)
+                return Refuse(lock.code, lock.text);
+        }
+        // A run's own gossip step passed MayTalkTo (BeginGossip), which knows the step's NPC; a commander's gossip needs the allowlist.
+        if (ownerKind == OwnerKind::Commander && target.npc && !sPlayerbotAIConfig.botGossipNpcs.empty() &&
+            !GossipOrder::IsAllowedNpc(sPlayerbotAIConfig.botGossipNpcs, target.npc->GetEntry()))
+            return Refuse(GossipOrder::kCodeNotAllowed, GossipOrder::NotAllowedText(sPlayerbotAIConfig.botGossipNpcs));
     }
-    float const distance = bot->GetDistance(target.object());
-    if (!RC::WithinReactDistance(distance, sPlayerbotAIConfig.reactDistance))
-        return Refuse(RC::kCodeTooFar, "The object is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
-    if (target.go)
-    {
-        LockJudgement const lock = JudgeLock(GoLockFacts(bot, target.go));
-        if (!lock.ok)
-            return Refuse(lock.code, lock.text);
-    }
-    // A run's own gossip step passed MayTalkTo (BeginGossip), which knows the step's NPC; a commander's gossip needs the allowlist.
-    if (ownerKind == OwnerKind::Commander && target.npc && !sPlayerbotAIConfig.botGossipNpcs.empty() &&
-        !GossipOrder::IsAllowedNpc(sPlayerbotAIConfig.botGossipNpcs, target.npc->GetEntry()))
-        return Refuse(GossipOrder::kCodeNotAllowed, GossipOrder::NotAllowedText(sPlayerbotAIConfig.botGossipNpcs));
 
     Task task;
     task.ownerKind = ownerKind;
@@ -772,12 +825,12 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     task.bot = bot->GetGUID();
     task.botName = NameOf(bot);
     task.target = guid;
-    task.entry = target.object()->GetEntry();
+    task.entry = itemUse ? order.itemId : target.object()->GetEntry();
     task.goTarget = target.go != nullptr;
     task.npcTarget = target.npc != nullptr;
     bool const chest = target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_CHEST;
     bool const lootLike = !isGossip && (isLoot || chest);
-    Kind const kind = isGossip ? Kind::Gossip : (isLoot ? Kind::Loot : Kind::Open);
+    Kind const kind = itemUse ? Kind::Use : isGossip ? Kind::Gossip : (isLoot ? Kind::Loot : Kind::Open);
     task.rec = MakeRec(kind, lootLike, target.corpse != nullptr, isLoot ? order.itemId : 0, distance,
         target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_GOOBER && !lootLike);
     task.gossip = order.gossip;

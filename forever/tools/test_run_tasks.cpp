@@ -268,6 +268,51 @@ static void TestDoorFailures()
     CHECK(s.what == tk::Do::Fail && s.code == "in-combat");
 }
 
+// Uldaman leg 1 step 6: use Gni'kiv Medallion (7740) -> Staff of Prehistoria (7733). The item has nothing to walk to: the
+// cast starts where the bot stands and the task ends when the cast is over, never by an object's state.
+static void TestUseItem()
+{
+    tk::TaskRec r = tk::MakeRec(tk::Kind::Use, false, false, 7740, 0.0f);
+    CHECK(r.state.kind == RC::TaskKind::Use);
+    CHECK(!r.state.walks);                                  // nothing to walk to: the first look starts the cast
+    tk::Obs o;
+    o.botAvailable = true;
+    o.inRange = true;                                       // the glue reports an in-place task in range at its first look
+    tk::Step s = tk::Advance(r, o, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::BeginAct);
+    tk::NoteActStart(r, true, false, "", "");
+    o.casting = true;
+    CHECK(tk::Advance(r, o, RC::kTaskTickMs).what == tk::Do::Wait);   // the cast runs
+    o.casting = false;
+    s = tk::Advance(r, o, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::Succeed && s.message == "used");
+    // An instant use (no current spell after the cast began) is over on the next look too.
+    tk::TaskRec quick = tk::MakeRec(tk::Kind::Use, false, false, 7740, 0.0f);
+    tk::Obs qo;
+    qo.botAvailable = true;
+    qo.inRange = true;
+    CHECK(tk::Advance(quick, qo, RC::kTaskTickMs).what == tk::Do::BeginAct);
+    tk::NoteActStart(quick, true, false, "", "");
+    CHECK(tk::Advance(quick, qo, RC::kTaskTickMs).what == tk::Do::Succeed);
+    // A dead bot still ends the task as unavailable, and a teleport after the cast is the item's own result (a hearthstone).
+    tk::TaskRec dead = tk::MakeRec(tk::Kind::Use, false, false, 7740, 0.0f);
+    tk::Obs ao;
+    ao.botAvailable = false;
+    tk::Advance(dead, ao, RC::kTaskTickMs);
+    tk::NoteActStart(dead, true, false, "", "");
+    s = tk::Advance(dead, ao, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::Fail && std::string(s.code) == RC::kCodeUnavailable);
+    tk::TaskRec stone = tk::MakeRec(tk::Kind::Use, false, false, 6948, 0.0f);
+    tk::Obs to;
+    to.inRange = true;
+    tk::Advance(stone, to, RC::kTaskTickMs);
+    tk::NoteActStart(stone, true, false, "", "");
+    to.botAvailable = false;
+    to.teleporting = true;
+    s = tk::Advance(stone, to, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::Succeed);
+}
+
 static void TestGoober()
 {
     // The Defias Cannon: the goober's script answers the use and its own state does not change: delivered = used, once the settle time has passed, and only then
@@ -568,6 +613,7 @@ int main()
     TestDoor();
     TestDoorFailures();
     TestGoober();
+    TestUseItem();
     TestLoot();
     TestChestCastBudget();
     TestTargets();
