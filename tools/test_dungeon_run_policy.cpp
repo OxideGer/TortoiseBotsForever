@@ -5332,6 +5332,33 @@ static void TestOtherTeamOpenTakesItsWaitWithIt()
     CHECK(r.note == "wait for object 18895 left out: the open before it was left out");
 }
 
+// A wait after a left-out open is left out only when it reads the SAME object: a shared gate or another object's wait
+// right after still runs (it belongs to no other-team row).
+static void TestSkippedOpenKeepsAnotherObjectsWait()
+{
+    DungeonPlan plan;
+    PlanStep open = Step(PlanStepKind::Open, 10);
+    open.entry = 17777;
+    open.flags = ai::kPlanFlagHorde;
+    PlanStep wait = Step(PlanStepKind::WaitObject, 10);
+    wait.entry = 17778;
+    wait.param = 1;
+    wait.timeoutS = 60;
+    plan.steps = {open, wait, Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.team = ai::kPlanFlagAlliance;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(r.note.find("left out") == std::string::npos);
+    CHECK(r.note == "waiting for object 17778");
+    f.objectState = 1;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 2 && r.state == State::Running);
+}
+
 // The door reads open already: a gossip and an open step end with no order (the other team's row or a player
 // opened it). An open_proof's statue is not a door and keeps its own rule.
 static void TestOpenDoorEndsTheStep()
@@ -39714,6 +39741,7 @@ int main()
     TestGossipErrPauses();
     TestOtherTeamDoorRowsSkip();
     TestOtherTeamOpenTakesItsWaitWithIt();
+    TestSkippedOpenKeepsAnotherObjectsWait();
     TestOpenDoorEndsTheStep();
     TestGossipDoorClosedNamesTheDoor();
     TestGossipNotAllowedNamesTheConfigKey();

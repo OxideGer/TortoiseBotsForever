@@ -22642,8 +22642,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         case PlanStepKind::WaitObject:
             if (!ai::StepForTeam(*s, f.team))
             {
-                if (s->kind == PlanStepKind::Open)
-                    r.skippedOpenStep = r.step; // its wait_object goes too (the WaitObject case below)
+                // Its own wait goes too (the WaitObject case below), never a shared gate or another object's wait
+                // that happens to stand right after, and never one the plan assigns to the active team.
+                if (s->kind == PlanStepKind::Open && r.plan && r.step + 1 < r.plan->steps.size())
+                {
+                    const PlanStep& next = r.plan->steps[r.step + 1];
+                    if (next.kind == PlanStepKind::WaitObject && next.entry == s->entry &&
+                        !(next.flags & (ai::kPlanFlagAlliance | ai::kPlanFlagHorde)))
+                        r.skippedOpenStep = r.step;
+                }
                 NextStep(r, std::string(ai::PlanStepKindName(s->kind)) + " " + std::to_string(s->entry) +
                     " is for the other team: skipped");
                 return order;
