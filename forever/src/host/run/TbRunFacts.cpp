@@ -40,6 +40,7 @@
 #include "SpellMgr.h"
 #include "Player.h"
 #include "PathGenerator.h"
+#include "SmartScriptMgr.h"
 #include "Unit.h"
 #include "WaypointManager.h"
 #include "World.h"
@@ -1269,7 +1270,10 @@ public:
             spawnId = rows.front().spawnId;
         if (!spawnId)
             return false;
+        Creature* const creature = _c.map->GetCreatureBySpawnId(spawnId);
         CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(spawnId);
+        if (!addon || !addon->PathId)
+            addon = sObjectMgr->GetCreatureTemplateAddon(creature ? creature->GetEntry() : step.entry);
         if (!addon || !addon->PathId)
             return false;
         WaypointPath const* path = sWaypointMgr->GetPath(addon->PathId);
@@ -1279,7 +1283,7 @@ public:
         float speed = path->Velocity && *path->Velocity > 0.0f ? *path->Velocity : 0.0f;
         if (!speed)
         {
-            if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
+            if (creature)
                 speed = creature->GetSpeed(run ? MOVE_RUN : MOVE_WALK);
             else if (CreatureTemplate const* tmpl = sObjectMgr->GetCreatureTemplate(step.entry))
                 speed = (run ? baseMoveSpeed[MOVE_RUN] * tmpl->speed_run : baseMoveSpeed[MOVE_WALK] * tmpl->speed_walk);
@@ -1288,9 +1292,17 @@ public:
             return false;
         std::vector<DungeonRun::WaypointCycleNode> nodes;
         nodes.reserve(path->Nodes.size());
+        // The core's path delays come with the nodes; a script's pause at a waypoint adds to the round too (an escort
+        // script waits there before moving on).
+        std::vector<DungeonRun::WaypointScriptPause> scriptPauses;
+        for (SmartScriptHolder const& e : sSmartAIMgr->GetScript(static_cast<int32>(step.entry), SMART_SCRIPT_TYPE_CREATURE))
+            if (e.GetEventType() == SMART_EVENT_WAYPOINT_REACHED && e.GetActionType() == SMART_ACTION_WP_PAUSE)
+                scriptPauses.push_back(DungeonRun::WaypointScriptPause{e.event.waypoint.pointID,
+                    e.event.waypoint.pathID, e.action.wpPause.delay});
         for (WaypointNode const& node : path->Nodes)
             nodes.push_back(DungeonRun::WaypointCycleNode{node.X, node.Y, node.Z,
-                node.Delay ? static_cast<std::uint32_t>(node.Delay->count()) : 0u});
+                (node.Delay ? static_cast<std::uint32_t>(node.Delay->count()) : 0u) +
+                    DungeonRun::WaypointScriptPauseMs(scriptPauses, path->Id, node.Id)});
         cycleMs = DungeonRun::WaypointCycleMs(nodes,
             path->Flags.HasFlag(WaypointPathFlags::FollowPathBackwardsFromEndToStart), speed);
         return cycleMs != 0;

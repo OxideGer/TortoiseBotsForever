@@ -10544,6 +10544,20 @@ static void TestPatrolRoundSizesAndCapsTheAwayWait()
     CHECK(BossAwayWaitMs(boss, 210000) == 210000);
     CHECK(BossAwayWaitMs(boss, 400000) == 300000);
     CHECK(BossAwayWaitMs(boss, 1000) == 1000);
+    // The note says the round and, when the row's wait is shorter, the cap.
+    DungeonPlan capped;
+    PlanStep shortRow = Step(PlanStepKind::Boss, 30);
+    shortRow.entry = 3653;
+    shortRow.timeoutS = 60;
+    ai::NormalizePlanStep(shortRow);
+    capped.steps = {shortRow, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&capped);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 400000;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note == "boss 3653 not at his spot: waiting for him (one patrol round, 400 s; the row's wait caps it at "
+        "60 s)");
 }
 
 // A pooled boss found dead at whichever spot he died is boss down, never waived, with or without the default waiver.

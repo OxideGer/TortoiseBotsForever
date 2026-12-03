@@ -598,6 +598,25 @@ inline std::uint32_t WaypointCycleMs(const std::vector<WaypointCycleNode>& nodes
         return 4294967295u;
     return static_cast<std::uint32_t>(ms);
 }
+// A pause a script adds at a waypoint (SMART_ACTION_WP_PAUSE at SMART_EVENT_WAYPOINT_REACHED): pointId 0xFFFFFFFF is
+// every node of the path, pathId 0 every path. The core's own waypoint delays are in WaypointCycleNode::delayMs; these
+// are the ones an AI script adds on top while the boss walks his round, so one round counts them too.
+struct WaypointScriptPause
+{
+    std::uint32_t pointId = 0;
+    std::uint32_t pathId = 0;
+    std::uint32_t delayMs = 0;
+};
+constexpr std::uint32_t kWaypointAnyPoint = 0xFFFFFFFF;
+inline std::uint32_t WaypointScriptPauseMs(const std::vector<WaypointScriptPause>& pauses, std::uint32_t pathId,
+    std::uint32_t nodeId)
+{
+    std::uint32_t ms = 0;
+    for (const WaypointScriptPause& p : pauses)
+        if ((!p.pathId || p.pathId == pathId) && (p.pointId == kWaypointAnyPoint || p.pointId == nodeId))
+            ms += p.delayMs;
+    return ms;
+}
 // The away wait: one full round of the boss's own patrol when the glue read it, never past the row's timeout_s
 // (0: kBossSearchMs); without a patrol round the row's timeout_s alone, as before.
 inline std::uint32_t BossAwayWaitMs(const PlanStep& s, std::uint32_t patrolCycleMs = 0)
@@ -16364,7 +16383,12 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         r.bossWaitMs += dt;
         r.note = "boss " + std::to_string(s.entry) + " not at his spot: waiting for him";
         if (r.bossPatrolCycleMs)
-            r.note += " (one patrol round, " + std::to_string(awayMs / 1000) + " s)";
+        {
+            r.note += " (one patrol round, " + std::to_string(r.bossPatrolCycleMs / 1000) + " s";
+            if (awayMs < r.bossPatrolCycleMs)
+                r.note += "; the row's wait caps it at " + std::to_string(awayMs / 1000) + " s";
+            r.note += ")";
+        }
         if (r.bossWaitMs < awayMs)
             return;
         // The window is over: the glue searches the whole instance for him once (next tick, Facts::bossSearch*).
@@ -16422,9 +16446,21 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             : f.bossSearchNoSpawn ? std::string("; the instance was not searched: he has no spawn row on this map (a script summons him)")
             : f.bossSearchUnloaded ? std::string(" nor in the loaded parts of the instance (an unloaded area was not searched)")
                                    : std::string(" nor anywhere in the instance");
-        Pause(r, "boss " + std::to_string(s.entry) + " not found: not alive or dead within " + Num(s.radius) +
+        std::string const absent = "boss " + std::to_string(s.entry) + " not found: not alive or dead within " + Num(s.radius) +
             " yd of " + Num(s.x) + " " + Num(s.y) + " " + Num(s.z) + " for " +
-            std::to_string(awayMs / 1000) + " s" + searched + " (.bot run skip if he is already dead)");
+            std::to_string(awayMs / 1000) + " s" + searched;
+        // Not in the instance: no spawn row at all (a script summons him) or none of his spawns shows him alive, dead
+        // or coming back after the one wait. Like a boss alive elsewhere, he is waived by default so the run goes on; a
+        // row whose death a door or an event needs (kPlanFlagNoSkip) still pauses, and a search that could not look at
+        // an unloaded grid proves nothing, so a partial search keeps the pause too.
+        if (!(f.bossSearchRead && !f.bossSearchUnloaded) || (s.flags & ai::kPlanFlagNoSkip))
+        {
+            Pause(r, absent + " (.bot run skip if he is already dead)");
+            return;
+        }
+        r.notCleared.insert(r.step);
+        NoteWaivedBoss(r);
+        NextStep(r, absent + ": skipped, not cleared (he is not in the instance after his wait)");
     }
 }
 
