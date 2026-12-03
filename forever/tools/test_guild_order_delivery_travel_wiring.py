@@ -94,6 +94,19 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("limit", leg)
         self.assertIn("found.resize(limit)", leg)
 
+    def test_leg_picks_the_nearest_safe_point_over_a_capital(self):
+        leg = read(DELIVER)
+        # A point beside the other faction's town guards is no more usable
+        # than one in its home territory: walking in may kill the bot.
+        self.assertIn("point->IsGuardedHostileTownFor(bot, kGuardedTownScanYd, false)", leg)
+        self.assertIn("if (point->IsEnemyHomeZoneFor(bot->GetTeam()))", leg)
+        self.assertIn("continue;", leg[leg.index("if (point->IsEnemyHomeZoneFor(bot->GetTeam()))"):])
+        # Nearest wins for mailboxes and bankers alike: no capital filter, so
+        # a safe mailbox in the field beats a far capital one.
+        self.assertNotIn("capital", leg)
+        self.assertNotIn("AreaFlags::LinkedChat", leg)
+        self.assertIn("a.sqDistance < b.sqDistance", leg)
+
     def test_order_mail_arrives_at_once(self):
         guild = guild_text()
         self.assertIn("bool SendMailNow(", guild)

@@ -32,6 +32,9 @@ namespace
 // The travel target counts the point reached inside this radius and hands
 // over to the local walk (the delivery provider reaches 300 yd).
 constexpr float kDeliveryReachYd = 30.0f;
+// A point this close to hostile town guards is not a delivery point: the
+// walk would cross their camp.
+constexpr float kGuardedTownScanYd = 60.0f;
 
 // One delivery point the walk may still use. Delivery points are taken from
 // the boot destination map, so no database read runs here.
@@ -43,7 +46,6 @@ struct Candidate
     float z = 0.0f;
     float sqDistance = 0.0f;
     bool banker = false;
-    bool capital = false;
 };
 
 class DeliveryDestination final : public ai::TravelDestination
@@ -129,8 +131,8 @@ std::vector<int32> const& GuildBankerEntries()
 }
 
 // One spawn point per destination entry, nearest first, on the bot's own
-// continent. A capital point is preferred over a mailbox in a hostile camp,
-// like the engine's own order travel search.
+// continent. A point in the opposing faction's home territory or beside its
+// town guards is skipped: a mailbox in an enemy camp is not worth the walk.
 void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entries, bool banker,
     size_t limit, std::vector<Candidate>& out)
 {
@@ -149,6 +151,8 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
                 continue;
             if (point->IsEnemyHomeZoneFor(bot->GetTeam()))
                 continue;
+            if (point->IsGuardedHostileTownFor(bot, kGuardedTownScanYd, false))
+                continue;
             float const distance = point->sqDistance2d(botPos);
             if (distance >= bestDistance)
                 continue;
@@ -159,15 +163,11 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
             best.z = point->getZ();
             best.sqDistance = distance;
             best.banker = banker;
-            best.capital = point->HasAreaFlag(AreaFlags::LinkedChat);
         }
         if (bestDistance < FLT_MAX)
             found.push_back(best);
     }
 
-    bool const capital = std::any_of(found.begin(), found.end(), [](Candidate const& c) { return c.capital; });
-    found.erase(std::remove_if(found.begin(), found.end(),
-        [capital](Candidate const& c) { return capital && !c.capital; }), found.end());
     std::sort(found.begin(), found.end(),
         [](Candidate const& a, Candidate const& b) { return a.sqDistance < b.sqDistance; });
     if (found.size() > limit)
