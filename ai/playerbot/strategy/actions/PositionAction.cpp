@@ -271,8 +271,9 @@ bool ReturnToStayPositionAction::isUseful()
     PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
     if (!stayPosition.isSet() || stayPosition.mapId != bot->GetMapId() || !ai->CanMove())
         return false;
-    // A bot standing in water is settled onto its swim z each tick (SettleSwimZ): Execute takes that before the stay walk.
-    if (bot->IsInWater() || bot->IsUnderWater())
+    // A bot standing in, under or on water is settled onto its swim z each tick (SettleSwimZ): Execute takes that before the
+    // stay walk. WATER_WALK counts: a bot left on the navmesh's water polygon stands on top of a deep pool.
+    if (bot->GetLiquidStatus() & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK))
         return true;
     return StayWalkDueNow(ai, bot, stayPosition);
 }
@@ -285,9 +286,12 @@ bool ReturnToStayPositionAction::Execute(Event& event)
     PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
     if (!stayPosition.isSet())
         return false;
-    // A bot standing in deep water floats at its swim z before the stay walk (the walk's z is the stay point's).
+    // A bot standing in deep water floats at its swim z before the stay walk (the walk's z is the stay point's). It is not a
+    // stay walk and does not feed the back-off; a shallow-water bot falls through to the walk's own due test.
     if (SettleSwimZ(ai, bot, nullptr, ai->GetRange("follow")))
         return true;
+    if (!StayWalkDueNow(ai, bot, stayPosition))
+        return false;
     // The walk's point is the trigger's (StayWalkDueNow): the stay, or its clamp under a live boss anchor.
     PositionEntry point = stayPosition;
     bool const pointOk = StayWalkPoint(ai, bot, point);

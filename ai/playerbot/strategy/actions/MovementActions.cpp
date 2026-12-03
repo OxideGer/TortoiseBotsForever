@@ -1421,7 +1421,12 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
 {
     if (!ai || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() || bot->IsFlying())
         return false;
-    if (bot->IsInCombat() || !(bot->IsInWater() || bot->IsUnderWater()))
+    if (bot->IsInCombat())
+        return false;
+    // Only a bot whose cached liquid read says it stands in, under or on water is probed: walking on top of a deep pool is the
+    // case this settle exists for, and IsInWater() alone does not report it (WATER_WALK is no IN_WATER bit).
+    ZLiquidStatus const liquid = bot->GetLiquidStatus();
+    if (!(liquid & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK)))
         return false;
     if (sServerFacade.isMoving(bot) || !bot->movespline->Finalized())
         return false;

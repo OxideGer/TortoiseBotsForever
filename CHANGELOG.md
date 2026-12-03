@@ -4,6 +4,8 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- Dungeon runs can swim: with `AiPlayerbot.DungeonRunSwim = 1` a bot-led run walks and pulls through deep water at the surface (Blackfathom Deeps' pools included), while lava, slime and dark water still stop it; a bot left standing in deep water floats up before it drowns. Off by default [#786](https://github.com/TortoiseBots/TortoiseBotsForever/issues/786)
+
 - Run leader: a walking-back member that meets a fight of its own gets the tank sent at the enemy instead of pausing the run; a pause waits until the fight ceiling has passed with the enemy losing no health, and names the enemy and whether the member is losing ([#784](https://github.com/TortoiseBots/TortoiseBotsForever/issues/784))
 - Run leader: a boss still away after one full patrol round, or not found anywhere after it (no spawn row, a script summons him), is skipped, not paused, and is named as waived in the end note and the status line; a row can opt out with flag 262144, and a boss whose death opens a door the route needs carries it (the loader sets it when the door stands in his own leg, and keeps a required-boss list for a gate outside it). Boss waits use the boss's own patrol round when it can be read, its waypoint delays and a script's pause at a waypoint included ([#781](https://github.com/TortoiseBots/TortoiseBotsForever/issues/781))
 - Run leader: automatic crowd control before a pull, from the party's own spells (Polymorph, Shackle Undead, Banish, Hibernate, Seduction, Repentance, and with the risky key Fear and Scare Beast) [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
