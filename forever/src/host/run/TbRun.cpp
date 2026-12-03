@@ -1257,7 +1257,7 @@ void ApplyCombatDrops(DungeonRun::Run const& run, DungeonRun::Facts const& facts
         if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()))
             continue;
         bot->CombatStopWithPets(true);
-        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot); ai && ai->GetAiObjectContext())
             ai->Reset(false);
         bot->GetMotionMaster()->Clear();
         sLog.outDebug("TortoiseBots run: dropped %s's combat (a unit it cannot finish)", name.c_str());
