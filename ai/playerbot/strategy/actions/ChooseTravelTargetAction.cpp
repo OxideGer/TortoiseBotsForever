@@ -3072,13 +3072,14 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
                     // entries yield no spot in this zone. A drop mob has its
                     // own kill window (bot + 2, the loot gate's), so it has no
                     // second tier: a +4 source would be no huntable prey.
-                    bool const dropSource = source.flag == SourceDrop;
+                    namespace orders = TortoiseBots::GuildOrders;
+                    bool const dropSource = source.flag == orders::SourceDrop;
                     if (source.entry > 0 && !dropSource &&
-                        !SourceLevelFits(level, botLevel) &&
-                        FallbackSourceLevelFits(level, botLevel))
+                        !orders::SourceLevelFits(level, botLevel) &&
+                        orders::FallbackSourceLevelFits(level, botLevel))
                         zoneFallback = true;
-                    bool const fits = dropSource ? DropSourceLevelFits(level, botLevel)
-                                                 : SourceLevelFits(level, botLevel);
+                    bool const fits = dropSource ? orders::DropSourceLevelFits(level, botLevel)
+                                                 : orders::SourceLevelFits(level, botLevel);
                     if (!fits)
                         continue;
                     zoneUsable = true;
