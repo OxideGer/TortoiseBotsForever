@@ -3032,6 +3032,11 @@ struct Run
     // dead), and the walk back over the plan's move points after one.
     std::uint32_t autoRegroups = 0;
     bool walkBackDue = false;    // walk back once the regroup is over
+    // A full party's wipe (every member dead, the autoRegroup branch) returns by the rescue teleport, not by walking
+    // back from the entrance (WipeReturnRescue): wipeReturnDue is read when the regroup ends; wipeReturnRestDue holds the
+    // rest gate to the full lines before that teleport.
+    bool wipeReturnDue = false;
+    bool wipeReturnRestDue = false;
     bool walkBack = false;
     bool walkBackDirect = false; // straight to the last point in hops (before a replay of every point)
     std::size_t walkBackStart = 0; // the plan step the walk back began at (the straight target, or the replay's start)
@@ -5780,6 +5785,8 @@ inline void BeginRegroup(Run& r)
     r.reviveSummons.clear();
     r.regroupGatherCapMs = kRegroupGatherMs;
     r.leadDied = false; // the regroup revives and gathers whoever died
+    r.wipeReturnDue = false; // set again only by the full party's wipe (the autoRegroup branch)
+    r.wipeReturnRestDue = false;
 }
 
 // The approach stand of a step (ApproachStand) is forgotten once the step is done.
@@ -14211,6 +14218,41 @@ inline void StartWalkBack(Run& r, const Facts& f)
     r.walkBackRestarted = false;
     r.approachHops = 0;
     EnterPhase(r, Phase::Begin);
+}
+
+// A full party's wipe (every member dead, the autoRegroup branch) regroups at the entrance, rests, and then goes back to
+// the last point it reached by the stranded lead bot's rescue, not by walking 250-540 yd from the entrance (Scarlet
+// Monastery Library 4-6 min each walk back, Gnomeregan 540 yd, issue #828): the rest gate rests the party to the full lines first
+// (Run::wipeReturnRestDue), then RescueDue sends the lead bot to the safe point on the way it came (SafePointAtOrBefore of
+// LastReachedBefore: the landing checks of StrandedTeleportTick, liquid and a live hostile at the point), and the bots
+// left behind are summoned to it one a tick (its summons). Bots only: a real player in the party keeps the walk back. It
+// reuses the stranded lead bot's bounds (RescueAllowed: AiPlayerbot.DungeonRunWalkBackRescue, out of combat, once a step).
+// False, and the walk back goes on as before, when none of that holds, when no point is safe, when a direct step has not
+// been crossed (StartWalkBack's holes are walked), or when the lead bot already stands on the point. A raid run keeps
+// its own walk back. The wipe's counting (autoRegroups, the wipe loop) is not touched here.
+inline bool WipeReturnRescue(Run& r, const Facts& f)
+{
+    if (!r.plan || r.step >= r.plan->steps.size() || !f.players.empty() || f.raid.on || !RescueAllowed(r, f))
+        return false;
+    std::size_t const last = LastReachedBefore(r, r.step);
+    if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+        return false;
+    std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
+    if (target == static_cast<std::size_t>(-1) || FirstUncrossedDirect(r) != static_cast<std::size_t>(-1))
+        return false;
+    // A short walk is walked as before (kSeeYd), and so is a party revived back at the step (StartWalkBack's own rule).
+    const PlanStep& p = r.plan->steps[target];
+    const PlanStep& cur = r.plan->steps[r.step];
+    float const toTarget = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z);
+    float const toStep = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cur.x, cur.y, cur.z);
+    if (toTarget <= kSeeYd || (toStep <= kApproachYd && toStep <= toTarget))
+        return false;
+    RescueDue(r, f, target);
+    r.strandBotOnly = true; // a real player who joins before the send drops the teleport (StrandedTeleportTick)
+    r.wipeReturnRestDue = true; // the rest gate rests to the full lines before the send
+    r.note = "the party is back at the entrance after the full wipe: resting to full, then the lead bot goes to the last "
+        "reached point (step " + std::to_string(target + 1) + ")";
+    return true;
 }
 
 // A walk back with a direct step (a navmesh hole) the lead bot has not crossed (StartWalkBack's hole branch) replays the
@@ -23482,6 +23524,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.gatherWaived = false;
         r.gatherRefusals = 0;
         r.waitFor.clear(); // everyone alive and gathered: the fallen are back
+        bool const wipeReturn = r.wipeReturnDue; // a full party's wipe: the return is the rescue (below)
+        r.wipeReturnDue = false;
         r.leadDied = false;
         r.holdDue = false;
         r.note = "regrouped";
@@ -23496,6 +23540,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         {
             r.walkBackDue = false;
             r.note = "regrouped where the approach paused: no walk back, the stand is searched from here";
+        }
+        if (r.walkBackDue && wipeReturn && WipeReturnRescue(r, f))
+        {
+            r.walkBackDue = false;
+            return order; // the rest gate, then the teleport (WalkBack's StrandedTeleportTick)
         }
         if (r.walkBackDue)
         {
@@ -23535,6 +23584,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         RearmRescueAfterDeath(r);
         BeginRegroup(r);
         r.walkBackDue = true;
+        r.wipeReturnDue = allDead; // every member dead: the walk back is the rescue teleport (WipeReturnRescue)
         // The lead bot among the dead: as WaitForFallen, the living party holds
         // at the fight spot once it is up away from there (r20-19z39 slot 7:
         // the hunter left the Library after the lead bot's corpse run).
@@ -24157,20 +24207,23 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             return order;
         }
     }
-    if (r.phase == Phase::Begin && (r.restDue || (s->kind == PlanStepKind::Rest && !r.stepRested)))
+    if (r.phase == Phase::Begin && (r.restDue || r.wipeReturnRestDue || (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
+        // A full party's wipe returns once it is rested to the full lines (WipeReturnRescue), not to the start lines.
+        bool const wipeRest = r.wipeReturnRestDue && !forced;
+        r.wipeReturnRestDue = false;
         r.restDue = false;
         r.stepRested = r.stepRested || s->kind == PlanStepKind::Rest;
-        bool const lightRest = !forced && lightAhead;
-        if (forced || NeedsRest(f, lightRest ? light : lines))
+        bool const lightRest = !forced && !wipeRest && lightAhead;
+        if (forced || (wipeRest ? !Rested(f, lines) : NeedsRest(f, lightRest ? light : lines)))
         {
             EnterPhase(r, Phase::Rest);
             r.restForEating = false;
             r.restLight = lightRest;
             r.restForJoiners = false;
             r.restRepeatMs = 0;
-            r.note = "resting";
+            r.note = wipeRest ? "resting to full before the return to the last reached point" : "resting";
             order = "rest";
             return order;
         }

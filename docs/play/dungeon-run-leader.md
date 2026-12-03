@@ -302,7 +302,7 @@ The run protects itself with these rules:
   tank in.
 - A reaching pull ends once any creature has a party victim.
 - A big pack (8+ joiners) stand walk is watched every tick.
-- It regroups by itself after 3 dead or a wipe, within the fight ceiling of 180 s (420 s on a boss), by reviving the party, gathering it, and walking back.
+- It regroups by itself after 3 dead or a wipe, within the fight ceiling of 180 s (420 s on a boss), by reviving the party, gathering it, and walking back. After a wipe where every member died, the party rests to the full lines at the entrance, and then the lead bot is teleported to the last point it reached and the bots left behind are summoned to it, one a tick, instead of walking back from the entrance (the rescue teleport of `AiPlayerbot.DungeonRunWalkBackRescue`; a real player in the party, or the key off, keeps the walk back).
 - It waits for every fallen member until that bot is back alive within 20 yd of the lead bot. A member the core revived far from the party (60 yd or more,
   `AiPlayerbot.DungeonRunRouteReturnFarYd`) or at the instance entrance is not told to follow: it walks the plan's own points the party already cleared,
   in order, one walk per point, starting at the point nearest it and never an earlier one, so it never takes the navmesh's shortest path through packs the
@@ -360,7 +360,7 @@ The run protects itself with these rules:
 
 Retreat at 2 dead is opt-in with `AiPlayerbot.DungeonRunRetreatAt2Dead = 1` (default `0`), see the [dungeon and raid settings](../server/settings/dungeons-raids.md#aiplayerbotdungeonrunretreatat2dead).
 The stall guards (`AiPlayerbot.DungeonRunStallGuards`, default `0`) come from Karrz's bots under GPL-2.0-or-later with credit: the no-motion and partial-route rules from his `Karrz-playerbots-wow-forever` headers, the tank stand-still watcher from his `TrinityCore` dungeon code.
-Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.DungeonRunWalkBackAfterWonFight = 1` (default `0`). `DungeonRunWalkBackRescue` and `DungeonRunDryWalk` are hard-coded off on ForeverCore (the settings have no effect).
+Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.DungeonRunWalkBackAfterWonFight = 1` (default `0`). `DungeonRunDryWalk` is hard-coded off on ForeverCore (the setting has no effect); `DungeonRunWalkBackRescue` is read from the config (default `1`).
 
 ### Combat reads
 

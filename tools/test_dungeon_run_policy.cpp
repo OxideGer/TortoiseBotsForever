@@ -7072,9 +7072,102 @@ static void TestRefusedGatherIsRetriedOnceThenLeftOut()
     CHECK(o.state == State::Paused);
 }
 
+// Issue #828: a full party's wipe (every member dead) regroups at the entrance, rests to the full lines, and then goes
+// back to the last point it reached by the rescue teleport: the lead bot first, the bots left behind summoned to it one
+// a tick. It does not walk 90 yd back from the entrance. A real player in the party keeps the walk back.
+static void TestFullPartyWipeReturnsByTheRescue()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    // The whole party dies at the pull: it regroups by itself, the revive, the corpse run, the gather at the entrance.
+    auto regroupAtEntrance = [&](Run& r)
+    {
+        Facts dead = Party(130);
+        dead.dead = 5;
+        dead.alive = 0;
+        dead.leadAlive = false;
+        CHECK(Tick(r, dead).empty());
+        CHECK(r.state == State::Running && r.regroup && r.autoRegroups == 1);
+        CHECK(Tick(r, dead) == "revive party");
+        for (int i = 0; i < 30; ++i)
+            Tick(r, dead); // the corpse run
+        Facts gather = Party(0);
+        gather.maxMemberYd = 40;
+        CHECK(Tick(r, gather) == "move 0.0 0.0 0.0");
+        gather.maxMemberYd = 5;
+        return gather;
+    };
+
+    // Rested: the regroup ends with the rescue armed, not the walk back. The lead bot goes to the last point it reached
+    // (step 3, index 2, 90 yd out: beyond kSeeYd), the glue's read of that point first.
+    Run r = Start(&plan, 3);
+    Facts back = regroupAtEntrance(r);
+    CHECK(Tick(r, back).empty());
+    CHECK(!r.regroup && r.walkBack && r.strandDue && !r.walkBackDirect && r.walkBackIdx == 2);
+    CHECK(r.strandBotOnly && r.wipeReturnRestDue && !r.wipeReturnDue && !r.walkBackDue);
+    RescueReadClear(back, r);
+    CHECK(Tick(r, back) == "rescue from 0.0 0.0 0.0 to 90.0 0.0 0.0");
+    CHECK(!r.wipeReturnRestDue && r.strandOn && !r.strandDue);
+    // It settles, then the lead bot stands on the point: the four bots left behind are summoned to it, one a tick.
+    Facts atPoint = Party(90.0f);
+    for (const char* name : {"Ann", "Bo", "Cy", "Di"})
+    {
+        MemberFact m;
+        m.name = name;
+        m.yd = 30.0f;
+        atPoint.members.push_back(m);
+    }
+    for (std::uint32_t ms = kTickMs; ms < kStrandSettleMs; ms += kTickMs)
+        CHECK(Tick(r, atPoint).empty());
+    CHECK(Tick(r, atPoint).empty() && !r.strandOn && r.strandStep == r.step && r.strandSummon);
+    std::vector<std::string> summons;
+    for (int i = 0; i < 8; ++i)
+    {
+        std::string const o = Tick(r, atPoint);
+        if (o.compare(0, 7, "summon ") == 0)
+            summons.push_back(o.substr(7));
+    }
+    CHECK(summons == std::vector<std::string>({"Ann", "Bo", "Cy", "Di"}));
+    Facts landed = atPoint;
+    for (MemberFact& m : landed.members)
+        m.yd = 5.0f;
+    Tick(r, landed); // the summons are in: the walk back goes on from the point, where the lead bot already stands
+    CHECK(!r.strandSummon && r.walkBack && r.walkBackIdx == r.step);
+    CHECK(Tick(r, landed).empty() && !r.walkBack && r.note.find("walked back to step 4") == 0);
+
+    // Hurt: the party rests to the full lines at the entrance first, and the teleport waits for that rest.
+    Run hurt = Start(&plan, 3);
+    Facts hurtBack = regroupAtEntrance(hurt);
+    hurtBack.minHealthPct = 70;
+    hurtBack.minHealerManaPct = 70;
+    hurtBack.minManaPct = 70;
+    CHECK(Tick(hurt, hurtBack).empty() && hurt.strandDue);
+    CHECK(Tick(hurt, hurtBack) == "rest" && hurt.phase == Phase::Rest);
+    CHECK(hurt.note == "resting to full before the return to the last reached point");
+    CHECK(Tick(hurt, hurtBack).empty() && hurt.strandDue); // rests on under the full lines: no order
+    hurtBack.minHealthPct = 100;
+    hurtBack.minHealerManaPct = 100;
+    hurtBack.minManaPct = 100;
+    RescueReadClear(hurtBack, hurt);
+    CHECK(Tick(hurt, hurtBack) == "rescue from 0.0 0.0 0.0 to 90.0 0.0 0.0");
+
+    // A real player in the party: no teleport, the walk back from the entrance as before.
+    Run withPlayer = Start(&plan, 3);
+    Facts playerBack = regroupAtEntrance(withPlayer);
+    PlayerFact visitor;
+    visitor.name = "Visitor";
+    playerBack.players.push_back(visitor);
+    CHECK(Tick(withPlayer, playerBack).empty());
+    CHECK(withPlayer.walkBack && withPlayer.walkBackDirect && withPlayer.walkBackIdx == 2);
+    CHECK(!withPlayer.strandDue && !withPlayer.wipeReturnRestDue);
+}
+
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
 // gather), then walks the plan's own move points back from the entrance to
 // the step; it counts the wipe; the third at one step pauses as before.
+// The walk back here has the rescue teleport off (AiPlayerbot.DungeonRunWalkBackRescue): a full party's wipe returns by
+// the rescue when it is on (TestFullPartyWipeReturnsByTheRescue, #828).
 static void TestWipeRegroupsAndWalksBack()
 {
     DungeonPlan plan;
@@ -7094,6 +7187,7 @@ static void TestWipeRegroupsAndWalksBack()
     CHECK(r.wipes == 1 && r.state == State::Running);
     // Alive at the entrance, spread: gather, then the walk back.
     f = Party(0);
+    f.walkBackRescue = false; // the rescue off (see above): the walk back from the entrance
     f.maxMemberYd = 40;
     CHECK(Tick(r, f) == "move 0.0 0.0 0.0");
     f.maxMemberYd = 5;
@@ -39995,6 +40089,7 @@ int main()
     TestOtherTeamBossIsLookedAtAndFoughtUnlessFriendly();
     TestRefusedGatherIsRetriedOnceThenLeftOut();
     TestWipeRegroupsAndWalksBack();
+    TestFullPartyWipeReturnsByTheRescue();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();
