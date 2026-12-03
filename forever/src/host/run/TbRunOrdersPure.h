@@ -55,6 +55,7 @@ struct Parsed
     std::string word;           // the verb word, lower case
     float x = 0, y = 0, z = 0;  // move, walk
     float fromX = 0, fromY = 0, fromZ = 0;  // rescue: where the lead bot was read stranded
+    bool skip = false;          // rescue ... skip: the approach cap's teleport (its landing is judged by the executor)
     bool direct = false;        // move ... direct
     std::string bot;            // walk, attack, summon
     uint64_t handle = 0;        // pull, pullback, attack, focus: the handle of ReadFacts' unit guid (0 when a 32-hex guid)
@@ -220,15 +221,18 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
     }
     if (verb == "rescue")
     {
-        // rescue from <x> <y> <z> to <x> <y> <z> (DungeonRun::StrandedTeleportTick): the run's own teleport of the lead bot to a
-        // point it already walked, never a `.tb cmd` order.
-        if (args.size() != 8 || args[0] != "from" || args[4] != "to")
+        // rescue from <x> <y> <z> to <x> <y> <z> [skip] (DungeonRun::StrandedTeleportTick): the run's own teleport of the lead
+        // bot to a point it already walked, never a `.tb cmd` order. `skip`: the approach cap's teleport, whose landing the
+        // executor judges (DoRescue).
+        bool const skip = args.size() == 9 && args[8] == "skip";
+        if ((args.size() != 8 && !skip) || args[0] != "from" || args[4] != "to")
             return invalid("rescue from <x> <y> <z> to <x> <y> <z>");
         RemoteCommander::MovePoint from, to;
         if (!RemoteCommander::ParseMovePoint(args[1] + " " + args[2] + " " + args[3], from) ||
             !RemoteCommander::ParseMovePoint(args[5] + " " + args[6] + " " + args[7], to))
             return invalid("rescue from <x> <y> <z> to <x> <y> <z>");
         out.verb = Verb::Rescue;
+        out.skip = skip;
         out.fromX = from.x;
         out.fromY = from.y;
         out.fromZ = from.z;

@@ -2146,7 +2146,7 @@ static void TestApproachSkipsStopAtThreePerRun()
         RescueReadClear(f, r);
         std::string order;
         StrandedTeleportTick(r, f, 0, order);
-        CHECK(order.find("rescue from ") == 0);
+        CHECK(order.find("rescue from ") == 0 && order.compare(order.size() - 5, 5, " skip") == 0);
         f.leadX = 1000.0f * static_cast<float>(n + 1);
         StrandedTeleportTick(r, f, kStrandSettleMs, order);
         NextStep(r, "skipped to its point");

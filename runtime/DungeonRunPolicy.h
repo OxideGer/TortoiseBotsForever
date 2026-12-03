@@ -14822,7 +14822,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     r.passSpotKnown = false;
     r.approachHops = 0;
     r.walkBackRefusals = 0;
-    order = "rescue from " + now + " to " + Num(tx) + " " + Num(ty) + " " + Num(tz);
+    // An approach skip's teleport carries `skip`: the executor judges its landing (TbRunOrders DoRescue).
+    order = "rescue from " + now + " to " + Num(tx) + " " + Num(ty) + " " + Num(tz) + (r.strandApproach ? " skip" : "");
     r.note = "the lead bot is stranded at " + now + " with no way back: teleporting it to " + chosen;
     r.rescueScanWanted = false; // the read was used (a later rescue asks again)
     r.rescueScanMs = 0;
