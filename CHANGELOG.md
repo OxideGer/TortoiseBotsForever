@@ -11,7 +11,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## v0.2.0-beta (2026-12-02)
 
-- Run leader: a move point the approach hops cannot get nearer to is skipped by a teleport at the hop cap when the party is with its landing (three per run; the fourth pauses with the count), not paused for [#804](https://github.com/TortoiseBots/TortoiseBotsForever/issues/804)
+- Run leader: a move point the approach hops cannot get nearer to is skipped by a teleport of the whole party at the hop cap (each member to its own landing beside the lead bot's; three per run; the fourth pauses with the count), not paused for [#804](https://github.com/TortoiseBots/TortoiseBotsForever/issues/804)
 - Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)
 - Run leader: a door row per team, and a gossip/`open` step that checks its door (already open ends it; an opener gone with the door shut names the door) [#780](https://github.com/TortoiseBots/TortoiseBotsForever/issues/780)
 - Dungeon runs can give up a walk they cannot move on: with `AiPlayerbot.DungeonRunStallGuards = 1` a walk the lead bot has not moved on pauses with `stall:no-motion` only after the run's own direct move, dry stand-in search, three tries and rescues have failed, and a partial route driven nine times without getting closer pauses with `stall:partial`; `.tb run resume` sends the walk again, so it is not marked done. The run's tank also says, once every 30 seconds it stands out of combat in the instance, what it is waiting for. Off by default; the stall rules are ported from Karrz's bots with credit.

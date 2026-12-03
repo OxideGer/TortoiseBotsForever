@@ -2611,13 +2611,12 @@ static void TestApproachSkipLateFailureAfterSettleIsIgnored()
     CHECK(r.step == 1 && r.approachSkips == 1 && r.state == State::Running && !r.strandDue && !r.rescueScanWanted);
 }
 
-// The approach skip teleports the lead bot alone, so the other members must already be with its landing (kGatherYd and
-// kStragglerDzYd): a member beyond that keeps the cap's pause (no skip is armed), a member near it lets the skip go, and one
-// that falls behind after the arming stops the send.
-static void TestApproachSkipNeedsThePartyWithTheLanding()
+// An approach skip moves the whole party: each other member is teleported to its own landing beside the lead bot's (one order a
+// tick, the members first, the lead bot's order last), and the skip is charged once. Here five bots all land.
+static void TestApproachSkipMovesTheWholeParty()
 {
     DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
     auto dragBack = [](Run& r, Facts& f)
     {
         for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
@@ -2639,54 +2638,125 @@ static void TestApproachSkipNeedsThePartyWithTheLanding()
         m.yd = 5.0f;
         return m;
     };
-    // Far: the member is 1000 yd from the landing (1000, 0, 0.5), so no skip is armed and the cap pauses as before.
-    Run farRun = Start(&plan);
-    farRun.restDue = false;
-    Facts ff = Party(0);
-    ff.seen = false;
-    ff.approachKnown = true;
-    ff.pointLiquid = [](float, float, float) { return false; };
-    ff.pointFloorZ = [](float, float, float z) { return z; };
-    ff.members = {placed("Ann", 0.0f, 0.0f, 0.0f)};
-    dragBack(farRun, ff);
-    CHECK(!farRun.strandDue && farRun.state == State::Paused);
-    CHECK(farRun.note.find("approach hops did not bring the party within") != std::string::npos);
-    // Near: 10 yd from the landing and level with it: the skip is armed, and sent.
-    Run nearRun = Start(&plan);
-    nearRun.restDue = false;
-    Facts nf = Party(0);
-    nf.seen = false;
-    nf.approachKnown = true;
-    nf.pointLiquid = [](float, float, float) { return false; };
-    nf.pointFloorZ = [](float, float, float z) { return z; };
-    nf.members = {placed("Ann", 990.0f, 0.0f, 0.5f)};
-    dragBack(nearRun, nf);
-    CHECK(nearRun.strandDue && nearRun.strandApproach);
-    RescueReadClear(nf, nearRun);
-    std::string sent;
-    StrandedTeleportTick(nearRun, nf, 0, sent);
-    CHECK(sent.find("rescue from ") == 0 && sent.compare(sent.size() - 5, 5, " skip") == 0);
-    // Armed with the member near, then it falls behind before the send: the step pauses, nothing is sent.
-    Run behindRun = Start(&plan);
-    behindRun.restDue = false;
-    Facts bf = Party(0);
-    bf.seen = false;
-    bf.approachKnown = true;
-    bf.pointLiquid = [](float, float, float) { return false; };
-    bf.pointFloorZ = [](float, float, float z) { return z; };
-    bf.members = {placed("Ann", 990.0f, 0.0f, 0.5f)};
-    dragBack(behindRun, bf);
-    CHECK(behindRun.strandDue && behindRun.strandApproach);
-    bf.members[0].x = 0.0f;
-    std::string none;
-    StrandedTeleportTick(behindRun, bf, 0, none);
-    CHECK(none.empty() && behindRun.state == State::Paused && !behindRun.strandOn);
-    CHECK(behindRun.note.find("the teleport to the point of step 1 is not taken") == 0);
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.members = {placed("Ann", 990.0f, 0.0f, 0.0f), placed("Bo", 992.0f, 1.0f, 0.0f), placed("Cy", 991.0f, -1.0f, 0.0f),
+        placed("Di", 988.0f, 0.0f, 0.0f)};
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach && r.approachSkips == 0);
+    RescueReadClear(f, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 8 && r.strandDue; ++i)
+    {
+        std::string order;
+        CHECK(StrandedTeleportTick(r, f, 0, order) && !order.empty());
+        sent.push_back(order);
+    }
+    CHECK(sent.size() == 5 && !r.strandDue && r.strandOn);
+    CHECK(sent[0].find("rescue Ann from ") == 0 && sent[1].find("rescue Bo from ") == 0 &&
+        sent[2].find("rescue Cy from ") == 0 && sent[3].find("rescue Di from ") == 0);
+    CHECK(sent[4].find("rescue from ") == 0 && sent[4].compare(sent[4].size() - 5, 5, " skip") == 0);
+    CHECK(r.approachSkips == 1); // one skip for the five bots
+    // Each member lands on its own point, 2 yd round the lead bot's landing (1000, 0).
+    auto landingOf = [](const std::string& o, float& x, float& y)
+    {
+        std::size_t const at = o.find(" to ");
+        std::size_t const sp = o.find(' ', at + 4);
+        x = std::stof(o.substr(at + 4, sp - at - 4));
+        std::size_t const sp2 = o.find(' ', sp + 1);
+        y = std::stof(o.substr(sp + 1, sp2 - sp - 1));
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        float x = 0.0f, y = 0.0f;
+        landingOf(sent[i], x, y);
+        CHECK(std::fabs(std::hypot(x - 1000.0f, y)) <= 2.05f && std::fabs(std::hypot(x - 1000.0f, y)) >= 1.95f);
+        for (int j = 0; j < i; ++j)
+        {
+            float px = 0.0f, py = 0.0f;
+            landingOf(sent[j], px, py);
+            CHECK(std::fabs(px - x) > 0.5f || std::fabs(py - y) > 0.5f);
+        }
+    }
+    // The lead bot lands: the settle and the arrival pass, the step is done, and the skip still counts once.
+    f.leadX = 1000.0f;
+    std::string settle;
+    StrandedTeleportTick(r, f, kStrandSettleMs, settle);
+    NextStep(r, "skipped to its point");
+    CHECK(r.step == 1 && r.approachSkips == 1);
 }
 
-// A dead or absent party member has no position in the facts (f.members lists the living): it blocks the approach skip, whether
-// it is dead when the skip is armed or dies before the send.
-static void TestApproachSkipBlocksADeadMember()
+// A member's landing refused by the executor stops the whole skip with its reason: a refusal of the first member moves nobody (the
+// skip is given back); a refusal after a member moved keeps that member's count (the skip is charged once) and pauses the step.
+static void TestApproachSkipMemberRefusedStopsIt()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    auto setup = [](Facts& f)
+    {
+        f.seen = false;
+        f.approachKnown = true;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        MemberFact ann;
+        ann.name = "Ann";
+        ann.x = 990.0f;
+        ann.z = 0.0f;
+        ann.yd = 5.0f;
+        MemberFact bo = ann;
+        bo.name = "Bo";
+        bo.x = 992.0f;
+        f.members = {ann, bo};
+    };
+    // The first member is refused: nobody moved, so the skip is given back and the step pauses with the reason.
+    Run first = Start(&plan);
+    first.restDue = false;
+    Facts ff = Party(0);
+    setup(ff);
+    dragBack(first, ff);
+    RescueReadClear(ff, first);
+    std::string order;
+    StrandedTeleportTick(first, ff, 0, order);
+    CHECK(order.find("rescue Ann from ") == 0 && first.approachSkips == 1);
+    OrderRefused(first, order, "landing: Ann's landing is off its floor band or in liquid.");
+    CHECK(first.state == State::Paused && first.approachSkips == 0 && !first.strandDue && !first.strandApproach);
+    CHECK(first.note.find("the teleport of Ann was refused") == 0 && first.note.find("no skip, nobody was moved") != std::string::npos);
+    // Ann moved, then Bo is refused: the skip stops with one member moved, and the count stays at its one charge.
+    Run second = Start(&plan);
+    second.restDue = false;
+    Facts sf = Party(0);
+    setup(sf);
+    dragBack(second, sf);
+    RescueReadClear(sf, second);
+    std::string ann, bo;
+    StrandedTeleportTick(second, sf, 0, ann);
+    StrandedTeleportTick(second, sf, 0, bo);
+    CHECK(ann.find("rescue Ann from ") == 0 && bo.find("rescue Bo from ") == 0 && second.approachSkips == 1);
+    OrderRefused(second, bo, "landing: Bo's landing is off its floor band or in liquid.");
+    CHECK(second.state == State::Paused && second.approachSkips == 1);
+    CHECK(second.note.find("the teleport of Bo was refused") == 0 && second.note.find("the skip stopped with 1 member(s) moved") != std::string::npos);
+}
+
+// A dead or absent party member has no position in the facts (f.members lists the living). Before the first teleport a dead member
+// is waited for (bounded, as the revive path runs), and it stops the skip only after that; one that goes down between the teleports
+// is waited for the same way. Armed with a member dead, the cap waits for the regroup first.
+static void TestApproachSkipWaitsForADeadMember()
 {
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
@@ -2701,43 +2771,55 @@ static void TestApproachSkipBlocksADeadMember()
             f.leadX = 0;
         }
     };
-    auto nearAnn = []()
+    auto setup = [](Facts& f)
     {
-        MemberFact m;
-        m.name = "Ann";
-        m.x = 990.0f;
-        m.y = 0.0f;
-        m.z = 0.5f;
-        m.yd = 5.0f;
-        return std::vector<MemberFact>{m};
+        f.seen = false;
+        f.approachKnown = true;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        MemberFact ann;
+        ann.name = "Ann";
+        ann.x = 990.0f;
+        ann.yd = 5.0f;
+        f.members = {ann};
     };
-    // Dead when armed: the cap keeps its pause, no skip is armed.
-    Run deadRun = Start(&plan);
-    deadRun.restDue = false;
+    // Dead when armed: no skip is armed (the regroup for the dead comes first).
+    Run armedDead = Start(&plan);
+    armedDead.restDue = false;
     Facts df = Party(0);
-    df.seen = false;
-    df.approachKnown = true;
-    df.pointLiquid = [](float, float, float) { return false; };
-    df.pointFloorZ = [](float, float, float z) { return z; };
-    df.members = nearAnn();
+    setup(df);
     df.dead = 1;
-    dragBack(deadRun, df);
-    CHECK(!deadRun.strandDue && !deadRun.strandApproach && deadRun.approachSkips == 0); // the regroup for the dead comes first
-    // Armed with everyone alive, then a member dies before the send: the step pauses, nothing is sent.
-    Run diedRun = Start(&plan);
-    diedRun.restDue = false;
-    Facts af = Party(0);
-    af.seen = false;
-    af.approachKnown = true;
-    af.pointLiquid = [](float, float, float) { return false; };
-    af.pointFloorZ = [](float, float, float z) { return z; };
-    af.members = nearAnn();
-    dragBack(diedRun, af);
-    CHECK(diedRun.strandDue && diedRun.strandApproach);
-    af.dead = 1;
+    dragBack(armedDead, df);
+    CHECK(!armedDead.strandDue && !armedDead.strandApproach && armedDead.approachSkips == 0);
+    // Armed with everyone alive, and dead before the first teleport: the skip holds for kStrandWaits ticks, then the step pauses.
+    Run waits = Start(&plan);
+    waits.restDue = false;
+    Facts wf = Party(0);
+    setup(wf);
+    dragBack(waits, wf);
+    CHECK(waits.strandDue && waits.strandApproach);
+    RescueReadClear(wf, waits);
+    wf.dead = 1;
+    std::string order;
+    for (std::uint32_t i = 0; i + 1 < kStrandWaits; ++i)
+        CHECK(StrandedTeleportTick(waits, wf, 0, order) && order.empty() && waits.strandDue);
+    CHECK(StrandedTeleportTick(waits, wf, 0, order) && order.empty() && waits.state == State::Paused && !waits.strandDue);
+    CHECK(waits.approachSkips == 0);
+    // Ann was teleported, then a member goes down before the lead bot's teleport: the same bounded wait, then the pause (Ann moved).
+    Run between = Start(&plan);
+    between.restDue = false;
+    Facts bf = Party(0);
+    setup(bf);
+    dragBack(between, bf);
+    RescueReadClear(bf, between);
+    std::string ann;
+    StrandedTeleportTick(between, bf, 0, ann);
+    CHECK(ann.find("rescue Ann from ") == 0 && between.approachSkips == 1);
+    bf.dead = 1;
     std::string none;
-    StrandedTeleportTick(diedRun, af, 0, none);
-    CHECK(none.empty() && diedRun.state == State::Paused && !diedRun.strandOn);
+    for (std::uint32_t i = 0; i + 1 < kStrandWaits; ++i)
+        CHECK(StrandedTeleportTick(between, bf, 0, none) && none.empty() && between.strandDue);
+    CHECK(StrandedTeleportTick(between, bf, 0, none) && none.empty() && between.state == State::Paused && between.approachSkips == 1);
 }
 
 // A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
@@ -40779,8 +40861,9 @@ int main()
     TestApproachSkipQueueFullGivesItBack();
     TestApproachSkipHostileReachIsJudgedAtTheLanding();
     TestApproachSkipLateFailureAfterSettleIsIgnored();
-    TestApproachSkipNeedsThePartyWithTheLanding();
-    TestApproachSkipBlocksADeadMember();
+    TestApproachSkipMovesTheWholeParty();
+    TestApproachSkipMemberRefusedStopsIt();
+    TestApproachSkipWaitsForADeadMember();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();
