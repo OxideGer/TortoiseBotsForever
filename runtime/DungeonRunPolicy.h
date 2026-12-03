@@ -557,10 +557,11 @@ constexpr std::uint32_t kOpenProofWaitMs = 5000; // open_proof: after the task a
 constexpr float kUseOnSummonYd = 150.0f;          // use_on: how far around the lead bot the glue looks for the summoned boss
 constexpr std::uint32_t kStepIdleCapMs = 300000;  // out-of-combat time one step may take
 constexpr std::uint32_t kBossSearchMs = 60000;    // a boss not at his spot (a patrol) is waited for this long, then pause
-// ... unless his row says longer: a boss step's `timeout_s` (the plan's `wait_s`) is the wait at his point before
-// the instance search and the pause (1-kPlanMaxTimeoutS, 600 s; 0: kBossSearchMs). The rows carry no patrol path,
-// so the party can only stand where the patrol passes and wait for it: Wailing Caverns' Kresh walks a 525.9 yd
-// round in the river (about 210 s at the walk speed), and the 60 s default missed him 9 runs in 10.
+// ... unless his row says longer: a boss step's `timeout_s` (the plan's `wait_s`) caps the wait at his point before
+// the instance search. The party stands where the patrol passes and waits: when the glue can read the boss's own
+// waypoint path, one full round at its speed sizes the wait (capped by timeout_s); without it the row's timeout_s
+// stands. Wailing Caverns' Kresh walks a 525.9 yd round in the river (about 210 s at the walk speed), and the 60 s
+// default missed him 9 runs in 10.
 // One node of a waypoint patrol, as the host reads it from sWaypointMgr.
 struct WaypointCycleNode
 {
