@@ -19,6 +19,7 @@
 #include "playerbot/GrindSpotPolicy.h"
 #include "playerbot/policy/rpg/ZoneMigratePolicy.h"
 #include "playerbot/policy/travel/TravelInstancePolicy.h"
+#include "playerbot/policy/travel/IsolatedMapPortalPolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "playerbot/policy/rpg/WorkIdlePolicy.h"
@@ -26,6 +27,7 @@
 #include "../../policy/gear/VendorTripPolicy.h"
 #include "playerbot/strategy/values/TravelValues.h"
 #include "host/TbHostShareMobs.h"
+#include "host/TbGameObjectUse.h"
 #include "host/TbTownHelpers.h"
 #include "host/travel/TbTravelCore.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
@@ -2337,6 +2339,127 @@ bool ResetTargetAction::isUseful()
     if (AI_VALUE(TravelTarget*, "travel target")->GetStatus() == TravelStatus::TRAVEL_STATUS_PREPARE)
         return false;
 
+    return true;
+}
+
+namespace
+{
+    // TortoiseBots.World.IsolatedMapPortalExit, read every pass so `.reload config` reaches logged-in bots.
+    bool ExitPortalEnabled()
+    {
+        return sConfigMgr->GetBoolDefault("TortoiseBots.World.IsolatedMapPortalExit", true);
+    }
+
+    // The teleport portals standing on the bot's map, with what the ranker needs. The destination is the portal
+    // spell's own target position; nothing here invents a landing point.
+    void CollectExitPortals(Player* bot, std::vector<ai::isolated_portal::PortalCandidate>& candidates,
+        std::vector<ai::TravelPortalExit>& portals)
+    {
+        WorldPosition const botPosition(bot);
+        for (ai::TravelPortalExit const& portal : sTravelNodeMap.GetPortalExits(bot->GetMapId()))
+        {
+            ai::isolated_portal::PortalCandidate candidate;
+            candidate.entry = portal.entry;
+            candidate.destMapId = portal.destMapId;
+            candidate.walkDistanceYd = botPosition.distance(
+                WorldPosition(portal.mapId, portal.x, portal.y, portal.z, portal.o));
+
+            WorldPosition const destination(portal.destMapId, portal.destX, portal.destY, portal.destZ, portal.destO);
+            candidate.destCapital = destination.HasAreaFlag(AreaFlags::LinkedChat);
+            // A capital's own guards stand up to ~190 yd from where its portal lands, and only the other side's are
+            // hostile: the level tells the bot's own capital from the enemy's, which the area's faction mask does not.
+            candidate.destHostileLevel = destination.getHighestHostileLevelNear(250.0f, bot->GetTeam());
+
+            MapEntry const* destinationMap = sMapStore.LookupEntry(portal.destMapId);
+            candidate.destInstance = destinationMap && (destinationMap->IsDungeon() || destinationMap->IsRaid());
+
+            candidates.push_back(candidate);
+            portals.push_back(portal);
+        }
+    }
+
+    // Index into `portals` of the one to walk to, or -1 when the exit does not apply. Fills `portals` with the same
+    // candidates either way.
+    int PickExitPortal(PlayerbotAI* ai, Player* bot, std::vector<ai::TravelPortalExit>& portals)
+    {
+        AiObjectContext* context = ai->GetAiObjectContext();
+
+        ai::isolated_portal::PortalExitFacts facts;
+        facts.enabled = ExitPortalEnabled();
+        if (!facts.enabled)
+            return -1;
+
+        facts.freeBot = sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster();
+        facts.alive = bot->IsAlive();
+        facts.inWorld = bot->IsInWorld();
+        facts.beingTeleported = bot->IsBeingTeleported();
+        Map* map = bot->GetMap();
+        facts.inInstance = map && (map->IsDungeon() || map->IsRaid());
+        facts.battleground = bot->InBattleground();
+        facts.mapIsolated = sTravelNodeMap.IsMapIsolated(bot->GetMapId());
+        facts.leavingZone = AI_VALUE(bool, "should leave outgrown zone");
+
+        std::vector<ai::isolated_portal::PortalCandidate> candidates;
+        CollectExitPortals(bot, candidates, portals);
+        if (candidates.empty())
+            return -1;
+
+        std::size_t leavingMap = 0;
+        for (ai::isolated_portal::PortalCandidate const& candidate : candidates)
+            if (candidate.destMapId != bot->GetMapId())
+                ++leavingMap;
+        facts.portalCount = leavingMap;
+
+        if (!ai::isolated_portal::PortalExitApplies(facts))
+            return -1;
+
+        return ai::isolated_portal::ChooseExitPortal(bot->GetMapId(), candidates);
+    }
+}
+
+bool UseExitPortalAction::isUseful()
+{
+    if (bot->InBattleground() || AI_VALUE(bool, "travel target active"))
+        return false;
+
+    std::vector<ai::TravelPortalExit> portals;
+    return PickExitPortal(ai, bot, portals) >= 0;
+}
+
+bool UseExitPortalAction::Execute(Event& event)
+{
+    std::vector<ai::TravelPortalExit> portals;
+    int const index = PickExitPortal(ai, bot, portals);
+    if (index < 0)
+        return false;
+
+    ai::TravelPortalExit const& portal = portals[index];
+    WorldPosition const portalPosition(portal.mapId, portal.x, portal.y, portal.z, portal.o);
+
+    if (WorldPosition(bot).distance(portalPosition) > INTERACTION_DISTANCE + 2.0f)
+        return MoveTo(portalPosition, false, false);
+
+    // A player walks into the object; a bot clicks it the same way. The object is quest-gated for players, so a
+    // refused use (or one that cast nothing) falls back to the portal spell's own destination.
+    std::string method = "portal";
+    GameObject* object = bot->FindNearestGameObject(portal.entry, 10.0f);
+    bool const used = object && tbhost::UseGameObject(bot, object);
+    if (!used || !bot->IsBeingTeleported())
+    {
+        if (!bot->TeleportTo(portal.destMapId, portal.destX, portal.destY, portal.destZ, portal.destO, TELE_TO_NONE))
+            return false;
+        method = "teleport";
+    }
+
+    // The old trip led around this map; the leave rule starts a fresh search from the destination.
+    if (TravelTarget* target = AI_VALUE(TravelTarget*, "travel target"))
+    {
+        sTravelMgr.SetNullTravelTarget(target);
+        target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
+        target->SetExpireIn(1000);
+    }
+
+    sPlayerbotAIConfig.logEvent(ai, "ExitPortal", WorldPosition(bot).GetAreaName(true, true), method);
     return true;
 }
 
