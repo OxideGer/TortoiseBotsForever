@@ -46,6 +46,14 @@ namespace ai
         return true;
     }
 
+    // Whether a piece is level-gated for a bot at botLevel: the instance's own required level, or the effective level the
+    // pool top-up gate reads for a placeholder requirement (0 when that gate is off). Either one above the level gates it.
+    inline bool LevelGatedFor(std::int32_t instanceRequired, std::int32_t effectiveRequired, std::uint32_t botLevel)
+    {
+        std::int32_t const level = static_cast<std::int32_t>(botLevel);
+        return instanceRequired > level || effectiveRequired > level;
+    }
+
     // The fresh usage verdict that lets the between-runs sale take a piece: the set the vendor visitor accepts (vendor,
     // auction, or none on an item the vendor buys). Raw ItemUsage values: NONE 0, AH 9, BROKEN_AH 10, VENDOR 12.
     inline bool IsVendorUsageToSell(std::uint8_t usage, std::uint32_t sellPrice)

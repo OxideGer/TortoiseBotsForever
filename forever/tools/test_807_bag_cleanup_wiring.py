@@ -95,18 +95,27 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
     def test_vendor_keeps_pieces_the_bot_can_still_learn_to_use(self):
         self.assertIn("ai::IsKeptForFutureUse(refusal.recoverable, refusal.permanent, isEquipGear, proto->GetQuality(), levelGated)", SELL_CPP)
         # a BOE green or blue whose only blocker is its level is kept out of the automatic vendor as well
-        self.assertIn("bool const levelGated = item->GetRequiredLevel() > int32(bot->GetLevel());", SELL_CPP)
         self.assertIn("guildProtected, futureUse);", SELL_CPP)
         self.assertIn("bool IsKeptForFutureUse(", VENDOR_POLICY)
         self.assertIn("isGuildOrderProtected || isKeptForFutureUse)", VENDOR_POLICY)
 
     def test_automatic_sale_takes_a_fresh_usage_verdict(self):
-        # a cached VENDOR or AH verdict may predate a level-up: each automatic sale re-reads the usage before it sells
+        # a cached VENDOR or AH verdict may predate a level-up: each stack re-reads its usage right before it is sold
         fresh = SELL_CPP[SELL_CPP.index("static bool StillBetweenRunsVendorStock("):SELL_CPP.index("bool SellAction::SellBetweenRuns(")]
         self.assertIn("RESET_AI_VALUE2(ItemUsage, \"item usage\", qualifier.GetQualifier());", fresh)
         self.assertIn("ai::IsVendorUsageToSell(uint8(usage), proto->GetSellPrice())", fresh)
-        self.assertIn("items.remove_if([&](Item* item) { return !StillBetweenRunsVendorStock(ai, item); });", SELL_CPP)
+        self.assertIn("if (!item || !StillBetweenRunsVendorStock(ai, item) || !Sell(requester, item, vendor))", SELL_CPP)
+        self.assertNotIn("items.remove_if([&](Item* item) { return !StillBetweenRunsVendorStock(ai, item); });", SELL_CPP)
         self.assertIn("bool IsVendorUsageToSell(", VENDOR_POLICY)
+
+    def test_vendor_keep_check_reads_the_pool_effective_level(self):
+        # a placeholder requirement hides the real level: the keep check reads the same effective level as the usage rule
+        self.assertIn("static bool BetweenRunsLevelGated(", SELL_CPP)
+        self.assertIn("TortoiseBots::PoolGearTopUpEligible(sPlayerbotAIConfig.autoEquipUpgradeRespectsRequiredLevel,", SELL_CPP)
+        self.assertIn("TortoiseBots::GearEffectiveRequiredLevel(tbhost::GetItemRequiredLevel(proto), proto->GetBaseItemLevel())", SELL_CPP)
+        self.assertIn("return ai::LevelGatedFor(item->GetRequiredLevel(), effective, bot->GetLevel());", SELL_CPP)
+        self.assertIn("bool const levelGated = BetweenRunsLevelGated(ai, bot, item, proto);", SELL_CPP)
+        self.assertIn("bool LevelGatedFor(", VENDOR_POLICY)
 
     def test_run_start_names_every_destroyed_item_in_the_event_ring(self):
         self.assertIn('Note(rec, nowMs, "bag-clear"', TB_RUN)

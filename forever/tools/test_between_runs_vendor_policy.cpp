@@ -67,6 +67,17 @@ static void TestVendorUsage()
     CHECK(!ai::IsVendorUsageToSell(2, 500));
 }
 
+static void TestLevelGate()
+{
+    // a placeholder requirement of 1 hides a real level 60 (the pool top-up gate's effective level): gated at level 20
+    CHECK(ai::LevelGatedFor(1, 60, 20));
+    // the instance's own higher requirement is honored even when the gate is off (effective 0)
+    CHECK(ai::LevelGatedFor(45, 0, 20));
+    // a level the bot reaches gates nothing, on either count
+    CHECK(!ai::LevelGatedFor(10, 12, 20));
+    CHECK(!ai::LevelGatedFor(0, 0, 20));
+}
+
 static void TestFutureUse()
 {
     // equippable green or blue gear whose only blocker is its level stays out of the automatic vendor
@@ -90,6 +101,7 @@ int main()
     TestItemFilter();
     TestFutureUse();
     TestVendorUsage();
+    TestLevelGate();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

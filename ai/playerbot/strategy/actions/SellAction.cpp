@@ -3,6 +3,9 @@
 #include "SellAction.h"
 #include "ServiceNpcsInReach.h"
 #include "host/TbTownHelpers.h"
+#include "host/TbItemTemplateHelpers.h"
+#include "runtime/GearEffectiveLevelPolicy.h"
+#include "runtime/PoolGearTopUpPolicy.h"
 #include "playerbot/strategy/ItemVisitors.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
@@ -275,6 +278,22 @@ std::list<Item*> SellAction::VendorSaleStock(PlayerbotAI* ai, bool includeAH)
     return stock;
 }
 
+// The level the bot must reach before it can wear the piece, read the way the usage and equip rules read it: the instance's
+// own required level, and for a pool bot under the pool top-up gate the effective level that hides a placeholder 0 or 1.
+static bool BetweenRunsLevelGated(PlayerbotAI* ai, Player* bot, Item* item, ItemTemplate const* proto)
+{
+    bool const poolGate = (proto->GetClass() == ITEM_CLASS_WEAPON || proto->GetClass() == ITEM_CLASS_ARMOR) &&
+        TortoiseBots::PoolGearTopUpEligible(sPlayerbotAIConfig.autoEquipUpgradeRespectsRequiredLevel,
+            TortoiseBots::BotMgr::Instance().IsPoolBot(bot->GetGUID()),
+            TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()),
+            TortoiseBots::ClaimLifecycle::Instance().IsClaimed(bot->GetGUID().GetCounter()),
+            ai->HasRealPlayerMaster());
+    std::int32_t const effective = poolGate
+        ? static_cast<std::int32_t>(TortoiseBots::GearEffectiveRequiredLevel(tbhost::GetItemRequiredLevel(proto), proto->GetBaseItemLevel()))
+        : 0;
+    return ai::LevelGatedFor(item->GetRequiredLevel(), effective, bot->GetLevel());
+}
+
 std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
 {
     std::list<Item*> stock = VendorSaleStock(ai, true);
@@ -296,7 +315,7 @@ std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
         {
             ai::EquipRefusalFacts const refusal = ai::EquipRefusalOf(bot, item);
             bool const isEquipGear = proto->GetClass() == ITEM_CLASS_ARMOR || proto->GetClass() == ITEM_CLASS_WEAPON;
-            bool const levelGated = item->GetRequiredLevel() > int32(bot->GetLevel());
+            bool const levelGated = BetweenRunsLevelGated(ai, bot, item, proto);
             futureUse = ai::IsKeptForFutureUse(refusal.recoverable, refusal.permanent, isEquipGear, proto->GetQuality(), levelGated);
         }
         return !IsBetweenRunsVendorItem(proto->GetQuality(), proto->GetSellPrice(),
@@ -358,7 +377,6 @@ bool SellAction::SellBetweenRuns(Player* requester)
         return false;
 
     std::list<Item*> items = BetweenRunsVendorStock(ai);
-    items.remove_if([&](Item* item) { return !StillBetweenRunsVendorStock(ai, item); });
     items.sort([](Item* i, Item* j)
     {
         return i->GetTemplate()->GetSellPrice() * i->GetCount() < j->GetTemplate()->GetSellPrice() * j->GetCount();
@@ -370,15 +388,19 @@ bool SellAction::SellBetweenRuns(Player* requester)
         if (item)
             itemGuids.push_back(item->GetGUID());
 
+    AiObjectContext* context = ai->GetAiObjectContext();
     uint32 soldItems = 0;
     for (ObjectGuid const& guid : itemGuids)
     {
         Item* item = bot->GetItemByGuid(guid);
-        if (item && Sell(requester, item, vendor))
-            ++soldItems;
+        // Each stack takes its own fresh verdict against the bags as they are after the sales so far: a sold stack can change
+        // the surplus a quest objective leaves for the next one. A sale also clears the bag-space value the verdicts read.
+        if (!item || !StillBetweenRunsVendorStock(ai, item) || !Sell(requester, item, vendor))
+            continue;
+        ++soldItems;
+        RESET_AI_VALUE(uint8, "bag space");
     }
 
-    AiObjectContext* context = ai->GetAiObjectContext();
     if (soldItems)
     {
         RESET_AI_VALUE(uint8, "bag space");
