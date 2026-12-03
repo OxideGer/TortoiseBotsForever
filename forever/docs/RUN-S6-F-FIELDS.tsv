@@ -252,3 +252,8 @@ dpsAlive	2060	check	filled	1	living bots that are neither tank nor healer
 ccHeld	2064	check	skipped	6	not read by an RFC run (fight reads (engaged units, attackers, lead hit)): the Facts() default stands
 ccHeldRead	2065	check	skipped	2	not read by an RFC run (fight reads (engaged units, attackers, lead hit)): the Facts() default stands
 pointLiquid	2070	A	filled	0	terrain liquid status at the point (TbCompat LiquidStatusCompat over TerrainInfo::GetLiquidStatus); an unreadable terrain refuses the point
+absentNames	1701	A	filled	3	members out of the world (teleporting, loading): RollUpParty lists them so the death rules do not count them dead
+reviveRouteReturn	1723	A	config	2	PlayerbotAIConfig (AiPlayerbot.DungeonRunReviveRouteReturn), copied once per read
+routeReturnStallMs	1726	A	config	2	PlayerbotAIConfig (AiPlayerbot.DungeonRunRouteReturnStallSec x 1000), copied once per read
+routeReturnFarYd	1731	A	config	2	PlayerbotAIConfig (AiPlayerbot.DungeonRunRouteReturnFarYd), copied once per read
+moveReachYd	1735	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read

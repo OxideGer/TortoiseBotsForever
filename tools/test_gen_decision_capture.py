@@ -32,6 +32,7 @@ PRIVACY_ALLOW = {
     "passY": "islandPass",
     "passZ": "islandPass",
     "passed": "pullPassed",
+    "passes": "routeReturnPasses",
 }
 
 PRIVACY = re.compile(r"pass|secret|token|cred|auth|key|account|ip(addr)?\b|email|pwd|pw\b|session|salt",

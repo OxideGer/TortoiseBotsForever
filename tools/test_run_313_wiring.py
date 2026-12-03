@@ -115,7 +115,12 @@ class Run313WiringTest(unittest.TestCase):
         # ... and the regroup holds instead of gathering the walker in.
         regroup = body(POLICY, "    if (r.regroup && !runBackWait && !f.anyInCombat)\n    {\n        r.regroupMs += dt;", "r.fightMs = 0;")
         self.assertIn("if (!r.routeReturn.empty())", regroup)
-        # The single-member stop the stall and the fight rule send.
+        # A walk that cannot move does not pause the run: the point is passed, then the gather takes the member.
+        self.assertNotIn("Pause(r, \"route return: \" + who + \" made no", tick)
+        self.assertIn('order = "stay " + who;', tick)   # the fight the party is not in still stops the member
+        self.assertIn("r.routeReturnFailed.insert(who)", tick)
+        self.assertIn("if (name.empty() || r.routeReturn.count(name) || r.routeReturnFailed.count(name))", tick)
+        # The single-member stop the fight rule sends.
         self.assertIn('if (verb == "stay")', ORDERS_PURE)
         self.assertIn("out.bot = args[0];", body(ORDERS_PURE, 'if (verb == "stay")', "if (verb == \"rest\""))
         self.assertIn("DoPartyWide(ctx, party, order, nowMs, [](Player*) { return std::string(\"stay\"); }, p.bot);", RUN_ORDERS)
@@ -126,11 +131,15 @@ class Run313WiringTest(unittest.TestCase):
         self.assertIn('config.GetFloatDefault("AiPlayerbot.DungeonRunRouteReturnFarYd", 60.0f)', CONFIG)
         self.assertIn("c.routeReturnFarYd = sPlayerbotAIConfig.dungeonRunRouteReturnFarYd;", FACTS)
         self.assertIn("f.routeReturnFarYd = c.routeReturnFarYd;", FACTS_PURE)
+        # One `walk`'s reach is the move judge's own limit: a route point beyond it is passed, not held for the stall clock.
+        self.assertIn("float moveReachYd = 0.0f;", POLICY)
+        self.assertIn("c.moveReachYd = sPlayerbotAIConfig.reactDistance;", FACTS)
+        self.assertIn("f.moveReachYd = c.moveReachYd;", FACTS_PURE)
         # Start only far from the party or at the entrance, at the nearest cleared point; the stall clock stays still while the walk is held for a fight.
         self.assertIn("m->yd >= f.routeReturnFarYd", tick)
         self.assertIn("NearestRoutePoint(r, m->x, m->y, m->z)", tick)
         self.assertIn("if (f.anyInCombat)\n            it->second.ms = r.runMs;", tick)
-        # The player-led driver switches the route return off (one place): its walk would be dropped and its stall clock would pause the run.
+        # The player-led driver switches the route return off (one place): its walk would be dropped and its points passed.
         self.assertIn("f.reviveRouteReturn = false;", body(PLAYER_LED, "    DungeonRun::Facts f = in;", "    if (a.read)"))
 
     def test_a_run_member_is_never_evicted_and_off_map_is_seen(self):
