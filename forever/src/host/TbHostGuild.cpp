@@ -324,6 +324,11 @@ bool LeaveGuild(Player* bot, std::string* failReason)
     uint64_t const guildId = bot->GetGuildId();
     if (!guildId)
         return SetFail(failReason, "not-in-guild");
+    // A sole leader's leave disbands the guild, and the core's Disband runs itself a second time through
+    // DeleteMember on an already freed Guild (worldserver crash).
+    if (Guild const* guild = sGuildMgr->GetGuildById(guildId))
+        if (guild->GetLeaderGUID() == bot->GetGUID() && guild->GetMembersCount() <= 1)
+            return SetFail(failReason, "sole-leader");
 
     WorldPackets::Guild::GuildLeave packet{ WorldPacket(CMSG_GUILD_LEAVE) };
     bot->GetSession()->HandleGuildLeave(packet);
