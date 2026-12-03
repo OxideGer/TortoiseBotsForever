@@ -40154,6 +40154,111 @@ static void TestPartialPathReplaysTheAssumedCrossedHole()
     CHECK(r.walkBackIdx == 1);
 }
 
+// #806 (Razorfen Kraul 4442, the loop that came back after #813): a pull row whose unit 42 wakes and fights the party,
+// leashes home (out of every read when the fight ends) and wakes again, with the pull counter frozen. The loss of 42
+// resets the #813 count each time, so only the stalled pull round ends the loop: the first stall re-pulls once (the
+// second unit, 43, is pullable again at that fight's end), the next one leaves the row as skipped, not cleared.
+static void StallCycle(Run& r, Facts& f, const UnitFact& leasher, const UnitFact& other, bool leashedAtEnd)
+{
+    f.units = {leasher, other};
+    f.engagedRead = true;
+    f.engagedUnits = {leasher};
+    f.anyInCombat = true;
+    Tick(r, f);
+    Tick(r, f);
+    f.engagedUnits.clear();
+    f.anyInCombat = false;
+    f.units = leashedAtEnd ? std::vector<UnitFact>{other} : std::vector<UnitFact>{leasher, other};
+    Tick(r, f);
+}
+
+static void TestStalledPullRoundRePullsThenLeavesTheRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.pulls = 10;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact leasher = Unit(42, 4442, 10);
+    leasher.hostile = true;
+    leasher.attackable = true;
+    leasher.evading = true; // never pulled: its own wakes are the cycle
+    UnitFact other = Unit(43, 4442, 12);
+    other.hostile = true;
+    other.attackable = true;
+    other.evading = true;
+    for (int i = 0; i < 4; ++i)
+        StallCycle(r, f, leasher, other, true);
+    CHECK(r.step == 0 && !r.stallRepulled && r.stallFightEnds == 4);
+    other.evading = false; // the fifth round ends with the second unit pullable: the first stall spends the re-pull
+    StallCycle(r, f, leasher, other, true);
+    CHECK(r.stallRepulled);
+    CHECK(r.step == 0 && r.state == State::Running);
+    CHECK(!r.fighting);
+    other.evading = true;
+
+    // The re-pull did not end it: the next stall leaves the row.
+    for (int i = 0; i < 12 && r.step == 0; ++i)
+        StallCycle(r, f, leasher, other, true);
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.note.find("stalled") != std::string::npos);
+    CHECK(r.note.find("skipped, not cleared") != std::string::npos);
+    CHECK(r.notCleared.count(0) == 1);
+    CHECK(r.unreachable.count(43) == 1);
+}
+
+// The rules of the stall itself: a fight on, a pack unit engaged, or no fight-end yet never stalls; the cycle count
+// or the out-of-combat time after one cycle does. A pet in combat alone does not hold `.tb run skip`.
+static void TestPullRoundStalledRules()
+{
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, true, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, false, true));
+    CHECK(!PullRoundStalled(0, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds - 1, 0, false, false));
+    CHECK(PullRoundStalled(kPullStallFightEnds, 0, false, false));
+    CHECK(PullRoundStalled(1, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(1, kPullStallMs - kTickMs, false, false));
+    CHECK(kPullStallFightEnds == kFruitlessFights + 2);
+
+    CHECK(SkipWaitsForFight({{true, true, false}}));
+    CHECK(SkipWaitsForFight({{true, false, false}, {true, true, true}}));
+    CHECK(!SkipWaitsForFight({{true, false, true}})); // a pet in combat, no bot
+    CHECK(!SkipWaitsForFight({{false, true, false}})); // a dead bot is no member in a fight
+    CHECK(!SkipWaitsForFight({}));
+}
+
+// A run with one fight-end and then only out-of-combat time (a rest, a walk) stalls after kPullStallMs, not before.
+static void TestStalledPullRoundTimeRule()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact pack = Unit(42, 4442, 10);
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.evading = true;
+    f.units = {pack};
+    UnitFact other = Unit(43, 4442, 12);
+    other.hostile = true;
+    other.attackable = true;
+    other.evading = true;
+    StallCycle(r, f, pack, other, true); // one cycle: the window counts it, no stall yet
+    CHECK(r.stallFightEnds == 1 && !r.stallRepulled);
+    // The pack stays evading (the run never pulls it while it waits): nothing pullable, so the stall leaves the row.
+    int ticks = 0;
+    for (; ticks < 240 && r.step == 0; ++ticks)
+        Tick(r, f);
+    CHECK(r.step == 1);
+    CHECK(r.note.find("stalled") != std::string::npos);
+    CHECK(ticks >= static_cast<int>(kPullStallMs / kTickMs) - 10); // not before the time
+    CHECK(ticks < static_cast<int>(kPullStallMs / kTickMs) + 10);
+}
+
 int main()
 {
     TestZgC3HopDipsIntoThePool();
@@ -41021,6 +41126,9 @@ int main()
     TestRaidHealerGuardPicksByDistanceToTheAdd();
     TestRaidHealerGuardSkipsAFrozenDps();
     TestFrozenMembersTakeNoMovingOrder();
+    TestStalledPullRoundRePullsThenLeavesTheRow();
+    TestPullRoundStalledRules();
+    TestStalledPullRoundTimeRule();
     TestRaidHealerGuardIgnoresRangedDpsOutOfReachOfTheAdd();
     TestRaidHealerGuardRecordsOnlyAnAcceptedOrder();
     TestRaidHealerGuardExpiresAnAssignmentTheBotNeverTakes();

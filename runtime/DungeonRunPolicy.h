@@ -235,6 +235,11 @@ constexpr std::uint32_t kFruitlessPulls = 3;      // three pulls in a row that k
 // that leashes home and wakes again, a party split from its tank, a pack that wakes the rest). Most of those fights
 // start without a pull of the run's, so kFruitlessPulls' count never sees them.
 constexpr std::uint32_t kFruitlessFights = 3;
+// The stalled pull round (PullRoundStalled): fight-end cycles with the pull counter frozen before the round is
+// stalled. Two past kFruitlessFights, so the #813 count decides first whenever it applies (it reads a pack that
+// engaged and never left the read); the stall covers the rest (a pack that leashes home between its wakes).
+constexpr std::uint32_t kPullStallFightEnds = kFruitlessFights + 2;
+constexpr std::uint32_t kPullStallMs = 180000; // ... or this long out of combat after one such cycle
 // The pull stand (AiPlayerbot.DungeonRunPullStand, HoldForShot): `pullback`
 // goes out only when the tank can shoot from where it stands, else it walks to
 // a firing stand first. The margin is the module's own ReachPullAction margin
@@ -2492,6 +2497,16 @@ struct Run
     bool fightOwnEngaged = false;
     bool fightWipe = false;
     std::uint32_t fruitlessFights = 0;
+    // The stalled pull round window (PullStallTick): the step and the pull counter it opened at, the row's units still
+    // to be proven gone (a unit proven dead restarts it), its fight-end cycles of the step's own pack and out-of-combat
+    // time, the last tick's combat, and whether the step's one re-pull is spent (StalledPullRoundTick).
+    std::size_t stallStep = static_cast<std::size_t>(-1);
+    std::uint32_t stallPulls = 0;
+    std::set<std::uint64_t> stallOpenGuids;
+    std::uint32_t stallFightEnds = 0;
+    std::uint32_t stallOutMs = 0;
+    bool stallInCombat = false;
+    bool stallRepulled = false;
     std::uint32_t bossWaitMs = 0;   // a boss step: time at the spot with the boss neither alive nor dead in sight
     // ... and the patrol round the glue read for this step (Facts::bossPatrolRead/bossPatrolCycleMs), latched once
     // by FightStep; ResetStep clears it so a resumed step reads it again.
@@ -3992,6 +4007,11 @@ inline void ResetStep(Run& r)
     r.fightOwnEngaged = false;
     r.fightWipe = false;
     r.fruitlessFights = 0;
+    r.stallStep = static_cast<std::size_t>(-1);
+    r.stallRepulled = false;
+    r.stallFightEnds = 0;
+    r.stallOutMs = 0;
+    r.stallInCombat = false;
     r.bossWaitMs = 0;
     r.bossPatrolRead = false;
     r.bossPatrolCycleMs = 0;
@@ -6768,6 +6788,8 @@ inline bool Resume(Run& r)
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
     r.stepDeaths.clear(); // ... and a fresh death-loop count (MemberDeathLoopTick)
     r.fruitlessFights = 0; // ... and a fresh pull/rest/fight-end round count (FruitlessFightsTick): the resume's own try
+    r.stallStep = static_cast<std::size_t>(-1); // ... and a fresh stalled-round window with its one re-pull (PullStallTick)
+    r.stallRepulled = false;
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
     r.otherPartRescues = 0; // a resume gives the lead bot in another part fresh rescue teleports
@@ -12470,6 +12492,111 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
     return true;
 }
 
+// The stalled pull round (#806, Razorfen Kraul unit 4442): a pull or boss row whose fights start and end again while
+// the pull counter stays where it was. The window opens with the step and restarts when a pull goes out or a unit of
+// the row dies. Every fall of the party out of combat during it is a fight-end cycle (a wiping one is the regroup's,
+// not a cycle), and the out-of-combat time counts once one cycle has passed. The #813 count (FruitlessFightsTick)
+// needs a fight that engaged the pack and a row whose units never left the read; a pack that leashes home and wakes
+// again outside that read resets it, and the loop went on for ten minutes.
+inline void PullStallTick(Run& r, const Facts& f, bool wiping, std::uint32_t dt)
+{
+    PlanStep const* const s = Current(r);
+    if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss))
+        return;
+    // A unit proven dead or gone (the glue's lookup, ownFightUnits) is progress; one that only left the read (it
+    // leashed home) is not, and that is the case the stall exists for.
+    bool progress = false;
+    if (f.ownFightRead)
+        for (OwnUnitFact const& u : f.ownFightUnits)
+            if ((u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone) && r.stallOpenGuids.erase(u.guid))
+                progress = true;
+    if (r.stallStep != r.step)
+        r.stallRepulled = false;
+    if (r.stallStep != r.step || r.stallPulls != r.pulls || progress)
+    {
+        r.stallStep = r.step;
+        r.stallPulls = r.pulls;
+        r.stallOpenGuids.clear();
+        OpenGuids(r, f.units, r.stallOpenGuids);
+        r.stallFightEnds = 0;
+        r.stallOutMs = 0;
+        r.stallInCombat = f.anyInCombat;
+    }
+    // A cycle is a fight that engaged the step's own pack (a patrol next to it is not one) and ended without a wipe.
+    if (r.stallInCombat && !f.anyInCombat && !wiping && r.fightOwnEngaged)
+        ++r.stallFightEnds;
+    r.stallInCombat = f.anyInCombat;
+    if (!f.anyInCombat)
+        r.stallOutMs += dt;
+}
+
+// Out of combat with no unit of the step's pack engaged, and the window has either kPullStallFightEnds cycles or
+// kPullStallMs out of combat after one (a walk or a rest with no cycle yet is no stall).
+inline bool PullRoundStalled(std::uint32_t fightEnds, std::uint32_t outMs, bool anyInCombat, bool packEngaged)
+{
+    if (anyInCombat || packEngaged || fightEnds == 0)
+        return false;
+    return fightEnds >= kPullStallFightEnds || outMs >= kPullStallMs;
+}
+
+// The stalled pull round's answer (FightStep, after FruitlessFightsTick): the run's fight state clears, the first stall
+// spends the step's one re-pull (the body-pull retry sends it on the pack's first pullable unit), and a second stall,
+// or a pack with nothing pullable left, leaves the row the way FruitlessFightsTick does: a pack is skipped and not
+// cleared, a boss pauses for the party (or is skipped with kPlanFlagSkipUnreachable).
+inline bool StalledPullRoundTick(Run& r, const Facts& f, const PlanStep& s)
+{
+    r.fighting = false;
+    r.fightOwnEngaged = false;
+    r.fightWipe = false;
+    r.stallFightEnds = 0;
+    r.stallOutMs = 0;
+    std::uint64_t firstPullable = 0;
+    for (const UnitFact& u : f.units)
+        if (Pullable(r, u))
+        {
+            firstPullable = u.guid;
+            break;
+        }
+    if (firstPullable && !r.stallRepulled)
+    {
+        r.stallRepulled = true;
+        r.bodyPullGuid = firstPullable;
+        r.bodyPullStep = r.step;
+        return false; // the body-pull retry below sends the re-pull in this same tick
+    }
+    std::string const why = "the pull round stalled (" + std::to_string(kPullStallFightEnds) + " fight-ends, or " +
+        std::to_string(kPullStallMs / 1000) + " s out of combat after one, with the pull counter at " +
+        std::to_string(r.pulls) + " and no unit of the pack engaged)";
+    if (s.kind == PlanStepKind::Boss && !(s.flags & ai::kPlanFlagSkipUnreachable))
+    {
+        Pause(r, "boss " + std::to_string(s.entry) + " out of reach: " + why +
+            ": bring the party where it can reach him, then .bot run resume, or .bot run skip");
+        return true;
+    }
+    for (const UnitFact& u : f.units)
+        if (u.hostile && !r.passed.count(u.guid))
+            r.unreachable.insert(u.guid);
+    r.notCleared.insert(r.step);
+    NextStep(r, std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " skipped, not cleared: " + why);
+    return true;
+}
+
+// `.tb run skip` waits for the fight while a living member bot is in combat. A pet in combat alone does not hold it:
+// a pet that kept fighting a unit out of reach held the refusal through the whole #806 loop with no bot in combat.
+struct MemberCombatRead
+{
+    bool alive = false;
+    bool botInCombat = false; // the bot itself (not its pet)
+    bool petInCombat = false;
+};
+inline bool SkipWaitsForFight(std::vector<MemberCombatRead> const& members)
+{
+    for (MemberCombatRead const& m : members)
+        if (m.alive && m.botInCombat)
+            return true;
+    return false;
+}
+
 // The innermost ring of the stand search: kApproachStandMinYd, or the step's pull radius
 // plus kApproachStandPullMarginYd when that is more (none when that is past kApproachStandYd).
 // A boss row's radius is the reach of its spawn search, not a pull band: its inner ring
@@ -16383,6 +16510,11 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     }
     // The pull/rest/fight-end loop ended the row's patience: the pack is left (FruitlessFightsTick).
     if (FruitlessFightsTick(r, f, s))
+        return;
+    // The stalled pull round (PullRoundStalled): out of combat with the counter frozen. The first stall re-pulls once
+    // (StalledPullRoundTick returns false and the body-pull retry below sends it); the next one leaves the row.
+    if (PullRoundStalled(r.stallFightEnds, r.stallOutMs, f.anyInCombat, FightEngagedOwnPack(r, f)) &&
+        StalledPullRoundTick(r, f, s))
         return;
     // The refused ranged pullback's one body-pull retry (PullbackRefusedUnreachable): the
     // tank walks in on the unit's ground position instead of firing from a stand, before
@@ -23358,6 +23490,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fightWipe = true;
         r.fruitlessFights = 0;
     }
+    PullStallTick(r, f, wipeNow, dt);
     // The near-wipe stop: enough wipe events in the window pause the run once the fight is over, before any regroup
     // (a regroup would only walk the party back into the same cost).
     if (r.wipeStopDue && (!f.anyInCombat || OnlyGmFightOverDeadBots(f) || (f.staleCombat && r.staleMs > kStaleCombatGraceMs)))

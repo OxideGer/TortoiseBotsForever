@@ -477,6 +477,24 @@ bool PartyInCombat(RunRec const& rec)
     return false;
 }
 
+// The members' combat as the skip refusal reads it: each living member bot's own combat, its pet kept apart (a pet in
+// combat alone does not hold a skip; DungeonRun::SkipWaitsForFight decides).
+std::vector<DungeonRun::MemberCombatRead> PartyCombatReads(RunRec const& rec)
+{
+    std::vector<DungeonRun::MemberCombatRead> reads;
+    for (ObjectGuid guid : PartyGuids(rec))
+        if (Player* bot = InWorld(guid))
+        {
+            DungeonRun::MemberCombatRead read;
+            read.alive = bot->IsAlive();
+            read.botInCombat = bot->IsInCombat();
+            Pet* pet = bot->GetPet();
+            read.petInCombat = pet && pet->IsAlive() && pet->IsInWorld() && pet->IsInCombat();
+            reads.push_back(read);
+        }
+    return reads;
+}
+
 // Issue #139: the live run of a party. A bot-led run is keyed by the party leader (the tank bot); a player-led run by its tank bot too, but the party
 // leader is the player, so it is found by the run's commander.
 RunRec* RunOfGroupLeader(ObjectGuid groupLeader)
@@ -2278,7 +2296,8 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
         return out;
     }
     // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
-    if (PartyInCombat(rec))
+    // Only a member bot in combat holds it (#806: a pet alone kept the refusal up with no bot in a fight).
+    if (DungeonRun::SkipWaitsForFight(PartyCombatReads(rec)))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";
