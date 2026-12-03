@@ -146,11 +146,11 @@ Status: filled = read from the core; config = copied from `aiplayerbot.conf`; fo
 | `nearWipeStopCount` | config | PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read |
 | `nearWipeStopWindowMs` | config | PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read |
 | `leadAlive` | filled | the lead Player (Player::IsAlive, position, GetName, GetTeam) |
-| `anyInCombat` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets |
-| `leadInCombat` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets |
-| `staleCombat` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets |
-| `engagedUnits` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets |
-| `engagedRead` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets |
+| `anyInCombat` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets; a critter or a one-hp creature is no engaged unit, and a combat flag held only by such units is cleared (not a fight) |
+| `leadInCombat` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets; a critter or a one-hp creature is no engaged unit, and a combat flag held only by such units is cleared (not a fight) |
+| `staleCombat` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets; a critter or a one-hp creature is no engaged unit, and a combat flag held only by such units is cleared (not a fight) |
+| `engagedUnits` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets; a critter or a one-hp creature is no engaged unit, and a combat flag held only by such units is cleared (not a fight) |
+| `engagedRead` | filled | Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets; a critter or a one-hp creature is no engaged unit, and a combat flag held only by such units is cleared (not a fight) |
 | `ownFightRead` | filled | one ObjectAccessor::GetUnit per remembered guid handle (Alive/Dead/Gone; a dropped handle stays Unknown) |
 | `leadX` | filled | the lead Player (Player::IsAlive, position, GetName, GetTeam) |
 | `leadY` | filled | the lead Player (Player::IsAlive, position, GetName, GetTeam) |

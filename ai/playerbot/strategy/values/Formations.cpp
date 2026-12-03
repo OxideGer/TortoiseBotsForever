@@ -5,6 +5,7 @@
 
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/PositionValue.h"
+#include "playerbot/policy/group/LineTargetPolicy.h"
 #include "playerbot/FollowSpotSafetyPolicy.h"
 #include "playerbot/RaidFollowWedgePolicy.h"
 #include "Arrow.h"
@@ -231,6 +232,28 @@ namespace ai
         virtual std::string GetTargetName() override { return "line target"; }
         virtual float GetAngle() override { return M_PI_F; }
         virtual float GetOffset() override { return ai->GetRange("follow"); }
+        // Directly behind the member ahead, on that member's facing: a
+        // single-file column. The fan angle FollowFormation computes would
+        // spread the followers round that member instead of stacking them.
+        virtual WorldPosition GetLocation() override
+        {
+            Unit* followTarget = AI_VALUE(Unit*, "follow target");
+            if (!followTarget || !ai->IsSafe(followTarget))
+                return Formation::NullLocation;
+
+            ai::QueueSlot const spot = ai::QueueSlotBehind(followTarget->GetPositionX(),
+                followTarget->GetPositionY(), followTarget->GetOrientation(), ai->GetRange("follow"));
+            float x = spot.x;
+            float y = spot.y;
+            float z = followTarget->GetPositionZ();
+
+            if (UsesRaidFollowWedge(ai) && !FinalizeFollowSpot(bot, followTarget->GetMap(),
+                    followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ(),
+                    x, y, z))
+                return Formation::NullLocation;
+
+            return WorldPosition(followTarget->GetMapId(), x, y, z);
+        }
     };
 
     class NearFormation : public MoveAheadFormation

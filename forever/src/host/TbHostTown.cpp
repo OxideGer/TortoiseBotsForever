@@ -1,4 +1,5 @@
 #include "host/TbHostTown.h"
+#include "host/TbAutoProfs.h"
 #include "host/TbBackpackSlots.h"
 
 #include "CellImpl.h"
@@ -288,7 +289,8 @@ std::vector<TrainerSpellView> GetTrainerSpells(Creature const* creature)
     return out;
 }
 
-bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float discountMod, std::string* refusalReason)
+bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float discountMod,
+    std::string* refusalReason, bool enforceProfessionPair)
 {
     if (!bot)
         return false;
@@ -297,6 +299,15 @@ bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float d
     {
         if (refusalReason)
             *refusalReason = "unknown-spell";
+        return false;
+    }
+
+    // A pool bot starts only its own AutoProfessions pair: same answer for the trip, the probe and the visit.
+    // An explicit player order outranks the automation and passes false.
+    if (enforceProfessionPair && !TortoiseBots::autoprofs::TrainerRowFitsPlan(bot, spell.spellId))
+    {
+        if (refusalReason)
+            *refusalReason = "not-profession-pair";
         return false;
     }
 
@@ -326,11 +337,12 @@ bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float d
         refusalReason);
 }
 
-bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpellView const& spell, float discountMod, std::string* refusalReason)
+bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpellView const& spell, float discountMod,
+    std::string* refusalReason, bool enforceProfessionPair)
 {
     if (!creature)
         return false;
-    return CanTeachTrainerSpellFor(bot, spell, discountMod, refusalReason);
+    return CanTeachTrainerSpellFor(bot, spell, discountMod, refusalReason, enforceProfessionPair);
 }
 
 bool TeachTrainerSpell(Player* bot, Creature* creature, uint32_t spellId, std::string* refusalReason)
