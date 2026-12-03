@@ -2257,6 +2257,109 @@ static void TestApproachSkipCountIsSentNotLanded()
     CHECK(r.approachSkips == 1);
 }
 
+// A retry of an approach skip is one more send: when a sent skip's settle misses, the policy tries it again, and the retry is
+// checked against the run's skips first. With the three counted, the step pauses with the cap's note and no fourth teleport
+// is sent.
+static void TestApproachSkipRetryKeepsTheCap()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000), Step(PlanStepKind::Move, 3000),
+        Step(PlanStepKind::Move, 4000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    // Two skips land, one step each.
+    for (int n = 0; n < 2; ++n)
+    {
+        dragBack(r, f);
+        RescueReadClear(f, r);
+        std::string order;
+        StrandedTeleportTick(r, f, 0, order);
+        CHECK(order.find("rescue from ") == 0);
+        f.leadX = r.plan->steps[r.strandIdx].x;
+        StrandedTeleportTick(r, f, kStrandSettleMs, order);
+        NextStep(r, "skipped to its point");
+    }
+    CHECK(r.step == 2 && r.approachSkips == 2);
+    // The third is sent (three counted), and the lead bot is not on its point when it settles: the policy tries again.
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 3);
+    f.leadX = 0.0f;
+    StrandedTeleportTick(r, f, kStrandSettleMs, order);
+    CHECK(r.strandDue && r.state == State::Running && r.approachSkips == 3);
+    // The retry is not sent: the count is spent, so the step pauses with the cap's note.
+    RescueReadClear(f, r);
+    order.clear();
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.empty() && r.state == State::Paused && !r.strandDue);
+    CHECK(r.note == "approach skips used up (3) at step 3" && r.approachSkips == 3);
+}
+
+// The landing is judged on the coordinates the rescue order carries (one decimal, Num): a floor in band at the exact height
+// (12.04) but out of band at the ordered one (12.0) is not sent, since DoRescue would refuse it on every retry. A floor in
+// band at both heights is sent.
+static void TestApproachSkipLandingIsJudgedAtTheOrderedHeight()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 12.04f)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run ok = Start(&plan);
+    ok.restDue = false;
+    Facts fk = Party(0);
+    fk.seen = false;
+    fk.approachKnown = true;
+    fk.pointLiquid = [](float, float, float) { return false; };
+    fk.pointFloorZ = [](float, float, float) { return 12.45f; }; // in band at both heights
+    dragBack(ok, fk);
+    CHECK(ok.strandDue && ok.strandApproach);
+    RescueReadClear(fk, ok);
+    std::string sent;
+    StrandedTeleportTick(ok, fk, 0, sent);
+    CHECK(sent.find("rescue from ") == 0 && sent.compare(sent.size() - 5, 5, " skip") == 0);
+    Run bad = Start(&plan);
+    bad.restDue = false;
+    Facts fb = Party(0);
+    fb.seen = false;
+    fb.approachKnown = true;
+    fb.pointLiquid = [](float, float, float) { return false; };
+    fb.pointFloorZ = [](float, float, float) { return 12.52f; }; // up to 12.54 at 12.04, up to 12.5 at the ordered 12.0
+    dragBack(bad, fb);
+    CHECK(bad.strandDue && bad.strandApproach); // the exact height passes the arming check
+    RescueReadClear(fb, bad);
+    std::string none;
+    StrandedTeleportTick(bad, fb, 0, none);
+    CHECK(none.empty() && bad.state == State::Paused && !bad.strandOn);
+    CHECK(bad.note.find("the teleport to the point of step 1 is not taken") == 0);
+}
+
 // A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
 // glue's rescue read: a living, not evading hostile within its aggro reach of the point). The same read clear sends it.
 static void TestApproachSkipHeldByLiveHostilesPauses()
@@ -40288,6 +40391,8 @@ int main()
     TestApproachHopCapSkipsMoveStepByTeleport();
     TestApproachSkipsStopAtThreePerRun();
     TestApproachSkipCountIsSentNotLanded();
+    TestApproachSkipRetryKeepsTheCap();
+    TestApproachSkipLandingIsJudgedAtTheOrderedHeight();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();

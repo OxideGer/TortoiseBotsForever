@@ -3631,6 +3631,13 @@ inline std::string Num(float v)
     return buf;
 }
 
+// The coordinate as a rescue order carries it (Num: one decimal). An approach skip's landing is judged on the coordinates the
+// executor gets (DoRescue), so the policy's guard reads its floor and liquid there too.
+inline float OrderedCoord(float v)
+{
+    return std::strtof(Num(v).c_str(), nullptr);
+}
+
 inline std::string MoveOrder(float x, float y, float z, bool direct)
 {
     return "move " + Num(x) + " " + Num(y) + " " + Num(z) + (direct ? " direct" : "");
@@ -14606,6 +14613,20 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         return true;
     }
 
+    // An approach skip's retry (its settle missed, or its send was refused and tried again) is one more send: the run's
+    // skips are checked before it. A spent count pauses the step with the cap's note, so no fourth teleport is sent. (A
+    // refused send gave its count back; a sent one that did not land kept it.)
+    if (r.strandApproach && r.approachSkips >= kMaxApproachSkips)
+    {
+        r.strandDue = false;
+        r.strandApproach = false;
+        r.walkBack = false;
+        r.rescueScanWanted = false;
+        r.rescueHoldMs = 0;
+        Pause(r, "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step " +
+            std::to_string(r.step + 1));
+        return true;
+    }
     // The point is held by live hostiles (the glue's read, alive and not evading, within their aggro reach plus
     // kLiveHostileMarginYd): never send the lead bot there alone (ZG walk 32: step 573 lay "clear" of the 574 pack and
     // the lead bot was engaged 0.6 yd after the teleport, with the party 360-475 yd away). It joins the biggest group
@@ -14691,7 +14712,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // their landings are read for neither liquid nor hostiles at their own spot, and the walk back after one would redo
     // the capped approach.
     if (r.strandApproach &&
-        (held || destChosen || !f.players.empty() || f.unreadMemberSlots != 0 || !SkipLandingDry(f, p.x, p.y, p.z)))
+        (held || destChosen || !f.players.empty() || f.unreadMemberSlots != 0 ||
+            !SkipLandingDry(f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z))))
     {
         r.strandDue = false;
         r.strandApproach = false;
