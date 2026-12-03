@@ -131,7 +131,13 @@ class Review(unittest.TestCase):
         remove = function_body(self.run, r"bool Remove\(ObjectGuid leader\)\s*\{")
         self.assertIn("ReleaseParty(", remove)
         holds = function_body(self.run, r"void LiveHolds\(std::vector<LiveRunHold>& live, std::vector<std::string>& names\)\s*\{")
-        self.assertIn("releasePending", holds)
+        self.assertIn("stoppolicy::RecordHoldsBots(Ended(*other), other->releasePending)", holds)
+        # the mid-run joiner check reads the same predicate, and a leader's logout keeps a record whose release waits (Update removes it after the release)
+        held = function_body(self.run, r"bool HeldByOtherRun\(RunRec const& rec, ObjectGuid bot\)\s*\{")
+        self.assertIn("stoppolicy::RecordHoldsBots(Ended(*other), other->releasePending)", held)
+        logout = function_body(self.run, r"void OnBotLogout\(ObjectGuid leader\)\s*\{")
+        self.assertIn("stoppolicy::RemoveOnLeaderLogout(Ended(*rec), rec->releasePending)", logout)
+        self.assertIn("Remove(rec->leader)", update)
 
     # 6b (#805, the frozen Cathedral run): a lead bot that cannot be read does not leave the tick waiting for ever with no event
     def test_unreadable_lead_is_bounded_and_a_dead_lead_is_said(self):

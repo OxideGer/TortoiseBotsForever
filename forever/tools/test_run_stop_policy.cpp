@@ -36,6 +36,18 @@ static void TestStop()
     CHECK(sp::RunTakesOrders(false));
 }
 
+static void TestOwnership()
+{
+    // A live run holds its bots; a stopped one holds them only while its release waits; a stopped, released one holds nothing.
+    CHECK(sp::RecordHoldsBots(false, false));
+    CHECK(sp::RecordHoldsBots(true, true));
+    CHECK(!sp::RecordHoldsBots(true, false));
+    // The leader's logout removes an ended record, but never one whose release still waits (the release must not run early, nor be lost).
+    CHECK(sp::RemoveOnLeaderLogout(true, false));
+    CHECK(!sp::RemoveOnLeaderLogout(true, true));
+    CHECK(!sp::RemoveOnLeaderLogout(false, false));
+}
+
 static void TestLeadUnreadable()
 {
     // A lead that cannot be read: the run waits, but only kLeadUnreadableMaxMs (30 s, one tick a second), then pauses with the reason.
@@ -99,6 +111,7 @@ static void TestLeadDead()
 int main()
 {
     TestStop();
+    TestOwnership();
     TestLeadUnreadable();
     TestLeadDead();
     std::printf("%s checks=%d failures=%d\n", g_fail ? "RESULT: FAIL" : "RESULT: PASS", g_checks, g_fail);

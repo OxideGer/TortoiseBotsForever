@@ -735,7 +735,8 @@ bool HeldByOtherRun(RunRec const& rec, ObjectGuid bot)
 {
     for (RunRec* other : All())
     {
-        if (other == &rec || Ended(*other))
+        // #805: a stopped run whose party release still waits for a fight still holds its roster (the same predicate as LiveHolds).
+        if (other == &rec || !stoppolicy::RecordHoldsBots(Ended(*other), other->releasePending))
             continue;
         if (other->leader == bot || other->bound.count(bot))
             return true;
@@ -1570,7 +1571,7 @@ void LiveHolds(std::vector<LiveRunHold>& live, std::vector<std::string>& names)
     for (RunRec* other : All())
     {
         // #805: a stopped run whose party release still waits for a fight keeps its bots: a new run cannot take them before they are released.
-        if (Ended(*other) && !other->releasePending)
+        if (!stoppolicy::RecordHoldsBots(Ended(*other), other->releasePending))
             continue;
         LiveRunHold hold;
         hold.leader = GuidKeyCompat(other->leader);
@@ -1588,7 +1589,7 @@ void OnBotLogout(ObjectGuid leader)
     // TBF-B1 review finding 7: an ended record of a bot that just left the world goes too (Remove flushes its unread events
     // first). A live run is the tick's: its own rule stops it when the lead is off the plan's map.
     RunRec* rec = Find(leader);
-    if (rec && Ended(*rec))
+    if (rec && stoppolicy::RemoveOnLeaderLogout(Ended(*rec), rec->releasePending))     // #805: a stop that waits for a fight keeps its record until the release has run (Update removes it then)
         Remove(leader);
 }
 
@@ -1655,6 +1656,9 @@ void Update(uint32 diffMs)
             uint32 const stayed = ReleaseParty(*rec, nowMs);
             NoteTaskEvent(*rec, nowMs, "release", -1, std::string(capped ? "the party was released after " + std::to_string(kReleasePendingMaxMs / 1000) + " s in combat" :
                 "the fight is over, the party was released") + " (stay=" + std::to_string(stayed) + ")");
+            // The leader logged out while the release waited: its ended record goes now (OnBotLogout left it for this release).
+            if (!InWorld(rec->leader))
+                Remove(rec->leader);
         }
     for (RunRec* rec : live)
     {

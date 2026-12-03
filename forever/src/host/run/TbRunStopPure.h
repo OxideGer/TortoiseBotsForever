@@ -53,6 +53,21 @@ inline bool RunTakesOrders(bool ended)
     return !ended;
 }
 
+// Who owns a record's bots. A live run holds its leader and bound members; a stopped run holds them only while its party release waits for a fight, so
+// nobody (a new start, a mid-run joiner) can take a bot the old run still has cleanup rights over. One predicate for the start preflight and the
+// mid-run admission (the adversarial self-review found the two disagreeing).
+inline bool RecordHoldsBots(bool ended, bool releasePending)
+{
+    return !ended || releasePending;
+}
+
+// A record whose leader logged out goes with it, except a stopped one whose release still waits: the release (which only needs the bots that are
+// still in the world) runs first, then the record is removed.
+inline bool RemoveOnLeaderLogout(bool ended, bool releasePending)
+{
+    return ended && !releasePending;
+}
+
 // The lead's watch, kept on the run record.
 struct LeadWatch
 {
