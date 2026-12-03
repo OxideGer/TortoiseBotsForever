@@ -42,6 +42,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/strategy/Event.h"
 #include "playerbot/strategy/actions/LootRollAction.h"
+#include "playerbot/policy/gear/BetweenRunsVendorPolicy.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/BotManager.h"
 
@@ -1629,23 +1630,9 @@ void Update(uint32 diffMs)
 // none of it, and GetFreeInventorySlotCount counts every bag, so the run's floor reads this instead (eleven free quiver slots are no room for loot).
 uint32 FreeLootBagSlots(Player* bot)
 {
-    uint32 freeSlots = 0;
-    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
-        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
-            ++freeSlots;
-    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
-    {
-        Bag* bag = bot->GetBagByPos(bagSlot);
-        ItemTemplate const* proto = bag ? bag->GetTemplate() : nullptr;
-        // The core's own plain-container rule (ItemCanGoIntoBag): only ITEM_CLASS_CONTAINER/ITEM_SUBCLASS_CONTAINER accepts any
-        // item; a quiver, an ammo pouch and every profession bag accept their own kind even when their family mask is empty.
-        if (!proto || proto->GetClass() != ITEM_CLASS_CONTAINER || proto->GetSubClass() != ITEM_SUBCLASS_CONTAINER)
-            continue;
-        for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
-            if (!bag->GetItemByPos(slot))
-                ++freeSlots;
-    }
-    return freeSlots;
+    static_assert(tasks::kStartFreeSlots == ai::kBetweenRunsVendorFreeSlotsFloor,
+        "between-runs vendor floor must match dungeon-run start bag floor");
+    return ai::FreePlainBagSlots(bot);
 }
 
 // S9 (C9, spec 5d): below the floor the loot code leaves items and a full carrier cannot take a plan item, so a start throws out the junk its bots

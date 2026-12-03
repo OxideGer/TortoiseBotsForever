@@ -34,6 +34,12 @@ namespace ai
         // includeAH adds AH-usage stock, as the sale does now and then on full bags.
         static std::list<Item*> VendorSaleStock(PlayerbotAI* ai, bool includeAH = false);
 
+        // Between-runs auto-vendor when standing next to a vendor with < 12 free plain slots:
+        // sells grey + non-soulbound unneeded items (including AH-tagged greens/blues).
+        static std::list<Item*> BetweenRunsVendorStock(PlayerbotAI* ai);
+        static bool BetweenRunsVendorReady(PlayerbotAI* ai);
+        bool SellBetweenRuns(Player* requester);
+
 #ifdef GenerateBotHelp
         virtual std::string GetHelpName() { return "sell"; } //Must equal iternal name
         virtual std::string GetHelpDescription()

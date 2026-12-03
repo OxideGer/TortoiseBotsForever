@@ -4,7 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## v0.2.0-beta (2026-12-02)
 
-- Dungeon runs: a run start clears the bots' spare junk (grey and white, cheapest first) instead of refusing on full bags, so back-to-back dungeons need no manual bag clean [#807](https://github.com/TortoiseBots/TortoiseBotsForever/issues/807)
+- Dungeon runs: a run start clears the bots' spare junk (grey items and unused white trade goods/vendor trash, cheapest first, never soulbound items or white+ gear) instead of refusing on full bags, and between runs bots standing next to a vendor with fewer than 12 free slots sell grey and non-soulbound unneeded items so back-to-back dungeons need no manual bag clean [#807](https://github.com/TortoiseBots/TortoiseBotsForever/issues/807)
 - Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
 - Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)

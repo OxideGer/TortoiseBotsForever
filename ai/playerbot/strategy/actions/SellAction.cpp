@@ -6,15 +6,20 @@
 #include "playerbot/strategy/ItemVisitors.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
+#include "playerbot/strategy/actions/LootRollAction.h"
 #include "playerbot/policy/gear/SellRefusalPolicy.h"
+#include "playerbot/policy/gear/BetweenRunsVendorPolicy.h"
 #include "../../../runtime/ClaimLifecycle.h"
+#include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/ClaimedBotPolicy.h"
 #include "../../../../runtime/AltBotService.h"
 #include "../../../../runtime/AltBotPolicy.h"
+#include "../../../../runtime/CommandedGroupQuery.h"
 #include "../../../../runtime/RunGivenItemRegistry.h"
 #include "../../../../runtime/GuildOrderStore.h"
 #include "../../../../runtime/GuildOrderProtectedItems.h"
 #include "playerbot/GuildOrderCraft.h"
+#include "TradeData.h"
 #include "TbBotMgr.h"
 
 using namespace ai;
@@ -74,6 +79,9 @@ bool SellAction::Execute(Event& event)
 
 
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
+
+    if (event.getSource() == "vendor between runs")
+        return SellBetweenRuns(requester);
 
     std::string text = event.GetParam();
 
@@ -265,6 +273,95 @@ std::list<Item*> SellAction::VendorSaleStock(PlayerbotAI* ai, bool includeAH)
     });
 
     return stock;
+}
+
+std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
+{
+    std::list<Item*> stock = VendorSaleStock(ai, true);
+    Player* bot = ai->GetBot();
+    TradeData* trade = bot ? bot->GetTradeData() : nullptr;
+    uint32 const guildId = bot ? bot->GetGuildId() : 0;
+
+    stock.remove_if([&](Item* item)
+    {
+        ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+        if (!proto)
+            return true;
+        bool const inTrade = trade && trade->HasItem(item->GetGUID());
+        bool const runGiven = TortoiseBots::RunGivenItems::Has(item->GetGUID().GetCounter());
+        bool const guildProtected = guildId != 0 && GuildOrderConsumesItem(bot, item->GetEntry());
+        return !IsBetweenRunsVendorItem(proto->GetQuality(), proto->GetSellPrice(),
+            item->IsSoulBound(), inTrade, runGiven, guildProtected);
+    });
+
+    return stock;
+}
+
+bool SellAction::BetweenRunsVendorReady(PlayerbotAI* ai)
+{
+    Player* bot = ai ? ai->GetBot() : nullptr;
+    if (!bot)
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (!context)
+        return false;
+
+    bool const cooldownActive = AI_VALUE2(time_t, "manual time", "between runs vendor cooldown") > time(0);
+    bool const inRunningRun = TortoiseBots::BotCommands::IsInRunningDungeonRun(bot);
+    bool const isHired = TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
+    uint32 const freeSlots = ai::FreePlainBagSlots(bot);
+
+    if (!ShouldVendorBetweenRuns(bot->IsInWorld(), bot->IsAlive(), bot->IsInCombat(), bot->InBattleground(),
+            ai->HasRealPlayerMaster(), isHired, inRunningRun, freeSlots,
+            FindSellVendor(bot) != nullptr, cooldownActive))
+        return false;
+
+    return !BetweenRunsVendorStock(ai).empty();
+}
+
+bool SellAction::SellBetweenRuns(Player* requester)
+{
+    if (!BetweenRunsVendorReady(ai))
+        return false;
+
+    Creature* const vendor = FindSellVendor(bot);
+    if (!vendor)
+        return false;
+
+    std::list<Item*> items = BetweenRunsVendorStock(ai);
+    items.sort([](Item* i, Item* j)
+    {
+        return i->GetTemplate()->GetSellPrice() * i->GetCount() < j->GetTemplate()->GetSellPrice() * j->GetCount();
+    });
+
+    std::vector<ObjectGuid> itemGuids;
+    itemGuids.reserve(items.size());
+    for (Item* item : items)
+        if (item)
+            itemGuids.push_back(item->GetGUID());
+
+    uint32 soldItems = 0;
+    for (ObjectGuid const& guid : itemGuids)
+    {
+        Item* item = bot->GetItemByGuid(guid);
+        if (item && Sell(requester, item, vendor))
+            ++soldItems;
+    }
+
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (soldItems)
+    {
+        RESET_AI_VALUE(uint8, "bag space");
+        RESET_AI_VALUE2(time_t, "manual time", "vendor trip since");
+        RESET_AI_VALUE(bool, "can sell");
+        RESET_AI_VALUE(bool, "should sell");
+        RESET_AI_VALUE(bool, "vendor trip needed");
+        return true;
+    }
+
+    SET_AI_VALUE2(time_t, "manual time", "between runs vendor cooldown",
+        time(0) + kBetweenRunsVendorCooldownSec);
+    return false;
 }
 
 bool SellAction::Sell(Player* requester, Item* item)

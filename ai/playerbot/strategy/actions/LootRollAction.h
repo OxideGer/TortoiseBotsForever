@@ -37,6 +37,10 @@ namespace ai
         uint32 itemId = 0;
     };
 
+    // Empty slots ordinary loot can use: the backpack plus general-purpose bags
+    // (excludes quivers, ammo pouches and profession bags).
+    uint32 FreePlainBagSlots(Player* bot);
+
     // The cheapest disposable stacks of `slotsNeeded` (none for an autonomous
     // alt, which throws nothing out); never an id in `protectedItems` (the
     // plan's needs) and never an item the core protects from a player's own

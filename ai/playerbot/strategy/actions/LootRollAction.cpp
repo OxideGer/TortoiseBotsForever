@@ -1104,6 +1104,36 @@ namespace
         }
     }
 
+    bool HasAnyItemEffectSpell(ItemTemplate const* proto)
+    {
+        for (ItemEffectEntry const* effect : proto->Effects)
+            if (tbhost::GetItemEffectSpellId(effect) > 0)
+                return true;
+        return false;
+    }
+
+    bool IsUsedByBotProfessionsOrClass(PlayerbotAI* ai, Player* bot, ItemTemplate const* proto)
+    {
+        if (!ItemUsageValue::SpellsUsingItem(proto->GetId(), bot).empty())
+            return true;
+        if (bot->GetClass() == CLASS_WARLOCK && proto->GetId() == 6265)
+            return true;
+        if (proto->GetClass() == ITEM_CLASS_TRADE_GOODS ||
+            proto->GetClass() == ITEM_CLASS_MISCELLANEOUS ||
+            proto->GetClass() == ITEM_CLASS_REAGENT)
+        {
+            static uint32 const kProfessionSkills[] = {
+                SKILL_TAILORING, SKILL_LEATHERWORKING, SKILL_ENGINEERING, SKILL_BLACKSMITHING,
+                SKILL_ALCHEMY, SKILL_ENCHANTING, SKILL_FISHING, SKILL_FIRST_AID, SKILL_COOKING,
+                SKILL_MINING, SKILL_SKINNING, SKILL_HERBALISM
+            };
+            for (uint32 skill : kProfessionSkills)
+                if (ai->HasSkill(skill) && ItemUsageValue::IsItemUsedBySkill(proto, skill))
+                    return true;
+        }
+        return false;
+    }
+
     WonLootReliefCandidate BuildReliefCandidate(PlayerbotAI* ai, Player* bot, Item* item, bool bagFitsWonItem)
     {
         WonLootReliefCandidate c;
@@ -1137,6 +1167,16 @@ namespace
         c.isKey = proto->GetClass() == ITEM_CLASS_KEY || (proto->GetBagFamily() & BAG_FAMILY_MASK_KEYS) != 0;
         c.isHearthstone = proto->GetId() == 6948;
         c.isNoUserDestroy = proto->HasFlag(ITEM_FLAG_NO_USER_DESTROY);
+        c.isSoulbound = item->IsSoulBound();
+        c.isEquippable = proto->GetClass() == ITEM_CLASS_ARMOR ||
+            proto->GetClass() == ITEM_CLASS_WEAPON ||
+            proto->GetInventoryType() != INVTYPE_NON_EQUIP;
+        bool const tradeOrTrashClass = proto->GetClass() == ITEM_CLASS_TRADE_GOODS ||
+            (proto->GetClass() == ITEM_CLASS_MISCELLANEOUS &&
+             !proto->HasFlag(ITEM_FLAG_HAS_LOOT) &&
+             !HasAnyItemEffectSpell(proto));
+        c.isNonTrashWhite = proto->GetQuality() >= ITEM_QUALITY_NORMAL &&
+            (!tradeOrTrashClass || IsUsedByBotProfessionsOrClass(ai, bot, proto));
         c.isProfessionTool = IsProfessionToolForRelief(ai, proto);
         c.isReagentOrConsumableUsed =
             usage == ItemUsage::ITEM_USAGE_USE ||
@@ -1173,7 +1213,7 @@ namespace
                     partialFit += (maxStack - item->GetCount());
                 return;
             }
-            if (itemProto->GetQuality() > ITEM_QUALITY_NORMAL)
+            if (itemProto->GetQuality() > ITEM_QUALITY_NORMAL || item->IsSoulBound())
                 return;
             candidates.push_back(BuildReliefCandidate(ai, bot, item, bagFits));
         };
@@ -1313,6 +1353,27 @@ namespace
         WonLootReliefCandidate const candidate = BuildReliefCandidate(ai, bot, item, true);
         return IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
     }
+}
+
+uint32 ai::FreePlainBagSlots(Player* bot)
+{
+    if (!bot)
+        return 0;
+    uint32 freeSlots = 0;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            ++freeSlots;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = bot->GetBagByPos(bagSlot);
+        ItemTemplate const* proto = bag ? bag->GetTemplate() : nullptr;
+        if (!proto || proto->GetClass() != ITEM_CLASS_CONTAINER || proto->GetSubClass() != ITEM_SUBCLASS_CONTAINER)
+            continue;
+        for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
+            if (!bag->GetItemByPos(slot))
+                ++freeSlots;
+    }
+    return freeSlots;
 }
 
 std::vector<ai::RunBagPick> ai::SelectRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 slotsNeeded, std::vector<uint32> const& protectedItems)

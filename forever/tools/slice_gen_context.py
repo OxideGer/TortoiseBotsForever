@@ -239,7 +239,7 @@ MONEY_TOPUP_KEYS = {
 W2_KEYS = {
     "strategy": "",
     "action": "sell, buy, repair, trainer, mail",
-    "trigger": "",
+    "trigger": "vendor between runs",
     "value": "free money for, total money needed for, money needed for, repair cost, max repair cost, min repair cost, has all money for",
 }
 # W3 (package E): quests (accept, turn-in with reward choice, drop, share; quest strategies and actions).

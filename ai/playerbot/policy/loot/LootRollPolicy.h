@@ -192,11 +192,18 @@ namespace ai
         bool isHearthstone = false;
         bool isKey = false;
         bool isNoUserDestroy = false;    // ITEM_FLAG_NO_USER_DESTROY: the core refuses a player's own destroy
+        bool isSoulbound = false;
+        bool isEquippable = false;
+        bool isNonTrashWhite = false;    // quality >= 1 item that is not disposable trade goods/vendor trash, or is used by professions/class
     };
 
     inline bool IsWonLootReliefEligible(WonLootReliefCandidate const& c, bool isAutonomousAlt)
     {
         if (isAutonomousAlt || c.itemId == 0 || !c.bagFitsWonItem)
+            return false;
+        if (c.quality > 1 || c.isSoulbound || c.isNoUserDestroy)
+            return false;
+        if (c.quality >= 1 && (c.isEquippable || c.isNonTrashWhite))
             return false;
         if (c.hasForceUsage || c.isGuildOrderStock || c.isQuestItem || c.isBag ||
             c.isAmmo || c.isReagentOrConsumableUsed || c.isProfessionTool ||

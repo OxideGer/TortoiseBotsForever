@@ -96,6 +96,33 @@ static void eligibility_protects_what_the_bot_needs()
     c.hasForceUsage = true;
     CHECK(!ai::IsWonLootReliefEligible(c, false));
 
+    c = Junk(100, 0, 10);
+    c.isSoulbound = true;
+    CHECK(!ai::IsWonLootReliefEligible(c, false));  // never destroy soulbound items (even grey)
+
+    c = Junk(100, 1, 10);
+    c.isSoulbound = true;
+    CHECK(!ai::IsWonLootReliefEligible(c, false));  // never destroy soulbound white items
+
+    c = Junk(100, 1, 10);
+    c.isEquippable = true;
+    CHECK(!ai::IsWonLootReliefEligible(c, false));  // never destroy equippable white+ gear
+
+    c = Junk(100, 0, 10);
+    c.isEquippable = true;
+    CHECK(ai::IsWonLootReliefEligible(c, false));   // grey equippable trash may still go
+
+    c = Junk(100, 1, 10);
+    c.isNonTrashWhite = true;
+    CHECK(!ai::IsWonLootReliefEligible(c, false));  // white non-trash or profession/class-used items stay
+
+    c = Junk(100, 2, 10);
+    CHECK(!ai::IsWonLootReliefEligible(c, false));  // green and better never go
+
+    c = Junk(100, 0, 10);
+    c.isNoUserDestroy = true;
+    CHECK(!ai::IsWonLootReliefEligible(c, false));
+
     CHECK(!ai::IsWonLootReliefEligible(Junk(100, 0, 10), true));  // an autonomous alt throws out nothing
 }
 
@@ -157,6 +184,18 @@ static void run_relief_never_covers_a_needed_item()
     ai::WonLootReliefCandidate protectedByCore = Junk(4, 0, 5);
     protectedByCore.isNoUserDestroy = true;                          // the core refuses a player's own destroy
     CHECK(!ai::IsRunBagReliefEligible(protectedByCore, false, nullptr, 0));
+
+    ai::WonLootReliefCandidate spareWhiteGear = Junk(5, 1, 5);
+    spareWhiteGear.isEquippable = true;
+    CHECK(!ai::IsRunBagReliefEligible(spareWhiteGear, false, nullptr, 0));
+
+    ai::WonLootReliefCandidate soulboundJunk = Junk(6, 0, 5);
+    soulboundJunk.isSoulbound = true;
+    CHECK(!ai::IsRunBagReliefEligible(soulboundJunk, false, nullptr, 0));
+
+    ai::WonLootReliefCandidate profCloth = Junk(7, 1, 5);
+    profCloth.isNonTrashWhite = true;
+    CHECK(!ai::IsRunBagReliefEligible(profCloth, false, nullptr, 0));
 }
 
 static void pickup_checks_guard_inventory_and_two_pending_wins()
