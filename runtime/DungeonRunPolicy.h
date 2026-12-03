@@ -2404,11 +2404,11 @@ struct Run
     std::size_t openAtLastPull = 0;
     std::uint32_t fruitlessPulls = 0;
     // The pull/rest/fight-end loop (kFruitlessFights): the step the run's fight rounds belong to, how many of them
-    // ended with none of the row's units gone, and the row's open units when the fight now on began. Kept across a
-    // wipe's recovery at the same step (a revive into the pack is still the loop); a resume starts it over
-    // (Resume) and a fight that ends after the step moved on starts it over here.
+    // ended with every unit the row had open when the fight began still open (no unit of it went), and the guids
+    // of those units. Kept across a wipe's recovery at the same step (a revive into the pack is still the loop); a
+    // resume starts it over (Resume) and a fight that ends after the step moved on starts it over here.
     std::size_t fightRoundStep = static_cast<std::size_t>(-1);
-    std::size_t openAtFightStart = 0;
+    std::set<std::uint64_t> fightOpen;
     std::uint32_t fruitlessFights = 0;
     std::uint32_t bossWaitMs = 0;   // a boss step: time at the spot with the boss neither alive nor dead in sight
     // The pull gate's hold (Facts::bossGate*, BossPullGated): time the boss step spends held off a boss that wears its
@@ -8460,6 +8460,7 @@ inline RestLines LightLines(const RestLines& full)
 inline const PlanStep* EventHoldAhead(const Run& r);
 inline bool InEvent(const Run& r);
 inline std::size_t OpenUnits(const Run& r, const std::vector<UnitFact>& units);
+inline bool BossDownEvidence(const Run& r, const Facts& f);
 inline bool PlanBossEntry(const Run& r, std::uint32_t entry);
 inline bool LinkedDeathMemberEntry(const Run& r, const Facts& f, std::uint32_t entry); // below (the straggler pull's rule)
 
@@ -12024,18 +12025,48 @@ inline void AwaitPull(Run& r)
     EnterPhase(r, Phase::Begin);
 }
 
-// Gnomeregan step 50 (a sentry pack that woke the party again and again while the tank stood split from it, in
-// combat with no target) and Razorfen Kraul unit 4442 (13 fight-end/rest cycles, leaks home and back): the run sat in
-// pull/rest/fight-end rounds at one step with the row's pack whole. Those fights start without a pull of the run's,
-// so kMaxPullsPerTarget and kFruitlessPulls (which count pulls that went out) never saw them, and only the step's
-// 300 s out-of-combat ceiling ended it, ten minutes into the loop. Every fight that ends with the row's open units
-// no fewer than when it began counts a round (Run::fruitlessFights, counted where the fight ends); kFruitlessFights
-// of them end the row as kFruitlessPulls does: a pack is left, not counted cleared, and a boss pauses for the party.
+// The row's units a pull or boss step still has open, by guid (OpenUnits' rule): what the fight rounds compare.
+inline void OpenGuids(const Run& r, const std::vector<UnitFact>& units, std::set<std::uint64_t>& out)
+{
+    const PlanStep* const s = Current(r);
+    bool const boss = s && s->kind == PlanStepKind::Boss;
+    for (const UnitFact& u : units)
+        if (u.hostile && (u.attackable || boss) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid))
+            out.insert(u.guid);
+}
+
+// A guid missing from the row's open units but still in any of the tick's reads (a unit that moved to the residue or
+// patroller list, or an engaged one) is alive, not a kill: the fight rounds must not read its move as progress.
+inline bool UnitStillRead(const Facts& f, std::uint64_t guid)
+{
+    auto has = [guid](const std::vector<UnitFact>& list)
+    {
+        for (const UnitFact& u : list)
+            if (u.guid == guid)
+                return true;
+        return false;
+    };
+    return has(f.units) || has(f.packResidue) || has(f.patrollers) || has(f.engagedUnits) || has(f.partyAttackers) ||
+        has(f.ccHeld);
+}
+
+// Razorfen Kraul unit 4442 (13 fight-end/rest cycles, it leashes home and wakes the party again) and a pack that
+// keeps a fight on the party without losing a unit: the run sat in pull/rest/fight-end rounds at one step with the
+// row's pack whole. Those fights start without a pull of the run's, so kMaxPullsPerTarget and kFruitlessPulls (which
+// count pulls that went out) never saw them, and only the step's 300 s out-of-combat ceiling ended it, ten minutes
+// into the loop. Every fight that ends with every unit the row had open at its start still open counts a round
+// (Run::fruitlessFights, counted where the fight ends); kFruitlessFights of them end the row as kFruitlessPulls does:
+// a pack is left, not counted cleared, and a boss pauses for the party. The row's own end is read first: a pack
+// cleared, or a boss's death confirmed, during the rest after the third round is that end, not a skip.
 inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 {
     if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
         return false;
+    if (!f.seen || BossDownEvidence(r, f))
+        return false;
     std::size_t const open = OpenUnits(r, f.units);
+    if (open == 0)
+        return false; // the row's own end resolves it (FightStepEnd: cleared)
     if (s.kind == PlanStepKind::Boss && !(s.flags & ai::kPlanFlagSkipUnreachable))
     {
         Pause(r, "boss " + std::to_string(s.entry) + " out of reach after " + std::to_string(kFruitlessFights) +
@@ -12047,8 +12078,8 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
             r.unreachable.insert(u.guid);
     r.notCleared.insert(r.step);
     NextStep(r, std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " skipped, not cleared: " +
-        (open ? std::to_string(open) + " units" : std::string("the pack")) + " out of reach after " +
-        std::to_string(kFruitlessFights) + " fights that killed nothing");
+        std::to_string(open) + " units out of reach after " + std::to_string(kFruitlessFights) +
+        " fights that killed nothing");
     return true;
 }
 
@@ -23158,14 +23189,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightReentry = false;
             else
             {
-                // The pull/rest/fight-end loop's baseline (FruitlessFightsTick): what the row still has open now. A
-                // row the step moved on from starts the count over.
+                // The pull/rest/fight-end loop's baseline (FruitlessFightsTick): the row's units open now. A row
+                // the step moved on from starts the count over.
                 if (r.fightRoundStep != r.step)
                 {
                     r.fightRoundStep = r.step;
                     r.fruitlessFights = 0;
                 }
-                r.openAtFightStart = OpenUnits(r, f.units);
+                r.fightOpen.clear();
+                OpenGuids(r, f.units, r.fightOpen);
                 r.ccOpenDue = true; // the pull's opening: the marks are cast at once (RunAutoCcPrePullOpenTick)
                 r.ccOpenOrders = 0;
                 r.ccOpenSent.clear();
@@ -23467,15 +23499,21 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         return order;
     if (r.fighting)
     {
-        // The pull/rest/fight-end loop (FruitlessFightsTick): a fight that ends with the row's open units no fewer
-        // than when it began killed nothing of the pack, and the next one would only repeat it. A row the step moved
-        // on from during the fight broke the loop; its count starts over at the next fight.
+        // The pull/rest/fight-end loop (FruitlessFightsTick): a fight that ends with every unit the row had open
+        // when it began still open killed nothing of the pack, and the next one would only repeat it (a newcomer is
+        // no loss, and a unit that moved to the residue or patroller read is still alive). A row the step moved on
+        // from during the fight broke the loop; its count starts over at the next fight, and a fight with nothing of
+        // the row in the read at either end is not judged.
         if (r.fightRoundStep == r.step)
         {
-            std::size_t const open = OpenUnits(r, f.units);
-            if (open > 0 && open >= r.openAtFightStart)
+            std::set<std::uint64_t> openNow;
+            OpenGuids(r, f.units, openNow);
+            bool lost = false;
+            for (std::uint64_t guid : r.fightOpen)
+                lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid));
+            if (!lost && (!r.fightOpen.empty() || !openNow.empty()))
                 ++r.fruitlessFights;
-            else if (open < r.openAtFightStart)
+            else
                 r.fruitlessFights = 0;
         }
         else

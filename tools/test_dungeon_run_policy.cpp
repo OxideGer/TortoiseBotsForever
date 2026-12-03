@@ -38635,7 +38635,8 @@ static void TestFruitlessFightsEndTheRow()
     CHECK(r.notCleared.count(0) == 1);
     CHECK(r.unreachable.count(42) == 1);
 
-    // A row that lost a unit is still making progress: one round with a kill starts the count over.
+    // A row that lost a unit is still making progress: one round with a kill starts the count over, and a unit
+    // that walks into the read during the fight (a newcomer) is no loss.
     Run g = Start(&plan);
     g.restDue = false;
     Facts h = Party(0);
@@ -38645,7 +38646,7 @@ static void TestFruitlessFightsEndTheRow()
     FightRound(g, h); // nothing lost: round 1
     h.anyInCombat = true;
     Tick(g, h);
-    h.units.pop_back(); // the second unit died in this fight
+    h.units = {h.units[0], PackUnit(44, 7078, 11)}; // 43 died and 44 woke in the same fight
     h.anyInCombat = false;
     Tick(g, h); // progress: the count starts over
     CHECK(g.step == 0);
@@ -38655,6 +38656,48 @@ static void TestFruitlessFightsEndTheRow()
     FightRound(g, h);
     Tick(g, h);
     CHECK(g.step == 1 && g.state == State::Running);
+
+    // A unit that moves out of the row's open list to the residue or patroller read is alive, not a kill: its move
+    // does not start the count over (a newcomer keeping the count level is no mask either).
+    Run m = Start(&plan);
+    m.restDue = false;
+    Facts n = Party(0);
+    n.seen = true;
+    n.units = {PackUnit(42, 7078, 10), PackUnit(43, 7078, 10)};
+    int kept = 0;
+    for (; kept < 6 && m.step == 0 && m.state == State::Running; ++kept)
+    {
+        n.anyInCombat = true;
+        Tick(m, n);
+        UnitFact moved = n.units[0]; // 42 leaves the open list and is read as a patroller
+        n.units = {n.units[1], PackUnit(50, 7078, 12)};
+        n.patrollers = {moved};
+        n.anyInCombat = false;
+        Tick(m, n);
+        m.patrolGaveUp.clear(); // the wait rule is not the point of this case
+    }
+    CHECK(m.state == State::Running && m.step == 1);
+    CHECK(kept <= 4);
+
+    // A row cleared while the run rested after the third round is the row's own end, not a skip: the check reads
+    // the current facts before it applies the count.
+    Run c = Start(&plan);
+    c.restDue = false;
+    Facts k = Party(0);
+    k.seen = true;
+    k.units = {PackUnit(42, 7078, 10)};
+    k.minHealthPct = 50; // the party rests after each fight: the third round's end returns before the row's check
+    for (int i = 0; i < 3; ++i)
+        FightRound(c, k);
+    CHECK(c.step == 0 && c.phase == Phase::Rest);
+    k.units.clear(); // the last unit died as the fight broke off
+    k.minHealthPct = 100;
+    for (int i = 0; i < 10 && c.step == 0; ++i)
+        Tick(c, k);
+    CHECK(c.state == State::Running && c.step == 1);
+    CHECK(c.note.find("skipped") == std::string::npos); // the row ended by its own rule, not by the rounds
+    CHECK(c.notCleared.count(0) == 0);
+    CHECK(c.unreachable.count(42) == 0);
 }
 
 // A boss row pauses for the party instead of being skipped (the kFruitlessPulls rule's answer), and a boss row with
@@ -38678,9 +38721,29 @@ static void TestFruitlessFightsBossPausesOrSkips()
     // The pause's advice is a resume after the party was moved: the resume starts the count over, or the tick after
     // it would pause the run again before the party could try.
     CHECK(Resume(r));
-    CHECK(r.fruitlessFights == 0);
     Tick(r, f);
-    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(r.state == State::Running && r.step == 0); // the banked rounds do not pause it again
+
+    // A boss whose death is confirmed while his adds are still open is down, whatever the rounds: no pause.
+    Run down = Start(&plan);
+    down.restDue = false;
+    Facts d = Party(0);
+    d.seen = true;
+    d.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    d.minHealthPct = 50; // the third round's end rests before the row's check
+    for (int i = 0; i < 3; ++i)
+        FightRound(down, d);
+    CHECK(down.step == 0 && down.phase == Phase::Rest);
+    d.bossDeadNearSpot = true; // his corpse at his spot, the add still up
+    d.minHealthPct = 100;
+    Tick(down, d);
+    CHECK(down.state == State::Running && down.step == 0);
+    CHECK(down.note.find("out of reach") == std::string::npos);
+    d.units.clear();
+    for (int i = 0; i < 5 && down.step == 0; ++i)
+        Tick(down, d);
+    CHECK(down.state == State::Running && down.step == 1); // the boss's own end
+    CHECK(down.note.find("boss down") != std::string::npos);
 
     PlanStep skipBoss = boss;
     skipBoss.flags = ai::kPlanFlagSkipUnreachable;
