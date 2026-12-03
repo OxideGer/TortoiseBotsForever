@@ -12061,6 +12061,29 @@ static void TestReviveSummonWalkThatKeepsComing()
     UpdateReviveSummons(r, f, kTickMs);
     CHECK(r.reviveSummons.empty() && r.note.find("it walks back") != std::string::npos);
 }
+// Two stragglers, one in a fight and one walking its ladder: the regroup cannot hold forever on the ladder. It
+// lets the ladder finish (its clocks run independent of the regroup clock), waits for the fight inside the
+// regroup's own clock, and pauses once the grace is out.
+static void TestMixedCombatRegroupIsBounded()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), PullStep(60, {1})};
+    Run r = Start(&plan);
+    BeginRegroup(r);
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.members = {Mem("Tanky", 0), Mem("Walky", 60), Mem("Busy", 80)};
+    f.members[2].inCombat = true;
+    f.maxMemberYd = 80;
+    std::uint32_t ticks = 0;
+    for (; ticks < 400 && r.state == State::Running; ++ticks)
+    {
+        f.members[1].x += (ticks % 2 ? 3.0f : -3.0f); // Walky walks, never arrives (wobbles)
+        Tick(r, f);
+    }
+    CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
+}
+
 static void TestRegroupGatherCapScales()
 {
     CHECK(RegroupGatherCap(Party(0)) == kRegroupGatherMs);
@@ -39533,6 +39556,7 @@ int main()
     TestFailedReviveSummonWalks();
     TestReviveSummonWalkThatKeepsComing();
     TestRegroupGatherCapScales();
+    TestMixedCombatRegroupIsBounded();
     TestAggroEstimateOffChangesNothing();
     TestAggroEstimateHoldsOnceForARest();
     TestJoinerRestsAreBudgetedAndNotIdleTime();
