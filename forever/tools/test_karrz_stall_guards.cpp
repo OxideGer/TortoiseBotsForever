@@ -326,6 +326,41 @@ static void TestPartialRefusedResendDoesNotLoop()
     CHECK(!StartsWith(r.note, "stall:partial:")); // one answer never claims the nine-route budget
 }
 
+static void TestPartialResumeGetsAFreshBudget()
+{
+    // A stall:partial pause is an ordinary pause: the resume must send the walk with a fresh budget, not pause on the
+    // first answer because the old budget is still spent.
+    ai::DungeonPlan plan;
+    ai::PlanStep step;
+    step.kind = ai::PlanStepKind::Move;
+    step.x = 50.0f;
+    step.y = 0.0f;
+    step.z = 0.0f;
+    ai::NormalizePlanStep(step);
+    plan.steps = {step};
+    DR::Run r = DR::Start(&plan);
+    DR::Facts const f = StaticLeadFacts(true);
+    std::string order;
+    auto feed = [&](int ticks)
+    {
+        for (int i = 0; i < ticks && r.state == DR::State::Running; ++i)
+        {
+            r.runMs += 1000;
+            order.clear();
+            DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+            if (!order.empty() && order.compare(0, 5, "move ") == 0)
+                DR::NoteMovePathType(r, order, 0x04);
+        }
+    };
+    feed(140);
+    CHECK(r.state == DR::State::Paused);
+    CHECK(StartsWith(r.note, "stall:partial:"));
+    CHECK(DR::Resume(r));
+    feed(40);
+    CHECK(r.state == DR::State::Running); // the spent budget is gone with the pause
+    CHECK(r.partialStall.stalled < st::kPartialRouteMaxPartials);
+}
+
 static void TestPartialKeyOffIgnoresAnswers()
 {
     DR::Run r;
@@ -455,6 +490,7 @@ int main()
     TestNoMotionMotionClearsTheDrop();
     TestPartialWalkGetsItsBudget();
     TestPartialRefusedResendDoesNotLoop();
+    TestPartialResumeGetsAFreshBudget();
     TestPartialKeyOffIgnoresAnswers();
     TestPartialAnswerKeyOffAndOn();
     TestPartialBudgetAndGoal();
