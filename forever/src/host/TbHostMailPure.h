@@ -148,11 +148,11 @@ enum class Refusal
 };
 
 // What the world half reads before the verdict: the mailbox, the bot's purse, the chosen item
-// and, for a pool bot, the COD price its own sale rule gives the stack.
+// and, for a restricted purse, the COD price its own sale rule gives the stack.
 struct MailFacts
 {
     bool atMailbox = false;
-    bool poolBot = false;
+    bool poolPurse = false;
     std::uint64_t botMoney = 0;
     bool itemFound = false;
     bool soulbound = false;
@@ -160,6 +160,15 @@ struct MailFacts
     bool guildStock = false;
     std::uint64_t codPrice = 0;
 };
+
+// Only the pool's own bot — a pool login nobody owns and nobody has claimed into a guild — has a purse
+// that is not a player's to give away: it never encloses money and sells items cash-on-delivery. An
+// owner's alt and a claimed guild bot answer to a player and mail like one; guild-order stock is
+// refused for every bot before this rule.
+inline bool PoolPurseRestricted(bool poolBot, bool owned, bool claimed)
+{
+    return poolBot && !owned && !claimed;
+}
 
 struct MailPlan
 {
@@ -169,8 +178,8 @@ struct MailPlan
 };
 
 // The order of the checks is the order the player is answered in: usage, mailbox, content,
-// then the item/money rules. A pool bot never encloses money; its mailed item goes COD at the
-// price its own sale rule gives the stack, and an item it would never sell is not for sale.
+// then the item/money rules. A restricted purse never encloses money; its mailed item goes COD at
+// the price its own sale rule gives the stack, and an item it would never sell is not for sale.
 inline MailPlan JudgeMail(SendMailArgs const& args, MailFacts const& facts)
 {
     MailPlan plan;
@@ -187,7 +196,7 @@ inline MailPlan JudgeMail(SendMailArgs const& args, MailFacts const& facts)
 
     if (args.copper > 0)
     {
-        if (facts.poolBot)
+        if (facts.poolPurse)
         {
             plan.refusal = Refusal::PoolMoney;
             return plan;
@@ -231,7 +240,7 @@ inline MailPlan JudgeMail(SendMailArgs const& args, MailFacts const& facts)
         plan.refusal = Refusal::NotEnoughMoney;
         return plan;
     }
-    if (facts.poolBot)
+    if (facts.poolPurse)
     {
         if (facts.codPrice == 0)
         {

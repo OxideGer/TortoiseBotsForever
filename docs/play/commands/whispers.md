@@ -133,7 +133,7 @@ The item is a link, a name from the bags or bank, or a bag/bank search; a bare `
 | `bb` | `<item link or name>` | Owner or GM | Buys back an item sold by mistake. |
 | `t` / `nt` | `[<item link or name>] [count]` | Owner or GM | Opens a trade with you (or with the player whose link you sent) and hands over the named items and any typed money. |
 | `trade` | `<money>` | Owner or GM | Opens a trade with the bot and puts the money on its side; it refuses more than the bot carries. |
-| `sendmail` | `<name> <item link\|money>` | Owner or GM | At a mailbox, mails one item or an amount of money to the named character. Soulbound and conjured items and guild-order stock are refused. A pool bot sends an item cash-on-delivery at its sell price and never sends money. |
+| `sendmail` | `<name> <item link\|money>` | Owner or GM | At a mailbox, mails one item or an amount of money to the named character. Soulbound and conjured items and guild-order stock are refused. A pool bot that nobody owns or has claimed into a guild sends an item cash-on-delivery at its sell price and never sends money; an owner's alt and a claimed guild bot mail money freely. |
 | `repair` | none | Owner or GM | Repairs at any repair npc in reach, including a summoned field repair bot. |
 | `mail` | `[?\|take\|delete\|read <filter>]` | Owner or GM | Reads, takes or deletes mail at a nearby mailbox. |
 | `ah` | `[vendor\|itemlink money]` | Owner or GM | Auctions items at a nearby auction house. |

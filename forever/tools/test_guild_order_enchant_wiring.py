@@ -116,6 +116,27 @@ class TestEnchantWiring(unittest.TestCase):
             self.assertNotIn(forbidden, service, f"{SERVICE} must not touch the guild bank")
         self.assertIn("mine->SetSpell(record.itemId);", service)
 
+    def test_live_fixes(self):
+        service = service_text()
+        # The spell latch is re-armed when the core clears it on an item change
+        # or a refused CheckCast, so the bot never accepts an unenchanted item.
+        self.assertIn("mine->GetSpell() != record.itemId", service)
+        # Refused opens count too, so a giver who never opens cannot be retried forever.
+        self.assertIn("++session.tries;", service)
+        self.assertIn("else if (session.tries >= ai::kEnchantTradeMaxTries)", service)
+        # A fresh session (no, or another, order) runs the restart downgrade;
+        # populating giverGuidLow first no longer makes it dead code.
+        self.assertIn("bool const freshSession =", service)
+        self.assertIn("if (freshSession)", service)
+        # Giver materials are recorded, the need list refreshes after the trade,
+        # and leftovers are mailed back on completion, timeout or cancel.
+        self.assertIn("add(session.given);", service)
+        self.assertIn("add(record.given);", service)
+        self.assertIn("record.needItems = MissingMaterials(bot, record.itemId);", service)
+        self.assertIn("QueueGivenLeftovers(bot, session, record,", service)
+        self.assertIn("tbhost::guild::SendMail", service)
+        self.assertIn("FindNearestMailbox", service)
+
     def test_read_verbs_accept_enchant(self):
         text = read(READ)
         if MUTATE:

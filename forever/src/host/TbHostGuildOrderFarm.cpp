@@ -213,6 +213,33 @@ std::vector<NodeEntry> LoadNodeEntries(LootRows const& goLoot, LootRows const& r
     return out;
 }
 
+// A node spawn inside an instance is not outdoor farm ground. The Deadmines
+// entrance area carries the dungeon flag while its zone resolves as its own
+// id, so the area and every zone it belongs to are checked, not the id alone.
+bool AreaIsInstance(AreaTableEntry const* area)
+{
+    for (uint32_t depth = 0; area && depth < 8; ++depth)
+    {
+        if (area->GetFlags().HasFlag(AreaFlags::OnMapDungeon))
+            return true;
+        if (!area->ParentAreaID)
+            break;
+        area = sAreaTableStore.LookupEntry(area->ParentAreaID);
+    }
+    return false;
+}
+
+// The area id an instance map itself is named by: a node spawn there resolves
+// to that zone even when its area row does not carry the dungeon flag.
+std::unordered_set<uint32_t> InstanceAreaIds()
+{
+    std::unordered_set<uint32_t> out;
+    for (MapEntry const* map : sMapStore)
+        if (map && map->IsDungeon() && map->AreaTableID)
+            out.insert(map->AreaTableID);
+    return out;
+}
+
 } // namespace
 
 namespace ai
@@ -286,6 +313,7 @@ void BuildGuildOrderSourceIndex()
             terrain.push_back(continent);
 
     std::unordered_map<uint32_t, int32_t> zoneLevels;
+    std::unordered_set<uint32_t> const instanceAreas = InstanceAreaIds();
     uint32_t points = 0;
     for (auto const& [spawnId, data] : sObjectMgr->GetAllGameObjectData())
     {
@@ -304,10 +332,10 @@ void BuildGuildOrderSourceIndex()
         // not the classic area *bit* a stored fish row uses.
         uint32_t const areaId = uint32_t(point.GetAreaFlag());
         AreaTableEntry const* area = areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr;
-        if (!area)
+        if (!area || AreaIsInstance(area))
             continue;
         uint32_t const zoneId = AreaZoneIdOrSelfWL4(area);
-        if (!zoneId || !FarmZoneMapSoloWalkable(point.WorldPosition::GetMapId()))
+        if (!zoneId || instanceAreas.count(zoneId) || !FarmZoneMapSoloWalkable(point.WorldPosition::GetMapId()))
             continue;
 
         int32_t const entry = -int32_t(data.id);

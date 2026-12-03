@@ -222,6 +222,10 @@ struct GuildBankVisit
 };
 GuildBankVisit RunGuildBankVisit(Player* bot);
 void OnBotLogout(uint32_t botGuidLow);
+// A bot entering the world re-arms the live order its row names: the work
+// flag is memory-only, so a logout, a relog or a world restart otherwise
+// leaves the order inert until someone runs the work command again.
+void OnBotLogin(Player* bot);
 
 // Sub-orders between guild bots: a craft order that cannot source a reagent
 // asks another guild bot to make or farm it. Requests queue under the store

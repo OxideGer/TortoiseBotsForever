@@ -15,10 +15,13 @@
 // and runs the effects. World thread only.
 #include "host/TbHostGuildOrderEnchant.h"
 
+#include "host/TbBackpackSlots.h"
 #include "host/TbH3.h"
 #include "host/TbHostGuild.h"
 #include "host/TbHostGuildOrderAccess.h"
 #include "host/TbHostGuildOrders.h"
+#include "host/TbHostGuildPure.h"
+#include "host/TbHostTown.h"
 #include "host/TbText.h"
 
 #include "ItemTemplate.h"
@@ -34,7 +37,10 @@
 #include "runtime/GuildOrderMeetPolicy.h"
 #include "runtime/policy/guild/EnchantCapitalPolicy.h"
 
+#include "Bag.h"
+#include "CharacterCache.h"
 #include "Chat.h"
+#include "GameObject.h"
 #include "GameTime.h"
 #include "Group.h"
 #include "Guild.h"
@@ -111,6 +117,9 @@ struct Session
     uint64_t lastVerdictItemGuid = 0; // one whisper per verdict and item
     uint32_t lastVerdict = 0;
     bool giverTraded = false;      // the giver handed materials over: the time limit no longer ends the row
+    bool castHappened = false;     // the enchant cast ran on a closed window: its reagents are spent
+    uint32_t spellId = 0;          // the ordered enchant, for the reagents a cast spends
+    std::vector<NeedItem> given;   // giver-supplied reagents accepted this session
     uint32_t lastClockMs = 0;      // last gather-clock tick (server uptime ms)
     uint32_t gatheringMs = 0;      // gathering time counted against the order's hours
 };
@@ -143,6 +152,209 @@ Player* OnlinePlayer(uint32_t guidLow)
         return nullptr;
     Player* player = ObjectAccessor::FindPlayer(PlayerGuid(guidLow));
     return player && player->IsInWorld() ? player : nullptr;
+}
+
+// Giver-supplied reagents still in the bags when the order ends go back by
+// mail. The queue outlives the trade session because a cancel removes the row
+// before the next tick, so the session's accepted amounts are the only record
+// left of what the giver handed over.
+constexpr float kReturnMailboxWalkYd = 500.0f;
+
+struct GivenReturn
+{
+    uint32_t giverGuidLow = 0;
+    uint32_t itemId = 0;
+    uint32_t count = 0;
+};
+
+std::unordered_map<uint32_t, std::vector<GivenReturn>>& GivenReturns()
+{
+    static std::unordered_map<uint32_t, std::vector<GivenReturn>> returns;
+    return returns;
+}
+
+void QueueGivenReturns(uint32_t botGuidLow, uint32_t giverGuidLow, std::vector<NeedItem> const& items)
+{
+    if (!botGuidLow || !giverGuidLow)
+        return;
+    std::vector<GivenReturn>& queue = GivenReturns()[botGuidLow];
+    for (NeedItem const& item : items)
+    {
+        if (!item.itemId || !item.count)
+            continue;
+        auto const it = std::find_if(queue.begin(), queue.end(), [&](GivenReturn const& row) {
+            return row.giverGuidLow == giverGuidLow && row.itemId == item.itemId;
+        });
+        if (it != queue.end())
+            it->count += item.count;
+        else
+            queue.push_back(GivenReturn{ giverGuidLow, item.itemId, item.count });
+    }
+}
+
+// What of the giver's share a cast spends, before the bags cap it.
+std::vector<NeedItem> SubtractCastShare(std::vector<NeedItem> const& given, uint32_t spellId,
+    bool castHappened)
+{
+    std::vector<NeedItem> out;
+    for (NeedItem const& row : given)
+    {
+        uint32_t left = row.count;
+        if (castHappened && spellId)
+        {
+            uint32_t spent = 0;
+            for (ai::GuildOrderEnchantMaterial const& reagent : ai::GuildOrderEnchantReagents(spellId))
+                if (reagent.itemId == row.itemId)
+                    spent += reagent.count;
+            left = left > spent ? left - spent : 0;
+        }
+        if (left)
+            out.push_back(NeedItem{ row.itemId, left });
+    }
+    return out;
+}
+
+// What of the giver's share is still theirs: a cast spends that share first,
+// and the bags cap what is really left to send (the bot may have moved or
+// used a reagent in the meantime).
+std::vector<NeedItem> LeftoverGiven(Player* bot, std::vector<NeedItem> const& given,
+    uint32_t spellId, bool castHappened)
+{
+    std::vector<NeedItem> const share = SubtractCastShare(given, spellId, castHappened);
+    std::vector<NeedItem> out;
+    for (NeedItem const& row : share)
+    {
+        uint32_t const left = std::min(row.count, BotBagItemCount(bot, row.itemId));
+        if (left)
+            out.push_back(NeedItem{ row.itemId, left });
+    }
+    return out;
+}
+
+void QueueGivenLeftovers(Player* bot, Session& session, OrderRecord& record, bool castHappened)
+{
+    std::vector<NeedItem> const& given = record.given.empty() ? session.given : record.given;
+    if (!given.empty())
+        QueueGivenReturns(record.botGuidLow, record.giverGuidLow,
+            LeftoverGiven(bot, given, record.itemId, castHappened));
+    record.given.clear();
+    session.given.clear();
+}
+
+// One stack to attach: the whole stack when it fits, else a split of it.
+Item* MailStack(Player* bot, uint32_t itemId, uint32_t want)
+{
+    Item* whole = nullptr;
+    Item* bigger = nullptr;
+    bot->ForEachItem(ItemSearchLocation::Inventory, [&](Item* item)
+    {
+        if (item->GetEntry() != itemId)
+            return ItemSearchCallbackResult::Continue;
+        if (item->GetCount() <= want)
+        {
+            whole = item;
+            return ItemSearchCallbackResult::Stop;
+        }
+        if (!bigger)
+            bigger = item;
+        return ItemSearchCallbackResult::Continue;
+    });
+    if (whole)
+        return whole;
+    if (!bigger)
+        return nullptr;
+
+    guild::DeliveryStackPlan const plan = guild::PlanDeliveryStack(bigger->GetCount(), want);
+    if (!plan.deliverCount)
+        return nullptr;
+    if (!plan.needSplit)
+        return bigger;
+
+    uint16 const src = uint16(bigger->GetBagSlot() << 8) | bigger->GetSlot();
+    for (uint8_t slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
+    {
+        if (bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            continue;
+        bot->SplitItem(src, uint16(INVENTORY_SLOT_BAG_0 << 8) | slot, plan.splitCount);
+        Item* split = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (split && split->GetEntry() == itemId)
+            return split;
+    }
+    return nullptr;
+}
+
+// True while the bot is walking to a mailbox for the returns; false when the
+// queue is empty or nothing could be sent this tick.
+bool ServeGivenReturns(Player* bot)
+{
+    if (GivenReturns().empty())
+        return false;
+    if (bot->GetTrader() || bot->IsInCombat())
+        return false;
+    uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    auto const it = GivenReturns().find(botGuidLow);
+    if (it == GivenReturns().end())
+        return false;
+
+    for (GivenReturn& row : it->second)
+        row.count = std::min(row.count, BotBagItemCount(bot, row.itemId));
+    it->second.erase(std::remove_if(it->second.begin(), it->second.end(),
+        [](GivenReturn const& row) { return row.count == 0; }), it->second.end());
+    if (it->second.empty())
+    {
+        GivenReturns().erase(it);
+        return false;
+    }
+
+    GameObject* mailbox = tbhost::town::FindNearestMailbox(bot);
+    if (!mailbox)
+    {
+        mailbox = tbhost::town::FindNearestMailbox(bot, kReturnMailboxWalkYd);
+        if (!mailbox)
+            return false;
+        if (!bot->isMoving())
+            bot->GetMotionMaster()->MovePoint(0, mailbox->GetPositionX(), mailbox->GetPositionY(),
+                mailbox->GetPositionZ());
+        return true;
+    }
+
+    for (GivenReturn& row : it->second)
+    {
+        std::string target;
+        if (!sCharacterCache->GetCharacterNameByGuid(PlayerGuid(row.giverGuidLow), target))
+        {
+            row.count = 0;
+            continue;
+        }
+        Item* stack = MailStack(bot, row.itemId, row.count);
+        if (!stack)
+            continue;
+        uint32_t const sent = stack->GetCount();
+        uint32_t const before = BotBagItemCount(bot, row.itemId);
+        std::vector<ObjectGuid> attachments{ stack->GetGUID() };
+        std::string failReason;
+        if (!tbhost::guild::SendMail(bot, mailbox->GetGUID(), target, "Guild order materials", "", 0,
+                attachments, &failReason))
+        {
+            TC_LOG_DEBUG("tortoisebots", "[W9] enchant-return-mail bot={} to={} item={} failed={}",
+                bot->GetName(), target, row.itemId, failReason);
+            continue;
+        }
+        if (BotBagItemCount(bot, row.itemId) >= before)
+        {
+            TC_LOG_WARN("tortoisebots", "[W9] enchant-return-mail bot={} to={} item={}: the bag count did not fall",
+                bot->GetName(), target, row.itemId);
+            continue;
+        }
+        TC_LOG_INFO("tortoisebots", "[W9] enchant-return-mail bot={} to={} item={} count={}",
+            bot->GetName(), target, row.itemId, sent);
+        row.count = row.count > sent ? row.count - sent : 0;
+    }
+    it->second.erase(std::remove_if(it->second.begin(), it->second.end(),
+        [](GivenReturn const& row) { return row.count == 0; }), it->second.end());
+    if (it->second.empty())
+        GivenReturns().erase(it);
+    return false;
 }
 
 bool BotAlliance(Player* bot)
@@ -312,6 +524,9 @@ void ResetSession(Session& session)
     session.nextTeleportMs = 0;
     session.tries = 0;
     session.giverTraded = false;
+    session.castHappened = false;
+    session.spellId = 0;
+    session.given.clear();
     session.lastClockMs = 0;
     session.gatheringMs = 0;
 }
@@ -418,12 +633,25 @@ void HandleMaterialsTrade(Player* bot, Player* giver, uint32_t botGuidLow, Sessi
         return;
     session.giverTraded = session.giverTraded || !state.offered.empty();
     ResetTrade(session);
+    for (ai::OfferedStack const& stack : state.offered)
+    {
+        auto const add = [&](std::vector<NeedItem>& items)
+        {
+            auto const it = std::find_if(items.begin(), items.end(),
+                [&](NeedItem const& row) { return row.itemId == stack.itemId; });
+            if (it != items.end())
+                it->count += stack.count;
+            else
+                items.push_back(NeedItem{ stack.itemId, stack.count });
+        };
+        add(session.given);
+        add(record.given);
+    }
     bool const complete = MaterialsComplete(bot, record.itemId);
     LogLine(bot, record, BotSkill(bot), complete ? "materials-ok" : "materials-short", "-");
     SetState(record, complete ? OrderState::Coming : OrderState::Waiting,
         complete ? OrderReason::None : OrderReason::NeedItems);
-    if (!complete)
-        record.needItems = MissingMaterials(bot, record.itemId);
+    record.needItems = MissingMaterials(bot, record.itemId);
     GiveOrder(record);
 }
 
@@ -504,7 +732,9 @@ void HandleEnchantTrade(Player* bot, Player* giver, uint32_t botGuidLow, Session
             break;
     }
 
-    if (!session.spellSet)
+    // The core drops a trade-slot cast when the giver changes the item or a
+    // later CheckCast fails: re-arm it instead of accepting an unenchanted item.
+    if (!session.spellSet || mine->GetSpell() != record.itemId)
     {
         // The client's trade-slot cast, in the state it leaves behind:
         // TradeHandler reads it on the accept and casts the spell at the
@@ -522,6 +752,7 @@ void HandleEnchantTrade(Player* bot, Player* giver, uint32_t botGuidLow, Session
     if (bot->GetTrader())
         return;
 
+    session.castHappened = true;
     ResetTrade(session);
     Player* owner = OnlinePlayer(record.giverGuidLow);
     uint32_t const want = OrderedEnchantId(record.itemId);
@@ -533,6 +764,7 @@ void HandleEnchantTrade(Player* bot, Player* giver, uint32_t botGuidLow, Session
     {
         SetState(record, OrderState::Done, OrderReason::None);
         record.needItems.clear();
+        QueueGivenLeftovers(bot, session, record, true);
         GiveOrder(record);
         tbtext::Whisper(bot, owner, "tb_enchant_done");
         LogLine(bot, record, BotSkill(bot), "done", "-");
@@ -604,23 +836,36 @@ void TickEnchantOrder(Player* bot)
     if (!bot || !bot->IsInWorld() || !bot->FindMap() || !bot->IsAlive() || bot->IsBeingTeleported())
         return;
     uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    if (ServeGivenReturns(bot))
+        return;
     std::optional<OrderRecord> stored = FindOrder(botGuidLow);
 
     if (!stored || stored->type != OrderType::Enchant || stored->cancelled || IsFinished(stored->state))
     {
         auto const it = Sessions().find(botGuidLow);
         if (it != Sessions().end())
+        {
+            if (!it->second.given.empty())
+                QueueGivenReturns(botGuidLow, it->second.giverGuidLow,
+                    SubtractCastShare(it->second.given, it->second.spellId, it->second.castHappened));
             DropSession(bot, botGuidLow, it->second);
+        }
+        else if (stored && stored->cancelled && !stored->given.empty())
+            QueueGivenReturns(botGuidLow, stored->giverGuidLow,
+                SubtractCastShare(stored->given, stored->itemId, false));
         return;
     }
     Session& session = Sessions()[botGuidLow];
-    if (session.giverGuidLow &&
-        (session.giverGuidLow != stored->giverGuidLow || session.orderCreatedAt != stored->createdAt))
+    bool const freshSession = session.giverGuidLow == 0 ||
+        session.giverGuidLow != stored->giverGuidLow || session.orderCreatedAt != stored->createdAt;
+    if (session.giverGuidLow && freshSession)
         ResetSession(session);
     if (!session.giverGuidLow)
     {
         session.giverGuidLow = stored->giverGuidLow;
         session.orderCreatedAt = stored->createdAt;
+        session.spellId = stored->itemId;
+        session.given = stored->given;
     }
 
     OrderRecord record = *stored;
@@ -630,10 +875,8 @@ void TickEnchantOrder(Player* bot)
         if (auto const fresh = FindOrder(botGuidLow))
             record = *fresh;
     }
-    if (!session.giverGuidLow)
+    if (freshSession)
     {
-        session.giverGuidLow = record.giverGuidLow;
-        session.orderCreatedAt = record.createdAt;
         // Coming/Enchanting do not survive a restart (or a relog): no Meet
         // request and no trade session load back, so the row waits again.
         bool const need = record.reason == OrderReason::NeedItems;
@@ -670,6 +913,7 @@ void TickEnchantOrder(Player* bot)
             CancelTrade(bot);
             ClearMeet(session);
             SetState(record, OrderState::Cant, OrderReason::Timeout);
+            QueueGivenLeftovers(bot, session, record, session.castHappened);
             GiveOrder(record);
             LogLine(bot, record, BotSkill(bot), "timeout", "-");
             return;
@@ -847,6 +1091,7 @@ void TickEnchantOrder(Player* bot)
             {
                 SetState(record, OrderState::Done, OrderReason::None);
                 record.needItems.clear();
+                QueueGivenLeftovers(bot, session, record, true);
                 GiveOrder(record);
                 tbtext::Whisper(bot, giver, "tb_enchant_done");
                 LogLine(bot, record, BotSkill(bot), "done", "-");
@@ -900,15 +1145,22 @@ void TickEnchantOrder(Player* bot)
             LogLine(bot, record, BotSkill(bot), "giveup", "tries");
             return;
         }
+        ++session.tries;
         if (OpenTrade(bot, giver))
         {
-            ++session.tries;
             session.openedMs = nowMs;
             ResetTrade(session);
             session.openedMs = nowMs;
             SetState(record, OrderState::Enchanting, OrderReason::None);
             GiveOrder(record);
             LogLine(bot, record, BotSkill(bot), "trade", "-");
+        }
+        else if (session.tries >= ai::kEnchantTradeMaxTries)
+        {
+            tbtext::Whisper(bot, giver, "tb_enchant_trade_timeout");
+            ResetTrade(session);
+            FailMeet(session, botGuidLow, record);
+            LogLine(bot, record, BotSkill(bot), "giveup", "tries");
         }
         return;
     }
@@ -1141,6 +1393,7 @@ bool HandleEnchantMeet(ChatHandler* handler, TortoiseBots::h3::Words const& word
     Session& session = Sessions()[botGuidLow];
     session.giverGuidLow = row->giverGuidLow;
     session.orderCreatedAt = row->createdAt;
+    session.spellId = row->itemId;
     session.meetRequestedMs = NowMs();
     session.tries = 0;
     ResetTrade(session);

@@ -799,6 +799,28 @@ public:
         return itemId != 0 && count != 0;
     }
 
+    // A won auction leaves the bought stock in the mailbox. The order tick
+    // asks this before choosing another source, so a finished item's purchase
+    // is taken like a farm or craft leg's mail instead of bought again. False
+    // when the box holds no mail for the item.
+    bool CollectOrderAhMail(uint32_t botGuidLow, uint32_t itemId, std::string& outReason, bool& outCollected)
+    {
+        Player* bot = FindOnlineBot(botGuidLow);
+        if (!bot || !itemId)
+            return false;
+        auto const pending = _pendingAhMail.find(botGuidLow);
+        bool const track = pending != _pendingAhMail.end() && pending->second == itemId;
+        return TryCollectMailItem(bot, botGuidLow, itemId, outReason, outCollected, track);
+    }
+
+    // The order-level buy records what it purchased; the next tick collects
+    // it from the mailbox.
+    void NoteOrderAhMail(uint32_t botGuidLow, uint32_t itemId)
+    {
+        if (botGuidLow && itemId)
+            _pendingAhMail[botGuidLow] = itemId;
+    }
+
     bool CanGather(uint32_t botGuidLow, uint32_t itemId) const override
     {
         Player* bot = FindOnlineBot(botGuidLow);
@@ -955,11 +977,16 @@ public:
                 }
 
                 // A missing reagent none of the legs can reach is the giver's
-                // to bring. It joins the need list without parking while
-                // another missing reagent still has a source; when it is the
-                // only work left the row waits for the items.
+                // to bring, unless a guild supplier can make or farm it: the
+                // craft leg reports that one and the order tick queues the
+                // sub-order. Only a reagent no supplier can take, or one whose
+                // delegation already failed (it is on the need list or a child
+                // already covers it), parks the parent on the need list.
                 bool anySourceable = false;
+                bool anyDelegatable = false;
+                bool anySubOrder = false;
                 std::vector<NeedItem> blocked;
+                bool const canDelegate = order && order->guildId && sPlayerbotAIConfig.guildOrderSubOrders;
                 for (tbhost::craft_order::ReagentRequirement const& r : reqs)
                 {
                     if (r.needPerCraft == 0 || r.inBags >= r.needPerCraft)
@@ -969,12 +996,26 @@ public:
                         anySourceable = true;
                         continue;
                     }
+                    // Supplied elsewhere (the player's list or a running
+                    // sub-order): the ladder skips it and it must not park
+                    // the parent.
+                    if (r.blocked)
+                    {
+                        if (std::find(activeSubOrders.begin(), activeSubOrders.end(), r.itemId) != activeSubOrders.end())
+                            anySubOrder = true;
+                        continue;
+                    }
+                    if (canDelegate && !BringTickedBlocksLeg(order->bringItems, r.itemId))
+                    {
+                        anyDelegatable = true;
+                        continue;
+                    }
                     blocked.push_back(NeedItem{ r.itemId, r.needPerCraft - r.inBags });
                 }
                 if (!blocked.empty())
                 {
                     bool const bankDenied = order && order->needBankDenied;
-                    if (!anySourceable && order)
+                    if (!anySourceable && !anyDelegatable && !anySubOrder && order)
                     {
                         std::vector<NeedItem> list = order->needItems;
                         for (NeedItem const& need : blocked)
@@ -1213,7 +1254,11 @@ private:
             // parking the order on mail it cannot fetch.
         }
 
-        if (tbhost::fishing::CanFishOrder(bot, itemId))
+        // Junk fishing pools carry herbs too (Peacebloom): fish only when no
+        // node or planned farm zone can supply the item.
+        if (!tbhost::prof::HasGatherableNodeInSight(bot, 150.0f, itemId) &&
+            !tbhost::guild_order_farm::HasFarmPlan(bot, itemId) &&
+            tbhost::fishing::CanFishOrder(bot, itemId))
         {
             tbhost::guild_order_farm::ClearTrip(bot);
             std::string fishReason;
@@ -3761,6 +3806,27 @@ void OnBotLogout(uint32_t botGuidLow)
         GiveOrder(*flush);
 }
 
+void OnBotLogin(Player* bot)
+{
+    if (!bot)
+        return;
+    uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    std::optional<OrderRecord> const row = FindOrder(botGuidLow);
+    if (!row || row->cancelled)
+        return;
+    switch (row->state)
+    {
+        case OrderState::Working:
+        case OrderState::Waiting:
+        case OrderState::Stocked:
+        case OrderState::Delivering:
+            SetOrderWorking(botGuidLow, true);
+            return;
+        default:
+            return;
+    }
+}
+
 bool IsOrderWorking(uint32_t botGuidLow)
 {
     StoreState& s = State();
@@ -3905,6 +3971,8 @@ void NoteSubOrderFailed(uint32_t parentBotGuidLow, uint32_t itemId, uint32_t cou
         row.supplyGoldCount = 0;
     }
     GiveOrder(row);
+    if (!row.needWhispered)
+        FlushNeedWhisper(parentBotGuidLow);
 }
 
 std::vector<uint32_t> BranchBots(uint32_t botGuidLow)
@@ -4617,6 +4685,14 @@ void TickBotOrder(Player* bot)
     // sources it could not use are not even looked up.
     bool const farmOrder = rec.type == OrderType::Farm;
 
+    std::string reason;
+    auto recordTick = [&](bool succeeded, bool inProgress, std::string const& failReason) -> bool
+    {
+        StoreState& s = State();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        return s.tickThrottle[botGuidLow].RecordResult(nowMs, succeeded, inProgress, failReason);
+    };
+
     OrderStepDecision dec;
     if (stopping)
     {
@@ -4641,6 +4717,42 @@ void TickBotOrder(Player* bot)
     }
     else
     {
+        // A won auction leaves the order item in the mailbox. Take it before
+        // the source choice: the counter would otherwise buy stock the order
+        // already paid for, and the miss would end on the need list.
+        if (!farmOrder && rec.state == OrderState::Working &&
+            rec.delivered + inBagsBefore < rec.amount)
+        {
+            bool collected = false;
+            std::string mailReason;
+            if (g_hostGatherCraft.CollectOrderAhMail(botGuidLow, rec.itemId, mailReason, collected))
+            {
+                std::string const res = mailReason.empty() ? "mail" : mailReason;
+                uint32_t const haveAfter = rec.delivered + BagItemCount(bot, rec.itemId);
+                if (collected)
+                {
+                    recordTick(true, false, "");
+                    TC_LOG_INFO("tortoisebots", "[W9] mail id={} bot={} item={} have={} want={} result={}",
+                        rec.itemId, bot->GetName(), rec.itemId, haveAfter, rec.amount, res);
+                }
+                else
+                {
+                    bool const inProgress = res == "walking";
+                    bool const logInfo = recordTick(false, inProgress, res);
+                    if (logInfo)
+                    {
+                        TC_LOG_INFO("tortoisebots", "[W9] mail id={} bot={} item={} have={} want={} result={}",
+                            rec.itemId, bot->GetName(), rec.itemId, haveAfter, rec.amount, res);
+                    }
+                    else
+                    {
+                        TC_LOG_DEBUG("tortoisebots", "[W9] mail id={} bot={} item={} have={} want={} result={}",
+                            rec.itemId, bot->GetName(), rec.itemId, haveAfter, rec.amount, res);
+                    }
+                }
+                return;
+            }
+        }
         in.canCraft = !farmOrder && GatherCraft().CanCraft(botGuidLow, rec.itemId);
         in.canGather = farmOrder ? GatherCraft().CanFarm(botGuidLow, rec.itemId)
                                  : GatherCraft().CanGather(botGuidLow, rec.itemId);
@@ -4649,13 +4761,6 @@ void TickBotOrder(Player* bot)
             : AuctionBuy().CanBuyOnAuction(botGuidLow, rec.itemId, budget.capped ? budget.remainingCopper : 0);
         dec = DecideOrderStep(in);
     }
-    std::string reason;
-    auto recordTick = [&](bool succeeded, bool inProgress, std::string const& failReason) -> bool
-    {
-        StoreState& s = State();
-        std::lock_guard<std::mutex> lock(s.mutex);
-        return s.tickThrottle[botGuidLow].RecordResult(nowMs, succeeded, inProgress, failReason);
-    };
 
     // The surplus an oversized purchase left is bought stock, not supply: the
     // relist trip goes to the counter before the next source step, whatever
@@ -4872,6 +4977,8 @@ void TickBotOrder(Player* bot)
         {
             bool const ok = AuctionBuy().StepBuyOnAuction(
                 botGuidLow, rec.itemId, dec.remaining, budget.capped ? budget.remainingCopper : 0, reason);
+            if (ok)
+                g_hostGatherCraft.NoteOrderAhMail(botGuidLow, rec.itemId);
             // The provider records the purchase (guild gold first) and any
             // banker top-up itself; re-read the row before writing it back.
             if (auto const fresh = FindOrder(botGuidLow))

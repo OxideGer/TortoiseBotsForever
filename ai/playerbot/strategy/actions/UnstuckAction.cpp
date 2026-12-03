@@ -74,7 +74,7 @@ static bool LongStuckFallbackTeleport(PlayerbotAI* ai, Player* bot, Player* mast
 
     WorldPosition const botPos(bot);
     WorldPosition home(bot->m_homebind);
-    WorldSafeLocsEntry const* grave = sObjectMgr->GetClosestGraveyard(WorldLocation(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), bot->GetTeam(), bot);
+    WorldSafeLocsEntry const* grave = ClosestGraveyardSafe(bot, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetTeam());
     // Same guard as RepopAction: the core lookup can return a graveyard on
     // another map (entryFar) or thousands of yards away when the bot's zone
     // links nothing usable (GraveyardTeleportPolicy.h). Such a pick is not a
