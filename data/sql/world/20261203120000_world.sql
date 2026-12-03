@@ -4,8 +4,9 @@
 --                     polymorph, a big AoE. A comma list as in `ai_dungeon_step`.`entries` ('' none), read once at
 --                     startup (ai/playerbot/DungeonPlanMgr.cpp) into DungeonPlan::interruptSpells. The list is read only
 --                     with AiPlayerbot.DungeonRunInterruptOrder (default 0): the party's kickers are ranked once per
---                     fight, rank 0 takes a listed cast, rank 1 covers it after 1.5 s if it is still being cast. A
---                     hand-authored ai_boss_tactic interrupt row for the caster wins over this list.
+--                     fight and the first alive member of that order whose kick is ready and in reach takes a listed
+--                     cast at once; a dead or cooling-down member passes it to the next ready one. A hand-authored
+--                     ai_boss_tactic interrupt row for the caster wins over this list.
 --
 -- The source is the creature scripts of the plan's packs (#23); until that exporter writes this column, a plan owner
 -- fills it by hand from the spell ids the creature's script casts. No row is changed here: every plan starts with no
