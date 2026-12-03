@@ -421,6 +421,35 @@ inline bool FarmSpotDangerous(Guards const& guards, uint32_t botLevel)
     return count > 0 && levelSum > (botLevel + 1) * count;
 }
 
+// Whether the order leg can get to a planned farm zone: the leg walks the
+// bot's own continent, so a zone elsewhere is never reachable. A near zone is
+// walked; a far one needs a flight whose destination node is known (the
+// boarding master is learned on the spot), the taxi graph joins the bot's
+// master to it, and the landing saves a long walk.
+inline constexpr float kFarmWalkReachYd = 1500.0f;
+inline constexpr float kFarmFlightSavedYd = 500.0f;
+
+struct FarmZoneTravelInputs
+{
+    bool onBotMap = false;          // the zone has spawns on the bot's map
+    float walkYd = -1.0f;           // nearest spawn on the bot's map; < 0 = none
+    bool destinationKnown = false;  // the bot's taxi mask knows the zone node
+    bool routeFound = false;        // the taxi graph joins the bot's master to it
+    float toMasterYd = 0.0f;        // walk from the bot to its nearest master
+    float fromLandingYd = 0.0f;     // walk from the landing node to the zone spot
+};
+
+inline bool FarmZoneTravelReachable(FarmZoneTravelInputs const& in)
+{
+    if (!in.onBotMap || in.walkYd < 0.0f)
+        return false;
+    if (in.walkYd < kFarmWalkReachYd)
+        return true;
+    if (!in.destinationKnown || !in.routeFound)
+        return false;
+    return in.walkYd - (in.toMasterYd + in.fromLandingYd) >= kFarmFlightSavedYd;
+}
+
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)

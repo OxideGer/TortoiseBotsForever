@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <unordered_map>
@@ -155,6 +156,50 @@ uint32_t KnownNodeCount(Player const* bot)
             ++count;
     }
     return count;
+}
+
+uint32_t NearestKnownNode(Player const* bot, uint32_t mapId, float x, float y, float z)
+{
+    if (!bot)
+        return 0;
+
+    uint32_t const teamIdx = bot->GetTeam() == ALLIANCE ? 1 : 0;
+    uint32_t best = 0;
+    float bestSq = FLT_MAX;
+    for (TaxiNodesEntry const* node : sTaxiNodesStore)
+    {
+        if (!node || node->ContinentID != mapId || !node->MountCreatureID[teamIdx])
+            continue;
+        if (!bot->m_taxi.IsTaximaskNodeKnown(node->ID))
+            continue;
+        float const dx = node->Pos.X - x;
+        float const dy = node->Pos.Y - y;
+        float const dz = node->Pos.Z - z;
+        float const sq = dx * dx + dy * dy + dz * dz;
+        if (sq < bestSq)
+        {
+            bestSq = sq;
+            best = node->ID;
+        }
+    }
+    return best;
+}
+
+std::vector<uint32_t> NodeRoute(Player const* bot, uint32_t fromNode, uint32_t toNode)
+{
+    std::vector<uint32_t> nodes;
+    if (!bot || !fromNode || !toNode || fromNode == toNode)
+        return nodes;
+
+    TaxiNodesEntry const* from = sTaxiNodesStore.LookupEntry(fromNode);
+    TaxiNodesEntry const* to = sTaxiNodesStore.LookupEntry(toNode);
+    if (!from || !to)
+        return nodes;
+
+    TaxiPathGraph::GetCompleteNodeRoute(from, to, bot, nodes);
+    if (nodes.size() < 2)
+        nodes.clear();
+    return nodes;
 }
 
 uint32_t ResolveNodeArg(Player const* bot, std::string const& arg)

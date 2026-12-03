@@ -157,7 +157,13 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         # A point the bot cannot fly to is left out while a reachable one
         # exists, so a field delivery does not walk into an enemy camp.
         self.assertIn("kDeliveryFlyTripYd", leg)
-        self.assertIn("FlyableTo(bot, botTaxiNode, point, team)", leg)
+        # A mailbox's own flight master is often unvisited: the rule is the
+        # nearest KNOWN node, reachable through the taxi graph's multi-hop
+        # route (a direct edge is not required).
+        self.assertIn("tbhost::taxi::NearestKnownNode(bot, point.mapId, point.x, point.y, point.z)", leg)
+        self.assertIn("tbhost::taxi::NodeRoute(bot, botTaxiNode, node).size() >= 2", leg)
+        self.assertIn("FlyableTo(bot, botTaxiNode, point)", leg)
+        self.assertNotIn("FlyableTo(bot, botTaxiNode, point, team)", leg)
         self.assertIn("if (std::any_of(out.begin(), out.end(), reachable))", leg)
         # The walk keeps its point while it keeps closing the gap; the
         # engine's own drop is what spends it.
