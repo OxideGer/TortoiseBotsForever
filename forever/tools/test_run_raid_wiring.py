@@ -231,7 +231,10 @@ def check_boundaries():
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
-               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h"}
+               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
+               # The pull's healer gate is the run leader's own policy and its keys are read by the run glue: the shared
+               # run policy and the shared config registry are that feature's engine code.
+               "runtime/DungeonRunPolicy.h", "ai/playerbot/PlayerbotAIConfig.h", "ai/playerbot/PlayerbotAIConfig.cpp"}
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
