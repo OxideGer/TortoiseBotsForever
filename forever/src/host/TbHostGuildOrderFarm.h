@@ -43,5 +43,31 @@ void ForgetTrip(uint32_t botGuidLow);
 // The zone's level for the outgrown rule (0 when unknown).
 int32_t ZoneLevel(uint32_t zoneId);
 
+// The zone the bot stands in (0 when unknown), the same area-to-zone rule the
+// source index uses, so a farm point's zone and the bot's zone compare.
+uint32_t BotFarmZoneId(Player* bot);
+
+// A failed local node search (the errand ended with no item in the bags).
+// One such miss sends the next tick to the planned zone instead of the same
+// spot, so a node in sight that the bot cannot work does not hold the order.
+void NoteGatherMiss(uint32_t botGuidLow, uint32_t itemId);
+
+// True when the local 150-yard search should be skipped: its last attempts
+// failed and the leg should travel to the planned zone instead.
+bool LocalGatherBlocked(uint32_t botGuidLow, uint32_t itemId);
+
+// A node was worked: the local search is trusted again.
+void NoteGatherLanded(uint32_t botGuidLow, uint32_t itemId);
+
+// A path failure for a farm point counts against the zone only once the bot
+// stands in that zone and works it: a failure while travelling there says
+// nothing about the zone's spots and must not move the leg on.
+bool RecordsPointFailure(Player* bot, uint32_t pointZoneId);
+
+// The plan is exhausted with no zone reached (or every entry proved
+// unreachable): end the order as `cant`/`noprogress` with a log line, instead
+// of walking the same plan forever while the row reads `working`.
+void GiveUpFarmLeg(Player* bot, uint32_t botGuidLow, uint32_t itemId);
+
 } // namespace guild_order_farm
 } // namespace tbhost

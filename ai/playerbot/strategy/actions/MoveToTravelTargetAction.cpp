@@ -10,6 +10,7 @@
 #include "playerbot/TakerReachabilityCache.h"
 #include "playerbot/ServerFacade.h"
 #include "host/TbBehaviourStats.h"
+#include "host/TbHostGuildOrderFarm.h"
 #include "playerbot/LootObjectStack.h"
 #include "PathGenerator.h"
 #include "playerbot/TravelMgr.h"
@@ -247,7 +248,10 @@ bool MoveToTravelTargetAction::TrySettleUnreachableHandIn(TravelTarget* target, 
 // itself. Arrival flips the target to WORK so the service action runs.
 bool MoveToTravelTargetAction::CheckServiceArrival(TravelTarget* target, std::string const& purpose)
 {
-    if (!ServiceTripIsServicePurpose(purpose))
+    if (!target || !target->GetDestination())
+        return false;
+    if (!ServiceTripArrivalApplies(ServiceTripIsServicePurpose(purpose),
+            static_cast<uint32>(target->GetDestination()->GetPurpose())))
         return false;
 
     int32 const entry = target->GetEntry();
@@ -320,7 +324,10 @@ static bool FindRescueLanding(Player* bot, WorldPosition const& location, WorldP
 // the event makes it measurable.
 bool MoveToTravelTargetAction::TryRescueServiceTrip(TravelTarget* target, std::string const& purpose)
 {
-    if (!ServiceTripIsServicePurpose(purpose))
+    if (!target || !target->GetDestination())
+        return false;
+    if (!ServiceTripArrivalApplies(ServiceTripIsServicePurpose(purpose),
+            static_cast<uint32>(target->GetDestination()->GetPurpose())))
         return false;
     if (!target->IsMaxRetry(true))
         return false;
@@ -1315,12 +1322,15 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             // A guild-order farm trip the mesh cannot reach says so about that
             // target point: the planner leaves the zone out once another point
             // in it failed too, so one hole does not cost the zone's other
-            // farm spots.
+            // farm spots. Only a point in the zone the bot already works
+            // counts: a mesh hole on the way there is the trip's problem, not
+            // the zone's, and counting it moved the leg from zone to zone
+            // before it ever farmed one.
             if (purpose == "guild order" && TortoiseBots::GuildOrders::TravelPathUnreachable(pathTag))
             {
                 AreaTableEntry const* area = location.GetArea();
                 uint32_t const zoneId = area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
-                if (zoneId)
+                if (zoneId && tbhost::guild_order_farm::RecordsPointFailure(bot, zoneId))
                     TortoiseBots::GuildOrders::NoteFarmZoneTargetFailed(bot->GetGUID().GetCounter(), zoneId,
                         location.GetMapId(), location.getX(), location.getY(), location.getZ());
             }

@@ -439,10 +439,16 @@ struct FarmZone
     double score = 0.0;   // spawns x chance
     bool onBotMap = false; // has spawns on the map the bot is on
     float distanceSq = -1.0f; // squared distance to the nearest sample spawn on the bot's map; < 0 = none there
-    // The travel layer's route gate accepts that sample spawn as a destination
-    // from where the bot stands. False ranks the zone after the zones it
-    // accepts; the gate can be wrong about one sample of a zone, so the zone
-    // stays in the plan and only the failure memory drops it.
+    int32_t zoneLevel = 0; // the zone's level, 0 = unknown
+    // The bot has outgrown the zone (zone level well below its own). The item
+    // still drops there, so it ranks after a fitting zone and only moves the
+    // leg when nothing better is planned.
+    bool outgrown = false;
+    // A far zone this bot can travel to now: near zones walk, far ones need a
+    // taxi route from the bot's flight master. False ranks the zone after the
+    // zones the travel layer can serve; it stays in the plan, because a route
+    // can open up (a taxi node learned) and the failure memory still drops a
+    // zone that really cannot be reached.
     bool reachable = true;
 };
 

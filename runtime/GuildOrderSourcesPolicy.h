@@ -227,18 +227,21 @@ inline bool TravelPathUnreachable(std::string const& pathTag)
     return pathTag == "incomplete" || pathTag == "nopath";
 }
 
-// Farm-zone plan order: zones on the bot's map first, then the ones the
-// travel layer's route gate accepts, then the nearest farm point (the
-// planner's own sample spawn), then the richer zone. A zone with no spawn on
-// the bot's map has no distance and ranks after every same-map zone, by score
-// among the rest. Distance is straight-line: the only node-graph cost the
-// travel layer offers is a full A* per pair (TravelNodeMap::getRoute), so the
-// gate's verdict is the reachability signal and the walk itself is measured
-// in a straight line from where the bot stands.
+// Farm-zone plan order: zones on the bot's map first, then zones it has not
+// outgrown, then the ones the travel layer can serve now (a near zone walks,
+// a far one flies), then the nearest farm point (the planner's own sample
+// spawn), then the richer zone. A zone with no spawn on the bot's map has no
+// distance and ranks after every same-map zone, by score among the rest.
+// Distance is straight-line: the only node-graph cost the travel layer offers
+// is a full A* per pair (TravelNodeMap::getRoute), so the gate's verdict is
+// the reachability signal and the walk itself is measured in a straight line
+// from where the bot stands.
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)
         return a.onBotMap;
+    if (a.onBotMap && a.outgrown != b.outgrown)
+        return !a.outgrown;
     if (a.onBotMap && a.reachable != b.reachable)
         return a.reachable;
     if (a.onBotMap && a.distanceSq != b.distanceSq)

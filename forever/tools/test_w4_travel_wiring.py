@@ -176,6 +176,32 @@ class StandIns(unittest.TestCase):
         self.assertIn("void FarmStoreNoteSearchFailed(", orders)
         self.assertIn("void FarmStoreNoteSearchLanded(", orders)
         self.assertIn("void FarmStoreNoteTargetFailed(", orders)
+        self.assertIn("void FarmStoreNoteZoneUnreachable(", orders)
+
+    def test_the_farm_trip_is_a_real_order_trip(self):
+        # A far farm point is flown like any long trip, and the engine's own
+        # order bookkeeping keeps the target: an empty condition let the trip
+        # idle out as a leisure stay and let another purpose pre-empt it.
+        farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
+        self.assertIn('target->SetConditions({ "has guild travel order" })', farm)
+        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target)", farm)
+        # The zone is held while the bot travels to it; a path failure or a
+        # death counts only once the bot stands in the zone it farms.
+        self.assertIn("bool RecordsPointFailure(Player* bot, uint32_t pointZoneId)", farm)
+        self.assertIn("FarmTripBudgetMs", farm)
+        self.assertIn("FarmPlanGraceActive", farm)
+        self.assertIn("GiveUpFarmLeg(bot, botGuidLow, itemId)", farm)
+        mover = read("ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp")
+        self.assertIn("tbhost::guild_order_farm::RecordsPointFailure(bot, zoneId)", mover)
+        # The counters' "an npc is in reach, arrived" shortcut is not for a
+        # farm point: its own radius decides, or the bot idles in a city.
+        self.assertIn("ServiceTripArrivalApplies(ServiceTripIsServicePurpose(purpose),", mover)
+        orders = read("forever/src/host/TbHostGuildOrders.cpp")
+        self.assertIn("void GiveUpFarmLeg(Player* bot, uint32_t botGuidLow, uint32_t itemId)", orders)
+        self.assertIn("tbhost::guild_order_farm::BotFarmZoneId(bot)", orders)
+        self.assertIn("if (!botZoneId || record.farmZoneId != botZoneId)", orders)
+        self.assertIn("tbhost::guild_order_farm::LocalGatherBlocked(", orders)
+        self.assertIn("tbhost::guild_order_farm::NoteGatherLanded(", orders)
 
     def test_the_pinned_bot_and_value_answers_come_from_the_pool_store(self):
         stubs = read(STUBS)

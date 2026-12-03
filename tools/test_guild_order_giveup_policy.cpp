@@ -161,6 +161,40 @@ int main()
     CHECK(!DeliveryLostItsStock(OrderState::Delivering, OrderReason::None, 3, 3, 0));
     CHECK(!DeliveryLostItsStock(OrderState::Working, OrderReason::None, 0, 1, 0));
 
+    // The trip to one zone: a short hop gets the floor, a long walk is scaled
+    // by the run speed, and one wrong zone cannot hold the order for an hour.
+    CHECK(kFarmTripBudgetMinMs == 240000);
+    CHECK(kFarmTripBudgetMaxMs == 900000);
+    CHECK(FarmTripBudgetMs(0.0f, 7.0f) == kFarmTripBudgetMinMs);
+    CHECK(FarmTripBudgetMs(100.0f, 7.0f) == kFarmTripBudgetMinMs);
+    // 500 yd at 7 yd/s runs 71 s: 2x + 60 s rounds under the floor.
+    CHECK(FarmTripBudgetMs(500.0f, 7.0f) == kFarmTripBudgetMinMs);
+    // 1000 yd is already past the floor.
+    CHECK(FarmTripBudgetMs(1000.0f, 7.0f) > kFarmTripBudgetMinMs);
+    // 2500 yd at 7 yd/s runs 357 s: 2x + 60 s = 774 s, inside the window.
+    CHECK(FarmTripBudgetMs(2500.0f, 7.0f) > kFarmTripBudgetMinMs);
+    CHECK(FarmTripBudgetMs(2500.0f, 7.0f) < kFarmTripBudgetMaxMs);
+    CHECK(FarmTripBudgetMs(100000.0f, 7.0f) == kFarmTripBudgetMaxMs);
+    // An unknown speed falls back to the walking pace, never divides by zero.
+    CHECK(FarmTripBudgetMs(3000.0f, 0.0f) == FarmTripBudgetMs(3000.0f, 7.0f));
+    CHECK(FarmTripBudgetMs(-5.0f, 7.0f) == kFarmTripBudgetMinMs);
+
+    // A missing plan keeps the order off the need list for the grace only:
+    // 0 means a zone is available, so the grace is off.
+    CHECK(kFarmPlanGraceMs == 120000);
+    CHECK(!FarmPlanGraceActive(0, 1000));
+    CHECK(FarmPlanGraceActive(1000, 1000));
+    CHECK(FarmPlanGraceActive(1000, 1000 + kFarmPlanGraceMs - 1));
+    CHECK(!FarmPlanGraceActive(1000, 1000 + kFarmPlanGraceMs));
+    // Uptime wrapping keeps the subtraction meaningful.
+    CHECK(FarmPlanGraceActive(0xFFFFFF00u, 0x00000010u));
+
+    // One failed local node search sends the leg to the planned zone.
+    CHECK(kGatherMissesBeforeTrip == 1);
+    CHECK(!LocalGatherBlocked(0));
+    CHECK(LocalGatherBlocked(1));
+    CHECK(LocalGatherBlocked(9));
+
     if (failures == 0)
         std::printf("test_guild_order_giveup_policy ok\n");
     return failures ? 1 : 0;
