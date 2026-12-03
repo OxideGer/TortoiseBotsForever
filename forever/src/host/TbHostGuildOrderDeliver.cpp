@@ -240,10 +240,10 @@ void BuildCandidates(Player* bot, uint64_t guildId, std::vector<Candidate>& out)
     // group stays nearest-first from CollectPoints.
     std::vector<Candidate> kept;
     kept.reserve(out.size());
-    size_t bankers = 0;
+    size_t bankerCount = 0;
     size_t mailbox = 0;
     for (Candidate const& point : out)
-        if (point.banker ? bankers++ < 4 : mailbox++ < 6)
+        if (point.banker ? bankerCount++ < 4 : mailbox++ < 6)
             kept.push_back(point);
     out.swap(kept);
 }
