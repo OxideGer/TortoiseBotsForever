@@ -117,6 +117,7 @@ constexpr std::uint32_t kWalkBackRetries = 3;     // a walk-back point refused f
 constexpr float kArriveYd = 3.0f;                 // a walk is done this close to its point
 constexpr float kSkipFloorBelowYd = 2.0f;        // the approach skip's landing: a floor this far below the point's z (PointOnFloor) ...
 constexpr float kSkipFloorAboveYd = 0.5f;        // ... and at most this far above it (an overhead floor is no landing)
+constexpr std::uint32_t kMaxApproachSkips = 3;   // the approach cap's teleport skips per run (Run::approachSkips)
 constexpr float kStalledArriveYd = 6.0f;          // ... or this close once it stopped gaining ground (a point
                                                   // just off the mesh or on a ledge the bot cannot reach)
 constexpr float kStandZTolYd = 4.5f;              // a stand this far above or below the lead bot or less is judged on the ground plane
@@ -2359,6 +2360,9 @@ struct Run
     float hopX = 0.0f, hopY = 0.0f, hopZ = 0.0f;
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
+    // The approach cap's teleport skips taken in this run (MoveSkipTeleWanted, at most kMaxApproachSkips). Kept across
+    // steps: reset by the run's start and by a player's resume (ResumeChecked) only, never by ResetStep.
+    std::uint32_t approachSkips = 0;
     // A pull or boss step whose approach hops got no nearer (ApproachStand): a stand the
     // glue's NearestReachablePoint finds within kApproachStandYd of the pack, the party
     // walks there and pulls from it. Kept across a resume (ResetStep leaves it; NextStep
@@ -6844,7 +6848,7 @@ inline void RearmRescueAfterDeath(Run& r);
 // rescue's latch armed again (the pause came after a death) and its rescues fresh (Resume), and the regroup's next
 // tick runs the rescue (OtherPartRescue) with the facts it reads then (a joined player still pauses). Every other case
 // resumes as Resume does. True when the run resumed; refusal is set only when it was refused for this reason.
-inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, DoorRead door = DoorRead::Closed)
+inline bool ResumeCheckedPath(Run& r, const LeadSpot& lead, std::string& refusal, DoorRead door)
 {
     refusal.clear();
     // The door hold: only the door read open ends it, through the same read
@@ -6891,6 +6895,16 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
         }
     }
     return Resume(r);
+}
+
+// `.bot run resume` (the player's): the run goes on when its checks pass, and the approach skips start over
+// (Run::approachSkips counts per run: reset by the run's start and this only, not by the automatic resumes of Resume).
+inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, DoorRead door = DoorRead::Closed)
+{
+    if (!ResumeCheckedPath(r, lead, refusal, door))
+        return false;
+    r.approachSkips = 0;
+    return true;
 }
 
 // `.bot run skip`: leaves the current step out and goes on running (from a
@@ -12774,10 +12788,20 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
 // player is in the party (a player is not walked back for: the pause keeps him with the run), and a rescue is allowed
 // here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back, and never a
 // direct move: its launch and crossing rules (ExactLaunchBroken, the gather) belong to MoveStep after the hops.
-inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
+inline bool MoveSkipAllowed(const Run& r, const Facts& f, const PlanStep& s)
 {
     return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
         f.unreadMemberSlots == 0 && SkipLandingDry(f, s.x, s.y, s.z);
+}
+
+// The skip is taken, and counted in Run::approachSkips, when MoveSkipAllowed holds and the run has fewer than
+// kMaxApproachSkips. With the count spent, ApproachHop pauses with the count (the skip would otherwise be taken).
+inline bool MoveSkipTeleWanted(Run& r, const Facts& f, const PlanStep& s)
+{
+    if (r.approachSkips >= kMaxApproachSkips || !MoveSkipAllowed(r, f, s))
+        return false;
+    ++r.approachSkips;
+    return true;
 }
 
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
@@ -12859,10 +12883,14 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
             r.note = why + ": skipped by a teleport to its point";
             return;
         }
+        // A dry move point the run has no skips left for pauses with the count, not the hops' note.
+        std::string const stop = skipByTele && r.approachSkips >= kMaxApproachSkips && MoveSkipAllowed(r, f, s)
+            ? "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step " + std::to_string(r.step + 1)
+            : why;
         if (r.approachStandStep == r.step)
-            PauseApproach(r, f, why); // the stand was tried: a resume searches it again (ApproachStand)
+            PauseApproach(r, f, stop); // the stand was tried: a resume searches it again (ApproachStand)
         else
-            Pause(r, why);
+            Pause(r, stop);
         return;
     }
     r.hopWalk = true;
@@ -14657,9 +14685,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     }
     // The approach skip (ApproachHop) goes to its own point only: a held point (live hostiles, liquid, or no read within
     // kRescueScanWaitMs), a point off its floor, or a player who joined the party after the arming pauses the step here.
-    // Never a party join or an earlier point: their landings are read for neither liquid nor hostiles at their own spot,
-    // and the walk back after one would redo the capped approach.
-    if (r.strandApproach && (held || !f.players.empty() || f.unreadMemberSlots != 0 || !SkipLandingDry(f, p.x, p.y, p.z)))
+    // Never a party join or an earlier point (destChosen: the plan point is held, which the held check never sees then):
+    // their landings are read for neither liquid nor hostiles at their own spot, and the walk back after one would redo
+    // the capped approach.
+    if (r.strandApproach &&
+        (held || destChosen || !f.players.empty() || f.unreadMemberSlots != 0 || !SkipLandingDry(f, p.x, p.y, p.z)))
     {
         r.strandDue = false;
         r.strandApproach = false;
