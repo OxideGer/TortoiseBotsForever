@@ -85,6 +85,14 @@ FOREVER_DEFAULTS = {
     "AiPlayerbot.AhBot.Neutral.MaxItems": "300",
 }
 
+# Keys whose name alone does not say what the switch does: one short line above the key in aiplayerbot.conf.dist.
+TEMPLATE_NOTES = {
+    "AiPlayerbot.DungeonRunStallGuards":
+        "0: the walk to the next point keeps its own retry rule. 1: a walk re-sent without motion is named at its pause "
+        "(the retries, the stand-in search and the rescues run first), and a partial route driven nine times without "
+        "closing in 5 yd pauses with stall:partial instead of the stuck pause",
+}
+
 # Keys whose behaviour the census cannot show in a "consumed by" column, and that a reader needs in words.
 DOC_NOTES = {
     "AiPlayerbot.XPRate": "a free pool bot's kill earns this multiple of the server's experience (`3.0` by default); "
@@ -428,6 +436,8 @@ def render(entries, order, nonliteral_keys, wired):
         out.append("# %s  (%s, PlayerbotAIConfig.cpp:%d)" % (key, e["kind"].lower(), e["line"]))
         for note in e["notes"]:
             out.append("#   note: " + note)
+        if key in TEMPLATE_NOTES:
+            out.append("#   " + TEMPLATE_NOTES[key])
         if key in knobs:
             note = knob_note(*knobs[key])
             if note:

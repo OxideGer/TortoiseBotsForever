@@ -139,6 +139,7 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunRaidHealerGuard = config.GetBoolDefault("AiPlayerbot.DungeonRunRaidHealerGuard", false);
     interruptIgnoresThreat = config.GetBoolDefault("AiPlayerbot.InterruptIgnoresThreat", false);
     interruptAllowStun = config.GetBoolDefault("AiPlayerbot.InterruptAllowStun", false);
+    dungeonRunInterruptOrder = config.GetBoolDefault("AiPlayerbot.DungeonRunInterruptOrder", false);
     spellFacingPrecheck = config.GetBoolDefault("AiPlayerbot.SpellFacingPrecheck", false);
     fankrissSwapStacks = std::min(9, std::max(1, config.GetIntDefault("AiPlayerbot.FankrissSwapStacks", 5)));
     {
@@ -250,11 +251,11 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunStandDiscipline = config.GetBoolDefault("AiPlayerbot.DungeonRunStandDiscipline", false);
     dungeonRunAutoCc = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCc", false);
     dungeonRunAutoCcAbove = static_cast<uint32>(std::min(40, std::max(2,
-        config.GetIntDefault("AiPlayerbot.DungeonRunAutoCcAbove", 6))));
+        config.GetIntDefault("AiPlayerbot.DungeonRunAutoCcAbove", 2))));
     dungeonRunAutoCcRisky = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCcRisky", false);
     dungeonRunWalkBackAfterWonFight = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackAfterWonFight", false);
     dungeonRunRetreatAt2Dead = config.GetBoolDefault("AiPlayerbot.DungeonRunRetreatAt2Dead", false);
-    dungeonRunWalkBackRescue = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackRescue", true);
+    dungeonRunWalkBackRescue = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackRescue", true); dungeonRunStallGuards = config.GetBoolDefault("AiPlayerbot.DungeonRunStallGuards", false);
     dungeonRunDryWalk = config.GetBoolDefault("AiPlayerbot.DungeonRunDryWalk", false);
     runTeleportReturnYd = std::max(0.0f, config.GetFloatDefault("AiPlayerbot.RunTeleportReturnYd", 0.0f));
     dungeonReviveHoldYd = std::max(0.0f, config.GetFloatDefault("AiPlayerbot.DungeonReviveHoldYd", 0.0f));
@@ -265,6 +266,8 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunRouteReturnStallSec = static_cast<uint32>(std::min(600, std::max(5,
         config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnStallSec", 30))));
     dungeonRunRouteReturnFarYd = std::min(500.0f, std::max(25.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunRouteReturnFarYd", 60.0f)));
+    dungeonRunRouteReturnFightCeilingSec = static_cast<uint32>(std::min(900, std::max(10,
+        config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnFightCeilingSec", 120))));
     dungeonRunLootFfa = config.GetBoolDefault("AiPlayerbot.DungeonRunLootFfa", false);
     dungeonRunPlayerLed = config.GetBoolDefault("AiPlayerbot.DungeonRunPlayerLed", true);
     dungeonRunPlayerLedPullYd = std::min(100.0f, std::max(5.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunPlayerLedPullYd", 40.0f)));

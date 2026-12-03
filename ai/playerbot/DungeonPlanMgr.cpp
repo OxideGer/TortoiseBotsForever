@@ -131,8 +131,17 @@ namespace
 static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts, const BossTacticTable& tactics)
 {
     std::uint32_t& skippedPlans = counts.skippedPlans;
-    if (auto result = WorldQueryCompat(
-        "SELECT `plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never` FROM `ai_dungeon_plan`"))
+    // `interrupt_spells` is an optional column: a database that has not applied the module's migration loads its plans
+    // without the lists instead of losing them all to the schema guard. With the rotation on, say why nothing is listed.
+    bool const listedSpells = WorldSchemaHasCompat("ai_dungeon_plan", {"interrupt_spells"});
+    if (!listedSpells && sPlayerbotAIConfig.dungeonRunInterruptOrder)
+        sLog.outError("ai_dungeon_plan: `interrupt_spells` is missing (apply the module's world migration); "
+            "the interrupt order sees no listed casts");
+    std::string planQuery = "SELECT `plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`";
+    if (listedSpells)
+        planQuery += ", `interrupt_spells`";
+    planQuery += " FROM `ai_dungeon_plan`";
+    if (auto result = WorldQueryCompat(planQuery.c_str()))
     {
         do
         {
@@ -154,6 +163,13 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
                     ++counts.badUnits;
                     counts.Note("ai_dungeon_plan '" + plan + "': " + unitsError);
                     sLog.outError("ai_dungeon_plan: %s", unitsError.c_str());
+                }
+                std::string spellsError;
+                if (listedSpells && !table.SetInterruptSpells(plan, fields[6].GetString(), spellsError))
+                {
+                    ++counts.badUnits;
+                    counts.Note("ai_dungeon_plan '" + plan + "': " + spellsError);
+                    sLog.outError("ai_dungeon_plan: %s", spellsError.c_str());
                 }
             }
         } while (result->NextRow());
@@ -181,7 +197,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     std::uint32_t& skippedSteps = counts.skippedSteps;
     if (auto result = WorldQueryCompat(
         "SELECT `plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
-        "`timeout_s`, `entries`, `comment` FROM `ai_dungeon_step`"))
+        "`timeout_s`, `entries`, `comment`, `door` FROM `ai_dungeon_step`"))
     {
         do
         {
@@ -202,6 +218,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
             step.flags = fields[11].GetUInt32();
             step.timeoutS = fields[12].GetUInt16();
             step.label = fields[14].GetString();
+            step.door = fields[15].GetUInt32();
             PlanStepRefusal refusal = ParsePlanEntries(fields[13].GetString(), step.entries)
                 ? table.AddStep(plan, step) : PlanStepRefusal::BadEntries;
             if (refusal != PlanStepRefusal::None)
@@ -266,6 +283,23 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     table.JoinBossTactics(tactics);
     // Before the seal: a plan this world cannot run is refused whole (one log line), so the run never meets it.
     RefusePlansWithoutWorldData(table, counts);
+    // A boss whose death the route (a gate outside his own leg) or the instance's completion needs must not be waived.
+    // The plan's own rows cannot carry the flag reliably (a re-export replaces them), so the loader marks these by
+    // plan and entry: renumbering the step keeps the protection.
+    struct RequiredBoss { char const* plan; std::uint32_t entry; char const* why; };
+    constexpr RequiredBoss kRequiredBosses[] = {
+        {"molten_core", 12056, "Baron Geddon: the Rune of Zeth can be used only once his encounter is done"},
+        {"wailing_caverns", 3654, "Mutanus: a summon event that never brings him must stay paused"},
+    };
+    for (RequiredBoss const& required : kRequiredBosses)
+    {
+        if (table.MarkBossEntryNoSkip(required.plan, required.entry))
+            continue;
+        for (const DungeonPlan* plan : table.UnsealedPlans())
+            if (plan->name == required.plan)
+                sLog.outError("ai_dungeon_step: plan '%s' has no boss step %u (%s): the never-skip flag is not set",
+                    required.plan, required.entry, required.why);
+    }
     // Sealed even when the tables are empty or missing: `.bot run` then finds no plan.
     table.Seal();
     for (const DungeonPlan* plan : table.All())
@@ -308,17 +342,8 @@ static TableFingerprint ReadTableFingerprint(char const* table, char const* colu
 
 namespace
 {
-    // The six tables of a reload and the columns their loaders read.
-    struct ReloadTable { char const* table; char const* columns; };
-    constexpr ReloadTable kReloadTables[] = {
-        {"ai_dungeon_plan", "`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`"},
-        {"ai_dungeon_leg", "`plan`, `leg`, `name`"},
-        {"ai_dungeon_step", "`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
-            "`timeout_s`, `entries`"},
-        {"ai_dungeon_leg_need", "`plan`, `leg`, `item`, `mode`, `pick`, `object`, `name`, `how`"},
-        {"ai_dungeon_boss", "`map`, `entry`"},
-        {"ai_boss_tactic", "`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `healers`"},
-    };
+    // One table of a reload and the columns its loader reads.
+    struct ReloadTable { char const* table; std::string columns; };
 }
 
 // `.bot run reloadplans`, world thread: both tables are read into new ones through the startup loaders, and replace the
@@ -334,12 +359,28 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
         report.outcome.reason = "the dungeon plans were not loaded at startup (the AI is off): nothing to reload";
         return report;
     }
+    // The plan table's `interrupt_spells` is read only when the database has it: the fingerprint must name the
+    // same columns the loader reads.
+    std::string planColumns = "`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`";
+    if (WorldSchemaHasCompat("ai_dungeon_plan", {"interrupt_spells"}))
+        planColumns += ", `interrupt_spells`";
+    ReloadTable const reloadTables[] = {
+        {"ai_dungeon_plan", planColumns},
+        {"ai_dungeon_leg", "`plan`, `leg`, `name`"},
+        {"ai_dungeon_step", "`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
+            "`timeout_s`, `entries`, `comment`, `door`"},
+        {"ai_dungeon_leg_need", "`plan`, `leg`, `item`, `mode`, `pick`, `object`, `name`, `how`"},
+        {"ai_dungeon_boss", "`map`, `entry`"},
+        {"ai_boss_tactic", "`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `burn_order`, "
+            "`hp_min`, `hp_max`, `bot_aura`, `tactic_mode`, `window_s`, `cycle_spell`, `cycle_s`, `spot_x`, `spot_y`, "
+            "`spot_z`, `healers`"},
+    };
     std::vector<TableRead> reads;
-    for (ReloadTable const& t : kReloadTables)
+    for (ReloadTable const& t : reloadTables)
     {
         TableRead r;
         r.table = t.table;
-        r.before = ReadTableFingerprint(t.table, t.columns);
+        r.before = ReadTableFingerprint(t.table, t.columns.c_str());
         reads.push_back(r);
     }
     PlanReloadExtra extra;
@@ -359,7 +400,7 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
     std::uint64_t const rowsRead[] = {counts.planRows, counts.legRows, counts.stepRows, counts.needRows, counts.bossRows, tacticRowsRead};
     for (std::size_t i = 0; i < reads.size(); ++i)
     {
-        reads[i].after = ReadTableFingerprint(kReloadTables[i].table, kReloadTables[i].columns);
+        reads[i].after = ReadTableFingerprint(reloadTables[i].table, reloadTables[i].columns.c_str());
         reads[i].rowsRead = rowsRead[i];
     }
     if (haveHost)
