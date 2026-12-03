@@ -325,9 +325,6 @@ bool IsOrderBot(uint32_t guidLow)
     if (!guidLow)
         return false;
     ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(guidLow);
-    // A hired companion belongs to its master's party, not to the guild's work force.
-    if (TortoiseBots::HireLifecycle::Instance().IsHired(guid))
-        return false;
     if (TortoiseBots::BotMgr::Instance().IsPoolBot(guid))
         return IsGuildOrderBot(true, false);
     for (TortoiseBots::pool::Character const& character : TortoiseBots::pool::Characters())
@@ -336,6 +333,17 @@ bool IsOrderBot(uint32_t guidLow)
     // A player's own character is not a pool row, so it never gets here: the
     // narrower fact (pool membership) is what excludes it, online or offline.
     return false;
+}
+
+bool TakesGuildOrders(uint32_t guidLow)
+{
+    if (!guidLow)
+        return false;
+    ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(guidLow);
+    // A hired companion belongs to its master's party, not to the guild's work force.
+    if (TortoiseBots::HireLifecycle::Instance().IsHired(guid))
+        return false;
+    return IsOrderBot(guidLow) || TortoiseBots::BotMgr::Instance().IsOwnedBot(guid);
 }
 
 std::optional<uint32_t> StoredBotRank(uint32_t guildId)

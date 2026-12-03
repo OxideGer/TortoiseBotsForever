@@ -180,7 +180,7 @@ Whisper an order bot `gbank` (or `gb`) while it stands beside a guild banker and
 
 You must be a real player in the bot's guild, and your guild rank must be allowed to edit officer notes (set in the normal guild rank settings). Anyone else gets an error. Notes are only the permission check: orders are given in the addon, and anything written in officer notes is ignored.
 
-Only the guild's own bots take orders: bots that joined the guild. A hired companion does not, even when it is in your guild; it stays with your party.
+Orders go to bots in your guild: the guild's own bots and your own alts playing as bots. A hired companion takes none, even when it is in your guild; it stays with your party.
 
 ## Known limitations
 

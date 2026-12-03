@@ -132,7 +132,7 @@ bool ReassignOrder(uint32_t fromBotGuidLow, uint32_t toBotGuidLow,
         IsFinished(targetRow->state), targetRow->state == OrderState::Stocked);
     Player* target = sourceHasOrder ? FindOnlineBotLow(toBotGuidLow) : nullptr;
     bool const targetOnlineInGuild = target && orderHasGuild && target->GetGuildId() == source->guildId;
-    bool const targetIsOrderBot = sourceHasOrder && guild_order_access::IsOrderBot(toBotGuidLow);
+    bool const targetIsOrderBot = sourceHasOrder && guild_order_access::TakesGuildOrders(toBotGuidLow);
 
     guild_order_access::ReassignVerdict const verdict = guild_order_access::CheckReassign(
         sourceHasOrder, fromBotGuidLow == toBotGuidLow, orderHasGuild,

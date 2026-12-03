@@ -96,7 +96,7 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         self.assertIn("child.amount = request.count;", block)
         self.assertIn("GiveOrder(child)", block)
         # Only a free guild bot (never the parent, a player or a hire) is asked.
-        self.assertIn("guild_order_access::IsOrderBot(guidLow)", store)
+        self.assertIn("guild_order_access::TakesGuildOrders(guidLow)", store)
         self.assertIn("guidLow != parentBotGuidLow", store)
         self.assertIn("bot->GetGuildId() != parent.guildId", store)
 

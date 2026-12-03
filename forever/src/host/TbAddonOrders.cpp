@@ -596,9 +596,9 @@ void HandleCreate(Player* requester, std::string_view tail)
         addon::Err(requester, kIntent, "not-guild", "The bot is not in a guild.");
         return;
     }
-    if (!tbhost::guild_order_access::IsOrderBot(bot->GetGUID().GetCounter()))
+    if (!tbhost::guild_order_access::TakesGuildOrders(bot->GetGUID().GetCounter()))
     {
-        addon::Err(requester, kIntent, "hired", "A hired companion does not take guild orders.");
+        addon::Err(requester, kIntent, "hired", "Only the guild's own bots and your alts take guild orders, not a hired companion.");
         return;
     }
     std::string code;

@@ -78,11 +78,15 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
 
     def test_hired_companions_take_no_guild_orders(self):
         access = read("forever/src/host/TbHostGuildOrderAccess.cpp")
-        body = access[access.index("bool IsOrderBot(uint32_t guidLow)"):]
-        self.assertLess(body.index("IsHired(guid)"), body.index("IsPoolBot(guid)"))
+        body = access[access.index("bool TakesGuildOrders(uint32_t guidLow)"):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index("IsHired(guid)"), body.index("IsOwnedBot(guid)"))
+        # The rank rule keeps its own narrower answer: a player's alt never moves rank.
+        rank = access[access.index("bool IsOrderBot(uint32_t guidLow)"):]
+        self.assertNotIn("IsOwnedBot", rank[:rank.index("\n}\n")])
         for rel in ("forever/src/host/TbAddonOrders.cpp", "forever/src/host/TbHostGuildOrders.cpp",
                     "forever/src/host/TbHostGuildOrderEnchant.cpp"):
-            self.assertIn("IsOrderBot(bot->GetGUID().GetCounter())", read(rel), rel)
+            self.assertIn("TakesGuildOrders(bot->GetGUID().GetCounter())", read(rel), rel)
 
     def test_management_gate_is_warmed_and_read(self):
         access = read("forever/src/host/TbHostGuildOrderAccess.cpp")

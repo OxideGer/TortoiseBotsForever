@@ -95,7 +95,7 @@ namespace tbhost
 {
 namespace guild_order_access
 {
-bool IsOrderBot(uint32_t guidLow)
+bool TakesGuildOrders(uint32_t guidLow)
 {
     return guidLow == 200;
 }

@@ -31,6 +31,10 @@ bool BotRankEnabled();
 // player's own character running as a bot.
 bool IsOrderBot(uint32_t guidLow);
 
+// Who an order may go to: a guild bot of the pool or a player's own alt running
+// as a bot, never a hired companion. Guild membership is checked by the caller.
+bool TakesGuildOrders(uint32_t guidLow);
+
 // Stored choice for the guild, or nullopt when nobody picked one (or the store
 // is unavailable).
 std::optional<uint32_t> StoredBotRank(uint32_t guildId);

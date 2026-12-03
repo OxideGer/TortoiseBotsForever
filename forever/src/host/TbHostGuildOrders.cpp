@@ -4473,7 +4473,7 @@ void TickSubOrderPlacement(uint32_t nowMs)
             Player* bot = FindOnlineBot(guidLow);
             if (!bot || bot->GetGuildId() != parent.guildId)
                 continue;
-            if (!tbhost::guild_order_access::IsOrderBot(guidLow))
+            if (!tbhost::guild_order_access::TakesGuildOrders(guidLow))
                 continue;
 
             SubOrderCandidate candidate;
@@ -4544,7 +4544,7 @@ void TickSubOrderPlacement(uint32_t nowMs)
         recheck.found = bestBot != nullptr;
         recheck.inWorld = bestBot && bestBot->IsInWorld();
         recheck.sameGuild = bestBot && bestBot->GetGuildId() == parent.guildId;
-        recheck.durable = tbhost::guild_order_access::IsOrderBot(best.guid);
+        recheck.durable = tbhost::guild_order_access::TakesGuildOrders(best.guid);
         recheck.hasOrder = bestRow != byBot.end() && SubOrderRowBusy(bestRow->second);
         if (!SubOrderRecheckPasses(recheck))
         {
@@ -5991,7 +5991,7 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         uint64_t const guildId = tbhost::guild::GetGuildId(bot);
         if (!guildId)
             return Fail(handler, words, "guildorder", "not-in-guild", bot->GetName());
-        if (!tbhost::guild_order_access::IsOrderBot(bot->GetGUID().GetCounter()))
+        if (!tbhost::guild_order_access::TakesGuildOrders(bot->GetGUID().GetCounter()))
             return Fail(handler, words, "guildorder", "hired", "a hired companion does not take guild orders");
         if (sender)
         {
