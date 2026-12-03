@@ -4,6 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## v0.2.0-beta (2026-12-02)
 
+- Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
 - Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)
 - Test kit: .tb removeitem by instance, and unequip/equip no longer wakes the item-push poll [#739](https://github.com/TortoiseBots/TortoiseBotsForever/pull/739)
@@ -300,6 +301,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- A guild charter you offer one of your own alt-bots is no longer lost when another player offers that bot a different charter first: the bot keeps each offer on its own, so it still signs yours and refuses the other instead of dropping both.
 - Players can use the Classic Group Finder with bots: post a listing and, after a short timer, the missing tank, healer and damage places are filled with bots of your faction, while anyone who applies before the timer takes the seat first. Searching the Group Finder also shows bot-run groups for your level that you can apply to or invite; joining one makes you its leader and the bots follow you in. `.bot lfg join <dungeon id> <role>` stays as the manual shortcut. `AiPlayerbot.GroupFinderMaxBotListings` caps how many bot groups are listed per faction.
 - A dungeon run's boss step now finds its boss anywhere in the instance after the wait: a boss that spawns at one of several spots, with only one of them alive per reset, is recorded as killed at whichever spot it died, even after the body has gone. Before, such a boss paused the run as "not found" whenever it spawned away from the plan's spot.
 - A party keeps together across a short straight hop over a gap the map's own navigation mesh does not bridge (a ramp landing, a broken ledge): every other member now walks to the tank's spot first and then follows the tank across on the same line, instead of the hop being refused because the hole makes each member's own route impossible. A member that truly cannot reach the tank's line is named and summoned, and the whole party follows the tank again after the crossing. This unblocks bot-led Wailing Caverns runs, which paused at the Serpentis ramp.
