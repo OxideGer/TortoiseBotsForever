@@ -8280,6 +8280,10 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         bool const lateFailure = answer.rfind("failed: ", 0) == 0;
         if (!lateFailure && order.size() > 5 && order.compare(order.size() - 5, 5, " skip") == 0 && r.approachSkips > 0)
             --r.approachSkips;
+        // A late failure of an approach skip's stay after the skip settled (no send in flight) concerns a teleport that is over:
+        // it neither retries a rescue nor touches the current step.
+        if (lateFailure && !r.strandOn && order.size() > 5 && order.compare(order.size() - 5, 5, " skip") == 0)
+            return;
         r.strandOn = false;
         r.strandMs = 0;
         EnterPhase(r, Phase::Begin);
@@ -14733,7 +14737,17 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         if (!r.strandApproach && PointInLiquid(&f, p.x, p.y, p.z))
             held = true;
         else if (const std::vector<StandPackReach>* const liveRead = RescueLiveReach(f, p.x, p.y, p.z))
-            held = LiveHostileNearPoint(*liveRead, p.x, p.y, p.z);
+        {
+            // An approach skip's live hostiles are judged at its landing, where the teleport puts the lead bot (the ordered
+            // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point.
+            if (r.strandApproach && f.pointFloorZ)
+            {
+                float const ox = OrderedCoord(p.x), oy = OrderedCoord(p.y);
+                held = LiveHostileNearPoint(*liveRead, ox, oy, f.pointFloorZ(ox, oy, OrderedCoord(p.z)) + kSkipFloorAboveYd);
+            }
+            else
+                held = LiveHostileNearPoint(*liveRead, p.x, p.y, p.z);
+        }
         else if (r.rescueBackFrom == static_cast<std::size_t>(-1) && r.rescueScanMs < kRescueScanWaitMs &&
             RequestRescueScan(r, r.strandIdx))
         {

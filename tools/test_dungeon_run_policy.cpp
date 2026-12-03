@@ -2511,6 +2511,106 @@ static void TestApproachSkipCancelsWhenThePointIsInSight()
     CHECK(!r.strandDue && !r.strandApproach && !r.walkBack && r.approachSkips == 0 && r.state == State::Running);
 }
 
+// The approach skip's live hostiles are judged at its landing, where the teleport puts the lead bot (the floor plus
+// kSkipFloorAboveYd: 1.5 yd below the waypoint here), not at the plan point: a creature inside its reach at the landing, and
+// outside it at the waypoint, holds the skip; one outside both does not.
+static void TestApproachSkipHostileReachIsJudgedAtTheLanding()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    float const limit = 10.0f + kLiveHostileMarginYd; // the creature's reach plus the live margin
+    // Inside at the landing (1000, 0, -1.0): 17.99 yd from it, 18.02 yd from the waypoint (1000, 0, 0).
+    Run held = Start(&plan);
+    held.restDue = false;
+    Facts fh = Party(0);
+    fh.seen = false;
+    fh.approachKnown = true;
+    fh.pointLiquid = [](float, float, float) { return false; };
+    fh.pointFloorZ = [](float, float, float) { return -1.5f; };
+    dragBack(held, fh);
+    CHECK(held.strandDue && held.strandApproach);
+    StandPackReach inside;
+    inside.x = 1000.0f + limit - 0.01f;
+    inside.z = -1.0f;
+    inside.reachYd = 10.0f;
+    fh.rescueRead = true;
+    fh.rescueReadX = 1000.0f;
+    fh.rescueReadY = 0.0f;
+    fh.rescueReadZ = 0.0f;
+    fh.rescueReach = {inside};
+    std::string none;
+    StrandedTeleportTick(held, fh, 0, none);
+    CHECK(none.empty() && held.state == State::Paused && !held.strandOn);
+    // Outside at the landing too (18.5 yd): the skip goes out.
+    Run free = Start(&plan);
+    free.restDue = false;
+    Facts ff = Party(0);
+    ff.seen = false;
+    ff.approachKnown = true;
+    ff.pointLiquid = [](float, float, float) { return false; };
+    ff.pointFloorZ = [](float, float, float) { return -1.5f; };
+    dragBack(free, ff);
+    CHECK(free.strandDue && free.strandApproach);
+    StandPackReach outside = inside;
+    outside.x = 1000.0f + limit + 0.5f;
+    ff.rescueRead = true;
+    ff.rescueReadX = 1000.0f;
+    ff.rescueReadY = 0.0f;
+    ff.rescueReadZ = 0.0f;
+    ff.rescueReach = {outside};
+    std::string sent;
+    StrandedTeleportTick(free, ff, 0, sent);
+    CHECK(sent.find("rescue from ") == 0 && sent.compare(sent.size() - 5, 5, " skip") == 0);
+}
+
+// A late failure of an approach skip's stay that comes after the skip settled (no send in flight) concerns a teleport that is
+// over: it changes nothing of the current step, and the count stays.
+static void TestApproachSkipLateFailureAfterSettleIsIgnored()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    f.leadX = 1000.0f;
+    StrandedTeleportTick(r, f, kStrandSettleMs, order);
+    NextStep(r, "skipped to its point");
+    CHECK(r.step == 1 && r.approachSkips == 1 && !r.strandOn);
+    // The stay of the settled skip fails late, while the run is on its next step.
+    OrderRefused(r, order, "failed: the bot's engine could not carry the order out (fail:expired)");
+    CHECK(r.step == 1 && r.approachSkips == 1 && r.state == State::Running && !r.strandDue && !r.rescueScanWanted);
+}
+
 // A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
 // glue's rescue read: a living, not evading hostile within its aggro reach of the point). The same read clear sends it.
 static void TestApproachSkipHeldByLiveHostilesPauses()
@@ -40548,6 +40648,8 @@ int main()
     TestApproachSkipLateFailureKeepsItsCount();
     TestApproachSkipIgnoresTheRawWaypointLiquid();
     TestApproachSkipQueueFullGivesItBack();
+    TestApproachSkipHostileReachIsJudgedAtTheLanding();
+    TestApproachSkipLateFailureAfterSettleIsIgnored();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();
