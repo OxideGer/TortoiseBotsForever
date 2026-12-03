@@ -818,16 +818,19 @@ public:
     };
 
     // What the farm leg could use for the item right now: a takeable mail
-    // delivery, a node in sight or a fishing spot. `gathers` names the wild
-    // source proper, so a maker that only gathers rates as a gatherer.
-    static FarmAbility FarmAbilityFor(Player* bot, uint32_t itemId)
+    // delivery, a node in sight or a fishing spot, plus a farm zone. The bot's
+    // own order asks its running trip (HasFarmPlan also checks the bot can be
+    // moved); the sub-order scan probes an idle candidate, which has no trip
+    // yet, so it asks the source planner instead.
+    static FarmAbility FarmAbilityFor(Player* bot, uint32_t itemId, bool idleCandidate = false)
     {
         FarmAbility out;
         if (!bot || !itemId)
             return out;
         out.gathers = tbhost::prof::HasGatherableNodeInSight(bot, 150.0f, itemId) ||
             tbhost::fishing::CanFishOrder(bot, itemId) ||
-            tbhost::guild_order_farm::HasFarmPlan(bot, itemId);
+            (idleCandidate ? tbhost::guild_order_farm::CanFarmItem(bot, itemId)
+                           : tbhost::guild_order_farm::HasFarmPlan(bot, itemId));
         // Mail counts only once it can be taken and a mailbox can be reached;
         // otherwise the order would wait on a fetch it cannot make instead of
         // ending its verdict.
@@ -2477,7 +2480,7 @@ bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& 
     if (canMake && !bot->HasSkill(SKILL_SKINNING) && !bot->HasSkill(SKILL_HERBALISM) &&
         !bot->HasSkill(SKILL_MINING) && !bot->HasSkill(SKILL_FISHING))
         return true;
-    HostGatherCraftProvider::FarmAbility const farm = HostGatherCraftProvider::FarmAbilityFor(bot, itemId);
+    HostGatherCraftProvider::FarmAbility const farm = HostGatherCraftProvider::FarmAbilityFor(bot, itemId, true);
     canFarm = farm.canFarm;
     gathers = farm.gathers;
     return canMake || canFarm;

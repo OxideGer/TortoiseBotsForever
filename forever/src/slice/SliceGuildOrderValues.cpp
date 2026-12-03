@@ -12,6 +12,7 @@
 
 using namespace ai;
 using TortoiseBots::GuildOrders::OrderState;
+using TortoiseBots::GuildOrders::OrderType;
 
 namespace
 {
@@ -42,5 +43,16 @@ bool GuildOrderKeepsBotActive(Player* bot)
         return false;
     auto const row = tbhost::guild_orders::FindOrder(bot->GetGUID().GetCounter());
     return row && !row->cancelled && !TortoiseBots::GuildOrders::IsFinished(row->state);
+}
+
+// The order tick only runs out of combat; a craft order in a camp of mobs
+// starved for its whole life when the bot kept pulling. A waiting craft row
+// keeps the grind pick off new fights, so the mail/cast/travel steps run.
+bool GuildOrderCraftWaiting(Player* bot)
+{
+    if (!bot || !bot->IsAlive())
+        return false;
+    auto const row = tbhost::guild_orders::FindOrder(bot->GetGUID().GetCounter());
+    return row && !row->cancelled && row->state == OrderState::Working && row->type == OrderType::Craft;
 }
 } // namespace ai

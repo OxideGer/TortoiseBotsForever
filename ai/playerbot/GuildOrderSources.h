@@ -80,6 +80,12 @@ bool GuildOrderDropMobFor(Player* bot, uint32_t creatureEntry);
 // throttle never puts such a bot to sleep, or the player's order stands still.
 bool GuildOrderKeepsBotActive(Player* bot);
 
+// True while the bot's Working order is a craft: its next step (take a
+// reagent mail, walk to a reagent, cast the recipe) only runs out of combat,
+// so the grind pick starts no optional fight and the step gets the gap
+// between fights. An attacker is still answered.
+bool GuildOrderCraftWaiting(Player* bot);
+
 // A gather node or skinning corpse stayed unqueued because the bags are full
 // while the bot already carries some of its Working order's item: the order
 // hands in what it has instead of waiting for the amount. World thread only.

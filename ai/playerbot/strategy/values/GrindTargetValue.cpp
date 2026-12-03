@@ -133,7 +133,7 @@ Unit* GrindTargetValue::Calculate()
     // no travel destination, so without this it idles until a mob wanders
     // into the 60 yd scan. A low-level masterless bot then walks to the
     // nearest in-cap XP mob instead of gossip-touring the camp.
-    if (!target)
+    if (!target && !ai::GuildOrderCraftWaiting(bot))
         target = FindIdleFallbackTarget();
 
     return target;
@@ -233,6 +233,12 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         logGrind(unit, "(hostile) selected.");
         return unit;
     }
+
+    // Self-defence above answers anything already fighting the bot. A craft
+    // order's next step (a reagent mail, the walk to it, the cast) only runs
+    // out of combat, so the bot opens no new fight while it waits.
+    if (ai::GuildOrderCraftWaiting(bot))
+        return nullptr;
 
     std::list<ObjectGuid> targets = *context->GetValue<std::list<ObjectGuid> >("possible targets");
 

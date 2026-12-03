@@ -29,6 +29,12 @@ namespace guild_order_farm
 // with a remote plan waits for the trip instead of ending no-source.
 bool HasFarmPlan(Player* bot, uint32_t itemId);
 
+// True when the source planner has a zone this bot can work the item in at
+// its own level, skills and team, whether or not it holds an order now. The
+// sub-order scan asks this of an idle candidate: HasFarmPlan also needs the
+// bot to be running the trip already, which an idle candidate never is.
+bool CanFarmItem(Player* bot, uint32_t itemId);
+
 // One tick of the leg: pick the zone (or the next spawn point of it), write
 // it on the order row and point the engine's travel target at it. Returns
 // false with a reason when there is nowhere to walk (or no plan at all).
