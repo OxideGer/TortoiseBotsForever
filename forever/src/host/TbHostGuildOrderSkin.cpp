@@ -15,6 +15,7 @@
 #include "runtime/GuildOrderSourcesPolicy.h"
 
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -29,11 +30,15 @@ namespace guild_order_skin
 namespace
 {
 
-struct SkinSource
+struct LootRow
 {
-    std::uint32_t entry = 0;
-    std::uint32_t reqSkill = 0;
+    std::uint32_t itemId = 0;
+    float chance = 0.0f;
+    std::uint8_t group = 0;
+    bool reference = false;
 };
+
+using LootRows = std::unordered_map<std::uint32_t, std::vector<LootRow>>;
 
 struct SkinSourceState
 {
@@ -50,26 +55,68 @@ SkinSourceState& SourceState()
     return state;
 }
 
-// The items one reference template can yield, one level deep: the world resolves a single
-// indirection, and a nested reference is not promised by a farm plan either.
-void CollectReferenceItems(std::uint32_t lootId, std::uint32_t referenceId,
-    std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>>& itemsByLootId)
+void LoadLootRows(char const* tableName, LootRows& out)
 {
-    if (!referenceId)
+    std::string const sql = std::string("SELECT `Entry`, `ItemType`, `Item`, `Chance`, `QuestRequired`, `GroupId` FROM `") +
+        tableName + "`";
+    bool schemaMissing = false;
+    QueryResult result = TbSqlNames::Query(sql.c_str(), &schemaMissing);
+    if (schemaMissing || !result)
         return;
-    std::string const sql = "SELECT `ItemType`, `Item`, `QuestRequired` FROM `reference_loot_template` WHERE `Entry` = " +
-        std::to_string(referenceId);
-    if (QueryResult result = TbSqlNames::Query(sql.c_str()))
+
+    do
     {
-        do
+        Field* fields = result->Fetch();
+        std::uint32_t const lootId = fields[0].GetUInt32();
+        std::uint32_t const itemType = fields[1].GetUInt32();
+        std::uint32_t const itemId = fields[2].GetUInt32();
+        if (!lootId || !itemId || fields[4].GetBool() || itemType > 1)
+            continue;
+        LootRow row;
+        row.itemId = itemId;
+        row.chance = fields[3].GetFloat();
+        row.group = fields[5].GetUInt8();
+        row.reference = itemType == 1;
+        out[lootId].push_back(row);
+    } while (result->NextRow());
+}
+
+// Every item of one loot id with its chance percent, references followed one level deep (the
+// world resolves a single indirection). Rows in a group share the group's budget; an explicit
+// chance is its own, a zero chance is the even split of the group.
+void CollectChances(LootRows const& rows, LootRows const& references, std::uint32_t lootId,
+    float multiplier, int depth, std::unordered_map<std::uint32_t, float>& out)
+{
+    if (!lootId || depth <= 0 || multiplier <= 0.0f)
+        return;
+    auto const found = rows.find(lootId);
+    if (found == rows.end())
+        return;
+
+    std::unordered_map<std::uint8_t, std::uint32_t> groupSizes;
+    for (LootRow const& row : found->second)
+        if (row.group)
+            ++groupSizes[row.group];
+
+    for (LootRow const& row : found->second)
+    {
+        float gate = row.chance;
+        if (gate <= 0.0f && row.group)
         {
-            Field* fields = result->Fetch();
-            if (fields[0].GetUInt32() != 0)
-                continue;
-            std::uint32_t const itemId = fields[1].GetUInt32();
-            if (itemId && !fields[2].GetBool())
-                itemsByLootId[lootId].insert(itemId);
-        } while (result->NextRow());
+            std::uint32_t const size = groupSizes[row.group];
+            gate = size ? 100.0f / float(size) : 0.0f;
+        }
+        if (gate <= 0.0f)
+            continue;
+        float const chance = (gate >= 100.0f ? 100.0f : gate) * multiplier;
+        if (row.reference)
+        {
+            CollectChances(references, references, row.itemId, chance / 100.0f, depth - 1, out);
+            continue;
+        }
+        auto const known = out.find(row.itemId);
+        if (known == out.end() || chance > known->second)
+            out[row.itemId] = chance;
     }
 }
 
@@ -77,29 +124,17 @@ void CollectReferenceItems(std::uint32_t lootId, std::uint32_t referenceId,
 
 void LoadSkinSources()
 {
-    std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>> itemsByLootId;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> references; // (skin loot id, reference id)
-    if (QueryResult result = TbSqlNames::Query("SELECT `Entry`, `ItemType`, `Item`, `QuestRequired` FROM `skinning_loot_template`"))
     {
-        do
-        {
-            Field* fields = result->Fetch();
-            std::uint32_t const lootId = fields[0].GetUInt32();
-            std::uint32_t const type = fields[1].GetUInt32();
-            std::uint32_t const itemId = fields[2].GetUInt32();
-            if (!lootId || !itemId)
-                continue;
-            if (type == 0)
-            {
-                if (!fields[3].GetBool())
-                    itemsByLootId[lootId].insert(itemId);
-            }
-            else if (type == 1)
-                references.emplace_back(lootId, itemId);
-        } while (result->NextRow());
+        SkinSourceState& state = SourceState();
+        std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.loaded)
+            return;
     }
-    for (std::pair<std::uint32_t, std::uint32_t> const& reference : references)
-        CollectReferenceItems(reference.first, reference.second, itemsByLootId);
+
+    LootRows skinLoot;
+    LootRows references;
+    LoadLootRows("skinning_loot_template", skinLoot);
+    LoadLootRows("reference_loot_template", references);
 
     std::unordered_map<std::uint32_t, std::vector<SkinSource>> byItem;
     std::unordered_set<std::uint32_t> entries;
@@ -110,8 +145,9 @@ void LoadSkinSources()
             Field* fields = result->Fetch();
             std::uint32_t const entry = fields[0].GetUInt32();
             std::uint32_t const lootId = fields[1].GetUInt32();
-            auto const items = itemsByLootId.find(lootId);
-            if (items == itemsByLootId.end() || items->second.empty())
+            std::unordered_map<std::uint32_t, float> chances;
+            CollectChances(skinLoot, references, lootId, 1.0f, 3, chances);
+            if (chances.empty())
                 continue;
 
             CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(entry);
@@ -125,8 +161,8 @@ void LoadSkinSources()
             if (!level || !level->second)
                 continue;
             std::uint32_t const reqSkill = TortoiseBots::GuildOrders::SkinningSkillForMobLevel(level->second);
-            for (std::uint32_t itemId : items->second)
-                byItem[itemId].push_back(SkinSource{ entry, reqSkill });
+            for (auto const& [itemId, chance] : chances)
+                byItem[itemId].push_back(SkinSource{ entry, reqSkill, level->second, chance });
             entries.insert(entry);
         } while (result->NextRow());
     }
@@ -137,6 +173,13 @@ void LoadSkinSources()
     state.loaded = true;
     TC_LOG_INFO("tortoisebots", "[W7] skin sources: {} items, {} creature entries",
         std::uint32_t(state.byItem.size()), std::uint32_t(entries.size()));
+}
+
+std::unordered_map<std::uint32_t, std::vector<SkinSource>> SkinSourcesSnapshot()
+{
+    SkinSourceState& state = SourceState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    return state.byItem;
 }
 
 bool SkinMobFor(Player* bot, std::uint32_t creatureEntry)

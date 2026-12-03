@@ -5,6 +5,7 @@
 #include "host/TbH3.h"
 #include "host/TbHostAuction.h"
 #include "host/TbHostGuild.h"
+#include "host/TbHostGuildOrderSkin.h"
 #include "host/TbHostGuildOrders.h"
 #include "host/TbHostProfession.h"
 #include "host/TbHostTown.h"
@@ -31,6 +32,7 @@
 #include "runtime/GuildOrderSearchPolicy.h"
 #include "runtime/GuildOrderStepHistoryPolicy.h"
 #include "runtime/GuildOrderWhoSearchPolicy.h"
+#include "runtime/policy/provision/GatherToolPolicy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -123,6 +125,14 @@ FarmSkill BotFarmSkill(Player* bot, uint32_t skillId)
     return skill;
 }
 
+FarmSkill BotSkinSkill(Player* bot)
+{
+    FarmSkill skill = BotFarmSkill(bot, TortoiseBots::prof::SkillSkinning);
+    skill.hasTool = bot && TortoiseBots::HasAnyTool(
+        [bot](uint32_t id) { return bot->HasItemCount(id, 1); }, TortoiseBots::kSkinningKnifeIds);
+    return skill;
+}
+
 // ---- lazy item index: what a guild order can be given for ----
 
 struct RecipeFact
@@ -141,9 +151,10 @@ struct ItemRow
     uint32_t itemClass = 0;
     bool material = false;
     bool craftable = false;
-    uint8_t sources = 0; // SourceHerb | SourceOre
+    uint8_t sources = 0; // SourceHerb | SourceOre | SourceSkin
     uint16_t herbReq = 0;
     uint16_t oreReq = 0;
+    uint16_t skinReq = 0;
     OrderItemCategory category = OrderItemCategory::Other;
 };
 
@@ -151,6 +162,7 @@ struct GatherReq
 {
     uint16_t herbReq = 0;
     uint16_t oreReq = 0;
+    uint16_t skinReq = 0;
 };
 
 struct ItemIndex
@@ -226,8 +238,6 @@ std::unordered_map<uint32_t, GatherReq> BuildGatherIndex()
     LootMap refs;
     LoadLootTable("gameobject_loot_template", loot);
     LoadLootTable("reference_loot_template", refs);
-    if (loot.empty())
-        return gathers;
 
     for (auto const& [entry, tpl] : sObjectMgr->GetGameObjectTemplates())
     {
@@ -264,6 +274,19 @@ std::unordered_map<uint32_t, GatherReq> BuildGatherIndex()
             if (slot == 0 || reqSkill < slot)
                 slot = reqSkill;
         }
+    }
+
+    // A leather item is skinned from a creature: the smallest Skinning value
+    // among its creatures is the source's requirement, like a node's lock.
+    tbhost::guild_order_skin::LoadSkinSources();
+    for (auto const& [itemId, sources] : tbhost::guild_order_skin::SkinSourcesSnapshot())
+    {
+        uint32_t req = 0;
+        for (tbhost::guild_order_skin::SkinSource const& source : sources)
+            if (source.reqSkill && (!req || source.reqSkill < req))
+                req = source.reqSkill;
+        if (req)
+            gathers[itemId].skinReq = uint16_t(std::min<uint32_t>(req, 0xFFFF));
     }
     return gathers;
 }
@@ -350,8 +373,11 @@ ItemIndex BuildIndex()
                 row.sources |= SourceHerb;
             if (gather->second.oreReq)
                 row.sources |= SourceOre;
+            if (gather->second.skinReq)
+                row.sources |= SourceSkin;
             row.herbReq = gather->second.herbReq;
             row.oreReq = gather->second.oreReq;
+            row.skinReq = gather->second.skinReq;
         }
         if (!row.sources && !row.craftable && !row.material)
             continue;
@@ -415,13 +441,18 @@ BotVerdict VerdictFor(Player* bot, OrderType type, ItemRow const& row)
             }
             FarmSkill const herb = BotFarmSkill(bot, TortoiseBots::prof::SkillHerbalism);
             FarmSkill const mining = BotFarmSkill(bot, TortoiseBots::prof::SkillMining);
+            FarmSkill const skinning = BotSkinSkill(bot);
             out.reason = FarmVerdict((row.sources & SourceHerb) != 0, row.herbReq,
-                (row.sources & SourceOre) != 0, row.oreReq, herb, mining);
+                (row.sources & SourceOre) != 0, row.oreReq,
+                (row.sources & SourceSkin) != 0, row.skinReq, herb, mining, skinning);
             if (out.reason == OrderReason::None)
             {
                 bool const herbServes = (row.sources & SourceHerb) && herb.has && herb.value >= row.herbReq;
-                out.skillId = herbServes ? TortoiseBots::prof::SkillHerbalism : TortoiseBots::prof::SkillMining;
-                out.skillValue = herbServes ? herb.value : mining.value;
+                bool const oreServes = !herbServes && (row.sources & SourceOre) && mining.has &&
+                    mining.value >= row.oreReq;
+                out.skillId = herbServes ? TortoiseBots::prof::SkillHerbalism
+                    : (oreServes ? TortoiseBots::prof::SkillMining : TortoiseBots::prof::SkillSkinning);
+                out.skillValue = herbServes ? herb.value : (oreServes ? mining.value : skinning.value);
             }
             return out;
         }
@@ -840,14 +871,18 @@ bool HandleWho(ChatHandler* handler, Words const& words, Player* sender)
             {
                 FarmSkill const herb = BotFarmSkill(view.bot, TortoiseBots::prof::SkillHerbalism);
                 FarmSkill const mining = BotFarmSkill(view.bot, TortoiseBots::prof::SkillMining);
+                FarmSkill const skinning = BotSkinSkill(view.bot);
                 bool const serves = FarmVerdict((row.sources & SourceHerb) != 0, row.herbReq,
-                    (row.sources & SourceOre) != 0, row.oreReq, herb, mining) == OrderReason::None;
+                    (row.sources & SourceOre) != 0, row.oreReq,
+                    (row.sources & SourceSkin) != 0, row.skinReq, herb, mining, skinning) == OrderReason::None;
                 if (!serves)
                     continue;
                 bool const byHerb = (row.sources & SourceHerb) && herb.has && herb.value >= row.herbReq;
+                bool const byOre = !byHerb && (row.sources & SourceOre) && mining.has &&
+                    mining.value >= row.oreReq;
                 WhoBot who;
                 who.name = view.name;
-                who.skill = byHerb ? herb.value : mining.value;
+                who.skill = byHerb ? herb.value : (byOre ? mining.value : skinning.value);
                 who.busy = view.busy;
                 hit.bots.push_back(std::move(who));
                 continue;

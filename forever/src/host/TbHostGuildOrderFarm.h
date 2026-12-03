@@ -1,10 +1,12 @@
 #pragma once
 
-// The farm leg's planned zone: a herb or ore order whose node does not grow
-// next to the bot walks to the nearest planned zone on its own continent,
-// works the spawns there, and moves on when the zone runs dry, is outgrown or
-// a farm rule sends it on. The node itself is still gathered by the 150-yard
-// search (tbhost::prof::StartGatherNearest); this leg only decides where to
+// The farm leg's planned zone: a herb, ore or skinning order whose source
+// does not grow next to the bot walks to the nearest planned zone on its own
+// continent, works the spawns there, and moves on when the zone runs dry, is
+// outgrown or a farm rule sends it on. The node itself is still gathered by
+// the 150-yard search (tbhost::prof::StartGatherNearest); a skin zone is
+// hunted with the bot's own grind, and the corpse-loot gate lets the kill's
+// grey loot be taken so the skin can follow. This leg only decides where to
 // stand and keeps the engine's travel target on the zone.
 //
 // World thread only: the order tick calls it (StepTravel) and the order
@@ -22,7 +24,7 @@ namespace guild_order_farm
 {
 
 // True when the item has a farm zone the order can walk to: at least one
-// usable node zone on the bot's continent. Used by CanFarm so a farm order
+// usable source zone on the bot's continent. Used by CanFarm so a farm order
 // with a remote plan waits for the trip instead of ending no-source.
 bool HasFarmPlan(Player* bot, uint32_t itemId);
 

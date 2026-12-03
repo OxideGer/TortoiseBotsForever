@@ -87,7 +87,6 @@ STAND_INS = (
     "bool AuctionReentryAllowed(uint32_t, uint32_t) { NotePool(); return true; }",
     "uint32 OrderMailboxItems(Player*, uint32) { NotePool(); return 0; }",
     "std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t) { NotePool(); return {}; }",
-    "bool GuildOrderPreyHostileToBot(Player*, int32_t) { NotePool(); return false; }",
     "bool IsFishingSpotGuarded(Player*, WorldPosition const&, float) { NoteMisc(); return true; }",
     "Unit* GuildOrderAuctioneerNear(PlayerbotAI*, Player*) { NotePool(); return nullptr; }",
     "bool BuyPetitionAction::canBuyPetition(Player*) { NoteMisc(); return false; }",
