@@ -26,9 +26,10 @@ namespace ai
     };
 
     // The hearth, repop and homebind fallbacks all move a bot to a graveyard, spawn or inn on a
-    // continent map: they are world repairs. A bot standing in a dungeon or raid is kept there by
-    // its party - a run revives and regroups it, and the instance entrance is its way back - so the
-    // rescue chain never relocates it; the abandoned-instance sweep takes a bot nobody keeps.
+    // continent map: they are world repairs. A LIVING bot standing in a dungeon or raid is kept
+    // there by its party - a run revives and regroups it, and the instance entrance is its way back -
+    // so the rescue chain never relocates it; the abandoned-instance sweep takes a bot nobody keeps.
+    // A dead bot keeps its repop: it is the recovery of an instance whose entrance is unknown.
     inline bool StuckRescueMayRelocate(bool onInstanceMap)
     {
         return !onInstanceMap;
