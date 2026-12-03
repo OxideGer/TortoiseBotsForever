@@ -36000,6 +36000,27 @@ static void TestAutoCcStopsAtTheThreshold()
     CHECK(CcMarksInFlight(r, f) == 0);
 }
 
+// The shipped default threshold (Facts::autoCcAbove = 2): a pack of 3 or more is marked, a pack of 2 is pulled plainly.
+static void TestAutoCcDefaultThresholdMarksAPackOfThree()
+{
+    DungeonPlan plan = CcPlan({});
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.autoCc = true;   // autoCcAbove left at its default
+    f.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+    for (std::uint64_t guid = 1; guid <= 3; ++guid)
+        f.units.push_back(AutoHumanoid(guid, 9.0f + static_cast<float>(guid)));
+    CHECK(Tick(r, f) == "cc moon 3 Magey polymorph");
+
+    DungeonPlan two = CcPlan({});
+    Run p = Start(&two);
+    Facts g = Party(0);
+    g.autoCc = true;
+    g.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+    g.units = {AutoHumanoid(1, 10), AutoHumanoid(2, 12)};
+    CHECK(Tick(p, g) == "pullback 1");
+}
+
 static void TestAutoCcCastersFirstThenPlanRank()
 {
     // The plan's rank outranks the caster rule; between listed units the rank decides.
@@ -38959,6 +38980,7 @@ int main()
     TestAutoCcSkipsBossTacticKillFirstAndLinkedDeathUnits();
     TestAutoCcMarksUnlistedUnits();
     TestAutoCcStopsAtTheThreshold();
+    TestAutoCcDefaultThresholdMarksAPackOfThree();
     TestAutoCcCastersFirstThenPlanRank();
     TestAutoCcPicksTheFamilyThatFits();
     TestAutoCcBanishesADottedDemon();
