@@ -82,8 +82,10 @@ def check(equip_src):
     staged = fn.find("bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE)", special)
     preflight = fn.find("mainhandFits(fresh)", special)
     move = fn.find("KeepReplacedItem(bot, bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))", special)
-    if not (special < staged < preflight < move):
-        raise AssertionError(".tb equip moves the off hand before the created piece is staged and preflighted")
+    off_gate = fn.find("bot->CanUnequipItem(offhandPos, false)", special)
+    main_gate = fn.find("bot->CanUnequipItem(mainhandPos, true)", special)
+    if not (special < off_gate < staged and special < main_gate < staged < preflight < move):
+        raise AssertionError(".tb equip creates, moves or checks out of order on the staged created-instance path")
     # Both paths go through it: the created instance and the bag copy (the regression: the bag copy used to call CanEquipItem directly).
     outside = fn.replace(lam, "")
     for direct in (NEW_CHECK, ITEM_CHECK, DIRECT_BAG_CHECK):

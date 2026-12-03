@@ -603,9 +603,18 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         bool const mainhandTaken = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND) != nullptr;
         if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON && offhandWorn && mainhandTaken)
         {
-            // The off hand has no room and the main hand is taken: stage the new piece in the backpack first, so a full backpack refuses
-            // before the off hand leaves the body; then preflight the piece the swap displaces, and only then move the off hand. The final
-            // check below wears the staged piece through the core's own swap.
+            // The off hand has no room and the main hand is taken: the core's gates are checked first (nothing is created for a swap the
+            // pair refuses), then the new piece is staged in the backpack, so a full backpack refuses before the off hand leaves the body.
+            // Last the displaced piece is preflighted, and only then does the off hand move. The final check below wears the staged piece
+            // through the core's own swap.
+            InventoryResult gate = !bot->IsAlive() ? EQUIP_ERR_PLAYER_DEAD : bot->CanUnequipItem(offhandPos, false);
+            if (gate == EQUIP_ERR_OK && bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+                gate = bot->CanUnequipItem(mainhandPos, true);
+            if (gate != EQUIP_ERR_OK)
+            {
+                say("refused", ResultName(gate), -1, int(gate));
+                return true;
+            }
             if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
             {
                 say("refused", "bags-full");
@@ -617,8 +626,7 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 say("refused", "item-not-in-bags", -1, -1, "item left in bags");
                 return true;
             }
-            InventoryResult const offGate = !bot->IsAlive() ? EQUIP_ERR_PLAYER_DEAD : bot->CanUnequipItem(offhandPos, false);
-            InventoryResult const fits = offGate != EQUIP_ERR_OK ? offGate : mainhandFits(fresh);
+            InventoryResult const fits = mainhandFits(fresh);
             if (fits != EQUIP_ERR_OK)
             {
                 say("refused", ResultName(fits), -1, int(fits), "item left in bags");
