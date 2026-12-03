@@ -43,6 +43,11 @@ uint32_t NodeOfFlightMaster(Player const* bot, Creature const* npc);
 // Learns the flight master's node via typed TaxiQueryAvailableNodes into the core handler.
 bool Learn(Player* bot, Creature* npc, uint32_t* outNodeId = nullptr);
 
+// Writes every classic-continent node that carries a mount for the bot's team into its taxi mask,
+// so the travel layer never has to visit each flight master first. Gated on
+// TortoiseBots.World.AllFlightPaths (default on). Idempotent: returns how many nodes it newly set.
+uint32_t LearnAllTeamNodes(Player* bot);
+
 // Returns all taxi node ids currently known by the bot.
 std::vector<uint32_t> KnownNodes(Player const* bot);
 

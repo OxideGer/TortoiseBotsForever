@@ -1,5 +1,6 @@
 #include "host/TbHostTaxi.h"
 
+#include "Config.h"
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "DB2Structure.h"
@@ -12,6 +13,7 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include "playerbot/policy/travel/TaxiChoicePolicy.h"
+#include "ai/playerbot/policy/travel/AllFlightNodesPolicy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -130,6 +132,30 @@ bool Learn(Player* bot, Creature* npc, uint32_t* outNodeId)
         bot->GetName(), interactNpc->GetEntry(), nodeId, knownBefore ? 1 : 0, knownAfter ? 1 : 0,
         KnownNodeCount(bot), bot->GetMapId());
     return knownAfter;
+}
+
+uint32_t LearnAllTeamNodes(Player* bot)
+{
+    if (!bot || !sConfigMgr->GetBoolDefault("TortoiseBots.World.AllFlightPaths", true))
+        return 0;
+
+    bool const alliance = bot->GetTeam() == ALLIANCE;
+    uint32_t learned = 0;
+    for (TaxiNodesEntry const* node : sTaxiNodesStore)
+    {
+        if (!node)
+            continue;
+        if (!ai::TeamMayUseNode(node->ID, node->ContinentID, node->MountCreatureID[1] != 0,
+                node->MountCreatureID[0] != 0, alliance))
+            continue;
+        if (bot->m_taxi.SetTaximaskNode(node->ID))
+            ++learned;
+    }
+
+    if (learned)
+        TC_LOG_INFO("tortoisebots", "[W5] taxi-all-nodes bot={} team={} learned={} total_known={}",
+            bot->GetName(), alliance ? "alliance" : "horde", learned, KnownNodeCount(bot));
+    return learned;
 }
 
 std::vector<uint32_t> KnownNodes(Player const* bot)
