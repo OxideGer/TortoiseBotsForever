@@ -14,21 +14,17 @@
 #include "host/cmd/TbGearupPure.h"
 #include "host/cmd/TbReplacePure.h"
 #include "host/gear/TbGearGen.h"
-#include "playerbot/policy/world/PoolRegistryPolicy.h"
 #include "TbBotMgr.h"
 #include "runtime/ClaimLifecycle.h"
 #include "runtime/HireLifecycle.h"
 
-#include "AccountMgr.h"
 #include "Chat.h"
-#include "Config.h"
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "QuestDef.h"
-#include "WorldSession.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,6 +33,13 @@
 #include <vector>
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+// The account rule (`.tb create`, PoolRegistryPolicy.h) and the config it reads: only the slice-1 code below uses them, and the option-OFF
+// build has no playerbot include path, so they are included here and not above.
+#include "AccountMgr.h"
+#include "Config.h"
+#include "WorldSession.h"
+#include "playerbot/policy/world/PoolRegistryPolicy.h"
+
 namespace TortoiseBots
 {
 namespace h3
