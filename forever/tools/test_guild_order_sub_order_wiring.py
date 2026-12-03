@@ -179,8 +179,11 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         # from a running trip (which an idle candidate cannot have).
         store = store_text()
         ability = between(store, "static FarmAbility FarmAbilityFor(", "void ClearPending(")
-        self.assertIn("guild_order_farm::CanFarmItem(bot, itemId)", ability)
-        self.assertNotIn("HasFarmPlan(bot, itemId)", ability)
+        # The idle candidate asks the planner; the bot's own order keeps the
+        # running-trip check (a bot told to stay must still refuse).
+        self.assertIn("idleCandidate ? tbhost::guild_order_farm::CanFarmItem(bot, itemId)", ability)
+        self.assertIn(": tbhost::guild_order_farm::HasFarmPlan(bot, itemId)", ability)
+        self.assertIn("FarmAbilityFor(bot, itemId, true)", store)
         farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
         probe = between(farm, "bool CanFarmItem(Player* bot, uint32_t itemId)",
                         "bool HasFarmPlan(Player* bot, uint32_t itemId)")
