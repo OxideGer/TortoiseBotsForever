@@ -6,7 +6,7 @@
 -- Idempotent: one transaction per plan deletes the plan's own rows child first, then inserts them;
 -- the boss table is shared by every plan on the map, so the export never deletes from it.
 
--- stratholme_undead: map 329, 6 legs, 208 steps, 83 pull groups, 299 unit rows
+-- stratholme_undead: map 329, 6 legs, 209 steps, 84 pull groups, 299 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'stratholme_undead';
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'stratholme_undead';
@@ -220,8 +220,9 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('stratholme_undead', 4, 28, 'move', 0, 4032.000, -3413.333, 115.974, 0, 0, 0, 0, 0, '', 'approach path'),
 ('stratholme_undead', 4, 29, 'pull', 0, 3990.780, -3381.930, 118.720, 18.000, 0, 0, 0, 0, '10416', 'pull group 12'),
 ('stratholme_undead', 4, 30, 'boss', 10439, 4033.009, -3404.329, 115.355, 0, 0, 0, 262144, 180, '', 'Ramstein the Gorger'),
-('stratholme_undead', 4, 31, 'hold', 175796, 4033.340, -3419.750, 116.350, 100, 0, 1, 16, 180, '11030,10394', 'Fight waves until the delayed Black Guard release opens the inner door'),
-('stratholme_undead', 4, 32, 'hold', 0, 4033.340, -3419.750, 116.350, 120, 0, 0, 0, 180, '11030,10394', 'Clear the released waves before entering the Baron room'),
+('stratholme_undead', 4, 31, 'hold', 175796, 4032.690, -3364.540, 115.054, 40, 0, 1, 16, 180, '', 'Wait for the delayed Black Guard release to open the inner door'),
+('stratholme_undead', 4, 32, 'pull', 0, 3995.310, -3425.230, 120.990, 90, 0, 0, 0, 0, '11030,10394', 'Pull surviving released waves'),
+('stratholme_undead', 4, 33, 'wait_clear', 0, 3995.310, -3425.230, 120.990, 90, 0, 0, 0, 180, '', 'Require the released wave area clear, including on resume'),
 ('stratholme_undead', 5, 0, 'move', 0, 4033.533, -3398.667, 116.226, 0, 0, 0, 0, 0, '', 'path'),
 ('stratholme_undead', 5, 1, 'move', 0, 4032.467, -3392, 119.774, 0, 0, 0, 0, 0, '', 'path'),
 ('stratholme_undead', 5, 2, 'move', 0, 4031.666, -3382.667, 119.774, 0, 0, 0, 0, 0, '', 'path'),

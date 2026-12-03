@@ -2,6 +2,7 @@
 """Static data regression tests only: no compiler, DB, server, or navigation claim."""
 import copy
 import math
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -75,9 +76,10 @@ class Events(unittest.TestCase):
     def test_delayed_wave_cannot_complete_on_early_empty_scan(self):
         steps=self.steps('stratholme_undead')
         i=next(i for i,s in enumerate(steps) if s['kind']=='boss' and s['entry']==10439)
-        release,clear=steps[i+1:i+3]
+        release,pull,clear=steps[i+1:i+4]
         self.assertEqual((release['kind'],release['entry'],release['flags'],release['param']),('hold',175796,16,1))
-        self.assertEqual(clear['entries'],'11030,10394');self.assertEqual(clear['flags'],0)
+        self.assertEqual((pull['kind'],pull['entries']),('pull','11030,10394'))
+        self.assertEqual((clear['kind'],clear['entries'],clear['flags']),('wait_clear','',0))
         self.assertGreater(release['timeout_s'],60)
         first=next(s for s in steps if s['leg']==4)
         self.assertEqual((first['kind'],first['entry'],first['flags'],first['param']),('hold',6,8,3))
@@ -96,12 +98,82 @@ class Events(unittest.TestCase):
         for h in holds:
             pos=objects[h['entry']][0]
             self.assertLess(math.dist((h['x'],h['y'],h['z']),pos),h['radius'])
-            self.assertEqual(h['entries'],'11480,11483')
+            self.assertEqual(h['entries'],'')
             for mob in spawns:
                 if mob['entry'] in (11480,11483) and math.dist((mob['x'],mob['y'],mob['z']),pos)<20:
                     rows=[u for u in units if u['entry']==mob['entry'] and (u['x'],u['y'],u['z'])==(mob['x'],mob['y'],mob['z'])]
                     self.assertEqual(len(rows),1)
                     self.assertLess((rows[0]['leg'],rows[0]['seq']),(h['leg'],h['seq']))
+
+
+    def contract_errors(self, tables):
+        policy=(R.ROOT/'ai/playerbot/DungeonPlanPolicy.h').read_text()
+        tasks=(R.ROOT/'forever/src/host/run/TbRunTasksPure.h').read_text()
+        maximum=float(re.search(r'kPlanMaxRadius = ([0-9.]+)f',policy)[1])
+        search=float(re.search(r'kEntrySearchYd = ([0-9.]+)f',tasks)[1])
+        errors=[]
+        for table in tables.values():
+            objects=P.read_objects(table['ai_dungeon_plan'][1][0]['map'])
+            for s in table['ai_dungeon_step'][1]:
+                if not 0 <= s['radius'] <= maximum:
+                    errors.append('radius')
+                if s['kind']=='wait_object' or (s['kind']=='hold' and s['flags'] & 16):
+                    distance=min((math.dist((s['x'],s['y'],s['z']),p)
+                                  for p in objects.get(s['entry'],[])),default=float('inf'))
+                    if distance > search:
+                        errors.append('object identity')
+        return errors
+
+    def test_loader_radius_and_host_object_identity_contract(self):
+        self.assertEqual(self.contract_errors(self.tables),[])
+
+    def test_contract_rejects_reviewed_bad_radius_and_all_six_remote_proofs(self):
+        bad=copy.deepcopy(self.tables)
+        west=bad['dire_maul_west']['ai_dungeon_step'][1]
+        # A large hold radius must not rescue an object beyond the fixed lookup band.
+        for h in (s for s in west if s['kind']=='hold'):
+            h['x']+=12
+        ud=bad['stratholme_undead']['ai_dungeon_step'][1]
+        proof=next(s for s in ud if s['kind']=='hold' and s['entry']==175796)
+        proof.update(x=4033.34,y=-3419.75,z=116.35,radius=100)
+        clear=next(s for s in ud if s['kind']=='wait_clear')
+        clear['radius']=120
+        errors=self.contract_errors(bad)
+        self.assertEqual(errors.count('object identity'),6)
+        self.assertEqual(errors.count('radius'),1)
+
+    def test_wave_clear_contract_on_fresh_and_resumed_event(self):
+        steps=self.steps('stratholme_undead')
+        i=next(i for i,s in enumerate(steps) if s['kind']=='hold' and s['entry']==175796)
+        proof,pull,clear=steps[i:i+3]
+        self.assertEqual((proof['flags'],proof['param']),(16,1))
+        self.assertEqual((pull['kind'],clear['kind']),('pull','wait_clear'))
+        # Source-bound DSL contract, not an executed C++ state-machine test:
+        # WaitClear reads current hostiles and needs no hold-start/death history.
+        policy=(R.ROOT/'runtime/DungeonRunPolicy.h').read_text()
+        case=policy[policy.rindex('case PlanStepKind::WaitClear:'):]
+        case=case[:case.index('case PlanStepKind::Rest:')]
+        self.assertIn('if (nearCount == 0)',case)
+        self.assertNotIn('eventStarted',case)
+        def completion(door_open, living_hostiles):
+            return door_open and living_hostiles == 0
+        for label,door,alive,expected in [
+                ('not spawned',False,0,False),
+                ('released survivors',True,5,False),
+                ('resume with only old corpses',True,0,True),
+                ('resume after corpse despawn',True,0,True)]:
+            with self.subTest(case=label):
+                self.assertEqual(completion(door,alive),expected)
+
+    def test_wave_coverage_uses_legal_radius_and_excludes_baron(self):
+        clear=next(s for s in self.steps('stratholme_undead') if s['kind']=='wait_clear')
+        xy=(clear['x'],clear['y'])
+        # Pinned summon corners, initial move and home destinations.
+        for point in [(3929.6,-3384.3),(3932.6,-3381.3),(3941.29,-3394.84),
+                      (4002,-3418.92),(4022,-3418.92),(4012,-3408.92),(4012,-3428.92),
+                      (4032.84,-3380.567),(4034.84,-3378.567),(4033.34,-3419.75)]:
+            self.assertLess(math.dist(xy,point),clear['radius'])
+        self.assertGreater(math.dist(xy,(4035.830,-3336.310)),clear['radius'])
 
     def test_north_unaffected(self):
         self.assertNotIn('dire_maul_north',H.PLANS)

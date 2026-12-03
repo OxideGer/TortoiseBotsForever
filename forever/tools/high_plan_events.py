@@ -81,11 +81,13 @@ def apply(plan, tables, steps, units, read_spawns, read_objects):
         # unlike the outer door which also opens to release Ramstein.
         steps[pos:pos+1] = [
             boss(4,10439,(4033.009,-3404.3293,115.3554),'Ramstein the Gorger'),
-            row(4,'hold',175796,(4033.34,-3419.75,116.35),radius=100,
-                flags=16,param=1,timeout_s=180,entries='11030,10394',
-                comment='Fight waves until the delayed Black Guard release opens the inner door'),
-            row(4,'hold',0,(4033.34,-3419.75,116.35),radius=120,
-                timeout_s=180,entries='11030,10394',comment='Clear the released waves before entering the Baron room')]
+            row(4,'hold',175796,objects[175796][0],radius=40,
+                flags=16,param=1,timeout_s=180,
+                comment='Wait for the delayed Black Guard release to open the inner door'),
+            row(4,'pull',0,(3995.31,-3425.23,120.99),radius=90,
+                entries='11030,10394',comment='Pull surviving released waves'),
+            row(4,'wait_clear',0,(3995.31,-3425.23,120.99),radius=90,
+                timeout_s=180,comment='Require the released wave area clear, including on resume')]
         for s in steps:
             if s['kind']=='boss' and s['entry']==10440:
                 s['flags'] |= NO_SKIP
@@ -113,8 +115,8 @@ def apply(plan, tables, steps, units, read_spawns, read_objects):
             if not members:
                 raise ValueError(f'No pinned pylon members for {entry}')
             stand=min(members,key=lambda s: math.dist(here,(s['x'],s['y'],s['z'])))
-            hold.update(entry=entry,x=stand['x'],y=stand['y'],z=stand['z'],radius=45,
-                        entries='11480,11483',comment='Both pylon mob types must die before the object becomes active')
+            hold.update(entry=entry,x=pos[0],y=pos[1],z=pos[2],radius=45,
+                        entries='',comment='Require the pylon object active after clearing both guardian types')
             missing=[s for s in members if (s['entry'],s['x'],s['y'],s['z']) not in existing]
             if missing:
                 pull=row(hold['leg'],'pull',0,(stand['x'],stand['y'],stand['z']),radius=45,
