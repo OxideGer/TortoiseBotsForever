@@ -148,7 +148,6 @@ Set the variables for your server, then open `http://localhost:8095` and sign in
 | **Dungeon runs** | How did the traced runs go? | Run summaries from `-trace-dir`: success rate, clear times, boss kills, wipes, deaths. |
 | **Dungeons** | What is running now? | Instance copies with bots, member health, player badges. |
 | **Raids** | What raid copies hold bots? | Raid copies by group; a bound group links to its Commanders card, an unbound one carries its live fight window with `AiPlayerbot.ObservabilityRaids` on. |
-| **Raid coverage** | Which boss abilities have an answer? | The coded answers and the gaps. |
 | **Progress** | Are bots levelling? | XP per hour, level-up timeline, average gear item level. |
 | **Activity** | What happened? | Quests, rare loot, gathered nodes, kills. |
 | **Guild orders** | What are guild bots doing? | Orders, progress and destinations. |

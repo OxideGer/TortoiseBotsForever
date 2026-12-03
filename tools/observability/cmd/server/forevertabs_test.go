@@ -19,7 +19,7 @@ func TestCoreInfo(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("%v: %s", err, rec.Body.String())
 	}
-	_ = json.Unmarshal([]byte(`{"core":"forever","ported":{"raids":false,"coverage":true,"commander_orders":true,"combat":true}}`), &want)
+	_ = json.Unmarshal([]byte(`{"core":"forever","ported":{"raids":false,"commander_orders":true,"combat":true}}`), &want)
 	g, _ := json.Marshal(got)
 	w, _ := json.Marshal(want)
 	if string(g) != string(w) {

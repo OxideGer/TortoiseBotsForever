@@ -877,7 +877,6 @@
     agentmaps: { hash: 'agent-maps', title: 'Agent maps' },
     commanders: { hash: 'commanders', title: 'Commanders' },
     'dungeon-runs': { hash: 'dungeon-runs', title: 'Dungeon runs' },
-    coverage: { hash: 'coverage', title: 'Raid coverage' },
     progress: { hash: 'progress', title: 'Progress' },
     activity: { hash: 'activity', title: 'Activity' },
     guildorders: { hash: 'guild-orders', title: 'Guild orders' },
@@ -967,15 +966,10 @@
     // The debugger with a fight picked (a finished one, or the live view) carries its view in the query: range, filter, aura pick,
     // night, replay place and speed, live window. Every part is checked alone and a bad one is dropped (FdView.fromQuery).
     const fdq = cmdMode === 'debug' && cmdFight && typeof FdView !== 'undefined' ? FdView.fromQuery(q, { live: cmdFight === 'live' }) : null;
-    // #/coverage[/<raid>][?missing=1][&boss=<entry>] is parsed by coverage.js, the one owner of the coverage route.
-    const cov = tab === 'coverage' && typeof Coverage !== 'undefined' && Coverage.parseHash
-      ? Coverage.parseHash(window.location.hash) : null;
-    return { tab, bot: Number.isFinite(bot) ? bot : null, ptab: q.get('p'), demo: q.get('demo') === '1', run: q.get('run'), map: Number.isFinite(map) && map > 0 ? map : null, cmd, cmdMode, cmdFight, cov, group: q.get('group'), fdq };
+    return { tab, bot: Number.isFinite(bot) ? bot : null, ptab: q.get('p'), demo: q.get('demo') === '1', run: q.get('run'), map: Number.isFinite(map) && map > 0 ? map : null, cmd, cmdMode, cmdFight, group: q.get('group'), fdq };
   }
 
   function routeHash(r) {
-    // The coverage route has its own query (missing, boss), owned by coverage.js.
-    if (r.tab === 'coverage' && typeof Coverage !== 'undefined' && Coverage.hash) return Coverage.hash(r.cov || {});
     const q = new URLSearchParams();
     if (r.bot !== null && r.bot !== undefined) {
       q.set('bot', r.bot);
@@ -1004,10 +998,9 @@
   // keeps the open raid tab it already shows, so a profile drawn over the Fight debugger closes back onto it.
   function go(partial, opts) {
     const cur = parseRoute();
-    const next = Object.assign({ tab: state.activeTab, bot: state.profileGuid, ptab: state.profileTab, run: state.activeTab === 'raids' ? state.raids.openKey : state.dungeons.openKey, group: state.raids.openGroup, demo: cur.demo, cmd: cur.cmd, cmdMode: cur.cmdMode, cmdFight: cur.cmdFight, cov: cur.cov, fdq: cur.fdq }, partial);
+    const next = Object.assign({ tab: state.activeTab, bot: state.profileGuid, ptab: state.profileTab, run: state.activeTab === 'raids' ? state.raids.openKey : state.dungeons.openKey, group: state.raids.openGroup, demo: cur.demo, cmd: cur.cmd, cmdMode: cur.cmdMode, cmdFight: cur.cmdFight, fdq: cur.fdq }, partial);
     if (partial.tab && !('bot' in partial)) next.bot = null;
     if (partial.tab && !('run' in partial)) next.run = null;
-    if (partial.tab && partial.tab !== 'coverage' && !('cov' in partial)) next.cov = null;
     if (partial.tab && partial.tab !== state.activeTab && !('cmd' in partial)) {
       next.cmd = null;
       next.cmdMode = null;
@@ -1045,7 +1038,6 @@
     else if (tab === 'dungeons' && state.dungeons.openKey !== prevRunKey) renderDungeons();
     else if (tab === 'raids' && (state.raids.openKey !== prevRaidRun || state.raids.openGroup !== prevRaidGroup)) renderRaids();
     else if (tab === 'commanders' && (fdPage.open !== prevCmd || fdPage.fight !== prevFight || fdPage.pending !== prevPending)) renderCommanders();
-    else if (tab === 'coverage') renderCoverage();
     routeApplied = true;
     if (r.map && tab === 'dungeon-runs') dgSelect(r.map); // #/dungeon-runs?map=209 (the glance panel's links)
     if (r.bot !== null) {
@@ -1075,7 +1067,6 @@
     else if (tab === 'dungeons') renderDungeons();
     else if (tab === 'raids') renderRaids();
     else if (tab === 'dungeon-runs') renderDgRuns();
-    else if (tab === 'coverage') renderCoverage();
     else if (tab === 'agentmaps') renderAgentMaps();
     else if (tab === 'roster') renderBotsTab();
     else if (tab === 'progress') renderProgress();
@@ -1096,11 +1087,11 @@
     if (!on && state.activeTab === 'commanders') go({ tab: 'overview' }, { replace: true });
   }
 
-  // What the game core feeds (GET /api/v1/core): the Raids, Raid coverage and Commanders tabs say so when it does not. The text comes from
+  // What the game core feeds (GET /api/v1/core): the Raids and Commanders tabs say so when it does not. The text comes from
   // CmdView.coreNotice; an older daemon without the route, or the Turtle core, shows no notice.
   function applyCoreNotices() {
     if (typeof CmdView === 'undefined' || !CmdView.coreNotice) return;
-    [['raids', 'core-note-raids'], ['coverage', 'core-note-coverage'], ['commanders', 'core-note-commanders']].forEach(([tab, id]) => {
+    [['raids', 'core-note-raids'], ['commanders', 'core-note-commanders']].forEach(([tab, id]) => {
       const box = document.getElementById(id);
       if (!box) return;
       const text = CmdView.coreNotice(state.core, tab);
@@ -1137,7 +1128,6 @@
     if (tab === 'dungeons') fetchDungeons();
     if (tab === 'raids') fetchRaids();
     if (tab === 'dungeon-runs') fetchDgRuns();
-    if (tab === 'coverage' || tab === 'commanders') { if (typeof covLoad === 'function') covLoad(); }
     if (tab === 'agentmaps') fetchAgentMaps();
     cmdLiveSync(); // the stream serves the Commanders tab: it closes when it is left and reopens when it is shown
   }
@@ -9243,61 +9233,6 @@
     return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y), name: displayZoneName(zb.name) };
   }
 
-  // ---- raid coverage (web/static/js/coverage.js) ----
-  // The boss table plus the world DB's tactic rows, read once when the table is loaded and on the view's Reload button (never
-  // polled). rows === undefined means "not asked yet"; null means the read failed, and the view shows the unknown-statuses
-  // banner. The table is the raw document because coverage needs maps[] and codeAnswers[].
-  let covRows;
-  let covResult = null;
-  function covTable() {
-    return typeof BossPanel !== 'undefined' && BossPanel.raw ? BossPanel.raw() : null;
-  }
-  function covCompute() {
-    const table = covTable();
-    if (!table || typeof Coverage === 'undefined' || !Coverage.compute) return null;
-    covResult = Coverage.compute(table, covRows === undefined ? null : covRows);
-    return covResult;
-  }
-  function covFetch(force) {
-    if (!force && covRows !== undefined) { covCompute(); return Promise.resolve(covRows); }
-    return fetch('/api/v1/boss/tactics' + (force ? '?refresh=1' : ''), { credentials: 'same-origin' })
-      .then(r => (r && r.ok ? r.json() : null))
-      .then(d => { covRows = d || null; covCompute(); return covRows; })
-      .catch(() => { covRows = null; covCompute(); return null; });
-  }
-  function covLoad() {
-    return covFetch(false).then(() => {
-      if (state.activeTab === 'coverage') renderCoverage();
-      else if (state.activeTab === 'commanders') renderCommanders();
-    });
-  }
-  function covForBoss(entry) {
-    if (covRows === undefined) return undefined;
-    if (!covResult) covCompute();
-    return covResult && typeof Coverage !== 'undefined' && Coverage.forBoss ? Coverage.forBoss(covResult, entry) : undefined;
-  }
-  function covBind(root, covState) {
-    const box = root.querySelector('#cov-missing');
-    if (box) box.addEventListener('change', () => { window.location.hash = Coverage.hash(Object.assign({}, covState, { missing: box.checked })); });
-    const reload = root.querySelector('#cov-reload');
-    if (reload) reload.addEventListener('click', () => { reload.disabled = true; covFetch(true).then(() => renderCoverage()); });
-  }
-  function renderCoverage() {
-    const root = document.getElementById('cov-root');
-    if (!root) return;
-    if (typeof Coverage === 'undefined' || !Coverage.renderRaid) { root.innerHTML = '<p class="cov-empty">The coverage script did not load.</p>'; return; }
-    const table = covTable();
-    if (!table) { root.innerHTML = '<p class="cov-empty">The boss table is not loaded.</p>'; return; }
-    if (!covResult) covCompute();
-    const covState = parseRoute().cov || { raid: null, missing: false, boss: null };
-    root.innerHTML = Coverage.renderRaid(covResult, covState, { esc: esc });
-    covBind(root, covState);
-    if (covState.boss) {
-      const card = root.querySelector('.cov-boss[data-entry="' + Number(covState.boss) + '"]');
-      if (card) card.scrollIntoView({ block: 'start' });
-    }
-  }
-
   // ---- boss abilities (web/static/js/bosspanel.js) ----
   // The committed boss table is one file for every raid; its phase latch is remembered per fight, so a boss that healed back
   // over an hp< threshold keeps the phase the group saw. Missing file or an older daemon: no panel and no map changes.
@@ -9318,9 +9253,7 @@
   // that report is drawn with the table's ranks and not the rank the report carried.
   function cmdBossTableLoaded() {
     (state.commanders.list || []).forEach(bind => cmdApplyBossRanks(bind));
-    covCompute();
     if (state.activeTab === 'commanders') renderCommanders();
-    else if (state.activeTab === 'coverage') renderCoverage();
   }
   function cmdBossPanels(bind, fight, mobs, events, startMs, nowMs) {
     const panel = typeof BossPanel !== 'undefined' ? BossPanel : null, table = cmdBossTable();
@@ -9362,7 +9295,7 @@
   function cmdBossPanelsHtml(panels) {
     if (typeof BossPanel === 'undefined' || !BossPanel.render) return '';
     const table = cmdBossTable();
-    return (panels || []).map(p => BossPanel.render(table, p, { open: true, esc: esc, coverage: covForBoss(p.boss.entry) })).join('');
+    return (panels || []).map(p => BossPanel.render(table, p, { open: true, esc: esc })).join('');
   }
   // The debugger shows the panels in its rail, the Live card under the map; one panel, painted where the view puts it.
   // A card with no panel takes the fallback instead (the Live card's trash list), decided here so the one box is
@@ -13589,15 +13522,23 @@
   // ---- the fight on the map (web/static/js/fightmap.js): trails, mechanic markers, heat and the unit focus ----
   let fmSeq = 0;
   let fmTacBusy = false;
+  let fmTactics;
 
-  // The boss rows of the world database (the coverage view's one cached read of GET /api/v1/boss/tactics: no second fetch path). A page that
-  // has not asked yet asks once, and the maps are drawn again when the answer is in.
+  // The boss rows of the world database (GET /api/v1/boss/tactics), read once. A page that has not asked yet asks once, and
+  // the maps are drawn again when the answer is in.
   function fdMapTactics() {
-    if (covRows === undefined && !fmTacBusy && typeof covFetch === 'function') {
+    if (fmTactics === undefined && !fmTacBusy) {
       fmTacBusy = true;
-      covFetch(false).then(() => { fmTacBusy = false; cmdCards.forEach((_, k) => { const fd = cmdFd[k]; if (fd && fd.mode === 'debug') drawCmdMap(k); }); });
+      fetch('/api/v1/boss/tactics', { credentials: 'same-origin' })
+        .then(r => (r && r.ok ? r.json() : null))
+        .catch(() => null)
+        .then(d => {
+          fmTactics = d || null;
+          fmTacBusy = false;
+          cmdCards.forEach((_, k) => { const fd = cmdFd[k]; if (fd && fd.mode === 'debug') drawCmdMap(k); });
+        });
     }
-    return covRows && Array.isArray(covRows.tactics) ? covRows.tactics : [];
+    return fmTactics && Array.isArray(fmTactics.tactics) ? fmTactics.tactics : [];
   }
 
   // What the Fight layers draw from, or null outside the debugger: the picked finished fight with its loaded track, or the live view's own
@@ -13638,7 +13579,7 @@
     const tac = fdMapTactics();
     const r = src.range;
     const k = [src.k, r ? Math.round(r.from) + '-' + Math.round(r.to) : '', on.trails ? 1 : 0, on.marks ? 1 : 0, on.heat ? 1 : 0, on.summons ? 1 : 0,
-      tac.length, covRows && covRows.loadedAt || '', mapId, src.fight.boss || 0].join('|');
+      tac.length, fmTactics && fmTactics.loadedAt || '', mapId, src.fight.boss || 0].join('|');
     if (card._fmModel && card._fmModel.k === k) return card._fmModel.m;
     const m = FightMap.model({ frames: src.frames, fight: src.fight, range: r, tactics: tac, mapId, boss: src.fight.boss || 0, fit: !src.live }, on);
     card._fmModel = { k, m };

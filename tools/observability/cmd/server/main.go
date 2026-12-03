@@ -517,14 +517,14 @@ func main() {
 	}
 
 	// Dungeon and raid plans (the run leader's ai_dungeon_* rows, read-only, cached) for the map's plan layer, and the boss
-	// tactic rows the coverage view reads: opened here so the fight history's pack lookup can read them before the telemetry
+	// tactic rows the fight map draws: opened here so the fight history's pack lookup can read them before the telemetry
 	// listener starts, and both services share the one small pool.
 	plans.SetPatrolsDir(*patrolsDir)
 	var planSvc *plans.Service
 	var tacticSvc *bosstactics.Service
 	worldDB, worldErr := plans.OpenWorld(*dbHost, *dbPort, *dbUser, *dbPass, *dbWorld)
 	if worldErr != nil {
-		log.Printf("[Plans] world database: %v (the plan layer and the boss coverage rows are off)", worldErr)
+		log.Printf("[Plans] world database: %v (the plan layer and the boss tactic rows are off)", worldErr)
 	} else {
 		planSvc = plans.NewService(plans.NewSQLSource(worldDB))
 		tacticSvc = bosstactics.NewService(bosstactics.NewSQLSource(worldDB))
@@ -931,11 +931,10 @@ func main() {
 	}))
 	mux.HandleFunc("GET /api/v1/plans/{plan}", requireAuth(plans.Handler(planSvc)))
 
-	// Which tabs this core feeds (the Raids, Raid coverage and Commanders pages say so when it does not).
+	// Which tabs this core feeds (the Raids and Commanders pages say so when it does not).
 	mux.HandleFunc("GET /api/v1/core", requireAuth(coreHandler()))
 
-	// The boss tactic rows the coverage view compares with the boss table:
-	// read-only, one cached snapshot, filtered per map on the cached copy.
+	// The boss tactic rows the fight map draws: read-only, one cached snapshot, filtered per map on the cached copy.
 	mux.HandleFunc("GET /api/v1/boss/tactics", requireAuth(bosstactics.Handler(tacticSvc)))
 
 	// Combat fights ("a light Turtle Logs"): the module's per-fight numbers
