@@ -346,6 +346,33 @@ int main()
         CHECK(mixed[3].zoneId == 52);
     }
 
+    // A solo order bot: a zone above its level is not safe, and a safe zone
+    // ranks before a nearer unsafe one on the same map.
+    {
+        CHECK(FarmZoneSafe(22, 22));
+        CHECK(!FarmZoneSafe(25, 22));
+        CHECK(!FarmZoneSafe(0, 22));
+        FarmZone nearUnsafe;
+        nearUnsafe.zoneId = 11; nearUnsafe.onBotMap = true; nearUnsafe.reachable = true;
+        nearUnsafe.distanceSq = 100.0f; nearUnsafe.safe = false;
+        FarmZone farSafe = nearUnsafe;
+        farSafe.zoneId = 38; farSafe.distanceSq = 9000.0f; farSafe.safe = true;
+        CHECK(FarmZoneBefore(farSafe, nearUnsafe));
+        CHECK(!FarmZoneBefore(nearUnsafe, farSafe));
+    }
+
+    // Node guards: lone lower mobs are fine; a pack, an elite or a mob above
+    // the bot's level makes the node one to skip.
+    {
+        std::vector<NodeGuard> none;
+        CHECK(!NodeGuarded(none, 30));
+        CHECK(!NodeGuarded(std::vector<NodeGuard>{ { 28, false } }, 30));
+        CHECK(!NodeGuarded(std::vector<NodeGuard>{ { 24, false }, { 25, false } }, 30));
+        CHECK(NodeGuarded(std::vector<NodeGuard>{ { 28, false }, { 27, false } }, 30));
+        CHECK(NodeGuarded(std::vector<NodeGuard>{ { 31, false } }, 30));
+        CHECK(NodeGuarded(std::vector<NodeGuard>{ { 20, true } }, 30));
+    }
+
     if (failures == 0)
         std::printf("test_guild_order_sources_policy ok\n");
     return failures ? 1 : 0;

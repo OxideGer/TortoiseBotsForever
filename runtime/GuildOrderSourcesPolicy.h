@@ -256,6 +256,39 @@ inline bool TravelPathUnreachable(std::string const& pathTag)
 // is a full A* per pair (TravelNodeMap::getRoute), so the gate's verdict is
 // the reachability signal and the walk itself is measured in a straight line
 // from where the bot stands.
+inline bool FarmZoneSafe(int32_t zoneLevel, uint32_t botLevel)
+{
+    return zoneLevel > 0 && uint32_t(zoneLevel) <= botLevel;
+}
+
+// A gather node with hostile creatures this close is guarded: a solo bot that
+// walks in pulls them all while it stands still for the cast.
+inline constexpr float kNodeGuardRadiusYd = 15.0f;
+
+// One hostile creature near a node, as the guard rule sees it.
+struct NodeGuard
+{
+    uint32_t level = 0;
+    bool elite = false;
+};
+
+// Guarded when an elite or a creature above the bot's level stands by the
+// node, or two creatures within three levels of it: a pack the bot would
+// fight at once. Lone lower mobs are the normal cost of a node.
+template <typename Guards>
+inline bool NodeGuarded(Guards const& guards, uint32_t botLevel)
+{
+    uint32_t close = 0;
+    for (NodeGuard const& g : guards)
+    {
+        if (g.elite || g.level > botLevel)
+            return true;
+        if (g.level + 3 >= botLevel && ++close >= 2)
+            return true;
+    }
+    return false;
+}
+
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)
@@ -264,6 +297,8 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
         return !a.outgrown;
     if (a.onBotMap && a.reachable != b.reachable)
         return a.reachable;
+    if (a.onBotMap && a.safe != b.safe)
+        return a.safe;
     if (a.onBotMap && a.distanceSq != b.distanceSq)
         return a.distanceSq < b.distanceSq;
     if (a.score != b.score)

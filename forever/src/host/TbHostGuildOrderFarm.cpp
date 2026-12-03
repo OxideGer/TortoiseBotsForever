@@ -772,6 +772,7 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         zone.sources = accum.sources;
         zone.zoneLevel = int32_t(accum.level);
         zone.outgrown = FarmZoneOutgrown(accum.level, botLevel);
+        zone.safe = FarmZoneSafe(int32_t(accum.level), botLevel);
         zone.reachable = FarmZoneTravelPossible(bot, zoneId, accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
             accum.sampleX, accum.sampleY, accum.sampleZ, accum.nearest, botTaxiNode, team);
         plan.zones.push_back(zone);
@@ -1535,11 +1536,17 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     {
         size_t best = size_t(-1);
         float bestDistance = 0.0f;
+        // A spot where the bot keeps dying is left out while the death memory
+        // holds it; with every spot there, the search below still picks one.
+        PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(bot);
+        uint32_t const deathNowMs = WorldTimer::getMSTime();
         for (size_t i = 0; i < trip.points.size(); ++i)
         {
             if (trip.tried.count(i))
                 continue;
             FarmPoint const& point = trip.points[i];
+            if (botAi && botAi->IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs))
+                continue;
             ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
             float const distance = candidate.sqDistance2d(botPos);
             if (best == size_t(-1) || distance < bestDistance)

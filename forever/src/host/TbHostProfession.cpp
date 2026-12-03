@@ -11,6 +11,9 @@
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "playerbot/policy/profession/GatherNodePolicy.h"
 #include "playerbot/policy/profession/CraftForSelfPolicy.h"
+#include "playerbot/PlayerbotAI.h"
+#include "runtime/GuildOrderSourcesPolicy.h"
+#include "runtime/PlayerbotAIStorage.h"
 
 #include "CellImpl.h"
 #include "Creature.h"
@@ -535,6 +538,28 @@ bool GameObjectYieldsItem(GameObject const* go, uint32_t targetItemId)
     return tbhost::craft_order::LootContainsItem(cache.goLoot, cache.refLoot, lootId, targetItemId);
 }
 
+// An order's node must be one a solo bot survives: not where it died recently
+// and not beside a pack, an elite or a mob above its level.
+bool OrderNodeUnsafe(Player* bot, PlayerbotAI* ai, GameObject* go)
+{
+    if (ai && ai->IsDeathSpotAvoided(go->GetMapId(), go->GetPositionX(), go->GetPositionY(), WorldTimer::getMSTime()))
+        return true;
+    float const radius = TortoiseBots::GuildOrders::kNodeGuardRadiusYd;
+    std::list<Unit*> units;
+    Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(go, bot, radius);
+    Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(go, units, check);
+    Cell::VisitAllObjects(go, searcher, radius);
+    std::vector<TortoiseBots::GuildOrders::NodeGuard> guards;
+    for (Unit* u : units)
+    {
+        Creature* c = u ? u->ToCreature() : nullptr;
+        if (!c || !c->IsAlive() || !c->IsHostileTo(bot) || c->GetCreatureType() == CREATURE_TYPE_CRITTER)
+            continue;
+        guards.push_back({ uint32_t(c->GetLevel()), c->IsElite() });
+    }
+    return TortoiseBots::GuildOrders::NodeGuarded(guards, bot->GetLevel());
+}
+
 GameObject* FindBestGatherNodeInSight(Player* bot, float maxDistYd, TortoiseBots::prof::GatherNodeFacts& outFacts, std::string& outSkipCode, uint32_t targetItemId = 0)
 {
     outSkipCode = "not-found";
@@ -549,6 +574,10 @@ GameObject* FindBestGatherNodeInSight(Player* bot, float maxDistYd, TortoiseBots
     GameObject* bestGo = nullptr;
     float bestDist = maxDistYd + 1.0f;
     float nearestAnyDist = maxDistYd + 1.0f;
+    // Only an order's gather (a target item) is held to the safety rule; the
+    // bot's own gathering keeps its behaviour.
+    PlayerbotAI* const orderAi = targetItemId ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    bool sawUnsafe = false;
 
     for (GameObject* go : objects)
     {
@@ -563,6 +592,11 @@ GameObject* FindBestGatherNodeInSight(Player* bot, float maxDistYd, TortoiseBots
         float const d = bot->GetDistance(go);
         if (dec.allow)
         {
+            if (d < bestDist && targetItemId && OrderNodeUnsafe(bot, orderAi, go))
+            {
+                sawUnsafe = true;
+                continue;
+            }
             if (d < bestDist)
             {
                 bestDist = d;
@@ -576,6 +610,8 @@ GameObject* FindBestGatherNodeInSight(Player* bot, float maxDistYd, TortoiseBots
             outSkipCode = dec.code;
         }
     }
+    if (!bestGo && sawUnsafe)
+        outSkipCode = "guarded";
     if (bestGo && HasDangerNearby(bot))
     {
         outFacts.dangerNearby = true;

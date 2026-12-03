@@ -449,6 +449,10 @@ struct FarmZone
     // still drops there, so it ranks after a fitting zone and only moves the
     // leg when nothing better is planned.
     bool outgrown = false;
+    // A solo bot farms safely here: the zone is not above its level. Order
+    // bots died again and again in zones a few levels up, so a safe zone ranks
+    // before a nearer one that is not.
+    bool safe = false;
     // A far zone this bot can travel to now: near zones walk, far ones need a
     // taxi route from the bot's flight master. False ranks the zone after the
     // zones the travel layer can serve; it stays in the plan, because a route
