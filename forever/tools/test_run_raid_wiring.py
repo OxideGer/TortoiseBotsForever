@@ -231,7 +231,14 @@ def check_boundaries():
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
-               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h"}
+               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
+               # The swim rules are a shared movement feature (issue #786): its policy, the core movement/path glue, the
+               # run policy and the plan flags change with it.
+               "ai/playerbot/DungeonPlanPolicy.h", "ai/playerbot/SwimPathPolicy.h",
+               "ai/playerbot/policy/move/BotSwimPolicy.h", "ai/playerbot/WorldPosition.cpp",
+               "ai/playerbot/PlayerbotAIConfig.cpp", "ai/playerbot/PlayerbotAIConfig.h",
+               "ai/playerbot/strategy/actions/MovementActions.cpp", "ai/playerbot/strategy/actions/MovementActions.h",
+               "ai/playerbot/strategy/actions/PositionAction.cpp", "runtime/DungeonRunPolicy.h"}
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
