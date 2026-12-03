@@ -5276,6 +5276,223 @@ static void TestGossipErrPauses()
     CHECK(r.orderSent);
 }
 
+// A door or object row for the other team is skipped before any order: a plan holds one door row per team.
+static void TestOtherTeamDoorRowsSkip()
+{
+    struct Row { PlanStepKind kind; std::uint32_t entry; };
+    Row const rows[] = {{PlanStepKind::Gossip, 3849}, {PlanStepKind::Open, 18895}, {PlanStepKind::UseItem, 9240},
+                        {PlanStepKind::UseOn, 141832}, {PlanStepKind::WaitObject, 18895}};
+    for (Row const& row : rows)
+    {
+        DungeonPlan plan;
+        PlanStep s;
+        s.kind = row.kind;
+        s.entry = row.entry;
+        s.x = 10;
+        if (row.kind == PlanStepKind::Gossip || row.kind == PlanStepKind::WaitObject)
+            s.param = 1;
+        if (row.kind == PlanStepKind::UseOn)
+            s.item = 9240;
+        s.flags = ai::kPlanFlagHorde;
+        CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::None);
+        plan.steps = {s, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.team = ai::kPlanFlagAlliance;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note.find("is for the other team: skipped") != std::string::npos);
+        // Its own team keeps the row (the Rest after it is not reached this tick).
+        Run own = Start(&plan);
+        Facts g = Party(0);
+        g.team = ai::kPlanFlagHorde;
+        Tick(own, g);
+        CHECK(own.step == 0);
+    }
+}
+
+// An open skipped for the other team takes the wait_object right after it (its door) with it.
+static void TestOtherTeamOpenTakesItsWaitWithIt()
+{
+    DungeonPlan plan;
+    PlanStep open = Step(PlanStepKind::Open, 10);
+    open.entry = 18895;
+    open.flags = ai::kPlanFlagHorde;
+    PlanStep wait = Step(PlanStepKind::WaitObject, 10);
+    wait.entry = 18895;
+    wait.param = 1;
+    plan.steps = {open, wait, Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.team = ai::kPlanFlagAlliance;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 2 && r.state == State::Running);
+    CHECK(r.note == "wait for object 18895 left out: the open before it was left out");
+}
+
+// A wait after a left-out open is left out only when it reads the SAME object: a shared gate or another object's wait
+// right after still runs (it belongs to no other-team row).
+static void TestSkippedOpenKeepsAnotherObjectsWait()
+{
+    DungeonPlan plan;
+    PlanStep open = Step(PlanStepKind::Open, 10);
+    open.entry = 17777;
+    open.flags = ai::kPlanFlagHorde;
+    PlanStep wait = Step(PlanStepKind::WaitObject, 10);
+    wait.entry = 17778;
+    wait.param = 1;
+    wait.timeoutS = 60;
+    plan.steps = {open, wait, Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.team = ai::kPlanFlagAlliance;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(r.note.find("left out") == std::string::npos);
+    CHECK(r.note == "waiting for object 17778");
+    f.objectState = 1;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 2 && r.state == State::Running);
+}
+
+// The door reads open already: a gossip and an open step end with no order (the other team's row or a player
+// opened it). An open_proof's statue is not a door and keeps its own rule.
+static void TestOpenDoorEndsTheStep()
+{
+    {
+        DungeonPlan plan;
+        PlanStep talk = GossipRow(10, 1, 3849);
+        talk.door = 18895;
+        plan.steps = {talk, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectIsDoor = true;
+        f.objectState = 1;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note == "gossip 3849 option 1: door 18895 reads open: done");
+    }
+    {
+        DungeonPlan plan;
+        PlanStep open = Step(PlanStepKind::Open, 10);
+        open.entry = 18895;
+        plan.steps = {open, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectIsDoor = true;
+        f.objectState = 1;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note == "open 18895: door 18895 reads open: done");
+    }
+    {
+        // A closed door does not end it: the order goes out.
+        DungeonPlan plan;
+        PlanStep open = Step(PlanStepKind::Open, 10);
+        open.entry = 18895;
+        plan.steps = {open};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectIsDoor = true;
+        f.objectState = 0;
+        CHECK(Tick(r, f) == "open entry:18895@10.0,0.0,0.0 Tanky");
+        CHECK(r.step == 0 && r.orderSent);
+    }
+    {
+        // A lever, goober or chest is not a door: its active state is the effect of its use, not a door already open,
+        // so the step keeps its plain use order.
+        DungeonPlan plan;
+        PlanStep open = Step(PlanStepKind::Open, 10);
+        open.entry = 101832;
+        plan.steps = {open, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectState = 1;
+        CHECK(Tick(r, f) == "open entry:101832@10.0,0.0,0.0 Tanky");
+        CHECK(r.step == 0 && r.orderSent);
+    }
+}
+
+// A gossip whose NPC is gone or dead and whose door is closed pauses naming the door (not the bare no-npc
+// refusal), or ends skipped when the row carries kPlanFlagSkipUnreachable. A door it cannot read keeps the old
+// answer.
+static void TestGossipDoorClosedNamesTheDoor()
+{
+    DungeonPlan plan;
+    PlanStep talk = GossipRow(10, 1, 3849);
+    talk.door = 18895;
+    plan.steps = {talk};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    CHECK(Tick(r, f) == "gossip 3849 Tanky 1");
+    f.taskReply = 2;
+    f.taskText = "no-npc: No living NPC of entry 3849 is within 40 yd of Tanky.";
+    f.objectReadable = true;
+    f.objectIsDoor = true;
+    f.objectState = 0;
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("door 18895 is closed") != std::string::npos);
+    CHECK(r.note.find("cannot be done") != std::string::npos);
+
+    // The dead wording reaches the same pause.
+    Run d = Start(&plan);
+    Facts e = Party(0);
+    CHECK(Tick(d, e) == "gossip 3849 Tanky 1");
+    e.taskReply = 2;
+    e.taskText = "no-npc: no living NPC of entry 3849: a dead one lies nearby: Deathstalker Adamant (3849) lies "
+        "dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).";
+    e.objectReadable = true;
+    e.objectIsDoor = true;
+    e.objectState = 0;
+    Tick(d, e);
+    CHECK(d.state == State::Paused && d.note.find("door 18895 is closed") != std::string::npos);
+
+    // The row says skip: the step ends skipped instead.
+    DungeonPlan skipPlan;
+    PlanStep skipRow = GossipRow(10, 1, 3849);
+    skipRow.door = 18895;
+    skipRow.flags = ai::kPlanFlagSkipUnreachable;
+    skipPlan.steps = {skipRow, Step(PlanStepKind::Rest)};
+    Run s = Start(&skipPlan);
+    Facts g = Party(0);
+    Tick(s, g);
+    g.taskReply = 2;
+    g.taskText = "no-npc: No living NPC of entry 3849 is within 40 yd of Tanky.";
+    g.objectReadable = true;
+    g.objectIsDoor = true;
+    g.objectState = 0;
+    Tick(s, g);
+    CHECK(s.step == 1 && s.state == State::Running);
+    CHECK(s.note == "gossip 3849 left out: the NPC is gone or dead and door 18895 is closed");
+
+    // An unread door (the lead too far, dead or off the map) keeps the old dead-NPC answer.
+    DungeonPlan unreadPlan;
+    PlanStep unreadRow = GossipRow(10, 1, 3849);
+    unreadRow.door = 18895;
+    unreadPlan.steps = {unreadRow};
+    Run u = Start(&unreadPlan);
+    Facts h = Party(0);
+    Tick(u, h);
+    h.taskReply = 2;
+    h.taskText = "no-npc: no living NPC of entry 3849: a dead one lies nearby: Deathstalker Adamant (3849) lies "
+        "dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).";
+    h.objectReadable = false;
+    h.objectState = -1;
+    Tick(u, h);
+    CHECK(u.state == State::Paused);
+    CHECK(u.note.find("a dead one lies nearby") != std::string::npos);
+    CHECK(u.note.find("door 18895 is closed") == std::string::npos);
+}
+
 // The NPC a run-bound bot may talk to beyond AiPlayerbot.BotGossipNpcs (RunGossipStepOf, the
 // glue's RunGossipStepOfBot): the entry (and alternatives) of the CURRENT gossip step of its
 // running or paused run, read from the loaded plan. SFK r27 slot7: Deathstalker Adamant (3849)
@@ -7757,8 +7974,10 @@ static void TestBossSearchFindsChangedForm()
     found.bossSearchAliveEntry = 14509;
     found.bossAliveX = 130.0f;
     CHECK(Tick(r, found).empty());
-    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.state == State::Running && r.step == 1 && r.notCleared.count(0));
+    CHECK((r.waivedBosses == std::vector<std::size_t>{0}));
     CHECK(r.note.find("boss 14599 is alive (as 14509) at 130.0 0.0 0.0") == 0);
+    CHECK(r.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
     // The same as his own entry: the note says nothing about a form (the old line).
     Run p = Start(&plan);
     Facts g = Party(0);
@@ -7770,7 +7989,18 @@ static void TestBossSearchFindsChangedForm()
     plain.bossSearchAliveEntry = 14599;
     plain.bossAliveX = 130.0f;
     CHECK(Tick(p, plain).empty());
+    CHECK(p.state == State::Running && p.step == 1);
     CHECK(p.note.find("boss 14599 is alive at 130.0 0.0 0.0") == 0 && p.note.find("(as ") == std::string::npos);
+    // The row that opts out pauses with the same place note.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run q = Start(&plan);
+    Facts h = Party(0);
+    for (std::uint32_t i = 0; i < kBossSearchMs / kTickMs + 2 && !q.bossSearchWanted; ++i)
+        Tick(q, h);
+    CHECK(Tick(q, found).empty());
+    CHECK(q.state == State::Paused && q.step == 0 && q.waivedBosses.empty());
+    CHECK(q.note.find("boss 14599 is alive (as 14509) at 130.0 0.0 0.0") == 0);
+    CHECK(q.note.find(": bring the party to him or wait for him") != std::string::npos);
 }
 
 // Cold review on #1000: after a wipe the party stands at the entrance and the
@@ -10522,6 +10752,147 @@ static void TestBossAwayWaitIsTheRowsTimeout()
     ai::NormalizePlanStep(plain);
     CHECK(plain.timeoutS == ai::kPlanDefaultTimeoutS && BossAwayWaitMs(plain) == kBossSearchMs);
 }
+
+// #781: a boss still away after one full patrol round of his own path is waived by default: the step ends
+// "skipped, not cleared", the run goes on, and the waiver is named in the end note and the TBM:RUN status line.
+static void TestAwayBossIsWaivedAfterOnePatrolRound()
+{
+    DungeonPlan plan;
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3653;
+    boss.timeoutS = 300;
+    ai::NormalizePlanStep(boss);
+    plan.steps = {boss, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 210000;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note == "boss 3653 not at his spot: waiting for him (one patrol round, 210 s)");
+    // 210 ticks at the 1 s tick: the patrol round, not the row's 300 s.
+    std::uint32_t ticks = 1;
+    while (!r.bossSearchWanted && r.state == State::Running && ticks < 400)
+    {
+        Tick(r, f);
+        ++ticks;
+    }
+    CHECK(ticks == 210 && r.state == State::Running && r.step == 0 && r.bossSearchWanted);
+    CHECK(r.note == "boss 3653 not at his spot for 210 s: searching the instance for him");
+    // Alive elsewhere: the default waiver, not the old pause.
+    Facts alive = f;
+    alive.bossSearchRead = true;
+    alive.bossSearchAlive = true;
+    alive.bossAliveX = 30.0f;
+    CHECK(Tick(r, alive).empty());
+    CHECK(r.state == State::Running && r.step == 1 && r.notCleared.count(0));
+    CHECK((r.waivedBosses == std::vector<std::size_t>{0}));
+    CHECK(r.note.find("boss 3653 is alive at 30.0 0.0 0.0") == 0);
+    CHECK(r.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
+    CHECK(StatusParts(r).waived == "boss 3653 (step 1)");
+    CHECK(StatusLine(r).find("|waived boss 3653 (step 1)") != std::string::npos);
+    Facts done = Party(60);
+    CHECK(Tick(r, done).empty());
+    CHECK(r.state == State::Done);
+    CHECK(DoneNote(r) == "plan done (boss skipped, not seen killed: boss 3653 (step 1, waived: still alive))");
+}
+
+// ... unless the row opts out (a boss whose death gates a door or an event): it pauses as before, with no waiver.
+static void TestAwayBossNoSkipRowStillPauses()
+{
+    DungeonPlan plan;
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3653;
+    boss.timeoutS = 300;
+    boss.flags = ai::kPlanFlagNoSkip;
+    ai::NormalizePlanStep(boss);
+    CHECK(boss.flags == ai::kPlanFlagNoSkip);
+    plan.steps = {boss, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 10000;
+    for (std::uint32_t i = 0; i < 12 && !r.bossSearchWanted; ++i)
+        Tick(r, f);
+    CHECK(r.bossSearchWanted);
+    Facts alive = f;
+    alive.bossSearchRead = true;
+    alive.bossSearchAlive = true;
+    alive.bossAliveX = 30.0f;
+    Tick(r, alive);
+    CHECK(r.state == State::Paused && r.step == 0 && !r.notCleared.count(0));
+    CHECK(r.waivedBosses.empty());
+    CHECK(r.note.find(": bring the party to him or wait for him, then .bot run resume, or .bot run skip") !=
+        std::string::npos);
+    CHECK(StatusParts(r).waived.empty() && StatusLine(r).find("|waived ") == std::string::npos);
+}
+
+// The patrol round is one full cycle at the path's speed and delays, capped by the row's timeout_s.
+static void TestPatrolRoundSizesAndCapsTheAwayWait()
+{
+    std::vector<WaypointCycleNode> square = {{0, 0, 0, 0}, {10, 0, 0, 0}, {10, 10, 0, 500}, {0, 10, 0, 0}};
+    CHECK(WaypointCycleMs(square, false, 2.0f) == 20500); // 40 yd at 2 yd/s plus the 500 ms delay
+    CHECK(WaypointCycleMs(square, true, 2.0f) == 31000);  // 0-1-2-3-2-1-0: 60 yd, delays twice
+    CHECK(WaypointCycleMs({{0, 0, 0, 0}}, false, 2.0f) == 0 && WaypointCycleMs(square, false, 0.0f) == 0);
+    // A script's pause at a waypoint is part of the round: the node's own delay plus the script's (an any-node pause
+    // counts at every node, a path id limits it to that path).
+    std::vector<WaypointScriptPause> pauses = {{kWaypointAnyPoint, 0, 1000}, {2, 77, 3000}, {2, 78, 9000}};
+    CHECK(WaypointScriptPauseMs(pauses, 77, 1) == 1000);
+    CHECK(WaypointScriptPauseMs(pauses, 77, 2) == 4000);
+    CHECK(WaypointScriptPauseMs(pauses, 78, 2) == 10000);
+    CHECK(WaypointScriptPauseMs({}, 77, 2) == 0);
+    std::vector<WaypointCycleNode> withScript = square;
+    withScript[2].delayMs += WaypointScriptPauseMs(pauses, 77, 2); // 500 ms path delay + 4000 ms script pause
+    CHECK(WaypointCycleMs(withScript, false, 2.0f) == 24500);      // 40 yd at 2 yd/s plus 4500 ms
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3653;
+    boss.timeoutS = 300;
+    ai::NormalizePlanStep(boss);
+    CHECK(BossAwayWaitMs(boss) == 300000);
+    CHECK(BossAwayWaitMs(boss, 210000) == 210000);
+    CHECK(BossAwayWaitMs(boss, 400000) == 300000);
+    CHECK(BossAwayWaitMs(boss, 1000) == 1000);
+    // The note says the round and, when the row's wait is shorter, the cap.
+    DungeonPlan capped;
+    PlanStep shortRow = Step(PlanStepKind::Boss, 30);
+    shortRow.entry = 3653;
+    shortRow.timeoutS = 60;
+    ai::NormalizePlanStep(shortRow);
+    capped.steps = {shortRow, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&capped);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 400000;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note == "boss 3653 not at his spot: waiting for him (one patrol round, 400 s; the row's wait caps it at "
+        "60 s)");
+}
+
+// A pooled boss found dead at whichever spot he died is boss down, never waived, with or without the default waiver.
+static void TestPooledBossDeadAtAnySpotIsNeverWaived()
+{
+    DungeonPlan plan;
+    PlanStep boss = Step(PlanStepKind::Boss, 30);
+    boss.entry = 3976;
+    ai::NormalizePlanStep(boss);
+    plan.steps = {boss, Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.bossPatrolRead = true;
+    f.bossPatrolCycleMs = 5000;
+    for (std::uint32_t i = 0; i < 7 && !r.bossSearchWanted; ++i)
+        Tick(r, f);
+    CHECK(r.bossSearchWanted);
+    Facts dead = f;
+    dead.bossSearchRead = true;
+    dead.bossSearchDead = true;
+    dead.bossSearchCorpseGuid = 0xF130000F88009C5Dull;
+    dead.bossSearchCorpseX = 330.0f;
+    Tick(r, dead);
+    CHECK(r.state == State::Running && r.step == 1 && !r.notCleared.count(0) && r.waivedBosses.empty());
+    CHECK(r.note.find("boss down: his corpse lies at 330.0") == 0);
+    CHECK(DoneNote(r) == "plan done");
+}
+
 
 // Fourth observe run (step 43 -> 45) and 19z5 step 57 (Sul'lithuz Hatchlings
 // 8130): a pullback refused invalid-target. The unit is left out for the
@@ -20300,6 +20671,245 @@ static void TestRouteReturnStallIgnoresAPartyFight()
     CHECK(r.note.find("no progress") != std::string::npos);
 }
 
+// #784: a route-returning member in a fight the party is not in is no pause: the tank goes at the enemy the member
+// fights, the walk is held while it fights, and the route goes on by itself when that fight ends.
+static void TestRouteReturnFightGetsTheTankInsteadOfAPause()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 120000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;   // the member's own fight, not the party's
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 60;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 900;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    // The tank goes to the member's fight at once, and the run does not pause.
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    CHECK(r.state == State::Running);
+    CHECK(r.note.find("fight of its own") != std::string::npos);
+    // The walk is held while the member fights, and the 30 s stall budget is no reason to pause it (40 s spent here).
+    for (int i = 0; i < 4; ++i)
+    {
+        std::string const order = Tick(r, f, 10000);
+        CHECK(order.empty() || order == "attack 4242 Tanky");
+        CHECK(order.rfind("walk ", 0) != 0);
+        CHECK(r.state == State::Running);
+    }
+    CHECK(r.note.find("fight the party is not in") == std::string::npos);
+    // The fight ends: the route goes on by itself, at the point it stood at (the one nearest the member).
+    healer.inCombat = false;
+    healer.engaged.clear();
+    f.members[1] = healer;
+    f.anyInCombat = false;
+    CHECK(Tick(r, f, 1000) == "walk Healer 0.0 0.0 0.0");
+    CHECK(r.state == State::Running);
+}
+
+// #784: a fight that lasts the ceiling with the enemy losing no health pauses the run; the message names the enemy
+// and says the member is losing it.
+static void TestRouteReturnFightCeilingPauses()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 120000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 60;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 900;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    // 110 s in the same fight, the enemy at the same health: the ceiling is not reached yet.
+    for (int i = 0; i < 11; ++i)
+    {
+        (void)Tick(r, f, 10000);
+        CHECK(r.state == State::Running);
+    }
+    // At 130 s the ceiling pauses it; the member fell from 60 % to 40 %, so the message says it is losing.
+    healer.healthPct = 40;
+    f.members[1] = healer;
+    std::string const order = Tick(r, f, 20000);
+    CHECK(r.state == State::Paused);
+    CHECK(order == "stay Healer");
+    CHECK(r.note.find("entry 4001") != std::string::npos);
+    CHECK(r.note.find("is losing it") != std::string::npos);
+}
+
+// #784: a fight the member is winning (the enemy loses health) never reaches the ceiling: the ceiling starts over on
+// every drop, the run stays running and the walk goes on when the fight ends.
+static void TestRouteReturnFightProgressIsNoPause()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 30000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 90;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 1000;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    // 60 s of the 30 s ceiling, the enemy losing 5 of its 1000 health each 10 s: any loss is progress, so no pause.
+    for (int i = 0; i < 6; ++i)
+    {
+        mob.health -= 5;
+        healer.engaged[0] = mob;
+        f.members[1] = healer;
+        (void)Tick(r, f, 10000);
+        CHECK(r.state == State::Running);
+    }
+    // The fight ends at once (the enemy died): the walk goes out again.
+    healer.inCombat = false;
+    healer.engaged.clear();
+    f.members[1] = healer;
+    f.anyInCombat = false;
+    CHECK(Tick(r, f, 1000) == "walk Healer 0.0 0.0 0.0");
+    CHECK(r.state == State::Running);
+}
+
+// #784 review: the lead tank answering the assist joins the member's fight; that must not disarm the ceiling. The
+// watched fight stays the route's while the member is still in combat, so a fight nobody can win still pauses.
+static void TestRouteReturnFightCeilingAfterTheTankJoins()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 120000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 55;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 800;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    // The lead tank reaches the fight: the party is in combat now, the enemy loses no health.
+    tanky.inCombat = true;
+    f.members[0] = tanky;
+    f.leadInCombat = true;
+    for (int i = 0; i < 11; ++i)
+    {
+        (void)Tick(r, f, 10000);
+        CHECK(r.state == State::Running);
+    }
+    // Past the ceiling the run still pauses, instead of the party fight holding the walk forever.
+    CHECK(Tick(r, f, 20000) == "stay Healer");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("entry 4001") != std::string::npos);
+}
+
+// #784 review: a fight the glue reports without any readable enemy (a cut or empty engaged read) still reaches the
+// ceiling instead of holding the walk forever; the pause says so and keeps the last enemy seen for the record.
+static void TestRouteReturnFightCeilingWithoutAnEnemy()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 30000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.engagedRead = true;   // read, and it holds nothing the group can attack
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    // No enemy to order the tank at: the walk is held, no attack goes out and the run stays running.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running);
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(Tick(r, f, 10000).empty());
+        CHECK(r.state == State::Running);
+    }
+    // Past the ceiling the run pauses and says no enemy could be read.
+    CHECK(Tick(r, f, 20000) == "stay Healer");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("no enemy of it could be attacked") != std::string::npos);
+    CHECK(r.note.find("entry 4001") == std::string::npos); // no enemy was ever read
+}
+
+
 // #313 x death loop pause (MemberDeathLoopTick): a member revived at the entrance that walks the route back is not a repeated death. Its walk
 // adds nothing to the step's count (one death counted, however long the walk), the run stays running, and a real second death on the way back
 // is counted once as the loop pause counts it (2 of 3: no pause yet).
@@ -25418,6 +26028,7 @@ static void TestAliveSearchPauseSaysWhereTheLeadBotIs()
     DungeonPlan plan;
     PlanStep boss = Step(PlanStepKind::Boss, 30);
     boss.entry = 3976;
+    boss.flags = ai::kPlanFlagNoSkip; // the default waives an away boss; the pause still names where he stands
     ai::NormalizePlanStep(boss);
     plan.steps = {boss, Step(PlanStepKind::Move, 60)};
     Run a = Start(&plan);
@@ -26767,16 +27378,16 @@ static void TestSkippedBossNamedInDoneNoteAliveElsewhere()
     Facts g = Party(60);
     CHECK(Tick(r, g).empty());
     CHECK(r.state == State::Done);
-    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
     Run w = r;
     w.wipes = 1;
-    CHECK(DoneNote(w) == "plan done (1 wipe; boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(DoneNote(w) == "plan done (1 wipe; boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
     // Both features in one note (merge of test-speed and skip-unreachable): speed label first, skipped bosses last.
     w.testSpeed = 2.0f;
-    CHECK(DoneNote(w) == "plan done (speed 2.0 (test); 1 wipe; boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(DoneNote(w) == "plan done (speed 2.0 (test); 1 wipe; boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
     Run sp = r;
     sp.testSpeed = 2.0f;
-    CHECK(DoneNote(sp) == "plan done (speed 2.0 (test); boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(DoneNote(sp) == "plan done (speed 2.0 (test); boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
 }
 
 static void TestSkippedBossNamedInDoneNotePassedBySpot()
@@ -26800,7 +27411,7 @@ static void TestSkippedBossNamedInDoneNotePassedBySpot()
     Facts g = Party(60);
     CHECK(Tick(r, g).empty());
     CHECK(r.state == State::Done);
-    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1))");
+    CHECK(r.note == "plan done (boss skipped, not seen killed: boss 3976 (step 1, waived: still alive))");
 }
 
 static void TestDoneNoteUnchangedWithNoSkippedBoss()
@@ -26820,7 +27431,7 @@ static void TestDoneNoteUnchangedWithNoSkippedBoss()
 // Scarlet Cathedral r23 slot 5, step 97 (fix 6): the party killed Mograine at the door, 290 yd from his spot, and the
 // boss step paused "not found" three times until the corpse decay moved him home 600 s later. After kBossSearchMs at
 // his spot the step asks the glue for one instance-wide search (next tick): dead anywhere is boss down with a note
-// and his corpse remembered; alive elsewhere pauses with his position and sends no move; nothing found pauses as before.
+// and his corpse remembered; alive elsewhere is waived by default (an opted-out row pauses) with his position; nothing found pauses as before.
 static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
 {
     DungeonPlan plan;
@@ -26848,7 +27459,7 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     CHECK(d.state == State::Running && d.step == 1);
     CHECK(d.note == "boss down: his corpse lies at 330.0 0.0 0.0, 300.0 yd from his spot (an instance search after 60 s)");
     CHECK(d.corpses.count(3976) && d.corpses[3976].guid == 0xF130000F88009C5Dull && d.corpses[3976].x == 330.0f);
-    // Alive elsewhere: a pause with his position, no order; alive wins over a corpse of another spawn.
+    // Alive elsewhere: waived by default with his position and no order; alive wins over a corpse of another spawn.
     Run a = Start(&plan);
     toWindow(a, f);
     Facts alive = dead;
@@ -26856,21 +27467,46 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     alive.bossAliveX = 130.0f;
     alive.bossAliveY = 5.0f;
     CHECK(Tick(a, alive).empty());
-    CHECK(a.state == State::Paused && a.step == 0 && !a.bossSearchWanted);
+    CHECK(a.state == State::Running && a.step == 1 && a.notCleared.count(0));
+    CHECK((a.waivedBosses == std::vector<std::size_t>{0}));
     CHECK(a.note.find("boss 3976 is alive at 130.0 5.0 0.0, 100.1 yd from his spot (an instance search after 60 s)") == 0);
+    CHECK(a.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
+    // A row that opts out pauses with his position and sends no order.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run p = Start(&plan);
+    toWindow(p, f);
+    CHECK(Tick(p, alive).empty());
+    CHECK(p.state == State::Paused && p.step == 0 && !p.bossSearchWanted && p.waivedBosses.empty());
+    CHECK(p.note.find("boss 3976 is alive at 130.0 5.0 0.0, 100.1 yd from his spot (an instance search after 60 s)") == 0);
     // Resume: a fresh window, and one search again at its end.
     LeadSpot spot;
     std::string refusal;
-    CHECK(ResumeChecked(a, spot, refusal) && refusal.empty() && !a.bossSearchWanted && a.bossWaitMs == 0);
-    // Read, nothing anywhere: the old pause, saying the instance was searched.
+    CHECK(ResumeChecked(p, spot, refusal) && refusal.empty() && !p.bossSearchWanted && p.bossWaitMs == 0);
+    plan.steps[0].flags = 0;
+    // Read, nothing anywhere: absent is waived by default now, with the waiver named as for an alive boss.
     Run n = Start(&plan);
     toWindow(n, f);
     Facts nothing = f;
     nothing.bossSearchRead = true;
     Tick(n, nothing);
-    CHECK(n.state == State::Paused && n.note.find("boss 3976 not found") == 0 &&
-        n.note.find("for 60 s nor anywhere in the instance (.bot run skip if he is already dead)") != std::string::npos);
-    // Read with a spawn in a grid that is not loaded: the note says only the loaded parts were searched.
+    CHECK(n.state == State::Running && n.step == 1 && n.notCleared.count(0) && !n.waivedBosses.empty());
+    CHECK((n.waivedBosses == std::vector<std::size_t>{0}));
+    CHECK(n.note.find("boss 3976 not found: not alive or dead within") == 0);
+    CHECK(n.note.find("for 60 s nor anywhere in the instance: skipped, not cleared (he is not in the instance after his wait)") !=
+        std::string::npos);
+    CHECK(StatusParts(n).waived == "boss 3976 (step 1)");
+    // ... and the end note names him as waived without claiming he is alive.
+    CHECK(DoneNote(n).find("boss 3976 (step 1, waived: not found)") != std::string::npos);
+    // An opted-out row keeps the old pause for nothing anywhere too.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run nn = Start(&plan);
+    toWindow(nn, f);
+    Tick(nn, nothing);
+    CHECK(nn.state == State::Paused && nn.step == 0 && nn.waivedBosses.empty() && !nn.notCleared.count(0));
+    CHECK(nn.note.find("for 60 s nor anywhere in the instance (.bot run skip if he is already dead)") != std::string::npos);
+    plan.steps[0].flags = 0;
+    // Read with a spawn in a grid that is not loaded: the note says only the loaded parts were searched, and the search
+    // proves nothing, so the pause stays even by default.
     Run un = Start(&plan);
     toWindow(un, f);
     Facts unloaded = nothing;
@@ -26886,14 +27522,25 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     ownDead.bossSearchOwnDead = true;
     Tick(ow, ownDead);
     CHECK(ow.state == State::Running && ow.step == 1 && ow.note.find("boss down: his corpse lies at 330.0") == 0);
-    // No spawn row on the map (a script summons him): the note says the instance was not searched.
+    // No spawn row on the map (a script summons him): the note says the instance was not searched, and he is waived by
+    // default as absent (the issue's Grubbis and Tuten'kash).
     Run ns = Start(&plan);
     toWindow(ns, f);
     Facts noSpawn = nothing;
     noSpawn.bossSearchNoSpawn = true;
     Tick(ns, noSpawn);
-    CHECK(ns.state == State::Paused && ns.note.find("for 60 s; the instance was not searched: he has no spawn row on this "
-        "map (a script summons him) (.bot run skip if he is already dead)") != std::string::npos);
+    CHECK(ns.state == State::Running && ns.step == 1 && ns.notCleared.count(0));
+    CHECK((ns.waivedBosses == std::vector<std::size_t>{0}));
+    CHECK(ns.note.find("for 60 s; the instance was not searched: he has no spawn row on this map (a script summons him): "
+        "skipped, not cleared (he is not in the instance after his wait)") != std::string::npos);
+    // A summoning boss a door needs (the loader's own 262144, or a hand-set row) pauses.
+    plan.steps[0].flags = ai::kPlanFlagNoSkip;
+    Run nsn = Start(&plan);
+    toWindow(nsn, f);
+    Tick(nsn, noSpawn);
+    CHECK(nsn.state == State::Paused && nsn.waivedBosses.empty());
+    CHECK(nsn.note.find("(a script summons him) (.bot run skip if he is already dead)") != std::string::npos);
+    plan.steps[0].flags = 0;
     // Dead in a loaded part with another spawn unloaded: still boss down.
     Run du = Start(&plan);
     toWindow(du, f);
@@ -26926,13 +27573,15 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     eventOffNotRead.bossSearchRead = false;
     Tick(evNotRead, eventOffNotRead);
     CHECK(evNotRead.state == State::Paused && evNotRead.note.find("boss 3976 not found") == 0);
-    // An event spawn that is alive or dead after all (the event runs after all): the old outcomes win.
+    // An event spawn that is alive or dead after all (the event runs after all): the alive/dead outcomes win.
     Run evAlive = Start(&plan);
     toWindow(evAlive, f);
     Facts eventAlive = alive;
     eventAlive.bossSearchEventOff = true;
     Tick(evAlive, eventAlive);
-    CHECK(evAlive.state == State::Paused && evAlive.note.find("boss 3976 is alive at") == 0);
+    CHECK(evAlive.state == State::Running && evAlive.step == 1 && evAlive.notCleared.count(0));
+    CHECK(evAlive.note.find("boss 3976 is alive at") == 0);
+    CHECK(evAlive.note.find(": skipped, not cleared (he stays alive elsewhere after his wait)") != std::string::npos);
     Run evDead = Start(&plan);
     toWindow(evDead, f);
     Facts eventDead = dead;
@@ -30277,7 +30926,7 @@ static void TestStragglerLadderWalksThenSummonsBeforeThePause()
             ladderSummon = i;
     }
     CHECK(walk < orders.size() && ladderSummon < orders.size());
-    CHECK(orders[walk].first == kStragglerWalkMs / kTickMs);
+    CHECK(orders[walk].first == kStragglerWalkMs / kTickMs + 1); // one tick later since #811 (the 90 s gather anchor pause)
     CHECK(orders[ladderSummon].first == orders[walk].first + kStragglerSummonMs / kTickMs);
     CHECK(notes[walk].find("Thunderward walked to the lead by path") != std::string::npos);
     CHECK(notes[ladderSummon].find("Thunderward summoned to the lead") != std::string::npos);
@@ -30662,7 +31311,7 @@ static void TestStragglerLadderKeepsItsRungWhenTheBotCycles()
         // Down the stair until its walk (45 s); from then on, every 20 s at the top for 3 s (in the gather: the
         // walk or the summon brought it; never on a ceiling's tick), then down the stair again on its formation
         // station.
-        bool const in = tick > kStragglerWalkMs / kTickMs && tick % 20 >= 5 && tick % 20 < 8;
+        bool const in = tick > kStragglerWalkMs / kTickMs && tick % 20 >= 8 && tick % 20 < 11; // phase shifted by 3 so the walk (one tick later since #811, tick 46) lands while it is out
         f.members[1] = in ? Mem("Thunderward", 4.0f) : StairBot(tick);
         f.maxMemberYd = in ? 25.0f : f.members[1].yd;
         std::string const got = Tick(r, f);
@@ -35125,12 +35774,14 @@ static void TestRunawaySummonCapAndStepReset()
         Tick(r, f);
     }
     CHECK(r.runawaySummons == 1);
+    r.summonWalks.clear(); // the summon walk budget (#811) has run out: the bot is out again and due another summon
     for (int i = 0; i < 30; ++i)
     {
         WalkOn(f);
         Tick(r, f);
     }
     CHECK(r.runawaySummons == 2);
+    r.summonWalks.clear(); // ... and again: the step's cap, not a walk in progress, is what holds the third
     for (int i = 0; i < 30; ++i)
     {
         WalkOn(f);
@@ -36145,6 +36796,27 @@ static void TestAutoCcStopsAtTheThreshold()
     CHECK(CcMarksInFlight(r, f) == 0);
 }
 
+// The shipped default threshold (Facts::autoCcAbove = 2): a pack of 3 or more is marked, a pack of 2 is pulled plainly.
+static void TestAutoCcDefaultThresholdMarksAPackOfThree()
+{
+    DungeonPlan plan = CcPlan({});
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.autoCc = true;   // autoCcAbove left at its default
+    f.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+    for (std::uint64_t guid = 1; guid <= 3; ++guid)
+        f.units.push_back(AutoHumanoid(guid, 9.0f + static_cast<float>(guid)));
+    CHECK(Tick(r, f) == "cc moon 3 Magey polymorph");
+
+    DungeonPlan two = CcPlan({});
+    Run p = Start(&two);
+    Facts g = Party(0);
+    g.autoCc = true;
+    g.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+    g.units = {AutoHumanoid(1, 10), AutoHumanoid(2, 12)};
+    CHECK(Tick(p, g) == "pullback 1");
+}
+
 static void TestAutoCcCastersFirstThenPlanRank()
 {
     // The plan's rank outranks the caster rule; between listed units the rank decides.
@@ -36623,6 +37295,82 @@ static void TestAutoCcReapplySkipsNormalRankAndCcNever()
     CHECK(reapply(elite) == "cc moon 5 Magey polymorph");
     CHECK(reapply(trivial).empty());
     CHECK(reapply(never).empty());
+}
+
+// A stored fear hold goes out again (opening burst and re-apply tick) only while the risky key is on and the unit's room
+// read again is still there: another pack can close in after the pick, and the key can be turned off mid-run.
+// Mutation: drop RunCcHoldAllowed from either re-send and the no-room and key-off runs send "cc moon 5 Locky fear".
+static void TestAutoCcFearResendNeedsFreshRoomAndKey()
+{
+    UnitFact unit = AutoHumanoid(5, 20);
+    auto open = [&](bool risky, float room) {
+        DungeonPlan plan = CcPlan({});
+        Run r = Start(&plan);
+        r.ccOpenDue = true;
+        r.ccHolds[5] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        r.ccSent.insert(5);
+        r.ccOpenPrepull.insert(5);
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.partyAttackers = {unit};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        return RunAutoCcPrePullOpenTick(r, f, kTickMs, order) ? order : std::string();
+    };
+    CHECK(open(true, 40.0f) == "cc moon 5 Locky fear");
+    CHECK(open(true, 20.0f).empty());
+    CHECK(open(false, 40.0f).empty());
+
+    auto reapply = [&](bool risky, float room) {
+        DungeonPlan plan = CcPlan({});
+        Run r = Start(&plan);
+        r.ccHolds[5] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        r.ccSent.insert(5);
+        r.ccLandedSeen.insert(5);
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.anyInCombat = true;
+        f.partyAttackers = {unit};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        return RunCcReapplyTick(r, f, kTickMs, order) ? order : std::string();
+    };
+    CHECK(reapply(true, 40.0f) == "cc moon 5 Locky fear");
+    CHECK(reapply(true, 20.0f).empty());
+    CHECK(reapply(false, 40.0f).empty());
+}
+
+static void TestCheckCcDropsAFearHoldThatLostItsRoom()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206})};
+    auto once = [&](bool risky, float room, bool& kept) {
+        Run r = Start(&plan);
+        r.ccHolds[90] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        Run::CcWatch w;
+        w.guid = 90;
+        w.waitMs = kCcLandMs;
+        r.ccWatch = {w};
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.members[0].inCombat = true;
+        f.partyAttackers = {Hitter(90, 6206, 5)};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        bool const sent = CheckCc(r, f, kTickMs, order);
+        kept = r.ccHolds.count(90) != 0;
+        return sent ? order : std::string();
+    };
+    bool kept = false;
+    CHECK(once(true, 40.0f, kept) == "cc moon 90 Locky fear");
+    CHECK(kept);
+    CHECK(once(true, 20.0f, kept).empty());
+    CHECK(!kept);
+    CHECK(once(false, 40.0f, kept).empty());
+    CHECK(!kept);
 }
 
 // RunAutoCcNoBotNote lists only the entries the automatic crowd control would mark (RunCcSkipsUnit), and is empty when
@@ -39400,8 +40148,9 @@ static void TestRouteReturnOwnerNeverFetchedByFarReturn()
     }
 }
 
-// Consecutive non-busy refusals of stranded summons stop at kStrandSummonTries even without a usable
-// cleared-route fallback and let StrandedTeleportTick reach its bounded pause.
+// A stranded summon refused too-far (beyond AiPlayerBot.ReactDistance) is not sent again and again (#811): it queues the
+// cleared-route fallback (Run::summonRouteDue) once; when no route walk ever takes the bot, StrandedTeleportTick still
+// reaches its bounded pause after kStrandSummonWaitMs.
 static void TestStrandedSummonRefusalsStopAtRetryLimitAndPause()
 {
     DungeonPlan plan;
@@ -39418,7 +40167,8 @@ static void TestStrandedSummonRefusalsStopAtRetryLimitAndPause()
     std::uint32_t summons = 0;
     for (int i = 0; i < 6; ++i)
     {
-        std::string const o = Tick(r, f);
+        std::string o;
+        StrandedTeleportTick(r, f, kTickMs, o);
         if (o == "summon Yssia")
         {
             ++summons;
@@ -39426,11 +40176,14 @@ static void TestStrandedSummonRefusalsStopAtRetryLimitAndPause()
                 "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.");
         }
     }
-    CHECK(summons == kStrandSummonTries);
-    CHECK(r.strandSummonTries["Yssia"] == kStrandSummonTries);
-    CHECK(Tick(r, f).empty());
+    CHECK(summons == 1 && r.strandSummonTries["Yssia"] == 1); // one summon, then the route fallback instead of a retry
+    CHECK(r.summonRouteDue.count("Yssia") == 1);
     while (r.state == State::Running && r.strandSummonMs < kStrandSummonWaitMs + kTickMs)
-        CHECK(Tick(r, f).empty());
+    {
+        std::string o;
+        StrandedTeleportTick(r, f, kTickMs, o);
+        CHECK(o.empty());
+    }
     CHECK(r.state == State::Paused);
 }
 
@@ -39742,6 +40495,7 @@ int main()
     TestAutoCcSkipsBossTacticKillFirstAndLinkedDeathUnits();
     TestAutoCcMarksUnlistedUnits();
     TestAutoCcStopsAtTheThreshold();
+    TestAutoCcDefaultThresholdMarksAPackOfThree();
     TestAutoCcCastersFirstThenPlanRank();
     TestAutoCcPicksTheFamilyThatFits();
     TestAutoCcBanishesADottedDemon();
@@ -39752,6 +40506,7 @@ int main()
     TestAutoCcFightCandidateSkipsNormalRank();
     TestAutoCcOpeningResendSkipsNormalRankAndCcNever();
     TestAutoCcReapplySkipsNormalRankAndCcNever();
+    TestAutoCcFearResendNeedsFreshRoomAndKey();
     TestAutoCcNoBotNoteListsOnlyMarkableEntries();
     TestAutoCcCcNeverStillCountsEngaged();
     TestAutoCcListedNormalRankIsACandidate();
@@ -40047,6 +40802,10 @@ int main()
     TestWalkBackRefusalKinds();
     TestBossDownNeedsASeenDeath();
     TestBossAwayWaitIsTheRowsTimeout();
+    TestAwayBossIsWaivedAfterOnePatrolRound();
+    TestAwayBossNoSkipRowStillPauses();
+    TestPatrolRoundSizesAndCapsTheAwayWait();
+    TestPooledBossDeadAtAnySpotIsNeverWaived();
     TestSkipDropsTheRefusedPullTarget();
     TestBossKilledAwayFromHisSpot();
     TestBossChangedEntryEarlierStepIsDown();
@@ -40308,6 +41067,11 @@ int main()
     TestPickSwitchChecksTheWayBack();
     TestGossipOrderOnceThenAck();
     TestGossipErrPauses();
+    TestOtherTeamDoorRowsSkip();
+    TestOtherTeamOpenTakesItsWaitWithIt();
+    TestSkippedOpenKeepsAnotherObjectsWait();
+    TestOpenDoorEndsTheStep();
+    TestGossipDoorClosedNamesTheDoor();
     TestGossipNotAllowedNamesTheConfigKey();
     TestGossipDeadNpcPausesPlainly();
     TestGossipNoNpcKeepsItsText();
@@ -40412,6 +41176,11 @@ int main()
     TestRouteReturnIgnoresARezNearTheParty();
     TestRouteReturnStartsAtTheNearestPoint();
     TestRouteReturnStallIgnoresAPartyFight();
+    TestRouteReturnFightGetsTheTankInsteadOfAPause();
+    TestRouteReturnFightCeilingPauses();
+    TestRouteReturnFightProgressIsNoPause();
+    TestRouteReturnFightCeilingAfterTheTankJoins();
+    TestRouteReturnFightCeilingWithoutAnEnemy();
     TestRegroupRevivesWhileAMemberWalks();
     TestRouteReturnIsNoRepeatedDeath();
     TestPlayerHoldPauseResumesByItself();
@@ -40420,6 +41189,7 @@ int main()
     TestBotHeldByUnattackableDropsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();
     TestEngageTakesCcMarkOfAGoneCcBot();
+    TestCheckCcDropsAFearHoldThatLostItsRoom();
     TestGuardLeavesCcMarkToItsCcBot();
     TestGuardTakesCcMarkOfADeadCcBot();
     TestHoldEngageLeavesCcMarkToItsCcBot();
