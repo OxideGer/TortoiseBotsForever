@@ -43,10 +43,6 @@ namespace ai
     // destroy. The start counts with this and deletes nothing.
     std::vector<RunBagPick> SelectRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 slotsNeeded, std::vector<uint32> const& protectedItems);
 
-    // How many of `picks` are still a pick now (the roles and the master may
-    // have changed since the selection).
-    uint32 CountRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, std::vector<uint32> const& protectedItems);
-
     // Deletes the still-eligible picks in order until `slotsToFree` stacks
     // went, tells the master what went and answers the stacks destroyed.
     uint32 DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems);

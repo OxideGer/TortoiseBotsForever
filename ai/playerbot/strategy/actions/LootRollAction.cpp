@@ -1335,21 +1335,6 @@ std::vector<ai::RunBagPick> ai::SelectRunBagRoom(PlayerbotAI* ai, Player* bot, u
     return picks;
 }
 
-uint32 ai::CountRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, std::vector<uint32> const& protectedItems)
-{
-    if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
-        return 0;
-
-    uint32 count = 0;
-    for (RunBagPick const& pick : picks)
-    {
-        Item* item = bot->GetItemByGuid(pick.guid);
-        if (item && item->GetEntry() == pick.itemId && RunBagItemEligible(ai, bot, item, protectedItems))
-            ++count;
-    }
-    return count;
-}
-
 uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems)
 {
     if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
