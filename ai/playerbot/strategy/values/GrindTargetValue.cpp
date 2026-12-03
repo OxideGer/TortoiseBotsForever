@@ -141,16 +141,16 @@ Unit* GrindTargetValue::Calculate()
     return target;
 }
 
-Unit* GrindTargetValue::FindOrderDropPrey()
+Unit* GrindTargetValue::FindOrderPrey()
 {
-    if (!tbhost::guild_order_farm::DropHuntActive(bot))
+    if (!tbhost::guild_order_farm::OrderPreyHuntActive(bot))
         return nullptr;
 
-    // A drop order parked on its spot hunts the order's own creatures, not
-    // whichever mob wandered in: the spot's spawns may stand outside the
-    // normal 60 yd candidate scan, and a neutral beast (a boar) never pulls
-    // the bot itself. The attack still goes through the ordinary combat
-    // rules; only the pick is steered.
+    // A skin or drop order parked on its spot hunts the order's own
+    // creatures, not whichever skinnable mob wandered in: the spot's spawns
+    // may stand outside the normal 60 yd candidate scan, and a neutral beast
+    // (a boar) never pulls the bot itself. The attack still goes through the
+    // ordinary combat rules; only the pick is steered.
     std::list<Unit*> units;
     TortoiseBots::units::VisitUnfriendlyUnits(bot, TortoiseBots::GuildOrders::kOrderDropHuntYd, units);
 
@@ -162,7 +162,8 @@ Unit* GrindTargetValue::FindOrderDropPrey()
             continue;
 
         Creature* creature = dynamic_cast<Creature*>(unit);
-        if (!creature || !ai::GuildOrderDropMobFor(bot, creature->GetEntry()))
+        if (!creature || (!ai::GuildOrderSkinMobFor(bot, creature->GetEntry()) &&
+            !ai::GuildOrderDropMobFor(bot, creature->GetEntry())))
             continue;
         if (creature->CanNotReachTarget() || creature->IsInEvadeMode())
             continue;
@@ -294,9 +295,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
     if (ai::GuildOrderCraftWaiting(bot))
         return nullptr;
 
-    // A drop farm order parked on its spot hunts the order's own creatures
-    // before the zone's ordinary mobs: that is the work it was sent to do.
-    if (Unit* orderPrey = FindOrderDropPrey())
+    // A skin or drop farm order parked on its spot hunts the order's own
+    // creatures before the zone's ordinary mobs: that is the work it was sent
+    // to do.
+    if (Unit* orderPrey = FindOrderPrey())
         return orderPrey;
 
     std::list<ObjectGuid> targets = *context->GetValue<std::list<ObjectGuid> >("possible targets");

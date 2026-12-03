@@ -59,6 +59,7 @@
 #include "World.h"
 
 #include "playerbot/policy/ah/AhBuyPolicy.h"
+#include "playerbot/GuildOrderSources.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/TravelMgr.h"
@@ -6076,6 +6077,22 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
             return Fail(handler, words, "guildorder", "nosource",
                 "Every shop sells that item: a farm order only farms.");
 
+        // The same plan the addon preview shows: a farm order starts on a zone
+        // the bot can work the item in on its own continent, or it is refused
+        // with the verdict the farm leg would otherwise end with.
+        GuildOrders::SourcePlan plan;
+        if (orderType == GuildOrders::OrderType::Farm && ai::GuildOrderSourcesReady())
+        {
+            plan = ai::PlanGuildOrderSources(bot, itemId, GuildOrders::OrderType::Farm, false);
+            if (plan.zones.empty())
+            {
+                char const* detail = plan.verdict == GuildOrders::OrderReason::Dangerous
+                    ? "Everywhere that item comes from is too dangerous for this bot's level."
+                    : "The bot cannot get that item.";
+                return Fail(handler, words, "guildorder", GuildOrders::ReasonToken(plan.verdict), detail);
+            }
+        }
+
         if (!tbhost::guild_orders::IsOrderStoreAvailable())
             return Fail(handler, words, "guildorder", "store-unavailable", "tortoise_bots_guild_order missing");
 
@@ -6091,6 +6108,15 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         rec.hours = GuildOrders::kDefaultOrderHours;
         rec.state = GuildOrders::OrderState::Working;
         rec.reason = GuildOrders::OrderReason::None;
+        // The plan computed above starts the row on its zone, so the order
+        // never sits with a blank plan while the bot is on its way.
+        if (!plan.zones.empty())
+        {
+            rec.farmZoneId = plan.zones.front().zoneId;
+            rec.farmChance = plan.zones.front().chance;
+            rec.farmItemId = itemId;
+            rec.zoneIndex = 0;
+        }
         if (!tbhost::guild_orders::GiveOrder(rec))
             return Fail(handler, words, "guildorder", "store-write-failed", bot->GetName());
 

@@ -1081,6 +1081,19 @@ bool HandlePreview(ChatHandler* handler, Words const& words, Player* sender)
     else
         verdict.reason = OrderReason::None;
 
+    // A farm order promises the zone the farm leg will walk to, not merely
+    // that the item exists somewhere: the leg farms its own continent only,
+    // so an item whose every source lies across the sea is refused here with
+    // the same verdict the leg would end with, instead of being accepted and
+    // ending nosource a minute later.
+    SourcePlan plan;
+    bool const planReady = type == OrderType::Farm && ai::GuildOrderSourcesReady();
+    if (planReady)
+    {
+        plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
+        verdict.reason = plan.zones.empty() ? plan.verdict : OrderReason::None;
+    }
+
     std::optional<OrderRecord> const existing = tbhost::guild_orders::FindOrder(botGuidLow);
     bool const replaces = existing.has_value() && !existing->cancelled;
 
@@ -1105,7 +1118,6 @@ bool HandlePreview(ChatHandler* handler, Words const& words, Player* sender)
             rec.P("skill", { std::to_string(verdict.skillId), std::to_string(verdict.skillValue) });
         // The zone the plan would walk to, named the same way the order row
         // names it. No zone = nothing to farm there right now.
-        SourcePlan const plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
         if (!plan.zones.empty())
         {
             rec.N("zoneid", plan.zones.front().zoneId)

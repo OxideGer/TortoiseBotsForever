@@ -655,6 +655,19 @@ void HandleCreate(Player* requester, std::string_view tail)
     record.bringItems = args.bring;
     record.state = GuildOrders::OrderState::Working;
     record.reason = GuildOrders::OrderReason::None;
+    // The row starts on the zone the preview promised. A farm order is never
+    // a blank plan: without this the addon row read '-' until the travel leg
+    // first ran, so a bot that was recovering or fighting showed no zone at
+    // all while its order clock was already ticking.
+    if (record.type == OrderType::Farm)
+        for (Record const& rec : preview)
+            if (rec.kind == "orderpreview")
+            {
+                record.farmZoneId = ParseUintOr(Field(rec, "zoneid"));
+                record.farmChance = std::uint8_t(ParseUintOr(Field(rec, "chance")));
+                record.farmItemId = args.itemId;
+                break;
+            }
     if (!tbhost::guild_orders::GiveOrder(record))
     {
         addon::Err(requester, kIntent, "store-write-failed", "The order could not be stored.");

@@ -27,6 +27,8 @@ FARM_CPP = ROOT / "forever/src/host/TbHostGuildOrderFarm.cpp"
 READ_CPP = ROOT / "forever/src/host/TbHostGuildOrderRead.cpp"
 READ_POLICY = ROOT / "runtime/GuildOrderReadPolicy.h"
 READ_TEST = ROOT / "forever/tools/test_guild_order_read.cpp"
+LOOT_STACK = ROOT / "ai/playerbot/LootObjectStack.cpp"
+GRIND_VALUE = ROOT / "ai/playerbot/strategy/values/GrindTargetValue.cpp"
 
 
 def read(path):
@@ -65,9 +67,40 @@ class TestGuildOrderSkin(unittest.TestCase):
         self.assertIn("if (state.loaded)", source)
         self.assertIn("SkinSourcesSnapshot", source)
         self.assertIn("SkinningSkillForMobLevel", source)
+        # The same chance floor the farm planner applies: a source the plan
+        # would never use is no skin source for the corpse gate either.
+        self.assertIn("DropChanceFarmable(chance, false)", source)
         header = read(SKIN_HEADER)
         for symbol in ("struct SkinSource", "LoadSkinSources", "SkinSourcesSnapshot"):
             self.assertIn(symbol, header)
+
+    def test_farm_order_skins_only_its_own_prey(self):
+        # The free skin sweep emptied every skinnable corpse around the spot:
+        # a Thick Leather order filled its bags with Heavy Leather from mobs
+        # the plan never named. While a farm order runs, only its own skin
+        # sources may be queued.
+        stack = read(LOOT_STACK)
+        self.assertIn('runtime/GuildOrderStore.h', stack)
+        self.assertIn("FarmOrderSkipsCorpse(bot, creature->GetEntry())", stack)
+        self.assertIn("GuildOrderSkinMobFor(bot, creatureEntry)", stack)
+        self.assertIn("OrderState::Working", stack)
+        self.assertIn("OrderType::Farm", stack)
+        grind = read(GRIND_VALUE)
+        self.assertIn("ai::GuildOrderSkinMobFor(bot, creature->GetEntry())", grind)
+        farm_header = read(ROOT / "forever/src/host/TbHostGuildOrderFarm.h")
+        self.assertIn("bool OrderPreyHuntActive(Player* bot);", farm_header)
+
+    def test_preview_verdict_uses_the_live_plan(self):
+        # Give and preview must answer with the plan the farm leg runs, not
+        # the static "a source exists somewhere" row: Golden Sansam across the
+        # sea was accepted and ended nosource 127 s later.
+        reads = read(READ_CPP)
+        self.assertIn('include "playerbot/GuildOrderSources.h"', reads)
+        self.assertIn("verdict.reason = plan.zones.empty() ? plan.verdict : OrderReason::None;", reads)
+        addon = read(ROOT / "forever/src/host/TbAddonOrders.cpp")
+        self.assertIn('ParseUintOr(Field(rec, "zoneid"))', addon)
+        orders = read(ROOT / "forever/src/host/TbHostGuildOrders.cpp")
+        self.assertIn("PlanGuildOrderSources(bot, itemId, GuildOrders::OrderType::Farm, false)", orders)
 
     def test_farm_planner_plans_skin_zones(self):
         farm = read(FARM_CPP)
