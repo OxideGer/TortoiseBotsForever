@@ -1942,6 +1942,1161 @@ static void TestFarPackHopIsNotUndoneByTheGatherBack()
     CHECK(m.anchorX == -169.1f && m.anchorZ == -40.9f);
 }
 
+// A move step whose point the hops got no nearer to (the lead bot dragged back each hop) is not a pause at the cap:
+// the lead bot is teleported to the point itself (RescueDue: once a step, its tries bounded) when the point is dry.
+// A wet point, or a step already teleported to once, pauses as before.
+static void TestApproachHopCapSkipsMoveStepByTeleport()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);   // a hop is ordered
+            f.leadX = 40; // walked to its end ...
+            Tick(r, f);
+            f.leadX = 0;  // ... and dragged back: no nearer to the point
+        }
+    };
+    // A dry point: at the cap the lead bot is due a teleport to the point, and the step does not pause.
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandIdx == 0);
+    CHECK(r.state == State::Running);
+    // The rescue's own note takes the tick's note over (the point is read for hostiles before the teleport).
+    CHECK(r.note.find("the lead bot is stranded") == 0);
+    // Its tries spent (three teleports that never land the lead bot on the point): the step pauses with the reason,
+    // not after one more round of hops toward the point, and no teleport is due any more.
+    for (std::uint32_t i = 0; i < kStrandTries; ++i)
+        StrandFailed(r, "the lead bot stands 9.0 yd from the point after it");
+    CHECK(r.state == State::Paused && !r.strandDue);
+    CHECK(r.note.find("the teleport to the point of step 1 failed 3 times") == 0);
+    // The point turns to liquid between the arming and the dispatch: the step pauses there, with no teleport order,
+    // no party join and no earlier point (the skip goes to its own point only).
+    Run u = Start(&plan);
+    u.restDue = false;
+    Facts k = Party(0);
+    k.seen = false;
+    k.approachKnown = true;
+    k.pointLiquid = [](float, float, float) { return false; };
+    k.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(u, k);
+    CHECK(u.strandDue && u.strandApproach);
+    k.pointLiquid = [](float, float, float) { return true; };
+    std::string order;
+    StrandedTeleportTick(u, k, 0, order);
+    CHECK(u.state == State::Paused && order.empty() && !u.strandDue && !u.strandApproach);
+    // A point off its floor is not skipped to: the step pauses as before.
+    Run o = Start(&plan);
+    o.restDue = false;
+    Facts oq = Party(0);
+    oq.seen = false;
+    oq.approachKnown = true;
+    oq.pointLiquid = [](float, float, float) { return false; };
+    oq.pointFloorZ = [](float, float, float z) { return z + 3.0f; }; // an overhead floor: outside the band
+    dragBack(o, oq);
+    CHECK(!o.strandDue && o.state == State::Paused);
+    // A player in the party is never walked back for: the cap pauses; a player who joins after the arming stops the
+    // dispatch (the teleport is not taken, no order).
+    Run pl = Start(&plan);
+    pl.restDue = false;
+    Facts pf = Party(0);
+    pf.seen = false;
+    pf.approachKnown = true;
+    pf.pointLiquid = [](float, float, float) { return false; };
+    pf.pointFloorZ = [](float, float, float z) { return z; };
+    pf.players.push_back(PlayerFact());
+    dragBack(pl, pf);
+    CHECK(!pl.strandDue && pl.state == State::Paused);
+    Run pj = Start(&plan);
+    pj.restDue = false;
+    Facts pk = Party(0);
+    pk.seen = false;
+    pk.approachKnown = true;
+    pk.pointLiquid = [](float, float, float) { return false; };
+    pk.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(pj, pk);
+    CHECK(pj.strandDue && pj.strandApproach);
+    // The point's read is answered (no live hostile there): the dispatch goes out unless a player is in the party.
+    pk.rescueRead = true;
+    pk.rescueReadX = 1000.0f;
+    pk.rescueReadY = 0.0f;
+    pk.rescueReadZ = 0.0f;
+    Facts pc = pk;
+    pc.players.clear();
+    Run pn = pj;
+    std::string sent;
+    StrandedTeleportTick(pn, pc, 0, sent);
+    CHECK(pn.strandOn && sent.find("rescue from ") == 0); // control: no player, the teleport is sent
+    pk.players.push_back(PlayerFact());
+    std::string joined;
+    StrandedTeleportTick(pj, pk, 0, joined);
+    CHECK(pj.state == State::Paused && joined.empty() && !pj.strandDue);
+    // A dry waypoint whose landing (the floor, 0.5 yd above it) is in liquid: the skip is not taken.
+    Run wl = Start(&plan);
+    wl.restDue = false;
+    Facts wlf = Party(0);
+    wlf.seen = false;
+    wlf.approachKnown = true;
+    wlf.pointLiquid = [](float, float, float z) { return z < -0.25f; };
+    wlf.pointFloorZ = [](float, float, float z) { return z - 1.0f; };
+    dragBack(wl, wlf);
+    CHECK(!wl.strandDue && wl.state == State::Paused);
+    // A member slot with no in-world player object (a human loading or offline) keeps its place: the skip is not taken.
+    Run us = Start(&plan);
+    us.restDue = false;
+    Facts usf = Party(0);
+    usf.seen = false;
+    usf.approachKnown = true;
+    usf.pointLiquid = [](float, float, float) { return false; };
+    usf.pointFloorZ = [](float, float, float z) { return z; };
+    usf.unreadMemberSlots = 1;
+    dragBack(us, usf);
+    CHECK(!us.strandDue && us.state == State::Paused);
+    // A wet point: the same loop pauses as before, with no teleport.
+    Run w = Start(&plan);
+    w.restDue = false;
+    Facts g = Party(0);
+    g.seen = false;
+    g.approachKnown = true;
+    g.pointLiquid = [](float, float, float) { return true; };
+    dragBack(w, g);
+    CHECK(!w.strandDue);
+    CHECK(w.state == State::Paused);
+    CHECK(w.note.find("8 approach hops did not bring the party within 60.0 yd of the next point") == 0);
+    // A step already teleported to once does not get a second teleport: it pauses.
+    Run t = Start(&plan);
+    t.restDue = false;
+    t.strandStep = t.step;
+    Facts h = Party(0);
+    h.seen = false;
+    h.approachKnown = true;
+    h.pointLiquid = [](float, float, float) { return false; };
+    h.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(t, h);
+    CHECK(!t.strandDue);
+    CHECK(t.state == State::Paused);
+    // A canceled skip (a resume's ResetStep) leaves no approach mode behind for the next rescue.
+    Run c = Start(&plan);
+    c.restDue = false;
+    Facts e = Party(0);
+    e.seen = false;
+    e.approachKnown = true;
+    e.pointLiquid = [](float, float, float) { return false; };
+    e.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(c, e);
+    CHECK(c.strandDue && c.strandApproach);
+    ResetStep(c);
+    CHECK(!c.strandDue && !c.strandApproach);
+    // A direct move keeps its launch and crossing rules: its cap pauses, no teleport.
+    DungeonPlan direct;
+    direct.steps = {Step(PlanStepKind::MoveDirect, 1000, 0, 0)};
+    Run dm = Start(&direct);
+    dm.restDue = false;
+    Facts dmf = Party(0);
+    dmf.seen = false;
+    dmf.approachKnown = true;
+    dmf.pointLiquid = [](float, float, float) { return false; };
+    dmf.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(dm, dmf);
+    CHECK(!dm.strandDue && dm.state == State::Paused);
+}
+
+// The approach cap's teleport skips are counted per run (Run::approachSkips, kMaxApproachSkips): a skip counts when its
+// teleport is sent, a refused send gives it back, and a held one (never sent) spends none. The first three of a run go through, one a step; the cap after them
+// pauses with the count. The count runs on across the steps; a wet point at the cap is no skip (no count, the hops' pause as
+// before); a player's resume starts the count over, an automatic resume does not.
+static void TestApproachSkipsStopAtThreePerRun()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000), Step(PlanStepKind::Move, 3000),
+        Step(PlanStepKind::Move, 4000), Step(PlanStepKind::Move, 5000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);   // a hop is ordered
+            f.leadX = 40; // walked to its end ...
+            Tick(r, f);
+            f.leadX = 0;  // ... and dragged back: no nearer to the point
+        }
+    };
+    // A skip that lands: armed (nothing spent yet), its point read clear, the teleport sent (counted from the send on) and
+    // landed on the point, and the step done.
+    auto landedSkip = [&](Run& r, Facts& f)
+    {
+        std::uint32_t const before = r.approachSkips;
+        dragBack(r, f);
+        CHECK(r.strandDue && r.strandApproach && r.approachSkips == before);
+        RescueReadClear(f, r);
+        std::string order;
+        StrandedTeleportTick(r, f, 0, order);
+        CHECK(order.find("rescue from ") == 0 && order.compare(order.size() - 5, 5, " skip") == 0);
+        CHECK(r.approachSkips == before + 1);
+        f.leadX = r.plan->steps[r.strandIdx].x;
+        StrandedTeleportTick(r, f, kStrandSettleMs, order);
+        CHECK(r.approachSkips == before + 1);
+        NextStep(r, "skipped to its point");
+        CHECK(r.approachSkips == before + 1);
+    };
+    Run r = Start(&plan);
+    CHECK(r.approachSkips == 0);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    landedSkip(r, f); // step 1
+    landedSkip(r, f); // step 2
+    // Step 3's skip is held by live hostiles at its dispatch: the step pauses, nothing is spent, and .bot run skip leaves
+    // the step out.
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach && r.approachSkips == 2);
+    StandPackReach hostile;
+    hostile.x = 3005.0f;
+    hostile.reachYd = 10.0f;
+    f.rescueRead = true;
+    f.rescueReadX = 3000.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach = {hostile};
+    std::string held;
+    StrandedTeleportTick(r, f, 0, held);
+    CHECK(held.empty() && r.state == State::Paused && r.approachSkips == 2);
+    CHECK(Skip(r) && r.step == 3 && r.approachSkips == 2);
+    // Step 4: the count is two, so its skip goes through: three spent.
+    landedSkip(r, f);
+    CHECK(r.step == 4 && r.approachSkips == kMaxApproachSkips);
+    // Step 5: the count is spent, so the cap pauses with the count, and nothing is teleported.
+    dragBack(r, f);
+    CHECK(r.state == State::Paused && !r.strandDue && !r.strandApproach && !r.strandOn);
+    CHECK(r.note == "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step 5");
+    CHECK(r.approachSkips == kMaxApproachSkips);
+    // An automatic resume (Resume) keeps the count; a player's resume (ResumeChecked) starts it over.
+    Run automatic = r;
+    CHECK(Resume(automatic) && automatic.approachSkips == kMaxApproachSkips);
+    LeadSpot spot;
+    std::string refusal;
+    CHECK(ResumeChecked(r, spot, refusal) && r.approachSkips == 0);
+    // A wet point at the cap is no skip: it pauses with the hops' note and spends no count.
+    Run w = Start(&plan);
+    w.restDue = false;
+    Facts g = Party(0);
+    g.seen = false;
+    g.approachKnown = true;
+    g.pointLiquid = [](float, float, float) { return true; };
+    g.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(w, g);
+    CHECK(!w.strandDue && w.state == State::Paused && w.approachSkips == 0);
+    CHECK(w.note.find("approach hops did not bring the party within") != std::string::npos);
+    // ... and with the skips spent, a wet point keeps that same note too (the count names only a skip it would take).
+    Run ws = Start(&plan);
+    ws.restDue = false;
+    ws.approachSkips = kMaxApproachSkips;
+    dragBack(ws, g);
+    CHECK(ws.state == State::Paused && ws.note.find("approach skips used up") == std::string::npos);
+}
+
+// The approach skip is counted when its teleport is sent, not when it is armed: a step change in the settle window keeps the
+// count (ResetStep never clears it), and a send the executor refuses gives its count back (OrderRefused), so a refused send
+// spends none of the run's three.
+static void TestApproachSkipCountIsSentNotLanded()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    // The send goes out and the step changes before the settle timer: the count is kept, and the run goes on.
+    dragBack(r, f);
+    CHECK(r.strandDue && r.approachSkips == 0);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 1);
+    NextStep(r, "skipped during the settle");
+    CHECK(r.approachSkips == 1 && !r.strandOn);
+    // The next step's send is refused: its count goes back, so the run has its three again.
+    dragBack(r, f);
+    CHECK(r.strandDue && r.approachSkips == 1);
+    RescueReadClear(f, r);
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 2);
+    OrderRefused(r, order, "landing: the approach skip's landing is off its floor band or in liquid.");
+    CHECK(r.approachSkips == 1 && r.strandDue && r.state == State::Running); // the policy tries the send again
+    // The retry is counted when it is sent and given back when it is refused again: the run still has one counted skip.
+    RescueReadClear(f, r);
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 2);
+    OrderRefused(r, order, "landing: the approach skip's landing is off its floor band or in liquid.");
+    CHECK(r.approachSkips == 1);
+}
+
+// A late failure of the queued stay ("failed: ...") comes after the teleport already happened: it keeps the skip's count (only
+// a refusal given before the teleport gives it back, see TestApproachSkipCountIsSentNotLanded).
+static void TestApproachSkipLateFailureKeepsItsCount()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 1);
+    OrderRefused(r, order, "failed: the bot's engine could not carry the order out (fail:expired)");
+    CHECK(r.approachSkips == 1);
+}
+
+// The raw waypoint can be wet while its ordered coordinates are dry (one decimal): the skip judges its liquid at the ordered
+// point and landing, so a wet raw point alone does not hold it. Here only x 1000.04 is wet; the ordered 1000.0 is dry.
+static void TestApproachSkipIgnoresTheRawWaypointLiquid()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000.04f)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float x, float, float) { return x != 1000.0f; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && order.compare(order.size() - 5, 5, " skip") == 0);
+}
+
+// A retry of an approach skip is one more send: when a sent skip's settle misses, the policy tries it again, and the retry is
+// checked against the run's skips first. With the three counted, the step pauses with the cap's note and no fourth teleport
+// is sent.
+static void TestApproachSkipRetryKeepsTheCap()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000), Step(PlanStepKind::Move, 3000),
+        Step(PlanStepKind::Move, 4000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    // Two skips land, one step each.
+    for (int n = 0; n < 2; ++n)
+    {
+        dragBack(r, f);
+        RescueReadClear(f, r);
+        std::string order;
+        StrandedTeleportTick(r, f, 0, order);
+        CHECK(order.find("rescue from ") == 0);
+        f.leadX = r.plan->steps[r.strandIdx].x;
+        StrandedTeleportTick(r, f, kStrandSettleMs, order);
+        NextStep(r, "skipped to its point");
+    }
+    CHECK(r.step == 2 && r.approachSkips == 2);
+    // The third is sent (three counted), and the lead bot is not on its point when it settles: the policy tries again.
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 3);
+    f.leadX = 0.0f;
+    StrandedTeleportTick(r, f, kStrandSettleMs, order);
+    // No retry (it would be a fourth teleport): the step pauses with the cap's note, and no hostile scan is asked for.
+    CHECK(r.state == State::Paused && !r.strandDue && !r.rescueScanWanted && r.approachSkips == 3);
+    CHECK(r.note == "approach skips used up (3) at step 3");
+    order.clear();
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.empty());
+}
+
+// A refusal the executor gives before the teleport gives the count back whatever its code (a full queue, a stay the preflight
+// refuses): with two skips spent, a third send refused as queue-full leaves one skip available.
+static void TestApproachSkipQueueFullGivesItBack()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000), Step(PlanStepKind::Move, 3000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    for (int n = 0; n < 2; ++n)
+    {
+        dragBack(r, f);
+        RescueReadClear(f, r);
+        std::string order;
+        StrandedTeleportTick(r, f, 0, order);
+        f.leadX = r.plan->steps[r.strandIdx].x;
+        StrandedTeleportTick(r, f, kStrandSettleMs, order);
+        NextStep(r, "skipped to its point");
+    }
+    CHECK(r.approachSkips == 2 && r.step == 2);
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 3);
+    OrderRefused(r, order, "queue-full: the bot's order queue is full");
+    CHECK(r.approachSkips == 2 && r.strandDue && r.state == State::Running);
+}
+
+// The landing is judged on the coordinates the rescue order carries (one decimal, Num), at arming and at the send: a floor in
+// band at the exact height (12.04) but out of band at the ordered one (12.0) is no skip (the hops' pause), and a floor in band
+// only at the ordered height (12.56 is 12.6 in the order) is sent.
+static void TestApproachSkipLandingIsJudgedAtTheOrderedHeight()
+{
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 12.04f)};
+    Run ok = Start(&plan);
+    ok.restDue = false;
+    Facts fk = Party(0);
+    fk.seen = false;
+    fk.approachKnown = true;
+    fk.pointLiquid = [](float, float, float) { return false; };
+    fk.pointFloorZ = [](float, float, float) { return 12.45f; }; // in band at both heights
+    dragBack(ok, fk);
+    CHECK(ok.strandDue && ok.strandApproach);
+    RescueReadClear(fk, ok);
+    std::string sent;
+    StrandedTeleportTick(ok, fk, 0, sent);
+    CHECK(sent.find("rescue from ") == 0 && sent.compare(sent.size() - 5, 5, " skip") == 0);
+    Run bad = Start(&plan);
+    bad.restDue = false;
+    Facts fb = Party(0);
+    fb.seen = false;
+    fb.approachKnown = true;
+    fb.pointLiquid = [](float, float, float) { return false; };
+    fb.pointFloorZ = [](float, float, float) { return 12.52f; }; // up to 12.54 at 12.04, up to 12.5 at the ordered 12.0
+    dragBack(bad, fb);
+    CHECK(!bad.strandDue && bad.state == State::Paused); // no skip is armed for it
+    CHECK(bad.note.find("approach hops did not bring the party within") != std::string::npos);
+    DungeonPlan up;
+    up.steps = {Step(PlanStepKind::Move, 1000, 0, 12.56f)};
+    Run rounded = Start(&up);
+    rounded.restDue = false;
+    Facts fr = Party(0);
+    fr.seen = false;
+    fr.approachKnown = true;
+    fr.pointLiquid = [](float, float, float) { return false; };
+    fr.pointFloorZ = [](float, float, float) { return 13.08f; }; // out of band at 12.56 (up to 13.06), in it at 12.6 (up to 13.1)
+    dragBack(rounded, fr);
+    CHECK(rounded.strandDue && rounded.strandApproach);
+    RescueReadClear(fr, rounded);
+    std::string up_sent;
+    StrandedTeleportTick(rounded, fr, 0, up_sent);
+    CHECK(up_sent.find("rescue from ") == 0 && up_sent.find(" to 1000.0 0.0 12.6 skip") != std::string::npos);
+}
+
+// An approach skip waits for its point's read while the lead bot's walk is held back (RescueDue sets walkBack). A point that
+// comes into sight before anything is sent is walked to by the move step: the skip is dropped, unspent and unsent.
+static void TestApproachSkipCancelsWhenThePointIsInSight()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach && r.walkBack);
+    f.seen = true; // the point is in sight before its read answers
+    std::string order;
+    CHECK(!StrandedTeleportTick(r, f, 0, order) && order.empty());
+    CHECK(!r.strandDue && !r.strandApproach && !r.walkBack && r.approachSkips == 0 && r.state == State::Running);
+}
+
+// The approach skip's live hostiles are judged at its landing, where the teleport puts the lead bot (the floor plus
+// kSkipFloorAboveYd: 1.5 yd below the waypoint here), not at the plan point: a creature inside its reach at the landing, and
+// outside it at the waypoint, holds the skip; one outside both does not.
+static void TestApproachSkipHostileReachIsJudgedAtTheLanding()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    float const limit = 10.0f + kLiveHostileMarginYd; // the creature's reach plus the live margin
+    // Inside at the landing (1000, 0, -1.0): 17.99 yd from it, 18.02 yd from the waypoint (1000, 0, 0).
+    Run held = Start(&plan);
+    held.restDue = false;
+    Facts fh = Party(0);
+    fh.seen = false;
+    fh.approachKnown = true;
+    fh.pointLiquid = [](float, float, float) { return false; };
+    fh.pointFloorZ = [](float, float, float) { return -1.5f; };
+    dragBack(held, fh);
+    CHECK(held.strandDue && held.strandApproach);
+    StandPackReach inside;
+    inside.x = 1000.0f + limit - 0.01f;
+    inside.z = -1.0f;
+    inside.reachYd = 10.0f;
+    fh.rescueRead = true;
+    fh.rescueReadX = 1000.0f;
+    fh.rescueReadY = 0.0f;
+    fh.rescueReadZ = 0.0f;
+    fh.rescueReach = {inside};
+    std::string none;
+    StrandedTeleportTick(held, fh, 0, none);
+    CHECK(none.empty() && held.state == State::Paused && !held.strandOn);
+    // Outside at the landing too (18.5 yd): the skip goes out.
+    Run free = Start(&plan);
+    free.restDue = false;
+    Facts ff = Party(0);
+    ff.seen = false;
+    ff.approachKnown = true;
+    ff.pointLiquid = [](float, float, float) { return false; };
+    ff.pointFloorZ = [](float, float, float) { return -1.5f; };
+    dragBack(free, ff);
+    CHECK(free.strandDue && free.strandApproach);
+    StandPackReach outside = inside;
+    outside.x = 1000.0f + limit + 0.5f;
+    ff.rescueRead = true;
+    ff.rescueReadX = 1000.0f;
+    ff.rescueReadY = 0.0f;
+    ff.rescueReadZ = 0.0f;
+    ff.rescueReach = {outside};
+    std::string sent;
+    StrandedTeleportTick(free, ff, 0, sent);
+    CHECK(sent.find("rescue from ") == 0 && sent.compare(sent.size() - 5, 5, " skip") == 0);
+}
+
+// A late failure of an approach skip's stay that comes after the skip settled (no send in flight) concerns a teleport that is
+// over: it changes nothing of the current step, and the count stays.
+static void TestApproachSkipLateFailureAfterSettleIsIgnored()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    f.leadX = 1000.0f;
+    StrandedTeleportTick(r, f, kStrandSettleMs, order);
+    NextStep(r, "skipped to its point");
+    CHECK(r.step == 1 && r.approachSkips == 1 && !r.strandOn);
+    // The stay of the settled skip fails late, while the run is on its next step.
+    OrderRefused(r, order, "failed: the bot's engine could not carry the order out (fail:expired)");
+    CHECK(r.step == 1 && r.approachSkips == 1 && r.state == State::Running && !r.strandDue && !r.rescueScanWanted);
+}
+
+// An approach skip moves the whole party: each other member is teleported to its own landing beside the lead bot's (one order a
+// tick, the members first, the lead bot's order last), and the skip is charged once. Here five bots all land.
+static void TestApproachSkipMovesTheWholeParty()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    auto placed = [](const std::string& name, float x, float y, float z)
+    {
+        MemberFact m;
+        m.name = name;
+        m.x = x;
+        m.y = y;
+        m.z = z;
+        m.yd = 5.0f;
+        return m;
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.members = {placed("Ann", 990.0f, 0.0f, 0.0f), placed("Bo", 992.0f, 1.0f, 0.0f), placed("Cy", 991.0f, -1.0f, 0.0f),
+        placed("Di", 988.0f, 0.0f, 0.0f)};
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach && r.approachSkips == 0);
+    RescueReadClear(f, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 8 && r.strandDue; ++i)
+    {
+        std::string order;
+        CHECK(StrandedTeleportTick(r, f, 0, order) && !order.empty());
+        sent.push_back(order);
+    }
+    CHECK(sent.size() == 5 && !r.strandDue && r.strandOn);
+    CHECK(sent[0].find("rescue Ann from ") == 0 && sent[1].find("rescue Bo from ") == 0 &&
+        sent[2].find("rescue Cy from ") == 0 && sent[3].find("rescue Di from ") == 0);
+    CHECK(sent[4].find("rescue from ") == 0 && sent[4].compare(sent[4].size() - 5, 5, " skip") == 0);
+    CHECK(r.approachSkips == 1); // one skip for the five bots
+    // Each member lands on its own point, 2 yd round the lead bot's landing (1000, 0).
+    auto landingOf = [](const std::string& o, float& x, float& y)
+    {
+        std::size_t const at = o.find(" to ");
+        std::size_t const sp = o.find(' ', at + 4);
+        x = std::stof(o.substr(at + 4, sp - at - 4));
+        std::size_t const sp2 = o.find(' ', sp + 1);
+        y = std::stof(o.substr(sp + 1, sp2 - sp - 1));
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        float x = 0.0f, y = 0.0f;
+        landingOf(sent[i], x, y);
+        CHECK(std::fabs(std::hypot(x - 1000.0f, y)) <= 2.05f && std::fabs(std::hypot(x - 1000.0f, y)) >= 1.95f);
+        for (int j = 0; j < i; ++j)
+        {
+            float px = 0.0f, py = 0.0f;
+            landingOf(sent[j], px, py);
+            CHECK(std::fabs(px - x) > 0.5f || std::fabs(py - y) > 0.5f);
+        }
+    }
+    // The lead bot lands: the settle and the arrival pass, the step is done, and the skip still counts once.
+    f.leadX = 1000.0f;
+    std::string settle;
+    StrandedTeleportTick(r, f, kStrandSettleMs, settle);
+    NextStep(r, "skipped to its point");
+    CHECK(r.step == 1 && r.approachSkips == 1);
+}
+
+// A member's landing refused by the executor stops the whole skip with its reason: a refusal of the first member moves nobody (the
+// skip is given back); a refusal after a member moved keeps that member's count (the skip is charged once) and pauses the step.
+static void TestApproachSkipMemberRefusedStopsIt()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    auto setup = [](Facts& f)
+    {
+        f.seen = false;
+        f.approachKnown = true;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        MemberFact ann;
+        ann.name = "Ann";
+        ann.x = 990.0f;
+        ann.z = 0.0f;
+        ann.yd = 5.0f;
+        MemberFact bo = ann;
+        bo.name = "Bo";
+        bo.x = 992.0f;
+        f.members = {ann, bo};
+    };
+    // The first member is refused: nobody moved, so the skip is given back and the step pauses with the reason.
+    Run first = Start(&plan);
+    first.restDue = false;
+    Facts ff = Party(0);
+    setup(ff);
+    dragBack(first, ff);
+    RescueReadClear(ff, first);
+    std::string order;
+    StrandedTeleportTick(first, ff, 0, order);
+    CHECK(order.find("rescue Ann from ") == 0 && first.approachSkips == 1);
+    OrderRefused(first, order, "landing: Ann's landing is off its floor band or in liquid.");
+    CHECK(first.state == State::Paused && first.approachSkips == 0 && !first.strandDue && !first.strandApproach);
+    CHECK(first.note.find("the teleport of Ann was refused") == 0 && first.note.find("no skip, nobody was moved") != std::string::npos);
+    // Ann moved, then Bo is refused: the skip stops with one member moved, and the count stays at its one charge.
+    Run second = Start(&plan);
+    second.restDue = false;
+    Facts sf = Party(0);
+    setup(sf);
+    dragBack(second, sf);
+    RescueReadClear(sf, second);
+    std::string ann, bo;
+    StrandedTeleportTick(second, sf, 0, ann);
+    StrandedTeleportTick(second, sf, 0, bo);
+    CHECK(ann.find("rescue Ann from ") == 0 && bo.find("rescue Bo from ") == 0 && second.approachSkips == 1);
+    OrderRefused(second, bo, "landing: Bo's landing is off its floor band or in liquid.");
+    CHECK(second.state == State::Paused && second.approachSkips == 1);
+    CHECK(second.note.find("the teleport of Bo was refused") == 0 && second.note.find("the skip stopped with 1 member(s) moved") != std::string::npos);
+}
+
+// A dead or absent party member has no position in the facts (f.members lists the living). Before the first teleport a dead member
+// is waited for (bounded, as the revive path runs), and it stops the skip only after that; one that goes down between the teleports
+// is waited for the same way. Armed with a member dead, the cap waits for the regroup first.
+static void TestApproachSkipWaitsForADeadMember()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    auto setup = [](Facts& f)
+    {
+        f.seen = false;
+        f.approachKnown = true;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        MemberFact ann;
+        ann.name = "Ann";
+        ann.x = 990.0f;
+        ann.yd = 5.0f;
+        f.members = {ann};
+    };
+    // Dead when armed: no skip is armed (the regroup for the dead comes first).
+    Run armedDead = Start(&plan);
+    armedDead.restDue = false;
+    Facts df = Party(0);
+    setup(df);
+    df.dead = 1;
+    dragBack(armedDead, df);
+    CHECK(!armedDead.strandDue && !armedDead.strandApproach && armedDead.approachSkips == 0);
+    // Armed with everyone alive, and dead before the first teleport: the skip holds for kStrandWaits ticks, then the step pauses.
+    Run waits = Start(&plan);
+    waits.restDue = false;
+    Facts wf = Party(0);
+    setup(wf);
+    dragBack(waits, wf);
+    CHECK(waits.strandDue && waits.strandApproach);
+    RescueReadClear(wf, waits);
+    wf.dead = 1;
+    std::string order;
+    for (std::uint32_t i = 0; i + 1 < kStrandWaits; ++i)
+        CHECK(StrandedTeleportTick(waits, wf, 0, order) && order.empty() && waits.strandDue);
+    CHECK(StrandedTeleportTick(waits, wf, 0, order) && order.empty() && waits.state == State::Paused && !waits.strandDue);
+    CHECK(waits.approachSkips == 0);
+    // Ann was teleported, then a member goes down before the lead bot's teleport: the same bounded wait, then the pause (Ann moved).
+    Run between = Start(&plan);
+    between.restDue = false;
+    Facts bf = Party(0);
+    setup(bf);
+    dragBack(between, bf);
+    RescueReadClear(bf, between);
+    std::string ann;
+    StrandedTeleportTick(between, bf, 0, ann);
+    CHECK(ann.find("rescue Ann from ") == 0 && between.approachSkips == 1);
+    bf.dead = 1;
+    std::string none;
+    for (std::uint32_t i = 0; i + 1 < kStrandWaits; ++i)
+        CHECK(StrandedTeleportTick(between, bf, 0, none) && none.empty() && between.strandDue);
+    CHECK(StrandedTeleportTick(between, bf, 0, none) && none.empty() && between.state == State::Paused && between.approachSkips == 1);
+}
+
+// The party of an approved approach skip is the one approved: a member who leaves between two teleports stops the skip with its
+// reason, and the members already moved stay where they went.
+static void TestApproachSkipStopsWhenTheRosterChanges()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    auto placed = [](const std::string& name, float x)
+    {
+        MemberFact m;
+        m.name = name;
+        m.x = x;
+        m.y = 0.0f;
+        m.z = 0.0f;
+        m.yd = 5.0f;
+        return m;
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.members = {placed("Ann", 990.0f), placed("Bo", 992.0f), placed("Cy", 991.0f)};
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue Ann from ") == 0 && r.approachSkips == 1);
+    f.members.erase(f.members.begin() + 1); // Bo leaves the party before his teleport
+    order.clear();
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.empty() && r.state == State::Paused && !r.strandDue && r.approachSkips == 1);
+    CHECK(r.note.find("the party changed before every teleport was sent") != std::string::npos);
+}
+
+// A refused lead teleport is retried from a fresh read: the retry's point, read as held by a live hostile, pauses and is not sent.
+static void TestApproachSkipLeadRetryReadsAgain()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    MemberFact ann;
+    ann.name = "Ann";
+    ann.x = 990.0f;
+    ann.yd = 5.0f;
+    f.members = {ann};
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string annOrder, leadOrder;
+    StrandedTeleportTick(r, f, 0, annOrder);
+    StrandedTeleportTick(r, f, 0, leadOrder);
+    CHECK(annOrder.find("rescue Ann from ") == 0 && leadOrder.find("rescue from ") == 0 && !r.strandDue && r.strandOn);
+    OrderRefused(r, leadOrder, "wait: the lead bot is in combat.");
+    CHECK(r.strandDue && r.state == State::Running);
+    // The retry's fresh read: a live hostile stands at the lead bot's point, so the retry is held, not sent.
+    StandPackReach hostile;
+    hostile.x = 1005.0f;
+    hostile.reachYd = 10.0f;
+    f.rescueRead = true;
+    f.rescueReadX = 1000.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach = {hostile};
+    std::string retry;
+    StrandedTeleportTick(r, f, 0, retry);
+    CHECK(retry.empty() && r.state == State::Paused);
+}
+
+// A late stay failure of a member's teleport, arriving while the lead bot settles, changes nothing: the lead bot still lands.
+static void TestApproachSkipLateMemberFailureLeavesTheLead()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    MemberFact ann;
+    ann.name = "Ann";
+    ann.x = 990.0f;
+    ann.yd = 5.0f;
+    MemberFact bo = ann;
+    bo.name = "Bo";
+    bo.x = 992.0f;
+    f.members = {ann, bo};
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string annOrder, boOrder, leadOrder;
+    StrandedTeleportTick(r, f, 0, annOrder);
+    StrandedTeleportTick(r, f, 0, boOrder);
+    StrandedTeleportTick(r, f, 0, leadOrder);
+    CHECK(leadOrder.find("rescue from ") == 0 && r.strandOn && r.approachSkips == 1);
+    OrderRefused(r, annOrder, "failed: the bot's engine could not carry the order out (fail:expired)");
+    CHECK(r.strandOn && r.state == State::Running && r.approachSkips == 1);
+    f.leadX = 1000.0f;
+    std::string settle;
+    StrandedTeleportTick(r, f, kStrandSettleMs, settle);
+    NextStep(r, "skipped to its point");
+    CHECK(r.step == 1 && r.approachSkips == 1 && r.state == State::Running);
+}
+
+// A fight anywhere in the party holds the next member's teleport: nobody is moved into the fight, and the teleports go on after it.
+static void TestApproachSkipHoldsForCombatBetweenTeleports()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0), Step(PlanStepKind::Move, 2000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    MemberFact ann;
+    ann.name = "Ann";
+    ann.x = 990.0f;
+    ann.yd = 5.0f;
+    MemberFact bo = ann;
+    bo.name = "Bo";
+    bo.x = 992.0f;
+    f.members = {ann, bo};
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string annOrder, held, boOrder;
+    StrandedTeleportTick(r, f, 0, annOrder);
+    CHECK(annOrder.find("rescue Ann from ") == 0);
+    f.anyInCombat = true;
+    StrandedTeleportTick(r, f, 0, held);
+    CHECK(held.empty() && r.strandDue && r.state == State::Running);
+    f.anyInCombat = false;
+    StrandedTeleportTick(r, f, 0, boOrder);
+    CHECK(boOrder.find("rescue Bo from ") == 0 && r.approachSkips == 1);
+}
+
+// A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
+// glue's rescue read: a living, not evading hostile within its aggro reach of the point). The same read clear sends it.
+static void TestApproachSkipHeldByLiveHostilesPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach);
+    // Control: the read answers clear, so the skip goes out.
+    Run clear = r;
+    Facts cf = f;
+    RescueReadClear(cf, clear);
+    std::string sent;
+    StrandedTeleportTick(clear, cf, 0, sent);
+    CHECK(sent.find("rescue from ") == 0 && clear.strandOn);
+    // The read answers with a live hostile 5 yd from the point, its reach 10 yd: the point is held, so the skip pauses.
+    StandPackReach hostile;
+    hostile.x = 1005.0f;
+    hostile.reachYd = 10.0f;
+    f.rescueRead = true;
+    f.rescueReadX = 1000.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach = {hostile};
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.empty() && r.state == State::Paused && !r.strandDue && !r.strandApproach && !r.strandOn);
+    CHECK(r.note.find("the teleport to the point of step 1 is not taken") == 0);
+}
+
+// The approach skip goes to its own point only (the guard's destChosen): with an earlier point's clear read pending for a
+// walk back (rescueBackIdx), the armed skip pauses the step instead of teleporting the lead bot to that earlier point.
+// RescueDue clears that read on arming, so this state is set by hand: it is the guard's own case, not a reachable flow.
+static void TestApproachSkipNeverGoesToAnEarlierPoint()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 500), Step(PlanStepKind::Move, 1000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach && r.strandIdx == 1);
+    r.rescueBackIdx = 0;
+    f.rescueRead = true;
+    f.rescueReadX = 500.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach.clear();
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.empty() && r.state == State::Paused && !r.strandDue && !r.strandApproach);
+    CHECK(r.note.find("the teleport to the point of step 2 is not taken") == 0);
+}
+
 // A hop loop that really gets nowhere still pauses after kMaxApproachHops, with
 // how near it got; a long way walked in hops that do get nearer is not capped.
 static void TestApproachHopCapCountsHopsWithoutProgress()
@@ -2081,12 +3236,14 @@ static void TestApproachCapTriesAStandNearThePackBeforeThePause()
     for (int i = 0; i < 60 && q.state == State::Running && first.empty(); ++i)
         first = StandTick(q, m, true, 978, 0, 0);
     CHECK(first == "move 978.0 0.0 0.0" && q.approachStand == 4);
-    // Another step kind (an NPC, the next point) keeps the old pause: no stand asked.
+    // A move point in liquid keeps the old pause at the cap: no stand asked, no teleport (a dry one is skipped by
+    // a teleport: TestApproachHopCapSkipsMoveStepByTeleport).
     DungeonPlan moves;
     moves.steps = {Step(PlanStepKind::Move, 1000)};
     Run n = Start(&moves);
     n.restDue = false;
     Facts o = far();
+    o.pointLiquid = [](float, float, float) { return true; };
     capped(n, o);
     CHECK(!n.approachStandWanted && n.state == State::Paused &&
         n.note.find("approach hops did not bring the party") != std::string::npos);
@@ -7073,8 +8230,9 @@ static void TestRefusedGatherIsRetriedOnceThenLeftOut()
 }
 
 // Issue #828: a full party's wipe (every member dead) regroups at the entrance, rests to the full lines, and then goes
-// back to the last point it reached by the rescue teleport: the lead bot first, the bots left behind summoned to it one
-// a tick. It does not walk 90 yd back from the entrance. A real player in the party keeps the walk back.
+// back to the last point it reached by the whole-party rescue (#817's per-bot teleports): one `rescue <name> ... skip` order
+// a tick, the members first, the lead bot last. It does not walk 90 yd back from the entrance, never sends a summon (the host
+// refuses every summon), and is not counted against the approach skips. A real player in the party keeps the walk back.
 static void TestFullPartyWipeReturnsByTheRescue()
 {
     DungeonPlan plan;
@@ -7096,47 +8254,66 @@ static void TestFullPartyWipeReturnsByTheRescue()
         gather.maxMemberYd = 40;
         CHECK(Tick(r, gather) == "move 0.0 0.0 0.0");
         gather.maxMemberYd = 5;
+        // The four bots stand at the entrance beside the lead bot; the floor under every landing is dry.
+        for (const char* name : {"Ann", "Bo", "Cy", "Di"})
+        {
+            MemberFact m;
+            m.name = name;
+            m.yd = 5.0f;
+            gather.members.push_back(m);
+        }
+        gather.pointLiquid = [](float, float, float) { return false; };
+        gather.pointFloorZ = [](float, float, float z) { return z; };
         return gather;
     };
 
-    // Rested: the regroup ends with the rescue armed, not the walk back. The lead bot goes to the last point it reached
-    // (step 3, index 2, 90 yd out: beyond kSeeYd), the glue's read of that point first.
+    // Rested: the regroup ends with the whole-party rescue armed, not the walk back. The point is step 3 (index 2, 90 yd out:
+    // beyond kSeeYd), the glue's read of that point first.
     Run r = Start(&plan, 3);
     Facts back = regroupAtEntrance(r);
     CHECK(Tick(r, back).empty());
     CHECK(!r.regroup && r.walkBack && r.strandDue && !r.walkBackDirect && r.walkBackIdx == 2);
-    CHECK(r.strandBotOnly && r.wipeReturnRestDue && !r.wipeReturnDue && !r.walkBackDue);
+    CHECK(r.strandApproach && r.strandWipe && r.wipeReturnRestDue && !r.wipeReturnDue && !r.walkBackDue);
+    r.approachSkips = kMaxApproachSkips; // the run's skips are spent: a wipe return is no approach skip
     RescueReadClear(back, r);
-    CHECK(Tick(r, back) == "rescue from 0.0 0.0 0.0 to 90.0 0.0 0.0");
-    CHECK(!r.wipeReturnRestDue && r.strandOn && !r.strandDue);
-    // It settles, then the lead bot stands on the point: the four bots left behind are summoned to it, one a tick.
-    Facts atPoint = Party(90.0f);
-    for (const char* name : {"Ann", "Bo", "Cy", "Di"})
+    std::vector<std::string> sent;
+    for (int i = 0; i < 8 && sent.size() < 5; ++i)
     {
-        MemberFact m;
-        m.name = name;
-        m.yd = 30.0f;
-        atPoint.members.push_back(m);
+        std::string const o = Tick(r, back);
+        if (!o.empty())
+            sent.push_back(o);
     }
+    // Every bot has its own order, the members in the party's order, the lead bot last; never a summon.
+    CHECK(sent.size() == 5);
+    CHECK(sent[0].find("rescue Ann from ") == 0 && sent[1].find("rescue Bo from ") == 0 &&
+        sent[2].find("rescue Cy from ") == 0 && sent[3].find("rescue Di from ") == 0);
+    CHECK(sent[4] == "rescue from 0.0 0.0 0.0 to 90.0 0.0 0.0 skip");
+    for (const std::string& o : sent)
+        CHECK(o.compare(0, 7, "summon ") != 0 && o.compare(o.size() - 5, 5, " skip") == 0);
+    // Each member lands 2 yd around the point (90, 0), on the point's own height.
+    for (int i = 0; i < 4; ++i)
+    {
+        std::size_t const at = sent[i].find(" to ");
+        float const x = std::stof(sent[i].substr(at + 4));
+        std::size_t const sp = sent[i].find(' ', at + 4);
+        float const y = std::stof(sent[i].substr(sp + 1));
+        CHECK(std::fabs(std::hypot(x - 90.0f, y) - kSkipSpreadYd) < 0.1f);
+    }
+    CHECK(!r.wipeReturnRestDue && r.strandOn && !r.strandDue && r.approachSkips == kMaxApproachSkips);
+    // It settles, then the lead bot stands on the point: the bots are beside it and nobody is summoned, even one the facts
+    // read far (the host would refuse the summon): the walk back goes on from the point.
+    Facts atPoint = back;
+    atPoint.leadX = 90.0f;
+    atPoint.members[2].yd = 30.0f;
     for (std::uint32_t ms = kTickMs; ms < kStrandSettleMs; ms += kTickMs)
         CHECK(Tick(r, atPoint).empty());
-    CHECK(Tick(r, atPoint).empty() && !r.strandOn && r.strandStep == r.step && r.strandSummon);
-    std::vector<std::string> summons;
-    for (int i = 0; i < 8; ++i)
-    {
-        std::string const o = Tick(r, atPoint);
-        if (o.compare(0, 7, "summon ") == 0)
-            summons.push_back(o.substr(7));
-    }
-    CHECK(summons == std::vector<std::string>({"Ann", "Bo", "Cy", "Di"}));
-    Facts landed = atPoint;
-    for (MemberFact& m : landed.members)
-        m.yd = 5.0f;
-    Tick(r, landed); // the summons are in: the walk back goes on from the point, where the lead bot already stands
-    CHECK(!r.strandSummon && r.walkBack && r.walkBackIdx == r.step);
-    CHECK(Tick(r, landed).empty() && !r.walkBack && r.note.find("walked back to step 4") == 0);
+    CHECK(Tick(r, atPoint).empty() && !r.strandOn && r.strandStep == r.step && !r.strandSummon && !r.strandApproach &&
+        !r.strandWipe);
+    for (int i = 0; i < 6; ++i)
+        CHECK(Tick(r, atPoint).compare(0, 7, "summon ") != 0);
+    CHECK(r.state == State::Running && r.approachSkips == kMaxApproachSkips);
 
-    // Hurt: the party rests to the full lines at the entrance first, and the teleport waits for that rest.
+    // Hurt: the party rests to the full lines at the entrance first, and the teleports wait for that rest.
     Run hurt = Start(&plan, 3);
     Facts hurtBack = regroupAtEntrance(hurt);
     hurtBack.minHealthPct = 70;
@@ -7150,7 +8327,7 @@ static void TestFullPartyWipeReturnsByTheRescue()
     hurtBack.minHealerManaPct = 100;
     hurtBack.minManaPct = 100;
     RescueReadClear(hurtBack, hurt);
-    CHECK(Tick(hurt, hurtBack) == "rescue from 0.0 0.0 0.0 to 90.0 0.0 0.0");
+    CHECK(Tick(hurt, hurtBack).find("rescue Ann from ") == 0);
 
     // A real player in the party: no teleport, the walk back from the entrance as before.
     Run withPlayer = Start(&plan, 3);
@@ -7161,6 +8338,84 @@ static void TestFullPartyWipeReturnsByTheRescue()
     CHECK(Tick(withPlayer, playerBack).empty());
     CHECK(withPlayer.walkBack && withPlayer.walkBackDirect && withPlayer.walkBackIdx == 2);
     CHECK(!withPlayer.strandDue && !withPlayer.wipeReturnRestDue);
+
+    // A player who joins after the return is armed, before anybody moved: the rescue is given up, the party walks back.
+    Run joined = Start(&plan, 3);
+    Facts joinBack = regroupAtEntrance(joined);
+    CHECK(Tick(joined, joinBack).empty() && joined.strandDue && joined.strandWipe);
+    joinBack.players.push_back(visitor);
+    Tick(joined, joinBack);
+    CHECK(joined.state == State::Running && !joined.strandDue && !joined.strandApproach && !joined.strandWipe &&
+        joined.walkBack && joined.skipMembersSent == 0);
+
+    // A landing that is not dry (or no floor read at all) before anybody moved: the party walks back from the entrance as
+    // before, nobody is teleported and no pause.
+    Run wet = Start(&plan, 3);
+    Facts wetBack = regroupAtEntrance(wet);
+    wetBack.pointFloorZ = nullptr;
+    CHECK(Tick(wet, wetBack).empty() && wet.strandDue);
+    RescueReadClear(wetBack, wet);
+    CHECK(Tick(wet, wetBack).compare(0, 7, "rescue ") != 0);
+    CHECK(wet.state == State::Running && !wet.strandDue && !wet.strandApproach && wet.skipMembersSent == 0 && wet.walkBack);
+}
+
+// Issue #828: a member's landing the host refuses stops the wipe return with its reason, and nothing is given back from the
+// run's approach skips (the return was never counted): a refusal of the first member moved nobody; one after a member moved
+// says how many moved.
+static void TestWipeReturnMemberRefusedPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    auto toFirstOrder = [&](Run& r, std::vector<std::string>& sent, int count)
+    {
+        Facts dead = Party(130);
+        dead.dead = 5;
+        dead.alive = 0;
+        dead.leadAlive = false;
+        Tick(r, dead);
+        Tick(r, dead);
+        for (int i = 0; i < 30; ++i)
+            Tick(r, dead);
+        Facts back = Party(0);
+        back.maxMemberYd = 40;
+        Tick(r, back);
+        back.maxMemberYd = 5;
+        for (const char* name : {"Ann", "Bo"})
+        {
+            MemberFact m;
+            m.name = name;
+            m.yd = 5.0f;
+            back.members.push_back(m);
+        }
+        back.pointLiquid = [](float, float, float) { return false; };
+        back.pointFloorZ = [](float, float, float z) { return z; };
+        Tick(r, back);
+        RescueReadClear(back, r);
+        for (int i = 0; i < 8 && static_cast<int>(sent.size()) < count; ++i)
+        {
+            std::string const o = Tick(r, back);
+            if (!o.empty())
+                sent.push_back(o);
+        }
+    };
+    // The first member refused: nobody moved, the step pauses with the reason, the run's skip count is untouched.
+    Run first = Start(&plan, 3);
+    std::vector<std::string> sentFirst;
+    toFirstOrder(first, sentFirst, 1);
+    CHECK(sentFirst.size() == 1 && sentFirst[0].find("rescue Ann from ") == 0);
+    first.approachSkips = 2;
+    OrderRefused(first, sentFirst[0], "landing: Ann's landing is off its floor band or in liquid.");
+    CHECK(first.state == State::Paused && first.approachSkips == 2 && !first.strandDue && !first.walkBack);
+    CHECK(first.note.find("the teleport of Ann was refused (landing: Ann's landing is off its floor band or in liquid.)") == 0);
+    CHECK(first.note.find("no wipe return, nobody was moved") != std::string::npos);
+    // The second member refused: Ann stays where she was moved, the lead bot is never sent, the pause names the count.
+    Run second = Start(&plan, 3);
+    std::vector<std::string> sentSecond;
+    toFirstOrder(second, sentSecond, 2);
+    CHECK(sentSecond.size() == 2 && sentSecond[1].find("rescue Bo from ") == 0);
+    OrderRefused(second, sentSecond[1], "landing: Bo's landing is off its floor band or in liquid.");
+    CHECK(second.state == State::Paused && second.note.find("the wipe return stopped with 1 member(s) moved") != std::string::npos);
 }
 
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
@@ -39975,6 +41230,26 @@ int main()
     TestUnseenPackIsApproachedNotCleared();
     TestFarPackHopIsNotUndoneByTheGatherBack();
     TestApproachHopCapCountsHopsWithoutProgress();
+    TestApproachHopCapSkipsMoveStepByTeleport();
+    TestApproachSkipsStopAtThreePerRun();
+    TestApproachSkipCountIsSentNotLanded();
+    TestApproachSkipRetryKeepsTheCap();
+    TestApproachSkipLandingIsJudgedAtTheOrderedHeight();
+    TestApproachSkipCancelsWhenThePointIsInSight();
+    TestApproachSkipLateFailureKeepsItsCount();
+    TestApproachSkipIgnoresTheRawWaypointLiquid();
+    TestApproachSkipQueueFullGivesItBack();
+    TestApproachSkipHostileReachIsJudgedAtTheLanding();
+    TestApproachSkipLateFailureAfterSettleIsIgnored();
+    TestApproachSkipMovesTheWholeParty();
+    TestApproachSkipMemberRefusedStopsIt();
+    TestApproachSkipWaitsForADeadMember();
+    TestApproachSkipStopsWhenTheRosterChanges();
+    TestApproachSkipLeadRetryReadsAgain();
+    TestApproachSkipLateMemberFailureLeavesTheLead();
+    TestApproachSkipHoldsForCombatBetweenTeleports();
+    TestApproachSkipHeldByLiveHostilesPauses();
+    TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();
     TestApproachStandIsASafeRingSpot();
     TestBossRowApproachStandRingNotEmpty();
@@ -40090,6 +41365,7 @@ int main()
     TestRefusedGatherIsRetriedOnceThenLeftOut();
     TestWipeRegroupsAndWalksBack();
     TestFullPartyWipeReturnsByTheRescue();
+    TestWipeReturnMemberRefusedPauses();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();
