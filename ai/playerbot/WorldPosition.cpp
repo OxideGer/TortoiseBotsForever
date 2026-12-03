@@ -210,9 +210,9 @@ namespace
     float RouteFloorHeight(Map* map, float x, float y, float z)
     {
         PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
-        float height = map->GetHeight(phaseShift, map->GetId(), x, y, z + 2.0f, true, DEFAULT_HEIGHT_SEARCH);
+        float height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, DEFAULT_HEIGHT_SEARCH);
         if (height <= INVALID_HEIGHT)
-            height = map->GetHeight(phaseShift, map->GetId(), x, y, z + 2.0f, true, 10000.0f);
+            height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, 10000.0f);
         return height;
     }
 
