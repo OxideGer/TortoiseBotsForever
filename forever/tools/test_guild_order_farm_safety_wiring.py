@@ -1,0 +1,29 @@
+"""Wiring pins for the farm spot planner: spots scored by expected items per
+minute, dangerous spots skipped, and a farm order nowhere safe refused."""
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+FARM = (ROOT / "forever/src/host/TbHostGuildOrderFarm.cpp").read_text()
+ADDON = (ROOT / "forever/src/host/TbAddonOrders.cpp").read_text()
+
+
+class FarmSpotWiring(unittest.TestCase):
+    def test_danger_grid_built_with_the_source_index(self):
+        self.assertIn("IndexDangerSpawns(index);", FARM)
+
+    def test_zone_ranked_by_best_safe_spot(self):
+        self.assertIn("zone.spotScore = spot->second;", FARM)
+        self.assertIn("SpotDangerousFor(spot, team, botLevel)", FARM)
+
+    def test_farm_order_nowhere_safe_is_refused(self):
+        self.assertIn("if (type == OrderType::Farm && !spotZones.empty() && safeSpotZones.empty())", FARM)
+        self.assertIn("too dangerous for this bot's level", ADDON)
+
+    def test_next_point_by_score_not_distance(self):
+        self.assertIn("float const score = FarmSpotScore(yield, std::sqrt(distance));", FARM)
+        self.assertIn("if (SpotDangerousFor(spot, bot->GetTeam(), bot->GetLevel()))", FARM)
+
+
+if __name__ == "__main__":
+    unittest.main()

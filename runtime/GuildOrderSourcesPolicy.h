@@ -374,6 +374,53 @@ inline bool NodeGuarded(Guards const& guards, uint32_t botLevel)
     return false;
 }
 
+// ---- Farm spots: where an item's sources cluster, scored per bot ----------
+// The world is cut into square cells; one cell's order sources make a spot.
+inline constexpr float kFarmSpotCellYd = 80.0f;
+// Travel is costed in minutes at a walking pace and every visit pays a fixed
+// search time, so a rich spot a little further out beats a lone node nearby,
+// while a spot across the continent never beats a decent one close by.
+inline constexpr float kFarmSpotYdPerMinute = 420.0f;
+inline constexpr float kFarmSpotVisitMinutes = 1.5f;
+
+// Expected items per minute of a spot: its expected yield per visit (the sum
+// of each spawn's chance, 0..1) over the walk there and the visit itself.
+inline float FarmSpotScore(float expectedYield, float distanceYd)
+{
+    if (expectedYield <= 0.0f)
+        return 0.0f;
+    float const minutes = (distanceYd > 0.0f ? distanceYd : 0.0f) / kFarmSpotYdPerMinute + kFarmSpotVisitMinutes;
+    return expectedYield / minutes;
+}
+
+// One hostile creature spawn around a spot, from the world's spawn table.
+struct SpotGuard
+{
+    uint32_t level = 0;
+    bool elite = false;
+};
+
+// A spot a solo bot should not farm: an elite spawns there, two or more
+// creatures three levels above the bot, or the hostile creatures there average
+// more than a level above it. Lower mobs are the normal cost of a farm spot.
+template <typename Guards>
+inline bool FarmSpotDangerous(Guards const& guards, uint32_t botLevel)
+{
+    uint32_t above = 0;
+    uint32_t count = 0;
+    uint32_t levelSum = 0;
+    for (SpotGuard const& g : guards)
+    {
+        if (g.elite)
+            return true;
+        if (g.level >= botLevel + 3 && ++above >= 2)
+            return true;
+        ++count;
+        levelSum += g.level;
+    }
+    return count > 0 && levelSum > (botLevel + 1) * count;
+}
+
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)
@@ -384,6 +431,10 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
         return a.reachable;
     if (a.onBotMap && a.safe != b.safe)
         return a.safe;
+    // The best spot's expected items per minute, travel included, decides
+    // between two usable zones; the bare distance only breaks a tie.
+    if (a.onBotMap && a.spotScore != b.spotScore)
+        return a.spotScore > b.spotScore;
     if (a.onBotMap && a.distanceSq != b.distanceSq)
         return a.distanceSq < b.distanceSq;
     if (a.score != b.score)

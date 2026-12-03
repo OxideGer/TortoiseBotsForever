@@ -426,6 +426,28 @@ int main()
         CHECK(NodeGuarded(std::vector<NodeGuard>{ { 20, true } }, 30));
     }
 
+    // Farm spots: a rich spot a bit further beats a lone node next door, a
+    // spot across the continent does not beat a decent one nearby.
+    {
+        CHECK(FarmSpotScore(0.0f, 10.0f) == 0.0f);
+        CHECK(FarmSpotScore(3.0f, 300.0f) > FarmSpotScore(0.5f, 20.0f));
+        CHECK(FarmSpotScore(2.0f, 200.0f) > FarmSpotScore(3.0f, 6000.0f));
+        std::vector<SpotGuard> calm{ { 18, false }, { 19, false }, { 20, false } };
+        CHECK(!FarmSpotDangerous(calm, 22));
+        CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 18, true } }, 22));
+        CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 25, false }, { 26, false } }, 22));
+        CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{ { 23, false }, { 24, false }, { 20, false } }, 22));
+        CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 30, false }, { 32, false }, { 20, false } }, 22));
+        CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{}, 22));
+        // The best spot score ranks two usable zones before the distance does.
+        FarmZone nearPoor;
+        nearPoor.zoneId = 1; nearPoor.onBotMap = true; nearPoor.reachable = true; nearPoor.safe = true;
+        nearPoor.distanceSq = 100.0f; nearPoor.spotScore = 0.3f;
+        FarmZone farRich = nearPoor;
+        farRich.zoneId = 2; farRich.distanceSq = 400000.0f; farRich.spotScore = 1.1f;
+        CHECK(FarmZoneBefore(farRich, nearPoor));
+    }
+
     if (failures == 0)
         std::printf("test_guild_order_sources_policy ok\n");
     return failures ? 1 : 0;

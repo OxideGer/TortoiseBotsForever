@@ -89,7 +89,9 @@ The web dashboard's **Guild orders** tab lists the same orders. A row shows the 
 
 A farm order is solo work, so the bot picks safe ground:
 
-- It prefers a zone that is not above its level, even when an unsafe one is nearer.
+- It plans from the world's spawn table: for every place the item comes from it counts how many sources stand there, how likely each one is to give the item, and which creatures live around it. It goes where it expects the most items per minute, the walk there included, so a rich spot a little further out beats a lone node next door.
+- It leaves out a place with an elite, with several creatures three or more levels above it, or where the creatures average more than a level above it, and it prefers a zone that is not above its level.
+- If every place the item comes from is too dangerous for the bot, the order is refused when you give it ("too dangerous for this bot's level"), instead of the bot dying there.
 - It skips a node with an elite, a creature above its level or a pack beside it, and any spot where it has just died several times.
 - After a spirit healer revive, or below half health, it waits until it is healthy and the resurrection sickness is gone before it goes back. The order shows "recovering" meanwhile.
 

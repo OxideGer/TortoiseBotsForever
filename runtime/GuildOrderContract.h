@@ -453,6 +453,9 @@ struct FarmZone
     // bots died again and again in zones a few levels up, so a safe zone ranks
     // before a nearer one that is not.
     bool safe = false;
+    // Expected items per minute at the zone's best safe spot for this bot,
+    // walk included; 0 = no safe spot known (or not on the bot's map).
+    float spotScore = 0.0f;
     // A far zone this bot can travel to now: near zones walk, far ones need a
     // taxi route from the bot's flight master. False ranks the zone after the
     // zones the travel layer can serve; it stays in the plan, because a route

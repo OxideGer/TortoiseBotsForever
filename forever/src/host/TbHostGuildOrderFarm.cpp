@@ -76,9 +76,33 @@ struct NodeEntry
     std::vector<std::pair<uint32_t, float>> items; // itemId, best chance percent
 };
 
+// One hostile creature spawn on the danger grid: its classic level, whether it
+// is an elite, and which player faction it attacks on sight.
+struct DangerSpawn
+{
+    uint8_t level = 0;
+    bool elite = false;
+    bool hostileAlly = false;
+    bool hostileHorde = false;
+};
+
+// The danger grid's cell: small enough that a spot reads only the creatures
+// around it, large enough that a spot touches a handful of cells.
+constexpr float kDangerCellYd = 40.0f;
+
+uint64_t CellKey(uint32_t mapId, float x, float y, float cellYd)
+{
+    int32_t const cx = int32_t(std::floor(x / cellYd));
+    int32_t const cy = int32_t(std::floor(y / cellYd));
+    return (uint64_t(mapId) << 48) | (uint64_t(uint32_t(cx) & 0xFFFFFFu) << 24) | uint64_t(uint32_t(cy) & 0xFFFFFFu);
+}
+
 struct FarmSourceIndex
 {
     bool built = false;
+    // Every hostile creature spawn of the two continents by danger cell: the
+    // spot planner reads how dangerous the ground around a spot is.
+    std::unordered_map<uint64_t, std::vector<DangerSpawn>> dangerCells;
     std::unordered_map<uint32_t, std::vector<ai::GuildOrderEntrySource>> byItem;
     std::unordered_map<int32_t, std::vector<ai::GuildOrderZoneSlice>> zonesByEntry;
     std::unordered_map<int32_t, std::unordered_map<uint32_t, std::vector<FarmPoint>>> pointsByEntryZone;
@@ -310,6 +334,143 @@ bool FarmZoneTravelPossible(Player* bot, uint32_t zoneId, uint32_t mapId, float 
     uint32_t cost = 0;
     sObjectMgr->GetTaxiPath(botTaxiNode, zoneNode, pathId, cost);
     return pathId != 0;
+}
+
+// Every creature spawn of the two continents that attacks a player faction on
+// sight, by danger cell. Critters and creatures without a classic level are
+// left out; the grid holds levels and flags only, never a live creature.
+void IndexDangerSpawns(FarmSourceIndex& index)
+{
+    FactionTemplateEntry const* ally = sFactionTemplateStore.LookupEntry(1);  // Human
+    FactionTemplateEntry const* horde = sFactionTemplateStore.LookupEntry(2); // Orc
+    if (!ally || !horde)
+        return;
+    std::unordered_map<uint32_t, std::optional<DangerSpawn>> byEntry;
+    uint32_t spawns = 0;
+    for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
+    {
+        (void)spawnId;
+        if (data.mapId > 1)
+            continue;
+        auto known = byEntry.find(data.id);
+        if (known == byEntry.end())
+        {
+            std::optional<DangerSpawn> facts;
+            CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(data.id);
+            std::pair<std::uint8_t, std::uint8_t> const* level = sObjectMgr->GetCreatureClassicLevel(data.id);
+            FactionTemplateEntry const* faction = info ? sFactionTemplateStore.LookupEntry(info->faction) : nullptr;
+            if (info && level && level->second && faction && info->type != CREATURE_TYPE_CRITTER)
+            {
+                DangerSpawn spawn;
+                spawn.level = level->second;
+                spawn.elite = CreatureRankExcludedFromSoloFarm(uint32_t(info->Classification));
+                spawn.hostileAlly = faction->IsHostileTo(ally);
+                spawn.hostileHorde = faction->IsHostileTo(horde);
+                if (spawn.hostileAlly || spawn.hostileHorde)
+                    facts = spawn;
+            }
+            known = byEntry.emplace(data.id, facts).first;
+        }
+        if (!known->second)
+            continue;
+        index.dangerCells[CellKey(data.mapId, data.spawnPoint.GetPositionX(), data.spawnPoint.GetPositionY(),
+            kDangerCellYd)].push_back(*known->second);
+        ++spawns;
+    }
+    TC_LOG_INFO("tortoisebots", "[W9] farm danger grid: {} hostile spawns in {} cells", spawns,
+        uint32_t(index.dangerCells.size()));
+}
+
+// One farm spot of an item: a spot cell's order sources on one continent.
+struct FarmSpot
+{
+    uint32_t mapId = 0;
+    uint32_t zoneId = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f; // the cell's first source spawn: a point the bot can walk to
+    float yield = 0.0f;                 // expected items per visit: the sum of the spawns' chances
+    std::vector<SpotGuard> guardsAlly;  // hostile spawns around the spot, per player faction
+    std::vector<SpotGuard> guardsHorde;
+};
+
+struct FarmSpots
+{
+    std::vector<FarmSpot> spots;
+    std::unordered_map<uint64_t, size_t> byCell; // spot cell key -> spots index
+};
+
+using FarmSpotsPtr = std::shared_ptr<FarmSpots const>;
+
+// The item's spots, built once from the source index and the danger grid.
+FarmSpotsPtr SpotsFor(uint32_t itemId)
+{
+    static std::mutex mutex;
+    static std::unordered_map<uint32_t, FarmSpotsPtr> cache;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (auto const hit = cache.find(itemId); hit != cache.end())
+        return hit->second;
+
+    auto built = std::make_shared<FarmSpots>();
+    FarmSourceIndex const& index = Index();
+    if (auto const sources = index.byItem.find(itemId); sources != index.byItem.end())
+    {
+        std::unordered_set<int32_t> seen;
+        for (ai::GuildOrderEntrySource const& source : sources->second)
+        {
+            if (!seen.insert(source.entry).second)
+                continue;
+            auto const zones = index.pointsByEntryZone.find(source.entry);
+            if (zones == index.pointsByEntryZone.end())
+                continue;
+            float const chance = std::min(100.0f, std::max(0.0f, source.chance)) / 100.0f;
+            for (auto const& [zoneId, points] : zones->second)
+                for (FarmPoint const& point : points)
+                {
+                    uint64_t const key = CellKey(point.mapId, point.x, point.y, kFarmSpotCellYd);
+                    auto [slot, fresh] = built->byCell.emplace(key, built->spots.size());
+                    if (fresh)
+                    {
+                        FarmSpot spot;
+                        spot.mapId = point.mapId;
+                        spot.zoneId = zoneId;
+                        spot.x = point.x;
+                        spot.y = point.y;
+                        spot.z = point.z;
+                        built->spots.push_back(spot);
+                    }
+                    built->spots[slot->second].yield += chance;
+                }
+        }
+        // The ground around each spot: the danger cells under the spot cell
+        // and a ring around it, as far as a pull reaches.
+        for (FarmSpot& spot : built->spots)
+        {
+            float const left = std::floor(spot.x / kFarmSpotCellYd) * kFarmSpotCellYd - kDangerCellYd;
+            float const bottom = std::floor(spot.y / kFarmSpotCellYd) * kFarmSpotCellYd - kDangerCellYd;
+            for (float dx = 0.0f; dx < kFarmSpotCellYd + 2.0f * kDangerCellYd; dx += kDangerCellYd)
+                for (float dy = 0.0f; dy < kFarmSpotCellYd + 2.0f * kDangerCellYd; dy += kDangerCellYd)
+                {
+                    auto const cell = index.dangerCells.find(
+                        CellKey(spot.mapId, left + dx + 1.0f, bottom + dy + 1.0f, kDangerCellYd));
+                    if (cell == index.dangerCells.end())
+                        continue;
+                    for (DangerSpawn const& d : cell->second)
+                    {
+                        if (d.hostileAlly)
+                            spot.guardsAlly.push_back({ d.level, d.elite });
+                        if (d.hostileHorde)
+                            spot.guardsHorde.push_back({ d.level, d.elite });
+                    }
+                }
+        }
+    }
+    FarmSpotsPtr const out = built;
+    cache.emplace(itemId, out);
+    return out;
+}
+
+bool SpotDangerousFor(FarmSpot const& spot, Team team, uint32_t botLevel)
+{
+    return FarmSpotDangerous(team == ALLIANCE ? spot.guardsAlly : spot.guardsHorde, botLevel);
 }
 
 } // namespace
@@ -552,6 +713,8 @@ void BuildGuildOrderSourceIndex()
             ++dropPoints;
     }
 
+    IndexDangerSpawns(index);
+
     uint32_t zones = 0;
     for (auto const& [entry, slices] : index.zonesByEntry)
         zones += uint32_t(slices.size());
@@ -769,6 +932,38 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
     plan.skillValue = usableSkillValue;
     plan.verdict = OrderReason::None;
 
+    // Each zone's best spot on the bot's map that the bot can farm safely:
+    // expected items per minute, the walk there included.
+    std::unordered_map<uint32_t, float> bestSpot;
+    std::unordered_set<uint32_t> spotZones;
+    std::unordered_set<uint32_t> safeSpotZones;
+    if (FarmSpotsPtr const spots = SpotsFor(itemId))
+        for (FarmSpot const& spot : spots->spots)
+        {
+            if (!zones.count(spot.zoneId))
+                continue;
+            spotZones.insert(spot.zoneId);
+            if (SpotDangerousFor(spot, team, botLevel))
+                continue;
+            safeSpotZones.insert(spot.zoneId);
+            if (spot.mapId != botPos.GetMapId())
+                continue;
+            float const distance = std::sqrt(botPos.sqDistance2d(ai::WorldPosition(spot.mapId, spot.x, spot.y, spot.z)));
+            float& best = bestSpot[spot.zoneId];
+            best = std::max(best, FarmSpotScore(spot.yield, distance));
+        }
+
+    // A farm order the bot cannot survive is refused, not started: every spot
+    // of every planned zone has creatures too strong or elite for this bot (a
+    // level 20 bot told to farm an item that only drops around level 50 mobs).
+    if (type == OrderType::Farm && !spotZones.empty() && safeSpotZones.empty())
+    {
+        plan.sources = usableSources;
+        plan.minLevel = usableMinLevel;
+        plan.verdict = OrderReason::NoRange;
+        return plan;
+    }
+
     for (auto const& [zoneId, accum] : zones)
     {
         FarmZone zone;
@@ -781,6 +976,12 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         zone.zoneLevel = int32_t(accum.level);
         zone.outgrown = FarmZoneOutgrown(accum.level, botLevel);
         zone.safe = FarmZoneSafe(int32_t(accum.level), botLevel);
+        if (auto const spot = bestSpot.find(zoneId); spot != bestSpot.end())
+            zone.spotScore = spot->second;
+        // Every spot of the zone on the bot's map is dangerous for it: the
+        // zone level may read fine, the ground does not.
+        else if (spotZones.count(zoneId) && !safeSpotZones.count(zoneId))
+            zone.safe = false;
         zone.reachable = FarmZoneTravelPossible(bot, zoneId, accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
             accum.sampleX, accum.sampleY, accum.sampleZ, accum.nearest, botTaxiNode, team);
         plan.zones.push_back(zone);
@@ -1652,8 +1853,12 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         float bestDistance = 0.0f;
         // A spot where the bot keeps dying is left out while the death memory
         // holds it; with every spot there, the search below still picks one.
+        // The next spot is the one with the most expected items per minute,
+        // the walk included; a spot the bot cannot farm safely is left out.
         PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(bot);
         uint32_t const deathNowMs = WorldTimer::getMSTime();
+        FarmSpotsPtr const spots = SpotsFor(itemId);
+        float bestScore = -1.0f;
         for (size_t i = 0; i < trip.points.size(); ++i)
         {
             if (trip.tried.count(i))
@@ -1663,10 +1868,22 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 continue;
             ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
             float const distance = candidate.sqDistance2d(botPos);
-            if (best == size_t(-1) || distance < bestDistance)
+            float yield = 0.01f;
+            if (spots)
+                if (auto const cell = spots->byCell.find(CellKey(point.mapId, point.x, point.y, kFarmSpotCellYd));
+                    cell != spots->byCell.end())
+                {
+                    FarmSpot const& spot = spots->spots[cell->second];
+                    if (SpotDangerousFor(spot, bot->GetTeam(), bot->GetLevel()))
+                        continue;
+                    yield = spot.yield;
+                }
+            float const score = FarmSpotScore(yield, std::sqrt(distance));
+            if (best == size_t(-1) || score > bestScore)
             {
                 best = i;
                 bestDistance = distance;
+                bestScore = score;
             }
         }
         if (best == size_t(-1))
