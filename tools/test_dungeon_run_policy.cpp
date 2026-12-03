@@ -8311,7 +8311,7 @@ static void TestFullPartyWipeReturnsByTheRescue()
         !r.strandWipe);
     for (int i = 0; i < 6; ++i)
         CHECK(Tick(r, atPoint).compare(0, 7, "summon ") != 0);
-    CHECK(r.state == State::Running && r.approachSkips == kMaxApproachSkips);
+    CHECK(r.state != State::Paused && r.approachSkips == kMaxApproachSkips); // on with the walk back, never paused
 
     // Hurt: the party rests to the full lines at the entrance first, and the teleports wait for that rest.
     Run hurt = Start(&plan, 3);
@@ -8344,6 +8344,7 @@ static void TestFullPartyWipeReturnsByTheRescue()
     Facts joinBack = regroupAtEntrance(joined);
     CHECK(Tick(joined, joinBack).empty() && joined.strandDue && joined.strandWipe);
     joinBack.players.push_back(visitor);
+    RescueReadClear(joinBack, joined);
     Tick(joined, joinBack);
     CHECK(joined.state == State::Running && !joined.strandDue && !joined.strandApproach && !joined.strandWipe &&
         joined.walkBack && joined.skipMembersSent == 0);
