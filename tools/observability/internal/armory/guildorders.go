@@ -627,9 +627,9 @@ func (t *GuildOrderTracker) itemNames(ids []uint32) map[uint32]itemName {
 		}
 		if len(inSQL) > 0 {
 			ph, args := inList(inSQL)
-			rows, err := t.svc.db.Query(fmt.Sprintf("SELECT it.entry, it.name, it.quality, COALESCE(idi.icon, '') "+
-				"FROM %s.item_template it LEFT JOIN %s.item_display_info idi ON it.display_id = idi.ID WHERE it.entry IN (%s)",
-				t.svc.cfg.WorldDB, t.svc.cfg.WorldDB, ph), args...)
+			// No item_display_info join: dashboard reads on the MyISAM world tables lock the server's writes.
+			rows, err := t.svc.db.Query(fmt.Sprintf("SELECT entry, name, quality, '' FROM %s.item_template WHERE entry IN (%s)",
+				t.svc.cfg.WorldDB, ph), args...)
 			if err == nil {
 				t.mu.Lock()
 				for rows.Next() {
