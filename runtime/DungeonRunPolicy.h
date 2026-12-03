@@ -15988,11 +15988,6 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         if (r.phase == Phase::AwaitPull)
             return;
     }
-    if (s.kind == PlanStepKind::Boss && f.bossPatrolRead && !r.bossPatrolRead)
-    {
-        r.bossPatrolRead = true;
-        r.bossPatrolCycleMs = f.bossPatrolCycleMs;
-    }
     // The refused ranged pullback's one body-pull retry (PullbackRefusedUnreachable): the
     // tank walks in on the unit's ground position instead of firing from a stand, before
     // the stand search. Once it was sent, a second refusal takes the approach's way out
@@ -22168,6 +22163,13 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // gather's ceiling waits for them meanwhile (HeldStragglerWait).
     std::string const dropNote = CombatDropTick(r, in, dt);
     const Facts& f = (unattackable || nestOnly) ? quiet : in;
+    // The boss's patrol round, read once by the glue for the current boss step: latched here so a paused tick does
+    // not ask the world again (ResetStep clears it for a resumed step).
+    if (f.bossPatrolRead && !r.bossPatrolRead)
+    {
+        r.bossPatrolRead = true;
+        r.bossPatrolCycleMs = f.bossPatrolCycleMs;
+    }
     // The gather's ceiling cannot end while no summon may go to a lead bot hanging off the floor: it starts the
     // gather over and resets its clock. Count that time here, on the tick's own clock, for the pause at 30 s.
     r.leadOffFloorMs = f.leadOffFloor ? r.leadOffFloorMs + dt : 0;

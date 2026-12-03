@@ -1251,11 +1251,22 @@ public:
         if (!step.entry || !_c.map || !plan || _c.map->GetId() != plan->map)
             return false;
         StepSpawns const spawns = SpawnsOfStep(_c, step);
-        std::uint32_t spawnId = spawns.own;
+        // The living boss first (a pooled boss may be up at another spot, on his own path), then the step's own row.
+        std::vector<SpawnRef> const rows = SpawnsOfEntryOnMap(_c.map, step.entry);
+        std::uint32_t spawnId = 0;
+        for (SpawnRef const& spawn : rows)
+        {
+            Creature* living = _c.map->GetCreatureBySpawnId(spawn.spawnId);
+            if (living && living->IsAlive())
+            {
+                spawnId = spawn.spawnId;
+                break;
+            }
+        }
         if (!spawnId)
-            for (SpawnRef const& spawn : SpawnsOfEntryOnMap(_c.map, step.entry))
-                if ((spawnId = spawn.spawnId))
-                    break;
+            spawnId = spawns.own;
+        if (!spawnId && !rows.empty())
+            spawnId = rows.front().spawnId;
         if (!spawnId)
             return false;
         CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(spawnId);
