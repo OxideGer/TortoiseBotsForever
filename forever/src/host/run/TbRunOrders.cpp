@@ -98,6 +98,25 @@ bool LeadAvailable(Player* lead)
     return lead && lead->IsAlive() && !lead->IsInFlight() && !lead->IsBeingTeleported();
 }
 
+bool IsRouteReturnOwned(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec || !bot)
+        return false;
+    std::string const name = NameOf(bot);
+    DungeonRun::Run const& run = ctx.runRec->run;
+    return run.routeReturn.count(name) > 0 || run.summonRouteDue.count(name) > 0;
+}
+
+bool IsRouteOrWalkOwned(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec || !bot)
+        return false;
+    std::string const name = NameOf(bot);
+    DungeonRun::Run const& run = ctx.runRec->run;
+    return run.routeReturn.count(name) > 0 || run.summonRouteDue.count(name) > 0 ||
+        DungeonRun::HasActiveSummonWalk(run, name);
+}
+
 OrderAnswer Refuse(std::string const& code, std::string const& message)
 {
     OrderAnswer a;
@@ -682,6 +701,8 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 OrderAnswer refusal = Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`): it would not follow.");
                 return refusal;
             }
+            if (IsRouteOrWalkOwned(ctx, bot))
+                continue;
             batch.Add(bot, "follow", false, false);
         }
     OrderAnswer refusal;
@@ -1012,7 +1033,8 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
             {
                 if (h3::CommanderGuid(bot->GetGUID()) != party.expectedCommander)
                     return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`): it would not follow.");
-                batch.Add(bot, "follow", false, false);
+                if (!IsRouteOrWalkOwned(ctx, bot))
+                    batch.Add(bot, "follow", false, false);
             }
             continue;
         }
@@ -1070,6 +1092,8 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
             return Refuse("unsupported", "summon is not carried out for a player's `.tb cmd` (decision D3): no bot is teleported to the lead bot; the party walks to it.");
         if (!party.lead || !Usable(party.lead))
             return Refuse("lead-unavailable", "The lead bot is not in the world.");
+        if (Player* target = FindBotNamed(party, p.bot); IsRouteReturnOwned(ctx, target))
+            return Refuse("route-return", NameOf(target) + " is walking the cleared route back.");
         od::Parsed walk = p;
         walk.verb = od::Verb::Walk;
         walk.x = party.lead->GetPositionX();

@@ -155,6 +155,25 @@ class Run313WiringTest(unittest.TestCase):
         self.assertNotIn("a dead lead bot counts as back", RUN)
         self.assertNotIn("A DEAD lead bot is not off the map wherever it stands", RUN)
 
+    def test_one_movement_owner_and_summon_walk_budgets(self):
+        # Route-returning or active summon-walk members never get overwritten by `follow` or `summon`.
+        do_move = body(RUN_ORDERS, "OrderAnswer DoMove(", "\n}\n")
+        self.assertIn("IsRouteOrWalkOwned(ctx, bot)", do_move)
+        revive = body(RUN_ORDERS, "OrderAnswer DoReviveParty(", "\n}\n")
+        self.assertIn("IsRouteOrWalkOwned(ctx, bot)", revive)
+        issue = body(RUN_ORDERS, "OrderAnswer IssueOrder(", "\n}\n")
+        self.assertIn("IsRouteReturnOwned(ctx, target)", issue)
+        # Policy summon-to-walk paths skip route-return members and carry walking-time budgets.
+        self.assertIn("inline bool MemberQualifiesForRouteReturn(", POLICY)
+        self.assertIn("inline std::uint32_t SummonWalkBudgetMs(", POLICY)
+        for fn in ("SummonRevived", "SummonStraggler", "SummonStuckInRegroup", "StragglerLadderTick",
+                   "RunawaySummon", "WedgedSummon", "SummonHeldToLead"):
+            self.assertIn("MemberQualifiesForRouteReturn(", body(POLICY, f"inline bool {fn}(", "\n}\n"))
+        self.assertIn("r.routeReturn.count(name)", body(POLICY, "inline bool QueueFetch(", "\n}\n"))
+        self.assertIn("r.routeReturn.count(m.name)", body(POLICY, "inline bool FarReturnTick(", "\n}\n"))
+        self.assertIn("triesIt->second >= kStrandSummonTries",
+                      body(POLICY, "inline bool StrandedTeleportTick(", "\n}\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
