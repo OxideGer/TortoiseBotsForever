@@ -283,11 +283,15 @@ The run protects itself with these rules:
 - With `AiPlayerbot.DungeonRunLinkedDeath = 1` (default `0`), linked deaths run the die-together tactic with a `fighting: linked` line.
 - It bounds every wait (gather 30 s, summon 10 s, walk back 90 s, pull 25 s, fight 180 s and boss 420 s, ritual answer 5 s, rest 60 s, task 90 s, step 300 s out of combat, and at most 20 pulls per step).
 - It pauses at ceilings and nothing loops forever.
-- With `AiPlayerbot.DungeonRunStallGuards = 1` (default `0`) it also gives up a walk it can never move on: a goal the lead bot has not moved 3 yards
-  toward for four 8-second windows (about 32 seconds), or eight partial routes toward one goal without getting 5 yards closer, is abandoned and the run
-  pauses with `stall:no-motion` / `stall:partial`. `.tb run resume` goes on from there; the walk is not retried and nothing is teleported. Waiting for the
-  party does not count. With the key on, the run's tank also writes one `[tank_still]` line every 30 seconds it stands out of combat in the instance,
-  naming what it is waiting for (with the key off that line is written only at debug log level).
+- With `AiPlayerbot.DungeonRunStallGuards = 1` (default `0`) it also names a walk it can never move on. The no-motion guard watches the lead bot's own
+  position while the walk to the next point is re-sent: four 8-second windows without moving 3 yards. It does not pause the walk by itself: the walk's own
+  recovery (the direct move, the search for a dry stand-in, its three tries, the walk-back rescue and the approach) runs first, and only when that chain is
+  spent does the run pause with `stall:no-motion`. A move whose path came back partial is counted too: nine partial routes toward one goal without getting
+  5 yards closer let the walk be re-sent past its own tries, and then pause with `stall:partial`, so a walk that keeps looping between two local minima
+  stops instead of running out the plan. Either pause is an ordinary pause: `.tb run resume` goes on and sends the walk again, and nothing is teleported.
+  Waiting for the party does not count. The guards judge the lead bot's own walk to the next point only; a member's walk back has its own no-progress pause,
+  and a direct step or exact hop is not a partial route. With the key on, the run's tank also writes one `[tank_still]` line every 30 seconds it stands out
+  of combat in the instance, naming what it is waiting for (with the key off that line is written only at debug log level).
 - A dead lead bot is off the map only away from the plan's map: a corpse or ghost on the plan's map is what the run's own death rules (regroup, revive,
   the lead's corpse run) deal with, so it never pauses, while a lead bot that died on another map (its ghost at an overland graveyard the run's revive cannot
   reach) pauses for `lead-off-map`. The pause also goes out for a living lead bot away from the plan's map, one teleporting, or one not in the world, and it
