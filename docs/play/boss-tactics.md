@@ -19,7 +19,11 @@ starts and stops with each encounter. No raid boss rows ship yet, so in a raid n
 
 ## What a party sees
 
-- **Interrupt**: a bot with an interrupt known and ready answers a listed boss cast (a heal, a nuke, a fear).
+- **Interrupt**: a bot that can cast its interrupt right now answers a listed boss cast (a heal, a nuke, a fear). With
+  `AiPlayerbot.DungeonRunInterruptOrder = 1`, a party answers a listed cast by the first member of its rank order that
+  can cast its kick; a dead, cooling-down or otherwise unable member passes it to the next one, and a claim that runs
+  out without a kick moves the cast on instead of retrying the same member (see
+  [Dungeon run leader](dungeon-run-leader.md#interrupt-order)).
 - **Kill first**: damage dealers switch to the listed add while it is engaged; explicit orders still win. An add more
   than 40 yards away is not worth the run, and of two adds at the same priority the one chewing on a healer comes first.
 - **Stay behind**: a non-tank outside melee leaves the boss's front cone/marked radius.
@@ -31,6 +35,13 @@ starts and stops with each encounter. No raid boss rows ship yet, so in a raid n
   Divine Shield), or a paladin puts Hand of Protection on it (`AiPlayerbot.DungeonRunImmuneBossVictimEscape`).
 - **Stand seat**: the healer and casters walk to seats around the boss's anchor; a tank row keeps the tank at the
   boss. A seat is given up after three refused moves, and the bot falls back to its ordinary reach.
+  A melee seat holds only while the boss is in melee range of the seat itself; out of reach the bot fights from
+  melee instead of trading between the seat and the boss (Sneed's Shredder).
+- **One mover at a time**: with any of `DungeonRunTankPost`, `DungeonRunTankPostHealers`, `DungeonRunSeekAura`,
+  `DungeonRunBossSpread` or `DungeonRunAuraTactics` on, a bot obeys one boss mover per tick, in this order: survival
+  (freeze, flee, avoid cast, step behind), tank post, post healer, gather (until the buff lands), the walk to its
+  kill-first pick when that pick is out of reach from its seat, its seat, the spread. A lower mover waits instead of
+  walking the bot back (`ai/playerbot/BossMovementOwnerPolicy.h`). All five off: each mover acts as before.
 
 ## Which dungeons have rows
 

@@ -2,12 +2,12 @@
 
 // Guild offers for bots: an owned alt accepts the owner's guild invite and signs the owner's charter behind its own
 // switch, and any other bot answers a charter offer through the security-check service (host/TbHostCharterSign). The
-// session copies the packets into one slot per bot and the world tick decides and acts; nothing here runs on the
-// sending thread except the copy.
+// session copies the packets into the bot's slots (one guild invite, and one record per offered charter) and the
+// world tick decides and acts; nothing here runs on the sending thread except the copy.
 //
 // The cover is inline on purpose: forever/src/host/TbHost*.cpp is compiled only with the engine (SLICE1), while
-// TbBotSession.cpp is in both builds and must forward the same two opcodes in either. The parser and the two
-// slots are therefore header code without engine dependencies; LoadConfig/Tick live in the .cpp.
+// TbBotSession.cpp is in both builds and must forward the same two opcodes in either. The parsers and the slots
+// are therefore header code without engine dependencies; LoadConfig/Tick live in the .cpp.
 //
 // The offer packets are read on a copy, in the order the core's own Write wrote them, inside a try/catch: a
 // malformed packet drops the offer and logs once. The two the bot receives are server packets, whose payload starts
@@ -46,16 +46,18 @@ namespace altguild
 void LoadConfig();
 bool Enabled();
 
-// Any thread: copy the newest guild invite / petition offer for this bot into its slot (newest wins).
+// Any thread: copy the newest guild invite / petition offer for this bot into its slot (the newest invite wins; a
+// charter offer is kept beside the other pending ones, one per charter item).
 void NoteGuildInvite(ObjectGuid bot, WorldPacket const& packet);
 void NotePetitionOffer(ObjectGuid bot, WorldPacket const& packet);
 
 // ServerScript::OnPacketReceive (world thread, before the core's handler reads the packet): records which
-// session offered a charter to which bot, because the packet the bot receives does not say. For an owned alt, only
+// session offered a charter to which bot, because the packet the bot receives does not say. Proofs are kept per
+// charter item, so an unrelated offer cannot replace a pending one or take over its proof. For an owned alt, only
 // the alt owner's own session records a proof that can sign; a request from anybody else records a proof that can
-// only refuse, and never replaces an owner's proof already stored. A new owner offer replaces the stored proof. For
-// a bot that is not an owned alt the sender is the authorization itself: the world tick asks the bot's security
-// check about that player before signing.
+// only refuse, and never replaces an owner's proof already stored. A new owner offer replaces the stored proof for
+// that charter. For a bot that is not an owned alt the sender is the authorization itself: the world tick asks the
+// bot's security check about that player before signing.
 void OnPacket(WorldSession* session, WorldPacket const& packet);
 
 // World thread: consume the bot's slots, decide and act through the guild seams. Bounded to one offer of each
@@ -82,12 +84,20 @@ struct OfferProof
     bool valid = false;
 };
 
+// One bot's charter offers, keyed by the charter item, each with the proof of the offer that caused it. A later
+// offer for another charter therefore never replaces a pending one or takes over its proof, and every list pairs
+// with the proof of its own charter.
+struct CharterOffers
+{
+    std::unordered_map<std::uint64_t, PetitionOffer> offers;
+    std::unordered_map<std::uint64_t, OfferProof> proofs;
+};
+
 struct OfferSlots
 {
     std::mutex lock;
     std::unordered_map<std::uint32_t, std::string> invites;
-    std::unordered_map<std::uint32_t, PetitionOffer> petitions;
-    std::unordered_map<std::uint32_t, OfferProof> proofs;
+    std::unordered_map<std::uint32_t, CharterOffers> charters;
 };
 
 inline OfferSlots& Slots()
@@ -212,6 +222,70 @@ inline bool ParsePetitionOffer(WorldPacket const& packet, ObjectGuid& item, Obje
         return false;
     }
 }
+
+// World thread (the offering player's), under the slot lock: record the session behind one charter offer. The proof
+// pairs only with its own charter's list; a request that cannot authorize a signature never replaces one that can.
+// A bot holds at most kMaxPendingCharterOffers offers, so a burst from unrelated players cannot grow the capture
+// without limit: at the cap only an offer that can sign makes room, and it drops one that cannot, else the oldest
+// request that never got a signature list, so neither an unrelated offer nor a run of requests the core refused
+// keeps the owner's own offer out. An offer whose proof expired or was dropped goes with it: without its proof it
+// could only refuse, so it must not hold up a later tick either.
+inline void RecordProof(CharterOffers& pending, ObjectGuid item, ObjectGuid sender, bool authorized,
+    std::uint32_t nowMs)
+{
+    for (auto it = pending.proofs.begin(); it != pending.proofs.end();)
+    {
+        if (CharterProofFresh(nowMs, it->second.atMs))
+        {
+            ++it;
+            continue;
+        }
+        pending.offers.erase(it->first);
+        it = pending.proofs.erase(it);
+    }
+
+    std::uint64_t const key = item.GetRawValue(0);
+    auto const stored = pending.proofs.find(key);
+    bool const storedAuthorized = stored != pending.proofs.end() && stored->second.valid;
+    if (!ReplacesProof(authorized, storedAuthorized))
+        return;
+
+    if (stored == pending.proofs.end() && pending.proofs.size() >= kMaxPendingCharterOffers)
+    {
+        if (!authorized)
+            return;
+        auto victim = pending.proofs.end();
+        for (auto it = pending.proofs.begin(); it != pending.proofs.end(); ++it)
+        {
+            if (!it->second.valid)
+            {
+                victim = it;
+                break;
+            }
+        }
+        // Every stored proof can sign: a request whose signature list never came (the core refused it) is the next
+        // to give way, since dropping it costs only that answer while refusing this offer can lose the one that signs.
+        if (victim == pending.proofs.end())
+            for (auto it = pending.proofs.begin(); it != pending.proofs.end(); ++it)
+                if (pending.offers.find(it->first) == pending.offers.end())
+                {
+                    victim = it;
+                    break;
+                }
+        if (victim == pending.proofs.end())
+            return;
+        pending.offers.erase(victim->first);
+        pending.proofs.erase(victim);
+    }
+
+    OfferProof proof;
+    proof.item = item;
+    proof.sender = sender;
+    proof.atMs = nowMs;
+    proof.valid = authorized;
+    pending.proofs[key] = proof;
+}
+
 } // namespace detail
 
 inline void NoteGuildInvite(ObjectGuid bot, WorldPacket const& packet)
@@ -233,7 +307,16 @@ inline void NotePetitionOffer(ObjectGuid bot, WorldPacket const& packet)
 
     detail::OfferSlots& slots = detail::Slots();
     std::lock_guard<std::mutex> lock(slots.lock);
-    slots.petitions[bot.GetCounter()] = offer;
+    auto pending = slots.charters.find(bot.GetCounter());
+    if (pending == slots.charters.end())
+        return;
+
+    // The hook sees every offer before the core answers it, so a list without a recorded proof for its charter has
+    // no sender to check and could never be signed: it is not kept.
+    std::uint64_t const key = offer.item.GetRawValue(0);
+    if (pending->second.proofs.find(key) == pending->second.proofs.end())
+        return;
+    pending->second.offers[key] = offer;
 }
 
 // World thread: the newest guild invite this bot received, consumed so one invite is answered once.
@@ -249,26 +332,27 @@ inline bool TakeGuildInvite(ObjectGuid bot, std::string& inviterName)
     return true;
 }
 
-// World thread: the newest charter offer this bot received and the proof of who sent it, if any. The proof is
-// consumed even without an offer: it is an offer event, not a standing permission.
+// World thread: one charter offer this bot received, with the proof of that same charter, consumed so one list is
+// answered once. Several offers can wait at once; the tick still answers one per tick.
 inline bool TakePetitionOffer(ObjectGuid bot, detail::PetitionOffer& offer, detail::OfferProof& proof)
 {
     detail::OfferSlots& slots = detail::Slots();
     std::lock_guard<std::mutex> lock(slots.lock);
-    std::uint32_t const key = bot.GetCounter();
-    bool haveOffer = false;
-    if (auto it = slots.petitions.find(key); it != slots.petitions.end())
+    auto pending = slots.charters.find(bot.GetCounter());
+    if (pending == slots.charters.end() || pending->second.offers.empty())
+        return false;
+
+    auto const it = pending->second.offers.begin();
+    std::uint64_t const key = it->first;
+    offer = it->second;
+    proof = detail::OfferProof{};
+    if (auto p = pending->second.proofs.find(key); p != pending->second.proofs.end())
     {
-        offer = it->second;
-        slots.petitions.erase(it);
-        haveOffer = true;
+        proof = p->second;
+        pending->second.proofs.erase(p);
     }
-    if (auto it = slots.proofs.find(key); it != slots.proofs.end())
-    {
-        proof = it->second;
-        slots.proofs.erase(it);
-    }
-    return haveOffer;
+    pending->second.offers.erase(it);
+    return true;
 }
 
 } // namespace altguild

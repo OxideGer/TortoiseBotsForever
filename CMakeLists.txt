@@ -269,6 +269,11 @@ if(TORTOISEBOTS_SLICE1)
     target_compile_options(tortoisebots PRIVATE -Wno-narrowing)
   endif()
 
+  if(MSVC)
+    target_compile_options(tortoisebots PRIVATE
+      /wd4018 /wd4099 /wd4100 /wd4146 /wd4189 /wd4305 /wd4309 /wd4389 /wd4715 /wd4724 /wd4838 /wd5038 /wd5054 /wd5055)
+  endif()
+
   target_compile_definitions(tortoisebots
     PUBLIC
       TORTOISEBOTS_SLICE1=1

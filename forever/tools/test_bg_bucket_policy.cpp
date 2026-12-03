@@ -92,6 +92,13 @@ int main()
     CHECK(TortoiseBots::HumanBgSideTarget(bg::BgSideMin(5, 1, 10), 10) == 6);     // WSG unchanged
     CHECK(TortoiseBots::HumanBgSideTarget(bg::BgSideMin(0, 10, 40), 40) == 11);   // 0 uses the core's minimum
 
+    // R3: the random queue picks one of its maps, so a side must reach every pick's own minimum: the largest effective minimum,
+    // never above the smallest full side. WSG (5,10), AB (5,15) and AV (10,40) need ten a side; a bigger minimum is capped by a
+    // smaller map (12 vs a full side of 10 gives 10); no playable map gives no target.
+    CHECK(bg::BgRandomSideMin({ { 5, 10 }, { 5, 15 }, { 10, 40 } }) == 10);
+    CHECK(bg::BgRandomSideMin({ { 12, 40 }, { 5, 10 } }) == 10);
+    CHECK(bg::BgRandomSideMin({}) == 0);
+
     // R1 fix: a bucket is only filled when both sides can reach the core's own minimum with the pool it has. One Alliance human,
     // five Alliance bots and six Horde bots can never start an AV (10 a side), so it takes none of them: the same bots stay free
     // for a WSG or AB queue in that level range that can form. A bucket at the minimum on both sides is worth filling.
