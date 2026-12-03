@@ -165,8 +165,8 @@ python3 -m pip install mpyq Pillow
 python3 tools/observability/scripts/gen_zone_maps.py --data "<WoW>/Data" --out tools/observability/maps
 ```
 
-`--out` defaults to `tools/observability/maps/`, which is where
-`run-dashboard.sh` / `run-dashboard.ps1` put the binary. The binary serves
+`--out` defaults to `tools/observability/maps/`, which is where the binary
+built in this folder serves them from. The binary serves
 `maps/` next to itself; point it elsewhere with `--maps-dir` / `MAPS_DIR`
 (e.g. a mounted folder in a container). Without the art the map tab still works:
 a note replaces the picture and the bot dots stay on the same 1002x668 canvas.
@@ -214,7 +214,7 @@ The v2 palette and layout ideas are adapted from ForeverCMS and SahtoutCMS (both
 
 - **Session secret (`SESSION_SECRET`)**: the `tbm_session` cookie is signed with HMAC-SHA256. There is no shipped default key — unset, the daemon generates a random key at startup and logs a warning, so dashboard sessions end on a restart. Set `SESSION_SECRET` (any random string) to keep sessions across restarts.
 - **Login**: `/api/v1/auth/login` applies a per-IP in-memory backoff — 5 failed logins in a row block that address for 5 minutes. Every failure (wrong password, rank too low, blocked address) answers with the same error text, so it does not leak which part failed.
-- **Bind address**: the dashboard binds `127.0.0.1` by default and is reachable only on the machine it runs on. For LAN or container access set `--http-host` / `HTTP_HOST=0.0.0.0` (`run-dashboard.sh` / `run-dashboard.ps1` pass the env var through; the Docker image sets it). Anything beyond localhost should sit behind a firewall or reverse proxy you control.
+- **Bind address**: the dashboard binds `127.0.0.1` by default and is reachable only on the machine it runs on. For LAN or container access set `--http-host` / `HTTP_HOST=0.0.0.0` (`run-dashboard-forever.sh` / `run-dashboard-forever.ps1` pass the env var through; the Docker image sets it). Anything beyond localhost should sit behind a firewall or reverse proxy you control.
 - **WebSocket**: `/api/v1/stream` accepts browser upgrades only from the same origin (Origin header must match the request host); non-browser clients are unaffected.
 - **Live stream**: `/api/v1/live` needs the same GM session as the rest of the API and applies the same origin rule as the WebSocket (a present Origin header must match the request host; non-browser clients send none and pass). It is capped at 32 streams, so it cannot be used to pin memory.
 - **`/metrics` is unauthenticated** (plain Prometheus text output: pool counters, no accounts or secrets). Expose the port only where a scraper can reach it, or scrape through a proxy that adds auth.
@@ -256,8 +256,8 @@ release carries
 `tortoise-observability-windows-amd64.exe`, built by the Release workflow
 (`.github/workflows/generate-changelog.yml`: `go vet` + `go test` +
 `CGO_ENABLED=0` static builds). The
-one-command setup (`run-dashboard.sh` / `run-dashboard.ps1`) downloads the
-binary, wires DB env from `mangosd.conf`, enables telemetry in
-`aiplayerbot.conf`, and starts the daemon — see the operator guide above.
+daemon is ForeverCore-only: it reads `auth`, `characters` and `world`, and
+starts with `run-dashboard-forever.sh` / `run-dashboard-forever.ps1` — see the
+operator guide above.
 
 Player/operator guide: [`docs/server/dashboard.md`](../../docs/server/dashboard.md).
