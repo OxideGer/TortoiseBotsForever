@@ -159,6 +159,36 @@ bool InWorldPlayer(Player* player)
     return player && player->IsInWorld() && !player->IsBeingTeleported() && player->FindMap();   // GetMap() ASSERTs on a player with no map (Object.h:411)
 }
 
+// The grids a scan's bounding box touches: Map::Visit skips an unloaded grid without a word, so a scan that spans one is no
+// read (a creature there could be the near one). A scan radius is far under one grid, so the four corners are every grid
+// in it.
+bool GridsLoadedAround(Map* map, float x, float y, float range)
+{
+    for (float const dx : {-range, range})
+        for (float const dy : {-range, range})
+            if (!map->IsGridLoaded(x + dx, y + dy))
+                return false;
+    return true;
+}
+
+// The fear room's scan (StepWorld::NearbyHostiles): the living creatures not friendly to the lead bot within range of a point,
+// any entry. Not the rescue's evading filter: an evading creature standing nearby is still where a feared unit could run.
+struct FleeRoomHostileNear
+{
+    Unit* lead = nullptr;       // ServerFacade::IsFriendlyTo takes a mutable Unit*
+    float x = 0.0f, y = 0.0f, z = 0.0f, range = 0.0f;
+    bool operator()(Unit* unit) const
+    {
+        if (!unit || !unit->IsCreature() || !unit->IsAlive() || !unit->GetOwnerGUID().IsEmpty() ||
+            sServerFacade.IsFriendlyTo(unit, lead))
+            return false;
+        float const dx = unit->GetPositionX() - x;
+        float const dy = unit->GetPositionY() - y;
+        float const dz = unit->GetPositionZ() - z;
+        return dx * dx + dy * dy + dz * dz <= range * range;
+    }
+};
+
 // The rescue teleport's read of a plan point (Run::rescueScanWanted, DungeonRunPolicy.h StrandedTeleportTick): the living, not
 // evading creatures hostile to the lead bot within kRescueScanYd of the point, with their aggro reach at the party's lowest level.
 // A rescue never sends the lead bot onto a point nobody read, so the policy refuses the teleport while rescueRead is false.
@@ -1414,6 +1444,40 @@ public:
             o.aggroReachYd = static_cast<Creature*>(unit)->GetAttackDistance(lead);
             out.push_back(o);
         }
+    }
+
+    bool NearbyHostiles(float x, float y, float z, float range, std::vector<fx::NearbyObs>& out) override
+    {
+        if (!_c.map || !GridsLoadedAround(_c.map, x, y, range))
+            return false;
+        std::list<Unit*> found;
+        FleeRoomHostileNear check{_c.lead, x, y, z, range};
+        Trinity::UnitListSearcher<FleeRoomHostileNear> searcher(_c.lead, found, check);
+        ++_c.R().gridScans;
+        Cell::VisitAllObjects(x, y, _c.map, searcher, range);
+        if (found.size() > 4 * fx::kMaxListed)
+        {
+            ++_c.R().listsCut;
+            return false;       // a cut list could have dropped the near one: not read, so no fear family is picked
+        }
+        for (Unit* unit : found)
+        {
+            fx::NearbyObs o;
+            o.handle = _c.H(unit->GetGUID());
+            o.entry = unit->GetEntry();
+            o.x = unit->GetPositionX();
+            o.y = unit->GetPositionY();
+            o.z = unit->GetPositionZ();
+            if (CreatureData const* data = static_cast<Creature*>(unit)->GetCreatureData())   // the DB row's spawn point
+            {
+                o.hasSpawn = true;
+                o.spawnX = data->spawnPoint.GetPositionX();
+                o.spawnY = data->spawnPoint.GetPositionY();
+                o.spawnZ = data->spawnPoint.GetPositionZ();
+            }
+            out.push_back(o);
+        }
+        return true;
     }
 
     // ---- S9 (F9): objects, waits and task bags ----

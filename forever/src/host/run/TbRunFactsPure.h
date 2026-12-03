@@ -21,6 +21,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace TortoiseBots
@@ -439,6 +440,102 @@ using GroundFn = std::function<bool(CreatureObs const&, float& groundZ)>;
 inline float Dist3(float ax, float ay, float az, float bx, float by, float bz)
 {
     return ai::PlanDistance(ax, ay, az, bx, by, bz);
+}
+
+// ---- the fear families' room (UnitFact::fleeRoomYd) ----
+// A living creature the glue's nearby scan found around the step point (before the pull) or the lead bot (in a fight):
+// any entry, where it stood and, when it has a database spawn, where that spawn is. The room's only source.
+struct NearbyObs
+{
+    std::uint64_t handle = 0;
+    std::uint32_t entry = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    // A DB spawn (CreatureData): the pack's own members are the creatures spawned inside the step's radius
+    // (kSpawnOwnTolYd, the pull read's rule), not every creature of its entry (two adjacent packs may share one).
+    bool hasSpawn = false;
+    float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
+};
+
+// The 3D distance from a unit to the nearest creature `nearby` lists that is none of its own pack (`own`), and never the
+// unit itself. -1: the scan found none that is not its pack, which is the full scan radius of open space or more.
+inline float FleeRoomYd(UnitFact const& unit, std::vector<NearbyObs> const& nearby,
+    std::function<bool(NearbyObs const&)> const& own)
+{
+    float best = -1.0f;
+    for (NearbyObs const& other : nearby)
+    {
+        if (!other.handle || other.handle == unit.guid || own(other))
+            continue;
+        float const yd = Dist3(other.x, other.y, other.z, unit.x, unit.y, unit.z);
+        if (best < 0.0f || yd < best)
+            best = yd;
+    }
+    return best;
+}
+
+// The unit's room to run: read only while the automatic crowd control's risky key is on, the nearby scan answered this
+// tick and a fear family fits the unit (Fear works on every creature type, Scare Beast on beasts). A read with no other
+// pack in it is open room, so the policy's 35 yd threshold passes. -1 otherwise: no fear family is picked.
+inline float FearRoomFor(Facts const& f, UnitFact const& unit, std::vector<NearbyObs> const& nearby,
+    std::function<bool(NearbyObs const&)> const& own, bool read)
+{
+    using DungeonRun::CcBit;
+    using DungeonRun::CcFamily;
+    if (!f.autoCc || !f.autoCcRisky || !read)
+        return -1.0f;
+    bool const fear = DungeonRun::CcFits(CcFamily::Fear, unit.creatureType) && !(unit.ccImmune & CcBit(CcFamily::Fear));
+    bool const scare = DungeonRun::CcFits(CcFamily::ScareBeast, unit.creatureType) && !(unit.ccImmune & CcBit(CcFamily::ScareBeast));
+    if (!fear && !scare)
+        return -1.0f;
+    float const room = FleeRoomYd(unit, nearby, own);
+    return room >= 0.0f ? room : 1000.0f;   // nothing else stands near: the scan's radius of open space at least
+}
+
+// The room of a pull step's units: its pack is the creatures the step already reads plus every creature whose database
+// spawn lies within its radius (kSpawnOwnTolYd): two adjacent packs of one entry stay apart, so the second one closes
+// the room. A pack member that walked away is still the step's own (its spawn says so).
+inline void FillFleeRoomForPack(Facts& f, float x, float y, float z, float radius, std::vector<NearbyObs> const& nearby,
+    bool read)
+{
+    if (!f.autoCc || !f.autoCcRisky)
+        return;
+    std::unordered_set<std::uint64_t> pack;
+    for (std::vector<UnitFact> const* const list : {&f.units, &f.patrollers, &f.packResidue})
+        for (UnitFact const& u : *list)
+            pack.insert(u.guid);
+    auto const own = [&pack, x, y, z, radius](NearbyObs const& other)
+    {
+        if (pack.count(other.handle))
+            return true;
+        return other.hasSpawn && Dist3(other.spawnX, other.spawnY, other.spawnZ, x, y, z) <= radius + DungeonRun::kSpawnOwnTolYd;
+    };
+    for (UnitFact& u : f.units)
+        u.fleeRoomYd = FearRoomFor(f, u, nearby, own, read);
+}
+
+// The room of the fight's attackers: every unit the fight already reads is its pack (engaged, attacking a party bot,
+// kill-first, holding the lead), so only a creature the fight does not hold closes it. A candidate whose whole 35 yd
+// around it the scan did not cover keeps -1: a pack just past the scan's edge is no clearance.
+inline void FillFleeRoomForFight(Facts& f, float x, float y, float z, float scanRadius,
+    std::vector<NearbyObs> const& nearby, bool read)
+{
+    if (!f.autoCc || !f.autoCcRisky)
+        return;
+    std::unordered_set<std::uint64_t> pack;
+    for (UnitFact const& u : f.engagedUnits)
+        pack.insert(u.guid);
+    for (UnitFact const& u : f.partyAttackers)
+        pack.insert(u.guid);
+    for (UnitFact const& u : f.killFirst)
+        pack.insert(u.guid);
+    for (DungeonRun::LeadAttackerFact const& u : f.leadAttackers)
+        pack.insert(u.guid);
+    auto const own = [&pack](NearbyObs const& other) { return pack.count(other.handle) != 0; };
+    for (UnitFact& u : f.partyAttackers)
+    {
+        bool const covered = Dist3(u.x, u.y, u.z, x, y, z) + DungeonRun::kRunCcFleeRoomYd <= scanRadius;
+        u.fleeRoomYd = covered ? FearRoomFor(f, u, nearby, own, read) : -1.0f;
+    }
 }
 
 // The boss step's own spawn row (nearest to the step's point) looked up by spawn id: loaded creature, or not loaded.
@@ -1291,6 +1388,11 @@ public:
     virtual bool GroundUnder(CreatureObs const& c, float stepZ, float& groundZ) = 0;
     // Living hostile creatures within `range` of the lead (not pets), for the fight-forward read.
     virtual void HostilesNear(float range, std::vector<ForwardObs>& out) = 0;
+    // The living creatures not friendly to the lead within `range` of a point (any entry), each with its place: the fear
+    // families' room (one scan, only with both crowd-control keys on). False = not read (no map, or an unloaded grid): the
+    // room stays unread and no fear family is picked. A cut list is not read either (a missing creature could be the near
+    // one); the world counts it in FactsReport::listsCut.
+    virtual bool NearbyHostiles(float /*x*/, float /*y*/, float /*z*/, float /*range*/, std::vector<NearbyObs>& /*out*/) { return false; }
     // S9 (F9): the wait_object step's object, the wait_clear step's hostiles and the party's bags for a task step. A world that cannot answer says so
     // (NotKnown) and the facts keep the "nothing there" value.
     virtual ObjectObs ObjectAt(ai::PlanStep const& /*step*/) { NotKnown("objectState"); return ObjectObs(); }
@@ -1375,6 +1477,14 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                 w.NotKnown("bossOwnDead");
             GroundFn ground = [&](CreatureObs const& o, float& z) { return w.GroundUnder(o, step->z, z); };
             ReadStepCreatures(f, run, *step, toPoint, creatures, own, ground);
+            // The fear families' room before the pull: one scan of every creature near the step point (any entry), so a
+            // pack of another entry inside 35 yd of a unit closes the room while its own pack never does.
+            if (step->kind == ai::PlanStepKind::Pull && f.autoCc && f.autoCcRisky && !f.units.empty())
+            {
+                std::vector<NearbyObs> nearby;
+                bool const read = w.NearbyHostiles(step->x, step->y, step->z, step->radius + kRunCcFleeRoomYd + 1.0f, nearby);
+                FillFleeRoomForPack(f, step->x, step->y, step->z, step->radius, nearby, read);
+            }
             break;
         }
         case ai::PlanStepKind::Move:
@@ -1582,6 +1692,20 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         f.shortcutRead = true;
         f.shortcutFor = run.shortcutWanted;
         f.shortcutOk = DirectNav(w.PathFromLead(p.x, p.y, p.z), lead.x, lead.y, lead.z, p.x, p.y, p.z);
+    }
+    // The fight's fear room: the creatures near the lead bot (the fight's attackers stand within kGuardYd of it) that the
+    // fight does not already hold. One scan, only with both crowd-control keys on.
+    if (f.autoCc && f.autoCcRisky && f.anyInCombat && !f.partyAttackers.empty() && lead.alive && lead.mapId == run.plan->map)
+    {
+        // The scan must cover 35 yd around the farthest attacker (an attacker can stand well beyond kGuardYd of the lead:
+        // that bound is its victim's). Past 120 yd the scan stops growing and those candidates keep -1 (not read).
+        float farthest = 0.0f;
+        for (UnitFact const& u : f.partyAttackers)
+            farthest = std::max(farthest, Dist3(u.x, u.y, u.z, lead.x, lead.y, lead.z));
+        float const scanRadius = std::min(farthest, 120.0f) + kRunCcFleeRoomYd + 1.0f;
+        std::vector<NearbyObs> nearby;
+        bool const read = w.NearbyHostiles(lead.x, lead.y, lead.z, scanRadius, nearby);
+        FillFleeRoomForFight(f, lead.x, lead.y, lead.z, scanRadius, nearby, read);
     }
 }
 

@@ -799,10 +799,12 @@ int main(int argc, char** argv)
         Facts f;
         fx::Config cfg;
         fx::ApplyConfig(f, cfg);
-        f.stragglerPull = true; f.autoCc = true; f.pullStand = true; f.dryWalk = true; f.walkBackRescue = true; f.teleportReturnYd = 120.0f; f.respawnNest = true;
-        f.joinerCeiling = 5; f.reviveHoldYd = 100.0f;
+        f.standPullPreCc = true; f.totemFocus = true; f.auraGatedTargets = true; f.packFocusSparesTacticUnits = true;
+        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.lootFfaOn = true; f.rezHold = true;
+        f.botKeysForPlayers = true;
         fx::ApplyConfig(f, cfg);
-        if (f.stragglerPull || f.autoCc || f.pullStand || f.dryWalk || f.walkBackRescue || f.teleportReturnYd != 0.0f || f.respawnNest || f.joinerCeiling || f.reviveHoldYd != 0.0f)
+        if (f.standPullPreCc || f.totemFocus || f.auraGatedTargets || f.packFocusSparesTacticUnits || f.dryWalk ||
+            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.lootFfaOn || f.rezHold || f.botKeysForPlayers)
             fail("ApplyConfig left a forced-off feature on");
         else
             std::printf("ApplyConfig forces the unported features off: ok\n");

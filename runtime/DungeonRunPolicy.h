@@ -9409,6 +9409,17 @@ inline RunIconEnd RunIconAtEnd(bool groupFound, std::uint64_t live, std::uint64_
     return live == ours ? RunIconEnd::Clear : RunIconEnd::Drop;
 }
 
+// Whether a stored hold's family may still be cast on its unit this tick: a fear family needs the risky key and the
+// unit's room read again (another pack can have closed in, or the key can have been turned off mid-run). Every re-send
+// of a stored family asks it (the opening burst, the re-apply tick, CheckCc's once-more order); the first pick gets the
+// same rule in RunCcBotFor.
+inline bool RunCcHoldAllowed(const Facts& f, const UnitFact& u, CcFamily family)
+{
+    if (family != CcFamily::Fear && family != CcFamily::ScareBeast)
+        return true;
+    return f.autoCcRisky && u.fleeRoomYd >= kRunCcFleeRoomYd;
+}
+
 // In the fight after a `cc <mark>`: its aura must show on that unit within
 // kCcLandMs of its bot's own fight time. Not there: the mark once more (the
 // same mark and bot), then noted as not landed; a warlock is then taken off
@@ -9431,6 +9442,15 @@ inline bool CheckCc(Run& r, const Facts& f, std::uint32_t dt, std::string& order
         const UnitFact* held = FightUnit(f, w.guid);
         auto const hold = r.ccHolds.find(w.guid);
         const RunCcSpell* spell = hold == r.ccHolds.end() ? nullptr : RunCcOf(hold->second.family);
+        // A fear hold whose room closed (or whose risky key went off) is no hold: its once-more order would only start the
+        // fear where another pack stands. The watch and the hold go, as a hold that did not land.
+        if (held && hold != r.ccHolds.end() && !RunCcHoldAllowed(f, *held, hold->second.family))
+        {
+            r.ccGaveUp.insert(w.guid);
+            r.ccHolds.erase(hold);
+            r.ccWatch.erase(r.ccWatch.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
         if (!held || held->polymorphed || !spell)
         {
             if (held && spell)
@@ -10139,7 +10159,7 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
             continue; // sent once already, or its aura was seen: a break is RunCcReapplyTick's
         const UnitFact* const u = FightUnit(f, entry->first);
         if (!u || u->polymorphed || RunCcSkipsUnit(r, *u) || !u->hostile ||
-            !u->attackable || u->evading)
+            !u->attackable || u->evading || !RunCcHoldAllowed(f, *u, entry->second.family))
             continue;
         if (u->partyDots && entry->second.family != CcFamily::Banish && entry->second.family != CcFamily::Fear)
             continue; // a party DoT's ticks break the hold; Banish and Fear are immune to that
@@ -10361,7 +10381,8 @@ inline bool RunCcReapplyTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
         const UnitFact* const u = FightUnit(f, entry.first);
         if (!u || u->polymorphed || RunCcSkipsUnit(r, *u) || u->partyHits ||
             u->victimTank ||
-            u->guid == f.leadTargetGuid || (r.focusGuid && u->guid == r.focusGuid))
+            u->guid == f.leadTargetGuid || (r.focusGuid && u->guid == r.focusGuid) ||
+            !RunCcHoldAllowed(f, *u, entry.second.family))
             continue;
         if (u->partyDots && entry.second.family != CcFamily::Banish && entry.second.family != CcFamily::Fear)
             continue; // a party DoT's ticks break the hold; Banish and Fear are immune to that

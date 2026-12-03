@@ -5,6 +5,7 @@ All notable changes to TortoiseBotsForever are documented here.
 ## Unreleased
 
 - Run leader: automatic crowd control before a pull, from the party's own spells (Polymorph, Shackle Undead, Banish, Hibernate, Seduction, Repentance, and with the risky key Fear and Scare Beast) [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
+- Run leader: the fear families read their room to run on ForeverCore, so `AiPlayerbot.DungeonRunAutoCcRisky` can pick Fear and Scare Beast instead of never ordering them [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
 
 ## v0.2.0-beta (2026-12-02)
 

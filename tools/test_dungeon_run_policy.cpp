@@ -36501,6 +36501,82 @@ static void TestAutoCcReapplySkipsNormalRankAndCcNever()
     CHECK(reapply(never).empty());
 }
 
+// A stored fear hold goes out again (opening burst and re-apply tick) only while the risky key is on and the unit's room
+// read again is still there: another pack can close in after the pick, and the key can be turned off mid-run.
+// Mutation: drop RunCcHoldAllowed from either re-send and the no-room and key-off runs send "cc moon 5 Locky fear".
+static void TestAutoCcFearResendNeedsFreshRoomAndKey()
+{
+    UnitFact unit = AutoHumanoid(5, 20);
+    auto open = [&](bool risky, float room) {
+        DungeonPlan plan = CcPlan({});
+        Run r = Start(&plan);
+        r.ccOpenDue = true;
+        r.ccHolds[5] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        r.ccSent.insert(5);
+        r.ccOpenPrepull.insert(5);
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.partyAttackers = {unit};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        return RunAutoCcPrePullOpenTick(r, f, kTickMs, order) ? order : std::string();
+    };
+    CHECK(open(true, 40.0f) == "cc moon 5 Locky fear");
+    CHECK(open(true, 20.0f).empty());
+    CHECK(open(false, 40.0f).empty());
+
+    auto reapply = [&](bool risky, float room) {
+        DungeonPlan plan = CcPlan({});
+        Run r = Start(&plan);
+        r.ccHolds[5] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        r.ccSent.insert(5);
+        r.ccLandedSeen.insert(5);
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.anyInCombat = true;
+        f.partyAttackers = {unit};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        return RunCcReapplyTick(r, f, kTickMs, order) ? order : std::string();
+    };
+    CHECK(reapply(true, 40.0f) == "cc moon 5 Locky fear");
+    CHECK(reapply(true, 20.0f).empty());
+    CHECK(reapply(false, 40.0f).empty());
+}
+
+static void TestCheckCcDropsAFearHoldThatLostItsRoom()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206})};
+    auto once = [&](bool risky, float room, bool& kept) {
+        Run r = Start(&plan);
+        r.ccHolds[90] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        Run::CcWatch w;
+        w.guid = 90;
+        w.waitMs = kCcLandMs;
+        r.ccWatch = {w};
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.members[0].inCombat = true;
+        f.partyAttackers = {Hitter(90, 6206, 5)};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        bool const sent = CheckCc(r, f, kTickMs, order);
+        kept = r.ccHolds.count(90) != 0;
+        return sent ? order : std::string();
+    };
+    bool kept = false;
+    CHECK(once(true, 40.0f, kept) == "cc moon 90 Locky fear");
+    CHECK(kept);
+    CHECK(once(true, 20.0f, kept).empty());
+    CHECK(!kept);
+    CHECK(once(false, 40.0f, kept).empty());
+    CHECK(!kept);
+}
+
 // RunAutoCcNoBotNote lists only the entries the automatic crowd control would mark (RunCcSkipsUnit), and is empty when
 // nothing it may mark is there: the empty "fits ()" note is never emitted, nor ccAutoNoBotNoted set for it.
 // Mutation: drop either half of RunCcSkipsUnit from the note and the first, empty check lists 101 (normal) or 200
@@ -38991,6 +39067,7 @@ int main()
     TestAutoCcFightCandidateSkipsNormalRank();
     TestAutoCcOpeningResendSkipsNormalRankAndCcNever();
     TestAutoCcReapplySkipsNormalRankAndCcNever();
+    TestAutoCcFearResendNeedsFreshRoomAndKey();
     TestAutoCcNoBotNoteListsOnlyMarkableEntries();
     TestAutoCcCcNeverStillCountsEngaged();
     TestAutoCcListedNormalRankIsACandidate();
@@ -39656,6 +39733,7 @@ int main()
     TestBotHeldByUnattackableDropsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();
     TestEngageTakesCcMarkOfAGoneCcBot();
+    TestCheckCcDropsAFearHoldThatLostItsRoom();
     TestGuardLeavesCcMarkToItsCcBot();
     TestGuardTakesCcMarkOfADeadCcBot();
     TestHoldEngageLeavesCcMarkToItsCcBot();
