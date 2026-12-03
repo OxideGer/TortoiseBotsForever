@@ -14232,6 +14232,7 @@ inline void StartWalkBack(Run& r, const Facts& f)
 // its own walk back. The wipe's counting (autoRegroups, the wipe loop) is not touched here.
 inline bool WipeReturnRescue(Run& r, const Facts& f)
 {
+    AbandonDeferRetry(r); // as StartWalkBack: a deferred retry is given up first, the run is back at the step it left
     if (!r.plan || r.step >= r.plan->steps.size() || !f.players.empty() || f.raid.on || !RescueAllowed(r, f))
         return false;
     std::size_t const last = LastReachedBefore(r, r.step);
@@ -14250,6 +14251,10 @@ inline bool WipeReturnRescue(Run& r, const Facts& f)
     RescueDue(r, f, target);
     r.strandBotOnly = true; // a real player who joins before the send drops the teleport (StrandedTeleportTick)
     r.wipeReturnRestDue = true; // the rest gate rests to the full lines before the send
+    // The walk back that follows starts over, as StartWalkBack's does.
+    r.straightBackoffs = 0;
+    r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
+    r.walkBackRestarted = false;
     r.note = "the party is back at the entrance after the full wipe: resting to full, then the lead bot goes to the last "
         "reached point (step " + std::to_string(target + 1) + ")";
     return true;
