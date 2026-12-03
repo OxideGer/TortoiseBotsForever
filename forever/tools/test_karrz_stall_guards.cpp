@@ -269,6 +269,30 @@ static void TestPartialWalkGetsItsBudget()
     CHECK(moves >= int(st::kPartialRouteMaxPartials) + 1);
 }
 
+static void TestPartialRefusedResendDoesNotLoop()
+{
+    // One partial answer, then the run's re-sent move is never answered: the budget cannot grow, so the walk must still end
+    // instead of being re-sent forever on the first answer's allowance.
+    DR::Run r;
+    DR::Facts const f = StaticLeadFacts(true);
+    std::string order;
+    bool fed = false;
+    for (int i = 0; i < 80 && r.state == DR::State::Running; ++i)
+    {
+        r.runMs += 1000;
+        order.clear();
+        DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+        if (!fed && !order.empty() && order.compare(0, 5, "move ") == 0)
+        {
+            DR::NoteMovePathType(r, order, 0x04);
+            fed = true;
+        }
+    }
+    CHECK(fed);
+    CHECK(r.state == DR::State::Paused);
+    CHECK(!StartsWith(r.note, "stall:partial:")); // one answer never claims the nine-route budget
+}
+
 static void TestPartialKeyOffIgnoresAnswers()
 {
     DR::Run r;
@@ -396,6 +420,7 @@ int main()
     TestNoMotionWaitsForTheChain();
     TestNoMotionMotionClearsTheDrop();
     TestPartialWalkGetsItsBudget();
+    TestPartialRefusedResendDoesNotLoop();
     TestPartialKeyOffIgnoresAnswers();
     TestPartialAnswerKeyOffAndOn();
     TestPartialBudgetAndGoal();

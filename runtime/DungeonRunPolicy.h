@@ -2995,6 +2995,8 @@ struct Run
     bool walkPathPartial = false;   // the last plain move of this walk came back a partial route (NoteMovePathType)
     bool walkPartialAnswerDue = false; // a partial answer waits for the guard (StallPartialAnswerAllowsRun); its goal:
     float walkPartialX = 0.0f, walkPartialY = 0.0f, walkPartialZ = 0.0f;
+    std::uint32_t walkPartialSeen = 0; // partial answers queued so far, and the one the last extra resend answered
+    std::uint32_t walkPartialSeenAtLastResend = 0;
     bool noMotionDue = false;       // the guard dropped this goal; the pause waits for the retry chain to run out
     std::string noMotionWhy;        // ... with its note
     // The route checkpoint (run-wide: kept across steps, wipes and regroups):
@@ -8623,6 +8625,7 @@ inline void NoteMovePathType(Run& r, const std::string& order, std::uint32_t pat
         r.walkPartialY = y;
         r.walkPartialZ = z;
         r.walkPartialAnswerDue = true;
+        ++r.walkPartialSeen;
     }
     else
         r.walkPartialAnswerDue = false;
@@ -9081,6 +9084,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.stallStandInWanted = false;
         r.walkPathPartial = false;
         r.walkPartialAnswerDue = false; // an answer for the point left behind is not this walk's
+        r.walkPartialSeenAtLastResend = r.walkPartialSeen;
         r.noMotionDue = false;
         r.noMotionWhy.clear();
         r.legOn = false;
@@ -9197,13 +9201,16 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
                 return false;
             // The engine's recovery chain is spent. A partial route whose guard budget still has room is re-sent past the
             // walk's own tries, so the loop gets the nine answers the guard needs instead of the three the pause allows.
-            if (f.stallGuards && r.walkPathPartial && StallPartialBudgetLeft(r, x, y, z))
+            if (f.stallGuards && r.walkPathPartial && StallPartialBudgetLeft(r, x, y, z) &&
+                r.walkPartialSeen != r.walkPartialSeenAtLastResend)
             {
+                r.walkPartialSeenAtLastResend = r.walkPartialSeen; // one extra try per answer: a refused resend cannot loop
                 r.walkStillMs = 0;
                 order = MoveOrder(x, y, z, direct);
                 return false;
             }
-            if (f.stallGuards && r.walkPathPartial && StallPartialGoalSeen(r, x, y, z))
+            if (f.stallGuards && r.walkPathPartial && StallPartialGoalSeen(r, x, y, z) &&
+                r.partialStall.stalled >= ai::stall::kPartialRouteMaxPartials)
             {
                 Pause(r, PartialStallPauseNote(x, y, z, dist));
                 return false;
