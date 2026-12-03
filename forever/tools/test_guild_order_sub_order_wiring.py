@@ -173,6 +173,56 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         self.assertIn("AiPlayerbot.GuildOrderSubOrders = 1", conf)
         self.assertIn("AiPlayerbot.GuildOrderSubOrderDepth = 3", conf)
 
+    def test_idle_candidate_is_judged_by_the_source_planner(self):
+        # The sub-order scan probes a candidate that holds no order at all, so
+        # the farm ability comes from the planner for the bot and item, never
+        # from a running trip (which an idle candidate cannot have).
+        store = store_text()
+        ability = between(store, "static FarmAbility FarmAbilityFor(", "void ClearPending(")
+        self.assertIn("guild_order_farm::CanFarmItem(bot, itemId)", ability)
+        self.assertNotIn("HasFarmPlan(bot, itemId)", ability)
+        farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
+        probe = between(farm, "bool CanFarmItem(Player* bot, uint32_t itemId)",
+                        "bool HasFarmPlan(Player* bot, uint32_t itemId)")
+        self.assertIn("PlanGuildOrderSources(bot, itemId, OrderType::Farm, false)", probe)
+        self.assertIn("return !plan.zones.empty();", probe)
+        # No order row and no running trip: that is exactly what made every
+        # idle candidate fail the old probe.
+        self.assertNotIn("FindOrder", probe)
+        self.assertNotIn("HasFarmPlan", probe)
+        # The active leg keeps its stricter gate (Working farm row, drivable
+        # engine, a zone on the bot's map or the login grace).
+        active = between(farm, "bool HasFarmPlan(Player* bot, uint32_t itemId)",
+                         "bool StepTravel(Player* bot")
+        self.assertIn("OrderState::Working", active)
+        self.assertIn("OrderType::Farm", active)
+        self.assertIn("CanDriveFarmTrip", active)
+
+    def test_craft_order_bot_starts_no_optional_fight(self):
+        # A craft order's mail/cast/travel step only runs out of combat; a bot
+        # in a camp that keeps pulling never lets the order tick run.
+        self.assertIn("bool GuildOrderCraftWaiting(Player* bot);",
+                      read("ai/playerbot/GuildOrderSources.h"))
+        values = read("forever/src/slice/SliceGuildOrderValues.cpp")
+        waiting = between(values, "bool GuildOrderCraftWaiting(Player* bot)", "} // namespace ai")
+        self.assertIn("OrderState::Working", waiting)
+        self.assertIn("OrderType::Craft", waiting)
+        # The slice build compiles the slice values and the link stubs in one
+        # target: each seam symbol has exactly one definition.
+        self.assertNotIn("GuildOrderCraftWaiting", read("forever/src/slice/SliceLinkStubs.cpp"))
+        grind = read("ai/playerbot/strategy/values/GrindTargetValue.cpp")
+        pick = grind[grind.index("Unit* GrindTargetValue::FindTargetForGrinding"):]
+        # Self-defence (the attackers loop) still answers; only the new-pull
+        # pick stands down while the craft order waits.
+        self.assertLess(pick.index('logGrind(unit, "(hostile) selected.");'),
+                        pick.index("if (ai::GuildOrderCraftWaiting(bot))"))
+        self.assertLess(pick.index("if (ai::GuildOrderCraftWaiting(bot))"),
+                        pick.index('context->GetValue<std::list<ObjectGuid> >("possible targets")'))
+        # The wider idle fallback is another way to start a fight.
+        calc = grind[grind.index("Unit* GrindTargetValue::Calculate"):
+                     grind.index("Unit* GrindTargetValue::FindTargetForGrinding")]
+        self.assertIn("if (!target && !ai::GuildOrderCraftWaiting(bot))", calc)
+
     def _compile_and_run(self, source, name, expect):
         gxx = shutil.which("g++")
         if not gxx:

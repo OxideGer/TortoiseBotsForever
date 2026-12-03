@@ -1227,6 +1227,14 @@ bool RecordsPointFailure(Player* bot, uint32_t pointZoneId)
     return row->farmZoneId == pointZoneId && BotFarmZoneId(bot) == pointZoneId;
 }
 
+bool CanFarmItem(Player* bot, uint32_t itemId)
+{
+    if (!bot || !itemId)
+        return false;
+    SourcePlan const plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
+    return !plan.zones.empty();
+}
+
 bool HasFarmPlan(Player* bot, uint32_t itemId)
 {
     if (!bot || !itemId)
