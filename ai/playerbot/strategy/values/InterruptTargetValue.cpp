@@ -40,7 +40,8 @@ namespace
             return kicker;
 
         bool hasInterrupt = false;
-        float reach = 0.0f;
+        float reach = 0.0f;          // the widest interrupt the member knows
+        float readyReach = 0.0f;     // the widest one that is off cooldown right now
         auto readSpell = [&](char const* name)
         {
             if (!name || !*name || !memberAi->HasSpell(name))
@@ -50,10 +51,15 @@ namespace
                 return;
             hasInterrupt = true;
             float spellRange = 0.0f;
-            if (memberAi->GetSpellRange(name, &spellRange) && spellRange > reach)
+            memberAi->GetSpellRange(name, &spellRange);
+            if (spellRange > reach)
                 reach = spellRange;
             if (sServerFacade.IsSpellReady(member, id))
+            {
                 kicker.ready = true;
+                if (spellRange > readyReach)
+                    readyReach = spellRange;
+            }
         };
         if (member == self)
             readSpell(ownSpell);
@@ -63,7 +69,9 @@ namespace
             return InterruptKicker();
 
         kicker.distance = sServerFacade.GetDistance2d(member, reference);
-        kicker.inRange = kicker.distance <= std::max(ATTACK_DISTANCE, reach);
+        // In reach means the spell that is actually ready can hit the caster:
+        // a melee kick off cooldown does not make a member at 25 yards a pick.
+        kicker.inRange = kicker.distance <= std::max(ATTACK_DISTANCE, kicker.ready ? readyReach : reach);
         return kicker;
     }
 
