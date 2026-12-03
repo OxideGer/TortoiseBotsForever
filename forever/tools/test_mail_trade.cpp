@@ -63,9 +63,9 @@ int main()
         MailPlan const paid = JudgeMail(money, facts);
         ok(paid.refusal == Refusal::None && paid.copper == 100000 && paid.cod == 0);
 
-        facts.poolBot = true;
+        facts.poolPurse = true;
         ok(JudgeMail(money, facts).refusal == Refusal::PoolMoney);
-        facts.poolBot = false;
+        facts.poolPurse = false;
 
         facts.botMoney = 100000 + kPostage - 1; // the postage itself must be covered
         ok(JudgeMail(money, facts).refusal == Refusal::NotEnoughMoney);
@@ -90,13 +90,13 @@ int main()
         MailPlan const free = JudgeMail(link, facts);
         ok(free.refusal == Refusal::None && free.cod == 0 && free.copper == 0);
 
-        facts.poolBot = true;
+        facts.poolPurse = true;
         ok(JudgeMail(link, facts).refusal == Refusal::NoPrice);
         facts.codPrice = 4200;
         MailPlan const cod = JudgeMail(link, facts);
         ok(cod.refusal == Refusal::None && cod.cod == 4200 && cod.copper == 0);
 
-        facts.poolBot = false;
+        facts.poolPurse = false;
         facts.botMoney = kPostage - 1;
         ok(JudgeMail(link, facts).refusal == Refusal::NotEnoughMoney);
 
@@ -104,6 +104,14 @@ int main()
         facts.atMailbox = true;
         ok(JudgeMail(empty, facts).refusal == Refusal::NoContent);
         ok(JudgeMail(SendMailArgs{}, facts).refusal == Refusal::Invalid);
+    }
+
+    // 3b. PoolPurseRestricted: only the pool's own login is restricted; an alt and a claimed guild bot are not.
+    {
+        ok(PoolPurseRestricted(true, false, false));    // a pool login nobody owns or claimed
+        ok(!PoolPurseRestricted(true, true, false));    // an owner's alt that the pool also counts
+        ok(!PoolPurseRestricted(true, false, true));    // a claimed guild bot
+        ok(!PoolPurseRestricted(false, false, false));  // an owned or hired login
     }
 
     // 4. JudgeTradeGold: no amount, more than the purse, and the exact purse.

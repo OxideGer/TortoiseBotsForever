@@ -17,6 +17,7 @@
 #include "MiscPackets.h"          // WorldPackets::Misc::ReclaimCorpse
 #include "NPCPackets.h"            // WorldPackets::NPC::SpiritHealerActivate
 #include "host/TbHostShareMobs.h"  // #24: the real-player table and the pool-share rule (PoolShareMobsPolicy.h)
+#include "host/TbGraveyardGuard.h" // the closest-graveyard lookup's AreaTable assertion
 
 // ===============================================================================================================
 // GRIND TARGETS (GrindTargetValue.cpp)
@@ -87,9 +88,10 @@ inline bool PoolQuestObjectiveGivenUpCompat(Player* bot, uint32 questId, uint8 o
 // ===============================================================================================================
 
 // The closest graveyard for a location, team-conditioned through `who` (F conditions and phases are checked against the player).
+// Null where the core lookup would assert a missing AreaTable row (TbGraveyardGuard.h).
 inline WorldSafeLocsEntry const* ClosestGraveyardCompat(WorldObject* who, uint32 mapId, float x, float y, float z, uint32 team)
 {
-    return ObjectMgr::instance()->GetClosestGraveyard(WorldLocation(mapId, x, y, z), team, who);
+    return ClosestGraveyardSafe(who, mapId, x, y, z, team);
 }
 
 inline uint32 SafeLocMapIdCompat(WorldSafeLocsEntry const* entry)
@@ -255,11 +257,14 @@ inline bool ActivateSpiritHealerCompat(Player* bot, Unit* healer)
 }
 
 // The core's release/rescue step: the ghost goes to the graveyard of its own team (Player::RepopAtGraveyard). The host's ghost
-// rescue is its only caller in W1.
+// rescue is its only caller in W1. Where the core's zone lookup would assert a missing AreaTable row (TbGraveyardGuard.h) the
+// ghost goes to its homebind instead, as the core itself does for a ghost with no graveyard below the map.
 inline bool RepopAtGraveyardCompat(Player* bot)
 {
     if (!bot || !bot->FindMap())
         return false;
+    if (!RepopZoneSafe(bot))
+        return RepopAtHomebind(bot);
     bot->RepopAtGraveyard();
     return true;
 }

@@ -822,9 +822,9 @@ bool SpiritHealerAction::Execute(Event& event)
     // 35 of them at Tarren Mill/Southshore). The corpse position is the only
     // reference a dead bot always has.
     GuidPosition grave;
-    if (WorldSafeLocsEntry const* corpseGrave = sObjectMgr->GetClosestGraveyard(
-            WorldLocation(corpse->GetMapId(), corpse->GetPositionX(), corpse->GetPositionY(), corpse->GetPositionZ()),
-            bot->GetTeam(), bot))
+    if (WorldSafeLocsEntry const* corpseGrave = ClosestGraveyardSafe(bot,
+            corpse->GetMapId(), corpse->GetPositionX(), corpse->GetPositionY(), corpse->GetPositionZ(),
+            bot->GetTeam()))
     {
         // Same guard as RepopAction: the core lookup can return a linked
         // graveyard on another map (entryFar) when the corpse's zone links

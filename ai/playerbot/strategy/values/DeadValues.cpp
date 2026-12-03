@@ -51,10 +51,9 @@ GuidPosition GraveyardValue::Calculate()
         }
     }
 
-    WorldSafeLocsEntry const* ClosestGrave = ObjectMgr::instance()->GetClosestGraveyard(
-        WorldLocation(refPosition.getMapId(), refPosition.getX(), refPosition.getY(), refPosition.getZ()),
-        bot->GetTeam(),
-        bot
+    WorldSafeLocsEntry const* ClosestGrave = ClosestGraveyardSafe(bot,
+        refPosition.getMapId(), refPosition.getX(), refPosition.getY(), refPosition.getZ(),
+        bot->GetTeam()
     );
 
     if (!ClosestGrave)

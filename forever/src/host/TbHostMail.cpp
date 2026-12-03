@@ -196,7 +196,10 @@ void HandleSendMailWhisper(Player* bot, Player* sender, std::string_view args)
     GameObject* const mailbox = town::FindNearestMailbox(bot);
     MailFacts facts;
     facts.atMailbox = mailbox != nullptr;
-    facts.poolBot = BotMgr::Instance().IsPoolBot(bot->GetGUID());
+    ObjectGuid const botGuid = bot->GetGUID();
+    bool const claimed = ClaimLifecycle::Instance().IsClaimed(static_cast<std::uint32_t>(botGuid.GetCounter()));
+    facts.poolPurse = PoolPurseRestricted(BotMgr::Instance().IsPoolBot(botGuid),
+        BotMgr::Instance().IsOwnedBot(botGuid), claimed);
     facts.botMoney = bot->GetMoney();
 
     Item* item = nullptr;
@@ -210,7 +213,7 @@ void HandleSendMailWhisper(Player* bot, Player* sender, std::string_view args)
             facts.conjured = item->IsConjuredConsumable();
             facts.guildStock = ai::GuildOrderConsumesItem(bot, item->GetEntry());
             ItemTemplate const* const proto = item->GetTemplate();
-            if (proto && facts.poolBot)
+            if (proto && facts.poolPurse)
                 facts.codPrice = std::uint64_t(ai::ItemUsageValue::GetBotSellPrice(proto, bot)) * item->GetCount();
         }
     }

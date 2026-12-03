@@ -163,7 +163,7 @@ class GrindAndState(unittest.TestCase):
     def test_dead_values_read_the_graveyard_through_the_core(self):
         self.assertNotIn("sMapStorage", DEAD)
         self.assertNotIn("GetClosestGraveYard", DEAD)
-        self.assertIn("ObjectMgr::instance()->GetClosestGraveyard(", DEAD)
+        self.assertIn("ClosestGraveyardSafe(", DEAD)
         self.assertIn("corpseMapEntry->IsDungeon()", DEAD)
 
     def test_state_carries_the_w1_keys(self):

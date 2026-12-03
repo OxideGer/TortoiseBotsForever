@@ -68,8 +68,16 @@ class TheHostHalf(unittest.TestCase):
         self.assertIn("HandleSetTradeGoldOpcode", self.trade)
         self.assertIn("mail::JudgeTradeGold(copper, bot->GetMoney())", self.trade)
         self.assertIn("trade::PlaceGold(bot, player, copper, code, detail)", self.ops)
-        self.assertIn("tbhost::mail::ParseMoney(words[1], copper)", self.ops)
+        self.assertIn("TortoiseBots::mail::ParseMoney(words[1], copper)", self.ops)
         self.assertIn("trade::PlaceGold(bot, sender, plan.copper, code, detail)", self.host)
+
+    def test_only_a_pool_login_nobody_owns_or_claimed_is_restricted(self):
+        # A claimed guild bot and an owner's alt answer to a player: they mail money like one.
+        self.assertIn("PoolPurseRestricted", self.pure)
+        self.assertIn("PoolPurseRestricted(BotMgr::Instance().IsPoolBot(botGuid)", self.host)
+        self.assertIn("IsClaimed(", self.host)
+        self.assertIn("IsOwnedBot(", self.host)
+        self.assertIn("PoolPurseRestricted(true, false, true)", self.unit)
 
     def test_the_docs_document_both_words(self):
         whispers = (ROOT / "docs/play/commands/whispers.md").read_text()
