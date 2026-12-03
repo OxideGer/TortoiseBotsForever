@@ -2247,14 +2247,79 @@ static void TestApproachSkipCountIsSentNotLanded()
     RescueReadClear(f, r);
     StrandedTeleportTick(r, f, 0, order);
     CHECK(order.find("rescue from ") == 0 && r.approachSkips == 2);
-    OrderRefused(r, order, "failed: the lead bot is not in the world");
+    OrderRefused(r, order, "landing: the approach skip's landing is off its floor band or in liquid.");
     CHECK(r.approachSkips == 1 && r.strandDue && r.state == State::Running); // the policy tries the send again
     // The retry is counted when it is sent and given back when it is refused again: the run still has one counted skip.
     RescueReadClear(f, r);
     StrandedTeleportTick(r, f, 0, order);
     CHECK(order.find("rescue from ") == 0 && r.approachSkips == 2);
-    OrderRefused(r, order, "failed: the lead bot is not in the world");
+    OrderRefused(r, order, "landing: the approach skip's landing is off its floor band or in liquid.");
     CHECK(r.approachSkips == 1);
+}
+
+// A late failure of the queued stay ("failed: ...") comes after the teleport already happened: it keeps the skip's count (only
+// a refusal given before the teleport gives it back, see TestApproachSkipCountIsSentNotLanded).
+static void TestApproachSkipLateFailureKeepsItsCount()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 1);
+    OrderRefused(r, order, "failed: the bot's engine could not carry the order out (fail:expired)");
+    CHECK(r.approachSkips == 1);
+}
+
+// The raw waypoint can be wet while its ordered coordinates are dry (one decimal): the skip judges its liquid at the ordered
+// point and landing, so a wet raw point alone does not hold it. Here only x 1000.04 is wet; the ordered 1000.0 is dry.
+static void TestApproachSkipIgnoresTheRawWaypointLiquid()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000.04f)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float x, float, float) { return x != 1000.0f; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && order.compare(order.size() - 5, 5, " skip") == 0);
 }
 
 // A retry of an approach skip is one more send: when a sent skip's settle misses, the policy tries it again, and the retry is
@@ -40437,6 +40502,8 @@ int main()
     TestApproachSkipRetryKeepsTheCap();
     TestApproachSkipLandingIsJudgedAtTheOrderedHeight();
     TestApproachSkipCancelsWhenThePointIsInSight();
+    TestApproachSkipLateFailureKeepsItsCount();
+    TestApproachSkipIgnoresTheRawWaypointLiquid();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();

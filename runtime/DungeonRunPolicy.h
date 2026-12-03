@@ -8263,8 +8263,17 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // failed try (StrandFailed). The step is marked done only on arrival.
     if (order.compare(0, 7, "rescue ") == 0)
     {
-        // An approach skip was counted when it was sent (StrandedTeleportTick): a refused send spends none.
-        if (order.size() > 5 && order.compare(order.size() - 5, 5, " skip") == 0 && r.approachSkips > 0)
+        // An approach skip was counted when it was sent (StrandedTeleportTick). Only a refusal the executor gives before it
+        // teleports the lead bot gives the count back (DoRescue's own codes); a late failure of the queued stay ("failed: ...")
+        // came after the teleport, so it keeps the count.
+        auto const beforeTeleport = [&answer]()
+        {
+            for (char const* code : { "wait: ", "landing: ", "lead-unavailable: ", "no-engine: ", "invalid: " })
+                if (answer.rfind(code, 0) == 0)
+                    return true;
+            return false;
+        };
+        if (beforeTeleport() && order.size() > 5 && order.compare(order.size() - 5, 5, " skip") == 0 && r.approachSkips > 0)
             --r.approachSkips;
         r.strandOn = false;
         r.strandMs = 0;
@@ -14638,6 +14647,19 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             std::to_string(r.step + 1));
         return true;
     }
+    // An approach skip whose landing is not dry at the coordinates its order carries (SkipLandingDry) is not taken: the step
+    // pauses here, before any read of the point.
+    if (r.strandApproach && !SkipLandingDry(f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z)))
+    {
+        r.strandDue = false;
+        r.strandApproach = false;
+        r.walkBack = false;
+        r.rescueScanWanted = false;
+        r.rescueHoldMs = 0;
+        Pause(r, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
+            " is not taken: the point is in liquid or off its floor");
+        return true;
+    }
     // The point is held by live hostiles (the glue's read, alive and not evading, within their aggro reach plus
     // kLiveHostileMarginYd): never send the lead bot there alone (ZG walk 32: step 573 lay "clear" of the 574 pack and
     // the lead bot was engaged 0.6 yd after the teleport, with the party 360-475 yd away). It joins the biggest group
@@ -14702,7 +14724,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         // The fail-closed ask for the plan point itself: no read, no teleport onto it. A point in liquid is held
         // outright: the lead bot would stand in water there.
-        if (PointInLiquid(&f, p.x, p.y, p.z))
+        // (An approach skip judges its liquid at the ordered point and its landing: SkipLandingDry in the guard below.)
+        if (!r.strandApproach && PointInLiquid(&f, p.x, p.y, p.z))
             held = true;
         else if (const std::vector<StandPackReach>* const liveRead = RescueLiveReach(f, p.x, p.y, p.z))
             held = LiveHostileNearPoint(*liveRead, p.x, p.y, p.z);
