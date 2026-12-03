@@ -1266,7 +1266,8 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 p.z = navmeshZ;
         }
         bool const magmaFloorLowered = p.z < navmeshZ;
-        if (!bot->GetTransport() && magmaFloorLowered)
+        bool const waypointBigDrop = navmeshZ - clampedZ > kMaxWaypointDrop;
+        if (!bot->GetTransport() && magmaFloorLowered && waypointBigDrop)
         {
             WorldPosition const point(bot->GetMapId(), p.x, p.y, navmeshZ);
             navmeshWetWater = !point.isInMagma(dispatchTerrain) && !point.isInSlime(dispatchTerrain) &&
@@ -1437,6 +1438,9 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
     Map* const map = bot->GetMap();
     TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
     if (!terrain)
+        return false;
+    // Lava and slime are no water to settle onto (the liquid status bits do not say which liquid it is).
+    if (WorldPosition(bot).isInMagma(terrain) || WorldPosition(bot).isInSlime(terrain))
         return false;
     float groundZ = 0.0f;
     float const level = WorldPosition::TerrainWaterOrGroundLevel(terrain, bot->GetPositionX(), bot->GetPositionY(),
