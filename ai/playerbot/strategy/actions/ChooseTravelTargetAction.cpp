@@ -2442,6 +2442,13 @@ bool RequestTravelTargetAction::isUseful() {
     if (!ai->AllowActivity(TRAVEL_ACTIVITY))
         return false;
 
+    // An order leg owns the bot's travel target while it works or delivers:
+    // a leisure pick (grind, rpg, quest, a vendor run) only fights that leg
+    // for the target and stalls the order. Its own legs stay requestable.
+    if (!IsGuildOrderTravelName(getQualifier()) &&
+        (AI_VALUE(bool, "has guild travel order") || AI_VALUE(bool, "has guild order delivery")))
+        return false;
+
     if (AI_VALUE(TravelTarget*, "travel target")->GetStatus() == TravelStatus::TRAVEL_STATUS_PREPARE)
         return false;
 

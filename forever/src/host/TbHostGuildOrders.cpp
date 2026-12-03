@@ -2421,9 +2421,10 @@ public:
         GameObject* mailbox = tbhost::town::FindNearestMailbox(bot);
         if (!mailbox)
             mailbox = tbhost::town::FindNearestMailbox(bot, kW2MaxVisitDistYd);
-        if (!mailbox)
-            return fail("cannot: travel");
-        if (!bot->GetGameObjectIfCanInteractWith(mailbox->GetGUID(), GAMEOBJECT_TYPE_MAILBOX))
+        // With no mailbox at all the hand-over still goes out from where the
+        // bot stands: a bot that already holds the order's stock must never be
+        // refused for travel.
+        if (mailbox && !bot->GetGameObjectIfCanInteractWith(mailbox->GetGUID(), GAMEOBJECT_TYPE_MAILBOX))
         {
             bot->GetMotionMaster()->MovePoint(0, mailbox->GetPositionX(), mailbox->GetPositionY(), mailbox->GetPositionZ());
             return fail("walking");
@@ -2688,6 +2689,13 @@ bool HasOpenOrder(uint32_t botGuidLow)
 {
     std::optional<OrderRecord> const order = FindOrder(botGuidLow);
     return order && !order->cancelled && !IsFinished(order->state);
+}
+
+bool OrderLegDrivesBot(uint32_t botGuidLow)
+{
+    std::optional<OrderRecord> const order = FindOrder(botGuidLow);
+    return order && !order->cancelled &&
+        (order->state == OrderState::Working || order->state == OrderState::Delivering);
 }
 
 bool OrderKeepsBotOnline(uint32_t botGuidLow)
@@ -5278,6 +5286,60 @@ void TickBotOrder(Player* bot)
         return;
     }
 
+    // The stock is in the bags and no bank or mailbox is in reach (the amount
+    // is filled or the bags are full): walk to the nearest one on this
+    // continent. The next tick that arrives in reach chooses
+    // DeliverBank/DeliverMail and hands the stock over.
+    if (dec.action == OrderStepAction::DeliverBags)
+    {
+        ReleaseAuctionGold(botGuidLow);
+        tbhost::guild_order_farm::ClearTrip(bot);
+        // The delivery walk owns the bot now: a local gather or craft errand
+        // left over from the sourcing leg would pause the engine the walk
+        // needs, and the fight it must answer on the way.
+        if (tbhost::prof::HasActiveErrand(bot))
+            tbhost::prof::CancelOrderErrand(bot);
+        OrderReason const walkingReason = stopping
+            ? (rec.reason == OrderReason::NoProgress ? OrderReason::NoProgress : OrderReason::Timeout)
+            : (std::string(dec.reason) == "bags-full" ? OrderReason::BagsFull : OrderReason::None);
+        bool const changed = rec.state != OrderState::Delivering ||
+            rec.reason != walkingReason || rec.supplyStep != SupplyStep::Deliver ||
+            rec.supplyItemId != rec.itemId;
+        rec.state = OrderState::Delivering;
+        rec.reason = walkingReason;
+        rec.supplyStep = SupplyStep::Deliver;
+        rec.supplyReturnStep = SupplyStep::None;
+        rec.supplyItemId = rec.itemId;
+        rec.supplyCount = 0;
+        rec.supplyGoldCount = 0;
+        if (changed)
+            GiveOrder(rec);
+
+        std::string travelReason;
+        bool const walking = tbhost::guild_order_deliver::StepTravel(
+            bot, botGuidLow, rec.guildId, rec.itemId, travelReason);
+        if (walking)
+        {
+            bool const logInfo = recordTick(false, true, "walking");
+            if (changed || logInfo)
+                TC_LOG_INFO("tortoisebots", "[W9] deliver-walk id={} bot={} item={} have={} want={} result={} reason={}",
+                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, travelReason,
+                    stopping ? (walkingReason == OrderReason::NoProgress ? "noprogress" : "timeout")
+                     : (walkingReason == OrderReason::BagsFull ? "bags-full" : "amount"));
+            return;
+        }
+        // No walk is possible (no travel, no bank or mailbox on this
+        // continent). The stock is already in the bags, so hand it over from
+        // where the bot stands instead of ending the order no-source: the
+        // hand-over below mails it, no travel needed.
+        TC_LOG_INFO("tortoisebots", "[W9] deliver-walk id={} bot={} item={} have={} want={} result={} reason={}",
+            rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, travelReason,
+            stopping ? (walkingReason == OrderReason::NoProgress ? "noprogress" : "timeout")
+                     : (walkingReason == OrderReason::BagsFull ? "bags-full" : "amount"));
+        dec.action = OrderStepAction::DeliverMail;
+        dec.reason = "deliver-away";
+    }
+
     switch (dec.action)
     {
         case OrderStepAction::Complete:
@@ -5521,59 +5583,6 @@ void TickBotOrder(Player* bot)
                 TC_LOG_DEBUG("tortoisebots", "[W9] step id={} bot={} item={} have={} want={} action=buy result={}",
                     rec.itemId, bot->GetName(), rec.itemId, haveAfter, rec.amount, res);
             }
-            return;
-        }
-
-        case OrderStepAction::DeliverBags:
-        {
-            ReleaseAuctionGold(botGuidLow);
-            tbhost::guild_order_farm::ClearTrip(bot);
-            // The stock is in the bags and no bank or mailbox is in reach
-            // (the amount is filled or the bags are full): walk to the
-            // nearest one on this continent. The next tick that arrives in
-            // reach chooses DeliverBank/DeliverMail and hands the stock over.
-            OrderReason const walkingReason = stopping
-                ? (rec.reason == OrderReason::NoProgress ? OrderReason::NoProgress : OrderReason::Timeout)
-                : (std::string(dec.reason) == "bags-full" ? OrderReason::BagsFull : OrderReason::None);
-            bool const changed = rec.state != OrderState::Delivering ||
-                rec.reason != walkingReason || rec.supplyStep != SupplyStep::Deliver ||
-                rec.supplyItemId != rec.itemId;
-            rec.state = OrderState::Delivering;
-            rec.reason = walkingReason;
-            rec.supplyStep = SupplyStep::Deliver;
-            rec.supplyReturnStep = SupplyStep::None;
-            rec.supplyItemId = rec.itemId;
-            rec.supplyCount = 0;
-            rec.supplyGoldCount = 0;
-            if (changed)
-                GiveOrder(rec);
-
-            std::string travelReason;
-            bool const walking = tbhost::guild_order_deliver::StepTravel(
-                bot, botGuidLow, rec.guildId, rec.itemId, travelReason);
-            if (!walking)
-            {
-                // Nothing on this continent can take the hand-over.
-                rec.state = OrderState::Cant;
-                rec.reason = stopping ? walkingReason : OrderReason::NoSource;
-                if (rec.keep && stopping)
-                {
-                    rec.keep = false;
-                    rec.stockTarget = 0;
-                }
-                GiveOrder(rec);
-                SetOrderWorking(botGuidLow, false);
-                NoteSubOrderEnded(rec);
-                TC_LOG_INFO("tortoisebots", "[W9] refuse id={} bot={} item={} have={} want={} reason={}",
-                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, travelReason);
-                return;
-            }
-            bool const logInfo = recordTick(false, true, "walking");
-            if (changed || logInfo)
-                TC_LOG_INFO("tortoisebots", "[W9] deliver-walk id={} bot={} item={} have={} want={} result={} reason={}",
-                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, travelReason,
-                    stopping ? (walkingReason == OrderReason::NoProgress ? "noprogress" : "timeout")
-                             : (walkingReason == OrderReason::BagsFull ? "bags-full" : "amount"));
             return;
         }
 

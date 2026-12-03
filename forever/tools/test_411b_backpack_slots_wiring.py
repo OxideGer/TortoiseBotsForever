@@ -100,16 +100,16 @@ class BagsFullDeliveryWaitsInsteadOfEnding(unittest.TestCase):
 
     def test_the_tick_keeps_the_delivery_working(self):
         tick = body(read(ORDERS), "void TickBotOrder(Player* bot)")
-        case = tick[tick.index("case OrderStepAction::DeliverBags:"):]
-        case = case[:case.index("case OrderStepAction::CannotTravel:")]
-        self.assertIn("rec.state = OrderState::Delivering;", case)
-        self.assertIn('== "bags-full" ? OrderReason::BagsFull : OrderReason::None', case)
-        self.assertIn("rec.reason = walkingReason;", case)
-        self.assertIn('recordTick(false, true, "walking")', case)
-        # The order ends only when nothing on the continent can take the stock.
-        walking = case.index("if (!walking)")
-        self.assertNotIn("SetOrderWorking", case[:walking])
-        self.assertEqual(case.count("SetOrderWorking"), 1)
+        block = tick[tick.index("if (dec.action == OrderStepAction::DeliverBags)"):]
+        block = block[:block.index("switch (dec.action)")]
+        self.assertIn("rec.state = OrderState::Delivering;", block)
+        self.assertIn('== "bags-full" ? OrderReason::BagsFull : OrderReason::None', block)
+        self.assertIn("rec.reason = walkingReason;", block)
+        self.assertIn('recordTick(false, true, "walking")', block)
+        # Walking keeps the row delivering; a leg that cannot walk hands the
+        # carried stock over from where the bot stands instead of ending it.
+        self.assertIn("dec.action = OrderStepAction::DeliverMail;", block)
+        self.assertNotIn("OrderState::Cant", block)
 
     def test_the_room_making_pass_still_owns_no_stock(self):
         # The new waiting case must not swallow the no-stock branch that

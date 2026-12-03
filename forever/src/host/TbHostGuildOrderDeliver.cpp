@@ -20,7 +20,6 @@
 
 #include <algorithm>
 #include <cfloat>
-#include <cmath>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -103,10 +102,6 @@ struct Trip
     bool lentTravelOnce = false;
     std::vector<Candidate> candidates;
     size_t index = 0;
-    // Closest the bot has come to the current candidate, in yards (-1: not
-    // measured yet). A travel clock that runs out while this keeps falling is
-    // a slow walk, not a failed point.
-    float bestDistanceYd = -1.0f;
     std::unique_ptr<DeliveryDestination> destination;
 };
 
@@ -376,11 +371,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
     }
 
     ai::WorldPosition const botPos(bot);
-    auto noteDistance = [&trip](float distance)
-    {
-        if (trip.bestDistanceYd < 0.0f || distance < trip.bestDistanceYd)
-            trip.bestDistanceYd = distance;
-    };
 
     // A point the bot already reached (but still could not hand in: the
     // spawn is gone, behind geometry, or across a zone line) is spent.
@@ -392,7 +382,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         {
             DropTarget(bot, trip);
             trip.destination.reset();
-            trip.bestDistanceYd = -1.0f;
             ++trip.index;
         }
     }
@@ -412,7 +401,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
                 candidate.banker ? uint32(ai::TravelDestinationPurpose::GenericRpg)
                                  : uint32(ai::TravelDestinationPurpose::Mail),
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z));
-            trip.bestDistanceYd = -1.0f;
         }
 
         ai::TravelTarget* target = TravelTargetFor(bot);
@@ -423,21 +411,21 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         }
 
         // The travel target's clock is twice the straight walk; fights, a
-        // death and the flight-master staging outlast it on a real trip. A
-        // point the bot keeps closing on is re-armed, not spent, so the walk
-        // stays on one mailbox instead of jumping to a farther one every
-        // time the clock runs out. A point the engine dropped after its
-        // failed-move budget is spent: retrying it walks into the same wall.
-        ai::WorldPosition const& point = trip.destination->Point();
-        float const distance = std::sqrt(point.sqDistance2d(botPos));
+        // death and the flight-master staging outlast it on a real trip. Its
+        // expiry, and the cooldown the engine parks a destination in after a
+        // stop, are re-armed rather than spent, so the walk stays on one
+        // mailbox instead of jumping to a farther one. A point the engine
+        // dropped after its failed-move budget is spent: retrying it walks
+        // into the same wall.
         ai::TravelDestination* const held = target->GetDestination();
         bool const samePoint = held == trip.destination.get();
         bool const nullDestination = !held || dynamic_cast<ai::NullTravelDestination*>(held) != nullptr;
+        bool const targetActive = target->IsActive() &&
+            target->GetStatus() != ai::TravelStatus::TRAVEL_STATUS_COOLDOWN;
         TortoiseBots::GuildOrders::DeliveryTripAction const step =
-            TortoiseBots::GuildOrders::DeliveryTripStep(samePoint, target->IsActive(), nullDestination,
-                trip.bestDistanceYd, distance);
-        // A fresh candidate is always armed; one the engine dropped or the
-        // bot stopped closing on is replaced on the next pass.
+            TortoiseBots::GuildOrders::DeliveryTripStep(samePoint, targetActive, nullDestination);
+        // A fresh candidate is always armed; one the engine dropped for its
+        // failed moves is replaced on the next pass.
         if (fresh || step == TortoiseBots::GuildOrders::DeliveryTripAction::ReArm)
         {
             if (!SetTarget(bot, trip))
@@ -445,19 +433,14 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
                 outReason = "cannot: travel";
                 return false;
             }
-            noteDistance(distance);
             break;
         }
         if (step == TortoiseBots::GuildOrders::DeliveryTripAction::Keep)
-        {
-            noteDistance(distance);
             break;
-        }
         // The engine still holds this destination: let go of it before it is
         // freed, or the next read of the travel target uses freed memory.
         DropTarget(bot, trip);
         trip.destination.reset();
-        trip.bestDistanceYd = -1.0f;
         ++trip.index;
     }
 

@@ -27,7 +27,7 @@ Example: 20 Copper Ore from a bot:
 
 1. Open the addon (`/tbfm`, or `/tb`), go to the **Guild** tab and press **Order** next to the bot. Search for "copper ore", pick the Farm order and set the amount to 20.
 2. Press Send. The bot checks its own bags, then works the order.
-3. When the 20 are together, it travels to the nearest guild banker or mailbox on its own continent and hands them in. If the bank refuses, it mails them to you.
+3. When the 20 are together, it travels to the nearest guild banker or mailbox on its own continent and hands them in. If the bank refuses, it mails them to you; a bot that cannot reach any banker or mailbox mails them from where it stands.
 4. The order list shows the delivered count while it runs, and the row ends `done` or `mailed`.
 
 While a bot works an order it is not taken offline at the end of its usual session: it keeps playing until the order finishes, or until its `hours` limit or the order's own timeout ends it. A server restart, `.tb pool stop` or an empty realm can still log it out; the order keeps its progress and resumes when the bot is back online.
@@ -74,7 +74,7 @@ The order row shows a state and, for a refusal, a reason.
 | :--- | :--- |
 | `working` | The bot is crafting, gathering, fishing or buying. A material in the `need` list is one the bot cannot get itself: bring it, mail it, or leave it in a guild bank tab the bots can reach. |
 | `waiting` with reason `needitems` | Nothing else can be sourced: the bot needs the listed materials from you. It resumes when they arrive in its bags, mailbox or accessible guild bank. |
-| `delivering` | Amount reached, bags full, or the working time ran out: on the way to a guild banker or a mailbox, also when the nearest one is far away. |
+| `delivering` | Amount reached, bags full, or the working time ran out: on the way to a guild banker or a mailbox, also when the nearest one is far away. It fights anything that attacks it on the way and carries on afterwards, and free-will errands (idle fishing, an auction or capital trip, a duel) stand down until the order hands off. |
 | `done` | Deposited in the guild bank. |
 | `mailed` | The bank refused or could not be reached; items mailed to the giver. Reason `bankdenied` means the bank refused the deposit and the mail took the stock. |
 | `stocked` | A keep order whose round landed in the bank. Nothing runs; the bot watches the bank and starts a new round when the stock falls below the amount you ordered. |
@@ -141,7 +141,8 @@ When the amount is reached, the bot hands the items in at the nearest delivery p
 
 - The bank may get a few more than ordered: deposits move whole stacks.
 - Items spread over several stacks leave in one pass, one mail per stack, so the order finishes without waiting for another trip between stacks.
-- If neither a banker nor a mailbox exists on the bot's continent, the order ends `cant`.
+- If neither a banker nor a mailbox exists on the bot's continent, the bot mails the stock from where it stands instead of ending the order: a bot that already carries the items is never refused for travel.
+- While it walks a delivery, the bot answers anything that attacks it and then resumes the same walk toward the same point. The walk is not interrupted by its usual free time (idle fishing, an auction or capital trip, a duel from another bot): those stand down until the order hands off.
 - Cancelling an order that is already delivering does not stop that hand-over: the stock the bot carries still reaches the guild bank or your mailbox, and the addon tells you so.
 
 ## Enchant orders
@@ -199,7 +200,7 @@ Orders go to bots in your guild: the guild's own bots and your own alts playing 
 ## Known limitations
 
 - A farm order only plans a zone on the bot's own continent: an item found only across the sea is refused `nosource` up front instead of sending the bot on a crossing it cannot make. A bot told to `stay` or `guard` keeps its place: with no node, water, skinnable animal or dropping creature in sight its farm order ends `cant` with reason `nosource`, so release the stay (whisper `follow`) and give the order again. While it walks an order route a grouped bot stops following you and follows again when the order hands off; until then the server does not snap it back to you, so it can be a long walk away while it works.
-- A bot with no route to any banker or mailbox on its continent (for example stranded on another map) ends the delivery `cant`; move it somewhere it can travel from.
+- A bot that cannot reach any banker or mailbox still delivers: it mails what it carries from where it stands. Only a recipient the server refuses (for example a giver who is not a bot and has left the guild) ends the delivery `cant`.
 - A shop or auction trip can still take the bot on a long walk. A bot that is in combat, in a dungeon or grouped with a player is not moved to the auction house for an order; bring it to a city if the order needs something from there.
 - A surplus the bot could not post back on the auction house (no counter, no money for the deposit, the auction house refusing) stays in its bags; it is not banked automatically.
 - A buyer who takes only part of a relisted stack settles the ledger with that sale's gold; the rest of the listing is left to normal mailbox handling rather than paid into the bank.

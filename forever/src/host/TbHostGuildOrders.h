@@ -24,6 +24,10 @@ bool IsOrderStoreAvailable();
 std::optional<TortoiseBots::GuildOrders::OrderRecord> FindOrder(uint32_t botGuidLow);
 // A finished or cancelled order stays in the store until the giver collects it; only an open one keeps the bot busy.
 bool HasOpenOrder(uint32_t botGuidLow);
+// An order leg currently drives the bot: the work (farm/buy/craft) or the
+// delivery walk. Free-will errands must stand down while one does, or they
+// take its travel target and pause the engine that should walk and fight.
+bool OrderLegDrivesBot(uint32_t botGuidLow);
 // A bot working or watching a row that is not terminal: an open order, or a stocked keep order still watching the bank. The pool
 // keeps such a bot online instead of ending its session or trimming it for a target cut.
 bool OrderKeepsBotOnline(uint32_t botGuidLow);

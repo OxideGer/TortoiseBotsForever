@@ -402,13 +402,17 @@ void RespondToDuel(Player* bot, BotErrandState& st, uint64_t nowMs)
         bool const masterIsRealPlayer = master && master->GetSession() && !master->GetSession()->IsBot();
         bool const challengerIsMaster = masterIsRealPlayer && master == initiator;
         uint8_t const myHpPct = static_cast<uint8_t>(std::clamp<float>(bot->GetHealthPct(), 0.0f, 100.0f));
+        // A bot working a guild order does not take a duel: the fight would
+        // drop the order's travel target and keep it from the hand-over. The
+        // bot's own player master can still call it to one.
+        bool const orderOwnsBot = tbhost::guild_orders::OrderLegDrivesBot(bot->GetGUID().GetCounter());
         bool const accept = ShouldAcceptBotDuel(
             bot->IsAlive(),
             bot->IsInCombat(),
             challengerIsMaster,
             bot->GetLevel(),
             DuelMinLevel(),
-            myHpPct);
+            myHpPct) && (!orderOwnsBot || challengerIsMaster);
 
         WorldPackets::Duel::DuelResponse resp{ WorldPacket(CMSG_DUEL_RESPONSE) };
         resp.ArbiterGUID = *bot->m_playerData->DuelArbiter;

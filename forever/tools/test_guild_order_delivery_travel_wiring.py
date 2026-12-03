@@ -73,11 +73,23 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("tbhost::guild_order_deliver::StepTravel(", orders)
         self.assertIn("tbhost::guild_order_deliver::ClearTrip(bot);", orders)
         self.assertIn("tbhost::guild_order_deliver::ForgetTrip(botGuidLow);", orders)
-        # Nothing on the continent: the row still ends cant, with the leg's reason.
-        self.assertIn("rec.state = OrderState::Cant;", orders)
-        self.assertIn("reason={}\",\n                    rec.itemId", orders)
+        # A leg that cannot walk hands the carried stock over from where the
+        # bot stands instead of ending the order no-source.
+        self.assertIn("dec.action = OrderStepAction::DeliverMail;", orders)
+        self.assertIn('dec.reason = "deliver-away";', orders)
+        # A sourcing errand left over from the farm leg must not pause the
+        # engine that walks and fights during the delivery.
+        self.assertIn("tbhost::prof::CancelOrderErrand(bot);", orders)
+        self.assertNotIn("Nothing on this continent can take the hand-over.", orders)
         # The farm trip must not stay while the delivery walk owns the bot.
         self.assertIn("tbhost::guild_order_farm::ClearTrip(bot);", orders)
+
+    def test_delivery_mails_from_where_the_bot_stands(self):
+        orders = read(ORDERS)
+        # No mailbox at all is not a refusal: the hand-over still goes out.
+        self.assertIn("if (mailbox && !bot->GetGameObjectIfCanInteractWith(mailbox->GetGUID(), GAMEOBJECT_TYPE_MAILBOX))", orders)
+        self.assertNotIn('if (!mailbox)\n            return fail("cannot: travel");', orders)
+        self.assertIn("tbhost::guild::SendMailNow(", orders)
 
     def test_leg_picks_same_continent_points_and_banker_rights(self):
         leg = read(DELIVER)
@@ -144,7 +156,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertLess(gate, body.index("guild_order_farm::StepTravel("))
         self.assertIn('outReason = "recovering"', body)
 
-    def test_far_delivery_flies_and_a_progressing_walk_is_rearmed(self):
+    def test_far_delivery_flies_and_the_walk_is_rearmed(self):
         leg = read(DELIVER)
         # A far point is a flight trip like the farm leg's.
         self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target);", leg)
@@ -165,10 +177,10 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("FlyableTo(bot, botTaxiNode, point)", leg)
         self.assertNotIn("FlyableTo(bot, botTaxiNode, point, team)", leg)
         self.assertIn("if (std::any_of(out.begin(), out.end(), reachable))", leg)
-        # The walk keeps its point while it keeps closing the gap; the
-        # engine's own drop is what spends it.
-        self.assertIn("float bestDistanceYd = -1.0f;", leg)
-        self.assertIn("DeliveryTripStep(samePoint, target->IsActive(), nullDestination", leg)
+        # The leg re-arms its own point when its clock ran out or the engine
+        # parked it in cooldown; only the engine's failed-move drop spends it.
+        self.assertIn("target->GetStatus() != ai::TravelStatus::TRAVEL_STATUS_COOLDOWN", leg)
+        self.assertIn("DeliveryTripStep(samePoint, targetActive, nullDestination)", leg)
         self.assertIn("dynamic_cast<ai::NullTravelDestination*>(held)", leg)
         self.assertIn("DeliveryTripAction::ReArm", leg)
 
