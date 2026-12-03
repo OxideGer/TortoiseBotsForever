@@ -1911,6 +1911,27 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
             return refuse(code.empty() ? "not-bot" : code.c_str(), message);
         }
     }
+    // The binding is made first, on a staging record: a refused bind or bag re-check then leaves the previous run's record and its orders in
+    // place (a finished run stays in status until the leader really starts the next one).
+    RunRec staging;
+    staging.leader = leader->GetGUID();
+    staging.leaderName = name;
+    staging.raid = verdict.raidRun;
+    for (Player* member : others)
+        if (!BindMember(staging, member, leader))
+        {
+            std::string const failed = member->GetName();
+            ReleaseAll(staging);
+            RestoreStartRoles(changes, "refusal");
+            return refuse("bind-failed", "the host refused to bind " + failed + " to " + name);
+        }
+    // The picks were selected before the roles and the binding; re-check them now, before the first one goes.
+    if (std::string const bagWhy = CheckStartBagPicks(bagParty, bagPicks, needs.items); !bagWhy.empty())
+    {
+        ReleaseAll(staging);
+        RestoreStartRoles(changes, "refusal");
+        return refuse("bags", bagWhy);
+    }
     // A finished earlier run of the leader gives way to the new one.
     if (Find(leader->GetGUID()))
     {
@@ -1921,6 +1942,7 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     RunRec* rec = Create(leader->GetGUID(), name, plan, nowMs, fromStep);
     if (!rec)
     {
+        ReleaseAll(staging);
         RestoreStartRoles(changes, "refusal");
         return refuse("no-plan", "the run could not be created");
     }
@@ -1928,25 +1950,9 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     rec->giveRun = needs.giveRun;
     rec->run.untilStep = untilStep;
     rec->run.untilText = untilText;
-    for (Player* member : others)
-        if (!BindMember(*rec, member, leader))
-        {
-            std::string const failed = member->GetName();
-            ReleaseAll(*rec);
-            h3::HoldRunLead(leader->GetGUID(), false);
-            Remove(leader->GetGUID());
-            RestoreStartRoles(changes, "refusal");
-            return refuse("bind-failed", "the host refused to bind " + failed + " to " + name);
-        }
-    // The picks were selected before the roles and the binding; re-check them now, before the first one goes.
-    if (std::string const bagWhy = CheckStartBagPicks(bagParty, bagPicks, needs.items); !bagWhy.empty())
-    {
-        ReleaseAll(*rec);
-        h3::HoldRunLead(leader->GetGUID(), false);
-        Remove(leader->GetGUID());
-        RestoreStartRoles(changes, "refusal");
-        return refuse("bags", bagWhy);
-    }
+    rec->bound = std::move(staging.bound);
+    rec->orderSeen = std::move(staging.orderSeen);
+    rec->raidRoles = std::move(staging.raidRoles);
     rec->roleChanges = std::move(changes);
     ClearStartBags(bagParty, bagPicks, needs.items);
     GiveNeeded(*rec, leader, needs.give);
@@ -2088,6 +2094,12 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
             return refuse(code.empty() ? "not-bot" : code.c_str(), message);
         }
     }
+    // The picks were selected before the roles; re-check them now, before the previous run gives way and before the first one goes.
+    if (std::string const bagWhy = CheckStartBagPicks(bots, bagPicks, needs.items); !bagWhy.empty())
+    {
+        RestoreStartRoles(changes, "refusal");
+        return refuse("bags", bagWhy);
+    }
     // A finished earlier run of the tank gives way to the new one.
     if (Find(tank->GetGUID()))
     {
@@ -2106,13 +2118,6 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     rec->pl.on = true;
     rec->pl.tank = name;
     PlayerLedConfigure(rec->pl);
-    // The picks were selected before the roles; re-check them now, before the first one goes.
-    if (std::string const bagWhy = CheckStartBagPicks(bots, bagPicks, needs.items); !bagWhy.empty())
-    {
-        Remove(tank->GetGUID());
-        RestoreStartRoles(changes, "refusal");
-        return refuse("bags", bagWhy);
-    }
     rec->roleChanges = std::move(changes);
     ClearStartBags(bots, bagPicks, needs.items);
     rec->giveRun = needs.giveRun;
