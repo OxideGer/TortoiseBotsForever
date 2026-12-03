@@ -62,6 +62,11 @@ def check(equip_src):
         raise AssertionError(".tb equip has no two-hander off-hand release before the retried check")
     if lam.find(NEW_CHECK, release_at) < 0 or lam.find(ITEM_CHECK, release_at) < 0:
         raise AssertionError(".tb equip does not retry both the new-item and the bag-copy check after releasing the off hand")
+    # The off hand leaves the body only when the core lets it go, and a bag copy preflights the piece the swap displaces first.
+    for gate in ("bot->IsAlive()", "bot->CanUnequipItem(offPos, false)", "bot->CanStoreItem(piece->GetBagSlot(), piece->GetSlot(), room, displaced, true)"):
+        gate_at = lam.find(gate)
+        if gate_at < 0 or gate_at > release_at:
+            raise AssertionError(".tb equip releases the off hand before the gate %s" % gate)
     # Both paths go through it: the created instance and the bag copy (the regression: the bag copy used to call CanEquipItem directly).
     outside = fn.replace(lam, "")
     for direct in (NEW_CHECK, ITEM_CHECK, DIRECT_BAG_CHECK):
@@ -116,6 +121,18 @@ class EquipTakenSlot(unittest.TestCase):
 
     def test_mutation_missing_offhand_release_fails(self):
         mutated = KIT.replace("ReleaseReplacedItem(bot, off)", "ConsumeNothing(bot, off)")
+        with self.assertRaises(AssertionError):
+            check(mutated)
+
+    def test_mutation_release_without_unequip_gate_fails(self):
+        mutated = KIT.replace("bot->CanUnequipItem(offPos, false)", "EQUIP_ERR_OK")
+        with self.assertRaises(AssertionError):
+            check(mutated)
+
+    def test_mutation_release_without_displaced_room_preflight_fails(self):
+        mutated = KIT.replace(
+            "InventoryResult const fits = bot->CanStoreItem(piece->GetBagSlot(), piece->GetSlot(), room, displaced, true);",
+            "InventoryResult const fits = EQUIP_ERR_OK;")
         with self.assertRaises(AssertionError):
             check(mutated)
 

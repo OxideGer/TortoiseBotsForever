@@ -42,10 +42,12 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
     ):
         if needle not in fn:
             raise AssertionError(".tb equip is missing the owned-copy choice: %s" % needle)
-    # The free second slot is the core's own answer for the item's pair: only a ring or a trinket asks, with swap = false.
+    # The free second slot is the core's own answer for the item's pair: only a ring or a trinket asks, with swap = false, and it probes
+    # the copy the command would wear (the bag copy when one exists) so the ownership limit counts it correctly.
     for needle in (
         "proto->GetInventoryType() == INVTYPE_FINGER || proto->GetInventoryType() == INVTYPE_TRINKET",
-        "secondSlotFree = bot->CanEquipNewItem(NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;",
+        "InventoryResult const probe = bagged ? bot->CanEquipItem(NULL_SLOT, dest, bagged, false)",
+        "secondSlotFree = probe == EQUIP_ERR_OK;",
     ):
         if needle not in fn:
             raise AssertionError(".tb equip does not ask whether the pair still has a free slot: %s" % needle)
@@ -64,6 +66,11 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
     after_choice = fn[fn.index(WEAR_BAG):]
     if "bot->SwapItem(fresh->GetPos(), swapDest)" not in after_choice:
         raise AssertionError(".tb equip must wear the chosen copy with Player::SwapItem")
+    # An off hand the two-hander retry released before the swap is still a host move: it must reach the item-push memo and the `replace` rule.
+    if "ObjectGuid const offhandBeforeGuid" not in fn or "tbhost::loot::NoteBagItem(bot, offhandBeforeGuid);" not in fn:
+        raise AssertionError("the off hand the two-hander retry releases must still reach the item-push memo")
+    if fn.index("ObjectGuid const offhandBeforeGuid") > fn.index("checkEquip(nullptr, dest)"):
+        raise AssertionError(".tb equip captures the off-hand GUID after the retry could move it")
 
     # The pure half: a bag copy is a bag stack of the entry (never equipped, banked, keyring, child equipment or traded), and a worn copy wins
     # unless the pair still has a free slot.
@@ -100,8 +107,10 @@ class EquipBagCopyWiring(unittest.TestCase):
             check(kit=KIT.replace("target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1, secondSlotFree)",
                                   "target::ChooseEquipSource(false, bagged ? 0 : -1, secondSlotFree)"))
         with self.assertRaises(AssertionError):
-            check(kit=KIT.replace("secondSlotFree = bot->CanEquipNewItem(NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;",
-                                  "secondSlotFree = false;"))
+            check(kit=KIT.replace("secondSlotFree = probe == EQUIP_ERR_OK;", "secondSlotFree = false;"))
+        with self.assertRaises(AssertionError):
+            check(kit=KIT.replace("InventoryResult const probe = bagged ? bot->CanEquipItem(NULL_SLOT, dest, bagged, false)",
+                                  "InventoryResult const probe = bagged ? bot->CanEquipNewItem(NULL_SLOT, dest, item, false)"))
         with self.assertRaises(AssertionError):
             check(pure=PURE.replace("if (alreadyWorn && !secondSlotFree)", "if (false)"))
         with self.assertRaises(AssertionError):
