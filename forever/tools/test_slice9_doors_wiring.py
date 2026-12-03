@@ -141,7 +141,7 @@ class Hooks(unittest.TestCase):
 
     def test_a_runs_end_pause_and_restart_drop_its_tasks(self):
         self.assertIn("tasks::Cancel(rec.leader)", func(RUNCPP, "void CancelRunWork("))
-        self.assertIn("tasks::Forget(rec.leader)", func(RUNCPP, "uint32 Finish("))
+        self.assertIn("tasks::Forget(rec.leader)", func(RUNCPP, "uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)\n{"))
         self.assertIn("tasks::Forget(leader->GetGUID())", func(RUNCPP, "StartOutcome StartRun("))
 
     def test_the_tasks_tick_before_the_run_tick_and_their_orders_are_baselined(self):
@@ -204,11 +204,15 @@ class Facts(unittest.TestCase):
         self.assertIn("tasks::Cancel(_c.rec->leader)", body)
 
     def test_a_not_found_object_is_gone_only_when_the_search_could_have_found_it(self):
-        body = func(FACTS, "fx::ObjectObs ObjectAt(")
+        # A row's own object (ObjectAt, 5 yd) and a gossip's door (ObjectNear) share ReadObject, where the readable
+        # rules live.
+        body = func(FACTS, "fx::ObjectObs ReadObject(")
         for token in ("IsAlive()", "IsBeingTeleported()", "plan->map", "EntryPointInReach", "IsGridLoaded"):
             self.assertIn(token, body)
         # a dead lead is a ghost on the graveyard's map: the grid search never runs on a map other than the plan's
         self.assertLess(body.index("lead->GetMapId() != plan->map"), body.index("GetGameObjectListWithEntryInGrid("))
+        self.assertIn("ReadObject(step.entry", func(FACTS, "fx::ObjectObs ObjectAt("))
+        self.assertIn("ReadObject(entry", func(FACTS, "fx::ObjectObs ObjectNear("))
 
 
 if __name__ == "__main__":

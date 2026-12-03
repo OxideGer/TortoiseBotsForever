@@ -116,9 +116,9 @@ class TestFishingWiring(unittest.TestCase):
     def test_idle_tick_is_wired_and_pauses_the_engine(self):
         mgr = read("forever/src/TbBotMgr.cpp")
         if MUTATE:
-            mgr = mgr.replace("tbhost::fishing::TickIdle(me, diff, bot.free && _fishingEnabled);", "")
+            mgr = mgr.replace("tbhost::fishing::TickIdle(me, diff, bot.free && _fishingEnabled && !orderOwnsBot);", "")
         self.assertIn('#include "host/TbHostFishing.h"', mgr)
-        self.assertIn("tbhost::fishing::TickIdle(me, diff, bot.free && _fishingEnabled);", mgr)
+        self.assertIn("tbhost::fishing::TickIdle(me, diff, bot.free && _fishingEnabled && !orderOwnsBot);", mgr)
         self.assertIn("tbhost::fishing::HasActiveIdleErrand(me)", mgr)
 
     def test_idle_errand_tick_search_and_guard(self):

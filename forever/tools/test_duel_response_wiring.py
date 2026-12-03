@@ -33,7 +33,7 @@ class EveryBotAnswers(unittest.TestCase):
         text = read(MGR)
         start = text.index("void BotMgr::Update(uint32 diff)")
         call = text.index("tbhost::errands::TickDuelResponse(me);", start)
-        guard = text.index("if (freePool && _capitalErrandsEnabled)", call)
+        guard = text.index("if (freePool && _capitalErrandsEnabled && !orderOwnsBot)", call)
         # The call is at the lambda's own level, not inside the free-bot guard's block.
         line = text[text.rfind("\n", 0, call) + 1:call]
         self.assertEqual(line, " " * 8, "TickDuelResponse is nested deeper than the per-bot body")
@@ -85,6 +85,28 @@ class LevelGateSource(unittest.TestCase):
         text = read(MGR)
         self.assertNotIn("BotAcceptDuelMinimumLevel", text)
         self.assertNotRegex(text, r"_botAcceptDuelMinLevel")
+
+
+class SetupBotsDoNotDuel(unittest.TestCase):
+    def test_the_gate_is_the_three_setup_memberships(self):
+        policy = read(POLICY)
+        self.assertIn("inline bool BotsMayDuel(", policy)
+        self.assertIn("!(groupedWithRealPlayer || commandedByRealPlayer || inRun)", policy)
+
+    def test_the_host_reads_the_group_the_master_and_the_run(self):
+        text = read(ERRANDS)
+        self.assertIn("bool GroupHasRealPlayer(", text)
+        self.assertIn("bool HasRealPlayerMaster(", text)
+        self.assertIn("TortoiseBots::run::BotInRunningRun(bot)", text)
+        # A bot challenge to a setup bot is declined; a real player's challenge still uses the health/master rules.
+        respond = text[text.index("void RespondToDuel"):text.index("void ScanForBotDuel")]
+        self.assertIn("BotsMayDuel(", respond)
+        self.assertIn("challengerIsBot", respond)
+        self.assertIn("(!challengerIsBot || botsMayDuel)", respond)
+        # A setup bot does not challenge, and is not challenged.
+        scan = text[text.index("void ScanForBotDuel"):text.index("uint32_t AhSellableItemCount")]
+        self.assertEqual(scan.count("BotMayDuel("), 2, "the scan must gate the challenger and the target")
+        self.assertIn("if (!BotMayDuel(target))", scan)
 
 
 if __name__ == "__main__":
