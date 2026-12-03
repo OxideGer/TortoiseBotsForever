@@ -1450,23 +1450,21 @@ namespace
     }
 }
 
-// The template overload is asked without its level check (the level is a tier of its own). Its class, race and faction
-// refusal is for good; a skill rank, a spell, a reputation or a holiday can still be lifted. It also skips armour and
-// weapon proficiency, which the item's skill decides: a proficiency the class never learns (a mage's mail) is for good,
-// one the class learns later (a hunter's mail at 40) is not.
+// The template overload is asked without its level check (the level is a tier of its own). The core's class, race and
+// faction refusal is for good; a skill rank, a spell, a reputation or a holiday can still be lifted, and EQUIP_ERR_NONE
+// (a recipe already learned) blocks nothing. The skill decides the armour and weapon proficiency the overload skips: a
+// proficiency the class never learns (a mage's mail) is for good, one it learns later (a hunter's mail at 40) is not.
 ai::EquipRefusalFacts ai::EquipRefusalOf(Player* bot, Item* item)
 {
-    EquipRefusalFacts facts;
     ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
     if (!bot || !proto)
-        return facts;
+        return {};
     InventoryResult const refusal = bot->CanUseItem(proto, true);
     uint32 const itemSkill = item->GetSkill();
-    bool const lacksProficiency = LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u);
-    bool const classNeverLearns = lacksProficiency && !sDB2Manager.GetSkillRaceClassInfo(itemSkill, bot->GetRace(), bot->GetClass());
-    facts.permanent = refusal == EQUIP_ERR_CANT_EQUIP_EVER || classNeverLearns;
-    facts.recoverable = !facts.permanent && (refusal != EQUIP_ERR_OK || lacksProficiency);
-    return facts;
+    uint32 const botSkillValue = itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u;
+    bool const skillNeverLearned = itemSkill != 0 && !sDB2Manager.GetSkillRaceClassInfo(itemSkill, bot->GetRace(), bot->GetClass());
+    return ClassifyEquipRefusal(refusal == EQUIP_ERR_OK, refusal == EQUIP_ERR_NONE, refusal == EQUIP_ERR_CANT_EQUIP_EVER,
+        itemSkill, botSkillValue, skillNeverLearned);
 }
 
 uint32 ai::FreePlainBagSlots(Player* bot)

@@ -53,10 +53,28 @@ static void TestItemFilter()
     CHECK(ai::IsBetweenRunsVendorItem(0, 5, false, false, false, false, false));
 }
 
+static void TestFutureUse()
+{
+    // equippable green or blue gear whose only blocker is its level stays out of the automatic vendor
+    CHECK(ai::IsKeptForFutureUse(false, false, true, 2, true));
+    CHECK(ai::IsKeptForFutureUse(false, false, true, 3, true));
+    // a recoverable refusal stays, whatever the gear
+    CHECK(ai::IsKeptForFutureUse(true, false, false, 0, false));
+    // a permanent refusal is sold, the level does not save it
+    CHECK(!ai::IsKeptForFutureUse(false, true, true, 2, true));
+    // gear the level does not hold back is not kept for a level alone
+    CHECK(!ai::IsKeptForFutureUse(false, false, true, 2, false));
+    // grey, white and epic gear, and non-gear, are not kept for a level alone
+    CHECK(!ai::IsKeptForFutureUse(false, false, true, 1, true));
+    CHECK(!ai::IsKeptForFutureUse(false, false, true, 4, true));
+    CHECK(!ai::IsKeptForFutureUse(false, false, false, 2, true));
+}
+
 int main()
 {
     TestTriggerGate();
     TestItemFilter();
+    TestFutureUse();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

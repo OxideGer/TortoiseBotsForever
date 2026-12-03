@@ -70,14 +70,18 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         # the level is its own tier (asked without the template's level check); a refusal is for good only for a
         # class, race or faction mismatch, or a proficiency the class never learns (DB2 skill table, no row for the race/class)
         self.assertIn("InventoryResult const refusal = bot->CanUseItem(proto, true);", LOOT_ROLL)
-        self.assertIn("LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u)", LOOT_ROLL)
+        self.assertIn("uint32 const botSkillValue = itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u;", LOOT_ROLL)
         self.assertIn("sDB2Manager.GetSkillRaceClassInfo(itemSkill, bot->GetRace(), bot->GetClass())", LOOT_ROLL)
-        self.assertIn("facts.permanent = refusal == EQUIP_ERR_CANT_EQUIP_EVER || classNeverLearns;", LOOT_ROLL)
-        self.assertIn("facts.recoverable = !facts.permanent && (refusal != EQUIP_ERR_OK || lacksProficiency);", LOOT_ROLL)
+        self.assertIn("refusal == EQUIP_ERR_NONE", LOOT_ROLL)          # an already-learned recipe blocks nothing
+        self.assertIn("refusal == EQUIP_ERR_CANT_EQUIP_EVER", LOOT_ROLL)
+        self.assertIn("ai::EquipRefusalFacts ai::EquipRefusalOf(Player* bot, Item* item)", LOOT_ROLL)
         self.assertIn("c.cannotUse = refusal.permanent;", LOOT_ROLL)
         self.assertIn("c.recoverableBlock = refusal.recoverable;", LOOT_ROLL)
         self.assertIn("EquipRefusalFacts EquipRefusalOf(Player* bot, Item* item);", LOOT_ROLL_H)
         self.assertIn("bool LacksItemProficiency(", LOOT_ROLL_POLICY)
+        self.assertIn("struct EquipRefusalFacts", LOOT_ROLL_POLICY)
+        self.assertIn("facts.permanent = refusalPermanent || (lacks && skillNeverLearned);", LOOT_ROLL_POLICY)
+        self.assertIn("facts.recoverable = !facts.permanent && ((!refusalOk && !refusalNone) || lacks);", LOOT_ROLL_POLICY)
         self.assertIn("bool recoverableBlock = false;", LOOT_ROLL_POLICY)
         self.assertIn("IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size())", LOOT_ROLL)
         self.assertIn("pick.gearReason != 0", LOOT_ROLL)   # a gear pick is re-checked as gear before it is destroyed
@@ -89,10 +93,12 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertNotIn("FindSellVendor(bot) != nullptr", ready)
 
     def test_vendor_keeps_pieces_the_bot_can_still_learn_to_use(self):
-        self.assertIn("bool const recoverable = bot && ai::EquipRefusalOf(bot, item).recoverable;", SELL_CPP)
-        self.assertIn("guildProtected, recoverable);", SELL_CPP)
-        self.assertIn("bool isRecoverableRefusal", VENDOR_POLICY)
-        self.assertIn("isGuildOrderProtected || isRecoverableRefusal)", VENDOR_POLICY)
+        self.assertIn("ai::IsKeptForFutureUse(refusal.recoverable, refusal.permanent, isEquipGear, proto->GetQuality(), levelGated)", SELL_CPP)
+        # a BOE green or blue whose only blocker is its level is kept out of the automatic vendor as well
+        self.assertIn("bool const levelGated = item->GetRequiredLevel() > int32(bot->GetLevel());", SELL_CPP)
+        self.assertIn("guildProtected, futureUse);", SELL_CPP)
+        self.assertIn("bool IsKeptForFutureUse(", VENDOR_POLICY)
+        self.assertIn("isGuildOrderProtected || isKeptForFutureUse)", VENDOR_POLICY)
 
     def test_run_start_names_every_destroyed_item_in_the_event_ring(self):
         self.assertIn('Note(rec, nowMs, "bag-clear"', TB_RUN)

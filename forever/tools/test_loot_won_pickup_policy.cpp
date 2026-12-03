@@ -301,6 +301,31 @@ static void recoverable_refusals_keep_the_piece_unless_it_is_level_gated()
     CHECK(ai::RunGearReliefReasonFor(duplicate) == R::None);
 }
 
+static void equip_refusal_facts_classify_the_core_answer()
+{
+    // ok: nothing to lift
+    ai::EquipRefusalFacts const ok = ai::ClassifyEquipRefusal(true, false, false, 0, 0, false);
+    CHECK(!ok.permanent && !ok.recoverable);
+    // a recipe already learned (EQUIP_ERR_NONE): blocks nothing, so the vendor may sell an extra copy
+    ai::EquipRefusalFacts const known = ai::ClassifyEquipRefusal(false, true, false, 0, 0, false);
+    CHECK(!known.permanent && !known.recoverable);
+    // an unlearned recipe blocked by a trainable skill: recoverable, so it is kept
+    ai::EquipRefusalFacts const trainable = ai::ClassifyEquipRefusal(false, false, false, 0, 0, false);
+    CHECK(!trainable.permanent && trainable.recoverable);
+    // class, race or faction: permanent
+    ai::EquipRefusalFacts const classRace = ai::ClassifyEquipRefusal(false, false, true, 0, 0, false);
+    CHECK(classRace.permanent && !classRace.recoverable);
+    // a mage's mail (SKILL_MAIL 413, no value, a class that never learns it): permanent
+    ai::EquipRefusalFacts const mageMail = ai::ClassifyEquipRefusal(true, false, false, 413, 0, true);
+    CHECK(mageMail.permanent && !mageMail.recoverable);
+    // a hunter's mail before 40: no value yet, but the class learns it: recoverable
+    ai::EquipRefusalFacts const hunterMail = ai::ClassifyEquipRefusal(true, false, false, 413, 0, false);
+    CHECK(!hunterMail.permanent && hunterMail.recoverable);
+    // a warrior's plate (SKILL_PLATE_MAIL 293) with the skill: usable
+    ai::EquipRefusalFacts const plate = ai::ClassifyEquipRefusal(true, false, false, 293, 300, false);
+    CHECK(!plate.permanent && !plate.recoverable);
+}
+
 static void run_gear_relief_protections()
 {
     using R = ai::RunGearReliefReason;
@@ -441,6 +466,7 @@ int main()
     run_gear_relief_order_is_unusable_then_level_then_duplicates_cheapest_first();
     proficiency_is_lacking_only_when_the_item_needs_a_skill_the_bot_lacks();
     recoverable_refusals_keep_the_piece_unless_it_is_level_gated();
+    equip_refusal_facts_classify_the_core_answer();
     run_gear_relief_protections();
     pickup_checks_guard_inventory_and_two_pending_wins();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

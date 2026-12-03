@@ -310,6 +310,26 @@ namespace ai
         return itemSkill != 0 && botSkillValue == 0;
     }
 
+    // What the core answered for CanUseItem (asked without the level check), reduced to the two facts the run-start
+    // cleanup and the automatic vendor use. permanent: a class, race or faction mismatch, or a proficiency the class
+    // never learns. recoverable: a refusal the bot can still lift (a proficiency its class learns later, a skill rank,
+    // a spell, a reputation, a holiday). EQUIP_ERR_NONE is a recipe whose learn effects are all known: it blocks nothing.
+    struct EquipRefusalFacts
+    {
+        bool permanent = false;
+        bool recoverable = false;
+    };
+
+    inline EquipRefusalFacts ClassifyEquipRefusal(bool refusalOk, bool refusalNone, bool refusalPermanent,
+        std::uint32_t itemSkill, std::uint32_t botSkillValue, bool skillNeverLearned)
+    {
+        bool const lacks = LacksItemProficiency(itemSkill, botSkillValue);
+        EquipRefusalFacts facts;
+        facts.permanent = refusalPermanent || (lacks && skillNeverLearned);
+        facts.recoverable = !facts.permanent && ((!refusalOk && !refusalNone) || lacks);
+        return facts;
+    }
+
     inline RunGearReliefReason RunGearReliefReasonFor(WonLootReliefCandidate const& c)
     {
         // A permanent refusal first, even when the piece is also level-gated; a level gate is the second tier.

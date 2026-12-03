@@ -290,10 +290,17 @@ std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
         bool const inTrade = trade && trade->HasItem(item->GetGUID());
         bool const runGiven = TortoiseBots::RunGivenItems::Has(item->GetGUID().GetCounter());
         bool const guildProtected = guildId != 0 && GuildOrderConsumesItem(bot, item->GetEntry());
-        // A piece the bot can still learn to use stays, as the run-start cleanup keeps it.
-        bool const recoverable = bot && ai::EquipRefusalOf(bot, item).recoverable;
+        // A piece the bot can still use later stays (see IsKeptForFutureUse in the vendor policy).
+        bool futureUse = false;
+        if (bot)
+        {
+            ai::EquipRefusalFacts const refusal = ai::EquipRefusalOf(bot, item);
+            bool const isEquipGear = proto->GetClass() == ITEM_CLASS_ARMOR || proto->GetClass() == ITEM_CLASS_WEAPON;
+            bool const levelGated = item->GetRequiredLevel() > int32(bot->GetLevel());
+            futureUse = ai::IsKeptForFutureUse(refusal.recoverable, refusal.permanent, isEquipGear, proto->GetQuality(), levelGated);
+        }
         return !IsBetweenRunsVendorItem(proto->GetQuality(), proto->GetSellPrice(),
-            item->IsSoulBound(), inTrade, runGiven, guildProtected, recoverable);
+            item->IsSoulBound(), inTrade, runGiven, guildProtected, futureUse);
     });
 
     return stock;

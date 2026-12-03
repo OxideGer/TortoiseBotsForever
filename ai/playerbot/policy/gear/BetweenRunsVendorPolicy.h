@@ -20,15 +20,24 @@ namespace ai
         return hasVendorInReach;
     }
 
+    // A piece the bot can still use later stays out of the automatic vendor: a recoverable equip refusal, or
+    // equippable green (2) or blue (3) gear whose only blocker is its level. The run-start cleanup relieves that
+    // level-gated gear only as its second tier, when the junk cannot reach the floor; a permanent refusal is sold.
+    inline bool IsKeptForFutureUse(bool recoverableRefusal, bool permanentRefusal, bool isEquipGear,
+        std::uint32_t quality, bool levelGated)
+    {
+        bool const greenOrBlue = quality == 2 || quality == 3;
+        return recoverableRefusal || (isEquipGear && greenOrBlue && levelGated && !permanentRefusal);
+    }
+
     // Between-runs auto-vendor sells grey junk and non-soulbound unneeded items
     // up to Rare quality, never soulbound non-grey items, open-trade stacks,
-    // run-given items, guild-order stock, or a piece the bot can still learn to
-    // use (a recoverable equip refusal: the run-start cleanup keeps it too).
+    // run-given items, guild-order stock, or a piece kept for future use.
     inline bool IsBetweenRunsVendorItem(std::uint32_t quality, std::uint32_t sellPrice,
         bool isSoulbound, bool inTrade, bool isRunGiven, bool isGuildOrderProtected,
-        bool isRecoverableRefusal)
+        bool isKeptForFutureUse)
     {
-        if (sellPrice == 0 || inTrade || isRunGiven || isGuildOrderProtected || isRecoverableRefusal)
+        if (sellPrice == 0 || inTrade || isRunGiven || isGuildOrderProtected || isKeptForFutureUse)
             return false;
         if (quality > kBetweenRunsVendorMaxQuality)
             return false;
