@@ -779,7 +779,7 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('sunken_temple', 0, 756, 'move', 0, -349.600, 99.400, -172.860, 0, 0, 0, 0, 0, '', 'boss approach'),
 ('sunken_temple', 0, 757, 'move', 0, -400, 98.200, -172.930, 0, 0, 0, 0, 0, '', 'boss approach'),
 ('sunken_temple', 0, 758, 'move', 0, -435, 97.400, -181.490, 0, 0, 0, 0, 0, '', 'boss approach'),
-('sunken_temple', 0, 759, 'hold', 0, -460, 96.800, -189.580, 30, 0, 0, 0, 300, '8580', 'boss hold: fought on the spot until every unit of it is dead (8580 counts while still friendly)'),
+('sunken_temple', 0, 759, 'boss', 8580, -460, 96.800, -189.580, 30, 0, 0, 262144, 300, '', 'Atalalarion death proof; missing summon must pause'),
 ('sunken_temple', 1, 0, 'move', 0, -460, 96.800, -189.580, 0, 0, 0, 0, 0, '', 'via'),
 ('sunken_temple', 1, 1, 'move', 0, -435, 97.400, -181.490, 0, 0, 0, 0, 0, '', 'via'),
 ('sunken_temple', 1, 2, 'move', 0, -400, 98.200, -172.930, 0, 0, 0, 0, 0, '', 'via'),
@@ -4696,6 +4696,7 @@ INSERT INTO `ai_dungeon_boss` (`map`, `entry`, `name`) VALUES
 (109, 5720, ''),
 (109, 5721, ''),
 (109, 5719, ''),
-(109, 5709, '')
+(109, 5709, ''),
+(109, 8580, 'Atal''alarion')
 ON DUPLICATE KEY UPDATE `name` = IF(VALUES(`name`) <> '', VALUES(`name`), `name`);
 COMMIT;

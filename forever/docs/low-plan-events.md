@@ -13,7 +13,7 @@ python3 -W ignore::ResourceWarning forever/tools/test_low_plan_events.py
 ```
 
 The warning filter suppresses unclosed-read ResourceWarnings in the existing generic
-Python checks; it does not suppress test failures. Nine tests cover byte reproducibility,
+Python checks; it does not suppress test failures. Eleven tests cover byte reproducibility,
 all shipped plans' Python row/spawn checks, the original Turtle exports, original boss
 and companion preservation, new row constraints, and the four event dependency graphs.
 They do not execute the C++ loader, policy or host. The regular generic test runner still
@@ -21,7 +21,9 @@ builds its C++ probes; do not use it while builds are prohibited.
 
 ## Changes
 
-- **Sunken Temple (95):** Atal'alarion, both six-protector circuits, barrier 149431,
+- **Sunken Temple (95):** Atal'alarion uses a mandatory boss step instead of the
+  inherited units hold, which stalls on preexisting corpses. Missing/despawned death
+  evidence still pauses; no empty-scan success. Then both protector circuits, barrier 149431,
   Jammal'an/Ogom, then Weaver/Dreamscythe/Morphaz/Eranikus. The six protector pulls
   have NoDefer; the actual barrier must open, rather than trusting GetData(5), which
   updates on individual protector deaths. Reuse an exact shared route anchor and

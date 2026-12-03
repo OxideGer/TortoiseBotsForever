@@ -78,6 +78,14 @@ def boss(entry, point, name):
 def st(table):
     old = legs(table)
     a, j, w, d, m, e = [x[1] for x in old]
+    # A units hold cannot finish from a corpse present before the hold starts.
+    # This is one summoned boss, not a wave: use explicit boss/death evidence.
+    # NoSkip preserves a pause if neither the summon nor its corpse is known.
+    assert a[-1]['kind'] == 'hold' and a[-1]['entries'] == '8580'
+    a[-1].update(kind='boss', entry=8580, entries='', flags=NO_SKIP,
+                 comment='Atalalarion death proof; missing summon must pause')
+    if not any(b['entry'] == 8580 for b in table['ai_dungeon_boss'][1]):
+        table['ai_dungeon_boss'][1].append(dict(map=109, entry=8580, name="Atal'alarion"))
     assert xyz(j[4]) == xyz(w[73])
     # The six balcony protectors occur in these two routes. The dragons at
     # their ends are locked by Jammal'an and must not join the early circuit.

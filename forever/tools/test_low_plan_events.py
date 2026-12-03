@@ -105,6 +105,36 @@ class LowEvents(unittest.TestCase):
         old = steps(low.source('sunken_temple'))
         self.assertLess(index(old, 'boss', 5710), next(i for i, s in enumerate(old) if '5716' in s['entries']))
 
+    def test_no_baseline_only_units_hold_for_resumed_boss(self):
+        # Source regression: the inherited Atal'alarion hold used preexisting
+        # corpses as its baseline and could not complete on an already-dead boss.
+        old = steps(low.source('sunken_temple'))
+        self.assertTrue(any(s['kind'] == 'hold' and s['flags'] == 0 and
+                            s['entries'] == '8580' for s in old))
+        ss = steps(self.plans['sunken_temple'])
+        atal = ss[index(ss, 'boss', 8580)]
+        self.assertTrue(atal['flags'] & low.NO_SKIP)
+        self.assertEqual(atal['entries'], '')
+        self.assertTrue(any(b['entry'] == 8580 for b in self.plans['sunken_temple']['ai_dungeon_boss'][1]))
+        for table in self.plans.values():
+            for s in steps(table):
+                if s['kind'] == 'hold':
+                    self.assertTrue(s['flags'] & (8 | 16), 'unqualified units hold')
+
+    def test_object_proofs_use_host_identity_radius(self):
+        import math
+        import re
+        repo = low.ROOT.parent
+        host = (repo / 'forever/src/host/run/TbRunTasksPure.h').read_text()
+        radius = float(re.search(r'kEntrySearchYd = ([0-9.]+)f', host)[1])
+        for name, table in self.plans.items():
+            objects = low.rows.read_objects(table['ai_dungeon_plan'][1][0]['map'])
+            for s in steps(table):
+                if s['kind'] in ('wait_object', 'open') or (s['kind'] == 'hold' and s['flags'] & 16):
+                    distance = min((math.dist(low.xyz(s), p) for p in objects.get(s['entry'], [])),
+                                   default=float('inf'))
+                    self.assertLessEqual(distance, radius, (name, s['leg'], s['seq']))
+
     def test_brd_all_three_gates_precede_crossings(self):
         ss = steps(self.plans['blackrock_depths'])
         self.assertLess(index(ss, 'boss', 9499), index(ss, 'wait_object', 170571))
