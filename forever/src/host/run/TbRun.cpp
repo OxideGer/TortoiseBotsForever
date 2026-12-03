@@ -2086,7 +2086,7 @@ StopOutcome StopRun(RunRec& rec, uint32 nowMs, std::string const& reason)
     }
     std::string const note = DungeonRun::RunStopNote(reason);
     // #805: the run ends at once, in a fight too (state stopped, no new order, the status says stopped). A stop never interrupts a fight: only the party
-    // release (stay, hold, roles, bindings) waits for it (TickReleases), at most kReleasePendingMaxMs, and the reply says pending=yes meanwhile.
+    // release (stay, hold, roles, bindings) waits for it (Update), at most kReleasePendingMaxMs, and the reply says pending=yes meanwhile.
     stoppolicy::StopPlan const plan = stoppolicy::PlanStop(PartyInCombat(rec));
     DungeonRun::EndRunEarly(rec.run, note);
     uint32 const stayed = Finish(rec, nowMs, true, note, plan.releaseDeferred);
