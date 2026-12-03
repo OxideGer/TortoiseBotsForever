@@ -39861,6 +39861,29 @@ static void TestPullManaGateRestDoesNotHitTheStepCeiling()
     CHECK(r.note.find("took more than") == std::string::npos);
 }
 
+// A pull line set above the ordinary rest lines (90 against a healer at 85) does not end the hold's rest: it rests to
+// its own line and resends `rest` at the usual cadence, not every tick.
+static void TestPullManaGateRestHoldsAboveTheRestLines()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = ManaParty(85);
+    f.pullHealerMana = 90; // above the rest's end healer line (80): the party is fully rested, the healer is not
+    CHECK(Tick(r, f) == "rest");
+    CHECK(r.restForPullMana);
+    std::uint32_t restOrders = 0;
+    for (std::uint32_t ms = 0; ms < 45 * kTickMs; ms += kTickMs)
+    {
+        std::string const order = Tick(r, f);
+        if (order == "rest")
+            ++restOrders;
+        CHECK(r.restForPullMana); // the rest lines alone never end the hold's rest
+    }
+    CHECK(restOrders == 2); // kRestRepeatMs apart (20 s and 40 s), not one every tick
+}
+
 static void TestPullHealerSightWalk()
 {
     DungeonPlan plan;
@@ -39988,6 +40011,7 @@ int main()
     TestPullManaGateUsesTheAfterDeathLine();
     TestPullManaGateSpendsAndPauses();
     TestPullManaGateRestDoesNotHitTheStepCeiling();
+    TestPullManaGateRestHoldsAboveTheRestLines();
     TestPullHealerSightWalk();
     TestPullManaGateAndResumes();
     TestPullManaGatePassesARestedParty();

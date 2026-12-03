@@ -24275,7 +24275,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // Its own clock ending the wait leaves the rest too, so the gate (not the rest phase) decides the pull or pause.
         bool const pullManaDone = r.restForPullMana && f.minHealerManaPct >= PullHealerManaLine(r, f);
         bool const pullManaWaitDone = r.restForPullMana && r.pullManaHoldMs >= f.pullHealerWaitMs;
-        if (Rested(f, lines) || lightDone || pullManaDone || pullManaWaitDone || r.phaseMs >= kRestCapMs ||
+        // The hold's rest ends on its own line (or its clock), never on the ordinary rest lines: a pull line set above
+        // them would end and restart the rest every tick, sending `rest` at every tick instead of the resend cadence.
+        bool const rested = Rested(f, lines) && !r.restForPullMana;
+        if (rested || lightDone || pullManaDone || pullManaWaitDone || r.phaseMs >= kRestCapMs ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
             r.restForEating = false;
