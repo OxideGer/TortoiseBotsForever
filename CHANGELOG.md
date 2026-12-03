@@ -2,6 +2,10 @@
 
 All notable changes to TortoiseBotsForever are documented here.
 
+## Unreleased
+
+- Run leader: a walking-back member that meets a fight of its own gets the tank sent at the enemy instead of pausing the run; a pause waits until the fight ceiling has passed with the enemy losing no health, and names the enemy and whether the member is losing ([#784](https://github.com/TortoiseBots/TortoiseBotsForever/issues/784))
+
 ## v0.2.0-beta (2026-12-02)
 
 - Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)

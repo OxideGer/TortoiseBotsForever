@@ -50,6 +50,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunRetreatAt2Dead`](#aiplayerbotdungeonrunretreatat2dead) | `0` | `1`: with two dead in a losing fight the living pull back once. |
 | [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) | `1` | A member revived away from the party walks the plan's cleared points back instead of following the lead through unpulled packs. |
 | [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `30` | A walking-back member with no progress for this long stops, and the run pauses naming it. |
+| [`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec) | `120` | A walking-back member in a fight of its own gets the tank instead of a pause; the run waits this long with the enemy losing no health. |
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `60` | A revived member starts the walk back only this far from the lead bot (or at the entrance). |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorKeepsAway`](#aiplayerbotdungeonrunthreatsuccessorkeepsaway) | `0` | A cursed tank still counts as on the boss for the threat line. |
@@ -413,8 +414,19 @@ How long a route-returning member may make no progress before it stops and the r
 **Default:** `30` · **Values:** `5`-`600` seconds · **Restart:** needed
 
 Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member that made no progress to its next
-point for this long, or met a fight the party is not in, is stopped where it stands with `stay` and the run pauses naming it; `.tb run resume` goes on. The
-time the walk is held back while the party fights does not count.
+point for this long is stopped where it stands with `stay` and the run pauses naming it; `.tb run resume` goes on. A fight of its own is no stall: the
+walk is held while it fights and the time does not count ([`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec)).
+The time the walk is held back while the party fights does not count either.
+
+### `AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`
+How long a route-returning member may fight on its own before the run pauses.
+**Default:** `120` · **Values:** `10`-`900` seconds · **Restart:** needed
+
+Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member walking the route back that meets
+live trash and fights it alone (the lead bot not in combat) is no reason to stop the run: the walk is held, the tank is sent at the enemy the member
+fights (an `attack` order; the lead bot itself when it is the tank), and the route goes on when that fight ends. The run pauses only when the fight has
+lasted this long and the enemy lost no health in it, that is the member is not winning it; the pause names the enemy and says whether the member is
+losing. A drop in the enemy's health starts the ceiling over, so a fight the member is winning is never paused.
 
 ### `AiPlayerbot.DungeonRunRouteReturnFarYd`
 How far from the lead bot a revived member must be, or at the instance entrance, for the walk back to start.

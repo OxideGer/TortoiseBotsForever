@@ -265,6 +265,8 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunRouteReturnStallSec = static_cast<uint32>(std::min(600, std::max(5,
         config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnStallSec", 30))));
     dungeonRunRouteReturnFarYd = std::min(500.0f, std::max(25.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunRouteReturnFarYd", 60.0f)));
+    dungeonRunRouteReturnFightCeilingSec = static_cast<uint32>(std::min(900, std::max(10,
+        config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnFightCeilingSec", 120))));
     dungeonRunLootFfa = config.GetBoolDefault("AiPlayerbot.DungeonRunLootFfa", false);
     dungeonRunPlayerLed = config.GetBoolDefault("AiPlayerbot.DungeonRunPlayerLed", true);
     dungeonRunPlayerLedPullYd = std::min(100.0f, std::max(5.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunPlayerLedPullYd", 40.0f)));

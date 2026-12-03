@@ -1271,6 +1271,9 @@ public:
     uint32 dungeonRunRouteReturnStallSec;
     // ... and starts only for a member this far from the lead bot (or at the instance entrance): a resurrection near the party just follows.
     float dungeonRunRouteReturnFarYd;
+    // A route-returning member that is in a fight of its own (the party not in it) is helped by the tank instead of pausing the run;
+    // a pause waits until the member has been in that fight this long and its enemy lost no health.
+    uint32 dungeonRunRouteReturnFightCeilingSec;
     // A run leader loot step whose item is another member's under the group's loot rules sets free-for-all for the
     // carrier's loot and puts the method back (DungeonRunPolicy.h LootFfaStep; default off).
     bool dungeonRunLootFfa;
