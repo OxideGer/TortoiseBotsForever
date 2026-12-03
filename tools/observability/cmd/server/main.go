@@ -1234,15 +1234,7 @@ func main() {
 			Desc:     q.Get("dir") != "asc",
 			Page:     qUint(q.Get("page")),
 		}
-		var (
-			page *armory.AuctionPage
-			err  error
-		)
-		if *core == "forever" {
-			page, err = armoryService.ListAuctionsForever(filter, itemCatalog)
-		} else {
-			page, err = armoryService.ListAuctions(filter)
-		}
+		page, err := armoryService.ListAuctionsForever(filter, itemCatalog)
 		if err != nil {
 			log.Printf("[Auctions] list failed: %v", err)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
