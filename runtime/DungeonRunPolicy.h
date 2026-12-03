@@ -12822,7 +12822,8 @@ inline float SkipLandingZ(const Facts& f, float x, float y, float z)
 // The approach skip teleports the lead bot alone, so every other member must already stand with the landing: within kGatherYd
 // of it and within kStragglerDzYd of its height (the bounds that make a member left behind for StrandedTeleportTick's summon).
 // A member beyond them, or on another map, would be left behind, and the summon that fetches it is refused on this host
-// (TbRunOrders: summon is unsupported), so the run would split and pause. Every named member counts, living or not.
+// (TbRunOrders: summon is unsupported), so the run would split and pause. f.members lists the living only: a dead or absent
+// member has no position here, so Facts::dead blocks the skip instead (MoveSkipAllowed).
 inline bool SkipPartyWithLanding(const Facts& f, float x, float y, float z)
 {
     for (const MemberFact& m : f.members)
@@ -12844,7 +12845,7 @@ inline bool MoveSkipAllowed(const Run& r, const Facts& f, const PlanStep& s)
 {
     float const ox = OrderedCoord(s.x), oy = OrderedCoord(s.y), oz = OrderedCoord(s.z);
     return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
-        f.unreadMemberSlots == 0 && SkipLandingDry(f, ox, oy, oz) &&
+        f.unreadMemberSlots == 0 && f.dead == 0 && SkipLandingDry(f, ox, oy, oz) &&
         SkipPartyWithLanding(f, ox, oy, SkipLandingZ(f, ox, oy, oz));
 }
 
@@ -14684,8 +14685,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // An approach skip whose landing is not dry at the coordinates its order carries (SkipLandingDry), or whose party is not with
     // that landing (SkipPartyWithLanding), is not taken: the step pauses here, before any read of the point.
     float const ordX = OrderedCoord(p.x), ordY = OrderedCoord(p.y), ordZ = OrderedCoord(p.z);
-    if (r.strandApproach &&
-        (!SkipLandingDry(f, ordX, ordY, ordZ) || !SkipPartyWithLanding(f, ordX, ordY, SkipLandingZ(f, ordX, ordY, ordZ))))
+    if (r.strandApproach && (f.dead != 0 || !SkipLandingDry(f, ordX, ordY, ordZ) ||
+                                !SkipPartyWithLanding(f, ordX, ordY, SkipLandingZ(f, ordX, ordY, ordZ))))
     {
         r.strandDue = false;
         r.strandApproach = false;

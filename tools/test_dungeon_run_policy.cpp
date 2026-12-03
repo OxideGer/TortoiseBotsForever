@@ -2684,6 +2684,62 @@ static void TestApproachSkipNeedsThePartyWithTheLanding()
     CHECK(behindRun.note.find("the teleport to the point of step 1 is not taken") == 0);
 }
 
+// A dead or absent party member has no position in the facts (f.members lists the living): it blocks the approach skip, whether
+// it is dead when the skip is armed or dies before the send.
+static void TestApproachSkipBlocksADeadMember()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    auto nearAnn = []()
+    {
+        MemberFact m;
+        m.name = "Ann";
+        m.x = 990.0f;
+        m.y = 0.0f;
+        m.z = 0.5f;
+        m.yd = 5.0f;
+        return std::vector<MemberFact>{m};
+    };
+    // Dead when armed: the cap keeps its pause, no skip is armed.
+    Run deadRun = Start(&plan);
+    deadRun.restDue = false;
+    Facts df = Party(0);
+    df.seen = false;
+    df.approachKnown = true;
+    df.pointLiquid = [](float, float, float) { return false; };
+    df.pointFloorZ = [](float, float, float z) { return z; };
+    df.members = nearAnn();
+    df.dead = 1;
+    dragBack(deadRun, df);
+    CHECK(!deadRun.strandDue && !deadRun.strandApproach && deadRun.approachSkips == 0); // the regroup for the dead comes first
+    // Armed with everyone alive, then a member dies before the send: the step pauses, nothing is sent.
+    Run diedRun = Start(&plan);
+    diedRun.restDue = false;
+    Facts af = Party(0);
+    af.seen = false;
+    af.approachKnown = true;
+    af.pointLiquid = [](float, float, float) { return false; };
+    af.pointFloorZ = [](float, float, float z) { return z; };
+    af.members = nearAnn();
+    dragBack(diedRun, af);
+    CHECK(diedRun.strandDue && diedRun.strandApproach);
+    af.dead = 1;
+    std::string none;
+    StrandedTeleportTick(diedRun, af, 0, none);
+    CHECK(none.empty() && diedRun.state == State::Paused && !diedRun.strandOn);
+}
+
 // A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
 // glue's rescue read: a living, not evading hostile within its aggro reach of the point). The same read clear sends it.
 static void TestApproachSkipHeldByLiveHostilesPauses()
@@ -40724,6 +40780,7 @@ int main()
     TestApproachSkipHostileReachIsJudgedAtTheLanding();
     TestApproachSkipLateFailureAfterSettleIsIgnored();
     TestApproachSkipNeedsThePartyWithTheLanding();
+    TestApproachSkipBlocksADeadMember();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();
