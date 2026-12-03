@@ -207,6 +207,7 @@ namespace
     {
         ai::WonLootReliefCandidate c = Junk(itemId, quality, sellValue, usage);
         c.isEquippable = true;
+        c.onTestOrPoolAccount = true;
         c.requiresHigherLevel = reason == ai::RunGearReliefReason::TooHighLevel;
         c.cannotUse = reason == ai::RunGearReliefReason::Unusable;
         c.duplicateOfWorn = reason == ai::RunGearReliefReason::DuplicateOfWorn;
@@ -279,7 +280,8 @@ static void run_gear_relief_protections()
     CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isGuildOrderStock = true; })));
     CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.hasForceUsage = true; })));
     CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isEquippable = false; })));
-    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.ownerIsRealPlayer = true; })));   // a real player's bot
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.onTestOrPoolAccount = false; })));   // a real player's own alt: gear stays
+    CHECK(GearOk(base));                                                                          // a test/pool-account bot: allowed (the master is not read)
     CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.itemId = 0; })));
 
     // usage: only the vendor-like values (plus BAD_EQUIP) may go
@@ -295,6 +297,9 @@ static void run_gear_relief_protections()
     CHECK(PickGear(list, { 30 }) == 1);
     CHECK(PickGear(list, { 30, 31 }) == -1);
     CHECK(PickGear(list, {}, true) == -1);
+
+    // the junk tier does not read the account: a grey on any non-autonomous bot still goes
+    CHECK(ai::IsRunBagReliefEligible(Junk(40, 0, 5), false, nullptr, 0));
 
     CHECK(std::string(ai::RunGearReliefReasonText(R::TooHighLevel)).find("level") != std::string::npos);
     CHECK(std::string(ai::RunGearReliefReasonText(R::Unusable)).find("cannot use") != std::string::npos);

@@ -59,7 +59,8 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         sel = LOOT_ROLL[LOOT_ROLL.index("ai::SelectRunBagRoom("):LOOT_ROLL.index("ai::DestroyRunBagPicks(")]
         self.assertLess(sel.index("SelectWonLootReliefIndex"), sel.index("SelectRunGearReliefIndex"))
         self.assertIn("if (picks.size() < slotsNeeded)", sel)
-        self.assertIn("c.ownerIsRealPlayer = ai->HasRealPlayerMaster();", LOOT_ROLL)
+        self.assertIn("c.onTestOrPoolAccount = BotOnTestOrPoolAccount(bot);", LOOT_ROLL)
+        self.assertIn("CreateAccountAllowed(accountName, sConfigMgr->GetStringDefault(\"TortoiseBots.Create.TestAccounts\"", LOOT_ROLL)
         self.assertIn("c.isEquipped = item->IsEquipped();", LOOT_ROLL)
         self.assertIn("bot->CanUseItem(proto) != EQUIP_ERR_OK", LOOT_ROLL)
         self.assertIn("IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size())", LOOT_ROLL)

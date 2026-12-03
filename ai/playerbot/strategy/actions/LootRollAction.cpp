@@ -7,6 +7,9 @@
 #include "../../policy/loot/LootHistoryPolicy.h"
 #include "../../policy/loot/LootRollPolicy.h"
 #include "../../policy/loot/LootSpecPriorityPolicy.h"
+#include "../../policy/world/PoolRegistryPolicy.h"
+#include "AccountMgr.h"
+#include "Config.h"
 #include "../../policy/quest/QuestLogPolicy.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/RandomItemMgr.h"
@@ -1343,6 +1346,18 @@ namespace
         return candidates;
     }
 
+    // The bot's own account is one `.tb create` and `.tb gearup` may use: a pool account (TBPOOL<nnnn>) or one named in
+    // TortoiseBots.Create.TestAccounts. The master does not matter (a run's commander is a connected client); a real
+    // player's own alt sits on the player's account and keeps its gear.
+    bool BotOnTestOrPoolAccount(Player* bot)
+    {
+        WorldSession* session = bot ? bot->GetSession() : nullptr;
+        std::string accountName;
+        if (!session || !AccountMgr::GetName(session->GetAccountId(), accountName))
+            return false;
+        return TortoiseBots::world::CreateAccountAllowed(accountName, sConfigMgr->GetStringDefault("TortoiseBots.Create.TestAccounts", ""));
+    }
+
     // How many copies of `itemId` the bot may wear at once: two rings, two trinkets, two one-handers when it dual wields.
     uint32 WearableCopies(Player* bot, ItemTemplate const* proto)
     {
@@ -1369,7 +1384,7 @@ namespace
         // A bind-on-pickup or quest-bound item is soulbound for this purpose even if the flag has not been set yet.
         c.isSoulbound = c.isSoulbound || proto->GetBonding() == BIND_ON_ACQUIRE || proto->GetBonding() == BIND_QUEST;
         c.isEquipped = item->IsEquipped();
-        c.ownerIsRealPlayer = ai->HasRealPlayerMaster();
+        c.onTestOrPoolAccount = BotOnTestOrPoolAccount(bot);
         c.requiresHigherLevel = tbhost::GetItemRequiredLevel(proto) > bot->GetLevel();
         c.cannotUse = !c.requiresHigherLevel && bot->CanUseItem(proto) != EQUIP_ERR_OK;
         uint32 worn = 0;

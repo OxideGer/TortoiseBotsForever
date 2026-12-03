@@ -200,7 +200,7 @@ namespace ai
         bool requiresHigherLevel = false;// RequiredLevel above the bot's level
         bool cannotUse = false;          // the core refuses the bot the item (wrong armour type, weapon class, class or race)
         bool duplicateOfWorn = false;    // the bot wears every copy it can wear of this item id already
-        bool ownerIsRealPlayer = false;  // the bot's master is a connected human: its gear is never a run's spare
+        bool onTestOrPoolAccount = false;// the bot's OWN account is a pool (TBPOOL) or TortoiseBots.Create.TestAccounts account; a real player's alt is not
     };
 
     inline bool IsWonLootReliefEligible(WonLootReliefCandidate const& c, bool isAutonomousAlt)
@@ -343,7 +343,7 @@ namespace ai
     inline bool IsRunGearReliefEligible(WonLootReliefCandidate const& c,
         bool isAutonomousAlt, std::uint32_t const* protectedIds, std::size_t protectedCount)
     {
-        if (isAutonomousAlt || c.ownerIsRealPlayer || c.itemId == 0)
+        if (isAutonomousAlt || !c.onTestOrPoolAccount || c.itemId == 0)
             return false;
         if (c.quality != 2 && c.quality != 3)             // green or blue only
             return false;
