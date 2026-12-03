@@ -1,6 +1,9 @@
 #pragma once
 #include "playerbot/strategy/Trigger.h"
 #include "../../runtime/PlayerbotAIStorage.h" // Headless storage shim
+#include "playerbot/strategy/actions/CombatStuckGiveUp.h"
+#include "playerbot/policy/combat/CombatStuckPolicy.h"
+#include "Unit.h"
 #include "MMapManager.h"
 
 namespace ai
@@ -201,6 +204,42 @@ namespace ai
                 return false;
 
             WorldPosition botPos(bot);
+
+            // No-damage stand-off: a fight the bot cannot hurt from where it stands (a refused cast behind a reach that
+            // cannot close the last body radius, a locked school, an immune target). The give-up used to run only from
+            // the unstuck action, which loses every tick to whatever wedged action owns the engine - a reach prerequisite
+            // is pushed above its own cast, so it is always chosen first and the cast behind it never runs. The bot then
+            // stood until it died (2026-12-03: 39 minutes on "reach spell", three attackers at 100 %, full mana, no
+            // give-up row). Triggers are polled whether or not their action wins, so the decision is safe here. The clock
+            // is independent of the engine's combat-start stamp, which Reset() clears mid-fight. PvE only: a duel or a
+            // player fight is not a wedge.
+            Unit* const standoff = bot->duel ? nullptr : AI_VALUE(Unit*, "current target");
+            if (standoff && standoff->IsCreature())
+            {
+                std::string const targetKey = standoff->GetGUID().ToString();
+                time_t const now = time(0);
+                bool const tracked = !targetKey.empty() &&
+                    AI_VALUE2(std::string, "manual string", "combat no damage target") == targetKey;
+                if (!tracked || standoff->GetHealth() < standoff->GetMaxHealth())
+                {
+                    SET_AI_VALUE2(std::string, "manual string", "combat no damage target", targetKey);
+                    SET_AI_VALUE2(time_t, "manual time", "combat no damage since", now);
+                }
+                else
+                {
+                    time_t const since = AI_VALUE2(time_t, "manual time", "combat no damage since");
+                    uint32 const msUnhurt = since && now > since ? uint32(now - since) * 1000u : 0;
+                    if (CombatStuckNoDamageElapsed(!sServerFacade.UnitIsDead(standoff), standoff == bot,
+                            sServerFacade.IsInCombat(bot), true, msUnhurt) &&
+                        GiveUpCombatStuckTarget(ai, bot, "|nodmg=" + std::to_string(msUnhurt / 1000u)))
+                    {
+                        SET_AI_VALUE2(time_t, "manual time", "combat no damage since", 0);
+                        ai->TellDebug(ai->GetMaster(), "Stuck: no damage to the target for " +
+                            std::to_string(msUnhurt / 1000u) + " s, giving up", "debug stuck");
+                        return false;
+                    }
+                }
+            }
 
             // Time in this fight, from the combat start stamp (set on combat start,
             // cleared on combat end). The old "time since last change" of the

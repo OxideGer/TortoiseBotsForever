@@ -2,6 +2,7 @@
 
 #include "playerbot/playerbot.h"
 #include "UnstuckAction.h"
+#include "CombatStuckGiveUp.h"
 #include "playerbot/policy/travel/LongStuckRescuePolicy.h"
 #include "playerbot/policy/travel/GraveyardTeleportPolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
@@ -174,7 +175,9 @@ static bool LongStuckRescue(PlayerbotAI* ai, Event& event, Player* bot, Player* 
 // values, and a "current target" that survives the reset keeps the bot in
 // combat with a creature it just gave up on. Corpses and the bot itself are
 // never blacklisted; a corpse stays targeted for looting.
-static void GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot)
+// Declared in CombatStuckGiveUp.h: the combat-stuck trigger calls it too, so a
+// stand-off is ended even when a wedged reach owns every tick of the engine.
+bool ai::GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot, std::string const& extra)
 {
     AiObjectContext* context = ai->GetAiObjectContext();
 
@@ -190,7 +193,7 @@ static void GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot)
     if (!ShouldGiveUpCombatStuckTarget(target != nullptr,
         target && !sServerFacade.UnitIsDead(target), target == bot,
         target && target->GetVictim() == bot, targetUnhurt))
-        return;
+        return false;
 
     uint32 const nowMs = WorldTimer::getMSTime();
     uint32 const expiresAt = CombatStuckBlacklistExpiry(nowMs);
@@ -212,9 +215,10 @@ static void GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot)
     if (targetEntry)
         giveUpInfo << "|entry=" << targetEntry;
     giveUpInfo << "|dist=" << static_cast<int>(distanceToTarget)
-        << "|los=" << (inLos ? "1" : "0");
+        << "|los=" << (inLos ? "1" : "0") << extra;
     sPlayerbotAIConfig.logEvent(ai, "ReachGiveUp", targetName, giveUpInfo.str());
     ai->TellDebug(ai->GetMaster(), "Giving up on " + targetName + " - combat stuck, no progress for 5 min", "debug move");
+    return true;
 }
 
 // UnstuckTrip volume control. MoveStuckTrigger polls every 5 s and counts a bot
