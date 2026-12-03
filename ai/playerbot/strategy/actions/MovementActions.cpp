@@ -37,6 +37,7 @@
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
+#include "playerbot/BossMovementOwnerPolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h" // the isolation probe's nearest-poly ceiling
@@ -1443,8 +1444,8 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
     if (WorldPosition(bot).isInMagma(terrain) || WorldPosition(bot).isInSlime(terrain))
         return false;
     float groundZ = 0.0f;
-    float const level = WorldPosition::TerrainWaterOrGroundLevel(terrain, bot->GetPositionX(), bot->GetPositionY(),
-        bot->GetPositionZ() + 0.5f, &groundZ);
+    float const level = terrain->GetWaterOrGroundLevel(bot->GetPhaseShift(), terrain->GetId(),
+        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 0.5f, &groundZ);
     float const collisionHeight = bot->GetCollisionHeight();
     if (!(level > groundZ + 0.01f) || !BotSwimPolicy::IsDeep(level, groundZ, collisionHeight))
         return false;
