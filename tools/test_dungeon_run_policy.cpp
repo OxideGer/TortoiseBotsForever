@@ -12034,6 +12034,33 @@ static void TestFailedReviveSummonWalks()
     CHECK(order == "move 0.0 0.0 0.0" && ms >= kReviveSummonWaitMs && t.reviveSummons.empty());
 }
 
+// The run's summon is carried out as a walk to the lead bot: a revived bot that keeps coming when the old
+// teleport's arrival clock runs out is not a failed summon, and its clock starts over from that sample. A walk
+// that stalls still fails on the next clock.
+static void TestReviveSummonWalkThatKeepsComing()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), PullStep(60, {1})};
+    Run r = Start(&plan);
+    r.waitFor.insert("Quelinator");
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.members = {Mem("Tanky", 0), Mem("Quelinator", 60)};
+    f.maxMemberYd = 60;
+    std::string order;
+    CHECK(SummonRevived(r, f, order) && order == "summon Quelinator");
+    CHECK(r.memberYd.at("Quelinator") == 60);
+    // 8 yd closer by the time the arrival clock runs out: still coming, no failure.
+    f.members[1] = Mem("Quelinator", 52);
+    f.maxMemberYd = 52;
+    r.reviveSummons["Quelinator"] = kReviveSummonWaitMs - kTickMs;
+    UpdateReviveSummons(r, f, kTickMs);
+    CHECK(r.reviveSummons.count("Quelinator") == 1 && r.memberYd.at("Quelinator") == 52);
+    // It stood still from here: the next clock fails it and it walks back.
+    r.reviveSummons["Quelinator"] = kReviveSummonWaitMs - kTickMs;
+    UpdateReviveSummons(r, f, kTickMs);
+    CHECK(r.reviveSummons.empty() && r.note.find("it walks back") != std::string::npos);
+}
 static void TestRegroupGatherCapScales()
 {
     CHECK(RegroupGatherCap(Party(0)) == kRegroupGatherMs);
@@ -39504,6 +39531,7 @@ int main()
     TestNoReviveSummonInCombat();
     TestOneReviveSummonPerRevive();
     TestFailedReviveSummonWalks();
+    TestReviveSummonWalkThatKeepsComing();
     TestRegroupGatherCapScales();
     TestAggroEstimateOffChangesNothing();
     TestAggroEstimateHoldsOnceForARest();

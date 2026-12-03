@@ -5467,7 +5467,19 @@ inline void UpdateReviveSummons(Run& r, const Facts& f, std::uint32_t dt)
         }
         it->second += dt;
         if (it->second >= kReviveSummonWaitMs)
+        {
+            // The host carries the summon out as a walk to the lead bot: a bot that keeps coming is not a failed
+            // summon. Its clock starts over from this sample, so a walk that stalls still fails on the next one.
+            auto const sent = r.memberYd.find(it->first);
+            if (sent != r.memberYd.end() && sent->second - m->yd >= kStragglerGainYd)
+            {
+                it->second = 0;
+                SampleMembers(r, f);
+                ++it;
+                continue;
+            }
             failed.push_back(it->first);
+        }
         ++it;
     }
     for (const std::string& name : failed)
@@ -5506,6 +5518,7 @@ inline bool SummonRevived(Run& r, const Facts& f, std::string& order)
     MarkSummoned(r, pick->name);
     HoldForReturn(r, pick->name);
     r.reviveSummons[pick->name] = 0;
+    SampleMembers(r, f); // the walk-in's baseline (UpdateReviveSummons: a bot that keeps coming is no failure)
     order = "summon " + pick->name;
     r.note = "regroup: " + pick->name + " is alive again " + Num(pick->yd) +
         " yd from the lead bot: summoned to it instead of walking back";
