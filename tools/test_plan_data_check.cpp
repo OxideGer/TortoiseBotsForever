@@ -137,6 +137,15 @@ static void TestWorldIds()
     gossip.steps.push_back(Step(0, 1, PlanStepKind::Gossip, 779));
     CHECK(Refuse(gossip).find("creature 779") != std::string::npos);
 
+    // A gossip's door is a game object of this world.
+    DungeonPlan door = Plan();
+    door.steps.push_back(Step(0, 0, PlanStepKind::Move));
+    door.steps.push_back(Step(0, 1, PlanStepKind::Gossip, 100));
+    door.steps[1].door = 888;
+    CHECK(Refuse(door).find("door game object 888") != std::string::npos);
+    door.steps[1].door = 200;
+    CHECK(Refuse(door).empty());
+
     DungeonPlan object = Plan();
     object.steps.push_back(Step(0, 0, PlanStepKind::Move));
     object.steps.push_back(Step(0, 1, PlanStepKind::Open, 888));
