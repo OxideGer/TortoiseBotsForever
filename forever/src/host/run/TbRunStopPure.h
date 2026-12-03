@@ -1,0 +1,110 @@
+// #805: what `.tb run stop` does and what a run does when its lead bot is dead or cannot be read. Plain data in, plain data out: no core type, so
+// forever/tools/test_run_stop_policy.cpp runs it standalone.
+//
+// The stop (owner decision on #805, option b). A stop is acknowledged at once and the RUN ends at once: state stopped, no new order, the status says
+// stopped. What may wait for a fight is only the PARTY RELEASE (the `stay` orders, the lead's hold, the roles and bindings given back, the run's pull and
+// cc cleanup): a fight is never interrupted mid-way, so the release waits for the first second without combat, and at most kReleaseMaxMs. A stop out of
+// combat releases the party in the same call, as it always did.
+//
+// The lead bot (#805, the frozen Cathedral run). Facts are read from the lead bot, so a lead that cannot be read (out of the world, mid-teleport) leaves the
+// tick with nothing to decide on. The tick used to wait for it with no limit and no event; the wait is bounded now (kLeadUnreadableMaxMs) and ends in a
+// pause that names the reason. A lead that is dead and readable keeps the run fighting on (the policy's rule, the others must not be left to die), but the
+// run says so once after kLeadDeadNoteMs, so a run with a dead lead is never silent.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace TortoiseBots
+{
+namespace run
+{
+namespace stoppolicy
+{
+constexpr uint32_t kReleaseMaxMs = 90000;           // a deferred party release waits for the fight at most this long (the old R6 cap of a pending stop)
+constexpr uint32_t kLeadUnreadableMaxMs = 30000;    // a lead bot that cannot be read this long pauses the run with the reason
+constexpr uint32_t kLeadDeadNoteMs = 30000;         // a lead bot dead this long: the run says so once
+
+struct StopPlan
+{
+    bool endRunNow = true;          // the run is over at once (the state, the events, the dashboard end line): always
+    bool releaseNow = false;        // the party is released in the same call
+    bool releaseDeferred = false;   // the release waits for the fight (the reply says pending=yes)
+};
+
+// A stop request: the run always ends; the release waits only when the party is in combat.
+inline StopPlan PlanStop(bool partyInCombat)
+{
+    StopPlan plan;
+    plan.releaseNow = !partyInCombat;
+    plan.releaseDeferred = partyInCombat;
+    return plan;
+}
+
+// A deferred release is due on the first second without combat, or kReleaseMaxMs after the request, whichever comes first.
+inline bool ReleaseDue(bool partyInCombat, uint32_t sinceMs, uint32_t nowMs)
+{
+    return !partyInCombat || nowMs - sinceMs >= kReleaseMaxMs;
+}
+
+// A record that has ended (stopped or done) takes no new order and is no live run for anybody, whether or not its party release is still waiting.
+inline bool RunTakesOrders(bool ended)
+{
+    return !ended;
+}
+
+// The lead's watch, kept on the run record.
+struct LeadWatch
+{
+    uint32_t unreadableMs = 0;      // consecutive run time the lead could not be read
+    uint32_t deadMs = 0;            // consecutive run time the lead was dead
+    bool deadNoted = false;         // the once-per-death note was written
+};
+
+enum class LeadVerdict
+{
+    Fine,           // nothing to do
+    Wait,           // unreadable, still inside the bound: the next tick reads it
+    PauseUnreadable // unreadable past the bound: pause with the reason
+};
+
+// One tick on which the lead could not be read (it is out of the world or mid-teleport).
+inline LeadVerdict LeadUnreadableTick(LeadWatch& w, uint32_t dtMs)
+{
+    w.unreadableMs += dtMs;
+    return w.unreadableMs >= kLeadUnreadableMaxMs ? LeadVerdict::PauseUnreadable : LeadVerdict::Wait;
+}
+
+// One tick on which the lead was read (alive or dead). Returns true once per death, when the death has lasted kLeadDeadNoteMs.
+inline bool LeadReadTick(LeadWatch& w, bool leadDead, uint32_t dtMs)
+{
+    w.unreadableMs = 0;
+    if (!leadDead)
+    {
+        w.deadMs = 0;
+        w.deadNoted = false;
+        return false;
+    }
+    w.deadMs += dtMs;
+    if (w.deadNoted || w.deadMs < kLeadDeadNoteMs)
+        return false;
+    w.deadNoted = true;
+    return true;
+}
+
+// The pause note of the unreadable lead (a resume goes on, a stop ends the run).
+inline std::string UnreadableLeadNote(std::string const& leadName, uint32_t waitedMs)
+{
+    return "lead-unreadable: the lead bot " + leadName + " has been out of the world or mid-teleport for " + std::to_string(waitedMs / 1000) +
+        " s, nothing can be read from it: bring it back, then .tb run resume (or .tb run stop)";
+}
+
+// The once-per-death note of a dead lead the run keeps fighting on for.
+inline std::string DeadLeadNote(std::string const& leadName, uint32_t deadMs)
+{
+    return "the lead bot " + leadName + " has been dead for " + std::to_string(deadMs / 1000) +
+        " s: the others fight on, the run revives it after the fight (.tb run stop ends the run at once)";
+}
+}
+}
+}

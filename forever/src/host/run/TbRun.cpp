@@ -246,11 +246,19 @@ RunRec* Create(ObjectGuid leader, std::string const& leaderName, ai::DungeonPlan
     return raw;
 }
 
+namespace
+{
+uint32 ReleaseParty(RunRec& rec, uint32 nowMs);    // defined with Finish
+}
+
 bool Remove(ObjectGuid leader)
 {
     auto const it = Table().find(leader);
     if (it == Table().end())
         return false;
+    // #805: a stop that waited for a fight still owes its party release (stay, hold, roles, bindings); a record leaving the table pays it now.
+    if (Ended(*it->second) && it->second->releasePending)
+        ReleaseParty(*it->second, GameTime::GetGameTimeMS());
     // A live record still owes its start's roles (#331); an ended one restored them at the end and its list is empty.
     if (!Ended(*it->second) && !it->second->roleChanges.empty())
         RestoreStartRoles(it->second->roleChanges, "removal");
@@ -1020,10 +1028,11 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
     NoteOffMap(rec, nowMs, current, std::move(offNow));
 }
 
-// The run ends (stopped or done): the party stays, the binding goes back, the facts glue forgets the run. The record stays for `status` and `events`.
-uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why)
+// The party release of a run that ended: the run's queued orders and pull die, the lead's hold goes, the roles and bindings the start changed are
+// given back, the party stays, the run's marks and given items come off, and the facts glue forgets the run. This is the part of a stop that may wait for
+// a fight (#805): Finish defers it, Update runs it. Returns how many bots the `stay` worked on.
+uint32 ReleaseParty(RunRec& rec, uint32 nowMs)
 {
-    Observe(rec, nowMs, nullptr);
     CancelRunWork(rec, true);               // R6: queued run orders and a run pull die before the final stay
     h3::HoldRunLead(rec.leader, false);
     RestoreStartRoles(rec.roleChanges, "run end");   // #331: SetBotRole sets follow, so the stay below must come after it
@@ -1036,15 +1045,34 @@ uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why)
     ClearRunCc(rec, nowMs);
     TakeGiven(rec);                         // the item-leg skip's instances go back at the end
     ReleaseAll(rec);
-    rec.stopPending = false;
+    ForgetRun(rec.leader);
+    ForgetRunOrders(rec.leader);
+    tasks::Forget(rec.leader);              // S9 (O9)
+    rec.releasePending = false;
+    return stayed;
+}
+
+// The run ends (stopped or done): the party stays, the binding goes back, the facts glue forgets the run. The record stays for `status` and `events`.
+// `deferRelease` (#805, a stop that came in a fight): the run ends at once (state stopped, no new order, the end line and the dashboard feed) but the
+// party release waits for the fight: nothing the bots do is interrupted, the queued orders of the run are removed (a pull that is fighting stays) and
+// Update runs ReleaseParty on the first second without combat, or kReleasePendingMaxMs after the stop at the latest.
+uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)
+{
+    Observe(rec, nowMs, nullptr);
+    uint32 stayed = 0;
+    if (deferRelease)
+    {
+        CancelRunWork(rec, false);          // the run gives no order from here on; the fight that is going on is not cut
+        rec.releasePending = true;
+        rec.releasePendingSinceMs = nowMs ? nowMs : 1;
+    }
+    else
+        stayed = ReleaseParty(rec, nowMs);
     rec.stopped = stopped;
     if (stopped)
         rec.stopReason = why;
     rec.endedMs = nowMs ? nowMs : 1;
     DecisionCaptureService::Instance().End(CaptureKey(rec.leader), why);
-    ForgetRun(rec.leader);
-    ForgetRunOrders(rec.leader);
-    tasks::Forget(rec.leader);              // S9 (O9)
     ai::DungeonPlan const* plan = rec.run.plan;
     int32 const current = plan && rec.run.step < plan->steps.size() ? int32(rec.run.step) : -1;
     Note(rec, nowMs, stopped ? "stop" : "done", current, why);
@@ -1195,21 +1223,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
     rec.lastTickMs = nowMs;
     ++rec.ticks;
 
-    // The run's own time limit (AiPlayerbot.DungeonRunMaxMinutes): it ends like a stop, so a fight in progress is not cut.
+    // The run's own time limit (AiPlayerbot.DungeonRunMaxMinutes): it ends like a stop (the run at once, the party's release after a fight in progress).
     uint32 const maxMinutes = sPlayerbotAIConfig.dungeonRunMaxMinutes;
-    if (!rec.stopPending && run.state != State::Done && DungeonRun::RunTimeLimitReached(nowMs - rec.startedMs, maxMinutes))
+    if (run.state != State::Done && DungeonRun::RunTimeLimitReached(nowMs - rec.startedMs, maxMinutes))
         StopRun(rec, nowMs, DungeonRun::RunTimeLimitNote(maxMinutes));
     if (Ended(rec))
         return;
-    // A stop that came in a fight: no new order and no policy tick until the fight is over, then the party stays.
-    if (rec.stopPending)
-    {
-        if (!PartyInCombat(rec))
-            EndEarly(rec, nowMs, rec.stopWhy);
-        else if (nowMs - rec.stopPendingSinceMs >= kStopPendingMaxMs)
-            EndEarly(rec, nowMs, DungeonRun::RunStopNote("stopped after " + std::to_string(kStopPendingMaxMs / 1000) + " s in combat: " + rec.stopWhy));   // R6 item 6
-        return;
-    }
     if (run.state == State::Done)
     {
         Finish(rec, nowMs, false, run.note);
@@ -1364,14 +1383,26 @@ void TickRun(RunRec& rec, uint32 nowMs)
         if (leadDeadOnPlan)
         {
             // #313: its release or resurrection teleport on the plan's map, one or two ticks. No pause: the next tick reads the ghost.
+            // #805: but not for ever. A dead lead that stays out of the world or mid-teleport (a release or a resurrection that never lands) left the tick
+            // with nothing to read, no event and no pause, for as long as it lasted: kLeadUnreadableMaxMs of it pauses the run with the reason.
+            if (stoppolicy::LeadUnreadableTick(rec.leadWatch, dt) == stoppolicy::LeadVerdict::PauseUnreadable)
+            {
+                DungeonRun::Pause(run, stoppolicy::UnreadableLeadNote(rec.leaderName, rec.leadWatch.unreadableMs));
+                PauseWith(rec, "lead-unreadable");
+                rec.leadWatch.unreadableMs = 0;
+            }
             Observe(rec, nowMs, nullptr);
             return;
         }
+        rec.leadWatch.unreadableMs = 0;
         DungeonRun::PauseLeadOffMap(run, plan->map);
         PauseWith(rec, "lead-off-map");
         Observe(rec, nowMs, nullptr);
         return;
     }
+    // #805: a lead that stays dead while the others fight on is said once (the fight itself goes on: the policy's rule), so the run is never silent about it.
+    if (stoppolicy::LeadReadTick(rec.leadWatch, !facts.leadAlive, dt))
+        Note(rec, nowMs, "lead-dead", run.step < plan->steps.size() ? int32(run.step) : -1, stoppolicy::DeadLeadNote(rec.leaderName, rec.leadWatch.deadMs));
     DungeonRun::ApplyPlayerFacts(facts);
     ReadNeedFacts(rec, lead, facts);        // item-leg skip: the current leg's door/optional holders
     // S9 (C9): group loot or need-before-greed is the run's rule for every tick, not only at the start. A method changed under a running run would let a
@@ -1538,7 +1569,8 @@ void LiveHolds(std::vector<LiveRunHold>& live, std::vector<std::string>& names)
 {
     for (RunRec* other : All())
     {
-        if (Ended(*other))
+        // #805: a stopped run whose party release still waits for a fight keeps its bots: a new run cannot take them before they are released.
+        if (Ended(*other) && !other->releasePending)
             continue;
         LiveRunHold hold;
         hold.leader = GuidKeyCompat(other->leader);
@@ -1547,7 +1579,7 @@ void LiveHolds(std::vector<LiveRunHold>& live, std::vector<std::string>& names)
         for (RunRec::RoleChange const& change : other->roleChanges)
             hold.bots.push_back(GuidKeyCompat(change.guid));
         live.push_back(std::move(hold));
-        names.push_back(other->leaderName);
+        names.push_back(Ended(*other) ? other->leaderName + " (stopped, its party is released when the fight is over)" : other->leaderName);
     }
 }
 
@@ -1607,9 +1639,23 @@ void Update(uint32 diffMs)
         return;
     uint32 const nowMs = GameTime::GetGameTimeMS();
     std::vector<RunRec*> live;
+    std::vector<RunRec*> releases;
     for (auto const& entry : Table())
+    {
         if (!Ended(*entry.second))
             live.push_back(entry.second.get());
+        else if (entry.second->releasePending)
+            releases.push_back(entry.second.get());
+    }
+    // #805: a stop that came in a fight ended its run at once; its party release runs on the first second without combat, or kReleasePendingMaxMs after the stop.
+    for (RunRec* rec : releases)
+        if (stoppolicy::ReleaseDue(PartyInCombat(*rec), rec->releasePendingSinceMs, nowMs))
+        {
+            bool const capped = PartyInCombat(*rec);
+            uint32 const stayed = ReleaseParty(*rec, nowMs);
+            NoteTaskEvent(*rec, nowMs, "release", -1, std::string(capped ? "the party was released after " + std::to_string(kReleasePendingMaxMs / 1000) + " s in combat" :
+                "the fight is over, the party was released") + " (stay=" + std::to_string(stayed) + ")");
+        }
     for (RunRec* rec : live)
     {
         auto const started = std::chrono::steady_clock::now();
@@ -2039,22 +2085,13 @@ StopOutcome StopRun(RunRec& rec, uint32 nowMs, std::string const& reason)
         return out;
     }
     std::string const note = DungeonRun::RunStopNote(reason);
-    if (rec.stopPending)
-    {
-        out.pending = true;
-        return out;
-    }
-    // A stop never interrupts a fight: no new order from here on, the stop takes effect at the fight's end (the tick looks every second).
-    if (PartyInCombat(rec))
-    {
-        rec.stopPending = true;
-        rec.stopPendingSinceMs = nowMs ? nowMs : 1;
-        rec.stopWhy = note;
-        CancelRunWork(rec, false);          // R6: no queued order of the run runs while the stop waits (the pull that is fighting stays: ending it mid-fight is no help)
-        out.pending = true;
-        return out;
-    }
-    out.stayed = EndEarly(rec, nowMs, note);
+    // #805: the run ends at once, in a fight too (state stopped, no new order, the status says stopped). A stop never interrupts a fight: only the party
+    // release (stay, hold, roles, bindings) waits for it (TickReleases), at most kReleasePendingMaxMs, and the reply says pending=yes meanwhile.
+    stoppolicy::StopPlan const plan = stoppolicy::PlanStop(PartyInCombat(rec));
+    DungeonRun::EndRunEarly(rec.run, note);
+    uint32 const stayed = Finish(rec, nowMs, true, note, plan.releaseDeferred);
+    out.pending = plan.releaseDeferred;
+    out.stayed = plan.releaseDeferred ? 0 : stayed;
     return out;
 }
 
@@ -2065,12 +2102,6 @@ StateOutcome PauseRun(RunRec& rec, uint32 nowMs)
     {
         out.code = "not-running";
         out.detail = Ended(rec) ? "the run has ended" : "the run is not running (it is " + StateName(rec) + ")";
-        return out;
-    }
-    if (rec.stopPending)
-    {
-        out.code = "stopping";
-        out.detail = "a stop is waiting for the fight to end";
         return out;
     }
     DungeonRun::PausePlayer(rec.run, "paused by .tb run pause");
@@ -2091,8 +2122,6 @@ StateOutcome ResumeRun(RunRec& rec, uint32 nowMs)
     };
     if (Ended(rec))
         return refuse("not-running", "the run has ended");
-    if (rec.stopPending)
-        return refuse("stopping", "a stop is waiting for the fight to end");
     if (rec.run.state != State::Paused)
         return refuse("not-paused", "only a paused run can be resumed (it is " + StateName(rec) + ")");
     Player* lead = InWorld(rec.leader);
@@ -2134,12 +2163,6 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
     {
         out.code = "done";
         out.detail = "the run of " + rec.leaderName + " is done: nothing to skip";
-        return out;
-    }
-    if (rec.stopPending)
-    {
-        out.code = "stopping";
-        out.detail = "a stop is waiting for the fight to end: there is nothing left to skip";
         return out;
     }
     if (!rec.run.plan || rec.run.plan->steps.empty())
