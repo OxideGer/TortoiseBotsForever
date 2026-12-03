@@ -541,6 +541,21 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         say("equipped", "", int(wornCopy->GetSlot()), -1, "already-worn");
         return true;
     }
+    uint16 const offhandPos = (uint16(INVENTORY_SLOT_BAG_0) << 8) | EQUIPMENT_SLOT_OFFHAND;
+    uint16 const mainhandPos = (uint16(INVENTORY_SLOT_BAG_0) << 8) | EQUIPMENT_SLOT_MAINHAND;
+    // The piece the swap takes off the main hand must pass the core's own unequip gate and still fit in the bags, with the slot the incoming
+    // piece leaves counted free. Both are checked before an off hand leaves the body, so a swap the core would refuse does not move gear.
+    auto const mainhandFits = [&](Item* incoming)
+    {
+        Item* const displaced = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+        if (!displaced)
+            return InventoryResult(EQUIP_ERR_OK);
+        InventoryResult const unequip = bot->CanUnequipItem(mainhandPos, true);
+        if (unequip != EQUIP_ERR_OK)
+            return unequip;
+        ItemPosCountVec room;
+        return bot->CanStoreItem(incoming->GetBagSlot(), incoming->GetSlot(), room, displaced, true);
+    };
     // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so it is
     // moved first (bags, then mailbox, never destroyed: only `replace`, after the swap, may destroy a displaced piece) and the check retried.
     // The bag copy needs the retry as much as a created instance: with full bags, CanEquipItem's two-hand branch answers EQUIP_ERR_CANT_SWAP
@@ -551,22 +566,21 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                                        : bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
         if (result != EQUIP_ERR_CANT_SWAP || proto->GetInventoryType() != INVTYPE_2HWEAPON)
             return result;
-        uint16 const offPos = (uint16(INVENTORY_SLOT_BAG_0) << 8) | EQUIPMENT_SLOT_OFFHAND;
         Item* const off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
         // Only the off hand's missing bag room is this swap's to solve: a refusal of the core's own unequip gate (combat, arena, charm) or a
         // dead character leaves the pair alone instead of taking the off hand off the body for a swap that cannot happen.
-        if (!off || !bot->IsAlive() || bot->CanUnequipItem(offPos, false) != EQUIP_ERR_OK)
+        if (!off || !bot->IsAlive() || bot->CanUnequipItem(offhandPos, false) != EQUIP_ERR_OK)
             return result;
-        // A bag copy knows which slot it leaves, so the piece the swap will take off the main hand is preflighted with that room counted (the
-        // same check the handler runs after this one); if it does not fit, the off hand below is not moved for a command that then refuses.
+        // A created instance has no bag slot yet: the create path stages it and calls back in before the off hand may move. A bag copy knows
+        // the slot it leaves, so the main-hand piece is preflighted with that room counted.
+        if (!piece && bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+            return result;
         if (piece)
-            if (Item* const displaced = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
-            {
-                ItemPosCountVec room;
-                InventoryResult const fits = bot->CanStoreItem(piece->GetBagSlot(), piece->GetSlot(), room, displaced, true);
-                if (fits != EQUIP_ERR_OK)
-                    return fits;
-            }
+        {
+            InventoryResult const fits = mainhandFits(piece);
+            if (fits != EQUIP_ERR_OK)
+                return fits;
+        }
         KeepReplacedItem(bot, off);
         return piece ? bot->CanEquipItem(NULL_SLOT, dest, piece, true)
                      : bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
@@ -585,33 +599,63 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // read as unwearable.
         uint16 dest = 0;
         InventoryResult result = checkEquip(nullptr, dest);
-        if (result != EQUIP_ERR_OK)
+        bool const offhandWorn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND) != nullptr;
+        bool const mainhandTaken = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND) != nullptr;
+        if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON && offhandWorn && mainhandTaken)
         {
-            say("refused", ResultName(result), -1, int(result));
-            return true;
+            // The off hand has no room and the main hand is taken: stage the new piece in the backpack first, so a full backpack refuses
+            // before the off hand leaves the body; then preflight the piece the swap displaces, and only then move the off hand. The final
+            // check below wears the staged piece through the core's own swap.
+            if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
+            {
+                say("refused", "bags-full");
+                return true;
+            }
+            fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
+            if (!fresh)
+            {
+                say("refused", "item-not-in-bags", -1, -1, "item left in bags");
+                return true;
+            }
+            InventoryResult const offGate = !bot->IsAlive() ? EQUIP_ERR_PLAYER_DEAD : bot->CanUnequipItem(offhandPos, false);
+            InventoryResult const fits = offGate != EQUIP_ERR_OK ? offGate : mainhandFits(fresh);
+            if (fits != EQUIP_ERR_OK)
+            {
+                say("refused", ResultName(fits), -1, int(fits), "item left in bags");
+                return true;
+            }
+            KeepReplacedItem(bot, bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND));
         }
-        uint8 const slot = uint8(dest & 255);
-        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+        else
         {
-            Item* worn = bot->EquipNewItem(dest, item, ItemContext::NONE, true);
-            if (worn)
-                say("equipped", "", int(slot));
-            else
-                say("refused", "core-returned-no-item");
-            return true;
-        }
-        // The slot is taken: the new item goes to the bags and the core's own swap (the call of a client's equip click) puts it on and the
-        // worn piece into the bags.
-        if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
-        {
-            say("refused", "bags-full");
-            return true;
-        }
-        fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
-        if (!fresh)
-        {
-            say("refused", "item-not-in-bags", -1, -1, "item left in bags");
-            return true;
+            if (result != EQUIP_ERR_OK)
+            {
+                say("refused", ResultName(result), -1, int(result));
+                return true;
+            }
+            uint8 const slot = uint8(dest & 255);
+            if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            {
+                Item* worn = bot->EquipNewItem(dest, item, ItemContext::NONE, true);
+                if (worn)
+                    say("equipped", "", int(slot));
+                else
+                    say("refused", "core-returned-no-item");
+                return true;
+            }
+            // The slot is taken: the new item goes to the bags and the core's own swap (the call of a client's equip click) puts it on and
+            // the worn piece into the bags.
+            if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
+            {
+                say("refused", "bags-full");
+                return true;
+            }
+            fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
+            if (!fresh)
+            {
+                say("refused", "item-not-in-bags", -1, -1, "item left in bags");
+                return true;
+            }
         }
     }
     uint16 swapDest = 0;

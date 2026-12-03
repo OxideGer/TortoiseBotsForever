@@ -66,10 +66,24 @@ def check(equip_src):
     if "ReleaseReplacedItem(" in fn:
         raise AssertionError(".tb equip destroys the off hand it moves instead of keeping it (KeepReplacedItem)")
     # The off hand leaves the body only when the core lets it go, and a bag copy preflights the piece the swap displaces first.
-    for gate in ("bot->IsAlive()", "bot->CanUnequipItem(offPos, false)", "bot->CanStoreItem(piece->GetBagSlot(), piece->GetSlot(), room, displaced, true)"):
+    for gate in ("bot->IsAlive()", "bot->CanUnequipItem(offhandPos, false)", "mainhandFits(piece)"):
         gate_at = lam.find(gate)
         if gate_at < 0 or gate_at > release_at:
-            raise AssertionError(".tb equip releases the off hand before the gate %s" % gate)
+            raise AssertionError(".tb equip moves the off hand before the gate %s" % gate)
+    # The main-hand piece must pass the core's unequip gate and still fit, before anything moves.
+    for needle in ("bot->CanUnequipItem(mainhandPos, true)",
+                   "bot->CanStoreItem(incoming->GetBagSlot(), incoming->GetSlot(), room, displaced, true)"):
+        if needle not in fn:
+            raise AssertionError(".tb equip does not preflight the displaced main-hand piece: %s" % needle)
+    # A created instance is staged before the off hand moves, so a full backpack cannot strand the off hand in the mailbox.
+    special = fn.find("result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON && offhandWorn && mainhandTaken")
+    if special < 0:
+        raise AssertionError(".tb equip has no staged created-instance path for a taken main hand")
+    staged = fn.find("bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE)", special)
+    preflight = fn.find("mainhandFits(fresh)", special)
+    move = fn.find("KeepReplacedItem(bot, bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))", special)
+    if not (special < staged < preflight < move):
+        raise AssertionError(".tb equip moves the off hand before the created piece is staged and preflighted")
     # Both paths go through it: the created instance and the bag copy (the regression: the bag copy used to call CanEquipItem directly).
     outside = fn.replace(lam, "")
     for direct in (NEW_CHECK, ITEM_CHECK, DIRECT_BAG_CHECK):
@@ -133,14 +147,24 @@ class EquipTakenSlot(unittest.TestCase):
             check(mutated)
 
     def test_mutation_release_without_unequip_gate_fails(self):
-        mutated = KIT.replace("bot->CanUnequipItem(offPos, false)", "EQUIP_ERR_OK")
+        mutated = KIT.replace("bot->CanUnequipItem(offhandPos, false)", "EQUIP_ERR_OK")
+        with self.assertRaises(AssertionError):
+            check(mutated)
+
+    def test_mutation_without_mainhand_unequip_gate_fails(self):
+        mutated = KIT.replace("bot->CanUnequipItem(mainhandPos, true)", "EQUIP_ERR_OK")
+        with self.assertRaises(AssertionError):
+            check(mutated)
+
+    def test_mutation_without_staged_create_path_fails(self):
+        mutated = KIT.replace("offhandWorn && mainhandTaken", "false")
         with self.assertRaises(AssertionError):
             check(mutated)
 
     def test_mutation_release_without_displaced_room_preflight_fails(self):
         mutated = KIT.replace(
-            "InventoryResult const fits = bot->CanStoreItem(piece->GetBagSlot(), piece->GetSlot(), room, displaced, true);",
-            "InventoryResult const fits = EQUIP_ERR_OK;")
+            "return bot->CanStoreItem(incoming->GetBagSlot(), incoming->GetSlot(), room, displaced, true);",
+            "return EQUIP_ERR_OK;")
         with self.assertRaises(AssertionError):
             check(mutated)
 
