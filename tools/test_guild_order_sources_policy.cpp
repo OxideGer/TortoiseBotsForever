@@ -221,6 +221,34 @@ int main()
         CHECK(FarmZoneBefore(rejected, seaAccepted));
     }
 
+    // A zone the bot has outgrown ranks after a fitting one even when it is
+    // nearer: a level-60 bot farms the level-55 zone, not the level-5 one.
+    {
+        FarmZone outgrown;
+        outgrown.zoneId = 60;
+        outgrown.onBotMap = true;
+        outgrown.distanceSq = 25.0f;
+        outgrown.zoneLevel = 5;
+        outgrown.outgrown = true;
+        FarmZone fitting = outgrown;
+        fitting.zoneId = 61;
+        fitting.distanceSq = 1000000.0f;
+        fitting.zoneLevel = 55;
+        fitting.outgrown = false;
+
+        std::vector<FarmZone> order { outgrown, fitting };
+        std::sort(order.begin(), order.end(), FarmZoneBefore);
+        CHECK(order[0].zoneId == 61);
+        CHECK(FarmZoneBefore(fitting, outgrown));
+        CHECK(!FarmZoneBefore(outgrown, fitting));
+
+        // An unknown level is never outgrown: the zone stays in place.
+        FarmZone unknown = outgrown;
+        unknown.zoneLevel = 0;
+        unknown.outgrown = false;
+        CHECK(FarmZoneBefore(unknown, fitting));
+    }
+
     // Two servable zones: the near one is picked even though the far one is
     // richer; a zone on another continent ranks after both. Then the near
     // zone is dropped and the pick moves on.

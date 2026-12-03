@@ -91,6 +91,50 @@ inline bool SearchZoneMovesExhaustPlan(uint32_t zoneMoves, size_t planZones)
     return zoneMoves > 0 && zoneMoves >= limit;
 }
 
+// How long a farm leg may spend walking/flying to one zone before that zone
+// counts as unreached and the next plan entry is tried. The budget follows
+// the straight-line distance at a walking pace, with a floor for a short hop
+// and a ceiling so one wrong zone cannot hold the order for an hour. The
+// clock restarts while the bot keeps closing the distance, so a long but
+// honest trip is never cut short.
+inline constexpr uint32_t kFarmTripBudgetMinMs = 4 * 60 * 1000;
+inline constexpr uint32_t kFarmTripBudgetMaxMs = 15 * 60 * 1000;
+
+inline uint32_t FarmTripBudgetMs(float distanceYd, float runSpeedYd)
+{
+    float const speed = runSpeedYd > 0.1f ? runSpeedYd : 7.0f;
+    float const runMs = (distanceYd > 0.0f ? distanceYd : 0.0f) / speed * 1000.0f;
+    float const budget = runMs * 2.0f + 60000.0f;
+    if (budget <= float(kFarmTripBudgetMinMs))
+        return kFarmTripBudgetMinMs;
+    if (budget >= float(kFarmTripBudgetMaxMs))
+        return kFarmTripBudgetMaxMs;
+    return uint32_t(budget);
+}
+
+// A farm item with sources but no zone the bot can use right now (a login
+// still loading, terrain not resident yet) stays off the need list for this
+// long: one bad tick must not park the order for the ten-minute ladder.
+inline constexpr uint32_t kFarmPlanGraceMs = 2 * 60 * 1000;
+
+// `noPlanSinceMs` is 0 while a zone is available. True while the planless
+// stretch has not outlived the grace.
+inline bool FarmPlanGraceActive(uint32_t noPlanSinceMs, uint32_t nowMs)
+{
+    return noPlanSinceMs != 0 && nowMs - noPlanSinceMs < kFarmPlanGraceMs;
+}
+
+// The local 150-yard node search keeps offering a node the bot cannot work
+// (a cliff, a wall, another bot's claim): after this many failed attempts in
+// a row the leg walks to the planned zone instead of retrying the same spot.
+// A landed node resets the count.
+inline constexpr uint32_t kGatherMissesBeforeTrip = 1;
+
+inline bool LocalGatherBlocked(uint32_t gatherMisses)
+{
+    return gatherMisses >= kGatherMissesBeforeTrip;
+}
+
 // Whether the failed-search count moves the zone. Counts only consecutive
 // failures in one zone: a landed search resets it.
 inline bool SearchFailsMoveZone(uint32_t searchFailsInZone)

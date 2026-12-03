@@ -1155,7 +1155,14 @@ public:
             return false;
         }
         if (std::optional<bool> const done = ResolvePendingStep(bot, botGuidLow, outReason))
+        {
+            // The last local node attempt ended without the item: one miss
+            // sends the next tick to the planned zone instead of the same
+            // spot the bot may not be able to reach.
+            if (!*done && outReason == "gather-no-item")
+                tbhost::guild_order_farm::NoteGatherMiss(botGuidLow, itemId);
             return *done;
+        }
         return StepFarmItem(bot, botGuidLow, itemId, outReason);
     }
 
@@ -1307,11 +1314,13 @@ private:
         }
 
         std::string stateOut, detail;
-        if (tbhost::prof::StartGatherNearest(bot, 150.0f, 0, stateOut, detail, itemId))
+        bool const localBlocked = tbhost::guild_order_farm::LocalGatherBlocked(botGuidLow, itemId);
+        if (!localBlocked && tbhost::prof::StartGatherNearest(bot, 150.0f, 0, stateOut, detail, itemId))
         {
             // A landed node serves the planned zone: the failed-search streak
             // starts over.
             TortoiseBots::GuildOrders::NoteSearchLanded(botGuidLow);
+            tbhost::guild_order_farm::NoteGatherLanded(botGuidLow, itemId);
             _pending[botGuidLow] = { itemId, beforeCount, false };
             outReason = tbhost::prof::ActiveErrandPhase(bot);
             return false;
@@ -5686,6 +5695,29 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     PersistFarmRowLocked(s, record);
 }
 
+// The trip ran out of budget without arriving: the zone counts as unreached
+// at once, without waiting for three empty in-zone searches it never got to
+// make. The zone-move count keeps the whole leg bounded.
+void FarmStoreNoteZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId)
+{
+    if (!botGuidLow || !zoneId)
+        return;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return;
+    OrderRecord& record = it->second;
+    if (record.state != OrderState::Working || record.farmZoneId != zoneId)
+        return;
+    ++record.zoneIndex;
+    ++record.searchZoneMoves;
+    record.farmZoneId = 0;
+    record.farmChance = 0;
+    record.searchFailsInZone = 0;
+    PersistFarmRowLocked(s, record);
+}
+
 void FarmStoreNoteSearchLanded(uint32_t botGuidLow)
 {
     if (!botGuidLow)
@@ -5733,6 +5765,11 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
 {
     if (!botGuidLow)
         return;
+    // A death on the way to the zone (a hostile road, a boat crossing) says
+    // nothing about the zone's danger: only deaths while the bot stands in
+    // the zone it farms count toward the move-on rule.
+    Player* bot = FindOnlineBot(botGuidLow);
+    uint32_t const botZoneId = tbhost::guild_order_farm::BotFarmZoneId(bot);
     StoreState& s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
     auto const it = s.orders.find(botGuidLow);
@@ -5740,6 +5777,8 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
         return;
     OrderRecord& record = it->second;
     if (record.state != OrderState::Working || record.type != OrderType::Farm)
+        return;
+    if (!botZoneId || record.farmZoneId != botZoneId)
         return;
     if (record.deathsInZone < UINT32_MAX)
         ++record.deathsInZone;
@@ -5765,6 +5804,11 @@ void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     tbhost::guild_orders::FarmStoreNoteSearchFailed(botGuidLow, zoneId);
 }
 
+void NoteFarmZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId)
+{
+    tbhost::guild_orders::FarmStoreNoteZoneUnreachable(botGuidLow, zoneId);
+}
+
 void NoteSearchLanded(uint32_t botGuidLow)
 {
     tbhost::guild_orders::FarmStoreNoteSearchLanded(botGuidLow);
@@ -5787,6 +5831,37 @@ void NoteDeath(uint32_t botGuidLow)
 
 } // namespace GuildOrders
 } // namespace TortoiseBots
+
+namespace tbhost
+{
+namespace guild_order_farm
+{
+
+void GiveUpFarmLeg(Player* bot, uint32_t botGuidLow, uint32_t itemId)
+{
+    using TortoiseBots::GuildOrders::OrderRecord;
+    using TortoiseBots::GuildOrders::OrderReason;
+    using TortoiseBots::GuildOrders::OrderState;
+    using TortoiseBots::GuildOrders::OrderType;
+    if (!botGuidLow || !itemId)
+        return;
+    std::optional<OrderRecord> const row = tbhost::guild_orders::FindOrder(botGuidLow);
+    if (!row || row->state != OrderState::Working || row->type != OrderType::Farm ||
+        row->itemId != itemId)
+        return;
+    OrderRecord record = *row;
+    record.state = OrderState::Cant;
+    record.reason = OrderReason::NoProgress;
+    record.farmZoneId = 0;
+    record.farmChance = 0;
+    tbhost::guild_orders::GiveOrder(record);
+    tbhost::guild_orders::SetOrderWorking(botGuidLow, false);
+    TC_LOG_INFO("tortoisebots", "[W9] farm-giveup bot={} item={} have={} want={} zones={} state=cant reason=noprogress",
+        bot ? bot->GetName() : "?", record.itemId, record.delivered, record.amount, record.searchZoneMoves);
+}
+
+} // namespace guild_order_farm
+} // namespace tbhost
 
 namespace TortoiseBots
 {

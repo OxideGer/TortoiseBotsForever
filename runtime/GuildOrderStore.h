@@ -336,6 +336,13 @@ std::vector<FarmZoneTargetFailure> FarmZoneFailures(uint32_t botGuidLow,
 // plan zone through the zone-move path. World thread only (travel pick).
 void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId);
 
+// The trip to the zone ran out of its budget without the bot arriving there:
+// the zone counts as unreached and the next plan entry runs immediately (a
+// mesh hole, water or an island the travel layer cannot cross). The plan's
+// zone-move count limits how many such zones one leg tries. World thread
+// only (order tick).
+void NoteFarmZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId);
+
 // An order-leg zone search landed: the consecutive-failure count for the
 // zone resets. Farm only; the leg streak restarts on a leg change instead.
 // World thread only (travel pick).
