@@ -6,8 +6,11 @@
 
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/strategy/AiObjectContext.h"
+#include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
 #include "playerbot/TravelMgr.h"
 #include "PlayerbotAIStorage.h"
+
+#include "runtime/GuildOrderDeliveryPolicy.h"
 
 #include "Guild.h"
 #include "GuildMgr.h"
@@ -16,6 +19,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -35,6 +39,9 @@ constexpr float kDeliveryReachYd = 30.0f;
 // A point this close to hostile town guards is not a delivery point: the
 // walk would cross their camp.
 constexpr float kGuardedTownScanYd = 60.0f;
+// A trip at least this long is one a real player would fly; below it the bot
+// walks (the flight planner's own minimum, FlightErrandPolicy.h).
+constexpr float kDeliveryFlyTripYd = 1500.0f;
 
 // One delivery point the walk may still use. Delivery points are taken from
 // the boot destination map, so no database read runs here.
@@ -95,6 +102,10 @@ struct Trip
     bool lentTravelOnce = false;
     std::vector<Candidate> candidates;
     size_t index = 0;
+    // Closest the bot has come to the current candidate, in yards (-1: not
+    // measured yet). A travel clock that runs out while this keeps falling is
+    // a slow walk, not a failed point.
+    float bestDistanceYd = -1.0f;
     std::unique_ptr<DeliveryDestination> destination;
 };
 
@@ -175,12 +186,66 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
     out.insert(out.end(), found.begin(), found.end());
 }
 
+// Whether the bot can fly to a point: the taxi node nearest it is known and
+// a route runs there from the bot's own node. A point at the bot's node is
+// already there.
+bool FlyableTo(Player* bot, uint32_t botTaxiNode, Candidate const& point, Team team)
+{
+    uint32_t const node = sObjectMgr->GetNearestTaxiNode(point.x, point.y, point.z, point.mapId, team);
+    if (!node)
+        return false;
+    if (node == botTaxiNode)
+        return true;
+    if (!botTaxiNode || !bot->m_taxi.IsTaximaskNodeKnown(node))
+        return false;
+    uint32_t pathId = 0;
+    uint32_t cost = 0;
+    sObjectMgr->GetTaxiPath(botTaxiNode, node, pathId, cost);
+    return pathId != 0;
+}
+
 void BuildCandidates(Player* bot, uint64_t guildId, std::vector<Candidate>& out)
 {
-    out.clear();
+    // The cap applies after the reachable filter: a nearer point the bot
+    // cannot fly to must not push a flyable one out of the list.
+    std::vector<Candidate> bankers;
+    std::vector<Candidate> mail;
     if (HasUsableBankTab(bot, guildId))
-        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GenericRpg), GuildBankerEntries(), true, 4, out);
-    CollectPoints(bot, uint32(ai::TravelDestinationPurpose::Mail), {}, false, 6, out);
+        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GenericRpg), GuildBankerEntries(), true, 16, bankers);
+    CollectPoints(bot, uint32(ai::TravelDestinationPurpose::Mail), {}, false, 16, mail);
+    out.clear();
+    out.reserve(bankers.size() + mail.size());
+    out.insert(out.end(), bankers.begin(), bankers.end());
+    out.insert(out.end(), mail.begin(), mail.end());
+    if (out.empty())
+        return;
+
+    // A far point the bot cannot fly to is a walk across hostile ground. Keep
+    // it only when nothing better exists, so a delivery from a far zone uses
+    // a mailbox on a flight route instead of dying on the road; with no
+    // flyable point at all the nearest ones stay and the bot walks.
+    Team const team = bot->GetTeam();
+    uint32_t const botTaxiNode = sObjectMgr->GetNearestTaxiNode(bot->GetPositionX(), bot->GetPositionY(),
+        bot->GetPositionZ(), bot->GetMapId(), team);
+    auto reachable = [&](Candidate const& point)
+    {
+        return point.sqDistance < kDeliveryFlyTripYd * kDeliveryFlyTripYd ||
+            FlyableTo(bot, botTaxiNode, point, team);
+    };
+    if (std::any_of(out.begin(), out.end(), reachable))
+        out.erase(std::remove_if(out.begin(), out.end(), [&](Candidate const& point) { return !reachable(point); }),
+            out.end());
+
+    // Banker points first (the guild tab is preferred), then mailboxes; each
+    // group stays nearest-first from CollectPoints.
+    std::vector<Candidate> kept;
+    kept.reserve(out.size());
+    size_t bankers = 0;
+    size_t mailbox = 0;
+    for (Candidate const& point : out)
+        if (point.banker ? bankers++ < 4 : mailbox++ < 6)
+            kept.push_back(point);
+    out.swap(kept);
 }
 
 ai::TravelTarget* TravelTargetFor(Player* bot)
@@ -222,11 +287,27 @@ bool SetTarget(Player* bot, Trip& trip)
     target->SetTarget(trip.destination.get(), &trip.destination->Point());
     target->SetRetry(true, 0);
     target->SetRetry(false, 0);
-    target->SetConditions({});
+    // The delivery row pins the engine's trip to its own phase, like the farm
+    // leg's condition: the trip never idles out as a leisure stay, and no
+    // other purpose's request takes the travel target while it runs. The
+    // value caches for ten seconds; force it now, or a stale "working" answer
+    // cools the trip down for a minute on its very first status check.
+    std::vector<std::string> conditions;
+    if (ai::Value<bool>* delivering = context->GetValue<bool>("has guild order delivery"))
+    {
+        delivering->Reset();
+        if (delivering->Get())
+            conditions.emplace_back("has guild order delivery");
+    }
+    target->SetConditions(conditions);
     if (ai::Value<std::string>* purpose = context->GetValue<std::string>("manual string", "future travel purpose"))
         purpose->Set("guild order");
     if (ai::Value<std::string>* detail = context->GetValue<std::string>("manual string", "future travel detail"))
         detail->Set(trip.candidates[trip.index].banker ? "guild banker" : "guild mail");
+    // A far delivery point is a flight trip like any other long walk: the
+    // flight master is the intermediate target and the bot flies instead of
+    // crossing several hostile zones on foot.
+    ai::DecideFlightPlanForTarget(ai, bot, target);
     return true;
 }
 
@@ -294,6 +375,11 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
     }
 
     ai::WorldPosition const botPos(bot);
+    auto noteDistance = [&trip](float distance)
+    {
+        if (trip.bestDistanceYd < 0.0f || distance < trip.bestDistanceYd)
+            trip.bestDistanceYd = distance;
+    };
 
     // A point the bot already reached (but still could not hand in: the
     // spawn is gone, behind geometry, or across a zone line) is spent.
@@ -305,6 +391,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         {
             DropTarget(bot, trip);
             trip.destination.reset();
+            trip.bestDistanceYd = -1.0f;
             ++trip.index;
         }
     }
@@ -317,11 +404,15 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
             return false;
         }
         Candidate const& candidate = trip.candidates[trip.index];
-        if (!trip.destination)
+        bool const fresh = !trip.destination;
+        if (fresh)
+        {
             trip.destination = std::make_unique<DeliveryDestination>(
                 candidate.banker ? uint32(ai::TravelDestinationPurpose::GenericRpg)
                                  : uint32(ai::TravelDestinationPurpose::Mail),
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z));
+            trip.bestDistanceYd = -1.0f;
+        }
 
         ai::TravelTarget* target = TravelTargetFor(bot);
         if (!target)
@@ -329,23 +420,43 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
             outReason = "cannot: travel";
             return false;
         }
-        if (target->GetDestination() != trip.destination.get())
+
+        // The travel target's clock is twice the straight walk; fights, a
+        // death and the flight-master staging outlast it on a real trip. A
+        // point the bot keeps closing on is re-armed, not spent, so the walk
+        // stays on one mailbox instead of jumping to a farther one every
+        // time the clock runs out. A point the engine dropped after its
+        // failed-move budget is spent: retrying it walks into the same wall.
+        ai::WorldPosition const& point = trip.destination->Point();
+        float const distance = std::sqrt(point.sqDistance2d(botPos));
+        ai::TravelDestination* const held = target->GetDestination();
+        bool const samePoint = held == trip.destination.get();
+        bool const nullDestination = !held || dynamic_cast<ai::NullTravelDestination*>(held) != nullptr;
+        TortoiseBots::GuildOrders::DeliveryTripAction const step =
+            TortoiseBots::GuildOrders::DeliveryTripStep(samePoint, target->IsActive(), nullDestination,
+                trip.bestDistanceYd, distance);
+        // A fresh candidate is always armed; one the engine dropped or the
+        // bot stopped closing on is replaced on the next pass.
+        if (fresh || step == TortoiseBots::GuildOrders::DeliveryTripAction::ReArm)
         {
             if (!SetTarget(bot, trip))
             {
                 outReason = "cannot: travel";
                 return false;
             }
+            noteDistance(distance);
             break;
         }
-        // Our own target expired on failed moves: the next point is closer
-        // to a working delivery than restarting this one forever.
-        if (target->IsActive())
+        if (step == TortoiseBots::GuildOrders::DeliveryTripAction::Keep)
+        {
+            noteDistance(distance);
             break;
+        }
         // The engine still holds this destination: let go of it before it is
         // freed, or the next read of the travel target uses freed memory.
         DropTarget(bot, trip);
         trip.destination.reset();
+        trip.bestDistanceYd = -1.0f;
         ++trip.index;
     }
 

@@ -57,7 +57,10 @@ MoveRowResult MoveOrderRow(TortoiseBots::GuildOrders::OrderRecord destination,
 // payable.
 void ForgetUnconfirmedMove(uint32_t destinationBotGuidLow, uint32_t sourceBotGuidLow,
     std::vector<TortoiseBots::GuildOrders::OrderRecord> const& children);
-bool CancelOrder(uint32_t botGuidLow);
+// `outDeliveryKept` (optional) tells a caller that the row was already
+// carrying its quota: the cancel detached it into a final delivery instead of
+// removing it, so the stock still reaches the guild.
+bool CancelOrder(uint32_t botGuidLow, bool* outDeliveryKept = nullptr);
 // True when the guild withdraw-gold right marks a giver: the right is read
 // when an order is created and stored on the row.
 bool GiverMayDrawGuildGold(uint32_t guildId, uint32_t giverGuidLow);

@@ -463,13 +463,21 @@ void HandleCancel(Player* requester, std::vector<std::string> const& words)
         addon::Err(requester, kIntent, "not-found", "That bot has no order.");
         return;
     }
-    if (!tbhost::guild_orders::CancelOrder(botGuidLow))
+    bool deliveryKept = false;
+    if (!tbhost::guild_orders::CancelOrder(botGuidLow, &deliveryKept))
     {
         addon::Err(requester, kIntent, "not-found", "That bot has no order.");
         return;
     }
-    tbhost::guild_orders::SetOrderWorking(botGuidLow, false);
+    // The row was already carrying its quota: the cancel detaches it into a
+    // final delivery, so the stock still reaches the guild. Say so, or the
+    // player reads the ACK as "everything stopped".
+    if (!deliveryKept)
+        tbhost::guild_orders::SetOrderWorking(botGuidLow, false);
     addon::Ack(requester, kIntent, "bot:" + bot->GetName(), 1, "cancel");
+    if (deliveryKept && requester->GetSession())
+        ChatHandler(requester->GetSession()).SendSysMessage(
+            bot->GetName() + ": order cancelled; the items it is carrying will still be delivered.");
 }
 
 // The player enchant give runs the same `.tb guildorder create ... enchant`

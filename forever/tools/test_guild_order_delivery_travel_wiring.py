@@ -144,6 +144,41 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertLess(gate, body.index("guild_order_farm::StepTravel("))
         self.assertIn('outReason = "recovering"', body)
 
+    def test_far_delivery_flies_and_a_progressing_walk_is_rearmed(self):
+        leg = read(DELIVER)
+        # A far point is a flight trip like the farm leg's.
+        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target);", leg)
+        # The delivery phase pins the engine trip to itself, so a leisure
+        # pick cannot take the travel target mid-walk.
+        self.assertIn('conditions.emplace_back("has guild order delivery");', leg)
+        self.assertIn("target->SetConditions(conditions);", leg)
+        # The phase value caches; a stale answer would cool the trip down.
+        self.assertIn("delivering->Reset();", leg)
+        # A point the bot cannot fly to is left out while a reachable one
+        # exists, so a field delivery does not walk into an enemy camp.
+        self.assertIn("kDeliveryFlyTripYd", leg)
+        self.assertIn("FlyableTo(bot, botTaxiNode, point, team)", leg)
+        self.assertIn("if (std::any_of(out.begin(), out.end(), reachable))", leg)
+        # The walk keeps its point while it keeps closing the gap; the
+        # engine's own drop is what spends it.
+        self.assertIn("float bestDistanceYd = -1.0f;", leg)
+        self.assertIn("DeliveryTripStep(samePoint, target->IsActive(), nullDestination", leg)
+        self.assertIn("dynamic_cast<ai::NullTravelDestination*>(held)", leg)
+        self.assertIn("DeliveryTripAction::ReArm", leg)
+
+    def test_cancel_kept_delivery_is_reported(self):
+        addon = read("forever/src/host/TbAddonOrders.cpp")
+        header = read("forever/src/host/TbHostGuildOrders.h")
+        orders = read(ORDERS)
+        self.assertIn("bool CancelOrder(uint32_t botGuidLow, bool* outDeliveryKept", header)
+        self.assertIn("bool CancelOrder(uint32_t botGuidLow, bool* outDeliveryKept)", orders)
+        self.assertIn('bool const deliveryKept = action == "delivering";', orders)
+        self.assertIn("*outDeliveryKept = deliveryKept;", orders)
+        self.assertIn("bool deliveryKept = false;", addon)
+        self.assertIn("CancelOrder(botGuidLow, &deliveryKept)", addon)
+        self.assertIn("if (!deliveryKept)", addon)
+        self.assertIn("will still be delivered", addon)
+
     def test_destination_dropped_before_it_is_freed(self):
         # The travel target keeps a raw pointer to the leg's destination; every
         # reset must drop the target first (worldserver crash otherwise).

@@ -633,7 +633,11 @@ void BuildGuildOrderSourceIndex()
             row.x = point.getX();
             row.y = point.getY();
             row.z = point.getZ();
-            uint32_t const team = AreaTeamWL4(area);
+            // The spawn's area is often a sub-area that carries no team; it
+            // inherits its zone's, exactly as WorldPosition::isEnemyHomeZoneFor
+            // reads it. Without the fallback a Horde zone's sub-area planned
+            // as contested and an Alliance bot was sent there.
+            uint32_t const team = AreaTeamInheritedWL4(area);
             if (team & AREATEAM_ALLY)
                 row.team |= 1 << 0;
             if (team & AREATEAM_HORDE)
