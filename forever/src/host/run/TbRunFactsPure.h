@@ -1297,8 +1297,14 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             if (boss && run.bossSearchWanted && ownStep)
             {
                 std::vector<BossSpawnObs> list;
+                // The host knows no spawn row of his at all (a script summons him): the instance was not searched for
+                // him, and the run's note says so. The empty list reads as "nothing found", which the run handles as
+                // absent (a plan row that must not be waived keeps it paused).
                 if (!w.BossSpawns(*step, list))
+                {
+                    f.bossSearchNoSpawn = true;
                     w.NotKnown("bossSearchNoSpawn");
+                }
                 ReadBossSearch(f, *step, list);
             }
             if (!f.seen)

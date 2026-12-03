@@ -1293,9 +1293,13 @@ public:
         std::vector<DungeonRun::WaypointCycleNode> nodes;
         nodes.reserve(path->Nodes.size());
         // The core's path delays come with the nodes; a script's pause at a waypoint adds to the round too (an escort
-        // script waits there before moving on).
+        // script waits there before moving on). The core picks a spawn's own script before the entry's
+        // (SmartScript::GetScript), so the pause read is the one this spawn really runs.
         std::vector<DungeonRun::WaypointScriptPause> scriptPauses;
-        for (SmartScriptHolder const& e : sSmartAIMgr->GetScript(static_cast<int32>(step.entry), SMART_SCRIPT_TYPE_CREATURE))
+        SmartAIEventList events = sSmartAIMgr->GetScript(-static_cast<int32>(spawnId), SMART_SCRIPT_TYPE_CREATURE);
+        if (events.empty())
+            events = sSmartAIMgr->GetScript(static_cast<int32>(step.entry), SMART_SCRIPT_TYPE_CREATURE);
+        for (SmartScriptHolder const& e : events)
             if (e.GetEventType() == SMART_EVENT_WAYPOINT_REACHED && e.GetActionType() == SMART_ACTION_WP_PAUSE)
                 scriptPauses.push_back(DungeonRun::WaypointScriptPause{e.event.waypoint.pointID,
                     e.event.waypoint.pathID, e.action.wpPause.delay});
