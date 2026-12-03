@@ -1,0 +1,38 @@
+// The run a bot belongs to, as the bot's own AI reads it. Two small bridges,
+// kept out of TbRun.h so an engine file does not pull the whole run record and
+// the Turtle run policy into its build.
+//
+// The run table is only changed by the world thread: a command, or the run
+// tick in OnBeforeMapsUpdate/OnAfterMapsUpdate while every map is idle. A
+// bot's AI update runs inside Map::Update between those two calls, so a read
+// here cannot overlap a run-tick write. The event a kick appends is queued by
+// the map side and written by the next run tick, so no map thread ever writes
+// a run record.
+#pragma once
+
+#include <cstdint>
+
+class Player;
+
+namespace ai
+{
+struct DungeonPlan;
+}
+
+namespace TortoiseBots
+{
+namespace run
+{
+// The plan of the running or paused run this player leads or is bound to, or
+// null when the player is not in a run. The plan pointer stays valid for the
+// run's lifetime (a plan reload keeps a replaced table alive while a run holds
+// one of its plans).
+ai::DungeonPlan const* PlanOfMember(Player* member);
+
+// One interrupt of a listed cast by a party bot, queued for the next run tick
+// and appended to its run's event ring as kind "interrupt" (`.tb run events`).
+// Safe to call from a map thread: it only appends to the queue, and the world
+// tick writes the record. Does nothing when the caster is not in a run.
+void NoteInterrupt(Player* caster, std::uint32_t spellId, std::uint32_t targetEntry, int rank);
+}
+}

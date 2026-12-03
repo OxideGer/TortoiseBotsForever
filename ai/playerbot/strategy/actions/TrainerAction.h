@@ -21,6 +21,9 @@ namespace ai
         // trip decision and the rpg trigger checked (TrainerSpendableMoney).
         TrainerType visitTrainerType = TRAINER_TYPE_CLASS;
         Creature* visitCreature = nullptr;
+        // A commanded visit (an explicit order) keeps the trainer's full offer; an automatic one keeps a pool bot
+        // to its AutoProfessions pair (CanTeachTrainerSpell's enforceProfessionPair).
+        bool visitEnforceProfessionPair = true;
 
         typedef void (TrainerAction::*TrainerSpellAction)(uint32, ObjectGuid trainerGuid, uint32 spellId, TrainerSpell const*, std::ostringstream& msg);
         bool Iterate(Player* requester, Creature* creature, TrainerSpellAction action, SpellIds& spells);

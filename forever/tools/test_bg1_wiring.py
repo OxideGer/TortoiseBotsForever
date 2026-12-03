@@ -278,7 +278,7 @@ def check_av_ids(src):
 def check_av_maps(src, conf):
     """R1: AV is a map the round can play, and only when an operator lists it; the bucket target respects the core's minimum."""
     text = src["forever/src/host/bg/TbBgQueue.cpp"]
-    assert "bool mapOn[3]" in text, "the maps switch must hold the AV slot"
+    assert "bool mapOn[4]" in text, "the maps switch must hold the AV and random slots"
     assert 'word == "av"' in text, "TortoiseBots.Bg.Maps must accept av"
     assert "s.mapOn[2] = maps[2];" in text, "the AV slot must be set from the parse"
     assert "std::uint32_t avMinPerTeam" in text, "the AV minimum needs its own state"
@@ -301,18 +301,18 @@ def check_av_maps(src, conf):
     played = played[:played.index("\n}")]
     assert "!map->enabled" in played and "!S().mapOn[slot]" in played, \
         "a played map is one that is loaded AND listed in Bg.Maps"
-    for hook, end in (("void OnBattlegroundQueueJoin(", "void OnBattlegroundInvite("),
-                      ("void OnBattlegroundInvite(", "void OnBattlegroundPortFailed(")):
+    for hook, end, played in (("void OnBattlegroundQueueJoin(", "void OnBattlegroundInvite(", "PlayedMap(bgTypeId)"),
+                               ("void OnBattlegroundInvite(", "void OnBattlegroundPortFailed(", "PlayedMap(listId)")):
         body = text[text.index(hook):text.index(end)]
-        assert "PlayedMap(bgTypeId)" in body, f"{hook} must not act on a map Bg.Maps does not list"
+        assert played in body, f"{hook} must not act on a map Bg.Maps does not list"
     pickup = text[text.index("void TrackQueuedBots()"):]
     pickup = pickup[:pickup.index("\n}")]
     assert "PlayedMap(" in pickup, "a bound bot queued on an unlisted map is not picked up"
-    for list_id in ("kWsgListId", "kAbListId", "kAvListId"):
-        assert list_id in text[text.index("std::string mapLine = \"bg maps:\""):][:600], \
+    for list_id in ("kWsgListId", "kAbListId", "kAvListId", "kRandomListId"):
+        assert list_id in text[text.index("std::string mapLine = \"bg maps:\""):][:900], \
             f"the map line must loop over {list_id}"
     status = text[text.index("std::vector<std::string> Status()"):]
-    assert "for (std::uint32_t listId : { kWsgListId, kAbListId, kAvListId })" in status
+    assert "for (std::uint32_t listId : { kWsgListId, kAbListId, kAvListId, kRandomListId })" in status
 
 
 def check_av_data(src):
@@ -331,6 +331,85 @@ def check_av_data(src):
     assert "av node banner spawn is missing on map 30" in body, "the missing-node line must name map 30"
     assert "a general spawn is missing on map 30" in body, "a missing general must turn the map off"
     assert "(!generalSpawn[0] || !generalSpawn[1])" in body, "the general check must look at both spawns"
+
+
+def check_random_queue(src, conf):
+    """R3: the core's random battleground queue (list 32) is one more map, played only when every map the core can pick is."""
+    text = src["forever/src/host/bg/TbBgQueue.cpp"]
+    header = src["forever/src/host/bg/TbBgMapData.h"]
+    data = src["forever/src/host/bg/TbBgMapData.cpp"]
+    ids = src["ai/playerbot/policy/bg/BgIds.h"]
+    policy = src["ai/playerbot/policy/bg/BgQueuePolicy.h"]
+
+    # The id is the core's own, quoted from SharedDefines.h at the pin: `BATTLEGROUND_RB             = 32`.
+    assert number_of(ids, "kRandomListId") == "32", "kRandomListId is not 32"
+    defines = core_text("game/Miscellaneous/SharedDefines.h")
+    if defines is None:
+        raise unittest.SkipTest(f"no core checkout at the pin {PIN[:9]} (set FOREVER_CORE)")
+    assert re.search(r"BATTLEGROUND_RB\s*=\s*32", defines), "the core's random battleground is not SharedDefines' 32"
+
+    # A match's list id is the queue it was created for, never the map a random pick landed on.
+    assert "GetTypeID()" not in text, \
+        "a random match's GetTypeID is the picked map: every list comparison reads GetQueueID().BattlemasterListId"
+    helper = text[text.index("std::uint32_t MatchListId("):]
+    helper = helper[:helper.index("\n}")]
+    assert "GetQueueID().BattlemasterListId" in helper, "MatchListId is the queue the match was created for"
+    # The random entry shares the bracket map (template 32's MapIDs.front()), so the by-map lookup must never answer it.
+    assert "Random = 4" in header, "BgMapKind needs the random slot"
+    assert "std::vector<std::uint32_t> randomMaps;" in header, "the random entry keeps the maps the core can pick"
+    assert "std::array<BgMapInfo, 4>" in data and "maps[3].kind = BgMapKind::Random;" in data, \
+        "the store holds four maps, random at index 3"
+    lookup = data[data.index("BgMapInfo const* BgMapByMapId("):]
+    lookup = lookup[:lookup.index("\n}")]
+    assert "map.kind == BgMapKind::Random" in lookup and "continue;" in lookup, \
+        "a WSG match on map 489 must not read as the random entry"
+    body = data[data.index("void LoadBgMapData()"):]
+    for needle in ("BgMapKind::Random", "InternalOnly", "IsDisabledFor(DISABLE_TYPE_BATTLEGROUND", "randomMaps"):
+        assert needle in body, f"the random entry's off checks miss {needle}"
+
+    # Bg.Maps accepts random, and the template keeps it out of the default: the round only plays what an operator lists.
+    assert 'else if (word == "random")' in text, "TortoiseBots.Bg.Maps must accept random"
+    assert "bool const wasOn[4]" in text and "std::uint32_t const listIds[4] = { kWsgListId, kAbListId, kAvListId, kRandomListId };" in text, \
+        "the fourth slot is random, drained on a reload like the others"
+    assert "s.mapOn[3] = maps[3];" in text, "the random slot must be set from the parse"
+    assert re.search(r'GetStringDefault\("TortoiseBots\.Bg\.Maps", "wsg,ab"\)', text), \
+        "the code default of Bg.Maps must not list random"
+    assert re.search(r'^TortoiseBots\.Bg\.Maps = "wsg,ab"$', conf, re.M), "the template must ship Bg.Maps without random"
+
+    # A random pick can be any map of the core's list, so the round plays random only when every one of them is in Bg.Maps.
+    played = text[text.index("BgMapInfo const* PlayedMap("):]
+    played = played[:played.index("\n}")]
+    assert "GetBattlegroundTemplateByMapId" not in text and "GetBattlegroundTemplateByMapId" not in data, \
+        "the by-map template lookup is private in the core: a managed map's one-map template by list id is the same object"
+    assert "RandomMapsListed(*map)" in played, "random is played only when every map of the core's list is in Bg.Maps"
+    assert "not in Bg.Maps" in text, ".tb bg status must name the map that keeps random off"
+    assert '"random not in Bg.Maps"' in text, ".tb bg status must say so while the random token itself is absent"
+    # Removing a map while `random` stays listed stops the queue without a token change: it is drained, and a pending tick
+    # answers no invitation on a map the round no longer plays.
+    load = text[text.index("void LoadConfig()"):]
+    load = load[:load.index("\nbool Enabled()")]
+    assert "wasRandomPlayed" in load and "DrainMap(kRandomListId);" in load, \
+        "removing a map random needs drains the random queue"
+    assert "if (!PlayedMap(track.listId))" in text, \
+        "a queued or invited bot on a map that is no longer played leaves instead of accepting"
+    # A list whose largest core minimum does not fit its smallest side can never fill a picked map to its minimum.
+    data_body = data[data.index("void LoadBgMapData()"):]
+    assert "largestMin > smallestMax" in data_body, "an unfillable random list must be off, not underfilled"
+    status = text[text.index("std::vector<std::string> Status()"):]
+    map_line = status[:status.index("// Instances holding bots")]
+    assert "kRandomListId" in map_line and "randomMaps" in map_line, \
+        "the map line must print the random row and its maps"
+    assert "list=" in status and "MatchListId(battleground)" in status, \
+        "a running match line prints the queue it was created for, not the picked map"
+
+    # The target: the largest of its maps' minimums, capped at the smallest full side.
+    assert "struct BgRandomMapLimits" in policy
+    assert "inline std::uint32_t BgRandomSideMin(" in policy
+    assert "min = std::max(min, map.effectiveMin);" in policy, "the target takes the largest minimum of its maps"
+    assert "return std::min(min, cap);" in policy, "a minimum above the smallest full side is capped"
+    facts = text[text.index("BgBucketFacts BucketFacts("):]
+    facts = facts[:facts.index("\n}")]
+    assert "BgRandomSideMin(" in facts and "randomMaps" in facts, "a random bucket's target covers every pick"
 
 
 def check_fill_minimum(src):
@@ -435,9 +514,9 @@ def check_map_reload_drain(src):
     text = src["forever/src/host/bg/TbBgQueue.cpp"]
     load = text[text.index("void LoadConfig()"):]
     load = load[:load.index("\nbool Enabled()")]
-    assert "bool const wasOn[3] = { s.mapOn[0], s.mapOn[1], s.mapOn[2] };" in load, \
+    assert "bool const wasOn[4] = { s.mapOn[0], s.mapOn[1], s.mapOn[2], s.mapOn[3] };" in load, \
         "the reload must remember which maps were on"
-    assert "std::uint32_t const listIds[3] = { kWsgListId, kAbListId, kAvListId };" in load, \
+    assert "std::uint32_t const listIds[4] = { kWsgListId, kAbListId, kAvListId, kRandomListId };" in load, \
         "the slots map to their list ids"
     assert "if (wasOn[slot] && !s.mapOn[slot])" in load and "DrainMap(listIds[slot]);" in load, \
         "a map dropped from Bg.Maps is drained"
@@ -704,7 +783,8 @@ def check_bound_master(src):
 
 def check_map_data_ready(src):
     data = src["forever/src/host/bg/TbBgMapData.cpp"]
-    assert "!map.offWhy" not in data, "a pointer test on offWhy was always false: the missing-spawn checks never ran"
+    assert not re.search(r"!map\.offWhy(?!\.empty\(\))", data), \
+        "a pointer test on offWhy was always false: the missing-spawn checks never ran"
     assert "map.offWhy.empty()" in data, "the off reason must be read as a string"
     header = src["forever/src/host/bg/TbBgMapData.h"]
     assert "std::string offWhy;" in header, "a char const* offWhy made !offWhy compile as a null test"
@@ -767,6 +847,9 @@ class Bg1Wiring(unittest.TestCase):
 
     def test_av_points_come_from_the_core_data(self):
         check_av_data(sources())
+
+    def test_the_random_queue_is_the_core_list(self):
+        check_random_queue(sources(), CONF.read_text())
 
     def test_fill_keeps_bots_for_a_bucket_that_can_form(self):
         check_fill_minimum(sources())
@@ -1230,6 +1313,51 @@ class Bg1Mutations(unittest.TestCase):
         self.assertFails(check_map_reload_drain, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
             "            BracketOfSlot(player, listId, found == S().bots.end() ? 0 : found->second.bracket);",
             "            found == S().bots.end() ? 0 : found->second.bracket;"))
+
+    def test_random_get_type_mutation(self):
+        # one compare back on the picked map: a random match then reads as WSG/AB/AV and never matches its own queue
+        self.assertFails(check_random_queue, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
+            "MatchListId(battleground) == listId)", "std::uint32_t(battleground->GetTypeID()) == listId)"),
+            CONF.read_text())
+
+    def test_random_unlisted_map_mutation(self):
+        # random played while one of the core's maps is not in Bg.Maps: a random pick can land on a map the round did not fill
+        self.assertFails(check_random_queue, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
+            "    if (map->kind == BgMapKind::Random && !RandomMapsListed(*map))\n        return nullptr;\n", ""),
+            CONF.read_text())
+
+    def test_random_by_map_mutation(self):
+        # the random entry answers the by-map lookup on its bracket map: every WSG match reads as random
+        mutated = sources()
+        rel = "forever/src/host/bg/TbBgMapData.cpp"
+        mutated[rel] = mutated[rel].replace("        if (map.kind == BgMapKind::Random)\n            continue;\n", "")
+        self.assertFails(check_random_queue, mutated, CONF.read_text())
+
+    def test_random_smallest_min_mutation(self):
+        # the smallest minimum instead of the largest: a random queue fills for the cheapest map and starts the costliest below it
+        mutated = sources()
+        rel = "ai/playerbot/policy/bg/BgQueuePolicy.h"
+        mutated[rel] = mutated[rel].replace("min = std::max(min, map.effectiveMin);",
+            "min = min ? std::min(min, map.effectiveMin) : map.effectiveMin;")
+        self.assertFails(check_random_queue, mutated, CONF.read_text())
+
+    def test_random_reload_drain_mutation(self):
+        # removing `av` while `random` stays listed leaves list-32 bots queued for a queue the round no longer answers
+        self.assertFails(check_random_queue, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
+            "    if (wasRandomPlayed && s.mapOn[3] && !PlayedMap(kRandomListId))\n        DrainMap(kRandomListId);\n", ""),
+            CONF.read_text())
+
+    def test_random_accept_disabled_mutation(self):
+        # a pending list-32 invitation is accepted after its map stopped being played
+        self.assertFails(check_random_queue, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
+            "if (!PlayedMap(track.listId))", "if (false)"), CONF.read_text())
+
+    def test_random_impossible_limits_mutation(self):
+        # a random list whose largest minimum does not fit its smallest side is left on and underfilled
+        mutated = sources()
+        rel = "forever/src/host/bg/TbBgMapData.cpp"
+        mutated[rel] = mutated[rel].replace("largestMin > smallestMax", "false")
+        self.assertFails(check_random_queue, mutated, CONF.read_text())
 
 
 if __name__ == "__main__":

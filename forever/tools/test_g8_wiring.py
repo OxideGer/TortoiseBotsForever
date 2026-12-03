@@ -54,7 +54,11 @@ class G8Wiring(unittest.TestCase):
     def test_facts_know_the_crowd_control(self):
         facts = text("forever/src/host/run/TbRunFacts.cpp")
         self.assertIn("m.polymorph = cls == CLASS_MAGE && KnowsPolymorph(bot);", facts)
-        self.assertIn("m.canSap = false;", facts)
+        # #793 (pre-pull crowd control) replaced the unconditional `m.canSap = false;` with the rule: set under AutoCc, true only for a Sap kit with a real
+        # player master and no "no sap" strategy. A member cannot sap unless that rule allows it; the fresh member fact defaults canSap to false.
+        self.assertIn("m.canSap = (m.cc & DungeonRun::CcBit(DungeonRun::CcFamily::Sap)) && memberAi && memberAi->HasRealPlayerMaster() &&", facts)
+        self.assertIn('!memberAi->HasStrategy("no sap", BotState::BOT_STATE_NON_COMBAT);', facts)
+        self.assertIn("bool canSap = false;", text("runtime/DungeonRunPolicy.h"))
         self.assertGreaterEqual(facts.count("RunCcHeld("), 4)       # creature, engaged, attacker + the definition
         pure = text("forever/src/host/run/TbRunFactsPure.h")
         self.assertIn("u.polymorphed = c.polymorphed;", pure)

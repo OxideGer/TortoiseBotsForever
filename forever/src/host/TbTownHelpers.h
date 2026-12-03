@@ -81,7 +81,7 @@ inline std::vector<TrainerSpell> TrainerSpells(Creature* creature)
 }
 
 // Eligibility without money (discountMod = 0), so the caller can track the cheapest unaffordable visit.
-inline bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpell const& spell)
+inline bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpell const& spell, bool enforceProfessionPair = true)
 {
     TrainerSpellView view;
     view.spellId = spell.spell;
@@ -89,7 +89,7 @@ inline bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpell c
     view.reqSkillLine = spell.reqSkill;
     view.reqSkillRank = spell.reqSkillValue;
     view.reqLevel = spell.reqLevel;
-    return CanTeachTrainerSpell(bot, creature, view, 0.0f);
+    return CanTeachTrainerSpell(bot, creature, view, 0.0f, nullptr, enforceProfessionPair);
 }
 
 // The nearest mailbox as a guid (empty when there is none).

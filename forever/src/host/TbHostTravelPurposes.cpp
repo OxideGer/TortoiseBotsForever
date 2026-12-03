@@ -1,4 +1,5 @@
 #include "host/TbCoreGlue.h"
+#include "host/TbAutoProfs.h"
 #include "host/TbAutoToolsPure.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbHostAuction.h"
@@ -16,6 +17,7 @@
 
 #include "runtime/HireLifecycle.h"
 #include "runtime/policy/ah/AhBuyerPolicy.h"
+#include "TbBotMgr.h"
 
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
@@ -612,6 +614,10 @@ bool RowDueIgnoringMoney(Player const* bot, CatalogRow const& row)
 
 bool TradeRowFitsBot(Player const* bot, CatalogRow const& row)
 {
+    // A pool bot's trip must not chase a first-rank primary outside its AutoProfessions pair: the visit would refuse
+    // it, so the need, the chooser and the visit agree.
+    if (!TortoiseBots::autoprofs::TrainerRowFitsPlan(bot, row.spellId))
+        return false;
     if (!row.reqSkillLine)
         return true;
     if (bot->HasSkill(row.reqSkillLine))
@@ -630,6 +636,9 @@ TrainerStateKey GenericStateKey(Player const* bot, TrainerType type)
     for (uint32_t skill : Catalog().requiredSkills)
         key.requiredSkills = key.requiredSkills * 1000003u + bot->GetSkillValue(skill);
     key.requiredSkills = key.requiredSkills * 1000003u + bot->GetFreePrimaryProfessionPoints();
+    // The pair rule above reads these two: a reload of AutoProfessions or a bot that changes pool status rebuilds.
+    key.requiredSkills = key.requiredSkills * 1000003u + (TortoiseBots::autoprofs::Enabled() ? 1u : 0u);
+    key.requiredSkills = key.requiredSkills * 1000003u + (TortoiseBots::BotMgr::Instance().IsPoolBot(bot->GetGUID()) ? 1u : 0u);
     return key;
 }
 

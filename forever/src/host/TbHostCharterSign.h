@@ -17,7 +17,7 @@ namespace tbhost
 namespace charter
 {
 
-// World thread: consume the newest captured charter offer for this bot, decide and sign when accepted. Cheap while
+// World thread: consume one captured charter offer for this bot, decide and sign when accepted. Cheap while
 // nothing was captured. The caller runs it only for a bot that is not an owned alt, and only with guilds on.
 void Tick(Player* bot);
 

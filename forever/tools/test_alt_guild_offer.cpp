@@ -1,12 +1,19 @@
-// The live shape of the player's charter offer at the packet hook (forever/src/host/TbHostAltGuild.h,
-// detail::ParseClientOffer). CMSG_OFFER_PETITION is a queued client packet: the socket keeps the four opcode bytes at
-// the front of the buffer and reads them before the session sees the packet (WorldSocket::ReadDataHandler), so the
-// read position sits at the payload. The hook must read the two packed guids from there. Read from byte 0 instead and
-// the opcode's first two bytes are taken as the guid mask — 0x0289 has no type byte, so the guid comes out empty and
-// the owner's offer never reaches the alt (the live failure this fixture reproduces).
+// Two fixtures for the alt-bot charter capture (forever/src/host/TbHostAltGuild.h):
 //
-// The fixture is the packet forever-agent main wrote on forever-test2 for #359: raw opcode 0x3D0289, the charter item
-// guid 0x0C011800000000000000000000000118, then the alt player guid 0x0801180000000000000000000000000B.
+// 1. The live shape of the player's charter offer at the packet hook (detail::ParseClientOffer). CMSG_OFFER_PETITION
+//    is a queued client packet: the socket keeps the four opcode bytes at the front of the buffer and reads them
+//    before the session sees the packet (WorldSocket::ReadDataHandler), so the read position sits at the payload.
+//    The hook must read the two packed guids from there. Read from byte 0 instead and the opcode's first two bytes
+//    are taken as the guid mask — 0x0289 has no type byte, so the guid comes out empty and the owner's offer never
+//    reaches the alt (the live failure this fixture reproduces).
+//
+// 2. The offer slots: every charter offer keeps its own record and proof, keyed by the charter item, so an unrelated
+//    offer arriving before the owner's is answered cannot replace it. The single-slot capture lost the owner's
+//    charter to the next one (the failure the second fixture reproduces).
+//
+// The first fixture is the packet forever-agent main wrote on forever-test2 for #359: raw opcode 0x3D0289, the
+// charter item guid 0x0C011800000000000000000000000118, then the alt player guid
+// 0x0801180000000000000000000000000B.
 //
 // Build & run:
 //   g++ -std=c++17 -Iforever/tools/alt_guild_fakes -Iforever/src -I. forever/tools/test_alt_guild_offer.cpp
@@ -18,7 +25,9 @@
 #include "host/TbHostAltGuild.h"
 
 #include <cassert>
+#include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -42,6 +51,54 @@ WorldPacket Queued(std::vector<uint8> buffer)
     assert(packet.read<uint32>() == 0x3D0289u);   // what WorldSocket::ReadDataHandler does with the opcode
     assert(packet.rpos() == 4);
     return packet;
+}
+
+ObjectGuid Guid(uint64 low, uint64 high)
+{
+    ObjectGuid guid;
+    guid.data[0] = low;
+    guid.data[1] = high;
+    return guid;
+}
+
+ObjectGuid ItemGuid(uint64 counter) { return Guid(counter, UI64LIT(0x0C01180000000000)); }
+ObjectGuid PlayerGuid(uint64 counter) { return Guid(counter, UI64LIT(0x0801180000000000)); }
+
+// ObjectGuid.cpp operator<<: the mask of the guid's present bytes, then those bytes. The type byte's bit (0x8000)
+// is set for every guid built here, so the copy decodes back to the same guid.
+std::vector<uint8> Packed(ObjectGuid const& guid)
+{
+    uint16 mask = 0;
+    for (std::size_t i = 0; i < ObjectGuid::BytesSize; ++i)
+        if ((guid.data[i / 8] >> (8 * (i % 8))) & 0xFF)
+            mask = uint16(mask | (1u << i));
+
+    std::vector<uint8> out{ uint8(mask), uint8(mask >> 8) };
+    for (std::size_t i = 0; i < ObjectGuid::BytesSize; ++i)
+        if (mask & (1u << i))
+            out.push_back(uint8(guid.data[i / 8] >> (8 * (i % 8))));
+    return out;
+}
+
+// ServerPetitionShowSignatures::Write: the item, the owner, the owner's account, the petition id, the signature
+// count. Only the first two are read by the capture; the rest is there so the packet is the real shape.
+std::vector<uint8> PetitionList(ObjectGuid const& item, ObjectGuid const& owner)
+{
+    std::vector<uint8> const ownerBytes = Packed(owner);
+    std::vector<uint8> const account = Packed(Guid(0x30, UI64LIT(0x0400000000000000)));
+    std::vector<uint8> out = Packed(item);
+    out.insert(out.end(), ownerBytes.begin(), ownerBytes.end());
+    out.insert(out.end(), account.begin(), account.end());
+    out.insert(out.end(), 8, uint8(0));
+    return out;
+}
+
+void ResetBot(ObjectGuid bot)
+{
+    tbhost::altguild::detail::OfferSlots& slots = tbhost::altguild::detail::Slots();
+    std::lock_guard<std::mutex> lock(slots.lock);
+    slots.invites.erase(bot.GetCounter());
+    slots.charters.erase(bot.GetCounter());
 }
 }
 
@@ -120,6 +177,203 @@ int main()
         assert(!ParseClientOffer(packet, item, target));
     }
 
+    // An unrelated charter offer arriving before the owner's is answered must not discard it: both lists wait, and
+    // each pairs with the proof of its own charter (the single-slot capture kept only the last one).
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ObjectGuid const owner = PlayerGuid(0x0B);
+        ObjectGuid const stranger = PlayerGuid(0x0C);
+        ObjectGuid const ownerCharter = ItemGuid(0x118);
+        ObjectGuid const strangerCharter = ItemGuid(0x119);
+        ResetBot(bot);
+
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            RecordProof(detail::Slots().charters[bot.GetCounter()], ownerCharter, owner, true, 1000);
+        }
+        WorldPacket ownerList(PetitionList(ownerCharter, owner));
+        NotePetitionOffer(bot, ownerList);
+
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            RecordProof(detail::Slots().charters[bot.GetCounter()], strangerCharter, stranger, false, 1001);
+        }
+        WorldPacket strangerList(PetitionList(strangerCharter, stranger));
+        NotePetitionOffer(bot, strangerList);
+
+        int seen = 0;
+        bool ownerKept = false;
+        bool strangerKept = false;
+        bool strangerRefused = false;
+        detail::PetitionOffer offer;
+        detail::OfferProof proof;
+        while (TakePetitionOffer(bot, offer, proof))
+        {
+            ++seen;
+            if (offer.item == ownerCharter)
+                ownerKept = proof.valid && proof.item == ownerCharter && proof.sender == owner;
+            else if (offer.item == strangerCharter)
+            {
+                strangerKept = true;
+                strangerRefused = !proof.valid && proof.sender == stranger;
+            }
+        }
+        assert(seen == 2);
+        assert(ownerKept);
+        assert(strangerKept && strangerRefused);
+        ResetBot(bot);
+    }
+
+    // A later request that cannot sign does not take over the owner's proof for the same charter.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ObjectGuid const charter = ItemGuid(0x118);
+        ResetBot(bot);
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            RecordProof(pending, charter, PlayerGuid(0x0B), true, 1000);
+            RecordProof(pending, charter, PlayerGuid(0x0C), false, 1001);
+            assert(pending.proofs.size() == 1);
+            assert(pending.proofs.at(charter.GetRawValue(0)).valid);
+            assert(pending.proofs.at(charter.GetRawValue(0)).sender == PlayerGuid(0x0B));
+        }
+        ResetBot(bot);
+    }
+
+    // A signature list the capture has no proof for could never be signed, so it is not kept.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ResetBot(bot);
+        WorldPacket orphanList(PetitionList(ItemGuid(0x200), PlayerGuid(0x0D)));
+        NotePetitionOffer(bot, orphanList);
+        detail::PetitionOffer offer;
+        detail::OfferProof proof;
+        assert(!TakePetitionOffer(bot, offer, proof));
+        ResetBot(bot);
+    }
+
+    // A burst is bounded: at the cap an offer that can sign makes room by dropping one that cannot, and an offer
+    // that cannot sign waits only while there is room. A stranger's burst therefore never keeps the owner's out.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ResetBot(bot);
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            for (std::size_t i = 0; i < kMaxPendingCharterOffers; ++i)
+                RecordProof(pending, ItemGuid(0x300 + i), PlayerGuid(0x10 + i), false, 1000);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+
+            RecordProof(pending, ItemGuid(0x400), PlayerGuid(0x0B), true, 1001);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+            assert(pending.proofs.count(ItemGuid(0x400).GetRawValue(0)) == 1);
+
+            RecordProof(pending, ItemGuid(0x401), PlayerGuid(0x20), false, 1002);
+            assert(pending.proofs.count(ItemGuid(0x401).GetRawValue(0)) == 0);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+        }
+        ResetBot(bot);
+    }
+
+    // A bot every sender may authorize (a pool bot) can fill the capture with requests the core refused: their
+    // proofs arrive at the offer, but no signature list follows, so the tick never drains them. At the cap those
+    // requests give way to a newer offer, which still pairs with its own list.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ObjectGuid const newcomer = PlayerGuid(0x30);
+        ObjectGuid const newcomerCharter = ItemGuid(0x700);
+        ResetBot(bot);
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            for (std::size_t i = 0; i < kMaxPendingCharterOffers; ++i)
+                RecordProof(pending, ItemGuid(0x600 + i), PlayerGuid(0x10 + i), true, 1000);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+
+            RecordProof(pending, newcomerCharter, newcomer, true, 1001);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+            assert(pending.proofs.count(newcomerCharter.GetRawValue(0)) == 1);
+        }
+
+        WorldPacket newcomerList(PetitionList(newcomerCharter, newcomer));
+        NotePetitionOffer(bot, newcomerList);
+        detail::PetitionOffer offer;
+        detail::OfferProof proof;
+        assert(TakePetitionOffer(bot, offer, proof));
+        assert(offer.item == newcomerCharter);
+        assert(proof.valid && proof.sender == newcomer);
+        ResetBot(bot);
+    }
+
+    // The cap still bounds real work: offers already waiting for the tick keep their proofs, and one more waits for
+    // the next tick instead of pushing a waiting offer out.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ResetBot(bot);
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            for (std::size_t i = 0; i < kMaxPendingCharterOffers; ++i)
+                RecordProof(pending, ItemGuid(0x800 + i), PlayerGuid(0x40 + i), true, 1000);
+        }
+        for (std::size_t i = 0; i < kMaxPendingCharterOffers; ++i)
+        {
+            WorldPacket list(PetitionList(ItemGuid(0x800 + i), PlayerGuid(0x40 + i)));
+            NotePetitionOffer(bot, list);
+        }
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            assert(pending.offers.size() == kMaxPendingCharterOffers);
+            RecordProof(pending, ItemGuid(0x900), PlayerGuid(0x50), true, 1001);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+            assert(pending.proofs.count(ItemGuid(0x900).GetRawValue(0)) == 0);
+        }
+        ResetBot(bot);
+    }
+
+    // An offer whose proof expired is no longer pending: it could only refuse, so it must not take the tick's one
+    // charter answer or leave a fresh offer waiting behind it.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ObjectGuid const owner = PlayerGuid(0x0B);
+        ObjectGuid const expiredCharter = ItemGuid(0x500);
+        ObjectGuid const freshCharter = ItemGuid(0x501);
+        ResetBot(bot);
+
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            RecordProof(detail::Slots().charters[bot.GetCounter()], expiredCharter, owner, true, 1000);
+        }
+        WorldPacket expiredList(PetitionList(expiredCharter, owner));
+        NotePetitionOffer(bot, expiredList);
+
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            RecordProof(detail::Slots().charters[bot.GetCounter()], freshCharter, owner, true,
+                1000 + kCharterProofMaxAgeMs + 1);
+        }
+        WorldPacket freshList(PetitionList(freshCharter, owner));
+        NotePetitionOffer(bot, freshList);
+
+        detail::PetitionOffer offer;
+        detail::OfferProof proof;
+        assert(TakePetitionOffer(bot, offer, proof));
+        assert(offer.item == freshCharter);
+        assert(proof.valid && proof.sender == owner);
+        assert(!TakePetitionOffer(bot, offer, proof));
+        ResetBot(bot);
+    }
+
     std::puts("offer packet: PASS (the offer is read at the queued packet's read position)");
+    std::puts("charter offers: PASS (one record per charter; an unrelated offer never discards the owner's)");
     return 0;
 }
