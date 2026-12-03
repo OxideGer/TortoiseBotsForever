@@ -39856,6 +39856,28 @@ static void TestPullHealerSightWalk()
     }
 }
 
+// A player's `.bot run resume` lets the pull go out below the line; an automatic resume (a wipe's self-recovery, a
+// regroup extension) keeps the gate.
+static void TestPullManaGateAndResumes()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    {
+        Run r = Start(&plan);
+        Pause(r, "paused for the test");
+        CHECK(Resume(r));
+        CHECK(!r.pullManaGateSpent);
+    }
+    {
+        Run r = Start(&plan);
+        Pause(r, "paused for the test");
+        LeadSpot lead;
+        std::string refusal;
+        CHECK(ResumeChecked(r, lead, refusal));
+        CHECK(r.pullManaGateSpent);
+    }
+}
+
 // A party already rested to the full lines by the wipe back-off (#812, 80 % healer mana) passes the after-death line
 // with no extra rest.
 static void TestPullManaGatePassesARestedParty()
@@ -39883,6 +39905,7 @@ int main()
     TestPullManaGateUsesTheAfterDeathLine();
     TestPullManaGateSpendsAndPauses();
     TestPullHealerSightWalk();
+    TestPullManaGateAndResumes();
     TestPullManaGatePassesARestedParty();
     TestZgC3HopDipsIntoThePool();
     TestLeadInPoolHeadingAshoreIsNotWet();

@@ -6790,10 +6790,6 @@ inline bool Resume(Run& r)
     r.rejoinTries.clear();
     r.offMapNoted.clear();
     ResetStep(r);
-    // The player asked for this run to go on: the healer mana gate does not hold it again. An automatic resume (a wipe's
-    // self-recovery, a regroup extension, a player back after a hold) keeps the gate.
-    if (r.pausedByPlayer)
-        r.pullManaGateSpent = true;
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
     // A step that is never skipped starts its refusals over: the next one may
     // search a stand-in from the lead bot's new spot and hop it off an island.
@@ -6884,6 +6880,7 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
                 RearmRescueAfterDeath(r);
                 if (!Resume(r))
                     return false;
+                r.pullManaGateSpent = true; // the player's resume lets this pull go out below the mana line
                 r.note = "resumed: the lead bot is in another part of the instance (" + Num(planYd) +
                     " yd from the run): regrouping, then the rescue teleport";
                 return true;
@@ -6894,7 +6891,12 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
             return false;
         }
     }
-    return Resume(r);
+    bool const resumed = Resume(r);
+    // The player asked for the run to go on: the healer mana gate does not hold this pull again. An automatic resume
+    // (a wipe's self-recovery, a regroup extension, a player back after a hold) goes through Resume, not this.
+    if (resumed)
+        r.pullManaGateSpent = true;
+    return resumed;
 }
 
 // `.bot run skip`: leaves the current step out and goes on running (from a
