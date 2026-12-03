@@ -1886,8 +1886,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     if (f.leadAlive)
         f.doors = InstanceDoors(rec.run.plan->map);
     ReadStep(c, f);
-    // The rescue's own point read, only while the run asks for it (one grid scan per request, never per tick).
-    if (rec.run.rescueScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
+    // The rescue's own point read, only while the run asks for it (one grid scan per request, never per tick). An approach skip
+    // whose point is in sight by now is dropped by the policy before any read (StrandedTeleportTick), so it asks for none.
+    if (rec.run.rescueScanWanted && !(rec.run.strandApproach && f.seen) && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadRescueFacts(c.lead, c.bots, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
     NotKnownField(c, "leadShotYd");
     NotKnownField(c, "members.actedMs(exact)");
