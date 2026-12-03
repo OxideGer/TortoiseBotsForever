@@ -4727,7 +4727,7 @@ inline bool OutOfGather(const MemberFact& m)
 // it comes once its fight ends. The same budget as a straggler that keeps coming (kGatherComingMaxMs in all,
 // Run::gatherComingMs). A bot in a fight cannot be summoned or walked to the lead, so the ceiling would otherwise
 // pause at once on it while the rest of the party stands together. True when it waits (the note is set).
-inline bool StragglerFightWait(Run& r, const Facts& f)
+inline std::string StragglersInFight(const Facts& f)
 {
     std::string held;
     for (const MemberFact& m : f.members)
@@ -4736,6 +4736,12 @@ inline bool StragglerFightWait(Run& r, const Facts& f)
             continue;
         held += (held.empty() ? "" : ", ") + m.name + " (" + Num(m.yd) + " yd)";
     }
+    return held;
+}
+
+inline bool StragglerFightWait(Run& r, const Facts& f)
+{
+    std::string const held = StragglersInFight(f);
     if (held.empty() || kGatherCapMs + r.gatherComingMs >= kGatherComingMaxMs)
         return false;
     r.gatherComingMs += kGatherCapMs;
@@ -22948,9 +22954,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 if (r.regroupMs > r.regroupGatherCapMs)
                 {
-                    if (SummonStraggler(r, f, order) || HeldStragglerWait(r, f) || StragglerFightWait(r, f) ||
-                        StragglerLadderPending(r, f))
+                    std::string const fighting = StragglersInFight(f);
+                    if (SummonStraggler(r, f, order) || HeldStragglerWait(r, f) || StragglerLadderPending(r, f))
                         r.RestartRegroupClock();
+                    else if (!fighting.empty() && r.regroupMs <= r.regroupGatherCapMs + kGatherComingMaxMs)
+                        // A straggler still in a fight is waited for inside the regroup's own clock, so the
+                        // grace is bounded by elapsed time and never restarts the gather.
+                        r.note = "regroup: " + fighting + " in a fight: waiting for it to come when the fight ends";
                     else
                         Pause(r, "regroup: the party did not gather within " +
                             std::to_string(r.regroupGatherCapMs / 1000) + " s (a bot is " + Num(f.maxMemberYd) +

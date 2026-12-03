@@ -24170,9 +24170,12 @@ static void TestGatherWaitsForABotHeldByUnattackable()
     n.regroupMs = kGatherCapMs + 1000;
     n.straggle["Helmina"].rung = 2; // the straggler ladder walked and summoned her already
     n.straggle["Helmina"].rungMs = kStragglerSettleMs;
-    // Her fight still on: the regroup waits inside the coming budget, then pauses.
-    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 10 && n.state == State::Running; ++i)
-        Tick(n, g);
+    // Her fight still on: the regroup waits inside its own clock (the gather ceiling plus the coming budget),
+    // never restarting it, then pauses.
+    Tick(n, gh);
+    CHECK(n.state == State::Running && n.note.find("in a fight") != std::string::npos);
+    for (std::uint32_t i = 0; i < kGatherComingMaxMs / kTickMs + 4 && n.state == State::Running; ++i)
+        Tick(n, gh);
     CHECK(n.state == State::Paused && n.note.find("regroup: the party did not gather within") != std::string::npos);
 }
 
