@@ -135,7 +135,7 @@ Unit* GrindTargetValue::Calculate()
     // no travel destination, so without this it idles until a mob wanders
     // into the 60 yd scan. A low-level masterless bot then walks to the
     // nearest in-cap XP mob instead of gossip-touring the camp.
-    if (!target && !ai::GuildOrderCraftWaiting(bot))
+    if (!target && !ai::GuildOrderCraftWaiting(bot) && !ai::GuildOrderRecovering(bot))
         target = FindIdleFallbackTarget();
 
     return target;
@@ -291,8 +291,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
 
     // Self-defence above answers anything already fighting the bot. A craft
     // order's next step (a reagent mail, the walk to it, the cast) only runs
-    // out of combat, so the bot opens no new fight while it waits.
-    if (ai::GuildOrderCraftWaiting(bot))
+    // out of combat, so the bot opens no new fight while it waits. An order
+    // bot healing from a death is in the same bind: the camp that killed it
+    // is where it stands, and a new pull there cost it the next revive too.
+    if (ai::GuildOrderCraftWaiting(bot) || ai::GuildOrderRecovering(bot))
         return nullptr;
 
     // A skin or drop farm order parked on its spot hunts the order's own

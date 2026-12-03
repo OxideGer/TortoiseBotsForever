@@ -48,6 +48,26 @@ int main()
     CHECK(ClassifyZoneMove(0, kZoneMoveDeaths) == ZoneMoveTrigger::Deaths);
     CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 0) == ZoneMoveTrigger::NoProgress);
 
+    // ---- death place ----
+    // The order's death count groups by place: the same camp on the road to
+    // the plan counts like one inside the zone, a distant death starts over.
+    {
+        uint32_t const nowMs = 10u * 60u * 1000u;
+        CHECK(SameOrderDeathPlace(1, 100.0f, 200.0f, nowMs - 60u * 1000u, 1, 120.0f, 230.0f, nowMs));
+        CHECK(SameOrderDeathPlace(1, -7000.0f, -4000.0f, nowMs - 60u * 1000u, 1, -7000.0f, -4000.0f, nowMs));
+        // Another hunting ground (beyond the 300 yd radius).
+        CHECK(!SameOrderDeathPlace(1, 100.0f, 200.0f, nowMs - 60u * 1000u, 1, 700.0f, 200.0f, nowMs));
+        // Another map, or the window has passed.
+        CHECK(!SameOrderDeathPlace(1, 100.0f, 200.0f, nowMs - 60u * 1000u, 2, 100.0f, 200.0f, nowMs));
+        CHECK(!SameOrderDeathPlace(1, 100.0f, 200.0f, nowMs - kOrderDeathPlaceWindowMs - 1u, 1, 100.0f, 200.0f, nowMs));
+        // No previous place (the counter was reset): a fresh count.
+        CHECK(!SameOrderDeathPlace(0, 0.0f, 0.0f, 0u, 1, 100.0f, 200.0f, nowMs));
+        // WorldTimer wraps: a counter 100 ms before the wrap and a death just
+        // after it are one place.
+        uint32_t const nearWrap = UINT32_MAX - 50u;
+        CHECK(SameOrderDeathPlace(1, 100.0f, 200.0f, nearWrap, 1, 100.0f, 200.0f, 40u));
+    }
+
     // ---- cross-sea filter ----
     {
         std::vector<FarmZone> zones{ Zone(1, false), Zone(2, true), Zone(3, false), Zone(4, true) };

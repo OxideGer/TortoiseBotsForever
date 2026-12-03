@@ -1806,19 +1806,39 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         }
         if (best == size_t(-1))
         {
-            // Every spot in the zone was searched empty: try them again
-            // rather than pinning the bot at a spot it already checked.
+            // Every spot in the zone was searched empty (or sits in the death
+            // memory): try them again rather than pinning the bot at a spot it
+            // already checked. A spot outside the death memory comes first;
+            // with all of them inside it, the spot farthest from the bot wins -
+            // it stands where it just died, and the nearest point is that camp.
             trip.tried.clear();
             float nearestSq = -1.0f;
             for (size_t i = 0; i < trip.points.size(); ++i)
             {
                 FarmPoint const& point = trip.points[i];
+                if (botAi && botAi->IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs))
+                    continue;
                 ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
                 float const distance = candidate.sqDistance2d(botPos);
                 if (nearestSq < 0.0f || distance < nearestSq)
                 {
                     best = i;
                     nearestSq = distance;
+                }
+            }
+            if (best == size_t(-1))
+            {
+                float farthestSq = -1.0f;
+                for (size_t i = 0; i < trip.points.size(); ++i)
+                {
+                    FarmPoint const& point = trip.points[i];
+                    ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
+                    float const distance = candidate.sqDistance2d(botPos);
+                    if (distance > farthestSq)
+                    {
+                        best = i;
+                        farthestSq = distance;
+                    }
                 }
             }
         }
@@ -1876,11 +1896,14 @@ void ClearTrip(Player* bot)
     Trips().erase(it);
 }
 
-// Three deaths since the zone last paid move the leg to the next plan entry
-// even while the bot is still gathering there: the travel step only runs when
-// no node is in reach, so a bot with a node beside it never met the rule and
-// walked back into the same mobs after every revive. The caller runs it at the
-// start of the farm step, before the recovery and local-gather gates.
+// Three deaths at one place since the zone last paid move the leg on even
+// while the bot is still gathering there: the travel step only runs when no
+// node is in reach, so a bot with a node beside it never met the rule and
+// walked back into the same mobs after every revive. The deaths counted are
+// the order's (any place on the leg, road included) - the store groups them by
+// place, so three ambushes far apart do not move a healthy zone. The caller
+// runs it at the start of the farm step, before the recovery and local-gather
+// gates.
 bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
 {
     using namespace TortoiseBots::GuildOrders;
@@ -1891,7 +1914,7 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
         row->itemId != itemId || !row->farmZoneId)
         return false;
     uint32_t const zoneId = row->farmZoneId;
-    if (row->deathsInZone < kZoneMoveDeaths || BotFarmZoneId(bot) != zoneId)
+    if (row->deathsInZone < kZoneMoveDeaths)
         return false;
 
     SourcePlan plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
@@ -1911,11 +1934,26 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     if (pick >= plan.zones.size())
         return false;
     uint32_t const nextZone = plan.zones[pick].zoneId;
-    SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId);
     // The bot stands beside the nodes that kept it in the ground that killed
-    // it: block the local search for one pause so the travel leg can walk it
-    // to the next zone instead of gathering there again. Clear the trip first;
-    // it also forgets the per-bot state the block lives in.
+    // it: block the local search for one pause so the leg moves on instead of
+    // gathering there again. Clear the trip first; it also forgets the
+    // per-bot state the block lives in.
+    if (nextZone == zoneId)
+    {
+        // A plan with no other zone cannot move the zone; it changes the
+        // route inside it. Reporting that as a zone move ("from=1 to=1")
+        // re-armed the same camp every three deaths, so the fresh approach
+        // starts with the death count and the worked clock cleared and the
+        // trip forgotten - the point pick then takes another spot, skipping
+        // the one the engine's death memory holds.
+        SetFarmZone(botGuidLow, zoneId, row->farmChance, row->zoneIndex, itemId);
+        ClearTrip(bot);
+        NoteGatherMiss(botGuidLow, itemId);
+        TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths",
+            bot->GetName(), itemId, zoneId, row->deathsInZone);
+        return true;
+    }
+    SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId);
     ClearTrip(bot);
     NoteGatherMiss(botGuidLow, itemId);
     TC_LOG_INFO("tortoisebots", "[W9] zone-move bot={} item={} from={} to={} deaths={} reason=deaths",

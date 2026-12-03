@@ -189,8 +189,9 @@ class StandIns(unittest.TestCase):
         farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
         self.assertIn('target->SetConditions({ "has guild travel order" })', farm)
         self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target)", farm)
-        # The zone is held while the bot travels to it; a path failure or a
-        # death counts only once the bot stands in the zone it farms.
+        # The zone is held while the bot travels to it; a path failure counts
+        # only once the bot stands in the zone it farms, while deaths count
+        # wherever the leg killed the bot (grouped by the place).
         self.assertIn("bool RecordsPointFailure(Player* bot, uint32_t pointZoneId)", farm)
         self.assertIn("FarmPlanGraceActive", farm)
         self.assertIn("GiveUpFarmLeg(bot, botGuidLow, itemId)", farm)
@@ -202,7 +203,7 @@ class StandIns(unittest.TestCase):
         orders = read("forever/src/host/TbHostGuildOrders.cpp")
         self.assertIn("void GiveUpFarmLeg(Player* bot, uint32_t botGuidLow, uint32_t itemId)", orders)
         self.assertIn("tbhost::guild_order_farm::BotFarmZoneId(bot)", orders)
-        self.assertIn("if (!botZoneId || record.farmZoneId != botZoneId)", orders)
+        self.assertIn("SameOrderDeathPlace(place.mapId, place.x, place.y, place.atMs, mapId, x, y, nowMs)", orders)
         self.assertIn("tbhost::guild_order_farm::LocalGatherBlocked(", orders)
         self.assertIn("tbhost::guild_order_farm::NoteGatherLanded(", orders)
 

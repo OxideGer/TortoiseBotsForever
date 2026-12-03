@@ -29,7 +29,7 @@ class FarmSpotWiring(unittest.TestCase):
         # node never reaches; the farm step must consult it before recovering
         # or gathering, or it walks back into the mobs after every revive.
         start = ORDERS.index("bool StepFarmItem(")
-        step = ORDERS[start:ORDERS.index("tbhost::guild_order_farm::StepTravel(", start)]
+        step = ORDERS[start:ORDERS.index("// No node in reach: walk to the planned farm zone", start)]
         self.assertIn("tbhost::guild_order_farm::DeathMovesFarmZone(bot, botGuidLow, itemId)", step)
         self.assertLess(step.index("DeathMovesFarmZone("), step.index('outReason = "recovering"'))
         self.assertIn("bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)", FARM)
@@ -37,6 +37,17 @@ class FarmSpotWiring(unittest.TestCase):
         # A zone that already yielded the item is not exempt from the deaths.
         self.assertIn("inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t deathsInZone)", GIVEUP)
         self.assertIn("ClassifyZoneMove(workedSec, row->deathsInZone)", FARM)
+
+    def test_deaths_on_the_road_count_and_a_move_leaves_the_zone(self):
+        # Deaths are counted wherever the bot dies on the leg (the store groups
+        # them by place), not only inside the planned zone; a one-zone plan
+        # changes the route instead of reporting "zone-move from=1 to=1".
+        self.assertIn("SameOrderDeathPlace(", ORDERS)
+        self.assertIn("std::unordered_map<uint32_t, OrderDeathPlace> farmDeathPlaces;", ORDERS)
+        self.assertNotIn("if (row->deathsInZone < kZoneMoveDeaths || BotFarmZoneId(bot) != zoneId)", FARM)
+        self.assertIn("if (nextZone == zoneId)", FARM)
+        self.assertIn("[W9] route-move", FARM)
+        self.assertIn("IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs)", FARM)
 
     def test_stopped_farm_leg_hands_over_its_partial_stock(self):
         start = ORDERS.index("void GiveUpFarmLeg(")

@@ -59,6 +59,13 @@ bool AttackAnythingAction::isUseful()
     if (isRevenge)
         return true;
 
+    // An order bot healing from a death (resurrection sickness or under half
+    // health) starts no new fight: the camp that killed it is where it stands,
+    // and each new pull there ended at the spirit healer with a fresh sickness.
+    // The revenge above still answers everything that attacks it.
+    if (ai::GuildOrderRecovering(bot))
+        return false;
+
     // Healers start no fights on their own: without a dps kit (offdps) the
     // order would arm a target the combat engine never swings at. Revenge
     // above already answered, so this gate only ever refuses a NEW pull.
