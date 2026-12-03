@@ -1,5 +1,6 @@
 #include "host/TbHostCraftOrderPure.h"
 #include "host/TbHostGuildOrderEnchant.h"
+#include "host/TbHostGuildOrderDeliver.h"
 #include "host/TbHostGuildOrderFarm.h"
 #include "host/TbHostGuildOrderFish.h"
 #include "host/TbHostGuildOrderSkin.h"
@@ -573,6 +574,20 @@ uint32_t BagItemCount(Player* bot, uint32_t itemId)
         if (Bag* pBag = bot->GetBagByPos(bag))
             for (uint32_t slot = 0; slot < pBag->GetBagSize(); ++slot)
                 add(pBag->GetItemByPos(slot));
+    return total;
+}
+
+// The order item waiting in the bot's mailbox: bought stock the order paid
+// for. Counted with the bags for the row's carry figure.
+uint32_t MailItemCount(Player* bot, uint32_t itemId)
+{
+    if (!bot || !itemId || !bot->GetMailSize())
+        return 0;
+    uint32_t total = 0;
+    for (tbhost::town::MailView const& mail : tbhost::town::GetMails(bot))
+        for (auto const& entry : mail.items)
+            if (tbhost::guild_order_supply::MailOffersOrderItem(mail.state, mail.cod, entry.second, itemId))
+                ++total;
     return total;
 }
 
@@ -2058,6 +2073,11 @@ public:
         Player* bot = FindOnlineBot(botGuidLow);
         if (!bot || !guildId || tbhost::guild::GetGuildId(bot) != guildId)
             return false;
+        // A banker in reach is not enough: a rank without a deposit right on
+        // any bought tab has nowhere to put the stock, and walking to the
+        // vault first only delays the mail that takes it.
+        if (!tbhost::guild_order_deliver::HasUsableBankTab(bot, guildId))
+            return false;
         return FindNearestGameObjectByType(bot, GAMEOBJECT_TYPE_GUILD_BANK, kW2MaxVisitDistYd) != nullptr;
     }
 
@@ -2103,8 +2123,10 @@ public:
         bool const recipientIsBot = recipientGuidLow != 0 &&
             TortoiseBots::BotMgr::Instance().IsBot(ObjectGuid::Create<HighGuid::Player>(recipientGuidLow));
         bool const mailOnly = recipientIsBot && !sPlayerbotAIConfig.guildOrderBankWithdraw;
+        bool const bankUsable = guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId &&
+            tbhost::guild_order_deliver::HasUsableBankTab(bot, guildId);
         bool bankRefused = false;
-        if (!mailOnly && guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId)
+        if (!mailOnly && bankUsable)
         if (GameObject* banker = FindNearestGameObjectByType(bot, GAMEOBJECT_TYPE_GUILD_BANK, kW2MaxVisitDistYd))
         {
             // Walk to the vault only when no mailbox can take the delivery where the bot stands: a guild without bank tabs (or a
@@ -2161,7 +2183,7 @@ public:
         std::vector<ObjectGuid> attachments;
         attachments.push_back(deliveryItem->GetGUID());
         std::string failReason;
-        if (!tbhost::guild::SendMail(bot, mailbox->GetGUID(), targetName, "Guild Order", "", 0, attachments, &failReason))
+        if (!tbhost::guild::SendMailNow(bot, targetName, "Guild Order", "", attachments, &failReason))
         {
             outReason = failReason.empty() ? "mail-failed" : failReason;
             return false;
@@ -3685,7 +3707,10 @@ void SetOrderWorking(uint32_t botGuidLow, bool working)
     // An order that starts, stops or is replaced must not keep the previous
     // farm trip's travel target: the new leg plans its own zone.
     if (Player* bot = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(botGuidLow)))
+    {
         tbhost::guild_order_farm::ClearTrip(bot);
+        tbhost::guild_order_deliver::ClearTrip(bot);
+    }
 }
 
 void TickOrderWorkClock(Player* bot, uint32_t elapsedMs)
@@ -3788,6 +3813,7 @@ void OnBotLogout(uint32_t botGuidLow)
     ForgetEnchantOrder(botGuidLow);
     ForgetBankerLeg(botGuidLow);
     tbhost::guild_order_farm::ForgetTrip(botGuidLow);
+    tbhost::guild_order_deliver::ForgetTrip(botGuidLow);
     g_hostAuctionBuy.ForgetBot(botGuidLow);
     RelistScanTimes().erase(botGuidLow);
     g_hostGatherCraft.ClearPending(botGuidLow);
@@ -4560,12 +4586,19 @@ void TickBotOrder(Player* bot)
     AuctionBuy().NoteAuctionLegLeft(botGuidLow);
     if (rec.type == OrderType::Enchant)
         return; // TickEnchantOrder owns this row: its itemId is a spell
+    // What the bot carries (bags plus mailbox) as the row reports it: a
+    // terminal row keeps this figure for the list reply, so an order that
+    // ended with stock in the bags no longer reads carried=0.
+    rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
+        BagItemCount(bot, rec.itemId), MailItemCount(bot, rec.itemId), rec.reportedCarry);
     if (rec.type == OrderType::Farm && rec.state != OrderState::Working)
     {
         // A row that came back Delivering (or simply is not working) must not
         // keep a farm trip: its target would fight the banker or mailbox walk.
         tbhost::guild_order_farm::ClearTrip(bot);
     }
+    if (rec.state != OrderState::Delivering)
+        tbhost::guild_order_deliver::ClearTrip(bot);
 
 
     // An offline giver is retried here; a delivered item shrinks the list and
@@ -4786,6 +4819,7 @@ void TickBotOrder(Player* bot)
         case OrderStepAction::Complete:
             ReleaseAuctionGold(botGuidLow);
             tbhost::guild_order_farm::ClearTrip(bot);
+            tbhost::guild_order_deliver::ClearTrip(bot);
             rec.state = OrderState::Done;
             rec.reason = OrderReason::None;
             GiveOrder(rec);
@@ -4800,6 +4834,7 @@ void TickBotOrder(Player* bot)
             ReleaseAuctionGold(botGuidLow);
             // The delivery walk owns the bot now.
             tbhost::guild_order_farm::ClearTrip(bot);
+            tbhost::guild_order_deliver::ClearTrip(bot);
             rec.state = OrderState::Delivering;
             if (std::string(dec.reason) == "bags-full")
                 rec.reason = OrderReason::BagsFull;
@@ -4900,6 +4935,8 @@ void TickBotOrder(Player* bot)
                     rec.state = OrderState::Working;
                     rec.reason = OrderReason::None;
                 }
+                rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
+                    inBagsAfter, MailItemCount(bot, rec.itemId), rec.reportedCarry);
                 GiveOrder(rec);
             }
             TC_LOG_INFO("tortoisebots", "[W9] deliver id={} bot={} item={} have={} want={} mode={} result={}",
@@ -4934,6 +4971,17 @@ void TickBotOrder(Player* bot)
                     rec.itemId, bot->GetName(), rec.itemId, inBagsBefore, rec.amount);
                 return;
             }
+            // The row names the leg that runs: a farm order that is out
+            // gathering says `farm` instead of leaving the step blank.
+            if (farmOrder && (rec.supplyStep != SupplyStep::Farm || rec.supplyItemId != rec.itemId))
+            {
+                rec.supplyStep = SupplyStep::Farm;
+                rec.supplyReturnStep = SupplyStep::None;
+                rec.supplyItemId = rec.itemId;
+                rec.supplyCount = 0;
+                rec.supplyGoldCount = 0;
+                GiveOrder(rec);
+            }
             bool const ok = farmOrder
                 ? GatherCraft().StepFarm(botGuidLow, rec.itemId, reason)
                 : GatherCraft().StepGatherOrCraft(botGuidLow, rec.itemId, dec.remaining, reason,
@@ -4948,6 +4996,8 @@ void TickBotOrder(Player* bot)
             if (ok)
             {
                 rec.reportedHave = haveAfter;
+                rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
+                    inBagsAfter, MailItemCount(bot, rec.itemId), rec.reportedCarry);
                 GiveOrder(rec);
             }
             std::string const res = ok ? reason : (reason.empty() ? "fail" : reason);
@@ -5007,34 +5057,50 @@ void TickBotOrder(Player* bot)
         {
             ReleaseAuctionGold(botGuidLow);
             tbhost::guild_order_farm::ClearTrip(bot);
-            if (stopping)
+            // The stock is in the bags and no bank or mailbox is in reach
+            // (the amount is filled or the bags are full): walk to the
+            // nearest one on this continent. The next tick that arrives in
+            // reach chooses DeliverBank/DeliverMail and hands the stock over.
+            OrderReason const walkingReason = stopping ? OrderReason::Timeout
+                : (std::string(dec.reason) == "bags-full" ? OrderReason::BagsFull : OrderReason::None);
+            bool const changed = rec.state != OrderState::Delivering ||
+                rec.reason != walkingReason || rec.supplyStep != SupplyStep::Deliver ||
+                rec.supplyItemId != rec.itemId;
+            rec.state = OrderState::Delivering;
+            rec.reason = walkingReason;
+            rec.supplyStep = SupplyStep::Deliver;
+            rec.supplyReturnStep = SupplyStep::None;
+            rec.supplyItemId = rec.itemId;
+            rec.supplyCount = 0;
+            rec.supplyGoldCount = 0;
+            if (changed)
+                GiveOrder(rec);
+
+            std::string travelReason;
+            bool const walking = tbhost::guild_order_deliver::StepTravel(
+                bot, botGuidLow, rec.guildId, rec.itemId, travelReason);
+            if (!walking)
             {
-                // The worked time is spent but no bank or mailbox is in
-                // reach: wait for one, keeping the held stock and the timeout
-                // reason instead of relabelling the row bags-full.
-                recordTick(false, false, "timeout");
+                // Nothing on this continent can take the hand-over.
+                rec.state = OrderState::Cant;
+                rec.reason = stopping ? OrderReason::Timeout : OrderReason::NoSource;
+                if (rec.keep && stopping)
+                {
+                    rec.keep = false;
+                    rec.stockTarget = 0;
+                }
+                GiveOrder(rec);
+                SetOrderWorking(botGuidLow, false);
+                NoteSubOrderEnded(rec);
+                TC_LOG_INFO("tortoisebots", "[W9] refuse id={} bot={} item={} have={} want={} reason={}",
+                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, travelReason);
                 return;
             }
-            bool const changed = rec.state != OrderState::Delivering ||
-                rec.reason != OrderReason::BagsFull || rec.supplyStep != SupplyStep::Deliver ||
-                rec.supplyItemId != rec.itemId;
-            if (changed)
-            {
-                rec.state = OrderState::Delivering;
-                rec.reason = OrderReason::BagsFull;
-                rec.supplyStep = SupplyStep::Deliver;
-                rec.supplyItemId = rec.itemId;
-                rec.supplyCount = 0;
-                rec.supplyGoldCount = 0;
-                GiveOrder(rec);
-            }
-            // Stay working: the row hands its stock over as soon as a bank or
-            // mailbox is in reach, and ending the order here was what dropped
-            // the bags-full note on the first stationary tick.
-            bool const logInfo = recordTick(false, false, "bags-full");
+            bool const logInfo = recordTick(false, true, "walking");
             if (changed || logInfo)
-                TC_LOG_INFO("tortoisebots", "[W9] deliver-wait id={} bot={} item={} have={} want={} reason=bags-full",
-                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount);
+                TC_LOG_INFO("tortoisebots", "[W9] deliver-walk id={} bot={} item={} have={} want={} result={} reason={}",
+                    rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, travelReason,
+                    stopping ? "timeout" : (walkingReason == OrderReason::BagsFull ? "bags-full" : "amount"));
             return;
         }
 
@@ -5183,6 +5249,8 @@ GuildBankVisit RunGuildBankVisit(Player* bot)
                         rec.state = OrderState::Working;
                         rec.reason = OrderReason::None;
                     }
+                    rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
+                        inBagsAfter, MailItemCount(bot, rec.itemId), rec.reportedCarry);
                     GiveOrder(rec);
                     out.delivered = true;
                     out.deliveredCount = moved;

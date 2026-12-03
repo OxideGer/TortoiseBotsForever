@@ -134,7 +134,7 @@ class TestEnchantWiring(unittest.TestCase):
         self.assertIn("add(record.given);", service)
         self.assertIn("record.needItems = MissingMaterials(bot, record.itemId);", service)
         self.assertIn("QueueGivenLeftovers(bot, session, record,", service)
-        self.assertIn("tbhost::guild::SendMail", service)
+        self.assertIn("tbhost::guild::SendMailNow", service)
         self.assertIn("FindNearestMailbox", service)
 
     def test_read_verbs_accept_enchant(self):

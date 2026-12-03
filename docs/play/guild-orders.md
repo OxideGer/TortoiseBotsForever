@@ -27,7 +27,7 @@ Example: 20 Copper Ore from a bot:
 
 1. Open the addon (`/tbfm`, or `/tb`), go to the **Guild** tab and press **Order** next to the bot. Search for "copper ore", pick the Farm order and set the amount to 20.
 2. Press Send. The bot checks its own bags, then works the order.
-3. When the 20 are together, it walks to a guild banker and deposits them. If the bank refuses, it mails them to you.
+3. When the 20 are together, it travels to the nearest guild banker or mailbox on its own continent and hands them in. If the bank refuses, it mails them to you.
 4. The order list shows the delivered count while it runs, and the row ends `done` or `mailed`.
 
 ## Order types
@@ -70,12 +70,12 @@ The order row shows a state and, for a refusal, a reason.
 | :--- | :--- |
 | `working` | The bot is crafting, gathering, fishing or buying. A material in the `need` list is one the bot cannot get itself: bring it, mail it, or leave it in a guild bank tab the bots can reach. |
 | `waiting` with reason `needitems` | Nothing else can be sourced: the bot needs the listed materials from you. It resumes when they arrive in its bags, mailbox or accessible guild bank. |
-| `delivering` | Amount reached, bags full, or the working time ran out: on the way to a guild banker or a mailbox. |
+| `delivering` | Amount reached, bags full, or the working time ran out: on the way to a guild banker or a mailbox, also when the nearest one is far away. |
 | `done` | Deposited in the guild bank. |
 | `mailed` | The bank refused or could not be reached; items mailed to the giver. Reason `bankdenied` means the bank refused the deposit and the mail took the stock. |
 | `stocked` | A keep order whose round landed in the bank. Nothing runs; the bot watches the bank and starts a new round when the stock falls below the amount you ordered. |
 | `noskill` | The item needs a profession the bot lacks, or its skill is too low. |
-| `cant` | No source the bot can use, no reachable banker or mailbox, no room in the bags (`bagsfull`), or the working time ran out (`timeout`). |
+| `cant` | No source the bot can use, no banker or mailbox on the bot's continent, no room in the bags (`bagsfull`), or the working time ran out (`timeout`). |
 
 ## Where the bot gets items
 
@@ -87,7 +87,7 @@ Auction purchases spend guild gold first, up to the order's `gold=` cap, then th
 
 The bot buys only what the order still lacks. It takes the cheapest per unit among the listings that can cover the miss, and one stack larger than the miss is bought whole, with the surplus posted back at the larger of the bought unit price and the current lowest listing for the normal 8 hours. The sale gold or the returned stack arrives by mail and is paid into the guild bank afterwards, even after the order itself is finished. An auctioneer it cannot reach within two minutes of arriving in the city (or within twenty minutes of walking there) ends that attempt with reason `noauctioneer` instead of trailing it; a reagent's auction trip is tried at most twice per order.
 
-When its bags are full and it has none of the ordered item, a farm order throws out grey or white junk to make room: grey before white, cheapest stack first, and never green or better items, quest items, tools, ammo, reagents a spell it knows uses, its hearthstone, keys or bags. With nothing it may throw out, the order stops at once as `cant` with reason `bagsfull` instead of idling at nodes it cannot loot. When it already carries some of the ordered item, a blocked node or skinnable corpse sends it to deliver what it has instead of waiting for the amount. With no banker or mailbox in reach it waits as `delivering` with reason `bagsfull` for one, rather than ending `cant`. If that room-making destroys an item on one of your own alts playing on its own, the alt tells you by whisper.
+When its bags are full and it has none of the ordered item, a farm order throws out grey or white junk to make room: grey before white, cheapest stack first, and never green or better items, quest items, tools, ammo, reagents a spell it knows uses, its hearthstone, keys or bags. With nothing it may throw out, the order stops at once as `cant` with reason `bagsfull` instead of idling at nodes it cannot loot. When it already carries some of the ordered item, a blocked node or skinnable corpse sends it to deliver what it has instead of waiting for the amount. With no banker or mailbox within reach it walks to the nearest one as `delivering` with reason `bagsfull`, rather than ending `cant`. If that room-making destroys an item on one of your own alts playing on its own, the alt tells you by whisper.
 
 ## Need list
 
@@ -106,7 +106,7 @@ A craft order that still cannot source a reagent after trying its own bags, mail
 - The parent farms a reagent itself whenever it can; another bot is asked only for what the parent cannot reach.
 - The other bot must be idle: no running order and no keep order watching the bank. It must also either know the recipe or be able to reach the item now (a herb or ore node in sight, a fishing spot, or the item already waiting in its mailbox). A gatherer is preferred over a crafter, because crafting a raw material walks its own recipe chain.
 - Each request becomes a child order in the same list, indented under its parent; the addon reads the parent column and draws the child below it. A branch is at most three levels deep (the top order plus two levels of children; [`AiPlayerbot.GuildOrderSubOrderDepth`](../server/settings/guild-orders.md#aiplayerbotguildordersuborderdepth) changes the limit), and one item never appears twice in a branch.
-- A child delivers into the guild bank like any order. The parent takes the delivered reagent from the bank when it can reach a banker; when no banker can be reached (or [`AiPlayerbot.GuildOrderBankWithdraw`](../server/settings/guild-orders.md#aiplayerbotguildorderbankwithdraw) is off), the child mails the reagent to the parent and the parent takes it from its mailbox.
+- A child delivers into the guild bank like any order. The parent takes the delivered reagent from the bank when it can reach a banker; when no banker can be reached (or [`AiPlayerbot.GuildOrderBankWithdraw`](../server/settings/guild-orders.md#aiplayerbotguildorderbankwithdraw) is off), the child mails the reagent to the parent and the parent takes it from its mailbox; that mail arrives at once.
 - Several components can be delegated at once: while one child runs, the parent sources or delegates the rest of what it misses. A parent with nothing else to do waits for its children instead of ending `cant`. A child that still cannot supply the item ends the parent's search for that one item: it joins the parent's need list, the order keeps running and works its other components, and the need column shows what it still misses. The player may then bring the item, as with any other need-list entry.
 - Cancelling a parent stops its unfinished children. A child that already carries its share in its bags detaches from the branch instead of vanishing and still delivers that share to the guild bank (or by mail). A child may run its own sub-orders, one level deeper, up to the limit.
 - `.tb guildorder reassign <child> <newBot>` moves a child to another idle guild bot and picks craft or farm for that bot from the recipe it knows. The addon's Reassign button does the same.
@@ -115,10 +115,10 @@ With [`AiPlayerbot.GuildOrderSubOrders`](../server/settings/guild-orders.md#aipl
 
 ## Delivery
 
-When the amount is reached, the bot walks to a guild banker within reach and deposits into the guild bank. The bank must be unlocked and have a tab the bots' rank may deposit into; otherwise, or when no banker is within reach, the bot mails the items to you from the nearest mailbox. A bank that refuses the deposit and a mail that then takes the stock end the order `mailed` with reason `bankdenied`, so one row tells you why it went by mail; a plain mailbox delivery is just `mailed`.
+When the amount is reached, the bot hands the items in at the nearest delivery point on its own continent: a guild banker when the guild has an unlocked tab its rank may deposit into, otherwise a mailbox. If neither is within reach it walks there first, so an order filled out in the field still delivers instead of stopping with the stock in its bags. The bank must be unlocked and have a tab the bots' rank may deposit into; otherwise the bot mails the items to you. A bank that refuses the deposit and a mail that then takes the stock end the order `mailed` with reason `bankdenied`, so one row tells you why it went by mail; a plain mailbox delivery is just `mailed`. Order stock mailed to you (or to the parent bot of a sub-order) arrives at once, without the one-hour delay of a player letter carrying an attachment.
 
 - The bank may get a few more than ordered: deposits move whole stacks.
-- If neither a banker nor a mailbox can be reached, the order ends `cant`.
+- If neither a banker nor a mailbox exists on the bot's continent, the order ends `cant`.
 
 ## Enchant orders
 
@@ -173,7 +173,7 @@ You must be a real player in the bot's guild, and your guild rank must be allowe
 ## Known limitations
 
 - A farm order works only nodes or water the bot can already see; move the bot near the herbs, ore or fishing spot first. A bot asked to farm a sub-order reagent has the same limit: with no source in sight it hands the item to the parent's need list.
-- A bot standing somewhere with no route to a banker or mailbox gives up that step; move it somewhere it can travel from.
+- A bot with no route to any banker or mailbox on its continent (for example stranded on another map) ends the delivery `cant`; move it somewhere it can travel from.
 - A shop or auction trip can still take the bot on a long walk.
 - A surplus the bot could not post back on the auction house (no counter, no money for the deposit, the auction house refusing) stays in its bags; it is not banked automatically.
 - A buyer who takes only part of a relisted stack settles the ledger with that sale's gold; the rest of the listing is left to normal mailbox handling rather than paid into the bank.
