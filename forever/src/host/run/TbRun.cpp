@@ -1664,8 +1664,9 @@ std::string CheckStartBags(std::vector<Player*> const& party, std::vector<tasks:
 }
 
 // The start's first change, once roles and binding are in place: the picks were selected before them and are re-checked now (a stack the roles or
-// the new master made needed is dropped), so the sweep deletes exactly what is still junk. Empty when every member can make the floor.
-std::string CheckStartBagPicks(std::vector<Player*> const& party, std::vector<std::vector<ai::RunBagPick>> const& picks,
+// the new master made needed is dropped), with replacement stacks taken under that final state, so the sweep deletes exactly what is still junk.
+// Empty when every member can make the floor.
+std::string CheckStartBagPicks(std::vector<Player*> const& party, std::vector<std::vector<ai::RunBagPick>>& picks,
     std::vector<uint32> const& protectedItems)
 {
     for (size_t i = 0; i < party.size(); ++i)
@@ -1674,7 +1675,17 @@ std::string CheckStartBagPicks(std::vector<Player*> const& party, std::vector<st
         if (freeSlots >= tasks::kStartFreeSlots)
             continue;
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(party[i]);
-        uint32 const still = ai ? ai::CountRunBagPicks(ai, party[i], picks[i], protectedItems) : 0;
+        uint32 still = ai ? ai::CountRunBagPicks(ai, party[i], picks[i], protectedItems) : 0;
+        if (freeSlots + still < tasks::kStartFreeSlots && ai)
+        {
+            std::vector<ai::RunBagPick> const extra = ai::SelectRunBagRoom(ai, party[i],
+                tasks::kStartFreeSlots - freeSlots - still, protectedItems);
+            for (ai::RunBagPick const& pick : extra)
+                if (std::none_of(picks[i].begin(), picks[i].end(),
+                        [&pick](ai::RunBagPick const& had) { return had.guid == pick.guid; }))
+                    picks[i].push_back(pick);
+            still = ai::CountRunBagPicks(ai, party[i], picks[i], protectedItems);
+        }
         if (freeSlots + still < tasks::kStartFreeSlots)
             return party[i]->GetName() + " has " + std::to_string(freeSlots) + " free bag slots: a run needs at least " +
                 std::to_string(tasks::kStartFreeSlots) + "; its junk can free " + std::to_string(still) + " more: make room first";
