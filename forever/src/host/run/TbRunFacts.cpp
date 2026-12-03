@@ -17,6 +17,7 @@
 #include "host/run/TbRunTasks.h"
 
 #include <chrono>
+#include <limits>
 #include <list>
 #include <map>
 #include <memory>
@@ -390,6 +391,7 @@ uint32 ReadMemberParticipation(RunState& state, Player* bot, uint32 nowMs)
 void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
 {
     Player* const lead = c.lead;
+    f.unreadMemberSlots = 0;
     bool const raidRun = c.rec->raid && lead->GetGroup() && lead->GetGroup()->isRaidGroup();
     std::vector<fx::PartyEntry> party;
     std::vector<ObjectGuid> order;
@@ -419,6 +421,10 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
     for (size_t i = 0; i < order.size(); ++i)
     {
         Player* bot = i == 0 ? lead : ObjectAccessor::FindPlayer(order[i]);
+        // A member slot with no in-world player object (a human loading or offline) is neither a bot nor a player here: counted, so
+        // the approach skip is not taken while it keeps its place in the party (DungeonRunPolicy: MoveSkipTeleWanted).
+        if (!bot && i != 0)
+            ++f.unreadMemberSlots;
         ++c.R().members;
         bool const host = bot ? h3::IsHostBot(bot) : false;
         if (bot && !host && i != 0)
@@ -1137,16 +1143,14 @@ void ReadLead(Ctx& c, Facts& f)
         Map* const m = sMapMgr->FindMap(mapId, instanceId);
         return !m || run::liquid::PointRefusedOnMap(m, x, y, z);
     };
-    // The approach skip's floor read (DungeonRunPolicy: PointOnFloor): a floor under the point within 4 yd of its z. GetHeightCompat
-    // searches down to any floor when none is near (10000 yd), so a point off every floor reads a lower floor and is refused here:
-    // the teleport would land the lead bot there. No map = refused.
-    f.pointFloorOk = [mapId, instanceId](float x, float y, float z)
+    // The approach skip's floor read (DungeonRunPolicy: PointOnFloor): the floor under the point as GetHeightCompat reads it (the
+    // search starts just above the point and goes down; past 4 yd it goes to any floor, which PointOnFloor's band refuses). NaN: no
+    // floor, or no map.
+    f.pointFloorZ = [mapId, instanceId](float x, float y, float z)
     {
         Map* const m = sMapMgr->FindMap(mapId, instanceId);
-        if (!m)
-            return false;
-        float const h = GetHeightCompat(m, x, y, z, true, 4.0f);
-        return h > INVALID_HEIGHT && std::fabs(h - z) <= 4.0f;
+        float const h = m ? GetHeightCompat(m, x, y, z, true, 4.0f) : INVALID_HEIGHT;
+        return h > INVALID_HEIGHT ? h : std::numeric_limits<float>::quiet_NaN();
     };
 }
 

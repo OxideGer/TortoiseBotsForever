@@ -113,6 +113,8 @@ constexpr std::uint32_t kHeldSummonTries = 3;     // a held bot's summon refused
 constexpr std::uint64_t kHeldSummonExpiryMs = 15000;
 constexpr std::uint32_t kWalkBackRetries = 3;     // a walk-back point refused for a passing reason is sent again this often
 constexpr float kArriveYd = 3.0f;                 // a walk is done this close to its point
+constexpr float kSkipFloorBelowYd = 2.0f;        // the approach skip's landing: a floor this far below the point's z (PointOnFloor) ...
+constexpr float kSkipFloorAboveYd = 0.5f;        // ... and at most this far above it (an overhead floor is no landing)
 constexpr float kStalledArriveYd = 6.0f;          // ... or this close once it stopped gaining ground (a point
                                                   // just off the mesh or on a ledge the bot cannot reach)
 constexpr float kStandZTolYd = 4.5f;              // a stand this far above or below the lead bot or less is judged on the ground plane
@@ -2115,9 +2117,13 @@ struct Facts
     // refuses such a point: a walk through water reads as dry ground and strands the lead bot. Null: unread, no
     // point is liquid (the old behaviour).
     std::function<bool(float, float, float)> pointLiquid;
-    // The glue's floor read at a point: true when the map has a floor under it within a few yd of its z (a point off every
-    // floor would land a teleported lead bot on a lower floor). Unread (no callback): no point is on a floor, so no skip.
-    std::function<bool(float, float, float)> pointFloorOk;
+    // The glue's floor read at a point: the height of the map's floor under it (GetHeightCompat's search from just above the
+    // point), NaN when none. PointOnFloor takes it only inside kSkipFloorBelowYd / kSkipFloorAboveYd of the point's z.
+    // Unread (no callback): no point is on a floor, so no skip.
+    std::function<float(float, float, float)> pointFloorZ;
+    // Group member slots with no in-world player object (a human loading or offline, a bot gone): the skip is never taken
+    // while one of them keeps its place in the party (it would be left behind by a teleport of the lead bot).
+    std::uint32_t unreadMemberSlots = 0;
 };
 
 // The glue's liquid read at a point (Facts::pointLiquid): true when the point is in or under liquid at its own z.
@@ -2128,10 +2134,15 @@ inline bool PointInLiquid(const Facts* f, float x, float y, float z)
     return f && f->pointLiquid && f->pointLiquid(x, y, z);
 }
 
-// The glue's floor read at a point (Facts::pointFloorOk): true when the point stands on a floor. Unread: false.
+// The point stands on a floor for the skip: the glue's floor read (Facts::pointFloorZ) is within kSkipFloorBelowYd below
+// its z and kSkipFloorAboveYd above it. A floor above that band (an overhead floor the read finds first) or far below it
+// (no floor near the point) is no landing for the skip. Unread: false.
 inline bool PointOnFloor(const Facts* f, float x, float y, float z)
 {
-    return f && f->pointFloorOk && f->pointFloorOk(x, y, z);
+    if (!f || !f->pointFloorZ)
+        return false;
+    float const h = f->pointFloorZ(x, y, z);
+    return h == h && h >= z - kSkipFloorBelowYd && h <= z + kSkipFloorAboveYd; // h == h: not NaN
 }
 
 // A member the run may not move: a bot carrying a freeze_on_aura row's aura is held still by the tactics themselves
@@ -12425,7 +12436,7 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
 inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
 {
     return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
-        PointOnFloor(&f, s.x, s.y, s.z) && !PointInLiquid(&f, s.x, s.y, s.z);
+        f.unreadMemberSlots == 0 && PointOnFloor(&f, s.x, s.y, s.z) && !PointInLiquid(&f, s.x, s.y, s.z);
 }
 
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
@@ -14307,7 +14318,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // kRescueScanWaitMs), a point off its floor, or a player who joined the party after the arming pauses the step here.
     // Never a party join or an earlier point: their landings are read for neither liquid nor hostiles at their own spot,
     // and the walk back after one would redo the capped approach.
-    if (r.strandApproach && (held || !f.players.empty() || !PointOnFloor(&f, p.x, p.y, p.z)))
+    if (r.strandApproach && (held || !f.players.empty() || f.unreadMemberSlots != 0 || !PointOnFloor(&f, p.x, p.y, p.z)))
     {
         r.strandDue = false;
         r.strandApproach = false;

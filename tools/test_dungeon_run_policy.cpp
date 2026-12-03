@@ -1967,7 +1967,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     f.seen = false;
     f.approachKnown = true;
     f.pointLiquid = [](float, float, float) { return false; };
-    f.pointFloorOk = [](float, float, float) { return true; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(r, f);
     CHECK(r.strandDue && r.strandIdx == 0);
     CHECK(r.state == State::Running);
@@ -1987,7 +1987,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     k.seen = false;
     k.approachKnown = true;
     k.pointLiquid = [](float, float, float) { return false; };
-    k.pointFloorOk = [](float, float, float) { return true; };
+    k.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(u, k);
     CHECK(u.strandDue && u.strandApproach);
     k.pointLiquid = [](float, float, float) { return true; };
@@ -2001,7 +2001,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     oq.seen = false;
     oq.approachKnown = true;
     oq.pointLiquid = [](float, float, float) { return false; };
-    oq.pointFloorOk = [](float, float, float) { return false; };
+    oq.pointFloorZ = [](float, float, float z) { return z + 3.0f; }; // an overhead floor: outside the band
     dragBack(o, oq);
     CHECK(!o.strandDue && o.state == State::Paused);
     // A player in the party is never walked back for: the cap pauses; a player who joins after the arming stops the
@@ -2012,7 +2012,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     pf.seen = false;
     pf.approachKnown = true;
     pf.pointLiquid = [](float, float, float) { return false; };
-    pf.pointFloorOk = [](float, float, float) { return true; };
+    pf.pointFloorZ = [](float, float, float z) { return z; };
     pf.players.push_back(PlayerFact());
     dragBack(pl, pf);
     CHECK(!pl.strandDue && pl.state == State::Paused);
@@ -2022,7 +2022,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     pk.seen = false;
     pk.approachKnown = true;
     pk.pointLiquid = [](float, float, float) { return false; };
-    pk.pointFloorOk = [](float, float, float) { return true; };
+    pk.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(pj, pk);
     CHECK(pj.strandDue && pj.strandApproach);
     // The point's read is answered (no live hostile there): the dispatch goes out unless a player is in the party.
@@ -2040,6 +2040,17 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     std::string joined;
     StrandedTeleportTick(pj, pk, 0, joined);
     CHECK(pj.state == State::Paused && joined.empty() && !pj.strandDue);
+    // A member slot with no in-world player object (a human loading or offline) keeps its place: the skip is not taken.
+    Run us = Start(&plan);
+    us.restDue = false;
+    Facts usf = Party(0);
+    usf.seen = false;
+    usf.approachKnown = true;
+    usf.pointLiquid = [](float, float, float) { return false; };
+    usf.pointFloorZ = [](float, float, float z) { return z; };
+    usf.unreadMemberSlots = 1;
+    dragBack(us, usf);
+    CHECK(!us.strandDue && us.state == State::Paused);
     // A wet point: the same loop pauses as before, with no teleport.
     Run w = Start(&plan);
     w.restDue = false;
@@ -2059,7 +2070,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     h.seen = false;
     h.approachKnown = true;
     h.pointLiquid = [](float, float, float) { return false; };
-    h.pointFloorOk = [](float, float, float) { return true; };
+    h.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(t, h);
     CHECK(!t.strandDue);
     CHECK(t.state == State::Paused);
@@ -2070,7 +2081,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     e.seen = false;
     e.approachKnown = true;
     e.pointLiquid = [](float, float, float) { return false; };
-    e.pointFloorOk = [](float, float, float) { return true; };
+    e.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(c, e);
     CHECK(c.strandDue && c.strandApproach);
     ResetStep(c);
@@ -2084,7 +2095,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     dmf.seen = false;
     dmf.approachKnown = true;
     dmf.pointLiquid = [](float, float, float) { return false; };
-    dmf.pointFloorOk = [](float, float, float) { return true; };
+    dmf.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(dm, dmf);
     CHECK(!dm.strandDue && dm.state == State::Paused);
 }
