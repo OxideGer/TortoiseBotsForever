@@ -68,6 +68,43 @@ inline bool RemoveOnLeaderLogout(bool ended, bool releasePending)
     return ended && !releasePending;
 }
 
+// What a record whose party release waits does on one tick. A hand order typed to a bot of the party after the stop (the baseline of the outside-order
+// check moved past the run's own orders at the stop) is the newer decision: the release runs at once, WITHOUT the final `stay` that would override it.
+// Otherwise the release waits for the fight (ReleaseDue).
+enum class ReleaseAction
+{
+    Wait,
+    Release,
+    ReleaseSkipStay
+};
+
+inline ReleaseAction DecideRelease(bool partyInCombat, uint32_t sinceMs, uint32_t nowMs, bool handOrderSinceStop)
+{
+    if (handOrderSinceStop)
+        return ReleaseAction::ReleaseSkipStay;
+    return ReleaseDue(partyInCombat, sinceMs, nowMs) ? ReleaseAction::Release : ReleaseAction::Wait;
+}
+
+// A start over a party whose stopped run still waits for its release: the new run wins, and the old release runs BEFORE the start changes anything (it must
+// never reset the roles and bindings of the new run's bots). Only a record that overlaps the new party is released.
+inline bool ReleaseBeforeStart(bool ended, bool releasePending, bool overlapsNewParty)
+{
+    return ended && releasePending && overlapsNewParty;
+}
+
+// A second `.tb run stop` on a record whose release waits is the owner asking for it now (it is no `not-running`): the release runs in that call.
+inline bool StopForcesRelease(bool ended, bool releasePending)
+{
+    return ended && releasePending;
+}
+
+// Who holds the dungeon lease (the abandoned-instance sweep exempts a held bot): the same predicate as RecordHoldsBots, so a stopped run's bots are held
+// until the release has run.
+inline bool KeepsDungeonLease(bool ended, bool releasePending)
+{
+    return RecordHoldsBots(ended, releasePending);
+}
+
 // The lead's watch, kept on the run record.
 struct LeadWatch
 {
@@ -115,10 +152,13 @@ inline std::string UnreadableLeadNote(std::string const& leadName, uint32_t wait
 }
 
 // The once-per-death note of a dead lead the run keeps fighting on for.
-inline std::string DeadLeadNote(std::string const& leadName, uint32_t deadMs)
+// `othersAlive`: members other than the lead that are alive. With none left the others are not fighting on: the wipe's regroup is what goes on.
+inline std::string DeadLeadNote(std::string const& leadName, uint32_t deadMs, uint32_t othersAlive)
 {
-    return "the lead bot " + leadName + " has been dead for " + std::to_string(deadMs / 1000) +
-        " s: the others fight on, the run revives it after the fight (.tb run stop ends the run at once)";
+    std::string const head = "the lead bot " + leadName + " has been dead for " + std::to_string(deadMs / 1000) + " s: ";
+    if (othersAlive == 0)
+        return head + "the whole party is dead, the run revives it (.tb run stop ends the run at once)";
+    return head + "the others fight on, the run revives it after the fight (.tb run stop ends the run at once)";
 }
 }
 }

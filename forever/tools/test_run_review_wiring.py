@@ -47,7 +47,7 @@ class Review(unittest.TestCase):
 
     # 1
     def test_finish_cancels_before_the_stay(self):
-        body = function_body(self.run, r"uint32 ReleaseParty\(RunRec& rec, uint32 nowMs\)\s*\{")
+        body = function_body(self.run, r"uint32 ReleaseParty\(RunRec& rec, uint32 nowMs, bool skipStay\)\s*\{")
         self.assertIn("CancelRunWork(rec, true)", body)
         self.assertLess(body.index("CancelRunWork(rec, true)"), body.index("StayParty(rec)"))
         finish = function_body(self.run, r"uint32 Finish\(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false\)\s*\{")
@@ -125,13 +125,24 @@ class Review(unittest.TestCase):
         tick = function_body(self.run, r"void TickRun\(RunRec& rec, uint32 nowMs\)\s*\{")
         self.assertNotIn("stopPending", tick)
         update = function_body(self.run, r"void Update\(uint32 diffMs\)\s*\{")
-        self.assertIn("stoppolicy::ReleaseDue(PartyInCombat(*rec), rec->releasePendingSinceMs, nowMs)", update)
-        self.assertIn("ReleaseParty(*rec, nowMs)", update)
+        self.assertIn("ReleaseParty(*rec, nowMs, action ==", update)
         # a record that leaves the table, and a new run over the same bots, never skip the release
         remove = function_body(self.run, r"bool Remove\(ObjectGuid leader\)\s*\{")
         self.assertIn("ReleaseParty(", remove)
-        holds = function_body(self.run, r"void LiveHolds\(std::vector<LiveRunHold>& live, std::vector<std::string>& names\)\s*\{")
-        self.assertIn("stoppolicy::RecordHoldsBots(Ended(*other), other->releasePending)", holds)
+        # a start releases a conflicting pending record BEFORE it changes a role or a binding; a second stop forces the release; the lease holds the bots
+        for start, roles in (("StartOutcome StartRun(", "CommitStartRoles(leader, others)"), ("StartOutcome StartPlayerLedRun(", "CommitStartRoles(tank, bots)")):
+            body = function_body(self.run, r"%s[^{]*\{" % re.escape(start))
+            self.assertIn("ReleasePendingOver(party, nowMs)", body)
+            self.assertLess(body.index("ReleasePendingOver(party, nowMs)"), body.index(roles))
+        stop2 = function_body(self.run, r"StopOutcome StopRun\(RunRec& rec, uint32 nowMs, std::string const& reason\)\s*\{")
+        self.assertIn("stoppolicy::StopForcesRelease(Ended(rec), rec.releasePending)", stop2)
+        lease = function_body(self.run, r"bool LiveRunMember\(ObjectGuid bot\)\s*\{")
+        self.assertIn("stoppolicy::KeepsDungeonLease(Ended(*rec), rec->releasePending)", lease)
+        # a hand order after the stop is the newer decision: baseline at the deferral, release without stay when it shows
+        finish2 = function_body(self.run, r"uint32 Finish\(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false\)\s*\{")
+        self.assertIn("BaselineOrders(rec)", finish2)
+        self.assertIn("stoppolicy::DecideRelease(inCombat, rec->releasePendingSinceMs, nowMs, handOrder)", update)
+        self.assertIn("skipStay ? 0 : StayParty(rec)", self.run)
         # the mid-run joiner check reads the same predicate, and a leader's logout keeps a record whose release waits (Update removes it after the release)
         held = function_body(self.run, r"bool HeldByOtherRun\(RunRec const& rec, ObjectGuid bot\)\s*\{")
         self.assertIn("stoppolicy::RecordHoldsBots(Ended(*other), other->releasePending)", held)

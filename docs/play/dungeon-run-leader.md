@@ -213,7 +213,7 @@ The run leads the bound party and nobody else's.
 
 - `from leg <leg>` or `from step <N>` starts the run partway instead of at the beginning.
 - `AiPlayerbot.DungeonRunMaxMinutes` (default 180, `0` for none) ends a run that has lasted that long with a note; paused time counts.
-- `.tb run stop <leader> [reason]` keeps the reason in the end note. The run is stopped at once, also in a fight; only the party's release (the bots' `stay`, the lead's hold, the commanders given back) waits for the fight to end, at most 90 s, and a fight is never interrupted.
+- `.tb run stop <leader> [reason]` keeps the reason in the end note. The run is stopped at once, also in a fight; only the party's release (the bots' `stay`, the lead's hold, the commanders given back) waits for the fight to end, at most 90 s, and a fight is never interrupted (a hand order to a bot, a new start over the party or a second stop releases it at once).
 - `.tb run events <leader> [since=<seq>]` prints the run's event ring.
 - `.tb run decisions <leader|run> [since=<seq>] [limit=<n>]` prints the run's decision rows from the decision capture (below).
 - `.tb run skip <leader>` leaves the current step out (see Controls while the run goes on).

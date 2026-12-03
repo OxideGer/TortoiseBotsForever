@@ -48,6 +48,32 @@ static void TestOwnership()
     CHECK(!sp::RemoveOnLeaderLogout(false, false));
 }
 
+static void TestReleaseAndStart()
+{
+    // A pending release waits for the fight; a hand order since the stop releases at once WITHOUT the stay (the order is the newer decision).
+    CHECK(sp::DecideRelease(true, 1000, 2000, false) == sp::ReleaseAction::Wait);
+    CHECK(sp::DecideRelease(false, 1000, 2000, false) == sp::ReleaseAction::Release);
+    CHECK(sp::DecideRelease(true, 1000, 1000 + sp::kReleaseMaxMs, false) == sp::ReleaseAction::Release);
+    CHECK(sp::DecideRelease(true, 1000, 2000, true) == sp::ReleaseAction::ReleaseSkipStay);
+    CHECK(sp::DecideRelease(false, 1000, 2000, true) == sp::ReleaseAction::ReleaseSkipStay);
+
+    // A start over a stopped party releases the pending record first (the new run wins), and only one that overlaps the new party.
+    CHECK(sp::ReleaseBeforeStart(true, true, true));
+    CHECK(!sp::ReleaseBeforeStart(true, true, false));
+    CHECK(!sp::ReleaseBeforeStart(true, false, true));      // already released
+    CHECK(!sp::ReleaseBeforeStart(false, false, true));     // a live run is the start's conflict, never a release
+
+    // A second stop on a stopped run whose release waits forces the release; on a released or live record it does not.
+    CHECK(sp::StopForcesRelease(true, true));
+    CHECK(!sp::StopForcesRelease(true, false));
+    CHECK(!sp::StopForcesRelease(false, false));
+
+    // The dungeon lease (the abandoned-instance sweep) holds a stopped run's bots while its release waits.
+    CHECK(sp::KeepsDungeonLease(false, false));
+    CHECK(sp::KeepsDungeonLease(true, true));
+    CHECK(!sp::KeepsDungeonLease(true, false));
+}
+
 static void TestLeadUnreadable()
 {
     // A lead that cannot be read: the run waits, but only kLeadUnreadableMaxMs (30 s, one tick a second), then pauses with the reason.
@@ -92,7 +118,11 @@ static void TestLeadDead()
             CHECK(t == sp::kLeadDeadNoteMs / 1000);
     }
     CHECK(notes == 1);
-    CHECK(sp::DeadLeadNote("Dkwar", 30000).find("30 s") != std::string::npos);
+    CHECK(sp::DeadLeadNote("Dkwar", 30000, 3).find("30 s") != std::string::npos);
+    CHECK(sp::DeadLeadNote("Dkwar", 30000, 3).find("the others fight on") != std::string::npos);
+    // With the whole party dead nobody fights on: the note says so instead.
+    CHECK(sp::DeadLeadNote("Dkwar", 30000, 0).find("fight on") == std::string::npos);
+    CHECK(sp::DeadLeadNote("Dkwar", 30000, 0).find("whole party is dead") != std::string::npos);
     // The lead revived: the clock and the once-flag reset, the next death is noted again.
     CHECK(!sp::LeadReadTick(w, false, 1000));
     CHECK(w.deadMs == 0 && !w.deadNoted);
@@ -112,6 +142,7 @@ int main()
 {
     TestStop();
     TestOwnership();
+    TestReleaseAndStart();
     TestLeadUnreadable();
     TestLeadDead();
     std::printf("%s checks=%d failures=%d\n", g_fail ? "RESULT: FAIL" : "RESULT: PASS", g_checks, g_fail);

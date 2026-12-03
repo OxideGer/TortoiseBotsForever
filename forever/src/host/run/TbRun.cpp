@@ -275,7 +275,7 @@ RunRec* Create(ObjectGuid leader, std::string const& leaderName, ai::DungeonPlan
 
 namespace
 {
-uint32 ReleaseParty(RunRec& rec, uint32 nowMs);    // defined with Finish
+uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay = false);    // defined with Finish
 }
 
 bool Remove(ObjectGuid leader)
@@ -312,7 +312,7 @@ std::vector<RunRec*> All()
 bool LiveRunMember(ObjectGuid bot)
 {
     for (auto const& [guid, rec] : Table())
-        if (rec && !rec->endedMs && (rec->leader == bot || rec->bound.count(bot)))
+        if (rec && stoppolicy::KeepsDungeonLease(Ended(*rec), rec->releasePending) && (rec->leader == bot || rec->bound.count(bot)))
             return true;
     return false;
 }
@@ -1059,12 +1059,13 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
 // The party release of a run that ended: the run's queued orders and pull die, the lead's hold goes, the roles and bindings the start changed are
 // given back, the party stays, the run's marks and given items come off, and the facts glue forgets the run. This is the part of a stop that may wait for
 // a fight (#805): Finish defers it, Update runs it. Returns how many bots the `stay` worked on.
-uint32 ReleaseParty(RunRec& rec, uint32 nowMs)
+uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)
 {
     CancelRunWork(rec, true);               // R6: queued run orders and a run pull die before the final stay
     h3::HoldRunLead(rec.leader, false);
     RestoreStartRoles(rec.roleChanges, "run end");   // #331: SetBotRole sets follow, so the stay below must come after it
-    uint32 const stayed = StayParty(rec);
+    // skipStay: a hand order came in after the stop; the roles still go back, the `stay` that would override that order does not.
+    uint32 const stayed = skipStay ? 0 : StayParty(rec);
     if (rec.run.focusIconClear)
     {
         DropFocusMark(rec, rec.run.focusIconClear);
@@ -1091,6 +1092,7 @@ uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, b
     if (deferRelease)
     {
         CancelRunWork(rec, false);          // the run gives no order from here on; the fight that is going on is not cut
+        BaselineOrders(rec);                // a hand order typed after the stop is the newer decision (Update: DecideRelease)
         rec.releasePending = true;
         rec.releasePendingSinceMs = nowMs ? nowMs : 1;
     }
@@ -1349,6 +1351,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     if (DungeonRun::LeadCountsOffMap(lead != nullptr, lead && lead->IsInWorld(), lead && lead->IsAlive(), lead && lead->IsBeingTeleported(),
             lead ? lead->GetMapId() : 0u, plan->map))
     {
+        rec.leadWatch.unreadableMs = 0;
         DungeonRun::PauseLeadOffMap(run, plan->map);
         PauseWith(rec, "lead-off-map");
         Observe(rec, nowMs, nullptr);
@@ -1430,7 +1433,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
     // #805: a lead that stays dead while the others fight on is said once (the fight itself goes on: the policy's rule), so the run is never silent about it.
     if (stoppolicy::LeadReadTick(rec.leadWatch, !facts.leadAlive, dt))
-        Note(rec, nowMs, "lead-dead", run.step < plan->steps.size() ? int32(run.step) : -1, stoppolicy::DeadLeadNote(rec.leaderName, rec.leadWatch.deadMs));
+        Note(rec, nowMs, "lead-dead", run.step < plan->steps.size() ? int32(run.step) : -1, stoppolicy::DeadLeadNote(rec.leaderName, rec.leadWatch.deadMs, facts.alive));
     DungeonRun::ApplyPlayerFacts(facts);
     ReadNeedFacts(rec, lead, facts);        // item-leg skip: the current leg's door/optional holders
     // S9 (C9): group loot or need-before-greed is the run's rule for every tick, not only at the start. A method changed under a running run would let a
@@ -1597,8 +1600,7 @@ void LiveHolds(std::vector<LiveRunHold>& live, std::vector<std::string>& names)
 {
     for (RunRec* other : All())
     {
-        // #805: a stopped run whose party release still waits for a fight keeps its bots: a new run cannot take them before they are released.
-        if (!stoppolicy::RecordHoldsBots(Ended(*other), other->releasePending))
+        if (Ended(*other))      // a stopped run whose release still waits is released before a start changes anything (ReleasePendingOver)
             continue;
         LiveRunHold hold;
         hold.leader = GuidKeyCompat(other->leader);
@@ -1607,7 +1609,26 @@ void LiveHolds(std::vector<LiveRunHold>& live, std::vector<std::string>& names)
         for (RunRec::RoleChange const& change : other->roleChanges)
             hold.bots.push_back(GuidKeyCompat(change.guid));
         live.push_back(std::move(hold));
-        names.push_back(Ended(*other) ? other->leaderName + " (stopped, its party is released when the fight is over)" : other->leaderName);
+        names.push_back(other->leaderName);
+    }
+}
+
+// #805: a start over a party whose stopped run still waits for a fight: the new run wins. Every pending release that overlaps the new party (leader, bound
+// bots, pending roles) runs now, BEFORE the start changes a role or a binding, so the old release can never reset the new run's bots.
+void ReleasePendingOver(std::vector<std::uint64_t> const& party, uint32 nowMs)
+{
+    auto const inParty = [&party](ObjectGuid guid) { return std::find(party.begin(), party.end(), GuidKeyCompat(guid)) != party.end(); };
+    for (RunRec* other : All())
+    {
+        bool overlaps = inParty(other->leader);
+        for (auto const& entry : other->bound)
+            overlaps = overlaps || inParty(entry.first);
+        for (RunRec::RoleChange const& change : other->roleChanges)
+            overlaps = overlaps || inParty(change.guid);
+        if (!stoppolicy::ReleaseBeforeStart(Ended(*other), other->releasePending, overlaps))
+            continue;
+        uint32 const stayed = ReleaseParty(*other, nowMs);
+        NoteTaskEvent(*other, nowMs, "release", -1, "released early: a new run took the party (stay=" + std::to_string(stayed) + ")");
     }
 }
 
@@ -1776,18 +1797,25 @@ void Update(uint32 diffMs)
         else if (entry.second->releasePending)
             releases.push_back(entry.second.get());
     }
-    // #805: a stop that came in a fight ended its run at once; its party release runs on the first second without combat, or kReleasePendingMaxMs after the stop.
+    // #805: a stop that came in a fight ended its run at once; its party release runs on the first second without combat, or kReleasePendingMaxMs after the
+    // stop. A hand order typed to a bot of the party since the stop is the newer decision: the release runs at once, without the `stay` that would override it.
     for (RunRec* rec : releases)
-        if (stoppolicy::ReleaseDue(PartyInCombat(*rec), rec->releasePendingSinceMs, nowMs))
-        {
-            bool const capped = PartyInCombat(*rec);
-            uint32 const stayed = ReleaseParty(*rec, nowMs);
-            NoteTaskEvent(*rec, nowMs, "release", -1, std::string(capped ? "the party was released after " + std::to_string(kReleasePendingMaxMs / 1000) + " s in combat" :
-                "the fight is over, the party was released") + " (stay=" + std::to_string(stayed) + ")");
-            // The leader logged out while the release waited: its ended record goes now (OnBotLogout left it for this release).
-            if (!InWorld(rec->leader))
-                Remove(rec->leader);
-        }
+    {
+        std::string who, verb;
+        bool const handOrder = OutsideOrder(*rec, who, verb);
+        bool const inCombat = PartyInCombat(*rec);
+        stoppolicy::ReleaseAction const action = stoppolicy::DecideRelease(inCombat, rec->releasePendingSinceMs, nowMs, handOrder);
+        if (action == stoppolicy::ReleaseAction::Wait)
+            continue;
+        uint32 const stayed = ReleaseParty(*rec, nowMs, action == stoppolicy::ReleaseAction::ReleaseSkipStay);
+        std::string const how = action == stoppolicy::ReleaseAction::ReleaseSkipStay ? "released early: hand order (" + verb + " to " + who + "), no stay"
+            : inCombat ? "the party was released after " + std::to_string(kReleasePendingMaxMs / 1000) + " s in combat"
+                       : "the fight is over, the party was released";
+        NoteTaskEvent(*rec, nowMs, "release", -1, how + " (stay=" + std::to_string(stayed) + ")");
+        // The leader logged out while the release waited: its ended record goes now (OnBotLogout left it for this release).
+        if (!InWorld(rec->leader))
+            Remove(rec->leader);
+    }
     for (RunRec* rec : live)
     {
         auto const started = std::chrono::steady_clock::now();
@@ -1993,6 +2021,13 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     // every role and its kit back.
     if (fromStep >= plan->steps.size())
         return refuse("no-step", "the plan has no such step");
+    {
+        std::vector<std::uint64_t> party;
+        party.push_back(GuidKeyCompat(leader->GetGUID()));
+        for (Player* member : others)
+            party.push_back(GuidKeyCompat(member->GetGUID()));
+        ReleasePendingOver(party, nowMs);       // #805
+    }
     auto changes = CommitStartRoles(leader, others);
     bool const tankRoleSet = !changes.empty() && changes.front().set == roles::kTank;
     // The executor's own question (O6): a host bot with an engine that leads its party, the tank role set, every member a host bot with an engine.
@@ -2150,6 +2185,14 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     // Every check above only reads the world: nothing is changed before this line. The start's changes are the party's roles (the named tank's,
     // and every other automatic tank's dps), and the kit built from them is what the last admission check reads; a refusal from here on puts
     // every role and its kit back.
+    {
+        std::vector<std::uint64_t> party;
+        party.push_back(GuidKeyCompat(commander->GetGUID()));
+        party.push_back(GuidKeyCompat(tank->GetGUID()));
+        for (Player* bot : bots)
+            party.push_back(GuidKeyCompat(bot->GetGUID()));
+        ReleasePendingOver(party, nowMs);       // #805
+    }
     auto changes = CommitStartRoles(tank, bots);
     bool const tankRoleSet = !changes.empty() && changes.front().set == roles::kTank;
     {
@@ -2211,6 +2254,13 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
 StopOutcome StopRun(RunRec& rec, uint32 nowMs, std::string const& reason)
 {
     StopOutcome out;
+    // #805: a second stop on a stopped run whose party release still waits for the fight is the owner asking for the release now.
+    if (stoppolicy::StopForcesRelease(Ended(rec), rec.releasePending))
+    {
+        out.stayed = ReleaseParty(rec, nowMs);
+        NoteTaskEvent(rec, nowMs, "release", -1, "released early: .tb run stop again (stay=" + std::to_string(out.stayed) + ")");
+        return out;
+    }
     if (Ended(rec))
     {
         out.code = "not-running";
