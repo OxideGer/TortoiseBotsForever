@@ -232,7 +232,7 @@ def check_boundaries():
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
-               # The swim rules are a shared movement feature (issue #786): its policy, the core movement/path glue, the
+               # The swim rules are a shared movement feature: its policy, the core movement/path glue, the
                # run policy and the plan flags change with it.
                "ai/playerbot/DungeonPlanPolicy.h", "ai/playerbot/SwimPathPolicy.h",
                "ai/playerbot/policy/move/BotSwimPolicy.h", "ai/playerbot/WorldPosition.cpp",
