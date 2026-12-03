@@ -1,4 +1,5 @@
 #include "host/TbHostProfession.h"
+#include "TbBotSession.h"
 #include "host/TbWorldQueryHelpers.h"
 #include "host/TbHostFishing.h"
 #include "host/TbHostProfessionUpkeep.h"
@@ -335,7 +336,17 @@ void CastGatherOnNode(Player* bot, GameObject* go, uint32_t lockSkillId)
         packet.Cast.SpellID = int32(spellId);
         packet.Cast.Target.Flags = TARGET_FLAG_GAMEOBJECT;
         packet.Cast.Target.Unit = go->GetGUID();
-        session->HandleCastSpellOpcode(packet);
+        // The packet path answers nothing: catch the core's refusal so a node
+        // the bot cannot work is explained in the log, not just timed out.
+        TortoiseBots::BotSession* botSession = dynamic_cast<TortoiseBots::BotSession*>(session);
+        {
+            TortoiseBots::BotSession::EngineTickScope const scope(botSession);
+            session->HandleCastSpellOpcode(packet);
+        }
+        TortoiseBots::CastResult refusal;
+        if (botSession && botSession->TakeInTickRefusal(refusal))
+            TC_LOG_INFO("tortoisebots", "[W7] gather-cast-refused bot={} node={} spell={} result={} dist={:.1f}",
+                bot->GetName(), go->GetEntry(), spellId, refusal.reason, bot->GetDistance(go));
     }
     else
     {

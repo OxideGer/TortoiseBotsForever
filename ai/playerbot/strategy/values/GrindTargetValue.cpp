@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/GuildOrderSources.h"
 #include "GrindTargetValue.h"
 #include "playerbot/GroupMembers.h"
 #include "RtiTargetValue.h"
@@ -265,6 +266,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
     }
 
     std::unordered_map<uint32, bool> needForQuestCache;
+    std::unordered_map<uint32, bool> orderPreyCache;
 
     for (std::list<ObjectGuid>::iterator tIter = targets.begin(); tIter != targets.end(); tIter++)
     {
@@ -405,6 +407,22 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
             {
                 needForQuest = AI_VALUE2(bool, "need for quest", std::to_string(entry));
                 needForQuestCache[entry] = needForQuest;
+            }
+        }
+
+        // The guild order's own prey (a creature whose skin or body loot the
+        // order farms) is the reason the bot stands in this zone: it is never
+        // skipped like an unneeded mob and is picked before the other mobs.
+        if (entry)
+        {
+            auto preyIt = orderPreyCache.find(entry);
+            if (preyIt == orderPreyCache.end())
+                preyIt = orderPreyCache.emplace(entry,
+                    GuildOrderSkinMobFor(bot, entry) || GuildOrderDropMobFor(bot, entry)).first;
+            if (preyIt->second)
+            {
+                needForQuest = true;
+                newdistance = std::max(0.0f, newdistance - 30.0f);
             }
         }
 
