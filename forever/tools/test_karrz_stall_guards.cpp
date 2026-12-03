@@ -226,6 +226,39 @@ static void TestNoMotionWaitsForTheChain()
     CHECK(StartsWith(r.note, "stall:no-motion:"));
 }
 
+static void TestNoMotionDoesNotPreemptTheStandInSearch()
+{
+    // The lead bot's own move fails (an off-mesh point): the engine's stand-in search is asked at the first retry. The
+    // no-motion guard's clock runs too, but the walk must not pause before that recovery has been asked and has run.
+    ai::DungeonPlan plan;
+    ai::PlanStep step;
+    step.kind = ai::PlanStepKind::Move;
+    step.x = 50.0f;
+    step.y = 0.0f;
+    step.z = 0.0f;
+    ai::NormalizePlanStep(step);
+    plan.steps = {step};
+    DR::Run r = DR::Start(&plan);
+    DR::Facts f = StaticLeadFacts(true);
+    f.leadMoveFailed = true;
+    f.leadMoveFailReason = "empty-path";
+    std::string order;
+    for (int i = 0; i < 25; ++i)
+    {
+        r.runMs += 1000;
+        DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+    }
+    CHECK(r.stallStandInWanted); // the engine's own recovery step went out first
+    CHECK(r.state == DR::State::Running);
+    for (int i = 0; i < 30 && r.state == DR::State::Running; ++i)
+    {
+        r.runMs += 1000;
+        DR::WalkTo(r, f, 50.0f, 0.0f, 0.0f, false, 1000, order);
+    }
+    CHECK(r.state == DR::State::Paused);
+    CHECK(StartsWith(r.note, "stall:no-motion:"));
+}
+
 static void TestNoMotionMotionClearsTheDrop()
 {
     DR::Run r;
@@ -418,6 +451,7 @@ int main()
     TestTankStillReasons();
     TestWalkToKeyOffIsUnchanged();
     TestNoMotionWaitsForTheChain();
+    TestNoMotionDoesNotPreemptTheStandInSearch();
     TestNoMotionMotionClearsTheDrop();
     TestPartialWalkGetsItsBudget();
     TestPartialRefusedResendDoesNotLoop();
