@@ -22,6 +22,7 @@
 #include "host/TbH3.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/policy/travel/GraveyardTeleportPolicy.h"
+#include "playerbot/policy/travel/LongStuckRescuePolicy.h"
 #include "playerbot/policy/rpg/GroupHygienePolicy.h"
 #include "playerbot/policy/death/DeathReleasePausePolicy.h"
 
@@ -419,6 +420,12 @@ namespace ai
         virtual bool isUseful() override
         {
             if (bot->InBattleground())
+                return false;
+
+            // A repop is a world repair: graveyard, spawn and homebind all stand on a continent map,
+            // while a bot inside a dungeon or raid is kept there by its party's run
+            // (LongStuckRescuePolicy.h). Its revive is the release at the instance entrance.
+            if (!StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
                 return false;
 
             if (ai->HasActivePlayerMaster())
