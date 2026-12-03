@@ -39,6 +39,54 @@ class TestAutoProfsWiring(unittest.TestCase):
         self.assertIn("CanAutoLearnRecipe", host)
         self.assertIn("IsClassicSkillLineTier", host)
 
+    def test_trainer_rows_keep_a_pool_bot_to_its_pair(self):
+        # The shared trainer check (trip, probe, visit) asks the pair rule before anything else.
+        town = read("forever/src/host/TbHostTown.cpp")
+        fn = town[town.index("bool CanTeachTrainerSpellFor("):]
+        fn = fn[:fn.index("\n}\n")]
+        guard = fn.index("TortoiseBots::autoprofs::TrainerRowFitsPlan(bot, spell.spellId)")
+        self.assertLess(guard, fn.index("ai::TrainerRankDueAndAffordable("))
+        self.assertIn('"not-profession-pair"', fn)
+        host = read("forever/src/host/TbAutoProfs.cpp")
+        rule = host[host.index("bool TrainerRowFitsPlan(Player const* bot, uint32_t trainerSpellId)"):]
+        rule = rule[:rule.index("\n}\n")]
+        self.assertIn("BotMgr::Instance().IsPoolBot(bot->GetGUID())", rule)
+        self.assertIn("TrainerPrimaryFitsPlan(true,", rule)
+        self.assertIn("NewPrimarySkillTaughtBy(trainerSpellId)", rule)
+        taught = host[host.index("uint32_t NewPrimarySkillTaughtBy(uint32_t trainerSpellId)"):]
+        taught = taught[:taught.index("\n}\n")]
+        # Read as the core's Trainer::CanTeachSpell reads it: the row, then each spell it teaches.
+        self.assertIn("IsPrimaryProfessionFirstRank()", taught)
+        self.assertIn("SPELL_EFFECT_LEARN_SPELL", taught)
+        self.assertIn("SPELL_EFFECT_SKILL", taught)
+
+    def test_explicit_trainer_orders_outrank_the_pair_rule(self):
+        # A commanded visit keeps the trainer's full offer; only the automation is restricted.
+        town = read("forever/src/host/TbHostTown.cpp")
+        fn = town[town.index("bool CanTeachTrainerSpellFor("):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("bool enforceProfessionPair", fn)
+        self.assertIn("if (enforceProfessionPair && !TortoiseBots::autoprofs::TrainerRowFitsPlan(", fn)
+        prof = read("forever/src/host/TbHostProfession.cpp")
+        learn = prof[prof.index("bool LearnProfession("):]
+        learn = learn[:learn.index("\n}\n")]
+        self.assertIn(
+            "CanTeachTrainerSpell(bot, trainer, sp, discountMod, &refusal, /*enforceProfessionPair=*/false)", learn)
+        action = read("ai/playerbot/strategy/actions/TrainerAction.cpp")
+        self.assertIn("visitEnforceProfessionPair = event.GetOwner() == nullptr;", action)
+        self.assertIn("CanTeachTrainerSpell(bot, creature, *tSpell, visitEnforceProfessionPair)", action)
+
+    def test_trainer_trips_use_the_pair_rule(self):
+        # The trip need and the destination chooser share this row list, so it must ask the same rule.
+        travel = read("forever/src/host/TbHostTravelPurposes.cpp")
+        fits = travel[travel.index("bool TradeRowFitsBot("):]
+        fits = fits[:fits.index("\n}\n")]
+        self.assertIn("TortoiseBots::autoprofs::TrainerRowFitsPlan(bot, row.spellId)", fits)
+        key = travel[travel.index("TrainerStateKey GenericStateKey("):]
+        key = key[:key.index("\n}\n")]
+        self.assertIn("TortoiseBots::autoprofs::Enabled()", key)
+        self.assertIn("TortoiseBots::BotMgr::Instance().IsPoolBot(bot->GetGUID())", key)
+
     def test_conf_dist_default_on(self):
         conf = read("forever/conf/tortoisebots.conf.dist")
         self.assertIn("TortoiseBots.AutoProfessions = 1", conf)
