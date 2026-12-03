@@ -20298,10 +20298,10 @@ static void TestRouteReturnFightProgressIsNoPause()
     f.members = {tanky, healer};
     f.maxMemberYd = 120.0f;
     CHECK(Tick(r, f) == "attack 4242 Tanky");
-    // 60 s of the 30 s ceiling, the enemy losing 50 of its 1000 health each 10 s: no pause.
+    // 60 s of the 30 s ceiling, the enemy losing 5 of its 1000 health each 10 s: any loss is progress, so no pause.
     for (int i = 0; i < 6; ++i)
     {
-        mob.health -= 50;
+        mob.health -= 5;
         healer.engaged[0] = mob;
         f.members[1] = healer;
         (void)Tick(r, f, 10000);
@@ -20314,6 +20314,93 @@ static void TestRouteReturnFightProgressIsNoPause()
     f.anyInCombat = false;
     CHECK(Tick(r, f, 1000) == "walk Healer 0.0 0.0 0.0");
     CHECK(r.state == State::Running);
+}
+
+// #784 review: the lead tank answering the assist joins the member's fight; that must not disarm the ceiling. The
+// watched fight stays the route's while the member is still in combat, so a fight nobody can win still pauses.
+static void TestRouteReturnFightCeilingAfterTheTankJoins()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 120000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 55;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 800;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    // The lead tank reaches the fight: the party is in combat now, the enemy loses no health.
+    tanky.inCombat = true;
+    f.members[0] = tanky;
+    f.leadInCombat = true;
+    for (int i = 0; i < 11; ++i)
+    {
+        (void)Tick(r, f, 10000);
+        CHECK(r.state == State::Running);
+    }
+    // Past the ceiling the run still pauses, instead of the party fight holding the walk forever.
+    CHECK(Tick(r, f, 20000) == "stay Healer");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("entry 4001") != std::string::npos);
+}
+
+// #784 review: a fight the glue reports without any readable enemy (a cut or empty engaged read) still reaches the
+// ceiling instead of holding the walk forever; the pause says so and keeps the last enemy seen for the record.
+static void TestRouteReturnFightCeilingWithoutAnEnemy()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 30000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.engagedRead = true;   // read, and it holds nothing the group can attack
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    // No enemy to order the tank at: the walk is held, no attack goes out and the run stays running.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running);
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(Tick(r, f, 10000).empty());
+        CHECK(r.state == State::Running);
+    }
+    // Past the ceiling the run pauses and says no enemy could be read.
+    CHECK(Tick(r, f, 20000) == "stay Healer");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("no enemy of it could be read") != std::string::npos);
+    CHECK(r.note.find("entry 4001") == std::string::npos); // no enemy was ever read
 }
 
 
@@ -39781,6 +39868,8 @@ int main()
     TestRouteReturnFightGetsTheTankInsteadOfAPause();
     TestRouteReturnFightCeilingPauses();
     TestRouteReturnFightProgressIsNoPause();
+    TestRouteReturnFightCeilingAfterTheTankJoins();
+    TestRouteReturnFightCeilingWithoutAnEnemy();
     TestRegroupRevivesWhileAMemberWalks();
     TestRouteReturnIsNoRepeatedDeath();
     TestPlayerHoldPauseResumesByItself();

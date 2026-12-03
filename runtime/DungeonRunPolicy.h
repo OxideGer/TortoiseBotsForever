@@ -2746,6 +2746,7 @@ struct Run
         std::uint32_t enemyEntry = 0;
         std::uint32_t enemyHp = 0;
         std::uint32_t enemyMaxHp = 0;
+        std::uint32_t enemyMs = 0;    // ... the run's clock when that enemy was first read (its health watch)
         std::uint32_t memberHpStart = 0;
     };
     std::map<std::string, RouteReturn> routeReturn;
@@ -20632,8 +20633,6 @@ constexpr float kRouteReturnProgressYd = 1.0f;
 constexpr float kRouteReturnEntranceYd = 40.0f;
 // A route-returning member in a fight of its own gets the tank's attack again this often while the enemy stands.
 constexpr std::uint32_t kRouteReturnAssistResendMs = 5000;
-// A drop of this share of the enemy's health is progress that restarts the fight ceiling (1 %).
-constexpr std::uint32_t kRouteReturnFightProgressPct = 1;
 // The member is named as losing its fight when its health is this many points below the fight's start.
 constexpr std::uint32_t kRouteReturnLosingPct = 5;
 
@@ -20758,12 +20757,13 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             it->second.sentMs = 0;
             continue;
         }
-        // A fight of its own (the lead bot is out of it): the walk is held and the tank goes to the member instead of
-        // the run pausing for a human. Only a fight that lasts Facts::routeReturnFightCeilingMs with the enemy losing
-        // no health pauses it, naming the enemy and saying whether the member is losing. The route goes on when the
-        // member's fight ends.
+        // A fight of its own: the walk is held and the tank goes to the member instead of the run pausing for a human.
+        // Once that fight is watched it stays this route's even when the lead tank joins it (the member is still in
+        // combat), so a stalled fight still reaches the ceiling. Only a fight that lasts
+        // Facts::routeReturnFightCeilingMs with the enemy losing no health pauses it, naming the enemy and saying whether
+        // the member is losing. The route goes on when the member's fight ends.
         std::string const& who = it->first;
-        bool const ownFight = m->inCombat && !f.leadInCombat;
+        bool const ownFight = m->inCombat && (!f.leadInCombat || it->second.fightMs);
         if (!ownFight)
         {
             it->second.fightMs = 0;
@@ -20772,53 +20772,80 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             it->second.enemyEntry = 0;
             it->second.enemyHp = 0;
             it->second.enemyMaxHp = 0;
+            it->second.enemyMs = 0;
             it->second.memberHpStart = 0;
         }
         else
         {
             it->second.ms = r.runMs; // the fight is no lack of progress to the next point
             UnitFact const* const enemy = RouteReturnFightEnemy(*m, it->second);
-            if (!it->second.fightMs || (enemy && (!it->second.enemyGuid || enemy->guid != it->second.enemyGuid)))
+            if (!it->second.fightMs)
             {
-                // A new fight (or the enemy the tank was sent to is gone: the member won it or switched): the ceiling starts over.
+                // A new fight. The clock starts here even before an enemy can be read, so a fight the glue reports
+                // without one (a cut or empty engaged read) still reaches the ceiling instead of holding the walk.
                 it->second.fightMs = r.runMs;
                 it->second.assistMs = 0;
                 it->second.memberHpStart = m->healthPct;
-                it->second.enemyGuid = enemy ? enemy->guid : 0;
-                it->second.enemyEntry = enemy ? enemy->entry : 0;
-                it->second.enemyHp = enemy ? enemy->health : 0;
-                it->second.enemyMaxHp = enemy ? enemy->maxHealth : 0;
+            }
+            if (enemy && (!it->second.enemyGuid || enemy->guid != it->second.enemyGuid))
+            {
+                // A new enemy of the same fight. The one the tank was sent to is gone (the member won that fight or
+                // switched targets), so the ceiling starts over; an enemy that only becomes readable mid-fight gets its
+                // own health watch without pushing the fight's clock back.
+                if (it->second.enemyGuid)
+                    it->second.fightMs = r.runMs;
+                it->second.enemyGuid = enemy->guid;
+                it->second.enemyEntry = enemy->entry;
+                it->second.enemyHp = enemy->health;
+                it->second.enemyMaxHp = enemy->maxHealth;
+                it->second.enemyMs = r.runMs;
             }
             else if (enemy)
             {
-                // A drop in the enemy's health is progress: the member is winning, so the ceiling starts over.
-                std::uint32_t const progress = std::max(1u, it->second.enemyMaxHp * kRouteReturnFightProgressPct / 100u);
-                if (it->second.enemyHp && enemy->health && enemy->health + progress <= it->second.enemyHp)
+                // Any drop in the enemy's health is progress: the member is winning, so the ceiling starts over.
+                if (enemy->health && (!it->second.enemyHp || enemy->health < it->second.enemyHp))
                 {
-                    it->second.fightMs = r.runMs;
+                    if (it->second.enemyHp)
+                        it->second.fightMs = r.runMs;
                     it->second.enemyHp = enemy->health;
+                    it->second.enemyMs = r.runMs;
                 }
-                else if (enemy->health && (!it->second.enemyHp || enemy->health < it->second.enemyHp))
-                    it->second.enemyHp = enemy->health;
             }
+            std::uint32_t const fightMs = std::max(it->second.fightMs, it->second.enemyMs);
             bool const losing = it->second.memberHpStart > m->healthPct + kRouteReturnLosingPct;
-            if (enemy && it->second.enemyHp && r.runMs - it->second.fightMs >= f.routeReturnFightCeilingMs)
+            std::string const inFight = f.leadInCombat ? " is still in a fight the party is in" :
+                " is still in a fight the party is not in";
+            if (r.runMs - fightMs >= f.routeReturnFightCeilingMs)
             {
-                std::uint32_t const enemyPct = it->second.enemyMaxHp ?
-                    it->second.enemyHp * 100u / it->second.enemyMaxHp : 100u;
                 order = "stay " + who;
-                Pause(r, "route return: " + who + " is still in a fight the party is not in (entry " +
-                    std::to_string(it->second.enemyEntry) + ", guid " + std::to_string(it->second.enemyGuid) +
-                    ", at " + std::to_string(enemyPct) + " % health) after " +
-                    std::to_string(f.routeReturnFightCeilingMs / 1000) + " s and the enemy lost no health; " + who +
-                    (losing ? " is losing it (" : " is not losing it (") + std::to_string(m->healthPct) + " %" +
-                    (losing ? ", from " + std::to_string(it->second.memberHpStart) + " %" : "") +
-                    "): it stops where it stands");
+                if (enemy && it->second.enemyHp)
+                {
+                    std::uint32_t const enemyPct = it->second.enemyMaxHp ?
+                        it->second.enemyHp * 100u / it->second.enemyMaxHp : 100u;
+                    Pause(r, "route return: " + who + inFight + " (entry " +
+                        std::to_string(it->second.enemyEntry) + ", guid " + std::to_string(it->second.enemyGuid) +
+                        ", at " + std::to_string(enemyPct) + " % health) after " +
+                        std::to_string(f.routeReturnFightCeilingMs / 1000) + " s and the enemy lost no health; " + who +
+                        (losing ? " is losing it (" : " is not losing it (") + std::to_string(m->healthPct) + " %" +
+                        (losing ? ", from " + std::to_string(it->second.memberHpStart) + " %" : "") +
+                        "): it stops where it stands");
+                }
+                else
+                {
+                    std::string const last = it->second.enemyGuid ?
+                        " (its last enemy seen: entry " + std::to_string(it->second.enemyEntry) + ", guid " +
+                            std::to_string(it->second.enemyGuid) + ")" : std::string();
+                    Pause(r, "route return: " + who + inFight + " after " +
+                        std::to_string(f.routeReturnFightCeilingMs / 1000) + " s and no enemy of it could be read" + last +
+                        "; " + who + (losing ? " is losing it (" : " is not losing it (") + std::to_string(m->healthPct) +
+                        " %" + (losing ? ", from " + std::to_string(it->second.memberHpStart) + " %" : "") +
+                        "): it stops where it stands");
+                }
                 return true;
             }
-            // The tank goes to the member's fight (the lead bot when it is the tank); the walk stays held until the
-            // member is out of combat.
-            std::string const tank = StragglerTankName(f, std::string());
+            // The tank goes to the member's fight (the lead bot when it is the tank) while the party is out of it; the
+            // walk stays held until the member is out of combat.
+            std::string const tank = f.leadInCombat ? std::string() : StragglerTankName(f, std::string());
             bool const assistDue = !it->second.assistMs || r.runMs - it->second.assistMs >= kRouteReturnAssistResendMs;
             if (enemy && !tank.empty() && assistDue)
             {
@@ -20829,6 +20856,10 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 return true;
             }
             ++it;
+            // No order due: the walk and every step wait for the member's fight. A regroup keeps its own gate (and its
+            // revive) instead, since that gate is what holds the party there.
+            if (!r.regroup)
+                return true;
             continue;
         }
         if (yd + kRouteReturnProgressYd < it->second.bestYd)
