@@ -1000,7 +1000,7 @@ bool HandleUnequip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     return true;
 }
 
-// ---- `.tb bags [<character>] [#token]` ----
+// ---- `.tb bags <character> [#token]` ----
 // The GM's view of what fills a test character's bags (#827): one line per bag stack (item id, name, count, quality, soulbound) and an end
 // record with the free and total bag slots. The backpack and the bag slots only (never the equipment, the bank or the keyring): the same stacks
 // `.tb removeitem` may take. The target is the test kit's (TB-1): a host bot, or the sender's own character. Read-only.
