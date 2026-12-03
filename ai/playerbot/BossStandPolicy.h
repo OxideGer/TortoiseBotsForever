@@ -67,6 +67,17 @@ namespace ai
         return ranged ? StandRole::Ranged : StandRole::Melee;
     }
 
+    // Whether a read seat holds the bot. A melee DPS seat (StandRole::Melee; a tank is StandRole::Tank) holds only
+    // while the boss is in melee range of the seat itself: a row's anchor radius lets the boss stand several yards off
+    // its spawn, so a melee seat can lie out of his reach (Sneed's Shredder: the melee seat is 6.2 yd from the anchor,
+    // radius 8). Held there, the melee reach walked the bot in and the stand walked it back, one `stand` line per round
+    // (hypeer's Deadmines run on the #727 build: 99 lines from one rogue). Out of reach the seat lets go and the bot
+    // fights from melee; a ranged, healer or tank seat is not judged here and always holds.
+    inline bool StandSeatHolds(StandRole role, bool bossInMeleeFromSeat)
+    {
+        return role != StandRole::Melee || bossInMeleeFromSeat;
+    }
+
     // How a row's window opens. `Cast`: the boss is casting the window spell (its current generic spell). A boss whose
     // spell is cast triggered never shows it as a current spell, so `StoppedNoTarget` opens the
     // window on the state the cast leaves: the boss wears the row's aura, stands still and has no target.
