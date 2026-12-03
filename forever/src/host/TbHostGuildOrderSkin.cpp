@@ -42,6 +42,9 @@ struct SkinSourceState
     // Item the skin loot can yield -> the creature entries whose corpse may yield it, with the
     // Skinning skill their level asks for.
     std::unordered_map<std::uint32_t, std::vector<SkinSource>> byItem;
+    // Items an excluded-rank creature (elite, rare-elite, boss) can be skinned
+    // for: the planner names that verdict when every source is one of these.
+    std::unordered_set<std::uint32_t> eliteItems;
 };
 
 SkinSourceState& SourceState()
@@ -67,6 +70,7 @@ void LoadSkinSources()
     LoadLootRows("reference_loot_template", references);
 
     std::unordered_map<std::uint32_t, std::vector<SkinSource>> byItem;
+    std::unordered_set<std::uint32_t> eliteItems;
     std::unordered_set<std::uint32_t> entries;
     if (QueryResult result = TbSqlNames::Query("SELECT `Entry`, `SkinLootID` FROM `creature_template_difficulty` WHERE `DifficultyID` = 0 AND `SkinLootID` <> 0"))
     {
@@ -81,8 +85,17 @@ void LoadSkinSources()
                 continue;
 
             CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(entry);
-            if (!info || TortoiseBots::GuildOrders::CreatureRankExcludedFromSoloFarm(std::uint32_t(info->Classification)))
+            if (!info)
                 continue;
+            if (TortoiseBots::GuildOrders::CreatureRankExcludedFromSoloFarm(std::uint32_t(info->Classification)))
+            {
+                // A solo skin never touches these; keep the items they can
+                // yield so an item only they supply reads `elite`.
+                for (auto const& [itemId, chance] : chances)
+                    if (TortoiseBots::GuildOrders::DropChanceFarmable(chance, false))
+                        eliteItems.insert(itemId);
+                continue;
+            }
 
             // ForeverCore keeps no per-template level (Turtle level_max); the vanilla levels are
             // the creature_classic_level pair the travel planner also reads. No row = no planned
@@ -100,9 +113,10 @@ void LoadSkinSources()
     SkinSourceState& state = SourceState();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.byItem = std::move(byItem);
+    state.eliteItems = std::move(eliteItems);
     state.loaded = true;
-    TC_LOG_INFO("tortoisebots", "[W7] skin sources: {} items, {} creature entries",
-        std::uint32_t(state.byItem.size()), std::uint32_t(entries.size()));
+    TC_LOG_INFO("tortoisebots", "[W7] skin sources: {} items, {} creature entries, {} elite-only items",
+        std::uint32_t(state.byItem.size()), std::uint32_t(entries.size()), std::uint32_t(state.eliteItems.size()));
 }
 
 std::unordered_map<std::uint32_t, std::vector<SkinSource>> SkinSourcesSnapshot()
@@ -110,6 +124,13 @@ std::unordered_map<std::uint32_t, std::vector<SkinSource>> SkinSourcesSnapshot()
     SkinSourceState& state = SourceState();
     std::lock_guard<std::mutex> lock(state.mutex);
     return state.byItem;
+}
+
+std::unordered_set<std::uint32_t> EliteSkinItemsSnapshot()
+{
+    SkinSourceState& state = SourceState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    return state.eliteItems;
 }
 
 bool SkinMobFor(Player* bot, std::uint32_t creatureEntry)

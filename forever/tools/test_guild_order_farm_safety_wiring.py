@@ -6,6 +6,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FARM = (ROOT / "forever/src/host/TbHostGuildOrderFarm.cpp").read_text()
 ADDON = (ROOT / "forever/src/host/TbAddonOrders.cpp").read_text()
+ORDERS = (ROOT / "forever/src/host/TbHostGuildOrders.cpp").read_text()
+GIVEUP = (ROOT / "runtime/GuildOrderGiveUpPolicy.h").read_text()
 
 
 class FarmSpotWiring(unittest.TestCase):
@@ -15,6 +17,50 @@ class FarmSpotWiring(unittest.TestCase):
     def test_zone_ranked_by_best_safe_spot(self):
         self.assertIn("zone.spotScore = spot->second;", FARM)
         self.assertIn("SpotDangerousFor(spot, team, botLevel)", FARM)
+
+    def test_lower_zone_ranks_first_for_the_same_item(self):
+        # The plan's first key after safety and reach is the zone level, low
+        # first: the item pays the same and the mobs are weaker there.
+        self.assertIn("return a.zoneLevel < b.zoneLevel;", (ROOT / "runtime/GuildOrderSourcesPolicy.h").read_text())
+        self.assertNotIn(".outgrown", FARM)
+
+    def test_three_deaths_move_the_zone_from_the_farm_step(self):
+        # The rule used to live only in StepTravel, which a bot gathering a
+        # node never reaches; the farm step must consult it before recovering
+        # or gathering, or it walks back into the mobs after every revive.
+        start = ORDERS.index("bool StepFarmItem(")
+        step = ORDERS[start:ORDERS.index("tbhost::guild_order_farm::StepTravel(", start)]
+        self.assertIn("tbhost::guild_order_farm::DeathMovesFarmZone(bot, botGuidLow, itemId)", step)
+        self.assertLess(step.index("DeathMovesFarmZone("), step.index('outReason = "recovering"'))
+        self.assertIn("bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)", FARM)
+        self.assertIn("NoteGatherMiss(botGuidLow, itemId);", FARM)
+        # A zone that already yielded the item is not exempt from the deaths.
+        self.assertIn("inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t deathsInZone)", GIVEUP)
+        self.assertIn("ClassifyZoneMove(workedSec, row->deathsInZone)", FARM)
+
+    def test_stopped_farm_leg_hands_over_its_partial_stock(self):
+        start = ORDERS.index("void GiveUpFarmLeg(")
+        body = ORDERS[start:ORDERS.index("\n}\n", start)]
+        self.assertIn("record.state = held > 0 ? OrderState::Delivering : OrderState::Cant;", body)
+        self.assertIn("tbhost::guild_orders::BagItemCount(bot, itemId)", body)
+        # The tick drains a noprogress delivery exactly like a timed-out one.
+        self.assertIn(
+            "rec.reason == OrderReason::Timeout || rec.reason == OrderReason::NoProgress", ORDERS)
+
+    def test_sub_order_probe_obeys_the_own_continent_rule(self):
+        start = FARM.index("bool CanFarmItem(")
+        body = FARM[start:FARM.index("\n}\n", start)]
+        self.assertIn("DropCrossSeaFarmZones(plan.zones);", body)
+        self.assertIn("plan.zones.front().onBotMap", body)
+
+    def test_elite_only_items_read_elite(self):
+        self.assertIn("index.eliteItems = tbhost::guild_order_drop::EliteDropItemsSnapshot();", FARM)
+        self.assertIn("tbhost::guild_order_skin::EliteSkinItemsSnapshot()", FARM)
+        self.assertIn("plan.verdict = index.eliteItems.count(itemId) ? OrderReason::Elite : OrderReason::NoSource;", FARM)
+        drop = (ROOT / "forever/src/host/TbHostGuildOrderDrop.cpp").read_text()
+        self.assertIn("state.eliteItems = std::move(eliteItems);", drop)
+        skin = (ROOT / "forever/src/host/TbHostGuildOrderSkin.cpp").read_text()
+        self.assertIn("state.eliteItems = std::move(eliteItems);", skin)
 
     def test_farm_order_nowhere_safe_is_refused(self):
         self.assertIn("if (type == OrderType::Farm && !spotZones.empty() && safeSpotZones.empty())", FARM)

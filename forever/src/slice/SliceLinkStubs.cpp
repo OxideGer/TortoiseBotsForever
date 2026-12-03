@@ -171,10 +171,10 @@ bool IsSolniusAdd(Unit*) { NoteBoss(); return false; }
 // false exactly as before. StayWalkDueNow is the shared stay-walk rule and is no longer a stand-in either (R9): PositionAction.cpp is in the slice.
 
 // =====================================================================================================================
-// Startup tables of other managers. The farm-zone source index is real now (host/TbHostGuildOrderFarm.cpp); this one
-// reader of the old table stays a stand-in because no engine order path asks it here.
+// Startup tables of other managers. The farm-zone source index is real now
+// (host/TbHostGuildOrderFarm.cpp) and owns both readers the engine's order
+// travel pick asks: GuildOrderSourcesFor and GuildOrderZonesFor.
 // (The enchant catalogue is real now: host/TbHostGuildOrderEnchantIndex.cpp.)
-std::vector<GuildOrderEntrySource> GuildOrderSourcesFor(uint32_t) { NotePool(); return {}; }
 
 // =====================================================================================================================
 // Misc legacy services. Owner files named per line.
@@ -358,7 +358,6 @@ bool IsOrderFishing(PlayerbotAI*) { NoteMisc(); return false; }
 bool BuyPetitionAction::canBuyPetition(Player*) { NoteMisc(); return false; }
 Unit* GuildOrderAuctioneerNear(PlayerbotAI*, Player*) { NotePool(); return nullptr; }
 uint32 OrderMailboxItems(Player*, uint32) { NotePool(); return 0; }
-std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t) { NotePool(); return {}; }
 // GuildOrderPreyAttackableByBot is no longer a stand-in: the farm source index (host/TbHostGuildOrderFarm.cpp) owns it.
 // No spot is screened: every fishing destination counts as guarded and is skipped (LESS: none is walked).
 bool IsFishingSpotGuarded(Player*, WorldPosition const&, float) { NoteMisc(); return true; }

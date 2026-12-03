@@ -13,6 +13,7 @@
 // on a bot tick (memory only, no database access there).
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class Player;
@@ -44,6 +45,11 @@ void LoadDropSources();
 // Safe to hold while the caller walks spawn data; the live index stays behind
 // its lock.
 std::unordered_map<std::uint32_t, std::vector<DropSource>> DropSourcesSnapshot();
+
+// The items an excluded-rank creature (elite, rare-elite, boss) can drop. A
+// farm plan that finds no usable source reads `elite` for these instead of
+// `nosource`; the same boot pass fills it.
+std::unordered_set<std::uint32_t> EliteDropItemsSnapshot();
 
 // True when the creature entry can yield the bot's Working Farm order item by
 // killing and looting it: the item is in the entry's body loot and the mob is

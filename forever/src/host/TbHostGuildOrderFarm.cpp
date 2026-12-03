@@ -12,7 +12,6 @@
 #include "PlayerbotAIStorage.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
-#include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelNode.h"
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
@@ -107,6 +106,9 @@ struct FarmSourceIndex
     std::unordered_map<uint32_t, std::vector<ai::GuildOrderEntrySource>> byItem;
     std::unordered_map<int32_t, std::vector<ai::GuildOrderZoneSlice>> zonesByEntry;
     std::unordered_map<int32_t, std::unordered_map<uint32_t, std::vector<FarmPoint>>> pointsByEntryZone;
+    // Items only excluded-rank creatures supply (elite, rare-elite, boss): the
+    // plan says `elite` for them instead of `nosource`.
+    std::unordered_set<uint32_t> eliteItems;
 };
 
 std::mutex& IndexMutex()
@@ -581,6 +583,9 @@ void BuildGuildOrderSourceIndex()
             dropEntries.insert(drop.entry);
         }
     }
+    index.eliteItems = tbhost::guild_order_drop::EliteDropItemsSnapshot();
+    for (uint32_t itemId : tbhost::guild_order_skin::EliteSkinItemsSnapshot())
+        index.eliteItems.insert(itemId);
     std::unordered_set<uint32_t> const preyEntries = [&]()
     {
         std::unordered_set<uint32_t> all = skinEntries;
@@ -720,6 +725,24 @@ bool GuildOrderSourcesReady()
     return Index().built && !Index().byItem.empty();
 }
 
+// The engine's travel pick asks the same index the farm leg plans from. It
+// used to hit a slice stand-in that answered "no sources", so every order
+// destination search found nothing usable in the planned zone, counted a
+// failed search, and rotated the plan within three picks.
+std::vector<GuildOrderEntrySource> GuildOrderSourcesFor(uint32_t itemId)
+{
+    FarmSourceIndex const& index = Index();
+    auto const found = index.byItem.find(itemId);
+    return found == index.byItem.end() ? std::vector<GuildOrderEntrySource>() : found->second;
+}
+
+std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t entry)
+{
+    FarmSourceIndex const& index = Index();
+    auto const found = index.zonesByEntry.find(entry);
+    return found == index.zonesByEntry.end() ? std::vector<GuildOrderZoneSlice>() : found->second;
+}
+
 TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_t itemId,
     TortoiseBots::GuildOrders::OrderType type, bool rankByTravelRoute)
 {
@@ -738,10 +761,17 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
     }
 
     FarmSourceIndex const& index = Index();
-    auto const found = index.byItem.find(itemId);
-    if (!Index().built || found == index.byItem.end())
+    if (!index.built)
     {
         plan.verdict = OrderReason::NoSource;
+        return plan;
+    }
+    auto const found = index.byItem.find(itemId);
+    if (found == index.byItem.end())
+    {
+        // Every source is an elite, rare-elite or boss creature the planner
+        // will not send a solo bot at: say that instead of "no source".
+        plan.verdict = index.eliteItems.count(itemId) ? OrderReason::Elite : OrderReason::NoSource;
         return plan;
     }
 
@@ -973,7 +1003,6 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         zone.distanceSq = accum.hasNearest ? accum.nearest : -1.0f;
         zone.sources = accum.sources;
         zone.zoneLevel = int32_t(accum.level);
-        zone.outgrown = FarmZoneOutgrown(accum.level, botLevel);
         zone.safe = FarmZoneSafe(int32_t(accum.level), botLevel);
         if (auto const spot = bestSpot.find(zoneId); spot != bestSpot.end())
             zone.spotScore = spot->second;
@@ -1052,9 +1081,6 @@ constexpr float kSkinSpotScanYd = 60.0f;
 // uses (kOrderDropHuntYd), so the dwell does not give up a spot whose prey
 // stands outside the free grind's 60 yd candidate scan.
 using TortoiseBots::GuildOrders::kOrderDropHuntYd;
-// While travelling, this much closer to the zone restarts the trip budget:
-// the bot is walking/flying the route, not stuck.
-constexpr float kFarmTravelProgressYd = 50.0f;
 
 // A travel destination for one farm spot: the same point every tick, and the
 // trip is over when the bot stands beside it. The engine's travel layer walks
@@ -1158,16 +1184,6 @@ struct Trip
     // clearing the trip takes it back. A lifted follow row is remembered for
     // the order's whole run, not the trip (see LiftedFollow).
     bool lentTravelOnce = false;
-    // The trip to the current zone: started with the destination, restarted
-    // while the bot keeps closing the distance.
-    uint32_t travelStartMs = 0;
-    uint32_t travelBudgetMs = 0;
-    float travelDistanceSq = -1.0f;
-    // The stall clock: restarted on real progress and while a fight, a flight
-    // or a boat ride owns the bot. Unlike the distance budget it also runs
-    // inside the zone, so a bot that cannot reach its farm point does not sit
-    // there until the hour rule notices.
-    uint32_t travelStallSinceMs = 0;
     // Planless time (no zone the bot can use right now), for the grace that
     // keeps a login tick off the need list. 0 = a zone is available.
     uint32_t noPlanSinceMs = 0;
@@ -1301,34 +1317,6 @@ void StartZoneClockOnArrival(Trip& trip, uint32_t nowMs, uint32_t bagCount)
     }
 }
 
-void RestartTravelClock(Trip& trip, uint32_t nowMs, float distanceSq)
-{
-    trip.travelStartMs = nowMs;
-    trip.travelDistanceSq = distanceSq;
-    trip.travelStallSinceMs = nowMs ? nowMs : 1;
-}
-
-// A boat or tram leg stands at the dock by design: the travel layer's own
-// route marks the transport node, so the stall clock must not blame the zone
-// for a wait the bot cannot shorten.
-bool WaitingForTransport(PlayerbotAI* ai)
-{
-    if (!ai || !ai->GetAiObjectContext())
-        return false;
-    ai::LastMovement& lastMove =
-        ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get();
-    for (ai::PathNodePoint const& point : lastMove.lastPath.GetPath())
-        if (point.type == ai::PathNodeType::NODE_TRANSPORT)
-            return true;
-    return false;
-}
-
-uint32_t TravelBudgetMs(Player* bot, float distanceYd)
-{
-    return TortoiseBots::GuildOrders::FarmTripBudgetMs(distanceYd,
-        bot ? bot->GetSpeed(MOVE_RUN) : 7.0f);
-}
-
 void NoteTripPlanMissing(uint32_t botGuidLow, uint32_t nowMs)
 {
     std::lock_guard<std::mutex> lock(TripMutex());
@@ -1357,14 +1345,6 @@ bool TripPlanGraceHolds(uint32_t botGuidLow, uint32_t nowMs)
 }
 
 } // namespace
-
-int32_t ZoneLevel(uint32_t zoneId)
-{
-    if (!zoneId)
-        return 0;
-    int32_t level = 0;
-    return sTravelMgr.TryGetValidatedAreaLevel(zoneId, level) && level > 0 ? level : 0;
-}
 
 // Whether the order trip can move this bot. A free bot runs the leisure
 // travel strategy. A companion keeps the follow kit, so the trip lends it
@@ -1489,8 +1469,12 @@ bool CanFarmItem(Player* bot, uint32_t itemId)
 {
     if (!bot || !itemId)
         return false;
-    SourcePlan const plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
-    return !plan.zones.empty();
+    SourcePlan plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
+    // The same rule the running leg obeys: the trip walks the bot's own
+    // continent. A plan whose only zones lie across the sea can never be
+    // walked, so a sub-order candidate standing here must not be promised it.
+    DropCrossSeaFarmZones(plan.zones);
+    return !plan.zones.empty() && plan.zones.front().onBotMap;
 }
 
 // Every zone in the plan already proved unreachable for this order (a stalled
@@ -1587,7 +1571,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         return false;
     }
     uint32_t const bagCount = tbhost::guild_orders::BotBagItemCount(bot, itemId);
-    uint32_t const botLevel = bot->GetLevel();
     uint32_t const botZoneId = BotFarmZoneId(bot);
 
     // Giving the leg up clears this trip under the same lock: release it first.
@@ -1609,10 +1592,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.pointSinceMs = 0;
         trip.zoneSinceMs = 0;
         trip.lastCount = 0;
-        trip.travelStartMs = 0;
-        trip.travelBudgetMs = 0;
-        trip.travelDistanceSq = -1.0f;
-        trip.travelStallSinceMs = 0;
         trip.destination.reset();
         trip.itemId = itemId;
         if (trip.gatherMissItemId != itemId)
@@ -1658,79 +1637,24 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             trip.zoneSinceMs = 0;
     }
     uint32_t const workedSec = (inZone && trip.zoneSinceMs) ? (nowMs - trip.zoneSinceMs) / 1000 : 0;
-    // A zone that already yielded the item is the bot's zone: deaths there do
-    // not send it to another plan entry, only the worked hour without a new
-    // item (and the search-move budget) re-plans.
-    bool const zoneGathered = FarmZoneHasProgress(row->farmZoneGathered, bagCount);
-    ZoneMoveTrigger const trigger = inZone ? ClassifyZoneMove(workedSec, row->deathsInZone, zoneGathered)
+    // Three deaths since the zone last paid send the leg one step on. The
+    // farm step checks this before it gathers too, so a bot that keeps a node
+    // in reach cannot sit in the ground that keeps killing it; this read
+    // remains for the worked-hour move that only the travel decision owns.
+    ZoneMoveTrigger const trigger = inZone ? ClassifyZoneMove(workedSec, row->deathsInZone)
         : ZoneMoveTrigger::None;
 
-    // An outgrown zone only moves when another planned zone is not outgrown:
-    // otherwise every request would cycle the same low zones.
-    bool outgrownMove = false;
-    if (inZone && listed && FarmZoneOutgrown(ZoneLevel(zoneId), botLevel))
-    {
-        for (size_t i = 0; i < plan.zones.size(); ++i)
-        {
-            if (i == listedIndex)
-                continue;
-            if (!FarmZoneOutgrown(ZoneLevel(plan.zones[i].zoneId), botLevel))
-            {
-                outgrownMove = true;
-                break;
-            }
-        }
-    }
-
-    // The trip to one zone gets a budget, restarted while the bot keeps
-    // moving: a long honest walk is never cut short, a bot pinned at the same
-    // spot is. Running out drops the zone for the next plan entry. A trip that
-    // does not close the distance at all (the travel layer never walks it, or
-    // the zone is across water) trips the shorter stall window, inside the
-    // zone too: a bot that cannot reach its farm point must not sit there
-    // until the hour rule notices.
-    bool travelExpired = false;
-    if (zoneId && trip.zoneId == zoneId && trip.destination)
-    {
-        float const distanceSq = trip.destination->Point().sqDistance2d(WorldPosition(bot));
-        bool const arrived = distanceSq <= kArriveYd * kArriveYd;
-        bool const moved = trip.travelDistanceSq < 0.0f ||
-            std::fabs(std::sqrt(distanceSq) - std::sqrt(trip.travelDistanceSq)) >= kFarmTravelProgressYd;
-        // A fight, a flight or a boat ride is the bot busy on the way, not
-        // the zone proving unreachable: keep its clocks running from here.
-        // Standing at the point is progress the spot logic owns, and a dead
-        // bot is offline time, not a travel verdict.
-        if (moved || arrived || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() ||
-            bot->GetTransport() || WaitingForTransport(ai))
-            RestartTravelClock(trip, nowMs, distanceSq);
-        if (!inZone && trip.travelBudgetMs && nowMs - trip.travelStartMs >= trip.travelBudgetMs)
-            travelExpired = true;
-        else if (!arrived && TortoiseBots::GuildOrders::FarmTripStalled(trip.travelStallSinceMs, nowMs))
-            travelExpired = true;
-    }
-
+    // A slow or stalled trip is not the zone running dry: the plan holds the
+    // zone until a farm rule moves it (three empty searches, three deaths, an
+    // hour without a new item) or the plan itself drops it. Rotating on travel
+    // time burned the whole plan in minutes while the bot was still on its way.
     // A re-plan can re-order the list, but a zone the leg is already
-    // travelling to stays the target until the trip runs out: chasing every
-    // re-plan restarts the walk and the bot never arrives. In the zone, a
-    // zone the plan no longer lists has run dry and the next one runs.
+    // travelling to stays the target: chasing every re-plan restarts the walk
+    // and the bot never arrives. In the zone, a zone the plan no longer lists
+    // has run dry and the next one runs.
     bool const planDropped = inZone && !listed;
-    if (zoneId == 0 || acrossSea || trigger != ZoneMoveTrigger::None || outgrownMove || planDropped || travelExpired)
+    if (zoneId == 0 || acrossSea || trigger != ZoneMoveTrigger::None || planDropped)
     {
-        if (travelExpired)
-        {
-            TortoiseBots::GuildOrders::NoteFarmZoneUnreachable(botGuidLow, zoneId);
-            std::optional<OrderRecord> const fresh = tbhost::guild_orders::FindOrder(botGuidLow);
-            if (!fresh)
-            {
-                outReason = "not-farm";
-                return false;
-            }
-            row = fresh;
-            zoneId = 0;
-            listed = false;
-            listedIndex = 0;
-        }
-
         // The plan is exhausted with no zone landed: end the leg with a clear
         // reason instead of walking (or standing) on the same plan forever.
         if (SearchZoneMovesExhaustPlan(row->searchZoneMoves, plan.zones.size()))
@@ -1760,24 +1684,13 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             trip.points.clear();
             trip.tried.clear();
             trip.destination.reset();
-            trip.travelBudgetMs = 0;
-            trip.travelDistanceSq = -1.0f;
-            trip.travelStartMs = 0;
-            trip.travelStallSinceMs = 0;
             trip.zoneSinceMs = 0;
             zoneId = nextZone;
         }
         else
         {
             // One-zone plan (or the same zone wrapped around by a farm rule):
-            // restart the clocks so the rule does not fire every tick. The stall
-            // clock starts now, not at zero: the zone just proved unreachable,
-            // and the next tick must be able to end the order if it still picks
-            // it (a single-zone plan) instead of standing there for good.
-            trip.travelBudgetMs = 0;
-            trip.travelDistanceSq = -1.0f;
-            trip.travelStartMs = 0;
-            trip.travelStallSinceMs = nowMs ? nowMs : 1;
+            // restart the worked clock so the rule does not fire every tick.
             trip.zoneSinceMs = 0;
         }
     }
@@ -1854,7 +1767,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     if (trip.pointIndex >= trip.points.size())
     {
         size_t best = size_t(-1);
-        float bestDistance = 0.0f;
         // A spot where the bot keeps dying is left out while the death memory
         // holds it; with every spot there, the search below still picks one.
         // The next spot is the one with the most expected items per minute,
@@ -1886,7 +1798,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             if (best == size_t(-1) || score > bestScore)
             {
                 best = i;
-                bestDistance = distance;
                 bestScore = score;
             }
         }
@@ -1895,17 +1806,16 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             // Every spot in the zone was searched empty: try them again
             // rather than pinning the bot at a spot it already checked.
             trip.tried.clear();
-            best = 0;
-            bestDistance = -1.0f;
+            float nearestSq = -1.0f;
             for (size_t i = 0; i < trip.points.size(); ++i)
             {
                 FarmPoint const& point = trip.points[i];
                 ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
                 float const distance = candidate.sqDistance2d(botPos);
-                if (bestDistance < 0.0f || distance < bestDistance)
+                if (nearestSq < 0.0f || distance < nearestSq)
                 {
                     best = i;
-                    bestDistance = distance;
+                    nearestSq = distance;
                 }
             }
         }
@@ -1917,8 +1827,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             ai::WorldPosition(point.mapId, point.x, point.y, point.z), trip.skin, trip.drop);
         trip.pointIndex = best;
         trip.pointSinceMs = 0;
-        trip.travelBudgetMs = TravelBudgetMs(bot, std::sqrt(bestDistance < 0.0f ? 0.0f : bestDistance));
-        RestartTravelClock(trip, nowMs, bestDistance < 0.0f ? 0.0f : bestDistance);
     }
 
     if (!trip.destination)
@@ -1963,6 +1871,53 @@ void ClearTrip(Player* bot)
         }
     }
     Trips().erase(it);
+}
+
+// Three deaths since the zone last paid move the leg to the next plan entry
+// even while the bot is still gathering there: the travel step only runs when
+// no node is in reach, so a bot with a node beside it never met the rule and
+// walked back into the same mobs after every revive. The caller runs it at the
+// start of the farm step, before the recovery and local-gather gates.
+bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
+{
+    using namespace TortoiseBots::GuildOrders;
+    if (!bot || !bot->IsInWorld() || !botGuidLow || !itemId)
+        return false;
+    std::optional<OrderRecord> const row = tbhost::guild_orders::FindOrder(botGuidLow);
+    if (!row || row->state != OrderState::Working || row->type != OrderType::Farm ||
+        row->itemId != itemId || !row->farmZoneId)
+        return false;
+    uint32_t const zoneId = row->farmZoneId;
+    if (row->deathsInZone < kZoneMoveDeaths || BotFarmZoneId(bot) != zoneId)
+        return false;
+
+    SourcePlan plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
+    DropCrossSeaFarmZones(plan.zones);
+    if (plan.zones.empty())
+        return false;
+    bool listed = false;
+    size_t listedIndex = 0;
+    for (size_t i = 0; i < plan.zones.size(); ++i)
+        if (plan.zones[i].zoneId == zoneId)
+        {
+            listed = true;
+            listedIndex = i;
+            break;
+        }
+    size_t const pick = NextZonePick(listed, listedIndex, row->zoneIndex, plan.zones.size());
+    if (pick >= plan.zones.size())
+        return false;
+    uint32_t const nextZone = plan.zones[pick].zoneId;
+    SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId);
+    // The bot stands beside the nodes that kept it in the ground that killed
+    // it: block the local search for one pause so the travel leg can walk it
+    // to the next zone instead of gathering there again. Clear the trip first;
+    // it also forgets the per-bot state the block lives in.
+    ClearTrip(bot);
+    NoteGatherMiss(botGuidLow, itemId);
+    TC_LOG_INFO("tortoisebots", "[W9] zone-move bot={} item={} from={} to={} deaths={} reason=deaths",
+        bot->GetName(), itemId, zoneId, nextZone, row->deathsInZone);
+    return true;
 }
 
 void RestoreLiftedFollow(Player* bot)

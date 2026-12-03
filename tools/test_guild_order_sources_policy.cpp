@@ -263,41 +263,20 @@ int main()
         CHECK(zeroClock.empty());
     }
 
-    // A stalled trip is a zone-level verdict: the bot never closed the
-    // distance, so no point is named and one stall is enough (two dead points
-    // would do it too). Repeats refresh the single marker, and it ages out
-    // with the same window.
+    // The only zone-level skip is a dry one: two distinct target points that
+    // the leg could not walk to inside the window. Travel time alone never
+    // skips a zone, so the plan holds the ground it chose.
     {
         uint32_t const now = 500000;
-        std::vector<FarmZoneTargetFailure> stalled;
-        CHECK(!FarmZoneStalled(stalled, now));
-        CHECK(!FarmZoneSkipped(stalled, now));
-
-        RecordFarmZoneStall(stalled, now);
-        CHECK(stalled.size() == 1);
-        CHECK(FarmZoneStalled(stalled, now + 1000));
-        CHECK(FarmZoneSkipped(stalled, now + 1000));
-        // A stall names no target point: it never counts as one of the two.
-        CHECK(FarmZoneFailedTargets(stalled, now + 1000) == 0);
-
-        RecordFarmZoneStall(stalled, now + 2000);
-        CHECK(stalled.size() == 1); // one marker per zone
-        CHECK(FarmZoneSkipped(stalled, now + 2000));
-
-        // A point failure next to a fresh stall keeps both signals; the stall
-        // still skips the zone on its own.
-        RecordFarmZoneTargetFailure(stalled, FarmZoneTargetPointAt(1, 10.0f, 20.0f, 30.0f), now + 3000);
-        CHECK(stalled.size() == 2);
-        CHECK(FarmZoneFailedTargets(stalled, now + 3000) == 1);
-        CHECK(FarmZoneSkipped(stalled, now + 3000));
-
-        // Both age out: the stall no longer skips and one point is not enough.
-        CHECK(!FarmZoneStalled(stalled, now + kFarmZoneUnreachableMs + 3000));
-        CHECK(!FarmZoneSkipped(stalled, now + kFarmZoneUnreachableMs + 3000));
-
-        std::vector<FarmZoneTargetFailure> zeroStall;
-        RecordFarmZoneStall(zeroStall, 0);
-        CHECK(zeroStall.empty());
+        std::vector<FarmZoneTargetFailure> dry;
+        CHECK(!FarmZoneSkipped(dry, now));
+        RecordFarmZoneTargetFailure(dry, FarmZoneTargetPointAt(1, 10.0f, 20.0f, 30.0f), now);
+        CHECK(FarmZoneFailedTargets(dry, now) == 1);
+        CHECK(!FarmZoneSkipped(dry, now));
+        RecordFarmZoneTargetFailure(dry, FarmZoneTargetPointAt(1, 400.0f, 20.0f, 30.0f), now + 1000);
+        CHECK(FarmZoneSkipped(dry, now + 1000));
+        // Both age out and the zone is workable again.
+        CHECK(!FarmZoneSkipped(dry, now + kFarmZoneUnreachableMs + 1000));
     }
 
     // Nearest first, but a zone the travel layer's route gate rejects ranks
@@ -328,32 +307,33 @@ int main()
         CHECK(FarmZoneBefore(rejected, seaAccepted));
     }
 
-    // A zone the bot has outgrown ranks after a fitting one even when it is
-    // nearer: a level-60 bot farms the level-55 zone, not the level-5 one.
+    // A lower zone is safer ground for the same item, so it ranks before a
+    // fitting zone higher up even when that one is nearer; an unknown level
+    // never wins the key.
     {
-        FarmZone outgrown;
-        outgrown.zoneId = 60;
-        outgrown.onBotMap = true;
-        outgrown.distanceSq = 25.0f;
-        outgrown.zoneLevel = 5;
-        outgrown.outgrown = true;
-        FarmZone fitting = outgrown;
-        fitting.zoneId = 61;
-        fitting.distanceSq = 1000000.0f;
-        fitting.zoneLevel = 55;
-        fitting.outgrown = false;
+        FarmZone lowSafe;
+        lowSafe.zoneId = 60;
+        lowSafe.onBotMap = true;
+        lowSafe.distanceSq = 1000000.0f;
+        lowSafe.zoneLevel = 10;
+        lowSafe.safe = true;
+        FarmZone highSafe = lowSafe;
+        highSafe.zoneId = 61;
+        highSafe.distanceSq = 25.0f;
+        highSafe.zoneLevel = 25;
+        highSafe.safe = true;
 
-        std::vector<FarmZone> order { outgrown, fitting };
+        std::vector<FarmZone> order { highSafe, lowSafe };
         std::sort(order.begin(), order.end(), FarmZoneBefore);
-        CHECK(order[0].zoneId == 61);
-        CHECK(FarmZoneBefore(fitting, outgrown));
-        CHECK(!FarmZoneBefore(outgrown, fitting));
+        CHECK(order[0].zoneId == 60);
+        CHECK(FarmZoneBefore(lowSafe, highSafe));
+        CHECK(!FarmZoneBefore(highSafe, lowSafe));
 
-        // An unknown level is never outgrown: the zone stays in place.
-        FarmZone unknown = outgrown;
+        FarmZone unknown = lowSafe;
+        unknown.zoneId = 62;
         unknown.zoneLevel = 0;
-        unknown.outgrown = false;
-        CHECK(FarmZoneBefore(unknown, fitting));
+        CHECK(FarmZoneBefore(lowSafe, unknown));
+        CHECK(!FarmZoneBefore(unknown, lowSafe));
     }
 
     // Two servable zones: the near one is picked even though the far one is
@@ -477,7 +457,11 @@ int main()
         CHECK(!FarmSpotDangerous(calm, 22));
         CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 18, true } }, 22));
         CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 25, false }, { 26, false } }, 22));
-        CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{ { 23, false }, { 24, false }, { 20, false } }, 22));
+        // Two at or above the bot's level are a pack it cannot outmatch; one
+        // at its level between lower mobs is the normal cost of a spot.
+        CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 23, false }, { 24, false }, { 20, false } }, 22));
+        CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 22, false }, { 22, false } }, 22));
+        CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{ { 23, false }, { 18, false }, { 19, false } }, 22));
         CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 30, false }, { 32, false }, { 20, false } }, 22));
         CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{}, 22));
         // The best spot score ranks two usable zones before the distance does.

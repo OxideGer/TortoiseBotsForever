@@ -449,10 +449,6 @@ struct FarmZone
     float distanceSq = -1.0f; // squared distance to the nearest sample spawn on the bot's map; < 0 = none there
     uint8_t sources = 0;  // SourceFlag bits that contribute spawns here
     int32_t zoneLevel = 0; // the zone's level, 0 = unknown
-    // The bot has outgrown the zone (zone level well below its own). The item
-    // still drops there, so it ranks after a fitting zone and only moves the
-    // leg when nothing better is planned.
-    bool outgrown = false;
     // A solo bot farms safely here: the zone is not above its level. Order
     // bots died again and again in zones a few levels up, so a safe zone ranks
     // before a nearer one that is not.

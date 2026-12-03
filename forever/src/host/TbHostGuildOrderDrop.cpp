@@ -38,6 +38,9 @@ struct DropSourceState
     bool loaded = false;
     // Item their body loot can yield -> the creature entries that drop it.
     std::unordered_map<std::uint32_t, std::vector<DropSource>> byItem;
+    // Items an excluded-rank creature (elite, rare-elite, boss) can drop: the
+    // planner names that verdict when every source is one of these.
+    std::unordered_set<std::uint32_t> eliteItems;
 };
 
 DropSourceState& SourceState()
@@ -69,6 +72,7 @@ void LoadDropSources()
     guild_order_loot::LoadLootRows("reference_loot_template", references);
 
     std::unordered_map<std::uint32_t, std::vector<DropSource>> byItem;
+    std::unordered_set<std::uint32_t> eliteItems;
     std::unordered_set<std::uint32_t> entries;
     if (QueryResult result = TbSqlNames::Query("SELECT `Entry`, `LootID` FROM `creature_template_difficulty` WHERE `DifficultyID` = 0 AND `LootID` <> 0"))
     {
@@ -83,8 +87,17 @@ void LoadDropSources()
                 continue;
 
             CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(entry);
-            if (!info || TortoiseBots::GuildOrders::CreatureRankExcludedFromSoloFarm(std::uint32_t(info->Classification)))
+            if (!info)
                 continue;
+            if (TortoiseBots::GuildOrders::CreatureRankExcludedFromSoloFarm(std::uint32_t(info->Classification)))
+            {
+                // A solo farm never touches these; keep the items they drop so
+                // an item that only they supply reads `elite`, not `nosource`.
+                for (auto const& [itemId, chance] : chances)
+                    if (TortoiseBots::GuildOrders::CreatureDropChanceFarmable(chance) && IsTradeGood(itemId))
+                        eliteItems.insert(itemId);
+                continue;
+            }
 
             // ForeverCore keeps no per-template level (Turtle level_max); the vanilla levels are
             // the creature_classic_level pair the travel planner also reads. No row = no planned
@@ -109,9 +122,10 @@ void LoadDropSources()
     DropSourceState& state = SourceState();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.byItem = std::move(byItem);
+    state.eliteItems = std::move(eliteItems);
     state.loaded = true;
-    TC_LOG_INFO("tortoisebots", "[W7] drop sources: {} items, {} creature entries",
-        std::uint32_t(state.byItem.size()), std::uint32_t(entries.size()));
+    TC_LOG_INFO("tortoisebots", "[W7] drop sources: {} items, {} creature entries, {} elite-only items",
+        std::uint32_t(state.byItem.size()), std::uint32_t(entries.size()), std::uint32_t(state.eliteItems.size()));
 }
 
 std::unordered_map<std::uint32_t, std::vector<DropSource>> DropSourcesSnapshot()
@@ -119,6 +133,13 @@ std::unordered_map<std::uint32_t, std::vector<DropSource>> DropSourcesSnapshot()
     DropSourceState& state = SourceState();
     std::lock_guard<std::mutex> lock(state.mutex);
     return state.byItem;
+}
+
+std::unordered_set<std::uint32_t> EliteDropItemsSnapshot()
+{
+    DropSourceState& state = SourceState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    return state.eliteItems;
 }
 
 bool DropMobFor(Player* bot, std::uint32_t creatureEntry)

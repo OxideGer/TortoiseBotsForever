@@ -12,6 +12,7 @@
 // (memory only, no database access there).
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class Player;
@@ -40,6 +41,11 @@ void LoadSkinSources();
 // A copy of the item's skin sources, empty when no creature's skin yields it. Safe to hold while
 // the caller walks spawn data; the live index stays behind its lock.
 std::unordered_map<std::uint32_t, std::vector<SkinSource>> SkinSourcesSnapshot();
+
+// The items an excluded-rank creature (elite, rare-elite, boss) can be skinned
+// for. A farm plan that finds no usable source reads `elite` for these
+// instead of `nosource`; the same boot pass fills it.
+std::unordered_set<std::uint32_t> EliteSkinItemsSnapshot();
 
 // True when the creature entry can yield the bot's Working Farm order item by skinning: the item
 // is in the entry's skin loot and the bot's Skinning skill covers the mob's level. Also the narrow
