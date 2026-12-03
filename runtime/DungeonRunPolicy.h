@@ -229,6 +229,10 @@ constexpr std::uint32_t kJoinerWindowMs = 10000;
 constexpr std::uint32_t kPullTriesPerUnit = 2;    // a unit two pulls could not start a fight with is passed
 constexpr std::uint32_t kMaxPullsPerTarget = 3;  // a unit three fought pulls did not kill is out of reach
 constexpr std::uint32_t kFruitlessPulls = 3;      // three pulls in a row that kill nothing: the rest of the pack is out of reach
+// Three fights at one pull or boss step that ended with none of its units gone: the pull/rest/fight-end loop (a pack
+// that leashes home and wakes again, a party split from its tank, a pack that wakes the rest). Most of those fights
+// start without a pull of the run's, so kFruitlessPulls' count never sees them.
+constexpr std::uint32_t kFruitlessFights = 3;
 // The pull stand (AiPlayerbot.DungeonRunPullStand, HoldForShot): `pullback`
 // goes out only when the tank can shoot from where it stands, else it walks to
 // a firing stand first. The margin is the module's own ReachPullAction margin
@@ -2399,6 +2403,13 @@ struct Run
     bool pullHop = false;           // the pull out is a hop pull (a move's or the walk back's)
     std::size_t openAtLastPull = 0;
     std::uint32_t fruitlessPulls = 0;
+    // The pull/rest/fight-end loop (kFruitlessFights): the step the run's fight rounds belong to, how many of them
+    // ended with none of the row's units gone, and the row's open units when the fight now on began. Kept across a
+    // wipe's recovery at the same step (a revive into the pack is still the loop); a resume starts it over
+    // (Resume) and a fight that ends after the step moved on starts it over here.
+    std::size_t fightRoundStep = static_cast<std::size_t>(-1);
+    std::size_t openAtFightStart = 0;
+    std::uint32_t fruitlessFights = 0;
     std::uint32_t bossWaitMs = 0;   // a boss step: time at the spot with the boss neither alive nor dead in sight
     // The pull gate's hold (Facts::bossGate*, BossPullGated): time the boss step spends held off a boss that wears its
     // stake aura above the allowed stacks. ResetStep clears it, so a step change (or a resume of the same step) starts
@@ -6609,6 +6620,7 @@ inline bool Resume(Run& r)
     r.autoRegroups = 0;
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
     r.stepDeaths.clear(); // ... and a fresh death-loop count (MemberDeathLoopTick)
+    r.fruitlessFights = 0; // ... and a fresh pull/rest/fight-end round count (FruitlessFightsTick): the resume's own try
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
     r.otherPartRescues = 0; // a resume gives the lead bot in another part fresh rescue teleports
@@ -12012,6 +12024,34 @@ inline void AwaitPull(Run& r)
     EnterPhase(r, Phase::Begin);
 }
 
+// Gnomeregan step 50 (a sentry pack that woke the party again and again while the tank stood split from it, in
+// combat with no target) and Razorfen Kraul unit 4442 (13 fight-end/rest cycles, leaks home and back): the run sat in
+// pull/rest/fight-end rounds at one step with the row's pack whole. Those fights start without a pull of the run's,
+// so kMaxPullsPerTarget and kFruitlessPulls (which count pulls that went out) never saw them, and only the step's
+// 300 s out-of-combat ceiling ended it, ten minutes into the loop. Every fight that ends with the row's open units
+// no fewer than when it began counts a round (Run::fruitlessFights, counted where the fight ends); kFruitlessFights
+// of them end the row as kFruitlessPulls does: a pack is left, not counted cleared, and a boss pauses for the party.
+inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
+{
+    if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
+        return false;
+    std::size_t const open = OpenUnits(r, f.units);
+    if (s.kind == PlanStepKind::Boss && !(s.flags & ai::kPlanFlagSkipUnreachable))
+    {
+        Pause(r, "boss " + std::to_string(s.entry) + " out of reach after " + std::to_string(kFruitlessFights) +
+            " fights that killed nothing: bring the party where it can reach him, then .bot run resume, or .bot run skip");
+        return true;
+    }
+    for (const UnitFact& u : f.units)
+        if (u.hostile && !r.passed.count(u.guid))
+            r.unreachable.insert(u.guid);
+    r.notCleared.insert(r.step);
+    NextStep(r, std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " skipped, not cleared: " +
+        (open ? std::to_string(open) + " units" : std::string("the pack")) + " out of reach after " +
+        std::to_string(kFruitlessFights) + " fights that killed nothing");
+    return true;
+}
+
 // The innermost ring of the stand search: kApproachStandMinYd, or the step's pull radius
 // plus kApproachStandPullMarginYd when that is more (none when that is past kApproachStandYd).
 // A boss row's radius is the reach of its spawn search, not a pull band: its inner ring
@@ -15907,6 +15947,9 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         if (r.phase == Phase::AwaitPull)
             return;
     }
+    // The pull/rest/fight-end loop ended the row's patience: the pack is left (FruitlessFightsTick).
+    if (FruitlessFightsTick(r, f, s))
+        return;
     // The refused ranged pullback's one body-pull retry (PullbackRefusedUnreachable): the
     // tank walks in on the unit's ground position instead of firing from a stand, before
     // the stand search. Once it was sent, a second refusal takes the approach's way out
@@ -23115,6 +23158,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightReentry = false;
             else
             {
+                // The pull/rest/fight-end loop's baseline (FruitlessFightsTick): what the row still has open now. A
+                // row the step moved on from starts the count over.
+                if (r.fightRoundStep != r.step)
+                {
+                    r.fightRoundStep = r.step;
+                    r.fruitlessFights = 0;
+                }
+                r.openAtFightStart = OpenUnits(r, f.units);
                 r.ccOpenDue = true; // the pull's opening: the marks are cast at once (RunAutoCcPrePullOpenTick)
                 r.ccOpenOrders = 0;
                 r.ccOpenSent.clear();
@@ -23416,6 +23467,22 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         return order;
     if (r.fighting)
     {
+        // The pull/rest/fight-end loop (FruitlessFightsTick): a fight that ends with the row's open units no fewer
+        // than when it began killed nothing of the pack, and the next one would only repeat it. A row the step moved
+        // on from during the fight broke the loop; its count starts over at the next fight.
+        if (r.fightRoundStep == r.step)
+        {
+            std::size_t const open = OpenUnits(r, f.units);
+            if (open > 0 && open >= r.openAtFightStart)
+                ++r.fruitlessFights;
+            else if (open < r.openAtFightStart)
+                r.fruitlessFights = 0;
+        }
+        else
+        {
+            r.fightRoundStep = r.step;
+            r.fruitlessFights = 0;
+        }
         // Back to the step's start: it looks at what is left, and rests first.
         r.fighting = false;
         r.restDue = true;

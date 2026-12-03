@@ -38592,6 +38592,125 @@ static void TestHopUnitReachable()
     CHECK(HopUnitReachable(true, false, false, false, false, 45, 0, 0, 45, 0, 0, 55, 45));
 }
 
+// #806: a pull row whose pack keeps the party in fight after fight without losing a unit. Gnomeregan step 50 (a
+// sentry pack that woke the party again and again while the tank stood split from it) and Razorfen Kraul 4442 (13
+// fight-end/rest cycles) sat in that loop until the 300 s out-of-combat ceiling, ten minutes in. The units are read
+// evading, so the run sends no pull of its own (the pack wakes the party by itself): kMaxPullsPerTarget and
+// kFruitlessPulls never see these fights, and the round count is the only bound.
+static UnitFact PackUnit(std::uint64_t guid, std::uint32_t entry, float dist)
+{
+    UnitFact u = Unit(guid, entry, dist);
+    u.hostile = true;
+    u.attackable = true;
+    u.evading = true; // never pulled: the pack's own wakes are the cycle
+    return u;
+}
+
+// One pull/rest/fight-end round: two ticks of combat, one out of it. Returns the tick that ended the fight.
+static void FightRound(Run& r, Facts& f)
+{
+    f.anyInCombat = true;
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    Tick(r, f);
+}
+
+static void TestFruitlessFightsEndTheRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    f.units = {PackUnit(42, 7078, 10)};
+    int rounds = 0;
+    for (; rounds < 20 && r.step == 0 && r.state == State::Running; ++rounds)
+        FightRound(r, f);
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(rounds <= 4); // the third fight ends the row, the tick after it counts the round
+    CHECK(r.note.find("fights that killed nothing") != std::string::npos);
+    CHECK(r.note.find("skipped, not cleared") != std::string::npos);
+    CHECK(r.notCleared.count(0) == 1);
+    CHECK(r.unreachable.count(42) == 1);
+
+    // A row that lost a unit is still making progress: one round with a kill starts the count over.
+    Run g = Start(&plan);
+    g.restDue = false;
+    Facts h = Party(0);
+    h.seen = true;
+    UnitFact second = PackUnit(43, 7078, 10);
+    h.units = {PackUnit(42, 7078, 10), second};
+    FightRound(g, h); // nothing lost: round 1
+    h.anyInCombat = true;
+    Tick(g, h);
+    h.units.pop_back(); // the second unit died in this fight
+    h.anyInCombat = false;
+    Tick(g, h); // progress: the count starts over
+    CHECK(g.step == 0);
+    FightRound(g, h);
+    FightRound(g, h);
+    CHECK(g.step == 0 && g.state == State::Running); // two rounds: not yet the third
+    FightRound(g, h);
+    Tick(g, h);
+    CHECK(g.step == 1 && g.state == State::Running);
+}
+
+// A boss row pauses for the party instead of being skipped (the kFruitlessPulls rule's answer), and a boss row with
+// kPlanFlagSkipUnreachable is left as out of reach like a pack.
+static void TestFruitlessFightsBossPausesOrSkips()
+{
+    PlanStep boss = Step(PlanStepKind::Boss, 10);
+    boss.entry = 63131;
+    DungeonPlan plan;
+    plan.steps = {boss, Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    f.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    for (int i = 0; i < 10 && r.state == State::Running && r.step == 0; ++i)
+        FightRound(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("out of reach after 3 fights that killed nothing") != std::string::npos);
+    CHECK(r.note.find(".bot run resume") != std::string::npos);
+    // The pause's advice is a resume after the party was moved: the resume starts the count over, or the tick after
+    // it would pause the run again before the party could try.
+    CHECK(Resume(r));
+    CHECK(r.fruitlessFights == 0);
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+
+    PlanStep skipBoss = boss;
+    skipBoss.flags = ai::kPlanFlagSkipUnreachable;
+    DungeonPlan skipPlan;
+    skipPlan.steps = {skipBoss, Step(PlanStepKind::Move, 30)};
+    Run s = Start(&skipPlan);
+    s.restDue = false;
+    Facts g = Party(0);
+    g.seen = true;
+    g.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    for (int i = 0; i < 10 && s.state == State::Running && s.step == 0; ++i)
+        FightRound(s, g);
+    CHECK(s.state == State::Running && s.step == 1);
+    CHECK(s.note.find("boss skipped, not cleared") != std::string::npos);
+}
+
+// A move step's fights on the way are no row's loop: the count never ends a move step.
+static void TestFruitlessFightsLeaveMoveStepsAlone()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 70)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.units = {PackUnit(42, 7078, 10)};
+    for (int i = 0; i < 6; ++i)
+        FightRound(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
 static void TestBossStepDoesNotSkipOnFruitlessPullsOrOutOfReach()
 {
     // A boss step without kPlanFlagSkipUnreachable pauses instead of skipping after fruitless pulls.
@@ -39999,6 +40118,9 @@ int main()
     TestRaidTrashSwarmLatchedOnceTheTankMoves();
     TestRaidTrashSwarmLatchedAfterThreeTries();
     TestHopUnitReachable();
+    TestFruitlessFightsEndTheRow();
+    TestFruitlessFightsBossPausesOrSkips();
+    TestFruitlessFightsLeaveMoveStepsAlone();
     TestBossStepDoesNotSkipOnFruitlessPullsOrOutOfReach();
     TestPlayerPauseResumeKeepsNearestRoutePoint();
     TestInPlaceResumeSpendsThePauseRecovery();
