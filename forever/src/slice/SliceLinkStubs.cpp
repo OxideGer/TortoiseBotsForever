@@ -359,7 +359,7 @@ bool BuyPetitionAction::canBuyPetition(Player*) { NoteMisc(); return false; }
 Unit* GuildOrderAuctioneerNear(PlayerbotAI*, Player*) { NotePool(); return nullptr; }
 uint32 OrderMailboxItems(Player*, uint32) { NotePool(); return 0; }
 std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t) { NotePool(); return {}; }
-bool GuildOrderPreyHostileToBot(Player*, int32_t) { NotePool(); return false; }
+// GuildOrderPreyHostileToBot is no longer a stand-in: the farm source index (host/TbHostGuildOrderFarm.cpp) owns it.
 // No spot is screened: every fishing destination counts as guarded and is skipped (LESS: none is walked).
 bool IsFishingSpotGuarded(Player*, WorldPosition const&, float) { NoteMisc(); return true; }
 void AdvanceGuildOrderAfterAuction(PlayerbotAI*, Player*, TortoiseBots::GuildOrders::OrderRecord const&, TortoiseBots::GuildOrders::OrderReason) { NotePool(); }
