@@ -3140,6 +3140,7 @@
     companion: ['companion', 'badge badge-info', 'Owned alt following its player'],
     player: ['player', 'badge badge-success', 'Real player, not a bot'],
     own: ['own', 'badge', 'Player character (offline or unclassified)'],
+    corebot: ['core bot', 'badge', 'A bot of the core\'s own bot system, not run by TortoiseBots'],
   };
   function kindBadge(kind) {
     const b = KIND_BADGE[kind || 'pool'];
@@ -3341,7 +3342,7 @@
       `<button class="chip${active ? ' active' : ''}" data-kind="kind" data-v="${esc(value)}">${esc(label)} <b>${count}</b></button>`;
     const counts = {};
     base.forEach(r => { counts[r.kind] = (counts[r.kind] || 0) + 1; });
-    const order = ['pool', 'hired', 'claimed', 'alt', 'companion', 'player', 'own'];
+    const order = ['pool', 'hired', 'claimed', 'alt', 'companion', 'player', 'own', 'corebot'];
     el.kindChips.innerHTML =
       chip('all', 'Any kind', base.length, state.botsKindFilter === 'all') +
       order.filter(k => counts[k] || state.botsKindFilter === k)

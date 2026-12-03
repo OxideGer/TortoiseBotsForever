@@ -110,7 +110,6 @@ It expects `tools/observability/tortoise-observability`. Its environment variabl
 
 | Variable | Default |
 | :--- | :--- |
-| `TBDASH_CORE` | `forever` |
 | `DB_HOST`, `DB_PORT` | `127.0.0.1`, `3310` |
 | `DB_USER`, `DB_PASSWORD` | `trinity`, `trinity` |
 | `DB_LOGIN`, `DB_CHAR`, `DB_WORLD` | `auth`, `characters`, `world` |
@@ -123,7 +122,7 @@ Set the variables for your server, then open `http://localhost:8095` and sign in
 ### Manual start
 
 ```bash
-./tortoise-observability -core forever \
+./tortoise-observability \
   -db-host 127.0.0.1 -db-port 3310 -db-user USER -db-pass PASSWORD \
   -db-name auth -db-char characters -db-world world \
   -http-host 127.0.0.1 -http-port 8095 -udp-host 127.0.0.1 -udp-port 9195 -min-gm-level 2
