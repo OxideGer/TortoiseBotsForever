@@ -3981,6 +3981,7 @@ inline void ResetStep(Run& r)
     r.stepEscapes = 0;
     r.islandRefusals = 0;
     r.strandDue = false;
+    r.strandApproach = false; // a canceled pending rescue is no approach skip any more
     r.strandOn = false;
     r.strandReplay = false;
     r.strandBotOnly = false;
@@ -12409,11 +12410,11 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
 
 // A move step's point the approach hops got no nearer to (ApproachHop's cap: a loop that gets nowhere) is skipped with
 // a teleport to that point (RescueDue; its arrival check and tries follow it) when the point is dry and a rescue is
-// allowed here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back.
+// allowed here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back, and
+// never a direct move: its launch and crossing rules (ExactLaunchBroken, the gather) belong to MoveStep after the hops.
 inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
 {
-    return !r.walkBack && (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect) &&
-        RescueAllowed(r, f) && !PointInLiquid(&f, s.x, s.y, s.z);
+    return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && !PointInLiquid(&f, s.x, s.y, s.z);
 }
 
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
@@ -13115,6 +13116,7 @@ inline bool ReplayWalkBack(Run& r, const Facts& f)
     r.strandBotOnly = false;
     r.strandFromOtherPart = false;
     r.strandDue = false; // a refused teleport's replay answers the same failure, not a second send
+    r.strandApproach = false; // ... and it is no approach skip's teleport
     r.walkBackDirect = false;
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
     r.walkBack = false;
@@ -14185,6 +14187,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     {
         bool const fromOtherPart = r.strandFromOtherPart;
         r.strandDue = false;
+        r.strandApproach = false;
         r.strandBotOnly = false;
         r.strandFromOtherPart = false;
         r.rescueScanWanted = false; // the rescue is dropped: no more reads of its point

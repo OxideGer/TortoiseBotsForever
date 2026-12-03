@@ -2014,6 +2014,28 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     dragBack(t, h);
     CHECK(!t.strandDue);
     CHECK(t.state == State::Paused);
+    // A canceled skip (a resume's ResetStep) leaves no approach mode behind for the next rescue.
+    Run c = Start(&plan);
+    c.restDue = false;
+    Facts e = Party(0);
+    e.seen = false;
+    e.approachKnown = true;
+    e.pointLiquid = [](float, float, float) { return false; };
+    dragBack(c, e);
+    CHECK(c.strandDue && c.strandApproach);
+    ResetStep(c);
+    CHECK(!c.strandDue && !c.strandApproach);
+    // A direct move keeps its launch and crossing rules: its cap pauses, no teleport.
+    DungeonPlan direct;
+    direct.steps = {Step(PlanStepKind::MoveDirect, 1000, 0, 0)};
+    Run dm = Start(&direct);
+    dm.restDue = false;
+    Facts dmf = Party(0);
+    dmf.seen = false;
+    dmf.approachKnown = true;
+    dmf.pointLiquid = [](float, float, float) { return false; };
+    dragBack(dm, dmf);
+    CHECK(!dm.strandDue && dm.state == State::Paused);
 }
 
 // A hop loop that really gets nowhere still pauses after kMaxApproachHops, with
