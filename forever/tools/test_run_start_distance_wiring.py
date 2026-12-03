@@ -23,7 +23,7 @@ class RunStartDistance(unittest.TestCase):
         run = text("forever/src/host/run/TbRun.cpp")
         start = run[run.index("StartOutcome StartRun("):run.index("StartOutcome StartPlayerLedRun(")]
         self.assertIn('#include "host/run/TbRunStartPure.h"', run)
-        self.assertIn("startcheck::CheckStartDistance(place, leader->GetName(), plan->name, fromStep + 1)", start)
+        self.assertIn("startcheck::CheckStartDistance(place, leader->GetName(), plan->name, fromStep)", start)
         self.assertIn('return refuse("too-far", far.detail);', start)
         self.assertIn("place.maxYd = sPlayerbotAIConfig.reactDistance;", start)
 

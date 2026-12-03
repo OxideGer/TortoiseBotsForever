@@ -11,7 +11,7 @@ namespace sc = TortoiseBots::run::startcheck;
 static int g_checks = 0, g_fail = 0;
 #define CHECK(cond) do { ++g_checks; if (!(cond)) { ++g_fail; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
-// The Armory slip: the party stood at the generic Scarlet Monastery entrance while step 1 of scarlet_armory lies in the Armory wing.
+// The Armory slip: the party stood at the generic Scarlet Monastery entrance while step 0 of scarlet_armory lies in the Armory wing.
 static sc::PointObs ArmorySlip()
 {
     sc::PointObs o;
@@ -28,11 +28,11 @@ static sc::PointObs ArmorySlip()
 
 static void TestFarStartIsRefused()
 {
-    sc::Verdict const v = sc::CheckStartDistance(ArmorySlip(), "Lkwar", "scarlet_armory", 1);
+    sc::Verdict const v = sc::CheckStartDistance(ArmorySlip(), "Lkwar", "scarlet_armory", 0);
     CHECK(v.refuse);
     CHECK(v.yd > 1820.0f && v.yd < 1830.0f);
     // The acceptance: the refusal names the distance.
-    CHECK(v.detail.find(" yd from step 1 of scarlet_armory") != std::string::npos);
+    CHECK(v.detail.find(" yd from step 0 of scarlet_armory") != std::string::npos);
     CHECK(v.detail.find("1800.") == std::string::npos && v.detail.find(sc::Yd(v.yd)) != std::string::npos);
 }
 
@@ -41,7 +41,7 @@ static void TestNearStartPasses()
     sc::PointObs o = ArmorySlip();
     o.leadX = o.x + 5.0f;
     o.leadY = o.y - 5.0f;
-    sc::Verdict const v = sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 1);
+    sc::Verdict const v = sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 0);
     CHECK(!v.refuse);
     CHECK(v.detail.empty());
     CHECK(v.yd > 7.0f && v.yd < 7.2f);      // 5 yd across, 5 yd along, no height
@@ -53,11 +53,11 @@ static void TestTheLimitIsTheRunMoveReach()
     sc::PointObs o = ArmorySlip();
     o.x = o.leadX;
     o.y = o.leadY - 149.9f;
-    CHECK(!sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 1).refuse);
+    CHECK(!sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 0).refuse);
     o.y = o.leadY - 150.1f;
-    sc::Verdict const v = sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 1);
+    sc::Verdict const v = sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 0);
     CHECK(v.refuse);
-    CHECK(v.detail.find("150.1 yd from step 1") != std::string::npos);
+    CHECK(v.detail.find("150.1 yd from step 0") != std::string::npos);
 }
 
 static void TestPlacedStartNamesItsStep()
@@ -72,12 +72,12 @@ static void TestNoPointAndNoLimitPass()
 {
     sc::PointObs o = ArmorySlip();
     o.havePoint = false;
-    sc::Verdict const none = sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 1);
+    sc::Verdict const none = sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 0);
     CHECK(!none.refuse);
     CHECK(none.detail.empty());
     o = ArmorySlip();
     o.maxYd = 0.0f;                          // the limit was not read: never refuse
-    CHECK(!sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 1).refuse);
+    CHECK(!sc::CheckStartDistance(o, "Lkwar", "scarlet_armory", 0).refuse);
 }
 
 int main()
