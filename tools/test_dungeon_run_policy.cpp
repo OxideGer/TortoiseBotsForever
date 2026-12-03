@@ -8191,11 +8191,11 @@ static void TestGatherGoesBackToTheAnchorAfterARidgeChase()
     f.anyInCombat = false;
     f.units = {Unit(2, 5650, 30)};
     f.maxMemberYd = 29.1f;
-    // The way back is read first: only a path that cannot reach the anchor is off the way.
+    // The way back is read first: a path four times the straight line is a way round the ridge, not up it.
     CHECK(Tick(r, f).empty());
     CHECK(r.anchorPathWanted && r.note.find("checking the way back") == 0);
     f.anchorPathRead = true;
-    f.anchorReachable = false;
+    f.anchorPathYd = 142;
     // The gather walks the lead bot back down to the anchor, not up the hill.
     CHECK(Tick(r, f) == "move 1622.0 1051.0 18.0");
     CHECK(r.phase == Phase::Gather && r.note.find("gathering back at 1622.0 1051.0 18.0") == 0);
@@ -8250,9 +8250,39 @@ static void TestAnchorStairClimbWithAPathIsOnTheWay()
     f.maxMemberYd = 5;
     CHECK(Tick(r, f).empty() && r.anchorPathWanted); // the way back is read first
     f.anchorPathRead = true;
-    f.anchorReachable = true;
+    f.anchorPathYd = 16; // up the flight: 1.2x the straight line, well under 60 yd
     CHECK(Tick(r, f) == "pullback 1"); // no gather back down the stairs
     CHECK(r.step == 0 && r.phase != Phase::Gather);
+}
+
+// The way back has to be a way back, not any navmesh path: a chase up a ridge needs a path round it (four times the
+// straight line), and a storey drop with a long climb back is no place to pull from. A stair flight is short and
+// nearly straight, so its height alone still leaves the lead bot on the way.
+static void TestAnchorWayBackBounds()
+{
+    auto state = [](float leadZ, float pathYd)
+    {
+        Run r;
+        r.anchorKnown = true;
+        r.anchorX = 0; r.anchorY = 0; r.anchorZ = 0;
+        Facts f = Party(0);
+        f.leadX = 30; f.leadY = 0; f.leadZ = leadZ;
+        f.anchorPathRead = true;
+        f.anchorPathYd = pathYd;
+        return CheckAnchor(r, f);
+    };
+    // A stair climb: dz 6-10, up to 1.5x the 30-31 yd straight line and under 60 yd.
+    CHECK(state(6, 40) == AnchorState::On);
+    CHECK(state(-8, 45) == AnchorState::On);
+    CHECK(state(10, 45) == AnchorState::On);
+    // A ridge chase: dz 20 and a path four times the straight line.
+    CHECK(state(20, 145) == AnchorState::Off);
+    // The same ratio on the level: a detour round a wall is no place to pull from either.
+    CHECK(state(0, 100) == AnchorState::Off);
+    // A storey drop with a long climb back.
+    CHECK(state(-10, 80) == AnchorState::Off);
+    // A ramp down: a storey, but 20 yd of path.
+    CHECK(state(-10, 20) == AnchorState::On);
 }
 
 // Codex on #1000: the shortest navmesh path back ignores packs. A direct walk
@@ -8382,10 +8412,11 @@ static void TestHopWaiverEndsWhenCombatStartsDuringCrowdControl()
     f.anyInCombat = true;
     Tick(r, f);
     CHECK(!r.gatherWaived && r.hopWaiveUnits.empty());
-    // The fight is over; the next pull gathers first, back at the anchor (no path back down: off the way).
+    // The fight is over; the next pull gathers first, back at the anchor (the way back is a storey and a long way
+    // round: over 60 yd with the lead bot 20 yd below it).
     f.anyInCombat = false;
     f.anchorPathRead = true;
-    f.anchorReachable = false;
+    f.anchorPathYd = 64;
     std::string order;
     for (int i = 0; i < 40 && order.empty() && r.state == State::Running; ++i)
         order = Tick(r, f);
@@ -18458,8 +18489,8 @@ static void TestStuckStandChecksTheWayBackFirst()
         CHECK(!r.shotStandPrep && r.shotStandTries[11] == kShotStandTries && r.state == State::Running);
         if (otherFloor)
         {
-            f.anchorPathRead = true; // the glue's read: no path back up from the floor below
-            f.anchorReachable = false;
+            f.anchorPathRead = true; // the glue's read: the way back climbs a storey and goes round, 70 yd
+            f.anchorPathYd = 70;
             CHECK(Tick(r, f) == "move 0.0 0.0 0.0"); // the gather back to the anchor
             CHECK(r.phase == Phase::Gather);
         }
@@ -40070,6 +40101,7 @@ int main()
     TestResumeFromTheEntranceWalksBack();
     TestGatherGoesBackToTheAnchorAfterARidgeChase();
     TestAnchorStairClimbWithAPathIsOnTheWay();
+    TestAnchorWayBackBounds();
     TestDirectWalkBackAvoidsUnclearedPacks();
     TestStalledAnchorAndSkippedPacks();
     TestHopWaiverEndsWhenCombatStartsDuringCrowdControl();
