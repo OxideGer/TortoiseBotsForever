@@ -305,7 +305,9 @@
               <select id="go-guild" class="input" aria-label="Guild"></select>
             </label>
             <div class="seg" id="go-show" role="group" aria-label="Which orders">
-              <button class="seg-btn active" data-v="active">Running</button>
+              <button class="seg-btn active" data-v="progress">In progress</button>
+              <button class="seg-btn" data-v="waiting">Waiting</button>
+              <button class="seg-btn" data-v="finished">Finished</button>
               <button class="seg-btn" data-v="all">All</button>
             </div>
             <span class="card-hint" id="go-polled"></span>

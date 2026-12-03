@@ -3521,7 +3521,7 @@
   // the facts, the steps so far and what it looted or bought. Polled every 5 s
   // while the tab is open. Rows keep a fixed order and the open state survives
   // every poll.
-  const gord = { data: null, error: null, search: '', guild: '', show: 'active', open: {}, seq: 0, fetchedAt: 0, html: '' };
+  const gord = { data: null, error: null, search: '', guild: '', show: 'progress', open: {}, seq: 0, fetchedAt: 0, html: '' };
   const GO_FINISHED = { done: 1, mailed: 1, cant: 1, noskill: 1, stocked: 1 };
   const GO_STATE = {
     working: ['Working', 'go-s-work'], waiting: ['Waiting', 'go-s-wait'], delivering: ['Delivering', 'go-s-work'],
@@ -3617,6 +3617,16 @@
   function goTreeRunning(o, kids) {
     if (!GO_FINISHED[o.state]) return true;
     return goKids(kids, o.bot_guid).some(c => goTreeRunning(c, kids));
+  }
+  // The tab's three groups: waiting (on the player or on a hold such as a
+  // group), in progress (the rest still running) and finished.
+  function goTreeWaiting(o, kids) {
+    if (goTreeNeedsYou(o, kids)) return true;
+    return goTreeRunning(o, kids) && [o].concat(goKids(kids, o.bot_guid)).some(x => x.state === 'waiting');
+  }
+  function goGroup(o, kids) {
+    if (!goTreeRunning(o, kids)) return 'finished';
+    return goTreeWaiting(o, kids) ? 'waiting' : 'progress';
   }
   function goTreeNeedsYou(o, kids) {
     if (goNeedsYou(o)) return true;
@@ -4001,25 +4011,25 @@
       else guildSel.style.display = choices.length ? '' : 'none';
     }
 
-    const running = roots.filter(o => goTreeRunning(o, kids));
-    const waitingYou = all.filter(o => goNeedsYou(o)).length;
+    const inProgress = roots.filter(o => goGroup(o, kids) === 'progress');
+    const waiting = roots.filter(o => goGroup(o, kids) === 'waiting').length;
     const doneToday = roots.filter(o => (o.state === 'done' || o.state === 'mailed') && Date.now() / 1000 - o.updated_at < 86400).length;
     const kpi = (label, value, cls) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value${cls ? ' ' + cls : ''}">${value}</div></div>`;
     document.getElementById('go-summary').innerHTML =
-      kpi('Orders in progress', running.length) +
-      kpi('Waiting for you', waitingYou, waitingYou ? 'go-kpi-warn' : '') +
+      kpi('In progress', inProgress.length) +
+      kpi('Waiting', waiting, waiting ? 'go-kpi-warn' : '') +
       kpi('Finished today', doneToday);
     document.getElementById('go-polled').textContent = d.polled ? `Updated ${goAgo(d.polled)}` : '';
 
     const q = gord.search.toLowerCase();
     const matches = o => (!q || (o.bot || '').toLowerCase().includes(q) || (o.item_name || '').toLowerCase().includes(q)) || goKids(kids, o.bot_guid).some(matches);
-    const shown = goSortOrders(roots.filter(o => (!gord.guild || o.guild === gord.guild) && matches(o) && (gord.show === 'all' || goTreeRunning(o, kids))), kids);
+    const shown = goSortOrders(roots.filter(o => (!gord.guild || o.guild === gord.guild) && matches(o) && (gord.show === 'all' || goGroup(o, kids) === gord.show)), kids);
     const tree = (o, depth) => {
       const ch = goSortKids(goKids(kids, o.bot_guid));
       return goRow(o, ch, depth) + ch.map(c => tree(c, depth + 1)).join('');
     };
     const html = shown.length ? shown.map(o => `<div class="card go-order">${tree(o, 0)}</div>`).join('')
-      : `<div class="card"><div class="table-empty">${d.note ? esc(d.note) : all.length ? 'No orders here. Pick "All" to see finished ones.' : 'No guild orders yet.'}</div></div>`;
+      : `<div class="card"><div class="table-empty">${d.note ? esc(d.note) : all.length ? 'No orders in this group. Pick "All" to see every order.' : 'No guild orders yet.'}</div></div>`;
     if (gord.html !== html) { list.innerHTML = html; gord.html = html; }
 
     const rel = d.relists || [];
