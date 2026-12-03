@@ -64,11 +64,16 @@ int main()
 
     // The choice: what is worn wins (a repeated additem+equip never makes a second copy), then a bag copy, then only then a new item.
     {
-        CHECK(tg::ChooseEquipSource(true, -1) == tg::EquipSource::AlreadyWorn);
-        CHECK(tg::ChooseEquipSource(true, 0) == tg::EquipSource::AlreadyWorn);
-        CHECK(tg::ChooseEquipSource(false, 0) == tg::EquipSource::BagCopy);
-        CHECK(tg::ChooseEquipSource(false, 3) == tg::EquipSource::BagCopy);
-        CHECK(tg::ChooseEquipSource(false, -1) == tg::EquipSource::CreateNew);
+        CHECK(tg::ChooseEquipSource(true, -1, false) == tg::EquipSource::AlreadyWorn);
+        CHECK(tg::ChooseEquipSource(true, 0, false) == tg::EquipSource::AlreadyWorn);
+        CHECK(tg::ChooseEquipSource(false, 0, false) == tg::EquipSource::BagCopy);
+        CHECK(tg::ChooseEquipSource(false, 3, false) == tg::EquipSource::BagCopy);
+        CHECK(tg::ChooseEquipSource(false, -1, false) == tg::EquipSource::CreateNew);
+    }
+    // A ring or a trinket whose other slot is free takes a second copy: the bag copy when one is owned, else a new one.
+    {
+        CHECK(tg::ChooseEquipSource(true, 0, true) == tg::EquipSource::BagCopy);
+        CHECK(tg::ChooseEquipSource(true, -1, true) == tg::EquipSource::CreateNew);
     }
 
     if (g_fail)

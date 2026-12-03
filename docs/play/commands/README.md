@@ -130,7 +130,7 @@ Forever raid groups: with `TortoiseBots.Raid.Enable = 1` the host's party comman
 
 Automatic gear upgrades, including `.tb gear <bot> upgrade`, do not replace a worn item with a broken copy. A healthy duplicate in the bags can still replace broken gear. Explicit item equip commands remain available.
 
-`.tb equip` wears the copy the bot already owns — the piece it wears, or the copy in its bags — and creates the item only when the bot owns none. `.tb additem` followed by `.tb equip` therefore leaves no second copy in the bags.
+`.tb equip` wears the copy the bot already owns — the piece it wears, or the copy in its bags — and creates the item only when the bot owns none. A ring or trinket already on still takes a second copy while the other slot of its pair is empty (a unique item does not). `.tb additem` followed by `.tb equip` therefore leaves no second copy in the bags.
 
 ## Addon channel (TBM)
 

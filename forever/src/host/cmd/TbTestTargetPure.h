@@ -178,7 +178,9 @@ inline int FindBagCopy(std::vector<HeldItem> const& held, std::uint32_t entry, s
 }
 
 // What `.tb equip <item id>` does with an item the character may already own: leave the worn copy alone, wear the bag copy, or create one
-// only when it owns neither. The worn copy wins, so a repeated additem+equip never makes a second copy.
+// only when it owns neither. The worn copy wins, so a repeated additem+equip never makes a second copy. A ring or a trinket is worn in one
+// of two slots of its type: `secondSlotFree` (the core's own answer that another copy still fits, so a unique item's does not) lets the
+// second copy go to the empty pair instead of ending the command at "already worn".
 enum class EquipSource
 {
     AlreadyWorn,
@@ -186,9 +188,9 @@ enum class EquipSource
     CreateNew
 };
 
-inline EquipSource ChooseEquipSource(bool alreadyWorn, int bagCopyIndex)
+inline EquipSource ChooseEquipSource(bool alreadyWorn, int bagCopyIndex, bool secondSlotFree)
 {
-    if (alreadyWorn)
+    if (alreadyWorn && !secondSlotFree)
         return EquipSource::AlreadyWorn;
     return bagCopyIndex >= 0 ? EquipSource::BagCopy : EquipSource::CreateNew;
 }

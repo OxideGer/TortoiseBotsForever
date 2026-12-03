@@ -446,14 +446,15 @@ bool EquipBagInstance(ChatHandler* handler, Words const& args, Player* bot, size
 }
 
 // ---- `.tb equip <bot> <item id> [replace] [#token]` ----
-// The item the character already owns: a copy it wears is left alone (`note=already-worn`), a copy in the bags is worn from there through the
-// core's own calls (Player::CanEquipItem with swap = true names the slot, Player::SwapItem is the call of a client's equip click and moves the
-// piece it displaces into the bags), and only a character that owns neither creates one (Player::CanEquipNewItem with swap = true, so a worn
-// piece does not make the item read as unwearable, then Player::EquipNewItem into a free slot; when every slot of the item's type is taken the
-// created item goes to the bags and Player::SwapItem puts it on). With `replace` a displaced piece the equipment makes disposable (start-outfit
-// gear, or poor quality) is destroyed instead of kept, only a single item (a stack stays in the bags, named in `note`), found again by GUID after
-// the swap, only once the incoming piece is confirmed in the slot; a quest item is never destroyed (TbReplacePure.h). The log line names a
-// destroy and the record lists it.
+// The item the character already owns: a copy it wears is left alone (`note=already-worn`), except a ring or trinket whose other slot is
+// free (the second copy goes there), a copy in the bags is worn from there through the core's own calls (Player::CanEquipItem with swap = true
+// names the slot, Player::SwapItem is the call of a client's equip click and moves the piece it displaces into the bags), and only a character
+// that owns neither creates one (Player::CanEquipNewItem with swap = true, so a worn piece does not make the item read as unwearable, then
+// Player::EquipNewItem into a free slot; when every slot of the item's type is taken the created item goes to the bags and Player::SwapItem
+// puts it on). A two-hander releases the off hand and asks the core again, both for a created instance and for a bag copy. With `replace` a
+// displaced piece the equipment makes disposable (start-outfit gear, or poor quality) is destroyed instead of kept, only a single item (a stack
+// stays in the bags, named in `note`), found again by GUID after the swap, only once the incoming piece is confirmed in the slot; a quest item
+// is never destroyed (TbReplacePure.h). The log line names a destroy and the record lists it.
 
 bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
@@ -522,12 +523,34 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     // second copy is what left `.tb additem`'s item in the bags after every `.tb equip` (#788).
     Item* const wornCopy = WornCopy(bot, item);
     Item* const bagged = BagCopy(bot, item);
-    target::EquipSource const source = target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1);
+    // A ring or a trinket has two slots of its type: with one copy worn, the empty pair may still take a second one. The core's own free-slot
+    // answer decides (swap = false names a free slot; EQUIP_ERR_NOT_EQUIPPABLE when none is left), so a unique item or a full pair stays worn.
+    bool secondSlotFree = false;
+    if (wornCopy && (proto->GetInventoryType() == INVTYPE_FINGER || proto->GetInventoryType() == INVTYPE_TRINKET))
+    {
+        uint16 dest = 0;
+        secondSlotFree = bot->CanEquipNewItem(NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;
+    }
+    target::EquipSource const source = target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1, secondSlotFree);
     if (source == target::EquipSource::AlreadyWorn)
     {
         say("equipped", "", int(wornCopy->GetSlot()), -1, "already-worn");
         return true;
     }
+    // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so it is
+    // released first (bags, then mailbox) and the check retried, as `.tb gear set` does. The bag copy needs the retry as much as a created
+    // instance: with full bags, CanEquipItem's two-hand branch answers EQUIP_ERR_CANT_SWAP for the worn off hand's missing room.
+    auto const checkEquip = [&](Item* piece, uint16& dest)
+    {
+        InventoryResult result = piece ? bot->CanEquipItem(NULL_SLOT, dest, piece, true)
+                                       : bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+        if (result != EQUIP_ERR_CANT_SWAP || proto->GetInventoryType() != INVTYPE_2HWEAPON)
+            return result;
+        if (Item* off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
+            ReleaseReplacedItem(bot, off);
+        return piece ? bot->CanEquipItem(NULL_SLOT, dest, piece, true)
+                     : bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+    };
     Item* fresh = source == target::EquipSource::BagCopy ? bagged : nullptr;
     if (!fresh)
     {
@@ -537,15 +560,7 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // finds no free slot before CanEquipItem reaches its NO_SLOT_AVAILABLE branch, so every piece the character already wears in that slot
         // read as unwearable.
         uint16 dest = 0;
-        InventoryResult result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
-        if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON)
-        {
-            // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so
-            // it is released first (bags, then mailbox) and the check retried, as `.tb gear set` does.
-            if (Item* off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
-                ReleaseReplacedItem(bot, off);
-            result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
-        }
+        InventoryResult result = checkEquip(nullptr, dest);
         if (result != EQUIP_ERR_OK)
         {
             say("refused", ResultName(result), -1, int(result));
@@ -576,7 +591,7 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         }
     }
     uint16 swapDest = 0;
-    InventoryResult result = bot->CanEquipItem(NULL_SLOT, swapDest, fresh, true);
+    InventoryResult result = checkEquip(fresh, swapDest);
     if (result != EQUIP_ERR_OK)
     {
         say("refused", ResultName(result), -1, int(result), "item left in bags");

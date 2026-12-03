@@ -36,12 +36,19 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
     for needle in (
         "WornCopy(bot, item)",
         "BagCopy(bot, item)",
-        "target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1)",
+        "target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1, secondSlotFree)",
         "source == target::EquipSource::AlreadyWorn",
         WEAR_BAG,
     ):
         if needle not in fn:
             raise AssertionError(".tb equip is missing the owned-copy choice: %s" % needle)
+    # The free second slot is the core's own answer for the item's pair: only a ring or a trinket asks, with swap = false.
+    for needle in (
+        "proto->GetInventoryType() == INVTYPE_FINGER || proto->GetInventoryType() == INVTYPE_TRINKET",
+        "secondSlotFree = bot->CanEquipNewItem(NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;",
+    ):
+        if needle not in fn:
+            raise AssertionError(".tb equip does not ask whether the pair still has a free slot: %s" % needle)
     # A worn bag is not an Equipment item, so the worn lookup also walks the equipped bag and reagent bag slots.
     if "bot->GetItemByEntry(entry, ItemSearchLocation::Equipment)" not in kit:
         raise AssertionError("the worn lookup must read the equipment and profession slots")
@@ -49,7 +56,7 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
         raise AssertionError("the worn lookup must read the equipped bag and reagent bag slots")
     # The create half runs only when the character owns neither copy, and it is the only place that stores a new instance.
     create = fn[fn.index("if (!fresh)"):]
-    if "bot->CanEquipNewItem(NULL_SLOT, dest, item, true)" not in create:
+    if "checkEquip(nullptr, dest)" not in create:
         raise AssertionError(".tb equip lost the core's new-item check")
     if "bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE)" not in create:
         raise AssertionError(".tb equip lost the store of a new instance")
@@ -58,11 +65,12 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
     if "bot->SwapItem(fresh->GetPos(), swapDest)" not in after_choice:
         raise AssertionError(".tb equip must wear the chosen copy with Player::SwapItem")
 
-    # The pure half: a bag copy is a bag stack of the entry (never equipped, banked, keyring, child equipment or traded), and a worn copy wins.
+    # The pure half: a bag copy is a bag stack of the entry (never equipped, banked, keyring, child equipment or traded), and a worn copy wins
+    # unless the pair still has a free slot.
     if "inline int FindBagCopy(" not in pure or "enum class EquipSource" not in pure:
         raise AssertionError("TbTestTargetPure.h lacks the bag-copy choice")
-    if "if (alreadyWorn)" not in pure or "EquipSource::AlreadyWorn" not in pure:
-        raise AssertionError("the choice must leave a worn copy alone")
+    if "if (alreadyWorn && !secondSlotFree)" not in pure or "EquipSource::AlreadyWorn" not in pure:
+        raise AssertionError("the choice must leave a worn copy alone when the pair is full")
     if "return bagCopyIndex >= 0 ? EquipSource::BagCopy : EquipSource::CreateNew;" not in pure:
         raise AssertionError("the choice must wear a bag copy and create only when there is none")
 
@@ -70,11 +78,13 @@ def check(kit=KIT, pure=PURE, docs=DOCS, manual=MANUAL):
     if not line:
         raise AssertionError("TB-COMMANDS.md has no `.tb equip <item id>` contract line")
     body = docs[docs.index(line):docs.index(line) + 4000]
-    for needle in ("already owns", "worn copy", "bag copy", "only when the character owns none"):
+    for needle in ("already owns", "worn copy", "bag copy", "only when the character owns none", "ring or trinket"):
         if needle not in body:
             raise AssertionError("TB-COMMANDS.md `.tb equip` line must say %s" % needle)
     if "no second copy" not in manual:
         raise AssertionError("the command manual must promise that additem+equip leaves no second copy")
+    if "ring or trinket already on" not in manual:
+        raise AssertionError("the command manual must say that a worn ring or trinket still takes a second copy")
 
 
 class EquipBagCopyWiring(unittest.TestCase):
@@ -87,9 +97,15 @@ class EquipBagCopyWiring(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check(kit=KIT.replace("Item* const wornCopy = WornCopy(bot, item);", "Item* const wornCopy = nullptr;"))
         with self.assertRaises(AssertionError):
-            check(kit=KIT.replace("target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1)", "target::ChooseEquipSource(false, bagged ? 0 : -1)"))
+            check(kit=KIT.replace("target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1, secondSlotFree)",
+                                  "target::ChooseEquipSource(false, bagged ? 0 : -1, secondSlotFree)"))
         with self.assertRaises(AssertionError):
-            check(pure=PURE.replace("if (alreadyWorn)", "if (false)"))
+            check(kit=KIT.replace("secondSlotFree = bot->CanEquipNewItem(NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;",
+                                  "secondSlotFree = false;"))
+        with self.assertRaises(AssertionError):
+            check(pure=PURE.replace("if (alreadyWorn && !secondSlotFree)", "if (false)"))
+        with self.assertRaises(AssertionError):
+            check(pure=PURE.replace("if (alreadyWorn && !secondSlotFree)", "if (alreadyWorn)"))
         with self.assertRaises(AssertionError):
             check(docs=DOCS.replace("only when the character owns none", "always"))
 
