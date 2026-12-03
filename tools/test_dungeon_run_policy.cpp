@@ -20165,6 +20165,158 @@ static void TestRouteReturnStallIgnoresAPartyFight()
     CHECK(r.note.find("no progress") != std::string::npos);
 }
 
+// #784: a route-returning member in a fight the party is not in is no pause: the tank goes at the enemy the member
+// fights, the walk is held while it fights, and the route goes on by itself when that fight ends.
+static void TestRouteReturnFightGetsTheTankInsteadOfAPause()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 120000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;   // the member's own fight, not the party's
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 60;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 900;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    // The tank goes to the member's fight at once, and the run does not pause.
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    CHECK(r.state == State::Running);
+    CHECK(r.note.find("fight of its own") != std::string::npos);
+    // The walk is held while the member fights, and the 30 s stall budget is no reason to pause it (40 s spent here).
+    for (int i = 0; i < 4; ++i)
+    {
+        std::string const order = Tick(r, f, 10000);
+        CHECK(order.empty() || order == "attack 4242 Tanky");
+        CHECK(order.rfind("walk ", 0) != 0);
+        CHECK(r.state == State::Running);
+    }
+    CHECK(r.note.find("fight the party is not in") == std::string::npos);
+    // The fight ends: the route goes on by itself, at the point it stood at (the one nearest the member).
+    healer.inCombat = false;
+    healer.engaged.clear();
+    f.members[1] = healer;
+    f.anyInCombat = false;
+    CHECK(Tick(r, f, 1000) == "walk Healer 0.0 0.0 0.0");
+    CHECK(r.state == State::Running);
+}
+
+// #784: a fight that lasts the ceiling with the enemy losing no health pauses the run; the message names the enemy
+// and says the member is losing it.
+static void TestRouteReturnFightCeilingPauses()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 120000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 60;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 900;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    // 110 s in the same fight, the enemy at the same health: the ceiling is not reached yet.
+    for (int i = 0; i < 11; ++i)
+    {
+        (void)Tick(r, f, 10000);
+        CHECK(r.state == State::Running);
+    }
+    // At 130 s the ceiling pauses it; the member fell from 60 % to 40 %, so the message says it is losing.
+    healer.healthPct = 40;
+    f.members[1] = healer;
+    std::string const order = Tick(r, f, 20000);
+    CHECK(r.state == State::Paused);
+    CHECK(order == "stay Healer");
+    CHECK(r.note.find("entry 4001") != std::string::npos);
+    CHECK(r.note.find("is losing it") != std::string::npos);
+}
+
+// #784: a fight the member is winning (the enemy loses health) never reaches the ceiling: the ceiling starts over on
+// every drop, the run stays running and the walk goes on when the fight ends.
+static void TestRouteReturnFightProgressIsNoPause()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(20);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.routeReturnStallMs = 30000;
+    f.routeReturnFightCeilingMs = 30000;
+    f.leadIsTank = true;
+    f.anyInCombat = true;
+    f.leadInCombat = false;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    MemberFact healer = Mem("Healer", 120.0f);
+    healer.x = -100.0f;
+    healer.inCombat = true;
+    healer.healthPct = 90;
+    UnitFact mob = Unit(4242, 4001, 100);
+    mob.x = -90.0f;
+    mob.health = 1000;
+    mob.maxHealth = 1000;
+    healer.engaged = {mob};
+    healer.engagedRead = true;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 120.0f;
+    CHECK(Tick(r, f) == "attack 4242 Tanky");
+    // 60 s of the 30 s ceiling, the enemy losing 50 of its 1000 health each 10 s: no pause.
+    for (int i = 0; i < 6; ++i)
+    {
+        mob.health -= 50;
+        healer.engaged[0] = mob;
+        f.members[1] = healer;
+        (void)Tick(r, f, 10000);
+        CHECK(r.state == State::Running);
+    }
+    // The fight ends at once (the enemy died): the walk goes out again.
+    healer.inCombat = false;
+    healer.engaged.clear();
+    f.members[1] = healer;
+    f.anyInCombat = false;
+    CHECK(Tick(r, f, 1000) == "walk Healer 0.0 0.0 0.0");
+    CHECK(r.state == State::Running);
+}
+
+
 // #313 x death loop pause (MemberDeathLoopTick): a member revived at the entrance that walks the route back is not a repeated death. Its walk
 // adds nothing to the step's count (one death counted, however long the walk), the run stays running, and a real second death on the way back
 // is counted once as the loop pause counts it (2 of 3: no pause yet).
@@ -39626,6 +39778,9 @@ int main()
     TestRouteReturnIgnoresARezNearTheParty();
     TestRouteReturnStartsAtTheNearestPoint();
     TestRouteReturnStallIgnoresAPartyFight();
+    TestRouteReturnFightGetsTheTankInsteadOfAPause();
+    TestRouteReturnFightCeilingPauses();
+    TestRouteReturnFightProgressIsNoPause();
     TestRegroupRevivesWhileAMemberWalks();
     TestRouteReturnIsNoRepeatedDeath();
     TestPlayerHoldPauseResumesByItself();
