@@ -28,6 +28,35 @@ namespace
         "silence", "spell lock", "bash", "scatter shot", "death coil", "hammer of justice", "repentance",
         "arcane torrent", "intercept"};
 
+    // Whether the member's active strategies carry the interrupt row for this
+    // spell. A trigger handler's action name is the spell's, except the shaman
+    // earth shock row, which is named after its target. A bot whose row is not
+    // attached never casts the kick, so it must not hold the party's cast.
+    bool InterruptRowActive(PlayerbotAI* memberAi, char const* spellName)
+    {
+        Engine* engine = memberAi->GetEngineByState(BotState::BOT_STATE_COMBAT);
+        if (!engine)
+            return false;
+        if (engine->HasTriggerAction(spellName))
+            return true;
+        return engine->HasTriggerAction(std::string(spellName) + " on interrupt target");
+    }
+
+    // Whether the member can fire this interrupt at the cast right now. Off
+    // cooldown is not enough: a form/stance requirement (Bash outside bear
+    // form), a silence or stun, a cast already in progress or a row the bot's
+    // strategy does not hold all refuse the cast, and the picked member would
+    // only hold the party's cast until its claim ran out.
+    bool InterruptKickerCanCast(PlayerbotAI* memberAi, uint32 spellId, char const* spellName, Unit* castUnit)
+    {
+        if (!InterruptRowActive(memberAi, spellName))
+            return false;
+        // Range and facing are the reach check's business; this probe asks only
+        // whether the cast itself would be refused.
+        SpellCastResult check = SPELL_CAST_OK;
+        return memberAi->CanCastSpell(spellId, castUnit, 0, true, nullptr, true, false, false, &check);
+    }
+
     // One member's best interrupt at the moment the order is latched: the
     // widest reach of its interrupt spells, whether any of them is off
     // cooldown, and the distance to the cast the order is about.
@@ -54,12 +83,13 @@ namespace
             memberAi->GetSpellRange(name, &spellRange);
             if (spellRange > reach)
                 reach = spellRange;
-            if (sServerFacade.IsSpellReady(member, id))
-            {
-                kicker.ready = true;
-                if (spellRange > readyReach)
-                    readyReach = spellRange;
-            }
+            if (!sServerFacade.IsSpellReady(member, id))
+                return;
+            if (!InterruptKickerCanCast(memberAi, id, name, reference))
+                return;
+            kicker.ready = true;
+            if (spellRange > readyReach)
+                readyReach = spellRange;
         };
         if (member == self)
             readSpell(ownSpell);
@@ -230,8 +260,11 @@ Unit* InterruptTargetValue::Calculate()
     {
         std::vector<InterruptKicker> const kickers = BuildKickers(bot, interruptSpell.c_str(), listed);
         uint64 const targetKey = tbhost::GuidKey(listed->GetGUID());
-        uint64 const designated = InterruptRotationRegistry::PickKicker(groupKey, inCombat, nowMs, kickers);
+        // The cast instance first: the pick skips the members whose claim on
+        // THIS cast already ran out unconfirmed.
         InterruptRotationRegistry::ObserveListedCast(groupKey, targetKey, listedSpell, listedStart, nowMs);
+        uint64 const designated = InterruptRotationRegistry::PickKicker(groupKey, targetKey, listedSpell,
+            inCombat, nowMs, kickers);
         // The order needs a fight: out of combat the listed cast keeps the old
         // claim rule, as it did before the rotation.
         rotationHandled = inCombat;

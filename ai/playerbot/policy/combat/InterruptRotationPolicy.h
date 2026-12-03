@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -166,9 +167,13 @@ namespace ai
     public:
         // The member that takes the current listed cast. Latches the order on
         // the first listed cast of a fight (from `live`), then returns the first
-        // alive+ready member of the stored order (0 when none is ready).
-        static std::uint64_t PickKicker(std::uint64_t group, bool inCombat, std::uint32_t nowMs,
-            std::vector<InterruptKicker> const& live)
+        // alive+ready member of the stored order who has not already let this
+        // cast's claim expire (0 when none is ready). A member that was dead or
+        // absent when the order was latched joins its end, so a revive or a
+        // late join still gets a turn. `caster`/`spellId` are the cast the claim
+        // is for: the same key ClaimKick and MarkKicked use.
+        static std::uint64_t PickKicker(std::uint64_t group, std::uint64_t caster, std::uint32_t spellId,
+            bool inCombat, std::uint32_t nowMs, std::vector<InterruptKicker> const& live)
         {
             if (!group)
                 return 0;
@@ -183,7 +188,19 @@ namespace ai
             }
             if (!fight.latched)
                 return 0;
-            return InterruptRotationPick(fight.order, live);
+            Cast* cast = caster && spellId ? FindLiveCast(fight, caster, spellId, nowMs) : NULL;
+            // The claim runs out without a kick: that member is done with this
+            // cast, or it would keep being picked and the cast would stay
+            // unkicked while a later ready kicker waits.
+            if (cast && cast->kicker && !cast->kickedMs && !cast->notedMs && nowMs >= cast->claimMs &&
+                nowMs - cast->claimMs >= kInterruptClaimHoldMs)
+                cast->passedOver.insert(cast->kicker);
+            std::vector<std::uint64_t> eligible;
+            eligible.reserve(fight.order.size());
+            for (std::uint64_t guid : fight.order)
+                if (!cast || cast->passedOver.find(guid) == cast->passedOver.end())
+                    eligible.push_back(guid);
+            return InterruptRotationPick(eligible, live);
         }
 
         // The member's rank in the latched order, or kInterruptNoRank. A read:
@@ -310,6 +327,7 @@ namespace ai
             for (std::size_t i = 0; i < fight->order.size(); ++i)
                 if (fight->order[i] == member)
                     return static_cast<int>(i);
+            // Not in the fight's order: no rank to report.
             return 0;
         }
 
@@ -330,6 +348,7 @@ namespace ai
             std::uint32_t claimMs = 0;
             std::uint32_t kickedMs = 0;              // a cast the core accepted: no second kicker
             std::uint32_t notedMs = 0;               // set when the landing was recorded
+            std::set<std::uint64_t> passedOver;      // claimants whose hold ran out without a kick
         };
 
         struct Fight

@@ -19,6 +19,9 @@ PLAN_MGR = (ROOT / "ai/playerbot/DungeonPlanMgr.cpp").read_text()
 VALUE = (ROOT / "ai/playerbot/strategy/values/InterruptTargetValue.cpp").read_text()
 GENERIC = (ROOT / "ai/playerbot/strategy/actions/GenericSpellActions.cpp").read_text()
 ROTATION = (ROOT / "ai/playerbot/policy/combat/InterruptRotationPolicy.h").read_text()
+ENGINE_H = (ROOT / "ai/playerbot/strategy/Engine.h").read_text()
+ENGINE = (ROOT / "ai/playerbot/strategy/Engine.cpp").read_text()
+TRIGGER_H = (ROOT / "ai/playerbot/strategy/Trigger.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 RUN_PLAN = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
 MIGRATION = (ROOT / "data/sql/world/20261203120000_world.sql").read_text()
@@ -71,10 +74,22 @@ class InterruptOrder(unittest.TestCase):
         self.assertIn("MustInterruptCast(handRowForCaster, handRowListed, planListed)", VALUE)
         self.assertIn("InterruptTargetTierFor(orderOn, priority, listedCast, claimed, offLimits)", VALUE)
         # A ready member of the fight's order takes the cast; a new cast is a
-        # new clock; the pick is claimed before the cast attempt.
+        # new clock; the pick is claimed before the cast attempt, and the pick
+        # is keyed by the cast so an expired claim can be passed down.
         self.assertIn("InterruptRotationRegistry::PickKicker(", VALUE)
         self.assertIn("InterruptRotationRegistry::ObserveListedCast(", VALUE)
         self.assertIn("InterruptRotationRegistry::ClaimKick(", VALUE)
+        self.assertIn("InterruptRotationRegistry::PickKicker(groupKey, targetKey, listedSpell,", VALUE)
+        self.assertLess(VALUE.index("InterruptRotationRegistry::ObserveListedCast("),
+                        VALUE.index("InterruptRotationRegistry::PickKicker("))
+        # "Ready" is "can cast it now": the member's row must be in an active
+        # strategy and its own cast check must pass, not only its cooldown.
+        self.assertIn("InterruptKickerCanCast(", VALUE)
+        self.assertIn("InterruptRowActive(", VALUE)
+        self.assertIn("memberAi->CanCastSpell(spellId, castUnit, 0, true, nullptr, true, false, false, &check)",
+                      VALUE)
+        self.assertIn("engine->HasTriggerAction(spellName)", VALUE)
+        self.assertIn('+ " on interrupt target");', VALUE)
         # The rotation compares the map instance, not the map id.
         self.assertIn("member->GetMap() != bot->GetMap()", VALUE)
         # The other members leave listed casts to the pick and keep their own
@@ -127,6 +142,23 @@ class InterruptOrder(unittest.TestCase):
         self.assertIn("static bool ClaimKick(", ROTATION)
         self.assertIn("static bool MarkKicked(", ROTATION)
         self.assertIn("static int NoteKick(", ROTATION)
+        # A claim that ran out unconfirmed is passed over for that cast only.
+        self.assertIn("std::set<std::uint64_t> passedOver;", ROTATION)
+        self.assertIn("cast->passedOver.insert(cast->kicker);", ROTATION)
+        self.assertIn("nowMs - cast->claimMs >= kInterruptClaimHoldMs", ROTATION)
+
+    def test_the_engine_indexes_the_actions_its_strategies_push(self):
+        # The rotation asks whether an interrupt row is in the member's active
+        # strategy set; the engine answers from an index built with the triggers.
+        self.assertIn("bool HasTriggerAction(std::string const& action) const", ENGINE_H)
+        self.assertIn("triggerActionNames.find(action) != triggerActionNames.end()", ENGINE_H)
+        self.assertIn("std::unordered_set<std::string> triggerActionNames;", ENGINE_H)
+        self.assertIn("NextAction* const* OwnActions() const { return handlers; }", TRIGGER_H)
+        init = brace_body(ENGINE, "void Engine::Init()")
+        self.assertIn("node->OwnActions()", init)
+        self.assertIn("triggerActionNames.insert((*action)->getName());", init)
+        reset = brace_body(ENGINE, "bool Engine::Reset()")
+        self.assertIn("triggerActionNames.clear();", reset)
 
 
 if __name__ == "__main__":

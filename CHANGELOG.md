@@ -23,7 +23,7 @@ All notable changes to TortoiseBotsForever are documented here.
 - ci(windows): fix OpenSSL 3.x download in build workflow [#763](https://github.com/TortoiseBots/TortoiseBotsForever/pull/763)
 - ci(windows): use preinstalled OpenSSL 3.x on windows-latest [#764](https://github.com/TortoiseBots/TortoiseBotsForever/pull/764)
 - Hire: a new hire appears beside its hirer [#766](https://github.com/TortoiseBots/TortoiseBotsForever/pull/766)
-- Run leader: party interrupt order for the must-interrupt trash casts a plan lists; the first member of the fight's rank order whose kick is ready and in reach takes each listed cast (off by default) (#783)
+- Run leader: party interrupt order for the must-interrupt trash casts a plan lists; the first member of the fight's rank order that can cast its kick right now takes each listed cast, and a claim that runs out without a kick passes the cast on (off by default) (#783)
 
 ---
 
