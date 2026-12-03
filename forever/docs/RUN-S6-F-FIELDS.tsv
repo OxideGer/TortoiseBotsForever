@@ -258,3 +258,4 @@ absentNames	1740	no	skipped	0	not read by an RFC run (a member out of the world)
 reviveRouteReturn	1762	no	config	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 routeReturnStallMs	1765	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 routeReturnFarYd	1770	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
+moveReachYd	1807	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read
