@@ -2,6 +2,7 @@
 
 #include "GuildOrderCategoryPolicy.h"
 #include "GuildOrderContract.h"
+#include "GuildOrderSourcesPolicy.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -74,17 +75,23 @@ struct FarmSkill
 };
 
 // A farm item is servable when one of its source kinds matches a profession
-// the bot has at the source's skill. herbReq/oreReq are the smallest lock
-// skill seen across that kind's nodes; skinReq is the smallest Skinning value
-// its creatures ask for (0 = no requirement). A source kind the bot has no
-// profession for is no skill; a kind it has below the source is low skill; a
-// skin source whose knife is missing is no source at all (the plan and the
-// loot stack both refuse it). Only when every kind fails is the item refused.
-inline OrderReason FarmVerdict(bool herbSource, uint16_t herbReq, bool oreSource, uint16_t oreReq,
+// the bot has at the source's skill, or when a creature drops it at a level
+// the bot can kill (dropMinLevel is the lowest such creature's level). herbReq
+// and oreReq are the smallest lock skill seen across that kind's nodes;
+// skinReq is the smallest Skinning value its creatures ask for (0 = no
+// requirement). A source kind the bot has no profession for is no skill; a
+// kind it has below the source is low skill; a skin source whose knife is
+// missing is no source at all (the plan and the loot stack both refuse it).
+// Only when every kind fails is the item refused.
+inline OrderReason FarmVerdict(bool dropSource, uint16_t dropMinLevel, uint32_t botLevel,
+    bool herbSource, uint16_t herbReq, bool oreSource, uint16_t oreReq,
     bool skinSource, uint16_t skinReq, FarmSkill herb, FarmSkill mining, FarmSkill skinning)
 {
-    if (!herbSource && !oreSource && !skinSource)
+    if (!dropSource && !herbSource && !oreSource && !skinSource)
         return OrderReason::NoSource;
+    bool const dropFits = dropSource && DropSourceLevelFits(dropMinLevel, botLevel);
+    if (dropFits)
+        return OrderReason::None;
 
     bool anyProfession = false;
     bool toolBlocked = false;
@@ -112,6 +119,8 @@ inline OrderReason FarmVerdict(bool herbSource, uint16_t herbReq, bool oreSource
         return OrderReason::None;
     if (toolBlocked)
         return OrderReason::NoSource;
+    if (dropSource)
+        return OrderReason::NoRange;
     return anyProfession ? OrderReason::LowSkill : OrderReason::NoSkill;
 }
 

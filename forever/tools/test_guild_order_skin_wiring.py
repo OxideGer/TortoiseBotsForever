@@ -81,7 +81,7 @@ class TestGuildOrderSkin(unittest.TestCase):
         # The plan gates the bot's own Skinning skill and its knife, and the
         # creature's own level (not the zone's) decides the level window.
         self.assertIn("TortoiseBots::kSkinningKnifeIds", farm)
-        self.assertIn("source.flag != SourceHerb && source.flag != SourceOre && source.flag != SourceSkin", farm)
+        self.assertIn("source.flag != SourceSkin", farm)
         self.assertIn("? source.level", farm)
         # Travel uses the skin purpose and does not give the spot up while
         # the bot fights; the node dwell does not apply to it.
