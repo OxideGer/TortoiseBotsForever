@@ -2091,7 +2091,7 @@ struct Facts
     // unit the lead bot (the tank) has selected: never crowd-controlled.
     bool autoCc = false;
     bool autoCcRisky = false;
-    std::uint32_t autoCcAbove = 2;   // CC starts above it: 2 marks a pack of 3 or more (Karrz's 3-plus rule)
+    std::uint32_t autoCcAbove = 2;   // CC starts above it: 2 marks a pack of 3 or more
     std::uint64_t leadTargetGuid = 0;
     // AiPlayerbot.DungeonRunTotemFocus: a kill_first totem (creature type 11) is DPS-only and its focus goes out before
     // the guard, and the guard skips totems. AiPlayerbot.DungeonRunAuraGatedTargets: the guard skips an aura-gated unit
