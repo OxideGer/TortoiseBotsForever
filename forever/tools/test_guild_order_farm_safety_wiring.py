@@ -37,6 +37,14 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("if (team != AREATEAM_NONE || !area || !area->ParentAreaID)", helpers)
         self.assertIn("AreaTeamWL4(AreaDbEntryWL4(area->ParentAreaID))", helpers)
 
+    def test_giving_up_the_leg_never_holds_the_trip_lock(self):
+        # GiveUpFarmLeg clears the trip under TripMutex: calling it with the
+        # lock held deadlocked the world thread.
+        travel = FARM[FARM.index("std::unique_lock<std::mutex> lock(TripMutex());"):]
+        travel = travel[:travel.index("\n}\n")]
+        self.assertEqual(travel.count("GiveUpFarmLeg("), travel.count("lock.unlock();\n            GiveUpFarmLeg("))
+        self.assertNotIn("std::lock_guard<std::mutex> lock(TripMutex());\n    std::unique_ptr<Trip>& tripPtr", FARM)
+
 
 if __name__ == "__main__":
     unittest.main()

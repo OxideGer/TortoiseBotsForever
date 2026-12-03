@@ -1593,7 +1593,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     uint32_t const botLevel = bot->GetLevel();
     uint32_t const botZoneId = BotFarmZoneId(bot);
 
-    std::lock_guard<std::mutex> lock(TripMutex());
+    // Giving the leg up clears this trip under the same lock: release it first.
+    std::unique_lock<std::mutex> lock(TripMutex());
     std::unique_ptr<Trip>& tripPtr = Trips()[botGuidLow];
     if (!tripPtr)
         tripPtr = std::make_unique<Trip>();
@@ -1737,6 +1738,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         // reason instead of walking (or standing) on the same plan forever.
         if (SearchZoneMovesExhaustPlan(row->searchZoneMoves, plan.zones.size()))
         {
+            lock.unlock();
             GiveUpFarmLeg(bot, botGuidLow, itemId);
             outReason = "cannot: travel";
             return false;
@@ -1745,6 +1747,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         size_t const pick = NextZonePick(listed, listedIndex, row->zoneIndex, plan.zones.size());
         if (pick >= plan.zones.size())
         {
+            lock.unlock();
             GiveUpFarmLeg(bot, botGuidLow, itemId);
             outReason = "cannot: travel";
             return false;
