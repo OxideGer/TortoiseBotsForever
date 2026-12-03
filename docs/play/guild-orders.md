@@ -93,6 +93,8 @@ A farm order is solo work, so the bot picks safe ground:
 - It leaves out a place with an elite, with several creatures three or more levels above it, or where the creatures average more than a level above it, and it prefers a zone that is not above its level.
 - If every place the item comes from is too dangerous for the bot, the order is refused when you give it ("too dangerous for this bot's level"), instead of the bot dying there.
 - It skips a node with an elite, a creature above its level or a pack beside it, and any spot where it has just died several times.
+- A fight near a node does not scare it off: only a creature that is already on the bot or would pull it makes it leave, and a creature well below the bot's level never stops it. A mob that does attack it is killed first and the node is worked afterwards, so a low-level wanderer no longer blocks the whole order.
+- A gathering cast the server refuses because the bot was still moving or had just been pulled is tried again, so one miss does not abandon the node.
 - After a spirit healer revive, or below half health, it waits until it is healthy and the resurrection sickness is gone before it goes back. The order shows "recovering" meanwhile.
 
 ## Where the bot gets items
