@@ -3044,6 +3044,9 @@ struct Run
     // the party left behind after it, and this step's failed tries and "wait" answers (strandCountStep: the step
     // they count for; ResetStep leaves them too).
     bool strandDue = false;
+    // The rescue is the approach cap's skip (ApproachHop, MoveSkipTeleWanted): its last failed try pauses the step
+    // (StrandFailed) instead of another round of hops toward the same point.
+    bool strandApproach = false;
     std::size_t strandIdx = 0;
     float strandX = 0.0f, strandY = 0.0f, strandZ = 0.0f;
     std::size_t strandStep = static_cast<std::size_t>(-1);
@@ -7957,6 +7960,17 @@ inline void StrandFailed(Run& r, const std::string& why)
     r.strandReplay = false;
     r.strandBotOnly = false;
     r.strandFromOtherPart = false;
+    if (r.strandApproach)
+    {
+        // The approach cap's skip: its tries are spent, so the step pauses here with the reason, not after one more
+        // round of hops toward the same point (the walk back would clear and the cap would pause again).
+        r.strandApproach = false;
+        r.strandDue = false;
+        r.walkBack = false;
+        Pause(r, "the teleport to the point of step " + std::to_string(r.step + 1) + " failed " +
+            std::to_string(kStrandTries) + " times (" + why + ")");
+        return;
+    }
     if (replay && r.walkBack && r.plan)
     {
         // The lead bot's spot is unknown here (StrandFailed has no Facts), so replay from the rescue's spot
@@ -8726,6 +8740,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
 {
     StrandCountsForStep(r);
     r.strandDue = true;
+    r.strandApproach = false; // ApproachHop's skip sets it again after this
     r.strandIdx = target;
     // The glue reads the live hostiles around the point next tick: StrandedTeleportTick never sends the lead bot
     // alone onto a point they hold.
@@ -12476,6 +12491,7 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
             // on from there. A cap after that teleport went through pauses (RescueAllowed: once a step), and so
             // does one after kStrandTries failed teleports.
             RescueDue(r, f, r.step);
+            r.strandApproach = true;
             r.note = why + ": skipped by a teleport to its point";
             return;
         }
@@ -14032,6 +14048,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             return true;
         }
         r.strandStep = r.step;
+        r.strandApproach = false; // the skip went through: nothing to pause for after it
         if (!r.strandParty)
             NoteCheckpoint(r, r.strandIdx); // the lead bot stands on that point (kArriveYd): past every hole before it
         r.strandReplay = false; // used: no replay after it
@@ -14271,6 +14288,20 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         else
             held = true; // no read answered (or an earlier point was just rejected): never the plan point's own word
+    }
+    // The approach skip (ApproachHop) goes to its own point only: a held point (live hostiles, liquid, or no read within
+    // kRescueScanWaitMs) pauses the step here. Never a party join or an earlier point: their landings are read for
+    // neither liquid nor hostiles at their own spot, and the walk back after one would redo the capped approach.
+    if (r.strandApproach && held)
+    {
+        r.strandDue = false;
+        r.strandApproach = false;
+        r.walkBack = false;
+        r.rescueScanWanted = false;
+        r.rescueHoldMs = 0;
+        Pause(r, "the point of step " + std::to_string(r.strandIdx + 1) +
+            " is held by live hostiles or in liquid: the teleport to it is not taken");
+        return true;
     }
     // The group of members out of combat is the party join (the walk-22 rule); with none the held point steps back to
     // the earlier clear points of the way it came, each its own read, before it holds. A party that all revived

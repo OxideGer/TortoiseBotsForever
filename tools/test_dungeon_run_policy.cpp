@@ -1972,6 +1972,26 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     CHECK(r.state == State::Running);
     // The rescue's own note takes the tick's note over (the point is read for hostiles before the teleport).
     CHECK(r.note.find("the lead bot is stranded") == 0);
+    // Its tries spent (three teleports that never land the lead bot on the point): the step pauses with the reason,
+    // not after one more round of hops toward the point, and no teleport is due any more.
+    for (std::uint32_t i = 0; i < kStrandTries; ++i)
+        StrandFailed(r, "the lead bot stands 9.0 yd from the point after it");
+    CHECK(r.state == State::Paused && !r.strandDue);
+    CHECK(r.note.find("the teleport to the point of step 1 failed 3 times") == 0);
+    // The point turns to liquid between the arming and the dispatch: the step pauses there, with no teleport order,
+    // no party join and no earlier point (the skip goes to its own point only).
+    Run u = Start(&plan);
+    u.restDue = false;
+    Facts k = Party(0);
+    k.seen = false;
+    k.approachKnown = true;
+    k.pointLiquid = [](float, float, float) { return false; };
+    dragBack(u, k);
+    CHECK(u.strandDue && u.strandApproach);
+    k.pointLiquid = [](float, float, float) { return true; };
+    std::string order;
+    StrandedTeleportTick(u, k, 0, order);
+    CHECK(u.state == State::Paused && order.empty() && !u.strandDue && !u.strandApproach);
     // A wet point: the same loop pauses as before, with no teleport.
     Run w = Start(&plan);
     w.restDue = false;
