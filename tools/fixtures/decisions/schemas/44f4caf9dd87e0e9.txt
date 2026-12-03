@@ -666,7 +666,9 @@ struct Run
   deadLastTick: std::unordered_set<std::string>
   stepDeathRounds: std::uint32_t
   stepDeathRoundsStep: std::size_t
-  deathRoundOpen: bool
+  deathRoundInCombat: bool
+  deathRoundDeaths: bool
+  deathRoundWipe: bool
   routeReturn: std::map<std::string, Run::RouteReturn>
   routeReturnResume: std::unordered_set<std::string>
   hold: std::vector<std::string>

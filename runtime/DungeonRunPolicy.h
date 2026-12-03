@@ -2721,11 +2721,13 @@ struct Run
     std::unordered_map<std::string, std::uint32_t> stepDeaths;
     std::size_t stepDeathsStep = static_cast<std::size_t>(-1);
     std::unordered_set<std::string> deadLastTick;
-    // Death rounds at one step (MemberDeathLoopTick): a death the party stood up from again, whatever member it was.
-    // kDeathRoundsPerStep of them are a back-off: the run pauses instead of sending the same pull once more.
+    // Death rounds at one step (MemberDeathLoopTick): one fight that lost a member and then ended, whatever member it
+    // was. kDeathRoundsPerStep of them are a back-off: the run pauses instead of sending the same pull once more.
     std::uint32_t stepDeathRounds = 0;
     std::size_t stepDeathRoundsStep = static_cast<std::size_t>(-1);
-    bool deathRoundOpen = false;     // a round started and the party has not stood up from it yet
+    bool deathRoundInCombat = false; // a fight is on; its deaths are one round, committed when it ends
+    bool deathRoundDeaths = false;   // this fight lost a member
+    bool deathRoundWipe = false;     // ... and reached the wipe level: the wipe rules own it, not the back-off
     // A member revived away from the party walks the plan's own cleared points back (AiPlayerbot.DungeonRunReviveRouteReturn):
     // name -> where it is on that route. Started from Run::waitFor (the member was seen dead and is alive again, farther than
     // kGatherYd from the lead bot, on the plan's map); it drives the tick with one `walk` per point, never a `follow`.
@@ -4281,11 +4283,12 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 //
 // A pack the party cannot clear usually kills a different member each pull (Armory step 24, Cathedral steps 18-19:
 // 3+ death rounds with the party never at the wipe level), which the per-member count never sees. A death round is
-// one death the party stood up from again; kDeathRoundsPerStep of them at one step pause the run with a back-off,
-// so it stops re-pulling the same pack. The round stays open until the party is all alive (or a bot is only
-// teleporting), so the deaths of one pull are one round; wipes keep their own bounds and do not open one. The
-// automatic self-recover's resume keeps the count (it is the run's own retry, not a fresh one); a player's resume
-// starts it over. True: the run paused.
+// one fight that lost a member and ended (the party stands up from it and pulls again); kDeathRoundsPerStep of them
+// at one step pause the run with a back-off, so it stops re-pulling the same pack. The round is committed when the
+// fight ends, so several deaths in one fight (a battle resurrection included) are one round, and a fight that
+// develops into a wipe is discarded (the wipe rules own it); a death outside any fight is its own round. An
+// automatic resume keeps the count (it is the run's own retry, not a fresh one); a player's resume starts it over.
+// True: the run paused.
 inline bool MemberDeathLoopTick(Run& r, const Facts& f)
 {
     if (r.stepDeathsStep != r.step)
@@ -4297,16 +4300,17 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
     {
         r.stepDeathRounds = 0;
         r.stepDeathRoundsStep = r.step;
-        r.deathRoundOpen = false;
+        r.deathRoundInCombat = false;
+        r.deathRoundDeaths = false;
+        r.deathRoundWipe = false;
     }
     std::unordered_set<std::string> const absent(f.absentNames.begin(), f.absentNames.end());
     bool const wipe = !f.leadAlive || WipeLevel(f, PartyDead(f)) || (f.total > 0 && f.alive == 0);
-    bool realDead = false, newRealDead = false;
+    bool newRealDead = false;
     for (const std::string& name : f.deadNames)
     {
         if (absent.count(name))
             continue;
-        realDead = true;
         if (r.deadLastTick.count(name))
             continue;
         newRealDead = true;
@@ -4314,13 +4318,29 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
             ++r.stepDeaths[name];
     }
     r.deadLastTick = std::unordered_set<std::string>(f.deadNames.begin(), f.deadNames.end());
-    if (!realDead)
-        r.deathRoundOpen = false;
-    else if (!wipe && newRealDead && !r.deathRoundOpen)
+    bool const inCombat = f.anyInCombat;
+    if (inCombat && !r.deathRoundInCombat)
     {
-        r.deathRoundOpen = true;
-        ++r.stepDeathRounds;
+        r.deathRoundDeaths = false;
+        r.deathRoundWipe = false;
     }
+    if (newRealDead && (inCombat || r.deathRoundInCombat))
+        r.deathRoundDeaths = true;
+    if (wipe && (inCombat || r.deathRoundInCombat))
+        r.deathRoundWipe = true;
+    if (!inCombat)
+    {
+        if (r.deathRoundInCombat)
+        {
+            if (r.deathRoundDeaths && !r.deathRoundWipe)
+                ++r.stepDeathRounds;
+            r.deathRoundDeaths = false;
+            r.deathRoundWipe = false;
+        }
+        else if (newRealDead && !wipe)
+            ++r.stepDeathRounds;
+    }
+    r.deathRoundInCombat = inCombat;
     if (!f.leadAlive)
         return false;
     if (f.anyInCombat && !(f.staleCombat && r.staleMs > kStaleCombatGraceMs))
@@ -6636,7 +6656,15 @@ inline bool PullMayBeDeferred(const Run& r)
     return true;
 }
 
-inline bool Resume(Run& r, bool freshDeathRounds = true)
+// Who resumes decides the step's death-round budget: a player's resume is a fresh attempt, the run's own recovery
+// (self-recover, a gather extension, a cause that ended, a player who left) is a retry of the same attempt.
+enum class ResumeKind
+{
+    Player,
+    Automatic,
+};
+
+inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
 {
     if (r.state != State::Paused || !Current(r))
         return false;
@@ -6651,11 +6679,13 @@ inline bool Resume(Run& r, bool freshDeathRounds = true)
     r.autoRegroups = 0;
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
     r.stepDeaths.clear(); // ... and a fresh per-member death-loop count (MemberDeathLoopTick)
-    // The run's own self-recover is a retry of the same step, not a player's fresh attempt: its death rounds stay.
-    if (freshDeathRounds)
+    // An automatic resume is a retry of the same step, not a player's fresh attempt: its death rounds stay.
+    if (kind == ResumeKind::Player)
     {
         r.stepDeathRounds = 0;
-        r.deathRoundOpen = false;
+        r.deathRoundInCombat = false;
+        r.deathRoundDeaths = false;
+        r.deathRoundWipe = false;
     }
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
@@ -6703,7 +6733,7 @@ enum class DoorRead
     Open,
 };
 
-inline bool DoorOpenWhilePaused(Run& r, const Facts& f);
+inline bool DoorOpenWhilePaused(Run& r, const Facts& f, ResumeKind kind = ResumeKind::Automatic);
 
 inline void RearmRescueAfterDeath(Run& r);
 
@@ -6732,7 +6762,7 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
             Facts open;
             open.doorNeedRead = true;
             open.doorNeedState = 1;
-            return DoorOpenWhilePaused(r, open);
+            return DoorOpenWhilePaused(r, open, ResumeKind::Player);
         }
         if (door == DoorRead::Unread)
         {
@@ -6828,7 +6858,7 @@ inline bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint32_
     if (r.ceilingQuietMs < kCeilingQuietMs)
         return false;
     r.ceilingResumedStep = r.step;
-    if (!Resume(r))
+    if (!Resume(r, ResumeKind::Automatic))
         return false;
     r.note = "the fight past the ceiling is over: going on by itself (regrouping)";
     return true;
@@ -6889,7 +6919,7 @@ inline bool LeadBackWhilePaused(Run& r, bool leadBack, std::uint32_t dt)
     if (r.leadBackMs <= kLeadBackSettleMs)
         return false;
     r.leadBackResumedStep = r.step;
-    if (!Resume(r))
+    if (!Resume(r, ResumeKind::Automatic))
         return false;
     r.note = "the lead bot is back: going on by itself (regrouping)";
     return true;
@@ -6917,7 +6947,7 @@ inline bool PlayerHoldBackWhilePaused(Run& r, const Facts& f, std::uint32_t dt)
     if (r.playerHoldBackMs <= kPlayerHoldBackSettleMs)
         return false;
     r.playerHoldResumedStep = r.step;
-    if (!Resume(r))
+    if (!Resume(r, ResumeKind::Automatic))
         return false;
     r.note = "the player is back with the party: going on by itself (regrouping)";
     return true;
@@ -7239,13 +7269,13 @@ inline bool DoorKeyOpen(Run& r, const Facts& f, std::uint32_t dt, std::string& o
 
 // The door hold's pause ends by itself the tick the glue reads the door open (it reads the door while paused too);
 // the run resumes with a resume's regroup. True when it resumed.
-inline bool DoorOpenWhilePaused(Run& r, const Facts& f)
+inline bool DoorOpenWhilePaused(Run& r, const Facts& f, ResumeKind kind)
 {
     if (r.state != State::Paused || !r.doorPaused || !f.doorNeedRead || f.doorNeedState != 1)
         return false;
     std::uint8_t const leg = r.doorPausedLeg;
     r.legNeedDecided.insert(leg);
-    if (!Resume(r))
+    if (!Resume(r, kind))
         return false;
     r.note = "door to leg " + (r.plan ? NeedLegLabel(*r.plan, leg) : std::to_string(leg)) +
         " reads open: going on by itself (regrouping)";

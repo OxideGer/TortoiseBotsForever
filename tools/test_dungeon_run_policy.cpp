@@ -4682,8 +4682,8 @@ static void TestMemberDeathLoopPauses()
 
 // The pack a party cannot clear kills a different member each pull (Armory step 24, Cathedral steps 18-19): three
 // death rounds at one step are a back-off, even when no member dies twice and the party never reaches the wipe
-// level. Deaths of one pull are one round; wipes keep their own bounds; the automatic self-recover's retry keeps
-// the count; a player's resume starts it over; another step starts it over.
+// level. One fight that lost a member is one round, however many deaths it took; a wipe is the wipe rules' business;
+// an automatic resume keeps the count; a player's resume starts it over; another step starts it over.
 static void TestDeathRoundBackOff()
 {
     DungeonPlan plan;
@@ -4720,7 +4720,7 @@ static void TestDeathRoundBackOff()
         CHECK(r.state == State::Paused && r.stepDeathRounds == 3);
     }
     {
-        // The pause waits for the fight to end, as the member death-loop pause does.
+        // The third round is committed when the fight ends, as the member death-loop pause waits for it.
         Run r = Start(&plan);
         Facts f = Party(0);
         MemberDies(r, f, "Mage");
@@ -4730,10 +4730,71 @@ static void TestDeathRoundBackOff()
         f.alive = 4;
         f.anyInCombat = true;
         Tick(r, f);
-        CHECK(r.state == State::Running && r.stepDeathRounds == 3);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
         f.anyInCombat = false;
         Tick(r, f);
-        CHECK(r.state == State::Paused && r.note.find("a back-off") == 0);
+        CHECK(r.state == State::Paused);
+        CHECK(r.stepDeathRounds == 3 && r.note.find("a back-off") == 0);
+    }
+    {
+        // Staggered deaths in ONE fight, with a battle resurrection between them, are one round: the fight has not
+        // ended, so the party has not tried the step again.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.anyInCombat = true;
+        f.deadNames = {"Mage"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        Tick(r, f);
+        f.deadNames = {"Healer"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        Tick(r, f);
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 0);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        f.anyInCombat = false;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 1);
+    }
+    {
+        // A fight that develops into a wipe belongs to the wipe rules: its round is discarded.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        f.anyInCombat = true;
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        f.deadNames = {"Tanky", "Mage", "Healer"};
+        f.dead = 3;
+        f.alive = 2;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        f.dead = 5;
+        f.alive = 0;
+        Tick(r, f);
+        CHECK(r.stepDeathRounds == 2);
+        CHECK(r.note.find("a back-off") == std::string::npos);
     }
     {
         // Wipes are the wipe rules' business: they do not open a round.
@@ -4770,7 +4831,7 @@ static void TestDeathRoundBackOff()
         MemberDies(r, f, "Mage");
         MemberDies(r, f, "Healer");
         Pause(r, "test pause");
-        CHECK(Resume(r, false));
+        CHECK(Resume(r, ResumeKind::Automatic));
         CHECK(r.stepDeathRounds == 2);
         MemberDies(r, f, "Rogue");
         CHECK(r.state == State::Paused && r.note.find("a back-off") == 0);
