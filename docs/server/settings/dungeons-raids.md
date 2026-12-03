@@ -454,8 +454,8 @@ The healer mana line the next pull uses after a party member died.
 
 A tick with a dead party member raises the line to this one for the next pull, so a pack after a death is not pulled on the mana the fight just spent. The
 dead member's recovery or the run's wipe back-off usually rests the party past it already, in which case the pull goes out with no extra rest. The line goes
-back to [`AiPlayerbot.DungeonRunPullHealerMana`](#aiplayerbotdungeonrunpullheelermana) when that pull goes out or the step changes. A player who resumes the
-run lets its current pull go out below the line.
+back to [`AiPlayerbot.DungeonRunPullHealerMana`](#aiplayerbotdungeonrunpullheelermana) when that pull goes out or the step changes. A player who resumes the run after the pause the gate itself made lets its
+current pull go out below the line; a resume after any other pause keeps it.
 
 </details>
 

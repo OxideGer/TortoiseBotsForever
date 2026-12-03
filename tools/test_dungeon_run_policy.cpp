@@ -39802,6 +39802,65 @@ static void TestPullManaGateSpendsAndPauses()
     }
 }
 
+// The hold's rest is the gate's work, not the step idling: a step that saw a death, rested twice (its walk's rest and
+// the one a fight's end sets, 60 s each) and then held twice for 90 s must reach its pulls instead of pausing mid-hold
+// on the step's own 300 s ceiling.
+static void TestPullManaGateRestDoesNotHitTheStepCeiling()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    Run r = Start(&plan);
+    {
+        Facts f = ManaParty(30);
+        f.deadNames = {"Wcmag"};
+        f.dead = 1;
+        f.alive = 4;
+        CHECK(Tick(r, f).empty()); // the wait for the fallen, and the after-death line for the next pull
+        CHECK(r.pullDeathLatch);
+    }
+    // The step's rests, the pack still out of sight so no pull goes out before them.
+    Facts rest = ManaParty(30);
+    rest.minHealthPct = 50; // never at the rest's end lines: each rest runs to kRestCapMs
+    rest.seen = false;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        if (pass)
+            r.restDue = true; // the rest a fight's end sets (TickBody, "Back to the step's start")
+        CHECK(Tick(r, rest) == "rest");
+        std::uint32_t ms = 0;
+        while (r.phase == Phase::Rest && ms < kRestCapMs + 2 * kTickMs)
+        {
+            Tick(r, rest);
+            ms += kTickMs;
+        }
+    }
+    CHECK(r.stepIdleMs >= 2 * kRestCapMs - kTickMs);
+    // Two packs: a 90 s hold before each pull, the first pack's unit gone from the read after its pull.
+    Facts f = ManaParty(30);
+    f.units = {Unit(7, 5761, 40), Unit(8, 5761, 41)}; // two packs; the first unit is gone from the read after its pull
+    std::uint32_t pulls = 0;
+    std::uint32_t holds = 0;
+    bool wasManaRest = false;
+    std::uint32_t ms = 0;
+    for (; ms < 400 * kTickMs && r.state == State::Running && pulls < 2; ms += kTickMs)
+    {
+        std::string const order = Tick(r, f);
+        if (r.restForPullMana && !wasManaRest)
+            ++holds;
+        wasManaRest = r.restForPullMana;
+        if (order != "pullback 7" && order != "pullback 8")
+            continue;
+        ++pulls;
+        if (pulls == 1)
+            f.units = {Unit(8, 5761, 41)};
+    }
+    CHECK(r.state == State::Running);
+    CHECK(pulls == 2);
+    CHECK(holds == 2);
+    CHECK(r.stepIdleMs < kStepIdleCapMs);
+    CHECK(r.note.find("took more than") == std::string::npos);
+}
+
 static void TestPullHealerSightWalk()
 {
     DungeonPlan plan;
@@ -39856,25 +39915,49 @@ static void TestPullHealerSightWalk()
     }
 }
 
-// A player's `.bot run resume` lets the pull go out below the line; an automatic resume (a wipe's self-recovery, a
-// regroup extension) keeps the gate.
+// A player's `.bot run resume` after the healer mana pause lets the pull go out below the line; the same resume after
+// another pause, and an automatic resume (a wipe's self-recovery, a regroup extension), keep the gate.
 static void TestPullManaGateAndResumes()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100, {5761})};
-    {
-        Run r = Start(&plan);
-        Pause(r, "paused for the test");
-        CHECK(Resume(r));
-        CHECK(!r.pullManaGateSpent);
-    }
+    // A pause for another reason, resumed by the player: the gate is not spent.
     {
         Run r = Start(&plan);
         Pause(r, "paused for the test");
         LeadSpot lead;
         std::string refusal;
         CHECK(ResumeChecked(r, lead, refusal));
+        CHECK(!r.pullManaGateSpent);
+        r.restDue = false;
+        CHECK(Tick(r, ManaParty(10)) == "rest"); // still held under the line
+    }
+    // The healer mana pause, resumed by the player: the pull goes out below the line.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(10);
+        std::uint32_t ms = 0;
+        while (r.state == State::Running && ms < 2 * f.pullHealerWaitMs)
+        {
+            Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "healer Wcpri at 10% mana after 90 s of rest"));
+        LeadSpot lead;
+        std::string refusal;
+        CHECK(ResumeChecked(r, lead, refusal));
         CHECK(r.pullManaGateSpent);
+        r.restDue = false;
+        CHECK(Tick(r, f) == "pullback 7");
+    }
+    // An automatic resume keeps the gate.
+    {
+        Run r = Start(&plan);
+        Pause(r, "paused for the test");
+        CHECK(Resume(r));
+        CHECK(!r.pullManaGateSpent);
     }
 }
 
@@ -39904,6 +39987,7 @@ int main()
     TestPullManaGateHoldsThePull();
     TestPullManaGateUsesTheAfterDeathLine();
     TestPullManaGateSpendsAndPauses();
+    TestPullManaGateRestDoesNotHitTheStepCeiling();
     TestPullHealerSightWalk();
     TestPullManaGateAndResumes();
     TestPullManaGatePassesARestedParty();
