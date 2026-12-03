@@ -27656,7 +27656,7 @@ static void TestUnitThatCannotDieNowPauses()
 static void TestHeldUnitOnAPullStepIsIgnored()
 {
     DungeonPlan plan;
-    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 9)};
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 500)};
     auto vincent = []()
     {
         UnitFact u = Engaged(Unit(0xF13000115C0022ull, 4444, 20));
@@ -27720,6 +27720,45 @@ static void TestHeldUnitOnAPullStepIsIgnored()
     for (int i = 0; i < 20 && r.step == 0 && r.state == State::Running; ++i)
         Tick(r, f);
     CHECK(r.state == State::Running && r.step == 1 && r.note.find("pack cleared") != std::string::npos);
+    // The watch survives the step change: Vincent still fights the party, so the next step does not start the 60 s
+    // watch or the 10 s drop grace over (ResetStep keeps the held guids of its leg).
+    CHECK(CannotDieNow(r, vincent().guid));
+    CHECK(r.hpWatch.count(vincent().guid) == 1);
+    for (int i = 0; i < 5; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(CannotDieNow(r, vincent().guid));
+        CHECK(r.note.find("kill 4444 first") == std::string::npos);
+        CHECK(r.note.find("stays at") == std::string::npos);
+    }
+    // No member is engaged with it any more (the party still fights something else): the watch drops the unit.
+    Facts released = f;
+    UnitFact other = Engaged(Unit(77, 4300, 5));
+    released.engagedUnits = {other};
+    for (MemberFact& m : released.members)
+        m.engaged = {other};
+    Tick(r, released);
+    CHECK(r.hpWatch.empty());
+    // The watch survives a step change of the same leg and dies with a new leg or the run.
+    DungeonPlan legs;
+    legs.steps = {Step(PlanStepKind::Pull, 0), Step(PlanStepKind::Move, 500)};
+    Run same = Start(&legs);
+    same.hpWatch[vincent().guid] = Run::HpWatch{4444, 5, kHpHeldMs};
+    same.hpWatchLeg = 0;
+    NextStep(same, "test");
+    CHECK(same.step == 1 && same.hpWatch.size() == 1 && CannotDieNow(same, vincent().guid));
+    DungeonPlan changed = legs;
+    changed.steps[1].leg = 1;
+    Run moved = Start(&changed);
+    moved.hpWatch[vincent().guid] = Run::HpWatch{4444, 5, kHpHeldMs};
+    moved.hpWatchLeg = 0;
+    NextStep(moved, "test");
+    CHECK(moved.step == 1 && moved.hpWatch.empty());
+    Run ended = Start(&legs);
+    ended.hpWatch[vincent().guid] = Run::HpWatch{4444, 5, kHpHeldMs};
+    EndRunEarly(ended, "test");
+    CHECK(ended.hpWatch.empty());
     // The glue's re-read (HeldByUnattackable) accepts the low-hp unit the run named, and a real fight at 50 % not.
     MemberFact low = Mem("Varcus", 5);
     low.engagedRead = true;
@@ -27727,6 +27766,67 @@ static void TestHeldUnitOnAPullStepIsIgnored()
     CHECK(HeldByUnattackable(low));
     low.engaged[0].health = 250;
     CHECK(!HeldByUnattackable(low));
+}
+
+// The glue's re-check of the run's combat drops (DropCombatNames): a named bot is kept only while the member's own
+// read still shows the shape the run named it for; the host then stops that bot's combat (bots only).
+static void TestCombatDropNamesRecheckTheRead()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 500)};
+    auto vincent = [](std::uint32_t hp, bool attackable = true)
+    {
+        UnitFact u = Engaged(Unit(0xF13000115C0022ull, 4444, 20));
+        u.hostile = true;
+        u.attackable = attackable;
+        u.health = hp;
+        u.maxHealth = 500;
+        u.partyHits = true;
+        return u;
+    };
+    auto member = [](const std::string& name, const UnitFact& u)
+    {
+        MemberFact m = Mem(name, 5);
+        m.inCombat = true;
+        m.engagedRead = true;
+        m.engaged = {u};
+        return m;
+    };
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    Run r = Start(&plan);
+    r.combatDrops = {"Tanky"};
+    f.members = {member("Tanky", vincent(5))};
+    f.engagedUnits = {vincent(5)};
+    CHECK((DropCombatNames(r, f) == std::vector<std::string>{"Tanky"}));
+    // A target at 50 % with nothing holding it: the name is stale and no order goes out.
+    f.members = {member("Tanky", vincent(250))};
+    CHECK(DropCombatNames(r, f).empty());
+    // Unattackable: held as before.
+    f.members = {member("Tanky", vincent(250, false))};
+    CHECK((DropCombatNames(r, f) == std::vector<std::string>{"Tanky"}));
+    // Far units only: the bot is near the lead and every unit is farther than kFarHoldYd.
+    UnitFact far = vincent(500);
+    far.distLead = kFarHoldYd + 1.0f;
+    f.members = {member("Tanky", far)};
+    CHECK((DropCombatNames(r, f) == std::vector<std::string>{"Tanky"}));
+    f.members[0].yd = kGatherYd + 1.0f; // too far from the lead itself: not the far-held shape
+    CHECK(DropCombatNames(r, f).empty());
+    // Wedged on another floor: the wedged shape, not the units it is held by.
+    r.combatDropWedged = {"Tanky"};
+    MemberFact wedged = Mem("Tanky", kGatherYd + 1.0f, kStragglerDzYd + 1.0f);
+    wedged.inCombat = true;
+    wedged.engagedRead = true;
+    wedged.engaged = {vincent(500)};
+    wedged.actedMs = kParticipateMs;
+    f.members = {wedged};
+    CHECK((DropCombatNames(r, f) == std::vector<std::string>{"Tanky"}));
+    f.members[0].losLead = true; // in sight: only idle, never wedged
+    CHECK(DropCombatNames(r, f).empty());
+    // A name with no member in the read is stale.
+    f.members.clear();
+    CHECK(DropCombatNames(r, f).empty());
 }
 
 // Dragonmaw Retreat r25 slot 7 (2026-10-23): step 260 paused four times on "a fight lasted more than 180 s (kept on
@@ -40586,6 +40686,7 @@ int main()
     TestSpawnEventsOffReadsEveryAssociation();
     TestUnitThatCannotDieNowPauses();
     TestHeldUnitOnAPullStepIsIgnored();
+    TestCombatDropNamesRecheckTheRead();
     TestSlowSteadyBossFightNeverPausesBeforeTheHardCap();
     TestFightWithNoHpLossPastTheCeilingPauses();
     TestPlanBossOnAMoveStepGetsTheBossCeiling();

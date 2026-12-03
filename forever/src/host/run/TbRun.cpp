@@ -32,6 +32,7 @@
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
+#include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Pet.h"
 #include "Player.h"
@@ -1243,6 +1244,26 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
     return true;
 }
 
+// The run's own combat drops (Run::combatDrops, CombatDropTick): a bot held in combat by units the group cannot
+// attack, a unit held at low hp that cannot die now, far units, or another floor. Every name is re-checked against
+// this tick's read (DropCombatNames), and only a bot of the party is stopped: a real player is never touched. The
+// drop is the `stop` order's path on that bot: out of combat with its pet, its queued run work dropped, its motion
+// and target cleared, so it stops attacking a unit the party cannot finish.
+void ApplyCombatDrops(DungeonRun::Run const& run, DungeonRun::Facts const& facts)
+{
+    for (std::string const& name : DungeonRun::DropCombatNames(run, facts))
+    {
+        Player* bot = ObjectAccessor::FindPlayerByName(name.c_str());
+        if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()))
+            continue;
+        bot->CombatStopWithPets(true);
+        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+            ai->Reset(false);
+        bot->GetMotionMaster()->Clear();
+        sLog.outDebug("TortoiseBots run: dropped %s's combat (a unit it cannot finish)", name.c_str());
+    }
+}
+
 // ---- one second of one run ----
 void TickRun(RunRec& rec, uint32 nowMs)
 {
@@ -1475,6 +1496,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    // The policy's combat drops (Run::combatDrops): bots the run named for looking held by units the party cannot
+    // finish. The host carries them out at once, bots only (the re-check drops stale names).
+    ApplyCombatDrops(run, facts);
     // G8 (item 5): the regroup's gather ceiling ended in a pause. A revived member that is still walking back (or drinking first) is waited for a bounded time more
     // by the policy's own resume (a fresh regroup, its gather ceiling sized by the farthest bot), instead of a pause nobody asked for; the host has no `summon`
     // (decision D3), this is the choice that does less.

@@ -3298,7 +3298,8 @@ struct Run
     // never dropped for looking wedged on the re-read.
     std::unordered_set<std::string> combatDropWedged;
     // CannotDieTick: per engaged unit (guid) at 1 hp (or 1 % or less) its entry, the hit points it stands at, and how
-    // long a party member has had it as its victim since without a change. Cleared out of combat and by ResetStep.
+    // long a party member has had it as its victim since without a change. Cleared out of combat, and by ResetStep
+    // only when the step's leg changes: a held unit that still fights the party keeps its watch across a step.
     struct HpWatch
     {
         std::uint32_t entry = 0;
@@ -3306,6 +3307,8 @@ struct Run
         std::uint32_t ms = 0;
     };
     std::unordered_map<std::uint64_t, HpWatch> hpWatch;
+    // The plan leg hpWatch was filled on (0xFF: none): ResetStep clears the watch when the current leg differs.
+    std::uint8_t hpWatchLeg = 0xFF;
     // FightProgressTick: per unit engaged in this fight (guid) the low mark of its hp (tenths of a percent of its
     // most): the hp it last set a new low at, kFightProgressPermille or more under the mark before, and when, by the
     // watch's own clock (fight ticks watched); the dead count of the last tick and when it last rose. Cleared out of
@@ -4003,7 +4006,11 @@ inline void ResetStep(Run& r)
     r.standApproachReached = false;
     r.ccOrderMs = 0;
     r.standPullStatic.clear();
-    r.hpWatch.clear();
+    // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
+    // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
+    // engaged with any more, and the watch dies with the leg and the run.
+    if (const PlanStep* const watchStep = Current(r); !watchStep || watchStep->leg != r.hpWatchLeg)
+        r.hpWatch.clear();
     ClearFightProgress(r);
     r.patrolWaitMs = 0;
     ResetStragglerPull(r);
@@ -5970,6 +5977,8 @@ inline void EndRunEarly(Run& r, const std::string& note)
     for (std::size_t idx : r.deferredPulls)
         NoteGivenUp(r, idx);
     r.deferredPulls.clear();
+    r.hpWatch.clear(); // the held-unit watch dies with the run
+    r.hpWatchLeg = 0xFF;
     r.state = State::Done;
     std::string const left = DeferredReport(r);
     std::string const skipped = SkippedLegsReport(r);
@@ -22178,6 +22187,35 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
     return note;
 }
 
+// The run's combat drops this tick, as the glue carries them out (CombatDropTick names them): every name is
+// re-checked against the members' own read before a bot's combat is stopped. A bot named wedged on another floor
+// must still hold that shape (WedgedDropRecheck); any other must still be held by units the group cannot attack or
+// that cannot die now (HeldByUnattackable), or by far units only (HeldByFarUnitsOnly). A name whose member is gone
+// from the read, or is no longer held, is left out.
+inline std::vector<std::string> DropCombatNames(const Run& r, const Facts& f)
+{
+    std::vector<std::string> names;
+    for (const std::string& name : r.combatDrops)
+    {
+        const MemberFact* member = nullptr;
+        for (const MemberFact& m : f.members)
+            if (m.name == name)
+            {
+                member = &m;
+                break;
+            }
+        if (!member)
+            continue;
+        bool const held = r.combatDropWedged.count(name) != 0
+            ? WedgedDropRecheck(member->yd, member->dz, member->attackers, MemberParticipates(*member), member->losLead,
+                  member->pathToLead, member->pathLenYd)
+            : HeldByUnattackable(*member) || HeldByFarUnitsOnly(*member);
+        if (held)
+            names.push_back(name);
+    }
+    return names;
+}
+
 // A creature guid as the traces print it (0xF130001ED90075B6).
 inline std::string GuidHex(std::uint64_t guid)
 {
@@ -22208,6 +22246,7 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     if (!f.anyInCombat || !f.engagedRead)
     {
         r.hpWatch.clear();
+        r.hpWatchLeg = 0xFF;
         return std::string();
     }
     bool const pauseWanted = CannotDiePauseWanted(r, f);
@@ -22235,6 +22274,7 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
         next[u.guid] = w;
     }
     r.hpWatch = std::move(next);
+    r.hpWatchLeg = Current(r) ? Current(r)->leg : static_cast<std::uint8_t>(0xFF);
     return note;
 }
 
