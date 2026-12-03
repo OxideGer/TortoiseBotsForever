@@ -12,6 +12,7 @@
 #include "host/run/TbRunRecoverPure.h"
 #include "host/run/TbRunStopPure.h"
 #include "host/run/TbRunHooks.h"
+#include "ai/playerbot/policy/dungeon/TankStillPolicy.h"
 #include "runtime/DungeonRunPolicy.h"
 #include "runtime/PlayerLedPolicy.h"
 
@@ -29,7 +30,7 @@ namespace run
 {
 constexpr size_t kEventRing = 1024;   // a 63-minute run overflowed 200 events; `events since=` names the oldest seq kept
 
-// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map, and since
+// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt, and since
 // slice 9 (package C9) open | object | loot | item | clear (a task or a wait step of the plan ended: `unit` = the object's or boss's entry, `why` = what it saw).
 // `step`, `leg` and `unit` are -1 when the event has none (the record then omits the key: an unknown number is never written as a number).
 struct RunEvent
@@ -119,6 +120,7 @@ struct RunRec
     std::set<std::string> seenDead;
     gather::Extension gatherExt;                 // G8: the regroup gather's bounded extensions at the current step (TbRunGatherPure.h)
     recover::State recover;                     // proof-1 B: the self-recover after "regroups did not hold" pauses, per step and per run (TbRunRecoverPure.h)
+    ai::stall::TankStillWatch tankStill;        // [tank_still]: where the tank stopped and when it last said why (TankStillPolicy.h)
     // G8 (review): the bots the run's own `cc` orders marked, name -> mark. Run::ccHolds does not survive a step advance, a resume or a regroup
     // (DungeonRun::ResetStep clears it) and the bots' `rti cc` / `run cc family` do: this is what ClearRunCc resets at the run's end, moving an entry it
     // could not settle to the pending retry (DropPendingCc/RetryPendingCc).

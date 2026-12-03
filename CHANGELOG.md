@@ -2,9 +2,18 @@
 
 All notable changes to TortoiseBotsForever are documented here.
 
+## Unreleased
+
+- Run leader: a walking-back member that meets a fight of its own gets the tank sent at the enemy instead of pausing the run; a pause waits until the fight ceiling has passed with the enemy losing no health, and names the enemy and whether the member is losing ([#784](https://github.com/TortoiseBots/TortoiseBotsForever/issues/784))
+- Run leader: a boss still away after one full patrol round, or not found anywhere after it (no spawn row, a script summons him), is skipped, not paused, and is named as waived in the end note and the status line; a row can opt out with flag 262144, and a boss whose death opens a door the route needs carries it (the loader sets it when the door stands in his own leg, and keeps a required-boss list for a gate outside it). Boss waits use the boss's own patrol round when it can be read, its waypoint delays and a script's pause at a waypoint included ([#781](https://github.com/TortoiseBots/TortoiseBotsForever/issues/781))
+- Run leader: automatic crowd control before a pull, from the party's own spells (Polymorph, Shackle Undead, Banish, Hibernate, Seduction, Repentance, and with the risky key Fear and Scare Beast) [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
+- Run leader: the fear families read their room to run on ForeverCore, so `AiPlayerbot.DungeonRunAutoCcRisky` can pick Fear and Scare Beast instead of never ordering them [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
+
 ## v0.2.0-beta (2026-12-02)
 
 - Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)
+- Run leader: a door row per team, and a gossip/`open` step that checks its door (already open ends it; an opener gone with the door shut names the door) [#780](https://github.com/TortoiseBots/TortoiseBotsForever/issues/780)
+- Dungeon runs can give up a walk they cannot move on: with `AiPlayerbot.DungeonRunStallGuards = 1` a walk the lead bot has not moved on pauses with `stall:no-motion` only after the run's own direct move, dry stand-in search, three tries and rescues have failed, and a partial route driven nine times without getting closer pauses with `stall:partial`; `.tb run resume` sends the walk again, so it is not marked done. The run's tank also says, once every 30 seconds it stands out of combat in the instance, what it is waiting for. Off by default; the stall rules are ported from Karrz's bots with credit.
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
 - Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)
 - Test kit: .tb removeitem by instance, and unequip/equip no longer wakes the item-push poll [#739](https://github.com/TortoiseBots/TortoiseBotsForever/pull/739)
@@ -23,6 +32,7 @@ All notable changes to TortoiseBotsForever are documented here.
 - ci(windows): fix OpenSSL 3.x download in build workflow [#763](https://github.com/TortoiseBots/TortoiseBotsForever/pull/763)
 - ci(windows): use preinstalled OpenSSL 3.x on windows-latest [#764](https://github.com/TortoiseBots/TortoiseBotsForever/pull/764)
 - Hire: a new hire appears beside its hirer [#766](https://github.com/TortoiseBots/TortoiseBotsForever/pull/766)
+- Run leader: party interrupt order for the must-interrupt trash casts a plan lists; the first member of the fight's rank order that can cast its kick right now takes each listed cast, and a claim that runs out without a kick passes the cast on (off by default) (#783)
 
 ---
 
