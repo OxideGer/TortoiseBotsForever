@@ -4,6 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## v0.2.0-beta (2026-12-02)
 
+- Run leader: a move point the approach hops cannot get nearer to is skipped by a teleport at the hop cap, not paused for [#804](https://github.com/TortoiseBots/TortoiseBotsForever/issues/804)
 - Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
 - Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)

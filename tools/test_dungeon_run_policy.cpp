@@ -1942,6 +1942,60 @@ static void TestFarPackHopIsNotUndoneByTheGatherBack()
     CHECK(m.anchorX == -169.1f && m.anchorZ == -40.9f);
 }
 
+// A move step whose point the hops got no nearer to (the lead bot dragged back each hop) is not a pause at the cap:
+// the lead bot is teleported to the point itself (RescueDue: once a step, its tries bounded) when the point is dry.
+// A wet point, or a step already teleported to once, pauses as before.
+static void TestApproachHopCapSkipsMoveStepByTeleport()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);   // a hop is ordered
+            f.leadX = 40; // walked to its end ...
+            Tick(r, f);
+            f.leadX = 0;  // ... and dragged back: no nearer to the point
+        }
+    };
+    // A dry point: at the cap the lead bot is due a teleport to the point, and the step does not pause.
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandIdx == 0);
+    CHECK(r.state == State::Running);
+    // The rescue's own note takes the tick's note over (the point is read for hostiles before the teleport).
+    CHECK(r.note.find("the lead bot is stranded") == 0);
+    // A wet point: the same loop pauses as before, with no teleport.
+    Run w = Start(&plan);
+    w.restDue = false;
+    Facts g = Party(0);
+    g.seen = false;
+    g.approachKnown = true;
+    g.pointLiquid = [](float, float, float) { return true; };
+    dragBack(w, g);
+    CHECK(!w.strandDue);
+    CHECK(w.state == State::Paused);
+    CHECK(w.note.find("8 approach hops did not bring the party within 60.0 yd of the next point") == 0);
+    // A step already teleported to once does not get a second teleport: it pauses.
+    Run t = Start(&plan);
+    t.restDue = false;
+    t.strandStep = t.step;
+    Facts h = Party(0);
+    h.seen = false;
+    h.approachKnown = true;
+    h.pointLiquid = [](float, float, float) { return false; };
+    dragBack(t, h);
+    CHECK(!t.strandDue);
+    CHECK(t.state == State::Paused);
+}
+
 // A hop loop that really gets nowhere still pauses after kMaxApproachHops, with
 // how near it got; a long way walked in hops that do get nearer is not capped.
 static void TestApproachHopCapCountsHopsWithoutProgress()
@@ -2081,12 +2135,14 @@ static void TestApproachCapTriesAStandNearThePackBeforeThePause()
     for (int i = 0; i < 60 && q.state == State::Running && first.empty(); ++i)
         first = StandTick(q, m, true, 978, 0, 0);
     CHECK(first == "move 978.0 0.0 0.0" && q.approachStand == 4);
-    // Another step kind (an NPC, the next point) keeps the old pause: no stand asked.
+    // A move point in liquid keeps the old pause at the cap: no stand asked, no teleport (a dry one is skipped by
+    // a teleport: TestApproachHopCapSkipsMoveStepByTeleport).
     DungeonPlan moves;
     moves.steps = {Step(PlanStepKind::Move, 1000)};
     Run n = Start(&moves);
     n.restDue = false;
     Facts o = far();
+    o.pointLiquid = [](float, float, float) { return true; };
     capped(n, o);
     CHECK(!n.approachStandWanted && n.state == State::Paused &&
         n.note.find("approach hops did not bring the party") != std::string::npos);
@@ -39133,6 +39189,7 @@ int main()
     TestUnseenPackIsApproachedNotCleared();
     TestFarPackHopIsNotUndoneByTheGatherBack();
     TestApproachHopCapCountsHopsWithoutProgress();
+    TestApproachHopCapSkipsMoveStepByTeleport();
     TestApproachCapTriesAStandNearThePackBeforeThePause();
     TestApproachStandIsASafeRingSpot();
     TestBossRowApproachStandRingNotEmpty();

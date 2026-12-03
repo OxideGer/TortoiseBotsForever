@@ -12392,11 +12392,22 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
     return true;
 }
 
+// A move step's point the approach hops got no nearer to (ApproachHop's cap: a loop that gets nowhere) is skipped with
+// a teleport to that point (RescueDue; its arrival check and tries follow it) when the point is dry and a rescue is
+// allowed here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back.
+inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
+{
+    return !r.walkBack && (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect) &&
+        RescueAllowed(r, f) && !PointInLiquid(&f, s.x, s.y, s.z);
+}
+
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
 // (the glue's approach point). A hop is fixed when its walk starts; once there
-// the next tick asks for the next one. Bounded by kMaxApproachHops.
+// the next tick asks for the next one. Bounded by kMaxApproachHops. skipByTele
+// (the move step's own call): at the cap a dry point is teleported to instead of
+// paused for (MoveSkipTeleWanted).
 inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order,
-    const std::string& what)
+    const std::string& what, bool skipByTele = false)
 {
     r.note = "approaching the " + what;
     if (r.phase == Phase::Walk)
@@ -12457,6 +12468,15 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
             r.approachStandWanted = true;
             r.approachStandWhy = why;
             r.note = why + ": looking for a stand within " + Num(kApproachStandYd) + " yd of it";
+            return;
+        }
+        if (skipByTele && MoveSkipTeleWanted(r, f, s))
+        {
+            // The hops got nowhere toward a dry move point: the lead bot is teleported to it and the step goes
+            // on from there. A cap after that teleport went through pauses (RescueAllowed: once a step), and so
+            // does one after kStrandTries failed teleports.
+            RescueDue(r, f, r.step);
+            r.note = why + ": skipped by a teleport to its point";
             return;
         }
         if (r.approachStandStep == r.step)
@@ -16378,7 +16398,7 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     // long plan hop): walk back on the navmesh in hops first.
     if (!r.detour && !f.seen)
     {
-        ApproachHop(r, f, s, dt, order, "next point");
+        ApproachHop(r, f, s, dt, order, "next point", true);
         return;
     }
     // A direct step launched from an exact waypoint goes out only while the
