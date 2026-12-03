@@ -20832,11 +20832,13 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 }
                 else
                 {
+                    std::string const why = m->engagedRead ? "no enemy of it could be attacked" :
+                        "its fight could not be read";
                     std::string const last = it->second.enemyGuid ?
                         " (its last enemy seen: entry " + std::to_string(it->second.enemyEntry) + ", guid " +
                             std::to_string(it->second.enemyGuid) + ")" : std::string();
                     Pause(r, "route return: " + who + inFight + " after " +
-                        std::to_string(f.routeReturnFightCeilingMs / 1000) + " s and no enemy of it could be read" + last +
+                        std::to_string(f.routeReturnFightCeilingMs / 1000) + " s and " + why + last +
                         "; " + who + (losing ? " is losing it (" : " is not losing it (") + std::to_string(m->healthPct) +
                         " %" + (losing ? ", from " + std::to_string(it->second.memberHpStart) + " %" : "") +
                         "): it stops where it stands");

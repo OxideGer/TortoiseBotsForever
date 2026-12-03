@@ -20399,7 +20399,7 @@ static void TestRouteReturnFightCeilingWithoutAnEnemy()
     // Past the ceiling the run pauses and says no enemy could be read.
     CHECK(Tick(r, f, 20000) == "stay Healer");
     CHECK(r.state == State::Paused);
-    CHECK(r.note.find("no enemy of it could be read") != std::string::npos);
+    CHECK(r.note.find("no enemy of it could be attacked") != std::string::npos);
     CHECK(r.note.find("entry 4001") == std::string::npos); // no enemy was ever read
 }
 
