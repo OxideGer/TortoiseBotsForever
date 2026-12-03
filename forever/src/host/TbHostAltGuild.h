@@ -226,9 +226,10 @@ inline bool ParsePetitionOffer(WorldPacket const& packet, ObjectGuid& item, Obje
 // World thread (the offering player's), under the slot lock: record the session behind one charter offer. The proof
 // pairs only with its own charter's list; a request that cannot authorize a signature never replaces one that can.
 // A bot holds at most kMaxPendingCharterOffers offers, so a burst from unrelated players cannot grow the capture
-// without limit: at the cap only an offer that can sign makes room, and only by dropping one that cannot, so an
-// unrelated offer never keeps the owner's own offer out. An offer whose proof expired or was dropped goes with it:
-// without its proof it could only refuse, so it must not hold up a later tick either.
+// without limit: at the cap only an offer that can sign makes room, and it drops one that cannot, else the oldest
+// request that never got a signature list, so neither an unrelated offer nor a run of requests the core refused
+// keeps the owner's own offer out. An offer whose proof expired or was dropped goes with it: without its proof it
+// could only refuse, so it must not hold up a later tick either.
 inline void RecordProof(CharterOffers& pending, ObjectGuid item, ObjectGuid sender, bool authorized,
     std::uint32_t nowMs)
 {
@@ -262,6 +263,15 @@ inline void RecordProof(CharterOffers& pending, ObjectGuid item, ObjectGuid send
                 break;
             }
         }
+        // Every stored proof can sign: a request whose signature list never came (the core refused it) is the next
+        // to give way, since dropping it costs only that answer while refusing this offer can lose the one that signs.
+        if (victim == pending.proofs.end())
+            for (auto it = pending.proofs.begin(); it != pending.proofs.end(); ++it)
+                if (pending.offers.find(it->first) == pending.offers.end())
+                {
+                    victim = it;
+                    break;
+                }
         if (victim == pending.proofs.end())
             return;
         pending.offers.erase(victim->first);

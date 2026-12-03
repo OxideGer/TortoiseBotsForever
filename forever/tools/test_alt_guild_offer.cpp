@@ -280,6 +280,65 @@ int main()
         ResetBot(bot);
     }
 
+    // A bot every sender may authorize (a pool bot) can fill the capture with requests the core refused: their
+    // proofs arrive at the offer, but no signature list follows, so the tick never drains them. At the cap those
+    // requests give way to a newer offer, which still pairs with its own list.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ObjectGuid const newcomer = PlayerGuid(0x30);
+        ObjectGuid const newcomerCharter = ItemGuid(0x700);
+        ResetBot(bot);
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            for (std::size_t i = 0; i < kMaxPendingCharterOffers; ++i)
+                RecordProof(pending, ItemGuid(0x600 + i), PlayerGuid(0x10 + i), true, 1000);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+
+            RecordProof(pending, newcomerCharter, newcomer, true, 1001);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+            assert(pending.proofs.count(newcomerCharter.GetRawValue(0)) == 1);
+        }
+
+        WorldPacket newcomerList(PetitionList(newcomerCharter, newcomer));
+        NotePetitionOffer(bot, newcomerList);
+        detail::PetitionOffer offer;
+        detail::OfferProof proof;
+        assert(TakePetitionOffer(bot, offer, proof));
+        assert(offer.item == newcomerCharter);
+        assert(proof.valid && proof.sender == newcomer);
+        ResetBot(bot);
+    }
+
+    // The cap still bounds real work: offers already waiting for the tick keep their proofs, and one more waits for
+    // the next tick instead of pushing a waiting offer out.
+    {
+        using namespace tbhost::altguild;
+        ObjectGuid const bot = PlayerGuid(0x0B);
+        ResetBot(bot);
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            for (std::size_t i = 0; i < kMaxPendingCharterOffers; ++i)
+                RecordProof(pending, ItemGuid(0x800 + i), PlayerGuid(0x40 + i), true, 1000);
+        }
+        for (std::size_t i = 0; i < kMaxPendingCharterOffers; ++i)
+        {
+            WorldPacket list(PetitionList(ItemGuid(0x800 + i), PlayerGuid(0x40 + i)));
+            NotePetitionOffer(bot, list);
+        }
+        {
+            std::lock_guard<std::mutex> lock(detail::Slots().lock);
+            detail::CharterOffers& pending = detail::Slots().charters[bot.GetCounter()];
+            assert(pending.offers.size() == kMaxPendingCharterOffers);
+            RecordProof(pending, ItemGuid(0x900), PlayerGuid(0x50), true, 1001);
+            assert(pending.proofs.size() == kMaxPendingCharterOffers);
+            assert(pending.proofs.count(ItemGuid(0x900).GetRawValue(0)) == 0);
+        }
+        ResetBot(bot);
+    }
+
     // An offer whose proof expired is no longer pending: it could only refuse, so it must not take the tick's one
     // charter answer or leave a fresh offer waiting behind it.
     {
