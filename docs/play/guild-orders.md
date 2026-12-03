@@ -144,7 +144,7 @@ Press **Meet** in the addon once your enchant order is ready and you stand in th
 - Otherwise it answers "On my way.", teleports back to the capital inn if needed and walks to you.
 - A meeting that ended without the enchant blocks the next Meet for a few minutes.
 
-When the trade opens, put your item in the **Will not be traded** slot and accept. The bot enchants it and hands it back in the same trade. If materials are still missing it takes them first in a materials trade (anything else, or gold, is refused); hand over only the spell's reagents. If the item already carries an enchant the bot asks you to bring a clean one. The order ends `done` once the enchant is verified on your item.
+When the trade opens, put your item in the **Will not be traded** slot and accept. The bot enchants it and hands it back in the same trade. If materials are still missing it takes them first in a materials trade (anything else, or gold, is refused); hand over only the spell's reagents. If the item already carries an enchant the bot asks you to bring a clean one. The order ends `done` once the enchant is verified on your item. Reagents you hand over that the cast does not use come back to you by mail, also when the order is cancelled or times out.
 
 The Meet request is not stored: press Meet again after a server restart or a relog.
 
