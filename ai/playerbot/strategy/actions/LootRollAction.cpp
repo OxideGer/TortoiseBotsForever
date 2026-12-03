@@ -1374,8 +1374,8 @@ namespace
     }
 
     // The second tier's candidate: the ordinary relief facts plus whether the bot can use the piece of gear and
-    // whether it already wears every copy it could.
-    WonLootReliefCandidate BuildRunGearCandidate(PlayerbotAI* ai, Player* bot, Item* item)
+    // whether it already wears every copy it could. The caller reads the bot's account once (onTestOrPoolAccount).
+    WonLootReliefCandidate BuildRunGearCandidate(PlayerbotAI* ai, Player* bot, Item* item, bool onTestOrPoolAccount)
     {
         WonLootReliefCandidate c = BuildReliefCandidate(ai, bot, item, true);
         ItemTemplate const* proto = item->GetTemplate();
@@ -1384,9 +1384,13 @@ namespace
         // A bind-on-pickup or quest-bound item is soulbound for this purpose even if the flag has not been set yet.
         c.isSoulbound = c.isSoulbound || proto->GetBonding() == BIND_ON_ACQUIRE || proto->GetBonding() == BIND_QUEST;
         c.isEquipped = item->IsEquipped();
-        c.onTestOrPoolAccount = BotOnTestOrPoolAccount(bot);
+        c.onTestOrPoolAccount = onTestOrPoolAccount;
         c.requiresHigherLevel = tbhost::GetItemRequiredLevel(proto) > bot->GetLevel();
-        c.cannotUse = !c.requiresHigherLevel && bot->CanUseItem(proto) != EQUIP_ERR_OK;
+        // The template overload is asked without its level check (the level is the tier above), and it does not check
+        // armour or weapon proficiency: the item's skill decides that (0 = none needed).
+        uint32 const itemSkill = item->GetSkill();
+        c.cannotUse = bot->CanUseItem(proto, true) != EQUIP_ERR_OK ||
+            LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u);
         uint32 worn = 0;
         for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
             if (Item* equipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
@@ -1401,6 +1405,8 @@ namespace
     {
         std::vector<WonLootReliefCandidate> candidates;
         TradeData* trade = bot->GetTradeData();
+        // The account is read once for the whole walk: the lookup is a synchronous login-database read, never one per item.
+        bool const onTestOrPoolAccount = BotOnTestOrPoolAccount(bot);
         auto visit = [&](Item* item)
         {
             ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
@@ -1408,7 +1414,7 @@ namespace
                 return;
             if (!ItemInPlainBag(bot, item) || (trade && trade->HasItem(item->GetGUID())))
                 return;
-            WonLootReliefCandidate const candidate = BuildRunGearCandidate(ai, bot, item);
+            WonLootReliefCandidate const candidate = BuildRunGearCandidate(ai, bot, item, onTestOrPoolAccount);
             if (IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size()))
                 candidates.push_back(candidate);
         };
@@ -1425,7 +1431,8 @@ namespace
         return candidates;
     }
 
-    bool RunBagItemEligible(PlayerbotAI* ai, Player* bot, Item* item, std::vector<uint32> const& protectedItems, bool gear)
+    bool RunBagItemEligible(PlayerbotAI* ai, Player* bot, Item* item, std::vector<uint32> const& protectedItems, bool gear,
+        bool onTestOrPoolAccount)
     {
         if (!item || !item->GetTemplate() || !ItemInPlainBag(bot, item))
             return false;
@@ -1434,7 +1441,7 @@ namespace
             return false;
         if (gear)
         {
-            WonLootReliefCandidate const candidate = BuildRunGearCandidate(ai, bot, item);
+            WonLootReliefCandidate const candidate = BuildRunGearCandidate(ai, bot, item, onTestOrPoolAccount);
             return IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
         }
         WonLootReliefCandidate const candidate = BuildReliefCandidate(ai, bot, item, true);
@@ -1507,13 +1514,17 @@ uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPi
 
     AiObjectContext* context = ai->GetAiObjectContext();
     uint32 destroyed = 0;
+    // The account is read once for the pass, and only when a spare-gear pick needs it.
+    bool const anyGearPick = std::any_of(picks.begin(), picks.end(), [](RunBagPick const& pick) { return pick.gearReason != 0; });
+    bool const onTestOrPoolAccount = anyGearPick && BotOnTestOrPoolAccount(bot);
     for (RunBagPick const& pick : picks)
     {
         // One pick is one general-purpose slot, so the stacks destroy-count the floor's shortfall.
         if (destroyed >= slotsToFree)
             break;
         Item* item = bot->GetItemByGuid(pick.guid);
-        if (!item || item->GetEntry() != pick.itemId || !RunBagItemEligible(ai, bot, item, protectedItems, pick.gearReason != 0))
+        if (!item || item->GetEntry() != pick.itemId ||
+            !RunBagItemEligible(ai, bot, item, protectedItems, pick.gearReason != 0, onTestOrPoolAccount))
             continue;
         if (destroyedOut)
         {

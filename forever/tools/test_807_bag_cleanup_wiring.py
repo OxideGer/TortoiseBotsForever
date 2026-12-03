@@ -59,10 +59,15 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         sel = LOOT_ROLL[LOOT_ROLL.index("ai::SelectRunBagRoom("):LOOT_ROLL.index("ai::DestroyRunBagPicks(")]
         self.assertLess(sel.index("SelectWonLootReliefIndex"), sel.index("SelectRunGearReliefIndex"))
         self.assertIn("if (picks.size() < slotsNeeded)", sel)
-        self.assertIn("c.onTestOrPoolAccount = BotOnTestOrPoolAccount(bot);", LOOT_ROLL)
+        self.assertIn("c.onTestOrPoolAccount = onTestOrPoolAccount;", LOOT_ROLL)
+        # the account name is read once per walk and once per destroy pass, never per item
+        self.assertEqual(LOOT_ROLL.count("BotOnTestOrPoolAccount(bot)"), 2)
         self.assertIn("CreateAccountAllowed(accountName, sConfigMgr->GetStringDefault(\"TortoiseBots.Create.TestAccounts\"", LOOT_ROLL)
         self.assertIn("c.isEquipped = item->IsEquipped();", LOOT_ROLL)
-        self.assertIn("bot->CanUseItem(proto) != EQUIP_ERR_OK", LOOT_ROLL)
+        # the level is its own tier: the core is asked without its level check; proficiency comes from the item's skill
+        self.assertIn("bot->CanUseItem(proto, true) != EQUIP_ERR_OK", LOOT_ROLL)
+        self.assertIn("LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u)", LOOT_ROLL)
+        self.assertIn("bool LacksItemProficiency(", LOOT_ROLL_POLICY)
         self.assertIn("IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size())", LOOT_ROLL)
         self.assertIn("pick.gearReason != 0", LOOT_ROLL)   # a gear pick is re-checked as gear before it is destroyed
         self.assertIn("bool IsRunGearReliefEligible(", LOOT_ROLL_POLICY)

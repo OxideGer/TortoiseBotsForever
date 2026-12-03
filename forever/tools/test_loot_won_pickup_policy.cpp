@@ -7,7 +7,9 @@
 // - only grey/white junk whose usage is vendor-like may be thrown out for a won item, and never an item that
 //   does not even fit the bag slot holding it, a quest item, a tool, ammo, a reagent in use, a key, a bag or
 //   the guild's order stock;
-// - grey beats white, the cheapest stack goes first, and an autonomous alt may throw out nothing at all.
+// - grey beats white, the cheapest stack goes first, and an autonomous alt may throw out nothing at all;
+// - spare gear (the run start's second tier): a piece the bot cannot use (class, skill, or a proficiency it lacks)
+//   goes before a level-gated one, then duplicates of worn gear, cheapest first inside each tier.
 #include "ai/playerbot/policy/loot/LootRollPolicy.h"
 
 #include <cstdint>
@@ -224,27 +226,53 @@ namespace
     }
 }
 
-static void run_gear_relief_order_is_unusable_then_duplicates_cheapest_first()
+static void run_gear_relief_order_is_unusable_then_level_then_duplicates_cheapest_first()
 {
     using R = ai::RunGearReliefReason;
     std::vector<ai::WonLootReliefCandidate> list = {
-        Gear(1, 2, 5, R::DuplicateOfWorn),   // cheapest of all, but a duplicate: second tier
+        Gear(1, 2, 5, R::DuplicateOfWorn),   // cheapest of all, but a duplicate: third tier
         Gear(2, 3, 900, R::Unusable),
-        Gear(3, 2, 300, R::TooHighLevel),
-        Gear(4, 2, 300, R::Unusable),        // ties with 3 on value: the earlier slot stays
+        Gear(3, 2, 300, R::TooHighLevel),    // level-gated: second tier
+        Gear(4, 2, 300, R::Unusable),        // ties with 3 on value, but the unusable tier goes first
     };
-    CHECK(PickGear(list) == 2);              // tier 1, cheapest value
-    list.erase(list.begin() + 2);
-    CHECK(PickGear(list) == 2);              // 4 (300) before 2 (900)
-    list.erase(list.begin() + 2);
-    CHECK(PickGear(list) == 1);              // the other tier-1 item before the duplicate
+    CHECK(PickGear(list) == 3);              // tier 1, cheapest value
+    list.erase(list.begin() + 3);
+    CHECK(PickGear(list) == 1);              // 2 (900) is still unusable: before the level-gated 3 (300)
+    list.erase(list.begin() + 1);
+    CHECK(PickGear(list) == 1);              // the level-gated piece before the duplicate
     list.erase(list.begin() + 1);
     CHECK(PickGear(list) == 0);              // only the duplicate left: it goes
     CHECK(PickGear({}) == -1);
 
+    // a level-gated piece costing 1 copper still goes after an unusable one costing 900
+    std::vector<ai::WonLootReliefCandidate> levelFirst = { Gear(5, 2, 1, R::TooHighLevel), Gear(6, 2, 900, R::Unusable) };
+    CHECK(PickGear(levelFirst) == 1);
+
     // equal tier and value: the lower quality goes first
     std::vector<ai::WonLootReliefCandidate> tie = { Gear(1, 3, 100, R::Unusable), Gear(2, 2, 100, R::Unusable) };
     CHECK(PickGear(tie) == 1);
+}
+
+static void proficiency_is_lacking_only_when_the_item_needs_a_skill_the_bot_lacks()
+{
+    using R = ai::RunGearReliefReason;
+    // ForeverCore SkillType values: SKILL_MAIL 413, SKILL_PLATE_MAIL 293.
+    constexpr std::uint32_t kSkillMail = 413;
+    constexpr std::uint32_t kSkillPlateMail = 293;
+    CHECK(ai::LacksItemProficiency(kSkillMail, 0));          // a mail chest on a mage: unusable
+    CHECK(!ai::LacksItemProficiency(kSkillPlateMail, 300));  // plate on a warrior with the plate skill: usable
+    CHECK(!ai::LacksItemProficiency(0, 0));                  // no skill needed: never lacking
+
+    // a level-gated mail chest on that mage is unusable as well, and is reported as such, not as a level problem
+    ai::WonLootReliefCandidate levelGatedMail = Gear(60, 2, 10, R::None);
+    levelGatedMail.requiresHigherLevel = true;
+    levelGatedMail.cannotUse = ai::LacksItemProficiency(kSkillMail, 0);
+    CHECK(ai::RunGearReliefReasonFor(levelGatedMail) == R::Unusable);
+    CHECK(GearOk(levelGatedMail));
+
+    ai::WonLootReliefCandidate levelOnly = Gear(61, 2, 10, R::None);
+    levelOnly.requiresHigherLevel = true;
+    CHECK(ai::RunGearReliefReasonFor(levelOnly) == R::TooHighLevel);
 }
 
 static void run_gear_relief_protections()
@@ -384,7 +412,8 @@ int main()
     grey_goes_first_then_the_cheapest();
     read_only_capacity_respects_eligibility_and_autonomous_alts();
     run_relief_never_covers_a_needed_item();
-    run_gear_relief_order_is_unusable_then_duplicates_cheapest_first();
+    run_gear_relief_order_is_unusable_then_level_then_duplicates_cheapest_first();
+    proficiency_is_lacking_only_when_the_item_needs_a_skill_the_bot_lacks();
     run_gear_relief_protections();
     pickup_checks_guard_inventory_and_two_pending_wins();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

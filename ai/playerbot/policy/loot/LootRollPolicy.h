@@ -198,7 +198,7 @@ namespace ai
         // Facts for the run start's second tier (spare green/blue gear), filled by the call site.
         bool isEquipped = false;         // worn right now (never a bag slot, so a belt-and-braces guard)
         bool requiresHigherLevel = false;// RequiredLevel above the bot's level
-        bool cannotUse = false;          // the core refuses the bot the item (wrong armour type, weapon class, class or race)
+        bool cannotUse = false;          // the bot can never use it: a refusal other than the level (class, race, skill, spell), or no armour/weapon proficiency
         bool duplicateOfWorn = false;    // the bot wears every copy it can wear of this item id already
         bool onTestOrPoolAccount = false;// the bot's OWN account is a pool (TBPOOL) or TortoiseBots.Create.TestAccounts account; a real player's alt is not
     };
@@ -296,16 +296,25 @@ namespace ai
 
     // ---- the run start's second tier: spare green/blue gear ----
     // Used only when greys and white trash cannot reach the free-slot floor. Cheapest vendor value
-    // first within each tier; tier 1 (cannot use / level too high) goes before tier 2 (a duplicate
-    // of an item the bot already wears).
+    // first within each tier; tier 1 (the bot can never use it, whatever its level) goes before tier 2
+    // (required level above the bot), which goes before tier 3 (a duplicate of an item the bot wears).
     enum class RunGearReliefReason : std::uint8_t { None = 0, TooHighLevel, Unusable, DuplicateOfWorn };
+
+    // The armour and weapon proficiency that CanUseItem(ItemTemplate) does not check (only the Item overload
+    // does): an item that needs a skill (ItemTemplate::GetSkill, 0 when none) is lacking for a bot whose value in
+    // that skill is 0, e.g. a mail chest on a mage.
+    inline bool LacksItemProficiency(std::uint32_t itemSkill, std::uint32_t botSkillValue)
+    {
+        return itemSkill != 0 && botSkillValue == 0;
+    }
 
     inline RunGearReliefReason RunGearReliefReasonFor(WonLootReliefCandidate const& c)
     {
-        if (c.requiresHigherLevel)
-            return RunGearReliefReason::TooHighLevel;
+        // cannotUse first: a piece the bot can never use stays unusable when it is also level-gated.
         if (c.cannotUse)
             return RunGearReliefReason::Unusable;
+        if (c.requiresHigherLevel)
+            return RunGearReliefReason::TooHighLevel;
         if (c.duplicateOfWorn)
             return RunGearReliefReason::DuplicateOfWorn;
         return RunGearReliefReason::None;
@@ -326,9 +335,9 @@ namespace ai
     {
         switch (reason)
         {
-        case RunGearReliefReason::TooHighLevel:
         case RunGearReliefReason::Unusable: return 1;
-        case RunGearReliefReason::DuplicateOfWorn: return 2;
+        case RunGearReliefReason::TooHighLevel: return 2;
+        case RunGearReliefReason::DuplicateOfWorn: return 3;
         default: return 0;
         }
     }
