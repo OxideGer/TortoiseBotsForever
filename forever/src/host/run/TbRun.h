@@ -171,6 +171,9 @@ inline bool IsPlayerLed(RunRec const& rec) { return !rec.commander.IsEmpty(); }
 // player's walk, the capture records the policy's ticks, and an empty capture folder would only be a read path that
 // answers with no rows.
 RunRec* Find(ObjectGuid leader);
+// A leader or bound member of a run whose live read let its whole fight go (DungeonRun::CombatLetGo): the setup
+// teleport and summon paths read its combat flag as quiet.
+bool CombatLetGoFor(ObjectGuid bot);
 RunRec* Create(ObjectGuid leader, std::string const& leaderName, ai::DungeonPlan const* plan, uint32 nowMs, size_t fromStep = 0,
     bool captureTicks = true);
 bool Remove(ObjectGuid leader);

@@ -3267,7 +3267,8 @@ struct Run
     bool playerHoldPaused = false;
     std::uint32_t playerHoldBackMs = 0;
     // The last tick's combat was with units the group cannot attack only (UnattackableOnlyFight): the note
-    // about it is made on the first tick of each such stretch.
+    // about it is made on the first tick of each such stretch, and the run's own gates read it as no fight
+    // (CombatLetGo).
     bool unattackableFight = false;
     // UnattackableGraceTick: the engaged units (guids, sorted) of the current only-unattackable stretch, and
     // how long that same set has stood so without a break.
@@ -21567,6 +21568,16 @@ inline bool UnattackableFightLetGo(const Run& r, const Facts& f)
 // that lets it go (UnattackableFightLetGo) for this long without a break before the fight counts as no fight.
 constexpr std::uint32_t kUnattackableGraceMs = 10000;
 
+// The run's live read let its whole fight go (Run::unattackableFight): the party is in combat only with units it
+// cannot attack, the same set for kUnattackableGraceMs (UnattackableGraceTick). Such a fight cannot be won, so it is
+// no fight to the run's own gates: a skip goes through it, a rest does not wait on it, a task's walk and a setup
+// teleport do not refuse it, and the queued combat drop ends the flags. A paused or ended record is no live read
+// (its flags may have changed since the last tick).
+inline bool CombatLetGo(const Run& r)
+{
+    return r.state == State::Running && r.unattackableFight;
+}
+
 // One tick of that grace (Codex adversarial review of b981daeb): any engaged unit attackable, a step that does
 // not let it go, or a changed set starts it over at once. True once the same set has stood kUnattackableGraceMs.
 inline bool UnattackableGraceTick(Run& r, const Facts& f, std::uint32_t dt)
@@ -24113,6 +24124,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     bool const bigHere = BigPackHere(r, f, *s, stepOver);
     bool const lightAhead = f.lightRest && !bigHere && LightRestAhead(r, stepOver ? r.step + 1 : r.step);
     RestLines const light = LightLines(lines);
+    // A party whose whole fight is with units the group cannot attack has no rest to gain (CombatLetGo): the bots
+    // cannot sit, so the rest would spend its cap without a point of health or mana. The rest gate stands down and a
+    // running rest ends; a later step rests once the flags drop.
+    bool const combatLetGo = CombatLetGo(r);
     if (r.phase == Phase::Rest)
     {
         if (r.restForEating)
@@ -24120,7 +24135,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
-        if (Rested(f, lines) || lightDone || r.phaseMs >= kRestCapMs ||
+        if (combatLetGo)
+        {
+            r.restForEating = false;
+            r.restLight = false;
+            r.restWalkDue = true;
+            EnterPhase(r, Phase::Begin);
+            r.note = "rest skipped: the party is in combat with units it cannot attack only";
+        }
+        else if (Rested(f, lines) || lightDone || r.phaseMs >= kRestCapMs ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
             r.restForEating = false;
@@ -24144,7 +24167,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.joinerRest)
     {
         r.joinerRest = false;
-        if (!Rested(f, lines) && !InEvent(r))
+        if (!Rested(f, lines) && !InEvent(r) && !combatLetGo)
         {
             EnterPhase(r, Phase::Rest);
             r.restForEating = false;
@@ -24163,7 +24186,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.restDue = false;
         r.stepRested = r.stepRested || s->kind == PlanStepKind::Rest;
         bool const lightRest = !forced && lightAhead;
-        if (forced || NeedsRest(f, lightRest ? light : lines))
+        if (combatLetGo)
+            r.note = "rest skipped: the party is in combat with units it cannot attack only";
+        else if (forced || NeedsRest(f, lightRest ? light : lines))
         {
             EnterPhase(r, Phase::Rest);
             r.restForEating = false;
@@ -24185,7 +24210,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         // Under the light lines only while the lead bot itself is seated or the party is under them.
         bool const mealHolds = lightAhead ? (f.leadResting && !Rested(f, lines)) || !Rested(f, light) : !Rested(f, lines);
-        if (f.eating > 0 && mealHolds && !InEvent(r))
+        if (f.eating > 0 && mealHolds && !InEvent(r) && !combatLetGo)
         {
             EnterPhase(r, Phase::Rest);
             r.restForJoiners = false;
@@ -24200,7 +24225,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A big pack in sight with the light rest lines on and the estimate off: rested to the full lines first, once a
     // step (not idle time, as the aggro estimate's rest).
     if (f.lightRest && bigHere && r.bigPackStep != r.step && (r.phase == Phase::Begin || r.phase == Phase::Gather) &&
-        NeedsRest(f, lines) && !InEvent(r))
+        NeedsRest(f, lines) && !InEvent(r) && !combatLetGo)
     {
         r.bigPackStep = r.step;
         EnterPhase(r, Phase::Rest);

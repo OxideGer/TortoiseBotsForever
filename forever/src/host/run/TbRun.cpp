@@ -478,6 +478,10 @@ std::vector<ObjectGuid> PartyGuids(RunRec const& rec)
 
 bool PartyInCombat(RunRec const& rec)
 {
+    // A fight only with units the group cannot attack is no fight (DungeonRun::CombatLetGo): the policy's tick
+    // already runs the step on a quiet view, and a skip or a stop waits only for a fight that can end.
+    if (DungeonRun::CombatLetGo(rec.run))
+        return false;
     for (ObjectGuid guid : PartyGuids(rec))
         if (Player* bot = InWorld(guid))
             if (bot->IsAlive() && InCombatWithPet(bot))
@@ -1587,6 +1591,16 @@ void TickRun(RunRec& rec, uint32 nowMs)
     if (run.state == State::Done)
         Finish(rec, nowMs, false, run.note);
 }
+}
+
+// A run member whose run let its whole fight go (DungeonRun::CombatLetGo): a setup teleport reads its combat flag as
+// quiet, because a fight with units the party cannot attack cannot be finished and the teleport is a way out.
+bool CombatLetGoFor(ObjectGuid bot)
+{
+    for (RunRec* rec : All())
+        if (DungeonRun::CombatLetGo(rec->run) && (rec->leader == bot || rec->bound.count(bot)))
+            return true;
+    return false;
 }
 
 bool Ended(RunRec const& rec)

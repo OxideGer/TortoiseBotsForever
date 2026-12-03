@@ -24069,6 +24069,43 @@ static void TestUnattackableOnlyFightIsNoFight()
     CHECK(InEvent(ev) && !UnattackableFightLetGo(ev, f) && FightOn(ev, f, kTickMs));
 }
 
+// Shadowfang Keep run 3 (2026-12-03, leg 3 step 68): the courtyard's scripted Arugal 10000, which nobody can attack,
+// held the party in combat while the run rested. The fight was let go (UnattackableOnlyFight) but the rest gate still
+// ran to its cap for health and mana the bots could not recover; a party held so has no rest to gain. A rest that
+// started before the grace ends when it elapses, and a rest due after it is not started.
+static void TestUnattackableCombatDoesNotHoldTheRest()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 9)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {Bomb()};
+    f.minHealthPct = 40; // under the light start lines: a rest is due
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    Run r = Start(&plan);
+    // The grace elapses with the unit holding the party: the step runs on a quiet view, and a rest due now is not
+    // started (the bots cannot sit until the flags drop).
+    for (std::uint32_t i = 0; i < graceTicks; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.unattackableFight && r.phase != Phase::Rest);
+    ResetStep(r);
+    CHECK(Tick(r, f) != "rest" && r.phase != Phase::Rest);
+    // A rest already running ends when the grace lets the fight go, not at kRestCapMs.
+    r.phase = Phase::Rest;
+    r.note = "resting";
+    Tick(r, f);
+    CHECK(r.phase != Phase::Rest);
+    // Out of the only-unattackable fight the gate works as before: a rest is due and starts.
+    Facts out = f;
+    out.anyInCombat = false;
+    out.leadInCombat = false;
+    out.engagedUnits.clear();
+    ResetStep(r);
+    CHECK(Tick(r, out) == "rest" && r.phase == Phase::Rest);
+}
+
 // A unit the group cannot attack is never pulled, picked up, engaged, focused or crowd-controlled by the run,
 // and no wait holds the party for it (the guard's wait on a healer's attacker included).
 static void TestUnattackableUnitIsNeverPulledOrPickedUp()
@@ -40392,6 +40429,7 @@ int main()
     TestRouteReturnIsNoRepeatedDeath();
     TestPlayerHoldPauseResumesByItself();
     TestUnattackableOnlyFightIsNoFight();
+    TestUnattackableCombatDoesNotHoldTheRest();
     TestUnattackableUnitIsNeverPulledOrPickedUp();
     TestBotHeldByUnattackableDropsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();
