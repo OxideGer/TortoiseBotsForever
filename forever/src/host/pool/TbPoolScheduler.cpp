@@ -20,6 +20,7 @@
 #include "host/pool/TbPoolDayRhythm.h"
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
+#include "host/pool/TbPoolScatter.h"
 #include "host/pool/TbPoolSpawn.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbHostGuildOrders.h"
@@ -254,6 +255,24 @@ void SeedBackstop(State& s, std::int64_t now)
         track.seedBackstopDueMs = interval ? now + interval : 0;
         if (Player* const player = BotMgr::Instance().FindBot(PlayerGuidOf(guid)))
             (void)poolspawn::BackstopSeedGear(player);
+    }
+}
+
+// The scatter sweep: a retry of a missed login scatter or the one-time correction of a misplaced bot. At most one move a
+// pass, so a start with many misplaced bots spreads the terrain loads a pick makes instead of stalling the world.
+void ScatterSweep(State& s)
+{
+    if (!Enabled() || s.stopping || !sPlayerbotAIConfig.enableRandomTeleports)
+        return;
+    for (auto& [guid, track] : s.bots)
+    {
+        if (track.state.phase != world::PoolPhase::Online || track.state.departingSinceMs)
+            continue;
+        Player* const player = BotMgr::Instance().FindBot(PlayerGuidOf(guid));
+        if (!player)
+            continue;
+        if (poolspawn::ScatterSweepBot(player))
+            return;
     }
 }
 
@@ -724,6 +743,8 @@ bool Pass(State& s)
     // Pool health: a stalled bot leaves before the plan counts it, and a fresh unseeded one gets its kit on its window.
     WatchStalls(s, now, elapsedMs);
     SeedBackstop(s, now);
+    // A missed spawn scatter and a bot stranded in a zone far below its level are corrected, one move a pass.
+    ScatterSweep(s);
 
     // A running shutdown countdown: once only the seconds the drain needs remain, the pass below becomes the stopping pass.
     MaybeStartShutdownDrain(s);
