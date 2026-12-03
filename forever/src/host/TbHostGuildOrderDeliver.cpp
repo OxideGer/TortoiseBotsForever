@@ -1,4 +1,5 @@
 #include "host/TbHostGuildOrderDeliver.h"
+#include "host/TbHostGuildOrderAccess.h"
 
 #include "host/travel/TbTravelCore.h"
 
@@ -229,26 +230,18 @@ bool SetTarget(Player* bot, Trip& trip)
 
 } // namespace
 
-// A bought tab the bot's live rank may deposit into. Reads the guild object
-// the core already holds; the deposit itself still answers through the
-// provider, so a tab that fills up mid-walk falls back to mail.
+// A bought tab the bot's live rank may deposit into (the rank's tab rights,
+// cached a minute); the deposit itself still answers through the provider,
+// so a tab that fills up mid-walk falls back to mail.
 bool HasUsableBankTab(Player* bot, uint64_t guildId)
 {
-    if (!bot)
+    if (!bot || !guildId)
         return false;
-    Guild* guild = guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
+    Guild const* guild = sGuildMgr->GetGuildById(guildId);
     Guild::Member const* member = guild ? guild->GetMember(bot->GetGUID()) : nullptr;
-    Guild::RankInfo const* rank = member ? guild->GetRankInfo(member->GetRankId()) : nullptr;
-    if (!rank)
+    if (!member)
         return false;
-    for (uint8_t tab = 0; tab < GUILD_BANK_MAX_TABS; ++tab)
-    {
-        if (!guild->GetBankTab(tab))
-            continue;
-        if ((rank->GetBankTabRights(tab) & GUILD_BANK_RIGHT_DEPOSIT_ITEM) == GUILD_BANK_RIGHT_DEPOSIT_ITEM)
-            return true;
-    }
-    return false;
+    return tbhost::guild_order_access::RankMayDepositItems(uint32_t(guildId), uint32_t(member->GetRankId()));
 }
 
 bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t itemId, std::string& outReason)

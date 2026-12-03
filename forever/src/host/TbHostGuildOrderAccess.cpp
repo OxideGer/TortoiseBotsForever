@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -285,6 +286,33 @@ void Refuse(std::string* outCode, std::string* outDetail, char const* code, char
 }
 
 } // namespace
+
+bool RankMayDepositItems(uint32_t guildId, uint32_t rankId)
+{
+    struct Entry
+    {
+        bool may = false;
+        std::time_t readAt = 0;
+    };
+    static std::mutex mutex;
+    static std::map<std::pair<uint32_t, uint32_t>, Entry> cache;
+    if (!guildId)
+        return false;
+    std::time_t const now = std::time(nullptr);
+    std::pair<uint32_t, uint32_t> const key{ guildId, rankId };
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto const it = cache.find(key);
+        if (it != cache.end() && now - it->second.readAt < 60)
+            return it->second.may;
+    }
+    std::vector<uint32_t> tabsOk, tabsDenied;
+    SplitBankTabs(ReadTabRights(guildId, rankId), kBankRightDepositItem, tabsOk, tabsDenied);
+    bool const may = !tabsOk.empty();
+    std::lock_guard<std::mutex> lock(mutex);
+    cache[key] = Entry{ may, now };
+    return may;
+}
 
 bool BotRankEnabled()
 {

@@ -43,6 +43,11 @@
 #include <utility>
 #include <vector>
 
+// The prelude's sLog is its printf proxy, which TC_LOG_*'s `Log* logInstance = sLog;` cannot take; put the core's
+// logger back for this file's own lines (as TbHostTravelPurposes.cpp).
+#undef sLog
+#define sLog Log::instance()
+
 using namespace TortoiseBots::GuildOrders;
 
 namespace

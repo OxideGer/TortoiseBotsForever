@@ -85,7 +85,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("ai::TravelDestinationPurpose::Mail", leg)
         self.assertIn("ai::TravelDestinationPurpose::GenericRpg", leg)
         self.assertIn("HasUsableBankTab(", leg)
-        self.assertIn("GUILD_BANK_RIGHT_DEPOSIT_ITEM", leg)
+        self.assertIn("RankMayDepositItems(", leg)
         self.assertIn("point->GetMapId() != bot->GetMapId()", leg)
         self.assertIn("IsEnemyHomeZoneFor(bot->GetTeam())", leg)
         self.assertIn("ai::Value<ai::TravelTarget*>* value = context->GetValue<ai::TravelTarget*>(\"travel target\")", leg)

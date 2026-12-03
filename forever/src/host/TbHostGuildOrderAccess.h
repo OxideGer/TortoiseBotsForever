@@ -85,6 +85,10 @@ void LoadBotRankAtStartup();
 // start. One pass at startup; world thread only.
 void OpenBotBankTabForNextStart();
 
+// Whether a member of this rank may put items into at least one bought bank tab. Read from the database at most
+// once a minute per guild and rank, so a delivery tick can ask it.
+bool RankMayDepositItems(uint32_t guildId, uint32_t rankId);
+
 // The management gate, read from a cache so no bot tick touches the roster or the
 // database: true when the guild has a real player member and the bots hold the
 // shared bot rank. A bot in such a guild refuses to invite, promote, demote or
