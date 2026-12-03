@@ -195,6 +195,12 @@ namespace ai
         bool isSoulbound = false;
         bool isEquippable = false;
         bool isNonTrashWhite = false;    // quality >= 1 item that is not disposable trade goods/vendor trash, or is used by professions/class
+        // Facts for the run start's second tier (spare green/blue gear), filled by the call site.
+        bool isEquipped = false;         // worn right now (never a bag slot, so a belt-and-braces guard)
+        bool requiresHigherLevel = false;// RequiredLevel above the bot's level
+        bool cannotUse = false;          // the core refuses the bot the item (wrong armour type, weapon class, class or race)
+        bool duplicateOfWorn = false;    // the bot wears every copy it can wear of this item id already
+        bool ownerIsRealPlayer = false;  // the bot's master is a connected human: its gear is never a run's spare
     };
 
     inline bool IsWonLootReliefEligible(WonLootReliefCandidate const& c, bool isAutonomousAlt)
@@ -286,6 +292,111 @@ namespace ai
             if (protectedIds[i] == c.itemId)
                 return false;
         return true;
+    }
+
+    // ---- the run start's second tier: spare green/blue gear ----
+    // Used only when greys and white trash cannot reach the free-slot floor. Cheapest vendor value
+    // first within each tier; tier 1 (cannot use / level too high) goes before tier 2 (a duplicate
+    // of an item the bot already wears).
+    enum class RunGearReliefReason : std::uint8_t { None = 0, TooHighLevel, Unusable, DuplicateOfWorn };
+
+    inline RunGearReliefReason RunGearReliefReasonFor(WonLootReliefCandidate const& c)
+    {
+        if (c.requiresHigherLevel)
+            return RunGearReliefReason::TooHighLevel;
+        if (c.cannotUse)
+            return RunGearReliefReason::Unusable;
+        if (c.duplicateOfWorn)
+            return RunGearReliefReason::DuplicateOfWorn;
+        return RunGearReliefReason::None;
+    }
+
+    inline char const* RunGearReliefReasonText(RunGearReliefReason reason)
+    {
+        switch (reason)
+        {
+        case RunGearReliefReason::TooHighLevel: return "required level above the bot";
+        case RunGearReliefReason::Unusable: return "the bot cannot use it";
+        case RunGearReliefReason::DuplicateOfWorn: return "duplicate of an item it wears";
+        default: return "none";
+        }
+    }
+
+    inline int RunGearReliefTier(RunGearReliefReason reason)
+    {
+        switch (reason)
+        {
+        case RunGearReliefReason::TooHighLevel:
+        case RunGearReliefReason::Unusable: return 1;
+        case RunGearReliefReason::DuplicateOfWorn: return 2;
+        default: return 0;
+        }
+    }
+
+    // Usage values a spare piece of gear may carry: NONE 0, BAD_EQUIP 2, AH 9, BROKEN_AH 10, VENDOR 12.
+    // Anything else (equip, quest, skill, use, guild task, disenchant, keep, ammo, forced) keeps it.
+    inline bool IsRunGearDisposableUsage(std::uint8_t usage)
+    {
+        return usage == 0 || usage == 2 || usage == 9 || usage == 10 || usage == 12;
+    }
+
+    inline bool IsRunGearReliefEligible(WonLootReliefCandidate const& c,
+        bool isAutonomousAlt, std::uint32_t const* protectedIds, std::size_t protectedCount)
+    {
+        if (isAutonomousAlt || c.ownerIsRealPlayer || c.itemId == 0)
+            return false;
+        if (c.quality != 2 && c.quality != 3)             // green or blue only
+            return false;
+        if (!c.isEquippable || c.isEquipped || c.isSoulbound || c.isNoUserDestroy)
+            return false;
+        if (c.hasForceUsage || c.isGuildOrderStock || c.isQuestItem || c.isBag || c.isAmmo ||
+            c.isReagentOrConsumableUsed || c.isProfessionTool || c.isHearthstone || c.isKey)
+            return false;
+        if (!IsRunGearDisposableUsage(c.usage))
+            return false;
+        if (RunGearReliefReasonFor(c) == RunGearReliefReason::None)
+            return false;
+        for (std::size_t i = 0; i < protectedCount; ++i)
+            if (protectedIds && protectedIds[i] == c.itemId)
+                return false;
+        return true;
+    }
+
+    // The next spare gear slot to destroy, or -1: lowest tier, then cheapest vendor value, then the
+    // lower quality, then the earlier slot.
+    inline int SelectRunGearReliefIndex(WonLootReliefCandidate const* candidates, std::size_t count,
+        bool isAutonomousAlt, std::uint32_t const* protectedIds, std::size_t protectedCount)
+    {
+        int best = -1;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            WonLootReliefCandidate const& cur = candidates[i];
+            if (!IsRunGearReliefEligible(cur, isAutonomousAlt, protectedIds, protectedCount))
+                continue;
+            if (best < 0)
+            {
+                best = static_cast<int>(i);
+                continue;
+            }
+            WonLootReliefCandidate const& prev = candidates[best];
+            int const curTier = RunGearReliefTier(RunGearReliefReasonFor(cur));
+            int const prevTier = RunGearReliefTier(RunGearReliefReasonFor(prev));
+            if (curTier != prevTier)
+            {
+                if (curTier < prevTier)
+                    best = static_cast<int>(i);
+                continue;
+            }
+            if (cur.stackSellValue != prev.stackSellValue)
+            {
+                if (cur.stackSellValue < prev.stackSellValue)
+                    best = static_cast<int>(i);
+                continue;
+            }
+            if (cur.quality < prev.quality)
+                best = static_cast<int>(i);
+        }
+        return best;
     }
 
     enum class WonLootPickupStatus

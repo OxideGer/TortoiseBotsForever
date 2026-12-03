@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 static int g_checks = 0, g_fail = 0;
@@ -198,6 +199,108 @@ static void run_relief_never_covers_a_needed_item()
     CHECK(!ai::IsRunBagReliefEligible(profCloth, false, nullptr, 0));
 }
 
+namespace
+{
+    // A green (2) or blue (3) piece of gear in a bag; `reason` picks the fact that makes it spare.
+    ai::WonLootReliefCandidate Gear(std::uint32_t itemId, std::uint32_t quality, std::uint32_t sellValue,
+        ai::RunGearReliefReason reason, std::uint8_t usage = kUsageVendor)
+    {
+        ai::WonLootReliefCandidate c = Junk(itemId, quality, sellValue, usage);
+        c.isEquippable = true;
+        c.requiresHigherLevel = reason == ai::RunGearReliefReason::TooHighLevel;
+        c.cannotUse = reason == ai::RunGearReliefReason::Unusable;
+        c.duplicateOfWorn = reason == ai::RunGearReliefReason::DuplicateOfWorn;
+        return c;
+    }
+
+    int PickGear(std::vector<ai::WonLootReliefCandidate> const& list, std::vector<std::uint32_t> const& needed = {}, bool alt = false)
+    {
+        return ai::SelectRunGearReliefIndex(list.data(), list.size(), alt, needed.data(), needed.size());
+    }
+    bool GearOk(ai::WonLootReliefCandidate const& c)
+    {
+        return ai::IsRunGearReliefEligible(c, false, nullptr, 0);
+    }
+}
+
+static void run_gear_relief_order_is_unusable_then_duplicates_cheapest_first()
+{
+    using R = ai::RunGearReliefReason;
+    std::vector<ai::WonLootReliefCandidate> list = {
+        Gear(1, 2, 5, R::DuplicateOfWorn),   // cheapest of all, but a duplicate: second tier
+        Gear(2, 3, 900, R::Unusable),
+        Gear(3, 2, 300, R::TooHighLevel),
+        Gear(4, 2, 300, R::Unusable),        // ties with 3 on value: the earlier slot stays
+    };
+    CHECK(PickGear(list) == 2);              // tier 1, cheapest value
+    list.erase(list.begin() + 2);
+    CHECK(PickGear(list) == 2);              // 4 (300) before 2 (900)
+    list.erase(list.begin() + 2);
+    CHECK(PickGear(list) == 1);              // the other tier-1 item before the duplicate
+    list.erase(list.begin() + 1);
+    CHECK(PickGear(list) == 0);              // only the duplicate left: it goes
+    CHECK(PickGear({}) == -1);
+
+    // equal tier and value: the lower quality goes first
+    std::vector<ai::WonLootReliefCandidate> tie = { Gear(1, 3, 100, R::Unusable), Gear(2, 2, 100, R::Unusable) };
+    CHECK(PickGear(tie) == 1);
+}
+
+static void run_gear_relief_protections()
+{
+    using R = ai::RunGearReliefReason;
+    ai::WonLootReliefCandidate const base = Gear(10, 2, 50, R::Unusable);
+    CHECK(GearOk(base));
+    CHECK(GearOk(Gear(11, 3, 50, R::DuplicateOfWorn)));
+    CHECK(ai::RunGearReliefReasonFor(Gear(12, 2, 1, R::None)) == R::None);
+    CHECK(!GearOk(Gear(12, 2, 1, R::None)));                  // a piece the bot can use and does not wear: kept
+    CHECK(!ai::IsRunGearReliefEligible(base, true, nullptr, 0));   // autonomous alt
+
+    CHECK(!GearOk(Gear(13, 1, 50, R::Unusable)));             // white gear is the junk tier's business
+    CHECK(!GearOk(Gear(14, 4, 50, R::Unusable)));             // epic and better never
+    CHECK(!GearOk(Gear(15, 0, 50, R::Unusable)));
+
+    auto with = [&](void (*mutate)(ai::WonLootReliefCandidate&))
+    {
+        ai::WonLootReliefCandidate c = base;
+        mutate(c);
+        return c;
+    };
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isSoulbound = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isEquipped = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isNoUserDestroy = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isQuestItem = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isKey = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isBag = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isHearthstone = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isProfessionTool = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isReagentOrConsumableUsed = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isAmmo = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isGuildOrderStock = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.hasForceUsage = true; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.isEquippable = false; })));
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.ownerIsRealPlayer = true; })));   // a real player's bot
+    CHECK(!GearOk(with([](ai::WonLootReliefCandidate& c) { c.itemId = 0; })));
+
+    // usage: only the vendor-like values (plus BAD_EQUIP) may go
+    CHECK(GearOk(Gear(16, 2, 1, R::Unusable, 2)));
+    CHECK(!GearOk(Gear(17, 2, 1, R::Unusable, kUsageEquip)));
+    CHECK(!GearOk(Gear(18, 2, 1, R::Unusable, kUsageQuest)));
+    CHECK(!GearOk(Gear(19, 2, 1, R::Unusable, kUsageSkill)));
+    CHECK(!GearOk(Gear(20, 2, 1, R::Unusable, kUsageKeep)));
+    CHECK(!GearOk(Gear(21, 2, 1, R::Unusable, 8)));           // disenchant: an enchanter keeps it
+
+    // the plan's needs: a protected id is never picked, the next one is
+    std::vector<ai::WonLootReliefCandidate> list = { Gear(30, 2, 10, R::Unusable), Gear(31, 2, 20, R::Unusable) };
+    CHECK(PickGear(list, { 30 }) == 1);
+    CHECK(PickGear(list, { 30, 31 }) == -1);
+    CHECK(PickGear(list, {}, true) == -1);
+
+    CHECK(std::string(ai::RunGearReliefReasonText(R::TooHighLevel)).find("level") != std::string::npos);
+    CHECK(std::string(ai::RunGearReliefReasonText(R::Unusable)).find("cannot use") != std::string::npos);
+    CHECK(std::string(ai::RunGearReliefReasonText(R::DuplicateOfWorn)).find("duplicate") != std::string::npos);
+}
+
 static void pickup_checks_guard_inventory_and_two_pending_wins()
 {
     // Unreachable / invalid slot: makeRoom and autostore are never called, bags stay intact.
@@ -276,6 +379,8 @@ int main()
     grey_goes_first_then_the_cheapest();
     read_only_capacity_respects_eligibility_and_autonomous_alts();
     run_relief_never_covers_a_needed_item();
+    run_gear_relief_order_is_unusable_then_duplicates_cheapest_first();
+    run_gear_relief_protections();
     pickup_checks_guard_inventory_and_two_pending_wins();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

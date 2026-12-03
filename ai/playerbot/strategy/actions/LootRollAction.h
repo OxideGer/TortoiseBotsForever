@@ -35,6 +35,17 @@ namespace ai
     {
         ObjectGuid guid;
         uint32 itemId = 0;
+        // 0 = grey or white junk (the first tier); otherwise the RunGearReliefReason of a spare green or blue
+        // piece of gear the start may also throw out when the junk cannot reach the floor.
+        uint8 gearReason = 0;
+    };
+
+    // One item a start destroyed, for the run's event ring.
+    struct RunBagDestroyed
+    {
+        std::string name;
+        uint32 quality = 0;
+        std::string reason;
     };
 
     // Empty slots ordinary loot can use: the backpack plus general-purpose bags
@@ -44,12 +55,17 @@ namespace ai
     // The cheapest disposable stacks of `slotsNeeded` (none for an autonomous
     // alt, which throws nothing out); never an id in `protectedItems` (the
     // plan's needs) and never an item the core protects from a player's own
-    // destroy. The start counts with this and deletes nothing.
+    // destroy. Grey and white junk go first; only when that cannot reach the
+    // floor does it add spare non-soulbound green/blue gear the bot cannot use
+    // (wrong armour or weapon class, level too high), then duplicates of what
+    // it wears. The start counts with this and deletes nothing.
     std::vector<RunBagPick> SelectRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 slotsNeeded, std::vector<uint32> const& protectedItems);
 
     // Deletes the still-eligible picks in order until `slotsToFree` stacks
-    // went, tells the master what went and answers the stacks destroyed.
-    uint32 DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems);
+    // went, tells the master what went and answers the stacks destroyed. Each
+    // destroyed item is appended to `destroyedOut` (when given) for the run events.
+    uint32 DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems,
+        std::vector<RunBagDestroyed>* destroyedOut = nullptr);
 
     class LootStartRollAction : public ChatCommandAction
     {

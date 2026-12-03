@@ -55,6 +55,23 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertIn('creators["vendor between runs"]', SLICE_CTX)
         self.assertIn("vendor between runs", SLICE_GEN)
 
+    def test_run_start_takes_spare_gear_only_after_the_junk(self):
+        sel = LOOT_ROLL[LOOT_ROLL.index("ai::SelectRunBagRoom("):LOOT_ROLL.index("ai::DestroyRunBagPicks(")]
+        self.assertLess(sel.index("SelectWonLootReliefIndex"), sel.index("SelectRunGearReliefIndex"))
+        self.assertIn("if (picks.size() < slotsNeeded)", sel)
+        self.assertIn("c.ownerIsRealPlayer = ai->HasRealPlayerMaster();", LOOT_ROLL)
+        self.assertIn("c.isEquipped = item->IsEquipped();", LOOT_ROLL)
+        self.assertIn("bot->CanUseItem(proto) != EQUIP_ERR_OK", LOOT_ROLL)
+        self.assertIn("IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size())", LOOT_ROLL)
+        self.assertIn("pick.gearReason != 0", LOOT_ROLL)   # a gear pick is re-checked as gear before it is destroyed
+        self.assertIn("bool IsRunGearReliefEligible(", LOOT_ROLL_POLICY)
+
+    def test_run_start_names_every_destroyed_item_in_the_event_ring(self):
+        self.assertIn('Note(rec, nowMs, "bag-clear"', TB_RUN)
+        self.assertIn("&destroyed", TB_RUN)
+        self.assertIn("ClearStartBags(*rec, nowMs, bagParty", TB_RUN)
+        self.assertIn("ClearStartBags(*rec, nowMs, bots", TB_RUN)
+
 
 if __name__ == "__main__":
     unittest.main()

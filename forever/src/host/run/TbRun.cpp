@@ -1775,7 +1775,7 @@ std::string CheckStartBags(std::vector<Player*> const& party, std::vector<tasks:
         return {};
     Player* member = party[plan.refuseAt];
     return member->GetName() + " has " + std::to_string(facts[plan.refuseAt].freeSlots) + " free bag slots: a run needs at least " +
-        std::to_string(tasks::kStartFreeSlots) + " (the loot code leaves items when two or fewer are free); its junk can free " +
+        std::to_string(tasks::kStartFreeSlots) + " (the loot code leaves items when two or fewer are free); its junk and spare gear can free " +
         std::to_string(facts[plan.refuseAt].reliefSlots) + " more: make room first";
 }
 
@@ -1795,12 +1795,12 @@ std::string CheckStartBagPicks(std::vector<Player*> const& party, std::vector<st
         uint32 const still = uint32(picks[i].size());
         if (freeSlots + still < tasks::kStartFreeSlots)
             return party[i]->GetName() + " has " + std::to_string(freeSlots) + " free bag slots: a run needs at least " +
-                std::to_string(tasks::kStartFreeSlots) + "; its junk can free " + std::to_string(still) + " more: make room first";
+                std::to_string(tasks::kStartFreeSlots) + "; its junk and spare gear can free " + std::to_string(still) + " more: make room first";
     }
     return {};
 }
 
-void ClearStartBags(std::vector<Player*> const& party, std::vector<std::vector<ai::RunBagPick>> const& picks, std::vector<uint32> const& protectedItems)
+void ClearStartBags(RunRec& rec, uint32 nowMs, std::vector<Player*> const& party, std::vector<std::vector<ai::RunBagPick>> const& picks, std::vector<uint32> const& protectedItems)
 {
     for (size_t i = 0; i < party.size(); ++i)
     {
@@ -1808,7 +1808,13 @@ void ClearStartBags(std::vector<Player*> const& party, std::vector<std::vector<a
         if (freeSlots >= tasks::kStartFreeSlots)
             continue;
         if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(party[i]))
-            ai::DestroyRunBagPicks(ai, party[i], picks[i], tasks::kStartFreeSlots - freeSlots, protectedItems);
+        {
+            // Each item that goes is named in the run's event ring (name, quality, reason).
+            std::vector<ai::RunBagDestroyed> destroyed;
+            ai::DestroyRunBagPicks(ai, party[i], picks[i], tasks::kStartFreeSlots - freeSlots, protectedItems, &destroyed);
+            for (ai::RunBagDestroyed const& item : destroyed)
+                Note(rec, nowMs, "bag-clear", -1, party[i]->GetName() + " destroyed " + item.name + " (quality " + std::to_string(item.quality) + "): " + item.reason);
+        }
     }
 }
 
@@ -2072,7 +2078,7 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     rec->orderSeen = std::move(staging.orderSeen);
     rec->raidRoles = std::move(staging.raidRoles);
     rec->roleChanges = std::move(changes);
-    ClearStartBags(bagParty, bagPicks, needs.items);
+    ClearStartBags(*rec, nowMs, bagParty, bagPicks, needs.items);
     GiveNeeded(*rec, leader, needs.give);
     if (!needs.warn.empty())
         out.warn = needs.warn;
@@ -2237,7 +2243,7 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     rec->pl.tank = name;
     PlayerLedConfigure(rec->pl);
     rec->roleChanges = std::move(changes);
-    ClearStartBags(bots, bagPicks, needs.items);
+    ClearStartBags(*rec, nowMs, bots, bagPicks, needs.items);
     rec->giveRun = needs.giveRun;
     // Nothing is bound: every bot keeps the player as its commander. The run only watches them (`bound` is the list the party-wide reads, the hand-out
     // roster and the end-of-run order walk; the release of an entry leaves the binding alone because the commander is not the tank).

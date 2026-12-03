@@ -1343,13 +1343,85 @@ namespace
         return candidates;
     }
 
-    bool RunBagItemEligible(PlayerbotAI* ai, Player* bot, Item* item, std::vector<uint32> const& protectedItems)
+    // How many copies of `itemId` the bot may wear at once: two rings, two trinkets, two one-handers when it dual wields.
+    uint32 WearableCopies(Player* bot, ItemTemplate const* proto)
+    {
+        switch (proto->GetInventoryType())
+        {
+        case INVTYPE_FINGER:
+        case INVTYPE_TRINKET:
+            return 2;
+        case INVTYPE_WEAPON:
+            return bot->CanDualWield() ? 2 : 1;
+        default:
+            return 1;
+        }
+    }
+
+    // The second tier's candidate: the ordinary relief facts plus whether the bot can use the piece of gear and
+    // whether it already wears every copy it could.
+    WonLootReliefCandidate BuildRunGearCandidate(PlayerbotAI* ai, Player* bot, Item* item)
+    {
+        WonLootReliefCandidate c = BuildReliefCandidate(ai, bot, item, true);
+        ItemTemplate const* proto = item->GetTemplate();
+        if (!proto)
+            return c;
+        // A bind-on-pickup or quest-bound item is soulbound for this purpose even if the flag has not been set yet.
+        c.isSoulbound = c.isSoulbound || proto->GetBonding() == BIND_ON_ACQUIRE || proto->GetBonding() == BIND_QUEST;
+        c.isEquipped = item->IsEquipped();
+        c.ownerIsRealPlayer = ai->HasRealPlayerMaster();
+        c.requiresHigherLevel = tbhost::GetItemRequiredLevel(proto) > bot->GetLevel();
+        c.cannotUse = !c.requiresHigherLevel && bot->CanUseItem(proto) != EQUIP_ERR_OK;
+        uint32 worn = 0;
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            if (Item* equipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                if (equipped->GetEntry() == proto->GetId())
+                    ++worn;
+        c.duplicateOfWorn = worn > 0 && worn >= WearableCopies(bot, proto);
+        return c;
+    }
+
+    // The spare green and blue gear of the bags, filtered by the run's rule like the junk picks.
+    std::vector<WonLootReliefCandidate> RunGearCandidates(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems)
+    {
+        std::vector<WonLootReliefCandidate> candidates;
+        TradeData* trade = bot->GetTradeData();
+        auto visit = [&](Item* item)
+        {
+            ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+            if (!proto || (proto->GetQuality() != ITEM_QUALITY_UNCOMMON && proto->GetQuality() != ITEM_QUALITY_RARE))
+                return;
+            if (!ItemInPlainBag(bot, item) || (trade && trade->HasItem(item->GetGUID())))
+                return;
+            WonLootReliefCandidate const candidate = BuildRunGearCandidate(ai, bot, item);
+            if (IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size()))
+                candidates.push_back(candidate);
+        };
+        for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
+            visit(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+        for (int bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        {
+            Bag* bag = (Bag*)bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot);
+            if (!bag || !bag->GetTemplate())
+                continue;
+            for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
+                visit(bag->GetItemByPos(slot));
+        }
+        return candidates;
+    }
+
+    bool RunBagItemEligible(PlayerbotAI* ai, Player* bot, Item* item, std::vector<uint32> const& protectedItems, bool gear)
     {
         if (!item || !item->GetTemplate() || !ItemInPlainBag(bot, item))
             return false;
         TradeData* trade = bot->GetTradeData();
         if (trade && trade->HasItem(item->GetGUID()))
             return false;
+        if (gear)
+        {
+            WonLootReliefCandidate const candidate = BuildRunGearCandidate(ai, bot, item);
+            return IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
+        }
         WonLootReliefCandidate const candidate = BuildReliefCandidate(ai, bot, item, true);
         return IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
     }
@@ -1393,10 +1465,27 @@ std::vector<ai::RunBagPick> ai::SelectRunBagRoom(PlayerbotAI* ai, Player* bot, u
             picks.push_back({ item->GetGUID(), chosen.itemId });
         candidates.erase(candidates.begin() + pick);
     }
+    // The junk cannot reach the floor: spare green/blue gear the bot cannot use or already wears goes too, the
+    // unusable before the duplicates, cheapest vendor value first.
+    if (picks.size() < slotsNeeded)
+    {
+        std::vector<WonLootReliefCandidate> gear = RunGearCandidates(ai, bot, protectedItems);
+        while (picks.size() < slotsNeeded)
+        {
+            int const pick = SelectRunGearReliefIndex(gear.data(), gear.size(), false, protectedItems.data(), protectedItems.size());
+            if (pick < 0)
+                break;
+            WonLootReliefCandidate const& chosen = gear[pick];
+            if (Item* item = bot->GetItemByPos(chosen.bag, chosen.slot))
+                picks.push_back({ item->GetGUID(), chosen.itemId, uint8(RunGearReliefReasonFor(chosen)) });
+            gear.erase(gear.begin() + pick);
+        }
+    }
     return picks;
 }
 
-uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems)
+uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 slotsToFree, std::vector<uint32> const& protectedItems,
+    std::vector<RunBagDestroyed>* destroyedOut)
 {
     if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
         return 0;
@@ -1409,8 +1498,18 @@ uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPi
         if (destroyed >= slotsToFree)
             break;
         Item* item = bot->GetItemByGuid(pick.guid);
-        if (!item || item->GetEntry() != pick.itemId || !RunBagItemEligible(ai, bot, item, protectedItems))
+        if (!item || item->GetEntry() != pick.itemId || !RunBagItemEligible(ai, bot, item, protectedItems, pick.gearReason != 0))
             continue;
+        if (destroyedOut)
+        {
+            ItemTemplate const* proto = item->GetTemplate();
+            RunBagDestroyed record;
+            record.name = proto->GetName(LOCALE_enUS);
+            record.quality = proto->GetQuality();
+            record.reason = pick.gearReason ? RunGearReliefReasonText(RunGearReliefReason(pick.gearReason))
+                                            : (proto->GetQuality() == ITEM_QUALITY_POOR ? "grey vendor junk" : "white vendor trash");
+            destroyedOut->push_back(std::move(record));
+        }
         bot->DestroyItem(item->GetBagSlot(), item->GetSlot(), true);
         RESET_AI_VALUE(uint8, "bag space");
         ++destroyed;
@@ -1419,7 +1518,7 @@ uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPi
         return 0;
 
     std::string const note = std::string(bot->GetName()) + ": destroyed " + std::to_string(destroyed) +
-        (destroyed == 1 ? " junk item" : " junk items") + " to make room for the dungeon run";
+        (destroyed == 1 ? " junk or spare item" : " junk or spare items") + " to make room for the dungeon run";
     ai->TellPlayerNoFacing(ai->GetMaster() ? ai->GetMaster() : bot, note,
         PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false, false);
     sLog.outDetail("[BOT BAGS] %s", note.c_str());
