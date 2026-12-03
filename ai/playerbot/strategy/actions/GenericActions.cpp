@@ -19,6 +19,12 @@ using namespace ai;
 
 bool MeleeAction::isUseful()
 {
+    // A party healer never melees (its swing stays off, HealerMayArmMeleeSwing).
+    // The off-spec kit's melee fallback must not point it at a mob the heal
+    // and damage rows already manage; only a solo healer uses it.
+    if (!TortoiseBots::HealerMayArmMeleeSwing(ai->IsHeal(bot), bot->GetGroup() != nullptr))
+        return false;
+
     // Already swinging at the current target and facing it: nothing to do.
     // Unit::Attack would refuse the same victim, so running melee only
     // logged "melee - FAILED" every tick. USELESS lets the tick fall through

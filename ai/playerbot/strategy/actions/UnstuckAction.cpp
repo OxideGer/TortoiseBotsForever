@@ -182,9 +182,14 @@ static void GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot)
     ObjectGuid attackGuid = AI_VALUE(ObjectGuid, "attack target");
     if (!target && !attackGuid.IsEmpty())
         target = ai->GetUnit(attackGuid);
+    // A target still at full health after the five-minute combat-stuck window
+    // has taken no damage from this bot: the fight is a standoff (refused
+    // casts, no line of sight), not a fight to finish. Such a target is given
+    // up even while it hits the bot, which otherwise kept the bot there.
+    bool const targetUnhurt = target && target->GetHealth() >= target->GetMaxHealth();
     if (!ShouldGiveUpCombatStuckTarget(target != nullptr,
         target && !sServerFacade.UnitIsDead(target), target == bot,
-        target && target->GetVictim() == bot))
+        target && target->GetVictim() == bot, targetUnhurt))
         return;
 
     uint32 const nowMs = WorldTimer::getMSTime();

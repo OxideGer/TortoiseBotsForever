@@ -208,8 +208,18 @@ namespace ai
             // saw the gap between fights: after a bot's first fight every later
             // one counted as stuck within seconds and "unstuck" dropped the
             // target mid-fight (Oct 2026: in the 5 min before 45% of deaths).
+            // A combat state without the stamp (a fight carried across a
+            // rebuild, or a combat-start reaction missed) made this rule dead:
+            // the bot then stood in a fight for as long as the fight lasted
+            // (42-minute healer standoff, 2026-12-03). Stamp the first tick.
             time_t const combatStart = AI_VALUE(time_t, "combat start time");
-            uint32 timeSinceCombatChange = combatStart ? uint32(time(0) - combatStart) : 0;
+            if (!combatStart)
+            {
+                SET_AI_VALUE(time_t, "combat start time", time(0));
+                return false;
+            }
+
+            uint32 timeSinceCombatChange = uint32(time(0) - combatStart);
 
             if (timeSinceCombatChange > 5 * MINUTE)
             {
