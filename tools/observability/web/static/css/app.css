@@ -4061,6 +4061,8 @@ body.refresh-paused .topbar { box-shadow: inset 0 -2px 0 #f59e0b; }
 
 /* ---------- Guild orders ---------- */
 #go-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+.go-guild-pick { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9em; color: var(--text-muted); white-space: nowrap; }
+.go-guild-pick .input { min-width: 190px; }
 .go-order { padding: 6px 0; }
 .go-row { padding: 10px 18px; }
 .go-row + .go-row { border-top: 1px solid var(--border-color); }
@@ -4068,13 +4070,16 @@ body.refresh-paused .topbar { box-shadow: inset 0 -2px 0 #f59e0b; }
 .go-fin .go-sentence, .go-fin .go-what { opacity: 0.65; }
 .go-line { display: flex; align-items: center; gap: 12px; cursor: pointer; flex-wrap: wrap; }
 .go-chev { color: var(--text-dim); width: 10px; font-size: 0.8em; }
+.go-icon { width: 22px; height: 22px; border-radius: 3px; vertical-align: middle; }
 .go-what { font-weight: 600; font-size: 1.02em; }
 .go-child .go-what { font-weight: 500; font-size: 0.95em; }
+.go-amount { color: var(--text-muted); font-weight: 500; }
+.go-type { font-size: 0.72em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); border: 1px solid var(--border-color); border-radius: 8px; padding: 1px 7px; }
 .go-who { font-weight: 500; }
 .go-prog { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .go-bar { display: inline-block; width: 110px; height: 6px; border-radius: 3px; background: var(--bg-input); overflow: hidden; }
 .go-bar span { display: block; height: 100%; background: var(--accent-green-bright); }
-.go-count { color: var(--text-muted); font-size: 0.9em; min-width: 36px; text-align: right; }
+.go-count { color: var(--text-muted); font-size: 0.9em; min-width: 104px; text-align: right; }
 .go-pill { font-size: 0.75em; font-weight: 600; padding: 2px 9px; border-radius: 10px; }
 .go-s-work { background: color-mix(in srgb, var(--accent-blue) 15%, transparent); color: var(--accent-blue-bright); }
 .go-s-wait { background: color-mix(in srgb, var(--accent-yellow) 15%, transparent); color: var(--accent-yellow); }
@@ -4093,9 +4098,30 @@ body.refresh-paused .topbar { box-shadow: inset 0 -2px 0 #f59e0b; }
 .go-hist { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 0.88em; }
 .go-hist li { display: flex; gap: 10px; padding: 3px 0; }
 .go-time { color: var(--text-dim); min-width: 92px; font-variant-numeric: tabular-nums; }
-.go-plan { font-size: 0.88em; margin-bottom: 10px; }
-.go-plan-now { color: var(--accent-blue-bright); font-weight: 600; }
-.go-plan-past { color: var(--text-dim); text-decoration: line-through; }
+/* Per-type stage stepper: across on a wide screen, down on a narrow one. */
+.go-steps { list-style: none; margin: 0 0 12px; padding: 0; display: flex; gap: 10px; align-items: stretch; }
+.go-step { flex: 1 1 0; min-width: 0; display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-card-subtle); }
+.go-step-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 0.72em; font-weight: 700; background: var(--bg-input); color: var(--text-muted); }
+.go-step-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.go-step-label { font-weight: 600; font-size: 0.9em; }
+.go-step-detail, .go-step-since { font-size: 0.82em; color: var(--text-muted); }
+.go-step-pending .go-step-label { color: var(--text-muted); font-weight: 500; }
+.go-step-done .go-step-mark { background: color-mix(in srgb, var(--accent-green) 18%, transparent); color: var(--accent-green-bright); }
+.go-step-current { border-color: color-mix(in srgb, var(--accent-blue) 55%, transparent); }
+.go-step-current .go-step-mark { background: var(--accent-blue); color: #fff; }
+.go-step-failed { border-color: color-mix(in srgb, var(--accent-red) 55%, transparent); }
+.go-step-failed .go-step-mark { background: color-mix(in srgb, var(--accent-red) 18%, transparent); color: var(--accent-red); }
+.go-step-why { font-size: 0.82em; color: var(--accent-red); }
+.go-total { font-size: 0.85em; color: var(--accent-green-bright); margin: -2px 0 10px; }
+.go-reagents { list-style: none; margin: 4px 0 0; padding: 0; font-size: 0.82em; }
+.go-reagents li { padding: 1px 0; }
+.go-reagent-done { opacity: 0.7; }
+.go-reagent-link { cursor: pointer; color: var(--accent-blue-bright); }
+.go-reagent-link:hover, .go-reagent-link:focus-visible { text-decoration: underline; }
+@media (max-width: 900px) {
+  .go-steps { flex-direction: column; }
+  .go-step { width: auto; }
+}
 
 /* ---------- Fight map: trails, heat, the boss's anchor and stand, clouds, the puller's path, the focus chip, the pull pins (fightmap.js) ---------- */
 .cmd-map .fm-heat { fill: var(--accent-red); stroke: none; pointer-events: none; }

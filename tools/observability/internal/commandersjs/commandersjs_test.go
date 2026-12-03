@@ -653,6 +653,12 @@ func TestAhBotUIJS(t *testing.T) {
 	runCheck(t, "ahbot_ui_check.js", "../../web/static/js/app.js")
 }
 
+// TestGuildOrdersUIJS runs guildorders_ui_check.js: the Guild orders tab's fixed row order, the labelled guild select,
+// the per-type stage stepper of an opened order (a craft with a sub-order, a cant and a finished one) and plain wording.
+func TestGuildOrdersUIJS(t *testing.T) {
+	runCheck(t, "guildorders_ui_check.js", "../../web/static/js/app.js")
+}
+
 // TestRosterSearchJS runs roster_search_check.js: #bot-search comma-separated OR filter and AND semantics across words.
 func TestRosterSearchJS(t *testing.T) {
 	runCheck(t, "roster_search_check.js", "../../web/static/js/app.js")

@@ -54,6 +54,7 @@ type GuildOrder struct {
 	ItemID      uint32           `json:"item_id"`
 	ItemName    string           `json:"item_name"`
 	Quality     uint8            `json:"quality"`
+	Icon        string           `json:"icon"`
 	Amount      uint32           `json:"amount"`
 	Hours       uint32           `json:"hours"`
 	Keep        bool             `json:"keep"`
@@ -134,6 +135,7 @@ type GuildOrderTracker struct {
 type itemName struct {
 	name    string
 	quality uint8
+	icon    string
 	vendor  bool // sold by a vendor without a stock limit
 }
 
@@ -469,9 +471,16 @@ func (t *GuildOrderTracker) nameOrders(orders []GuildOrder, farmItems []uint32) 
 		o.Giver = chars[o.giverGUID].name
 		o.Guild = guildNames[o.GuildID]
 		o.ItemName, o.Quality = names[o.ItemID].name, names[o.ItemID].quality
+		o.Icon = names[o.ItemID].icon
 		if o.Type == "enchant" {
 			o.Quality = 0
 			o.ItemName = t.spellName(o.ItemID)
+			o.Icon = ""
+			if t.svc.isForever() && t.svc.cfg.Lookups != nil {
+				if sp, ok := t.svc.cfg.Lookups.GetSpell(o.ItemID); ok && sp.Icon != 0 {
+					o.Icon = strconv.FormatUint(uint64(sp.Icon), 10)
+				}
+			}
 			if o.ItemName == "" {
 				o.ItemName = turtleSpells[o.ItemID]
 			}
@@ -599,7 +608,11 @@ func (t *GuildOrderTracker) itemNames(ids []uint32) map[uint32]itemName {
 			found := make(map[uint32]itemName, len(missing))
 			for _, id := range missing {
 				if it, ok := t.svc.cfg.Items.Get(id); ok {
-					found[id] = itemName{name: it.Name, quality: uint8(it.Quality)}
+					n := itemName{name: it.Name, quality: uint8(it.Quality)}
+					if it.Icon != 0 {
+						n.icon = strconv.FormatUint(uint64(it.Icon), 10)
+					}
+					found[id] = n
 				}
 			}
 			if len(found) > 0 {
@@ -614,14 +627,15 @@ func (t *GuildOrderTracker) itemNames(ids []uint32) map[uint32]itemName {
 		}
 		if len(inSQL) > 0 {
 			ph, args := inList(inSQL)
-			rows, err := t.svc.db.Query(fmt.Sprintf("SELECT entry, name, quality FROM %s.item_template WHERE entry IN (%s)",
+			// No item_display_info join: dashboard reads on the MyISAM world tables lock the server's writes.
+			rows, err := t.svc.db.Query(fmt.Sprintf("SELECT entry, name, quality, '' FROM %s.item_template WHERE entry IN (%s)",
 				t.svc.cfg.WorldDB, ph), args...)
 			if err == nil {
 				t.mu.Lock()
 				for rows.Next() {
 					var id uint32
 					var n itemName
-					if rows.Scan(&id, &n.name, &n.quality) == nil {
+					if rows.Scan(&id, &n.name, &n.quality, &n.icon) == nil {
 						t.names[id] = n
 					}
 				}
