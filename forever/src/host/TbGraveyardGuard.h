@@ -5,6 +5,7 @@
 // module release that ends in Player::RepopAtGraveyard, asks here first and keeps its homebind path instead.
 #pragma once
 
+#include "BattlefieldMgr.h"
 #include "BattlegroundMgr.h"
 #include "DB2Stores.h"
 #include "Globals/ObjectMgr.h"
