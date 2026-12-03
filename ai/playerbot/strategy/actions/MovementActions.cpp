@@ -1444,7 +1444,7 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
     if (WorldPosition(bot).isInMagma(terrain) || WorldPosition(bot).isInSlime(terrain))
         return false;
     float groundZ = 0.0f;
-    float const level = terrain->GetWaterOrGroundLevel(bot->GetPhaseShift(), terrain->GetId(),
+    float const level = const_cast<TerrainInfo*>(terrain)->GetWaterOrGroundLevel(bot->GetPhaseShift(), terrain->GetId(),
         bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 0.5f, &groundZ);
     float const collisionHeight = bot->GetCollisionHeight();
     if (!(level > groundZ + 0.01f) || !BotSwimPolicy::IsDeep(level, groundZ, collisionHeight))
