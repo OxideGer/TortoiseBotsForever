@@ -59,6 +59,12 @@ uint32_t KnownNodeCount(Player const* bot);
 // destination known; the boarding master is learned on the spot.
 uint32_t NearestKnownNode(Player const* bot, uint32_t mapId, float x, float y, float z);
 
+// The nearest known node whose straight walk to the point does not cross a
+// guarded hostile town: an order trip lands where the rest of the walk is
+// safe, instead of at the closest node beyond an enemy camp. 0 when none is
+// known, the town rule is off, or every known node's walk crosses one.
+uint32_t NearestKnownNodeAvoidingTowns(Player const* bot, uint32_t mapId, float x, float y, float z);
+
 // The complete taxi route between two nodes (the core's own multi-hop
 // Dijkstra, the route its ActivateTaxi handler boards). Empty when the nodes
 // are not connected or are the same.

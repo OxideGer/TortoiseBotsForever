@@ -52,6 +52,15 @@ class TestGuildOrderFlight(unittest.TestCase):
         self.assertIn('AI_VALUE2(std::string, "manual string", "future travel purpose") == "guild order"', mover)
         self.assertIn("destinationUsable = destZoneLevel &&", mover)
         self.assertIn("orderTrip);", mover)
+        # An order trip lands where the rest of the walk avoids the other
+        # faction's guarded towns; the plain nearest known node is only the
+        # fallback when no such node is known.
+        self.assertIn("tbhost::taxi::NearestKnownNodeAvoidingTowns(bot, location.GetMapId()", mover)
+        taxi = read(ROOT / "forever/src/host/TbHostTaxi.cpp")
+        self.assertIn("uint32_t NearestKnownNodeAvoidingTowns(Player const* bot", taxi)
+        self.assertIn("ai::TravelRouteSampleCount(std::sqrt(sq))", taxi)
+        self.assertIn("ai::TRAVEL_ROUTE_SAMPLE_RADIUS_YD, false)", taxi)
+        self.assertIn("sPlayerbotAIConfig.avoidHostileTowns", taxi)
 
 
 if __name__ == "__main__":

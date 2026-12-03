@@ -135,6 +135,17 @@ class CorpseRunTeleports(unittest.TestCase):
         self.assertEqual(REVIVE.count("ResurrectPlayer("), 1)
         self.assertNotIn("SpiritHealerCoreHandlerCompat", REVIVE)
 
+    def test_the_ghost_rescue_covers_an_order_bot(self):
+        # A bot running a guild order is walking on its own even when a player
+        # has bound it: a dead one is a stopped order, so the five-minute
+        # rescue must not skip it (it used to lie dead until a manual revive).
+        self.assertIn("bool OrderDrivesBot(Player* bot)", MGR_CPP)
+        self.assertIn("tbhost::guild_orders::OrderLegDrivesBot(bot->GetGUID().GetCounter())", MGR_CPP)
+        life = func(MGR_CPP, "void BotMgr::TrackLife(")
+        self.assertIn("bool const rescueCovered = bot.free || OrderDrivesBot(me);", life)
+        self.assertIn("if (rescueCovered && !inBattleground)", life)
+        self.assertLess(life.index("rescueCovered"), life.index("GhostRescue(bot, me);"))
+
     def test_the_rescue_waits_for_the_policy_and_fires_once_per_deadline(self):
         rescue = func(MGR_CPP, "void BotMgr::GhostRescue(")
         self.assertLess(rescue.index("bot.ghostRescue.Observe("), rescue.index("bot.ghostRescue.Due()"))

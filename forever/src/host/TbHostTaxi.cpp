@@ -13,6 +13,9 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include "playerbot/policy/travel/TaxiChoicePolicy.h"
+#include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
+#include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/WorldPosition.h"
 #include "ai/playerbot/policy/travel/AllFlightNodesPolicy.h"
 
 #include <algorithm>
@@ -207,6 +210,45 @@ uint32_t NearestKnownNode(Player const* bot, uint32_t mapId, float x, float y, f
             bestSq = sq;
             best = node->ID;
         }
+    }
+    return best;
+}
+
+uint32_t NearestKnownNodeAvoidingTowns(Player const* bot, uint32_t mapId, float x, float y, float z)
+{
+    if (!bot || !sPlayerbotAIConfig.avoidHostileTowns)
+        return 0;
+
+    uint32_t const teamIdx = bot->GetTeam() == ALLIANCE ? 1 : 0;
+    uint32_t best = 0;
+    float bestSq = FLT_MAX;
+    for (TaxiNodesEntry const* node : sTaxiNodesStore)
+    {
+        if (!node || node->ContinentID != mapId || !node->MountCreatureID[teamIdx])
+            continue;
+        if (!bot->m_taxi.IsTaximaskNodeKnown(node->ID))
+            continue;
+        float const dx = node->Pos.X - x;
+        float const dy = node->Pos.Y - y;
+        float const dz = node->Pos.Z - z;
+        float const sq = dx * dx + dy * dy + dz * dz;
+        if (sq >= bestSq)
+            continue;
+        // The walk the bot faces after landing, sampled exactly the way the
+        // travel layer's route gate samples a walk leg.
+        uint32_t const samples = ai::TravelRouteSampleCount(std::sqrt(sq));
+        bool crosses = false;
+        for (uint32_t i = 0; i < samples && !crosses; ++i)
+        {
+            float const t = ai::TravelRouteSampleFraction(i, samples);
+            ai::WorldPosition const sample(mapId, node->Pos.X + (x - node->Pos.X) * t,
+                node->Pos.Y + (y - node->Pos.Y) * t, node->Pos.Z + (z - node->Pos.Z) * t);
+            crosses = sample.IsGuardedHostileTownFor(bot, ai::TRAVEL_ROUTE_SAMPLE_RADIUS_YD, false);
+        }
+        if (crosses)
+            continue;
+        bestSq = sq;
+        best = node->ID;
     }
     return best;
 }

@@ -118,6 +118,17 @@ inline DeliveryTripAction DeliveryTripStep(bool samePoint, bool targetActive, bo
     return DeliveryTripAction::ReArm;
 }
 
+// A delivery walk that keeps fighting or dying at the same place never
+// reaches the box: after this long on one candidate the leg stops walking and
+// hands the stock over from where the bot stands (instant mail needs no
+// mailbox). A normal delivery walk reaches a same-map point in well under it.
+inline constexpr uint32_t kDeliveryWalkStallSeconds = 8 * 60;
+
+inline bool DeliveryWalkStalled(uint32_t secondsOnPoint)
+{
+    return secondsOnPoint >= kDeliveryWalkStallSeconds;
+}
+
 // A timed-out (or gain-stalled) delivery never goes back to work: the farm
 // time is spent or the watchdog bit, so whatever reached the guild is the
 // final count and the order ends with the reason kept.

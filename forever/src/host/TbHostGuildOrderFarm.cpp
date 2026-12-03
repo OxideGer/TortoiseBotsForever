@@ -1,5 +1,6 @@
 #include "host/TbHostGuildOrderFarm.h"
 
+#include "host/TbEngineBrain.h"
 #include "host/TbHostGuildOrderDrop.h"
 #include "host/TbHostGuildOrderSkin.h"
 #include "host/TbHostGuildOrders.h"
@@ -89,6 +90,18 @@ struct DangerSpawn
 // The danger grid's cell: small enough that a spot reads only the creatures
 // around it, large enough that a spot touches a handful of cells.
 constexpr float kDangerCellYd = 40.0f;
+
+// The normal travel layer's hostile-town point rule: a spot within guard
+// reach of a town of the other faction is no place to walk to or work.
+constexpr float kHostileTownPointYd = 60.0f;
+
+bool InGuardedHostileTown(Player* bot, uint32_t mapId, float x, float y, float z)
+{
+    if (!bot)
+        return false;
+    return TortoiseBots::engine::AvoidHostileTowns() &&
+        TortoiseBots::engine::IsGuardedHostileTownFor(bot, mapId, x, y, z, kHostileTownPointYd);
+}
 
 uint64_t CellKey(uint32_t mapId, float x, float y, float cellYd)
 {
@@ -972,7 +985,8 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
             if (!zones.count(spot.zoneId))
                 continue;
             spotZones.insert(spot.zoneId);
-            if (SpotDangerousFor(spot, team, botLevel))
+            if (SpotDangerousFor(spot, team, botLevel) ||
+                InGuardedHostileTown(bot, spot.mapId, spot.x, spot.y, spot.z))
                 continue;
             safeSpotZones.insert(spot.zoneId);
             if (spot.mapId != botPos.GetMapId())
@@ -1785,6 +1799,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             FarmPoint const& point = trip.points[i];
             if (botAi && botAi->IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs))
                 continue;
+            if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
+                continue;
             ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
             float const distance = candidate.sqDistance2d(botPos);
             float yield = 0.01f;
@@ -1808,14 +1824,17 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         {
             // Every spot in the zone was searched empty (or sits in the death
             // memory): try them again rather than pinning the bot at a spot it
-            // already checked. A spot outside the death memory comes first;
-            // with all of them inside it, the spot farthest from the bot wins -
-            // it stands where it just died, and the nearest point is that camp.
+            // already checked. A spot among hostile town guards always stays
+            // out. A spot outside the death memory comes first; with all of
+            // them inside it, the spot farthest from the bot wins - it stands
+            // where it just died, and the nearest point is that camp.
             trip.tried.clear();
             float nearestSq = -1.0f;
             for (size_t i = 0; i < trip.points.size(); ++i)
             {
                 FarmPoint const& point = trip.points[i];
+                if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
+                    continue;
                 if (botAi && botAi->IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs))
                     continue;
                 ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
@@ -1832,6 +1851,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 for (size_t i = 0; i < trip.points.size(); ++i)
                 {
                     FarmPoint const& point = trip.points[i];
+                    if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
+                        continue;
                     ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
                     float const distance = candidate.sqDistance2d(botPos);
                     if (distance > farthestSq)
@@ -1841,6 +1862,18 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                     }
                 }
             }
+        }
+
+        if (best == size_t(-1))
+        {
+            // Every spot of this zone sits among guards of the other faction:
+            // there is nowhere safe to farm here, so this counts as a failed
+            // search and the plan moves on instead of walking into the town.
+            TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
+            DropTarget(bot, trip);
+            ClearSpot(trip);
+            outReason = "walking";
+            return true;
         }
 
         DropTarget(bot, trip);

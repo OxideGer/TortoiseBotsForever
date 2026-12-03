@@ -6,6 +6,7 @@
 #include "host/TbHostAuction.h"
 #include "host/TbHostGuild.h"
 #include "host/TbHostGuildOrderDrop.h"
+#include "host/TbHostGuildOrderFarm.h"
 #include "host/TbHostGuildOrderSkin.h"
 #include "host/TbHostGuildOrders.h"
 #include "host/TbHostProfession.h"
@@ -28,12 +29,15 @@
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "playerbot/GuildOrderEnchants.h"
 #include "playerbot/GuildOrderSources.h"
+#include "playerbot/PlayerbotAI.h"
+#include "PlayerbotAIStorage.h"
 #include "runtime/GuildOrderCategoryPolicy.h"
 #include "runtime/GuildOrderEnchantPolicy.h"
 #include "runtime/GuildOrderReadPolicy.h"
 #include "runtime/GuildOrderSearchPolicy.h"
 #include "runtime/GuildOrderStepHistoryPolicy.h"
 #include "runtime/GuildOrderWhoSearchPolicy.h"
+#include "runtime/GuildOrderWorkPolicy.h"
 #include "runtime/policy/provision/GatherToolPolicy.h"
 
 #include <algorithm>
@@ -451,6 +455,20 @@ struct BotVerdict
 BotVerdict VerdictFor(Player* bot, OrderType type, ItemRow const& row)
 {
     BotVerdict out;
+    // A bot bound to a real player whose movement kit will not let it leave
+    // (a follow leash, a stay, a guard, a wander row) never walks an order
+    // leg. Refuse the give now instead of storing a row whose every tick
+    // answers "cannot: travel".
+    if (type != OrderType::Enchant)
+    {
+        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+        if (ai && OrderTravelBlockedByMaster(ai->HasRealPlayerMaster(),
+                tbhost::guild_order_farm::CanDriveFarmTrip(ai)))
+        {
+            out.reason = OrderReason::Grouped;
+            return out;
+        }
+    }
     switch (type)
     {
         case OrderType::Farm:

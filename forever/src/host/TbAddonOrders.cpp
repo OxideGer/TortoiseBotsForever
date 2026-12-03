@@ -312,13 +312,17 @@ bool RefusePlan(Player* requester, std::vector<addonorders::Record> const& reply
         return false;
     GuildOrders::OrderReason reason = GuildOrders::OrderReason::NoSource;
     GuildOrders::ParseReason(verdict, reason);
-    char const* detail = kind == "craft"
-        ? GuildOrders::CraftOrderRefusal(reason)
-        : (kind == "farm" && tbhost::guild_orders::IsUnlimitedShopItem(itemId)
-            ? "Every shop sells that item: a farm order only farms."
-            : (kind == "farm" && reason == GuildOrders::OrderReason::Dangerous
-                ? "Everywhere that item comes from is too dangerous for this bot's level."
-                : "The bot cannot get that item."));
+    char const* detail;
+    if (reason == GuildOrders::OrderReason::Grouped)
+        detail = "That bot is following a player, so it cannot travel for an order. Release it and give the order again.";
+    else
+        detail = kind == "craft"
+            ? GuildOrders::CraftOrderRefusal(reason)
+            : (kind == "farm" && tbhost::guild_orders::IsUnlimitedShopItem(itemId)
+                ? "Every shop sells that item: a farm order only farms."
+                : (kind == "farm" && reason == GuildOrders::OrderReason::Dangerous
+                    ? "Everywhere that item comes from is too dangerous for this bot's level."
+                    : "The bot cannot get that item."));
     addon::Err(requester, kIntent, verdict, detail);
     return true;
 }

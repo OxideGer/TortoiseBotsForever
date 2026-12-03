@@ -176,6 +176,19 @@ class TestGuildOrderMoneyWiring(unittest.TestCase):
         self.assertNotIn("CharacterDatabase.CommitTransaction", orders)
         self.assertIn("TbCharStore::Transaction(statements)", orders)
 
+    def test_orders_of_deleted_bots_are_dropped_on_load(self):
+        orders = read(ORDERS)
+        load = orders[orders.index("void LoadOrders()"):]
+        load = load[:load.index("\n}\n")]
+        # A row whose bot is gone cannot run and cannot be cancelled by name:
+        # the cache holds only live characters, so a miss drops the row from
+        # both the store and the table after the read finished.
+        self.assertIn("sCharacterCache->GetCharacterNameByGuid(", load)
+        self.assertIn("orphans.push_back(record.botGuidLow);", load)
+        self.assertIn("TbCharStore::Execute(OrderDeleteSql(botGuidLow));", load)
+        self.assertLess(load.index("} while (result->NextRow());"),
+                        load.index("TbCharStore::Execute(OrderDeleteSql(botGuidLow));"))
+
     def test_docs_name_the_giver_right(self):
         settings = read("docs/server/settings/guild-orders.md")
         supply = read("docs/developers/guild-supply.md")
