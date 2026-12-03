@@ -369,7 +369,8 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 - A stale flag gets 20 s grace, then the ceiling runs.
 - A critter or a one-hp ambient creature is never an engaged unit: a combat flag held by such units alone ends the fight at once, with no ceiling.
 - An unattackable-only fight is let go, with no ceiling.
-- A pause for the fight ceiling goes on by itself only when every engaged unit cannot be attacked; respawn-nest units are real fights on ForeverCore.
+- A unit held at 1 hp (or 1 % or less) for 60 s with a party member on it cannot die now: it is no kill target, is never pulled, is left out of the pack, and its combat is dropped. A fight of only such units is let go like an unattackable-only one. On a boss step, in an event or with a plan boss engaged the fight is the plan's: the run pauses and names the unit instead.
+- A pause for the fight ceiling goes on by itself only when every engaged unit cannot be attacked or cannot die now; respawn-nest units are real fights on ForeverCore.
 - Charmed and fake-death units read as cannot-attack.
 - A game-event-gated boss is skipped, not paused.
 - Off-plan-map bots never hold fights, and bots never leave the plan map by follow, flee, or trigger.
@@ -380,7 +381,7 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 
 Every fight's skull comes from the run: the plan's `kill_first` unit of that fight is focused (skull on it, every bot attacks its skull target) and the focused unit is kept until it dies or is crowd-controlled; a pause or the fight's end takes the skull off.
 A `kill_first` target that is only passive so far — it is in no combat yet, or has stopped fighting while the adds still do — keeps the run's skull while it lives and can be attacked: the pack's fallback never replaces it, and only its death frees the skull for the pack's own best unit.
-A pull or move step whose fight has no `kill_first` unit of the pack focuses the pack's own best unit instead, so every pulled group gets a skull: a mana user (a healer or a caster) before the rest, and the nearest of that class to the lead bot within 15 yd of it. A unit the party cannot attack, one the run's crowd control holds, one evading and one whose focus order was refused a moment ago are passed over; the skull moves to the next unit when the focused one dies.
+A pull or move step whose fight has no `kill_first` unit of the pack focuses the pack's own best unit instead, so every pulled group gets a skull: a mana user (a healer or a caster) before the rest, and the nearest of that class to the lead bot within 15 yd of it. A unit the party cannot attack, one that cannot die now (held at 1 hp or 1 % for 60 s), one the run's crowd control holds, one evading and one whose focus order was refused a moment ago are passed over; the skull moves to the next unit when the focused one dies.
 A boss step's fight does the same for its adds: never the boss itself, never an add the boss-tactics `kill_first` or `linked_death` rows name, and no fallback skull once only the boss is left. An event and a rest fight keep their own rule.
 No boss-tactic rows are shipped on ForeverCore, so the fallback skull never has a tactic unit to spare (`DungeonRunPackFocusSparesTacticUnits` is not read).
 A skull a player moves onto a living hostile of the fight becomes the focus ahead of the run's own pick, `kill_first` included: every bot is sent to that unit by GUID and the player's mark stays where they put it; while the target lives, the run picks nothing else. The run knows its own skull only while the marked mob is still alive in that fight and the mark is still the one it set.

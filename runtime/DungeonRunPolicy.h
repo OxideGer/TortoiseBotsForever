@@ -3297,7 +3297,7 @@ struct Run
     // for the wedged shape (the others for the units they are held by), so a bot named for an unattackable unit is
     // never dropped for looking wedged on the re-read.
     std::unordered_set<std::string> combatDropWedged;
-    // HpHeldTick: per engaged unit (guid) at 1 hp (or 1 % or less) its entry, the hit points it stands at, and how
+    // CannotDieTick: per engaged unit (guid) at 1 hp (or 1 % or less) its entry, the hit points it stands at, and how
     // long a party member has had it as its victim since without a change. Cleared out of combat and by ResetStep.
     struct HpWatch
     {
@@ -21464,6 +21464,22 @@ inline std::string PendingHeldSummon(const Run& r)
     return std::string();
 }
 
+// A unit whose hp stands at exactly 1 hp, or at 1 % of its most or less, cannot be finished by damage right now:
+// a script holds its health (Shadowfang Keep's Deathstalker Vincent goes down at low health and is not meant to die
+// there). Only that band counts: a target with more is never held, whatever its shields, heals or armour do (a
+// victim is no proof of damage landing).
+inline bool HpHeldLow(const UnitFact& u)
+{
+    return u.health == 1 || (u.health && u.maxHealth && static_cast<std::uint64_t>(u.health) * 100u <= u.maxHealth);
+}
+
+// The unit CannotDieTick has watched at HpHeldLow's band for kHpHeldMs: it is no kill target any more.
+inline bool CannotDieNow(const Run& r, std::uint64_t guid)
+{
+    auto const it = r.hpWatch.find(guid);
+    return it != r.hpWatch.end() && it->second.ms >= kHpHeldMs;
+}
+
 // The party is in combat (Facts::anyInCombat) and every unit engaged with it is one the group cannot attack
 // (Facts::engagedUnits, UnitFact::attackable false). Gnomeregan r21-19z40e step 180: the Alarm-a-bomb 2600
 // (7897) kept the party in combat, every `attack` on it was refused invalid-target, and "a fight lasted more
@@ -21478,6 +21494,18 @@ inline bool UnattackableOnlyFight(const Facts& f)
         return false;
     for (const UnitFact& u : f.engagedUnits)
         if (u.attackable)
+            return false;
+    return true;
+}
+
+// UnattackableOnlyFight, with the units CannotDieNow holds counted too: a fight the party cannot win by damage is
+// no fight on the same terms (no ceiling, the step goes on).
+inline bool UnattackableOnlyFightOrHeld(const Run& r, const Facts& f)
+{
+    if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
+        return false;
+    for (const UnitFact& u : f.engagedUnits)
+        if (u.attackable && !CannotDieNow(r, u.guid))
             return false;
     return true;
 }
@@ -21545,12 +21573,13 @@ inline bool EngagedPlanBossOrHold(const Run& r, const Facts& f)
     return false;
 }
 
-// UnattackableOnlyFight on a step where it is let go: not a boss step and not inside a scripted event (a hold,
-// or the steps leading into one), where a boss or an event unit may stand unattackable for a while in its own
-// fight (a phase, a submerge) and the fight must keep its handling, its timer and its ceiling. Nor while any
-// engaged unit is a boss or an event unit of the plan, whatever the step (EngagedPlanBossOrHold): Scarlet
-// Cathedral r23 slot 5 fought Mograine on pull step 66; his fake death and a charmed judge read the fight as
-// unattackable only, the grace let it go, and the regroup released the dead into his and Whitemane's fight.
+// UnattackableOnlyFight (and the units CannotDieNow holds) on a step where it is let go: not a boss step and not
+// inside a scripted event (a hold, or the steps leading into one), where a boss or an event unit may stand
+// unattackable for a while in its own fight (a phase, a submerge) and the fight must keep its handling, its timer
+// and its ceiling. Nor while any engaged unit is a boss or an event unit of the plan, whatever the step
+// (EngagedPlanBossOrHold): Scarlet Cathedral r23 slot 5 fought Mograine on pull step 66; his fake death and a
+// charmed judge read the fight as unattackable only, the grace let it go, and the regroup released the dead into
+// his and Whitemane's fight.
 inline bool UnattackableLetGoStep(const Run& r)
 {
     const PlanStep* const s = Current(r);
@@ -21559,7 +21588,7 @@ inline bool UnattackableLetGoStep(const Run& r)
 
 inline bool UnattackableFightLetGo(const Run& r, const Facts& f)
 {
-    return UnattackableLetGoStep(r) && UnattackableOnlyFight(f) && !EngagedPlanBossOrHold(r, f);
+    return UnattackableLetGoStep(r) && UnattackableOnlyFightOrHeld(r, f) && !EngagedPlanBossOrHold(r, f);
 }
 
 // One snapshot proves nothing: a live mob can be unattackable for a moment (a burrow, a phase, a scripted
@@ -21567,8 +21596,9 @@ inline bool UnattackableFightLetGo(const Run& r, const Facts& f)
 // that lets it go (UnattackableFightLetGo) for this long without a break before the fight counts as no fight.
 constexpr std::uint32_t kUnattackableGraceMs = 10000;
 
-// One tick of that grace (Codex adversarial review of b981daeb): any engaged unit attackable, a step that does
-// not let it go, or a changed set starts it over at once. True once the same set has stood kUnattackableGraceMs.
+// One tick of that grace (Codex adversarial review of b981daeb): an engaged unit that is attackable and not held
+// (CannotDieNow), a step that does not let it go, or a changed set starts it over at once. True once the same set
+// has stood kUnattackableGraceMs.
 inline bool UnattackableGraceTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     if (!UnattackableFightLetGo(r, f))
@@ -21992,13 +22022,28 @@ inline bool FightOn(Run& r, const Facts& f, std::uint32_t dt)
 }
 
 // A bot of the party (not the commander: the glue lists the bound bots only) held in combat by units the group
-// cannot attack only: every unit engaged with it or its pet is one (MemberFact::engaged).
+// cannot attack only: every unit engaged with it or its pet is one (MemberFact::engaged), or stands in HpHeldLow's
+// band. The glue re-reads the bot's engaged units itself before it drops a bot the run named; the run names one
+// only for a unit the watch proved held (HeldByNoKill), so a bare 1-hp target at that point is a fight the bot is
+// about to finish.
 inline bool HeldByUnattackable(const MemberFact& m)
 {
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (u.attackable)
+        if (u.attackable && !HpHeldLow(u))
+            return false;
+    return true;
+}
+
+// CombatDropTick's read of the same: every unit engaged with the bot or its pet is one the group cannot attack, or
+// one CannotDieNow holds (the watch, never a bare 1 hp: a low target is a fight until the watch proves it held).
+inline bool HeldByNoKill(const Run& r, const MemberFact& m)
+{
+    if (!m.engagedRead || m.engaged.empty())
+        return false;
+    for (const UnitFact& u : m.engaged)
+        if (u.attackable && !CannotDieNow(r, u.guid))
             return false;
     return true;
 }
@@ -22041,7 +22086,8 @@ constexpr std::uint32_t kCombatDropRepeatMs = 10000;
 // per kCombatDropRepeatMs per bot. An attackable unit, a changed set or another step kind starts it over, and so
 // does a change of kind: one unit first UNATTACKABLE then attackable but far away (a phase ending while the unit
 // stands far off) stands the full kFarHoldGraceMs before the drop, not the far grace minus the unattackable time.
-// Returns the note for the drops of this tick ("Varcus dropped combat with entry 7897 (cannot be attacked)"; a bot outside the instance: "(outside the instance)").
+// Returns the note for the drops of this tick ("Varcus dropped combat with entry 7897 (cannot be attacked)", or
+// "(cannot die now)" for a unit the watch proved held; a bot outside the instance: "(outside the instance)").
 // The same for a bot held by far units only (HeldByFarUnitsOnly) while the lead bot is far from the plan
 // (LeadFarFromPlan), on any step, after kFarHoldGraceMs ("Unjin dropped combat with entry 11484 (305.2 yd away)").
 // Neither kind drops while a held-on unit is a boss or an event unit of the plan (the planUnit guard below, the
@@ -22077,7 +22123,7 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         for (const UnitFact& u : m.engaged)
             if (PlanBossOrHoldEntry(r, u.entry))
                 planUnit = true;
-        bool const unattackable = letGo && !planUnit && HeldByUnattackable(m);
+        bool const unattackable = letGo && !planUnit && HeldByNoKill(r, m);
         bool const farHeld = !unattackable && !planUnit && farOff && HeldByFarUnitsOnly(m);
         std::uint32_t stillMs = 0;
         auto const still = r.still.find(m.name);
@@ -22121,7 +22167,8 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
                 for (const UnitFact& u : m.engaged)
                     units += (units.empty() ? "entry " : ", entry ") + std::to_string(u.entry) +
                         (farHeld ? " (" + Num(u.distLead) + " yd away)"
-                             : std::string(m.offPlanMap ? " (outside the instance)" : " (cannot be attacked)"));
+                             : std::string(m.offPlanMap ? " (outside the instance)"
+                                   : CannotDieNow(r, u.guid) ? " (cannot die now)" : " (cannot be attacked)"));
                 note += (note.empty() ? "" : "; ") + m.name + " dropped combat with " + units;
             }
         }
@@ -22139,43 +22186,65 @@ inline std::string GuidHex(std::uint64_t guid)
     return buf;
 }
 
-// One fight tick of the watch on units that cannot die now (Scarlet Cathedral r23 slot 5: Whitemane sat at 1 hp
-// of 5284 under her script's invincibility, her revive of a dead Mograine never came, and the fight ceiling's
-// pause was resumed four times into the same fight). Only a unit at exactly 1 hp, or at 1 % of its most or less,
-// counts (HpHeldLow): a target with more is never held, whatever its shields, heals or armour do (a Codex review:
-// a victim is no proof of damage landing). Each such engaged unit the group can attack, not evading: while a party
-// bot or pet has it as its victim (UnitFact::partyHits) and its hp does not change, its time runs; any change of
-// its hp or a tick with no party member on it starts it over, and a unit out of that band or no longer engaged is
-// forgotten. At kHpHeldMs the run
-// pauses with its own note. A resume is allowed (the step's stop rule bounds the repeats). True when it paused.
-inline bool HpHeldLow(const UnitFact& u)
+// Whether a held unit's fight stays the plan's fight, where the run keeps its pause instead of ignoring it: a boss
+// step, an event, or any engaged unit that is a plan boss or a hold's unit (UnattackableFightLetGo's guard).
+inline bool CannotDiePauseWanted(const Run& r, const Facts& f)
 {
-    return u.health == 1 || (u.health && u.maxHealth && static_cast<std::uint64_t>(u.health) * 100u <= u.maxHealth);
+    return !UnattackableLetGoStep(r) || EngagedPlanBossOrHold(r, f);
 }
 
-inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
+// One fight tick of the watch on units that cannot die now (Cathedral's Whitemane sat at 1 hp of 5284 under her
+// script's invincibility, her revive of a dead Mograine never came, and the fight ceiling's pause was resumed four
+// times into the same fight). Only a unit in HpHeldLow's band the group can attack and that is not evading is
+// watched: while a party bot or pet has it as its victim (UnitFact::partyHits) and its hp does not change, its time
+// runs; a change of its hp, or a tick with no party member on it before it is held, starts it over, and a unit out
+// of that band or no longer engaged is forgotten. Once held (CannotDieNow) it stays held while the band and its hp
+// stand, even after the run moved the pack's focus off it. On a step that lets it go, the unit is no kill target
+// and its combat is no fight (UnattackableOnlyFightOrHeld, CombatDropTick): the run goes on, and the returned note
+// says why. On a boss step, in an event or with a plan boss engaged (CannotDiePauseWanted) the fight is the plan's
+// and HpHeldTick pauses instead.
+inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     if (!f.anyInCombat || !f.engagedRead)
     {
         r.hpWatch.clear();
-        return false;
+        return std::string();
     }
+    bool const pauseWanted = CannotDiePauseWanted(r, f);
+    std::string note;
     std::unordered_map<std::uint64_t, Run::HpWatch> next;
     for (const UnitFact& u : f.engagedUnits)
     {
         if (!HpHeldLow(u) || !u.attackable || u.evading)
             continue;
         auto const had = r.hpWatch.find(u.guid);
+        bool const wasHeld = had != r.hpWatch.end() && had->second.ms >= kHpHeldMs;
         Run::HpWatch w;
         w.entry = u.entry;
         w.hp = u.health;
-        // The 60 s are continuous targeting at the same hp: a tick with no party member on it starts them over
-        // (Codex review round 2).
-        if (had != r.hpWatch.end() && had->second.hp == u.health && u.partyHits)
+        // The 60 s are continuous targeting at the same hp before it is held; a held unit keeps its mark while the
+        // band stands, though the focus left it (the pack's skull moved on).
+        if (had != r.hpWatch.end() && had->second.hp == u.health && (u.partyHits || wasHeld))
             w.ms = had->second.ms + dt;
+        if (!wasHeld && w.ms >= kHpHeldMs && !pauseWanted && note.empty())
+        {
+            std::string const at = w.hp == 1 ? std::string("1 hp") : std::to_string(w.hp) + " hp (1 % or less)";
+            note = "entry " + std::to_string(w.entry) + " stays at " + at +
+                ": it cannot die now (an event or script holds it); not a kill target, the run goes on";
+        }
         next[u.guid] = w;
     }
     r.hpWatch = std::move(next);
+    return note;
+}
+
+// The pause for a held unit whose fight is the plan's (CannotDiePauseWanted): the old note, unchanged. Elsewhere
+// the unit is ignored and the run goes on (CannotDieTick's note). True when it paused.
+inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    (void)dt;
+    if (!CannotDiePauseWanted(r, f))
+        return false;
     for (const auto& [guid, w] : r.hpWatch)
     {
         if (w.ms < kHpHeldMs)
@@ -22187,6 +22256,66 @@ inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
         return true;
     }
     return false;
+}
+
+// The engaged units CannotDieNow holds, for a note: "entry 4444 at 5 hp (1 % or less), unit 0xF130...".
+inline std::string HeldUnitsNote(const Run& r, const Facts& f)
+{
+    std::string s;
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        if (!CannotDieNow(r, u.guid))
+            continue;
+        auto const it = r.hpWatch.find(u.guid);
+        if (it == r.hpWatch.end())
+            continue;
+        std::string const at = it->second.hp == 1 ? std::string("1 hp")
+            : std::to_string(it->second.hp) + " hp (1 % or less)";
+        s += (s.empty() ? "entry " : ", entry ") + std::to_string(u.entry) + " at " + at + ", unit " +
+            GuidHex(u.guid);
+    }
+    return s;
+}
+
+// The facts of a tick where the run holds units that cannot die now: the same facts with each held unit marked as
+// one the group cannot attack (UnitFact::attackable false), so every rule the run already has for such a unit
+// applies: no pull, no focus, no guard order, no crowd control, no pack residue, and no fight when they are all
+// that is engaged. False (out untouched) when no engaged unit is held.
+inline bool CannotDieView(const Run& r, const Facts& f, Facts& out)
+{
+    if (r.hpWatch.empty())
+        return false;
+    bool any = false;
+    for (const UnitFact& u : f.engagedUnits)
+        if (CannotDieNow(r, u.guid))
+        {
+            any = true;
+            break;
+        }
+    if (!any)
+        return false;
+    out = f;
+    auto const mark = [&r](std::vector<UnitFact>& units)
+    {
+        for (UnitFact& u : units)
+            if (CannotDieNow(r, u.guid))
+                u.attackable = false;
+    };
+    mark(out.engagedUnits);
+    mark(out.killFirst);
+    mark(out.units);
+    mark(out.patrollers);
+    mark(out.packResidue);
+    mark(out.hopUnits);
+    mark(out.partyAttackers);
+    mark(out.nestUnits);
+    mark(out.ccHeld);
+    mark(out.raid.walkAttackers);
+    if (CannotDieNow(r, out.leadAttacker.guid))
+        out.leadAttacker.attackable = false;
+    for (MemberFact& m : out.members)
+        mark(m.engaged);
+    return true;
 }
 
 // How many engaged units a note names; the rest are counted.
@@ -22582,16 +22711,25 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     Facts view;
     bool const offMap = PlanMapFightView(raw, view);
     const Facts& in = offMap ? view : raw;
-    // Combat with units the group cannot attack only is no fight (UnattackableOnlyFight) once the same units
-    // have stood so for the grace (UnattackableGraceTick): the step runs on a view with the combat flags cleared.
+    // The units a script holds at 1 hp (or 1 % or less) are watched first, on the party's own read: a unit held
+    // long enough is no kill target (CannotDieNow), and a step that lets it go treats its fight as no fight.
+    std::string const heldNote = CannotDieTick(r, in, dt);
+    // Combat with units the group cannot attack only, or that cannot die now, is no fight (UnattackableOnlyFight,
+    // UnattackableOnlyFightOrHeld) once the same units have stood so for the grace (UnattackableGraceTick): the step
+    // runs on a view with the combat flags cleared.
     bool const unattackable = UnattackableGraceTick(r, in, dt);
     Facts quiet;
     // A combat only a respawn nest holds is no fight, at once: the step runs on the same quiet view (NestOnlyCombat),
     // so a bot left fighting the pit's trolls does not hold the regroup ("13 dead: fighting on") or a walk.
     bool const nestOnly = !unattackable && NestOnlyCombat(r, in);
+    // The held units marked as ones the group cannot attack: no pull, no focus, no guard order, no residue, and a
+    // pull whose pack is clear walks on with the unit still standing there (CannotDieView).
+    Facts heldView;
+    bool const heldMarked = CannotDieView(r, in, heldView);
+    const Facts& src = heldMarked ? heldView : in;
     if (unattackable || nestOnly)
     {
-        quiet = in;
+        quiet = src;
         quiet.anyInCombat = false;
         quiet.leadInCombat = false;
         quiet.staleCombat = false;
@@ -22599,7 +22737,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // The bots held by such units only: their combat is dropped after the same grace (CombatDropTick), and a
     // gather's ceiling waits for them meanwhile (HeldStragglerWait).
     std::string const dropNote = CombatDropTick(r, in, dt);
-    const Facts& f = (unattackable || nestOnly) ? quiet : in;
+    const Facts& f = (unattackable || nestOnly) ? quiet : src;
     // The boss's patrol round, read once by the glue for the current boss step: latched here so a paused tick does
     // not ask the world again (ResetStep clears it for a resumed step).
     if (f.bossPatrolRead && !r.bossPatrolRead)
@@ -22612,12 +22750,24 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     r.leadOffFloorMs = f.leadOffFloor ? r.leadOffFloorMs + dt : 0;
     if (!f.anyInCombat)
     {
-        r.hpWatch.clear(); // HpHeldTick watches one fight
-        ClearFightProgress(r); // ... and so does FightProgressTick
-        EndRetreat(r);         // ... and the retreat at two dead (RetreatTick)
+        ClearFightProgress(r); // FightProgressTick watches one fight
+        EndRetreat(r);         // ... and so does the retreat at two dead (RetreatTick)
     }
     bool const firstUnattackable = unattackable && !r.unattackableFight;
     r.unattackableFight = unattackable;
+    // The note is built here, before the step runs: a pack cleared on this tick resets the run's watch (ResetStep),
+    // and the held units it names would be gone by the end of the tick.
+    std::string combatNote;
+    if (firstUnattackable)
+    {
+        std::string const held = HeldUnitsNote(r, in);
+        if (held.empty())
+            combatNote = std::string("in combat with units the group cannot attack only (") + EngagedUnitsNote(in) +
+                "): not counted as a fight";
+        else
+            combatNote = std::string("in combat with units that cannot die now only (") + held +
+                "): not counted as a fight";
+    }
     r.shotGateRan = false;
     r.summonRefusedOffFloor = false;
     SyncCcIcons(r, f);
@@ -22670,8 +22820,9 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
         EndShotHold(r); // the pull stand's hold ends with any tick its gate did not run on
     ArmReachedTriggers(r); // the steps this tick reached
     if (firstUnattackable && r.state == State::Running)
-        r.note += (r.note.empty() ? "" : "; ") + std::string("in combat with units the group cannot attack only (") +
-            EngagedUnitsNote(in) + "): not counted as a fight";
+        r.note += (r.note.empty() ? "" : "; ") + combatNote;
+    if (!heldNote.empty() && r.state == State::Running)
+        r.note += (r.note.empty() ? "" : "; ") + heldNote;
     if (!dropNote.empty())
         r.note += (r.note.empty() ? "" : "; ") + dropNote;
     // The pull's joiners, measured over its window: one line, appended to the tick's note once the rest of the
@@ -23951,6 +24102,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // None left and the focused unit is gone (FocusGone: dead or
         // crowd-controlled): the focus is over, and with it the guard's reason
         // to keep watching (GuardTarget). One still alive (evading, say) keeps it.
+        // A held unit (CannotDieNow) is no kill target: the run's skull comes off it, so the pack's fallback may
+        // take the next unit, and no new focus is sent at it.
+        if (r.focusGuid != 0 && CannotDieNow(r, r.focusGuid))
+            DropFocus(r);
         SettleFocusIcons(r, f);
         if (const UnitFact* const h = PlayerSkullFocus(r, f))
         {

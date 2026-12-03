@@ -27649,6 +27649,86 @@ static void TestUnitThatCannotDieNowPauses()
     CHECK(EngagedUnitsNote(charmed).find("entry 3977") == 0);
 }
 
+// Shadowfang Keep leg 7: Deathstalker Vincent (4444) goes down at 5 hp and is not meant to die there. He is no plan
+// boss and stands on a pull step, so once the watch proves the hold he is no kill target: the skull comes off him,
+// no ceiling pause, and the pull clears with him still standing (his combat is dropped after the unattackable
+// grace). The glue's own re-read before a drop (DropUnattackableCombat) accepts the low-hp unit the run named.
+static void TestHeldUnitOnAPullStepIsIgnored()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 9)};
+    auto vincent = []()
+    {
+        UnitFact u = Engaged(Unit(0xF13000115C0022ull, 4444, 20));
+        u.hostile = true;
+        u.attackable = true;
+        u.health = 5;
+        u.maxHealth = 500;
+        u.partyHits = true;
+        return u;
+    };
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {vincent()};
+    MemberFact tank = Mem("Tanky", 0);
+    MemberFact mage = Mem("Varcus", 5);
+    for (MemberFact* m : {&tank, &mage})
+    {
+        m->inCombat = true;
+        m->engagedRead = true;
+        m->engaged = {vincent()};
+    }
+    f.members = {tank, mage};
+    f.maxMemberYd = 5;
+    std::uint32_t const heldTicks = kHpHeldMs / kTickMs;
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = 10000;
+    // Until the watch proves the hold it is a real fight: no quiet, no ignored note.
+    for (std::uint32_t i = 0; i < heldTicks; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.note.find("cannot die now") == std::string::npos);
+    }
+    CHECK(!CannotDieNow(r, vincent().guid));
+    // Held: no pause, the run line says it is no kill target, and the run's skull comes off it.
+    Tick(r, f);
+    CHECK(CannotDieNow(r, vincent().guid));
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(r.note.find("entry 4444 stays at 5 hp (1 % or less): it cannot die now (an event or script holds it); "
+        "not a kill target, the run goes on") != std::string::npos);
+    CHECK(r.note.find("skip goes on without this step") == std::string::npos);
+    CHECK(r.focusGuid == 0);
+    // The unattackable grace runs on the same units: eight ticks of a fight, then the fight is let go.
+    for (std::uint32_t i = 1; i < graceTicks - 1; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+    }
+    Tick(r, f);
+    CHECK(r.state == State::Running && !r.fighting);
+    CHECK(r.note.find("in combat with units that cannot die now only (entry 4444 at 5 hp (1 % or less), "
+        "unit 0x00F13000115C0022): not counted as a fight") != std::string::npos);
+    CHECK((r.combatDrops == std::vector<std::string>{"Tanky", "Varcus"}));
+    CHECK(r.note.find("Tanky dropped combat with entry 4444 (cannot die now); Varcus dropped combat with entry 4444 "
+        "(cannot die now)") != std::string::npos);
+    // The pull clears with Vincent still standing there.
+    for (int i = 0; i < 20 && r.step == 0 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1 && r.note.find("pack cleared") != std::string::npos);
+    // The glue's re-read (HeldByUnattackable) accepts the low-hp unit the run named, and a real fight at 50 % not.
+    MemberFact low = Mem("Varcus", 5);
+    low.engagedRead = true;
+    low.engaged = {vincent()};
+    CHECK(HeldByUnattackable(low));
+    low.engaged[0].health = 250;
+    CHECK(!HeldByUnattackable(low));
+}
+
 // Dragonmaw Retreat r25 slot 7 (2026-10-23): step 260 paused four times on "a fight lasted more than 180 s (kept on
 // by entry 62072 ... attackable)" while the boss Searistrasz (62072) lost hp steadily from 100 % to 7 % over about
 // 20 min with the party fine; he died on his own after the run was stopped. The ceiling now pauses only when no
@@ -40505,6 +40585,7 @@ int main()
     TestDoneNoteUnchangedWithNoSkippedBoss();
     TestSpawnEventsOffReadsEveryAssociation();
     TestUnitThatCannotDieNowPauses();
+    TestHeldUnitOnAPullStepIsIgnored();
     TestSlowSteadyBossFightNeverPausesBeforeTheHardCap();
     TestFightWithNoHpLossPastTheCeilingPauses();
     TestPlanBossOnAMoveStepGetsTheBossCeiling();
