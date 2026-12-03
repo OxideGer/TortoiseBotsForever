@@ -86,7 +86,7 @@ namespace ai
         std::uint32_t skippedSteps = 0;
         std::uint32_t skippedBosses = 0;
         std::uint32_t skippedNeeds = 0;      // refused ai_dungeon_leg_need rows
-        std::uint32_t badUnits = 0;          // plans with a cut or dropped cc_priority / cc_always / kill_first / cc_never list
+        std::uint32_t badUnits = 0;          // plans with a cut or dropped cc_priority / cc_always / kill_first / cc_never / interrupt_spells list
         std::uint32_t refusedPlans = 0;      // plans the world data check refused (map, entry, item or spawn missing)
         std::vector<std::string> refusals;   // the first kNamedRefusals refused rows, in words
         // Rows each query handed the loader (accepted or not): a reload compares them with the table's row count
@@ -184,9 +184,9 @@ namespace ai
     inline bool SamePlanStep(const PlanStep& a, const PlanStep& b)
     {
         return a.leg == b.leg && a.seq == b.seq && a.kind == b.kind && a.entry == b.entry && a.x == b.x && a.y == b.y &&
-            a.z == b.z && a.radius == b.radius && a.item == b.item && a.param == b.param && a.flags == b.flags &&
-            a.timeoutS == b.timeoutS && a.entries == b.entries && a.exactLaunch == b.exactLaunch && a.openProof == b.openProof &&
-            a.tacticEntries == b.tacticEntries; // a boss step's joined ai_boss_tactic subjects (JoinBossTactics)
+            a.z == b.z && a.radius == b.radius && a.item == b.item && a.param == b.param && a.door == b.door &&
+            a.flags == b.flags && a.timeoutS == b.timeoutS && a.entries == b.entries && a.exactLaunch == b.exactLaunch &&
+            a.openProof == b.openProof && a.tacticEntries == b.tacticEntries; // a boss step's joined ai_boss_tactic subjects (JoinBossTactics)
     }
 
     inline bool SamePlanNeed(const PlanLegNeed& a, const PlanLegNeed& b)

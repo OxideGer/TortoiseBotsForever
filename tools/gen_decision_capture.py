@@ -58,6 +58,8 @@ HEADERS = (
     "ai/playerbot/DungeonPlanPolicy.h",
     "ai/playerbot/BossTacticsPolicy.h",
     "ai/playerbot/policy/combat/RangedApproachPolicy.h",
+    "ai/playerbot/policy/dungeon/NoMotionGuardPolicy.h",
+    "ai/playerbot/policy/dungeon/PartialRouteStallPolicy.h",
 )
 
 SCALARS = {

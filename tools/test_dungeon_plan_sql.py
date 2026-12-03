@@ -399,9 +399,9 @@ def forever_migrations():
             yield os.path.basename(path), handle.read()
 
 
-def created_columns():
+def columns_of(files):
     columns = {}
-    for _name, text in list(migrations()) + list(forever_migrations()):
+    for _name, text in files:
         for table in TABLES:
             match = re.search(r"CREATE TABLE IF NOT EXISTS `%s` \((.*?)\n\) ENGINE" % table, text, re.S)
             if match:
@@ -409,6 +409,10 @@ def created_columns():
             for alter in re.findall(r"ALTER TABLE `%s`(.*?);" % table, text, re.S):
                 columns.setdefault(table, set()).update(re.findall(r"ADD COLUMN (?:IF NOT EXISTS )?`(\w+)`", alter))
     return columns
+
+
+def created_columns():
+    return columns_of(list(migrations()) + list(forever_migrations()))
 
 
 def loader_columns():
@@ -433,6 +437,35 @@ class DungeonPlanSql(unittest.TestCase):
         for table, cols in loaded.items():
             missing = cols - created.get(table, set())
             self.assertFalse(missing, "%s: the loader reads columns no migration creates: %s" % (table, missing))
+
+    def test_forever_schema_carries_every_turtle_added_column(self):
+        # ForeverCore applies forever/sql/world only, while the Turtle migrations are not in its update path. The
+        # loader names every column of its SELECT, so a column the Turtle folder adds must exist in the ForeverCore
+        # schema too, or a ForeverCore database cannot load a single plan (ai_dungeon_step.door did exactly that).
+        turtle = columns_of(migrations())
+        forever = columns_of(forever_migrations())
+        for table in TABLES:
+            missing = turtle.get(table, set()) - forever.get(table, set())
+            self.assertFalse(missing, "%s: the Turtle migrations add columns forever/sql/world does not: %s" % (table, missing))
+
+    def test_forever_migrations_add_a_column_before_a_plan_inserts_it(self):
+        # The updater applies forever/sql/world in file-name order (and reruns a changed file), so a plan file that
+        # inserts a column must sort after the file that adds it to a fresh database: the Shadowfang Keep seed
+        # names `door`, and the updater would stop on the unknown column if the ALTER came later in name order.
+        schema = {}
+        for name, text in sorted(forever_migrations()):
+            for table in TABLES:
+                match = re.search(r"CREATE TABLE IF NOT EXISTS `%s` \((.*?)\n\) ENGINE" % table, text, re.S)
+                if match:
+                    schema.setdefault(table, set()).update(re.findall(r"^\s+`(\w+)`", match.group(1), re.M))
+                for alter in re.findall(r"ALTER TABLE `%s`(.*?);" % table, text, re.S):
+                    schema.setdefault(table, set()).update(re.findall(r"ADD COLUMN (?:IF NOT EXISTS )?`(\w+)`", alter))
+            for table, cols in re.findall(r"INSERT INTO `(\w+)` \(([^)]*)\)", text):
+                if table not in TABLES:
+                    continue
+                missing = set(re.findall(r"`(\w+)`", cols)) - schema.get(table, set())
+                self.assertFalse(missing, "%s: inserts %s columns the ForeverCore schema has not added yet: %s" %
+                                 (name, table, missing))
 
     def test_plan_reexports_delete_their_rows_before_inserting(self):
         # 20261024150700 lost its DELETE FROM `ai_dungeon_step` / `ai_dungeon_leg` lines in a hand edit after
