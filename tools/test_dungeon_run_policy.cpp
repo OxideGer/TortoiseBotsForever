@@ -2313,13 +2313,11 @@ static void TestApproachSkipRetryKeepsTheCap()
     CHECK(r.note == "approach skips used up (3) at step 3" && r.approachSkips == 3);
 }
 
-// The landing is judged on the coordinates the rescue order carries (one decimal, Num): a floor in band at the exact height
-// (12.04) but out of band at the ordered one (12.0) is not sent, since DoRescue would refuse it on every retry. A floor in
-// band at both heights is sent.
+// The landing is judged on the coordinates the rescue order carries (one decimal, Num), at arming and at the send: a floor in
+// band at the exact height (12.04) but out of band at the ordered one (12.0) is no skip (the hops' pause), and a floor in band
+// only at the ordered height (12.56 is 12.6 in the order) is sent.
 static void TestApproachSkipLandingIsJudgedAtTheOrderedHeight()
 {
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 12.04f)};
     auto dragBack = [](Run& r, Facts& f)
     {
         for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
@@ -2331,6 +2329,8 @@ static void TestApproachSkipLandingIsJudgedAtTheOrderedHeight()
             f.leadX = 0;
         }
     };
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 12.04f)};
     Run ok = Start(&plan);
     ok.restDue = false;
     Facts fk = Party(0);
@@ -2352,12 +2352,55 @@ static void TestApproachSkipLandingIsJudgedAtTheOrderedHeight()
     fb.pointLiquid = [](float, float, float) { return false; };
     fb.pointFloorZ = [](float, float, float) { return 12.52f; }; // up to 12.54 at 12.04, up to 12.5 at the ordered 12.0
     dragBack(bad, fb);
-    CHECK(bad.strandDue && bad.strandApproach); // the exact height passes the arming check
-    RescueReadClear(fb, bad);
-    std::string none;
-    StrandedTeleportTick(bad, fb, 0, none);
-    CHECK(none.empty() && bad.state == State::Paused && !bad.strandOn);
-    CHECK(bad.note.find("the teleport to the point of step 1 is not taken") == 0);
+    CHECK(!bad.strandDue && bad.state == State::Paused); // no skip is armed for it
+    CHECK(bad.note.find("approach hops did not bring the party within") != std::string::npos);
+    DungeonPlan up;
+    up.steps = {Step(PlanStepKind::Move, 1000, 0, 12.56f)};
+    Run rounded = Start(&up);
+    rounded.restDue = false;
+    Facts fr = Party(0);
+    fr.seen = false;
+    fr.approachKnown = true;
+    fr.pointLiquid = [](float, float, float) { return false; };
+    fr.pointFloorZ = [](float, float, float) { return 13.08f; }; // out of band at 12.56 (up to 13.06), in it at 12.6 (up to 13.1)
+    dragBack(rounded, fr);
+    CHECK(rounded.strandDue && rounded.strandApproach);
+    RescueReadClear(fr, rounded);
+    std::string up_sent;
+    StrandedTeleportTick(rounded, fr, 0, up_sent);
+    CHECK(up_sent.find("rescue from ") == 0 && up_sent.find(" to 1000.0 0.0 12.6 skip") != std::string::npos);
+}
+
+// An approach skip waits for its point's read while the lead bot's walk is held back (RescueDue sets walkBack). A point that
+// comes into sight before anything is sent is walked to by the move step: the skip is dropped, unspent and unsent.
+static void TestApproachSkipCancelsWhenThePointIsInSight()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach && r.walkBack);
+    f.seen = true; // the point is in sight before its read answers
+    std::string order;
+    CHECK(!StrandedTeleportTick(r, f, 0, order) && order.empty());
+    CHECK(!r.strandDue && !r.strandApproach && !r.walkBack && r.approachSkips == 0 && r.state == State::Running);
 }
 
 // A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
@@ -40393,6 +40436,7 @@ int main()
     TestApproachSkipCountIsSentNotLanded();
     TestApproachSkipRetryKeepsTheCap();
     TestApproachSkipLandingIsJudgedAtTheOrderedHeight();
+    TestApproachSkipCancelsWhenThePointIsInSight();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();

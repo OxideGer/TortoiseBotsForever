@@ -12802,7 +12802,7 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
 inline bool MoveSkipAllowed(const Run& r, const Facts& f, const PlanStep& s)
 {
     return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
-        f.unreadMemberSlots == 0 && SkipLandingDry(f, s.x, s.y, s.z);
+        f.unreadMemberSlots == 0 && SkipLandingDry(f, OrderedCoord(s.x), OrderedCoord(s.y), OrderedCoord(s.z));
 }
 
 // The skip is taken when MoveSkipAllowed holds and the run has fewer than kMaxApproachSkips counted skips. The count goes
@@ -14567,6 +14567,17 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     }
     if (!r.strandDue)
         return false;
+    // An approach skip is for a point out of sight. While its read is pending the lead bot's walk is held back (RescueDue);
+    // a point that comes into sight before anything is sent is walked to by the move step, so the skip is dropped unspent.
+    if (r.strandApproach && f.seen)
+    {
+        r.strandDue = false;
+        r.strandApproach = false;
+        r.walkBack = false;
+        r.rescueScanWanted = false;
+        r.rescueHoldMs = 0;
+        return false;
+    }
     if (f.anyInCombat || f.leadInCombat)
     {
         // A read taken now says nothing the send will use: the point's live hostiles have moved by the fight's end.
