@@ -4797,6 +4797,41 @@ static void TestDeathRoundBackOff()
         CHECK(r.note.find("a back-off") == std::string::npos);
     }
     {
+        // A fight the quiet view hides (an unattackable or respawn-nest combat) still holds the round open: the raw
+        // fight has not ended, so the back-off waits. The next tick, with the raw fight over, closes and pauses.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        f.anyInCombat = false;
+        CHECK(!MemberDeathLoopTick(r, f, true));
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        CHECK(MemberDeathLoopTick(r, f, false));
+        CHECK(r.state == State::Paused && r.stepDeathRounds == 3);
+    }
+    {
+        // A rolling window wipe (every bot died within 90 s, with revivals between) completed on the tick a third
+        // round would close: the round is discarded, so NoteWipes later on this tick records the wipe.
+        Run r = Start(&plan);
+        r.stepDeathRoundsStep = r.step;
+        r.stepDeathRounds = 2;
+        r.deathRoundInCombat = true;
+        r.deathRoundDeaths = true;
+        r.runMs = 100000;
+        r.diedAtMs = {{"Tanky", 99000}, {"Mage", 99500}, {"Healer", 99800}, {"Paladin", 99950}};
+        Facts f = Party(0);
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        f.members = {Mem("Tanky", 0), Mem("Mage", 0), Mem("Healer", 0), Mem("Paladin", 0)};
+        f.anyInCombat = false;
+        CHECK(!MemberDeathLoopTick(r, f, false));
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+    }
+    {
         // Wipes are the wipe rules' business: they do not open a round.
         Run r = Start(&plan);
         Facts f = Party(0);

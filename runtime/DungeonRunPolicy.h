@@ -2143,6 +2143,8 @@ inline bool FrozenMember(const Facts& f, const std::string& name)
 inline std::uint32_t WipeDead(const Facts& f);
 inline bool WipeLevel(const Facts& f, std::uint32_t dead);
 inline std::uint32_t PartyDead(const Facts& f);
+struct Run;
+inline bool WindowWipe(const Run& r, const Facts& f);
 inline bool PartyGathered(const Facts& f);
 
 // A bot's own stand point in a hold (HoldStands): the glue walks it there and
@@ -4288,8 +4290,9 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // fight ends, so several deaths in one fight (a battle resurrection included) are one round, and a fight that
 // develops into a wipe is discarded (the wipe rules own it); a death outside any fight is its own round. An
 // automatic resume keeps the count (it is the run's own retry, not a fresh one); a player's resume starts it over.
-// True: the run paused.
-inline bool MemberDeathLoopTick(Run& r, const Facts& f)
+// `combatForRounds` is the raw plan-instance fight flag before Tick's quiet view (unattackable or nest-only combat):
+// a round does not close while that fight is still on. True: the run paused.
+inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
 {
     if (r.stepDeathsStep != r.step)
     {
@@ -4305,7 +4308,12 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
         r.deathRoundWipe = false;
     }
     std::unordered_set<std::string> const absent(f.absentNames.begin(), f.absentNames.end());
-    bool const wipe = !f.leadAlive || WipeLevel(f, PartyDead(f)) || (f.total > 0 && f.alive == 0);
+    // The same death times NoteWipes records, so a wipe the rolling window completes on this tick is known before a
+    // round is committed (and the back-off cannot take precedence over it).
+    for (const std::string& name : f.deadNames)
+        if (!r.deadNow.count(name))
+            r.diedAtMs[name] = r.runMs;
+    bool const wipe = !f.leadAlive || WipeLevel(f, PartyDead(f)) || (f.total > 0 && f.alive == 0) || WindowWipe(r, f);
     bool newRealDead = false;
     for (const std::string& name : f.deadNames)
     {
@@ -4318,7 +4326,7 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
             ++r.stepDeaths[name];
     }
     r.deadLastTick = std::unordered_set<std::string>(f.deadNames.begin(), f.deadNames.end());
-    bool const inCombat = f.anyInCombat;
+    bool const inCombat = combatForRounds;
     if (inCombat && !r.deathRoundInCombat)
     {
         r.deathRoundDeaths = false;
@@ -4357,7 +4365,7 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
             "AiPlayerbot.RunTeleportReturnYd), then .bot run resume");
         return true;
     }
-    if (r.stepDeathRounds >= kDeathRoundsPerStep)
+    if (r.stepDeathRounds >= kDeathRoundsPerStep && !combatForRounds)
     {
         Pause(r, "a back-off: " + std::to_string(r.stepDeathRounds) + " death rounds at this step (the party is not "
             "clearing it): rest to full, use crowd control or another pull spot, .bot run skip leaves the step out, "
@@ -22123,7 +22131,7 @@ inline bool RegroupPlayerWait(Run& r, const Facts& f, std::uint32_t dt)
     return true;
 }
 
-inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines);
+inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds);
 inline void EndRetreat(Run& r);
 inline std::string JoinerReport(const Run& r);
 
@@ -22192,13 +22200,13 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
                     r.note = "waiting for the summoned " + pending;
                 }
                 else
-                    order = TickBody(r, HoldView(r, f), dt, lines);
+                    order = TickBody(r, HoldView(r, f), dt, lines, in.anyInCombat);
             }
             held = true;
         }
     }
     if (!held)
-        order = TickBody(r, f, dt, lines);
+        order = TickBody(r, f, dt, lines, in.anyInCombat);
     // A jump in the tick body set r.step straight at the stop, after the check at the tick's start
     // (AbandonDeferRetry): any order built for the stop step is dropped.
     if (r.untilHit || StopAtUntil(r))
@@ -22636,7 +22644,7 @@ inline void JoinersTick(Run& r, const Facts& f, std::uint32_t dt)
     }
 }
 
-inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines)
+inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds)
 {
     std::string order;
     if (r.state != State::Running)
@@ -22665,7 +22673,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.returnHold.clear();
     UpdateSummonOutcomes(r, f);
     NoteDeadSeen(r, f);
-    if (MemberDeathLoopTick(r, f))
+    if (MemberDeathLoopTick(r, f, combatForRounds))
         return order;
     NoteLeadDeath(r, f);
     // A member revived away from the party walks the plan's cleared route back (#313): before the fight, regroup and step
