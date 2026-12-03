@@ -5399,10 +5399,16 @@ static void TestGossipDoorClosedNamesTheDoor()
     CHECK(r.note.find("cannot be done") != std::string::npos);
 
     // The dead wording reaches the same pause.
-    f.taskText = "no-npc: no living NPC of entry 3849: a dead one lies nearby: Deathstalker Adamant (3849) lies "
+    Run d = Start(&plan);
+    Facts e = Party(0);
+    CHECK(Tick(d, e) == "gossip 3849 Tanky 1");
+    e.taskReply = 2;
+    e.taskText = "no-npc: no living NPC of entry 3849: a dead one lies nearby: Deathstalker Adamant (3849) lies "
         "dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).";
-    Tick(r, f);
-    CHECK(r.state == State::Paused && r.note.find("door 18895 is closed") != std::string::npos);
+    e.objectReadable = true;
+    e.objectState = 0;
+    Tick(d, e);
+    CHECK(d.state == State::Paused && d.note.find("door 18895 is closed") != std::string::npos);
 
     // The row says skip: the step ends skipped instead.
     DungeonPlan skipPlan;
