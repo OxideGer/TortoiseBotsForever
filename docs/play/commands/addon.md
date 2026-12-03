@@ -53,7 +53,7 @@ The addon sends short verbs over the addon channel, not chat text. The Forever s
 | :--- | :--- |
 | `action <intent>` | The party-wide orders: `attack`, `stop`, `follow`, `stay`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`, `pull`, `pullback`, `end pull`, `come`, `hold`, `comestay`, `free`, `focus skull`, `cc <mark> [bot]`, `cc clear [bot]`, `aoe [on\|off\|status]`, `loot [on\|off\|status]`, `auto cc [on\|off\|status]`, `sap [on\|off] [bot]`, `corpse run`, `release`, `repair`, `sell`, `learn`, `rest`, `drink`, `eat`, `use [bot]`, `ready`, `trade`, `raid status`, `raid tankface` and `raid douse`. The `raid custom` intents are refused because that content does not exist on ForeverCore. |
 | `free` | A bare `free` from an older panel: the same order as `action free`. |
-| `formation [botName] <formation>` | The party formation, or that bot's. |
+| `formation [botName] <formation>` | The party formation, or that bot's (the formation word may come first). |
 | `strategy <+/-/~>name[,name...] [@role|botName]` / `strategy reset` | The scoped bots' strategies. |
 | `downtime` | The same town errand as `.bot downtime`: the panel gets the ok line or the refusal code. |
 | `roster` / `list` | The roster snapshot, the handshake trailer and the party's movement states. |

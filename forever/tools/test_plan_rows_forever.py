@@ -212,11 +212,14 @@ def check(path, map_id):
             if free:
                 errs.append(f"pull step leg {s['leg']} seq {s['seq']} has no unit row but a free spawn is within {reach:.0f} yd")
     if plan['plan'] == 'shadowfang_keep':
-        # the courtyard gossip row the script adds (the exporter refuses gossip): Ashcrombe, right before the door's wait
-        w = [t for t in steps.values() if t['kind'] == 'wait_object' and t['entry'] == 18895]
-        g = w and steps.get((int(w[0]['leg']), int(w[0]['seq']) - 1))
-        if not g or g['kind'] != 'gossip' or g['entry'] != 3850 or g['param'] != 1:
-            errs.append('shadowfang_keep: no gossip 3850 (menu line 1) right before the Courtyard Door wait')
+        # the courtyard gossip rows the script adds (the exporter refuses gossip): one per team, right before the door's
+        # wait, each naming the door, so the party's own row talks and the other one is skipped
+        w = next((t for t in steps.values() if t['kind'] == 'wait_object' and t['entry'] == 18895), None)
+        before = [steps.get((int(w['leg']), int(w['seq']) - k)) for k in (1, 2)] if w else []
+        got = {(t['entry'], t['param'], t['flags'], t['door']) for t in before if t}
+        if got != {(3850, 1, 2, 18895), (3849, 1, 4, 18895)}:
+            errs.append('shadowfang_keep: no per-team gossip rows (3850 flags 2, 3849 flags 4, door 18895) right before '
+                        'the Courtyard Door wait')
         # live run 5 paused on this stables yard point: it is off this world's navmesh
         if any(t['kind'] == 'move' and abs(t['x'] + 260.549) < 0.01 and abs(t['y'] - 2283.210) < 0.01 for t in steps.values()):
             errs.append('shadowfang_keep: leg 5 still walks to -260.5 2283.2 (off the navmesh)')
