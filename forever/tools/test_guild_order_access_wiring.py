@@ -123,10 +123,14 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
         # The child links land in the move's own write, not a later one.
         self.assertLess(reassign.index("child.parentBotGuidLow = toBotGuidLow"),
                         reassign.index("MoveOrderRow(moved"))
-        self.assertIn("SetOrderWorking(fromBotGuidLow, false)", reassign)
+        # The old bot stays working only while its delivery stub hands the
+        # stock it already made over; the target takes the order either way.
+        self.assertIn("SetOrderWorking(fromBotGuidLow, handOver > 0)", reassign)
         self.assertIn("SetOrderWorking(toBotGuidLow, wasWorking)", reassign)
-        # The goal and the progress already handed over survive; the bot's own work state does not.
-        self.assertIn("moved.reportedHave = original.delivered;", reassign)
+        self.assertIn("stub.state = OrderState::Delivering;", reassign)
+        # The goal and the stock already made survive; the bot's own work state does not.
+        self.assertIn("moved.delivered = original.delivered + handOver;", reassign)
+        self.assertIn("moved.reportedHave = moved.delivered;", reassign)
         self.assertIn("ResetWorkState(moved)", reassign)
         for field in ("farmZoneId", "supplyStep", "workedTotalSec"):
             self.assertIn(f"record.{field} =", reassign, field)

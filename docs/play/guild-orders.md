@@ -114,7 +114,7 @@ A craft order that still cannot source a reagent after trying its own bags, mail
 - A child delivers into the guild bank like any order. The parent takes the delivered reagent from the bank when it can reach a banker; when no banker can be reached (or [`AiPlayerbot.GuildOrderBankWithdraw`](../server/settings/guild-orders.md#aiplayerbotguildorderbankwithdraw) is off), the child mails the reagent to the parent and the parent takes it from its mailbox; that mail arrives at once.
 - Several components can be delegated at once: while one child runs, the parent sources or delegates the rest of what it misses. A parent with nothing else to do waits for its children instead of ending `cant`. A child that still cannot supply the item ends the parent's search for that one item: it joins the parent's need list, the order keeps running and works its other components, and the need column shows what it still misses. The player may then bring the item, as with any other need-list entry.
 - Cancelling a parent stops its unfinished children. A child that already carries its share in its bags detaches from the branch instead of vanishing and still delivers that share to the guild bank (or by mail). A child may run its own sub-orders, one level deeper, up to the limit.
-- `.tb guildorder reassign <child> <newBot>` moves a child to another idle guild bot and picks craft or farm for that bot from the recipe it knows. The addon's Reassign button does the same.
+- `.tb guildorder reassign <child> <newBot>` moves a child to another idle guild bot and picks craft or farm for that bot from the recipe it knows. The addon's Reassign button does the same. Items the old bot already made for the order travel with it: the new bot counts them as done instead of making a second set, and the old bot delivers what it holds to the parent (or to you by mail) before it is free again.
 
 With [`AiPlayerbot.GuildOrderSubOrders`](../server/settings/guild-orders.md#aiplayerbotguildordersuborders) off, a craft order never asks another bot and a reagent with no source behaves as before.
 
@@ -123,6 +123,7 @@ With [`AiPlayerbot.GuildOrderSubOrders`](../server/settings/guild-orders.md#aipl
 When the amount is reached, the bot hands the items in at the nearest delivery point on its own continent: a guild banker when the guild has an unlocked tab its rank may deposit into, otherwise a mailbox. If neither is within reach it walks there first, so an order filled out in the field still delivers instead of stopping with the stock in its bags. The bank must be unlocked and have a tab the bots' rank may deposit into; otherwise the bot mails the items to you. A bank that refuses the deposit and a mail that then takes the stock end the order `mailed` with reason `bankdenied`, so one row tells you why it went by mail; a plain mailbox delivery is just `mailed`. Order stock mailed to you (or to the parent bot of a sub-order) arrives at once, without the one-hour delay of a player letter carrying an attachment.
 
 - The bank may get a few more than ordered: deposits move whole stacks.
+- Items spread over several stacks leave in one pass, one mail per stack, so the order finishes without waiting for another trip between stacks.
 - If neither a banker nor a mailbox exists on the bot's continent, the order ends `cant`.
 
 ## Enchant orders

@@ -608,6 +608,30 @@ uint32_t MailItemCount(Player* bot, uint32_t itemId)
     return total;
 }
 
+// Every carried stack of the item, smallest first, so a delivery pass empties
+// one-item stacks before it splits a full one.
+void CollectBagStacks(Player* bot, uint32_t itemId, std::vector<Item*>& out)
+{
+    out.clear();
+    if (!bot || !itemId)
+        return;
+    auto add = [&](Item* item)
+    {
+        if (item && item->GetEntry() == itemId)
+            out.push_back(item);
+    };
+    for (uint8_t slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
+        add(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+    for (uint8_t bag = INVENTORY_SLOT_BAG_START; bag < INVENTORY_SLOT_BAG_END; ++bag)
+        if (Bag* pBag = bot->GetBagByPos(bag))
+            for (uint32_t slot = 0; slot < pBag->GetBagSize(); ++slot)
+                add(pBag->GetItemByPos(slot));
+    std::stable_sort(out.begin(), out.end(), [](Item const* left, Item const* right)
+    {
+        return left->GetCount() < right->GetCount();
+    });
+}
+
 // One more of `itemId` fits: a free slot, or a stack of it that can grow.
 // CanStoreNewItem also refuses on unique-count and other eligibility rules,
 // which are not "bags full".
@@ -711,7 +735,9 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
         }
         if (!anyDeliverable)
         {
-            outReason = "walking";
+            // A player mail sits undelivered for an hour; the caller decides
+            // whether to keep waiting on it or use what the bags already hold.
+            outReason = "mail-in-transit";
             return true;
         }
 
@@ -894,8 +920,12 @@ public:
 
         if (auto mit = _pendingAhMail.find(botGuidLow); mit != _pendingAhMail.end())
         {
+            // The mail adds nothing while the bags already hold the item: it
+            // can sit undelivered for an hour, and waiting on it kept the craft
+            // leg from using what the player had just traded over.
             bool collected = false;
-            if (TryCollectPendingAhMail(bot, botGuidLow, mit->second, outReason, collected))
+            if (BagItemCount(bot, mit->second) == 0 &&
+                TryCollectPendingAhMail(bot, botGuidLow, mit->second, outReason, collected))
                 return collected;
         }
 
@@ -2255,15 +2285,22 @@ public:
             outReason = "done";
             return false;
         }
-        Item* item = FindBagItemByEntry(bot, itemId);
-        if (!item)
+        uint32_t const startCount = BagItemCount(bot, itemId);
+        if (!startCount)
         {
             outReason = "no-items";
             return false;
         }
-        Item* deliveryItem = SplitDeliveryStack(bot, itemId, item, count, outReason);
-        if (!deliveryItem)
-            return false;
+        auto movedSoFar = [&]() -> uint32_t
+        {
+            uint32_t const nowCount = BagItemCount(bot, itemId);
+            return startCount > nowCount ? startCount - nowCount : 0u;
+        };
+        auto missingNow = [&]() -> uint32_t
+        {
+            uint32_t const moved = movedSoFar();
+            return moved >= count ? 0u : count - moved;
+        };
 
         // A sub-order's giver is the parent bot. When the bank lane is off a
         // delivered reagent could never be taken back out, so the child mails
@@ -2275,6 +2312,32 @@ public:
         bool const bankUsable = guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId &&
             tbhost::guild_order_deliver::HasUsableBankTab(bot, guildId);
         bool bankRefused = false;
+        bool mailedAny = false;
+        // A delivery that moved part of the stock still counts: the row keeps
+        // the rest and the next tick resumes from the smaller number.
+        auto fail = [&](std::string const& reason) -> bool
+        {
+            if (movedSoFar() == 0)
+            {
+                outReason = reason.empty() ? "delivery-failed" : reason;
+                return false;
+            }
+            outReason = mailedAny ? (bankRefused ? "mailed-bank-denied" : "mailed") : "bank";
+            return true;
+        };
+
+        std::vector<Item*> stacks;
+        std::vector<uint32_t> stackCounts;
+        auto planPass = [&](uint32_t missing) -> tbhost::guild::DeliveryPassPlan
+        {
+            CollectBagStacks(bot, itemId, stacks);
+            stackCounts.clear();
+            stackCounts.reserve(stacks.size());
+            for (Item* stack : stacks)
+                stackCounts.push_back(stack->GetCount());
+            return tbhost::guild::PlanDeliveryPass(stackCounts, missing);
+        };
+
         if (!mailOnly && bankUsable)
         if (GameObject* banker = FindNearestGameObjectByType(bot, GAMEOBJECT_TYPE_GUILD_BANK, kW2MaxVisitDistYd))
         {
@@ -2287,22 +2350,37 @@ public:
                 outReason = "walking";
                 return false;
             }
-            for (uint8_t tab = 0; tab < kDeliveryTabCount && bot->GetGameObjectIfCanInteractWith(banker->GetGUID(), GAMEOBJECT_TYPE_GUILD_BANK); ++tab)
+            tbhost::guild::DeliveryPassPlan const plan = planPass(missingNow());
+            for (size_t i = 0; i < plan.takes.size(); ++i)
             {
-                std::string failReason;
-                if (tbhost::guild::DepositItem(bot, banker->GetGUID(), tab, deliveryItem, &failReason))
+                Item* deliveryItem = SplitDeliveryStack(bot, itemId, stacks[i], plan.takes[i], outReason);
+                if (!deliveryItem)
+                    break;
+                bool deposited = false;
+                for (uint8_t tab = 0; tab < kDeliveryTabCount && bot->GetGameObjectIfCanInteractWith(banker->GetGUID(), GAMEOBJECT_TYPE_GUILD_BANK); ++tab)
                 {
-                    outReason = "bank";
-                    return true;
+                    std::string failReason;
+                    if (tbhost::guild::DepositItem(bot, banker->GetGUID(), tab, deliveryItem, &failReason))
+                    {
+                        deposited = true;
+                        break;
+                    }
+                    if (failReason == "bank-refused")
+                        bankRefused = true;
                 }
-                if (failReason == "bank-refused")
-                    bankRefused = true;
+                if (!deposited)
+                    break;
+            }
+            if (missingNow() == 0)
+            {
+                outReason = "bank";
+                return true;
             }
         }
 
         uint32_t const targetLow = ResolveMailTarget(bot, guildId, recipientGuidLow, outReason);
         if (!targetLow)
-            return false;
+            return fail(outReason.empty() ? "no-recipient" : outReason);
 
         // A mailbox the core accepts right here wins; the far search can name one the bot never reaches (two spawns on one spot,
         // a box behind geometry), and walking to it every tick kept the bot from mailing at the box it stood at.
@@ -2310,42 +2388,46 @@ public:
         if (!mailbox)
             mailbox = tbhost::town::FindNearestMailbox(bot, kW2MaxVisitDistYd);
         if (!mailbox)
-        {
-            outReason = "cannot: travel";
-            return false;
-        }
+            return fail("cannot: travel");
         if (!bot->GetGameObjectIfCanInteractWith(mailbox->GetGUID(), GAMEOBJECT_TYPE_MAILBOX))
         {
             bot->GetMotionMaster()->MovePoint(0, mailbox->GetPositionX(), mailbox->GetPositionY(), mailbox->GetPositionZ());
-            outReason = "walking";
-            return false;
+            return fail("walking");
         }
 
         std::string targetName;
         if (!sCharacterCache->GetCharacterNameByGuid(ObjectGuid::Create<HighGuid::Player>(targetLow), targetName))
-        {
-            outReason = "no-recipient";
-            return false;
-        }
+            return fail("no-recipient");
 
-        uint32_t const beforeCount = BagItemCount(bot, itemId);
-        std::vector<ObjectGuid> attachments;
-        attachments.push_back(deliveryItem->GetGUID());
-        std::string failReason;
-        if (!tbhost::guild::SendMailNow(bot, targetName, "Guild Order", "", attachments, &failReason))
+        // One stack per mail, but every stack the order still misses leaves in
+        // this pass: a hand-over split over several stacks used to wait a tick
+        // (and a mailbox walk) per stack, and often stalled on the first.
+        while (missingNow() > 0)
         {
-            outReason = failReason.empty() ? "mail-failed" : failReason;
-            return false;
+            tbhost::guild::DeliveryPassPlan const plan = planPass(missingNow());
+            if (plan.takes.empty())
+                break;
+            Item* deliveryItem = SplitDeliveryStack(bot, itemId, stacks.front(), plan.takes.front(), outReason);
+            if (!deliveryItem)
+                return fail(outReason);
+            uint32_t const beforeMail = movedSoFar();
+            std::vector<ObjectGuid> attachments;
+            attachments.push_back(deliveryItem->GetGUID());
+            std::string failReason;
+            if (!tbhost::guild::SendMailNow(bot, targetName, "Guild Order", "", attachments, &failReason))
+                return fail(failReason.empty() ? "mail-failed" : failReason);
+            if (movedSoFar() <= beforeMail)
+                return fail("mail-refused");
+            mailedAny = true;
         }
-        if (BagItemCount(bot, itemId) >= beforeCount)
+        if (missingNow() == 0)
         {
-            outReason = "mail-refused";
-            return false;
+            // Keep one reason on the row when the bank refused and the mail took
+            // the stock; a plain mailbox delivery stays `mailed`.
+            outReason = bankRefused ? "mailed-bank-denied" : "mailed";
+            return true;
         }
-        // Keep one reason on the row when the bank refused and the mail took
-        // the stock; a plain mailbox delivery stays `mailed`.
-        outReason = bankRefused ? "mailed-bank-denied" : "mailed";
-        return true;
+        return fail("no-items");
     }
 };
 
