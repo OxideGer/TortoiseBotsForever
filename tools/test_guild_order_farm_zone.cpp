@@ -40,18 +40,13 @@ int main()
     CHECK(!SearchFailsMoveZone(2));
     CHECK(SearchFailsMoveZone(3));
 
-    // Three deaths in the zone, or an hour without a new item, move it.
+    // Three deaths in the zone, or an hour without a new item, move it. The
+    // death count is what happened since the zone last paid (a gain resets it
+    // at the caller), so no gathered-zone exemption stays on the rule.
     CHECK(ClassifyZoneMove(0, 0) == ZoneMoveTrigger::None);
     CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds - 1, 2) == ZoneMoveTrigger::None);
     CHECK(ClassifyZoneMove(0, kZoneMoveDeaths) == ZoneMoveTrigger::Deaths);
     CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 0) == ZoneMoveTrigger::NoProgress);
-
-    // ---- outgrown zone ----
-    CHECK(!FarmZoneOutgrown(0, 60));              // unknown level never moves
-    CHECK(!FarmZoneOutgrown(10, 15));             // exactly the margin: still worked
-    CHECK(FarmZoneOutgrown(10, 15 + 1));          // past the margin: the bot has outgrown it
-    CHECK(!FarmZoneOutgrown(30, 35));
-    CHECK(FarmZoneOutgrown(30, 40));
 
     // ---- cross-sea filter ----
     {

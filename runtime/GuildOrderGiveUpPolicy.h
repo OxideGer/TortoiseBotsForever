@@ -21,7 +21,9 @@ namespace GuildOrders
 // farm zone, moves the bot to the next zone of the plan (wrapping around to
 // the first when the list is exhausted). Only time the bot actually works
 // counts: not while it waits in a group, not while delivering, not while
-// offline.
+// offline. The death count is what happened since the zone last paid: a gain
+// resets it, so a zone that has just killed the bot three times without a new
+// item is not worth standing in any longer.
 inline constexpr uint32_t kZoneMoveWorkedSeconds = 3600;
 inline constexpr uint32_t kZoneMoveDeaths = 3;
 
@@ -40,42 +42,30 @@ enum class ZoneMoveTrigger : uint8_t
     Deaths,     // three deaths in this zone: the zone is too dangerous
 };
 
-// A zone the order already gathered the item in is workable, so deaths there
-// are the cost of the zone, not a verdict on it: only a real dry spell (the
-// worked hour without a new item) moves the bot. The caller also passes the
-// stock it still carries, because the flag itself lives in memory and a
-// restart must not turn a gathered zone back into an unknown one.
+// A zone the order already gathered the item in is workable through a few
+// empty searches, so only a real dry spell (the worked hour without a new
+// item) re-plans it. The caller also passes the stock it still carries,
+// because the flag itself lives in memory and a restart must not turn a
+// gathered zone back into an unknown one.
 inline bool FarmZoneHasProgress(bool gatheredInZone, uint32_t heldOfItem)
 {
     return gatheredInZone || heldOfItem > 0;
 }
 
-inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t deathsInZone,
-    bool zoneGathered = false)
+inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t deathsInZone)
 {
-    if (!zoneGathered && deathsInZone >= kZoneMoveDeaths)
+    if (deathsInZone >= kZoneMoveDeaths)
         return ZoneMoveTrigger::Deaths;
     if (workedSinceNewItemSec >= kZoneMoveWorkedSeconds)
         return ZoneMoveTrigger::NoProgress;
     return ZoneMoveTrigger::None;
 }
 
-// A zone the bot has outgrown: its level sits more than this many levels
-// below the bot. The item still drops there, so the caller only moves when
-// another planned zone is not outgrown; otherwise every request would cycle
-// the plan through the same low zones.
-inline constexpr uint32_t kFarmZoneOutgrownMargin = 5;
-
-inline bool FarmZoneOutgrown(uint32_t zoneLevel, uint32_t botLevel)
-{
-    return zoneLevel > 0 && zoneLevel + kFarmZoneOutgrownMargin < botLevel;
-}
-
-// Next zone of the plan after a move, re-plan or outgrown zone: the zone
-// after the listed one, or the stored index when the current zone is cleared
-// (a farm-rule move bumps the stored index first) or no longer planned.
-// Wraps around to the first when the list is exhausted; the caller treats
-// an empty plan as no source.
+// Next zone of the plan after a move or re-plan: the zone after the listed
+// one, or the stored index when the current zone is cleared (a farm-rule move
+// bumps the stored index first) or no longer planned. Wraps around to the
+// first when the list is exhausted; the caller treats an empty plan as no
+// source.
 inline size_t NextZonePick(bool listed, size_t listedIndex, uint32_t zoneIndex, size_t zoneCount)
 {
     if (zoneCount == 0)
@@ -102,41 +92,10 @@ inline bool SearchZoneMovesExhaustPlan(uint32_t zoneMoves, size_t planZones)
     return zoneMoves > 0 && zoneMoves >= limit;
 }
 
-// How long a farm leg may spend walking/flying to one zone before that zone
-// counts as unreached and the next plan entry is tried. The budget follows
-// the straight-line distance at a walking pace, with a floor for a short hop
-// and a ceiling so one wrong zone cannot hold the order for an hour. The
-// clock restarts while the bot keeps closing the distance, so a long but
-// honest trip is never cut short.
-inline constexpr uint32_t kFarmTripBudgetMinMs = 4 * 60 * 1000;
-inline constexpr uint32_t kFarmTripBudgetMaxMs = 15 * 60 * 1000;
-
-inline uint32_t FarmTripBudgetMs(float distanceYd, float runSpeedYd)
-{
-    float const speed = runSpeedYd > 0.1f ? runSpeedYd : 7.0f;
-    float const runMs = (distanceYd > 0.0f ? distanceYd : 0.0f) / speed * 1000.0f;
-    float const budget = runMs * 2.0f + 60000.0f;
-    if (budget <= float(kFarmTripBudgetMinMs))
-        return kFarmTripBudgetMinMs;
-    if (budget >= float(kFarmTripBudgetMaxMs))
-        return kFarmTripBudgetMaxMs;
-    return uint32_t(budget);
-}
-
-// The budget above follows the distance, so a far zone the travel layer
-// never walks still gets its full quarter of an hour and the leg cycles
-// through the plan for half an hour. This is the other signal: a trip that
-// has not closed the distance for a few minutes while the bot is alive and
-// out of combat is not travelling. The caller restarts the clock on real
-// progress and while a fight, a flight or a boat ride owns the bot.
-inline constexpr uint32_t kFarmTripStallMs = 2 * 60 * 1000;
-
-// `stallSinceMs` is 0 before a trip exists. True once that many ms passed
-// without a closure.
-inline bool FarmTripStalled(uint32_t stallSinceMs, uint32_t nowMs)
-{
-    return stallSinceMs != 0 && nowMs - stallSinceMs >= kFarmTripStallMs;
-}
+// The plan rotates only on a farm verdict: the zone's spots run dry (the
+// failed-search count), three deaths in it, or an hour worked there without a
+// new item. Time spent walking is not a verdict on the zone, so a slow or
+// stalled trip holds the current zone instead of burning the plan.
 
 // A farm item with sources but no zone the bot can use right now (a login
 // still loading, terrain not resident yet) stays off the need list for this

@@ -26,14 +26,14 @@ int main()
     // Three deaths in the zone move, even with fresh progress.
     CHECK(ClassifyZoneMove(0, 3) == ZoneMoveTrigger::Deaths);
     CHECK(ClassifyZoneMove(3599, 3) == ZoneMoveTrigger::Deaths);
-    // A zone that already yielded the item keeps the bot through its deaths:
-    // only the worked hour without a new item re-plans it.
+    // Deaths take the zone even after it paid: the count is what happened
+    // since the last gain, and the caller resets it on every gain.
+    CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 3) == ZoneMoveTrigger::Deaths);
+    // A zone that already yielded keeps the bot through a few empty searches;
+    // only the dry hour re-plans it.
     CHECK(!FarmZoneHasProgress(false, 0));
     CHECK(FarmZoneHasProgress(true, 0));
     CHECK(FarmZoneHasProgress(false, 1));
-    CHECK(ClassifyZoneMove(0, 3, true) == ZoneMoveTrigger::None);
-    CHECK(ClassifyZoneMove(3599, 3, true) == ZoneMoveTrigger::None);
-    CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 3, true) == ZoneMoveTrigger::NoProgress);
     // The pick wraps around the plan: 0 -> 1 -> 2 -> 0.
     CHECK(NextZonePick(false, 0, 0, 3) == 0);
     CHECK(NextZonePick(false, 0, 1, 3) == 1);
@@ -180,36 +180,6 @@ int main()
     CHECK(!DeliveryLostItsStock(OrderState::Delivering, OrderReason::Timeout, 0, 5, 0));
     CHECK(!DeliveryLostItsStock(OrderState::Delivering, OrderReason::None, 3, 3, 0));
     CHECK(!DeliveryLostItsStock(OrderState::Working, OrderReason::None, 0, 1, 0));
-
-    // The trip to one zone: a short hop gets the floor, a long walk is scaled
-    // by the run speed, and one wrong zone cannot hold the order for an hour.
-    CHECK(kFarmTripBudgetMinMs == 240000);
-    CHECK(kFarmTripBudgetMaxMs == 900000);
-    CHECK(FarmTripBudgetMs(0.0f, 7.0f) == kFarmTripBudgetMinMs);
-    CHECK(FarmTripBudgetMs(100.0f, 7.0f) == kFarmTripBudgetMinMs);
-    // 500 yd at 7 yd/s runs 71 s: 2x + 60 s rounds under the floor.
-    CHECK(FarmTripBudgetMs(500.0f, 7.0f) == kFarmTripBudgetMinMs);
-    // 1000 yd is already past the floor.
-    CHECK(FarmTripBudgetMs(1000.0f, 7.0f) > kFarmTripBudgetMinMs);
-    // 2500 yd at 7 yd/s runs 357 s: 2x + 60 s = 774 s, inside the window.
-    CHECK(FarmTripBudgetMs(2500.0f, 7.0f) > kFarmTripBudgetMinMs);
-    CHECK(FarmTripBudgetMs(2500.0f, 7.0f) < kFarmTripBudgetMaxMs);
-    CHECK(FarmTripBudgetMs(100000.0f, 7.0f) == kFarmTripBudgetMaxMs);
-    // An unknown speed falls back to the walking pace, never divides by zero.
-    CHECK(FarmTripBudgetMs(3000.0f, 0.0f) == FarmTripBudgetMs(3000.0f, 7.0f));
-    CHECK(FarmTripBudgetMs(-5.0f, 7.0f) == kFarmTripBudgetMinMs);
-
-    // Distance alone is the wrong clock for a trip the travel layer never
-    // walks: a far zone would keep its full quarter of an hour. The stall
-    // clock is flat, a few minutes, and restarted by the caller on progress.
-    CHECK(kFarmTripStallMs == 2 * 60 * 1000);
-    CHECK(!FarmTripStalled(0, 1000000));            // no trip yet
-    CHECK(!FarmTripStalled(1000, 1000));            // just restarted
-    CHECK(!FarmTripStalled(1000, 1000 + kFarmTripStallMs - 1));
-    CHECK(FarmTripStalled(1000, 1000 + kFarmTripStallMs));
-    // Uptime wrapping keeps the subtraction meaningful.
-    CHECK(FarmTripStalled(0xFFFFFF00u, 0x00030000u));
-    CHECK(kFarmTripStallMs < kFarmTripBudgetMaxMs);
 
     // A missing plan keeps the order off the need list for the grace only:
     // 0 means a zone is available, so the grace is off.

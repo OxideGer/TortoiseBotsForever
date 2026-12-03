@@ -1312,6 +1312,16 @@ private:
             return false;
         }
 
+        // Three deaths in the zone the bot stands in move it to the next plan
+        // entry, before it recovers or looks for a node: the travel step alone
+        // only ran when nothing was in reach, so a bot gathering beside the
+        // mobs that killed it never met the rule.
+        if (tbhost::guild_order_farm::DeathMovesFarmZone(bot, botGuidLow, itemId))
+        {
+            outReason = "zone-move";
+            return false;
+        }
+
         // Mail still in transit is not supply yet: waiting on it would park the
         // order for up to an hour, so the farm leg gathers instead.
         if (HasDeliverableMailWithItem(bot, itemId))
@@ -4754,6 +4764,12 @@ bool ProtectedItemForBot(Player const* bot, uint32_t itemId)
     if (!OrderRowOpen(record) || record.guildId != bot->GetGuildId())
     {
         s.protectedSets.erase(botGuidLow);
+        // A farm row that stopped holding part of its order still owns that
+        // stock: the leftover never reaches a vendor, it waits for a hand-over
+        // or the giver's cancel.
+        if (record.type == OrderType::Farm && record.state == OrderState::Cant &&
+            !record.cancelled && record.guildId == bot->GetGuildId() && itemId == record.itemId)
+            return BagItemCount(const_cast<Player*>(bot), itemId) > 0;
         return false;
     }
     if (itemId == record.itemId || (record.supplyItemId && itemId == record.supplyItemId))
@@ -5093,9 +5109,9 @@ void TickBotOrder(Player* bot)
         tbhost::fishing::EnsureOrderFishing(bot, rec.itemId);
     uint32_t const inBagsBefore = BagItemCount(bot, rec.itemId);
 
-    // Worked time runs out: the bot brings what it holds and ends for good.
-    // Only a Working row counts; a timeout delivery already under way keeps
-    // draining its stacks.
+    // Worked time runs out, or a farm leg has nothing left to try: the bot
+    // brings what it holds and ends for good. Only a Working row counts; a
+    // stopping delivery already under way keeps draining its stacks.
     uint32_t const pendingWorked = PendingWorkedSeconds(botGuidLow);
     uint32_t const workedTotal = SaturatingAdd(rec.workedTotalSec, pendingWorked);
     bool const justTimedOut = rec.state == OrderState::Working && IsOrderTimeout(workedTotal, rec.hours);
@@ -5105,12 +5121,15 @@ void TickBotOrder(Player* bot)
         rec.workedTotalSec = workedTotal;
         g_hostGatherCraft.ClearPending(botGuidLow);
     }
-    if (justTimedOut || (rec.state == OrderState::Delivering && rec.reason == OrderReason::Timeout))
+    bool const drainingAfterFarmLeg = rec.state == OrderState::Delivering &&
+        (rec.reason == OrderReason::Timeout || rec.reason == OrderReason::NoProgress);
+    if (justTimedOut || drainingAfterFarmLeg)
     {
         if (inBagsBefore == 0)
         {
             rec.state = OrderState::Cant;
-            rec.reason = OrderReason::Timeout;
+            if (justTimedOut)
+                rec.reason = OrderReason::Timeout;
             rec.supplyStep = SupplyStep::None;
             rec.supplyReturnStep = SupplyStep::None;
             rec.supplyItemId = 0;
@@ -5123,8 +5142,8 @@ void TickBotOrder(Player* bot)
             }
             GiveOrder(rec);
             SetOrderWorking(botGuidLow, false);
-            TC_LOG_INFO("tortoisebots", "[W9] timeout id={} bot={} item={} delivered={} want={} held=0",
-                rec.itemId, bot->GetName(), rec.itemId, rec.delivered, rec.amount);
+            TC_LOG_INFO("tortoisebots", "[W9] stop id={} bot={} item={} delivered={} want={} held=0 reason={}",
+                rec.itemId, bot->GetName(), rec.itemId, rec.delivered, rec.amount, ReasonToken(rec.reason));
             return;
         }
         if (justTimedOut)
@@ -5141,7 +5160,8 @@ void TickBotOrder(Player* bot)
                 rec.itemId, bot->GetName(), rec.itemId, rec.delivered, rec.amount, inBagsBefore);
         }
     }
-    bool const stopping = rec.state == OrderState::Delivering && rec.reason == OrderReason::Timeout;
+    bool const stopping = rec.state == OrderState::Delivering &&
+        (rec.reason == OrderReason::Timeout || rec.reason == OrderReason::NoProgress);
 
     // The cap covers the whole order: own gold spent plus guild gold spent
     // (drawn and no longer held). Guild gold still in the purse is not spent.
@@ -5354,17 +5374,16 @@ void TickBotOrder(Player* bot)
                 }
                 else if (stopping)
                 {
-                    // The farm time is spent: keep handing over the held
-                    // stacks, then end with the timeout reason.
+                    // The farm leg is over: keep handing over the held stacks,
+                    // then end with the reason that stopped it (timeout or
+                    // noprogress), never with the stock still in the bags.
                     if (inBagsAfter > 0)
                     {
                         rec.state = OrderState::Delivering;
-                        rec.reason = OrderReason::Timeout;
                     }
                     else
                     {
                         rec.state = OrderState::Cant;
-                        rec.reason = OrderReason::Timeout;
                         if (rec.keep)
                         {
                             rec.keep = false;
@@ -5385,7 +5404,8 @@ void TickBotOrder(Player* bot)
             }
             TC_LOG_INFO("tortoisebots", "[W9] deliver id={} bot={} item={} have={} want={} mode={} result={}",
                 rec.itemId, bot->GetName(), rec.itemId, rec.delivered, rec.amount, reason,
-                (rec.delivered >= rec.amount) ? "done" : (stopping ? "timeout" : "ok"));
+                (rec.delivered >= rec.amount) ? "done"
+                    : (stopping ? (rec.reason == OrderReason::NoProgress ? "noprogress" : "timeout") : "ok"));
             return;
         }
 
@@ -5512,7 +5532,8 @@ void TickBotOrder(Player* bot)
             // (the amount is filled or the bags are full): walk to the
             // nearest one on this continent. The next tick that arrives in
             // reach chooses DeliverBank/DeliverMail and hands the stock over.
-            OrderReason const walkingReason = stopping ? OrderReason::Timeout
+            OrderReason const walkingReason = stopping
+                ? (rec.reason == OrderReason::NoProgress ? OrderReason::NoProgress : OrderReason::Timeout)
                 : (std::string(dec.reason) == "bags-full" ? OrderReason::BagsFull : OrderReason::None);
             bool const changed = rec.state != OrderState::Delivering ||
                 rec.reason != walkingReason || rec.supplyStep != SupplyStep::Deliver ||
@@ -5534,7 +5555,7 @@ void TickBotOrder(Player* bot)
             {
                 // Nothing on this continent can take the hand-over.
                 rec.state = OrderState::Cant;
-                rec.reason = stopping ? OrderReason::Timeout : OrderReason::NoSource;
+                rec.reason = stopping ? walkingReason : OrderReason::NoSource;
                 if (rec.keep && stopping)
                 {
                     rec.keep = false;
@@ -5551,7 +5572,8 @@ void TickBotOrder(Player* bot)
             if (changed || logInfo)
                 TC_LOG_INFO("tortoisebots", "[W9] deliver-walk id={} bot={} item={} have={} want={} result={} reason={}",
                     rec.itemId, bot->GetName(), rec.itemId, dec.have, rec.amount, travelReason,
-                    stopping ? "timeout" : (walkingReason == OrderReason::BagsFull ? "bags-full" : "amount"));
+                    stopping ? (walkingReason == OrderReason::NoProgress ? "noprogress" : "timeout")
+                             : (walkingReason == OrderReason::BagsFull ? "bags-full" : "amount"));
             return;
         }
 
@@ -5820,34 +5842,6 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     PersistFarmRowLocked(s, record);
 }
 
-// The trip ran out of budget or stalled without arriving: the zone counts as
-// unreached at once, without waiting for three empty in-zone searches it
-// never got to make, and the plan leaves it out for the failure window so a
-// re-plan cannot walk the leg back into the same stall. The zone-move count
-// keeps the whole leg bounded.
-void FarmStoreNoteZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId)
-{
-    if (!botGuidLow || !zoneId)
-        return;
-    StoreState& s = State();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    auto const it = s.orders.find(botGuidLow);
-    if (it == s.orders.end())
-        return;
-    OrderRecord& record = it->second;
-    if (record.state != OrderState::Working || record.farmZoneId != zoneId)
-        return;
-    RecordFarmZoneStall(s.farmZoneFailures[FarmFailureKey(botGuidLow, zoneId)],
-        uint32_t(GameTime::GetGameTimeMS()));
-    ++record.zoneIndex;
-    ++record.searchZoneMoves;
-    record.farmZoneId = 0;
-    record.farmChance = 0;
-    record.searchFailsInZone = 0;
-    record.farmZoneGathered = false;
-    PersistFarmRowLocked(s, record);
-}
-
 void FarmStoreNoteSearchLanded(uint32_t botGuidLow)
 {
     if (!botGuidLow)
@@ -5934,11 +5928,6 @@ void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     tbhost::guild_orders::FarmStoreNoteSearchFailed(botGuidLow, zoneId);
 }
 
-void NoteFarmZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId)
-{
-    tbhost::guild_orders::FarmStoreNoteZoneUnreachable(botGuidLow, zoneId);
-}
-
 void NoteSearchLanded(uint32_t botGuidLow)
 {
     tbhost::guild_orders::FarmStoreNoteSearchLanded(botGuidLow);
@@ -5980,14 +5969,20 @@ void GiveUpFarmLeg(Player* bot, uint32_t botGuidLow, uint32_t itemId)
         row->itemId != itemId)
         return;
     OrderRecord record = *row;
-    record.state = OrderState::Cant;
     record.reason = OrderReason::NoProgress;
     record.farmZoneId = 0;
     record.farmChance = 0;
+    // The leg has nothing left to try, but the bot may be carrying part of the
+    // order: hand that over like a timed-out order instead of ending cant with
+    // the stock in the bags, where the vendor would take it. The order tick
+    // runs the delivery leg for a Delivering row even with work switched off.
+    uint32_t const held = bot ? tbhost::guild_orders::BagItemCount(bot, itemId) : 0;
+    record.state = held > 0 ? OrderState::Delivering : OrderState::Cant;
     tbhost::guild_orders::GiveOrder(record);
     tbhost::guild_orders::SetOrderWorking(botGuidLow, false);
-    TC_LOG_INFO("tortoisebots", "[W9] farm-giveup bot={} item={} have={} want={} zones={} state=cant reason=noprogress",
-        bot ? bot->GetName() : "?", record.itemId, record.delivered, record.amount, record.searchZoneMoves);
+    TC_LOG_INFO("tortoisebots", "[W9] farm-giveup bot={} item={} have={} want={} zones={} held={} state={} reason=noprogress",
+        bot ? bot->GetName() : "?", record.itemId, record.delivered, record.amount, record.searchZoneMoves, held,
+        held > 0 ? "delivering" : "cant");
 }
 
 } // namespace guild_order_farm

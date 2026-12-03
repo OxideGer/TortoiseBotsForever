@@ -59,8 +59,8 @@ inline bool CreatureDropChanceFarmable(float chancePct)
 }
 
 // A drop source has no skill gate, only a kill gate: the mob must not be more
-// than two levels above the bot. The planner still ranks mobs far below the
-// bot after fitting ones (outgrown), but does not exclude them.
+// than two levels above the bot. Mobs far below it stay usable; the zone
+// order puts the lowest such zone first because its ground is safer.
 inline constexpr uint32_t kDropLevelMargin = 2;
 
 inline bool DropSourceLevelFits(uint32_t sourceLevel, uint32_t botLevel)
@@ -226,25 +226,20 @@ struct FarmZoneTargetFailure
 {
     FarmZoneTargetPoint point;
     uint32_t failedAtMs = 0;
-    // A stalled trip is a zone-level verdict: the bot never closed the
-    // distance to it, so no single point is to blame. It skips the zone like
-    // two failed points would, without living in a second store.
-    bool stalled = false;
 };
 
 // Distinct target points of one zone whose last failure is still inside the
-// window: repeats at the same point are one target, not two. A stall marker
-// names no point and never counts as one.
+// window: repeats at the same point are one target, not two.
 inline size_t FarmZoneFailedTargets(std::vector<FarmZoneTargetFailure> const& failures, uint32_t nowMs)
 {
     size_t distinct = 0;
     for (size_t i = 0; i < failures.size(); ++i)
     {
-        if (failures[i].stalled || !FarmZoneFailureFresh(failures[i].failedAtMs, nowMs))
+        if (!FarmZoneFailureFresh(failures[i].failedAtMs, nowMs))
             continue;
         bool repeat = false;
         for (size_t j = 0; j < i; ++j)
-            repeat = repeat || (!failures[j].stalled && failures[j].point == failures[i].point &&
+            repeat = repeat || (failures[j].point == failures[i].point &&
                 FarmZoneFailureFresh(failures[j].failedAtMs, nowMs));
         if (!repeat)
             ++distinct;
@@ -252,50 +247,11 @@ inline size_t FarmZoneFailedTargets(std::vector<FarmZoneTargetFailure> const& fa
     return distinct;
 }
 
-// The trip to this zone stalled without closing the distance: the zone is
-// unreachable for the order, not just badly ranked.
-inline bool FarmZoneStalled(std::vector<FarmZoneTargetFailure> const& failures, uint32_t nowMs)
-{
-    for (FarmZoneTargetFailure const& failure : failures)
-        if (failure.stalled && FarmZoneFailureFresh(failure.failedAtMs, nowMs))
-            return true;
-    return false;
-}
-
-// The zone is left out of the plan: a stalled trip marked it unreachable, or
-// at least two different targets in it could not be walked to inside the
-// window.
+// The zone is left out of the plan: at least two different targets in it
+// could not be walked to inside the window.
 inline bool FarmZoneSkipped(std::vector<FarmZoneTargetFailure> const& failures, uint32_t nowMs)
 {
-    return FarmZoneStalled(failures, nowMs) ||
-        FarmZoneFailedTargets(failures, nowMs) >= kFarmZoneFailedTargets;
-}
-
-// Record one stalled trip for the zone: stale stamps drop out, one marker per
-// zone, and a repeat refreshes it.
-inline void RecordFarmZoneStall(std::vector<FarmZoneTargetFailure>& failures, uint32_t nowMs)
-{
-    if (!nowMs)
-        return;
-    for (size_t i = 0; i < failures.size();)
-    {
-        if (!FarmZoneFailureFresh(failures[i].failedAtMs, nowMs))
-            failures.erase(failures.begin() + i);
-        else
-            ++i;
-    }
-    for (FarmZoneTargetFailure& failure : failures)
-    {
-        if (failure.stalled)
-        {
-            failure.failedAtMs = nowMs;
-            return;
-        }
-    }
-    FarmZoneTargetFailure stall;
-    stall.failedAtMs = nowMs;
-    stall.stalled = true;
-    failures.push_back(stall);
+    return FarmZoneFailedTargets(failures, nowMs) >= kFarmZoneFailedTargets;
 }
 
 // Record one failed target point: the point keeps its latest stamp, repeats
@@ -314,13 +270,13 @@ inline void RecordFarmZoneTargetFailure(std::vector<FarmZoneTargetFailure>& fail
     }
     for (FarmZoneTargetFailure& failure : failures)
     {
-        if (!failure.stalled && failure.point == point)
+        if (failure.point == point)
         {
             failure.failedAtMs = nowMs;
             return;
         }
     }
-    failures.push_back(FarmZoneTargetFailure{ point, nowMs, false });
+    failures.push_back(FarmZoneTargetFailure{ point, nowMs });
 }
 
 // The travel layer's navmesh verdict names a zone the leg cannot serve: a
@@ -332,14 +288,16 @@ inline bool TravelPathUnreachable(std::string const& pathTag)
     return pathTag == "incomplete" || pathTag == "nopath";
 }
 
-// Farm-zone plan order: zones on the bot's map first, then zones it has not
-// outgrown, then the ones the travel layer can serve now (a near zone walks,
-// a far one flies), then the nearest farm point (the planner's own sample
-// spawn), then the richer zone. A zone with no spawn on the bot's map has no
-// distance and ranks after every same-map zone, by score among the rest.
-// Distance is straight-line: the only node-graph cost the travel layer offers
-// is a full A* per pair (TravelNodeMap::getRoute), so the gate's verdict is
-// the reachability signal and the walk itself is measured in a straight line
+// Farm-zone plan order: zones on the bot's map first, then a zone it can
+// survive, then the ones the travel layer can serve now (a near zone walks, a
+// far one flies), then the lowest-level zone, then the best spot. A lower zone
+// is safer ground for the same item: a herb or ore node pays the same there and
+// the creatures beside it are gentler, so a starter zone beats one a few levels
+// up even when the latter has more spawns. A zone with no spawn on the bot's
+// map has no distance and ranks after every same-map zone, by score among the
+// rest. Distance is straight-line: the only node-graph cost the travel layer
+// offers is a full A* per pair (TravelNodeMap::getRoute), so the gate's verdict
+// is the reachability signal and the walk itself is measured in a straight line
 // from where the bot stands.
 inline bool FarmZoneSafe(int32_t zoneLevel, uint32_t botLevel)
 {
@@ -401,19 +359,21 @@ struct SpotGuard
 };
 
 // A spot a solo bot should not farm: an elite spawns there, two or more
-// creatures three levels above the bot, or the hostile creatures there average
-// more than a level above it. Lower mobs are the normal cost of a farm spot.
+// creatures stand at or above its level, or the hostile creatures there average
+// more than a level above it. A solo gatherer stands still for a cast, so a
+// couple of mobs it cannot outmatch pull it apart; lower mobs are the normal
+// cost of a farm spot.
 template <typename Guards>
 inline bool FarmSpotDangerous(Guards const& guards, uint32_t botLevel)
 {
-    uint32_t above = 0;
+    uint32_t atOrAbove = 0;
     uint32_t count = 0;
     uint32_t levelSum = 0;
     for (SpotGuard const& g : guards)
     {
         if (g.elite)
             return true;
-        if (g.level >= botLevel + 3 && ++above >= 2)
+        if (g.level >= botLevel && ++atOrAbove >= 2)
             return true;
         ++count;
         levelSum += g.level;
@@ -425,18 +385,31 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)
         return a.onBotMap;
-    if (a.onBotMap && a.outgrown != b.outgrown)
-        return !a.outgrown;
-    if (a.onBotMap && a.reachable != b.reachable)
-        return a.reachable;
-    if (a.onBotMap && a.safe != b.safe)
-        return a.safe;
-    // The best spot's expected items per minute, travel included, decides
-    // between two usable zones; the bare distance only breaks a tie.
-    if (a.onBotMap && a.spotScore != b.spotScore)
-        return a.spotScore > b.spotScore;
-    if (a.onBotMap && a.distanceSq != b.distanceSq)
-        return a.distanceSq < b.distanceSq;
+    if (a.onBotMap)
+    {
+        // A zone the bot can survive: the level gate and the dangerous ground
+        // around every spot both set `safe`.
+        if (a.safe != b.safe)
+            return a.safe;
+        // A zone the travel layer can serve now (a far one needs a taxi route)
+        // is workable; one it cannot serve waits behind.
+        if (a.reachable != b.reachable)
+            return a.reachable;
+        // The lowest-level zone: the item pays the same there while the mobs
+        // beside it are weaker. An unknown level never wins this key.
+        if (a.zoneLevel != b.zoneLevel)
+        {
+            if (a.zoneLevel == 0 || b.zoneLevel == 0)
+                return a.zoneLevel != 0;
+            return a.zoneLevel < b.zoneLevel;
+        }
+        // The best spot's expected items per minute, travel included, decides
+        // between two equally safe zones; the bare distance only breaks a tie.
+        if (a.spotScore != b.spotScore)
+            return a.spotScore > b.spotScore;
+        if (a.distanceSq != b.distanceSq)
+            return a.distanceSq < b.distanceSq;
+    }
     if (a.score != b.score)
         return a.score > b.score;
     return a.zoneId < b.zoneId;

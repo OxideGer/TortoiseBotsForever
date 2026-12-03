@@ -193,7 +193,11 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         probe = between(farm, "bool CanFarmItem(Player* bot, uint32_t itemId)",
                         "bool HasFarmPlan(Player* bot, uint32_t itemId)")
         self.assertIn("PlanGuildOrderSources(bot, itemId, OrderType::Farm, false)", probe)
-        self.assertIn("return !plan.zones.empty();", probe)
+        # The probe obeys the leg's own-continent rule: a plan whose zones all
+        # lie across the sea can never be walked, so a candidate there is not
+        # promised the order.
+        self.assertIn("DropCrossSeaFarmZones(plan.zones);", probe)
+        self.assertIn("return !plan.zones.empty() && plan.zones.front().onBotMap;", probe)
         # No order row and no running trip: that is exactly what made every
         # idle candidate fail the old probe.
         self.assertNotIn("FindOrder", probe)

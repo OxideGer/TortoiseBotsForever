@@ -86,7 +86,6 @@ STAND_INS = (
     "uint32_t NoteArrivedAuctionVisit(uint32_t, bool) { NotePool(); return 0; }",
     "bool AuctionReentryAllowed(uint32_t, uint32_t) { NotePool(); return true; }",
     "uint32 OrderMailboxItems(Player*, uint32) { NotePool(); return 0; }",
-    "std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t) { NotePool(); return {}; }",
     "bool IsFishingSpotGuarded(Player*, WorldPosition const&, float) { NoteMisc(); return true; }",
     "Unit* GuildOrderAuctioneerNear(PlayerbotAI*, Player*) { NotePool(); return nullptr; }",
     "bool BuyPetitionAction::canBuyPetition(Player*) { NoteMisc(); return false; }",
@@ -161,13 +160,20 @@ class StandIns(unittest.TestCase):
 
     def test_the_farm_zone_plan_is_real(self):
         stubs = read(STUBS)
+        farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
         self.assertNotIn("TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(", stubs)
+        # The engine's travel pick reads the real index too: the old stand-ins
+        # answered "no sources", so every planned zone counted as a failed
+        # search and the plan rotated within three picks.
+        self.assertNotIn("GuildOrderSourcesFor(", stubs)
+        self.assertNotIn("GuildOrderZonesFor(", stubs)
+        self.assertIn("std::vector<GuildOrderEntrySource> GuildOrderSourcesFor(uint32_t itemId)", farm)
+        self.assertIn("std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t entry)", farm)
         for symbol in ("void SetFarmZone(uint32_t, uint32_t, uint8_t, uint32_t, uint32_t)",
                        "void NoteSearchFailed(uint32_t, uint32_t)",
                        "void NoteSearchLanded(uint32_t)",
                        "void NoteFarmZoneTargetFailed(uint32_t, uint32_t, uint32_t, float, float, float)"):
             self.assertNotIn(symbol, stubs)
-        farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
         self.assertIn("SourcePlan PlanGuildOrderSources(", farm)
         self.assertIn("bool HasFarmPlan(Player* bot, uint32_t itemId)", farm)
         orders = read("forever/src/host/TbHostGuildOrders.cpp")
@@ -175,7 +181,6 @@ class StandIns(unittest.TestCase):
         self.assertIn("void FarmStoreNoteSearchFailed(", orders)
         self.assertIn("void FarmStoreNoteSearchLanded(", orders)
         self.assertIn("void FarmStoreNoteTargetFailed(", orders)
-        self.assertIn("void FarmStoreNoteZoneUnreachable(", orders)
 
     def test_the_farm_trip_is_a_real_order_trip(self):
         # A far farm point is flown like any long trip, and the engine's own
@@ -187,7 +192,6 @@ class StandIns(unittest.TestCase):
         # The zone is held while the bot travels to it; a path failure or a
         # death counts only once the bot stands in the zone it farms.
         self.assertIn("bool RecordsPointFailure(Player* bot, uint32_t pointZoneId)", farm)
-        self.assertIn("FarmTripBudgetMs", farm)
         self.assertIn("FarmPlanGraceActive", farm)
         self.assertIn("GiveUpFarmLeg(bot, botGuidLow, itemId)", farm)
         mover = read("ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp")

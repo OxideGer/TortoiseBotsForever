@@ -78,6 +78,14 @@ class GuildOrderProtectedWiringTest(unittest.TestCase):
         # fingerprint keeps it until an input changes.
         self.assertIn("kept.fingerprint = fingerprint", host)
 
+    def test_a_stopped_farm_row_keeps_its_leftover_stock(self):
+        host = read(HOST_CPP)
+        start = host.index("bool ProtectedItemForBot(Player const* bot, uint32_t itemId)")
+        body = host[start:host.index("\n}\n", start)]
+        self.assertIn("record.type == OrderType::Farm && record.state == OrderState::Cant", body)
+        self.assertIn("itemId == record.itemId", body)
+        self.assertIn("BagItemCount(const_cast<Player*>(bot), itemId) > 0", body)
+
     def test_stubs_are_gone(self):
         ownership = read(OWNERSHIP)
         self.assertNotIn("bool IsOrderProtectedItem(Player*", ownership)

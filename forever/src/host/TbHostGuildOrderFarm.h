@@ -41,6 +41,12 @@ bool CanFarmItem(Player* bot, uint32_t itemId);
 // `true` means the trip is being walked or is already where it should be.
 bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& outReason);
 
+// Three deaths in the zone the bot stands in move the order to the next plan
+// entry, called from the farm step before it recovers or gathers: the travel
+// step alone only saw the rule when no node was in reach. True when the zone
+// moved, so the caller reports the move and waits a tick.
+bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId);
+
 // Whether an order trip may move this bot: a free bot travels, a companion
 // is lent the trip, a stay/guard (or a wander leash under a player) refuses.
 bool CanDriveFarmTrip(PlayerbotAI* ai);
@@ -62,9 +68,6 @@ void RestoreLiftedFollow(Player* bot);
 // The bot left the world (its brain is gone already): forget the trip state
 // without touching the engine.
 void ForgetTrip(uint32_t botGuidLow);
-
-// The zone's level for the outgrown rule (0 when unknown).
-int32_t ZoneLevel(uint32_t zoneId);
 
 // The zone the bot stands in (0 when unknown), the same area-to-zone rule the
 // source index uses, so a farm point's zone and the bot's zone compare.
