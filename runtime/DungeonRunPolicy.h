@@ -6790,7 +6790,10 @@ inline bool Resume(Run& r)
     r.rejoinTries.clear();
     r.offMapNoted.clear();
     ResetStep(r);
-    r.pullManaGateSpent = true; // the player asked for this run to go on: the healer mana gate does not hold it again
+    // The player asked for this run to go on: the healer mana gate does not hold it again. An automatic resume (a wipe's
+    // self-recovery, a regroup extension, a player back after a hold) keeps the gate.
+    if (r.pausedByPlayer)
+        r.pullManaGateSpent = true;
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
     // A step that is never skipped starts its refusals over: the next one may
     // search a stand-in from the lead bot's new spot and hop it off an island.
