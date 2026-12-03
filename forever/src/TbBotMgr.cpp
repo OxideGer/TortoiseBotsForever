@@ -1,6 +1,7 @@
 #include "host/TbCoreGlue.h"
 #include "TbBotMgr.h"
 #include "host/TbHostTravelPurposes.h"
+#include "host/TbHostCatchUpPure.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbTickBudgetPure.h"
 #include "host/TbHostAltBots.h"
@@ -2804,6 +2805,11 @@ void BotMgr::Think(Bot& bot, Player* me)
         else if (far && bot.outOfSightMs < 10000)
         {
             wanted = false;                     // in sight (or not yet 10 s out of it): the engine's own follow walks
+            bot.followBlocked = false;
+        }
+        else if (!tbhost::catchup::CatchUpMayPullBot(sameMap, tbhost::guild_orders::HasOpenOrder(me->GetGUID().GetCounter())))
+        {
+            wanted = false;                     // an open order owns the walk: the catch-up would undo the trip
             bot.followBlocked = false;
         }
         else if (bot.catchUpCooldownMs > 0)
