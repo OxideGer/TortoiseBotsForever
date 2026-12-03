@@ -71,6 +71,11 @@ std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t entry);
 // the narrow gate for emptying order-mob corpses (loot queue and store).
 bool GuildOrderSkinMobFor(Player* bot, uint32_t creatureEntry);
 
+// True when the creature entry drops the bot's Working farm order item (or a
+// craft order's farmed reagent) and sits within the bot's level gate: the
+// zone dwell keeps the bot at a spot while such a creature is near.
+bool GuildOrderDropMobFor(Player* bot, uint32_t creatureEntry);
+
 // A gather node or skinning corpse stayed unqueued because the bags are full
 // while the bot already carries some of its Working order's item: the order
 // hands in what it has instead of waiting for the amount. World thread only.

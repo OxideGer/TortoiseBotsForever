@@ -16,6 +16,19 @@ int main()
     CHECK(kSourceLevelMargin == 3);
     CHECK(kGatherTripMinLevel == 10);
     CHECK(kMinFarmDropChancePct == 1.0f);
+    CHECK(kMinCreatureDropChancePct == 3.0f);
+    CHECK(kDropLevelMargin == 2);
+
+    // A creature drop has its own floor (a 1% trade good is not a farm plan)
+    // and a kill gate two levels past the bot, not the gather window.
+    CHECK(CreatureDropChanceFarmable(3.0f));
+    CHECK(CreatureDropChanceFarmable(100.0f));
+    CHECK(!CreatureDropChanceFarmable(2.9f));
+    CHECK(!CreatureDropChanceFarmable(0.0f));
+    CHECK(DropSourceLevelFits(12, 10));
+    CHECK(!DropSourceLevelFits(13, 10));
+    CHECK(!DropSourceLevelFits(0, 10));
+    CHECK(DropSourceLevelFits(5, 10));
 
     CHECK(SourceLevelFits(27, 24));
     CHECK(SourceLevelFits(30, 30));

@@ -48,6 +48,26 @@ inline bool FarmZoneMapSoloWalkable(uint32_t mapId)
 // otherwise win zones by spawn count while the bot grinds hundreds of kills.
 inline constexpr float kMinFarmDropChancePct = 1.0f;
 
+// A creature's drop is a farm source only at a real chance: a 1% trade good
+// would need a hundred kills per item and lose to every node or skin of the
+// same item. Quest rows are filtered while the table is read.
+inline constexpr float kMinCreatureDropChancePct = 3.0f;
+
+inline bool CreatureDropChanceFarmable(float chancePct)
+{
+    return chancePct >= kMinCreatureDropChancePct;
+}
+
+// A drop source has no skill gate, only a kill gate: the mob must not be more
+// than two levels above the bot. The planner still ranks mobs far below the
+// bot after fitting ones (outgrown), but does not exclude them.
+inline constexpr uint32_t kDropLevelMargin = 2;
+
+inline bool DropSourceLevelFits(uint32_t sourceLevel, uint32_t botLevel)
+{
+    return sourceLevel > 0 && sourceLevel <= botLevel + kDropLevelMargin;
+}
+
 // Skinning skill needed for a mob level. Mirrors the core rule the loot code
 // already copies (LootObjectStack.cpp), so the plan never promises a skin
 // the skin-after-loot chain would refuse for lack of skill.

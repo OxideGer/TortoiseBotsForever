@@ -1,5 +1,6 @@
 #include "host/TbHostGuildOrderFarm.h"
 
+#include "host/TbHostGuildOrderDrop.h"
 #include "host/TbHostGuildOrderSkin.h"
 #include "host/TbHostGuildOrders.h"
 #include "host/TbSqlNames.h"
@@ -395,6 +396,42 @@ void BuildGuildOrderSourceIndex()
         }
     }
 
+    // A trade good is a farm source through the creatures that drop it. No
+    // profession is involved; the creature's level carries the kill gate.
+    tbhost::guild_order_drop::LoadDropSources();
+    std::unordered_set<uint32_t> dropEntries;
+    for (auto const& [itemId, sources] : tbhost::guild_order_drop::DropSourcesSnapshot())
+    {
+        for (tbhost::guild_order_drop::DropSource const& drop : sources)
+        {
+            ai::GuildOrderEntrySource source;
+            source.entry = int32_t(drop.entry);
+            source.flag = uint8_t(SourceDrop);
+            source.chance = drop.chance;
+            source.level = drop.level;
+            if (CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(drop.entry))
+                source.rank = uint32_t(info->Classification);
+
+            std::vector<ai::GuildOrderEntrySource>& list = index.byItem[itemId];
+            auto const known = std::find_if(list.begin(), list.end(),
+                [&](ai::GuildOrderEntrySource const& row)
+                {
+                    return row.entry == source.entry && row.flag == source.flag;
+                });
+            if (known == list.end())
+                list.push_back(source);
+            else
+                known->chance = std::max(known->chance, source.chance);
+            dropEntries.insert(drop.entry);
+        }
+    }
+    std::unordered_set<uint32_t> const preyEntries = [&]()
+    {
+        std::unordered_set<uint32_t> all = skinEntries;
+        all.insert(dropEntries.begin(), dropEntries.end());
+        return all;
+    }();
+
     // The area table rows are read per spawn; the two continents' terrain is
     // held for the pass so each area flag is a grid read (the same shape the
     // travel destination index uses).
@@ -480,12 +517,13 @@ void BuildGuildOrderSourceIndex()
         noteSpawn(-int32_t(data.id), point, areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr);
     }
 
-    // Creature spawns for the skin sources: one zone slice per creature
-    // entry and the points the leg can walk to.
+    // Creature spawns for the skin and drop sources: one zone slice per
+    // creature entry and the points the leg can walk to.
     uint32_t skinPoints = 0;
+    uint32_t dropPoints = 0;
     for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
     {
-        if (data.mapId > 1 || !skinEntries.count(data.id))
+        if (data.mapId > 1 || !preyEntries.count(data.id))
             continue;
 
         AsyncGuidPosition point(GuidPosition(
@@ -497,15 +535,22 @@ void BuildGuildOrderSourceIndex()
         point.FetchArea();
 
         uint32_t const areaId = uint32_t(point.GetAreaFlag());
-        if (noteSpawn(int32_t(data.id), point, areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr))
+        if (!noteSpawn(int32_t(data.id), point, areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr))
+            continue;
+        // A creature can be both a skin and a drop source; the point is one
+        // walk either way.
+        if (skinEntries.count(data.id))
             ++skinPoints;
+        else
+            ++dropPoints;
     }
 
     uint32_t zones = 0;
     for (auto const& [entry, slices] : index.zonesByEntry)
         zones += uint32_t(slices.size());
-    TC_LOG_INFO("tortoisebots", "[W9] farm zones: {} items, {} node entries, {} skin entries, {} zone slices, {} spawn points ({} skin)",
-        uint32_t(index.byItem.size()), uint32_t(nodes.size()), uint32_t(skinEntries.size()), zones, points, skinPoints);
+    TC_LOG_INFO("tortoisebots", "[W9] farm zones: {} items, {} node entries, {} prey entries ({} drop), {} zone slices, {} spawn points ({} skin, {} drop)",
+        uint32_t(index.byItem.size()), uint32_t(nodes.size()), uint32_t(preyEntries.size()),
+        uint32_t(dropEntries.size()), zones, points, skinPoints, dropPoints);
 }
 
 bool GuildOrderSourcesReady()
@@ -561,6 +606,7 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
 
     bool sawAny = false;
     bool sawFarmSource = false;
+    bool sawDropSource = false;
     bool sawInRange = false;
     bool unskilledRangeFail = false;
     bool skinToolChecked = false;
@@ -578,15 +624,18 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
 
     for (GuildOrderEntrySource const& source : found->second)
     {
-        if (source.flag != SourceHerb && source.flag != SourceOre && source.flag != SourceSkin)
+        if (source.flag != SourceHerb && source.flag != SourceOre && source.flag != SourceSkin &&
+            source.flag != SourceDrop)
             continue;
         bool const skin = source.flag == SourceSkin;
+        bool const drop = source.flag == SourceDrop;
         // A creature the bot cannot attack is no farm source: the grind
         // target would refuse it and the leg would park on its zone.
-        if (skin && !ai::GuildOrderPreyHostileToBot(bot, source.entry))
+        if ((skin || drop) && !ai::GuildOrderPreyHostileToBot(bot, source.entry))
             continue;
         sawAny = true;
         sawFarmSource = true;
+        sawDropSource = sawDropSource || drop;
 
         auto const entryZones = index.zonesByEntry.find(source.entry);
         if (entryZones == index.zonesByEntry.end())
@@ -602,7 +651,8 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
                 continue;
             if (slice.spawns == 0)
                 continue;
-            uint32_t const sourceLevel = skin
+            // A creature carries its own level; a node is graded by its zone.
+            uint32_t const sourceLevel = (skin || drop)
                 ? source.level
                 : (slice.zoneLevel > 0 ? uint32_t(slice.zoneLevel) : 0);
             if (!sourceLevel)
@@ -618,14 +668,18 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
                 fallbackSkillValue = source.reqSkill;
             }
 
-            if (!SourceLevelFits(sourceLevel, botLevel))
+            // A drop source is a kill, not a gather: its level gate is the
+            // bot's own kill window, and the gather-trip floor does not apply.
+            bool const levelFits = drop ? DropSourceLevelFits(sourceLevel, botLevel)
+                                        : SourceLevelFits(sourceLevel, botLevel);
+            if (!levelFits)
             {
-                if (source.skillId == SKILL_NONE)
+                if (source.skillId == SKILL_NONE && !drop)
                     unskilledRangeFail = true;
                 continue;
             }
             sawInRange = true;
-            if (lowGatherLevel)
+            if (lowGatherLevel && !drop)
                 continue;
             if (source.skillId != SKILL_NONE)
             {
@@ -696,7 +750,7 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         plan.minLevel = fallbackMinLevel;
         plan.skillId = fallbackSkillId;
         plan.skillValue = fallbackSkillValue;
-        plan.verdict = OrderVerdict(lowGatherLevel && sawFarmSource, skillFail, sawInRange, sawAny,
+        plan.verdict = OrderVerdict(lowGatherLevel && sawFarmSource && !sawDropSource, skillFail, sawInRange, sawAny,
             unskilledRangeFail);
         return plan;
     }
@@ -791,16 +845,23 @@ constexpr float kFarmTravelProgressYd = 50.0f;
 class FarmZoneDestination final : public ai::TravelDestination
 {
 public:
-    FarmZoneDestination(uint32_t zoneId, ai::WorldPosition const& point, bool skin)
-        : zoneId(zoneId), point(point), skin(skin) {}
+    FarmZoneDestination(uint32_t zoneId, ai::WorldPosition const& point, bool skin, bool drop)
+        : zoneId(zoneId), point(point), skin(skin), drop(drop) {}
 
-    std::string GetTitle() const override { return skin ? "guild order skin zone" : "guild order farm zone"; }
-    std::string GetShortName() const override { return skin ? "skin zone" : "farm zone"; }
+    std::string GetTitle() const override
+    {
+        return skin ? "guild order skin zone" : (drop ? "guild order drop zone" : "guild order farm zone");
+    }
+    std::string GetShortName() const override
+    {
+        return skin ? "skin zone" : (drop ? "drop zone" : "farm zone");
+    }
     int32_t GetEntry() const override { return int32_t(zoneId); }
     ai::TravelDestinationPurpose GetPurpose() const override
     {
-        return skin ? ai::TravelDestinationPurpose::GatherSkinning
-                    : ai::TravelDestinationPurpose::GatherHerbalism;
+        if (skin)
+            return ai::TravelDestinationPurpose::GatherSkinning;
+        return drop ? ai::TravelDestinationPurpose::Grind : ai::TravelDestinationPurpose::GatherHerbalism;
     }
 
     bool IsIn(ai::WorldPosition const& pos, float radius = 0.0f) const override
@@ -813,9 +874,9 @@ public:
     bool IsPossible(ai::PlayerTravelInfo const&) const override { return true; }
     bool IsActive(Player* bot, ai::PlayerTravelInfo const&) const override
     {
-        // A skin spot stays active in combat: the fight is the work. The node
-        // spot goes inactive so its gather leg keeps precedence.
-        return bot && bot->IsAlive() && (skin || !bot->IsInCombat());
+        // A skin or drop spot stays active in combat: the fight is the work.
+        // The node spot goes inactive so its gather leg keeps precedence.
+        return bot && bot->IsAlive() && (skin || drop || !bot->IsInCombat());
     }
 
     ai::WorldPosition& Point() { return point; }
@@ -825,6 +886,7 @@ private:
     uint32_t zoneId = 0;
     ai::WorldPosition point;
     bool skin = false;
+    bool drop = false;
 };
 
 // A living creature within the spot's reach whose corpse the order can skin:
@@ -844,11 +906,28 @@ bool LivingSkinSourceNear(Player* bot)
     return false;
 }
 
+// A living creature within the spot's reach that drops the order item: the
+// spot still has work, so the leg waits for the kill instead of moving on.
+bool LivingDropSourceNear(Player* bot)
+{
+    if (!bot || !bot->FindMap())
+        return false;
+    std::list<Creature*> creatures;
+    Trinity::AnyUnitInObjectRangeCheck check(bot, kSkinSpotScanYd);
+    Trinity::CreatureListSearcher<Trinity::AnyUnitInObjectRangeCheck> searcher(bot, creatures, check);
+    Cell::VisitAllObjects(bot, searcher, kSkinSpotScanYd);
+    for (Creature* creature : creatures)
+        if (creature && creature->IsAlive() && ai::GuildOrderDropMobFor(bot, creature->GetEntry()))
+            return true;
+    return false;
+}
+
 struct Trip
 {
     uint32_t itemId = 0;
     uint32_t zoneId = 0;
     bool skin = false;
+    bool drop = false;
     std::vector<FarmPoint> points;
     std::unordered_set<size_t> tried;
     size_t pointIndex = size_t(-1);
@@ -1387,8 +1466,13 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     for (FarmZone const& zone : plan.zones)
         if (zone.zoneId == zoneId)
         {
-            // Mixed zones farm the node: skins fill from the fights either way.
-            trip.skin = (zone.sources & SourceSkin) != 0 && (zone.sources & (SourceHerb | SourceOre)) == 0;
+            // Mixed node zones farm the node: skins and drops fill from the
+            // fights either way. A skin source outranks a drop source (the
+            // corpse still has to be emptied, and the body loot rolls
+            // normally), and both outrank a node.
+            bool const nodeSource = (zone.sources & (SourceHerb | SourceOre)) != 0;
+            trip.skin = !nodeSource && (zone.sources & SourceSkin) != 0;
+            trip.drop = !nodeSource && !trip.skin && (zone.sources & SourceDrop) != 0;
             break;
         }
     if (trip.points.empty())
@@ -1415,11 +1499,13 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             if (nowMs - trip.pointSinceMs >= kSpotDwellMs)
             {
                 // A node spot was already searched by the gather leg every
-                // tick, so the dwell means it is empty. A skin spot is given
-                // up only with none of the order's creatures left alive
+                // tick, so the dwell means it is empty. A skin or drop spot is
+                // given up only with none of the order's creatures left alive
                 // around it; otherwise the bot is still fighting or waiting
                 // for a respawn.
-                if (!trip.skin || !LivingSkinSourceNear(bot))
+                bool const preyNear = trip.skin ? LivingSkinSourceNear(bot)
+                    : (trip.drop ? LivingDropSourceNear(bot) : false);
+                if (!preyNear)
                 {
                     trip.tried.insert(trip.pointIndex);
                     TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
@@ -1478,7 +1564,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.destination.reset();
         FarmPoint const& point = trip.points[best];
         trip.destination = std::make_unique<FarmZoneDestination>(zoneId,
-            ai::WorldPosition(point.mapId, point.x, point.y, point.z), trip.skin);
+            ai::WorldPosition(point.mapId, point.x, point.y, point.z), trip.skin, trip.drop);
         trip.pointIndex = best;
         trip.pointSinceMs = 0;
         trip.travelBudgetMs = TravelBudgetMs(bot, std::sqrt(bestDistance < 0.0f ? 0.0f : bestDistance));
