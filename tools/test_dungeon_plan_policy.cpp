@@ -752,6 +752,35 @@ static void TestStandPullFlagOnBossAndPull()
     CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
 }
 
+// ai::kPlanFlagNoSkip (262144): a boss row that must not be waived (its death gates a door or an event); any other
+// kind is refused, and so is a row carrying both it and the old skip flag.
+static void TestNoSkipFlagOnBossRowsOnly()
+{
+    CHECK(kPlanFlagNoSkip == 262144);
+    CHECK((kPlanFlagNoSkip & (kPlanFlagProofCreature | kPlanFlagSkipUnreachable | kPlanFlagStandPull | kPlanFlagResetToGossip |
+                              kPlanFlagDeadGossipOk | kPlanFlagEscortNpc | kPlanFlagExact | kPlanFlagNoDefer | kPlanFlagDoneData |
+                              kPlanFlagDoneObject | kPlanFlagAmbush | kPlanFlagWadeOk)) == 0);
+    PlanStep boss = Step(0, 250, PlanStepKind::Boss);
+    boss.entry = 3653;
+    boss.flags = kPlanFlagNoSkip;
+    CHECK(NormalizePlanStep(boss) == PlanStepRefusal::None && (boss.flags & kPlanFlagNoSkip));
+    PlanStep wade = Step(0, 251, PlanStepKind::Boss);
+    wade.entry = 3653;
+    wade.flags = kPlanFlagNoSkip | kPlanFlagWadeOk;
+    CHECK(NormalizePlanStep(wade) == PlanStepRefusal::None && wade.flags == (kPlanFlagNoSkip | kPlanFlagWadeOk));
+    PlanStep both = Step(0, 252, PlanStepKind::Boss);
+    both.entry = 3653;
+    both.flags = kPlanFlagNoSkip | kPlanFlagSkipUnreachable;
+    CHECK(NormalizePlanStep(both) == PlanStepRefusal::BadParam);
+    PlanStep pull = Step(0, 253, PlanStepKind::Pull);
+    pull.entries = {3653};
+    pull.flags = kPlanFlagNoSkip;
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::BadParam);
+    PlanStep move = Step(0, 254, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags = kPlanFlagNoSkip;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
+}
+
 // ai::kPlanFlagWadeOk (131072): a move, pull or boss row may wade shallow water; any other kind is refused.
 static void TestWadeFlagOnRowHopsOnly()
 {
@@ -1001,6 +1030,7 @@ int main()
     TestProofCreatureFlagOnlyOnOpenProof();
     TestPlainOpenUnchanged();
     TestStandPullFlagOnBossAndPull();
+    TestNoSkipFlagOnBossRowsOnly();
     TestWadeFlagOnRowHopsOnly();
     TestResetToGossipFlagOnlyOnUnitsHold();
     TestDeadGossipFlagOnlyOnUnitsHold();

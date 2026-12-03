@@ -1231,6 +1231,8 @@ public:
     virtual bool OwnBoss(ai::PlanStep const& step, OwnBossObs& out) = 0;
     // The matched spawns of the boss entry on the map; false = none known.
     virtual bool BossSpawns(ai::PlanStep const& step, std::vector<BossSpawnObs>& out) = 0;
+    // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
+    virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
     // Hostile creatures within `range` of the lead that may be hop-pulled around (cx,cy,cz): the world applies the budget (line of sight, at most
     // kMaxHopPaths path queries) and leaves `pathRead` false on the rest.
     virtual void HopCandidates(float range, float cx, float cy, float cz, std::vector<HopObs>& out) = 0;
@@ -1285,6 +1287,13 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         case ai::PlanStepKind::Boss:
         {
             bool const boss = step->kind == ai::PlanStepKind::Boss;
+            if (boss && ownStep && !run.bossPatrolRead && !run.bossSearchWanted)
+            {
+                std::uint32_t cycleMs = 0;
+                w.BossPatrol(*step, cycleMs);
+                f.bossPatrolRead = true;
+                f.bossPatrolCycleMs = cycleMs;
+            }
             if (boss && run.bossSearchWanted && ownStep)
             {
                 std::vector<BossSpawnObs> list;

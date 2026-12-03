@@ -255,6 +255,13 @@ public:
             }
         return !out.empty();
     }
+    bool BossPatrol(ai::PlanStep const& s, std::uint32_t& cycleMs) override
+    {
+        if (!step || step->kind != ai::PlanStepKind::Boss || step->entry != s.entry)
+            return false;
+        cycleMs = 60000;
+        return true;
+    }
     void HopCandidates(float range, float cx, float cy, float, std::vector<fx::HopObs>& out) override
     {
         if (scn != "hop")

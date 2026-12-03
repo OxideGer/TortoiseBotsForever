@@ -2,6 +2,10 @@
 
 All notable changes to TortoiseBotsForever are documented here.
 
+## Unreleased
+
+- Run leader: a boss still away after one full patrol round is skipped, not paused, and is named as waived in the end note and the status line; a row can opt out with flag 262144. Boss waits use the boss's own patrol round when it can be read ([#781](https://github.com/TortoiseBots/TortoiseBotsForever/issues/781))
+
 ## v0.2.0-beta (2026-12-02)
 
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
