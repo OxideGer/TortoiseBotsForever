@@ -53,6 +53,7 @@ const ctx = {
   getItemIconUrl: (icon) => `/forever-art/icons/${icon}.png`,
   formatMoney: (c) => `${Math.floor((c || 0) / 10000)}g`,
   goB: (s) => `<strong>${String(s == null ? "" : s)}</strong>`,
+  routeHash: (r) => `#${r.tab}/bot/${r.bot}/${r.ptab}`,
 };
 vm.createContext(ctx);
 
@@ -64,8 +65,15 @@ vm.runInContext([
   grab("goTreeRunning"), grab("goTreeNeedsYou"), grab("goRank"), grab("goSortOrders"), grab("goSortKids"),
   grab("goGuildChoices"), grab("goTypeLabel"), grab("goHave"), grab("goZone"), grab("goSince"),
   grab("goReagents"), grab("goStages"), grab("goStepper"), grab("goNow"), grab("goBar"), grab("goPill"),
-  grab("goHistory"), grab("goLoot"), grab("goWhere"), grab("goDetails"), grab("goRow"),
+  grab("goHistory"), grab("goLoot"), grab("goWhere"), grab("goBotHref"), grab("goDetails"), grab("goRow"),
 ].join("\n"), ctx);
+
+// The bot name in a row opens the bot's bags over the tab.
+function checkBotLink(row) {
+  if (!row.includes('class="go-who bot-link"') || !row.includes("#guildorders/bot/")) {
+    throw new Error("guild order row lacks the bot profile link");
+  }
+}
 
 // ---- sample orders: one of each type, a craft with a sub-order, a needs-you order, a cant and a finished one ----------
 const needs = order({
@@ -157,6 +165,7 @@ assert.ok(ctx.goStepper(finished, []).includes("All stages done · total time 1 
 // ---- rows and opened details: type in a word, progress, icon, sub-order link, no internal tokens ----------------------
 const rows = roots.map((o) => ctx.goRow(o, ctx.goKids(kids, o.bot_guid), 0)).join("") +
   ctx.goRow(child, [], 1);
+checkBotLink(rows);
 assert.ok(rows.includes("2 / 5 delivered"), "the progress bar reads as a delivered count");
 assert.ok(rows.includes(">Farm<") && rows.includes(">Craft<") && rows.includes(">Buy<") && rows.includes(">Enchant<"),
   "every row names its order type in a word");

@@ -3919,6 +3919,11 @@
     return html;
   }
 
+  // The bot's profile opens over this tab on the given page (bags by default).
+  function goBotHref(o, ptab) {
+    return routeHash({ tab: 'guildorders', bot: o.bot_guid, ptab });
+  }
+
   function goDetails(o, ch) {
     const facts = [
       `Given by ${goB(o.parent || o.giver || '?')}${o.parent ? ' (sub-order)' : ''} ${esc(goAgo(o.created_at))}`,
@@ -3938,7 +3943,7 @@
     if ((o.given || []).length) facts.push(`your share ${esc(supply(o.given))}`);
     return `<div class="go-details">
       ${goStepper(o, ch)}
-      <div class="go-facts">${goWhere(o)}<br><span class="go-muted">${facts.join(' · ')}</span></div>
+      <div class="go-facts">${goWhere(o)} <span class="go-links"><a class="bot-link" href="${esc(goBotHref(o, 'bags'))}">Bags</a> · <a class="bot-link" href="${esc(goBotHref(o, 'professions'))}">Professions</a> · <a class="bot-link" href="${esc(goBotHref(o, 'overview'))}">Profile</a></span><br><span class="go-muted">${facts.join(' · ')}</span></div>
       <div class="go-cols"><div><h4>Steps</h4>${goHistory(o)}</div><div><h4>Looted and bought</h4>${goLoot(o)}</div></div>
     </div>`;
   }
@@ -3957,7 +3962,7 @@
         ${icon}
         <span class="go-what">${depth ? '↳ ' : ''}<span class="quality-text-${esc(o.quality == null ? 1 : o.quality)}">${esc(o.item_name)}</span> <span class="go-amount">×${esc(o.amount)}</span></span>
         <span class="go-type">${esc(goTypeLabel(o))}</span>
-        <span class="go-who" style="color:${classColor(cls)}">${esc(o.bot)}</span>
+        <a class="go-who bot-link" style="color:${classColor(cls)}" title="Open ${esc(o.bot)}'s profile (bags)" href="${esc(goBotHref(o, 'bags'))}">${esc(o.bot)}</a>
         ${goPill(o)}${slow}
         <span class="go-prog">${goBar(o)}</span>
       </div>
