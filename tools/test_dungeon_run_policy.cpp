@@ -4832,6 +4832,21 @@ static void TestDeathRoundBackOff()
         CHECK(r.state == State::Running && r.stepDeathRounds == 2);
     }
     {
+        // A tick that returns before NoteWipes must not make the same corpse a fresh death on the next tick: the
+        // rolling wipe window is measured from the death, not from when the corpse was last seen.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.deadNames = {"Mage"};
+        f.dead = 1;
+        f.alive = 4;
+        r.runMs = 1000;
+        MemberDeathLoopTick(r, f, false);
+        CHECK(r.diedAtMs["Mage"] == 1000);
+        r.runMs = 95000;
+        MemberDeathLoopTick(r, f, false);
+        CHECK(r.diedAtMs["Mage"] == 1000);
+    }
+    {
         // Wipes are the wipe rules' business: they do not open a round.
         Run r = Start(&plan);
         Facts f = Party(0);

@@ -4309,10 +4309,13 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
     }
     std::unordered_set<std::string> const absent(f.absentNames.begin(), f.absentNames.end());
     // The same death times NoteWipes records, so a wipe the rolling window completes on this tick is known before a
-    // round is committed (and the back-off cannot take precedence over it).
-    for (const std::string& name : f.deadNames)
+    // round is committed (and the back-off cannot take precedence over it). The edge set is written with the times:
+    // a tick that returns before NoteWipes must not see the same corpse as a new death on the next one.
+    std::unordered_set<std::string> const deadNow(f.deadNames.begin(), f.deadNames.end());
+    for (const std::string& name : deadNow)
         if (!r.deadNow.count(name))
             r.diedAtMs[name] = r.runMs;
+    r.deadNow = deadNow;
     bool const wipe = !f.leadAlive || WipeLevel(f, PartyDead(f)) || (f.total > 0 && f.alive == 0) || WindowWipe(r, f);
     bool newRealDead = false;
     for (const std::string& name : f.deadNames)
