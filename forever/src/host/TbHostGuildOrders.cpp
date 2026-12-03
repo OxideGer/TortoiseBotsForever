@@ -58,6 +58,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/GuildOrderAuctionPolicy.h"
+#include "runtime/GuildOrderReadPolicy.h"
 #include "runtime/GuildOrderBankPolicy.h"
 #include "runtime/GuildOrderBringPolicy.h"
 #include "runtime/GuildOrderCancelDepositPolicy.h"
@@ -2398,6 +2399,14 @@ bool HasOpenOrder(uint32_t botGuidLow)
 {
     std::optional<OrderRecord> const order = FindOrder(botGuidLow);
     return order && !order->cancelled && !IsFinished(order->state);
+}
+
+bool OrderKeepsBotOnline(uint32_t botGuidLow)
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    return it != s.orders.end() && OrderBotBusy(true, it->second.cancelled, it->second.state);
 }
 
 void NoteBagsFull(uint32_t botGuidLow)
