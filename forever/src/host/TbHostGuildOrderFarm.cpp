@@ -1399,7 +1399,7 @@ uint32_t BotFarmZoneId(Player* bot)
     return area ? AreaZoneIdOrSelfWL4(area) : 0;
 }
 
-bool DropHuntActive(Player* bot)
+bool OrderPreyHuntActive(Player* bot)
 {
     if (!bot || !bot->IsAlive() || !bot->IsInWorld())
         return false;
@@ -1408,7 +1408,7 @@ bool DropHuntActive(Player* bot)
     if (it == Trips().end() || !it->second)
         return false;
     Trip const& trip = *it->second;
-    if (!trip.drop || !trip.destination)
+    if ((!trip.drop && !trip.skin) || !trip.destination)
         return false;
     ai::WorldPosition const& point = trip.destination->Point();
     if (point.GetMapId() != bot->GetMapId() || BotFarmZoneId(bot) != trip.zoneId)
@@ -1649,10 +1649,13 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     // hour without a new item) or the plan itself drops it. Rotating on travel
     // time burned the whole plan in minutes while the bot was still on its way.
     // A re-plan can re-order the list, but a zone the leg is already
-    // travelling to stays the target: chasing every re-plan restarts the walk
-    // and the bot never arrives. In the zone, a zone the plan no longer lists
-    // has run dry and the next one runs.
-    bool const planDropped = inZone && !listed;
+    // travelling to stays the target while the plan still lists it: chasing
+    // every re-plan restarts the walk and the bot never arrives. A zone the
+    // plan no longer lists at all has run dry, or the bot no longer stands on
+    // its continent; the next one runs. Without that a cross-continent move
+    // left the row pointing at a zone the plan could never name again, so the
+    // leg walked forever at a point on another map.
+    bool const planDropped = !listed;
     if (zoneId == 0 || acrossSea || trigger != ZoneMoveTrigger::None || planDropped)
     {
         // The plan is exhausted with no zone landed: end the leg with a clear

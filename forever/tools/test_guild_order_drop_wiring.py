@@ -117,7 +117,7 @@ class TestGuildOrderDrop(unittest.TestCase):
         self.assertIn("LivingDropSourceNear", farm)
         self.assertIn("GuildOrderDropMobFor", farm)
         self.assertIn("trip.drop", farm)
-        self.assertIn("bool DropHuntActive(Player* bot)", farm)
+        self.assertIn("bool OrderPreyHuntActive(Player* bot)", farm)
         self.assertIn("kOrderDropHuntYd", farm)
 
     def test_order_bot_hunts_its_drop_creatures(self):
@@ -125,15 +125,15 @@ class TestGuildOrderDrop(unittest.TestCase):
         # creatures (neutral included) instead of the zone's ordinary mobs.
         grind = read(GRIND_VALUE)
         if MUTATE:
-            grind = grind.replace("if (Unit* orderPrey = FindOrderDropPrey())\n        return orderPrey;", "")
+            grind = grind.replace("if (Unit* orderPrey = FindOrderPrey())\n        return orderPrey;", "")
         self.assertIn('#include "host/TbHostGuildOrderFarm.h"', grind)
-        self.assertIn("tbhost::guild_order_farm::DropHuntActive(bot)", grind)
-        self.assertIn("Unit* GrindTargetValue::FindOrderDropPrey()", grind)
+        self.assertIn("tbhost::guild_order_farm::OrderPreyHuntActive(bot)", grind)
+        self.assertIn("Unit* GrindTargetValue::FindOrderPrey()", grind)
         self.assertIn("ai::GuildOrderDropMobFor(bot, creature->GetEntry())", grind)
-        self.assertIn("if (Unit* orderPrey = FindOrderDropPrey())", grind)
+        self.assertIn("if (Unit* orderPrey = FindOrderPrey())", grind)
         self.assertIn("kOrderDropHuntYd", grind)
         header = read(GRIND_HEADER)
-        self.assertIn("Unit* FindOrderDropPrey();", header)
+        self.assertIn("Unit* FindOrderPrey();", header)
 
     def test_order_prey_corpses_are_looted(self):
         # Kills of the order's creatures are opened even when the ordered item

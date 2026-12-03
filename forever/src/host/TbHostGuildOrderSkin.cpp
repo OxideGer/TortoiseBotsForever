@@ -105,7 +105,8 @@ void LoadSkinSources()
                 continue;
             std::uint32_t const reqSkill = TortoiseBots::GuildOrders::SkinningSkillForMobLevel(level->second);
             for (auto const& [itemId, chance] : chances)
-                byItem[itemId].push_back(SkinSource{ entry, reqSkill, level->second, chance });
+                if (TortoiseBots::GuildOrders::DropChanceFarmable(chance, false))
+                    byItem[itemId].push_back(SkinSource{ entry, reqSkill, level->second, chance });
             entries.insert(entry);
         } while (result->NextRow());
     }
