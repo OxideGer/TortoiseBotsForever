@@ -20645,7 +20645,7 @@ inline UnitFact const* RouteReturnFightEnemy(const MemberFact& m, Run::RouteRetu
     float bestYd = 0.0f;
     for (const UnitFact& u : m.engaged)
     {
-        if (!u.attackable)
+        if (!u.attackable || !u.guid)
             continue;
         if (st.enemyGuid && u.guid == st.enemyGuid)
             return &u;
@@ -20847,7 +20847,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             // walk stays held until the member is out of combat.
             std::string const tank = f.leadInCombat ? std::string() : StragglerTankName(f, std::string());
             bool const assistDue = !it->second.assistMs || r.runMs - it->second.assistMs >= kRouteReturnAssistResendMs;
-            if (enemy && !tank.empty() && assistDue)
+            if (enemy && enemy->guid && !tank.empty() && assistDue)
             {
                 r.note = "route return: " + who + " is in a fight of its own (entry " +
                     std::to_string(it->second.enemyEntry) + "): the tank goes to it";
