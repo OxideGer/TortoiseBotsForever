@@ -30,6 +30,8 @@ Example: 20 Copper Ore from a bot:
 3. When the 20 are together, it walks to a guild banker and deposits them. If the bank refuses, it mails them to you.
 4. The order list shows the delivered count while it runs, and the row ends `done` or `mailed`.
 
+While a bot works an order it is not taken offline at the end of its usual session: it keeps playing until the order finishes, or until its `hours` limit or the order's own timeout ends it. A server restart, `.tb pool stop` or an empty realm can still log it out; the order keeps its progress and resumes when the bot is back online.
+
 ## Order types
 
 | Order | What the bot does |

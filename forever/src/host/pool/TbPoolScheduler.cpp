@@ -381,6 +381,9 @@ std::vector<world::PoolBotState> StatesOf(State const& s)
     {
         world::PoolBotState state = bot.state;
         state.guild = ClaimLifecycle::Instance().IsClaimed(std::uint32_t(state.guid));
+        // Only a bot still holding its slot needs the fact; an offline one is not a logout candidate.
+        state.guildOrder = state.phase != world::PoolPhase::Offline
+            && tbhost::guild_orders::OrderKeepsBotOnline(std::uint32_t(state.guid));
         state.accountOnline = state.accountId
             && (sWorld->FindSession(state.accountId) != nullptr
                 || std::binary_search(botAccounts.begin(), botAccounts.end(), state.accountId));
