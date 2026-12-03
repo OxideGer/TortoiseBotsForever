@@ -54,6 +54,13 @@ namespace ai
         return instanceRequired > level || effectiveRequired > level;
     }
 
+    // The between-runs automatic sale runs only when AiPlayerbot.DungeonRunBetweenRunsVendor is set. It is off by default:
+    // a known quest-item gap (a completed quest's turn-in stack can be sold) keeps it off until its issue is fixed.
+    inline bool BetweenRunsVendorStepAllowed(bool configEnabled)
+    {
+        return configEnabled;
+    }
+
     // The fresh usage verdict that lets the between-runs sale take a piece: the set the vendor visitor accepts (vendor,
     // auction, or none on an item the vendor buys). Raw ItemUsage values: NONE 0, AH 9, BROKEN_AH 10, VENDOR 12.
     inline bool IsVendorUsageToSell(std::uint8_t usage, std::uint32_t sellPrice)

@@ -16,6 +16,10 @@ LOOT_ROLL_H = read("ai/playerbot/strategy/actions/LootRollAction.h")
 SELL_CPP = read("ai/playerbot/strategy/actions/SellAction.cpp")
 SELL_H = read("ai/playerbot/strategy/actions/SellAction.h")
 VENDOR_POLICY = read("ai/playerbot/policy/gear/BetweenRunsVendorPolicy.h")
+PLAYERBOT_CFG_H = read("ai/playerbot/PlayerbotAIConfig.h")
+PLAYERBOT_CFG_CPP = read("ai/playerbot/PlayerbotAIConfig.cpp")
+CONF_DIST = read("forever/conf/aiplayerbot.conf.dist")
+CONFIG_KEYS_DOC = read("docs/server/config-keys.md")
 TRIGGERS_H = read("ai/playerbot/strategy/triggers/GenericTriggers.h")
 TRIGGERS_CPP = read("ai/playerbot/strategy/triggers/GenericTriggers.cpp")
 MAINTENANCE = read("ai/playerbot/strategy/generic/MaintenanceStrategy.cpp")
@@ -107,6 +111,20 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertIn("if (!item || !StillBetweenRunsVendorStock(ai, item) || !Sell(requester, item, vendor))", SELL_CPP)
         self.assertNotIn("items.remove_if([&](Item* item) { return !StillBetweenRunsVendorStock(ai, item); });", SELL_CPP)
         self.assertIn("bool IsVendorUsageToSell(", VENDOR_POLICY)
+
+    def test_between_runs_vendor_is_off_unless_the_config_key_is_set(self):
+        # AiPlayerbot.DungeonRunBetweenRunsVendor defaults to 0: each entry point checks the gate before it can reach the sale
+        self.assertIn("return SellAction::BetweenRunsVendorEnabled() && SellAction::BetweenRunsVendorReady(ai);", TRIGGERS_CPP)
+        self.assertIn("return SellAction::BetweenRunsVendorEnabled() && SellBetweenRuns(requester);", SELL_CPP)
+        self.assertEqual(SELL_CPP.count("SellBetweenRuns(requester)"), 1)
+        self.assertIn("if (!BetweenRunsVendorEnabled() || !BetweenRunsVendorReady(ai))", SELL_CPP)
+        self.assertIn("return ai::BetweenRunsVendorStepAllowed(sPlayerbotAIConfig.dungeonRunBetweenRunsVendor);", SELL_CPP)
+        self.assertIn("static bool BetweenRunsVendorEnabled();", SELL_H)
+        self.assertIn('dungeonRunBetweenRunsVendor = config.GetBoolDefault("AiPlayerbot.DungeonRunBetweenRunsVendor", false);', PLAYERBOT_CFG_CPP)
+        self.assertIn("bool dungeonRunBetweenRunsVendor = false;", PLAYERBOT_CFG_H)
+        self.assertRegex(CONF_DIST, r"(?m)^AiPlayerbot\.DungeonRunBetweenRunsVendor = 0$")
+        self.assertIn("`AiPlayerbot.DungeonRunBetweenRunsVendor`", CONFIG_KEYS_DOC)
+        self.assertIn("off: known quest-item gap, see issue", CONFIG_KEYS_DOC)
 
     def test_vendor_keep_check_reads_the_pool_effective_level(self):
         # a placeholder requirement hides the real level: the keep check reads the same effective level as the usage rule

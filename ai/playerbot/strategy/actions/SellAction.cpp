@@ -84,7 +84,7 @@ bool SellAction::Execute(Event& event)
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
 
     if (event.getSource() == "vendor between runs")
-        return SellBetweenRuns(requester);
+        return SellAction::BetweenRunsVendorEnabled() && SellBetweenRuns(requester);
 
     std::string text = event.GetParam();
 
@@ -367,9 +367,15 @@ static bool StillBetweenRunsVendorStock(PlayerbotAI* ai, Item* item)
     return ai::IsVendorUsageToSell(uint8(usage), proto->GetSellPrice());
 }
 
+bool SellAction::BetweenRunsVendorEnabled()
+{
+    return ai::BetweenRunsVendorStepAllowed(sPlayerbotAIConfig.dungeonRunBetweenRunsVendor);
+}
+
 bool SellAction::SellBetweenRuns(Player* requester)
 {
-    if (!BetweenRunsVendorReady(ai))
+    // Off unless AiPlayerbot.DungeonRunBetweenRunsVendor is set: nothing past this gate runs for a bot with the step off.
+    if (!BetweenRunsVendorEnabled() || !BetweenRunsVendorReady(ai))
         return false;
 
     Creature* const vendor = FindSellVendor(bot);

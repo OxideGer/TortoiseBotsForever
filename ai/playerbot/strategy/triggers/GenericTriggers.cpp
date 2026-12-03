@@ -2174,5 +2174,5 @@ bool DangerousEliteNearTrigger::IsActive()
 
 bool VendorBetweenRunsTrigger::IsActive()
 {
-    return SellAction::BetweenRunsVendorReady(ai);
+    return SellAction::BetweenRunsVendorEnabled() && SellAction::BetweenRunsVendorReady(ai);
 }

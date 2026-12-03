@@ -725,6 +725,7 @@ relates_to:
 | `AiPlayerbot.EquipUpgradeThreshold` | `1.1` | float | yes | `ai/playerbot/strategy/values/ItemUsageValue.cpp` |
 | `AiPlayerbot.SyncQuestWithPlayer` | `0` | bool | yes | `ai/playerbot/strategy/actions/LootAction.cpp`, `ai/playerbot/strategy/actions/LootRollAction.cpp`, `ai/playerbot/strategy/actions/QuestAction.cpp` +2 more |
 | `AiPlayerbot.SyncQuestForPlayer` | `0` | bool | yes | `ai/playerbot/strategy/actions/TalkToQuestGiverAction.cpp` |
+| `AiPlayerbot.DungeonRunBetweenRunsVendor` | `0` | bool | yes | `ai/playerbot/strategy/actions/SellAction.cpp`, `ai/playerbot/strategy/triggers/GenericTriggers.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` (off: known quest-item gap, see issue) |
 | `AiPlayerbot.AutoTrainSpells` | `yes` | string | yes | `ai/playerbot/strategy/actions/TrainerAction.cpp`, `forever/src/slice/SliceLinkStubs.cpp` |
 | `AiPlayerbot.AutoPickTalents` | `full` | string | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.AutoLearnTrainerSpells` | `1` | bool | yes | `ai/playerbot/strategy/actions/GenericActions.cpp`, `forever/src/host/TbEngineBrain.cpp` |

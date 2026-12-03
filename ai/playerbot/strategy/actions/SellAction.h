@@ -38,6 +38,8 @@ namespace ai
         // sells grey + non-soulbound unneeded items (including AH-tagged greens/blues).
         static std::list<Item*> BetweenRunsVendorStock(PlayerbotAI* ai);
         static bool BetweenRunsVendorReady(PlayerbotAI* ai);
+        // The config gate (AiPlayerbot.DungeonRunBetweenRunsVendor, default off): every between-runs entry point checks it first.
+        static bool BetweenRunsVendorEnabled();
         bool SellBetweenRuns(Player* requester);
 
 #ifdef GenerateBotHelp

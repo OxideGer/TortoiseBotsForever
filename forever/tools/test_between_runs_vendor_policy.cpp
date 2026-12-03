@@ -78,6 +78,13 @@ static void TestLevelGate()
     CHECK(!ai::LevelGatedFor(0, 0, 20));
 }
 
+static void TestStepGate()
+{
+    // AiPlayerbot.DungeonRunBetweenRunsVendor defaults to 0: the step is never allowed, whatever the other rules say
+    CHECK(!ai::BetweenRunsVendorStepAllowed(false));
+    CHECK(ai::BetweenRunsVendorStepAllowed(true));
+}
+
 static void TestFutureUse()
 {
     // equippable green or blue gear whose only blocker is its level stays out of the automatic vendor
@@ -102,6 +109,7 @@ int main()
     TestFutureUse();
     TestVendorUsage();
     TestLevelGate();
+    TestStepGate();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

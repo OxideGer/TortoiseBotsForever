@@ -1852,6 +1852,10 @@ AiPlayerbot.AutoEquipUpgradeLoot = 1
 # AiPlayerbot.AutoEquipUpgradeRespectsRequiredLevel  (bool, PlayerbotAIConfig.cpp:1528)
 AiPlayerbot.AutoEquipUpgradeRespectsRequiredLevel = 1
 
+# AiPlayerbot.DungeonRunBetweenRunsVendor  (bool, PlayerbotAIConfig.cpp)
+# off: known quest-item gap, see issue. 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs.
+AiPlayerbot.DungeonRunBetweenRunsVendor = 0
+
 # AiPlayerbot.ClaimedBotSelfEquip  (bool, PlayerbotAIConfig.cpp:1529)
 AiPlayerbot.ClaimedBotSelfEquip = 1
 
