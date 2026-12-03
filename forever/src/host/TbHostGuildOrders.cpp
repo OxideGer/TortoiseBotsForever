@@ -28,7 +28,9 @@
 #include "host/TbHostProfession.h"
 #include "host/TbHostTown.h"
 #include "host/TbText.h"
+#include "host/travel/TbTravelCore.h"
 
+#include "AuctionHouseMgr.h"
 #include "Bag.h"
 #include "CellImpl.h"
 #include "CreatureData.h"
@@ -39,6 +41,7 @@
 #include "DatabaseEnv.h"
 #include "GameObject.h"
 #include "GameTime.h"
+#include "Group.h"
 #include "Guild.h"
 #include "GuildMgr.h"
 #include "GridNotifiers.h"
@@ -56,8 +59,14 @@
 
 #include "playerbot/policy/ah/AhBuyPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/RandomBotFacade.h"
+#include "playerbot/TravelMgr.h"
+#include "playerbot/strategy/AiObjectContext.h"
+#include "playerbot/strategy/Value.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/AltBotService.h"
 #include "runtime/GuildOrderAuctionPolicy.h"
+#include "runtime/GuildOrderAuctionTravelPolicy.h"
 #include "runtime/GuildOrderBankPolicy.h"
 #include "runtime/GuildOrderBringPolicy.h"
 #include "runtime/GuildOrderCancelDepositPolicy.h"
@@ -72,9 +81,11 @@
 #include "runtime/GuildOrderStoreColumns.h"
 #include "runtime/GuildOrderSubOrderQueue.h"
 #include "runtime/GuildOrderWorkPolicy.h"
+#include "runtime/policy/guild/EnchantCapitalPolicy.h"
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdlib>
 #include <ctime>
 #include <list>
@@ -1298,6 +1309,110 @@ private:
     }
 };
 
+// A real player in the bot's group: a move must not pull the bot away from it
+// (the same gate the enchant capital trip uses).
+bool GroupedWithRealPlayer(Player* bot)
+{
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    if (!group)
+        return false;
+    for (GroupReference const& ref : group->GetMembers())
+    {
+        Player* member = ref.GetSource();
+        if (member && member != bot && member->GetSession() && !member->GetSession()->IsBot())
+            return true;
+    }
+    return false;
+}
+
+// The bot's own travel plan would walk it away from the counter it was just
+// flown to: the order tick owns the trip until the purchase lands.
+void DropTravelTarget(Player* bot)
+{
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    ai::AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    ai::Value<ai::TravelTarget*>* holder = context ? context->GetValue<ai::TravelTarget*>("travel target") : nullptr;
+    ai::TravelTarget* target = holder ? holder->Get() : nullptr;
+    if (!target)
+        return;
+    sTravelMgr.SetNullTravelTarget(target);
+    target->SetStatus(ai::TravelStatus::TRAVEL_STATUS_EXPIRED);
+    target->SetExpireIn(1000);
+}
+
+uint32_t BotFactionGroupMask(Player* bot)
+{
+    FactionTemplateEntry const* faction = bot ? sFactionTemplateStore.LookupEntry(bot->GetFaction()) : nullptr;
+    return faction ? uint32_t(faction->FactionGroup) : 0;
+}
+
+// The bot may run its own trip: an autonomous alt travels like a pool bot; an
+// owned companion or a hire follows its player instead (the gate the farm
+// leg's travel and the enchant trip answer to).
+bool OrderBotMayFly(Player* bot)
+{
+    if (!bot)
+        return false;
+    if (TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
+        return true;
+    PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!ai || ai->HasRealPlayerMaster())
+        return false;
+    return sRandomBotFacade.IsFreeBot(bot);
+}
+
+// Whether the bot may be flown to a counter right now: alive, alone and out
+// of combat/instances/taxis (the enchant capital trip's gates), allowed its
+// own travel (a master-bound bot follows its player), and its house has a
+// spawn to go to. Read by the probe so a bot that cannot travel is not
+// offered an auction leg it never reaches.
+bool MayFlyToAuctioneer(Player* bot)
+{
+    if (!bot || !bot->GetSession() || bot->IsBeingTeleported())
+        return false;
+    if (!OrderBotMayFly(bot))
+        return false;
+    using namespace TortoiseBots::EnchantCapital;
+    Map* map = bot->GetMap();
+    bool const inInstance = map && (map->IsDungeon() || map->IsRaid() || map->IsBattlegroundOrArena());
+    if (CanTeleportNow(bot->IsInCombat(), inInstance, GroupedWithRealPlayer(bot), bot->IsAlive(),
+            bot->IsInFlight()) != TeleportWait::Ok)
+        return false;
+    AuctionHouseObject* house = sAuctionMgr->GetAuctionsMap(bot->GetFaction());
+    uint32_t const houseId = house ? house->GetAuctionHouseId() : 0;
+    return TortoiseBots::GuildOrders::NearestAuctioneerSpawn(tbhost::travel::AuctionHouseSpawns(),
+        bot->GetMapId(), houseId, BotFactionGroupMask(bot), bot->GetPositionX(),
+        bot->GetPositionY()).has_value();
+}
+
+// An order bot can stand anywhere in the world when its order needs the
+// auction house: fly it to the nearest counter of the house it buys from
+// instead of waiting out a walk the ladder never plans for. Returns false
+// when the bot may not move now (the leg then keeps its normal clocks).
+bool TeleportToAuctioneer(Player* bot)
+{
+    if (!MayFlyToAuctioneer(bot))
+        return false;
+    AuctionHouseObject* house = sAuctionMgr->GetAuctionsMap(bot->GetFaction());
+    uint32_t const houseId = house ? house->GetAuctionHouseId() : 0;
+    auto const& spawns = tbhost::travel::AuctionHouseSpawns();
+    std::optional<std::size_t> const pick = TortoiseBots::GuildOrders::NearestAuctioneerSpawn(spawns,
+        bot->GetMapId(), houseId, BotFactionGroupMask(bot), bot->GetPositionX(), bot->GetPositionY());
+    if (!pick)
+        return false;
+    TortoiseBots::GuildOrders::AuctioneerSpawn const& spawn = spawns[*pick];
+    if (bot->IsMounted())
+        bot->Dismount();
+    bot->StopMoving();
+    tbhost::guild_order_farm::ClearTrip(bot);
+    DropTravelTarget(bot);
+    bool const moved = bot->TeleportTo(spawn.mapId, spawn.x, spawn.y, spawn.z, spawn.o);
+    if (moved)
+        TC_LOG_INFO("tortoisebots", "[W9] auction-trip bot={} map={} x={} y={} z={}: no auctioneer in reach, flying to the house",
+            bot->GetName(), spawn.mapId, spawn.x, spawn.y, spawn.z);
+    return moved;
+}
+
 class HostAuctionBuyProvider final : public IAuctionBuyProvider
 {
     struct GoldTopUpFailure
@@ -1311,6 +1426,7 @@ class HostAuctionBuyProvider final : public IAuctionBuyProvider
     // only once an auctioneer is in sight. Both clear when the bot reaches a
     // counter. `usedSinceCheck` lets the order tick close a leg the previous
     // tick did not use, which is what makes a new entry a new visit.
+    // `teleported` keeps the leg from flying to the house twice.
     struct LegVisit
     {
         uint32_t itemId = 0;
@@ -1318,6 +1434,7 @@ class HostAuctionBuyProvider final : public IAuctionBuyProvider
         uint32_t reachStartedMs = 0;
         bool open = false;
         bool usedSinceCheck = false;
+        bool teleported = false;
     };
 
     // Per bot, memory only: a restart starts a fresh round. The ledger rows
@@ -1404,6 +1521,17 @@ class HostAuctionBuyProvider final : public IAuctionBuyProvider
         auctioneer = tbhost::ah::FindNearestFactionAuctioneer(bot, kW2MaxVisitDistYd);
         if (!auctioneer)
         {
+            // Nothing in reach: an order bot can be anywhere in the world, so
+            // the leg flies to its house's counter once. Without this the
+            // ladder would hand a reagent that is plainly on the auction
+            // house to a sub-order or the need list without ever trying.
+            if (!mem.visit.teleported && TeleportToAuctioneer(bot))
+            {
+                mem.visit.teleported = true;
+                mem.visit.usedSinceCheck = true;
+                outReason = "walking";
+                return CounterResult::Walking;
+            }
             if (AuctionLegTravelCapped(mem.visit.legStartedMs, nowMs))
             {
                 outReason = "noauctioneer";
@@ -1573,8 +1701,14 @@ public:
             if (cycle != mem->cycles.end() && !AuctionReentryAllowed(cycle->second, itemId))
                 return false;
         }
+        // The counter need not stand in reach: the house the bot's own
+        // auctioneers sell in is priced here, and the leg flies to one of
+        // those counters when it is picked (ReachCounter). With a counter in
+        // sight the nearby house is read instead, as before. A bot that can
+        // neither walk to a counter nor fly to one (a master-bound bot, a
+        // dungeon) is not offered the leg: the ladder hands the item on.
         Creature* auctioneer = tbhost::ah::FindNearestFactionAuctioneer(bot, kW2MaxVisitDistYd);
-        if (!auctioneer)
+        if (!auctioneer && !MayFlyToAuctioneer(bot))
             return false;
         auto const listings = tbhost::ah::QueryMarketByItemId(bot, auctioneer, itemId);
         if (listings.empty())
