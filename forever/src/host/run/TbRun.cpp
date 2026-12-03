@@ -1638,14 +1638,30 @@ std::string CheckStartBags(std::vector<Player*> const& party, std::vector<tasks:
         std::to_string(facts[plan.refuseAt].reliefSlots) + " more: make room first";
 }
 
-// The start's first change: frees room for every member still below the floor (roles may have cost a slot since the check), never a stack of an
-// item the plan still needs.
-void ClearStartBags(std::vector<Player*> const& party, std::vector<uint32> const& protectedItems)
+// The start's first change, once roles and binding are in place: the picks were selected before them and are re-checked now (a stack the roles or
+// the new master made needed is dropped), so the sweep deletes exactly what is still junk. Empty when every member can make the floor.
+std::string CheckStartBagPicks(std::vector<Player*> const& party, std::vector<std::vector<ai::RunBagPick>> const& picks,
+    std::vector<uint32> const& protectedItems)
 {
-    for (Player* member : party)
-        if (member->GetFreeInventorySlotCount() < tasks::kStartFreeSlots)
-            if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(member))
-                ai::FreeRunBagRoom(ai, member, tasks::kStartFreeSlots, protectedItems);
+    for (size_t i = 0; i < party.size(); ++i)
+    {
+        uint32 const freeSlots = party[i]->GetFreeInventorySlotCount();
+        if (freeSlots >= tasks::kStartFreeSlots)
+            continue;
+        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(party[i]);
+        uint32 const still = ai ? ai::CountRunBagPicks(ai, party[i], picks[i], protectedItems) : 0;
+        if (freeSlots + still < tasks::kStartFreeSlots)
+            return party[i]->GetName() + " has " + std::to_string(freeSlots) + " free bag slots: a run needs at least " +
+                std::to_string(tasks::kStartFreeSlots) + "; its junk can free " + std::to_string(still) + " more: make room first";
+    }
+    return {};
+}
+
+void ClearStartBags(std::vector<Player*> const& party, std::vector<std::vector<ai::RunBagPick>> const& picks, std::vector<uint32> const& protectedItems)
+{
+    for (size_t i = 0; i < party.size(); ++i)
+        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(party[i]))
+            ai::DestroyRunBagPicks(ai, party[i], picks[i], tasks::kStartFreeSlots, protectedItems);
 }
 
 StartPreflight PreflightStart(ChatHandler* handler, Player* leader, std::string const& leaderLabel, std::string const& planName,
@@ -1785,7 +1801,7 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
         return refuse("wrong-map", name + " is not on map " + std::to_string(plan->map) + " (the plan's map)");
     std::vector<Player*> others;
     std::vector<Player*> bagParty;
-    std::vector<tasks::StartBagsMember> bagFacts;
+    std::vector<std::vector<ai::RunBagPick>> bagPicks;    // the exact stacks each member's cleanup may throw out, selected before the roles move
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* member = InWorld(slot.guid);
@@ -1798,7 +1814,7 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
             return refuse("wrong-map", slot.name + " is not in the leader's instance of map " + std::to_string(plan->map));
         // S9 (C9, spec 5d): every member starts with room for the loot of a dungeon. The floor is judged after the party's own junk cleanup below.
         bagParty.push_back(member);
-        bagFacts.push_back({ member->GetFreeInventorySlotCount(), 0 });
+        bagPicks.emplace_back();
         if (slot.guid == leader->GetGUID())
             continue;
         // A member that is not commanded yet would need its engine kit rebuilt when the run binds it (`.tb master` queues that); a run does not do it: bind the party first.
@@ -1835,12 +1851,19 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     NeedStart const needs = CheckStartNeeds(leader, *plan, fromStep);
     if (!needs.code.empty())
         return refuse(needs.code.c_str(), needs.detail);
-    // The bag floor: the junk each short member may free is counted against the plan's needs (a needed stack is never a pick), and a party whose
-    // junk cannot cover the whole room is refused here, before any change. The sweep itself runs once the run exists and every member is bound.
+    // The bag floor: the exact junk stacks each short member may free are selected against the plan's needs (a needed stack is never a pick), and a
+    // party whose junk cannot cover the whole room is refused here, before any change. The picks are re-checked after the roles and binding and only
+    // then destroyed.
+    std::vector<tasks::StartBagsMember> bagFacts;
+    bagFacts.reserve(bagParty.size());
     for (size_t i = 0; i < bagParty.size(); ++i)
-        if (bagFacts[i].freeSlots < tasks::kStartFreeSlots)
+    {
+        uint32 const freeSlots = bagParty[i]->GetFreeInventorySlotCount();
+        if (freeSlots < tasks::kStartFreeSlots)
             if (PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(bagParty[i]))
-                bagFacts[i].reliefSlots = ai::CountRunBagRelief(memberAi, bagParty[i], needs.items);
+                bagPicks[i] = ai::SelectRunBagRoom(memberAi, bagParty[i], tasks::kStartFreeSlots - freeSlots, needs.items);
+        bagFacts.push_back({ freeSlots, uint32(bagPicks[i].size()) });
+    }
     // Every check above only reads the world. The start's changes are the bag sweep, the party's roles (the named tank's, and every other automatic
     // tank's dps) and the kit built from them, which is what the last admission check reads; a refusal from here on puts every role and its kit back.
     if (fromStep >= plan->steps.size())
@@ -1885,8 +1908,17 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
             RestoreStartRoles(changes, "refusal");
             return refuse("bind-failed", "the host refused to bind " + failed + " to " + name);
         }
+    // The picks were selected before the roles and the binding; re-check them now, before the first one goes.
+    if (std::string const bagWhy = CheckStartBagPicks(bagParty, bagPicks, needs.items); !bagWhy.empty())
+    {
+        ReleaseAll(*rec);
+        h3::HoldRunLead(leader->GetGUID(), false);
+        Remove(leader->GetGUID());
+        RestoreStartRoles(changes, "refusal");
+        return refuse("bags", bagWhy);
+    }
     rec->roleChanges = std::move(changes);
-    ClearStartBags(bagParty, needs.items);
+    ClearStartBags(bagParty, bagPicks, needs.items);
     GiveNeeded(*rec, leader, needs.give);
     if (!needs.warn.empty())
         out.warn = needs.warn;
@@ -1986,12 +2018,12 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     }
     if (commander->GetMapId() != plan->map)
         return refuse("wrong-map", std::string(commander->GetName()) + " is not on map " + std::to_string(plan->map) + " (the plan's map)");
-    std::vector<tasks::StartBagsMember> bagFacts;
+    std::vector<std::vector<ai::RunBagPick>> bagPicks;    // the exact stacks each bot's cleanup may throw out, selected before the roles move
     for (Player* bot : bots)
     {
         if (bot->GetMapId() != plan->map || bot->GetInstanceId() != commander->GetInstanceId())
             return refuse("wrong-map", std::string(bot->GetName()) + " is not in your instance of map " + std::to_string(plan->map));
-        bagFacts.push_back({ bot->GetFreeInventorySlotCount(), 0 });
+        bagPicks.emplace_back();
     }
     {
         std::string methodWhy;
@@ -2001,13 +2033,19 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     // Item-leg skip: with a real player the start never refuses on a need; what the party does not carry rides the start's warning
     // (the run stops at the door or the step for it). AiPlayerbot.DungeonRunBotKeysForPlayers = 1 runs the bot-only branch.
     NeedStart const needs = CheckStartNeeds(commander, *plan, 0);
-    // The bag floor, counted against the plan's needs and checked before any change (the same floor and picks as a bot-led start); the sweep runs
-    // once the run exists. Every check above only reads the world: the start's changes are the bag sweep, the party's roles (the named tank's, and
-    // every other automatic tank's dps) and the kit built from them; a refusal from here on puts every role and its kit back.
+    // The bag floor, selected against the plan's needs and checked before any change (the same floor and picks as a bot-led start); the picks are
+    // re-checked after the roles and only then destroyed. Every check above only reads the world: the start's changes are the bag sweep, the party's
+    // roles (the named tank's, and every other automatic tank's dps) and the kit built from them; a refusal from here on puts every role and its kit back.
+    std::vector<tasks::StartBagsMember> bagFacts;
+    bagFacts.reserve(bots.size());
     for (size_t i = 0; i < bots.size(); ++i)
-        if (bagFacts[i].freeSlots < tasks::kStartFreeSlots)
+    {
+        uint32 const freeSlots = bots[i]->GetFreeInventorySlotCount();
+        if (freeSlots < tasks::kStartFreeSlots)
             if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bots[i]))
-                bagFacts[i].reliefSlots = ai::CountRunBagRelief(botAi, bots[i], needs.items);
+                bagPicks[i] = ai::SelectRunBagRoom(botAi, bots[i], tasks::kStartFreeSlots - freeSlots, needs.items);
+        bagFacts.push_back({ freeSlots, uint32(bagPicks[i].size()) });
+    }
     if (std::string const bagWhy = CheckStartBags(bots, bagFacts); !bagWhy.empty())
         return refuse("bags", bagWhy);
     auto changes = CommitStartRoles(tank, bots);
@@ -2038,7 +2076,15 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     rec->pl.on = true;
     rec->pl.tank = name;
     PlayerLedConfigure(rec->pl);
+    // The picks were selected before the roles; re-check them now, before the first one goes.
+    if (std::string const bagWhy = CheckStartBagPicks(bots, bagPicks, needs.items); !bagWhy.empty())
+    {
+        Remove(tank->GetGUID());
+        RestoreStartRoles(changes, "refusal");
+        return refuse("bags", bagWhy);
+    }
     rec->roleChanges = std::move(changes);
+    ClearStartBags(bots, bagPicks, needs.items);
     rec->giveRun = needs.giveRun;
     // Nothing is bound: every bot keeps the player as its commander. The run only watches them (`bound` is the list the party-wide reads, the hand-out
     // roster and the end-of-run order walk; the release of an entry leaves the binding alone because the commander is not the tank).
@@ -2051,7 +2097,6 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
         entry.commanded = true;
         rec->bound[bot->GetGUID()] = entry;
     }
-    ClearStartBags(bots, needs.items);
     GiveNeeded(*rec, tank, needs.give);
     if (!needs.warn.empty())
         out.warn = needs.warn;

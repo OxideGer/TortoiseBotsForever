@@ -153,6 +153,10 @@ static void run_relief_never_covers_a_needed_item()
     CHECK(!ai::IsRunBagReliefEligible(list[0], true, needed, 1));   // an autonomous alt throws out nothing
     CHECK(ai::IsRunBagReliefEligible(list[0], false, nullptr, 0));
     CHECK(ai::IsRunBagReliefEligible(list[1], false, nullptr, 0));  // no protection list: the item may go
+
+    ai::WonLootReliefCandidate protectedByCore = Junk(4, 0, 5);
+    protectedByCore.isNoUserDestroy = true;                          // the core refuses a player's own destroy
+    CHECK(!ai::IsRunBagReliefEligible(protectedByCore, false, nullptr, 0));
 }
 
 static void pickup_checks_guard_inventory_and_two_pending_wins()

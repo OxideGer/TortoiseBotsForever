@@ -1135,6 +1135,7 @@ namespace
             (proto->GetClass() == ITEM_CLASS_WEAPON && proto->GetSubClass() == ITEM_SUBCLASS_WEAPON_THROWN);
         c.isKey = proto->GetClass() == ITEM_CLASS_KEY || (proto->GetBagFamily() & BAG_FAMILY_MASK_KEYS) != 0;
         c.isHearthstone = proto->GetId() == 6948;
+        c.isNoUserDestroy = proto->HasFlag(ITEM_FLAG_NO_USER_DESTROY);
         c.isProfessionTool = IsProfessionToolForRelief(ai, proto);
         c.isReagentOrConsumableUsed =
             usage == ItemUsage::ITEM_USAGE_USE ||
@@ -1264,29 +1265,11 @@ namespace
     }
 }
 
-uint32 ai::CountRunBagRelief(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems)
+namespace
 {
-    if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
-        return 0;
-
-    std::vector<WonLootReliefCandidate> candidates;
-    uint32 unusedPartialFit = 0;
-    CollectWonLootReliefCandidates(ai, bot, 0, candidates, unusedPartialFit, 1);
-    uint32 count = 0;
-    for (WonLootReliefCandidate const& candidate : candidates)
-        if (IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size()))
-            ++count;
-    return count;
-}
-
-uint32 ai::FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems)
-{
-    if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
-        return 0;
-
-    AiObjectContext* context = ai->GetAiObjectContext();
-    uint32 destroyed = 0;
-    while (bot->GetFreeInventorySlotCount() < wantFreeSlots)
+    // The picks of one bag walk, already filtered by the run's rule (a disposable item it does not need, never a
+    // protected id or one the core refuses a player's own destroy).
+    std::vector<WonLootReliefCandidate> RunBagCandidates(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems)
     {
         std::vector<WonLootReliefCandidate> candidates;
         uint32 unusedPartialFit = 0;
@@ -1297,15 +1280,68 @@ uint32 ai::FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots, st
                 return !IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
             }),
             candidates.end());
+        return candidates;
+    }
+
+    bool RunBagItemEligible(PlayerbotAI* ai, Player* bot, Item* item, std::vector<uint32> const& protectedItems)
+    {
+        if (!item || !item->GetTemplate())
+            return false;
+        WonLootReliefCandidate const candidate = BuildReliefCandidate(ai, bot, item, true);
+        return IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
+    }
+}
+
+std::vector<ai::RunBagPick> ai::SelectRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 slotsNeeded, std::vector<uint32> const& protectedItems)
+{
+    std::vector<RunBagPick> picks;
+    if (!ai || !bot || !slotsNeeded || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
+        return picks;
+
+    std::vector<WonLootReliefCandidate> candidates = RunBagCandidates(ai, bot, protectedItems);
+    while (picks.size() < slotsNeeded)
+    {
         int const pick = SelectWonLootReliefIndex(candidates.data(), candidates.size(), false);
         if (pick < 0)
             break;
-
         WonLootReliefCandidate const& chosen = candidates[pick];
-        if (!bot->GetItemByPos(chosen.bag, chosen.slot))
-            break;
+        if (Item* item = bot->GetItemByPos(chosen.bag, chosen.slot))
+            picks.push_back({ item->GetGUID(), chosen.itemId });
+        candidates.erase(candidates.begin() + pick);
+    }
+    return picks;
+}
 
-        bot->DestroyItem(chosen.bag, chosen.slot, true);
+uint32 ai::CountRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, std::vector<uint32> const& protectedItems)
+{
+    if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
+        return 0;
+
+    uint32 count = 0;
+    for (RunBagPick const& pick : picks)
+    {
+        Item* item = bot->GetItemByGuid(pick.guid);
+        if (item && item->GetEntry() == pick.itemId && RunBagItemEligible(ai, bot, item, protectedItems))
+            ++count;
+    }
+    return count;
+}
+
+uint32 ai::DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems)
+{
+    if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
+        return 0;
+
+    AiObjectContext* context = ai->GetAiObjectContext();
+    uint32 destroyed = 0;
+    for (RunBagPick const& pick : picks)
+    {
+        if (bot->GetFreeInventorySlotCount() >= wantFreeSlots)
+            break;
+        Item* item = bot->GetItemByGuid(pick.guid);
+        if (!item || item->GetEntry() != pick.itemId || !RunBagItemEligible(ai, bot, item, protectedItems))
+            continue;
+        bot->DestroyItem(item->GetBagSlot(), item->GetSlot(), true);
         RESET_AI_VALUE(uint8, "bag space");
         ++destroyed;
     }

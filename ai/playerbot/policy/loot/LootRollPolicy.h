@@ -191,6 +191,7 @@ namespace ai
         bool isProfessionTool = false;
         bool isHearthstone = false;
         bool isKey = false;
+        bool isNoUserDestroy = false;    // ITEM_FLAG_NO_USER_DESTROY: the core refuses a player's own destroy
     };
 
     inline bool IsWonLootReliefEligible(WonLootReliefCandidate const& c, bool isAutonomousAlt)
@@ -272,7 +273,7 @@ namespace ai
     inline bool IsRunBagReliefEligible(WonLootReliefCandidate const& c,
         bool isAutonomousAlt, std::uint32_t const* protectedIds, std::size_t protectedCount)
     {
-        if (!IsWonLootReliefEligible(c, isAutonomousAlt))
+        if (!IsWonLootReliefEligible(c, isAutonomousAlt) || c.isNoUserDestroy)
             return false;
         for (std::size_t i = 0; i < protectedCount; ++i)
             if (protectedIds[i] == c.itemId)

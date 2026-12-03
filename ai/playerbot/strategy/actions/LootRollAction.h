@@ -28,14 +28,29 @@ namespace ai
     // or chest without modifying inventory. False when nothing was queued.
     bool ServicePendingWonLoot(PlayerbotAI* ai, bool explicitPlayerOrder = false);
 
-    // A dungeon run's start: the bag slots the bot's own disposable junk can
-    // free (the won-roll picks; 0 for an autonomous alt, which throws nothing
-    // out), and the sweep that frees exactly `wantFreeSlots` of them, cheapest
-    // grey first, telling the master what went. Neither ever picks an item id
-    // in `protectedItems` (the plan's needs). FreeRunBagRoom answers the
-    // stacks it destroyed.
-    uint32 CountRunBagRelief(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems);
-    uint32 FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems);
+    // One stack a dungeon run's start may throw out. The instance, not the
+    // position: roles and the binding may move or equip items between the
+    // check and the sweep.
+    struct RunBagPick
+    {
+        ObjectGuid guid;
+        uint32 itemId = 0;
+    };
+
+    // The cheapest disposable stacks of `slotsNeeded` (none for an autonomous
+    // alt, which throws nothing out); never an id in `protectedItems` (the
+    // plan's needs) and never an item the core protects from a player's own
+    // destroy. The start counts with this and deletes nothing.
+    std::vector<RunBagPick> SelectRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 slotsNeeded, std::vector<uint32> const& protectedItems);
+
+    // How many of `picks` are still a pick now (the roles and the master may
+    // have changed since the selection).
+    uint32 CountRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, std::vector<uint32> const& protectedItems);
+
+    // Deletes the still-eligible picks in order until the bags hold
+    // `wantFreeSlots`, tells the master what went and answers the stacks
+    // destroyed.
+    uint32 DestroyRunBagPicks(PlayerbotAI* ai, Player* bot, std::vector<RunBagPick> const& picks, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems);
 
     class LootStartRollAction : public ChatCommandAction
     {
