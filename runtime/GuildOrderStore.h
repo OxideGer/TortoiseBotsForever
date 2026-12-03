@@ -320,10 +320,11 @@ void NoteFarmRest(uint32_t botGuidLow);
 void NoteDeath(uint32_t botGuidLow);
 
 // The farm leg's travel probe found no route to one target point in the
-// planned zone (a mesh hole or a partial path): remember that point per bot
-// and zone, so the plan leaves the zone out once two different points in it
-// failed inside kFarmZoneUnreachableMs. Only the zone the order currently
-// farms counts. Map thread only (travel move).
+// planned zone (a mesh hole or a partial path), or the trip stalled without
+// closing the distance: remember that per bot and zone, so the plan leaves
+// the zone out once two different points failed or one stall is fresh inside
+// kFarmZoneUnreachableMs. Only the zone the order currently farms counts.
+// Map thread only (travel move).
 void NoteFarmZoneTargetFailed(uint32_t botGuidLow, uint32_t zoneId, uint32_t mapId,
     float x, float y, float z);
 // The failed farm-leg travel targets remembered for the zone, policy-shaped:
@@ -336,10 +337,12 @@ std::vector<FarmZoneTargetFailure> FarmZoneFailures(uint32_t botGuidLow,
 // plan zone through the zone-move path. World thread only (travel pick).
 void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId);
 
-// The trip to the zone ran out of its budget without the bot arriving there:
-// the zone counts as unreached and the next plan entry runs immediately (a
-// mesh hole, water or an island the travel layer cannot cross). The plan's
-// zone-move count limits how many such zones one leg tries. World thread
+// The trip to the zone ran out of its budget, or stalled without closing the
+// distance, and the bot never arrived: the zone counts as unreached for this
+// order (the planner leaves it out for the failure window) and the next plan
+// entry runs immediately (a mesh hole, water or an island the travel layer
+// cannot cross). The plan's zone-move count limits how many such zones one
+// leg tries, and no zone left ends the order cant/noprogress. World thread
 // only (order tick).
 void NoteFarmZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId);
 

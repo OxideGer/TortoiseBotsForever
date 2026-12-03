@@ -226,20 +226,25 @@ struct FarmZoneTargetFailure
 {
     FarmZoneTargetPoint point;
     uint32_t failedAtMs = 0;
+    // A stalled trip is a zone-level verdict: the bot never closed the
+    // distance to it, so no single point is to blame. It skips the zone like
+    // two failed points would, without living in a second store.
+    bool stalled = false;
 };
 
 // Distinct target points of one zone whose last failure is still inside the
-// window: repeats at the same point are one target, not two.
+// window: repeats at the same point are one target, not two. A stall marker
+// names no point and never counts as one.
 inline size_t FarmZoneFailedTargets(std::vector<FarmZoneTargetFailure> const& failures, uint32_t nowMs)
 {
     size_t distinct = 0;
     for (size_t i = 0; i < failures.size(); ++i)
     {
-        if (!FarmZoneFailureFresh(failures[i].failedAtMs, nowMs))
+        if (failures[i].stalled || !FarmZoneFailureFresh(failures[i].failedAtMs, nowMs))
             continue;
         bool repeat = false;
         for (size_t j = 0; j < i; ++j)
-            repeat = repeat || (failures[j].point == failures[i].point &&
+            repeat = repeat || (!failures[j].stalled && failures[j].point == failures[i].point &&
                 FarmZoneFailureFresh(failures[j].failedAtMs, nowMs));
         if (!repeat)
             ++distinct;
@@ -247,11 +252,50 @@ inline size_t FarmZoneFailedTargets(std::vector<FarmZoneTargetFailure> const& fa
     return distinct;
 }
 
-// The zone is left out of the plan: at least two different targets in it
-// could not be walked to inside the window.
+// The trip to this zone stalled without closing the distance: the zone is
+// unreachable for the order, not just badly ranked.
+inline bool FarmZoneStalled(std::vector<FarmZoneTargetFailure> const& failures, uint32_t nowMs)
+{
+    for (FarmZoneTargetFailure const& failure : failures)
+        if (failure.stalled && FarmZoneFailureFresh(failure.failedAtMs, nowMs))
+            return true;
+    return false;
+}
+
+// The zone is left out of the plan: a stalled trip marked it unreachable, or
+// at least two different targets in it could not be walked to inside the
+// window.
 inline bool FarmZoneSkipped(std::vector<FarmZoneTargetFailure> const& failures, uint32_t nowMs)
 {
-    return FarmZoneFailedTargets(failures, nowMs) >= kFarmZoneFailedTargets;
+    return FarmZoneStalled(failures, nowMs) ||
+        FarmZoneFailedTargets(failures, nowMs) >= kFarmZoneFailedTargets;
+}
+
+// Record one stalled trip for the zone: stale stamps drop out, one marker per
+// zone, and a repeat refreshes it.
+inline void RecordFarmZoneStall(std::vector<FarmZoneTargetFailure>& failures, uint32_t nowMs)
+{
+    if (!nowMs)
+        return;
+    for (size_t i = 0; i < failures.size();)
+    {
+        if (!FarmZoneFailureFresh(failures[i].failedAtMs, nowMs))
+            failures.erase(failures.begin() + i);
+        else
+            ++i;
+    }
+    for (FarmZoneTargetFailure& failure : failures)
+    {
+        if (failure.stalled)
+        {
+            failure.failedAtMs = nowMs;
+            return;
+        }
+    }
+    FarmZoneTargetFailure stall;
+    stall.failedAtMs = nowMs;
+    stall.stalled = true;
+    failures.push_back(stall);
 }
 
 // Record one failed target point: the point keeps its latest stamp, repeats
@@ -270,13 +314,13 @@ inline void RecordFarmZoneTargetFailure(std::vector<FarmZoneTargetFailure>& fail
     }
     for (FarmZoneTargetFailure& failure : failures)
     {
-        if (failure.point == point)
+        if (!failure.stalled && failure.point == point)
         {
             failure.failedAtMs = nowMs;
             return;
         }
     }
-    failures.push_back(FarmZoneTargetFailure{ point, nowMs });
+    failures.push_back(FarmZoneTargetFailure{ point, nowMs, false });
 }
 
 // The travel layer's navmesh verdict names a zone the leg cannot serve: a
