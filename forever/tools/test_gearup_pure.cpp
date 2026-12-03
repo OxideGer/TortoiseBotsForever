@@ -347,6 +347,19 @@ void TestWords()
     CHECK(g::SpecForRole(7, g::Role::Tank) == "shamantank");
     CHECK(std::string(g::RoleName(g::Role::Healer)) == "healer");
 }
+
+// `.tb gearup ... replace` destroys the piece its swap put in the bags, on a test or run bot only. A plain upgrade keeps the piece it displaces,
+// the sender's own character keeps its gear, a real player's bot (an owner's alt, a hire, a claim) keeps its gear, and a quest item is never
+// destroyed. Soulbound is not a fact here: a soulbound piece on a test bot is destroyed too.
+void TestReplacedPieceDestroy()
+{
+    CHECK(g::DestroysReplacedPiece(true, true, false, false, false));
+    CHECK(!g::DestroysReplacedPiece(false, true, false, false, false));
+    CHECK(!g::DestroysReplacedPiece(true, false, false, false, false));
+    CHECK(!g::DestroysReplacedPiece(true, true, true, false, false));
+    CHECK(!g::DestroysReplacedPiece(true, true, false, true, false));
+    CHECK(!g::DestroysReplacedPiece(true, true, false, false, true));
+}
 } // namespace
 
 int main()
@@ -364,6 +377,7 @@ int main()
     TestProficiency();
     TestLevelCap();
     TestWords();
+    TestReplacedPieceDestroy();
 
     if (g_fail)
     {
