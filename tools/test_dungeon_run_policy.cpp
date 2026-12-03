@@ -36649,6 +36649,27 @@ static void TestAutoCcStopsAtTheThreshold()
     CHECK(CcMarksInFlight(r, f) == 0);
 }
 
+// The shipped default threshold (Facts::autoCcAbove = 2): a pack of 3 or more is marked, a pack of 2 is pulled plainly.
+static void TestAutoCcDefaultThresholdMarksAPackOfThree()
+{
+    DungeonPlan plan = CcPlan({});
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.autoCc = true;   // autoCcAbove left at its default
+    f.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+    for (std::uint64_t guid = 1; guid <= 3; ++guid)
+        f.units.push_back(AutoHumanoid(guid, 9.0f + static_cast<float>(guid)));
+    CHECK(Tick(r, f) == "cc moon 3 Magey polymorph");
+
+    DungeonPlan two = CcPlan({});
+    Run p = Start(&two);
+    Facts g = Party(0);
+    g.autoCc = true;
+    g.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+    g.units = {AutoHumanoid(1, 10), AutoHumanoid(2, 12)};
+    CHECK(Tick(p, g) == "pullback 1");
+}
+
 static void TestAutoCcCastersFirstThenPlanRank()
 {
     // The plan's rank outranks the caster rule; between listed units the rank decides.
@@ -37127,6 +37148,82 @@ static void TestAutoCcReapplySkipsNormalRankAndCcNever()
     CHECK(reapply(elite) == "cc moon 5 Magey polymorph");
     CHECK(reapply(trivial).empty());
     CHECK(reapply(never).empty());
+}
+
+// A stored fear hold goes out again (opening burst and re-apply tick) only while the risky key is on and the unit's room
+// read again is still there: another pack can close in after the pick, and the key can be turned off mid-run.
+// Mutation: drop RunCcHoldAllowed from either re-send and the no-room and key-off runs send "cc moon 5 Locky fear".
+static void TestAutoCcFearResendNeedsFreshRoomAndKey()
+{
+    UnitFact unit = AutoHumanoid(5, 20);
+    auto open = [&](bool risky, float room) {
+        DungeonPlan plan = CcPlan({});
+        Run r = Start(&plan);
+        r.ccOpenDue = true;
+        r.ccHolds[5] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        r.ccSent.insert(5);
+        r.ccOpenPrepull.insert(5);
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.partyAttackers = {unit};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        return RunAutoCcPrePullOpenTick(r, f, kTickMs, order) ? order : std::string();
+    };
+    CHECK(open(true, 40.0f) == "cc moon 5 Locky fear");
+    CHECK(open(true, 20.0f).empty());
+    CHECK(open(false, 40.0f).empty());
+
+    auto reapply = [&](bool risky, float room) {
+        DungeonPlan plan = CcPlan({});
+        Run r = Start(&plan);
+        r.ccHolds[5] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        r.ccSent.insert(5);
+        r.ccLandedSeen.insert(5);
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.anyInCombat = true;
+        f.partyAttackers = {unit};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        return RunCcReapplyTick(r, f, kTickMs, order) ? order : std::string();
+    };
+    CHECK(reapply(true, 40.0f) == "cc moon 5 Locky fear");
+    CHECK(reapply(true, 20.0f).empty());
+    CHECK(reapply(false, 40.0f).empty());
+}
+
+static void TestCheckCcDropsAFearHoldThatLostItsRoom()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206})};
+    auto once = [&](bool risky, float room, bool& kept) {
+        Run r = Start(&plan);
+        r.ccHolds[90] = Run::CcHold{"Locky", "moon", CcFamily::Fear, true};
+        Run::CcWatch w;
+        w.guid = 90;
+        w.waitMs = kCcLandMs;
+        r.ccWatch = {w};
+        Facts f = AutoParty(6);
+        f.autoCcRisky = risky;
+        f.members = {AutoCcMem("Locky", CcFamily::Fear)};
+        f.members[0].inCombat = true;
+        f.partyAttackers = {Hitter(90, 6206, 5)};
+        f.partyAttackers[0].fleeRoomYd = room;
+        std::string order;
+        bool const sent = CheckCc(r, f, kTickMs, order);
+        kept = r.ccHolds.count(90) != 0;
+        return sent ? order : std::string();
+    };
+    bool kept = false;
+    CHECK(once(true, 40.0f, kept) == "cc moon 90 Locky fear");
+    CHECK(kept);
+    CHECK(once(true, 20.0f, kept).empty());
+    CHECK(!kept);
+    CHECK(once(false, 40.0f, kept).empty());
+    CHECK(!kept);
 }
 
 // RunAutoCcNoBotNote lists only the entries the automatic crowd control would mark (RunCcSkipsUnit), and is empty when
@@ -39608,6 +39705,7 @@ int main()
     TestAutoCcSkipsBossTacticKillFirstAndLinkedDeathUnits();
     TestAutoCcMarksUnlistedUnits();
     TestAutoCcStopsAtTheThreshold();
+    TestAutoCcDefaultThresholdMarksAPackOfThree();
     TestAutoCcCastersFirstThenPlanRank();
     TestAutoCcPicksTheFamilyThatFits();
     TestAutoCcBanishesADottedDemon();
@@ -39618,6 +39716,7 @@ int main()
     TestAutoCcFightCandidateSkipsNormalRank();
     TestAutoCcOpeningResendSkipsNormalRankAndCcNever();
     TestAutoCcReapplySkipsNormalRankAndCcNever();
+    TestAutoCcFearResendNeedsFreshRoomAndKey();
     TestAutoCcNoBotNoteListsOnlyMarkableEntries();
     TestAutoCcCcNeverStillCountsEngaged();
     TestAutoCcListedNormalRankIsACandidate();
@@ -40297,6 +40396,7 @@ int main()
     TestBotHeldByUnattackableDropsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();
     TestEngageTakesCcMarkOfAGoneCcBot();
+    TestCheckCcDropsAFearHoldThatLostItsRoom();
     TestGuardLeavesCcMarkToItsCcBot();
     TestGuardTakesCcMarkOfADeadCcBot();
     TestHoldEngageLeavesCcMarkToItsCcBot();

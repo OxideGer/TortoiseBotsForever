@@ -49,6 +49,7 @@
 #include "host/TbSpellHelpers.h"
 #include "host/TbUnitHelpers.h"
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/BossTacticsMgr.h"
 #include "playerbot/PullAggroEstimatePolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
@@ -76,11 +77,18 @@ using DungeonRun::UnitFact;
 namespace fx = facts;
 
 // ---- per-run reader state: guid handles, the move probe cache and the members' participation clocks. Never a pointer to a world object. ----
+struct CcKnownRead
+{
+    uint32 atMs = 0;
+    uint32 cc = 0;
+};
+
 struct RunState
 {
     fx::HandleTable<ObjectGuid> handles;
     DungeonRun::MoveProbeCache moveProbe;
     std::map<ObjectGuid, DungeonRun::ParticipationClock> participation;
+    std::map<ObjectGuid, CcKnownRead> ccKnown;  // the run cc families a bot's class knows, at most once per 5 s a bot
 };
 
 constexpr size_t kMaxStates = 64;
@@ -117,6 +125,7 @@ struct Ctx
     FactsReport* report = nullptr;
     FactsReport local;              // used when the caller passed none
     FactsReport& R() { return report ? *report : local; }
+    bool autoCc = false;            // AiPlayerbot.DungeonRunAutoCc this tick: the families the run reads beyond Polymorph
     std::unordered_set<ObjectGuid> partyGuids;      // the bots and their pets
     std::vector<Player*> bots;                      // living bots in the world on the lead's map (lead first)
     fx::LeadObs lo;                                 // the lead's own facts, written by ReadLead and ReadGuard, applied once
@@ -158,6 +167,36 @@ bool InWorldPlayer(Player* player)
 {
     return player && player->IsInWorld() && !player->IsBeingTeleported() && player->FindMap();   // GetMap() ASSERTs on a player with no map (Object.h:411)
 }
+
+// The grids a scan's bounding box touches: Map::Visit skips an unloaded grid without a word, so a scan that spans one is no
+// read (a creature there could be the near one). A scan radius is far under one grid, so the four corners are every grid
+// in it.
+bool GridsLoadedAround(Map* map, float x, float y, float range)
+{
+    for (float const dx : {-range, range})
+        for (float const dy : {-range, range})
+            if (!map->IsGridLoaded(x + dx, y + dy))
+                return false;
+    return true;
+}
+
+// The fear room's scan (StepWorld::NearbyHostiles): the living creatures not friendly to the lead bot within range of a point,
+// any entry. Not the rescue's evading filter: an evading creature standing nearby is still where a feared unit could run.
+struct FleeRoomHostileNear
+{
+    Unit* lead = nullptr;       // ServerFacade::IsFriendlyTo takes a mutable Unit*
+    float x = 0.0f, y = 0.0f, z = 0.0f, range = 0.0f;
+    bool operator()(Unit* unit) const
+    {
+        if (!unit || !unit->IsCreature() || !unit->IsAlive() || !unit->GetOwnerGUID().IsEmpty() ||
+            sServerFacade.IsFriendlyTo(unit, lead))
+            return false;
+        float const dx = unit->GetPositionX() - x;
+        float const dy = unit->GetPositionY() - y;
+        float const dz = unit->GetPositionZ() - z;
+        return dx * dx + dy * dy + dz * dz <= range * range;
+    }
+};
 
 // The rescue teleport's read of a plan point (Run::rescueScanWanted, DungeonRunPolicy.h StrandedTeleportTick): the living, not
 // evading creatures hostile to the lead bot within kRescueScanYd of the point, with their aggro reach at the party's lowest level.
@@ -239,45 +278,103 @@ fx::Config ReadConfig()
     c.aggroCeiling = sPlayerbotAIConfig.dungeonRunAggroCeiling;
     c.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroWalkRing;
     c.stallGuards = sPlayerbotAIConfig.dungeonRunStallGuards;
+    c.autoCc = sPlayerbotAIConfig.dungeonRunAutoCc;
+    c.autoCcAbove = sPlayerbotAIConfig.dungeonRunAutoCcAbove;
+    c.autoCcRisky = sPlayerbotAIConfig.dungeonRunAutoCcRisky;
     return c;
 }
 
-// ---- crowd control (G8; Commander.cpp RunCcHeld / RunCcRemainingMs / RunCcImmune, Polymorph only) ----
-// The run's crowd control on this host is the mage's Polymorph (D1: the plan's lists; the mage is the only class whose cc row is in a kit): the other families
-// are never READ as held and no bot carries them (MemberFact::cc stays 0), so the policy never picks them (do less).
-// A unit holds the run's crowd control when the core says it is polymorphed (transform aura of the polymorph spell family) or carries a rank of Polymorph.
-bool RunCcHeld(Unit const* unit)
+// ---- crowd control (G8; RunCcHeld / RunCcRemainingMs / RunCcImmune, all families with the automatic crowd control) ----
+// With AiPlayerbot.DungeonRunAutoCc on, the run reads every family the automatic crowd control may pick (the policy's kRunCc lists) as held on a unit,
+// the time left on the soonest hold, and the families the unit is immune to. Key off, only the mage's Polymorph is read, as the run did before.
+template <std::size_t N>
+bool HasAnyFamilyAura(Unit const* unit, uint32 const (&spells)[N])
 {
-    if (unit->IsPolymorphed())
-        return true;
-    for (uint32 spell : DungeonRun::kPolymorphSpells)
+    for (uint32 spell : spells)
         if (unit->HasAura(spell))
             return true;
     return false;
 }
 
-// The soonest-ending Polymorph aura's remaining time in ms (0: none, or a permanent one): RunCcBreakTick breaks the hold that ends first.
-uint32 RunCcRemainingMs(Unit const* unit)
+// A unit holds the run's crowd control when the core says it is polymorphed (transform aura of the polymorph spell family) or carries a rank of one of the
+// families the run knows (kRunCc's auras: the Freezing Trap's effect auras, not the trap spell).
+bool RunCcHeld(Unit const* unit, bool autoCc)
 {
-    uint32 remain = 0;
-    for (uint32 spell : DungeonRun::kPolymorphSpells)
+    if (unit->IsPolymorphed())
+        return true;
+    if (HasAnyFamilyAura(unit, DungeonRun::kPolymorphSpells))
+        return true;
+    if (!autoCc)
+        return false;
+    return HasAnyFamilyAura(unit, DungeonRun::kShackleUndeadSpells) || HasAnyFamilyAura(unit, DungeonRun::kBanishSpells) ||
+        HasAnyFamilyAura(unit, DungeonRun::kSapSpells) || HasAnyFamilyAura(unit, DungeonRun::kHibernateSpells) ||
+        HasAnyFamilyAura(unit, DungeonRun::kFreezingTrapAuras) || HasAnyFamilyAura(unit, DungeonRun::kSeductionSpells) ||
+        HasAnyFamilyAura(unit, DungeonRun::kRepentanceSpells) || HasAnyFamilyAura(unit, DungeonRun::kFearSpells) ||
+        HasAnyFamilyAura(unit, DungeonRun::kScareBeastSpells);
+}
+
+template <std::size_t N>
+void SoonestAuraMs(Unit const* unit, uint32 const (&spells)[N], uint32& remain)
+{
+    for (uint32 spell : spells)
         if (Aura const* aura = unit->GetAura(spell))
         {
             int32 const ms = aura->GetDuration();
             if (ms > 0 && (!remain || uint32(ms) < remain))
                 remain = uint32(ms);
         }
+}
+
+// The soonest-ending run cc aura's remaining time in ms (0: none, or a permanent one): RunCcBreakTick breaks the hold that ends first.
+uint32 RunCcRemainingMs(Unit const* unit, bool autoCc)
+{
+    uint32 remain = 0;
+    SoonestAuraMs(unit, DungeonRun::kPolymorphSpells, remain);
+    if (!autoCc)
+        return remain;
+    SoonestAuraMs(unit, DungeonRun::kShackleUndeadSpells, remain);
+    SoonestAuraMs(unit, DungeonRun::kBanishSpells, remain);
+    SoonestAuraMs(unit, DungeonRun::kSapSpells, remain);
+    SoonestAuraMs(unit, DungeonRun::kHibernateSpells, remain);
+    SoonestAuraMs(unit, DungeonRun::kFreezingTrapAuras, remain);
+    SoonestAuraMs(unit, DungeonRun::kSeductionSpells, remain);
+    SoonestAuraMs(unit, DungeonRun::kRepentanceSpells, remain);
+    SoonestAuraMs(unit, DungeonRun::kFearSpells, remain);
+    SoonestAuraMs(unit, DungeonRun::kScareBeastSpells, remain);
     return remain;
 }
 
-// CcBit of every run family the unit is immune to: the first rank of Polymorph's mechanic against the unit's live mechanic immunities (the creature's template
-// immunities are in it: Unit::GetMechanicImmunityMask).
-uint32 RunCcImmune(Unit const* unit)
+// CcBit of every run family the unit is immune to: the first rank of each family's mechanic against the unit's live mechanic immunities (the creature's
+// template immunities are in it: Unit::GetMechanicImmunityMask). Key off, Polymorph's only.
+uint32 RunCcImmune(Unit const* unit, bool autoCc)
 {
-    SpellInfo const* info = sSpellMgr->GetSpellInfo(DungeonRun::kPolymorphSpells[0], DIFFICULTY_NONE);
-    if (info && (unit->GetMechanicImmunityMask() & info->GetAllEffectsMechanicMask()))
-        return DungeonRun::CcBit(DungeonRun::CcFamily::Polymorph);
-    return 0;
+    struct FamilySpell
+    {
+        DungeonRun::CcFamily family;
+        uint32 spell;
+    };
+    static FamilySpell const families[] = {
+        { DungeonRun::CcFamily::Polymorph, DungeonRun::kPolymorphSpells[0] },
+        { DungeonRun::CcFamily::Shackle, DungeonRun::kShackleUndeadSpells[0] },
+        { DungeonRun::CcFamily::Banish, DungeonRun::kBanishSpells[0] },
+        { DungeonRun::CcFamily::Sap, DungeonRun::kSapSpells[0] },
+        { DungeonRun::CcFamily::Hibernate, DungeonRun::kHibernateSpells[0] },
+        { DungeonRun::CcFamily::FreezingTrap, DungeonRun::kFreezingTrapAuras[0] },
+        { DungeonRun::CcFamily::Seduction, DungeonRun::kSeductionSpells[0] },
+        { DungeonRun::CcFamily::Repentance, DungeonRun::kRepentanceSpells[0] },
+        { DungeonRun::CcFamily::Fear, DungeonRun::kFearSpells[0] },
+        { DungeonRun::CcFamily::ScareBeast, DungeonRun::kScareBeastSpells[0] } };
+    uint64 const immuneMask = unit->GetMechanicImmunityMask();
+    uint32 immune = 0;
+    for (FamilySpell const& entry : families)
+    {
+        if (!autoCc && entry.family != DungeonRun::CcFamily::Polymorph)
+            continue;
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(entry.spell, DIFFICULTY_NONE);
+        if (info && (immuneMask & info->GetAllEffectsMechanicMask()))
+            immune |= DungeonRun::CcBit(entry.family);
+    }
+    return immune;
 }
 
 // What a Polymorph order needs from a mage: it knows a rank (kPolymorphSpells).
@@ -287,6 +384,18 @@ bool KnowsPolymorph(Player const* bot)
         if (bot->HasSpell(spell))
             return true;
     return false;
+}
+
+// The run cc families a bot's class knows besides Polymorph: the pure half maps the class (fx::KnownRunCcForClass), this reads the spell book at most
+// once per 5 s a bot. Only with AiPlayerbot.DungeonRunAutoCc.
+uint32 KnownRunCc(Player* bot, Ctx& c)
+{
+    CcKnownRead& read = c.state->ccKnown[bot->GetGUID()];
+    if (read.atMs && c.nowMs - read.atMs < 5000)
+        return read.cc;
+    read.atMs = c.nowMs ? c.nowMs : 1;
+    read.cc = fx::KnownRunCcForClass(bot->GetClass(), [bot](uint32 spell) { return bot->HasSpell(spell); });
+    return read.cc;
 }
 
 // ---- paths: one PathGenerator query on the lead (or another member), the result as plain data ----
@@ -353,9 +462,9 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
     o.normalRank = CreatureRankCompat(creature) == 0;
     o.level = creature->GetLevel();
     o.creatureType = creature->GetCreatureType();
-    o.polymorphed = RunCcHeld(creature);
-    o.ccRemainMs = o.polymorphed ? RunCcRemainingMs(creature) : 0;
-    o.ccImmune = RunCcImmune(creature);
+    o.polymorphed = RunCcHeld(creature, c.autoCc);
+    o.ccRemainMs = o.polymorphed ? RunCcRemainingMs(creature, c.autoCc) : 0;
+    o.ccImmune = RunCcImmune(creature, c.autoCc);
     o.healthPct = creature->GetHealthPct();
     // A units hold's wave unit: awake and fighting (the tank takes it), and whom it is on (the lead bot keeps what it holds, the healer's attacker
     // comes first). The same three reads the Turtle glue makes for its hold units.
@@ -486,8 +595,9 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         e.healthPct = bot->GetMaxHealth() ? uint32(uint64(bot->GetHealth()) * 100 / bot->GetMaxHealth()) : 100;
         e.usesMana = bot->GetPowerType() == POWER_MANA && bot->GetMaxPower(POWER_MANA) > 0;
         e.manaPct = e.usesMana ? uint32(uint64(bot->GetPower(POWER_MANA)) * 100 / bot->GetMaxPower(POWER_MANA)) : 100;
-        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
-            e.eating = ai->HasSeatedMeal(false) || ai->HasSeatedMeal(true);
+        PlayerbotAI* const memberAi = PlayerbotAIStorage::Instance().GetAI(bot);
+        if (memberAi)
+            e.eating = memberAi->HasSeatedMeal(false) || memberAi->HasSeatedMeal(true);
 
         MemberFact& m = e.fact;
         m.name = e.name;
@@ -505,11 +615,19 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.healerSight = bot == lead || raidRun || (e.healer && sameMap && IsWithinLOSInMapCompat(bot, lead));
         m.core = m.tank || m.healer;
         m.level = bot->GetLevel();
-        // G8: the run's crowd control is a mage's Polymorph only (see RunCcHeld). No other class carries a family and no Sap is ordered (canSap stays false: a
-        // rogue's pre-pull Sap trigger needs a real player master, which a bot-led run does not have).
+        // G8: the mage's Polymorph, and with AiPlayerbot.DungeonRunAutoCc the families every class carries: a priest's Shackle Undead, a warlock's Banish
+        // and Fear, a rogue's Sap, a druid's Hibernate, a hunter's Freezing Trap and Scare Beast, a paladin's Repentance. A rogue's pre-pull Sap trigger
+        // also needs a real player master, which a bot-led run does not have (canSap stays false there).
         m.polymorph = cls == CLASS_MAGE && KnowsPolymorph(bot);
-        m.cc = 0;
-        m.canSap = false;
+        if (f.autoCc)
+        {
+            m.cc = KnownRunCc(bot, c);
+            m.canSap = (m.cc & DungeonRun::CcBit(DungeonRun::CcFamily::Sap)) && memberAi && memberAi->HasRealPlayerMaster() &&
+                !memberAi->HasStrategy("no sap", BotState::BOT_STATE_NON_COMBAT);
+            Pet* const pet = cls == CLASS_WARLOCK ? bot->GetPet() : nullptr;
+            CreatureTemplate const* const petTemplate = pet ? pet->GetCreatureTemplate() : nullptr;
+            m.succubus = petTemplate && pet->IsAlive() && pet->IsInWorld() && petTemplate->family == CREATURE_FAMILY_SUCCUBUS;
+        }
         m.offPlanMap = plan && bot->GetMapId() != plan->map;
         m.otherCopy = bot->GetMapId() == lead->GetMapId() && bot->GetInstanceId() != lead->GetInstanceId();
         m.offMapReturnable = false;         // no return teleports on ForeverCore (GM power, forced off): "not returnable" is the do-less answer
@@ -713,9 +831,9 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.creatureType = other->GetCreatureType();
     e.normalRank = other->IsCreature() && CreatureRankCompat(static_cast<Creature*>(other)) == 0;
     e.level = other->GetLevel();
-    e.polymorphed = RunCcHeld(other);
-    e.ccRemainMs = e.polymorphed ? RunCcRemainingMs(other) : 0;
-    e.ccImmune = RunCcImmune(other);
+    e.polymorphed = RunCcHeld(other, c.autoCc);
+    e.ccRemainMs = e.polymorphed ? RunCcRemainingMs(other, c.autoCc) : 0;
+    e.ccImmune = RunCcImmune(other, c.autoCc);
     out.push_back(e);
 }
 
@@ -1047,9 +1165,9 @@ void ReadGuard(Ctx& c, Facts& f)
             u.normalRank = attacker->IsCreature() && CreatureRankCompat(static_cast<Creature*>(attacker)) == 0;
             u.caster = attacker->GetMaxPower(POWER_MANA) > 0;
             u.level = attacker->GetLevel();
-            u.polymorphed = RunCcHeld(attacker);
-            u.ccRemainMs = u.polymorphed ? RunCcRemainingMs(attacker) : 0;
-            u.ccImmune = RunCcImmune(attacker);
+            u.polymorphed = RunCcHeld(attacker, c.autoCc);
+            u.ccRemainMs = u.polymorphed ? RunCcRemainingMs(attacker, c.autoCc) : 0;
+            u.ccImmune = RunCcImmune(attacker, c.autoCc);
             u.partyHits = partyVictims.count(attacker->GetGUID()) != 0;
             u.engaged = true;
             bool const melee = attacker->IsWithinMeleeRange(victim);
@@ -1442,6 +1560,40 @@ public:
         }
     }
 
+    bool NearbyHostiles(float x, float y, float z, float range, std::vector<fx::NearbyObs>& out) override
+    {
+        if (!_c.map || !GridsLoadedAround(_c.map, x, y, range))
+            return false;
+        std::list<Unit*> found;
+        FleeRoomHostileNear check{_c.lead, x, y, z, range};
+        Trinity::UnitListSearcher<FleeRoomHostileNear> searcher(_c.lead, found, check);
+        ++_c.R().gridScans;
+        Cell::VisitAllObjects(x, y, _c.map, searcher, range);
+        if (found.size() > 4 * fx::kMaxListed)
+        {
+            ++_c.R().listsCut;
+            return false;       // a cut list could have dropped the near one: not read, so no fear family is picked
+        }
+        for (Unit* unit : found)
+        {
+            fx::NearbyObs o;
+            o.handle = _c.H(unit->GetGUID());
+            o.entry = unit->GetEntry();
+            o.x = unit->GetPositionX();
+            o.y = unit->GetPositionY();
+            o.z = unit->GetPositionZ();
+            if (CreatureData const* data = static_cast<Creature*>(unit)->GetCreatureData())   // the DB row's spawn point
+            {
+                o.hasSpawn = true;
+                o.spawnX = data->spawnPoint.GetPositionX();
+                o.spawnY = data->spawnPoint.GetPositionY();
+                o.spawnZ = data->spawnPoint.GetPositionZ();
+            }
+            out.push_back(o);
+        }
+        return true;
+    }
+
     // ---- S9 (F9): objects, waits and task bags ----
 
     // wait_object: the spawned game object of the step's entry nearest to the step's point, within tasks::kEntrySearchYd (the same search as the open order:
@@ -1688,11 +1840,21 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         return finish(false);
     }
     c.map = c.lead->GetMap();
+    c.autoCc = f.autoCc;
     bool playerInGroup = false;
     ReadParty(c, f, playerInGroup, cfg);
     if (f.dead > 0)
         ReadRezRoster(c, f);
     ReadLead(c, f);
+    // Automatic crowd control: the tank's own selection is never picked, and a unit the map's boss tactics kill first (or must die together with) is
+    // no cc target.
+    if (f.autoCc)
+    {
+        ObjectGuid const selected = c.lead->GetTarget();
+        if (!selected.IsEmpty())
+            f.leadTargetGuid = c.H(selected);
+        f.bossTacticNoCc = ai::GetBossTactics().NoCcEntries(c.lead->GetMapId());
+    }
     if (f.anyInCombat)
     {
         ReadEngaged(c, f);

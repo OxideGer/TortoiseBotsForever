@@ -348,7 +348,7 @@ The run protects itself with these rules:
 - A patroller within 30 yd past the radius is waited up to 60 s.
 - A pull the tank cannot start from range is retried once as a walk-in pull before the standing search, the deferral and the pause apply.
 - A refused pull whose stand search found none while the lead bot stands on a navmesh island hops it off first instead of pausing.
-- Risky fear families (`AiPlayerbot.DungeonRunAutoCcRisky`) are **Not on ForeverCore yet**.
+- Risky fear families (`AiPlayerbot.DungeonRunAutoCcRisky`) are used only with the automatic crowd control on and room to run; see [Crowd control](#crowd-control).
 - `AiPlayerbot.DungeonRunNearWipeStopParty` gives parties the near-wipe stop too (raid default).
 - `AiPlayerbot.DungeonRunPackClearMarginYd` (default 10) is the pack-clear band, and `AiPlayerbot.DungeonRunPackClearRepulls` (default 3) the repulls before pausing.
 - The raid healer-guard (`AiPlayerbot.DungeonRunRaidHealerGuard`) is **Not on ForeverCore yet** (a raid run reads no guard: pathing and trash only).
@@ -378,6 +378,16 @@ A boss step's fight does the same for its adds: never the boss itself, never an 
 No boss-tactic rows are shipped on ForeverCore, so the fallback skull never has a tactic unit to spare (`DungeonRunPackFocusSparesTacticUnits` is not read).
 A skull a player moves onto a living hostile of the fight becomes the focus ahead of the run's own pick, `kill_first` included: every bot is sent to that unit by GUID and the player's mark stays where they put it; while the target lives, the run picks nothing else. The run knows its own skull only while the marked mob is still alive in that fight and the mark is still the one it set.
 
+### Crowd control
+
+With `AiPlayerbot.DungeonRunAutoCc = 1` (default `0`), the run marks a pull that brings more than `AiPlayerbot.DungeonRunAutoCcAbove` bodies (default `2`, so a pack of 3 or more) from what the party really has. Before the pull it picks the pack's most dangerous units: a caster or healer first, the plan's `cc_always`/`cc_priority` entries next, then the family's reliability. In the fight it marks a joiner while more than the threshold of units are still unheld. The order names its family, so only that class row casts on the mark, and the run's own icons and the bots' marks come off when the run ends.
+
+The families are the mage's Polymorph, a priest's Shackle Undead, a warlock's Banish, a druid's Hibernate, a warlock's Seduction while its succubus lives and a paladin's Repentance. A rogue's Sap needs a real player as its master, which a bot-led run does not have, so a bot-led run orders no Sap. Fear and Scare Beast are used only with `AiPlayerbot.DungeonRunAutoCcRisky = 1` and 35 yd of room to the nearest creature outside the pack. A hunter's Freezing Trap is never an automatic pick; the classic trap only freezes a mob that walks onto it.
+
+Never marked: the pull target, the tank's own target, the party's focus, the plan's `cc_never` entries, trivial non-elite trash the plan did not list, a unit the boss tactics kill first (or must die together with), a unit the party has dotted (Banish and Fear are exempt), a unit already held or whose spawn comes back within a minute, and a unit more than three levels over the bot that would take it.
+
+Off: the run places no automatic mark and uses only the plan's own crowd-control rows; the bots still use their class crowd control when a player sets a mark.
+
 ### Rest gate
 
 The rest gate runs after every fight and before every step.
@@ -394,7 +404,7 @@ With `AiPlayerbot.DungeonRunFightForward = 1` (default `1`), the next pack withi
 
 ### Pull stand
 
-**Not on ForeverCore yet.** The run does not place a firing stand before a pull: `AiPlayerbot.DungeonRunPullStand`, `DungeonRunStandClearance`, `DungeonRunStandPullPreCc` and `DungeonRunStandDiscipline` are not read by this build, and the run's own automatic crowd control (`DungeonRunAutoCc`, `DungeonRunAutoCcAbove`) is forced off. The bots still use their class crowd control.
+**Not on ForeverCore yet.** The run does not place a firing stand before a pull: `AiPlayerbot.DungeonRunPullStand`, `DungeonRunStandClearance`, `DungeonRunStandPullPreCc` and `DungeonRunStandDiscipline` are not read by this build. The run's automatic crowd control is a separate key; see [Crowd control](#crowd-control). The bots still use their class crowd control.
 
 ### Totem focus
 
