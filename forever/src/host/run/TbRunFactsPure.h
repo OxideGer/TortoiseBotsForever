@@ -1429,8 +1429,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         case ai::PlanStepKind::Gossip:
         {
             // The door the talk opens: looked up by entry within kPlanDoorSearchYd of the row's point (it stands farther
-            // from the NPC than a wait step's own object). The step is done when it reads open already.
-            if (step->door)
+            // from the NPC than a wait step's own object), once the lead is close enough that the door area is loaded.
+            // The step is done when it reads open already.
+            if (step->door && f.seen)
                 ReadWaitObject(f, w.ObjectNear(step->door, step->x, step->y, step->z, ai::kPlanDoorSearchYd));
             TaskView view;
             if (!w.TaskBags(*step, view))
