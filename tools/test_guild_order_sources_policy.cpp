@@ -206,6 +206,43 @@ int main()
         CHECK(zeroClock.empty());
     }
 
+    // A stalled trip is a zone-level verdict: the bot never closed the
+    // distance, so no point is named and one stall is enough (two dead points
+    // would do it too). Repeats refresh the single marker, and it ages out
+    // with the same window.
+    {
+        uint32_t const now = 500000;
+        std::vector<FarmZoneTargetFailure> stalled;
+        CHECK(!FarmZoneStalled(stalled, now));
+        CHECK(!FarmZoneSkipped(stalled, now));
+
+        RecordFarmZoneStall(stalled, now);
+        CHECK(stalled.size() == 1);
+        CHECK(FarmZoneStalled(stalled, now + 1000));
+        CHECK(FarmZoneSkipped(stalled, now + 1000));
+        // A stall names no target point: it never counts as one of the two.
+        CHECK(FarmZoneFailedTargets(stalled, now + 1000) == 0);
+
+        RecordFarmZoneStall(stalled, now + 2000);
+        CHECK(stalled.size() == 1); // one marker per zone
+        CHECK(FarmZoneSkipped(stalled, now + 2000));
+
+        // A point failure next to a fresh stall keeps both signals; the stall
+        // still skips the zone on its own.
+        RecordFarmZoneTargetFailure(stalled, FarmZoneTargetPointAt(1, 10.0f, 20.0f, 30.0f), now + 3000);
+        CHECK(stalled.size() == 2);
+        CHECK(FarmZoneFailedTargets(stalled, now + 3000) == 1);
+        CHECK(FarmZoneSkipped(stalled, now + 3000));
+
+        // Both age out: the stall no longer skips and one point is not enough.
+        CHECK(!FarmZoneStalled(stalled, now + kFarmZoneUnreachableMs + 3000));
+        CHECK(!FarmZoneSkipped(stalled, now + kFarmZoneUnreachableMs + 3000));
+
+        std::vector<FarmZoneTargetFailure> zeroStall;
+        RecordFarmZoneStall(zeroStall, 0);
+        CHECK(zeroStall.empty());
+    }
+
     // Nearest first, but a zone the travel layer's route gate rejects ranks
     // after the nearer-or-farther zones it accepts.
     {

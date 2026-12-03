@@ -11,7 +11,9 @@
 #include "PlayerbotAIStorage.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/TravelNode.h"
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "runtime/GuildOrderContract.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
@@ -295,8 +297,13 @@ bool FarmZoneTravelPossible(Player* bot, uint32_t zoneId, uint32_t mapId, float 
     if (std::sqrt(nearestSq) < kFarmFlyTripYd)
         return true;
     uint32_t const zoneNode = ZoneTaxiNode(zoneId, mapId, x, y, z, team);
-    if (!botTaxiNode || !zoneNode || zoneNode == botTaxiNode)
+    if (!botTaxiNode || !zoneNode)
         return false;
+    // The zone's own flight master is the one the bot stands at: it is
+    // already there, so an unknown node or the lack of a second leg says
+    // nothing against the zone.
+    if (zoneNode == botTaxiNode)
+        return true;
     if (!bot->m_taxi.IsTaximaskNodeKnown(zoneNode))
         return false;
     uint32_t pathId = 0;
@@ -945,6 +952,11 @@ struct Trip
     uint32_t travelStartMs = 0;
     uint32_t travelBudgetMs = 0;
     float travelDistanceSq = -1.0f;
+    // The stall clock: restarted on real progress and while a fight, a flight
+    // or a boat ride owns the bot. Unlike the distance budget it also runs
+    // inside the zone, so a bot that cannot reach its farm point does not sit
+    // there until the hour rule notices.
+    uint32_t travelStallSinceMs = 0;
     // Planless time (no zone the bot can use right now), for the grace that
     // keeps a login tick off the need list. 0 = a zone is available.
     uint32_t noPlanSinceMs = 0;
@@ -1082,6 +1094,22 @@ void RestartTravelClock(Trip& trip, uint32_t nowMs, float distanceSq)
 {
     trip.travelStartMs = nowMs;
     trip.travelDistanceSq = distanceSq;
+    trip.travelStallSinceMs = nowMs ? nowMs : 1;
+}
+
+// A boat or tram leg stands at the dock by design: the travel layer's own
+// route marks the transport node, so the stall clock must not blame the zone
+// for a wait the bot cannot shorten.
+bool WaitingForTransport(PlayerbotAI* ai)
+{
+    if (!ai || !ai->GetAiObjectContext())
+        return false;
+    ai::LastMovement& lastMove =
+        ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get();
+    for (ai::PathNodePoint const& point : lastMove.lastPath.GetPath())
+        if (point.type == ai::PathNodeType::NODE_TRANSPORT)
+            return true;
+    return false;
 }
 
 uint32_t TravelBudgetMs(Player* bot, float distanceYd)
@@ -1227,6 +1255,20 @@ bool RecordsPointFailure(Player* bot, uint32_t pointZoneId)
     return row->farmZoneId == pointZoneId && BotFarmZoneId(bot) == pointZoneId;
 }
 
+// Every zone in the plan already proved unreachable for this order (a stalled
+// trip or two dead target points): no pick can work, so the leg must run and
+// end the order with the travel verdict instead of parking it as if the item
+// had no source.
+bool PlanZonesUnreachable(uint32_t botGuidLow, std::vector<FarmZone> const& zones, uint32_t nowMs)
+{
+    if (zones.empty())
+        return false;
+    for (FarmZone const& zone : zones)
+        if (!FarmZoneSkipped(FarmZoneFailures(botGuidLow, zone.zoneId), nowMs))
+            return false;
+    return true;
+}
+
 bool HasFarmPlan(Player* bot, uint32_t itemId)
 {
     if (!bot || !itemId)
@@ -1244,6 +1286,15 @@ bool HasFarmPlan(Player* bot, uint32_t itemId)
     uint32_t const botGuidLow = bot->GetGUID().GetCounter();
     uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
     if (!zones.empty() && zones.front().onBotMap)
+    {
+        NoteTripPlanAvailable(botGuidLow);
+        return true;
+    }
+    // Every planned zone is marked unreachable: there is a plan, the leg just
+    // cannot travel it. Answering false here would park the order on the need
+    // list as a missing source; the leg runs instead and ends it as
+    // cant/noprogress with the travel reason.
+    if (PlanZonesUnreachable(botGuidLow, zones, nowMs))
     {
         NoteTripPlanAvailable(botGuidLow);
         return true;
@@ -1285,6 +1336,18 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     DropCrossSeaFarmZones(plan.zones);
 
     uint32_t const nowMs = GameTime::GetGameTimeMS();
+    // Every zone the plan can offer is already marked unreachable for this
+    // order (a stalled trip or two dead farm points): no pick can work, so the
+    // order ends with the travel verdict a player can act on instead of
+    // cycling the same dead zones for the rest of the hour.
+    if (PlanZonesUnreachable(botGuidLow, plan.zones, nowMs))
+    {
+        TC_LOG_INFO("tortoisebots", "[W9] farm-zones-unreachable bot={} item={} zones={}: every planned zone is marked unreachable; the order ends cant",
+            bot->GetName(), itemId, plan.zones.size());
+        GiveUpFarmLeg(bot, botGuidLow, itemId);
+        outReason = "cannot: travel";
+        return false;
+    }
     uint32_t const bagCount = tbhost::guild_orders::BotBagItemCount(bot, itemId);
     uint32_t const botLevel = bot->GetLevel();
     uint32_t const botZoneId = BotFarmZoneId(bot);
@@ -1310,6 +1373,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.travelStartMs = 0;
         trip.travelBudgetMs = 0;
         trip.travelDistanceSq = -1.0f;
+        trip.travelStallSinceMs = 0;
         trip.destination.reset();
         trip.itemId = itemId;
         if (trip.gatherMissItemId != itemId)
@@ -1376,18 +1440,28 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
 
     // The trip to one zone gets a budget, restarted while the bot keeps
     // moving: a long honest walk is never cut short, a bot pinned at the same
-    // spot is. Running out drops the zone for the next plan entry.
+    // spot is. Running out drops the zone for the next plan entry. A trip that
+    // does not close the distance at all (the travel layer never walks it, or
+    // the zone is across water) trips the shorter stall window, inside the
+    // zone too: a bot that cannot reach its farm point must not sit there
+    // until the hour rule notices.
     bool travelExpired = false;
-    if (zoneId && !inZone && trip.zoneId == zoneId && trip.destination)
+    if (zoneId && trip.zoneId == zoneId && trip.destination)
     {
         float const distanceSq = trip.destination->Point().sqDistance2d(WorldPosition(bot));
+        bool const arrived = distanceSq <= kArriveYd * kArriveYd;
         bool const moved = trip.travelDistanceSq < 0.0f ||
             std::fabs(std::sqrt(distanceSq) - std::sqrt(trip.travelDistanceSq)) >= kFarmTravelProgressYd;
         // A fight, a flight or a boat ride is the bot busy on the way, not
-        // the zone proving unreachable: keep its clock running from here.
-        if (moved || bot->IsInCombat() || bot->IsInFlight() || bot->GetTransport())
+        // the zone proving unreachable: keep its clocks running from here.
+        // Standing at the point is progress the spot logic owns, and a dead
+        // bot is offline time, not a travel verdict.
+        if (moved || arrived || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() ||
+            bot->GetTransport() || WaitingForTransport(ai))
             RestartTravelClock(trip, nowMs, distanceSq);
-        if (trip.travelBudgetMs && nowMs - trip.travelStartMs >= trip.travelBudgetMs)
+        if (!inZone && trip.travelBudgetMs && nowMs - trip.travelStartMs >= trip.travelBudgetMs)
+            travelExpired = true;
+        else if (!arrived && TortoiseBots::GuildOrders::FarmTripStalled(trip.travelStallSinceMs, nowMs))
             travelExpired = true;
     }
 
@@ -1443,16 +1517,21 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             trip.travelBudgetMs = 0;
             trip.travelDistanceSq = -1.0f;
             trip.travelStartMs = 0;
+            trip.travelStallSinceMs = 0;
             trip.zoneSinceMs = 0;
             zoneId = nextZone;
         }
         else
         {
             // One-zone plan (or the same zone wrapped around by a farm rule):
-            // restart the clocks so the rule does not fire every tick.
+            // restart the clocks so the rule does not fire every tick. The stall
+            // clock starts now, not at zero: the zone just proved unreachable,
+            // and the next tick must be able to end the order if it still picks
+            // it (a single-zone plan) instead of standing there for good.
             trip.travelBudgetMs = 0;
             trip.travelDistanceSq = -1.0f;
             trip.travelStartMs = 0;
+            trip.travelStallSinceMs = nowMs ? nowMs : 1;
             trip.zoneSinceMs = 0;
         }
     }

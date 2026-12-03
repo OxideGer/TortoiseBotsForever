@@ -179,6 +179,18 @@ int main()
     CHECK(FarmTripBudgetMs(3000.0f, 0.0f) == FarmTripBudgetMs(3000.0f, 7.0f));
     CHECK(FarmTripBudgetMs(-5.0f, 7.0f) == kFarmTripBudgetMinMs);
 
+    // Distance alone is the wrong clock for a trip the travel layer never
+    // walks: a far zone would keep its full quarter of an hour. The stall
+    // clock is flat, a few minutes, and restarted by the caller on progress.
+    CHECK(kFarmTripStallMs == 2 * 60 * 1000);
+    CHECK(!FarmTripStalled(0, 1000000));            // no trip yet
+    CHECK(!FarmTripStalled(1000, 1000));            // just restarted
+    CHECK(!FarmTripStalled(1000, 1000 + kFarmTripStallMs - 1));
+    CHECK(FarmTripStalled(1000, 1000 + kFarmTripStallMs));
+    // Uptime wrapping keeps the subtraction meaningful.
+    CHECK(FarmTripStalled(0xFFFFFF00u, 0x00030000u));
+    CHECK(kFarmTripStallMs < kFarmTripBudgetMaxMs);
+
     // A missing plan keeps the order off the need list for the grace only:
     // 0 means a zone is available, so the grace is off.
     CHECK(kFarmPlanGraceMs == 120000);

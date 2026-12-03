@@ -208,8 +208,9 @@ struct StoreState
     std::unordered_map<uint32_t, uint32_t> sourceWaitFromMs;
     std::unordered_map<uint32_t, OrderWorkClock> workClocks;
     std::unordered_map<uint32_t, tbhost::guild::OrderTickThrottleState> tickThrottle;
-    // Farm-leg travel targets the navmesh could not reach, per bot and zone:
-    // key (botGuidLow << 32) | zoneId. Memory only (a restart forgets them).
+    // Farm-leg zones that proved unreachable, per bot and zone (dead target
+    // points or a stalled trip): key (botGuidLow << 32) | zoneId. Memory only
+    // (a restart forgets them).
     std::unordered_map<uint64_t, std::vector<FarmZoneTargetFailure>> farmZoneFailures;
     SubOrderQueue subOrders;
     uint32_t nextSubOrderScanMs = 0;
@@ -5788,9 +5789,11 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     PersistFarmRowLocked(s, record);
 }
 
-// The trip ran out of budget without arriving: the zone counts as unreached
-// at once, without waiting for three empty in-zone searches it never got to
-// make. The zone-move count keeps the whole leg bounded.
+// The trip ran out of budget or stalled without arriving: the zone counts as
+// unreached at once, without waiting for three empty in-zone searches it
+// never got to make, and the plan leaves it out for the failure window so a
+// re-plan cannot walk the leg back into the same stall. The zone-move count
+// keeps the whole leg bounded.
 void FarmStoreNoteZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId)
 {
     if (!botGuidLow || !zoneId)
@@ -5803,6 +5806,8 @@ void FarmStoreNoteZoneUnreachable(uint32_t botGuidLow, uint32_t zoneId)
     OrderRecord& record = it->second;
     if (record.state != OrderState::Working || record.farmZoneId != zoneId)
         return;
+    RecordFarmZoneStall(s.farmZoneFailures[FarmFailureKey(botGuidLow, zoneId)],
+        uint32_t(GameTime::GetGameTimeMS()));
     ++record.zoneIndex;
     ++record.searchZoneMoves;
     record.farmZoneId = 0;

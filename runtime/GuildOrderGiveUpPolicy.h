@@ -112,6 +112,21 @@ inline uint32_t FarmTripBudgetMs(float distanceYd, float runSpeedYd)
     return uint32_t(budget);
 }
 
+// The budget above follows the distance, so a far zone the travel layer
+// never walks still gets its full quarter of an hour and the leg cycles
+// through the plan for half an hour. This is the other signal: a trip that
+// has not closed the distance for a few minutes while the bot is alive and
+// out of combat is not travelling. The caller restarts the clock on real
+// progress and while a fight, a flight or a boat ride owns the bot.
+inline constexpr uint32_t kFarmTripStallMs = 2 * 60 * 1000;
+
+// `stallSinceMs` is 0 before a trip exists. True once that many ms passed
+// without a closure.
+inline bool FarmTripStalled(uint32_t stallSinceMs, uint32_t nowMs)
+{
+    return stallSinceMs != 0 && nowMs - stallSinceMs >= kFarmTripStallMs;
+}
+
 // A farm item with sources but no zone the bot can use right now (a login
 // still loading, terrain not resident yet) stays off the need list for this
 // long: one bad tick must not park the order for the ten-minute ladder.
