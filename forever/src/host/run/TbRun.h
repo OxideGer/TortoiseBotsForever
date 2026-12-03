@@ -43,8 +43,9 @@ struct RunEvent
 };
 
 // R6 (review item 6): a `.tb run stop` that came in a fight waits for the fight to end, but at most this long: a stuck combat flag (a mob that cannot reach the
-// party, an evading mob) must not keep a run the owner stopped alive for good. After it the stop takes effect and the run record says so (`why=`).
-constexpr uint32 kStopPendingMaxMs = 90000;
+// party, an evading mob, a fight the lead's death left going) must not keep a run the owner stopped alive. After it the stop takes effect and the run record
+// says so (`why=`). #805: 90 s let a stop look ignored for minutes; the acceptance is a stop that ends the run in under 10 s (the tick is one second).
+constexpr uint32 kStopPendingMaxMs = 8000;
 
 // One place the run summary reports besides counts: milliseconds since the run started, the position, and the role
 // ("" when it was not known). At most kMaxSummarySpots of each list are kept.

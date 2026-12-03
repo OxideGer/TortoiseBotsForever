@@ -105,10 +105,13 @@ class Review(unittest.TestCase):
         self.assertIn("HoldRunLead(leader->GetGUID(), true)", self.run)
         self.assertIn("HoldRunLead(rec.leader, false)", self.run)
 
-    # 6
+    # 6 (#805: the acceptance is a stop that ends the run in under 10 s, also with the lead dead and the party fighting on; the tick is one second,
+    # so a cap of 9 s or less ends it inside 10 s)
     def test_pending_stop_has_a_cap(self):
         header = text("run/TbRun.h")
-        self.assertIn("constexpr uint32 kStopPendingMaxMs = 90000", header)
+        match = re.search(r"constexpr uint32 kStopPendingMaxMs = (\d+);", header)
+        self.assertIsNotNone(match, "kStopPendingMaxMs must be a plain numeric constant in TbRun.h")
+        self.assertLessEqual(int(match.group(1)), 9000)
         tick = function_body(self.run, r"void TickRun\(RunRec& rec, uint32 nowMs\)\s*\{")
         self.assertIn("kStopPendingMaxMs", tick)
 
