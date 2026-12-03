@@ -5,8 +5,9 @@
 // The run table is only changed by the world thread: a command, or the run
 // tick in OnBeforeMapsUpdate/OnAfterMapsUpdate while every map is idle. A
 // bot's AI update runs inside Map::Update between those two calls, so a read
-// here cannot overlap a run-tick write; the event a kick appends is read by the
-// next tick after the map updates have finished.
+// here cannot overlap a run-tick write. The event a kick appends is queued by
+// the map side and written by the next run tick, so no map thread ever writes
+// a run record.
 #pragma once
 
 #include <cstdint>
@@ -28,9 +29,10 @@ namespace run
 // one of its plans).
 ai::DungeonPlan const* PlanOfMember(Player* member);
 
-// One interrupt of a listed cast by a party bot: appended to its run's event
-// ring as kind "interrupt" (`.tb run events`). Does nothing when the caster is
-// not in a run.
+// One interrupt of a listed cast by a party bot, queued for the next run tick
+// and appended to its run's event ring as kind "interrupt" (`.tb run events`).
+// Safe to call from a map thread: it only appends to the queue, and the world
+// tick writes the record. Does nothing when the caster is not in a run.
 void NoteInterrupt(Player* caster, std::uint32_t spellId, std::uint32_t targetEntry, int rank);
 }
 }

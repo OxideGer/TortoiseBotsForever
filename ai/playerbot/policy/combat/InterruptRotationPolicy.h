@@ -1,12 +1,13 @@
 #pragma once
 
 // The run-level interrupt rotation: which of the party's kickers takes a
-// must-interrupt cast, and when the designated backup may step in.
+// must-interrupt cast, and when the designated kicker's kick is already
+// spent.
 //
 // The pick rules themselves stay in InterruptTargetPolicy.h (the single-target
-// tier the class rows already use). This file adds the two things a party
-// needs on top of it: a stable rank order of the kickers for one fight, and the
-// short delay after which rank 1 covers a cast rank 0 did not stop.
+// tier the class rows already use). This file adds what a party needs on top
+// of it: a stable rank order of the members that can interrupt, a per-cast
+// clock and claim, and the hand-off to the next member whose kick is ready.
 //
 // No core includes, so the rules and the registry are testable on their own
 // (tools/test_interrupt_rotation_policy.cpp). The registry holds only guids,
@@ -16,9 +17,11 @@
 #include "InterruptTargetPolicy.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace ai
@@ -65,26 +68,41 @@ namespace ai
         return handRowForCaster ? handRowListed : planListed;
     }
 
-    // Rank 1 may take a listed cast this long after the party first saw it
-    // still being cast: rank 0's kick either landed (the cast is gone) or
-    // failed / was out of range / on cooldown (the cast is still there).
-    constexpr std::uint32_t kInterruptBackupDelayMs = 1500;
     // A fight is over for the rotation after this long without a call from a
     // member in combat. The next fight ranks the kickers again.
     constexpr std::uint32_t kInterruptFightIdleMs = 5000;
-    // "No such cast seen" / "no rank": a value no real clock or index has.
+    // "No such clock" / "no rank": a value no real clock or index has.
     constexpr std::uint32_t kInterruptNoAge = 0xFFFFFFFFu;
     constexpr int kInterruptNoRank = -1;
+    // Two casts whose start clocks differ by no more than this are one cast
+    // bar: the core updates the countdown in ticks, so two bots reading the
+    // same cast see its start a little differently. A recast is a GCD or more
+    // after the previous start, which falls outside this window.
+    constexpr std::uint32_t kInterruptCastStartToleranceMs = 500;
+    // A pick holds the cast for this long before another ready kicker may take
+    // it: the picker's cast attempt runs right after the pick, and one refused
+    // attempt must not leave the cast unkicked for its whole duration.
+    constexpr std::uint32_t kInterruptClaimHoldMs = 1000;
+    // One event per kick: a real kick cannot come faster than the GCD, so a
+    // second note inside this window is a duplicate or a miscount.
+    constexpr std::uint32_t kInterruptNoteMinGapMs = 1000;
 
-    inline bool InterruptBackupDue(bool orderOn, bool listedCast, int rank, std::uint32_t castAgeMs)
+    // The start clock of a cast bar from the core's own numbers: `totalMs` is
+    // Spell::GetCastTime (a channel's full duration) and `remainingMs`
+    // Spell::GetTimer, which counts down. kInterruptNoAge when there is no bar
+    // to time or the two numbers do not agree.
+    inline std::uint32_t InterruptCastStartMs(std::uint32_t totalMs, std::uint32_t remainingMs, std::uint32_t nowMs)
     {
-        return orderOn && listedCast && rank == 1 && castAgeMs != kInterruptNoAge &&
-            castAgeMs >= kInterruptBackupDelayMs;
+        if (!totalMs || remainingMs > totalMs)
+            return kInterruptNoAge;
+        std::uint32_t const elapsed = totalMs - remainingMs;
+        return nowMs < elapsed ? 0 : nowMs - elapsed;
     }
 
     // What the value knows about one party member's interrupt at ranking time.
     // `ready`: off cooldown; `inRange`: the chosen caster is within the spell's
-    // reach; `distance` to that caster.
+    // reach; `distance` to that caster. Only living members are in the list, so
+    // an absent guid means dead or gone.
     struct InterruptKicker
     {
         std::uint64_t guid = 0;
@@ -122,50 +140,62 @@ namespace ai
         return order;
     }
 
+    // The kicker that takes the listed cast right now: the first member of the
+    // latched order who is alive (present in `live`) and whose kick is READY.
+    // 0 when none is: the next tick after a cooldown ends finds the next one.
+    inline std::uint64_t InterruptRotationPick(std::vector<std::uint64_t> const& order,
+        std::vector<InterruptKicker> const& live)
+    {
+        for (std::uint64_t guid : order)
+            for (InterruptKicker const& k : live)
+                if (k.guid == guid && k.ready)
+                    return guid;
+        return 0;
+    }
+
     // Shared by every bot in the process, keyed by group guid. One order per
     // fight: it is latched by the first listed cast any member sees and is kept
-    // while the group fights, so a cooldown coming up mid-fight does not reshuffle
-    // who is rank 0. Rank 0 kicks immediately; rank 1 only once the cast has
-    // outlived kInterruptBackupDelayMs. With no latched order the caller falls
-    // back to the claim rule of InterruptTargetPolicy.h.
+    // while the group fights, so a cooldown coming up mid-fight does not
+    // reshuffle who is first. The member that takes each cast is read from the
+    // live readiness, not from the latched order's positions: a dead or
+    // cooling-down first kicker passes the cast to the next ready one at once.
     class InterruptRotationRegistry
     {
     public:
-        // True while the group's fight is still live. A member in combat keeps it
-        // live; this never latches an order (see RankOf).
-        static bool HasLiveOrder(std::uint64_t group, bool inCombat, std::uint32_t nowMs)
+        // The member that takes the current listed cast. Latches the order on
+        // the first listed cast of a fight (from `live`), then returns the first
+        // alive+ready member of the stored order (0 when none is ready).
+        static std::uint64_t PickKicker(std::uint64_t group, bool inCombat, std::uint32_t nowMs,
+            std::vector<InterruptKicker> const& live)
         {
             if (!group)
-                return false;
+                return 0;
             std::lock_guard<std::mutex> lock(Mutex());
-            auto it = Table().find(group);
-            if (it == Table().end())
-                return false;
-            Expire(it->second, nowMs, inCombat);
-            return it->second.latched;
+            Fight& fight = Table()[group];
+            Expire(fight, nowMs, inCombat);
+            if (!fight.latched && inCombat && !live.empty())
+            {
+                fight.order = RankInterruptKickers(live);
+                fight.latched = !fight.order.empty();
+                fight.lastCombatMs = nowMs;
+            }
+            if (!fight.latched)
+                return 0;
+            return InterruptRotationPick(fight.order, live);
         }
 
-        // The member's rank in the latched order. `kickers` is read only when
-        // there is no live order yet (the first listed cast of a fight): it
-        // latches the order and returns the caller's index in it. -1 when the
-        // member has no rank (solo, out of combat, or not a kicker).
-        static int RankOf(std::uint64_t group, std::uint64_t member, bool inCombat, std::uint32_t nowMs,
-            std::vector<InterruptKicker> const* kickers)
+        // The member's rank in the latched order, or kInterruptNoRank. A read:
+        // it neither latches nor creates the group's entry.
+        static int RankOf(std::uint64_t group, std::uint64_t member, bool inCombat, std::uint32_t nowMs)
         {
             if (!group || !member)
                 return kInterruptNoRank;
             std::lock_guard<std::mutex> lock(Mutex());
-            Fight& fight = Table()[group];
+            auto it = Table().find(group);
+            if (it == Table().end())
+                return kInterruptNoRank;
+            Fight& fight = it->second;
             Expire(fight, nowMs, inCombat);
-            if (!fight.latched)
-            {
-                if (!inCombat || !kickers || kickers->empty())
-                    return kInterruptNoRank;
-                fight.order = RankInterruptKickers(*kickers);
-                fight.latched = !fight.order.empty();
-                fight.casts.clear();
-                fight.lastCombatMs = nowMs;
-            }
             if (!fight.latched)
                 return kInterruptNoRank;
             for (std::size_t i = 0; i < fight.order.size(); ++i)
@@ -174,40 +204,95 @@ namespace ai
             return kInterruptNoRank;
         }
 
-        // The first time a listed cast is seen in the current fight. A cast
-        // already noted keeps its first sighting: that is the clock rank 1 waits.
-        static void NoteListedCast(std::uint64_t group, std::uint64_t target, std::uint32_t nowMs)
+        // Observe a listed cast: `caster` is casting `spellId`, whose bar began
+        // at `castStartMs` (kInterruptNoAge when unknown). Returns true when this
+        // is a new cast instance; its claim and clock start over, so a second
+        // listed cast of the same spell is never mistaken for the first.
+        static bool ObserveListedCast(std::uint64_t group, std::uint64_t caster, std::uint32_t spellId,
+            std::uint32_t castStartMs, std::uint32_t nowMs)
         {
-            if (!group || !target)
-                return;
+            if (!group || !caster || !spellId)
+                return false;
             std::lock_guard<std::mutex> lock(Mutex());
             Fight& fight = Table()[group];
-            auto it = fight.casts.find(target);
-            if (it == fight.casts.end())
-                fight.casts[target] = nowMs;
-            else if (nowMs < it->second || nowMs - it->second > kInterruptFightIdleMs)
-                it->second = nowMs;
+            auto const key = std::make_pair(caster, spellId);
+            auto it = fight.casts.find(key);
+            bool fresh = it == fight.casts.end();
+            if (!fresh)
+            {
+                Cast& cast = it->second;
+                bool const aged = nowMs < cast.firstSeenMs || nowMs - cast.firstSeenMs > kInterruptFightIdleMs;
+                bool const moved = castStartMs != kInterruptNoAge && cast.startMs != kInterruptNoAge &&
+                    (castStartMs > cast.startMs ? castStartMs - cast.startMs : cast.startMs - castStartMs) >
+                        kInterruptCastStartToleranceMs;
+                fresh = aged || moved;
+            }
+            if (fresh)
+            {
+                Cast cast;
+                cast.startMs = castStartMs;
+                cast.firstSeenMs = nowMs;
+                fight.casts[key] = cast;
+            }
+            return fresh;
         }
 
-        // How long the party has seen the cast on `target`, or kInterruptNoAge.
-        static std::uint32_t ListedCastAgeMs(std::uint64_t group, std::uint64_t target, std::uint32_t nowMs)
+        // Take the current cast instance of (caster, spellId) for `member`.
+        // False when no such listed cast is live, when somebody already kicked
+        // it, or while another member's pick is still within
+        // kInterruptClaimHoldMs (a refused attempt frees the cast for the next
+        // ready kicker).
+        static bool ClaimKick(std::uint64_t group, std::uint64_t caster, std::uint32_t spellId,
+            std::uint64_t member, std::uint32_t nowMs)
         {
-            if (!group || !target)
-                return kInterruptNoAge;
+            if (!group || !caster || !spellId || !member)
+                return false;
             std::lock_guard<std::mutex> lock(Mutex());
-            auto fit = Table().find(group);
-            if (fit == Table().end())
-                return kInterruptNoAge;
-            Fight& fight = fit->second;
-            auto it = fight.casts.find(target);
-            if (it == fight.casts.end())
-                return kInterruptNoAge;
-            if (nowMs < it->second || nowMs - it->second > kInterruptFightIdleMs)
+            Cast* cast = FindLiveCast(group, caster, spellId, nowMs);
+            if (!cast || cast->notedMs)
+                return false;
+            if (cast->kicker)
             {
-                fight.casts.erase(it);
-                return kInterruptNoAge;
+                // The same picker asking again is the value being read more
+                // than once in one tick (the action's target checks), not a
+                // second kicker: let it keep the cast.
+                if (cast->kicker == member)
+                    return true;
+                if (nowMs >= cast->claimMs && nowMs - cast->claimMs < kInterruptClaimHoldMs)
+                    return false;
             }
-            return nowMs - it->second;
+            cast->kicker = member;
+            cast->claimMs = nowMs;
+            return true;
+        }
+
+        // Record the kick of a claimed cast. Returns the kicker's rank when the
+        // event should be written, kInterruptNoRank when it should not: no
+        // listed cast is live, `member` did not claim it, it was already
+        // recorded, or this member noted a kick less than
+        // kInterruptNoteMinGapMs ago.
+        static int NoteKick(std::uint64_t group, std::uint64_t member, std::uint64_t caster,
+            std::uint32_t spellId, std::uint32_t nowMs)
+        {
+            if (!group || !member || !caster || !spellId)
+                return kInterruptNoRank;
+            std::lock_guard<std::mutex> lock(Mutex());
+            Fight* fight = FindFight(group, nowMs);
+            if (!fight)
+                return kInterruptNoRank;
+            Cast* cast = FindLiveCast(*fight, caster, spellId, nowMs);
+            if (!cast || cast->kicker != member || cast->notedMs)
+                return kInterruptNoRank;
+            auto const last = fight->lastNote.find(member);
+            if (last != fight->lastNote.end() && nowMs >= last->second &&
+                nowMs - last->second < kInterruptNoteMinGapMs)
+                return kInterruptNoRank;
+            cast->notedMs = nowMs;
+            fight->lastNote[member] = nowMs;
+            for (std::size_t i = 0; i < fight->order.size(); ++i)
+                if (fight->order[i] == member)
+                    return static_cast<int>(i);
+            return 0;
         }
 
         static void Clear(std::uint64_t group)
@@ -219,12 +304,22 @@ namespace ai
         }
 
     private:
+        struct Cast
+        {
+            std::uint32_t startMs = kInterruptNoAge; // the cast bar's start clock
+            std::uint32_t firstSeenMs = 0;
+            std::uint64_t kicker = 0;                // the member whose pick holds it
+            std::uint32_t claimMs = 0;
+            std::uint32_t notedMs = 0;               // set when the kick was recorded
+        };
+
         struct Fight
         {
             bool latched = false;
             std::uint32_t lastCombatMs = 0;
             std::vector<std::uint64_t> order;
-            std::map<std::uint64_t, std::uint32_t> casts; // target -> first sighting
+            std::map<std::pair<std::uint64_t, std::uint32_t>, Cast> casts; // caster, spell -> cast
+            std::map<std::uint64_t, std::uint32_t> lastNote;                // member -> last event clock
         };
 
         static void Expire(Fight& fight, std::uint32_t nowMs, bool inCombat)
@@ -239,13 +334,56 @@ namespace ai
                 return;
             if (inCombat)
                 fight.lastCombatMs = nowMs;
+            PruneCasts(fight, nowMs);
+        }
+
+        static void PruneCasts(Fight& fight, std::uint32_t nowMs)
+        {
             for (auto it = fight.casts.begin(); it != fight.casts.end();)
             {
-                if (nowMs < it->second || nowMs - it->second > kInterruptFightIdleMs)
+                if (nowMs < it->second.firstSeenMs ||
+                    nowMs - it->second.firstSeenMs > kInterruptFightIdleMs)
                     it = fight.casts.erase(it);
                 else
                     ++it;
             }
+            for (auto it = fight.lastNote.begin(); it != fight.lastNote.end();)
+            {
+                if (nowMs < it->second || nowMs - it->second > kInterruptFightIdleMs)
+                    it = fight.lastNote.erase(it);
+                else
+                    ++it;
+            }
+        }
+
+        static Fight* FindFight(std::uint64_t group, std::uint32_t nowMs)
+        {
+            auto it = Table().find(group);
+            if (it == Table().end())
+                return NULL;
+            PruneCasts(it->second, nowMs);
+            return &it->second;
+        }
+
+        static Cast* FindLiveCast(std::uint64_t group, std::uint64_t caster, std::uint32_t spellId,
+            std::uint32_t nowMs)
+        {
+            Fight* fight = FindFight(group, nowMs);
+            return fight ? FindLiveCast(*fight, caster, spellId, nowMs) : NULL;
+        }
+
+        static Cast* FindLiveCast(Fight& fight, std::uint64_t caster, std::uint32_t spellId,
+            std::uint32_t nowMs)
+        {
+            auto it = fight.casts.find(std::make_pair(caster, spellId));
+            if (it == fight.casts.end())
+                return NULL;
+            if (nowMs < it->second.firstSeenMs || nowMs - it->second.firstSeenMs > kInterruptFightIdleMs)
+            {
+                fight.casts.erase(it);
+                return NULL;
+            }
+            return &it->second;
         }
 
         static std::mutex& Mutex()

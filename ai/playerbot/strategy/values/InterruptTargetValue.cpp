@@ -19,12 +19,14 @@ using namespace ai;
 
 namespace
 {
-    // The interrupt spells a party member can rank with. The same set the boss
-    // tactics' own interrupt scan looks for: a class that is not in this list
-    // still kicks through its own rows' claim rule, it just never becomes the
-    // rotation's rank 0 or 1 for another bot's cast.
+    // The interrupt spells a party member can rank with: every spell the
+    // engine's interrupt rows cast. A member is ranked by the best one it knows,
+    // whichever class it is, so the party's rotation covers hunters, warlocks,
+    // paladins and the racial interrupts too, not just the order-setter's own
+    // spell.
     char const* const kKickerSpells[] = {"shield bash", "pummel", "kick", "counterspell", "earth shock",
-        "silence", "spell lock", "bash"};
+        "silence", "spell lock", "bash", "scatter shot", "death coil", "hammer of justice", "repentance",
+        "arcane torrent", "intercept"};
 
     // One member's best interrupt at the moment the order is latched: the
     // widest reach of its interrupt spells, whether any of them is off
@@ -67,7 +69,9 @@ namespace
 
     // Every living party member that can interrupt, ranked against the cast
     // the rotation is about. Called once per fight, by the first bot to see a
-    // listed cast.
+    // listed cast. Only members of the same map instance are read: the ids of
+    // two instances of one map are equal while their units live on different
+    // update threads.
     std::vector<InterruptKicker> BuildKickers(Player* bot, char const* ownSpell, Unit* reference)
     {
         std::vector<InterruptKicker> kickers;
@@ -76,13 +80,28 @@ namespace
             return kickers;
         for (Player* member : LiveGroupMembers(group))
         {
-            if (!member || !member->IsInWorld() || !member->IsAlive() || member->GetMapId() != bot->GetMapId())
+            if (!member || !member->IsInWorld() || !member->IsAlive() || member->GetMap() != bot->GetMap())
                 continue;
             InterruptKicker const kicker = KickerOf(member, bot, ownSpell, reference);
             if (kicker.guid)
                 kickers.push_back(kicker);
         }
         return kickers;
+    }
+
+    // The start clock of the unit's current cast bar, or kInterruptNoAge. A
+    // channel counts its duration down while GetCastTime holds the pre-channel
+    // cast time, so the channeled slot is timed by the spell's duration.
+    uint32 CastStartOf(Unit* unit, uint32 nowMs)
+    {
+        Spell* cast = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        if (!cast || !cast->m_spellInfo)
+            cast = unit->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+        if (!cast || !cast->m_spellInfo)
+            return kInterruptNoAge;
+        uint32 const total = cast->getState() == SPELL_STATE_CHANNELING
+            ? cast->m_spellInfo->CalcDuration(unit) : cast->GetCastTime();
+        return InterruptCastStartMs(total, cast->GetTimer(), nowMs);
     }
 
     // Whether a hand-authored ai_boss_tactic interrupt row governs this caster,
@@ -161,6 +180,8 @@ Unit* InterruptTargetValue::Calculate()
     // rotation should act on? Claims are ignored here: the rotation decides
     // who may take it.
     Unit* listed = NULL;
+    uint32 listedSpell = 0;
+    uint32 listedStart = kInterruptNoAge;
     if (orderOn)
     {
         for (ObjectGuid const& guid : attackers)
@@ -186,45 +207,31 @@ Unit* InterruptTargetValue::Calculate()
             if (!MustInterruptCast(handRowForCaster, handRowListed, planListed))
                 continue;
             listed = unit;
+            listedSpell = castId;
+            listedStart = CastStartOf(unit, nowMs);
             break;
         }
     }
 
-    // The run-level rotation: rank 0 takes the listed cast, rank 1 only once
-    // the cast has outlived the backup delay. It needs a party and a latched
-    // order; without one the claim rule below is the fallback.
+    // The run-level rotation: the first ALIVE member of the fight's order whose
+    // kick is READY takes the listed cast at once; a dead or cooling-down one
+    // passes it on. The other members leave the listed cast to that kicker and
+    // keep their own kicks for a cast nobody lists (the pick below).
+    bool rotationHandled = false;
     if (listed && groupKey)
     {
-        bool const liveOrder = InterruptRotationRegistry::HasLiveOrder(groupKey, inCombat, nowMs);
-        int rank = kInterruptNoRank;
-        if (liveOrder)
-            rank = InterruptRotationRegistry::RankOf(groupKey, selfKey, inCombat, nowMs, NULL);
-        else
-        {
-            std::vector<InterruptKicker> const kickers = BuildKickers(bot, interruptSpell.c_str(), listed);
-            rank = InterruptRotationRegistry::RankOf(groupKey, selfKey, inCombat, nowMs, &kickers);
-        }
+        std::vector<InterruptKicker> const kickers = BuildKickers(bot, interruptSpell.c_str(), listed);
         uint64 const targetKey = tbhost::GuidKey(listed->GetGUID());
-        InterruptRotationRegistry::NoteListedCast(groupKey, targetKey, nowMs);
-        if (rank >= 0)
-        {
-            uint32 const castAge =
-                InterruptRotationRegistry::ListedCastAgeMs(groupKey, targetKey, nowMs);
-            if (rank == 0 || InterruptBackupDue(orderOn, true, rank, castAge))
-            {
-                bool const claimed = rank == 0 &&
-                    BuffClaimRegistry::IsClaimedByOther(bot->GetGUID(), listed->GetGUID(), InterruptClaimKey());
-                if (!claimed)
-                {
-                    BuffClaimRegistry::Claim(bot->GetGUID(), listed->GetGUID(), InterruptClaimKey());
-                    TortoiseBots::run::NoteInterrupt(bot, interruptId, listed->GetEntry(), rank);
-                    return listed;
-                }
-            }
-            // Not this bot's cast: a ranked party saves the kick for its
-            // designated holder rather than spending it on the way.
-            return NULL;
-        }
+        uint64 const designated = InterruptRotationRegistry::PickKicker(groupKey, inCombat, nowMs, kickers);
+        InterruptRotationRegistry::ObserveListedCast(groupKey, targetKey, listedSpell, listedStart, nowMs);
+        // The order needs a fight: out of combat the listed cast keeps the old
+        // claim rule, as it did before the rotation.
+        rotationHandled = inCombat;
+        // The kick is recorded when the action's cast succeeds (the value is
+        // recalculated many times per cast, most of them not a kick).
+        if (designated == selfKey &&
+            InterruptRotationRegistry::ClaimKick(groupKey, targetKey, listedSpell, selfKey, nowMs))
+            return listed;
     }
 
     Unit* best = NULL;
@@ -270,6 +277,11 @@ Unit* InterruptTargetValue::Calculate()
         // AiPlayerbot.DungeonRunCharmYield: a charmed group member's cast is never interrupted (Counterspell, Shield
         // Bash, Pummel on the ally are what killed four damage dealers in 109 s).
         bool const offLimits = AttackersValue::CharmedAllyOffLimits(unit, bot);
+        // The rotation's designated kicker owns every listed cast this tick:
+        // another member keeps its ready kick for a cast nobody lists instead
+        // of spending it on the way (or dropping it entirely).
+        if (rotationHandled && listedCast)
+            continue;
         int const tier = InterruptTargetTierFor(orderOn, priority, listedCast, claimed, offLimits);
         if (tier == kInterruptTargetRejected)
             continue;

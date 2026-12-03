@@ -2,12 +2,12 @@
 
 The rules are pure and tested in tools/test_interrupt_rotation_policy.cpp. These pins prove the live path feeds them:
 the key ships off and reloads with the run keys, the plan loader reads `interrupt_spells`, the interrupt value consults
-the plan and the hand rows behind the key, and the run records a rotation kick in its event ring.
+the plan and the hand rows behind the key, the rotation hands the cast to the next ready kicker, and the run records
+an actual kick in its event ring.
 
 Run: python3 -m unittest tools/test_interrupt_order_wiring.py
 """
 import pathlib
-import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -17,6 +17,7 @@ CONF = (ROOT / "forever/conf/aiplayerbot.conf.dist").read_text()
 PLAN_POLICY = (ROOT / "ai/playerbot/DungeonPlanPolicy.h").read_text()
 PLAN_MGR = (ROOT / "ai/playerbot/DungeonPlanMgr.cpp").read_text()
 VALUE = (ROOT / "ai/playerbot/strategy/values/InterruptTargetValue.cpp").read_text()
+GENERIC = (ROOT / "ai/playerbot/strategy/actions/GenericSpellActions.cpp").read_text()
 ROTATION = (ROOT / "ai/playerbot/policy/combat/InterruptRotationPolicy.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 RUN_PLAN = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
@@ -59,7 +60,7 @@ class InterruptOrder(unittest.TestCase):
         self.assertIn("ADD COLUMN `interrupt_spells` varchar(255) NOT NULL DEFAULT '''' AFTER `cc_never`", FOREVER_SQL)
         self.assertIn("information_schema.COLUMNS", FOREVER_SQL)
 
-    def test_the_value_reads_the_key_plan_hand_rows_and_run(self):
+    def test_the_value_reads_the_key_plan_hand_rows_and_rotation(self):
         self.assertIn('#include "playerbot/policy/combat/InterruptRotationPolicy.h"', VALUE)
         self.assertIn('#include "host/run/TbRunPlan.h"', VALUE)
         self.assertIn("bool const orderOn = sPlayerbotAIConfig.dungeonRunInterruptOrder;", VALUE)
@@ -67,10 +68,18 @@ class InterruptOrder(unittest.TestCase):
         self.assertIn("ReadHandInterruptRows(", VALUE)
         self.assertIn("MustInterruptCast(handRowForCaster, handRowListed, planListed)", VALUE)
         self.assertIn("InterruptTargetTierFor(orderOn, priority, listedCast, claimed, offLimits)", VALUE)
-        self.assertIn("InterruptRotationRegistry::RankOf(", VALUE)
-        self.assertIn("InterruptRotationRegistry::NoteListedCast(", VALUE)
-        self.assertIn("InterruptBackupDue(orderOn, true, rank, castAge)", VALUE)
-        self.assertIn("TortoiseBots::run::NoteInterrupt(bot, interruptId, listed->GetEntry(), rank);", VALUE)
+        # A ready member of the fight's order takes the cast; a new cast is a
+        # new clock; the pick is claimed before the cast attempt.
+        self.assertIn("InterruptRotationRegistry::PickKicker(", VALUE)
+        self.assertIn("InterruptRotationRegistry::ObserveListedCast(", VALUE)
+        self.assertIn("InterruptRotationRegistry::ClaimKick(", VALUE)
+        # The rotation compares the map instance, not the map id.
+        self.assertIn("member->GetMap() != bot->GetMap()", VALUE)
+        # The other members leave listed casts to the pick and keep their own
+        # kicks for a cast nobody lists, instead of returning NULL.
+        self.assertIn("if (rotationHandled && listedCast)", VALUE)
+        # The event is written on the cast result, not on every value recalculation.
+        self.assertNotIn("NoteInterrupt", VALUE)
         # The tier selector keeps the old rule as the key-off branch.
         self.assertIn(": InterruptTargetTier(priorityCast, claimedByOther, offLimits);", ROTATION)
 
@@ -81,15 +90,35 @@ class InterruptOrder(unittest.TestCase):
         body = brace_body(RUN, "ai::DungeonPlan const* PlanOfMember(Player* member)")
         self.assertIn("rec->leader == guid || rec->bound.count(guid)", body)
         self.assertIn("return rec->run.plan;", body)
+        # The map side only queues the note; the world tick writes the record.
         note = brace_body(RUN, "void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)")
-        self.assertIn('Note(*rec, GameTime::GetGameTimeMS(), "interrupt", int32(rec->run.step), why);', note)
+        self.assertIn("std::lock_guard<std::mutex> lock(InterruptNoteMutex());", note)
+        self.assertIn("notes.push_back(note);", note)
+        self.assertNotIn("Note(*rec", note)
+        drain = brace_body(RUN, "void DrainInterruptNotes()")
+        self.assertIn("notes.swap(PendingInterruptNotes());", drain)
+        self.assertIn('Note(*rec, nowMs, "interrupt", int32(rec->run.step), why);', drain)
+        update = brace_body(RUN, "void Update(uint32 diffMs)")
+        self.assertLess(update.index("DrainInterruptNotes();"), update.index("if (Table().empty())"))
 
-    def test_the_backup_delay_is_short_and_bounded(self):
-        m = re.search(r"kInterruptBackupDelayMs\s*=\s*(\d+);", ROTATION)
-        self.assertIsNotNone(m)
-        self.assertGreaterEqual(int(m.group(1)), 1000)
-        self.assertLessEqual(int(m.group(1)), 3000)
-        self.assertIn("return orderOn && listedCast && rank == 1 && castAgeMs != kInterruptNoAge &&", ROTATION)
+    def test_the_kick_event_is_written_on_the_cast_result(self):
+        body = brace_body(GENERIC, "bool CastInterruptSpellAction::Execute(Event& event)")
+        self.assertIn("InterruptRotationRegistry::NoteKick(", body)
+        self.assertIn("TortoiseBots::run::NoteInterrupt(bot, GetSpellID(), target->GetEntry(), rank);", body)
+
+    def test_the_rotation_is_not_a_fixed_rank(self):
+        # The backup timer is gone: the next alive ready kicker takes the cast.
+        self.assertNotIn("kInterruptBackupDelayMs", ROTATION)
+        self.assertNotIn("InterruptBackupDue", ROTATION)
+        self.assertIn("InterruptRotationPick(", ROTATION)
+        self.assertIn("if (k.guid == guid && k.ready)", ROTATION)
+        # The cast clock and the claim are per cast instance.
+        self.assertIn("kInterruptCastStartToleranceMs", ROTATION)
+        self.assertIn("kInterruptClaimHoldMs", ROTATION)
+        self.assertIn("kInterruptNoteMinGapMs", ROTATION)
+        self.assertIn("static bool ObserveListedCast(", ROTATION)
+        self.assertIn("static bool ClaimKick(", ROTATION)
+        self.assertIn("static int NoteKick(", ROTATION)
 
 
 if __name__ == "__main__":

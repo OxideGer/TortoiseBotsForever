@@ -9,6 +9,8 @@
 #include "playerbot/CastCancelLog.h"
 #include "FankrissFocusActions.h"
 #include "playerbot/BossTacticsMgr.h"
+#include "playerbot/policy/combat/InterruptRotationPolicy.h"
+#include "host/run/TbRunPlan.h"
 #include "playerbot/RaidTankHealing.h"
 #include "playerbot/GroupBuffPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
@@ -317,6 +319,39 @@ bool CastSpellAction::Execute(Event& event)
     }
 
     return executed;
+}
+
+bool CastInterruptSpellAction::Execute(Event& event)
+{
+    Unit* target = GetTarget();
+    // Read the victim's cast before the kick lands: a successful interrupt
+    // clears the bar, and the rotation keys its claim by the cast it stopped.
+    uint32 targetCast = 0;
+    if (target)
+    {
+        Spell* cast = target->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        if (!cast || !cast->m_spellInfo)
+            cast = target->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+        if (cast && cast->m_spellInfo)
+            targetCast = cast->m_spellInfo->Id;
+    }
+
+    bool const executed = CastSpellAction::Execute(event);
+    if (!executed || !target || !targetCast)
+        return executed;
+
+    Group* group = bot->GetGroup();
+    if (!group)
+        return true;
+    // One event per kicked cast: the registry knows the rotation's claim and
+    // rate-limits a second note, so a pick that is recalculated many times
+    // writes nothing.
+    int const rank = InterruptRotationRegistry::NoteKick(tbhost::GuidKey(group->GetGUID()),
+        tbhost::GuidKey(bot->GetGUID()), tbhost::GuidKey(target->GetGUID()), targetCast,
+        WorldTimer::getMSTime());
+    if (rank != kInterruptNoRank)
+        TortoiseBots::run::NoteInterrupt(bot, GetSpellID(), target->GetEntry(), rank);
+    return true;
 }
 
 bool CastSpellAction::isPossible()

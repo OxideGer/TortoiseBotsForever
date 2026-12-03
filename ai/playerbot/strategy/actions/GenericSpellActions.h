@@ -156,6 +156,10 @@ namespace ai
     public:
         CastInterruptSpellAction(PlayerbotAI* ai, std::string spell) : CastSpellAction(ai, spell) {}
 
+        // A successful cast of a listed cast is the rotation's kick: the run's
+        // event is written here, once per cast, not on the value's recalcs.
+        bool Execute(Event& event) override;
+
         // Whether this interrupt skips the damage threat back-off with AiPlayerbot.InterruptIgnoresThreat on
         // (ThreatMultiplier, ThreatCapInterruptExempt): a pure interrupt (Kick, Pummel, Shield Bash, Bash, Counterspell,
         // Silence) adds little threat and stopping the cast is the point. A row that is also a real nuke (Earth Shock,

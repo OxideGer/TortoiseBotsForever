@@ -74,54 +74,108 @@ int main()
     CHECK(RankInterruptKickers(tied)[0] == 80);
     std::cout << "  [PASS] the order does not depend on the input order\n";
 
-    // The registry latches the order once per fight: a cooldown coming up or
-    // the input order changing on later ticks does not reshuffle rank 0.
-    std::uint64_t const group = 9001, self = 20;
+    // The pick is the first ALIVE and READY member of the latched order, and
+    // it takes the cast at once: a dead or cooling-down member passes the cast
+    // to the next ready one without waiting for a backup timer.
+    std::uint64_t const group = 9001;
     InterruptRotationRegistry::Clear(group);
-    std::vector<InterruptKicker> const first = {{10, true, true, 20.0f}, {20, true, true, 5.0f}};
-    CHECK(InterruptRotationRegistry::RankOf(group, self, true, 1000, &first) == 0);
-    CHECK(InterruptRotationRegistry::HasLiveOrder(group, true, 1100));
-    std::vector<InterruptKicker> const later = {{10, true, true, 1.0f}, {20, false, false, 20.0f}};
-    CHECK(InterruptRotationRegistry::RankOf(group, self, true, 2000, &later) == 0);
-    CHECK(InterruptRotationRegistry::RankOf(group, 10, true, 2100, &later) == 1);
-    CHECK(InterruptRotationRegistry::RankOf(group, 30, true, 2200, &later) == kInterruptNoRank);
-    std::cout << "  [PASS] the rank order is stable across ticks\n";
+    std::vector<InterruptKicker> const first = {
+        {10, true, true, 20.0f}, {20, true, true, 5.0f}, {30, true, true, 9.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 1000, first) == 20);
+    std::vector<InterruptKicker> const rank0_cooling = {
+        {10, true, true, 20.0f}, {20, false, true, 5.0f}, {30, true, true, 9.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 1001, rank0_cooling) == 30);
+    std::vector<InterruptKicker> const rank0_dead = {{20, true, true, 5.0f}, {30, true, true, 9.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 1002, rank0_dead) == 20);
+    std::vector<InterruptKicker> const none_ready = {
+        {10, false, true, 20.0f}, {20, false, true, 5.0f}, {30, false, true, 9.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 1003, none_ready) == 0);
+    std::vector<InterruptKicker> const outsider = {{40, true, true, 1.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 1004, outsider) == 0);
+    std::cout << "  [PASS] the next alive kicker whose kick is ready takes the cast at once\n";
+
+    // The order is latched once per fight: a cooldown coming up later does not
+    // reshuffle it, and a member who becomes ready again is first again.
+    CHECK(InterruptRotationRegistry::RankOf(group, 20, true, 1010) == 0);
+    CHECK(InterruptRotationRegistry::RankOf(group, 30, true, 1010) == 1);
+    CHECK(InterruptRotationRegistry::RankOf(group, 10, true, 1010) == 2);
+    std::vector<InterruptKicker> const later = {{10, true, true, 1.0f}, {20, true, false, 20.0f}, {30, true, true, 9.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 1100, later) == 20);
+    std::cout << "  [PASS] the latched order is stable across ticks\n";
 
     // A fight with no call for longer than the idle window forgets the order,
     // and the next fight ranks again.
-    CHECK(!InterruptRotationRegistry::HasLiveOrder(group, true, 2200 + kInterruptFightIdleMs + 1));
-    std::vector<InterruptKicker> const second = {{10, true, true, 1.0f}, {20, true, true, 50.0f}};
-    CHECK(InterruptRotationRegistry::RankOf(group, self, true, 9000, &second) == 1);
-    CHECK(InterruptRotationRegistry::RankOf(group, 10, true, 9001, NULL) == 0);
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 1100 + kInterruptFightIdleMs + 1, later) == 10);
     std::cout << "  [PASS] a new fight ranks the kickers again\n";
 
-    // Rank 2 is never due; rank 1 is due only after the backup delay from the
-    // first sighting of the still-running cast.
-    uint64_t const target = 777;
-    InterruptRotationRegistry::Clear(group);
-    std::vector<InterruptKicker> const three = {{10, true, true, 1.0f}, {20, true, true, 5.0f}, {30, true, true, 9.0f}};
-    CHECK(InterruptRotationRegistry::RankOf(group, 10, true, 1000, &three) == 0);
-    CHECK(InterruptRotationRegistry::RankOf(group, 20, true, 1001, NULL) == 1);
-    CHECK(InterruptRotationRegistry::RankOf(group, 30, true, 1002, NULL) == 2);
-    InterruptRotationRegistry::NoteListedCast(group, target, 1000);
-    CHECK(InterruptRotationRegistry::ListedCastAgeMs(group, target, 1000) == 0);
-    CHECK(InterruptRotationRegistry::ListedCastAgeMs(group, target, 1600) == 600);
-    CHECK(!InterruptBackupDue(true, true, 1, 600));
-    CHECK(InterruptBackupDue(true, true, 1, kInterruptBackupDelayMs));
-    CHECK(!InterruptBackupDue(true, true, 0, kInterruptBackupDelayMs));
-    CHECK(!InterruptBackupDue(true, true, 2, kInterruptBackupDelayMs));
-    CHECK(!InterruptBackupDue(true, false, 1, kInterruptBackupDelayMs));
-    CHECK(!InterruptBackupDue(false, true, 1, kInterruptBackupDelayMs));
-    // A cast first seen long ago keeps its first sighting (rank 1 waits from
-    // the start of the cast, not from its own last look).
-    InterruptRotationRegistry::NoteListedCast(group, target, 1500);
-    CHECK(InterruptRotationRegistry::ListedCastAgeMs(group, target, 1800) == 800);
-    CHECK(InterruptRotationRegistry::ListedCastAgeMs(group, 778, 1800) == kInterruptNoAge);
-    std::cout << "  [PASS] the backup is due only for rank 1 after the delay, and the cast clock is kept\n";
+    // A cast's start clock comes from the core's cast bar numbers.
+    CHECK(InterruptCastStartMs(2000, 1500, 10000) == 9500);
+    CHECK(InterruptCastStartMs(2000, 2000, 10000) == 10000);
+    CHECK(InterruptCastStartMs(2000, 0, 10000) == 8000);
+    CHECK(InterruptCastStartMs(2000, 2500, 10000) == kInterruptNoAge);
+    CHECK(InterruptCastStartMs(0, 0, 10000) == kInterruptNoAge);
+    CHECK(InterruptCastStartMs(2000, 1500, 100) == 0);
+    std::cout << "  [PASS] the cast start is read from the cast bar\n";
 
-    // A cast seen only after a long gap is a new cast, not the old one.
-    CHECK(InterruptRotationRegistry::ListedCastAgeMs(group, target, 1800 + kInterruptFightIdleMs + 1) ==
-        kInterruptNoAge);
+    // One clock per cast, keyed by caster + spell + start: a second listed cast
+    // of the same spell within the idle window is a new cast, not the first.
+    InterruptRotationRegistry::Clear(group);
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 10000, 10000));
+    CHECK(!InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 10000 + kInterruptCastStartToleranceMs, 10100));
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 10000 + kInterruptCastStartToleranceMs + 1, 10100));
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5188, 12000, 12100));
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 778, 5187, 12000, 12100));
+    std::cout << "  [PASS] the clock is per cast, not per caster\n";
+
+    // One kicker per cast: the claim holds the cast for the picker, a second
+    // member cannot claim it, and the event is written once.
+    InterruptRotationRegistry::Clear(group);
+    std::vector<InterruptKicker> const two = {{10, true, true, 1.0f}, {20, true, true, 2.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 5000, two) == 10);
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 5000, 5000));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 5000));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 5005)); // the same picker read again
+    CHECK(!InterruptRotationRegistry::ClaimKick(group, 777, 5187, 20, 5010));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 20, 777, 5187, 5020) == kInterruptNoRank);
+    CHECK(InterruptRotationRegistry::NoteKick(group, 10, 777, 5187, 5020) == 0);
+    CHECK(!InterruptRotationRegistry::ClaimKick(group, 777, 5187, 20, 5030));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 10, 777, 5187, 5030) == kInterruptNoRank);
+    std::cout << "  [PASS] one kicker per cast: the claim and the event are single\n";
+
+    // A pick whose cast never happens frees the cast for the next ready kicker
+    // after the hold, so one refused attempt does not lose the interrupt.
+    InterruptRotationRegistry::Clear(group);
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 6000, two) == 10);
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 6000, 6000));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 6000));
+    CHECK(!InterruptRotationRegistry::ClaimKick(group, 777, 5187, 20, 6000 + kInterruptClaimHoldMs - 1));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 20, 6000 + kInterruptClaimHoldMs));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 20, 777, 5187, 6000 + kInterruptClaimHoldMs) == 1);
+    std::cout << "  [PASS] a refused pick releases the cast to the next kicker\n";
+
+    // A new cast instance resets the claim: a second listed cast within five
+    // seconds is kicked again.
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 9000, 9000));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 9000));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 10, 777, 5187, 9000) == 0);
+    std::cout << "  [PASS] a second listed cast is a new cast\n";
+
+    // Only a listed cast that was observed can be claimed, and the kick
+    // event is rate-limited per member across casts.
+    InterruptRotationRegistry::Clear(group);
+    CHECK(!InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 10000));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 10, 777, 5187, 10000) == kInterruptNoRank);
+    CHECK(InterruptRotationRegistry::PickKicker(group, true, 10000, two) == 10);
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 10000, 10000));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 10000));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 10, 777, 5187, 10000) == 0);
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 10600, 10700));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 10700));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 10, 777, 5187, 10700) == kInterruptNoRank);
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 10, 11700));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 10, 777, 5187, 11700) == 0);
+    std::cout << "  [PASS] events need an observed cast and are rate-limited\n";
+
     InterruptRotationRegistry::Clear(group);
 
     std::cout << "All interrupt-rotation policy tests passed.\n";
