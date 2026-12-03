@@ -126,6 +126,13 @@ class ReplacedPiece(unittest.TestCase):
     def test_the_destroy_decision_is_the_pure_rule(self):
         self.assertIn("gearup::DestroysReplacedPiece(", self.text)
 
+    def test_the_account_is_a_pool_or_test_account(self):
+        # `.tb login` takes a character from any account, so the destroy reads the account and applies the `.tb create` rule itself.
+        self.assertIn("AccountMgr::GetName(", self.text)
+        self.assertIn("TortoiseBots::world::CreateAccountAllowed(", self.text)
+        self.assertIn('"TortoiseBots.Create.TestAccounts"', self.text)
+        self.assertIn('"account-not-allowed"', self.text)
+
     def test_real_players_bots_and_the_sender_keep_their_gear(self):
         # An owner's alt, a hired companion and a claimed bot are a real player's bots; the sender's own character is a real player.
         self.assertIn("BotMgr::Instance().IsOwnedBot(", self.text)
@@ -151,7 +158,7 @@ class ReplacedPiece(unittest.TestCase):
 
     def test_the_plain_upgrade_keeps_its_piece(self):
         # `replace` is the only switch: DestroyReplaced is called with the command's own flag.
-        self.assertIn("DestroyReplaced(target, answer.displaced, replace, sender)", self.text)
+        self.assertIn("DestroyReplaced(target, answer.displaced, replace, sender, keptWhy)", self.text)
 
 
 class Docs(unittest.TestCase):
