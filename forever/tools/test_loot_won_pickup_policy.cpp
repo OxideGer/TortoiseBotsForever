@@ -139,6 +139,22 @@ static void read_only_capacity_respects_eligibility_and_autonomous_alts()
     CHECK(!ai::HasWonLootReliefCapacity(list.data(), list.size(), 3, false));
 }
 
+static void run_relief_never_covers_a_needed_item()
+{
+    std::vector<ai::WonLootReliefCandidate> list = {
+        Junk(1, 0, 10),  // grey, the cheapest pick
+        Junk(2, 0, 20),  // grey, the plan still needs this id
+        Junk(3, 1, 30),  // white
+    };
+    std::uint32_t const needed[] = { 2 };
+    CHECK(ai::IsRunBagReliefEligible(list[0], false, needed, 1));
+    CHECK(!ai::IsRunBagReliefEligible(list[1], false, needed, 1));
+    CHECK(ai::IsRunBagReliefEligible(list[2], false, needed, 1));
+    CHECK(!ai::IsRunBagReliefEligible(list[0], true, needed, 1));   // an autonomous alt throws out nothing
+    CHECK(ai::IsRunBagReliefEligible(list[0], false, nullptr, 0));
+    CHECK(ai::IsRunBagReliefEligible(list[1], false, nullptr, 0));  // no protection list: the item may go
+}
+
 static void pickup_checks_guard_inventory_and_two_pending_wins()
 {
     // Unreachable / invalid slot: makeRoom and autostore are never called, bags stay intact.
@@ -216,6 +232,7 @@ int main()
     eligibility_protects_what_the_bot_needs();
     grey_goes_first_then_the_cheapest();
     read_only_capacity_respects_eligibility_and_autonomous_alts();
+    run_relief_never_covers_a_needed_item();
     pickup_checks_guard_inventory_and_two_pending_wins();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

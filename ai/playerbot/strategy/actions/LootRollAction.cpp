@@ -24,6 +24,7 @@
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbAltBotHelpers.h"
 
+#include <algorithm>
 #include <ctime>
 
 using namespace ai;
@@ -1263,7 +1264,7 @@ namespace
     }
 }
 
-uint32 ai::CountRunBagRelief(PlayerbotAI* ai, Player* bot)
+uint32 ai::CountRunBagRelief(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems)
 {
     if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
         return 0;
@@ -1273,12 +1274,12 @@ uint32 ai::CountRunBagRelief(PlayerbotAI* ai, Player* bot)
     CollectWonLootReliefCandidates(ai, bot, 0, candidates, unusedPartialFit, 1);
     uint32 count = 0;
     for (WonLootReliefCandidate const& candidate : candidates)
-        if (IsWonLootReliefEligible(candidate, false))
+        if (IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size()))
             ++count;
     return count;
 }
 
-uint32 ai::FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots)
+uint32 ai::FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems)
 {
     if (!ai || !bot || TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()))
         return 0;
@@ -1290,6 +1291,12 @@ uint32 ai::FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots)
         std::vector<WonLootReliefCandidate> candidates;
         uint32 unusedPartialFit = 0;
         CollectWonLootReliefCandidates(ai, bot, 0, candidates, unusedPartialFit, 1);
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+            [&protectedItems](WonLootReliefCandidate const& candidate)
+            {
+                return !IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
+            }),
+            candidates.end());
         int const pick = SelectWonLootReliefIndex(candidates.data(), candidates.size(), false);
         if (pick < 0)
             break;

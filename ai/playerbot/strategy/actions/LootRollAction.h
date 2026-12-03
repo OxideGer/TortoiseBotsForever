@@ -5,6 +5,8 @@
 #include "GenericActions.h"
 #include "host/TbLootHelpers.h"
 
+#include <vector>
+
 namespace ai
 {
     // The vote the bot's loot-roll code carries: the core's own RollType (pass, need, greed).
@@ -29,10 +31,11 @@ namespace ai
     // A dungeon run's start: the bag slots the bot's own disposable junk can
     // free (the won-roll picks; 0 for an autonomous alt, which throws nothing
     // out), and the sweep that frees exactly `wantFreeSlots` of them, cheapest
-    // grey first, telling the master what went. FreeRunBagRoom answers the
+    // grey first, telling the master what went. Neither ever picks an item id
+    // in `protectedItems` (the plan's needs). FreeRunBagRoom answers the
     // stacks it destroyed.
-    uint32 CountRunBagRelief(PlayerbotAI* ai, Player* bot);
-    uint32 FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots);
+    uint32 CountRunBagRelief(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems);
+    uint32 FreeRunBagRoom(PlayerbotAI* ai, Player* bot, uint32 wantFreeSlots, std::vector<uint32> const& protectedItems);
 
     class LootStartRollAction : public ChatCommandAction
     {

@@ -266,6 +266,20 @@ namespace ai
         return false;
     }
 
+    // The run's own cleanup may throw out the same picks, but never a stack of
+    // an item the plan still needs: the start's need check passed on the same
+    // bags and may rely on that copy.
+    inline bool IsRunBagReliefEligible(WonLootReliefCandidate const& c,
+        bool isAutonomousAlt, std::uint32_t const* protectedIds, std::size_t protectedCount)
+    {
+        if (!IsWonLootReliefEligible(c, isAutonomousAlt))
+            return false;
+        for (std::size_t i = 0; i < protectedCount; ++i)
+            if (protectedIds[i] == c.itemId)
+                return false;
+        return true;
+    }
+
     enum class WonLootPickupStatus
     {
         SlotInvalid,
