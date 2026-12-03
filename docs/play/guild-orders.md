@@ -184,7 +184,7 @@ Orders go to bots in your guild: the guild's own bots and your own alts playing 
 
 ## Known limitations
 
-- A farm order walks to a planned zone only on the bot's own continent. A bot told to `stay` or `guard` keeps its place: with no node, water, skinnable animal or dropping creature in sight its farm order ends `cant` with reason `nosource`, so release the stay (whisper `follow`) and give the order again. While it walks an order route a grouped bot stops following you and follows again when the order hands off.
+- A farm order walks to a planned zone only on the bot's own continent. A bot told to `stay` or `guard` keeps its place: with no node, water, skinnable animal or dropping creature in sight its farm order ends `cant` with reason `nosource`, so release the stay (whisper `follow`) and give the order again. While it walks an order route a grouped bot stops following you and follows again when the order hands off; until then the server does not snap it back to you, so it can be a long walk away while it works.
 - A bot with no route to any banker or mailbox on its continent (for example stranded on another map) ends the delivery `cant`; move it somewhere it can travel from.
 - A shop or auction trip can still take the bot on a long walk. A bot that is in combat, in a dungeon or grouped with a player is not moved to the auction house for an order; bring it to a city if the order needs something from there.
 - A surplus the bot could not post back on the auction house (no counter, no money for the deposit, the auction house refusing) stays in its bags; it is not banked automatically.
