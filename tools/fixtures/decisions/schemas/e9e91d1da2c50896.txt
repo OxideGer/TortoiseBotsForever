@@ -665,10 +665,20 @@ struct Run
   stepDeathsStep: std::size_t
   deadLastTick: std::unordered_set<std::string>
   stepDeathRounds: std::uint32_t
-  stepDeathRoundsStep: std::size_t
+  stepWipeRounds: std::uint32_t
+  deathRoundAreaOn: bool
+  deathRoundLeg: std::uint8_t
+  deathRoundX: float
+  deathRoundY: float
+  deathRoundZ: float
+  deathRoundMinStep: std::size_t
+  deathRoundMaxStep: std::size_t
   deathRoundInCombat: bool
   deathRoundDeaths: bool
   deathRoundWipe: bool
+  deathRoundWipeSeen: bool
+  deathRoundCleanFight: bool
+  wipeFullRestDue: bool
   routeReturn: std::map<std::string, Run::RouteReturn>
   routeReturnResume: std::unordered_set<std::string>
   hold: std::vector<std::string>

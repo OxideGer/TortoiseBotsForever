@@ -108,7 +108,7 @@ class Run313WiringTest(unittest.TestCase):
         self.assertIn("route return: ", tick)
         self.assertIn('order = "stay " + who;', tick)
         self.assertIn("f.routeReturnStallMs", tick)
-        tick_at = POLICY.index("inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines)\n{")
+        tick_at = POLICY.index("inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds)\n{")
         body_of_tick = POLICY[tick_at:]
         self.assertIn("if (RouteReturnTick(r, f, dt, order))", body_of_tick)
         self.assertLess(body_of_tick.index("if (RouteReturnTick(r, f, dt, order))"), body_of_tick.index("if (r.regroup && !runBackWait && !f.anyInCombat)"))
