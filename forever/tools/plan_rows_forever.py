@@ -296,11 +296,19 @@ def fix_shadowfang_keep(steps, units, log):
     renumber_leg(steps, units, 4)
     log.append(f"  fix: leg 4: {len(drop4)} path points off the entrance gallery (Turtle's navmesh) dropped before the cells")
     w = next(s for s in steps if s['kind'] == 'wait_object' and s['entry'] == 18895)
-    insert_step(steps, units, w['leg'], w['seq'], dict(kind='gossip', entry=3850, x=-240.904, y=2122.550, z=81.263, param=1,
-                timeout_s=60, comment='talk to 3850 Sorcerer Ashcrombe, menu 301 line 1 (Alliance party): he walks to the Courtyard Door'))
-    w['comment'] = ("wait for object 18895 active or gone: the Courtyard Door, after Ashcrombe's gossip (he walks to it; "
-                    "the Horde party's prisoner is Deathstalker Adamant 3849)")
-    log.append("  fix: gossip 3850 Sorcerer Ashcrombe before the Courtyard Door wait (the exporter refuses gossip; Alliance party)")
+    # One row per team, each at its NPC and naming the same door: the party's own row talks, the other one is skipped
+    # before any order (StepForTeam), so a Horde run does not wait on the Alliance prisoner.
+    door_seq = w['seq']
+    insert_step(steps, units, w['leg'], door_seq, dict(kind='gossip', entry=3850, x=-240.904, y=2122.550, z=81.263, param=1,
+                flags=2, timeout_s=60, door=18895,
+                comment='talk to 3850 Sorcerer Ashcrombe, menu 301 line 1 (Alliance party): he walks to the Courtyard Door'))
+    insert_step(steps, units, w['leg'], door_seq + 1, dict(kind='gossip', entry=3849, x=-243.712, y=2113.720, z=81.263,
+                param=1, flags=4, timeout_s=60, door=18895,
+                comment='talk to 3849 Deathstalker Adamant, menu 301 line 1 (Horde party): he walks to the Courtyard Door'))
+    w['comment'] = ("wait for object 18895 active or gone: the Courtyard Door, after the team's gossip (Ashcrombe for the "
+                    "Alliance, Deathstalker Adamant 3849 for the Horde; he walks to it)")
+    log.append("  fix: gossip 3850 Sorcerer Ashcrombe (Alliance) and 3849 Deathstalker Adamant (Horde) before the Courtyard "
+               "Door wait, one row per team, both naming door 18895")
     # Legs 5 and 6 walk round the stables yard to the stairs (leg 5 pull group 3 -> 4, and leg 6 to Odo); leg 5 comes back
     # (7 -> 8). On the way out one point, -260.5 2283.2 80.3, is off this world's navmesh (live run 5, 2026-11-24: paused
     # at step 121 "not on walkable ground"); the way back passes the same spot at -234.1 2272.0 78.0. Each way out takes
@@ -644,14 +652,17 @@ def write(path, header, plan, P, steps, units):
                     ('ai_dungeon_step', steps), ('ai_dungeon_step_unit', units)):
         if not rows:
             continue
-        cols = P[t][0]
+        cols = list(P[t][0])
+        # A gossip row's door is a column the older exports do not carry; the writer adds it when a plan sets one.
+        if t == 'ai_dungeon_step' and any('door' in r for r in rows):
+            cols.append('door')
         for r in rows:
             for c in cols:
                 w = WIDTHS.get((t, c))
-                if w is not None and isinstance(r[c], str) and len(r[c]) > w:
+                if c in r and w is not None and isinstance(r[c], str) and len(r[c]) > w:
                     r[c] = r[c][:w]
         L.append(f"INSERT INTO `{t}` (" + ', '.join(f'`{c}`' for c in cols) + ') VALUES')
-        L.append(',\n'.join('(' + ', '.join(sql_val(r[c]) for c in cols) + ')' for r in rows) + ';')
+        L.append(',\n'.join('(' + ', '.join(sql_val(r[c]) if c in r else '0' for c in cols) + ')' for r in rows) + ';')
     if 'ai_dungeon_boss' in P:
         cols, rows = P['ai_dungeon_boss']
         for r in rows:
