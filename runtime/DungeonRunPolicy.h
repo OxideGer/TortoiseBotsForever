@@ -3269,6 +3269,10 @@ struct Run
     // The last tick's combat was with units the group cannot attack only (UnattackableOnlyFight): the note
     // about it is made on the first tick of each such stretch.
     bool unattackableFight = false;
+    // The combat is held only by units no member or pet is engaged with (UnengagedOnlyFight), past the pull's
+    // own no-fight retry: the latch keeps the quiet view for the rest of this combat, so a flag that never
+    // drops does not re-open the fight and wait the retry out again. Cleared when the combat drops or a unit engages.
+    bool unengagedFight = false;
     // UnattackableGraceTick: the engaged units (guids, sorted) of the current only-unattackable stretch, and
     // how long that same set has stood so without a break.
     std::vector<std::uint64_t> unattackableSet;
@@ -21591,6 +21595,64 @@ inline bool UnattackableGraceTick(Run& r, const Facts& f, std::uint32_t dt)
     return r.unattackableMs >= kUnattackableGraceMs;
 }
 
+// The party's combat is held only by units no member or pet is engaged with: no bot or pet has one as its victim
+// (UnitFact::partyHits), none has a party bot or pet as its victim (UnitFact::hitsParty), and none is one of the
+// run's own holds (a polymorph is still that pull's work, RunCcBreakTick). Such a unit can still keep a bot's
+// combat flag: the glue reads it from the bot's PvE combat reference (TbRunFacts.cpp, a unit that only holds the
+// bot on its threat list). A unit nobody fights is no fight once the pull's own no-fight retry has passed
+// (kPullNoFightMs): the party stands idle at full health while the flag holds it on the fight ceiling, and only a
+// `combatstop` ends it. Boss steps and events keep their fight (UnattackableLetGoStep: a phase or a scripted unit
+// may stand unfought for a while), as does a real player in it.
+inline bool UnengagedOnlyFight(const Run& r, const Facts& f)
+{
+    if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
+        return false;
+    for (const PlayerFact& p : f.players)
+        if (p.alive && p.inCombat)
+            return false;
+    for (const UnitFact& u : f.engagedUnits)
+        if (u.partyHits || u.hitsParty || u.polymorphed)
+            return false;
+    // Its health is the proof that nobody fought it: a unit the party hit, or one whose health the read did not
+    // fill, is no case for this rule.
+    for (const UnitFact& u : f.engagedUnits)
+        if (!u.maxHealth || u.health < u.maxHealth)
+            return false;
+    // The step's own fight proven over (its units dead or gone) is the own-fight step end's work: the fight block
+    // finishes the step on that tick, and this rule must not take it.
+    if (f.ownFightRead && r.ownFightSeen)
+    {
+        bool ownLeft = false;
+        for (const OwnUnitFact& u : f.ownFightUnits)
+            if (u.state != OwnUnitState::Dead && u.state != OwnUnitState::Gone)
+                ownLeft = true;
+        if (!ownLeft)
+            return false;
+    }
+    return UnattackableLetGoStep(r);
+}
+
+// One tick of the latch (Run::unengagedFight): once the fight has run past the pull's no-fight retry with every
+// engaged unit unfought, the rest of this combat stays quiet even while its flags stand, so a fight that is let go
+// does not open again (and wait the retry out again) every tick. A unit that engages, the combat dropping, or a
+// boss or event step ends it.
+inline bool UnengagedFightTick(Run& r, const Facts& f)
+{
+    if (!UnengagedOnlyFight(r, f))
+    {
+        r.unengagedFight = false;
+        return false;
+    }
+    if (r.unengagedFight)
+        return true;
+    // The fight's own clock only runs once the fight block opened it; an older fight's clock must not let a new
+    // pull go before its retry.
+    if (!r.fighting || r.fightMs < kPullNoFightMs)
+        return false;
+    r.unengagedFight = true;
+    return true;
+}
+
 // The distance the glue gives a bot (MemberFact::yd) or a unit (UnitFact::distLead) off the lead bot's map.
 constexpr float kOtherMapYd = 1000.0f;
 
@@ -21983,6 +22045,14 @@ inline bool FightOn(Run& r, const Facts& f, std::uint32_t dt)
     }
     // A combat only a respawn nest holds is no fight (NestOnlyCombat): a ceiling pause's own resume goes on.
     if (NestOnlyCombat(r, f))
+    {
+        r.unattackableSet.clear();
+        r.unattackableMs = 0;
+        return false;
+    }
+    // A combat held only by units no member is engaged with is no fight once the pull's no-fight retry passed
+    // (UnengagedFightTick): a ceiling pause's own resume goes on the same way.
+    if (UnengagedFightTick(r, f))
     {
         r.unattackableSet.clear();
         r.unattackableMs = 0;
@@ -22589,7 +22659,12 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // A combat only a respawn nest holds is no fight, at once: the step runs on the same quiet view (NestOnlyCombat),
     // so a bot left fighting the pit's trolls does not hold the regroup ("13 dead: fighting on") or a walk.
     bool const nestOnly = !unattackable && NestOnlyCombat(r, in);
-    if (unattackable || nestOnly)
+    // A combat held only by units no member is engaged with is no fight once the pull's own no-fight retry passed
+    // (UnengagedFightTick): the step runs on the same quiet view, and its latch keeps it quiet for the rest of the combat.
+    bool const wasUnengaged = r.unengagedFight;
+    bool const unengaged = !unattackable && !nestOnly && UnengagedFightTick(r, in);
+    bool const firstUnengaged = unengaged && !wasUnengaged;
+    if (unattackable || nestOnly || unengaged)
     {
         quiet = in;
         quiet.anyInCombat = false;
@@ -22599,7 +22674,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // The bots held by such units only: their combat is dropped after the same grace (CombatDropTick), and a
     // gather's ceiling waits for them meanwhile (HeldStragglerWait).
     std::string const dropNote = CombatDropTick(r, in, dt);
-    const Facts& f = (unattackable || nestOnly) ? quiet : in;
+    const Facts& f = (unattackable || nestOnly || unengaged) ? quiet : in;
     // The boss's patrol round, read once by the glue for the current boss step: latched here so a paused tick does
     // not ask the world again (ResetStep clears it for a resumed step).
     if (f.bossPatrolRead && !r.bossPatrolRead)
@@ -22671,6 +22746,9 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     ArmReachedTriggers(r); // the steps this tick reached
     if (firstUnattackable && r.state == State::Running)
         r.note += (r.note.empty() ? "" : "; ") + std::string("in combat with units the group cannot attack only (") +
+            EngagedUnitsNote(in) + "): not counted as a fight";
+    if (firstUnengaged && r.state == State::Running)
+        r.note += (r.note.empty() ? "" : "; ") + std::string("in combat with units no member is engaged with (") +
             EngagedUnitsNote(in) + "): not counted as a fight";
     if (!dropNote.empty())
         r.note += (r.note.empty() ? "" : "; ") + dropNote;

@@ -24069,6 +24069,133 @@ static void TestUnattackableOnlyFightIsNoFight()
     CHECK(InEvent(ev) && !UnattackableFightLetGo(ev, f) && FightOn(ev, f, kTickMs));
 }
 
+// A pull that drew no fight can leave the party flagged in combat by a unit nobody fights: it only holds a bot on
+// its threat list, so it is read as engaged, attackable, at full health, no member's victim and hitting nobody.
+// Past the pull's own no-fight retry that unit is no fight: no fight timer, no ceiling pause, and the step goes on.
+static constexpr std::uint64_t kUnfoughtGuid = 0xF130002C39000001ull;
+
+static UnitFact UnfoughtUnit()
+{
+    UnitFact u = Engaged(Unit(kUnfoughtGuid, 11321, 4));
+    u.health = 100;
+    u.maxHealth = 100;
+    return u;
+}
+
+static void TestUnengagedOnlyFightIsNoFight()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {11321}), Step(PlanStepKind::Move, 9)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {UnfoughtUnit()};
+    CHECK(UnengagedOnlyFight(Start(&plan), f));
+    // Before the pull's no-fight retry the fight stands; the retry's last tick keeps it, the next lets it go.
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kPullNoFightMs - kTickMs;
+    CHECK(!UnengagedFightTick(r, f));
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.fighting && r.step == 0 && r.fightMs == kPullNoFightMs);
+    Tick(r, f);
+    CHECK(r.state == State::Running && !r.fighting);
+    CHECK(r.note.find("a fight lasted more than") == std::string::npos);
+    CHECK(r.note.find("in combat with units no member is engaged with (" + EngagedUnitsNote(f) +
+        "): not counted as a fight") != std::string::npos);
+    CHECK(r.unengagedFight);
+    // The latch: the same flag on the next ticks neither opens a fight again nor waits the retry out a second time.
+    for (int i = 0; i < 20 && r.step == 0 && r.state == State::Running; ++i)
+    {
+        Tick(r, f);
+        CHECK(!r.fighting && r.unengagedFight);
+    }
+    CHECK(r.state == State::Running && r.step == 1);
+    // The latch goes with the combat: the flags drop and a later fight reads fresh.
+    Facts out = f;
+    out.anyInCombat = false;
+    Tick(r, out);
+    CHECK(!r.unengagedFight);
+    // A unit a member fights (its victim, a member's victim, or one the run holds) is a real fight: the ceiling pauses.
+    for (int side = 0; side < 3; ++side)
+    {
+        Facts fought = f;
+        fought.engagedUnits[0].health = 0; // the hp watch's first window would hold the ceiling a tick
+        fought.engagedUnits[0].maxHealth = 0;
+        if (side == 0)
+            fought.engagedUnits[0].partyHits = true;
+        else if (side == 1)
+            fought.engagedUnits[0].hitsParty = true;
+        else
+            fought.engagedUnits[0].polymorphed = true;
+        CHECK(!UnengagedOnlyFight(Start(&plan), fought));
+        Run q = Start(&plan);
+        q.fighting = true;
+        q.fightMs = kFightCapMs + 5000;
+        CHECK(!UnengagedFightTick(q, fought) && FightOn(q, fought, kTickMs));
+        Tick(q, fought);
+        CHECK(q.state == State::Paused && q.ceilingPaused);
+        if (side < 2)
+            CHECK(q.note == "a fight lasted more than 180 s (kept on by " + EngagedUnitsNote(fought, true) + ")");
+    }
+    // A real player in a fight keeps it; so does an unread list or no engaged unit at all (the stale flag's rules).
+    Facts withPlayer = f;
+    PlayerFact p;
+    p.alive = true;
+    p.inCombat = true;
+    withPlayer.players = {p};
+    CHECK(!UnengagedOnlyFight(Start(&plan), withPlayer));
+    Facts unread = f;
+    unread.engagedRead = false;
+    CHECK(!UnengagedOnlyFight(Start(&plan), unread));
+    Facts empty = f;
+    empty.engagedUnits.clear();
+    empty.staleCombat = true;
+    CHECK(!UnengagedOnlyFight(Start(&plan), empty));
+    Facts calm = f;
+    calm.anyInCombat = false;
+    Run quietRun = Start(&plan);
+    CHECK(!UnengagedOnlyFight(quietRun, calm) && !FightOn(quietRun, calm, kTickMs));
+    // A ceiling pause's own resume sees the same quiet fight (FightOn ticks the latch).
+    Run fo = Start(&plan);
+    fo.fighting = true;
+    fo.fightMs = kPullNoFightMs;
+    CHECK(!FightOn(fo, f, kTickMs) && fo.unengagedFight);
+    // A unit that engages ends the latch and the fight is handled as before.
+    Run l = Start(&plan);
+    l.fighting = true;
+    l.fightMs = kFightCapMs + 5000;
+    Tick(l, f);
+    CHECK(!l.fighting && l.unengagedFight);
+    Facts engagedNow = f;
+    engagedNow.engagedUnits[0].partyHits = true;
+    Tick(l, engagedNow);
+    CHECK(!l.unengagedFight && l.fighting);
+    // A boss step and an event keep the fight (a phase or a scripted unit may stand unfought for a while).
+    DungeonPlan bossPlan;
+    PlanStep boss = Step(PlanStepKind::Boss);
+    boss.entry = 11321;
+    boss.entries = {11321};
+    bossPlan.steps = {boss};
+    Facts bossFacts = f;
+    bossFacts.engagedUnits[0].health = 0; // the hp watch's first window would hold the ceiling a tick
+    bossFacts.engagedUnits[0].maxHealth = 0;
+    Run b = Start(&bossPlan);
+    b.fighting = true;
+    b.fightMs = kBossFightCapMs + 5000;
+    CHECK(!UnengagedOnlyFight(b, bossFacts) && !UnengagedFightTick(b, bossFacts) && FightOn(b, bossFacts, kTickMs));
+    Tick(b, bossFacts);
+    CHECK(b.state == State::Paused && b.note == "a fight lasted more than 420 s (kept on by " +
+        EngagedUnitsNote(bossFacts, true) + ")");
+    DungeonPlan holdPlan;
+    PlanStep hold = Step(PlanStepKind::Hold);
+    hold.radius = 30;
+    holdPlan.steps = {hold};
+    Run ev = Start(&holdPlan);
+    CHECK(InEvent(ev) && !UnengagedOnlyFight(ev, f) && FightOn(ev, f, kTickMs));
+}
+
 // A unit the group cannot attack is never pulled, picked up, engaged, focused or crowd-controlled by the run,
 // and no wait holds the party for it (the guard's wait on a healer's attacker included).
 static void TestUnattackableUnitIsNeverPulledOrPickedUp()
@@ -40392,6 +40519,7 @@ int main()
     TestRouteReturnIsNoRepeatedDeath();
     TestPlayerHoldPauseResumesByItself();
     TestUnattackableOnlyFightIsNoFight();
+    TestUnengagedOnlyFightIsNoFight();
     TestUnattackableUnitIsNeverPulledOrPickedUp();
     TestBotHeldByUnattackableDropsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();

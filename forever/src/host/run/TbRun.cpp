@@ -485,6 +485,25 @@ bool PartyInCombat(RunRec const& rec)
     return false;
 }
 
+// A member or its pet in a fight: it has a victim, or something is attacking it. A combat flag with neither is a
+// unit holding the bot on a threat list (the party fights nothing), and it must not refuse a skip: such a flag can
+// stand for minutes after the pull that drew it failed.
+bool PartyFighting(RunRec const& rec)
+{
+    auto fighting = [](Player* bot)
+    {
+        if (bot->GetVictim() || !bot->getAttackers().empty())
+            return true;
+        Pet* pet = bot->GetPet();
+        return pet && pet->IsAlive() && pet->IsInWorld() && (pet->GetVictim() || !pet->getAttackers().empty());
+    };
+    for (ObjectGuid guid : PartyGuids(rec))
+        if (Player* bot = InWorld(guid))
+            if (bot->IsAlive() && fighting(bot))
+                return true;
+    return false;
+}
+
 // Issue #139: the live run of a party. A bot-led run is keyed by the party leader (the tank bot); a player-led run by its tank bot too, but the party
 // leader is the player, so it is found by the run's commander.
 RunRec* RunOfGroupLeader(ObjectGuid groupLeader)
@@ -2355,7 +2374,7 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
         return out;
     }
     // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
-    if (PartyInCombat(rec))
+    if (PartyFighting(rec))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";
