@@ -103,7 +103,7 @@ class TestGuildOrderNeedList(unittest.TestCase):
         self.assertIn("tb_guildorder_need", read(CATALOG))
         # The enchant leg shares the same list and the same whisper gate.
         enchant = read(ENCHANT_CPP)
-        self.assertIn("record.needWhispered = !NeedListNeedsWhisper(", enchant)
+        self.assertIn("record.needWhispered = !TortoiseBots::GuildOrders::NeedListNeedsWhisper(", enchant)
         self.assertIn("FlushNeedWhisper(botGuidLow);", enchant)
 
     def test_farm_order_never_needs_its_own_item(self):
@@ -133,12 +133,19 @@ class TestGuildOrderNeedList(unittest.TestCase):
         # A kit without travel (a companion) is lent "travel once" and its
         # follow row is lifted for the trip, or the leash row outranks the walk.
         step = farm.split("bool StepTravel(Player* bot, uint32_t botGuidLow")[1]
-        self.assertIn('ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT)', step)
-        self.assertIn('ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT)', step)
+        self.assertIn("LendTripMovementLocked(bot, ai)", step)
+        lend = farm.split("bool LendTripMovementLocked(Player* bot, PlayerbotAI* ai)")[1].split("\n}")[0]
+        self.assertIn('ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT)', lend)
+        self.assertIn('ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT)', lend)
         self.assertIn("bool lentTravelOnce = false;", farm)
+        # The delivery walk lends the same movement, so a companion holding the
+        # items hands them in instead of refusing.
+        deliver = read(ROOT / "forever/src/host/TbHostGuildOrderDeliver.cpp")
+        self.assertIn("tbhost::guild_order_farm::CanDriveFarmTrip(ai)", deliver)
+        self.assertIn("tbhost::guild_order_farm::LendTripMovement(bot, ai)", deliver)
         # The lifted follow row outlives the trip (a delivery still owns the
         # walk) and comes back once the row is over.
-        self.assertIn("LiftedFollow().insert(botGuidLow);", farm)
+        self.assertIn("LiftedFollow().insert(bot->GetGUID().GetCounter());", farm)
         self.assertIn("void RestoreLiftedFollow(Player* bot)", farm)
         self.assertIn('ChangeStrategy("+follow", BotState::BOT_STATE_NON_COMBAT)', farm)
         self.assertIn('ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT)', farm)

@@ -1052,8 +1052,6 @@ int32_t ZoneLevel(uint32_t zoneId)
 // "travel once" and lifts its follow row while the trip runs; a stay, a guard
 // or a wander leash under a real master is the player's own movement order
 // and the leg does not fight it (the order refuses instead of stalling).
-namespace
-{
 bool CanDriveFarmTrip(PlayerbotAI* ai)
 {
     if (!ai)
@@ -1065,7 +1063,34 @@ bool CanDriveFarmTrip(PlayerbotAI* ai)
         return false;
     return !ai->HasStrategy("wander", BotState::BOT_STATE_NON_COMBAT) || !ai->HasRealPlayerMaster();
 }
+
+namespace
+{
+// Caller holds TripMutex.
+bool LendTripMovementLocked(Player* bot, PlayerbotAI* ai)
+{
+    if (!bot || !ai || ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+        return false;
+    bool lent = false;
+    if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+    {
+        ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
+        lent = true;
+    }
+    if (ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT))
+    {
+        ai->ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT);
+        LiftedFollow().insert(bot->GetGUID().GetCounter());
+    }
+    return lent;
+}
 } // namespace
+
+bool LendTripMovement(Player* bot, PlayerbotAI* ai)
+{
+    std::lock_guard<std::mutex> lock(TripMutex());
+    return LendTripMovementLocked(bot, ai);
+}
 uint32_t BotFarmZoneId(Player* bot)
 {
     if (!bot || !bot->IsInWorld())
@@ -1472,19 +1497,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     // the bot back before it ever reached the zone. `.bot go` does the same
     // for a one-off trip; follow comes back once the order is over, as a
     // delivery walk still owns the bot (RestoreLiftedFollow).
-    if (!ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
-    {
-        if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
-        {
-            ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
-            trip.lentTravelOnce = true;
-        }
-        if (ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT))
-        {
-            ai->ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT);
-            LiftedFollow().insert(botGuidLow);
-        }
-    }
+    if (LendTripMovementLocked(bot, ai))
+        trip.lentTravelOnce = true;
 
     ai::TravelTarget* target = TravelTargetFor(bot);
     if (!target || target->GetDestination() != trip.destination.get() || !target->IsActive())

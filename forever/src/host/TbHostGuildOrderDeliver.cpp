@@ -1,5 +1,6 @@
 #include "host/TbHostGuildOrderDeliver.h"
 #include "host/TbHostGuildOrderAccess.h"
+#include "host/TbHostGuildOrderFarm.h"
 
 #include "host/travel/TbTravelCore.h"
 
@@ -89,6 +90,7 @@ struct Trip
 {
     uint32_t itemId = 0;
     bool built = false;
+    bool lentTravelOnce = false;
     std::vector<Candidate> candidates;
     size_t index = 0;
     std::unique_ptr<DeliveryDestination> destination;
@@ -252,8 +254,10 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         outReason = "not-in-world";
         return false;
     }
+    // A companion is lent the walk like the farm trip; a stay or guard is
+    // the player's own order and the delivery does not fight it.
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
-    if (!ai || !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+    if (!tbhost::guild_order_farm::CanDriveFarmTrip(ai))
     {
         outReason = "cannot: travel";
         return false;
@@ -275,6 +279,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         tripPtr = std::make_unique<Trip>();
     Trip& trip = *tripPtr;
     trip.itemId = itemId;
+    if (tbhost::guild_order_farm::LendTripMovement(bot, ai))
+        trip.lentTravelOnce = true;
 
     if (!trip.built)
     {
@@ -354,7 +360,13 @@ void ClearTrip(Player* bot)
     if (it == Trips().end())
         return;
     if (it->second)
+    {
         DropTarget(bot, *it->second);
+        if (it->second->lentTravelOnce)
+            if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+                ai && !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+                ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
+    }
     Trips().erase(it);
 }
 

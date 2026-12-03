@@ -17,6 +17,7 @@
 #include <string>
 
 class Player;
+class PlayerbotAI;
 
 namespace tbhost
 {
@@ -33,6 +34,15 @@ bool HasFarmPlan(Player* bot, uint32_t itemId);
 // false with a reason when there is nowhere to walk (or no plan at all).
 // `true` means the trip is being walked or is already where it should be.
 bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& outReason);
+
+// Whether an order trip may move this bot: a free bot travels, a companion
+// is lent the trip, a stay/guard (or a wander leash under a player) refuses.
+bool CanDriveFarmTrip(PlayerbotAI* ai);
+
+// Lend a companion the order trip: "travel once" plus a lifted follow row
+// (given back by RestoreLiftedFollow when the order is over). True when
+// "travel once" was added here, so the caller takes it back with its trip.
+bool LendTripMovement(Player* bot, PlayerbotAI* ai);
 
 // The leg ended (order stopped, delivered, cancelled, or another supply leg
 // owns the bot): drop the travel target and the per-bot trip state.
