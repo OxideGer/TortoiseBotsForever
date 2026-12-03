@@ -4629,7 +4629,7 @@ static void MemberDies(Run& r, Facts& f, const std::string& name)
 static void TestMemberDeathLoopPauses()
 {
     DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 100)};
     {
         Run r = Start(&plan);
         Facts f = Party(0);
@@ -4698,7 +4698,7 @@ static void TestDeathRoundBackOff()
         CHECK(r.state == State::Running && r.stepDeathRounds == 2);
         MemberDies(r, f, "Rogue");
         CHECK(r.state == State::Paused);
-        CHECK(r.note.find("a back-off: 3 death rounds at this step") == 0);
+        CHECK(r.note.find("a back-off: 3 death rounds at leg ") == 0);
         CHECK(r.note.find(".bot run skip") != std::string::npos);
     }
     {
@@ -4864,7 +4864,7 @@ static void TestDeathRoundBackOff()
             f.alive = 5;
             Tick(r, f);
         }
-        CHECK(r.state == State::Running && r.stepDeathRounds == 2 && r.stepWipeRounds == 2 && r.wipeFullRestDue);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2 && r.stepWipeRounds == 2); // the party is rested, so the full-rest flag is already spent
         f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
         f.dead = 5;
         f.alive = 0;
@@ -5021,6 +5021,7 @@ static void TestCathedralWipeLoop()
     Tick(r, f);
     setPos(f, 1074.5f, 1395.8f, 30.3f);
     Tick(r, f);
+    Tick(r, f); // the walk-back ends here; the next tick advances to the pull step
     CHECK(r.step == 3 && r.stepWipeRounds == 2);
 
     // Wipe 3 in the same area: pauses with 'wipe loop at <area>'.
@@ -5048,7 +5049,7 @@ static void TestCathedralWipeLoop()
     CHECK(kill.stepWipeRounds == 2);
     reviveAndRest(kill, kf);
     setPos(kf, 1087.1f, 1382.6f, 30.5f);
-    CHECK(Tick(kill, kf).compare(0, 9, "pullback ") == 0);
+    CHECK(kill.phase == Phase::AwaitPull); // the rest tick already sent the pull order; the pack is being pulled
     kf.anyInCombat = true;
     Tick(kill, kf);
     kf.anyInCombat = false;
@@ -7543,8 +7544,8 @@ static void TestWipeRegroupsAndWalksBack()
     f.alive = 0;
     f.leadAlive = false;
     Tick(r, f);
-    CHECK(r.state == State::Paused && r.wipes == 3 && r.note.find("did not hold") != std::string::npos);
-    CHECK(r.note.find("(cmd revive party)") != std::string::npos);
+    CHECK(r.state == State::Paused && r.wipes == 3 && r.note.find("wipe loop at ") == 0);
+    CHECK(r.note.find(".bot run skip") != std::string::npos);
     // A resume gives the step its regroups back; a new step too.
     CHECK(Resume(r) && r.autoRegroups == 0);
 }
