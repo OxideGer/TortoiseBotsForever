@@ -13,6 +13,8 @@
 
 using ai::CombatStuckBlacklistExpiry;
 using ai::COMBAT_STUCK_BLACKLIST_MS;
+using ai::COMBAT_STUCK_NO_DAMAGE_MS;
+using ai::CombatStuckNoDamageElapsed;
 using ai::CombatStuckGiveUpReason;
 using ai::ShouldBlacklistCombatStuckEntry;
 using ai::ShouldGiveUpCombatStuckTarget;
@@ -51,6 +53,17 @@ int main()
     // The default keeps the old behaviour for callers that do not measure it.
     CHECK(!ShouldGiveUpCombatStuckTarget(true, true, false, true));
     std::cout << "  [PASS] an unhurt attacker is a standoff, not a fight\n";
+
+    // The no-damage window: five minutes with the target at full health in a fight the bot is in. It is the guard that
+    // the wedged-reach trace could not reach (a prerequisite always outranks its own cast), so the trigger polls it.
+    CHECK(COMBAT_STUCK_NO_DAMAGE_MS == 5u * 60u * 1000u);
+    CHECK(CombatStuckNoDamageElapsed(true, false, true, true, COMBAT_STUCK_NO_DAMAGE_MS));
+    CHECK(!CombatStuckNoDamageElapsed(true, false, true, true, COMBAT_STUCK_NO_DAMAGE_MS - 1));
+    CHECK(!CombatStuckNoDamageElapsed(true, false, true, false, 10u * 60u * 1000u));  // it took damage: a real fight
+    CHECK(!CombatStuckNoDamageElapsed(true, false, false, true, 10u * 60u * 1000u));  // out of combat: nothing to give up
+    CHECK(!CombatStuckNoDamageElapsed(false, false, true, true, 10u * 60u * 1000u));  // corpse: loot it
+    CHECK(!CombatStuckNoDamageElapsed(true, true, true, true, 10u * 60u * 1000u));     // never the bot itself
+    std::cout << "  [PASS] no damage for five minutes ends the standoff\n";
 
     // Only creature kinds are blacklisted: the entry list is keyed by
     // creature entry and drops grind destinations.

@@ -135,7 +135,7 @@ class CorpseRunTeleports(unittest.TestCase):
         self.assertEqual(REVIVE.count("ResurrectPlayer("), 1)
         self.assertNotIn("SpiritHealerCoreHandlerCompat", REVIVE)
 
-    def test_the_rescue_waits_for_the_policy_and_fires_once_per_death(self):
+    def test_the_rescue_waits_for_the_policy_and_fires_once_per_deadline(self):
         rescue = func(MGR_CPP, "void BotMgr::GhostRescue(")
         self.assertLess(rescue.index("bot.ghostRescue.Observe("), rescue.index("bot.ghostRescue.Due()"))
         # Both clocks gate the rescue: the stall rule for a ghost that stops making headway, and the hard deadline for
@@ -149,6 +149,17 @@ class CorpseRunTeleports(unittest.TestCase):
         self.assertIn("++bot.teleports;", rescue)
         self.assertIn('"[W1] rescue bot={} reason={} secs={} yd={:.1f}"', rescue)
         self.assertIn("bot.rescuedThisDeath = false;", func(MGR_CPP, "void BotMgr::TrackLife("))
+
+    def test_a_rescue_that_did_not_end_the_death_is_retried(self):
+        # One attempt per deadline, not per death: the raised bot can die again before the host sees it alive (or where
+        # it landed), and the corpse's ghost time is the core's own once-per-death id.
+        rescue = func(MGR_CPP, "void BotMgr::GhostRescue(")
+        self.assertIn("GhostRescueRepeatDue(time(nullptr), bot.lastRescueAt)", rescue)
+        self.assertIn("bot.lastRescueAt = time(nullptr);", rescue)
+        self.assertLess(rescue.index("diedAt != bot.rescueDeathTime"), rescue.index("bot.ghostRescue.Observe("))
+        self.assertIn("bot.ghostReviveSent = false;", rescue)
+        self.assertIn("bot.rescueDeathTime = diedAt;", rescue)
+        self.assertIn("GhostRescueRepeatDue", POLICY)
 
     def test_the_policy_is_five_minutes_and_five_yards(self):
         self.assertIn("5 * 60 * 1000", POLICY)

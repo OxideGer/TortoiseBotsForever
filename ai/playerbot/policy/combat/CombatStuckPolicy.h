@@ -21,6 +21,23 @@ namespace ai
     // this long, then becomes eligible again.
     constexpr std::uint32_t COMBAT_STUCK_BLACKLIST_MS = 5 * 60 * 1000;
 
+    // A hostile target still at full health after this long in combat with the
+    // bot has taken no damage from it: every swing, spell and pet hit would
+    // have marked it. The combat-stuck give-up loses the tick to whatever
+    // wedged action owns it (a reach prerequisite is always pushed one
+    // hundredth above its own cast), so the stand-off has to be decided where
+    // the engine polls regardless of priority (2026-12-03: a priest stood in
+    // melee with three attackers for 39 minutes, full mana, every tick on
+    // "reach spell", the targets at 100 %, and no give-up row).
+    constexpr std::uint32_t COMBAT_STUCK_NO_DAMAGE_MS = 5 * 60 * 1000;
+
+    inline bool CombatStuckNoDamageElapsed(bool targetAlive, bool targetIsSelf, bool botInCombat,
+        bool targetUnhurt, std::uint32_t msUnhurt)
+    {
+        return targetAlive && !targetIsSelf && botInCombat && targetUnhurt &&
+            msUnhurt >= COMBAT_STUCK_NO_DAMAGE_MS;
+    }
+
     inline std::uint32_t CombatStuckBlacklistExpiry(std::uint32_t nowMs)
     {
         return nowMs + COMBAT_STUCK_BLACKLIST_MS;

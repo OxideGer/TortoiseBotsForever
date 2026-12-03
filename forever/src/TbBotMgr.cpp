@@ -677,6 +677,8 @@ void BotMgr::BindMaster(Bot& bot, ObjectGuid master)
         bot.ghostYd = -1.0f;
         bot.rescuedThisDeath = false;
         bot.ghostReviveSent = false;
+        bot.rescueDeathTime = 0;
+        bot.lastRescueAt = 0;
         if (bot.brain)
             engine::BindMaster(bot.brain.get(), ObjectAccessor::FindPlayer(master));
         Player* me = bot.session->GetPlayer();
@@ -1993,6 +1995,8 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
             ++bot.deaths;
             bot.rescuedThisDeath = false;
             bot.ghostReviveSent = false;
+            bot.rescueDeathTime = 0;
+            bot.lastRescueAt = 0;
             bot.reviveHow = -1;
             bot.ghostRescue.Reset();
             bot.ghostYd = -1.0f;
@@ -2086,6 +2090,29 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
         deadSecs = 0;
     bool const overdue = TortoiseBots::GhostReviveDeadlinePassed(std::uint64_t(deadSecs));
 
+    // A death the host did not see start is still a new death: the bot raised at five minutes can die again before the next
+    // turn (or on the spot it was raised at), so the per-death latches would otherwise still belong to the previous death and
+    // the one rescue would cover every later one too. The corpse's ghost time is the core's own once-per-death id.
+    if (diedAt && diedAt != bot.rescueDeathTime)
+    {
+        if (bot.rescueDeathTime && bot.free)
+        {
+            // The death between two turns: count it and restart the death clock, so `.tb state`, the revive line and its
+            // `secs` name this death and not the one before it.
+            ++bot.deaths;
+            TC_LOG_INFO("tortoisebots", "[W1] death bot={} level={}", me->GetName(), me->GetLevel());
+        }
+        // The death clock follows the same id: with the corpse gone (the bones spawn leaves none before a relogin) the
+        // fallback below reads bot.diedAt, and it must not look like yet another death.
+        bot.diedAt = diedAt;
+        bot.rescueDeathTime = diedAt;
+        bot.rescuedThisDeath = false;
+        bot.ghostReviveSent = false;
+        bot.lastRescueAt = 0;
+        bot.ghostRescue.Reset();
+        bot.ghostYd = corpseYd;
+    }
+
     // The spirit healer stands at the graveyard the core would send this ghost to: the corpse's (the only reference a dead bot
     // always has), or the bot's own when the corpse is gone or on another map. Plain coordinates only: no legacy type enters the
     // host file, so the option-OFF build stays clean.
@@ -2106,7 +2133,10 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
             healerYd = corpseYd;
         bot.ghostRescue.Observe(corpseYd, healerYd, ThinkIntervalMs);
     }
-    if ((!bot.ghostRescue.Due() && !overdue) || bot.rescuedThisDeath)
+    // One attempt per deadline, not one per death: an attempt that did not end the death (the bot was raised where it died,
+    // the graveyard teleport was refused) would otherwise be the last one, and the bot stayed down for the session.
+    if ((!bot.ghostRescue.Due() && !overdue) ||
+        (bot.rescuedThisDeath && !TortoiseBots::GhostRescueRepeatDue(time(nullptr), bot.lastRescueAt)))
         return;
 
     // First the graveyard, exactly where the core's release puts a ghost: the revive below lands the bot there, not on the
@@ -2131,6 +2161,7 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
             return;
     }
     bot.rescuedThisDeath = true;
+    bot.lastRescueAt = time(nullptr);
     ++bot.rescues;
     ++bot.teleports;
     TC_LOG_INFO("tortoisebots", "[W1] rescue bot={} reason={} secs={} yd={:.1f}", me->GetName(),
@@ -3062,6 +3093,8 @@ std::string BotMgr::SetFree(ObjectGuid characterGuid, bool on)
     bot.ghostYd = -1.0f;
     bot.rescuedThisDeath = false;
     bot.ghostReviveSent = false;
+    bot.rescueDeathTime = 0;
+    bot.lastRescueAt = 0;
     if (bot.brain)
     {
         if (bot.master.IsEmpty())

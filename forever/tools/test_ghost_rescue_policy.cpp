@@ -27,6 +27,16 @@ int main()
     CHECK(TortoiseBots::GhostReviveDeadlinePassed(300));
     CHECK(TortoiseBots::GhostReviveDeadlinePassed(22 * 60 * 60));
 
+    // Another attempt after one that did not end the death: one per deadline. The one-shot per death left bots raised at
+    // five minutes lying again for fifteen to twenty (2026-12-03).
+    CHECK(TortoiseBots::GhostRescueRepeatDue(1000, 0));       // no attempt yet: the deadline alone gates the first
+    CHECK(!TortoiseBots::GhostRescueRepeatDue(1000, 1000));   // same second: not due again
+    CHECK(!TortoiseBots::GhostRescueRepeatDue(1000, 1100));   // clock moved back: wait for the full deadline
+    CHECK(!TortoiseBots::GhostRescueRepeatDue(1299, 1000));
+    CHECK(TortoiseBots::GhostRescueRepeatDue(1300, 1000));
+    CHECK(!TortoiseBots::GhostRescueRepeatDue(1599, 1300));
+    CHECK(TortoiseBots::GhostRescueRepeatDue(1600, 1300));
+
     {
         GhostRescueProgress p;
         // The first look only arms the tracker: a ghost just released is not stuck.
