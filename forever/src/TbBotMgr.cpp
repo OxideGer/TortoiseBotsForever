@@ -676,6 +676,7 @@ void BotMgr::BindMaster(Bot& bot, ObjectGuid master)
         bot.ghostRescue.Reset();
         bot.ghostYd = -1.0f;
         bot.rescuedThisDeath = false;
+        bot.ghostReviveSent = false;
         if (bot.brain)
             engine::BindMaster(bot.brain.get(), ObjectAccessor::FindPlayer(master));
         Player* me = bot.session->GetPlayer();
@@ -1991,6 +1992,7 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
             bot.wasDead = true;
             ++bot.deaths;
             bot.rescuedThisDeath = false;
+            bot.ghostReviveSent = false;
             bot.reviveHow = -1;
             bot.ghostRescue.Reset();
             bot.ghostYd = -1.0f;
@@ -2057,9 +2059,11 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
     }
 }
 
-// W1 (spec D2): the ONE teleport of a free bot besides the core's release. A ghost that makes no headway toward its corpse or
-// toward the spirit healer for five minutes is rescued by the core's own repop (Player::RepopAtGraveyard), once per death, with
-// the reason in the log. Every read is in-memory (corpse position, the graveyard store); no pointer is kept between ticks.
+// W1 (spec D2): the ONE teleport of a free bot besides the core's release, and the bound on its death. A ghost that makes no
+// headway toward its corpse or toward the spirit healer for five minutes, or that is still dead after GHOST_REVIVE_DEADLINE_MS
+// however it walks, goes back to the graveyard and is revived there through the spirit healer's own path. The deadline matters:
+// a crawl (a yard per few seconds) resets the stall clock forever, and many classic graveyards have no spirit healer NPC, so
+// nothing else would ever raise the bot. Every read is in-memory (corpse position, the graveyard store); no pointer is kept.
 void BotMgr::GhostRescue(Bot& bot, Player* me)
 {
     if (!me->HasPlayerFlag(PLAYER_FLAGS_GHOST) || me->IsBeingTeleported() || !me->FindMap())
@@ -2074,6 +2078,14 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
     float corpseYd = corpseHere ? me->GetDistance(corpse) : -1.0f;
     bot.ghostYd = corpseYd;
 
+    // The hard bound is measured from the death itself: the corpse's ghost time when the game still holds the corpse (it
+    // survives a relogin and a restart), else the session that first saw the bot dead.
+    time_t const diedAt = corpse ? corpse->GetGhostTime() : bot.diedAt;
+    long deadSecs = diedAt ? long(time(nullptr) - diedAt) : 0;
+    if (deadSecs < 0)
+        deadSecs = 0;
+    bool const overdue = TortoiseBots::GhostReviveDeadlinePassed(std::uint64_t(deadSecs));
+
     // The spirit healer stands at the graveyard the core would send this ghost to: the corpse's (the only reference a dead bot
     // always has), or the bot's own when the corpse is gone or on another map. Plain coordinates only: no legacy type enters the
     // host file, so the option-OFF build stays clean.
@@ -2086,23 +2098,44 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
     if (grave && SafeLocMapIdCompat(grave) == me->GetMapId())
         healerYd = me->GetDistance(SafeLocXCompat(grave), SafeLocYCompat(grave), SafeLocZCompat(grave));
 
-    if (corpseYd < 0.0f && healerYd < 0.0f)
+    if (corpseYd >= 0.0f || healerYd >= 0.0f)
+    {
+        if (corpseYd < 0.0f)
+            corpseYd = healerYd;
+        if (healerYd < 0.0f)
+            healerYd = corpseYd;
+        bot.ghostRescue.Observe(corpseYd, healerYd, ThinkIntervalMs);
+    }
+    if ((!bot.ghostRescue.Due() && !overdue) || bot.rescuedThisDeath)
         return;
-    if (corpseYd < 0.0f)
-        corpseYd = healerYd;
-    if (healerYd < 0.0f)
-        healerYd = corpseYd;
 
-    bot.ghostRescue.Observe(corpseYd, healerYd, ThinkIntervalMs);
-    if (!bot.ghostRescue.Due() || bot.rescuedThisDeath)
-        return;
-    if (!RepopAtGraveyardCompat(me))
-        return;
+    // First the graveyard, exactly where the core's release puts a ghost: the revive below lands the bot there, not on the
+    // death spot. The teleport is acknowledged by the bot session on its next tick; the revive waits for that.
+    if (!bot.ghostReviveSent)
+    {
+        if (!RepopAtGraveyardCompat(me))
+            return;
+        bot.ghostReviveSent = true;
+        if (!me->IsAlive())
+            return;
+    }
+    if (!me->IsAlive())
+    {
+        if (me->IsBeingTeleported())
+            return;
+        // No healer NPC needed: the core's spirit healer does ResurrectPlayer + bones, and a masterless pool bot pays no
+        // resurrection sickness (the engine's own healer action gives it none).
+        me->ResurrectPlayer(0.5f, false);
+        me->SpawnCorpseBones();
+        if (!me->IsAlive())
+            return;
+    }
     bot.rescuedThisDeath = true;
     ++bot.rescues;
     ++bot.teleports;
-    TC_LOG_INFO("tortoisebots", "[W1] rescue bot={} reason=ghost-stuck secs={} yd={:.1f}", me->GetName(),
-        TortoiseBots::GHOST_RESCUE_STALL_MS / 1000, corpseYd);
+    TC_LOG_INFO("tortoisebots", "[W1] rescue bot={} reason={} secs={} yd={:.1f}", me->GetName(),
+        overdue ? "dead-too-long" : "ghost-stuck",
+        overdue ? deadSecs : long(TortoiseBots::GHOST_RESCUE_STALL_MS / 1000), corpseYd);
 }
 
 void BotMgr::ConfirmCreations()
@@ -3028,6 +3061,7 @@ std::string BotMgr::SetFree(ObjectGuid characterGuid, bool on)
     bot.ghostRescue.Reset();
     bot.ghostYd = -1.0f;
     bot.rescuedThisDeath = false;
+    bot.ghostReviveSent = false;
     if (bot.brain)
     {
         if (bot.master.IsEmpty())
