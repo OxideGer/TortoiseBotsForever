@@ -2,9 +2,18 @@
 
 All notable changes to TortoiseBotsForever are documented here.
 
+## Unreleased
+
+- Run leader: a walking-back member that meets a fight of its own gets the tank sent at the enemy instead of pausing the run; a pause waits until the fight ceiling has passed with the enemy losing no health, and names the enemy and whether the member is losing ([#784](https://github.com/TortoiseBots/TortoiseBotsForever/issues/784))
+- Run leader: a boss still away after one full patrol round, or not found anywhere after it (no spawn row, a script summons him), is skipped, not paused, and is named as waived in the end note and the status line; a row can opt out with flag 262144, and a boss whose death opens a door the route needs carries it (the loader sets it when the door stands in his own leg, and keeps a required-boss list for a gate outside it). Boss waits use the boss's own patrol round when it can be read, its waypoint delays and a script's pause at a waypoint included ([#781](https://github.com/TortoiseBots/TortoiseBotsForever/issues/781))
+- Run leader: automatic crowd control before a pull, from the party's own spells (Polymorph, Shackle Undead, Banish, Hibernate, Seduction, Repentance, and with the risky key Fear and Scare Beast) [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
+- Run leader: the fear families read their room to run on ForeverCore, so `AiPlayerbot.DungeonRunAutoCcRisky` can pick Fear and Scare Beast instead of never ordering them [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
+
 ## v0.2.0-beta (2026-12-02)
 
 - Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)
+- Run leader: a door row per team, and a gossip/`open` step that checks its door (already open ends it; an opener gone with the door shut names the door) [#780](https://github.com/TortoiseBots/TortoiseBotsForever/issues/780)
+- Dungeon runs can give up a walk they cannot move on: with `AiPlayerbot.DungeonRunStallGuards = 1` a walk the lead bot has not moved on pauses with `stall:no-motion` only after the run's own direct move, dry stand-in search, three tries and rescues have failed, and a partial route driven nine times without getting closer pauses with `stall:partial`; `.tb run resume` sends the walk again, so it is not marked done. The run's tank also says, once every 30 seconds it stands out of combat in the instance, what it is waiting for. Off by default; the stall rules are ported from Karrz's bots with credit.
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
 - Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)
 - Test kit: .tb removeitem by instance, and unequip/equip no longer wakes the item-push poll [#739](https://github.com/TortoiseBots/TortoiseBotsForever/pull/739)
@@ -23,6 +32,7 @@ All notable changes to TortoiseBotsForever are documented here.
 - ci(windows): fix OpenSSL 3.x download in build workflow [#763](https://github.com/TortoiseBots/TortoiseBotsForever/pull/763)
 - ci(windows): use preinstalled OpenSSL 3.x on windows-latest [#764](https://github.com/TortoiseBots/TortoiseBotsForever/pull/764)
 - Hire: a new hire appears beside its hirer [#766](https://github.com/TortoiseBots/TortoiseBotsForever/pull/766)
+- Run leader: party interrupt order for the must-interrupt trash casts a plan lists; the first member of the fight's rank order that can cast its kick right now takes each listed cast, and a claim that runs out without a kick passes the cast on (off by default) (#783)
 
 ---
 
@@ -301,6 +311,8 @@ All notable changes to TortoiseBotsForever are documented here.
 ## Unreleased
 
 - A guild charter you offer one of your own alt-bots is no longer lost when another player offers that bot a different charter first: the bot keeps each offer on its own, so it still signs yours and refuses the other instead of dropping both.
+- A bot-led dungeon run no longer stalls on a harmless critter: a rat or another one-hp ambient creature that happens to be in combat with the party is never counted as a fight, so a finished pull ends the fight instead of being paused at the fight time limit.
+- A pool bot no longer lets a trainer it walks past start a primary profession outside the pair it is given at level 5: the nearby-service trainer visit keeps to the bot's own two primaries, so a passing skinning or herbalism trainer can no longer use the slot the pair was meant for. A bot nobody owns still learns any profession a trainer offers, as before. The nearby-service, trainer-trip and trainer-visit checks now share that rule, so a bot does not walk to a trainer that will refuse it.
 - Players can use the Classic Group Finder with bots: post a listing and, after a short timer, the missing tank, healer and damage places are filled with bots of your faction, while anyone who applies before the timer takes the seat first. Searching the Group Finder also shows bot-run groups for your level that you can apply to or invite; joining one makes you its leader and the bots follow you in. `.bot lfg join <dungeon id> <role>` stays as the manual shortcut. `AiPlayerbot.GroupFinderMaxBotListings` caps how many bot groups are listed per faction.
 - A dungeon run's boss step now finds its boss anywhere in the instance after the wait: a boss that spawns at one of several spots, with only one of them alive per reset, is recorded as killed at whichever spot it died, even after the body has gone. Before, such a boss paused the run as "not found" whenever it spawned away from the plan's spot.
 - A party keeps together across a short straight hop over a gap the map's own navigation mesh does not bridge (a ramp landing, a broken ledge): every other member now walks to the tank's spot first and then follows the tank across on the same line, instead of the hop being refused because the hole makes each member's own route impossible. A member that truly cannot reach the tank's line is named and summoned, and the whole party follows the tank again after the crossing. This unblocks bot-led Wailing Caverns runs, which paused at the Serpentis ramp.
