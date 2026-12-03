@@ -114,6 +114,15 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("rec.supplyStep = SupplyStep::Farm;", orders)
 
 
+    def test_order_bot_is_never_throttled_asleep(self):
+        # The activity throttle asked an officer-note value the slice never registers, so a far order bot slept.
+        activity = read("ai/playerbot/PlayerbotAIActivity.cpp")
+        self.assertIn("ai::GuildOrderKeepsBotActive(bot)", activity)
+        self.assertNotIn('AI_VALUE(GuildOrder, "guild order")', activity)
+        values = read("forever/src/slice/SliceGuildOrderValues.cpp")
+        self.assertIn("bool GuildOrderKeepsBotActive(Player* bot)", values)
+        self.assertIn("!TortoiseBots::GuildOrders::IsFinished(row->state)", values)
+
     def test_destination_dropped_before_it_is_freed(self):
         # The travel target keeps a raw pointer to the leg's destination; every
         # reset must drop the target first (worldserver crash otherwise).

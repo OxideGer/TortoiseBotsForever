@@ -33,3 +33,14 @@ bool HasGuildOrderDeliveryValue::Calculate()
 {
     return OrderInState(bot, OrderState::Delivering);
 }
+
+namespace ai
+{
+bool GuildOrderKeepsBotActive(Player* bot)
+{
+    if (!bot)
+        return false;
+    auto const row = tbhost::guild_orders::FindOrder(bot->GetGUID().GetCounter());
+    return row && !row->cancelled && !TortoiseBots::GuildOrders::IsFinished(row->state);
+}
+} // namespace ai

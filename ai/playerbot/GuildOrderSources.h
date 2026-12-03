@@ -76,6 +76,10 @@ bool GuildOrderSkinMobFor(Player* bot, uint32_t creatureEntry);
 // zone dwell keeps the bot at a spot while such a creature is near.
 bool GuildOrderDropMobFor(Player* bot, uint32_t creatureEntry);
 
+// True while the bot has a guild order that still has work to do: the activity
+// throttle never puts such a bot to sleep, or the player's order stands still.
+bool GuildOrderKeepsBotActive(Player* bot);
+
 // A gather node or skinning corpse stayed unqueued because the bags are full
 // while the bot already carries some of its Working order's item: the order
 // hands in what it has instead of waiting for the amount. World thread only.
