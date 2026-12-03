@@ -435,6 +435,12 @@ GuildBankVisit RunGuildBankVisit(Player*)
     return g_world.visit;
 }
 
+// No order runs in this fake world: nothing is held back from the bank.
+bool IsItemReservedForOrder(Player const*, uint32_t)
+{
+    return false;
+}
+
 } // namespace guild_orders
 } // namespace tbhost
 
