@@ -2360,8 +2360,8 @@ struct Run
     float hopX = 0.0f, hopY = 0.0f, hopZ = 0.0f;
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
-    // The approach cap's teleport skips taken in this run (MoveSkipTeleWanted, at most kMaxApproachSkips). Kept across
-    // steps: reset by the run's start and by a player's resume (ResumeChecked) only, never by ResetStep.
+    // The approach cap's teleport skips that landed in this run (counted in StrandedTeleportTick, at most kMaxApproachSkips
+    // are taken). Kept across steps: reset by the run's start and by a player's resume (ResumeChecked) only, never by ResetStep.
     std::uint32_t approachSkips = 0;
     // A pull or boss step whose approach hops got no nearer (ApproachStand): a stand the
     // glue's NearestReachablePoint finds within kApproachStandYd of the pack, the party
@@ -12794,14 +12794,12 @@ inline bool MoveSkipAllowed(const Run& r, const Facts& f, const PlanStep& s)
         f.unreadMemberSlots == 0 && SkipLandingDry(f, s.x, s.y, s.z);
 }
 
-// The skip is taken, and counted in Run::approachSkips, when MoveSkipAllowed holds and the run has fewer than
-// kMaxApproachSkips. With the count spent, ApproachHop pauses with the count (the skip would otherwise be taken).
-inline bool MoveSkipTeleWanted(Run& r, const Facts& f, const PlanStep& s)
+// The skip is taken when MoveSkipAllowed holds and the run has fewer than kMaxApproachSkips completed skips. The count
+// goes up when the teleport lands (StrandedTeleportTick): a skip that is held, refused or failed spends none. With the
+// count spent, ApproachHop pauses with the count (the skip would otherwise be taken).
+inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
 {
-    if (r.approachSkips >= kMaxApproachSkips || !MoveSkipAllowed(r, f, s))
-        return false;
-    ++r.approachSkips;
-    return true;
+    return r.approachSkips < kMaxApproachSkips && MoveSkipAllowed(r, f, s);
 }
 
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
@@ -14441,6 +14439,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             return true;
         }
         r.strandStep = r.step;
+        if (r.strandApproach)
+            ++r.approachSkips; // the approach skip landed: one of the run's kMaxApproachSkips
         r.strandApproach = false; // the skip went through: nothing to pause for after it
         if (!r.strandParty)
             NoteCheckpoint(r, r.strandIdx); // the lead bot stands on that point (kArriveYd): past every hole before it

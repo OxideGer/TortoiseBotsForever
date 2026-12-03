@@ -2110,14 +2110,15 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     CHECK(!dm.strandDue && dm.state == State::Paused);
 }
 
-// The approach cap's teleport skips are counted per run (Run::approachSkips, kMaxApproachSkips): the first three of a run go
-// through, one a step, and the next cap pauses with the count. The count runs on across the steps; a wet point at the cap
-// is no skip (no count, the hops' pause as before); a player's resume starts the count over, an automatic resume does not.
+// The approach cap's teleport skips are counted per run (Run::approachSkips, kMaxApproachSkips): a skip counts when its
+// teleport lands, so a held or refused one spends none. The first three of a run go through, one a step; the cap after them
+// pauses with the count. The count runs on across the steps; a wet point at the cap is no skip (no count, the hops' pause as
+// before); a player's resume starts the count over, an automatic resume does not.
 static void TestApproachSkipsStopAtThreePerRun()
 {
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000), Step(PlanStepKind::Move, 3000),
-        Step(PlanStepKind::Move, 4000)};
+        Step(PlanStepKind::Move, 4000), Step(PlanStepKind::Move, 5000)};
     auto dragBack = [](Run& r, Facts& f)
     {
         for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
@@ -2129,6 +2130,23 @@ static void TestApproachSkipsStopAtThreePerRun()
             f.leadX = 0;  // ... and dragged back: no nearer to the point
         }
     };
+    // A skip that lands: armed (nothing spent yet), its point read clear, the teleport sent and landed on the point, and the
+    // step done. The count is one more after the landing.
+    auto landedSkip = [&](Run& r, Facts& f)
+    {
+        std::uint32_t const before = r.approachSkips;
+        dragBack(r, f);
+        CHECK(r.strandDue && r.strandApproach && r.approachSkips == before);
+        RescueReadClear(f, r);
+        std::string order;
+        StrandedTeleportTick(r, f, 0, order);
+        CHECK(order.find("rescue from ") == 0 && order.compare(order.size() - 5, 5, " skip") == 0);
+        f.leadX = r.plan->steps[r.strandIdx].x;
+        StrandedTeleportTick(r, f, kStrandSettleMs, order);
+        CHECK(r.approachSkips == before + 1);
+        NextStep(r, "skipped to its point");
+        CHECK(r.approachSkips == before + 1);
+    };
     Run r = Start(&plan);
     CHECK(r.approachSkips == 0);
     r.restDue = false;
@@ -2137,25 +2155,31 @@ static void TestApproachSkipsStopAtThreePerRun()
     f.approachKnown = true;
     f.pointLiquid = [](float, float, float) { return false; };
     f.pointFloorZ = [](float, float, float z) { return z; };
-    for (std::uint32_t n = 0; n < kMaxApproachSkips; ++n)
-    {
-        // Step n+1's cap: the skip is armed, its point read clear, the teleport goes out and the lead bot stands on the
-        // point, so the step is done and the next one starts (the count is kept across the step).
-        dragBack(r, f);
-        CHECK(r.strandDue && r.strandApproach && r.approachSkips == n + 1);
-        RescueReadClear(f, r);
-        std::string order;
-        StrandedTeleportTick(r, f, 0, order);
-        CHECK(order.find("rescue from ") == 0 && order.compare(order.size() - 5, 5, " skip") == 0);
-        f.leadX = 1000.0f * static_cast<float>(n + 1);
-        StrandedTeleportTick(r, f, kStrandSettleMs, order);
-        NextStep(r, "skipped to its point");
-        CHECK(r.step == n + 1 && r.approachSkips == n + 1);
-    }
-    // The skips are spent: the next dry cap pauses with the count, and nothing is teleported.
+    landedSkip(r, f); // step 1
+    landedSkip(r, f); // step 2
+    // Step 3's skip is held by live hostiles at its dispatch: the step pauses, nothing is spent, and .bot run skip leaves
+    // the step out.
+    dragBack(r, f);
+    CHECK(r.strandDue && r.strandApproach && r.approachSkips == 2);
+    StandPackReach hostile;
+    hostile.x = 3005.0f;
+    hostile.reachYd = 10.0f;
+    f.rescueRead = true;
+    f.rescueReadX = 3000.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach = {hostile};
+    std::string held;
+    StrandedTeleportTick(r, f, 0, held);
+    CHECK(held.empty() && r.state == State::Paused && r.approachSkips == 2);
+    CHECK(Skip(r) && r.step == 3 && r.approachSkips == 2);
+    // Step 4: the count is two, so its skip goes through: three spent.
+    landedSkip(r, f);
+    CHECK(r.step == 4 && r.approachSkips == kMaxApproachSkips);
+    // Step 5: the count is spent, so the cap pauses with the count, and nothing is teleported.
     dragBack(r, f);
     CHECK(r.state == State::Paused && !r.strandDue && !r.strandApproach && !r.strandOn);
-    CHECK(r.note == "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step 4");
+    CHECK(r.note == "approach skips used up (" + std::to_string(kMaxApproachSkips) + ") at step 5");
     CHECK(r.approachSkips == kMaxApproachSkips);
     // An automatic resume (Resume) keeps the count; a player's resume (ResumeChecked) starts it over.
     Run automatic = r;
