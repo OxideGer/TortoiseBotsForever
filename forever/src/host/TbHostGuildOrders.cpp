@@ -184,6 +184,14 @@ struct OrderWorkClock
     uint64_t lastFlushMs = 0;
 };
 
+struct OrderDeathPlace
+{
+    uint32_t mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    uint32_t atMs = 0;
+};
+
 struct StoreState
 {
     std::mutex mutex;
@@ -212,6 +220,10 @@ struct StoreState
     // points or a stalled trip): key (botGuidLow << 32) | zoneId. Memory only
     // (a restart forgets them).
     std::unordered_map<uint64_t, std::vector<FarmZoneTargetFailure>> farmZoneFailures;
+    // Where each bot's last counted farm-order death happened (memory only):
+    // the death rule groups by place, so a death on the road to the plan is
+    // counted like one inside the zone.
+    std::unordered_map<uint32_t, OrderDeathPlace> farmDeathPlaces;
     SubOrderQueue subOrders;
     uint32_t nextSubOrderScanMs = 0;
 };
@@ -1346,12 +1358,24 @@ private:
             // parking the order on mail it cannot fetch.
         }
 
-        // Back from the spirit healer (or badly hurt) the bot waits it out where it
-        // stands: walking straight back to the mobs that killed it with a quarter of
-        // its stats turned one death into a dozen, each ending at the healer again.
+        // Back from the spirit healer (or badly hurt) the bot rests and starts
+        // no fight (the AI's own gate), but it does not wait out the sickness
+        // in the camp that killed it: with the plan elsewhere the travel leg
+        // walks or flies it there while it heals.
         if (bot->IsAlive() && !bot->IsInCombat() &&
             (bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS) || bot->GetHealthPct() < 50.0f))
         {
+            std::optional<OrderRecord> const row = FindOrder(botGuidLow);
+            if (row && row->farmZoneId &&
+                tbhost::guild_order_farm::BotFarmZoneId(bot) != row->farmZoneId)
+            {
+                std::string travelReason;
+                if (tbhost::guild_order_farm::StepTravel(bot, botGuidLow, itemId, travelReason))
+                {
+                    outReason = "recovering";
+                    return false;
+                }
+            }
             tbhost::guild_order_farm::ClearTrip(bot);
             outReason = "recovering";
             return false;
@@ -5898,11 +5922,9 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
 {
     if (!botGuidLow)
         return;
-    // A death on the way to the zone (a hostile road, a boat crossing) says
-    // nothing about the zone's danger: only deaths while the bot stands in
-    // the zone it farms count toward the move-on rule.
     Player* bot = FindOnlineBot(botGuidLow);
-    uint32_t const botZoneId = tbhost::guild_order_farm::BotFarmZoneId(bot);
+    if (!bot)
+        return;
     StoreState& s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
     auto const it = s.orders.find(botGuidLow);
@@ -5911,8 +5933,21 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     OrderRecord& record = it->second;
     if (record.state != OrderState::Working || record.type != OrderType::Farm)
         return;
-    if (!botZoneId || record.farmZoneId != botZoneId)
-        return;
+    uint32_t const mapId = bot->GetMapId();
+    float const x = bot->GetPositionX();
+    float const y = bot->GetPositionY();
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    // Deaths are grouped by the place they happened, not by the farm zone: a
+    // death on the road to the plan (the camp between the bot and its zone)
+    // is the same verdict on the approach as one inside it. A death at a new
+    // place starts a fresh count.
+    OrderDeathPlace& place = s.farmDeathPlaces[botGuidLow];
+    if (!SameOrderDeathPlace(place.mapId, place.x, place.y, place.atMs, mapId, x, y, nowMs))
+        record.deathsInZone = 0;
+    place.mapId = mapId;
+    place.x = x;
+    place.y = y;
+    place.atMs = nowMs;
     if (record.deathsInZone < UINT32_MAX)
         ++record.deathsInZone;
     // Memory only: the death happens on the bot's map thread, and the next

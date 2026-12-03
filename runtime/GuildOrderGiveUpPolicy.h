@@ -27,6 +27,31 @@ namespace GuildOrders
 inline constexpr uint32_t kZoneMoveWorkedSeconds = 3600;
 inline constexpr uint32_t kZoneMoveDeaths = 3;
 
+// Deaths are grouped by the place they happened, not by the plan's farm zone:
+// most deaths of a bad leg happen on the road to the zone (a camp between the
+// bot and its plan) or on the far side of the zone, and a counter that only
+// watched the zone let nine to eleven deaths pass without a move. One place is
+// one hunting ground, the radius and window the engine's own death-cluster
+// escape uses (ai/playerbot/DeathClusterPolicy.h); a death elsewhere starts a
+// fresh count, so three separate ambushes do not move a healthy zone.
+inline constexpr float kOrderDeathPlaceYd = 300.0f;
+inline constexpr uint32_t kOrderDeathPlaceWindowMs = 15 * 60 * 1000;
+
+// Whether a death at (mapId, x, y) belongs to the same place as the previous
+// one. nowMs/prevMs are WorldTimer milliseconds; the difference is unsigned,
+// so it stays correct across the timer wrap.
+inline bool SameOrderDeathPlace(uint32_t prevMapId, float prevX, float prevY, uint32_t prevMs,
+    uint32_t mapId, float x, float y, uint32_t nowMs)
+{
+    if (!prevMapId || prevMapId != mapId)
+        return false;
+    if (nowMs - prevMs > kOrderDeathPlaceWindowMs)
+        return false;
+    float const dx = x - prevX;
+    float const dy = y - prevY;
+    return dx * dx + dy * dy <= kOrderDeathPlaceYd * kOrderDeathPlaceYd;
+}
+
 // Player-chosen farm time on `.bot order ... [hours|inf]`: whole hours 1-24,
 // or 0 for no time limit (the hours slot carries `inf` on the wire). No
 // hours given means no time limit.

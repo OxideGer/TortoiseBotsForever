@@ -86,6 +86,13 @@ bool GuildOrderKeepsBotActive(Player* bot);
 // between fights. An attacker is still answered.
 bool GuildOrderCraftWaiting(Player* bot);
 
+// True while a bot with a live order is still healing from a death (the
+// resurrection sickness, or under half health): the farm leg waits that out,
+// so the bot rests and starts no new fight - the camp that killed it is where
+// it stands, and a new pull there turned one death into a dozen. Self-defence
+// (an attacker that already holds the bot) is unaffected.
+bool GuildOrderRecovering(Player* bot);
+
 // A gather node or skinning corpse stayed unqueued because the bags are full
 // while the bot already carries some of its Working order's item: the order
 // hands in what it has instead of waiting for the amount. World thread only.

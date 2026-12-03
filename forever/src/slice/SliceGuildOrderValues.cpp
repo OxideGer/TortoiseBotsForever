@@ -7,6 +7,7 @@
 
 #include "playerbot/playerbot.h"
 #include "playerbot/strategy/values/GuildValues.h"
+#include "host/TbCoreNames.h"
 #include "host/TbHostGuildOrders.h"
 #include "runtime/GuildOrderContract.h"
 
@@ -54,5 +55,19 @@ bool GuildOrderCraftWaiting(Player* bot)
         return false;
     auto const row = tbhost::guild_orders::FindOrder(bot->GetGUID().GetCounter());
     return row && !row->cancelled && row->state == OrderState::Working && row->type == OrderType::Craft;
+}
+
+// The farm leg refuses to gather while the bot heals from a death (the
+// resurrection sickness the spirit healer hands out, or under half health).
+// Without the same gate here the bot's free will walked it back into the mobs
+// that killed it, and each revive ended at the healer with a fresh sickness.
+bool GuildOrderRecovering(Player* bot)
+{
+    if (!bot || !bot->IsAlive())
+        return false;
+    auto const row = tbhost::guild_orders::FindOrder(bot->GetGUID().GetCounter());
+    if (!row || row->cancelled || row->state != OrderState::Working)
+        return false;
+    return bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS) || bot->GetHealthPct() < 50.0f;
 }
 } // namespace ai

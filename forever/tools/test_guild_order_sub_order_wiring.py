@@ -226,14 +226,14 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         pick = grind[grind.index("Unit* GrindTargetValue::FindTargetForGrinding"):]
         # Self-defence (the attackers loop) still answers; only the new-pull
         # pick stands down while the craft order waits.
-        self.assertLess(pick.index('logGrind(unit, "(hostile) selected.");'),
-                        pick.index("if (ai::GuildOrderCraftWaiting(bot))"))
-        self.assertLess(pick.index("if (ai::GuildOrderCraftWaiting(bot))"),
+        gate = "if (ai::GuildOrderCraftWaiting(bot) || ai::GuildOrderRecovering(bot))"
+        self.assertLess(pick.index('logGrind(unit, "(hostile) selected.");'), pick.index(gate))
+        self.assertLess(pick.index(gate),
                         pick.index('context->GetValue<std::list<ObjectGuid> >("possible targets")'))
         # The wider idle fallback is another way to start a fight.
         calc = grind[grind.index("Unit* GrindTargetValue::Calculate"):
                      grind.index("Unit* GrindTargetValue::FindTargetForGrinding")]
-        self.assertIn("if (!target && !ai::GuildOrderCraftWaiting(bot))", calc)
+        self.assertIn("if (!target && !ai::GuildOrderCraftWaiting(bot) && !ai::GuildOrderRecovering(bot))", calc)
 
     def _compile_and_run(self, source, name, expect):
         gxx = shutil.which("g++")
