@@ -62,10 +62,15 @@ A plan is the route of one dungeon written as data: where to walk, which packs t
 | `plan` | Lower-case plan name, primary key. |
 | `map` | Instance map id. |
 | `cc_priority`, `cc_always`, `kill_first`, `cc_never` | Comma entry lists, `''` for none. `cc_never` lists entries the automatic crowd control under `AiPlayerbot.DungeonRunAutoCc` never marks (trivial non-eligible units are excluded by rank anyway, unless the plan lists them in `cc_priority`/`cc_always`). |
+| `interrupt_spells` | Comma spell-id list, `''` for none: the trash casts the party must kick (a pack healer's heal, a fear, a polymorph, a big AoE). Read only with `AiPlayerbot.DungeonRunInterruptOrder = 1`; a hand-authored `ai_boss_tactic` `interrupt` row for the caster wins over this list. |
 | `source` | Where the rows came from, for the reader. |
 | `comment` | Free text. |
 
-Each of the four lists is read on its own: a list with more than 16 entries keeps its first 16, any other bad list is dropped by itself, and the rest are kept. The server log names every cut or dropped list.
+Each list is read on its own: a list with more than 16 entries keeps its first 16, any other bad list is dropped by itself, and the rest are kept. The server log names every cut or dropped list.
+
+### Interrupt order
+
+With `AiPlayerbot.DungeonRunInterruptOrder = 1` (default `0`), the party's interrupt users are ranked once per fight: ready and in range of the cast first, then the nearest, with a guid tie-break. Rank 0 takes a cast the plan's `interrupt_spells` lists (or a hand-authored `ai_boss_tactic` `interrupt` row names), and rank 1 takes it only once the cast has been seen for 1.5 s and is still going, so a failed, out-of-range or cooling-down rank 0 has a backup. Every other ranked bot keeps its kick for the next listed cast; a cast nobody lists keeps the old claim rule, where any ready interrupter may take it. A caster whose entry has hand `ai_boss_tactic` `interrupt` rows is the hand's: its plan list is not consulted. Off, every interrupt row behaves exactly as before. Each rotation kick appends an `interrupt` event to the run's ring (`.tb run events`).
 
 ### `ai_dungeon_leg`
 

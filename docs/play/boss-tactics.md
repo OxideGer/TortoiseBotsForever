@@ -19,7 +19,9 @@ starts and stops with each encounter. No raid boss rows ship yet, so in a raid n
 
 ## What a party sees
 
-- **Interrupt**: a bot with an interrupt known and ready answers a listed boss cast (a heal, a nuke, a fear).
+- **Interrupt**: a bot with an interrupt known and ready answers a listed boss cast (a heal, a nuke, a fear). With
+  `AiPlayerbot.DungeonRunInterruptOrder = 1`, a party answers a listed cast by its rank for the fight: rank 0 kicks
+  at once, rank 1 only if it is still casting after 1.5 s (see [Dungeon run leader](dungeon-run-leader.md#interrupt-order)).
 - **Kill first**: damage dealers switch to the listed add while it is engaged; explicit orders still win. An add more
   than 40 yards away is not worth the run, and of two adds at the same priority the one chewing on a healer comes first.
 - **Stay behind**: a non-tank outside melee leaves the boss's front cone/marked radius.

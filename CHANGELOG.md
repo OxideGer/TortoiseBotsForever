@@ -22,6 +22,7 @@ All notable changes to TortoiseBotsForever are documented here.
 - ci(windows): fix OpenSSL 3.x download in build workflow [#763](https://github.com/TortoiseBots/TortoiseBotsForever/pull/763)
 - ci(windows): use preinstalled OpenSSL 3.x on windows-latest [#764](https://github.com/TortoiseBots/TortoiseBotsForever/pull/764)
 - Hire: a new hire appears beside its hirer [#766](https://github.com/TortoiseBots/TortoiseBotsForever/pull/766)
+- Run leader: party interrupt order for the must-interrupt trash casts a plan lists, with a designated backup (off by default) (#783)
 
 ---
 

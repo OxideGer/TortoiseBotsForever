@@ -132,7 +132,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
 {
     std::uint32_t& skippedPlans = counts.skippedPlans;
     if (auto result = WorldQueryCompat(
-        "SELECT `plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never` FROM `ai_dungeon_plan`"))
+        "SELECT `plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`, `interrupt_spells` FROM `ai_dungeon_plan`"))
     {
         do
         {
@@ -154,6 +154,13 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
                     ++counts.badUnits;
                     counts.Note("ai_dungeon_plan '" + plan + "': " + unitsError);
                     sLog.outError("ai_dungeon_plan: %s", unitsError.c_str());
+                }
+                std::string spellsError;
+                if (!table.SetInterruptSpells(plan, fields[6].GetString(), spellsError))
+                {
+                    ++counts.badUnits;
+                    counts.Note("ai_dungeon_plan '" + plan + "': " + spellsError);
+                    sLog.outError("ai_dungeon_plan: %s", spellsError.c_str());
                 }
             }
         } while (result->NextRow());
@@ -311,7 +318,7 @@ namespace
     // The six tables of a reload and the columns their loaders read.
     struct ReloadTable { char const* table; char const* columns; };
     constexpr ReloadTable kReloadTables[] = {
-        {"ai_dungeon_plan", "`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`"},
+        {"ai_dungeon_plan", "`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`, `interrupt_spells`"},
         {"ai_dungeon_leg", "`plan`, `leg`, `name`"},
         {"ai_dungeon_step", "`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
             "`timeout_s`, `entries`"},

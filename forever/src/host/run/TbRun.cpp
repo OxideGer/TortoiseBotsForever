@@ -15,6 +15,7 @@
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunGiveItems.h"
 #include "host/run/TbRunOrders.h"
+#include "host/run/TbRunPlan.h"
 #include "host/run/TbRunPlayerLed.h"
 #include "host/run/TbRunPlayerLedPure.h"
 #include "host/run/TbRunRaidPure.h"
@@ -2317,6 +2318,42 @@ void SelfTestRecords(h3::Reply& reply)
     AddEvent(rec, 65000, "pull", 2, 0, 11321);
     reply.Line(RunRecord(rec, 126000));
     reply.Line(EventRecord(rec.events.back()));
+}
+
+ai::DungeonPlan const* PlanOfMember(Player* member)
+{
+    if (!member)
+        return nullptr;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || rec->endedMs)
+            continue;
+        if (rec->leader == guid || rec->bound.count(guid))
+            return rec->run.plan;
+    }
+    return nullptr;
+}
+
+void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)
+{
+    if (!caster)
+        return;
+    ObjectGuid const guid = caster->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || rec->endedMs)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        std::string why = std::to_string(targetEntry) + " spell=" + std::to_string(spellId);
+        if (rank >= 0)
+            why += " rank=" + std::to_string(rank);
+        Note(*rec, GameTime::GetGameTimeMS(), "interrupt", int32(rec->run.step), why);
+        return;
+    }
 }
 }
 }

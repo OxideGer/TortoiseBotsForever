@@ -502,6 +502,32 @@ static void TestPlanListsFailOnTheirOwn()
     CHECK(u && u->ccPriority.size() == 2 && u->killFirst.empty());
 }
 
+// Issue #783: the plan's must-interrupt spell list (`ai_dungeon_plan`.`interrupt_spells`).
+static void TestInterruptSpells()
+{
+    DungeonPlanTable table;
+    CHECK(table.AddPlan("wailing_caverns", 43));
+    std::string ignored;
+    CHECK(!table.SetInterruptSpells("nope", "5187", ignored)); // unknown plan
+    std::string error;
+    CHECK(!table.SetInterruptSpells("wailing_caverns", "5187,x", error)); // dropped by itself
+    CHECK(error.find("interrupt_spells") != std::string::npos);
+    CHECK(table.SetInterruptSpells("wailing_caverns", "5187,700", error));
+    CHECK(error.empty());
+    table.Seal();
+    const DungeonPlan* plan = table.Find("wailing_caverns");
+    CHECK(plan && plan->interruptSpells.size() == 2 && plan->interruptSpells[0] == 5187 &&
+        plan->interruptSpells[1] == 700);
+    std::string sealed;
+    CHECK(!table.SetInterruptSpells("wailing_caverns", "", sealed)); // sealed
+
+    // The column's default '' is no list.
+    DungeonPlanTable bare;
+    CHECK(bare.AddPlan("u", 70) && bare.SetInterruptSpells("u", "", error));
+    bare.Seal();
+    CHECK(bare.Find("u")->interruptSpells.empty());
+}
+
 
 static void TestBossEntries()
 {
@@ -1009,6 +1035,7 @@ int main()
     TestPlanUnits();
     TestPlanUnitsRanks();
     TestPlanListsFailOnTheirOwn();
+    TestInterruptSpells();
     TestKinds();
     TestEntries();
     TestNormalize();

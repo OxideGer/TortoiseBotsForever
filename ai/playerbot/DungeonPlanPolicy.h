@@ -345,6 +345,11 @@ namespace ai
         // Entries the automatic crowd control never marks, whatever else it would pick
         // (AiPlayerbot.DungeonRunAutoCc; a trivial unit needs no list: its NORMAL rank excludes it).
         std::vector<std::uint32_t> ccNever;
+        // Spell ids the party must kick during the run (the trash casts that
+        // matter: a pack healer's heal, a fear, a polymorph, a big AoE). Read
+        // only with AiPlayerbot.DungeonRunInterruptOrder; a hand-authored
+        // ai_boss_tactic interrupt row for the caster wins over this list.
+        std::vector<std::uint32_t> interruptSpells;
 
         // An entry's crowd-control rank (0 best), or -1 when it is not to be
         // crowd-controlled: cc_always entries first, in their order (one of
@@ -749,6 +754,22 @@ namespace ai
             it->second.ccNever = std::move(never);
             error = failed;
             return failed.empty();
+        }
+
+        // Loading only: the plan's must-interrupt spell ids (`interrupt_spells`,
+        // a comma list as in `entries`; '' none). False after the seal or for an
+        // unknown plan. An unparseable list is dropped by itself, empty.
+        bool SetInterruptSpells(const std::string& planName, const std::string& text, std::string& error)
+        {
+            if (Sealed())
+                return false;
+            auto it = plans_.find(planName);
+            if (it == plans_.end())
+                return false;
+            std::vector<std::uint32_t> parsed;
+            error = ParsePlanUnitList(planName, "interrupt_spells", text, parsed);
+            it->second.interruptSpells = std::move(parsed);
+            return error.empty();
         }
 
         bool AddLeg(const std::string& planName, std::uint8_t leg, const std::string& name)
