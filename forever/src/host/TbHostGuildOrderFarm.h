@@ -36,6 +36,11 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
 // owns the bot): drop the travel target and the per-bot trip state.
 void ClearTrip(Player* bot);
 
+// Give back the follow row an order trip lifted, once the order is over. The
+// bot manager's per-bot pass calls it before the order tick; cheap while no
+// row was lifted.
+void RestoreLiftedFollow(Player* bot);
+
 // The bot left the world (its brain is gone already): forget the trip state
 // without touching the engine.
 void ForgetTrip(uint32_t botGuidLow);

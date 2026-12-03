@@ -640,6 +640,10 @@ struct Trip
     uint32_t pointSinceMs = 0;
     uint32_t zoneSinceMs = 0;
     uint32_t lastCount = 0;
+    // The kit had no travel strategy, so this trip lends the bot "travel once";
+    // clearing the trip takes it back. A lifted follow row is remembered for
+    // the order's whole run, not the trip (see LiftedFollow).
+    bool lentTravelOnce = false;
     std::unique_ptr<FarmZoneDestination> destination;
 };
 
@@ -653,6 +657,15 @@ std::unordered_map<uint32_t, std::unique_ptr<Trip>>& Trips()
 {
     static std::unordered_map<uint32_t, std::unique_ptr<Trip>> trips;
     return trips;
+}
+
+// Bots whose follow row this leg lifted for an order trip. The entry outlives
+// the trip itself: a delivering order still owns the bot's walk, so follow
+// comes back only once the row is over (RestoreLiftedFollow).
+std::unordered_set<uint32_t>& LiftedFollow()
+{
+    static std::unordered_set<uint32_t> bots;
+    return bots;
 }
 
 std::vector<FarmPoint> PointsFor(uint32_t itemId, uint32_t zoneId, uint32_t mapId)
@@ -749,6 +762,26 @@ int32_t ZoneLevel(uint32_t zoneId)
     return sTravelMgr.TryGetValidatedAreaLevel(zoneId, level) && level > 0 ? level : 0;
 }
 
+// Whether the order trip can move this bot. A free bot runs the leisure
+// travel strategy. A companion keeps the follow kit, so the trip lends it
+// "travel once" and lifts its follow row while the trip runs; a stay, a guard
+// or a wander leash under a real master is the player's own movement order
+// and the leg does not fight it (the order refuses instead of stalling).
+namespace
+{
+bool CanDriveFarmTrip(PlayerbotAI* ai)
+{
+    if (!ai)
+        return false;
+    if (ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+        return true;
+    if (ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT) ||
+        ai->HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT))
+        return false;
+    return !ai->HasStrategy("wander", BotState::BOT_STATE_NON_COMBAT) || !ai->HasRealPlayerMaster();
+}
+} // namespace
+
 bool HasFarmPlan(Player* bot, uint32_t itemId)
 {
     if (!bot || !itemId)
@@ -756,11 +789,9 @@ bool HasFarmPlan(Player* bot, uint32_t itemId)
     std::optional<OrderRecord> const row = tbhost::guild_orders::FindOrder(bot->GetGUID().GetCounter());
     if (!row || row->state != OrderState::Working || row->type != OrderType::Farm || !row->itemId)
         return false;
-    // The host leg moves the bot through the engine's travel target, so only
-    // a bot that runs the travel strategy can walk a zone. Owned companions
-    // and hires keep the local 150-yard farm they had.
-    PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
-    if (!ai || !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+    // The leg walks the bot through the engine's travel target, so the engine
+    // must be attached and the trip must be able to move it.
+    if (!CanDriveFarmTrip(PlayerbotAIStorage::Instance().GetAI(bot)))
         return false;
     SourcePlan const plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
     std::vector<FarmZone> zones = plan.zones;
@@ -778,7 +809,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         return false;
     }
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
-    if (!ai || !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+    if (!CanDriveFarmTrip(ai))
     {
         outReason = "cannot: travel";
         return false;
@@ -985,6 +1016,26 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         return false;
     }
 
+    // The walker is the travel strategy's own action. A companion keeps the
+    // follow kit (no leisure travel), so the trip lends it "travel once" and
+    // lifts the follow row: the follow leash outranks the walk and would pull
+    // the bot back before it ever reached the zone. `.bot go` does the same
+    // for a one-off trip; follow comes back once the order is over, as a
+    // delivery walk still owns the bot (RestoreLiftedFollow).
+    if (!ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+    {
+        if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+        {
+            ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
+            trip.lentTravelOnce = true;
+        }
+        if (ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT))
+        {
+            ai->ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT);
+            LiftedFollow().insert(botGuidLow);
+        }
+    }
+
     ai::TravelTarget* target = TravelTargetFor(bot);
     if (!target || target->GetDestination() != trip.destination.get() || !target->IsActive())
         SetTarget(bot, trip);
@@ -1002,8 +1053,43 @@ void ClearTrip(Player* bot)
     if (it == Trips().end())
         return;
     if (it->second)
+    {
         DropTarget(bot, *it->second);
+        if (it->second->lentTravelOnce)
+        {
+            if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+                ai && !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+                ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
+        }
+    }
     Trips().erase(it);
+}
+
+void RestoreLiftedFollow(Player* bot)
+{
+    if (!bot)
+        return;
+    uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    {
+        std::lock_guard<std::mutex> lock(TripMutex());
+        auto const it = LiftedFollow().find(botGuidLow);
+        if (it == LiftedFollow().end())
+            return;
+        std::optional<OrderRecord> const row = tbhost::guild_orders::FindOrder(botGuidLow);
+        if (row && !row->cancelled && !IsFinished(row->state))
+            return;
+        LiftedFollow().erase(it);
+    }
+    // Outside the lock: adding a strategy runs the engine's own hooks. A bot
+    // that left its party for good (a free bot, an alt playing on its own) has
+    // a kit of its own now and must not be handed a follow with no master; a
+    // bot still in the party, or still bound to a real player the engine keeps
+    // after an ungroup, gets the row back.
+    PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!bot->GetGroup() && (!ai || !ai->GetMaster()))
+        return;
+    if (ai && !ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT))
+        ai->ChangeStrategy("+follow", BotState::BOT_STATE_NON_COMBAT);
 }
 
 void ForgetTrip(uint32_t botGuidLow)
@@ -1012,6 +1098,7 @@ void ForgetTrip(uint32_t botGuidLow)
         return;
     std::lock_guard<std::mutex> lock(TripMutex());
     Trips().erase(botGuidLow);
+    LiftedFollow().erase(botGuidLow);
 }
 
 } // namespace guild_order_farm

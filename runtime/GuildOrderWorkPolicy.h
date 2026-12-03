@@ -155,5 +155,34 @@ inline OrderStepDecision DecideOrderStep(OrderStepInput const& in)
     return out;
 }
 
+// What a tick does when the step choice found no source for the shortfall.
+enum class SourceFailureAction : uint8_t
+{
+    NeedList = 0, // park the row and ask the giver for the missing item
+    Retry = 1,    // the bot cannot act yet (the engine is still attaching): try again
+    Refuse = 2,   // nothing can source it: end the row with its refusal
+};
+
+// The first ticks after a login run before the bot's engine (PlayerbotAI)
+// exists, so a source verdict taken then names a bot that cannot act yet.
+// The wait gives the brain time to attach before the row is judged.
+inline constexpr uint32_t kSourceWaitAfterLoginMs = 30 * 1000;
+
+// A farm order's one source is the bot's own gathering. Its item must never
+// reach the need list: the giver was asked for what the bot was ordered to
+// farm, and the row parked on it until the slow ladder recheck. Anything else
+// missing can still be brought by the giver. A bot still waiting for its
+// engine retries instead of ending the order on a plan it could not read.
+inline SourceFailureAction DecideSourceFailure(OrderType type, uint32_t remaining, bool engineWaiting)
+{
+    if (remaining == 0)
+        return SourceFailureAction::Refuse;
+    if (engineWaiting)
+        return SourceFailureAction::Retry;
+    if (type == OrderType::Farm)
+        return SourceFailureAction::Refuse;
+    return SourceFailureAction::NeedList;
+}
+
 } // namespace GuildOrders
 } // namespace TortoiseBots

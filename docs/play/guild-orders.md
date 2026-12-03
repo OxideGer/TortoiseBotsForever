@@ -41,7 +41,7 @@ Example: 20 Copper Ore from a bot:
 
 The addon preview checks the order before it is created: an item the bot cannot source, or a craft it cannot make, is refused there. A Buy order is only offered when the server's Buy switch is on; an enchant order lists the enchant spells the bot knows.
 
-Farm-zone travel is for the guild's own pool bots, which run the travel strategy; a companion following a player still farms only what stands beside it.
+Farm-zone travel works for any bot working a farm order: while the order runs it walks to the planned zone itself, grouped with a player or not, and follows its master again when the order hands off.
 
 **Order options.** Three extra switches change how the bot works an order:
 
@@ -79,7 +79,7 @@ The order row shows a state and, for a refusal, a reason.
 
 ## Where the bot gets items
 
-For the ordered item, the bot checks its own bags and mailbox first. A farm order then gathers a node in reach or fishes; when the item's node does not grow where it stands, it plans the nearest zone for the item on its own continent, travels there through the normal travel layer and works the spawns. It moves on to the next planned zone when the current one runs dry, the bot outlevels it, it dies three times there or an hour passes without a new item. A zone across the sea is not chosen while a zone on the bot's continent exists, and an item whose only farm zones are across the sea ends as no source: the bot does not cross. Owned companions and hired bots keep the local farm: they do not run the engine's travel layer. A craft order takes a missing reagent from the guild bank first, then crafts what it can, buys a missing item or reagent on the auction house, and only gathers a node when buying is not possible. A material none of those can get goes on the order's [need list](#need-list) instead of ending the order; the bot keeps working the other materials until nothing but the list is left.
+For the ordered item, the bot checks its own bags and mailbox first. A farm order then gathers a node in reach or fishes; when the item's node does not grow where it stands, it plans the nearest zone for the item on its own continent, travels there through the normal travel layer and works the spawns. It moves on to the next planned zone when the current one runs dry, the bot outlevels it, it dies three times there or an hour passes without a new item. A zone across the sea is not chosen while a zone on the bot's continent exists, and an item whose only farm zones are across the sea ends as no source: the bot does not cross. A bot grouped with a player travels for its order too: while the trip lasts it walks its own route and follows its master again when the order stops. A craft order takes a missing reagent from the guild bank first, then crafts what it can, buys a missing item or reagent on the auction house, and only gathers a node when buying is not possible. A material none of those can get goes on the order's [need list](#need-list) instead of ending the order; the bot keeps working the other materials until nothing but the list is left.
 
 The guild bank serves a craft order's reagents, never the finished item: a farm or buy order does not take its own item out of the bank. The bot must stand near a guild banker (within 300 yards) for the bank step; it walks to one it can see. With [`AiPlayerbot.GuildOrderBankWithdraw`](../server/settings/guild-orders.md#aiplayerbotguildorderbankwithdraw) off, the bank is not read for reagents at all. A tab the bots' rank may not withdraw from, or a spent daily withdrawal allowance, is not retried every tick: the order keeps the bank off for ten minutes and works the other sources meanwhile.
 
@@ -94,10 +94,11 @@ When its bags are full and it has none of the ordered item, a farm order throws 
 When the bot and its other sources cannot get a material, that item goes on the order's need list right away. The order does not fail: it keeps working the other materials and the intermediates it can craft.
 
 - The bot whispers you once when the list gains an item or asks for more: what it still needs and how many.
+- A farm order never puts its own item on the list: that is the work it was given. When it can find no way to farm the item, it ends `cant` with reason `nosource` instead of waiting for you to bring it.
 - Only when nothing but the listed items is missing does the order wait as `waiting` with reason `needitems`. The order row shows the item counts to bring.
 - Bring them by trade, by mail, or by putting them in the guild bank. The list shrinks as they arrive in the bot's bags, its mailbox or an accessible guild bank; when the list empties the order resumes by itself.
 - A parked order also re-checks its sources every ten minutes, so a restocked vendor or a new listing can resume it without you.
-- The wait does not count as work: the bot is not idling at a farm spot, it is waiting on your delivery.
+- A bot that logs back in mid-order resumes the order within seconds, once its brain is up again; it does not sit out the ten-minute recheck.
 
 ## Sub-orders
 
@@ -172,7 +173,7 @@ You must be a real player in the bot's guild, and your guild rank must be allowe
 
 ## Known limitations
 
-- A farm order works only nodes or water the bot can already see; move the bot near the herbs, ore or fishing spot first. A bot asked to farm a sub-order reagent has the same limit: with no source in sight it hands the item to the parent's need list.
+- A farm order walks to a planned zone only on the bot's own continent. A bot told to `stay` or `guard` keeps its place: with no node or water in sight its farm order ends `cant` with reason `nosource`, so release the stay (whisper `follow`) and give the order again. While it walks an order route a grouped bot stops following you and follows again when the order hands off.
 - A bot standing somewhere with no route to a banker or mailbox gives up that step; move it somewhere it can travel from.
 - A shop or auction trip can still take the bot on a long walk.
 - A surplus the bot could not post back on the auction house (no counter, no money for the deposit, the auction house refusing) stays in its bags; it is not banked automatically.
