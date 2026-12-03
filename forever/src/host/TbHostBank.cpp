@@ -151,10 +151,17 @@ void DepositItems(Player* bot, Player* sender, PlayerbotAI* ai, std::string cons
 
     std::map<uint32_t, uint32_t> banked;
     bool refused = false;
+    bool reserved = false;
     for (Item* item : found)
     {
         if (!item || !item->IsInWorld())
             continue;
+        // Stock an open guild order needs is kept in the bags, not banked.
+        if (tbhost::guild_orders::IsItemReservedForOrder(bot, item->GetEntry()))
+        {
+            reserved = true;
+            continue;
+        }
         ItemPosCountVec dest;
         if (bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
         {
@@ -171,9 +178,14 @@ void DepositItems(Player* bot, Player* sender, PlayerbotAI* ai, std::string cons
 
     if (banked.empty())
     {
-        Tell(bot, sender, refused ? "bank: no room" : "bank: nothing to bank");
+        if (reserved)
+            Tell(bot, sender, "bank: kept the guild order items in my bags");
+        else
+            Tell(bot, sender, refused ? "bank: no room" : "bank: nothing to bank");
         return;
     }
+    if (reserved)
+        Tell(bot, sender, "bank: kept the guild order items in my bags");
     for (auto const& [entry, count] : banked)
         Tell(bot, sender, "put " + ItemLink(entry, count) + " to bank");
 }

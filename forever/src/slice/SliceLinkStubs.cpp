@@ -226,9 +226,9 @@ InventoryResult RandomBotFacade::CanEquipUnseenItem(Player* player, uint8 slot, 
 {
     return player ? player->CanEquipNewItem(slot, dest, item, true) : EQUIP_ERR_ITEM_NOT_FOUND;
 }
-// GuildOrderStore.cpp (feature "pool and hire services"): no guild order exists, so nothing is protected and no bag-full note is kept.
+// GuildOrderStore.cpp (feature "pool and hire services"): the keep set is the host's (host/TbHostGuildOrders.cpp);
+// the bag-full note comes from the engine's own call and is not stored.
 namespace TortoiseBots { namespace GuildOrders {
-void RefreshOrderProtectedSet(Player*) { NotePool(); }
 void NoteBagsFull(uint32_t) { NotePool(); }
 } }
 // GuildOrderSources.cpp (same feature): no order is planned, so no bot carries a farm item, waits for a mail or uses a source.

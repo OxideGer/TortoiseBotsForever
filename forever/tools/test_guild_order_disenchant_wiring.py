@@ -106,8 +106,10 @@ class TestDisenchantWiring(unittest.TestCase):
 
     def test_item_usage_sheet_sees_the_rows(self):
         # The compiled ItemUsageValue/ItemVisitors gate shields queued items
-        # and cast results; the legacy name now answers from the host store.
-        self.assertIn("DisenchantRowsHoldItem(", read("ai/playerbot/strategy/values/ItemUsageValue.cpp"))
+        # and cast results through the host's one keep check, which folds the
+        # disenchant queue into the order keep set.
+        self.assertIn("IsItemReservedForOrder(", read("ai/playerbot/strategy/values/ItemUsageValue.cpp"))
+        self.assertIn("DisenchantRowsHoldItem(", read("forever/src/host/TbHostGuildOrders.cpp"))
         self.assertIn("DisenchantQueued", read("forever/src/host/TbHostOwnership.cpp"))
 
 

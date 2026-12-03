@@ -43,6 +43,8 @@ The addon preview checks the order before it is created: an item the bot cannot 
 
 Farm-zone travel is for the guild's own pool bots, which run the travel strategy; a companion following a player still farms only what stands beside it.
 
+**While an order runs, its stock stays with it.** The bot keeps everything the order needs or produces out of the junk sale, the auction house, a disenchant, an explicit destroy and its own personal bank deposit: the ordered item, its reagents (including the `need` list and the materials you said you would bring), whatever a sub-order supplies, and crafted intermediates. The stock stays in its bags until the delivery to the guild bank or your mailbox, so a reagent you just traded for cannot disappear from the order.
+
 **Order options.** Three extra switches change how the bot works an order:
 
 - **Working time (`hours`):** whole hours 1–24, or `inf` for no limit (the default). Only time the bot actually works counts. When the limit runs out it brings what it already holds to the guild bank (or mails it) and the order ends `cant` with reason `timeout`; whatever it did not finish stays unfinished.

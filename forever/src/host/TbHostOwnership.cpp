@@ -144,7 +144,8 @@ RegistryLoadResult RandomBotAccountRegistry::LoadValidatedAccounts()
     return RegistryLoadResult{};
 }
 
-// ---- GuildOrders (runtime/GuildOrderStore.cpp): the guild order store is not ported: there is never an order. ----
+// ---- GuildOrders (runtime/GuildOrderStore.cpp): the guild order store's rows live in host/TbHostGuildOrders.cpp;
+// ---- the engine's older queries here still answer "no order". ----
 namespace GuildOrders
 {
 std::optional<OrderRecord> Find(uint32_t /*botGuidLow*/)
@@ -157,12 +158,6 @@ EnchantTradeSession GetEnchantTrade(uint32_t /*botGuidLow*/)
 {
     tbcompat::Unported(tbcompat::Feature::PoolServices);
     return EnchantTradeSession{};
-}
-
-bool IsOrderProtectedItem(Player* /*bot*/, uint32_t /*itemId*/)
-{
-    tbcompat::Unported(tbcompat::Feature::PoolServices);
-    return false;
 }
 
 std::vector<DisenchantQueueEntry> DisenchantQueued(uint32_t botGuidLow)

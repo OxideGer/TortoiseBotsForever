@@ -272,8 +272,15 @@ bool TakeMissingReagentRequest(uint32_t botGuidLow, uint32_t& itemId, uint32_t& 
 // evaluations per pass.
 void TickSubOrderPlacement(uint32_t nowMs);
 
-// W8 trade-good reserve helper: true if any open order in `guildId` needs `itemId` (directly or as a craft reagent).
+// Guild-wide form, for a path with no single bot to ask (the guild material
+// mailer's sender, the auction trade-good policy): true when any open order
+// of `guildId` reserves `itemId`, directly or through its reagent tree.
 bool IsItemNeededByGuildOrder(uint64_t guildId, uint32_t itemId);
+// The one "reserved for an order" check the sell, auction, destroy,
+// disenchant, trade and personal-bank paths use: the item is the bot's order
+// or supply item, sits in its reagent tree, need or bring= list, is a
+// sub-order item, or waits in its disenchant drop-off queue.
+bool IsItemReservedForOrder(Player const* bot, uint32_t itemId);
 
 } // namespace guild_orders
 } // namespace tbhost

@@ -79,7 +79,8 @@ class TestEnchantWiring(unittest.TestCase):
 
     def test_tick_and_logout_hooks(self):
         orders = read(ORDERS)
-        self.assertIn("IsEnchantReagent(o.itemId, itemId)", orders)
+        self.assertIn("IsEnchantReagent(record.itemId, itemId)", orders)
+        self.assertIn("EnchantReagentsFor(record.itemId)", orders)
         self.assertIn("TickEnchantOrder owns this row", orders)
         self.assertIn("an enchant order runs without work", orders)
         self.assertIn("ForgetEnchantOrder(botGuidLow)", orders)

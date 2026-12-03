@@ -782,21 +782,23 @@ void HandleEnchantTrade(Player* bot, Player* giver, uint32_t botGuidLow, Session
 }
 } // namespace
 
+std::vector<uint32_t> EnchantReagentsFor(uint32_t spellId)
+{
+    std::vector<uint32_t> ids;
+    if (!spellId)
+        return ids;
+    for (ai::GuildOrderEnchantMaterial const& reagent : ai::GuildOrderEnchantReagents(spellId))
+        if (reagent.itemId)
+            ids.push_back(reagent.itemId);
+    return ids;
+}
+
 bool IsEnchantReagent(uint32_t spellId, uint32_t itemId)
 {
     if (!spellId || !itemId)
         return false;
-    static std::unordered_map<uint32_t, std::vector<uint32_t>> reagentsBySpell;
-    auto it = reagentsBySpell.find(spellId);
-    if (it == reagentsBySpell.end())
-    {
-        std::vector<uint32_t> ids;
-        for (ai::GuildOrderEnchantMaterial const& reagent : ai::GuildOrderEnchantReagents(spellId))
-            if (reagent.itemId)
-                ids.push_back(reagent.itemId);
-        it = reagentsBySpell.emplace(spellId, std::move(ids)).first;
-    }
-    return std::find(it->second.begin(), it->second.end(), itemId) != it->second.end();
+    std::vector<uint32_t> const& reagents = EnchantReagentsFor(spellId);
+    return std::find(reagents.begin(), reagents.end(), itemId) != reagents.end();
 }
 
 bool IsEnchantOrderTrader(Player* bot, Player* trader)
