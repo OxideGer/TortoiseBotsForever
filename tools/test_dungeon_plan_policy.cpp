@@ -836,6 +836,32 @@ static void TestGatedBossesAreNeverWaivedByDefault()
     CHECK(!(sealedFlags({boss, move}) & kPlanFlagNoSkip));
 }
 
+// The loader's required-boss list marks a boss by plan and entry, so a plan re-export that moves or renumbers his
+// row cannot drop the never-skip flag (a fresh row has no flag at all). A wrong plan, entry or a sealed table marks
+// nothing.
+static void TestRequiredBossEntryIsNeverWaived()
+{
+    DungeonPlanTable table;
+    CHECK(table.AddPlan("p", 1));
+    PlanStep boss = Step(7, 99, PlanStepKind::Boss, 1.0f, 2.0f, 3.0f);
+    boss.entry = 3654;
+    CHECK(table.AddStep("p", boss) == PlanStepRefusal::None);
+    PlanStep other = Step(0, 1, PlanStepKind::Boss, 4.0f, 5.0f, 6.0f);
+    other.entry = 3653;
+    CHECK(table.AddStep("p", other) == PlanStepRefusal::None);
+    CHECK(!table.MarkBossEntryNoSkip("p", 0));
+    CHECK(!table.MarkBossEntryNoSkip("missing", 3654));
+    CHECK(!table.MarkBossEntryNoSkip("p", 9999));
+    CHECK(table.MarkBossEntryNoSkip("p", 3654));
+    // The other boss of the plan is untouched.
+    table.Seal();
+    const DungeonPlan* plan = table.Find("p");
+    CHECK(plan && plan->steps.size() == 2);
+    CHECK(plan->steps[0].entry == 3653 && !(plan->steps[0].flags & kPlanFlagNoSkip)); // (leg 0 sorts first)
+    CHECK(plan->steps[1].entry == 3654 && (plan->steps[1].flags & kPlanFlagNoSkip));
+    CHECK(!table.MarkBossEntryNoSkip("p", 3654)); // sealed
+}
+
 // ai::kPlanFlagWadeOk (131072): a move, pull or boss row may wade shallow water; any other kind is refused.
 static void TestWadeFlagOnRowHopsOnly()
 {
@@ -1087,6 +1113,7 @@ int main()
     TestStandPullFlagOnBossAndPull();
     TestNoSkipFlagOnBossRowsOnly();
     TestGatedBossesAreNeverWaivedByDefault();
+    TestRequiredBossEntryIsNeverWaived();
     TestWadeFlagOnRowHopsOnly();
     TestResetToGossipFlagOnlyOnUnitsHold();
     TestDeadGossipFlagOnlyOnUnitsHold();

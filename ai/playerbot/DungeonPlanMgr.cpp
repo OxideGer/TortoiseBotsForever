@@ -266,6 +266,23 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     table.JoinBossTactics(tactics);
     // Before the seal: a plan this world cannot run is refused whole (one log line), so the run never meets it.
     RefusePlansWithoutWorldData(table, counts);
+    // A boss whose death the route (a gate outside his own leg) or the instance's completion needs must not be waived.
+    // The plan's own rows cannot carry the flag reliably (a re-export replaces them), so the loader marks these by
+    // plan and entry: renumbering the step keeps the protection.
+    struct RequiredBoss { char const* plan; std::uint32_t entry; char const* why; };
+    constexpr RequiredBoss kRequiredBosses[] = {
+        {"molten_core", 12056, "Baron Geddon: the Rune of Zeth can be used only once his encounter is done"},
+        {"wailing_caverns", 3654, "Mutanus: a summon event that never brings him must stay paused"},
+    };
+    for (RequiredBoss const& required : kRequiredBosses)
+    {
+        if (table.MarkBossEntryNoSkip(required.plan, required.entry))
+            continue;
+        for (const DungeonPlan* plan : table.UnsealedPlans())
+            if (plan->name == required.plan)
+                sLog.outError("ai_dungeon_step: plan '%s' has no boss step %u (%s): the never-skip flag is not set",
+                    required.plan, required.entry, required.why);
+    }
     // Sealed even when the tables are empty or missing: `.bot run` then finds no plan.
     table.Seal();
     for (const DungeonPlan* plan : table.All())

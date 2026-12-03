@@ -826,6 +826,28 @@ namespace ai
             return PlanStepRefusal::None;
         }
 
+        // Loading only: the never-skip flag on the boss steps of `entry` in the plan (a required boss whose gate stands
+        // outside its own leg, or whose absence means the instance's own completion event failed). The row key is the
+        // plan and the entry, so a plan re-export that renumbers the step keeps the flag. False before the seal, for an
+        // unknown plan or entry, and when no boss step matches (a plan this world does not have).
+        bool MarkBossEntryNoSkip(const std::string& planName, std::uint32_t entry)
+        {
+            if (Sealed() || !entry)
+                return false;
+            auto it = plans_.find(planName);
+            if (it == plans_.end())
+                return false;
+            bool marked = false;
+            for (PlanStep& step : it->second.steps)
+                if (step.kind == PlanStepKind::Boss && step.entry == entry)
+                {
+                    step.flags |= kPlanFlagNoSkip;
+                    step.flags &= ~kPlanFlagSkipUnreachable;
+                    marked = true;
+                }
+            return marked;
+        }
+
          // Loading only (the loader reads needs after steps): one ai_dungeon_leg_need row.
         // At most one row per (plan, leg, item); Door rows carry the key door
         // (pick at most 300, object required), other modes carry neither.
