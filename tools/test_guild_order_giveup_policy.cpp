@@ -26,6 +26,14 @@ int main()
     // Three deaths in the zone move, even with fresh progress.
     CHECK(ClassifyZoneMove(0, 3) == ZoneMoveTrigger::Deaths);
     CHECK(ClassifyZoneMove(3599, 3) == ZoneMoveTrigger::Deaths);
+    // A zone that already yielded the item keeps the bot through its deaths:
+    // only the worked hour without a new item re-plans it.
+    CHECK(!FarmZoneHasProgress(false, 0));
+    CHECK(FarmZoneHasProgress(true, 0));
+    CHECK(FarmZoneHasProgress(false, 1));
+    CHECK(ClassifyZoneMove(0, 3, true) == ZoneMoveTrigger::None);
+    CHECK(ClassifyZoneMove(3599, 3, true) == ZoneMoveTrigger::None);
+    CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 3, true) == ZoneMoveTrigger::NoProgress);
     // The pick wraps around the plan: 0 -> 1 -> 2 -> 0.
     CHECK(NextZonePick(false, 0, 0, 3) == 0);
     CHECK(NextZonePick(false, 0, 1, 3) == 1);
@@ -51,6 +59,18 @@ int main()
     CHECK(!SearchFailsMoveZone(2));
     CHECK(SearchFailsMoveZone(3));
     CHECK(SearchFailsMoveZone(4));
+    // Empty spots in a zone that already yielded the item are the zone being
+    // worked, not a reason to walk to another plan entry.
+    CHECK(!SearchFailsMoveZone(3, true));
+    CHECK(!SearchFailsMoveZone(9, true));
+
+    // A finished row reports what reached the guild, never delivered plus a
+    // leftover stack above the ordered amount (4/3).
+    CHECK(ReportedHaveOnGain(3, 1, 3) == 3);
+    CHECK(ReportedHaveOnGain(3, 0, 3) == 3);
+    CHECK(ReportedHaveOnGain(2, 1, 3) == 3);
+    CHECK(ReportedHaveOnGain(0, 5, 3) == 3);
+    CHECK(ReportedHaveOnGain(0, 0, 0) == 0);
 
     // A craft reagent farm hands off after 20 min; the full hour only when
     // the hand-off is disabled. The ladder below always offers a sub-order

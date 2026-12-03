@@ -1355,7 +1355,12 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             trip.zoneSinceMs = 0;
     }
     uint32_t const workedSec = (inZone && trip.zoneSinceMs) ? (nowMs - trip.zoneSinceMs) / 1000 : 0;
-    ZoneMoveTrigger const trigger = inZone ? ClassifyZoneMove(workedSec, row->deathsInZone) : ZoneMoveTrigger::None;
+    // A zone that already yielded the item is the bot's zone: deaths there do
+    // not send it to another plan entry, only the worked hour without a new
+    // item (and the search-move budget) re-plans.
+    bool const zoneGathered = FarmZoneHasProgress(row->farmZoneGathered, bagCount);
+    ZoneMoveTrigger const trigger = inZone ? ClassifyZoneMove(workedSec, row->deathsInZone, zoneGathered)
+        : ZoneMoveTrigger::None;
 
     // An outgrown zone only moves when another planned zone is not outgrown:
     // otherwise every request would cycle the same low zones.

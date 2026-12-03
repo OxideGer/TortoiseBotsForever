@@ -2916,7 +2916,8 @@ bool TravelMgr::FishZoneNearestSpot(uint32 zoneId, WorldPosition const& from, Wo
 }
 
 bool TravelMgr::NearestFishSpotOnMap(uint32 mapId, WorldPosition const& from, float maxDistance,
-    uint32 maxZoneSkill, WorldPosition& spot, uint32& zoneId, int32& zoneSkill) const
+    uint32 maxZoneSkill, WorldPosition& spot, uint32& zoneId, int32& zoneSkill,
+    std::function<bool(uint32)> const& zoneAllowed) const
 {
     bool found = false;
     float bestDistance = maxDistance;
@@ -2930,6 +2931,8 @@ bool TravelMgr::NearestFishSpotOnMap(uint32 mapId, WorldPosition const& from, fl
 
         uint32 const pointZone = GetFishZone(point);
         if (!pointZone)
+            continue;
+        if (zoneAllowed && !zoneAllowed(pointZone))
             continue;
 
         int32 const required = tbhost::travel::FishingBaseSkill(pointZone);

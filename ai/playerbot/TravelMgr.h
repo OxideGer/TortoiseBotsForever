@@ -519,9 +519,11 @@ namespace ai
 		// The nearest fish spot on `from`'s map whose zone requirement (a
 		// non-positive one always passes) is at most `maxZoneSkill`. Order
 		// bots fish where they stand, not through a planned zone, so this is
-		// the host errand's spot pick.
+		// the host errand's spot pick. `zoneAllowed` (optional) drops zones
+		// the caller cannot use, e.g. water whose table cannot yield the item.
 		bool NearestFishSpotOnMap(uint32 mapId, WorldPosition const& from, float maxDistance,
-			uint32 maxZoneSkill, WorldPosition& spot, uint32& zoneId, int32& zoneSkill) const;
+			uint32 maxZoneSkill, WorldPosition& spot, uint32& zoneId, int32& zoneSkill,
+			std::function<bool(uint32)> const& zoneAllowed = {}) const;
 
 		// Whether the loaded fish dataset holds any spot in a fishable zone: a
 		// build with no spots has no fishing errand to run.
