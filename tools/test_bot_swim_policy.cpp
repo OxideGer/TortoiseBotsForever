@@ -145,6 +145,47 @@ static void TestFollowSettleKeepsRange()
     CHECK(!SettleKeepsFollowRange(0.0f, 0.0f, 0.0f, 0.4f));
 }
 
+// The goal z a move takes: shallow water and an ask above the surface keep the ask; a deliberate dive keeps its depth; a plan
+// point on the pool floor (a run move or pull, purposeful false) swims at the surface.
+static void TestSwimGoalZ()
+{
+    float const level = 10.0f;
+    float const swimZ = SwimZ(level, kBody);
+    // A pool point 9 yd down (the BFD plan's pool floor): too deep to wade, not a dive the run asked for: swim.
+    CHECK(std::fabs(SwimGoalZ(1.0f, level, 1.0f, kBody, swimZ, false) - swimZ) < kClose);
+    // A deliberate dive for an object on the floor keeps its z.
+    CHECK(std::fabs(SwimGoalZ(7.0f, level, 1.0f, kBody, swimZ, true) - 7.0f) < kClose);
+    // The same point without purpose is a swim.
+    CHECK(std::fabs(SwimGoalZ(7.0f, level, 1.0f, kBody, swimZ, false) - swimZ) < kClose);
+    // Shallow water is waded on the floor, whatever the ask.
+    CHECK(std::fabs(SwimGoalZ(9.0f, level, 8.5f, kBody, 9.0f, false) - 9.0f) < kClose);
+    // An ask above the surface is a deck or a ledge, not a water goal.
+    CHECK(std::fabs(SwimGoalZ(14.0f, level, 1.0f, kBody, swimZ, false) - 14.0f) < kClose);
+    // The surface ask itself (a pool point at the water level) swims a body's depth under.
+    CHECK(std::fabs(SwimGoalZ(level, level, 1.0f, kBody, swimZ, false) - swimZ) < kClose);
+    // A dive that is not deep enough to count as one swims anyway.
+    CHECK(std::fabs(SwimGoalZ(swimZ - 1.0f, level, 1.0f, kBody, swimZ, true) - swimZ) < kClose);
+}
+
+// A follower settles in deep water only while it stays inside its follow range, unless it is under water and must surface.
+static void TestShouldSettle()
+{
+    float const level = 10.0f;
+    float const swimZ = SwimZ(level, kBody);
+    // In range and off its swim z: settle.
+    CHECK(ShouldSettle(true, false, level, swimZ, 1.0f, 0.0f, 0.0f, 8.0f, false));
+    // Out of range by the leader's next step: the follow generator owns it, no settle.
+    CHECK(!ShouldSettle(true, false, level, swimZ, 9.0f, 0.0f, 0.0f, 8.0f, false));
+    // The breath timer overrides the range: a bot under water comes up wherever it is.
+    CHECK(ShouldSettle(true, false, level, swimZ, 9.0f, 0.0f, 0.0f, 8.0f, true));
+    // Already at its swim z: nothing to do.
+    CHECK(!ShouldSettle(true, false, swimZ, swimZ, 0.0f, 0.0f, 0.0f, 8.0f, true));
+    // Shallow water: no settle.
+    CHECK(!ShouldSettle(false, false, level, swimZ, 0.0f, 0.0f, 0.0f, 8.0f, true));
+    // A moving bot is left to the generator.
+    CHECK(!ShouldSettle(true, true, level, swimZ, 0.0f, 0.0f, 0.0f, 8.0f, true));
+}
+
 int main()
 {
     TestSwimDepthKeepsHeadOut();
@@ -153,8 +194,10 @@ int main()
     TestSurfacesForBreath();
     TestAskedFromAboveIsNotAWaterGoal();
     TestPurposefulDives();
+    TestSwimGoalZ();
     TestLoweredLegsRestoreWhenUnderTheBank();
     TestFollowSettleKeepsRange();
+    TestShouldSettle();
     std::cout << "bot swim policy: all tests passed\n";
     return 0;
 }

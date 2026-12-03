@@ -59,6 +59,18 @@ namespace ai::BotSwimPolicy
         return askZ < swimZ - kDiveMargin && std::fabs(askZ - botZ) > kDiveMargin;
     }
 
+    // The z a goal in deep water takes: the ask itself when the water is not deep (a wade) or the ask is above the surface (a deck,
+    // a ledge over a pool); a deliberate dive keeps its depth; every other goal -- a plan point on the pool floor, a move, a pull,
+    // a boss -- swims at the surface (`purposeful` is false: the run never asks a bot to dive).
+    inline float SwimGoalZ(float askZ, float level, float floorZ, float collisionHeight, float botZ, bool purposeful)
+    {
+        if (!IsDeep(level, floorZ, collisionHeight) || AskedFromAbove(askZ, level))
+            return askZ;
+        if (purposeful && IsPurposefulDive(askZ, botZ, SwimZ(level, collisionHeight)))
+            return askZ;
+        return SwimZ(level, collisionHeight);
+    }
+
     // A bot standing still this far off its swim z is settled onto it: up from the lake floor before it drowns, or down from the
     // top of the water where a navmesh route left it.
     inline constexpr float kSettleTolerance = 0.75f;
@@ -92,5 +104,16 @@ namespace ai::BotSwimPolicy
     {
         float const limit = followRange - kFollowRangeMargin;
         return limit > 0.0f && dx * dx + dy * dy + dz * dz < limit * limit;
+    }
+
+    // A follower in deep water that is not moving (the leader stands) is settled onto its swim z: it would otherwise stand on the
+    // navmesh's water surface or on the pool floor. The settle is a vertical move the follow generator does not own, so it happens
+    // only while it stays inside the follow range -- or while the breath timer runs (the bot is under water and must come up).
+    inline bool ShouldSettle(bool inDeep, bool moving, float botZ, float swimZ, float dx, float dy, float dz,
+        float followRange, bool breathTimerRunning)
+    {
+        if (!inDeep || moving || !NeedsSettle(botZ, swimZ))
+            return false;
+        return breathTimerRunning || SettleKeepsFollowRange(dx, dy, dz, followRange);
     }
 }
