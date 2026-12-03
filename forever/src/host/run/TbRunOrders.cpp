@@ -764,16 +764,17 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     if (!PreflightBatch(batch, refusal))
         return refusal;
     // The approach skip (the order's `skip`) lands only where the policy's own read found it dry: the floor of its 4-yd probe
-    // within DungeonRun::kSkipFloorBelowYd / kSkipFloorAboveYd of the point, and out of liquid at the height the lead bot lands
-    // on. The order's coordinates are rounded to 0.1 yd and a wider search can find another floor, so the landing is judged
-    // here, on the point the teleport goes to.
+    // within DungeonRun::kSkipFloorBelowYd / kSkipFloorAboveYd of the point, and out of liquid both at the point and at the
+    // height the lead bot lands on (SkipLandingDry). The order's coordinates are rounded to 0.1 yd and a wider search can find
+    // another floor, so the same checks are made here on the coordinates the teleport goes to.
     float const floor = p.skip ? GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f) : GetHeightCompat(map, p.x, p.y, p.z);
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
     if (p.skip)
     {
         bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
             floor <= p.z + DungeonRun::kSkipFloorAboveYd;
-        if (!onFloor || liquid::PointRefusedOnMap(map, p.x, p.y, ground + DungeonRun::kSkipFloorAboveYd))
+        if (!onFloor || liquid::PointRefusedOnMap(map, p.x, p.y, p.z) ||
+            liquid::PointRefusedOnMap(map, p.x, p.y, ground + DungeonRun::kSkipFloorAboveYd))
             return Refuse("landing", "The approach skip's landing is off its floor band or in liquid.");
     }
     lead->NearTeleportTo(p.x, p.y, ground + 0.5f, lead->GetOrientation());

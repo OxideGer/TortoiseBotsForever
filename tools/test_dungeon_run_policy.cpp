@@ -2111,7 +2111,7 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
 }
 
 // The approach cap's teleport skips are counted per run (Run::approachSkips, kMaxApproachSkips): a skip counts when its
-// teleport lands, so a held or refused one spends none. The first three of a run go through, one a step; the cap after them
+// teleport is sent, a refused send gives it back, and a held one (never sent) spends none. The first three of a run go through, one a step; the cap after them
 // pauses with the count. The count runs on across the steps; a wet point at the cap is no skip (no count, the hops' pause as
 // before); a player's resume starts the count over, an automatic resume does not.
 static void TestApproachSkipsStopAtThreePerRun()
@@ -2130,8 +2130,8 @@ static void TestApproachSkipsStopAtThreePerRun()
             f.leadX = 0;  // ... and dragged back: no nearer to the point
         }
     };
-    // A skip that lands: armed (nothing spent yet), its point read clear, the teleport sent and landed on the point, and the
-    // step done. The count is one more after the landing.
+    // A skip that lands: armed (nothing spent yet), its point read clear, the teleport sent (counted from the send on) and
+    // landed on the point, and the step done.
     auto landedSkip = [&](Run& r, Facts& f)
     {
         std::uint32_t const before = r.approachSkips;
@@ -2141,6 +2141,7 @@ static void TestApproachSkipsStopAtThreePerRun()
         std::string order;
         StrandedTeleportTick(r, f, 0, order);
         CHECK(order.find("rescue from ") == 0 && order.compare(order.size() - 5, 5, " skip") == 0);
+        CHECK(r.approachSkips == before + 1);
         f.leadX = r.plan->steps[r.strandIdx].x;
         StrandedTeleportTick(r, f, kStrandSettleMs, order);
         CHECK(r.approachSkips == before + 1);
@@ -2204,6 +2205,56 @@ static void TestApproachSkipsStopAtThreePerRun()
     ws.approachSkips = kMaxApproachSkips;
     dragBack(ws, g);
     CHECK(ws.state == State::Paused && ws.note.find("approach skips used up") == std::string::npos);
+}
+
+// The approach skip is counted when its teleport is sent, not when it is armed: a step change in the settle window keeps the
+// count (ResetStep never clears it), and a send the executor refuses gives its count back (OrderRefused), so a refused send
+// spends none of the run's three.
+static void TestApproachSkipCountIsSentNotLanded()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000), Step(PlanStepKind::Move, 2000)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    // The send goes out and the step changes before the settle timer: the count is kept, and the run goes on.
+    dragBack(r, f);
+    CHECK(r.strandDue && r.approachSkips == 0);
+    RescueReadClear(f, r);
+    std::string order;
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 1);
+    NextStep(r, "skipped during the settle");
+    CHECK(r.approachSkips == 1 && !r.strandOn);
+    // The next step's send is refused: its count goes back, so the run has its three again.
+    dragBack(r, f);
+    CHECK(r.strandDue && r.approachSkips == 1);
+    RescueReadClear(f, r);
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 2);
+    OrderRefused(r, order, "failed: the lead bot is not in the world");
+    CHECK(r.approachSkips == 1 && r.strandDue && r.state == State::Running); // the policy tries the send again
+    // The retry is counted when it is sent and given back when it is refused again: the run still has one counted skip.
+    RescueReadClear(f, r);
+    StrandedTeleportTick(r, f, 0, order);
+    CHECK(order.find("rescue from ") == 0 && r.approachSkips == 2);
+    OrderRefused(r, order, "failed: the lead bot is not in the world");
+    CHECK(r.approachSkips == 1);
 }
 
 // A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
@@ -40236,6 +40287,7 @@ int main()
     TestApproachHopCapCountsHopsWithoutProgress();
     TestApproachHopCapSkipsMoveStepByTeleport();
     TestApproachSkipsStopAtThreePerRun();
+    TestApproachSkipCountIsSentNotLanded();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();

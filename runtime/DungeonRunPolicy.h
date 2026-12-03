@@ -2360,8 +2360,9 @@ struct Run
     float hopX = 0.0f, hopY = 0.0f, hopZ = 0.0f;
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
-    // The approach cap's teleport skips that landed in this run (counted in StrandedTeleportTick, at most kMaxApproachSkips
-    // are taken). Kept across steps: reset by the run's start and by a player's resume (ResumeChecked) only, never by ResetStep.
+    // The approach cap's teleport skips taken in this run: counted when sent (StrandedTeleportTick), given back when refused
+    // (OrderRefused), at most kMaxApproachSkips. Kept across steps: reset by the run's start and by a player's resume
+    // (ResumeChecked) only, never by ResetStep.
     std::uint32_t approachSkips = 0;
     // A pull or boss step whose approach hops got no nearer (ApproachStand): a stand the
     // glue's NearestReachablePoint finds within kApproachStandYd of the pack, the party
@@ -8255,6 +8256,9 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // failed try (StrandFailed). The step is marked done only on arrival.
     if (order.compare(0, 7, "rescue ") == 0)
     {
+        // An approach skip was counted when it was sent (StrandedTeleportTick): a refused send spends none.
+        if (order.size() > 5 && order.compare(order.size() - 5, 5, " skip") == 0 && r.approachSkips > 0)
+            --r.approachSkips;
         r.strandOn = false;
         r.strandMs = 0;
         EnterPhase(r, Phase::Begin);
@@ -12794,9 +12798,9 @@ inline bool MoveSkipAllowed(const Run& r, const Facts& f, const PlanStep& s)
         f.unreadMemberSlots == 0 && SkipLandingDry(f, s.x, s.y, s.z);
 }
 
-// The skip is taken when MoveSkipAllowed holds and the run has fewer than kMaxApproachSkips completed skips. The count
-// goes up when the teleport lands (StrandedTeleportTick): a skip that is held, refused or failed spends none. With the
-// count spent, ApproachHop pauses with the count (the skip would otherwise be taken).
+// The skip is taken when MoveSkipAllowed holds and the run has fewer than kMaxApproachSkips counted skips. The count goes
+// up when the teleport is sent (StrandedTeleportTick) and comes back when the send is refused (OrderRefused): a skip held
+// before the send spends none. With the count spent, ApproachHop pauses with the count (the skip would otherwise be taken).
 inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
 {
     return r.approachSkips < kMaxApproachSkips && MoveSkipAllowed(r, f, s);
@@ -14439,8 +14443,6 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             return true;
         }
         r.strandStep = r.step;
-        if (r.strandApproach)
-            ++r.approachSkips; // the approach skip landed: one of the run's kMaxApproachSkips
         r.strandApproach = false; // the skip went through: nothing to pause for after it
         if (!r.strandParty)
             NoteCheckpoint(r, r.strandIdx); // the lead bot stands on that point (kArriveYd): past every hole before it
@@ -14822,7 +14824,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     r.passSpotKnown = false;
     r.approachHops = 0;
     r.walkBackRefusals = 0;
-    // An approach skip's teleport carries `skip`: the executor judges its landing (TbRunOrders DoRescue).
+    // An approach skip is counted when its teleport is sent (OrderRefused gives a refused send back), so a step change
+    // before the settle timer cannot lose it. Its teleport carries `skip`: the executor judges its landing (DoRescue).
+    if (r.strandApproach)
+        ++r.approachSkips;
     order = "rescue from " + now + " to " + Num(tx) + " " + Num(ty) + " " + Num(tz) + (r.strandApproach ? " skip" : "");
     r.note = "the lead bot is stranded at " + now + " with no way back: teleporting it to " + chosen;
     r.rescueScanWanted = false; // the read was used (a later rescue asks again)
