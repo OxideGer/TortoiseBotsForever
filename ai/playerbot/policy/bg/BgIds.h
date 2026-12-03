@@ -23,6 +23,11 @@ inline constexpr std::uint32_t kAbMapId = 529;
 // BattlemasterList ids, which are also the BattlegroundTypeId values and the queue's BattlemasterListId (SharedDefines.h:6948-6949).
 inline constexpr std::uint32_t kWsgListId = 2;
 inline constexpr std::uint32_t kAbListId = 3;
+// SharedDefines.h: `BATTLEGROUND_RB             = 32`. BattlegroundMgr::IsRandomBattleground reads it (BattlegroundMgr.cpp:614);
+// CreateNewBattleground (:370) picks one of the list's maps with GetRandomBG (:845) and sets the picked map's template on the new
+// battleground while the queue id stays 32 (Battleground.h:279), so inside a random match Battleground::GetTypeID() is the
+// picked map's list id and GetQueueID().BattlemasterListId is this one.
+inline constexpr std::uint32_t kRandomListId = 32;
 
 // ---- Warsong Gulch, map 489 (battleground_warsong_gulch.cpp:638-668) ----
 inline constexpr std::uint32_t kWsgSilverwingFlag = 179830;   // Alliance's stand, taken by the Horde
