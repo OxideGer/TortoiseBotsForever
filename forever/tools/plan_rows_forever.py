@@ -353,7 +353,9 @@ EVENT_BOSSES = {
 }
 
 def fix_razorfen_kraul(steps, units, log):
-    """Leg 4 pull group 9 approach (TBF #829). The Turtle route reaches the packs of pull groups 9 and 10 (z 56, 55) from a
+    """Two routes of the Turtle plan this world's mesh cannot walk.
+
+    Leg 4 pull group 9 approach (TBF #829). The Turtle route reaches the packs of pull groups 9 and 10 (z 56, 55) from a
     ledge: four `approach` moves at z 77.8 -> 73.1 along y 1801 -> 1797 (x 1989.7 -> 1970.9), then a drop to the pack. This
     world's mesh has no floor there: the nearest floor under those points is z 108.3 / 101.8 / 95.3 / 90.0 (the points hang
     20-30 yd off it) and the pack's floor is a separate pocket with no link from the ledge side (live runs 2026-12-03: the
@@ -361,7 +363,16 @@ def fix_razorfen_kraul(steps, units, log):
     the mesh: pull group 0's stand, back down the entry route and round through the south (2155 1493, 2043 1479, 2028 1523),
     then up the z 55-65 corridor the leg's own `approach path` rows walk the other way afterwards (forever path-check, map 47:
     complete, 1147 yd). The four ledge moves are replaced by waypoints of that route (every corner of the mesh path, one
-    every ~45 yd), so each hop is a short sight line and the 8-hop cap counts progress along it."""
+    every ~45 yd), so each hop is a short sight line and the 8-hop cap counts progress along it.
+
+    Leg 4 -> leg 5. Leg 4 ends at pull group 11 in the rotthorn pocket, below the rim; leg 5 opens at the agathelos den
+    entry 2090.7 1922.9 66.3, 189 yd away. The walker's route from the pocket to the den entry is the 1158-yd one that
+    stops 26.5 yd short, so a live run's party could not get nearer than 195 yd and paused at the leg's first move after
+    8 approach hops. The den's floor is reached by the corridor the plan walks the other way in legs 7 and 8: the route
+    from the leg's own pull group 1 stand (2092.61 1774.1, the corridor's south mouth) up to the leg 8 corner over the den
+    (2112 1877.3), then down to the den. The pocket stands 26.6 yd from that leg's pull group 0 stand, so the tail of leg 4
+    gets four move rows on points the plan already carries: 26.6, 24.0, 51.1, 55.4 and 50.8 yd to the leg 5 point (each a
+    complete walk on map 47, at most 1.4 yd of drop)."""
     way = [
         (2113.330, 1709.870, 81.620), (2128.710, 1666.110, 82.650), (2161.900, 1631.510, 81.920),
         (2177.160, 1585.890, 78.640), (2170.300, 1538.160, 72.200), (2155.490, 1492.810, 68.030),
@@ -373,22 +384,38 @@ def fix_razorfen_kraul(steps, units, log):
     ]
     old = sorted((s for s in steps if s['leg'] == 4 and s['kind'] == 'move' and s['comment'] == 'pull group 9 approach'),
                  key=lambda s: s['seq'])
-    if not old:
+    if old:
+        assert len(old) == 4 and [s['seq'] for s in old] == list(range(old[0]['seq'], old[0]['seq'] + 4)), 'leg 4 pull group 9 approach'
+        first = old[0]['seq']
+        for s in old:
+            steps.remove(s)
+        for s in steps:
+            if s['leg'] == 4 and s['seq'] > first:
+                s['seq'] -= 4
+        for u in units:
+            if u['leg'] == 4 and u['seq'] > first:
+                u['seq'] -= 4
+        for i, (x, y, z) in enumerate(way):
+            insert_step(steps, units, 4, first + i, dict(kind='move', x=x, y=y, z=z,
+                        comment='pull group 9 approach (the walkable way round: this world has no ledge route)'))
+        log.append(f"  fix: leg 4 pull group 9 approach: {len(old)} ledge moves (no floor, z 77.8-73.1) replaced by {len(way)} mesh waypoints")
+
+    den_comment = 'leg 5 approach (the walkable way round: the den corridor)'
+    if any(s['leg'] == 4 and s['comment'] == den_comment for s in steps):
         return
-    assert len(old) == 4 and [s['seq'] for s in old] == list(range(old[0]['seq'], old[0]['seq'] + 4)), 'leg 4 pull group 9 approach'
-    first = old[0]['seq']
-    for s in old:
-        steps.remove(s)
-    for s in steps:
-        if s['leg'] == 4 and s['seq'] > first:
-            s['seq'] -= 4
-    for u in units:
-        if u['leg'] == 4 and u['seq'] > first:
-            u['seq'] -= 4
-    for i, (x, y, z) in enumerate(way):
-        insert_step(steps, units, 4, first + i, dict(kind='move', x=x, y=y, z=z,
-                    comment='pull group 9 approach (the walkable way round: this world has no ledge route)'))
-    log.append(f"  fix: leg 4 pull group 9 approach: {len(old)} ledge moves (no floor, z 77.8-73.1) replaced by {len(way)} mesh waypoints")
+    leg4 = sorted((s for s in steps if s['leg'] == 4), key=lambda s: s['seq'])
+    to5 = step_at(steps, 5, 0)
+    assert leg4[-1]['kind'] == 'pull' and str(leg4[-1]['comment']).startswith('pull group ') \
+        and to5['kind'] == 'move' and abs(to5['x'] - 2090.7) < 0.01 and abs(to5['y'] - 1922.9) < 0.01, 'leg 4 -> leg 5'
+    # Points the plan already walks: this leg's pull group 0 and 1 stands, then the leg 8 corridor points from the
+    # den's south mouth up over the den.
+    den = [(2089.820, 1750.240, 77.730), (2092.610, 1774.100, 78.280),
+           (2108.930, 1822.500, 80.210), (2112.000, 1877.333, 72.820)]
+    for i, (x, y, z) in enumerate(den):
+        insert_step(steps, units, 4, leg4[-1]['seq'] + 1 + i, dict(kind='move', x=x, y=y, z=z, comment=den_comment))
+    log.append(f"  fix: leg 4 -> leg 5: the {leg4[-1]['x']:.1f} {leg4[-1]['y']:.1f} -> {to5['x']:.1f} {to5['y']:.1f} walk "
+               f"(a {math.dist((leg4[-1]['x'], leg4[-1]['y'], leg4[-1]['z']), (to5['x'], to5['y'], to5['z'])):.0f} yd "
+               f"no-walk row) gets {len(den)} waypoints of the den corridor the plan already walks, at most 60 yd apart")
 
 
 PLAN_FIXES = {

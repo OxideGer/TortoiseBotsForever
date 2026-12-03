@@ -230,6 +230,16 @@ def check(path, map_id):
         # them is z 108 -> 90) and the pack's pocket has no link from there; the hop loop paused at the cap three times
         if any(t['kind'] == 'move' and 1970 < t['x'] < 1990.5 and 1796 < t['y'] < 1802 and 73 < t['z'] < 78 for t in steps.values()):
             errs.append('razorfen_kraul: leg 4 still walks the pull group 9 ledge moves (no floor under them in this world)')
+        # live runs 2026-12-03 round 2: the party ends leg 4 in the rotthorn pocket and the leg 5 'to' is the den entry
+        # 189 yd away; the straight row is no walk from there (the hop loop paused 195 yd out), so the tail of leg 4 walks
+        # the den corridor instead, every hop a sight line
+        order = [t for _k, t in sorted(steps.items()) if _k[0] in (4, 5)]
+        last4 = max(i for i, t in enumerate(order) if t['leg'] == 4)
+        chain = order[last4:]
+        hops = [math.dist((a['x'], a['y'], a['z']), (b['x'], b['y'], b['z'])) for a, b in zip(chain, chain[1:])]
+        if not hops or max(hops) > 60.0:
+            errs.append('razorfen_kraul: the leg 4 -> leg 5 walk hops %.0f yd (the pocket to the den entry is no walk from '
+                        'there: the tail of leg 4 must use the den corridor points)' % (max(hops) if hops else 0.0))
     return name, len(units), errs
 
 
