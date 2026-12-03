@@ -42,9 +42,18 @@ class SwimPathWiringTest(unittest.TestCase):
     def test_step_keeps_by_the_policy(self):
         self.assertIn("ClassifyPathStepType(static_cast<uint32>(type), forceNormalPath)", self.step)
         self.assertIn("verdict == PathStepVerdict::KeepIfSwimLine && SwimPathFits(retvec, bot)", self.step)
-        self.assertIn("if (KeepPathStep(static_cast<uint32>(type), forceNormalPath, swimLine, swimLine))\n        return retvec;", self.step)
+        self.assertIn("if (KeepPathStep(static_cast<uint32>(type), forceNormalPath, swimLine, swimLine))\n    {\n        LowerSwimRouteFor(bot, retvec);\n        return retvec;\n    }", self.step)
         # The old equality test is gone from the final decision.
         self.assertNotIn("|| type == PATHFIND_NORMAL)", self.step)
+
+    def test_step_lowers_the_water_route(self):
+        # A route over deep water is lowered to the swim z at both returns (issue #786): the navmesh holds a pool on its surface,
+        # so the bot would otherwise walk on top of it.
+        self.assertIn("LowerSwimRouteFor(bot, retvec);\n            return retvec;", self.step)
+        self.assertIn("ai::LowerSwimRoute(path, levelFloorAt, bot->GetCollisionHeight());", WORLDPOS)
+        self.assertIn("WorldPosition::TerrainHeight(map, x, y, z, DEFAULT_HEIGHT_SEARCH)", WORLDPOS)
+        # DispatchMovement keeps a lowered swim z the core's clamp would raise.
+        self.assertIn("if (point.isInWater() || point.isUnderWater())\n                p.z = navmeshZ;", MOVES)
 
     def test_step_keeps_the_underwater_incomplete_branch(self):
         # Codex review 2026-10-23: the partial path's swim-on step asks the full-line test.

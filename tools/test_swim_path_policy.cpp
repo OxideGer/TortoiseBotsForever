@@ -577,6 +577,51 @@ static void TestSwimOutRises()
     CHECK(!SwimOutNeedsRise(200.8f, 202.2f));     // 0.9 yd below the rise point: no rise
 }
 
+// A route point over deep water is lowered to the swim z: the navmesh holds a pool on its surface, so a route there walks on top
+// of the water. A lowered point stays; a point at the pool floor (a dive the route keeps) and a dry or shallow point do not move.
+static void TestRouteOverDeepWaterIsLowered()
+{
+    struct Point
+    {
+        float x, y, z;
+        float getX() const { return x; }
+        float getY() const { return y; }
+        float getZ() const { return z; }
+        void setZ(float value) { z = value; }
+    };
+    // A 10 yd pool from x = 1 to x = 30 (surface z = 0), dry before x = 1.
+    auto const levelFloorAt = [](float x, float, float, float& level, float& floorZ)
+    {
+        if (x < 1.0f || x > 30.0f)
+            return false;
+        level = 0.0f;
+        floorZ = -10.0f;
+        return true;
+    };
+    float const body = 2.03f;
+    float const swimZ = ai::BotSwimPolicy::SwimZ(0.0f, body);
+    std::vector<Point> route = { { 0.0f, 0.0f, 0.0f }, { 5.0f, 0.0f, 0.0f }, { 15.0f, 0.0f, -9.0f }, { 35.0f, 0.0f, 0.0f } };
+    ai::LowerSwimRoute(route, levelFloorAt, body);
+    CHECK(std::fabs(route[0].z - 0.0f) < 1e-5f);        // dry land: unchanged
+    CHECK(std::fabs(route[1].z - swimZ) < 1e-5f);       // on the pool's surface: lowered
+    CHECK(std::fabs(route[2].z + 9.0f) < 1e-5f);        // a floor point (a dive): never raised
+    CHECK(std::fabs(route[3].z - 0.0f) < 1e-5f);        // past the pool: unchanged
+    // A second pass changes nothing (a lowered point already sits at its swim z).
+    std::vector<Point> const once = route;
+    ai::LowerSwimRoute(route, levelFloorAt, body);
+    CHECK(std::fabs(route[1].z - once[1].z) < 1e-5f && std::fabs(route[2].z - once[2].z) < 1e-5f);
+    // Shallow water (floor one body below the surface) is waded; the point keeps its z.
+    auto const shallow = [](float, float, float, float& level, float& floorZ)
+    {
+        level = 0.0f;
+        floorZ = -1.0f;
+        return true;
+    };
+    std::vector<Point> wade = { { 5.0f, 0.0f, -1.0f } };
+    ai::LowerSwimRoute(wade, shallow, body);
+    CHECK(std::fabs(wade[0].z + 1.0f) < 1e-5f);
+}
+
 int main()
 {
     TestSwimAnswersInWaterAreKept();
@@ -599,6 +644,7 @@ int main()
     TestLongHandoffRouteIsRefused();
     TestFirstFailingSampleIsNamed();
     TestSwimOutRises();
+    TestRouteOverDeepWaterIsLowered();
     std::cout << "swim path policy: all tests passed\n";
     return 0;
 }

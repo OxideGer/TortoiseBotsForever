@@ -105,6 +105,8 @@ struct Config
     bool autoCc = false;
     std::uint32_t autoCcAbove = 2;
     bool autoCcRisky = false;
+    // AiPlayerbot.DungeonRunSwim: the run's moves may swim (MoveMaySwim, the swim rule of TbRunLiquid.h).
+    bool swim = false;
 };
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
@@ -126,6 +128,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.linkedDeath = c.linkedDeath;
     f.nearWipeStopCount = DungeonRun::NearWipeStopCount(false, c.nearWipeStopParty, c.nearWipeStop);
     f.nearWipeStopWindowMs = c.nearWipeStopMinutes * 60000u;
+    f.swim = c.swim;
     // on here: the pull's healer gate (WC run 8: the tank died first, out of its healer's reach) and the respawn-aware walk back's pull cap
     f.healerPullGate = true;
     f.walkBackPullCap = kWalkBackPullCap;

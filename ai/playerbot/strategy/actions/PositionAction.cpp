@@ -271,6 +271,9 @@ bool ReturnToStayPositionAction::isUseful()
     PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
     if (!stayPosition.isSet() || stayPosition.mapId != bot->GetMapId() || !ai->CanMove())
         return false;
+    // A bot standing in water is settled onto its swim z each tick (SettleSwimZ): Execute takes that before the stay walk.
+    if (bot->IsInWater() || bot->IsUnderWater())
+        return true;
     return StayWalkDueNow(ai, bot, stayPosition);
 }
 
@@ -282,6 +285,9 @@ bool ReturnToStayPositionAction::Execute(Event& event)
     PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
     if (!stayPosition.isSet())
         return false;
+    // A bot standing in deep water floats at its swim z before the stay walk (the walk's z is the stay point's).
+    if (SettleSwimZ(ai, bot, nullptr, ai->GetRange("follow")))
+        return true;
     // The walk's point is the trigger's (StayWalkDueNow): the stay, or its clamp under a live boss anchor.
     PositionEntry point = stayPosition;
     bool const pointOk = StayWalkPoint(ai, bot, point);

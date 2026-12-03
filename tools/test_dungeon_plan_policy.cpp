@@ -960,7 +960,37 @@ static void TestRequiredBossEntryIsNeverWaived()
     CHECK(!table.MarkBossEntryNoSkip("p", 3654)); // sealed
 }
 
-// ai::kPlanFlagWadeOk (131072): a move, pull or boss row may wade shallow water; any other kind is refused.
+// ai::kPlanFlagSwimOk (524288): a move, pull or boss row may end in deep water; any other kind is refused. Plan data only.
+static void TestSwimFlagOnRowKinds()
+{
+    CHECK(kPlanFlagSwimOk == 524288);
+    CHECK((kPlanFlagSwimOk & (kPlanFlagWadeOk | kPlanFlagNoSkip | kPlanFlagEscortNpc | kPlanFlagExact | kPlanFlagStandPull)) == 0);
+    PlanStep move = Step(0, 250, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::None && (move.flags & kPlanFlagSwimOk));
+    PlanStep pull = Step(0, 251, PlanStepKind::Pull);
+    pull.entries = {5053};
+    pull.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None && (pull.flags & kPlanFlagSwimOk));
+    PlanStep boss = Step(0, 252, PlanStepKind::Boss);
+    boss.entry = 3654;
+    boss.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(boss) == PlanStepRefusal::None && (boss.flags & kPlanFlagSwimOk));
+    PlanStep hold = Step(0, 253, PlanStepKind::Hold);
+    hold.entries = {3636};
+    hold.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(hold) == PlanStepRefusal::BadParam);
+    PlanStep gossip = Step(0, 254, PlanStepKind::Gossip, 1.0f, 2.0f, 3.0f);
+    gossip.entry = 3678;
+    gossip.param = 1;
+    gossip.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::BadParam);
+    PlanStep direct = Step(0, 255, PlanStepKind::MoveDirect, 1.0f, 2.0f, 3.0f);
+    direct.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(direct) == PlanStepRefusal::BadParam);
+}
+
+
 static void TestWadeFlagOnRowHopsOnly()
 {
     CHECK(kPlanFlagWadeOk == 131072);
@@ -1214,6 +1244,7 @@ int main()
     TestGatedBossesAreNeverWaivedByDefault();
     TestRequiredBossEntryIsNeverWaived();
     TestWadeFlagOnRowHopsOnly();
+    TestSwimFlagOnRowKinds();
     TestResetToGossipFlagOnlyOnUnitsHold();
     TestDeadGossipFlagOnlyOnUnitsHold();
     TestHoldTimeoutCeiling();

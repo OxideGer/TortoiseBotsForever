@@ -1737,6 +1737,11 @@ struct Facts
     bool leadInWater = false;
     bool leadMoveFailed = false;
     std::string leadMoveFailReason;
+    // AiPlayerbot.DungeonRunSwim (default 0): the run's moves may swim (MoveMaySwim), and a walk to a point over deep water is
+    // judged at the swim z the glue read for it (walkSwim, walkSwimX/Y/Z: the walk point the read was made for).
+    bool swim = false;
+    bool walkSwim = false;
+    float walkSwimX = 0.0f, walkSwimY = 0.0f, walkSwimZ = 0.0f;
     // Its stay walk rests after failed walks (StayArrivalPolicy.h StayWalkBackingOff), and
     // how many failed in a row: the stuck note names that rather than an older fail reason.
     bool leadStayWalkResting = false;
@@ -9200,12 +9205,29 @@ inline bool MoveMayWade(bool runIssued, bool liveStep)
     return runIssued && liveStep;
 }
 
+// The swim permission of an order (TbRunOrders.cpp SwimOrder): with AiPlayerbot.DungeonRunSwim on, a move the run issues for itself
+// and a live plan step may cross and end in deep water: the goal is lowered to the surface (BotSwimPolicy.h SwimGoalZ) and the route
+// is judged by the swim rule (TbRunLiquid.h SwimPointOf: water and ocean pass, lava, slime and dark water still refuse). A player's
+// `.tb cmd move` and a run with no live step keep the dry rule, and the knob off keeps it everywhere.
+inline bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn)
+{
+    return swimOn && runIssued && liveStep;
+}
+
+// The ground-plane distance (WalkTo's swim read names its point with it).
+inline float GroundDistance(float ax, float ay, float bx, float by);
+
 // Walks the party to a point. True once the lead bot is there; otherwise
 // `order` may hold the move to send. Pauses after kWalkTries moves without
 // progress.
 inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direct, std::uint32_t dt,
     std::string& order)
 {
+    // A point over deep water swims at the surface (AiPlayerbot.DungeonRunSwim): the glue read the swim z for this walk point
+    // (Facts::walkSwim), so the order and the arrival judge that height, not the plan point on the pool floor. The read names its
+    // point: a walk just started still carries the previous point's answer.
+    if (f.swim && f.walkSwim && GroundDistance(f.walkSwimX, f.walkSwimY, x, y) <= kArriveYd)
+        z = f.walkSwimZ;
     float const dist = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, x, y, z);
     // The anchor is where the lead bot actually stands on arrival: the point,
     // or, for a stalled arrival short of it (a point off the mesh), its own spot.

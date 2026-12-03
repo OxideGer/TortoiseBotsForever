@@ -196,6 +196,10 @@ namespace ai
     // his death). kPlanFlagSkipUnreachable is the old explicit skip and keeps that meaning on the rows that carry it;
     // both on one row is refused (BadParam). Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoSkip = 262144;
+    // move, pull or boss only: the row's own point may lie in deep water; the run swims it at the surface (DungeonRunSwim). Plan data
+    // only, the swim counterpart of kPlanFlagWadeOk: the engine infers the water from the liquid read, and the bit gates nothing.
+    // Any other kind with this flag is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagSwimOk = 524288;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -629,6 +633,9 @@ namespace ai
         if ((step.flags & kPlanFlagEscortNpc) && step.kind != PlanStepKind::Hold)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWadeOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
+            step.kind != PlanStepKind::Boss)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagSwimOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
             step.kind != PlanStepKind::Boss)
             return PlanStepRefusal::BadParam;
         if (step.exactLaunch && step.kind != PlanStepKind::MoveDirect)

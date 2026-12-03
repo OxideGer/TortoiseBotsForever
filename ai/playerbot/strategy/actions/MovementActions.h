@@ -24,6 +24,13 @@ namespace ai
     // public (the friend below).
     bool RunOutFromGroup(MovementAction& mover, PlayerbotAI* ai, Player* bot, float radius, bool requireHealer);
 
+    // A bot left standing in deep water is settled onto its swim z (BotSwimPolicy.h ShouldSettle): the navmesh holds deep water on
+    // its surface and a goal's ground probe finds the lake floor, so an idle bot stands on the water or under it until it drowns.
+    // One vertical move, only while no generator owns the bot (a boss mover, a spline, a fight) and inside `followRange` of
+    // `anchor` -- unless it is under water and must come up. `anchor` may be null (a stay: the bot's own spot). True: the settle
+    // move went out.
+    bool SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange);
+
     class MovementAction : public Action
     {
     public:

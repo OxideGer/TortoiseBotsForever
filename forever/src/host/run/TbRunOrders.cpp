@@ -175,6 +175,7 @@ struct MoveCheck
     bool liquidOnWay = false;       // R6: the point, or the walked route to it, is in or on liquid (TbRunLiquid.h rule)
     std::string liquidAt;           // where the route was refused ("x y z"), for the answer's text
     liquid::WadeSample wadeTrace;   // a wade hop's deepest wet sample (the live log line), empty on any other order
+    liquid::SwimState swimTrace;    // a swim move's first refused sample (or its long wet stretch), empty on any other order
     liquid::LiquidProbe liquidProbe; // the refusal's sample: the core's status, level and depth there (the live log line)
     float liquidX = 0.0f, liquidY = 0.0f, liquidZ = 0.0f;
 };
@@ -210,11 +211,18 @@ bool WadeOrder(Party const& ctx)
     return DungeonRun::MoveMayWade(ctx.fromRun, liveStep);
 }
 
+// The swim permission (DungeonRun::MoveMaySwim): the same run-issued move and live step, only with AiPlayerbot.DungeonRunSwim on.
+bool SwimOrder(Party const& ctx)
+{
+    bool const liveStep = ctx.runRec && ctx.runRec->run.plan && ctx.runRec->run.step < ctx.runRec->run.plan->steps.size();
+    return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, sPlayerbotAIConfig.dungeonRunSwim);
+}
+
 // The floor snap and the path of one mover. Differences from Turtle (said in the notes): the snap reads no liquid (a water point is not kept in the
 // water, it is lifted to the surface like any point with no floor under it, and then judged by its path), and the path is one query with no steep-slope
 // exclusion and no permissive retry (ExcludeSteepSlopes is not ported: the path may use a slope Turtle excludes, the verdict is never stricter than
 // the mesh).
-MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gather, bool wade)
+MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gather, bool wade, bool swim)
 {
     MoveCheck check;
     Map* map = mover->GetMap();
@@ -226,6 +234,15 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         if (!RemoteCommander::FloorBelowUsable(point.z, belowZ, belowZ > INVALID_HEIGHT))
             aboveZ = GetHeightCompat(map, point.x, point.y, point.z + RemoteCommander::kFloorSnapRange, true, 2.0f * RemoteCommander::kFloorSnapRange);
         point.z = RemoteCommander::ChooseFloorZ(point.z, belowZ, belowZ > INVALID_HEIGHT, aboveZ, aboveZ > INVALID_HEIGHT, false, 0.0f, false, true);
+    }
+    // A run-issued goal over deep water swims at the surface (AiPlayerbot.DungeonRunSwim): the plan row's z is the pool floor (BFD's
+    // rows stand 9 yd under the entrance pool), and the bot floats a body's depth under the surface.
+    float const collisionHeight = mover->GetCollisionHeight();
+    if (swim)
+    {
+        liquid::LiquidProbe const probe = liquid::ProbeOnMap(map, point.x, point.y, point.z);
+        if (probe.known && liquid::SwimDeepPointOf(probe.status, probe.level, probe.depthLevel, probe.typeFlags, collisionHeight))
+            point.z = ai::BotSwimPolicy::SwimGoalZ(point.z, probe.level, probe.depthLevel, collisionHeight, oz, false);
     }
     check.point = point;
     MovePoint origin;
@@ -252,7 +269,15 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         // points: no route at all) falls back to the straight line, which is what a shortcut walks.
         Movement::PointsArray const& way = PathPointsCompat(path);
         auto const wet = [map](float x, float y, float z) { return liquid::PointRefusedOnMap(map, x, y, z); };
-        if (wade)
+        if (swim)
+        {
+            // A swim move (SwimOrder): water and ocean pass at any depth (the destination included), the route is refused by
+            // magma, slime or dark water, and a single wet stretch longer than kSwimMaxLineYd refuses.
+            check.liquidOnWay = way.size() >= 2
+                ? liquid::PathSwimRefusedOnMap(map, way, way.size(), &check.swimTrace)
+                : liquid::SegmentSwimRefusedOnMap(map, ox, oy, oz, point.x, point.y, point.z, &check.swimTrace);
+        }
+        else if (wade)
         {
             // A run-issued move (WadeOrder): every sample of the walked route may be dry or wading
             // depth; a swimming sample (UNDER_WATER) or water deeper than kSwimDepthYd refuses it. The deepest wet sample stays
@@ -279,16 +304,26 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         }
     }
     else
-        check.liquidOnWay = wade ? liquid::WadePointOnMap(map, point.x, point.y, point.z) == liquid::WadeWay::Refused
-                                 : liquid::PointRefusedOnMap(map, point.x, point.y, point.z);      // already at the point
+        check.liquidOnWay = swim ? liquid::SwimPointOnMap(map, point.x, point.y, point.z) == liquid::SwimWay::Refused
+                                 : wade ? liquid::WadePointOnMap(map, point.x, point.y, point.z) == liquid::WadeWay::Refused
+                                        : liquid::PointRefusedOnMap(map, point.x, point.y, point.z);      // already at the point
     // A wet destination always refuses (also when no path was read): a wade hop may stand in the shallows, never in swimming water.
+    // A swim move may end in deep water: only a hazard there refuses it.
     if (!check.liquidOnWay)
-        check.liquidOnWay = wade ? liquid::WadePointOnMap(map, point.x, point.y, point.z) == liquid::WadeWay::Refused
-                                 : liquid::PointRefusedOnMap(map, point.x, point.y, point.z);
+        check.liquidOnWay = swim ? liquid::SwimPointOnMap(map, point.x, point.y, point.z) == liquid::SwimWay::Refused
+                                 : wade ? liquid::WadePointOnMap(map, point.x, point.y, point.z) == liquid::WadeWay::Refused
+                                        : liquid::PointRefusedOnMap(map, point.x, point.y, point.z);
     if (check.liquidOnWay)
     {
-        // The refusal's own sample: a wade hop's kept (refused) sample, else the RFC rule's named point, else the order's point.
-        if (wade && check.wadeTrace.refused)
+        // The refusal's own sample: a wade hop's kept (refused) sample, a swim move's first refused sample, else the RFC rule's
+        // named point, else the order's point.
+        if (swim && check.swimTrace.decided)
+        {
+            check.liquidX = check.swimTrace.atX;
+            check.liquidY = check.swimTrace.atY;
+            check.liquidZ = check.swimTrace.atZ;
+        }
+        else if (wade && check.wadeTrace.refused)
         {
             check.liquidX = check.wadeTrace.x;
             check.liquidY = check.wadeTrace.y;
@@ -495,6 +530,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     wanted.y = p.y;
     wanted.z = p.z;
     bool const wade = WadeOrder(ctx);
+    bool const swim = SwimOrder(ctx);
     OrderAnswer answer;
 
     if (p.direct)
@@ -635,7 +671,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     if (!h3::PreflightOrder(lead, leadComeSpec, leadPreCode, leadPreDetail))
         return Refuse(leadPreCode.empty() ? "failed" : leadPreCode, NameOf(lead) + ": " + leadPreDetail);
 
-    MoveCheck const check = CheckLeadMove(lead, wanted, ctx.fromRun, gather, wade);
+    MoveCheck const check = CheckLeadMove(lead, wanted, ctx.fromRun, gather, wade, swim);
     // A wet hop says once what it waded (the live evidence of the next run): the deepest sample's depth (the core's surface minus
     // the ground under it) and liquid status there, and whether the wade rule refused that point.
     if (wade && check.wadeTrace.wetSamples != 0 && ctx.runRec && ctx.runRec->run.plan &&
@@ -712,7 +748,8 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     // The run's own `walk <bot>` (a straggler to the lead, a carrier to a stand) is a move inside the leg too: the same
     // origin gate and the same shallow rule.
     bool const wade = WadeOrder(ctx);
-    MoveCheck const check = CheckLeadMove(bot, wanted, ctx.fromRun, false, wade);
+    bool const swim = SwimOrder(ctx);
+    MoveCheck const check = CheckLeadMove(bot, wanted, ctx.fromRun, false, wade, swim);
     od::Judged const judged = od::JudgeMove(check.facts);
     if (!judged.ok)
         return Refuse(judged);

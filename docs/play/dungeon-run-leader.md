@@ -127,6 +127,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `16384` | `hold` | Reset to gossip. |
 | `32768` | `hold` | Dead gossip is OK. |
 | `131072` | `move`, `pull`, `boss` | Plan data: the map probe found this hop wet. The run's own moves may still wade shallow water; the first wet sub-hop logs its depth and liquid status. |
+| `524288` | `move`, `pull`, `boss` | Plan data: the map probe found this point in deep water. Gates nothing by itself; with `AiPlayerbot.DungeonRunSwim = 1` the run swims it at the surface. |
 | `262144` | `boss` | Never waive this boss: he pauses the run when still alive or not found, as before (his death gates a door or an event). The loader sets it by itself on a boss whose own leg reaches an `open`, `open_proof`, `wait_object` or `use_on` step before the leg's next `pull` or `boss` (the plan's order says the door opens on his death). A gate in a later leg is kept by the loader's required-boss list, keyed by plan and boss entry so a plan re-export cannot drop it: Molten Core's Baron Geddon (his rune stands after Golemagg) and Wailing Caverns' Mutanus (a summoned final boss). |
 
 ### Step kinds
@@ -192,6 +193,8 @@ Inside a scripted event, a `hold` whose done condition is the object (flag 16, `
 A walk refuses a route that crosses or ends in liquid: any liquid at the walked height or up to 0.6 yd below it, and swimming water.
 A move the run makes on its own (a plan row's walk, a regroup, an approach stand, a return to the plan point, a follow-up, a bot walk) may wade shallow water on any leg of the run, when every sample is at most the game's swim depth (2.0 yd of water above the ground, the core's own under-water threshold) and none is swimming; deep water, lava and a walk whose every sample cannot be proven shallow keep the refusal.
 Flag `131072` records the rows whose own hop the map probe found wet; it is plan data now and no longer the gate. Wailing Caverns' river hops carry it; no other shipped plan does.
+
+With `AiPlayerbot.DungeonRunSwim = 1` a move, pull or boss point the run issues over deep water is swum at the surface: the plan point on a pool floor (Blackfathom Deeps' entrance pool stands about 9 yd under its surface) is replaced by the height a swimming body floats at, the route is accepted over water and ocean at any depth (lava, slime and dark water still refuse it, and a single wet stretch over 80 yd refuses the move), and the walk to the point is judged at that height. A bot left standing in deep water settles onto the same height before it drowns. Off (the default) every rule above applies unchanged. A player's own `.tb cmd move` never swims.
 
 ## Joining a dungeon fill
 

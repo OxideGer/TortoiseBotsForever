@@ -195,6 +195,42 @@ int main()
     CHECK(runMay && L::PathWadeRefused(crossing, crossing.size(), bedAt(7.0f)));   // 3 yd of water: the run pauses (depth)
     CHECK(!DR::MoveMayWade(false, true) && L::PathPrefixRefused(crossing, crossing.size(), wetStrip));  // a human pauses
 
+    // ---- a run-issued move over deep water (AiPlayerbot.DungeonRunSwim): the permission and the swim rule ----
+    CHECK(DR::MoveMaySwim(true, true, true));                                 // the knob on, the run's own move, a live step
+    CHECK(!DR::MoveMaySwim(true, true, false));                               // the knob off: the dry rule everywhere
+    CHECK(!DR::MoveMaySwim(false, true, true));                               // a player's `.tb cmd move`
+    CHECK(!DR::MoveMaySwim(true, false, true));                               // no live plan step
+    // A point: water and ocean pass at any depth (the destination may be deep water); magma, slime and dark water refuse.
+    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater) == L::SwimWay::Swim);
+    CHECK(L::SwimPointOf(0x04 | 0x10, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater) == L::SwimWay::Swim);  // OCEAN_FLOOR ORed in
+    CHECK(L::SwimPointOf(0x01, 10.0f, 9.0f, 10.0f, L::kWadeTypeOcean) == L::SwimWay::Swim);
+    CHECK(L::SwimPointOf(0x01, 10.0f, 9.0f, 10.0f, 0x01) == L::SwimWay::Refused);
+    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, 0x04) == L::SwimWay::Refused);
+    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater | 0x10) == L::SwimWay::Refused);  // dark water
+    CHECK(L::SwimPointOf(0, 99.0f, 0.0f, 0.0f, 0) == L::SwimWay::Dry);       // no liquid: walked
+    // Deep water at a point: the bed more than a body height under the surface (2.03 yd); shallower is waded.
+    CHECK(L::SwimDeepPointOf(0x04, 10.0f, 7.0f, L::kWadeTypeWater, 2.03f));
+    CHECK(!L::SwimDeepPointOf(0x04, 10.0f, 8.5f, L::kWadeTypeWater, 2.03f));
+    CHECK(!L::SwimDeepPointOf(0x04, 10.0f, 7.0f, 0x01, 2.03f));  // lava is no swim water
+    // A route: every sample wet passes, the wet destination included; lava or slime on it refuses.
+    std::vector<P> pool = { {0, 0, -1.0f}, {10, 0, -1.0f}, {40, 0, -1.0f} };   // a 40 yd pool, swim z 1 yd under the surface
+    auto wetAll = [](float, float, float) { return L::SwimWay::Swim; };
+    auto dryAll = [](float, float, float) { return L::SwimWay::Dry; };
+    CHECK(!L::PathSwimRefused(pool, pool.size(), wetAll));
+    CHECK(!L::PathSwimRefused(pool, pool.size(), dryAll));
+    auto lavaAtX = [](float x, float, float) { return x >= 32.5f && x <= 34.5f ? L::SwimWay::Refused : L::SwimWay::Swim; };
+    CHECK(L::PathSwimRefused(pool, pool.size(), lavaAtX));
+    // A single wet stretch longer than 80 yd refuses; a dry sample within the line breaks the stretch.
+    std::vector<P> longLine = { {0, 0, -1.0f}, {100, 0, -1.0f} };
+    CHECK(L::SegmentSwimRefused(0, 0, -1.0f, 100, 0, -1.0f, wetAll));
+    CHECK(!L::SegmentSwimRefused(0, 0, -1.0f, 60, 0, -1.0f, wetAll));
+    auto dryMiddle = [](float x, float, float) { return x > 29.0f && x < 31.0f ? L::SwimWay::Dry : L::SwimWay::Swim; };
+    CHECK(!L::SegmentSwimRefused(0, 0, -1.0f, 100, 0, -1.0f, dryMiddle));
+    // The state names the first refused sample (the lava case), and counts the samples.
+    L::SwimState state;
+    CHECK(L::SegmentSwimRefused(0, 0, -1.0f, 40, 0, -1.0f, lavaAtX, &state));
+    CHECK(state.decided && state.atX >= 32.5f && state.atX <= 34.5f && state.samples > 20);
+
     if (failures)
         return 1;
     std::printf("RESULT: PASS (test_run_liquid)\n");

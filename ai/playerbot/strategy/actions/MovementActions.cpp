@@ -36,6 +36,7 @@
 #include "playerbot/JumpPolicy.h"
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
 #include "playerbot/SwimPathPolicy.h"
+#include "playerbot/policy/move/BotSwimPolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h" // the isolation probe's nearest-poly ceiling
@@ -64,6 +65,11 @@
 #include "Phasing/PhasingHandler.h"
 
 using namespace ai;
+
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+// The bot's one movement owner this tick (BossMovementOwnerPolicy.h; defined in forever/src/slice/SliceBossTactics.cpp).
+BossMover BossMovementOwnerOf(PlayerbotAI* ai, Player* bot);
+#endif
 
 namespace
 {
@@ -1246,10 +1252,26 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         float const navmeshZ = p.z;
         bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
         // ORIGINAL clamp, before either restore path below: the magma/slime
-        // classification must see what the core produced, not what the
-        // stair workaround already restored.
+        // classification must see what the core produced, not what the stair
+        // workaround already restored.
         float const clampedZ = p.z;
-        bool const magmaFloorLowered = clampedZ < navmeshZ;
+        // A swim point the route lowered sits a body's depth under the surface; the clamp raises some water points (a WMO
+        // deck's liquid level), which would put the bot back on top of the pool. Keep the lowered z; wet water is no stair
+        // floor either, so the two restores below are not for it.
+        bool navmeshWetWater = false;
+        if (!bot->GetTransport() && clampedZ > navmeshZ)
+        {
+            WorldPosition const point(bot->GetMapId(), p.x, p.y, navmeshZ);
+            if (point.isInWater() || point.isUnderWater())
+                p.z = navmeshZ;
+        }
+        bool const magmaFloorLowered = p.z < navmeshZ;
+        if (!bot->GetTransport() && magmaFloorLowered)
+        {
+            WorldPosition const point(bot->GetMapId(), p.x, p.y, navmeshZ);
+            navmeshWetWater = !point.isInMagma(dispatchTerrain) && !point.isInSlime(dispatchTerrain) &&
+                (point.isInWater() || point.isUnderWater());
+        }
         // Cheap first: the clamped point's liquid status is usually dry, so
         // it gates the navmesh lookup and the vmap query behind it. Both
         // WorldPosition overloads are null-terrain safe.
@@ -1279,7 +1301,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         // drop into magma/slime (an unconfirmed polygon over a hole or an
         // open liquid pool) needs the confirmed-floor path below instead.
         bool const stairRestore = ai::KeepStairNavmeshZ(magmaFloorLowered,
-            navmeshZ - clampedZ > kMaxWaypointDrop, magmaFloorClampedWet);
+            navmeshZ - clampedZ > kMaxWaypointDrop, magmaFloorClampedWet || navmeshWetWater);
         if (stairRestore)
             p.z = navmeshZ;
         // Thin floor over magma (specs/dmr-step453.md Fix B): over a WMO
@@ -1394,6 +1416,43 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     return true;
 }
 
+
+bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange)
+{
+    if (!ai || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() || bot->IsFlying())
+        return false;
+    if (bot->IsInCombat() || !(bot->IsInWater() || bot->IsUnderWater()))
+        return false;
+    if (sServerFacade.isMoving(bot) || !bot->movespline->Finalized())
+        return false;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (BossMovementOwnerOf(ai, bot) != BossMover::None)
+        return false;
+#endif
+    Map* const map = bot->GetMap();
+    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+    if (!terrain)
+        return false;
+    float groundZ = 0.0f;
+    float const level = WorldPosition::TerrainWaterOrGroundLevel(terrain, bot->GetPositionX(), bot->GetPositionY(),
+        bot->GetPositionZ() + 0.5f, &groundZ);
+    float const collisionHeight = bot->GetCollisionHeight();
+    if (!(level > groundZ + 0.01f) || !BotSwimPolicy::IsDeep(level, groundZ, collisionHeight))
+        return false;
+    float const swimZ = BotSwimPolicy::SwimZ(level, collisionHeight);
+    float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+    if (anchor && anchor != bot)
+    {
+        dx = anchor->GetPositionX() - bot->GetPositionX();
+        dy = anchor->GetPositionY() - bot->GetPositionY();
+        dz = anchor->GetPositionZ() - bot->GetPositionZ();
+    }
+    if (!BotSwimPolicy::ShouldSettle(true, false, bot->GetPositionZ(), swimZ, dx, dy, dz, followRange,
+            bot->IsUnderWater()))
+        return false;
+    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), swimZ, false);
+    return true;
+}
 
 Unit* MovementAction::GetMover(Player* bot)
 {

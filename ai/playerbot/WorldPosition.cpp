@@ -205,6 +205,33 @@ namespace
         }
         return true;
     }
+
+    // Lowers a route over deep water to the swim z (SwimPathPolicy.h LowerSwimRoute): the core's navmesh holds deep water on its
+    // surface, so a route point over a pool would send the bot walking on top of the water. Only water and ocean count (the swim
+    // line's own rule); a point over magma, slime or dry land keeps its z. The bot's collision height sets the float depth, as in
+    // the core's own bands.
+    void LowerSwimRouteFor(Unit const* bot, std::vector<WorldPosition>& path)
+    {
+        if (!bot || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())
+            return;
+        Map* const map = bot->FindMap();
+        TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+        if (!terrain)
+            return;
+        auto const levelFloorAt = [map, terrain](float x, float y, float z, float& level, float& floorZ)
+        {
+            LiquidRead data;
+            if (ReadLiquid(terrain, x, y, z, ai::kSwimLiquidRequest, &data) == LIQUID_MAP_NO_WATER)
+                return false;
+            if (!(data.typeFlags & (ai::kLiquidTypeWater | ai::kLiquidTypeOcean)) ||
+                (data.typeFlags & (ai::kLiquidTypeMagma | ai::kLiquidTypeSlime)))
+                return false;
+            level = data.level;
+            floorZ = WorldPosition::TerrainHeight(map, x, y, z, DEFAULT_HEIGHT_SEARCH);
+            return true;
+        };
+        ai::LowerSwimRoute(path, levelFloorAt, bot->GetCollisionHeight());
+    }
 }
 
 // The core reads behind the position helpers (WorldPosition.h).
@@ -1696,6 +1723,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
                 retvec.push_back(stepPoint);
             }
 
+            LowerSwimRouteFor(bot, retvec);
             return retvec;
         }
     }
@@ -1707,7 +1735,10 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     PathStepVerdict const verdict = ClassifyPathStepType(static_cast<uint32>(type), forceNormalPath);
     bool const swimLine = verdict == PathStepVerdict::KeepIfSwimLine && SwimPathFits(retvec, bot);
     if (KeepPathStep(static_cast<uint32>(type), forceNormalPath, swimLine, swimLine))
+    {
+        LowerSwimRouteFor(bot, retvec);
         return retvec;
+    }
 
     return {};
 }
