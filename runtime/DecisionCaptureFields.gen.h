@@ -50,7 +50,7 @@ namespace DecisionCapture {
 #define TB_DCAP_FIELDS_DungeonPlan(X) X(name) X(map) X(legs) X(needs) X(steps) X(ccPriority) X(ccAlways) X(killFirst) X(ccNever)
 #define TB_DCAP_FIELDS_PlanLeg(X) X(leg) X(name)
 #define TB_DCAP_FIELDS_PlanLegNeed(X) X(leg) X(item) X(mode) X(pick) X(object) X(name) X(how)
-#define TB_DCAP_FIELDS_PlanStep(X) X(leg) X(seq) X(kind) X(entry) X(x) X(y) X(z) X(radius) X(item) X(param) X(flags) X(timeoutS) X(entries) X(exactLaunch) X(openProof) X(label) X(tacticEntries)
+#define TB_DCAP_FIELDS_PlanStep(X) X(leg) X(seq) X(kind) X(entry) X(x) X(y) X(z) X(radius) X(item) X(param) X(door) X(flags) X(timeoutS) X(entries) X(exactLaunch) X(openProof) X(label) X(tacticEntries)
 
 #define TB_DCAP_STRUCTS(S) \
     S(CorpseMark, TortoiseBots::DungeonRun::CorpseMark) \
@@ -1331,6 +1331,7 @@ struct PlanStep
   radius: float
   item: std::uint32_t
   param: std::uint32_t
+  door: std::uint32_t
   flags: std::uint32_t
   timeoutS: std::uint32_t
   entries: std::vector<std::uint32_t>
@@ -1353,7 +1354,7 @@ enum PlanStepKind: None=0,Move=1,MoveDirect=2,Pull=3,Boss=4,Loot=5,Open=6,UseIte
 enum TacticMode: Default=0,Now=1,Clear=2,Never=3,Away=4,ToTank=5,Engage=6,Blink=7,UntilTank=8,Invalid=9,TankAnchor=10,Assigned=11,All=12,Strict=13,HoldSpot=14
 )TBSCHEMA";
 
-inline constexpr char kDecisionSchemaHash[] = "74af56fe15e8b200";
+inline constexpr char kDecisionSchemaHash[] = "94132628035327e3";
 
 struct DecisionSampleField
 {
@@ -1557,7 +1558,7 @@ inline constexpr DecisionSampleField kDecisionSamples_BossTacticRow[] = {
 };
 
 inline constexpr DecisionSampleField kDecisionSamples_DungeonPlan[] = {
-    {"name", R"TBSAMPLE("s")TBSAMPLE"}, {"map", R"TBSAMPLE(7)TBSAMPLE"}, {"legs", R"TBSAMPLE([{"leg":7,"name":"s"}])TBSAMPLE"}, {"needs", R"TBSAMPLE([{"leg":7,"item":7,"mode":1,"pick":7,"object":7,"name":"s","how":"s"}])TBSAMPLE"}, {"steps", R"TBSAMPLE([{"leg":7,"seq":7,"kind":1,"entry":7,"x":1.5,"y":1.5,"z":1.5,"radius":1.5,"item":7,"param":7,"flags":7,"timeoutS":7,"entries":[7],"exactLaunch":true,"openProof":true,"label":"s","tacticEntries":[7]}])TBSAMPLE"}, {"ccPriority", R"TBSAMPLE([7])TBSAMPLE"}, {"ccAlways", R"TBSAMPLE([7])TBSAMPLE"}, {"killFirst", R"TBSAMPLE([7])TBSAMPLE"}, {"ccNever", R"TBSAMPLE([7])TBSAMPLE"},
+    {"name", R"TBSAMPLE("s")TBSAMPLE"}, {"map", R"TBSAMPLE(7)TBSAMPLE"}, {"legs", R"TBSAMPLE([{"leg":7,"name":"s"}])TBSAMPLE"}, {"needs", R"TBSAMPLE([{"leg":7,"item":7,"mode":1,"pick":7,"object":7,"name":"s","how":"s"}])TBSAMPLE"}, {"steps", R"TBSAMPLE([{"leg":7,"seq":7,"kind":1,"entry":7,"x":1.5,"y":1.5,"z":1.5,"radius":1.5,"item":7,"param":7,"door":7,"flags":7,"timeoutS":7,"entries":[7],"exactLaunch":true,"openProof":true,"label":"s","tacticEntries":[7]}])TBSAMPLE"}, {"ccPriority", R"TBSAMPLE([7])TBSAMPLE"}, {"ccAlways", R"TBSAMPLE([7])TBSAMPLE"}, {"killFirst", R"TBSAMPLE([7])TBSAMPLE"}, {"ccNever", R"TBSAMPLE([7])TBSAMPLE"},
     {nullptr, nullptr},
 };
 
@@ -1572,7 +1573,7 @@ inline constexpr DecisionSampleField kDecisionSamples_PlanLegNeed[] = {
 };
 
 inline constexpr DecisionSampleField kDecisionSamples_PlanStep[] = {
-    {"leg", R"TBSAMPLE(7)TBSAMPLE"}, {"seq", R"TBSAMPLE(7)TBSAMPLE"}, {"kind", R"TBSAMPLE(1)TBSAMPLE"}, {"entry", R"TBSAMPLE(7)TBSAMPLE"}, {"x", R"TBSAMPLE(1.5)TBSAMPLE"}, {"y", R"TBSAMPLE(1.5)TBSAMPLE"}, {"z", R"TBSAMPLE(1.5)TBSAMPLE"}, {"radius", R"TBSAMPLE(1.5)TBSAMPLE"}, {"item", R"TBSAMPLE(7)TBSAMPLE"}, {"param", R"TBSAMPLE(7)TBSAMPLE"}, {"flags", R"TBSAMPLE(7)TBSAMPLE"}, {"timeoutS", R"TBSAMPLE(7)TBSAMPLE"}, {"entries", R"TBSAMPLE([7])TBSAMPLE"}, {"exactLaunch", R"TBSAMPLE(true)TBSAMPLE"}, {"openProof", R"TBSAMPLE(true)TBSAMPLE"}, {"label", R"TBSAMPLE("s")TBSAMPLE"}, {"tacticEntries", R"TBSAMPLE([7])TBSAMPLE"},
+    {"leg", R"TBSAMPLE(7)TBSAMPLE"}, {"seq", R"TBSAMPLE(7)TBSAMPLE"}, {"kind", R"TBSAMPLE(1)TBSAMPLE"}, {"entry", R"TBSAMPLE(7)TBSAMPLE"}, {"x", R"TBSAMPLE(1.5)TBSAMPLE"}, {"y", R"TBSAMPLE(1.5)TBSAMPLE"}, {"z", R"TBSAMPLE(1.5)TBSAMPLE"}, {"radius", R"TBSAMPLE(1.5)TBSAMPLE"}, {"item", R"TBSAMPLE(7)TBSAMPLE"}, {"param", R"TBSAMPLE(7)TBSAMPLE"}, {"door", R"TBSAMPLE(7)TBSAMPLE"}, {"flags", R"TBSAMPLE(7)TBSAMPLE"}, {"timeoutS", R"TBSAMPLE(7)TBSAMPLE"}, {"entries", R"TBSAMPLE([7])TBSAMPLE"}, {"exactLaunch", R"TBSAMPLE(true)TBSAMPLE"}, {"openProof", R"TBSAMPLE(true)TBSAMPLE"}, {"label", R"TBSAMPLE("s")TBSAMPLE"}, {"tacticEntries", R"TBSAMPLE([7])TBSAMPLE"},
     {nullptr, nullptr},
 };
 

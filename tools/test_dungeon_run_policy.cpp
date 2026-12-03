@@ -5276,6 +5276,170 @@ static void TestGossipErrPauses()
     CHECK(r.orderSent);
 }
 
+// A door or object row for the other team is skipped before any order: a plan holds one door row per team.
+static void TestOtherTeamDoorRowsSkip()
+{
+    struct Row { PlanStepKind kind; std::uint32_t entry; };
+    Row const rows[] = {{PlanStepKind::Gossip, 3849}, {PlanStepKind::Open, 18895}, {PlanStepKind::UseItem, 9240},
+                        {PlanStepKind::UseOn, 141832}, {PlanStepKind::WaitObject, 18895}};
+    for (Row const& row : rows)
+    {
+        DungeonPlan plan;
+        PlanStep s;
+        s.kind = row.kind;
+        s.entry = row.entry;
+        s.x = 10;
+        if (row.kind == PlanStepKind::Gossip || row.kind == PlanStepKind::WaitObject)
+            s.param = 1;
+        if (row.kind == PlanStepKind::UseOn)
+            s.item = 9240;
+        s.flags = ai::kPlanFlagHorde;
+        CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::None);
+        plan.steps = {s, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.team = ai::kPlanFlagAlliance;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note.find("is for the other team: skipped") != std::string::npos);
+        // Its own team keeps the row (the Rest after it is not reached this tick).
+        Run own = Start(&plan);
+        Facts g = Party(0);
+        g.team = ai::kPlanFlagHorde;
+        Tick(own, g);
+        CHECK(own.step == 0);
+    }
+}
+
+// An open skipped for the other team takes the wait_object right after it (its door) with it.
+static void TestOtherTeamOpenTakesItsWaitWithIt()
+{
+    DungeonPlan plan;
+    PlanStep open = Step(PlanStepKind::Open, 10);
+    open.entry = 18895;
+    open.flags = ai::kPlanFlagHorde;
+    PlanStep wait = Step(PlanStepKind::WaitObject, 10);
+    wait.entry = 18895;
+    wait.param = 1;
+    plan.steps = {open, wait, Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.team = ai::kPlanFlagAlliance;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 2 && r.state == State::Running);
+    CHECK(r.note == "wait for object 18895 left out: the open before it was left out");
+}
+
+// The door reads open already: a gossip and an open step end with no order (the other team's row or a player
+// opened it). An open_proof's statue is not a door and keeps its own rule.
+static void TestOpenDoorEndsTheStep()
+{
+    {
+        DungeonPlan plan;
+        PlanStep talk = GossipRow(10, 1, 3849);
+        talk.door = 18895;
+        plan.steps = {talk, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectState = 1;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note == "gossip 3849 option 1: door 18895 reads open: done");
+    }
+    {
+        DungeonPlan plan;
+        PlanStep open = Step(PlanStepKind::Open, 10);
+        open.entry = 18895;
+        plan.steps = {open, Step(PlanStepKind::Rest)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectState = 1;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note == "open 18895: door 18895 reads open: done");
+    }
+    {
+        // A closed door does not end it: the order goes out.
+        DungeonPlan plan;
+        PlanStep open = Step(PlanStepKind::Open, 10);
+        open.entry = 18895;
+        plan.steps = {open};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.objectReadable = true;
+        f.objectState = 0;
+        CHECK(Tick(r, f) == "open entry:18895@10.0,0.0,0.0 Tanky");
+        CHECK(r.step == 0 && r.orderSent);
+    }
+}
+
+// A gossip whose NPC is gone or dead and whose door is closed pauses naming the door (not the bare no-npc
+// refusal), or ends skipped when the row carries kPlanFlagSkipUnreachable. A door it cannot read keeps the old
+// answer.
+static void TestGossipDoorClosedNamesTheDoor()
+{
+    DungeonPlan plan;
+    PlanStep talk = GossipRow(10, 1, 3849);
+    talk.door = 18895;
+    plan.steps = {talk};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    CHECK(Tick(r, f) == "gossip 3849 Tanky 1");
+    f.taskReply = 2;
+    f.taskText = "no-npc: No living NPC of entry 3849 is within 40 yd of Tanky.";
+    f.objectReadable = true;
+    f.objectState = 0;
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("door 18895 is closed") != std::string::npos);
+    CHECK(r.note.find("cannot be done") != std::string::npos);
+
+    // The dead wording reaches the same pause.
+    f.taskText = "no-npc: no living NPC of entry 3849: a dead one lies nearby: Deathstalker Adamant (3849) lies "
+        "dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).";
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.note.find("door 18895 is closed") != std::string::npos);
+
+    // The row says skip: the step ends skipped instead.
+    DungeonPlan skipPlan;
+    PlanStep skipRow = GossipRow(10, 1, 3849);
+    skipRow.door = 18895;
+    skipRow.flags = ai::kPlanFlagSkipUnreachable;
+    skipPlan.steps = {skipRow, Step(PlanStepKind::Rest)};
+    Run s = Start(&skipPlan);
+    Facts g = Party(0);
+    Tick(s, g);
+    g.taskReply = 2;
+    g.taskText = "no-npc: No living NPC of entry 3849 is within 40 yd of Tanky.";
+    g.objectReadable = true;
+    g.objectState = 0;
+    Tick(s, g);
+    CHECK(s.step == 1 && s.state == State::Running);
+    CHECK(s.note == "gossip 3849 left out: the NPC is gone or dead and door 18895 is closed");
+
+    // An unread door (the lead too far, dead or off the map) keeps the old dead-NPC answer.
+    DungeonPlan unreadPlan;
+    PlanStep unreadRow = GossipRow(10, 1, 3849);
+    unreadRow.door = 18895;
+    unreadPlan.steps = {unreadRow};
+    Run u = Start(&unreadPlan);
+    Facts h = Party(0);
+    Tick(u, h);
+    h.taskReply = 2;
+    h.taskText = "no-npc: no living NPC of entry 3849: a dead one lies nearby: Deathstalker Adamant (3849) lies "
+        "dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).";
+    h.objectReadable = false;
+    h.objectState = -1;
+    Tick(u, h);
+    CHECK(u.state == State::Paused);
+    CHECK(u.note.find("a dead one lies nearby") != std::string::npos);
+    CHECK(u.note.find("door 18895 is closed") == std::string::npos);
+}
+
 // The NPC a run-bound bot may talk to beyond AiPlayerbot.BotGossipNpcs (RunGossipStepOf, the
 // glue's RunGossipStepOfBot): the entry (and alternatives) of the CURRENT gossip step of its
 // running or paused run, read from the loaded plan. SFK r27 slot7: Deathstalker Adamant (3849)
@@ -39522,6 +39686,10 @@ int main()
     TestPickSwitchChecksTheWayBack();
     TestGossipOrderOnceThenAck();
     TestGossipErrPauses();
+    TestOtherTeamDoorRowsSkip();
+    TestOtherTeamOpenTakesItsWaitWithIt();
+    TestOpenDoorEndsTheStep();
+    TestGossipDoorClosedNamesTheDoor();
     TestGossipNotAllowedNamesTheConfigKey();
     TestGossipDeadNpcPausesPlainly();
     TestGossipNoNpcKeepsItsText();

@@ -1402,6 +1402,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         case ai::PlanStepKind::Open:
         case ai::PlanStepKind::UseItem:
         {
+            // An open's object is its door: the run counts the step done when it reads open already.
+            if (step->kind == ai::PlanStepKind::Open && !step->openProof)
+                ReadWaitObject(f, w.ObjectAt(*step));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;
@@ -1418,6 +1421,13 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         }
         case ai::PlanStepKind::Gossip:
         {
+            // The door beside the NPC: the step is done when it reads open already, and a refusal names it.
+            if (step->door)
+            {
+                ai::PlanStep doorStep = *step;
+                doorStep.entry = step->door;
+                ReadWaitObject(f, w.ObjectAt(doorStep));
+            }
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;

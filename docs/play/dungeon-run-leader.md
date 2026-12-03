@@ -87,6 +87,7 @@ One row is one thing to do, run in `(leg, seq)` order with primary key `(plan, l
 | `radius` | Yards, by kind, at most 100. |
 | `item` | Item entry, by kind, `0` for none. |
 | `param` | By kind: `wait_object` state to wait for, `ritual` bot count (`0` = 3), `gossip` menu option (1-15), `hold` done value. |
+| `door` | `gossip` only: the game object beside the NPC that the talk opens, `0` for none. |
 | `flags` | Bitmask; see [Step flags](#step-flags). |
 | `timeout_s` | `0` means 60, at most 600 s, and hold steps up to 1800 s. |
 | `entries` | Comma creature entry list, at most 16, by kind. |
@@ -96,17 +97,17 @@ Defaults by kind: pull radius `0` means 15, boss radius `0` means 30, hold radiu
 `wait_object` states are `0` ready/closed, `1` active/open, and `2` active_alt.
 `move_hop_exact` is its own kind for a direct hop after an exact move.
 `open_proof` needs a proof radius over 0 and at most 20.
-`use_on` reads no flag or param.
+`use_on` reads only the team flags.
 
-The loader skips rows it cannot use and names them in the server log: an unknown kind, a `pull` without entries, a `boss`, `loot`, `open`, `use_item`, `wait_object`, `ritual`, `gossip` or `use_on` without `entry`, a `gossip` with `param` outside 1-15 or any flag but 512, a `use_on` with any flag or param, a `use_on` without `item` or without a point, a negative or over-100 radius, a `wait_clear` without a radius, a timeout over the cap, a `wait_object` state above 2, a stand pull with `param` over 60, a pull with `item` over 80, an `open_proof` with proof equal to entry, with `param` or timeout set, or with 2048 misused, or the exact flag on a non-`move` step, or a wade flag on a kind other than `move`, `pull` or `boss`.
+The loader skips rows it cannot use and names them in the server log: an unknown kind, a `pull` without entries, a `boss`, `loot`, `open`, `use_item`, `wait_object`, `ritual`, `gossip` or `use_on` without `entry`, a `gossip` with `param` outside 1-15 or a flag but 2/4/512/4096, a `door` on a kind other than `gossip`, a `use_on` with a flag but 2/4 or a param, a `use_on` without `item` or without a point, a negative or over-100 radius, a `wait_clear` without a radius, a timeout over the cap, a `wait_object` state above 2, a stand pull with `param` over 60, a pull with `item` over 80, an `open_proof` with proof equal to entry, with `param` or timeout set, or with 2048 misused, or the exact flag on a non-`move` step, or a wade flag on a kind other than `move`, `pull` or `boss`.
 
 ### Step flags
 
 | Flag | Steps | Meaning |
 | :---: | :--- | :--- |
 | `1` | `pull` | A stealthed pack. |
-| `2` | any | Alliance team. |
-| `4` | any | Horde team. |
+| `2` | `pull`, `boss`, `gossip`, `open`, `use_item`, `use_on`, `wait_object` | Alliance team: a `pull`/`boss` is fought only for this team, the other rows are skipped at once for a Horde party. |
+| `4` | `pull`, `boss`, `gossip`, `open`, `use_item`, `use_on`, `wait_object` | Horde team, the same way. |
 | `8` | `hold` | Done when the instance data reads `param`. |
 | `16` | `hold` | Done when the object within 30 yd reads `param`. |
 | `32` | `hold` | Reads encounter states 0/1/2/3; fails on 2 or reset. |
@@ -115,7 +116,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `512` | `gossip` | Dead is done. |
 | `1024` | `pull` | Never defers an unreachable unit; pauses instead. |
 | `2048` | `open_proof` | The proof is a living creature. |
-| `4096` | `boss` | Out of reach ends the step skipped, not paused. |
+| `4096` | `boss`, `gossip` | Out of reach (`boss`) or an opener gone/dead with the door shut (`gossip`) ends the step skipped, not paused. |
 | `8192` | `pull` | Pulls from the prior move stand. |
 | `16384` | `hold` | Reset to gossip. |
 | `32768` | `hold` | Dead gossip is OK. |
@@ -131,7 +132,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `pull` | Centre, radius, entries, param, item | Every living unit of `entries` within `radius` of the centre, with flag 1 for a stealthed pack, flag 8192 pulls from the prior move stand with `param` as patrol-clear yards and `item` as body-count ceiling. |
 | `boss` | Entries first, then boss entry | Kills `entries` in order, then the boss entry, with flag 4096 ending skipped not paused when out of reach. |
 | `loot` | Entry, near point, item | Loots and the item must be in the bags after, with flag 256 counting gone as done. |
-| `open` | Entry, near point, item, param | Uses the object with the item its lock needs, `param` is a second item in the same bags, with flag 256 counting gone as done. |
+| `open` | Entry, near point, item, param, door object is `entry` | Uses the object with the item its lock needs, `param` is a second item in the same bags, with flag 256 counting gone as done. Ends at once when the object already reads open (state 1). |
 | `open_proof` | Object plus separate proof entry and radius | Uses the object and finishes when the proof stands near the point, with flag 2048 for a living-creature proof. |
 | `use_item` | Entry, item, param | Uses the item from the bags and the made item must appear, `param` is a second item in the same bags. |
 | `use_on` | Object, near point (required), item | The carrier's item is used ON the object. |
@@ -140,7 +141,46 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `rest` | None | Rests even when nobody is low. |
 | `ritual` | Entry, near point, bot count | Several bots use the object together, and its answer starts the event or pauses. |
 | `hold` | Spot, radius, units, done condition, timeout | Stands on the spot and fights what comes until the done condition reads true (see Events). |
-| `gossip` | NPC entry, near point, option 1-15 | Talks to the NPC and picks one menu option, searched within 40 yd after the lead bot walks within 30 yd first. |
+| `gossip` | NPC entry, near point, option 1-15, door | Talks to the NPC and picks one menu option, searched within 40 yd after the lead bot walks within 30 yd first. With `door`, ends at once when that object already reads open, and a gone/dead NPC with the door shut pauses naming the door (flag 4096 skips it instead). |
+
+### Door, lever and ordered-object recipes
+
+The step kinds above already express the doors, levers and ordered objects the plans need; a new kind is not required. One worked example each, from the shipped plans:
+
+**One door row per team.** Shadowfang Keep's courtyard door 18895 is opened by Deathstalker Adamant (3849) for the Horde; an Alliance party kills him and opens the door itself. Two rows at the door's point, each for its team:
+
+| kind | entry | param | door | flags | what it does |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `gossip` | 3849 | 1 | 18895 | `4` (Horde) | Talks to Adamant; the step ends at once when the door already reads open, and pauses naming door 18895 when he is gone or dead and it is shut. |
+| `open` | 18895 | 0 | 0 | `2` (Alliance) | Uses the door; `item` is the key its lock needs (0 when it has none). |
+
+Only the row for the party's team runs: the other one is skipped before any order (`gossip`, `open`, `use_item`, `use_on` and `wait_object` carry the same team flags as `pull` and `boss`).
+
+**A lever.** Deadmines' Heavy Door 17153 at (-290.3, -537.0) is opened for 15 s by the lever 101832 at (-287.3, -539.9) on its far side. A plan that must pass from that side uses the lever (an `open` row with `item` 0) and then reads the door:
+
+| kind | entry | x, y, z | item | param | timeout_s |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `open` | 101832 | -287.3, -539.9, 49.4 | 0 | 0 | 0 |
+| `wait_object` | 17153 | -290.3, -537.0, 49.4 | 0 | 1 | 60 |
+
+The `open` ends at once when the lever already reads open; the `wait_object` waits for the door's active (open) state, which is how the shipped plan reads the doors Sneed's and Gilnid's deaths open.
+
+**Ordered use.** Sunken Temple's six Atal'ai statues 148830-148835 must be used in that exact entry order, and each use respawns the green light 148883; the right statue sets `GO_FLAG_NO_INTERACT` on itself. Each is an `open_proof` row in order, its proof being the light:
+
+| kind | entry | x, y, z | radius | entries |
+| :--- | :--- | :--- | :--- | :--- |
+| `open_proof` | 148830 | -515.553, 95.2582, -148.74 | 10 | `148883` |
+
+Rows 148831, 148832, 148833, 148834 and 148835 follow, in that order (the plan's leg 0). The step is done when the light stands within 10 yd of the statue's point after the use; ordering the rows is what orders the uses.
+
+**Kill-to-open.** A door that a death opens needs no special kind: kill its opener with a `boss` or `pull` row (or fight it in a `hold`), then read the door with `wait_object`. Deadmines' Factory Door 13965 opens when Rhahk'Zor (644) dies:
+
+| kind | entry | x, y, z | param | timeout_s |
+| :--- | :--- | :--- | :--- | :--- |
+| `boss` | 644 | -192.915, -448.211, 54.4339 | 0 | 0 |
+| `wait_object` | 13965 | -191.414, -457.446, 54.4391 | 1 | 60 |
+
+Inside a scripted event, a `hold` whose done condition is the object (flag 16, `entry` the object, `param` the state) does the same in one row.
 
 A walk refuses a route that crosses or ends in liquid: any liquid at the walked height or up to 0.6 yd below it, and swimming water.
 A move the run makes on its own (a plan row's walk, a regroup, an approach stand, a return to the plan point, a follow-up, a bot walk) may wade shallow water on any leg of the run, when every sample is at most the game's swim depth (2.0 yd of water above the ground, the core's own under-water threshold) and none is swimming; deep water, lava and a walk whose every sample cannot be proven shallow keep the refusal.
@@ -224,9 +264,10 @@ Once a second the run reads the party and the current step's surroundings and an
 | `move`, `move_direct` | Done within 3 yd, or within 6 yd after 3 s stalled (12 s for `move_direct`), where 6 yd is measured on the ground plane when within 4.5 yd of height and in 3D beyond that. |
 | `pull` | Walks in hops toward the centre until within 60 yd, gathers the party within 20 yd (30 s), then sends pullback, where a pull with no fight in 25 s is retried once and then that unit is passed, and a unit surviving 3 pulled fights is left as out of reach. |
 | `boss` | Runs like a pull in kill order, pulls a neutral boss and leaves only a friendly one alone, needs the boss's death in sight (a dead unit in the step radius plus 60 yd, or within 60 yd of the lead bot once seen alive), and after waiting `timeout_s` for an absent boss searches the whole instance for him: any spawn of his there that lies dead, or whose body has already gone, records the kill, so a boss that spawns at one of several spots (one alive per reset) is down at whichever spot he died; only a boss alive elsewhere pauses, with his place. |
-| Team flags | Skips an other-team pull unless the party already stands within 60 yd and a unit of it is not friendly, and always walks to an other-team boss and skips it only when every unit there is friendly. |
+| Team flags | Skips an other-team pull unless the party already stands within 60 yd and a unit of it is not friendly, and always walks to an other-team boss and skips it only when every unit there is friendly. An other-team `gossip`, `open`, `use_item`, `use_on` or `wait_object` row is skipped at once, before any order. |
 | `loot` | Counts the step done when any party bot already carries the item, else sends the loot order and pauses when the item is still missing after; a loot-rule refusal pauses. The free-for-all detour (`DungeonRunLootFfa`) is **Not on ForeverCore yet**: a run starts and goes on only on group loot or need-before-greed. |
-| `open` | Pauses when the carrier lacks the key item, else sends the open order and waits for its task. |
+| `open` | Ends at once when the object already reads open; else pauses when the carrier lacks the key item, or sends the open order and waits for its task. |
+| `gossip` | Ends at once when its `door` already reads open; a gone or dead NPC with the door shut pauses naming the door (flag 4096 ends it skipped). Else sends the talk and waits for one answer. |
 | `use_item`, `use_on` | Sends the matching order once a carrier with the items is found, where a `use_on` ACK alone does not end the step because the object must change state or the boss must show within 30 s. |
 | `wait_object`, `wait_clear` | Waits as the Step kinds table says, bounded by `timeout_s`. |
 | `rest`, `ritual` | Rests through the rest gate, and a ritual answer starts the event while an error or no answer pauses. |

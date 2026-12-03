@@ -26,6 +26,62 @@ static PlanStep Step(std::uint8_t leg, std::uint16_t seq, PlanStepKind kind, flo
     return step;
 }
 
+// A gossip's door object and the team flags on the door and object rows: a plan holds one door row per team
+// (gossip, open, use_item, use_on, wait_object) and the gossip row names the door it checks.
+static void TestDoorRowsAndTeamFlags()
+{
+    PlanStep talk = Step(0, 1, PlanStepKind::Gossip, 10, 20, 30);
+    talk.entry = 3849;
+    talk.param = 1;
+    talk.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagAlliance | kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    CHECK(StepForTeam(talk, kPlanFlagAlliance) && StepForTeam(talk, kPlanFlagHorde));
+    talk.flags = kPlanFlagAlliance;
+    CHECK(StepForTeam(talk, kPlanFlagAlliance) && !StepForTeam(talk, kPlanFlagHorde));
+    talk.door = 18895;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && talk.door == 18895);
+    talk.flags = kPlanFlagAlliance | kPlanFlagSkipUnreachable;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagAlliance | kPlanFlagDeadNpcIsDone;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagAlliance | kPlanFlagGoneIsDone;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
+    // The door is read on a gossip only: an open's own entry is the object it uses.
+    PlanStep open = Step(0, 2, PlanStepKind::Open, 10, 20, 30);
+    open.entry = 18895;
+    open.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(open) == PlanStepRefusal::None);
+    open.door = 18895;
+    CHECK(NormalizePlanStep(open) == PlanStepRefusal::BadParam);
+    PlanStep useItem = Step(0, 3, PlanStepKind::UseItem);
+    useItem.entry = 9240;
+    useItem.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(useItem) == PlanStepRefusal::None);
+    useItem.door = 18895;
+    CHECK(NormalizePlanStep(useItem) == PlanStepRefusal::BadParam);
+    PlanStep useOn = Step(0, 4, PlanStepKind::UseOn, 1, 2, 3);
+    useOn.entry = 141832;
+    useOn.item = 9240;
+    useOn.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(useOn) == PlanStepRefusal::None);
+    useOn.flags = kPlanFlagHorde | kPlanFlagGoneIsDone;
+    CHECK(NormalizePlanStep(useOn) == PlanStepRefusal::BadParam);
+    useOn.flags = kPlanFlagHorde;
+    useOn.param = 1;
+    CHECK(NormalizePlanStep(useOn) == PlanStepRefusal::BadParam);
+    PlanStep wait = Step(0, 5, PlanStepKind::WaitObject, 1, 2, 3);
+    wait.entry = 18895;
+    wait.param = 1;
+    wait.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(wait) == PlanStepRefusal::None);
+    wait.door = 18895;
+    CHECK(NormalizePlanStep(wait) == PlanStepRefusal::BadParam);
+}
+
 static void TestKinds()
 {
     const char* names[] = {"move", "move_direct", "pull", "boss", "loot", "open", "use_item", "wait_object",
@@ -144,8 +200,9 @@ static void TestNormalize()
     goneBoss.flags = kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(goneBoss) == PlanStepRefusal::BadParam);
 
-    // gossip: the NPC's entry and the option the way `.bot cmd gossip` counts it (1 at the top, at most 15). A set flag
-    // is refused (team flags come later), not ignored; the exact flag is refused as on any step that is not a move.
+    // gossip: the NPC's entry and the option the way `.bot cmd gossip` counts it (1 at the top, at most 15). The flags
+    // a gossip reads are the team flags (2/4, a door row per team), dead-is-done (512) and skip-unreachable (4096); any
+    // other one is refused, not ignored; the exact flag is refused as on any step that is not a move.
     PlanStep talk = Step(0, 13, PlanStepKind::Gossip, 1877.5f, 1199.6f, 8.9f);
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::MissingEntry);
     talk.entry = 7607;
@@ -154,12 +211,16 @@ static void TestNormalize()
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
     talk.param = 1;
     talk.flags = kPlanFlagAlliance;
-    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
-    // The one flag a gossip reads is kPlanFlagDeadNpcIsDone (512): alone it loads, with another flag it is refused.
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    CHECK(StepForTeam(talk, kPlanFlagAlliance) && !StepForTeam(talk, kPlanFlagHorde));
+    talk.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && StepForTeam(talk, kPlanFlagHorde));
     talk.flags = kPlanFlagDeadNpcIsDone;
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && (talk.flags & kPlanFlagDeadNpcIsDone));
     talk.flags = kPlanFlagDeadNpcIsDone | kPlanFlagAlliance;
-    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagSkipUnreachable | kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && (talk.flags & kPlanFlagSkipUnreachable));
     talk.flags = kPlanFlagDeadNpcIsDone | kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
     talk.flags = 128; // reserved
@@ -183,12 +244,18 @@ static void TestNormalize()
     talk.flags = kPlanFlagNoDefer;
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
     // skip_unreachable (4096, kPlanFlagSkipUnreachable): a boss row keeps it (Stormwrought Ruins' Eldermaw 62661 swims a
-    // pool whose bed navmesh is cut off from the shore); on any other kind it is refused.
+    // pool whose bed navmesh is cut off from the shore), and a gossip door row (its opener gone with the door shut);
+    // on any other kind it is refused.
     CHECK(kPlanFlagSkipUnreachable == 4096);
     PlanStep skipBoss = Step(0, 26, PlanStepKind::Boss);
     skipBoss.entry = 62661;
     skipBoss.flags = kPlanFlagSkipUnreachable;
     CHECK(NormalizePlanStep(skipBoss) == PlanStepRefusal::None && (skipBoss.flags & kPlanFlagSkipUnreachable));
+    PlanStep skipGossip = Step(0, 29, PlanStepKind::Gossip, 1.0f, 2.0f, 3.0f);
+    skipGossip.entry = 7607;
+    skipGossip.param = 1;
+    skipGossip.flags = kPlanFlagSkipUnreachable;
+    CHECK(NormalizePlanStep(skipGossip) == PlanStepRefusal::None);
     PlanStep skipPull = Step(0, 27, PlanStepKind::Pull);
     skipPull.entries = {62648};
     skipPull.flags = kPlanFlagSkipUnreachable;
@@ -233,8 +300,8 @@ static void TestNormalize()
     CHECK(std::string(PlanStepRowKindName(row)) == "gossip");
 
     // use_on: item `item` used ON game object `entry` at x,y,z (Zul'Farrak's gong 141832 with the Mallet 9240). The
-    // object, the item and the point are required; no flag or param is read, so a set one is refused, not ignored.
-    // Appended at the end of the enum: the ids of the older kinds do not move.
+    // object, the item and the point are required; only the team flags (2/4) are read, so any other flag or a param is
+    // refused, not ignored. Appended at the end of the enum: the ids of the older kinds do not move.
     CHECK(static_cast<int>(PlanStepKind::UseOn) == static_cast<int>(PlanStepKind::Gossip) + 1);
     CHECK(ParsePlanStepKind("use_on") == PlanStepKind::UseOn && std::string(PlanStepKindName(PlanStepKind::UseOn)) == "use_on");
     PlanStep gong = Step(9, 10, PlanStepKind::UseOn, 1650.9f, 1171.9f, 10.9f);
@@ -251,7 +318,12 @@ static void TestNormalize()
     flagged.flags = kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::BadParam);
     flagged.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::None);
+    flagged.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::None);
+    flagged.flags = kPlanFlagAlliance | kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::BadParam);
+    flagged.flags = 0;
     PlanStep withParam = gong;
     withParam.param = 1;
     CHECK(NormalizePlanStep(withParam) == PlanStepRefusal::BadParam);
@@ -993,6 +1065,7 @@ static void TestPullRowItemIsTheBodiesCeiling()
 int main()
 {
     TestPullRowItemIsTheBodiesCeiling();
+    TestDoorRowsAndTeamFlags();
     TestLegNeedRowsRefused();
     TestNeedsOfLegSorted();
     TestOpenProofRowParses();
