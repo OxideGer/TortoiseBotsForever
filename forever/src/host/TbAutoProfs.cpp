@@ -431,6 +431,45 @@ bool Enabled()
     return g_enabled;
 }
 
+namespace
+{
+// The primary profession skill a first-rank row starts, read the way the core's own check reads it
+// (Trainer::CanTeachSpell: the row's spell, then each spell it teaches). 0 for anything else.
+uint32_t NewPrimarySkillTaughtBy(uint32_t trainerSpellId)
+{
+    auto skillOf = [](SpellInfo const* si) -> uint32_t
+    {
+        if (!si || !si->IsPrimaryProfessionFirstRank())
+            return 0;
+        for (SpellEffectInfo const& effect : si->GetEffects())
+            if (effect.IsEffect(SPELL_EFFECT_SKILL) && IsPrimaryProfessionSkill(uint32_t(effect.MiscValue)))
+                return uint32_t(effect.MiscValue);
+        return 0;
+    };
+    SpellInfo const* row = sSpellMgr->GetSpellInfo(trainerSpellId, DIFFICULTY_NONE);
+    if (!row)
+        return 0;
+    if (uint32_t const skill = skillOf(row))
+        return skill;
+    for (SpellEffectInfo const& effect : row->GetEffects())
+    {
+        if (!effect.IsEffect(SPELL_EFFECT_LEARN_SPELL))
+            continue;
+        if (uint32_t const skill = skillOf(sSpellMgr->GetSpellInfo(effect.TriggerSpell, DIFFICULTY_NONE)))
+            return skill;
+    }
+    return 0;
+}
+} // namespace
+
+bool TrainerRowFitsPlan(Player const* bot, uint32_t trainerSpellId)
+{
+    if (!bot || !Enabled() || !BotMgr::Instance().Enabled() || !BotMgr::Instance().IsPoolBot(bot->GetGUID()))
+        return true;
+    return TrainerPrimaryFitsPlan(true, true, bot->GetClass(), bot->GetGUID().GetCounter(),
+        NewPrimarySkillTaughtBy(trainerSpellId));
+}
+
 uint32_t Sync(Player* bot, char const* why)
 {
     if (!Enabled() || !BotMgr::Instance().Enabled() || !bot || !bot->IsInWorld())

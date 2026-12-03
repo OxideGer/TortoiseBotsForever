@@ -8,6 +8,7 @@
 #include <string>
 
 #include "BattlegroundMgr.h"
+#include "DisableMgr.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "ObjectGuid.h"
@@ -21,9 +22,9 @@ namespace bg
 namespace
 {
 
-std::array<BgMapInfo, 3>& Store()
+std::array<BgMapInfo, 4>& Store()
 {
-    static std::array<BgMapInfo, 3> maps{};
+    static std::array<BgMapInfo, 4> maps{};
     return maps;
 }
 
@@ -69,6 +70,14 @@ void LoadBgMapData()
     maps[2].mapId = kAvMapId;
     maps[2].listId = kAvListId;
     maps[2].name = "av";
+    maps[3].kind = BgMapKind::Random;
+    maps[3].listId = kRandomListId;
+    maps[3].name = "random";
+    // The random queue plays no map of its own: the core reads its bracket from the list's first map (BattleGroundHandler.cpp:123,
+    // :644, :690), so the random entry keeps that map as its own and every bracket lookup stays the core's.
+    if (BattlegroundTemplate const* randomTempl = sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(kRandomListId)))
+        if (!randomTempl->MapIDs.empty())
+            maps[3].mapId = std::uint32_t(randomTempl->MapIDs.front());
 
     // One pass over the spawn store: the smallest spawn id per wanted (map, entry) wins, so a duplicated row resolves the same way
     // on every boot.
@@ -140,6 +149,52 @@ void LoadBgMapData()
             map.offWhy = "no battleground_template row";
         else if (templ->MapIDs.empty())
             map.offWhy = "the template has no map in BattlemasterListXMap";
+        else if (map.kind == BgMapKind::Random)
+        {
+            if (templ->BattlemasterEntry && templ->BattlemasterEntry->GetFlags().HasFlag(BattlemasterListFlags::InternalOnly))
+                map.offWhy = "the core marks the list internal";
+            else if (DisableMgr::IsDisabledFor(DISABLE_TYPE_BATTLEGROUND, map.listId, nullptr))
+                map.offWhy = "disabled in DisableMgr";
+            else
+            {
+                // The core picks among the list's maps whose template and game data it has (GetRandomBG, BattlegroundMgr.cpp:845).
+                // A map this round does not manage, or has turned off, would be picked into a match the fill never queued for.
+                // The template by map id is not public; a managed map's one-map template by list id is the same object.
+                std::uint32_t largestMin = 0;
+                std::uint32_t smallestMax = 0;
+                for (int32 mapId : templ->MapIDs)
+                {
+                    BgMapInfo const* managed = BgMapByMapId(std::uint32_t(mapId));
+                    if (!managed)
+                    {
+                        // Whether the core could pick it depends on data this module cannot read by map id; keeping it off is
+                        // the safe answer, and the first reason names the map.
+                        map.offWhy = "random can pick map " + std::to_string(mapId) + ", which this round does not manage";
+                        break;
+                    }
+                    BattlegroundTemplate const* picked =
+                        sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(managed->listId));
+                    if (!picked || picked->MapIDs.empty() || std::uint32_t(picked->MapIDs.front()) != std::uint32_t(mapId) ||
+                        picked->MissingMapData)
+                        continue;                       // the core has no playable template for this map
+                    map.randomMaps.push_back(std::uint32_t(mapId));
+                    largestMin = std::max(largestMin, std::uint32_t(picked->GetMinPlayersPerTeam()));
+                    smallestMax = smallestMax ? std::min(smallestMax, std::uint32_t(picked->GetMaxPlayersPerTeam()))
+                                               : std::uint32_t(picked->GetMaxPlayersPerTeam());
+                    if (!managed->enabled)
+                    {
+                        map.offWhy = std::string("random can pick ") + managed->name + ", which is off";
+                        break;
+                    }
+                }
+                // One side target serves every pick, so a list whose largest minimum does not fit its smallest side can never
+                // fill a picked map to that map's own minimum.
+                if (map.offWhy.empty() && largestMin > smallestMax)
+                    map.offWhy = "a map's minimum does not fit the smallest side";
+                if (map.offWhy.empty() && map.randomMaps.empty())
+                    map.offWhy = "the core's random list has no playable map";
+            }
+        }
         else if (!StartFrom(templ, TEAM_ALLIANCE, map.start[0]) || !StartFrom(templ, TEAM_HORDE, map.start[1]))
             map.offWhy = "no start location in world_safe_locs";
 
@@ -169,6 +224,13 @@ void LoadBgMapData()
                     map.name, map.flags[0].x, map.flags[0].y, map.flags[0].z, map.flags[1].x, map.flags[1].y, map.flags[1].z);
             else if (map.kind == BgMapKind::Ab)
                 TC_LOG_INFO("tortoisebots", "TortoiseBots bg: map {} (529, list 3) ready: {} node banners", map.name, map.nodesLoaded);
+            else if (map.kind == BgMapKind::Random)
+            {
+                std::string picks;
+                for (std::uint32_t mapId : map.randomMaps)
+                    picks += (picks.empty() ? "" : ",") + std::to_string(mapId);
+                TC_LOG_INFO("tortoisebots", "TortoiseBots bg: map {} (list 32) ready: maps {}", map.name, picks);
+            }
             else
                 TC_LOG_INFO("tortoisebots", "TortoiseBots bg: map {} (30, list 1) ready: {} nodes", map.name, map.avNodesLoaded);
         }
@@ -189,8 +251,14 @@ BgMapInfo const* BgMapByList(std::uint32_t listId)
 BgMapInfo const* BgMapByMapId(std::uint32_t mapId)
 {
     for (BgMapInfo const& map : Store())
+    {
+        // The random entry carries the bracket map (template 32's first map): answering it here would read every match on that
+        // map as a random one, and its node/flag data as the random entry's.
+        if (map.kind == BgMapKind::Random)
+            continue;
         if (map.mapId == mapId)
             return &map;
+    }
     return nullptr;
 }
 

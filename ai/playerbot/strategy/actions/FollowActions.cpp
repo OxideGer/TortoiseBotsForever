@@ -5,6 +5,8 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/Formations.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
+#include "playerbot/FormationStationPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/JumpPolicy.h"
@@ -162,6 +164,13 @@ bool FollowAction::isUseful()
     float distance = 0;
     Unit* followTarget = AI_VALUE(Unit*, "follow target");
     Formation* formation = AI_VALUE(Formation*, "formation");
+
+    // The formation station owns a bot that stands off its slot: it walks to
+    // the slot itself, while this follow generator's dead zone (the combat
+    // reaches plus the asked range) would park the bot out of formation.
+    if (formation && followTarget && !ai->IsStateActive(BotState::BOT_STATE_COMBAT) &&
+        FormationStationOwns(AI_VALUE(LastMovement&, "last movement").formationStation, formation->GetSerial()))
+        return false;
 
     if (followTarget && followTarget->IsPlayer())
     {
@@ -647,17 +656,33 @@ bool FormationStationAction::Execute(Event& event)
     Formation* formation = AI_VALUE(Formation*, "formation");
     if (!formation)
         return false;
-    WorldPosition loc = formation->GetLocation();
-    if (Formation::IsNullLocation(loc) || bot->GetMapId() != loc.mapId)
+
+    // The trigger stamped this tick's slot and the walk verdict; the action
+    // only sends it (one formation location per tick).
+    FormationStationMemory& memory = AI_VALUE(LastMovement&, "last movement").formationStation;
+    if (memory.formation != formation->GetSerial() || !memory.slotFresh || !memory.wantWalk)
         return false;
-    return MoveTo(loc.mapId, loc.x, loc.y, loc.z, true, false, false, false, "move_follow");
+
+    bool const moved = MoveTo(memory.slotMap, memory.slotX, memory.slotY, memory.slotZ,
+        true, false, false, false, "move_follow");
+    FormationStationAimed(memory, bot->GetPositionX(), bot->GetPositionY(), WorldTimer::getMSTime(), moved);
+    memory.wantWalk = false;
+    return moved;
 }
 
 bool FormationStationAction::isUseful()
 {
     if (ai::FollowBlockedByCast(bot->IsNonMeleeSpellCast(false, true, true)))
         return false;
-    return ai->CanMove();
+    if (!ai->CanMove())
+        return false;
+
+    Formation* formation = AI_VALUE(Formation*, "formation");
+    if (!formation)
+        return false;
+
+    FormationStationMemory const& memory = AI_VALUE(LastMovement&, "last movement").formationStation;
+    return memory.formation == formation->GetSerial() && memory.slotFresh && memory.wantWalk;
 }
 
 bool FleeToMasterAction::isUseful()

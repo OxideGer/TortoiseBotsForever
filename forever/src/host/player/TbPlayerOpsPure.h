@@ -62,7 +62,10 @@ inline bool IsPublicFormation(std::string_view word)
         word == "line" || word == "shield" || word == "arrow" || word == "near" || word == "far";
 }
 
-// `.bot formation [botName] <formation>`: one public word means the dynamic scope, two mean that bot only.
+// `.bot formation [botName] <formation>`, or the same two words the other way
+// round: players read the word first. One public word means the dynamic scope,
+// two mean that bot only. When both words are formation words the documented
+// name-first order wins.
 struct FormationRequest
 {
     bool ok = false;
@@ -83,10 +86,27 @@ inline FormationRequest ParseFormation(std::string_view tail)
     }
     if (words.size() == 2)
     {
+        std::string const first = Lower(words[0]);
+        std::string const second = Lower(words[1]);
+        if (IsPublicFormation(second))
+        {
+            out.hasBot = true;
+            out.bot = words[0];
+            out.formation = second;
+            out.ok = true;
+            return out;
+        }
+        if (IsPublicFormation(first))
+        {
+            out.hasBot = true;
+            out.bot = words[1];
+            out.formation = first;
+            out.ok = true;
+            return out;
+        }
         out.hasBot = true;
         out.bot = words[0];
-        out.formation = Lower(words[1]);
-        out.ok = IsPublicFormation(out.formation);
+        out.formation = second;
         return out;
     }
     return out;
@@ -95,7 +115,8 @@ inline FormationRequest ParseFormation(std::string_view tail)
 inline std::string const& FormationUsage()
 {
     static std::string const usage =
-        "Usage: .bot formation [botName] <default/melee/queue/chaos/circle/line/shield/arrow/near/far>";
+        "Usage: .bot formation [botName] <default/melee/queue/chaos/circle/line/shield/arrow/near/far> "
+        "(the word may come first too)";
     return usage;
 }
 

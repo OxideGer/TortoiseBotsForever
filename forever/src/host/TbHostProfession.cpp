@@ -286,7 +286,8 @@ bool LearnProfession(Player* bot, uint32_t skillId, std::string& code, std::stri
         if (!teaches)
             continue;
         std::string refusal;
-        if (tbhost::town::CanTeachTrainerSpell(bot, trainer, sp, discountMod, &refusal))
+        // An explicit learn order outranks the automatic AutoProfessions pair.
+        if (tbhost::town::CanTeachTrainerSpell(bot, trainer, sp, discountMod, &refusal, /*enforceProfessionPair=*/false))
         {
             chosenSpell = sp.spellId;
             break;

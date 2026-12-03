@@ -148,7 +148,7 @@ struct State
 {
     bool configured = false;
     bool enabled = false;
-    bool mapOn[3] = { true, true, false };   // index 0 = WSG, 1 = AB, 2 = AV (BgMapKind - 1); AV only when Bg.Maps lists it
+    bool mapOn[4] = { true, true, false, false };   // index 0 = WSG, 1 = AB, 2 = AV, 3 = random (BgMapKind - 1); off unless listed
     bool fillHumanQueues = true;
     bool autonomous = false;
     std::uint32_t minPerTeam = 5;
@@ -173,10 +173,32 @@ State& S()
 
 // A map this round plays: its data loaded AND Bg.Maps lists it. Every map's data loads at boot, so `enabled` alone would queue
 // AV and answer its invitations on a server that never listed it.
+//
+// The random entry is one more: the core picks the map of the match, not the module, so the queue is played only when every map
+// of the core's list is in Bg.Maps too. One unlisted map would hand a match to a map the fill never queued for.
+std::string RandomMapsMissing(BgMapInfo const& random)
+{
+    for (std::uint32_t mapId : random.randomMaps)
+    {
+        BgMapInfo const* map = BgMapByMapId(mapId);
+        int const slot = map ? int(map->kind) - 1 : -1;
+        if (!map || slot < 0 || slot >= int(std::size(S().mapOn)) || !S().mapOn[slot])
+            return (map ? std::string(map->name) : "map " + std::to_string(mapId)) + " not in Bg.Maps";
+    }
+    return "";
+}
+
+bool RandomMapsListed(BgMapInfo const& random)
+{
+    return RandomMapsMissing(random).empty();
+}
+
 BgMapInfo const* PlayedMap(std::uint32_t listId)
 {
     BgMapInfo const* map = BgMapByList(listId);
     if (!map || !map->enabled || map->kind == BgMapKind::None)
+        return nullptr;
+    if (map->kind == BgMapKind::Random && !RandomMapsListed(*map))
         return nullptr;
     int const slot = int(map->kind) - 1;
     if (slot < 0 || slot >= int(std::size(S().mapOn)) || !S().mapOn[slot])
@@ -263,6 +285,14 @@ BattlegroundQueueTypeId QueueIdOf(std::uint32_t listId)
     return BattlegroundMgr::BGQueueTypeId(uint16(listId), BattlegroundQueueIdType::Battleground, false, 0);
 }
 
+// The list a match was created for. Inside a random pick the battleground's type is the picked map's list id (CreateNewBattleground
+// builds the instance from the picked template), while the queue id stays the random list (Battleground.h:279); every queue,
+// bracket and cap the module holds keys on the queue the bot joined, so comparisons and track assignments read this.
+std::uint32_t MatchListId(Battleground const* bg)
+{
+    return bg->GetQueueID().BattlemasterListId;
+}
+
 // The humans a module-queued bot waits for are all in a match of this list already: inside it, or invited to it in the core's
 // queue. The entry is then a leftover the core fills that match from, not a reservation for the next one.
 bool DemandInInstance(std::vector<ObjectGuid> const& humans, std::uint32_t listId)
@@ -276,7 +306,7 @@ bool DemandInInstance(std::vector<ObjectGuid> const& humans, std::uint32_t listI
         if (!player)
             return false;
         Battleground* battleground = player->GetBattleground();
-        if (battleground && battleground->isBattleground() && std::uint32_t(battleground->GetTypeID()) == listId)
+        if (battleground && battleground->isBattleground() && MatchListId(battleground) == listId)
             continue;
         if (player->GetBattlegroundQueueIndex(queueId) >= PLAYER_MAX_BATTLEGROUND_QUEUES)
             return false;
@@ -326,7 +356,7 @@ std::vector<BgTrackFact> TrackFacts()
         if (!battleground || !battleground->isBattleground())
             continue;
         BgTrackFact fact;
-        fact.listId = std::uint32_t(battleground->GetTypeID());
+        fact.listId = MatchListId(battleground);
         fact.bracket = std::uint32_t(battleground->GetBracketId());
         fact.instance = battleground->GetInstanceID();
         fact.state = BgTrackState::Inside;
@@ -430,6 +460,23 @@ bool QueueInvited(Player* player, std::uint32_t listId)
         info.IsInvitedToBGInstanceGUID != 0;
 }
 
+// The queue a bot's invitation is for. The core's invite hook names the battleground's own type, which inside a random match is
+// the picked map (CreateNewBattleground), not the random queue the bot joined; the bot's own queue record holds that queue id.
+BattlegroundQueueTypeId InvitedQueueType(Player* player, std::uint32_t instance)
+{
+    for (std::uint8_t i = 0; i < PLAYER_MAX_BATTLEGROUND_QUEUES; ++i)
+    {
+        BattlegroundQueueTypeId const queueId = player->GetBattlegroundQueueTypeId(i);
+        if (queueId == BATTLEGROUND_QUEUE_NONE)
+            continue;
+        GroupQueueInfo info{};
+        if (sBattlegroundMgr->GetBattlegroundQueue(queueId).GetPlayerGroupInfoData(player->GetGUID(), &info) &&
+            info.IsInvitedToBGInstanceGUID == instance)
+            return queueId;
+    }
+    return BATTLEGROUND_QUEUE_NONE;
+}
+
 // The bracket a bot's slot for `listId` sits in: its own level bracket on that map, or `fallback` when the map's data is not
 // loaded (there is no queue to re-evaluate then either).
 std::uint32_t BracketOfSlot(Player* player, std::uint32_t listId, std::uint32_t fallback)
@@ -497,7 +544,7 @@ void DrainMap(std::uint32_t listId)
         // A bot inside the dropped map's own match keeps playing: that slot is the match the core holds until it leaves. A slot
         // for the dropped map while it plays another map is a secondary queue the core left behind on entry, and goes.
         Battleground* const active = player->InBattleground() ? player->GetBattleground() : nullptr;
-        std::uint32_t const insideListId = active && active->isBattleground() ? std::uint32_t(active->GetTypeID()) : 0;
+        std::uint32_t const insideListId = active && active->isBattleground() ? MatchListId(active) : 0;
         if (BgDrainKeepsActiveMatch(insideListId, listId))
             continue;
         bool const invited = QueueInvited(player, listId);
@@ -698,7 +745,7 @@ std::pair<std::uint32_t, std::uint32_t> HumanBattleground(Player* human)
     Battleground* battleground = human ? human->GetBattleground() : nullptr;
     if (!battleground || !battleground->isBattleground())
         return { 0, 0 };
-    return { std::uint32_t(battleground->GetTypeID()), battleground->GetInstanceID() };
+    return { MatchListId(battleground), battleground->GetInstanceID() };
 }
 
 // D5: a bound bot's queue entry stays only while its human is connected and still holds the same queue, or has entered THE match
@@ -740,7 +787,7 @@ bool HumanInInstance(std::uint32_t listId, std::uint32_t instance)
         if (!player || !player->InBattleground())
             continue;
         Battleground* battleground = player->GetBattleground();
-        if (battleground && battleground->GetInstanceID() == instance && std::uint32_t(battleground->GetTypeID()) == listId)
+        if (battleground && battleground->GetInstanceID() == instance && MatchListId(battleground) == listId)
             return true;
     }
     return false;
@@ -776,7 +823,7 @@ void TickInside(Player* player, Track& track, std::uint32_t now)
     {
         track.inside = true;
         track.instance = battleground->GetInstanceID();
-        track.listId = battleground->GetTypeID();
+        track.listId = MatchListId(battleground);
         track.insideSinceMs = now;
         track.invited = false;
         track.inviteDueMs = 0;
@@ -901,6 +948,19 @@ void TickQueued(Player* player, Track& track, std::uint32_t now, bool humanWaiti
     BgMapInfo const* map = BgMapByList(track.listId);
     PVPDifficultyEntry const* bracket = BracketOf(map, player);
     BattlegroundQueueTypeId const queueId = QueueIdOf(track.listId);
+
+    // The map stopped being played under this bot (a config reload dropped it, or `random` lost a map it needs): no invitation
+    // is answered and no queue slot is kept.
+    if (!PlayedMap(track.listId))
+    {
+        if (track.invited)
+            SendPort(player, track.listId, false);
+        RemoveFromQueue(player, track);
+        LogEvent("leave", track, "map-off", TeamWord(player->GetTeam()));
+        TC_LOG_INFO("tortoisebots", "TortoiseBots bg: {} leaves the {} queue (its map is no longer played)", player->GetName(),
+            BgMapName(track.listId));
+        return;
+    }
 
     // D5: a bot its human's group queued follows that human, also out of the queue: the core's own leave runs only on the
     // human's CMSG_BATTLEFIELD_LEAVE inside a match, so a cancel, a logout or an ungroup would otherwise leave the bot queued
@@ -1142,11 +1202,37 @@ BgBucketFacts BucketFacts(std::uint32_t listId, std::uint32_t bracket, std::uint
     BattlegroundTemplate const* templ = sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(listId));
     if (!map || !map->mapId || !templ)
         return facts;
-    std::uint32_t const maxPerTeam = templ->GetMaxPlayersPerTeam();
-    // The module's own minimum, but never below the core's match minimum for this map (Alterac Valley's row asks for 10 a side;
-    // ignoring it filled a 5-bot side the core then refused to start).
-    std::uint32_t const moduleMin = map->kind == BgMapKind::Av ? S().avMinPerTeam : S().minPerTeam;
-    std::uint32_t const minPerTeam = BgSideMin(moduleMin, templ->GetMinPlayersPerTeam(), maxPerTeam);
+    std::uint32_t maxPerTeam = templ->GetMaxPlayersPerTeam();
+    std::uint32_t minPerTeam = 0;
+    if (map->kind == BgMapKind::Random)
+    {
+        // A random match can land on any map the core's list can pick, so both sides must reach every pick's own minimum, and no
+        // pick may be asked for more than its full side. The bracket map itself (template 32's first map) is not the pick.
+        std::vector<BgRandomMapLimits> limits;
+        limits.reserve(map->randomMaps.size());
+        maxPerTeam = 0;
+        for (std::uint32_t mapId : map->randomMaps)
+        {
+            BgMapInfo const* pickedMap = BgMapByMapId(mapId);
+            BattlegroundTemplate const* picked = pickedMap
+                ? sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(pickedMap->listId)) : nullptr;
+            if (!picked || !pickedMap || picked->MapIDs.empty() || std::uint32_t(picked->MapIDs.front()) != mapId)
+                continue;
+            std::uint32_t const pickedMax = picked->GetMaxPlayersPerTeam();
+            std::uint32_t const pickedMin = BgSideMin(pickedMap->kind == BgMapKind::Av ? S().avMinPerTeam : S().minPerTeam,
+                picked->GetMinPlayersPerTeam(), pickedMax);
+            limits.push_back(BgRandomMapLimits{ pickedMin, pickedMax });
+            maxPerTeam = maxPerTeam ? std::min(maxPerTeam, pickedMax) : pickedMax;
+        }
+        minPerTeam = BgRandomSideMin(limits);
+    }
+    else
+    {
+        // The module's own minimum, but never below the core's match minimum for this map (Alterac Valley's row asks for 10 a side;
+        // ignoring it filled a 5-bot side the core then refused to start).
+        std::uint32_t const moduleMin = map->kind == BgMapKind::Av ? S().avMinPerTeam : S().minPerTeam;
+        minPerTeam = BgSideMin(moduleMin, templ->GetMinPlayersPerTeam(), maxPerTeam);
+    }
     facts.target = HumanBgSideTarget(minPerTeam, maxPerTeam);
     facts.autonomous = S().autonomous;
     BattlegroundQueueTypeId const queueId =
@@ -1518,7 +1604,10 @@ void LoadConfig()
     State& s = S();
     bool const wasEnabled = s.enabled;
     bool const wasAvTactics = s.avTactics;
-    bool const wasOn[3] = { s.mapOn[0], s.mapOn[1], s.mapOn[2] };
+    bool const wasOn[4] = { s.mapOn[0], s.mapOn[1], s.mapOn[2], s.mapOn[3] };
+    // Random can stop playing without its token changing: removing `av` while `random` stays listed leaves the queue with a map
+    // the core can pick and this round no longer fills.
+    bool const wasRandomPlayed = BgMapDataLoaded() && PlayedMap(kRandomListId) != nullptr;
     s.configured = true;
     s.enabled = sConfigMgr->GetIntDefault("TortoiseBots.Bg.Enable", 1) != 0;
     s.fillHumanQueues = sConfigMgr->GetIntDefault("TortoiseBots.Bg.FillHumanQueues", 1) != 0;
@@ -1530,7 +1619,7 @@ void LoadConfig()
     s.maxBots = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.MaxBots", 50), 0, 2000));
     s.maxMinutes = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.MaxMinutes", 45), 1, 240));
 
-    bool maps[3] = { false, false, false };
+    bool maps[4] = { false, false, false, false };
     std::string const spec = sConfigMgr->GetStringDefault("TortoiseBots.Bg.Maps", "wsg,ab");
     std::string token;
     auto apply = [&](std::string const& word)
@@ -1541,8 +1630,10 @@ void LoadConfig()
             maps[1] = true;
         else if (word == "av")
             maps[2] = true;
+        else if (word == "random")
+            maps[3] = true;
         else if (!word.empty())
-            TC_LOG_WARN("tortoisebots", "TortoiseBots bg: unknown map '{}' in TortoiseBots.Bg.Maps (wsg, ab, av)", word);
+            TC_LOG_WARN("tortoisebots", "TortoiseBots bg: unknown map '{}' in TortoiseBots.Bg.Maps (wsg, ab, av, random)", word);
     };
     for (char const c : spec)
     {
@@ -1558,12 +1649,15 @@ void LoadConfig()
     s.mapOn[0] = maps[0];
     s.mapOn[1] = maps[1];
     s.mapOn[2] = maps[2];
+    s.mapOn[3] = maps[3];
     // `.reload config` can drop a map: its queue entries are the module's and go back through the core's own calls, so no bot
     // keeps waiting for, or takes an invitation to, a map the round no longer plays. A match already running finishes.
-    std::uint32_t const listIds[3] = { kWsgListId, kAbListId, kAvListId };
-    for (int slot = 0; slot < 3; ++slot)
+    std::uint32_t const listIds[4] = { kWsgListId, kAbListId, kAvListId, kRandomListId };
+    for (int slot = 0; slot < 4; ++slot)
         if (wasOn[slot] && !s.mapOn[slot])
             DrainMap(listIds[slot]);
+    if (wasRandomPlayed && s.mapOn[3] && !PlayedMap(kRandomListId))
+        DrainMap(kRandomListId);
     if ((wasAvTactics && !s.avTactics) || (wasEnabled && !s.enabled))
     {
         for (auto const& [guid, track] : s.bots)
@@ -1684,7 +1778,10 @@ public:
     {
         if (!Enabled() || !player || !BotMgr::Instance().IsBot(player->GetGUID()))
             return;
-        BgMapInfo const* map = PlayedMap(bgTypeId);
+        // A random match's hook names the picked map; the queue the bot joined is the one its track and caps follow.
+        BattlegroundQueueTypeId const queued = InvitedQueueType(player, instanceId);
+        std::uint32_t const listId = queued != BATTLEGROUND_QUEUE_NONE ? queued.BattlemasterListId : bgTypeId;
+        BgMapInfo const* map = PlayedMap(listId);
         if (!map)
             return;
         State& s = S();
@@ -1694,7 +1791,7 @@ public:
             return;
         std::uint32_t const now = NowMs();
         track.name = player->GetName();
-        track.listId = bgTypeId;
+        track.listId = listId;
         PVPDifficultyEntry const* bracket = BracketOf(map, player);
         track.bracket = bracket ? std::uint32_t(bracket->GetBracketId()) : 0;
         track.invited = true;
@@ -1702,7 +1799,7 @@ public:
         track.invitedAtMs = now;
         track.inviteDeadlineMs = now + kInviteWindowMs;
         GroupQueueInfo info{};
-        if (sBattlegroundMgr->GetBattlegroundQueue(QueueIdOf(bgTypeId)).GetPlayerGroupInfoData(guid, &info) && info.RemoveInviteTime)
+        if (sBattlegroundMgr->GetBattlegroundQueue(QueueIdOf(listId)).GetPlayerGroupInfoData(guid, &info) && info.RemoveInviteTime)
             track.inviteDeadlineMs = info.RemoveInviteTime;
         track.inside = false;
         track.leaving = false;
@@ -1768,8 +1865,8 @@ std::vector<std::string> Status()
             ++queued;
     }
     std::string maps;
-    char const* const mapNames[3] = { "wsg", "ab", "av" };
-    for (int i = 0; i < 3; ++i)
+    char const* const mapNames[4] = { "wsg", "ab", "av", "random" };
+    for (int i = 0; i < 4; ++i)
     {
         if (!s.mapOn[i])
             continue;
@@ -1785,7 +1882,7 @@ std::vector<std::string> Status()
     else
     {
         std::string mapLine = "bg maps:";
-        for (std::uint32_t listId : { kWsgListId, kAbListId, kAvListId })
+        for (std::uint32_t listId : { kWsgListId, kAbListId, kAvListId, kRandomListId })
         {
             BgMapInfo const* map = BgMapByList(listId);
             if (!map)
@@ -1798,6 +1895,22 @@ std::vector<std::string> Status()
             else if (map->kind == BgMapKind::Av)
                 mapLine += Trinity::StringFormat(" av map=30 list=1 enabled={} nodes={}", map->enabled ? 1 : 0,
                     map->avNodesLoaded);
+            else if (map->kind == BgMapKind::Random)
+            {
+                std::string picks;
+                for (std::uint32_t mapId : map->randomMaps)
+                    picks += (picks.empty() ? "" : ",") + std::to_string(mapId);
+                // The data checks run at boot; Bg.Maps is read here, so the row says why random is off right now.
+                std::string why = map->offWhy;
+                if (why.empty() && !s.mapOn[3])
+                    why = "random not in Bg.Maps";
+                if (why.empty())
+                    why = RandomMapsMissing(*map);
+                mapLine += Trinity::StringFormat(" random list=32 map={} enabled={} maps={}", map->mapId, why.empty() ? 1 : 0,
+                    picks.empty() ? "-" : picks);
+                if (!why.empty())
+                    mapLine += " random off: " + why;
+            }
         }
         lines.push_back(std::move(mapLine));
     }
@@ -1818,7 +1931,7 @@ std::vector<std::string> Status()
         {
             InstanceView view;
             view.mapId = battleground->GetMapId();
-            view.listId = battleground->GetTypeID();
+            view.listId = MatchListId(battleground);
             view.instance = battleground->GetInstanceID();
             view.status = std::int32_t(battleground->GetStatus());
             Map* map = player->GetMap();
@@ -1874,10 +1987,11 @@ std::vector<std::string> Status()
                     (bot ? view.horde : view.humansHorde) += 1;
             }
         }
+        BgMapInfo const* pickedMap = BgMapByMapId(view.mapId);
         lines.push_back(Trinity::StringFormat(
-            "bg instance={} map={} status={} score={}-{} alliance={}h+{}b horde={}h+{}b", view.instance,
-            BgMapName(view.listId), StatusWord(view.status), std::to_string(view.scoreAlliance), std::to_string(view.scoreHorde),
-            view.humansAlliance, view.alliance, view.humansHorde, view.horde));
+            "bg instance={} list={} map={} status={} score={}-{} alliance={}h+{}b horde={}h+{}b", view.instance,
+            view.listId, pickedMap ? pickedMap->name : "-", StatusWord(view.status), std::to_string(view.scoreAlliance),
+            std::to_string(view.scoreHorde), view.humansAlliance, view.alliance, view.humansHorde, view.horde));
     }
 
     for (auto const& [guid, track] : s.bots)
@@ -1889,9 +2003,11 @@ std::vector<std::string> Status()
         {
             std::uint32_t const now = NowMs();
             std::string const age = track.lastMoveMs ? std::to_string((now - track.lastMoveMs) / 1000) + "s" : "-";
+            BgMapInfo const* matchMap = BgMapByMapId(player->GetMapId());
             lines.push_back(Trinity::StringFormat(
                 "bg bot={} role=- objective=- map={} instance={} team={} alive={} move_age={}", player->GetName(),
-                BgMapName(track.listId), track.instance, TeamWord(player->GetBGTeam()), player->IsAlive() ? 1 : 0, age));
+                matchMap ? matchMap->name : "-", track.instance, TeamWord(player->GetBGTeam()), player->IsAlive() ? 1 : 0,
+                age));
         }
         else
         {
