@@ -275,6 +275,32 @@ static void proficiency_is_lacking_only_when_the_item_needs_a_skill_the_bot_lack
     CHECK(ai::RunGearReliefReasonFor(levelOnly) == R::TooHighLevel);
 }
 
+static void recoverable_refusals_keep_the_piece_unless_it_is_level_gated()
+{
+    using R = ai::RunGearReliefReason;
+    // a hunter's mail chest before the mail skill (learned at 40): refused for now, so it is kept
+    ai::WonLootReliefCandidate hunterMail = Gear(70, 2, 10, R::None);
+    hunterMail.recoverableBlock = true;
+    CHECK(ai::RunGearReliefReasonFor(hunterMail) == R::None);
+    CHECK(!GearOk(hunterMail));
+
+    // the same piece, also level-gated: the level gate is the second tier, so it may be relieved after the permanent ones
+    ai::WonLootReliefCandidate levelGated = hunterMail;
+    levelGated.requiresHigherLevel = true;
+    CHECK(ai::RunGearReliefReasonFor(levelGated) == R::TooHighLevel);
+    CHECK(GearOk(levelGated));
+
+    // a permanent refusal outranks the recoverable flag
+    ai::WonLootReliefCandidate permanent = hunterMail;
+    permanent.cannotUse = true;
+    CHECK(ai::RunGearReliefReasonFor(permanent) == R::Unusable);
+
+    // a duplicate of worn gear that the bot can still lift a refusal on is kept as well
+    ai::WonLootReliefCandidate duplicate = hunterMail;
+    duplicate.duplicateOfWorn = true;
+    CHECK(ai::RunGearReliefReasonFor(duplicate) == R::None);
+}
+
 static void run_gear_relief_protections()
 {
     using R = ai::RunGearReliefReason;
@@ -414,6 +440,7 @@ int main()
     run_relief_never_covers_a_needed_item();
     run_gear_relief_order_is_unusable_then_level_then_duplicates_cheapest_first();
     proficiency_is_lacking_only_when_the_item_needs_a_skill_the_bot_lacks();
+    recoverable_refusals_keep_the_piece_unless_it_is_level_gated();
     run_gear_relief_protections();
     pickup_checks_guard_inventory_and_two_pending_wins();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

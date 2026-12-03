@@ -66,13 +66,23 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertIn("c.requiresHigherLevel = item->GetRequiredLevel() > int32(bot->GetLevel());", LOOT_ROLL)
         self.assertIn("CreateAccountAllowed(accountName, sConfigMgr->GetStringDefault(\"TortoiseBots.Create.TestAccounts\"", LOOT_ROLL)
         self.assertIn("c.isEquipped = item->IsEquipped();", LOOT_ROLL)
-        # the level is its own tier: the core is asked without its level check; proficiency comes from the item's skill
-        self.assertIn("bot->CanUseItem(proto, true) != EQUIP_ERR_OK", LOOT_ROLL)
+        # the level is its own tier (asked without the template's level check); a refusal is for good only for a
+        # class, race or faction mismatch, or a proficiency the class never learns (DB2 skill table, no row for the race/class)
+        self.assertIn("InventoryResult const refusal = bot->CanUseItem(proto, true);", LOOT_ROLL)
         self.assertIn("LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u)", LOOT_ROLL)
+        self.assertIn("sDB2Manager.GetSkillRaceClassInfo(itemSkill, bot->GetRace(), bot->GetClass())", LOOT_ROLL)
+        self.assertIn("c.cannotUse = refusal == EQUIP_ERR_CANT_EQUIP_EVER || classNeverLearns;", LOOT_ROLL)
+        self.assertIn("c.recoverableBlock = !c.cannotUse && (refusal != EQUIP_ERR_OK || lacksProficiency);", LOOT_ROLL)
         self.assertIn("bool LacksItemProficiency(", LOOT_ROLL_POLICY)
+        self.assertIn("bool recoverableBlock = false;", LOOT_ROLL_POLICY)
         self.assertIn("IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size())", LOOT_ROLL)
         self.assertIn("pick.gearReason != 0", LOOT_ROLL)   # a gear pick is re-checked as gear before it is destroyed
         self.assertIn("bool IsRunGearReliefEligible(", LOOT_ROLL_POLICY)
+
+    def test_vendor_readiness_checks_the_rules_before_the_map_scan(self):
+        ready = SELL_CPP[SELL_CPP.index("bool SellAction::BetweenRunsVendorReady("):SELL_CPP.index("bool SellAction::SellBetweenRuns(")]
+        self.assertLess(ready.index("ShouldVendorBetweenRuns("), ready.index("FindSellVendor(bot)"))
+        self.assertNotIn("FindSellVendor(bot) != nullptr", ready)
 
     def test_run_start_names_every_destroyed_item_in_the_event_ring(self):
         self.assertIn('Note(rec, nowMs, "bag-clear"', TB_RUN)

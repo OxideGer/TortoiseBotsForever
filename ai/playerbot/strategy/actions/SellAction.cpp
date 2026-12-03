@@ -311,9 +311,13 @@ bool SellAction::BetweenRunsVendorReady(PlayerbotAI* ai)
     bool const isHired = TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
     uint32 const freeSlots = ai::FreePlainBagSlots(bot);
 
+    // The state, ownership, cooldown and bag-floor rules run first, with the vendor check standing in as true:
+    // FindSellVendor walks the map, so it runs only for a bot the rules let sell.
     if (!ShouldVendorBetweenRuns(bot->IsInWorld(), bot->IsAlive(), bot->IsInCombat(), bot->InBattleground(),
             ai->HasRealPlayerMaster(), isHired, inRunningRun, freeSlots,
-            FindSellVendor(bot) != nullptr, cooldownActive))
+            true, cooldownActive))
+        return false;
+    if (!FindSellVendor(bot))
         return false;
 
     return !BetweenRunsVendorStock(ai).empty();

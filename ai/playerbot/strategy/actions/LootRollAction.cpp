@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "DB2Stores.h"
 #include "host/TbBackpackSlots.h"
 #include "host/TbSpellHelpers.h"
 #include "LootRollAction.h"
@@ -1387,11 +1388,16 @@ namespace
         c.onTestOrPoolAccount = onTestOrPoolAccount;
         // The item's own required level (instance bonuses included), the one the core checks when it equips the piece.
         c.requiresHigherLevel = item->GetRequiredLevel() > int32(bot->GetLevel());
-        // The template overload is asked without its level check (the level is the tier above), and it does not check
-        // armour or weapon proficiency: the item's skill decides that (0 = none needed).
+        // The template overload, asked without its level check (the level is the tier above). Its class, race and faction
+        // refusal is for good; a skill rank, a spell, a reputation or a holiday can still be lifted. It also skips armour and
+        // weapon proficiency, which the item's skill decides: a proficiency the class never learns (a mage's mail) is for
+        // good, one the class learns later (a hunter's mail at 40) is not.
+        InventoryResult const refusal = bot->CanUseItem(proto, true);
         uint32 const itemSkill = item->GetSkill();
-        c.cannotUse = bot->CanUseItem(proto, true) != EQUIP_ERR_OK ||
-            LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u);
+        bool const lacksProficiency = LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u);
+        bool const classNeverLearns = lacksProficiency && !sDB2Manager.GetSkillRaceClassInfo(itemSkill, bot->GetRace(), bot->GetClass());
+        c.cannotUse = refusal == EQUIP_ERR_CANT_EQUIP_EVER || classNeverLearns;
+        c.recoverableBlock = !c.cannotUse && (refusal != EQUIP_ERR_OK || lacksProficiency);
         uint32 worn = 0;
         for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
             if (Item* equipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))

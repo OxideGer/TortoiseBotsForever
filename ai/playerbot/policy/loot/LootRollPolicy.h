@@ -198,7 +198,8 @@ namespace ai
         // Facts for the run start's second tier (spare green/blue gear), filled by the call site.
         bool isEquipped = false;         // worn right now (never a bag slot, so a belt-and-braces guard)
         bool requiresHigherLevel = false;// RequiredLevel above the bot's level
-        bool cannotUse = false;          // the bot can never use it: a refusal other than the level (class, race, skill, spell), or no armour/weapon proficiency
+        bool cannotUse = false;          // refused for good: class, race or faction, or a proficiency the class never learns (a mage's mail)
+        bool recoverableBlock = false;   // refused for now, but the bot can lift it: a proficiency its class learns later, a skill rank, a spell, a reputation, a holiday
         bool duplicateOfWorn = false;    // the bot wears every copy it can wear of this item id already
         bool onTestOrPoolAccount = false;// the bot's OWN account is a pool (TBPOOL) or TortoiseBots.Create.TestAccounts account; a real player's alt is not
     };
@@ -296,8 +297,9 @@ namespace ai
 
     // ---- the run start's second tier: spare green/blue gear ----
     // Used only when greys and white trash cannot reach the free-slot floor. Cheapest vendor value
-    // first within each tier; tier 1 (the bot can never use it, whatever its level) goes before tier 2
-    // (required level above the bot), which goes before tier 3 (a duplicate of an item the bot wears).
+    // first within each tier; tier 1 (refused for good, whatever its level) goes before tier 2 (required
+    // level above the bot), which goes before tier 3 (a duplicate of an item the bot wears). A piece the bot
+    // can still lift a refusal on (recoverableBlock, no level gate) is kept.
     enum class RunGearReliefReason : std::uint8_t { None = 0, TooHighLevel, Unusable, DuplicateOfWorn };
 
     // The armour and weapon proficiency that CanUseItem(ItemTemplate) does not check (only the Item overload
@@ -310,11 +312,14 @@ namespace ai
 
     inline RunGearReliefReason RunGearReliefReasonFor(WonLootReliefCandidate const& c)
     {
-        // cannotUse first: a piece the bot can never use stays unusable when it is also level-gated.
+        // A permanent refusal first, even when the piece is also level-gated; a level gate is the second tier.
+        // A refusal the bot can still lift keeps the piece: it may be usable after training or progression.
         if (c.cannotUse)
             return RunGearReliefReason::Unusable;
         if (c.requiresHigherLevel)
             return RunGearReliefReason::TooHighLevel;
+        if (c.recoverableBlock)
+            return RunGearReliefReason::None;
         if (c.duplicateOfWorn)
             return RunGearReliefReason::DuplicateOfWorn;
         return RunGearReliefReason::None;
