@@ -51,10 +51,12 @@ class InterruptOrder(unittest.TestCase):
         self.assertIn("std::vector<std::uint32_t> interruptSpells;", PLAN_POLICY)
         self.assertIn("bool SetInterruptSpells(const std::string& planName, const std::string& text,", PLAN_POLICY)
         self.assertIn("`interrupt_spells`", PLAN_MGR)
-        self.assertIn("SetInterruptSpells(plan, fields[6].GetString(), spellsError)", PLAN_MGR)
-        # The reload revision compares the same columns the startup load reads.
-        self.assertIn('"`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`, `interrupt_spells`"',
+        self.assertIn("if (listedSpells && !table.SetInterruptSpells(plan, fields[6].GetString(), spellsError))",
                       PLAN_MGR)
+        # An old database without the column keeps its plans instead of losing the whole table to the schema guard.
+        self.assertIn('WorldSchemaHasCompat("ai_dungeon_plan", {"interrupt_spells"})', PLAN_MGR)
+        self.assertIn('planQuery += ", `interrupt_spells`";', PLAN_MGR)
+        self.assertIn('planColumns += ", `interrupt_spells`";', PLAN_MGR)
         self.assertIn("ADD COLUMN `interrupt_spells` varchar(255) NOT NULL DEFAULT '''' AFTER `cc_never`", MIGRATION)
         # ForeverCore's updater applies its own copy; it is idempotent like every file in that folder.
         self.assertIn("ADD COLUMN `interrupt_spells` varchar(255) NOT NULL DEFAULT '''' AFTER `cc_never`", FOREVER_SQL)
@@ -103,6 +105,11 @@ class InterruptOrder(unittest.TestCase):
 
     def test_the_kick_event_is_written_on_the_cast_result(self):
         body = brace_body(GENERIC, "bool CastInterruptSpellAction::Execute(Event& event)")
+        # The core accepted the cast: the instance is spent for the party...
+        self.assertIn("InterruptRotationRegistry::MarkKicked(", body)
+        # ...and the event is written only when the victim's cast bar changed,
+        # so a prepared cast that did not take is never reported as a kick.
+        self.assertIn("if (CastingSpellOf(target) == targetCast)", body)
         self.assertIn("InterruptRotationRegistry::NoteKick(", body)
         self.assertIn("TortoiseBots::run::NoteInterrupt(bot, GetSpellID(), target->GetEntry(), rank);", body)
 
@@ -111,13 +118,14 @@ class InterruptOrder(unittest.TestCase):
         self.assertNotIn("kInterruptBackupDelayMs", ROTATION)
         self.assertNotIn("InterruptBackupDue", ROTATION)
         self.assertIn("InterruptRotationPick(", ROTATION)
-        self.assertIn("if (k.guid == guid && k.ready)", ROTATION)
+        self.assertIn("if (k.guid == guid && k.ready && k.inRange)", ROTATION)
         # The cast clock and the claim are per cast instance.
         self.assertIn("kInterruptCastStartToleranceMs", ROTATION)
         self.assertIn("kInterruptClaimHoldMs", ROTATION)
         self.assertIn("kInterruptNoteMinGapMs", ROTATION)
         self.assertIn("static bool ObserveListedCast(", ROTATION)
         self.assertIn("static bool ClaimKick(", ROTATION)
+        self.assertIn("static bool MarkKicked(", ROTATION)
         self.assertIn("static int NoteKick(", ROTATION)
 
 

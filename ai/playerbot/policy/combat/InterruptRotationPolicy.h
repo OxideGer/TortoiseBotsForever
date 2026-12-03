@@ -141,14 +141,16 @@ namespace ai
     }
 
     // The kicker that takes the listed cast right now: the first member of the
-    // latched order who is alive (present in `live`) and whose kick is READY.
-    // 0 when none is: the next tick after a cooldown ends finds the next one.
+    // latched order who is alive (present in `live`), off cooldown and in
+    // reach of that cast. A member who stepped out of range passes the cast to
+    // the next one that can still land it. 0 when no one can: the next tick
+    // after a cooldown ends or a member walks back in finds the next one.
     inline std::uint64_t InterruptRotationPick(std::vector<std::uint64_t> const& order,
         std::vector<InterruptKicker> const& live)
     {
         for (std::uint64_t guid : order)
             for (InterruptKicker const& k : live)
-                if (k.guid == guid && k.ready)
+                if (k.guid == guid && k.ready && k.inRange)
                     return guid;
         return 0;
     }
@@ -249,7 +251,7 @@ namespace ai
                 return false;
             std::lock_guard<std::mutex> lock(Mutex());
             Cast* cast = FindLiveCast(group, caster, spellId, nowMs);
-            if (!cast || cast->notedMs)
+            if (!cast || cast->notedMs || cast->kickedMs)
                 return false;
             if (cast->kicker)
             {
@@ -266,11 +268,27 @@ namespace ai
             return true;
         }
 
-        // Record the kick of a claimed cast. Returns the kicker's rank when the
-        // event should be written, kInterruptNoRank when it should not: no
-        // listed cast is live, `member` did not claim it, it was already
-        // recorded, or this member noted a kick less than
-        // kInterruptNoteMinGapMs ago.
+        // The core accepted the kick cast: the cast is spent for this instance
+        // even before the landing is confirmed, so no other member claims it
+        // again. True when this call is the one that spent it.
+        static bool MarkKicked(std::uint64_t group, std::uint64_t member, std::uint64_t caster,
+            std::uint32_t spellId, std::uint32_t nowMs)
+        {
+            if (!group || !member || !caster || !spellId)
+                return false;
+            std::lock_guard<std::mutex> lock(Mutex());
+            Cast* cast = FindLiveCast(group, caster, spellId, nowMs);
+            if (!cast || cast->kicker != member || cast->notedMs || cast->kickedMs)
+                return false;
+            cast->kickedMs = nowMs;
+            return true;
+        }
+
+        // Record a kick whose effect landed (the victim's cast bar changed).
+        // Returns the kicker's rank when the event should be written,
+        // kInterruptNoRank when it should not: no listed cast is live, this
+        // member did not kick it, the attempt was already recorded, or this
+        // member noted a kick less than kInterruptNoteMinGapMs ago.
         static int NoteKick(std::uint64_t group, std::uint64_t member, std::uint64_t caster,
             std::uint32_t spellId, std::uint32_t nowMs)
         {
@@ -281,7 +299,7 @@ namespace ai
             if (!fight)
                 return kInterruptNoRank;
             Cast* cast = FindLiveCast(*fight, caster, spellId, nowMs);
-            if (!cast || cast->kicker != member || cast->notedMs)
+            if (!cast || !cast->kickedMs || cast->kicker != member || cast->notedMs)
                 return kInterruptNoRank;
             auto const last = fight->lastNote.find(member);
             if (last != fight->lastNote.end() && nowMs >= last->second &&
@@ -310,7 +328,8 @@ namespace ai
             std::uint32_t firstSeenMs = 0;
             std::uint64_t kicker = 0;                // the member whose pick holds it
             std::uint32_t claimMs = 0;
-            std::uint32_t notedMs = 0;               // set when the kick was recorded
+            std::uint32_t kickedMs = 0;              // a cast the core accepted: no second kicker
+            std::uint32_t notedMs = 0;               // set when the landing was recorded
         };
 
         struct Fight

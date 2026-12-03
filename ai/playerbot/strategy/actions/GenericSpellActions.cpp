@@ -75,6 +75,23 @@ bool BreaksCcInArea(PlayerbotAI* ai, Player* bot, SpellInfo const* info, Unit* s
         ccGuard.ProtectedEnemyNear(center, radius, true);
 }
 
+// The spell on a live cast bar (preparing or channeling), 0 when none. A
+// finished spell left in the slot is not a cast, and a kick that stopped the
+// bar is confirmed by this value changing or going to 0.
+uint32 CastingSpellOf(Unit* unit)
+{
+    if (!unit)
+        return 0;
+    Spell* cast = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+    if (!cast || !cast->m_spellInfo ||
+        (cast->getState() != SPELL_STATE_PREPARING && cast->getState() != SPELL_STATE_CHANNELING))
+        cast = unit->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+    if (!cast || !cast->m_spellInfo ||
+        (cast->getState() != SPELL_STATE_PREPARING && cast->getState() != SPELL_STATE_CHANNELING))
+        return 0;
+    return cast->m_spellInfo->Id;
+}
+
 bool CanInterruptCurrentSpell(Spell const* spell)
 {
     // The core has no CanBeInterrupted() helper, but its spell state is the
@@ -324,17 +341,9 @@ bool CastSpellAction::Execute(Event& event)
 bool CastInterruptSpellAction::Execute(Event& event)
 {
     Unit* target = GetTarget();
-    // Read the victim's cast before the kick lands: a successful interrupt
-    // clears the bar, and the rotation keys its claim by the cast it stopped.
-    uint32 targetCast = 0;
-    if (target)
-    {
-        Spell* cast = target->GetCurrentSpell(CURRENT_GENERIC_SPELL);
-        if (!cast || !cast->m_spellInfo)
-            cast = target->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
-        if (cast && cast->m_spellInfo)
-            targetCast = cast->m_spellInfo->Id;
-    }
+    // The victim's live cast before the kick: the rotation keys its cast by
+    // this spell, and the bar changing is the landing check below.
+    uint32 const targetCast = CastingSpellOf(target);
 
     bool const executed = CastSpellAction::Execute(event);
     if (!executed || !target || !targetCast)
@@ -343,12 +352,24 @@ bool CastInterruptSpellAction::Execute(Event& event)
     Group* group = bot->GetGroup();
     if (!group)
         return true;
-    // One event per kicked cast: the registry knows the rotation's claim and
-    // rate-limits a second note, so a pick that is recalculated many times
-    // writes nothing.
-    int const rank = InterruptRotationRegistry::NoteKick(tbhost::GuidKey(group->GetGUID()),
-        tbhost::GuidKey(bot->GetGUID()), tbhost::GuidKey(target->GetGUID()), targetCast,
-        WorldTimer::getMSTime());
+    std::uint64_t const groupKey = tbhost::GuidKey(group->GetGUID());
+    std::uint64_t const selfKey = tbhost::GuidKey(bot->GetGUID());
+    std::uint64_t const targetKey = tbhost::GuidKey(target->GetGUID());
+    uint32 const nowMs = WorldTimer::getMSTime();
+
+    // The core accepted the cast: the cast is spent for this instance even
+    // when the landing check cannot confirm it, so no teammate kicks it again.
+    if (!InterruptRotationRegistry::MarkKicked(groupKey, selfKey, targetKey, targetCast, nowMs))
+        return true;
+    // Prepare OK is the cast result, not the effect landing. A cast bar that is
+    // gone or now casts another spell confirms the interrupt; a cast-time
+    // interrupt still on the bar writes no event (the cast stays spent).
+    if (CastingSpellOf(target) == targetCast)
+        return true;
+
+    // One event per kicked cast: the registry rate-limits a second note, so a
+    // pick that is recalculated many times writes nothing.
+    int const rank = InterruptRotationRegistry::NoteKick(groupKey, selfKey, targetKey, targetCast, nowMs);
     if (rank != kInterruptNoRank)
         TortoiseBots::run::NoteInterrupt(bot, GetSpellID(), target->GetEntry(), rank);
     return true;
