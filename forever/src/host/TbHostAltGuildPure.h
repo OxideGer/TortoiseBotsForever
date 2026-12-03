@@ -10,6 +10,7 @@
 // needs the petition's owner to be that account, a captured offer the owner itself made, and the alt must have
 // neither a guild nor a standing invite (the core would join it to the invited guild right after the signature).
 
+#include <cstddef>
 #include <cstdint>
 
 namespace tbhost
@@ -95,6 +96,10 @@ inline bool StrandedInvite(bool inGuild, bool invited, bool queued)
 // and it may only pair with the signature list the core sends for that same offer. The signature list packet
 // names no sender, so an old proof must not sign a list somebody else caused.
 inline constexpr std::uint32_t kCharterProofMaxAgeMs = 30000;
+
+// How many charter offers one bot keeps waiting for its next tick. A burst from unrelated players is bounded here
+// so it cannot grow the capture without limit; the tick answers one offer per tick, as before.
+inline constexpr std::size_t kMaxPendingCharterOffers = 16;
 
 inline bool CharterProofFresh(std::uint32_t nowMs, std::uint32_t offeredMs)
 {
