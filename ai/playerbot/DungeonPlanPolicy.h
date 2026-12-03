@@ -442,7 +442,7 @@ namespace ai
     // anything else unparseable drops that list alone. Returns "" when the
     // list was kept as written, else why it was cut or dropped, naming the plan and the list.
     inline std::string ParsePlanUnitList(const std::string& plan, const char* list, const std::string& text,
-        std::vector<std::uint32_t>& out)
+        std::vector<std::uint32_t>& out, const char* what = "creature entries")
     {
         std::vector<std::uint32_t> parsed;
         if (ParsePlanEntries(text, parsed))
@@ -460,13 +460,13 @@ namespace ai
             std::size_t first = token.find_first_not_of(" \t");
             std::size_t last = token.find_last_not_of(" \t");
             if (first == std::string::npos)
-                return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
             ++count;
             token = token.substr(first, last - first + 1);
             if (count <= kPlanMaxEntries)
             {
                 if (token.size() > 9 || token.find_first_not_of("0123456789") != std::string::npos)
-                    return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                    return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
                 std::uint32_t value = 0;
                 try
                 {
@@ -474,10 +474,10 @@ namespace ai
                 }
                 catch (...)
                 {
-                    return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                    return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
                 }
                 if (value == 0)
-                    return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                    return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
                 parsed.push_back(value);
             }
             if (comma == std::string::npos)
@@ -485,7 +485,7 @@ namespace ai
             pos = comma + 1;
         }
         if (count <= kPlanMaxEntries)
-            return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+            return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
         out = std::move(parsed);
         return "plan '" + plan + "': " + list + " has " + std::to_string(count) + " entries, kept the first " +
             std::to_string(kPlanMaxEntries);
@@ -767,7 +767,7 @@ namespace ai
             if (it == plans_.end())
                 return false;
             std::vector<std::uint32_t> parsed;
-            error = ParsePlanUnitList(planName, "interrupt_spells", text, parsed);
+            error = ParsePlanUnitList(planName, "interrupt_spells", text, parsed, "spell ids");
             it->second.interruptSpells = std::move(parsed);
             return error.empty();
         }

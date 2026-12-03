@@ -1,7 +1,12 @@
 // The run a bot belongs to, as the bot's own AI reads it. Two small bridges,
 // kept out of TbRun.h so an engine file does not pull the whole run record and
-// the Turtle run policy into its build. Both work on the world thread's run
-// tick boundary (the run table is only written there, while maps are idle).
+// the Turtle run policy into its build.
+//
+// The run table is only changed by the world thread: a command, or the run
+// tick in OnBeforeMapsUpdate/OnAfterMapsUpdate while every map is idle. A
+// bot's AI update runs inside Map::Update between those two calls, so a read
+// here cannot overlap a run-tick write; the event a kick appends is read by the
+// next tick after the map updates have finished.
 #pragma once
 
 #include <cstdint>

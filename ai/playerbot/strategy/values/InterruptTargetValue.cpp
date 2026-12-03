@@ -172,6 +172,10 @@ Unit* InterruptTargetValue::Calculate()
                 continue;
             if (!CcEnemyHealerPickAllowed(ccGuard.IsHeldCcMark(unit)))
                 continue;
+            // A charmed group member's cast is never interrupted, listed or not
+            // (AiPlayerbot.DungeonRunCharmYield).
+            if (AttackersValue::CharmedAllyOffLimits(unit, bot))
+                continue;
             Spell* cast = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
             if (!cast || !cast->m_spellInfo)
                 cast = unit->GetCurrentSpell(CURRENT_CHANNELED_SPELL);

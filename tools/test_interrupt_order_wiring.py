@@ -21,6 +21,7 @@ ROTATION = (ROOT / "ai/playerbot/policy/combat/InterruptRotationPolicy.h").read_
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 RUN_PLAN = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
 MIGRATION = (ROOT / "data/sql/world/20261203120000_world.sql").read_text()
+FOREVER_SQL = (ROOT / "forever/sql/world/2026_12_03_00_tortoisebots_plan_interrupt_spells.sql").read_text()
 
 
 def brace_body(text, signature):
@@ -54,6 +55,9 @@ class InterruptOrder(unittest.TestCase):
         self.assertIn('"`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never`, `interrupt_spells`"',
                       PLAN_MGR)
         self.assertIn("ADD COLUMN `interrupt_spells` varchar(255) NOT NULL DEFAULT '''' AFTER `cc_never`", MIGRATION)
+        # ForeverCore's updater applies its own copy; it is idempotent like every file in that folder.
+        self.assertIn("ADD COLUMN `interrupt_spells` varchar(255) NOT NULL DEFAULT '''' AFTER `cc_never`", FOREVER_SQL)
+        self.assertIn("information_schema.COLUMNS", FOREVER_SQL)
 
     def test_the_value_reads_the_key_plan_hand_rows_and_run(self):
         self.assertIn('#include "playerbot/policy/combat/InterruptRotationPolicy.h"', VALUE)
