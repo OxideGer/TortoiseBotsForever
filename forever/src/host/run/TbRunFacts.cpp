@@ -236,6 +236,7 @@ fx::Config ReadConfig()
     c.aggroEstimate = sPlayerbotAIConfig.dungeonRunAggroEstimate;
     c.aggroCeiling = sPlayerbotAIConfig.dungeonRunAggroCeiling;
     c.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroWalkRing;
+    c.stallGuards = sPlayerbotAIConfig.dungeonRunStallGuards;
     return c;
 }
 

@@ -95,6 +95,7 @@ struct Config
     bool standClearance = false;
     bool standDiscipline = false;
     bool walkBackRescue = true;
+    bool stallGuards = false;
     bool aggroEstimate = false;
     std::uint32_t aggroCeiling = 0;
     bool aggroWalkRing = false;
@@ -129,6 +130,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.standClearance = c.standClearance;
     f.standDiscipline = c.standDiscipline;
     f.walkBackRescue = c.walkBackRescue;
+    f.stallGuards = c.stallGuards;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
     f.aggroWalkRing = c.aggroEstimate && c.aggroWalkRing;
     // forced off (no reader ported, or a feature this host does not carry out)

@@ -11,6 +11,7 @@
 #include "host/run/TbRunGatherPure.h"
 #include "host/run/TbRunRecoverPure.h"
 #include "host/run/TbRunHooks.h"
+#include "ai/playerbot/policy/dungeon/TankStillPolicy.h"
 #include "runtime/DungeonRunPolicy.h"
 #include "runtime/PlayerLedPolicy.h"
 
@@ -117,6 +118,7 @@ struct RunRec
     std::set<std::string> seenDead;
     gather::Extension gatherExt;                 // G8: the regroup gather's bounded extensions at the current step (TbRunGatherPure.h)
     recover::State recover;                     // proof-1 B: the self-recover after "regroups did not hold" pauses, per step and per run (TbRunRecoverPure.h)
+    ai::stall::TankStillWatch tankStill;        // [tank_still]: where the tank stopped and when it last said why (TankStillPolicy.h)
     // G8 (review): the bots the run's own `cc` orders marked, name -> mark. Run::ccHolds does not survive a step advance, a resume or a regroup
     // (DungeonRun::ResetStep clears it) and the bots' `rti cc` / `run cc family` do: this is what ClearRunCc resets at the run's end, moving an entry it
     // could not settle to the pending retry (DropPendingCc/RetryPendingCc).
