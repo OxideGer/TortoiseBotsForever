@@ -12057,7 +12057,8 @@ inline bool UnitStillRead(const Facts& f, std::uint64_t guid)
 // into the loop. Every fight that ends with every unit the row had open at its start still open counts a round
 // (Run::fruitlessFights, counted where the fight ends); kFruitlessFights of them end the row as kFruitlessPulls does:
 // a pack is left, not counted cleared, and a boss pauses for the party. The row's own end is read first: a pack
-// cleared, or a boss's death confirmed, during the rest after the third round is that end, not a skip.
+// cleared, or a boss's death confirmed, during the rest after the third round is that end, not a skip. A row the
+// lead bot cannot see is not judged here (the split-party rules own that state): only a row in the read counts.
 inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 {
     if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
