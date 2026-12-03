@@ -117,7 +117,10 @@ class Run313WiringTest(unittest.TestCase):
         self.assertIn("if (!r.routeReturn.empty())", regroup)
         # A walk that cannot move does not pause the run: the point is passed, then the gather takes the member.
         self.assertNotIn("Pause(r, \"route return: \" + who + \" made no", tick)
-        self.assertIn('order = "stay " + who;', tick)   # the fight the party is not in still stops the member
+        # A fight of its own (the party not in it) is no pause: the tank is sent at the enemy (#790); only the fight ceiling stops the member.
+        self.assertIn('order = "attack " + std::to_string(enemy->guid) + " " + tank;', tick)
+        self.assertIn('order = "stay " + who;', tick)   # reached only when the fight lasts routeReturnFightCeilingMs with the enemy losing no health
+        self.assertIn("f.routeReturnFightCeilingMs", tick)
         self.assertIn("r.routeReturnFailed.insert(who)", tick)
         self.assertIn("if (name.empty() || r.routeReturn.count(name) || r.routeReturnFailed.count(name))", tick)
         # The single-member stop the fight rule sends.

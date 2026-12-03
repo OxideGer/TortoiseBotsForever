@@ -29,7 +29,9 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.CombatMonitor`](#aiplayerbotcombatmonitor) | `0` | Per-fight combat numbers of every bound group for the dashboard. |
 | [`AiPlayerbot.CombatTimeline`](#aiplayerbotcombattimeline) | `0` | The boss timeline in each fight record: health, target changes and watched auras. |
 | [`AiPlayerbot.DungeonRunAuraGatedTargets`](#aiplayerbotdungeonrunauragatedtargets) | `0` | Bots without a row's aura leave the unit that needs it alone. |
-| [`AiPlayerbot.DungeonRunAutoCc`](#aiplayerbotdungeonrunautocc) | `0` | A crowd-control mark is not cast on a unit the party has dotted. |
+| [`AiPlayerbot.DungeonRunAutoCc`](#aiplayerbotdungeonrunautocc) | `0` | The run leader marks crowd control on a pack from the spells the party really has. |
+| [`AiPlayerbot.DungeonRunAutoCcAbove`](#aiplayerbotdungeonrunautoccabove) | `2` | Bodies a pull may bring before the automatic crowd control starts. |
+| [`AiPlayerbot.DungeonRunAutoCcRisky`](#aiplayerbotdungeonrunautoccrisky) | `0` | The automatic crowd control may also use Fear and Scare Beast. |
 | [`AiPlayerbot.DungeonRunCarrierHold`](#aiplayerbotdungeonruncarrierhold) | `0` | A cursed bot keeps its own Shade instead of switching to the raid's focus. |
 | [`AiPlayerbot.DungeonRunCharmYield`](#aiplayerbotdungeonruncharmyield) | `0` | A charmed bot stops playing, and the party leaves charmed members alone. |
 | [`AiPlayerbot.DungeonRunCureIgnoresThreat`](#aiplayerbotdungeonruncureignoresthreat) | `0` | Party cures and dispels are not held back by the damage threat limit. |
@@ -50,7 +52,9 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunRetreatAt2Dead`](#aiplayerbotdungeonrunretreatat2dead) | `0` | `1`: with two dead in a losing fight the living pull back once. |
 | [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) | `1` | A member revived away from the party walks the plan's cleared points back instead of following the lead through unpulled packs. |
 | [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `30` | A walking-back member with no progress for this long passes that point and walks the next one; after three passed points the gather takes it. |
+| [`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec) | `120` | A walking-back member in a fight of its own gets the tank instead of a pause; the run waits this long with the enemy losing no health. |
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `60` | A revived member starts the walk back only this far from the lead bot (or at the entrance). |
+| [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorKeepsAway`](#aiplayerbotdungeonrunthreatsuccessorkeepsaway) | `0` | A cursed tank still counts as on the boss for the threat line. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorNotHolder`](#aiplayerbotdungeonrunthreatsuccessornotholder) | `0` | The threat line is drawn against the tank the boss is not hitting. |
@@ -193,15 +197,41 @@ Off: bots target it like any other creature and their damage is wasted.
 </details>
 
 ### `AiPlayerbot.DungeonRunAutoCc`
-A crowd-control mark is not cast on a unit the party has already dotted.
+The run leader marks crowd control on a pack from the spells the party really has.
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-With this on, a bot assigned to crowd-control a unit skips the cast while the group's damage-over-time effects are on it: their ticks would break the hold the moment it lands. The mark stays assigned; only the cast waits. Fear and banish are exempt, because damage does not break them.
+With this on, a pull that brings more bodies than `AiPlayerbot.DungeonRunAutoCcAbove` is marked before it: the run picks the pack's most dangerous units (casters and healers first, then the plan's `cc_always`/`cc_priority` rank) and orders the spell a free member of the party actually knows. In the fight it marks a joiner while more than the threshold of units are still unheld.
 
-Off: a marked unit is controlled even when the party has dotted it.
+The families are the mage's Polymorph, a priest's Shackle Undead, a warlock's Banish, a druid's Hibernate, a warlock's Seduction while its succubus lives, a paladin's Repentance, and, only with `AiPlayerbot.DungeonRunAutoCcRisky`, Fear and Scare Beast. A rogue's Sap needs a real player as its master, which a bot-led run does not have, so it is not ordered there. A hunter's Freezing Trap is never an automatic pick (a trap only freezes a mob that walks onto it); the hunter's class row still uses a mark a player or the plan set.
+
+Only elite units are candidates, plus any unit the plan lists in `cc_always`/`cc_priority`; a unit the plan lists in `cc_never` is never marked. The pull target, the tank's own target, the party's focus, a unit the boss tactics kill first (or must die together with) and a unit the party has dotted are left alone, as is a unit that already carries a hold or whose spawn comes back within a minute. A unit may be more than three levels over its bot's, in which case another bot is tried. The order names its family, so only that class row casts on the mark; the run records the icon and clears its own icons and the bots' marks when the run ends.
+
+Off: the run uses only the plan's own crowd-control rows, and no automatic mark is placed.
+
+</details>
+
+### `AiPlayerbot.DungeonRunAutoCcAbove`
+How many bodies a pull may bring before the automatic crowd control starts.
+**Default:** `2` · **Values:** `2` to `40` (`2` marks a pack of 3 or more) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Crowd control starts above this number, counting only the bodies that are not trivial non-elite trash. A plan row's own `max_bodies`, where it is lower, is the ceiling instead. Reads only while `AiPlayerbot.DungeonRunAutoCc` is on.
+
+</details>
+
+### `AiPlayerbot.DungeonRunAutoCcRisky`
+The automatic crowd control may also use the fear families.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The fear families (Fear, Scare Beast) send the mob running. They are used only when no other family has a free bot, and only while the unit has 35 yd of clear room to the nearest creature outside its pack, so the fear does not wake another pack. Reads only while `AiPlayerbot.DungeonRunAutoCc` is on.
 
 </details>
 
@@ -417,9 +447,19 @@ Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonr
 point for this long passes that point and walks the next one the plan cleared; after three passed points the plan walk is dropped and the ordinary
 regroup gather brings the member in by its own follow. The run never pauses over a walk back that cannot move, and still waits for the member. A point
 it cannot walk to in one order at all (farther across the floor than `AiPlayerbot.ReactDistance`, the walk's own limit) is passed at once, without waiting
-this budget.
-A fight the party is not in still stops the member where it stands and pauses the run naming it. The time the walk is held back while the party fights
-does not count.
+this budget. A fight of its own is no stall: the
+walk is held while it fights and the time does not count ([`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec)).
+The time the walk is held back while the party fights does not count either.
+
+### `AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`
+How long a route-returning member may fight on its own before the run pauses.
+**Default:** `120` · **Values:** `10`-`900` seconds · **Restart:** needed
+
+Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member walking the route back that meets
+live trash and fights it alone (the lead bot not in combat) is no reason to stop the run: the walk is held, the tank is sent at the enemy the member
+fights (an `attack` order; the lead bot itself when it is the tank), and the route goes on when that fight ends. The run pauses only when the fight has
+lasted this long and the enemy lost no health in it, that is the member is not winning it; the pause names the enemy and says whether the member is
+losing. A drop in the enemy's health starts the ceiling over, so a fight the member is winning is never paused.
 
 ### `AiPlayerbot.DungeonRunRouteReturnFarYd`
 How far from the lead bot a revived member must be, or at the instance entrance, for the walk back to start.
@@ -428,6 +468,25 @@ How far from the lead bot a revived member must be, or at the instance entrance,
 Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A resurrection in place leaves a member within about
 30 yd of its party (the spell's reach), so it is no walk back: the member just follows. A member at least this far away, or within 40 yd of the plan's first
 point (the entrance a release comes back at), walks the route.
+
+### `AiPlayerbot.DungeonRunStallGuards`
+A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed.
+**Default:** `0` · **Values:** `0` off (the walk keeps its own retry rule), `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Before it moves the party to the next step, the run watches the lead bot's own position. It does not stop the walk at the first sign of trouble: the walk's
+own recovery runs first (a direct move, the search for a dry stand-in, three tries to the point, the walk-back rescue and the approach). Only when all of
+that is spent does a goal the lead bot has not moved 3 yards toward for four 8-second windows (about 32 seconds) pause the run with `stall:no-motion` and
+name the point. A move whose path came back partial is counted separately: after nine partial routes toward one goal without getting 5 yards closer the walk
+is re-sent past its own three tries and then pauses with `stall:partial`, so a walk that keeps looping between two local minima stops instead of running out
+the plan. Either pause is an ordinary pause: `.tb run resume` goes on and sends the walk again, and nothing is teleported. Waiting for the party is not
+counted (a hold is not a move). The guards judge the lead bot's walk to the next point; a member's walk back has its own no-progress pause, and a direct
+step or exact hop is not a partial route. With the key on, the run's tank also writes one `[tank_still]` line every 30 seconds of standing out of combat in
+the instance, naming what it is waiting for; with the key off that line is written only at debug log level.
+
+</details>
 
 ### `AiPlayerbot.DungeonRunRetreatAt2Dead`
 With two dead in a losing fight, the living pull back to the run's last stand once.
@@ -546,6 +605,6 @@ These settings exist in the configuration file but do nothing on the ForeverCore
 - **Raid runs:** `DungeonRunRaidBossRules`, `DungeonRunRaidHealerGuard`, `RaidHealerSeatsByClass`. **Not on ForeverCore yet.**
 - **Raid runs, the start:** `DungeonRunRaid` is read on ForeverCore (`.tb run start` on a raid group, a raid map only, up to 40 members, the leader the one main tank): the run walks the plan and fights its trash, without the boss rules or the healer guard above.
 - **Bot LFG crews:** `BotLfgGroups` (default `0`), `BotLfgChat`, `BotLfgFillAfterMinutes`, `BotLfgGroupsPer100Bots`, `BotLfgMaxGroups`, `BotLfgOnlyWithPlayersOnline` are live: the server forms crews of four free bots from `ai_bot_lfg_plan`, leaves one role open for a player, advertises in LookingForGroup and releases the crew when it ends. They need `DungeonSelfClear = 1`. See [Dungeon & battleground queues](../../world/queues.md#bot-formed-lfg-crews) and [Queue settings](queues.md#aiplayerbotbotlfggroups).
-- **Run leader: aggro and pulls:** `DungeonSelfClear` is read. The rescue switches `DungeonRunAggroEstimate`, `DungeonRunAggroCeiling`, `DungeonRunAggroWalkRing`, `DungeonRunStragglerPull`, `DungeonRunRespawnNest`, `DungeonRunPullStand`, `DungeonRunStandClearance` and `DungeonRunStandDiscipline` are copied into the run's facts every tick, so a reload switches them mid-run; the readers behind the straggler pull, the firing stand and the nest are not all ported yet, so those keys may pause where TortoiseBots walked (see the run knob table). Still absent: `DungeonRunAggroRingYd`, `DungeonRunAutoCcAbove`, `DungeonRunAutoCcRisky`, `DungeonRunTotemFocus`, `DungeonRunPackFocusSparesTacticUnits`, `DungeonRunStandPullPreCc`. **Not on ForeverCore yet.**
+- **Run leader: aggro and pulls:** `DungeonSelfClear` is read. The keys `DungeonRunAggroEstimate`, `DungeonRunAggroCeiling`, `DungeonRunAggroWalkRing`, `DungeonRunStragglerPull`, `DungeonRunRespawnNest`, `DungeonRunPullStand`, `DungeonRunStandClearance`, `DungeonRunStandDiscipline`, `DungeonRunAutoCc`, `DungeonRunAutoCcAbove` and `DungeonRunAutoCcRisky` are copied into the run's facts every tick, so a reload switches them mid-run; the readers behind the straggler pull, the firing stand and the nest are not all ported yet, so those keys may pause where TortoiseBots walked (see the run knob table). Still absent: `DungeonRunAggroRingYd`, `DungeonRunTotemFocus`, `DungeonRunPackFocusSparesTacticUnits`, `DungeonRunStandPullPreCc`. **Not on ForeverCore yet.**
 - **Run leader: loot, death and recovery:** `DungeonRunGiveItems` and `DungeonRunBotKeysForPlayers` run the plan's item needs (the start check, the handed-out items, the door keys), and `DungeonRunWalkBackRescue` runs the stranded lead bot's rescue scan and teleport. Still absent: `DungeonRunRezHold`, `DungeonRunLootFfa`, `DungeonRunDryWalk`, `RunTeleportReturnYd`, `DungeonReviveHoldYd`. **Not on ForeverCore yet.**
 - **Other combat extras:** `HazardEvasionDistance`, `ReactionHealCastGuardPct`, `AirborneWandYieldsToNukes`, `HoverCastHoldsSpread`, `SpreadRangedMinRange`, `RaidEntryByCommander`. **Not on ForeverCore yet.**

@@ -868,6 +868,14 @@ public:
     // interrupt-cast effect and the victim's cast is not silence-prevented. Off = as before (only silence / interrupt
     // effects count, and the tank stun rows never fire).
     bool interruptAllowStun = false;
+    // The run-level interrupt rotation (InterruptRotationPolicy.h): the party's
+    // kickers are ranked once per fight and the first member of that order whose
+    // kick is ready takes a spell the run plan lists
+    // (`ai_dungeon_plan`.`interrupt_spells`) or a hand-authored ai_boss_tactic
+    // interrupt row names at once; a dead or cooling-down kicker passes the cast
+    // to the next ready one. Off, every interrupt row keeps the single-target
+    // pick and the claim rule, as before (default off).
+    bool dungeonRunInterruptOrder = false;
     // PlayerbotAI::CanCastSpell refuses a unit-target cast the target's facing makes impossible (Gouge from behind,
     // Backstab from the front) before it probes the core's CheckCast, which broadcasts a spell failure on every probe.
     // Off = as before (the probe runs, and a Gouge from behind reads as castable and fails in the real cast).
@@ -1251,6 +1259,9 @@ public:
     bool dungeonRunWalkBackAfterWonFight;
     bool dungeonRunRetreatAt2Dead;
     bool dungeonRunWalkBackRescue;
+    // 0 (default): the walk to the next step keeps its own retry rule. 1: a goal re-sent without motion, and a partial route re-driven
+    // without closing in, are abandoned with a `stall:` pause note the run's own pause/resume path handles (DungeonRunPolicy.h WalkTo).
+    bool dungeonRunStallGuards;
     // The run leader's route picks stay off deep water (DungeonRunPolicy.h DryWalkWanted, the glue's DryWayPath;
     // default off).
     bool dungeonRunDryWalk;
@@ -1271,6 +1282,9 @@ public:
     uint32 dungeonRunRouteReturnStallSec;
     // ... and starts only for a member this far from the lead bot (or at the instance entrance): a resurrection near the party just follows.
     float dungeonRunRouteReturnFarYd;
+    // A route-returning member that is in a fight of its own (the party not in it) is helped by the tank instead of pausing the run;
+    // a pause waits until the member has been in that fight this long and its enemy lost no health.
+    uint32 dungeonRunRouteReturnFightCeilingSec;
     // A run leader loot step whose item is another member's under the group's loot rules sets free-for-all for the
     // carrier's loot and puts the method back (DungeonRunPolicy.h LootFfaStep; default off).
     bool dungeonRunLootFfa;
