@@ -2368,6 +2368,30 @@ void BotMgr::Update(uint32 diff)
         // A player's alt playing on its own is free mode without being a pool bot: the pool's market, guild, capital, upkeep
         // and PvP behaviour stays off it (TB's B9-B16 + footprint rules), while the leisure kit keeps running.
         bool const freePool = bot.free && !bot.owned;
+        // An open order owns the bot's movement and its engine turn: a free-will errand that started before the order
+        // (fishing idle, an auction trip, a capital run) would pause the engine, drop the order's travel target and
+        // leave the bot standing without defending itself. The order's own work (prof gather/craft, enchant) keeps
+        // running below; the service errands above it stand down.
+        bool const orderOwnsBot = tbhost::guild_orders::OrderLegDrivesBot(guid.GetCounter());
+        if (orderOwnsBot)
+        {
+            if (tbhost::errands::HasActiveErrand(me))
+                tbhost::errands::ClearBotCapitalErrands(guid);
+            if (tbhost::ah_market::HasActiveErrand(me))
+                tbhost::ah_market::ClearBotAhMarket(guid);
+            if (tbhost::guild_mail::HasActiveErrand(me))
+                tbhost::guild_mail::ClearBotGuildMail(guid);
+            if (tbhost::thievery::HasActiveErrand(me))
+                tbhost::thievery::ForgetBot(guid.GetCounter());
+            if (tbhost::upkeep::HasActiveUpkeepCast(me))
+                tbhost::upkeep::ForgetProfessionUpkeep(guid.GetCounter());
+            if (tbhost::guild_orders::HasActiveDisenchantErrand(me))
+                tbhost::guild_orders::DisenchantForgetBot(guid.GetCounter());
+            if (TortoiseBots::pool::dayrhythm::HasActiveDeparture(me))
+                TortoiseBots::pool::dayrhythm::EndDeparture(guid);
+            if (bot.owned)
+                tbhost::downtime::CancelHandoff(guid);
+        }
         // A player's own alt answers the owner's guild invite / charter here, before the engine turn: a brainless
         // owned bot (or one on a spike) still gets its offer. Pool bots keep the guildjoin path below, and every
         // other bot (a pool/free bot or a hired companion) answers a charter offer through the security-check path.
@@ -2376,8 +2400,9 @@ void BotMgr::Update(uint32 diff)
         else if (_guildsEnabled)
             tbhost::charter::Tick(me);
         tbhost::prof::TickErrands(me, diff);
-        tbhost::fishing::TickIdle(me, diff, bot.free && _fishingEnabled);
-        if (bot.free)
+        // Disabled while an order leg owns the bot: this cancels an idle session in progress and starts none.
+        tbhost::fishing::TickIdle(me, diff, bot.free && _fishingEnabled && !orderOwnsBot);
+        if (bot.free && !orderOwnsBot)
             tbhost::thievery::TickThievery(me, diff);
         bool const pauseEngineForErrand =
             (bot.free && !me->IsInCombat() &&
@@ -2390,7 +2415,7 @@ void BotMgr::Update(uint32 diff)
               tbhost::thievery::HasActiveErrand(me) ||
               tbhost::upkeep::HasActiveUpkeepCast(me) ||
               TortoiseBots::pool::dayrhythm::HasActiveDeparture(me))) ||
-            (bot.owned && !me->IsInCombat() && tbhost::downtime::IsActive(guid));
+            (bot.owned && !me->IsInCombat() && !orderOwnsBot && tbhost::downtime::IsActive(guid));
 #else
         bool const pauseEngineForErrand = false;
 #endif
@@ -2424,18 +2449,18 @@ void BotMgr::Update(uint32 diff)
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             tbhost::guild_orders::TickRelistLedger(me);
         tbhost::guild_orders::TickEnchantOrder(me);
-        if (freePool && _capitalErrandsEnabled)
+        if (freePool && _capitalErrandsEnabled && !orderOwnsBot)
             tbhost::errands::TickCapitalErrands(me, diff);
-        if (bot.owned)
+        if (bot.owned && !orderOwnsBot)
             tbhost::downtime::Tick(me, diff);
-        if (freePool)
+        if (freePool && !orderOwnsBot)
             tbhost::ah_market::Tick(me, diff);
-        if (freePool && _guildMailEnabled)
+        if (freePool && _guildMailEnabled && !orderOwnsBot)
         {
             tbhost::guild_orders::TickDisenchantService(me, diff);
             tbhost::guild_mail::TickGuildMail(me, diff);
         }
-        if (freePool && (_disenchantUpkeepEnabled || _enchantGearEnabled))
+        if (freePool && (_disenchantUpkeepEnabled || _enchantGearEnabled) && !orderOwnsBot)
             tbhost::upkeep::TickProfessionUpkeep(me, diff, _disenchantUpkeepEnabled, _enchantGearEnabled);
 #endif
     };

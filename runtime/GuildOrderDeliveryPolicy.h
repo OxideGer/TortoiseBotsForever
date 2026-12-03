@@ -88,11 +88,9 @@ inline DeliveryOutcome ClassifyDelivery(uint32_t delivered, uint32_t amount, boo
 // The delivery walk is the engine's travel target, and that clock is twice
 // the straight-line walk. Fights, deaths and the flight-master staging make a
 // real trip take longer, so a target that runs out mid-walk is not a failed
-// point: one the bot is still closing on is re-armed. Only a point it stopped
-// getting closer to (or one the engine dropped after repeated failed moves)
-// is spent and the next candidate taken.
-inline constexpr float kDeliveryProgressYd = 50.0f;
-
+// point: the leg re-arms its own point. Only a point the engine dropped after
+// its failed-move budget proved it cannot walk is spent and the next
+// candidate taken.
 enum class DeliveryTripAction : uint8_t
 {
     Keep,    // the target is still ours and walking
@@ -102,23 +100,16 @@ enum class DeliveryTripAction : uint8_t
 
 // Whether the current delivery point is being walked, re-armed or spent.
 // `samePoint`: the travel target still holds the leg's own destination.
-// `targetActive`: its status is not expired / none.
+// `targetActive`: its status is ready, travelling or working (not expired,
+// cooling down, preparing or none).
 // `nullDestination`: the engine cleared the target (its failed-move budget).
-// Both distances are the bot's distance to the candidate point, in yards;
-// `bestDistanceYd` is the closest it has come on this candidate (< 0 when the
-// candidate was just armed).
-inline bool DeliveryWalkProgressed(float bestDistanceYd, float nowDistanceYd)
+inline DeliveryTripAction DeliveryTripStep(bool samePoint, bool targetActive, bool nullDestination)
 {
-    return bestDistanceYd >= 0.0f && bestDistanceYd - nowDistanceYd >= kDeliveryProgressYd;
-}
-
-inline DeliveryTripAction DeliveryTripStep(bool samePoint, bool targetActive, bool nullDestination,
-    float bestDistanceYd, float nowDistanceYd)
-{
+    // Our own point stays the walk while the bot is on the order: a stop for
+    // a fight, a death or a stray errand only ran the clock out, and taking
+    // another candidate there walks the bot away from the nearest point.
     if (samePoint)
-        return targetActive ? DeliveryTripAction::Keep
-            : (DeliveryWalkProgressed(bestDistanceYd, nowDistanceYd) ? DeliveryTripAction::ReArm
-                                                                    : DeliveryTripAction::Spend);
+        return targetActive ? DeliveryTripAction::Keep : DeliveryTripAction::ReArm;
     // A target the engine cleared after its failed-move budget is a point it
     // proved it cannot walk: spend it.
     if (!targetActive && nullDestination)
