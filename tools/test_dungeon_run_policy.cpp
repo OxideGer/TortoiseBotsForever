@@ -39681,8 +39681,209 @@ static void TestPartialPathReplaysTheAssumedCrossedHole()
     CHECK(r.walkBackIdx == 1);
 }
 
+// #832: a pull waits while the party's lowest living healer is under the mana line, and the party rests to the line.
+// A tick with a dead member raises the line for the next pull; a raid and a body-pull retry are not the gate's.
+static Facts ManaParty(std::uint32_t healerMana, bool sight = true)
+{
+    Facts f = Party(60);
+    f.units = {Unit(7, 5761, 40)};
+    MemberFact const tank = Mem("Tanky", 0);
+    MemberFact healer = Mem("Wcpri", 10);
+    healer.healer = true;
+    healer.healerSight = sight;
+    healer.manaPct = healerMana;
+    f.members = {tank, healer, Mem("Wcmag", 8), Mem("Wcrog", 9)};
+    f.maxMemberYd = 10.0f; // the ordinary gather is satisfied: only the healer gates are under test
+    f.minHealerManaPct = healerMana;
+    f.healerPullGate = true; // the host asks for the sight gate (ApplyConfig)
+    return f;
+}
+
+static void TestPullManaGateHoldsThePull()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    // Under the ordinary line: the pull rests the party and goes out when the healer reaches the line.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(30);
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest && r.restForPullMana);
+        CHECK(r.note == "pull held: healer Wcpri at 30% mana (line 40): resting");
+        f.minHealerManaPct = 40;
+        f.members[1].manaPct = 40;
+        CHECK(Tick(r, f) == "pullback 7");
+        CHECK(!r.restForPullMana && r.phase == Phase::AwaitPull);
+    }
+    // At or above the line from the start: no hold.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        CHECK(FirstOrder(r, ManaParty(50)) == "pullback 7");
+    }
+    // A raid answers with its own healer rules.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(5);
+        f.raid.on = true;
+        CHECK(FirstOrder(r, f) == "pullback 7");
+    }
+    // A body-pull retry is a fight already on and never waits.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        r.bodyPullGuid = 7;
+        r.bodyPullStep = r.step;
+        CHECK(Tick(r, ManaParty(5)) == "pull 7 body");
+    }
+}
+
+static void TestPullManaGateUsesTheAfterDeathLine()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = ManaParty(30);
+    f.deadNames = {"Wcmag"};
+    f.dead = 1;
+    f.alive = 4;
+    CHECK(Tick(r, f).empty()); // no pull while a member is dead
+    CHECK(r.pullDeathLatch);
+    f.deadNames.clear();
+    f.dead = 0;
+    f.alive = 5;
+    CHECK(Tick(r, f) == "rest"); // above the ordinary line, under the after-death one
+    CHECK(Has(r.note, "line 70"));
+    f.minHealerManaPct = 70;
+    f.members[1].manaPct = 70;
+    CHECK(Tick(r, f) == "pullback 7");
+    CHECK(!r.pullDeathLatch); // the pull went out: the ordinary line is back
+}
+
+static void TestPullManaGateSpendsAndPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    // At the floor or above after the wait: the pull goes out with the gate's own note.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(25);
+        CHECK(Tick(r, f) == "rest");
+        std::uint32_t ms = 0;
+        std::string order;
+        while (order != "pullback 7" && r.state == State::Running && ms < 2 * f.pullHealerWaitMs)
+        {
+            order = Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(order == "pullback 7");
+        CHECK(ms + kTickMs >= f.pullHealerWaitMs && ms <= f.pullHealerWaitMs + 5 * kTickMs);
+        CHECK(Has(r.note, "healer mana gate spent: Wcpri at 25%"));
+    }
+    // Under the floor: the run stops and names the healer instead of pulling.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(10);
+        CHECK(Tick(r, f) == "rest");
+        std::uint32_t ms = 0;
+        while (r.state == State::Running && ms < 2 * f.pullHealerWaitMs)
+        {
+            Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "healer Wcpri at 10% mana after 90 s of rest"));
+        CHECK(Has(r.note, ".bot run resume"));
+    }
+}
+
+static void TestPullHealerSightWalk()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    // A healer in reach with no line of sight is walked to the tank by its own path, once every 8 s, bounded to three:
+    // never another movement order in the same tick as the walk.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(100, false);
+        CHECK(Tick(r, f).rfind("move ", 0) == 0); // the gather
+        std::uint32_t walks = 0;
+        for (int i = 0; i < 60 && walks < kHealerSightWalkMax; ++i)
+        {
+            std::string const order = Tick(r, f);
+            if (order.rfind("walk ", 0) == 0)
+            {
+                ++walks;
+                CHECK(order == WalkOrder("Wcpri", f.leadX, f.leadY, f.leadZ));
+            }
+            else
+                CHECK(order.empty()); // the gather is not sent again beside the walk
+        }
+        CHECK(walks == kHealerSightWalkMax);
+        f.members[1].healerSight = true; // the walk around the corner worked
+        CHECK(Tick(r, f) == "pullback 7");
+    }
+    // The walk is bounded: a healer that never gets sight is walked no fourth time, and the spent hold pulls.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(100, false);
+        Tick(r, f);
+        std::uint32_t walks = 0;
+        std::string order;
+        for (std::uint32_t ms = 0; ms < 3 * kPullHealerHoldMs && order != "pullback 7"; ms += kTickMs)
+        {
+            order = Tick(r, f);
+            if (order.rfind("walk ", 0) == 0)
+                ++walks;
+        }
+        CHECK(order == "pullback 7");
+        CHECK(walks == kHealerSightWalkMax);
+        CHECK(Has(r.note, "healer gate spent"));
+    }
+    // A healer that can see the tank is not walked, and one out of reach is the gather's business.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = ManaParty(100, true);
+        CHECK(FirstOrder(r, f) == "pullback 7");
+    }
+}
+
+// A party already rested to the full lines by the wipe back-off (#812, 80 % healer mana) passes the after-death line
+// with no extra rest.
+static void TestPullManaGatePassesARestedParty()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = ManaParty(80);
+    f.deadNames = {"Wcmag"};
+    f.dead = 1;
+    f.alive = 4;
+    Tick(r, f);
+    CHECK(r.pullDeathLatch);
+    f.deadNames.clear();
+    f.dead = 0;
+    f.alive = 5;
+    CHECK(FirstOrder(r, f) == "pullback 7");
+    CHECK(r.note.find("pull held") == std::string::npos);
+}
+
 int main()
 {
+    TestPullManaGateHoldsThePull();
+    TestPullManaGateUsesTheAfterDeathLine();
+    TestPullManaGateSpendsAndPauses();
+    TestPullHealerSightWalk();
+    TestPullManaGatePassesARestedParty();
     TestZgC3HopDipsIntoThePool();
     TestLeadInPoolHeadingAshoreIsNotWet();
     TestWetBetweenTwoDryCorners();
