@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) Karrz (Karrz1). From WoW Forever Bots (Karrz1/TrinityCore, src/modules/PlayerbotV2/Bot/Dungeon/TankStill.h, dd08ccf5d7),
-// GPL-2.0-or-later; used in this AGPL-3.0 module under the "or later" grant.
+// Copyright (C) Karrz (Karrz1). From WoW Forever Bots (Karrz1/TrinityCore, src/modules/PlayerbotV2/Bot/Dungeon/TankStill.h, dd08ccf5d7), GPL-2.0-or-later; used in this AGPL-3.0 module under the "or later" grant.
 
 // When the dungeon run's tank stands in one place out of combat, say why, once every 30 s ([tank_still] in the server log). The run's own
 // note names the rule that last held it, and only when that rule is the one holding; a tank can also stand for a rule that never reaches

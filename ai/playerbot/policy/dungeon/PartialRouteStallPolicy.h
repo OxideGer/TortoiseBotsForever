@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) Karrz (Karrz1). From WoW Forever Bots (Karrz1/Karrz-playerbots-wow-forever,
-// src/modules/PlayerbotV2/Api/PartialRouteStall.h, e06b9e2), GPL-2.0-or-later; used in this AGPL-3.0 module under the "or later" grant.
+// Copyright (C) Karrz (Karrz1). From WoW Forever Bots (Karrz1/Karrz-playerbots-wow-forever, src/modules/PlayerbotV2/Api/PartialRouteStall.h, e06b9e2), GPL-2.0-or-later; used in this AGPL-3.0 module under the "or later" grant.
 
 // Stops a bot from walking partial routes toward a far goal forever without getting closer. A route past the path cap comes back as a
 // partial ending at the reachable polygon nearest the goal. From one pose that end can lie down a ramp, from the next one back up it, so

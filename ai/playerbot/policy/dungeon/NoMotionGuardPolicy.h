@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) Karrz (Karrz1). From WoW Forever Bots (Karrz1/Karrz-playerbots-wow-forever,
-// src/modules/PlayerbotV2/Api/NoMotionGuard.h, e06b9e2), GPL-2.0-or-later; used in this AGPL-3.0 module under the "or later" grant.
+// Copyright (C) Karrz (Karrz1). From WoW Forever Bots (Karrz1/Karrz-playerbots-wow-forever, src/modules/PlayerbotV2/Api/NoMotionGuard.h, e06b9e2), GPL-2.0-or-later; used in this AGPL-3.0 module under the "or later" grant.
 
 // A goal that keeps being given but that the bot never moves toward is dropped. Whatever the cause (a spot off the navmesh, a route that
 // degenerates to a zero move, a ledge it cannot climb), re-issuing the same move forever looks like a statue and starves every other goal.
