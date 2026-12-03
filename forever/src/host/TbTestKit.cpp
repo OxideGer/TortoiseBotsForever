@@ -542,8 +542,9 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return true;
     }
     // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so it is
-    // released first (bags, then mailbox) and the check retried, as `.tb gear set` does. The bag copy needs the retry as much as a created
-    // instance: with full bags, CanEquipItem's two-hand branch answers EQUIP_ERR_CANT_SWAP for the worn off hand's missing room.
+    // moved first (bags, then mailbox, never destroyed: only `replace`, after the swap, may destroy a displaced piece) and the check retried.
+    // The bag copy needs the retry as much as a created instance: with full bags, CanEquipItem's two-hand branch answers EQUIP_ERR_CANT_SWAP
+    // for the worn off hand's missing room.
     auto const checkEquip = [&](Item* piece, uint16& dest)
     {
         InventoryResult result = piece ? bot->CanEquipItem(NULL_SLOT, dest, piece, true)
@@ -566,7 +567,7 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 if (fits != EQUIP_ERR_OK)
                     return fits;
             }
-        ReleaseReplacedItem(bot, off);
+        KeepReplacedItem(bot, off);
         return piece ? bot->CanEquipItem(NULL_SLOT, dest, piece, true)
                      : bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
     };

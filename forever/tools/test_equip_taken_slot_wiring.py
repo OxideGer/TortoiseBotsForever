@@ -9,8 +9,8 @@ same item through the same core calls with `swap = true`.
 
 The command now asks the question its siblings ask: `CanEquipNewItem(..., swap = true)`, the check `.tb itemscan` makes. A
 free slot is equipped directly; a taken one is swapped (the item into the bags, the core's `Player::SwapItem` puts it on and
-the worn piece into the bags); a two-hander whose off hand cannot be stored releases the off hand and asks again. That retry
-is shared by the created instance and the bag copy: with full bags the bag copy's `CanEquipItem(swap = true)` answers
+the worn piece into the bags); a two-hander whose off hand cannot be stored moves the off hand out (bags, then mailbox, never
+destroyed) and asks again. That retry is shared by the created instance and the bag copy: with full bags the bag copy's `CanEquipItem(swap = true)` answers
 `EQUIP_ERR_CANT_SWAP` for the worn off hand's missing room just the same. `replace` no longer decides whether a swap happens;
 it decides whether a disposable displaced piece is destroyed.
 
@@ -55,13 +55,16 @@ def check(equip_src):
     new_at = lam.find(NEW_CHECK)
     item_at = lam.find(ITEM_CHECK)
     retry_at = lam.find("result != EQUIP_ERR_CANT_SWAP")
-    release_at = lam.find("ReleaseReplacedItem(bot, off)")
+    release_at = lam.find("KeepReplacedItem(bot, off)")
     if min(new_at, item_at, retry_at, release_at) < 0:
         raise AssertionError(".tb equip does not check, then release the off hand and retry")
     if not (new_at < retry_at and item_at < retry_at and retry_at < release_at):
         raise AssertionError(".tb equip has no two-hander off-hand release before the retried check")
     if lam.find(NEW_CHECK, release_at) < 0 or lam.find(ITEM_CHECK, release_at) < 0:
-        raise AssertionError(".tb equip does not retry both the new-item and the bag-copy check after releasing the off hand")
+        raise AssertionError(".tb equip does not retry both the new-item and the bag-copy check after moving the off hand")
+    # The command keeps what it moves: only `replace`, after the swap, may destroy a displaced piece.
+    if "ReleaseReplacedItem(" in fn:
+        raise AssertionError(".tb equip destroys the off hand it moves instead of keeping it (KeepReplacedItem)")
     # The off hand leaves the body only when the core lets it go, and a bag copy preflights the piece the swap displaces first.
     for gate in ("bot->IsAlive()", "bot->CanUnequipItem(offPos, false)", "bot->CanStoreItem(piece->GetBagSlot(), piece->GetSlot(), room, displaced, true)"):
         gate_at = lam.find(gate)
@@ -120,7 +123,12 @@ class EquipTakenSlot(unittest.TestCase):
             check(mutated)
 
     def test_mutation_missing_offhand_release_fails(self):
-        mutated = KIT.replace("ReleaseReplacedItem(bot, off)", "ConsumeNothing(bot, off)")
+        mutated = KIT.replace("KeepReplacedItem(bot, off)", "ConsumeNothing(bot, off)")
+        with self.assertRaises(AssertionError):
+            check(mutated)
+
+    def test_mutation_destructive_offhand_move_fails(self):
+        mutated = KIT.replace("KeepReplacedItem(bot, off)", "ReleaseReplacedItem(bot, off)")
         with self.assertRaises(AssertionError):
             check(mutated)
 
