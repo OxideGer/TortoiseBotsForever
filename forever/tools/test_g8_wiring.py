@@ -38,7 +38,7 @@ class G8Wiring(unittest.TestCase):
     def test_run_tells_the_policy_and_clears_at_the_end(self):
         run = text("forever/src/host/run/TbRun.cpp")
         self.assertIn("DungeonRun::CcOrderTaken(run, order, answer.accepted)", run)
-        finish = run[run.index("uint32 Finish("):]
+        finish = run[run.index("uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)\n{"):]
         finish = finish[:finish.index("\n}\n")]
         self.assertIn("ClearRunCc(rec, nowMs);", finish)
         self.assertLess(finish.index("ClearRunCc(rec, nowMs);"), finish.index("ForgetRun(rec.leader);"))   # the handles still resolve
