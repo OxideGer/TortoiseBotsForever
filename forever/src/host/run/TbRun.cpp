@@ -1636,7 +1636,10 @@ uint32 FreeLootBagSlots(Player* bot)
     for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
     {
         Bag* bag = bot->GetBagByPos(bagSlot);
-        if (!bag || !bag->GetTemplate() || bag->GetTemplate()->GetBagFamily() != 0)
+        ItemTemplate const* proto = bag ? bag->GetTemplate() : nullptr;
+        // The core's own plain-container rule (ItemCanGoIntoBag): only ITEM_CLASS_CONTAINER/ITEM_SUBCLASS_CONTAINER accepts any
+        // item; a quiver, an ammo pouch and every profession bag accept their own kind even when their family mask is empty.
+        if (!proto || proto->GetClass() != ITEM_CLASS_CONTAINER || proto->GetSubClass() != ITEM_SUBCLASS_CONTAINER)
             continue;
         for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
             if (!bag->GetItemByPos(slot))

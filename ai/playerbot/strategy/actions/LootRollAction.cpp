@@ -1268,8 +1268,23 @@ namespace
 
 namespace
 {
+    // A slot the run's floor counts: the backpack, or a plain container (the core's ItemCanGoIntoBag rule). A quiver,
+    // an ammo pouch and every profession bag accept their own kind only, whatever their family mask says.
+    bool ItemInPlainBag(Player* bot, Item* item)
+    {
+        if (!item)
+            return false;
+        uint8 const bagSlot = item->GetBagSlot();
+        if (bagSlot == INVENTORY_SLOT_BAG_0)
+            return true;
+        Bag* bag = (Bag*)bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot);
+        ItemTemplate const* proto = bag ? bag->GetTemplate() : nullptr;
+        return proto && proto->GetClass() == ITEM_CLASS_CONTAINER && proto->GetSubClass() == ITEM_SUBCLASS_CONTAINER;
+    }
+
     // The picks of one bag walk, already filtered by the run's rule (a disposable item it does not need, never a
-    // protected id, one the core refuses a player's own destroy, or one sitting in an open trade).
+    // protected id, one the core refuses a player's own destroy, one sitting in an open trade, or one whose bag
+    // holds none of the run's ordinary loot).
     std::vector<WonLootReliefCandidate> RunBagCandidates(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems)
     {
         std::vector<WonLootReliefCandidate> candidates;
@@ -1280,7 +1295,7 @@ namespace
             [&](WonLootReliefCandidate const& candidate)
             {
                 Item* item = bot->GetItemByPos(candidate.bag, candidate.slot);
-                if (!item || (trade && trade->HasItem(item->GetGUID())))
+                if (!item || !ItemInPlainBag(bot, item) || (trade && trade->HasItem(item->GetGUID())))
                     return true;
                 return !IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
             }),
@@ -1290,7 +1305,7 @@ namespace
 
     bool RunBagItemEligible(PlayerbotAI* ai, Player* bot, Item* item, std::vector<uint32> const& protectedItems)
     {
-        if (!item || !item->GetTemplate())
+        if (!item || !item->GetTemplate() || !ItemInPlainBag(bot, item))
             return false;
         TradeData* trade = bot->GetTradeData();
         if (trade && trade->HasItem(item->GetGUID()))
