@@ -4,6 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## v0.2.0-beta (2026-12-02)
 
+- Test kit: `.tb gearup` fills a test character or party with a level-appropriate dungeon set [#778](https://github.com/TortoiseBots/TortoiseBotsForever/issues/778)
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
 - Boss rows for pooled bosses: the run's boss search sees every pool spawn [#732](https://github.com/TortoiseBots/TortoiseBotsForever/pull/732)
 - Test kit: .tb removeitem by instance, and unequip/equip no longer wakes the item-push poll [#739](https://github.com/TortoiseBots/TortoiseBotsForever/pull/739)
@@ -299,6 +300,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- A guild charter you offer one of your own alt-bots is no longer lost when another player offers that bot a different charter first: the bot keeps each offer on its own, so it still signs yours and refuses the other instead of dropping both.
 - A bot-led dungeon run no longer stalls on a harmless critter: a rat or another one-hp ambient creature that happens to be in combat with the party is never counted as a fight, so a finished pull ends the fight instead of being paused at the fight time limit.
 - A pool bot no longer lets a trainer it walks past start a primary profession outside the pair it is given at level 5: the nearby-service trainer visit keeps to the bot's own two primaries, so a passing skinning or herbalism trainer can no longer use the slot the pair was meant for. A bot nobody owns still learns any profession a trainer offers, as before. The nearby-service, trainer-trip and trainer-visit checks now share that rule, so a bot does not walk to a trainer that will refuse it.
 - Players can use the Classic Group Finder with bots: post a listing and, after a short timer, the missing tank, healer and damage places are filled with bots of your faction, while anyone who applies before the timer takes the seat first. Searching the Group Finder also shows bot-run groups for your level that you can apply to or invite; joining one makes you its leader and the bots follow you in. `.bot lfg join <dungeon id> <role>` stays as the manual shortcut. `AiPlayerbot.GroupFinderMaxBotListings` caps how many bot groups are listed per faction.
