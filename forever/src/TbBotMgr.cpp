@@ -2347,7 +2347,8 @@ void BotMgr::Update(uint32 diff)
             tbhost::thievery::TickThievery(me, diff);
         bool const pauseEngineForErrand =
             (bot.free && !me->IsInCombat() &&
-             (tbhost::errands::HasActiveErrand(me) || tbhost::ah_market::HasActiveErrand(me) ||
+             (tbhost::errands::HasActiveErrand(me) || tbhost::prof::HasActiveErrand(me) ||
+              tbhost::ah_market::HasActiveErrand(me) ||
               tbhost::guild_mail::HasActiveErrand(me) ||
               tbhost::guild_orders::HasActiveDisenchantErrand(me) ||
               tbhost::guild_orders::HasActiveEnchantErrand(me) ||

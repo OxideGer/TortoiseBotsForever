@@ -683,6 +683,20 @@ void CastCraftSpell(Player* bot, uint32_t spellId)
         return;
     if (bot->IsMounted())
         bot->Dismount();
+    // The core refuses a cast begun on moving feet, and the errand then reads
+    // back as craft-no-item. Stop the spline and drop any generator that would
+    // walk the bot off again (the downtime window's rule), so every cast of
+    // the batch starts from a standstill.
+    if (!bot->IsInFlight())
+    {
+        bot->StopMoving();
+        MotionMaster* motion = bot->GetMotionMaster();
+        if (motion && motion->GetCurrentMovementGeneratorType() != IDLE_MOTION_TYPE)
+        {
+            motion->Clear();
+            motion->MoveIdle();
+        }
+    }
     WorldPackets::Spells::CastSpell packet{ WorldPacket(CMSG_CAST_SPELL) };
     packet.Cast.SpellID = int32(spellId);
     packet.Cast.Target.Flags = TARGET_FLAG_NONE;

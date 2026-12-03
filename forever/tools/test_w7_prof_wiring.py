@@ -64,6 +64,24 @@ class TestW7ProfWiring(unittest.TestCase):
         self.assertIn('"gather", "roll"', read("ai/playerbot/policy/world/FreeKitPolicy.h"))
         self.assertIn('addStrategy("gather")', read("forever/src/slice/SliceAiFactory.cpp"))
 
+    def test_craft_errand_parks_bot_and_pauses_engine(self):
+        # A cast begun while the bot is walking is refused by the core, and the
+        # errand then reads as craft-no-item; the free kit's wandering also walks
+        # the bot off mid-cast. Every craft cast starts from a standstill, and the
+        # engine is off while a gather/craft errand owns the bot's feet.
+        host = read("forever/src/host/TbHostProfession.cpp")
+        if MUTATE:
+            host = host.replace("bot->StopMoving();", "")
+        self.assertIn("bot->StopMoving();", host,
+                      "the craft errand must stop the bot before it casts")
+        self.assertIn("MoveIdle();", host,
+                      "the craft errand must drop the generator that would walk it off again")
+        mgr = read("forever/src/TbBotMgr.cpp")
+        if MUTATE:
+            mgr = mgr.replace("tbhost::prof::HasActiveErrand(me)", "false")
+        self.assertIn("tbhost::prof::HasActiveErrand(me)", mgr,
+                      "TbBotMgr must pause the engine while a gather/craft errand runs")
+
 
 if __name__ == "__main__":
     if "--mutate" in sys.argv:
