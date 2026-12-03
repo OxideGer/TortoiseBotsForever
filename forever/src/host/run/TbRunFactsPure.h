@@ -97,11 +97,16 @@ struct Config
     bool aggroEstimate = false;
     std::uint32_t aggroCeiling = 0;
     bool aggroWalkRing = false;
+    // The automatic crowd control (AiPlayerbot.DungeonRunAutoCc): the run marks the pack from the families the party
+    // knows when the pull brings more than autoCcAbove bodies; the fear families only with autoCcRisky.
+    bool autoCc = false;
+    std::uint32_t autoCcAbove = 2;
+    bool autoCcRisky = false;
 };
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
-// run on facts it never gets): the firing stand, the pull-aggro estimate, crowd control, totem focus, the aura-gated skip, the respawn nest,
-// the straggler pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
+// run on facts it never gets): the firing stand, the pull-aggro estimate, totem focus, the aura-gated skip, the respawn nest, the straggler
+// pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
 // the revive stand-still hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
 inline void ApplyConfig(Facts& f, Config const& c)
 {
@@ -129,10 +134,11 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.walkBackRescue = c.walkBackRescue;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
     f.aggroWalkRing = c.aggroEstimate && c.aggroWalkRing;
+    f.autoCc = c.autoCc;
+    f.autoCcAbove = c.autoCcAbove;
+    f.autoCcRisky = c.autoCc && c.autoCcRisky;
     // forced off (no reader ported, or a feature this host does not carry out)
     f.standPullPreCc = false;
-    f.autoCc = false;
-    f.autoCcRisky = false;
     f.totemFocus = false;
     f.auraGatedTargets = false;
     f.packFocusSparesTacticUnits = false;
@@ -142,6 +148,53 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.lootFfaOn = false;
     f.rezHold = false;
     f.botKeysForPlayers = false;
+}
+
+// ---- the run cc families a class knows ----
+// WoW class ids (SharedDefines.h CLASS_*): the pure half carries no core header.
+constexpr std::uint8_t kClassPaladin = 2;
+constexpr std::uint8_t kClassHunter = 3;
+constexpr std::uint8_t kClassRogue = 4;
+constexpr std::uint8_t kClassPriest = 5;
+constexpr std::uint8_t kClassWarlock = 9;
+constexpr std::uint8_t kClassDruid = 11;
+
+template <class KnowsSpell, class Spell, std::size_t N>
+inline bool KnowsAnyRunCcSpell(KnowsSpell const& knows, Spell const (&spells)[N])
+{
+    for (Spell spell : spells)
+        if (knows(spell))
+            return true;
+    return false;
+}
+
+// The run cc families a class carries besides Polymorph: a family only while the bot has learned one of its ranks. The
+// mage's Polymorph is MemberFact::polymorph (MemberCc adds it), so a mage carries no bit here; a class with no run
+// family of its own (warrior, shaman, ...) carries none.
+template <class KnowsSpell>
+inline std::uint32_t KnownRunCcForClass(std::uint8_t cls, KnowsSpell const& knows)
+{
+    using DungeonRun::CcBit;
+    using DungeonRun::CcFamily;
+    switch (cls)
+    {
+        case kClassPriest:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kShackleUndeadSpells) ? CcBit(CcFamily::Shackle) : 0u;
+        case kClassWarlock:
+            return (KnowsAnyRunCcSpell(knows, DungeonRun::kBanishSpells) ? CcBit(CcFamily::Banish) : 0u) |
+                (KnowsAnyRunCcSpell(knows, DungeonRun::kFearSpells) ? CcBit(CcFamily::Fear) : 0u);
+        case kClassRogue:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kSapSpells) ? CcBit(CcFamily::Sap) : 0u;
+        case kClassDruid:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kHibernateSpells) ? CcBit(CcFamily::Hibernate) : 0u;
+        case kClassHunter:
+            return (KnowsAnyRunCcSpell(knows, DungeonRun::kFreezingTrapSpells) ? CcBit(CcFamily::FreezingTrap) : 0u) |
+                (KnowsAnyRunCcSpell(knows, DungeonRun::kScareBeastSpells) ? CcBit(CcFamily::ScareBeast) : 0u);
+        case kClassPaladin:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kRepentanceSpells) ? CcBit(CcFamily::Repentance) : 0u;
+        default:
+            return 0u;
+    }
 }
 
 // ---- guid handles ----

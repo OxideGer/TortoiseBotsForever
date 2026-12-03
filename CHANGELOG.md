@@ -2,6 +2,10 @@
 
 All notable changes to TortoiseBotsForever are documented here.
 
+## Unreleased
+
+- Run leader: automatic crowd control before a pull, from the party's own spells (Polymorph, Shackle Undead, Banish, Hibernate, Seduction, Repentance, and with the risky key Fear and Scare Beast) [#782](https://github.com/TortoiseBots/TortoiseBotsForever/issues/782)
+
 ## v0.2.0-beta (2026-12-02)
 
 - Merge train 2026-12-01: #739 (+#733, #729) and #732 [#749](https://github.com/TortoiseBots/TortoiseBotsForever/pull/749)
