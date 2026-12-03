@@ -290,8 +290,10 @@ std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
         bool const inTrade = trade && trade->HasItem(item->GetGUID());
         bool const runGiven = TortoiseBots::RunGivenItems::Has(item->GetGUID().GetCounter());
         bool const guildProtected = guildId != 0 && GuildOrderConsumesItem(bot, item->GetEntry());
+        // A piece the bot can still learn to use stays, as the run-start cleanup keeps it.
+        bool const recoverable = bot && ai::EquipRefusalOf(bot, item).recoverable;
         return !IsBetweenRunsVendorItem(proto->GetQuality(), proto->GetSellPrice(),
-            item->IsSoulBound(), inTrade, runGiven, guildProtected);
+            item->IsSoulBound(), inTrade, runGiven, guildProtected, recoverable);
     });
 
     return stock;

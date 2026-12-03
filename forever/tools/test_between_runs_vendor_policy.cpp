@@ -31,21 +31,26 @@ static void TestTriggerGate()
 static void TestItemFilter()
 {
     // Grey junk and non-soulbound unneeded whites/greens/blues sell.
-    CHECK(ai::IsBetweenRunsVendorItem(0, 5, false, false, false, false));
-    CHECK(ai::IsBetweenRunsVendorItem(1, 5, false, false, false, false));
-    CHECK(ai::IsBetweenRunsVendorItem(2, 50, false, false, false, false));
-    CHECK(ai::IsBetweenRunsVendorItem(3, 500, false, false, false, false));
+    CHECK(ai::IsBetweenRunsVendorItem(0, 5, false, false, false, false, false));
+    CHECK(ai::IsBetweenRunsVendorItem(1, 5, false, false, false, false, false));
+    CHECK(ai::IsBetweenRunsVendorItem(2, 50, false, false, false, false, false));
+    CHECK(ai::IsBetweenRunsVendorItem(3, 500, false, false, false, false, false));
 
     // Epics+ never auto-sold.
-    CHECK(!ai::IsBetweenRunsVendorItem(4, 5000, false, false, false, false));
+    CHECK(!ai::IsBetweenRunsVendorItem(4, 5000, false, false, false, false, false));
     // Soulbound non-grey items never auto-sold; zero sell price / open trade / run-given / order stock skipped.
-    CHECK(!ai::IsBetweenRunsVendorItem(1, 5, true, false, false, false));
-    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, true, false, false, false));
-    CHECK(!ai::IsBetweenRunsVendorItem(3, 500, true, false, false, false));
-    CHECK(!ai::IsBetweenRunsVendorItem(0, 0, false, false, false, false));
-    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, false, true, false, false));
-    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, false, false, true, false));
-    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, false, false, false, true));
+    CHECK(!ai::IsBetweenRunsVendorItem(1, 5, true, false, false, false, false));
+    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, true, false, false, false, false));
+    CHECK(!ai::IsBetweenRunsVendorItem(3, 500, true, false, false, false, false));
+    CHECK(!ai::IsBetweenRunsVendorItem(0, 0, false, false, false, false, false));
+    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, false, true, false, false, false));
+    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, false, false, true, false, false));
+    CHECK(!ai::IsBetweenRunsVendorItem(2, 50, false, false, false, true, false));
+
+    // Regression: a pool hunter's level-eligible mail upgrade, refused for now (it learns mail at 40), is kept,
+    // while the cheaper grey junk around it is still sold.
+    CHECK(!ai::IsBetweenRunsVendorItem(2, 500, false, false, false, false, true));
+    CHECK(ai::IsBetweenRunsVendorItem(0, 5, false, false, false, false, false));
 }
 
 int main()

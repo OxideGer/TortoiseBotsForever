@@ -12,6 +12,7 @@ def read(rel):
 
 LOOT_ROLL = read("ai/playerbot/strategy/actions/LootRollAction.cpp")
 LOOT_ROLL_POLICY = read("ai/playerbot/policy/loot/LootRollPolicy.h")
+LOOT_ROLL_H = read("ai/playerbot/strategy/actions/LootRollAction.h")
 SELL_CPP = read("ai/playerbot/strategy/actions/SellAction.cpp")
 SELL_H = read("ai/playerbot/strategy/actions/SellAction.h")
 VENDOR_POLICY = read("ai/playerbot/policy/gear/BetweenRunsVendorPolicy.h")
@@ -71,8 +72,11 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertIn("InventoryResult const refusal = bot->CanUseItem(proto, true);", LOOT_ROLL)
         self.assertIn("LacksItemProficiency(itemSkill, itemSkill ? uint32(bot->GetSkillValue(itemSkill)) : 0u)", LOOT_ROLL)
         self.assertIn("sDB2Manager.GetSkillRaceClassInfo(itemSkill, bot->GetRace(), bot->GetClass())", LOOT_ROLL)
-        self.assertIn("c.cannotUse = refusal == EQUIP_ERR_CANT_EQUIP_EVER || classNeverLearns;", LOOT_ROLL)
-        self.assertIn("c.recoverableBlock = !c.cannotUse && (refusal != EQUIP_ERR_OK || lacksProficiency);", LOOT_ROLL)
+        self.assertIn("facts.permanent = refusal == EQUIP_ERR_CANT_EQUIP_EVER || classNeverLearns;", LOOT_ROLL)
+        self.assertIn("facts.recoverable = !facts.permanent && (refusal != EQUIP_ERR_OK || lacksProficiency);", LOOT_ROLL)
+        self.assertIn("c.cannotUse = refusal.permanent;", LOOT_ROLL)
+        self.assertIn("c.recoverableBlock = refusal.recoverable;", LOOT_ROLL)
+        self.assertIn("EquipRefusalFacts EquipRefusalOf(Player* bot, Item* item);", LOOT_ROLL_H)
         self.assertIn("bool LacksItemProficiency(", LOOT_ROLL_POLICY)
         self.assertIn("bool recoverableBlock = false;", LOOT_ROLL_POLICY)
         self.assertIn("IsRunGearReliefEligible(candidate, false, protectedItems.data(), protectedItems.size())", LOOT_ROLL)
@@ -83,6 +87,12 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         ready = SELL_CPP[SELL_CPP.index("bool SellAction::BetweenRunsVendorReady("):SELL_CPP.index("bool SellAction::SellBetweenRuns(")]
         self.assertLess(ready.index("ShouldVendorBetweenRuns("), ready.index("FindSellVendor(bot)"))
         self.assertNotIn("FindSellVendor(bot) != nullptr", ready)
+
+    def test_vendor_keeps_pieces_the_bot_can_still_learn_to_use(self):
+        self.assertIn("bool const recoverable = bot && ai::EquipRefusalOf(bot, item).recoverable;", SELL_CPP)
+        self.assertIn("guildProtected, recoverable);", SELL_CPP)
+        self.assertIn("bool isRecoverableRefusal", VENDOR_POLICY)
+        self.assertIn("isGuildOrderProtected || isRecoverableRefusal)", VENDOR_POLICY)
 
     def test_run_start_names_every_destroyed_item_in_the_event_ring(self):
         self.assertIn('Note(rec, nowMs, "bag-clear"', TB_RUN)

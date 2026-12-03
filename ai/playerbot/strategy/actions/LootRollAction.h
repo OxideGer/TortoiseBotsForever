@@ -51,6 +51,17 @@ namespace ai
         std::string reason;
     };
 
+    // What the core refuses a bot for an item (asked without the level check: the level is a tier of its own), in two
+    // facts. permanent: a class, race or faction mismatch, or a proficiency the class never learns. recoverable: a
+    // proficiency the class learns later, a skill rank, a spell, a reputation or a holiday. Shared by the run-start
+    // cleanup and the automatic vendor, so neither sells or destroys a piece the bot can still learn to use.
+    struct EquipRefusalFacts
+    {
+        bool permanent = false;
+        bool recoverable = false;
+    };
+    EquipRefusalFacts EquipRefusalOf(Player* bot, Item* item);
+
     // Empty slots ordinary loot can use: the backpack plus general-purpose bags
     // (excludes quivers, ammo pouches and profession bags).
     uint32 FreePlainBagSlots(Player* bot);

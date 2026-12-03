@@ -22,11 +22,13 @@ namespace ai
 
     // Between-runs auto-vendor sells grey junk and non-soulbound unneeded items
     // up to Rare quality, never soulbound non-grey items, open-trade stacks,
-    // run-given items, or guild-order stock.
+    // run-given items, guild-order stock, or a piece the bot can still learn to
+    // use (a recoverable equip refusal: the run-start cleanup keeps it too).
     inline bool IsBetweenRunsVendorItem(std::uint32_t quality, std::uint32_t sellPrice,
-        bool isSoulbound, bool inTrade, bool isRunGiven, bool isGuildOrderProtected)
+        bool isSoulbound, bool inTrade, bool isRunGiven, bool isGuildOrderProtected,
+        bool isRecoverableRefusal)
     {
-        if (sellPrice == 0 || inTrade || isRunGiven || isGuildOrderProtected)
+        if (sellPrice == 0 || inTrade || isRunGiven || isGuildOrderProtected || isRecoverableRefusal)
             return false;
         if (quality > kBetweenRunsVendorMaxQuality)
             return false;
