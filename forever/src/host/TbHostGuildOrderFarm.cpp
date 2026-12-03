@@ -630,8 +630,9 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         bool const skin = source.flag == SourceSkin;
         bool const drop = source.flag == SourceDrop;
         // A creature the bot cannot attack is no farm source: the grind
-        // target would refuse it and the leg would park on its zone.
-        if ((skin || drop) && !ai::GuildOrderPreyHostileToBot(bot, source.entry))
+        // target would refuse it and the leg would park on its zone. A
+        // neutral beast (boar, sheep) is attackable when the order chose it.
+        if ((skin || drop) && !ai::GuildOrderPreyAttackableByBot(bot, source.entry))
             continue;
         sawAny = true;
         sawFarmSource = true;
@@ -790,7 +791,7 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
     return plan;
 }
 
-bool GuildOrderPreyHostileToBot(Player* bot, int32_t entry)
+bool GuildOrderPreyAttackableByBot(Player* bot, int32_t entry)
 {
     using namespace TortoiseBots::GuildOrders;
     if (!bot || entry <= 0)
@@ -809,11 +810,15 @@ bool GuildOrderPreyHostileToBot(Player* bot, int32_t entry)
         out.faction = faction->Faction;
         out.ourMask = faction->FactionGroup;
         out.hostileMask = faction->EnemyGroup;
+        out.friendMask = faction->FriendGroup;
         for (uint32_t i = 0; i < 4; ++i)
+        {
             out.enemyFaction[i] = faction->Enemies[i];
+            out.friendFaction[i] = faction->Friend[i];
+        }
         return out;
     };
-    return FactionTemplatesHostile(masks(botFaction), masks(preyFaction));
+    return FactionTemplatesAttackable(masks(botFaction), masks(preyFaction));
 }
 
 } // namespace ai
@@ -836,6 +841,10 @@ constexpr uint32_t kSpotDwellMs = 15 * 1000;
 // The skin spot's creatures are fought from this reach; the grind target's
 // own scan is shorter, so a spot with none of them left is given up.
 constexpr float kSkinSpotScanYd = 60.0f;
+// A drop spot is hunted through the same wide reach the order's hunt target
+// uses (kOrderDropHuntYd), so the dwell does not give up a spot whose prey
+// stands outside the free grind's 60 yd candidate scan.
+using TortoiseBots::GuildOrders::kOrderDropHuntYd;
 // While travelling, this much closer to the zone restarts the trip budget:
 // the bot is walking/flying the route, not stuck.
 constexpr float kFarmTravelProgressYd = 50.0f;
@@ -907,18 +916,19 @@ bool LivingSkinSourceNear(Player* bot)
     return false;
 }
 
-// A living creature within the spot's reach that drops the order item: the
-// spot still has work, so the leg waits for the kill instead of moving on.
+// A living creature within the drop spot's reach that drops the order item:
+// the spot still has work, so the leg waits for the kill instead of moving on.
 bool LivingDropSourceNear(Player* bot)
 {
     if (!bot || !bot->FindMap())
         return false;
     std::list<Creature*> creatures;
-    Trinity::AnyUnitInObjectRangeCheck check(bot, kSkinSpotScanYd);
+    Trinity::AnyUnitInObjectRangeCheck check(bot, kOrderDropHuntYd);
     Trinity::CreatureListSearcher<Trinity::AnyUnitInObjectRangeCheck> searcher(bot, creatures, check);
-    Cell::VisitAllObjects(bot, searcher, kSkinSpotScanYd);
+    Cell::VisitAllObjects(bot, searcher, kOrderDropHuntYd);
     for (Creature* creature : creatures)
-        if (creature && creature->IsAlive() && ai::GuildOrderDropMobFor(bot, creature->GetEntry()))
+        if (creature && creature->IsAlive() && ai::GuildOrderDropMobFor(bot, creature->GetEntry()) &&
+            bot->IsValidAttackTarget(creature))
             return true;
     return false;
 }
@@ -1177,6 +1187,23 @@ uint32_t BotFarmZoneId(Player* bot)
     if (!bot || !bot->IsInWorld())
         return 0;
     return AreaZoneIdOrSelfWL4(WorldPosition(bot).GetArea());
+}
+
+bool DropHuntActive(Player* bot)
+{
+    if (!bot || !bot->IsAlive() || !bot->IsInWorld())
+        return false;
+    std::lock_guard<std::mutex> lock(TripMutex());
+    auto const it = Trips().find(uint32_t(bot->GetGUID().GetCounter()));
+    if (it == Trips().end() || !it->second)
+        return false;
+    Trip const& trip = *it->second;
+    if (!trip.drop || !trip.destination)
+        return false;
+    ai::WorldPosition const& point = trip.destination->Point();
+    if (point.GetMapId() != bot->GetMapId() || BotFarmZoneId(bot) != trip.zoneId)
+        return false;
+    return point.sqDistance2d(ai::WorldPosition(bot)) <= kOrderDropHuntYd * kOrderDropHuntYd;
 }
 
 void NoteGatherMiss(uint32_t botGuidLow, uint32_t itemId)

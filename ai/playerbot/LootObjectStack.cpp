@@ -500,7 +500,8 @@ bool LootObject::IsLootPossible(Player* bot)
         bool const shouldLoot = (holdsWonLoot || playerOrder)
             ? AI_VALUE2(bool, "should loot object", qualifier())
             : AI_VALUE2_LAZY(bool, "should loot object", qualifier());
-        if (!shouldLoot && !GuildOrderSkinMobFor(bot, guid.GetEntry()))
+        if (!shouldLoot && !GuildOrderSkinMobFor(bot, guid.GetEntry()) &&
+            !GuildOrderDropMobFor(bot, guid.GetEntry()))
             return false;
     }
 

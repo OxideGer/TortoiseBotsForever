@@ -16,11 +16,13 @@
 #include "host/TbCreatureRank.h"
 #include "host/TbGridHelpers.h"
 #include "host/TbHostShareMobs.h"
+#include "host/TbHostGuildOrderFarm.h"
 #include "host/TbIgnore.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/policy/world/FreeGrindPolicy.h"
 #include "playerbot/policy/world/RareHuntPolicy.h"
 #include "playerbot/GrindSpotPolicy.h"
+#include "runtime/GuildOrderSourcesPolicy.h"
 #include "../../../../runtime/AltBotService.h"
 #include "../../../../runtime/AltBotPolicy.h"
 #include "GridNotifiers.h"
@@ -139,6 +141,58 @@ Unit* GrindTargetValue::Calculate()
     return target;
 }
 
+Unit* GrindTargetValue::FindOrderDropPrey()
+{
+    if (!tbhost::guild_order_farm::DropHuntActive(bot))
+        return nullptr;
+
+    // A drop order parked on its spot hunts the order's own creatures, not
+    // whichever mob wandered in: the spot's spawns may stand outside the
+    // normal 60 yd candidate scan, and a neutral beast (a boar) never pulls
+    // the bot itself. The attack still goes through the ordinary combat
+    // rules; only the pick is steered.
+    std::list<Unit*> units;
+    TortoiseBots::units::VisitUnfriendlyUnits(bot, TortoiseBots::GuildOrders::kOrderDropHuntYd, units);
+
+    Unit* best = nullptr;
+    float bestDist = 0.0f;
+    for (Unit* unit : units)
+    {
+        if (!unit || !sServerFacade.IsAlive(unit) || !IsAllowedInstanceTarget(ai, unit))
+            continue;
+
+        Creature* creature = dynamic_cast<Creature*>(unit);
+        if (!creature || !ai::GuildOrderDropMobFor(bot, creature->GetEntry()))
+            continue;
+        if (creature->CanNotReachTarget() || creature->IsInEvadeMode())
+            continue;
+        // The order's own kill window (bot + 2) already passed in
+        // GuildOrderDropMobFor; the grind's pull cap is stricter below level
+        // 10 (+1), so the hunt never starts a fight the grind would refuse.
+        if (!ai::PullLevelWithinCap((int)unit->GetLevel(), bot->GetLevel(), ai->HasRealPlayerMaster()))
+            continue;
+        if (!AttackersValue::IsValid(unit, bot, nullptr, false, false))
+            continue;
+        if (creature->hasLootRecipient() && !creature->isTappedBy(bot))
+            continue;
+        if (!PossibleAttackTargetsValue::IsPossibleTarget(unit, bot,
+                TortoiseBots::GuildOrders::kOrderDropHuntYd, false))
+            continue;
+        // Same free-bot rule as any other pull: a kill that moves a standing
+        // or a service NPC stays refused. A neutral creature is allowed.
+        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster() &&
+            !TortoiseBots::world::FreeBotMayStartFight(FreeGrindFactsOf(unit, bot)))
+            continue;
+
+        float const dist = sServerFacade.GetDistance2d(bot, unit);
+        if (best && dist >= bestDist)
+            continue;
+        best = unit;
+        bestDist = dist;
+    }
+    return best;
+}
+
 Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
 {
     Group* group = bot->GetGroup();
@@ -239,6 +293,11 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
     // out of combat, so the bot opens no new fight while it waits.
     if (ai::GuildOrderCraftWaiting(bot))
         return nullptr;
+
+    // A drop farm order parked on its spot hunts the order's own creatures
+    // before the zone's ordinary mobs: that is the work it was sent to do.
+    if (Unit* orderPrey = FindOrderDropPrey())
+        return orderPrey;
 
     std::list<ObjectGuid> targets = *context->GetValue<std::list<ObjectGuid> >("possible targets");
 

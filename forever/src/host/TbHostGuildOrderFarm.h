@@ -70,6 +70,11 @@ int32_t ZoneLevel(uint32_t zoneId);
 // source index uses, so a farm point's zone and the bot's zone compare.
 uint32_t BotFarmZoneId(Player* bot);
 
+// True while the bot's farm trip works a drop zone and the bot stands at the
+// spot: the free AI then hunts the order's own creatures around the spot
+// instead of whatever mob happens to be near. Read once per grind pick.
+bool DropHuntActive(Player* bot);
+
 // A failed local node search (the errand ended with no item in the bags).
 // One such miss sends the next tick to the planned zone instead of the same
 // spot, so a node in sight that the bot cannot work does not hold the order.

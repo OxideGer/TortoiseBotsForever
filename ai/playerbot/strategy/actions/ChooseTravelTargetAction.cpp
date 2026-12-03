@@ -3034,10 +3034,10 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
                 if (source.entry > 0 &&
                     TortoiseBots::GuildOrders::CreatureRankExcludedFromSoloFarm(source.rank))
                     continue;
-                // Same hostility rule as the planner: only creatures hostile
-                // to the bot become grind entries, or the pick rejects them as
-                // inactive and the leg parks on a zone it can never farm.
-                if (source.entry > 0 && !ai::GuildOrderPreyHostileToBot(bot, source.entry))
+                // Same attackability rule as the planner: hostile and
+                // neutral creatures become grind entries, so a boar farm
+                // order is not rejected as inactive.
+                if (source.entry > 0 && !ai::GuildOrderPreyAttackableByBot(bot, source.entry))
                     continue;
                 if (source.skillId != SKILL_NONE)
                 {
@@ -3069,11 +3069,17 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
                         continue;
                     // Second tier for the search below: mobs one level past
                     // the plan (+4, the grind cap) still farm when the planned
-                    // entries yield no spot in this zone.
-                    if (source.entry > 0 && !TortoiseBots::GuildOrders::SourceLevelFits(level, botLevel) &&
-                        TortoiseBots::GuildOrders::FallbackSourceLevelFits(level, botLevel))
+                    // entries yield no spot in this zone. A drop mob has its
+                    // own kill window (bot + 2, the loot gate's), so it has no
+                    // second tier: a +4 source would be no huntable prey.
+                    bool const dropSource = source.flag == SourceDrop;
+                    if (source.entry > 0 && !dropSource &&
+                        !SourceLevelFits(level, botLevel) &&
+                        FallbackSourceLevelFits(level, botLevel))
                         zoneFallback = true;
-                    if (!TortoiseBots::GuildOrders::SourceLevelFits(level, botLevel))
+                    bool const fits = dropSource ? DropSourceLevelFits(level, botLevel)
+                                                 : SourceLevelFits(level, botLevel);
+                    if (!fits)
                         continue;
                     zoneUsable = true;
                     break;

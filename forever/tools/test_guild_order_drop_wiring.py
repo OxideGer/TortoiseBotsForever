@@ -26,6 +26,10 @@ DROP_CPP = ROOT / "forever/src/host/TbHostGuildOrderDrop.cpp"
 LOOT_HEADER = ROOT / "forever/src/host/TbHostGuildOrderLoot.h"
 FARM_CPP = ROOT / "forever/src/host/TbHostGuildOrderFarm.cpp"
 READ_CPP = ROOT / "forever/src/host/TbHostGuildOrderRead.cpp"
+GRIND_VALUE = ROOT / "ai/playerbot/strategy/values/GrindTargetValue.cpp"
+GRIND_HEADER = ROOT / "ai/playerbot/strategy/values/GrindTargetValue.h"
+LOOT_STACK = ROOT / "ai/playerbot/LootObjectStack.cpp"
+LOOT_ACTION = ROOT / "ai/playerbot/strategy/actions/LootAction.cpp"
 SOURCES_POLICY = ROOT / "runtime/GuildOrderSourcesPolicy.h"
 READ_POLICY = ROOT / "runtime/GuildOrderReadPolicy.h"
 SOURCES_TEST = ROOT / "tools/test_guild_order_sources_policy.cpp"
@@ -61,6 +65,9 @@ class TestGuildOrderDrop(unittest.TestCase):
         self.assertIn("kMinCreatureDropChancePct = 3.0f", policy)
         self.assertIn("inline bool DropSourceLevelFits", policy)
         self.assertIn("kDropLevelMargin = 2", policy)
+        # Neutral order prey (boars) is attackable; only friendly is refused.
+        self.assertIn("inline bool FactionTemplatesAttackable", policy)
+        self.assertIn("kOrderDropHuntYd", policy)
         verdict = read(READ_POLICY)
         if MUTATE:
             verdict = verdict.replace("if (dropSource)\n        return OrderReason::NoRange;", "")
@@ -98,10 +105,11 @@ class TestGuildOrderDrop(unittest.TestCase):
         self.assertIn("tbhost::guild_order_drop::DropSourcesSnapshot()", farm)
         self.assertIn("uint8_t(SourceDrop)", farm)
         # The planner accepts drop sources, gates them by the creature's own
-        # level (kill window, not the gather window) and by hostility.
+        # level (kill window, not the gather window) and by attackability
+        # (neutral order prey such as boars stay farmable).
         self.assertIn("source.flag != SourceDrop", farm)
         self.assertIn("DropSourceLevelFits(sourceLevel, botLevel)", farm)
-        self.assertIn("(skin || drop) && !ai::GuildOrderPreyHostileToBot", farm)
+        self.assertIn("(skin || drop) && !ai::GuildOrderPreyAttackableByBot", farm)
         # The spawn pass indexes the drop creatures like the skin ones, and
         # the trip hunts there with the grind purpose and its own dwell.
         self.assertIn("preyEntries", farm)
@@ -109,6 +117,32 @@ class TestGuildOrderDrop(unittest.TestCase):
         self.assertIn("LivingDropSourceNear", farm)
         self.assertIn("GuildOrderDropMobFor", farm)
         self.assertIn("trip.drop", farm)
+        self.assertIn("bool DropHuntActive(Player* bot)", farm)
+        self.assertIn("kOrderDropHuntYd", farm)
+
+    def test_order_bot_hunts_its_drop_creatures(self):
+        # The parked drop order steers the free AI's pick to the order's own
+        # creatures (neutral included) instead of the zone's ordinary mobs.
+        grind = read(GRIND_VALUE)
+        if MUTATE:
+            grind = grind.replace("if (Unit* orderPrey = FindOrderDropPrey())\n        return orderPrey;", "")
+        self.assertIn('#include "host/TbHostGuildOrderFarm.h"', grind)
+        self.assertIn("tbhost::guild_order_farm::DropHuntActive(bot)", grind)
+        self.assertIn("Unit* GrindTargetValue::FindOrderDropPrey()", grind)
+        self.assertIn("ai::GuildOrderDropMobFor(bot, creature->GetEntry())", grind)
+        self.assertIn("if (Unit* orderPrey = FindOrderDropPrey())", grind)
+        self.assertIn("kOrderDropHuntYd", grind)
+        header = read(GRIND_HEADER)
+        self.assertIn("Unit* FindOrderDropPrey();", header)
+
+    def test_order_prey_corpses_are_looted(self):
+        # Kills of the order's creatures are opened even when the ordered item
+        # is the only thing on them the loot filter would not pick.
+        for path in (LOOT_STACK, LOOT_ACTION):
+            source = read(path)
+            if MUTATE:
+                source = source.replace("GuildOrderDropMobFor(bot, guid.GetEntry())", "false")
+            self.assertIn("GuildOrderDropMobFor(bot, guid.GetEntry())", source)
 
     def test_read_side_accepts_drop_at_give(self):
         reads = read(READ_CPP)
