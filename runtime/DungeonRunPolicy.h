@@ -3858,6 +3858,15 @@ inline void ResetStep(Run& r)
     r.walkStillMs = 0;
     r.walkBestYd = 0.0f;
     r.walkX = r.walkY = r.walkZ = 0.0f;
+    // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
+    // a dropped goal belongs to the walk that paused, not to the one that goes out now.
+    r.noMotion = ai::stall::NoMotionGuard{};
+    r.partialStall = ai::stall::PartialRouteStall{};
+    r.walkPathPartial = false;
+    r.walkPartialAnswerDue = false;
+    r.walkPartialSeenAtLastResend = r.walkPartialSeen;
+    r.noMotionDue = false;
+    r.noMotionWhy.clear();
     ResetExact(r);
     r.pullGuid = 0;
     r.pulls = 0;
@@ -6632,14 +6641,6 @@ inline bool Resume(Run& r)
     r.rejoinTries.clear();
     r.offMapNoted.clear();
     ResetStep(r);
-    // A resumed walk starts its stall guards over: the pause was the run's (or the player's) decision to send it again,
-    // and a spent partial budget or a dropped goal must not pause the first answer of the new walk.
-    r.noMotion = ai::stall::NoMotionGuard{};
-    r.partialStall = ai::stall::PartialRouteStall{};
-    r.walkPartialAnswerDue = false;
-    r.noMotionDue = false;
-    r.noMotionWhy.clear();
-    r.walkPartialSeenAtLastResend = r.walkPartialSeen;
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
     // A step that is never skipped starts its refusals over: the next one may
     // search a stand-in from the lead bot's new spot and hop it off an island.
