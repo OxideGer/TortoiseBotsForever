@@ -61,6 +61,10 @@ constexpr uint32_t kSpellHerbGathering = 2366;
 constexpr uint32_t kSpellMining = 2575;
 constexpr uint32_t kSpellSkinning = 8613;
 
+// A refused gather cast is retried (the core's answer says why), but not forever.
+constexpr uint32_t kGatherCastRetryMs = 500;
+constexpr uint32_t kGatherCastMaxAttempts = 8;
+
 bool HasRequiredGatherTool(Player const* bot, uint32_t skillId)
 {
     if (!bot)
@@ -79,7 +83,19 @@ bool HasDangerNearby(Player const* bot, float radiusYd = 18.0f)
     Cell::VisitAllObjects(bot, searcher, radiusYd);
     for (Unit const* u : targets)
     {
-        if (u && u->IsAlive() && u->IsInCombat())
+        Creature const* c = u ? u->ToCreature() : nullptr;
+        if (!c || !c->IsAlive() || c->GetCreatureType() == CREATURE_TYPE_CRITTER)
+            continue;
+        TortoiseBots::prof::GatherThreatFacts facts;
+        facts.hostile = c->IsHostileTo(bot);
+        facts.alive = true;
+        facts.inCombat = c->IsInCombat();
+        facts.targetsBot = (c->GetVictim() == bot);
+        facts.wouldAggro = !facts.inCombat && c->CanStartAttack(bot, false);
+        facts.elite = c->IsElite();
+        facts.unitLevel = c->GetLevel();
+        facts.botLevel = bot->GetLevel();
+        if (TortoiseBots::prof::IsGatherThreat(facts))
             return true;
     }
     return false;
@@ -324,10 +340,11 @@ bool LearnProfession(Player* bot, uint32_t skillId, std::string& code, std::stri
     return true;
 }
 
-void CastGatherOnNode(Player* bot, GameObject* go, uint32_t lockSkillId)
+// Returns the core's SpellCastResult for THIS gather cast, or -1 when the cast was not refused.
+int32_t CastGatherOnNode(Player* bot, GameObject* go, uint32_t lockSkillId)
 {
     if (!bot || !go || !bot->GetSession())
-        return;
+        return -1;
     if (bot->IsMounted())
         bot->Dismount();
 
@@ -342,19 +359,30 @@ void CastGatherOnNode(Player* bot, GameObject* go, uint32_t lockSkillId)
         // The packet path answers nothing: catch the core's refusal so a node
         // the bot cannot work is explained in the log, not just timed out.
         TortoiseBots::BotSession* botSession = dynamic_cast<TortoiseBots::BotSession*>(session);
+        if (botSession)
+        {
+            TortoiseBots::CastResult stale;
+            botSession->TakeInTickRefusal(stale);   // an earlier cast's refusal in this tick is not this node's answer
+        }
         {
             TortoiseBots::BotSession::EngineTickScope const scope(botSession);
             session->HandleCastSpellOpcode(packet);
         }
+        // Only a refusal naming the gather spell belongs to this cast: the slot can hold another
+        // spell's failure (a free-will craft missing reagents), which is not the node's.
         TortoiseBots::CastResult refusal;
-        if (botSession && botSession->TakeInTickRefusal(refusal))
+        if (botSession && botSession->TakeInTickRefusal(refusal) && refusal.spellId == spellId)
+        {
             TC_LOG_INFO("tortoisebots", "[W7] gather-cast-refused bot={} node={} spell={} result={} dist={:.1f}",
-                bot->GetName(), go->GetEntry(), spellId, refusal.reason, bot->GetDistance(go));
+                bot->GetName(), go->GetEntry(), refusal.spellId, refusal.reason, bot->GetDistance(go));
+            return int32_t(refusal.reason);
+        }
     }
     else
     {
         TortoiseBots::run::tasks::SendGameObjectUse(bot, go);
     }
+    return -1;
 }
 
 std::unordered_map<uint32_t, uint32_t> BagCounts(Player const* bot)
@@ -447,9 +475,42 @@ struct GatherErrandState
     uint32_t itemsGained = 0;
     uint32_t gainedItemId = 0;
     std::string gainedItemName;
+    uint32_t castAttempts = 0;
+    uint32_t castRetryAtMs = 0;
+    uint32_t combatElapsedMs = 0;
     bool bagsTaken = false;
     std::unordered_map<uint32_t, uint32_t> bagsBefore;
 };
+
+// Applies the core's answer to a gather cast attempt. Returns the fail code when the errand
+// must end now, or null when the cast landed or the retry is scheduled.
+char const* ApplyGatherCastRefusal(Player* bot, GatherErrandState& g, int32_t refusal)
+{
+    if (refusal < 0)
+    {
+        g.castRetryAtMs = 0;
+        return nullptr;
+    }
+    ++g.castAttempts;
+    if (refusal == SPELL_FAILED_REAGENTS && !HasRequiredGatherTool(bot, g.lockSkillId))
+        return "tool";
+    if (refusal == SPELL_FAILED_MOVING)
+    {
+        // The cast went out while the bot was still walking to the node: plant the feet.
+        bot->GetMotionMaster()->Clear();
+        bot->StopMoving();
+    }
+    else if (refusal == SPELL_FAILED_OUT_OF_RANGE)
+    {
+        // Back to the walk so the retry starts from inside the node's reach.
+        g.phase = TortoiseBots::prof::GatherPhase::Walking;
+        g.phaseElapsedMs = 0;
+    }
+    if (g.castAttempts >= kGatherCastMaxAttempts)
+        return "cast-refused";
+    g.castRetryAtMs = g.phaseElapsedMs + kGatherCastRetryMs;
+    return nullptr;
+}
 
 struct CraftErrandState
 {
@@ -813,7 +874,13 @@ bool OpenNode(Player* bot, ObjectGuid const& guid, float maxDistYd, std::string&
     }
 
     g.phase = TortoiseBots::prof::GatherPhase::Casting;
-    CastGatherOnNode(bot, go, facts.lockSkillId);
+    if (char const* failCode = ApplyGatherCastRefusal(bot, g, CastGatherOnNode(bot, go, facts.lockSkillId)))
+    {
+        g.active = false;
+        code = failCode;
+        detail = std::string("gather cast refused (") + failCode + ")";
+        return false;
+    }
     code = "pending:casting";
     detail = "gathering node " + std::to_string(go->GetEntry());
     return true;
@@ -872,7 +939,13 @@ bool StartGatherNearest(Player* bot, float maxDistYd, uint32_t orderSeq, std::st
     else
     {
         g.phase = TortoiseBots::prof::GatherPhase::Casting;
-        CastGatherOnNode(bot, bestGo, facts.lockSkillId);
+        if (char const* failCode = ApplyGatherCastRefusal(bot, g, CastGatherOnNode(bot, bestGo, facts.lockSkillId)))
+        {
+            g.active = false;
+            stateOut = failCode;
+            detail = std::string("gather cast refused (") + failCode + ")";
+            return false;
+        }
         stateOut = "pending:casting";
         detail = "gathering node " + std::to_string(bestGo->GetEntry());
     }
@@ -961,6 +1034,19 @@ void TickErrands(Player* bot, uint32_t diffMs)
         f.lootAvailable = (bot->GetLootByWorldObjectGUID(g.nodeGuid) != nullptr);
         f.lootAttempted = g.lootAttempted;
         f.itemsGained = g.itemsGained;
+        // A fight is not the errand's time: its own stages only run out of combat.
+        if (f.inCombat)
+        {
+            g.combatElapsedMs += diffMs;
+            g.phaseElapsedMs = 0;
+        }
+        else
+        {
+            g.combatElapsedMs = 0;
+        }
+        f.combatElapsedMs = g.combatElapsedMs;
+        f.castRetryPending = g.castRetryAtMs != 0;
+        f.castRetryDue = f.castRetryPending && !f.isCasting && g.phaseElapsedMs >= g.castRetryAtMs;
         f.phaseElapsedMs = g.phaseElapsedMs;
 
         TortoiseBots::prof::BagGain bagGain;
@@ -1015,16 +1101,23 @@ void TickErrands(Player* bot, uint32_t diffMs)
                 break;
 
             case TortoiseBots::prof::GatherErrandAction::CastGather:
+            {
                 if (!g.bagsTaken)
                 {
                     g.bagsBefore = BagCounts(bot);
                     g.bagsTaken = true;
                 }
-                if (go)
-                    CastGatherOnNode(bot, go, g.lockSkillId);
+                g.castRetryAtMs = 0;
+                int32_t const refusal = go ? CastGatherOnNode(bot, go, g.lockSkillId) : -1;
+                if (char const* failCode = ApplyGatherCastRefusal(bot, g, refusal))
+                {
+                    finishFail(failCode);
+                    return;
+                }
                 if (g.orderSeq != 0)
                     entry.outcome = { g.orderSeq, step.stateLabel, false };
                 break;
+            }
 
             case TortoiseBots::prof::GatherErrandAction::Wait:
                 if (g.orderSeq != 0)

@@ -1303,6 +1303,15 @@ private:
     bool StepFarmItem(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& outReason)
     {
         uint32_t const beforeCount = BagItemCount(bot, itemId);
+
+        // A mob that pulled the bot is the bot's fight: the order waits it out instead
+        // of walking the bot off the spot (or off a mailbox run).
+        if (bot->IsInCombat())
+        {
+            outReason = "fighting";
+            return false;
+        }
+
         // Mail still in transit is not supply yet: waiting on it would park the
         // order for up to an hour, so the farm leg gathers instead.
         if (HasDeliverableMailWithItem(bot, itemId))

@@ -64,6 +64,27 @@ class TestW7ProfWiring(unittest.TestCase):
         self.assertIn('"gather", "roll"', read("ai/playerbot/policy/world/FreeKitPolicy.h"))
         self.assertIn('addStrategy("gather")', read("forever/src/slice/SliceAiFactory.cpp"))
 
+    def test_gather_danger_is_a_real_threat_and_refusals_retry(self):
+        policy = read("ai/playerbot/policy/profession/GatherNodePolicy.h")
+        self.assertIn("IsGatherThreat", policy, "the policy must judge a real threat, not any fight nearby")
+        self.assertIn('"pending:combat"', policy, "an errand keeps its node while the bot fights")
+        host = read("forever/src/host/TbHostProfession.cpp")
+        if MUTATE:
+            host = host.replace("IsGatherThreat(facts)", "true")
+        self.assertIn("IsGatherThreat(facts)", host, "gather danger must use the threat policy")
+        self.assertIn("c->CanStartAttack(bot, false)", host, "a mob that would aggro the bot is the danger")
+        if MUTATE:
+            host = host.replace("refusal.spellId == spellId", "true")
+        self.assertIn("refusal.spellId == spellId", host,
+                      "only the gather spell's own refusal belongs to the node")
+        self.assertIn("kGatherCastRetryMs", host, "a refused gather cast must be retried")
+        self.assertIn('return "cast-refused"', host)
+        orders = read("forever/src/host/TbHostGuildOrders.cpp")
+        if MUTATE:
+            orders = orders.replace('outReason = "fighting";', "")
+        self.assertIn('outReason = "fighting";', orders,
+                      "the farm leg must wait out a fight instead of walking off")
+
     def test_craft_errand_parks_bot_and_pauses_engine(self):
         # A cast begun while the bot is walking is refused by the core, and the
         # errand then reads as craft-no-item; the free kit's wandering also walks
