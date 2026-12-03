@@ -97,9 +97,10 @@ int main()
     std::vector<InterruptKicker> const none_ready = {
         {10, false, true, 20.0f}, {20, false, true, 5.0f}, {30, false, true, 9.0f}};
     CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true, 1003, none_ready) == 0);
-    // A member missing from the latched order does not take its cast.
+    // A live kicker missing from the latched order (revived, or joined after
+    // the latch) joins its end and takes the cast when nobody ahead can.
     std::vector<InterruptKicker> const outsider = {{40, true, true, 1.0f}};
-    CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true, 1004, outsider) == 0);
+    CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true, 1004, outsider) == 40);
     std::cout << "  [PASS] the next alive kicker whose kick is ready takes the cast at once\n";
 
     // The order is latched once per fight: a cooldown coming up later does not
@@ -107,6 +108,7 @@ int main()
     CHECK(InterruptRotationRegistry::RankOf(group, 20, true, 1010) == 0);
     CHECK(InterruptRotationRegistry::RankOf(group, 30, true, 1010) == 1);
     CHECK(InterruptRotationRegistry::RankOf(group, 10, true, 1010) == 2);
+    CHECK(InterruptRotationRegistry::RankOf(group, 40, true, 1010) == 3); // revived member at the end
     std::vector<InterruptKicker> const later = {{10, true, true, 1.0f}, {20, true, true, 20.0f}, {30, true, true, 9.0f}};
     CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true, 1100, later) == 20);
     std::cout << "  [PASS] the latched order is stable across ticks\n";
@@ -218,6 +220,13 @@ int main()
     CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 20, 20000 + kInterruptClaimHoldMs));
     CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true,
         20000 + 2 * kInterruptClaimHoldMs, two) == 0);
+    // A ready third kicker (one the fight's order gains) still gets the cast
+    // after both claims ran out.
+    std::vector<InterruptKicker> const three = {
+        {10, true, true, 1.0f}, {20, true, true, 2.0f}, {30, true, true, 3.0f}};
+    CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true,
+        20000 + 2 * kInterruptClaimHoldMs, three) == 30);
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 30, 20000 + 2 * kInterruptClaimHoldMs));
     std::cout << "  [PASS] an expired claim passes the cast down the order\n";
 
     // The skip belongs to one cast instance: the same member takes a new cast
@@ -230,6 +239,16 @@ int main()
     CHECK(InterruptRotationRegistry::PickKicker(group, 778, 5187, true, 21000 + kInterruptClaimHoldMs, two) == 20);
     CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true, 21000 + kInterruptClaimHoldMs, two) == 10);
     std::cout << "  [PASS] the pass-over is per cast instance\n";
+
+    // A member the order never had writes no rank: the ring never says 0 for a
+    // kicker the party did not rank this fight.
+    InterruptRotationRegistry::Clear(group);
+    CHECK(InterruptRotationRegistry::PickKicker(group, caster, spell, true, 22000, two) == 10);
+    CHECK(InterruptRotationRegistry::ObserveListedCast(group, 777, 5187, 22000, 22000));
+    CHECK(InterruptRotationRegistry::ClaimKick(group, 777, 5187, 99, 22000));
+    CHECK(InterruptRotationRegistry::MarkKicked(group, 99, 777, 5187, 22000));
+    CHECK(InterruptRotationRegistry::NoteKick(group, 99, 777, 5187, 22000) == kInterruptNoRank);
+    std::cout << "  [PASS] a kick by a member the order never had writes no rank\n";
 
     InterruptRotationRegistry::Clear(group);
 

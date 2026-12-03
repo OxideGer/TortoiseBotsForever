@@ -188,6 +188,9 @@ namespace ai
             }
             if (!fight.latched)
                 return 0;
+            for (InterruptKicker const& k : live)
+                if (k.guid && std::find(fight.order.begin(), fight.order.end(), k.guid) == fight.order.end())
+                    fight.order.push_back(k.guid);
             Cast* cast = caster && spellId ? FindLiveCast(fight, caster, spellId, nowMs) : NULL;
             // The claim runs out without a kick: that member is done with this
             // cast, or it would keep being picked and the cast would stay
@@ -327,8 +330,8 @@ namespace ai
             for (std::size_t i = 0; i < fight->order.size(); ++i)
                 if (fight->order[i] == member)
                     return static_cast<int>(i);
-            // Not in the fight's order: no rank to report.
-            return 0;
+            // Not in the fight's order: the rank in the ring would be a lie.
+            return kInterruptNoRank;
         }
 
         static void Clear(std::uint64_t group)

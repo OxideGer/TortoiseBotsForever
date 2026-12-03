@@ -142,10 +142,15 @@ class InterruptOrder(unittest.TestCase):
         self.assertIn("static bool ClaimKick(", ROTATION)
         self.assertIn("static bool MarkKicked(", ROTATION)
         self.assertIn("static int NoteKick(", ROTATION)
-        # A claim that ran out unconfirmed is passed over for that cast only.
+        # A claim that ran out unconfirmed is passed over for that cast only,
+        # and a member absent at the latch joins the end of the order.
         self.assertIn("std::set<std::uint64_t> passedOver;", ROTATION)
         self.assertIn("cast->passedOver.insert(cast->kicker);", ROTATION)
+        self.assertIn("fight.order.push_back(k.guid);", ROTATION)
         self.assertIn("nowMs - cast->claimMs >= kInterruptClaimHoldMs", ROTATION)
+        # A kicker the order never had writes no rank, not a fake rank 0.
+        note = brace_body(ROTATION, "static int NoteKick(")
+        self.assertIn("return kInterruptNoRank;", note)
 
     def test_the_engine_indexes_the_actions_its_strategies_push(self):
         # The rotation asks whether an interrupt row is in the member's active
