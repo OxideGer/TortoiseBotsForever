@@ -29,12 +29,25 @@ namespace ai
     // Give up only on something real: no target means nothing to blacklist, a
     // corpse needs looting (SelectNewTargetAction saves it from the order we
     // would clear), and the bot itself must never be blacklisted. A mob that is
-    // hitting the bot is a fight, not a wedge: dropping it left the bot taking
-    // hits without answering (live 2026-10-03: 19% of deaths within a minute of
-    // such a give-up), so only a target that is not attacking the bot is dropped.
-    inline bool ShouldGiveUpCombatStuckTarget(bool hasTarget, bool targetAlive, bool targetIsSelf, bool targetAttacksBot)
+    // hitting the bot is usually a fight, not a wedge: dropping it left the bot
+    // taking hits without answering (live 2026-10-03: 19% of deaths within a
+    // minute of such a give-up), so such a target is only dropped when the
+    // fight has made no damage progress at all (targetUnhurt, below).
+    //
+    // targetUnhurt: the target is at full health when the combat-stuck window
+    // expires. In five minutes of combat the bot's every swing, spell and
+    // pet hit would have taken some of it; a target still untouched cannot be
+    // damaged by this bot (a movement-wedged cast, no line of sight, a locked
+    // school), and a healer in particular then stands in the fight forever,
+    // because its only damage rows are the ones being refused. Giving up ends
+    // the standoff; a mob that is in fact fighting the bot is left alone only
+    // when the bot has hurt it, which is what keeps this from abandoning a
+    // real fight.
+    inline bool ShouldGiveUpCombatStuckTarget(bool hasTarget, bool targetAlive, bool targetIsSelf,
+        bool targetAttacksBot, bool targetUnhurt = false)
     {
-        return hasTarget && targetAlive && !targetIsSelf && !targetAttacksBot;
+        return hasTarget && targetAlive && !targetIsSelf &&
+            (!targetAttacksBot || targetUnhurt);
     }
 
     // Only the one wedged mob is dropped, never its whole kind: an entry

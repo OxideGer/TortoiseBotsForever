@@ -38,6 +38,20 @@ int main()
     CHECK(!ShouldGiveUpCombatStuckTarget(true, true, false, true));
     std::cout << "  [PASS] give-up needs a live non-self target\n";
 
+    // A target that has taken no damage at all in the whole combat-stuck
+    // window (still at full health) is given up even while it hits the bot:
+    // the bot cannot damage it, and a healer only has the damage rows being
+    // refused. The live healer standoff (shields only, target at 100 %,
+    // 42 minutes, no give-up) is exactly this case.
+    CHECK(ShouldGiveUpCombatStuckTarget(true, true, false, true, true));
+    CHECK(ShouldGiveUpCombatStuckTarget(true, true, false, false, true));
+    CHECK(!ShouldGiveUpCombatStuckTarget(true, true, false, true, false));
+    CHECK(!ShouldGiveUpCombatStuckTarget(true, false, false, true, true));
+    CHECK(!ShouldGiveUpCombatStuckTarget(true, true, true, true, true));
+    // The default keeps the old behaviour for callers that do not measure it.
+    CHECK(!ShouldGiveUpCombatStuckTarget(true, true, false, true));
+    std::cout << "  [PASS] an unhurt attacker is a standoff, not a fight\n";
+
     // Only creature kinds are blacklisted: the entry list is keyed by
     // creature entry and drops grind destinations.
     CHECK(!ShouldBlacklistCombatStuckEntry(true));
