@@ -4,6 +4,7 @@
 #include "host/TbHostGuildOrderSkin.h"
 #include "host/TbHostGuildOrders.h"
 #include "host/TbSqlNames.h"
+#include "host/TbHostTaxi.h"
 #include "host/TbTravelHelpers.h"
 
 #include "playerbot/GuildOrderSources.h"
@@ -281,59 +282,46 @@ std::unordered_set<uint32_t> InstanceAreaIds()
     return out;
 }
 
-// A trip at least this long is one a real player would fly; below it the
-// bot walks and reachability is the spawn radius alone (the flight planner's
-// own minimum, FlightErrandPolicy.h).
-constexpr float kFarmFlyTripYd = 1500.0f;
-
-// A zone's nearest taxi node, cached per zone/faction: the nearest node to any
-// spawn inside a zone is the zone's own flight master, so one node scan per
-// zone is enough and the per-tick plan build pays only hash lookups.
-std::unordered_map<uint64_t, uint32_t>& ZoneTaxiNodes()
+// A zone's reach rule: a near zone is walked, so only the point matters. A
+// far one needs a flight to a KNOWN node near the zone (a flight leg may not
+// land on an unknown node; the boarding master is learned on the spot) that
+// the taxi graph joins to the bot's master, and the landing has to save a
+// long walk. The node is the nearest one the bot knows, not necessarily the
+// zone's own flight master: landing a little short still beats walking.
+bool FarmZoneTravelPossible(Player* bot, uint32_t mapId, float x, float y, float z,
+    float nearestSq, uint32_t botTaxiNode)
 {
-    static std::unordered_map<uint64_t, uint32_t> nodes;
-    return nodes;
-}
-
-uint32_t ZoneTaxiNode(uint32_t zoneId, uint32_t mapId, float x, float y, float z, Team team)
-{
-    uint64_t const key = (uint64_t(mapId) << 40) | (uint64_t(zoneId) << 8) |
-        uint64_t(team == ALLIANCE ? 1 : 2);
-    auto& cache = ZoneTaxiNodes();
-    auto const found = cache.find(key);
-    if (found != cache.end())
-        return found->second;
-    uint32_t const node = sObjectMgr->GetNearestTaxiNode(x, y, z, mapId, team);
-    cache.emplace(key, node);
-    return node;
-}
-
-// Can the travel layer carry the bot to this zone now? A near zone is walked,
-// so only the point matters. A far one needs the taxi network: a known
-// destination node reachable from the bot's own flight master. A boat-only
-// island has no taxi leg from the mainland and ranks behind a zone the bot
-// can actually fly to.
-bool FarmZoneTravelPossible(Player* bot, uint32_t zoneId, uint32_t mapId, float x, float y, float z,
-    float nearestSq, uint32_t botTaxiNode, Team team)
-{
-    if (!bot || nearestSq < 0.0f)
+    if (!bot || !bot->IsInWorld() || mapId != bot->GetMapId() || nearestSq < 0.0f)
+        return false;
+    float const walkYd = std::sqrt(nearestSq);
+    if (walkYd < TortoiseBots::GuildOrders::kFarmWalkReachYd)
         return true;
-    if (std::sqrt(nearestSq) < kFarmFlyTripYd)
-        return true;
-    uint32_t const zoneNode = ZoneTaxiNode(zoneId, mapId, x, y, z, team);
+    uint32_t const zoneNode = tbhost::taxi::NearestKnownNode(bot, mapId, x, y, z);
     if (!botTaxiNode || !zoneNode)
         return false;
-    // The zone's own flight master is the one the bot stands at: it is
-    // already there, so an unknown node or the lack of a second leg says
-    // nothing against the zone.
+    // The bot already stands at this node: a second leg says nothing.
     if (zoneNode == botTaxiNode)
         return true;
-    if (!bot->m_taxi.IsTaximaskNodeKnown(zoneNode))
+    // A multi-hop taxi route is a flight too: the core's handler builds it
+    // from the boarding master to the known destination node.
+    if (tbhost::taxi::NodeRoute(bot, botTaxiNode, zoneNode).size() < 2)
         return false;
-    uint32_t pathId = 0;
-    uint32_t cost = 0;
-    sObjectMgr->GetTaxiPath(botTaxiNode, zoneNode, pathId, cost);
-    return pathId != 0;
+
+    TaxiNodesEntry const* master = sTaxiNodesStore.LookupEntry(botTaxiNode);
+    TaxiNodesEntry const* landing = sTaxiNodesStore.LookupEntry(zoneNode);
+    if (!master || !landing)
+        return false;
+
+    TortoiseBots::GuildOrders::FarmZoneTravelInputs reach;
+    reach.onBotMap = true;
+    reach.walkYd = walkYd;
+    reach.destinationKnown = true;
+    reach.routeFound = true;
+    reach.toMasterYd = WorldPosition(bot).distance(
+        WorldPosition(master->ContinentID, master->Pos.X, master->Pos.Y, master->Pos.Z));
+    reach.fromLandingYd = WorldPosition(landing->ContinentID, landing->Pos.X, landing->Pos.Y, landing->Pos.Z)
+        .distance(WorldPosition(mapId, x, y, z));
+    return TortoiseBots::GuildOrders::FarmZoneTravelReachable(reach);
 }
 
 // Every creature spawn of the two continents that attacks a player faction on
@@ -894,27 +882,34 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
                 usableSkillValue = source.reqSkill;
             }
 
+            // The farm leg walks the bot's own continent. A zone on another
+            // map can never be farmed by it, so the plan does not offer one:
+            // an order accepted for it would sit until its clock ran out.
+            // Reached after the level and skill checks so the refusal reason
+            // still names a source the bot could use elsewhere.
+            if (slice.mapId != botPos.GetMapId())
+                continue;
+
             ZoneAccum& accum = zones[slice.zoneId];
             accum.spawns += slice.spawns;
             accum.chance = std::max(accum.chance, source.chance);
             accum.sources |= source.flag;
             accum.level = std::max<uint32_t>(accum.level, sourceLevel);
-            if (slice.mapId == botPos.GetMapId())
+            // The slice is on the bot's map (another map was skipped above),
+            // so it is a candidate for the nearest spawn the leg walks to.
+            float const dx = slice.x - botPos.getX();
+            float const dy = slice.y - botPos.getY();
+            float const dz = slice.z - botPos.getZ();
+            float const distance = dx * dx + dy * dy + dz * dz;
+            if (!accum.hasNearest || distance < accum.nearest)
             {
-                float const dx = slice.x - botPos.getX();
-                float const dy = slice.y - botPos.getY();
-                float const dz = slice.z - botPos.getZ();
-                float const distance = dx * dx + dy * dy + dz * dz;
-                if (!accum.hasNearest || distance < accum.nearest)
-                {
-                    accum.nearest = distance;
-                    accum.hasNearest = true;
-                    accum.sampleMapId = slice.mapId;
-                    accum.sampleX = slice.x;
-                    accum.sampleY = slice.y;
-                    accum.sampleZ = slice.z;
-                    accum.hasSample = true;
-                }
+                accum.nearest = distance;
+                accum.hasNearest = true;
+                accum.sampleMapId = slice.mapId;
+                accum.sampleX = slice.x;
+                accum.sampleY = slice.y;
+                accum.sampleZ = slice.z;
+                accum.hasSample = true;
             }
         }
     }
@@ -986,8 +981,8 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         // zone level may read fine, the ground does not.
         else if (spotZones.count(zoneId) && !safeSpotZones.count(zoneId))
             zone.safe = false;
-        zone.reachable = FarmZoneTravelPossible(bot, zoneId, accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
-            accum.sampleX, accum.sampleY, accum.sampleZ, accum.nearest, botTaxiNode, team);
+        zone.reachable = FarmZoneTravelPossible(bot, accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
+            accum.sampleX, accum.sampleY, accum.sampleZ, accum.nearest, botTaxiNode);
         plan.zones.push_back(zone);
     }
 

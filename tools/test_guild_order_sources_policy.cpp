@@ -159,6 +159,47 @@ int main()
     CHECK(FarPartitionSkipApplies(false));
     CHECK(!FarPartitionSkipApplies(true));
 
+    // The farm leg walks its own continent: a zone elsewhere is never
+    // reachable, and a far zone is reachable only by a flight to a KNOWN
+    // node that the taxi graph joins to the bot's master and that saves a
+    // long walk.
+    {
+        CHECK(kFarmWalkReachYd == 1500.0f);
+        CHECK(kFarmFlightSavedYd == 500.0f);
+
+        FarmZoneTravelInputs sea;
+        sea.onBotMap = false;
+        sea.walkYd = 200.0f;
+        CHECK(!FarmZoneTravelReachable(sea));
+
+        FarmZoneTravelInputs near;
+        near.onBotMap = true;
+        near.walkYd = 1400.0f;
+        CHECK(FarmZoneTravelReachable(near));
+
+        FarmZoneTravelInputs farUnknown = near;
+        farUnknown.walkYd = 4000.0f;
+        CHECK(!FarmZoneTravelReachable(farUnknown));
+
+        FarmZoneTravelInputs farKnown = farUnknown;
+        farKnown.destinationKnown = true;
+        farKnown.routeFound = true;
+        farKnown.toMasterYd = 100.0f;
+        farKnown.fromLandingYd = 400.0f;
+        CHECK(FarmZoneTravelReachable(farKnown));
+
+        // The flight has to save a long walk, not just exist.
+        FarmZoneTravelInputs farShort = farKnown;
+        farShort.walkYd = 1600.0f;
+        farShort.toMasterYd = 1200.0f;
+        farShort.fromLandingYd = 300.0f;
+        CHECK(!FarmZoneTravelReachable(farShort));
+
+        FarmZoneTravelInputs farNoRoute = farKnown;
+        farNoRoute.routeFound = false;
+        CHECK(!FarmZoneTravelReachable(farNoRoute));
+    }
+
     // A failed farm target is remembered per point inside the window, never
     // forever; the stamp is uptime ms and may wrap.
     CHECK(!FarmZoneFailureFresh(0, 12345));

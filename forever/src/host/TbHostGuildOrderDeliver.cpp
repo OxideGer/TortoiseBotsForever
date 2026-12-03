@@ -1,6 +1,7 @@
 #include "host/TbHostGuildOrderDeliver.h"
 #include "host/TbHostGuildOrderAccess.h"
 #include "host/TbHostGuildOrderFarm.h"
+#include "host/TbHostTaxi.h"
 
 #include "host/travel/TbTravelCore.h"
 
@@ -186,22 +187,22 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
     out.insert(out.end(), found.begin(), found.end());
 }
 
-// Whether the bot can fly to a point: the taxi node nearest it is known and
-// a route runs there from the bot's own node. A point at the bot's node is
-// already there.
-bool FlyableTo(Player* bot, uint32_t botTaxiNode, Candidate const& point, Team team)
+// Whether the bot can fly to a point: it knows a taxi node near it and the
+// taxi graph joins that node to the bot's own master. The nearest node to a
+// mailbox is often one the bot never visited, so the nearest KNOWN node is
+// what it can actually land on. A point at the bot's node is already there.
+bool FlyableTo(Player* bot, uint32_t botTaxiNode, Candidate const& point)
 {
-    uint32_t const node = sObjectMgr->GetNearestTaxiNode(point.x, point.y, point.z, point.mapId, team);
+    if (!bot)
+        return false;
+    uint32_t const node = tbhost::taxi::NearestKnownNode(bot, point.mapId, point.x, point.y, point.z);
     if (!node)
         return false;
     if (node == botTaxiNode)
         return true;
-    if (!botTaxiNode || !bot->m_taxi.IsTaximaskNodeKnown(node))
+    if (!botTaxiNode)
         return false;
-    uint32_t pathId = 0;
-    uint32_t cost = 0;
-    sObjectMgr->GetTaxiPath(botTaxiNode, node, pathId, cost);
-    return pathId != 0;
+    return tbhost::taxi::NodeRoute(bot, botTaxiNode, node).size() >= 2;
 }
 
 void BuildCandidates(Player* bot, uint64_t guildId, std::vector<Candidate>& out)
@@ -230,7 +231,7 @@ void BuildCandidates(Player* bot, uint64_t guildId, std::vector<Candidate>& out)
     auto reachable = [&](Candidate const& point)
     {
         return point.sqDistance < kDeliveryFlyTripYd * kDeliveryFlyTripYd ||
-            FlyableTo(bot, botTaxiNode, point, team);
+            FlyableTo(bot, botTaxiNode, point);
     };
     if (std::any_of(out.begin(), out.end(), reachable))
         out.erase(std::remove_if(out.begin(), out.end(), [&](Candidate const& point) { return !reachable(point); }),

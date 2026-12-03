@@ -635,8 +635,8 @@ static void ClearFlightPlan(PlayerbotAI* ai)
 // Decide-once evaluation for the CURRENT travel target. Called exactly when
 // a new target is set (ChooseTravelTargetAction::setNewTarget), never on
 // travel ticks. Uses the startup taxi-node zone cache and validated area
-// levels only - no WorldPosition::GetArea, no vmap load, no money-value
-// reads beyond the two cached uint32s below.
+// levels only - no WorldPosition::GetArea, no vmap load; the taxi graph route
+// (one Dijkstra over its ~100 nodes) is read once here, not on ticks.
 void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target)
 {
     AiObjectContext* context = ai->GetAiObjectContext();
@@ -659,14 +659,30 @@ void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
         botLocation.getZ(), botLocation.GetMapId(), bot->GetTeam());
     TaxiNodesEntry const* fromEntry = fromNode ? sTaxiNodesStore.LookupEntry(fromNode) : nullptr;
 
-    uint32 const toNode = sObjectMgr->GetNearestTaxiNode(location.getX(), location.getY(),
+    // A flight leg may only land on a node the bot knows. The nearest node to
+    // the destination is often one it has never visited; the nearest KNOWN
+    // node is what a player would fly to and walk the rest. When none is
+    // known the plain nearest node is kept for the refusal code alone.
+    uint32 const destNearestNode = sObjectMgr->GetNearestTaxiNode(location.getX(), location.getY(),
         location.getZ(), location.GetMapId(), bot->GetTeam());
+    uint32 toNode = tbhost::taxi::NearestKnownNode(bot, location.GetMapId(), location.getX(),
+        location.getY(), location.getZ());
+    if (!toNode)
+        toNode = destNearestNode;
     TaxiNodesEntry const* toEntry = toNode ? sTaxiNodesStore.LookupEntry(toNode) : nullptr;
 
-    uint32 taxiPath = 0;
+    // The route the core's own ActivateTaxi handler boards: multi-hop through
+    // any node, as long as the destination is known. Its fare is the sum of
+    // the edges' prices.
+    std::vector<uint32_t> const route = tbhost::taxi::NodeRoute(bot, fromNode, toNode);
     uint32 fare = 0;
-    if (fromNode && toNode)
-        sObjectMgr->GetTaxiPath(fromNode, toNode, taxiPath, fare);
+    for (size_t i = 1; i < route.size(); ++i)
+    {
+        uint32 pathId = 0;
+        uint32 cost = 0;
+        sObjectMgr->GetTaxiPath(route[i - 1], route[i], pathId, cost);
+        fare += cost;
+    }
 
     // Zone ids AND area levels both come from startup caches: the node-zone
     // cache (DBC node -> zone, built from loaded terrain at startup) and the
@@ -680,15 +696,29 @@ void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
     // Bot's own tile is always resident (the bot stands on it): no vmap load.
     bool const botInCapital = botLocation.HasAreaFlag(AreaFlags::LinkedChat);
 
+    // An order trip farms where its order says, however low the zone: the
+    // source planner already vetted the ground, so the leisure outgrown rule
+    // does not veto flying there.
+    bool const orderTrip =
+        AI_VALUE2(std::string, "manual string", "future travel purpose") == "guild order";
+
     ai::FlightPlanFacts facts;
     facts.boardingMaster = fromNode && fromEntry && fromEntry->MountCreatureID[teamIdx] &&
         fromEntry->ContinentID == botLocation.GetMapId();
     facts.destinationNode = toNode && toEntry && toNode != fromNode && toEntry->MountCreatureID[teamIdx];
     facts.destinationKnown = toNode && bot->m_taxi.IsTaximaskNodeKnown(toNode);
-    facts.route = taxiPath != 0;
+    facts.route = route.size() >= 2;
     facts.destinationUsable = destZoneLevel &&
-        ai::FlightTransportDestinationUsable(bot->GetLevel(), botInCapital, destAreaLevel, destZoneIsCapital);
-    facts.legWorthwhile = toEntry && ai::FlightTransportLegWorthwhile(tripDistance, tripDistance,
+        ai::FlightTransportDestinationUsable(bot->GetLevel(), botInCapital, destAreaLevel, destZoneIsCapital,
+            orderTrip);
+    // The leg has to save a long walk over walking straight there: the walk
+    // to the master is a detour, so it comes off the saved distance.
+    float walkToMasterYd = tripDistance;
+    if (fromEntry)
+        walkToMasterYd = botLocation.distance(
+            WorldPosition(fromEntry->ContinentID, fromEntry->Pos.X, fromEntry->Pos.Y, fromEntry->Pos.Z));
+    float const walkFromTakeoffYd = std::max(0.0f, tripDistance - walkToMasterYd);
+    facts.legWorthwhile = toEntry && ai::FlightTransportLegWorthwhile(tripDistance, walkFromTakeoffYd,
         WorldPosition(toEntry->ContinentID, toEntry->Pos.X, toEntry->Pos.Y, toEntry->Pos.Z).distance(location));
     uint32 const trainerReserve = AI_VALUE2(uint32, "total money needed for", (uint32)NeedMoneyFor::spells);
     facts.affordable = ai::FlightTransportAffordable(bot->GetMoney(), fare, trainerReserve);
@@ -731,7 +761,10 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
         ClearFlightPlan(ai);
         return false;
     }
-    if (!ai::BotTaxiRouteAllowed({ fromNode, toNode }))
+    // The plan names the destination; the core builds the complete route
+    // (multi-hop through any node). Refuse a route with a repaired path.
+    std::vector<uint32_t> const route = tbhost::taxi::NodeRoute(bot, fromNode, toNode);
+    if (route.size() < 2 || !ai::BotTaxiRouteAllowed(route))
     {
         ClearFlightPlan(ai);
         return false;
@@ -761,13 +794,17 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
 
     ai->RemoveShapeshift();
     ai->Unmount();
-    bot->GetSession()->SendLearnNewTaxiNode(flightMaster);
-    if (!bot->ActivateTaxiPathTo({ fromNode, toNode }, flightMaster, 0))
+    // Learn the master's own node (the one the bot stands at) and board the
+    // core's own ActivateTaxi handler, which pays the fare and flies the
+    // complete route; never instant flight or a teleport.
+    tbhost::taxi::Learn(bot, flightMaster);
+    std::string failCode;
+    if (!tbhost::taxi::Fly(bot, flightMaster, toNode, &failCode))
     {
         ClearFlightPlan(ai);
         return false;
     }
-    ai::BotInstantFlightFinish(bot, { fromNode, toNode });
+    ai::BotInstantFlightFinish(bot, route);
 
     sPlayerbotAIConfig.logEvent(ai, "TaxiFlight", fromEntry->Name[LOCALE_enUS], toEntry->Name[LOCALE_enUS]);
     bool const counted = !ai->HasActivePlayerMaster() && !bot->InBattleground();
