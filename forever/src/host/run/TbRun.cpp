@@ -1627,7 +1627,7 @@ void TankStillNote(RunRec& rec, uint32 nowMs)
             {
                 m.alive = member->IsAlive();
                 m.ghost = member->HasPlayerFlag(PLAYER_FLAGS_GHOST);
-                m.otherMap = member->GetMapId() != tank->GetMapId();
+                m.otherMap = member->GetMapId() != tank->GetMapId() || member->GetInstanceId() != tank->GetInstanceId();
                 m.healer = PlayerbotAI::IsHeal(member);
                 float const dx = member->GetPositionX() - x, dy = member->GetPositionY() - y, dz = member->GetPositionZ() - z;
                 m.yd = std::sqrt(dx * dx + dy * dy + dz * dz);
