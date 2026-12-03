@@ -12812,6 +12812,29 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
     return true;
 }
 
+// The height the approach skip's teleport puts the lead bot on: the floor under the ordered point plus kSkipFloorAboveYd (the
+// executor's landing). Read only where SkipLandingDry holds, so the floor is known.
+inline float SkipLandingZ(const Facts& f, float x, float y, float z)
+{
+    return f.pointFloorZ(x, y, z) + kSkipFloorAboveYd;
+}
+
+// The approach skip teleports the lead bot alone, so every other member must already stand with the landing: within kGatherYd
+// of it and within kStragglerDzYd of its height (the bounds that make a member left behind for StrandedTeleportTick's summon).
+// A member beyond them, or on another map, would be left behind, and the summon that fetches it is refused on this host
+// (TbRunOrders: summon is unsupported), so the run would split and pause. Every named member counts, living or not.
+inline bool SkipPartyWithLanding(const Facts& f, float x, float y, float z)
+{
+    for (const MemberFact& m : f.members)
+    {
+        if (m.name.empty() || m.name == f.carrier) // an unread slot (unreadMemberSlots), or the lead bot, which is the one teleported
+            continue;
+        if (m.yd >= 1000.0f || ai::PlanDistance(m.x, m.y, m.z, x, y, z) > kGatherYd || std::fabs(m.z - z) > kStragglerDzYd)
+            return false;
+    }
+    return true;
+}
+
 // A move step's point the approach hops got no nearer to (ApproachHop's cap: a loop that gets nowhere) is skipped with
 // a teleport to that point (RescueDue; its arrival check and tries follow it) when the point is dry and on a floor, no
 // player is in the party (a player is not walked back for: the pause keeps him with the run), and a rescue is allowed
@@ -12819,8 +12842,10 @@ inline bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, floa
 // direct move: its launch and crossing rules (ExactLaunchBroken, the gather) belong to MoveStep after the hops.
 inline bool MoveSkipAllowed(const Run& r, const Facts& f, const PlanStep& s)
 {
+    float const ox = OrderedCoord(s.x), oy = OrderedCoord(s.y), oz = OrderedCoord(s.z);
     return !r.walkBack && s.kind == PlanStepKind::Move && RescueAllowed(r, f) && f.players.empty() &&
-        f.unreadMemberSlots == 0 && SkipLandingDry(f, OrderedCoord(s.x), OrderedCoord(s.y), OrderedCoord(s.z));
+        f.unreadMemberSlots == 0 && SkipLandingDry(f, ox, oy, oz) &&
+        SkipPartyWithLanding(f, ox, oy, SkipLandingZ(f, ox, oy, oz));
 }
 
 // The skip is taken when MoveSkipAllowed holds and the run has fewer than kMaxApproachSkips counted skips. The count goes
@@ -14656,9 +14681,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             std::to_string(r.step + 1));
         return true;
     }
-    // An approach skip whose landing is not dry at the coordinates its order carries (SkipLandingDry) is not taken: the step
-    // pauses here, before any read of the point.
-    if (r.strandApproach && !SkipLandingDry(f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z)))
+    // An approach skip whose landing is not dry at the coordinates its order carries (SkipLandingDry), or whose party is not with
+    // that landing (SkipPartyWithLanding), is not taken: the step pauses here, before any read of the point.
+    float const ordX = OrderedCoord(p.x), ordY = OrderedCoord(p.y), ordZ = OrderedCoord(p.z);
+    if (r.strandApproach &&
+        (!SkipLandingDry(f, ordX, ordY, ordZ) || !SkipPartyWithLanding(f, ordX, ordY, SkipLandingZ(f, ordX, ordY, ordZ))))
     {
         r.strandDue = false;
         r.strandApproach = false;
@@ -14666,7 +14693,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.rescueScanWanted = false;
         r.rescueHoldMs = 0;
         Pause(r, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
-            " is not taken: the point is in liquid or off its floor");
+            " is not taken: the point is in liquid or off its floor, or a member is not with the landing");
         return true;
     }
     // The point is held by live hostiles (the glue's read, alive and not evading, within their aggro reach plus

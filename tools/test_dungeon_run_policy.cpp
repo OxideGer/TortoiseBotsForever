@@ -2611,6 +2611,79 @@ static void TestApproachSkipLateFailureAfterSettleIsIgnored()
     CHECK(r.step == 1 && r.approachSkips == 1 && r.state == State::Running && !r.strandDue && !r.rescueScanWanted);
 }
 
+// The approach skip teleports the lead bot alone, so the other members must already be with its landing (kGatherYd and
+// kStragglerDzYd): a member beyond that keeps the cap's pause (no skip is armed), a member near it lets the skip go, and one
+// that falls behind after the arming stops the send.
+static void TestApproachSkipNeedsThePartyWithTheLanding()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);
+            f.leadX = 40;
+            Tick(r, f);
+            f.leadX = 0;
+        }
+    };
+    auto placed = [](const std::string& name, float x, float y, float z)
+    {
+        MemberFact m;
+        m.name = name;
+        m.x = x;
+        m.y = y;
+        m.z = z;
+        m.yd = 5.0f;
+        return m;
+    };
+    // Far: the member is 1000 yd from the landing (1000, 0, 0.5), so no skip is armed and the cap pauses as before.
+    Run farRun = Start(&plan);
+    farRun.restDue = false;
+    Facts ff = Party(0);
+    ff.seen = false;
+    ff.approachKnown = true;
+    ff.pointLiquid = [](float, float, float) { return false; };
+    ff.pointFloorZ = [](float, float, float z) { return z; };
+    ff.members = {placed("Ann", 0.0f, 0.0f, 0.0f)};
+    dragBack(farRun, ff);
+    CHECK(!farRun.strandDue && farRun.state == State::Paused);
+    CHECK(farRun.note.find("approach hops did not bring the party within") != std::string::npos);
+    // Near: 10 yd from the landing and level with it: the skip is armed, and sent.
+    Run nearRun = Start(&plan);
+    nearRun.restDue = false;
+    Facts nf = Party(0);
+    nf.seen = false;
+    nf.approachKnown = true;
+    nf.pointLiquid = [](float, float, float) { return false; };
+    nf.pointFloorZ = [](float, float, float z) { return z; };
+    nf.members = {placed("Ann", 990.0f, 0.0f, 0.5f)};
+    dragBack(nearRun, nf);
+    CHECK(nearRun.strandDue && nearRun.strandApproach);
+    RescueReadClear(nf, nearRun);
+    std::string sent;
+    StrandedTeleportTick(nearRun, nf, 0, sent);
+    CHECK(sent.find("rescue from ") == 0 && sent.compare(sent.size() - 5, 5, " skip") == 0);
+    // Armed with the member near, then it falls behind before the send: the step pauses, nothing is sent.
+    Run behindRun = Start(&plan);
+    behindRun.restDue = false;
+    Facts bf = Party(0);
+    bf.seen = false;
+    bf.approachKnown = true;
+    bf.pointLiquid = [](float, float, float) { return false; };
+    bf.pointFloorZ = [](float, float, float z) { return z; };
+    bf.members = {placed("Ann", 990.0f, 0.0f, 0.5f)};
+    dragBack(behindRun, bf);
+    CHECK(behindRun.strandDue && behindRun.strandApproach);
+    bf.members[0].x = 0.0f;
+    std::string none;
+    StrandedTeleportTick(behindRun, bf, 0, none);
+    CHECK(none.empty() && behindRun.state == State::Paused && !behindRun.strandOn);
+    CHECK(behindRun.note.find("the teleport to the point of step 1 is not taken") == 0);
+}
+
 // A skip point held by live hostiles pauses the step at the dispatch instead of teleporting the lead bot onto it (the
 // glue's rescue read: a living, not evading hostile within its aggro reach of the point). The same read clear sends it.
 static void TestApproachSkipHeldByLiveHostilesPauses()
@@ -40650,6 +40723,7 @@ int main()
     TestApproachSkipQueueFullGivesItBack();
     TestApproachSkipHostileReachIsJudgedAtTheLanding();
     TestApproachSkipLateFailureAfterSettleIsIgnored();
+    TestApproachSkipNeedsThePartyWithTheLanding();
     TestApproachSkipHeldByLiveHostilesPauses();
     TestApproachSkipNeverGoesToAnEarlierPoint();
     TestApproachCapTriesAStandNearThePackBeforeThePause();
