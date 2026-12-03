@@ -21,6 +21,7 @@
 #include "playerbot/LootObjectStack.h"
 #include "Group.h"
 #include "Map.h"
+#include "TradeData.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbAltBotHelpers.h"
 
@@ -1268,15 +1269,19 @@ namespace
 namespace
 {
     // The picks of one bag walk, already filtered by the run's rule (a disposable item it does not need, never a
-    // protected id or one the core refuses a player's own destroy).
+    // protected id, one the core refuses a player's own destroy, or one sitting in an open trade).
     std::vector<WonLootReliefCandidate> RunBagCandidates(PlayerbotAI* ai, Player* bot, std::vector<uint32> const& protectedItems)
     {
         std::vector<WonLootReliefCandidate> candidates;
         uint32 unusedPartialFit = 0;
         CollectWonLootReliefCandidates(ai, bot, 0, candidates, unusedPartialFit, 1);
+        TradeData* trade = bot->GetTradeData();
         candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
-            [&protectedItems](WonLootReliefCandidate const& candidate)
+            [&](WonLootReliefCandidate const& candidate)
             {
+                Item* item = bot->GetItemByPos(candidate.bag, candidate.slot);
+                if (!item || (trade && trade->HasItem(item->GetGUID())))
+                    return true;
                 return !IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
             }),
             candidates.end());
@@ -1286,6 +1291,9 @@ namespace
     bool RunBagItemEligible(PlayerbotAI* ai, Player* bot, Item* item, std::vector<uint32> const& protectedItems)
     {
         if (!item || !item->GetTemplate())
+            return false;
+        TradeData* trade = bot->GetTradeData();
+        if (trade && trade->HasItem(item->GetGUID()))
             return false;
         WonLootReliefCandidate const candidate = BuildReliefCandidate(ai, bot, item, true);
         return IsRunBagReliefEligible(candidate, false, protectedItems.data(), protectedItems.size());
