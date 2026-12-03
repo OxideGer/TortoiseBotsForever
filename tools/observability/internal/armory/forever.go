@@ -241,7 +241,7 @@ func (s *Service) getBotProfileForever(guid uint32) (*BotProfile, error) {
 		return nil, err
 	}
 
-	// Equipped bags (bag=0, slots 19..22).
+	// Equipped bags (bag=0, slots 30..34 with the reagent bag).
 	profile.Bags = []BagContainer{}
 	bagRows, err := s.db.Query(fmt.Sprintf(`
 		SELECT ci.slot, ci.item, ii.itemEntry, COALESCE(ii.`+"`count`"+`, 1)
@@ -249,7 +249,7 @@ func (s *Service) getBotProfileForever(guid uint32) (*BotProfile, error) {
 		JOIN item_instance ii ON ii.guid = ci.item
 		WHERE ci.guid = ? AND ci.bag = 0 AND ci.slot >= %d AND ci.slot < %d
 		ORDER BY ci.slot
-	`, BagSlotStart, BagSlotEnd), guid)
+	`, ForeverBagSlotStart, ForeverBagSlotEnd), guid)
 	if err != nil {
 		return nil, err
 	}
@@ -304,15 +304,15 @@ func (s *Service) getBotProfileForever(guid uint32) (*BotProfile, error) {
 		}
 	}
 
-	// Backpack (bag=0, slots 23..38).
-	bp, err := s.scanForeverSlotItems(guid, BackpackStart, BackpackEnd)
+	// Backpack (bag=0, slots 35..62).
+	bp, err := s.scanForeverSlotItems(guid, ForeverBackpackStart, ForeverBackpackEnd)
 	if err != nil {
 		return nil, err
 	}
 	profile.Backpack = bp
 
-	// Buyback (bag=0, slots 69..80).
-	bb, err := s.scanForeverSlotItems(guid, BuybackStart, BuybackEnd)
+	// Buyback (bag=0, slots 72..83).
+	bb, err := s.scanForeverSlotItems(guid, ForeverBuybackStart, ForeverBuybackEnd)
 	if err != nil {
 		return nil, err
 	}

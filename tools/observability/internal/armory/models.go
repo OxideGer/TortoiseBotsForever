@@ -21,6 +21,17 @@ const (
 	BuybackEnd   = 81
 )
 
+// ForeverCore's own layout (Player.h): profession gear sits in 19..29, so the
+// bags, the backpack and the buyback slots start later than on Turtle.
+const (
+	ForeverBagSlotStart  = 30 // INVENTORY_SLOT_BAG_START
+	ForeverBagSlotEnd    = 35 // past REAGENT_BAG_SLOT (34)
+	ForeverBackpackStart = 35 // INVENTORY_SLOT_ITEM_START
+	ForeverBackpackEnd   = 63 // INVENTORY_SLOT_ITEM_END
+	ForeverBuybackStart  = 72 // BUYBACK_SLOT_START
+	ForeverBuybackEnd    = 84 // BUYBACK_SLOT_END
+)
+
 type BotSummary struct {
 	GUID uint32 `json:"guid"`
 	Name string `json:"name"`
