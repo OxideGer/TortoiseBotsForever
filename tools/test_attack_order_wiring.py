@@ -66,6 +66,12 @@ class AttackOrderWiringTest(unittest.TestCase):
         # A grouped healer's melee row must never point it at a mob.
         melee = body(GENERIC, "bool MeleeAction::isUseful()", "\n}\n")
         self.assertIn("TortoiseBots::HealerMayArmMeleeSwing(ai->IsHeal(bot), bot->GetGroup() != nullptr)", melee)
+        # The solo fallback also walks itself in: no healer kit owns a melee
+        # reach row, so arming the swing outside melee reach hit nothing.
+        reach = body(GENERIC, "NextAction** MeleeAction::getPrerequisites()", "\n}\n")
+        self.assertIn("TortoiseBots::HealerMayArmMeleeSwing(ai->IsHeal(bot), bot->GetGroup() != nullptr)", reach)
+        self.assertIn('new NextAction("reach melee")', reach)
+        self.assertIn("getPrerequisites() override", (ACTIONS / "GenericActions.h").read_text())
 
     def test_the_aura_gate_never_hides_the_distance_refusal(self):
         # A needs_aura target without its aura is refused, but the gate is its own `if` after the refusal chain: an

@@ -38,6 +38,18 @@ bool MeleeAction::isUseful()
     return true;
 }
 
+NextAction** MeleeAction::getPrerequisites()
+{
+    // A solo healer's kit has no "close" strategy, so the fallback armed the
+    // swing from wherever the bot stood: with no damage spell that lands, the
+    // target stayed at full health out of melee reach for the whole fight.
+    // Only the melee fallback carries the reach; a grouped healer never runs
+    // it, and a ranged bot keeps its spell rows ahead of the idle row.
+    if (TortoiseBots::HealerMayArmMeleeSwing(ai->IsHeal(bot), bot->GetGroup() != nullptr))
+        return NextAction::merge(NextAction::array(0, new NextAction("reach melee"), NULL), AttackAction::getPrerequisites());
+    return AttackAction::getPrerequisites();
+}
+
 bool UpdateStrategyDependenciesAction::Execute(Event& event)
 {
     if (!strategiesToAdd.empty() || !strategiesToRemove.empty())

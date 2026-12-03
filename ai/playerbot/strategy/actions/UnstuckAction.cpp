@@ -185,6 +185,11 @@ bool ai::GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot, std::string const
     ObjectGuid attackGuid = AI_VALUE(ObjectGuid, "attack target");
     if (!target && !attackGuid.IsEmpty())
         target = ai->GetUnit(attackGuid);
+    // Target selection clears "current target" between picks; the auto-attack
+    // victim is the same standoff for those ticks (a solo healer's fallback
+    // walks it in and arms the swing, so the victim can outlive the order).
+    if (!target)
+        target = bot->GetVictim();
     // A target still at full health after the five-minute combat-stuck window
     // has taken no damage from this bot: the fight is a standoff (refused
     // casts, no line of sight), not a fight to finish. Such a target is given

@@ -31,11 +31,36 @@ namespace ai
     // "reach spell", the targets at 100 %, and no give-up row).
     constexpr std::uint32_t COMBAT_STUCK_NO_DAMAGE_MS = 5 * 60 * 1000;
 
+    // The trigger polls every 5 s while the bot is in combat. A longer gap
+    // means the combat state was left (or the engine was idle) in between, so
+    // the clock that measured the old fight must not carry over.
+    constexpr std::uint32_t COMBAT_STUCK_NO_DAMAGE_POLL_GAP_MS = 30 * 1000;
+
     inline bool CombatStuckNoDamageElapsed(bool targetAlive, bool targetIsSelf, bool botInCombat,
         bool targetUnhurt, std::uint32_t msUnhurt)
     {
         return targetAlive && !targetIsSelf && botInCombat && targetUnhurt &&
             msUnhurt >= COMBAT_STUCK_NO_DAMAGE_MS;
+    }
+
+    // The no-damage clock belongs to the fight, not to one creature. A healer
+    // that re-picks an equally untouched mob every few minutes, or clears its
+    // target for a tick between picks, would otherwise restart a per-guid
+    // window forever and stand in combat all session (2026-12-03: paladins ran
+    // 17 and 23 minutes through a carousel of full-health wolves, no give-up).
+    // It restarts only when the bot has hurt something (a real fight), when
+    // the target is a player (PvP is not a wedge), or when the fight ended
+    // between polls. No target while still in combat keeps it running.
+    inline bool CombatStuckNoDamageClockRestarts(bool botInCombat, bool hasTarget, bool targetIsCreature,
+        bool targetUnhurt, std::uint32_t msSincePoll)
+    {
+        if (!botInCombat || msSincePoll > COMBAT_STUCK_NO_DAMAGE_POLL_GAP_MS)
+            return true;
+        if (!hasTarget)
+            return false;
+        if (!targetIsCreature)
+            return true;
+        return !targetUnhurt;
     }
 
     inline std::uint32_t CombatStuckBlacklistExpiry(std::uint32_t nowMs)

@@ -14,6 +14,8 @@
 using ai::CombatStuckBlacklistExpiry;
 using ai::COMBAT_STUCK_BLACKLIST_MS;
 using ai::COMBAT_STUCK_NO_DAMAGE_MS;
+using ai::COMBAT_STUCK_NO_DAMAGE_POLL_GAP_MS;
+using ai::CombatStuckNoDamageClockRestarts;
 using ai::CombatStuckNoDamageElapsed;
 using ai::CombatStuckGiveUpReason;
 using ai::ShouldBlacklistCombatStuckEntry;
@@ -64,6 +66,19 @@ int main()
     CHECK(!CombatStuckNoDamageElapsed(false, false, true, true, 10u * 60u * 1000u));  // corpse: loot it
     CHECK(!CombatStuckNoDamageElapsed(true, true, true, true, 10u * 60u * 1000u));     // never the bot itself
     std::cout << "  [PASS] no damage for five minutes ends the standoff\n";
+
+    // The no-damage window follows the fight, not one creature: a carousel of
+    // untouched targets must not restart it, but real damage, a player fight,
+    // a fight that ended between polls, or a fresh bot must.
+    CHECK(COMBAT_STUCK_NO_DAMAGE_POLL_GAP_MS == 30u * 1000u);
+    CHECK(!CombatStuckNoDamageClockRestarts(true, true, true, true, 5000u));
+    CHECK(!CombatStuckNoDamageClockRestarts(true, false, false, false, 5000u));  // target cleared between picks
+    CHECK(CombatStuckNoDamageClockRestarts(true, true, true, false, 5000u));     // the bot hurt it: a real fight
+    CHECK(CombatStuckNoDamageClockRestarts(true, true, false, false, 5000u));    // player target: not a wedge
+    CHECK(CombatStuckNoDamageClockRestarts(false, true, true, true, 0u));        // fight over
+    CHECK(CombatStuckNoDamageClockRestarts(true, true, true, true, COMBAT_STUCK_NO_DAMAGE_POLL_GAP_MS + 1u));
+    CHECK(!CombatStuckNoDamageClockRestarts(true, true, true, true, COMBAT_STUCK_NO_DAMAGE_POLL_GAP_MS));
+    std::cout << "  [PASS] the clock follows the fight across target switches\n";
 
     // Only creature kinds are blacklisted: the entry list is keyed by
     // creature entry and drops grind destinations.

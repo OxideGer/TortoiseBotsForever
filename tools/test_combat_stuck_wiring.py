@@ -31,7 +31,17 @@ class CombatStuckGiveUpWiring(unittest.TestCase):
         self.assertIn("COMBAT_STUCK_NO_DAMAGE_MS", POLICY)
         # The clock is the trigger's own: Reset() clears the engine's combat start stamp mid-fight.
         self.assertIn('"combat no damage since"', TRIGGERS)
-        self.assertIn('"combat no damage target"', TRIGGERS)
+        self.assertIn('"combat no damage seen"', TRIGGERS)
+        # The window follows the fight, not one creature guid: target selection
+        # and a carousel of untouched mobs only restart it on real damage.
+        self.assertIn("CombatStuckNoDamageClockRestarts(", TRIGGERS)
+        self.assertNotIn('"combat no damage target"', TRIGGERS)
+        self.assertIn('creators["combat stuck"]', (ROOT / "ai/playerbot/strategy/triggers/TriggerContext.h").read_text())
+
+    def test_the_give_up_falls_back_to_the_auto_attack_victim(self):
+        # Target selection clears "current target" between picks; the victim
+        # is the same standoff and must be droppable then.
+        self.assertIn("target = bot->GetVictim();", UNSTUCK)
 
 
 if __name__ == "__main__":

@@ -213,31 +213,37 @@ namespace ai
             // give-up row). Triggers are polled whether or not their action wins, so the decision is safe here. The clock
             // is independent of the engine's combat-start stamp, which Reset() clears mid-fight. PvE only: a duel or a
             // player fight is not a wedge.
-            Unit* const standoff = bot->duel ? nullptr : AI_VALUE(Unit*, "current target");
-            if (standoff && standoff->IsCreature())
+            //
+            // The clock follows the fight, not the creature: a healer that re-selects an equally untouched mob (or
+            // clears its target for a tick) kept restarting a per-guid window and stood in combat for the whole session.
+            // The victim is a fallback for the ticks where target selection has just cleared "current target".
+            Unit* standoff = bot->duel ? nullptr : AI_VALUE(Unit*, "current target");
+            if (!standoff)
+                standoff = bot->GetVictim();
+            time_t const now = time(0);
+            bool const inCombat = sServerFacade.IsInCombat(bot);
+            bool const standoffCreature = standoff && standoff->IsCreature();
+            bool const standoffUnhurt = standoffCreature && !sServerFacade.UnitIsDead(standoff) &&
+                standoff->GetHealth() >= standoff->GetMaxHealth();
+            time_t const seen = AI_VALUE2(time_t, "manual time", "combat no damage seen");
+            time_t since = AI_VALUE2(time_t, "manual time", "combat no damage since");
+            uint32 const msSincePoll = seen && now > seen ? uint32(now - seen) * 1000u : 0;
+            if (!since || CombatStuckNoDamageClockRestarts(inCombat, standoff != nullptr, standoffCreature,
+                    standoffUnhurt, msSincePoll))
+                since = now;
+            SET_AI_VALUE2(time_t, "manual time", "combat no damage seen", now);
+            SET_AI_VALUE2(time_t, "manual time", "combat no damage since", since);
+            if (standoffUnhurt)
             {
-                std::string const targetKey = standoff->GetGUID().ToString();
-                time_t const now = time(0);
-                bool const tracked = !targetKey.empty() &&
-                    AI_VALUE2(std::string, "manual string", "combat no damage target") == targetKey;
-                if (!tracked || standoff->GetHealth() < standoff->GetMaxHealth())
+                uint32 const msUnhurt = now > since ? uint32(now - since) * 1000u : 0;
+                if (CombatStuckNoDamageElapsed(!sServerFacade.UnitIsDead(standoff), standoff == bot, inCombat, true, msUnhurt) &&
+                    GiveUpCombatStuckTarget(ai, bot, "|nodmg=" + std::to_string(msUnhurt / 1000u)))
                 {
-                    SET_AI_VALUE2(std::string, "manual string", "combat no damage target", targetKey);
-                    SET_AI_VALUE2(time_t, "manual time", "combat no damage since", now);
-                }
-                else
-                {
-                    time_t const since = AI_VALUE2(time_t, "manual time", "combat no damage since");
-                    uint32 const msUnhurt = since && now > since ? uint32(now - since) * 1000u : 0;
-                    if (CombatStuckNoDamageElapsed(!sServerFacade.UnitIsDead(standoff), standoff == bot,
-                            sServerFacade.IsInCombat(bot), true, msUnhurt) &&
-                        GiveUpCombatStuckTarget(ai, bot, "|nodmg=" + std::to_string(msUnhurt / 1000u)))
-                    {
-                        SET_AI_VALUE2(time_t, "manual time", "combat no damage since", 0);
-                        ai->TellDebug(ai->GetMaster(), "Stuck: no damage to the target for " +
-                            std::to_string(msUnhurt / 1000u) + " s, giving up", "debug stuck");
-                        return false;
-                    }
+                    SET_AI_VALUE2(time_t, "manual time", "combat no damage since", 0);
+                    SET_AI_VALUE2(time_t, "manual time", "combat no damage seen", 0);
+                    ai->TellDebug(ai->GetMaster(), "Stuck: no damage to the target for " +
+                        std::to_string(msUnhurt / 1000u) + " s, giving up", "debug stuck");
+                    return false;
                 }
             }
 
