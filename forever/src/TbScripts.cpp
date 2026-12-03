@@ -821,6 +821,9 @@ public:
             // A bot that went offline (or died) mid-fishing errand logs back in
             // with the pole in hand and would fight with a tool.
             tbhost::fishing::RepairPoleInHand(player);
+            // The work flag is memory-only: resume the row a relog or a world
+            // restart left behind.
+            tbhost::guild_orders::OnBotLogin(player);
 #endif
             // #20: a resist set left on by a crash or a logout that could not put every piece back goes back first.
             TortoiseBots::resistgear::RecoverLogin(player);

@@ -524,6 +524,11 @@ void TickCapitalErrands(Player* bot, uint32_t /*diffMs*/)
     if (!bot || !bot->IsInWorld() || !bot->FindMap() || bot->IsBeingTeleported())
         return;
 
+    // A guild order owns the bot's bags. A capital errand that banks or
+    // vendors while an order runs puts the stock it is gathering out of reach.
+    if (tbhost::guild_orders::HasOpenOrder(bot->GetGUID().GetCounter()))
+        return;
+
     uint64_t const nowMs = GameTime::GetGameTimeMS();
     BotErrandState& st = States()[bot->GetGUID()];
 
@@ -611,8 +616,7 @@ void TickCapitalErrands(Player* bot, uint32_t /*diffMs*/)
         return;
     }
     if (tbhost::prof::HasActiveErrand(bot) || tbhost::guild_mail::HasActiveErrand(bot) ||
-        tbhost::guild_orders::HasActiveDisenchantErrand(bot) ||
-        tbhost::guild_orders::HasOpenOrder(bot->GetGUID().GetCounter()))
+        tbhost::guild_orders::HasActiveDisenchantErrand(bot))
     {
         logRefusal("busy-errand-or-order");
         return;
