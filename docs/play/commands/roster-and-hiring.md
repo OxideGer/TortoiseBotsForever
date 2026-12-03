@@ -23,7 +23,7 @@ On ForeverCore you bring your own characters into the world as bots, a GameMaste
 | [`.bot logout`](#logging-in-and-out) | owner | Logs a bot out (alias `remove`); on a hire it dismisses and deletes the companion. |
 | [`.bot alts`](#alts-playing-on-their-own) | owner | What your alts did while they played on their own. |
 | [`.bot hire`](#hiring-a-companion) | player | Hires a temporary companion at a recruiter (anywhere only with `AiPlayerbot.HireAnywhere`). |
-| [`.bot summon`](#summon) | owner, hirer or GM | Brings a bot to your side. |
+| [`.bot summon`](#summon) | owner, hirer, party member or GM | Brings a bot to your side. |
 | [`.bot invite`](#guild-bots) | owner, guild bot controller or GM | Your own bot, or a guild bot you control, joins your party. |
 | [`.bot revive`](#revive) | owner, hirer or GM | Raises a dead bot of yours, or all your dead ones; `here` also brings it over. |
 | [`.bot goto`](#go-to) | owner, a hire's recorded master, or GM | Takes you to one of your own bots (server switch, wait and fee). |
@@ -151,7 +151,8 @@ Your own alts are never guild bots: they stay yours only.
 .bot summon <CharacterName>
 ```
 
-- You must own the bot (a character on your Battle.net account) or be the player who hired it (a GameMaster may summon any bot). It need not be in your party or raid, and it needs no master binding. The bot must be alive, out of combat, not on a taxi and not already teleporting; neither of you may be in a battleground, and in an instance the shared entry rules apply (the core lets a character into an instance only through the party that owns it).
+- You must own the bot (a character on your Battle.net account), be the player who hired it, or have it in your own party (a world bot that joined your party counts); a GameMaster may summon any bot. A bot you own or hired need not be in your party or raid, and it needs no master binding. The bot must be alive, out of combat, not on a taxi and not already teleporting; neither of you may be in a battleground.
+- Into a dungeon: a bot that is not in your party joins it first (the core lets a character into an instance only through the party that owns it), and a copy you entered alone is claimed for your party, so the bot is not sent back out. If the bot cannot join your party, the summon is refused `not-in-group` with the reason.
 - The bot lands a few yards beside you on the ground the core finds, in your line of sight, not on your exact spot; when no such spot is safe it lands where you stand. A live pet comes along: it is handed to the core's temporary pet cache and resummoned beside the bot when the teleport lands, and given back if the teleport is refused.
 - On arrival the bot follows you. A `stay`, `guard` or `hold` you give **after** the summon is the later order: the bot keeps holding where it landed.
 - A dead bot is refused `bot-dead` unless the server sets `AiPlayerbot.OwnedBotSummonAllowBotDead = 1` (raised at once with `OwnedBotSummonRevive = 1`); a fight is refused `in-combat` unless `OwnedBotSummonAllowInCombat = 1`, and `OwnedBotSummonRepair = 1` repairs the bot after it arrives. These are the same six switches that govern a summon on a party invite; all are off by default.
