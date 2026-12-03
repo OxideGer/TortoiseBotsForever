@@ -64,7 +64,7 @@ bool TrainerAction::Iterate(Player* requester, Creature* creature, TrainerSpellA
         // Green and teachable at this level: the rule the trip decision and
         // the rpg trigger use (TrainerSpellLearnableNow), so a row they did
         // not count is neither listed nor paid for here.
-        if (!tbhost::town::CanTeachTrainerSpell(bot, creature, *tSpell))
+        if (!tbhost::town::CanTeachTrainerSpell(bot, creature, *tSpell, visitEnforceProfessionPair))
             continue;
 
         // A visit must never add a 3rd primary profession. The row spell is
@@ -138,6 +138,9 @@ bool TrainerAction::Iterate(Player* requester, Creature* creature, TrainerSpellA
 bool TrainerAction::Execute(Event& event)
 {
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
+    // A player's own order (chat command, `.tb order train`) keeps the trainer's full offer; the automation a
+    // passing trainer or an rpg visit runs keeps a pool bot to its AutoProfessions pair.
+    visitEnforceProfessionPair = event.GetOwner() == nullptr;
     std::string text = event.GetParam();
     Creature* creature = nullptr;
 

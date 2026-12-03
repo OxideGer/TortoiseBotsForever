@@ -102,11 +102,11 @@ a crew in LookingForGroup and whisper it. Both take free pool bots, so they neve
 otherwise independent. `.bot lfg join` remains the way to ask for your own group to be filled.
 
 <a id="battleground-auto-queue-human-demand"></a>
-## Battlegrounds: Warsong Gulch, Arathi Basin and Alterac Valley
+## Battlegrounds: Warsong Gulch, Arathi Basin, Alterac Valley and the random queue
 
 Bot battlegrounds are a separate round, **on by default** like the pool ([`TortoiseBots.Bg.Enable`](../server/settings/queues.md#tortoisebotsbgenable)). With it on:
 
-- **Three maps, AV opt-in:** Warsong Gulch, Arathi Basin and Alterac Valley ([`TortoiseBots.Bg.Maps`](../server/settings/queues.md#tortoisebotsbgmaps)). AV is off until an operator adds `av`: it needs ten players a side. The arenas and the random queue are not filled.
+- **Four queues, AV and random opt-in:** Warsong Gulch and Arathi Basin by default, Alterac Valley when an operator adds `av` (it needs ten players a side), and the core's random battleground queue when they add `random` ([`TortoiseBots.Bg.Maps`](../server/settings/queues.md#tortoisebotsbgmaps)). The core picks a random match's map from its own list, so `random` is played only while every map of that list is listed too; one unlisted map keeps random off, and `.tb bg status` names it (`random off: av not in Bg.Maps`). The fill's target for a random queue is the largest minimum of its maps, never above the smallest full side. Arenas are not filled.
 - **Human demand first:** while a real player waits in one of those queues, pool bots of that bracket and faction queue on **both** sides until each side holds the module minimum plus one (five plus one by default; ten plus one for AV, never below the map's own minimum). At most five bots per side enter the queue per five-second check.
 - **No half match:** the core is not allowed to start an instance before both sides reach that target, so a fill does not open a 1v1 and leave the rest waiting. A side that stays short for three minutes gets one system line to the waiting players, naming the side and its count.
 - **Short pool or a small bot cap:** if the pool cannot bring a map to the players it needs per side on **both** sides, or both sides' shortfall does not fit under [`TortoiseBots.Bg.MaxBots`](../server/settings/queues.md#tortoisebotsbgmaxbots), the fill queues none of them and returns the ones it had waiting. AV needs ten a side, so a smaller pool — or a cap too small for one AV — stays free for a WSG or AB queue in the same level range instead of waiting behind an AV that cannot start. Lowering the cap while bots already wait hands back what the smaller cap cannot pay for, starting with the extra bots above each side's minimum.

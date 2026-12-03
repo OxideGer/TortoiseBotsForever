@@ -10,7 +10,9 @@
 #include "host/TbH3.h"
 #include "host/run/TbRunGatherPure.h"
 #include "host/run/TbRunRecoverPure.h"
+#include "host/run/TbRunStopPure.h"
 #include "host/run/TbRunHooks.h"
+#include "ai/playerbot/policy/dungeon/TankStillPolicy.h"
 #include "runtime/DungeonRunPolicy.h"
 #include "runtime/PlayerLedPolicy.h"
 
@@ -28,7 +30,7 @@ namespace run
 {
 constexpr size_t kEventRing = 1024;   // a 63-minute run overflowed 200 events; `events since=` names the oldest seq kept
 
-// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map, and since
+// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt, and since
 // slice 9 (package C9) open | object | loot | item | clear (a task or a wait step of the plan ended: `unit` = the object's or boss's entry, `why` = what it saw).
 // `step`, `leg` and `unit` are -1 when the event has none (the record then omits the key: an unknown number is never written as a number).
 struct RunEvent
@@ -42,9 +44,10 @@ struct RunEvent
     std::string why;            // empty when there is none
 };
 
-// R6 (review item 6): a `.tb run stop` that came in a fight waits for the fight to end, but at most this long: a stuck combat flag (a mob that cannot reach the
-// party, an evading mob) must not keep a run the owner stopped alive for good. After it the stop takes effect and the run record says so (`why=`).
-constexpr uint32 kStopPendingMaxMs = 90000;
+// #805 (owner decision, option b): a `.tb run stop` ends the RUN at once, also in a fight (state stopped, no new order). Only the party release (the `stay`
+// orders, the lead's hold, the roles and bindings, the run's pull and cc cleanup) waits for the fight to end, at most this long (R6 item 6: a stuck combat flag
+// must not keep the bots held for good); the fight itself is never interrupted. TbRunStopPure.h carries the policy and its test.
+constexpr uint32 kReleasePendingMaxMs = stoppolicy::kReleaseMaxMs;
 
 // One place the run summary reports besides counts: milliseconds since the run started, the position, and the role
 // ("" when it was not known). At most kMaxSummarySpots of each list are kept.
@@ -101,10 +104,10 @@ struct RunRec
     std::map<ObjectGuid, uint32> orderSeen;     // member (and the leader) -> the `.tb order` seq the run last saw: a newer seq is an order from outside
     uint32 lastTickMs = 0;                       // GameTime::GetGameTimeMS() of the last tick (the dt the policy is given)
     uint32 ticks = 0;
-    bool stopPending = false;                    // `.tb run stop` came in a fight: no new order, the stop takes effect when the fight is over
-    uint32 stopPendingSinceMs = 0;               // R6 (review item 6): the clock of that request; kStopPendingMaxMs later the stop takes effect whatever the fight does
+    bool releasePending = false;                 // #805: the run has ended in a fight, its party release (stay, hold, roles, bindings, cleanup) waits for the fight to end
+    uint32 releasePendingSinceMs = 0;            // the clock of that stop; kReleasePendingMaxMs later the release runs whatever the fight does
+    stoppolicy::LeadWatch leadWatch;             // #805: how long the lead bot could not be read / has been dead (TbRunStopPure.h)
     uint32 instanceId = 0;                       // R6 (review item 4): the leader's instance of the plan's map at the start; the lead in another instance ends the run
-    std::string stopWhy;
     std::string pauseCode;                       // the machine word of the next pause event's `why=` (outside-order, player-in-group, lead-off-map, command, bags-full, loot-method); empty: the run's own note
     bool pausedForPlayer = false;                // the system run's join flag (SystemRun::JoinFlagAfterScan)
     // What the last tick saw, to name the events (start .. stop) of the next one.
@@ -117,6 +120,7 @@ struct RunRec
     std::set<std::string> seenDead;
     gather::Extension gatherExt;                 // G8: the regroup gather's bounded extensions at the current step (TbRunGatherPure.h)
     recover::State recover;                     // proof-1 B: the self-recover after "regroups did not hold" pauses, per step and per run (TbRunRecoverPure.h)
+    ai::stall::TankStillWatch tankStill;        // [tank_still]: where the tank stopped and when it last said why (TankStillPolicy.h)
     // G8 (review): the bots the run's own `cc` orders marked, name -> mark. Run::ccHolds does not survive a step advance, a resume or a regroup
     // (DungeonRun::ResetStep clears it) and the bots' `rti cc` / `run cc family` do: this is what ClearRunCc resets at the run's end, moving an entry it
     // could not settle to the pending retry (DropPendingCc/RetryPendingCc).
