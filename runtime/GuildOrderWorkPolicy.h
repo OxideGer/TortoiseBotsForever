@@ -48,7 +48,8 @@ struct OrderStepDecision
 
 // Pure step-choice policy for an active guild order:
 // 1. Count have = delivered + inBags against want.
-// 2. When have >= want, deliver (guild bank in reach first, else mail).
+// 2. When have >= want, deliver (guild bank in reach first, else mail); with
+//    neither in reach the delivery leg walks to the nearest one.
 // 3. Otherwise acquire by source order, honouring the order's type: a craft
 //    order makes the item, then buys it, then farms it (its own farm is the
 //    last resort); a farm order only gathers (or fishes); a buy order only
@@ -81,8 +82,12 @@ inline OrderStepDecision DecideOrderStep(OrderStepInput const& in)
             out.reason = "deliver-mail";
             return out;
         }
-        out.action = OrderStepAction::CannotTravel;
-        out.reason = "cannot: travel";
+        // Both carriers are out of the 300-yard reach here, which is the
+        // normal case for stock gathered in the wild: the order keeps the
+        // delivery leg, and the host walks it to the nearest bank or mailbox
+        // instead of ending no-source with the stock still in the bags.
+        out.action = OrderStepAction::DeliverBags;
+        out.reason = "deliver-away";
         return out;
     }
 

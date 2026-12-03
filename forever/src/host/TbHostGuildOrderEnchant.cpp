@@ -333,8 +333,7 @@ bool ServeGivenReturns(Player* bot)
         uint32_t const before = BotBagItemCount(bot, row.itemId);
         std::vector<ObjectGuid> attachments{ stack->GetGUID() };
         std::string failReason;
-        if (!tbhost::guild::SendMail(bot, mailbox->GetGUID(), target, "Guild order materials", "", 0,
-                attachments, &failReason))
+        if (!tbhost::guild::SendMailNow(bot, target, "Guild order materials", "", attachments, &failReason))
         {
             TC_LOG_DEBUG("tortoisebots", "[W9] enchant-return-mail bot={} to={} item={} failed={}",
                 bot->GetName(), target, row.itemId, failReason);

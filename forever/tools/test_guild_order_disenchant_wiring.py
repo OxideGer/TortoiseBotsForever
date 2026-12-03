@@ -7,7 +7,7 @@ Run:
 
 The pieces pinned here: the table file matches the store's column list, the
 store is guarded and reads the full item guid, the service uses the core's
-cast/loot/mail handlers (no MailDraft), and each hook is in place.
+cast/loot handlers, the instant order-mail helper (no one-hour delay), and each hook is in place.
 """
 import os
 import re
@@ -76,7 +76,7 @@ class TestDisenchantWiring(unittest.TestCase):
             "HandleCastSpellOpcode",
             "HandleAutostoreLootItemOpcode",
             "DoLootRelease",
-            "tbhost::guild::SendMail",
+            "tbhost::guild::SendMailNow",
             "GetDisenchantLootId",
             "GetDisenchantSkillRequired",
             "DisenchantIntakeHasRoom",
@@ -85,7 +85,7 @@ class TestDisenchantWiring(unittest.TestCase):
         ):
             self.assertIn(symbol, service, f"missing {symbol} in {SERVICE}")
         self.assertIn("kSpellDisenchant = 13262", service)
-        self.assertNotIn("MailDraft", service)
+        self.assertNotIn("HandleSendMail", service)
         self.assertIn("Target.Flags = TARGET_FLAG_ITEM", service)
         self.assertIn("packet.Cast.Target.Item", service)
 

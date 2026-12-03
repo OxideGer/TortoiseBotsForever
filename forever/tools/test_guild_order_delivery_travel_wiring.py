@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Wiring test for the guild-order delivery travel leg (round-2 farm orders).
+
+Run:
+  python3 forever/tools/test_guild_order_delivery_travel_wiring.py
+  python3 forever/tools/test_guild_order_delivery_travel_wiring.py --mutate   # must FAIL
+
+Pieces pinned here:
+  * a filled order with no bank or mailbox inside the 300-yard reach keeps a
+    delivery row instead of ending no-source (GuildOrderWorkPolicy.h);
+  * the host tick starts the delivery leg, clears the farm leg, and only ends
+    the order when the leg has no point left;
+  * the leg walks to the nearest point on the bot's own continent, banker
+    points only when the bot's rank may deposit, mailbox otherwise;
+  * the leg is cleared when the row stops delivering and on logout;
+  * order hand-overs (delivery, sub-order to parent, enchant and disenchant
+    leftovers) mail through MailDraft with no delivery delay, so the stock is
+    in the receiver's mailbox at once.
+"""
+import os
+import sys
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+MUTATE = False
+ORDERS = "forever/src/host/TbHostGuildOrders.cpp"
+DELIVER = "forever/src/host/TbHostGuildOrderDeliver.cpp"
+GUILD = "forever/src/host/TbHostGuild.cpp"
+POLICY = "runtime/GuildOrderWorkPolicy.h"
+ENCHANT = "forever/src/host/TbHostGuildOrderEnchant.cpp"
+DISENCHANT = "forever/src/host/TbHostGuildOrderDisenchant.cpp"
+
+
+def read(rel):
+    with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def orders_text():
+    text = read(ORDERS)
+    if MUTATE:
+        text = text.replace("tbhost::guild_order_deliver::StepTravel(", "SkipDeliveryWalk(")
+    return text
+
+
+def policy_text():
+    text = read(POLICY)
+    if MUTATE:
+        text = text.replace('out.reason = "deliver-away";', 'out.reason = "cannot: travel";')
+    return text
+
+
+def guild_text():
+    text = read(GUILD)
+    if MUTATE:
+        text = text.replace("MAIL_CHECK_MASK_NONE, 0);", "MAIL_CHECK_MASK_NONE);")
+    return text
+
+
+class TestDeliveryTravelWiring(unittest.TestCase):
+    def test_filled_order_walks_to_a_delivery_point(self):
+        policy = policy_text()
+        branch = policy[policy.index("if (out.have >= in.want)"):policy.index("if (in.bagsFull && in.inBags > 0)")]
+        self.assertIn("out.action = OrderStepAction::DeliverBags;", branch)
+        self.assertIn('out.reason = "deliver-away";', branch)
+        self.assertNotIn("CannotTravel", branch)
+        self.assertIn('if (in.canDeliverBank)', branch)
+        self.assertIn('if (in.canDeliverMail)', branch)
+
+    def test_host_runs_the_leg_and_ends_only_without_a_point(self):
+        orders = orders_text()
+        self.assertIn('#include "host/TbHostGuildOrderDeliver.h"', orders)
+        self.assertIn("tbhost::guild_order_deliver::StepTravel(", orders)
+        self.assertIn("tbhost::guild_order_deliver::ClearTrip(bot);", orders)
+        self.assertIn("tbhost::guild_order_deliver::ForgetTrip(botGuidLow);", orders)
+        # Nothing on the continent: the row still ends cant, with the leg's reason.
+        self.assertIn("rec.state = OrderState::Cant;", orders)
+        self.assertIn("reason={}\",\n                    rec.itemId", orders)
+        # The farm trip must not stay while the delivery walk owns the bot.
+        self.assertIn("tbhost::guild_order_farm::ClearTrip(bot);", orders)
+
+    def test_leg_picks_same_continent_points_and_banker_rights(self):
+        leg = read(DELIVER)
+        self.assertIn("sTravelMgr.GetDestinations(", leg)
+        self.assertIn("ai::TravelDestinationPurpose::Mail", leg)
+        self.assertIn("ai::TravelDestinationPurpose::GenericRpg", leg)
+        self.assertIn("HasUsableBankTab(", leg)
+        self.assertIn("GUILD_BANK_RIGHT_DEPOSIT_ITEM", leg)
+        self.assertIn("point->GetMapId() != bot->GetMapId()", leg)
+        self.assertIn("IsEnemyHomeZoneFor(bot->GetTeam())", leg)
+        self.assertIn("ai::Value<ai::TravelTarget*>* value = context->GetValue<ai::TravelTarget*>(\"travel target\")", leg)
+        self.assertIn("target->SetTarget(", leg)
+        # One point per destination entry, nearest first; the walk is bounded.
+        self.assertIn("limit", leg)
+        self.assertIn("found.resize(limit)", leg)
+
+    def test_order_mail_arrives_at_once(self):
+        guild = guild_text()
+        self.assertIn("bool SendMailNow(", guild)
+        self.assertIn("MailDraft draft(subject, body);", guild)
+        self.assertIn("MailReceiver(ObjectAccessor::FindConnectedPlayer(receiverGuid)", guild)
+        self.assertIn("MAIL_CHECK_MASK_NONE, 0);", guild)
+        # The player-mail seam keeps the core handler (postage/delay are its own).
+        self.assertIn("HandleSendMail(packet)", guild)
+        for service in (ORDERS, ENCHANT, DISENCHANT):
+            text = read(service)
+            self.assertIn("tbhost::guild::SendMailNow(", text, service)
+            self.assertNotIn("tbhost::guild::SendMail(", text, service)
+
+    def test_carry_and_step_report_what_the_bot_holds(self):
+        orders = orders_text()
+        self.assertIn("uint32_t MailItemCount(Player* bot, uint32_t itemId)", orders)
+        self.assertIn("rec.reportedCarry = ReportedCarryThisPass(", orders)
+        self.assertIn("rec.supplyStep = SupplyStep::Farm;", orders)
+
+
+if __name__ == "__main__":
+    MUTATE = "--mutate" in sys.argv
+    unittest.main(argv=[sys.argv[0]], verbosity=2)

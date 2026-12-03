@@ -181,7 +181,9 @@ class IDeliveryProvider
 {
 public:
     virtual ~IDeliveryProvider() = default;
+    // A guild banker in reach and a bought tab the bot's rank may deposit into.
     virtual bool CanDeliverToBank(uint32_t botGuidLow, uint64_t guildId) const = 0;
+    // A mailbox in reach and a recipient the order may mail to.
     virtual bool CanDeliverByMail(uint32_t botGuidLow, uint32_t recipientGuidLow) const = 0;
     virtual bool Deliver(uint32_t botGuidLow, uint64_t guildId, uint32_t recipientGuidLow, uint32_t itemId, uint32_t count, std::string& outReason) = 0;
 };
