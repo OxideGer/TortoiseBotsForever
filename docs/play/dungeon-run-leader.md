@@ -306,6 +306,7 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 ### Combat reads
 
 - A stale flag gets 20 s grace, then the ceiling runs.
+- A critter or a one-hp ambient creature is never an engaged unit: a combat flag held by such units alone ends the fight at once, with no ceiling.
 - An unattackable-only fight is let go, with no ceiling.
 - A pause for the fight ceiling goes on by itself only when every engaged unit cannot be attacked; respawn-nest units are real fights on ForeverCore.
 - Charmed and fake-death units read as cannot-attack.
