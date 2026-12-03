@@ -140,7 +140,7 @@ bossAliveZ	1853	yes	filled	4	the matched spawns of the boss entry (S5 unit rows)
 bossSearchDead	1854	yes	filled	1	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchUnloaded	1856	yes	filled	1	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchOwnDead	1860	yes	filled	1	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
-bossSearchNoSpawn	1862	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
+bossSearchNoSpawn	1862	yes	filled	1	the host knows no spawn row of the boss entry on this map (a script summons him): BossSpawns false, and the run's note says the instance was not searched
 bossSearchEventOff	1868	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
 bossSearchEventId	1869	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
 bossSearchEventName	1870	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
@@ -149,7 +149,7 @@ bossSearchCorpseX	1872	yes	filled	6	the matched spawns of the boss entry (S5 uni
 bossSearchCorpseY	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseZ	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossPatrolRead	1959	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon.PathId): one full round at the path speed
-bossPatrolCycleMs	1960	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon.PathId): one full round at the path speed
+bossPatrolCycleMs	1960	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon or creature_template_addon PathId): one full round at the path speed, its node delays and a script's waypoint pause included
 bossGateStacks	1878	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
 bossGateSpell	1879	yes	forced	1	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
 bossGateMax	1880	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
