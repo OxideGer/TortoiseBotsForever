@@ -2092,30 +2092,32 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
     float corpseYd = corpseHere ? me->GetDistance(corpse) : -1.0f;
     bot.ghostYd = corpseYd;
 
-    // The hard bound is measured from the death itself: the corpse's ghost time when the game still holds the corpse (it
-    // survives a relogin and a restart), else the session that first saw the bot dead.
-    time_t const diedAt = corpse ? corpse->GetGhostTime() : bot.diedAt;
-    long deadSecs = diedAt ? long(time(nullptr) - diedAt) : 0;
+    // The corpse's ghost time is the core's own once-per-death id. It also dates the death: a death the host did not see
+    // start (the bot raised and killed again between two turns) happened then. A corpse loaded with the character at
+    // login can be hours old, though: it says when the character last died, not when this death began, so it never moves
+    // the host's death clock back (the live log read "revived ... secs=36415" for a bot that had just logged in dead).
+    time_t const corpseTime = corpse ? corpse->GetGhostTime() : 0;
+    if (corpseTime > bot.diedAt)
+        bot.diedAt = corpseTime;
+
+    // The hard bound is measured from the death, as the host saw it start or as a newer corpse dates it.
+    long deadSecs = bot.diedAt ? long(time(nullptr) - bot.diedAt) : 0;
     if (deadSecs < 0)
         deadSecs = 0;
     bool const overdue = TortoiseBots::GhostReviveDeadlinePassed(std::uint64_t(deadSecs));
 
     // A death the host did not see start is still a new death: the bot raised at five minutes can die again before the next
     // turn (or on the spot it was raised at), so the per-death latches would otherwise still belong to the previous death and
-    // the one rescue would cover every later one too. The corpse's ghost time is the core's own once-per-death id.
-    if (diedAt && diedAt != bot.rescueDeathTime)
+    // the one rescue would cover every later one too.
+    if (corpseTime && corpseTime != bot.rescueDeathTime)
     {
         if (bot.rescueDeathTime && (bot.free || OrderDrivesBot(me)))
         {
-            // The death between two turns: count it and restart the death clock, so `.tb state`, the revive line and its
-            // `secs` name this death and not the one before it.
+            // The death between two turns: count it, so `.tb state` and the revive line name this death too.
             ++bot.deaths;
             TC_LOG_INFO("tortoisebots", "[W1] death bot={} level={}", me->GetName(), me->GetLevel());
         }
-        // The death clock follows the same id: with the corpse gone (the bones spawn leaves none before a relogin) the
-        // fallback below reads bot.diedAt, and it must not look like yet another death.
-        bot.diedAt = diedAt;
-        bot.rescueDeathTime = diedAt;
+        bot.rescueDeathTime = corpseTime;
         bot.rescuedThisDeath = false;
         bot.ghostReviveSent = false;
         bot.lastRescueAt = 0;

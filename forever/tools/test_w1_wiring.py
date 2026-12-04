@@ -167,10 +167,21 @@ class CorpseRunTeleports(unittest.TestCase):
         rescue = func(MGR_CPP, "void BotMgr::GhostRescue(")
         self.assertIn("GhostRescueRepeatDue(time(nullptr), bot.lastRescueAt)", rescue)
         self.assertIn("bot.lastRescueAt = time(nullptr);", rescue)
-        self.assertLess(rescue.index("diedAt != bot.rescueDeathTime"), rescue.index("bot.ghostRescue.Observe("))
+        self.assertLess(rescue.index("corpseTime != bot.rescueDeathTime"), rescue.index("bot.ghostRescue.Observe("))
         self.assertIn("bot.ghostReviveSent = false;", rescue)
-        self.assertIn("bot.rescueDeathTime = diedAt;", rescue)
+        self.assertIn("bot.rescueDeathTime = corpseTime;", rescue)
         self.assertIn("GhostRescueRepeatDue", POLICY)
+
+    def test_the_death_clock_is_the_host_observation_not_an_old_corpse(self):
+        # A corpse loaded with the character at login can be hours old. It dates a death the host missed (a newer corpse),
+        # but it must not move the clock back: the revive line read secs=36415 for a bot that had just logged in dead.
+        rescue = func(MGR_CPP, "void BotMgr::GhostRescue(")
+        self.assertIn("time_t const corpseTime = corpse ? corpse->GetGhostTime() : 0;", rescue)
+        self.assertIn("if (corpseTime > bot.diedAt)", rescue)
+        self.assertIn("bot.diedAt = corpseTime;", rescue)
+        self.assertIn("long deadSecs = bot.diedAt ? long(time(nullptr) - bot.diedAt) : 0;", rescue)
+        self.assertNotIn("bot.diedAt = diedAt;", rescue)
+        self.assertLess(rescue.index("if (corpseTime > bot.diedAt)"), rescue.index("GhostReviveDeadlinePassed("))
 
     def test_the_policy_is_five_minutes_and_five_yards(self):
         self.assertIn("5 * 60 * 1000", POLICY)

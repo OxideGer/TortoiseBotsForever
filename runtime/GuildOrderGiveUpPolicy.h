@@ -39,11 +39,14 @@ inline constexpr uint32_t kOrderDeathPlaceWindowMs = 15 * 60 * 1000;
 
 // Whether a death at (mapId, x, y) belongs to the same place as the previous
 // one. nowMs/prevMs are WorldTimer milliseconds; the difference is unsigned,
-// so it stays correct across the timer wrap.
+// so it stays correct across the timer wrap. prevMs == 0 means no death was
+// recorded yet: map 0 is the Eastern Kingdoms, not "no place", and treating it
+// as the sentinel reset the count on every death there (the Flame Crest
+// graveyard loop read deaths_in_zone=1 after a dozen deaths and never moved).
 inline bool SameOrderDeathPlace(uint32_t prevMapId, float prevX, float prevY, uint32_t prevMs,
     uint32_t mapId, float x, float y, uint32_t nowMs)
 {
-    if (!prevMapId || prevMapId != mapId)
+    if (!prevMs || prevMapId != mapId)
         return false;
     if (nowMs - prevMs > kOrderDeathPlaceWindowMs)
         return false;
