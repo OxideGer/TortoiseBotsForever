@@ -255,6 +255,11 @@ def check_boundaries():
                # The breath watchdog's keys: the trigger header and the action/trigger contexts that register them.
                "ai/playerbot/strategy/triggers/DungeonTriggers.h", "ai/playerbot/strategy/triggers/TriggerContext.h",
                "ai/playerbot/strategy/actions/ActionContext.h",
+               # A revived member's rescue asks the boss tactics whether they own the bot's movement before it moves it:
+               # that query lives beside the owner state, so the stand header changes with it.
+               "ai/playerbot/BossTacticsStand.h",
+               # The water rescue's own rule (the 5 yd / 30 s clock and its gates): its policy changes with that feature.
+               "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h",
                "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinPullStrategy.h",
                # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the sell and
