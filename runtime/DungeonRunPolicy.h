@@ -4946,11 +4946,32 @@ inline void SyncDeathRoundArea(Run& r)
     r.deathRoundMaxStep = std::max(r.deathRoundMaxStep, r.step);
 }
 
+// A fight won on the way back to a held area (the wipe's return landed the run before it, deathRoundHold) leaves the
+// held area's rounds and owed rest alone; every other won fight closes its area as before.
+inline void ClearDeathRoundAreaWon(Run& r)
+{
+    if (r.deathRoundHold && r.deathRoundAreaOn && r.step < r.deathRoundMinStep)
+        return;
+    ClearDeathRoundArea(r);
+}
+
 inline void NoteDeathRoundAreaAnchor(Run& r)
 {
     const PlanStep* s = Current(r);
     if (!s)
         return;
+    // A death or wipe on the way back to a held area belongs to the step it happened at, never to the held area: the
+    // held area is dropped first (the round flags of this tick stay), then this step's area starts.
+    if (r.deathRoundHold && r.deathRoundAreaOn && r.step < r.deathRoundMinStep)
+    {
+        bool const deaths = r.deathRoundDeaths, wipe = r.deathRoundWipe, seen = r.deathRoundWipeSeen,
+            inCombat = r.deathRoundInCombat;
+        ClearDeathRoundArea(r);
+        r.deathRoundDeaths = deaths;
+        r.deathRoundWipe = wipe;
+        r.deathRoundWipeSeen = seen;
+        r.deathRoundInCombat = inCombat;
+    }
     if (!r.deathRoundAreaOn)
     {
         r.deathRoundAreaOn = true;
@@ -19304,7 +19325,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             return;
         bool const fought = r.pulls > 0;
         if (fought || r.deathRoundCleanFight)
-            ClearDeathRoundArea(r);
+            ClearDeathRoundAreaWon(r);
         // Read before NextStep: its ResetStep clears the step's passes and zeroes its pulls.
         std::string const passedNote = PassedResidueNote(r, f, s);
         std::string const nearestNote = NearestLeftNote(r, f, s);
@@ -19322,7 +19343,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         std::string const diedAs = f.bossOwnDead && f.bossOwnDeadEntry && f.bossOwnDeadEntry != s.entry
             ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
         bool const fought = r.pulls > 0;
-        ClearDeathRoundArea(r);
+        ClearDeathRoundAreaWon(r);
         NextStep(r, "boss down" + diedAs);
         r.fightForwardDue = fought; // FightForwardTick
     }

@@ -6680,6 +6680,18 @@ static void TestCathedralWipeLoop()
     CHECK(r.note.find("regroups by itself at this step did not hold") == std::string::npos);
 
     // Killing the pack after 2 wipes resets the area count.
+    // The wipe's return landed the run before the area (#828): it walks forward through the plan's points to the pull.
+    auto walkToPull = [&](Run& run, Facts& pf)
+    {
+        setPos(pf, 1067.1f, 1394.4f, 30.8f);
+        Tick(run, pf);
+        setPos(pf, 1074.5f, 1395.8f, 30.3f);
+        Tick(run, pf);
+        setPos(pf, 1087.1f, 1382.6f, 30.5f);
+        pf.anchorPathRead = true; // the way back to the last point (1074.5, 1395.8) is read: 13 yd, reachable
+        pf.anchorReachable = true;
+        pf.anchorPathYd = 13.0f;
+    };
     Run kill = Start(&plan, 3);
     kill.startStep = 3;
     kill.routeKnown = true; // the plan's route is known, as in the run above: the landing walks forward
@@ -6689,19 +6701,12 @@ static void TestCathedralWipeLoop()
     fullWipe(kill, kf);
     CHECK(kill.stepWipeRounds == 1);
     reviveAndRest(kill, kf);
-    setPos(kf, 1087.1f, 1382.6f, 30.5f);
+    walkToPull(kill, kf);
+    CHECK(kill.step == 3 && kill.stepWipeRounds == 1);
     fullWipe(kill, kf);
     CHECK(kill.stepWipeRounds == 2);
     reviveAndRest(kill, kf);
-    // The wipe's return landed the run before the area (#828): it walks forward through the plan's points to the pull.
-    setPos(kf, 1067.1f, 1394.4f, 30.8f);
-    Tick(kill, kf);
-    setPos(kf, 1074.5f, 1395.8f, 30.3f);
-    Tick(kill, kf);
-    setPos(kf, 1087.1f, 1382.6f, 30.5f);
-    kf.anchorPathRead = true; // the way back to the last point (1074.5, 1395.8) is read: 13 yd, reachable
-    kf.anchorReachable = true;
-    kf.anchorPathYd = 13.0f;
+    walkToPull(kill, kf);
     Tick(kill, kf); // the run is at the pull step: the pull order goes out
     CHECK(kill.phase == Phase::AwaitPull); // the pack is being pulled
     kf.anyInCombat = true;
@@ -6710,6 +6715,26 @@ static void TestCathedralWipeLoop()
     kf.units.clear();
     Tick(kill, kf);
     CHECK(kill.step == 4 && kill.stepWipeRounds == 0 && kill.stepDeathRounds == 0 && !kill.deathRoundAreaOn);
+
+    // The wipe's return (#828) holds the area's rounds while the run walks back to it; a wipe on the way belongs to the
+    // step it happened at and is not the held area's third wipe.
+    Run hd = Start(&plan, 3);
+    hd.startStep = 3;
+    hd.routeKnown = true;
+    Facts hf = Party(1087.1f);
+    setPos(hf, 1087.1f, 1382.6f, 30.5f);
+    hf.units = {Unit(9, 4295, 20)};
+    fullWipe(hd, hf);
+    reviveAndRest(hd, hf);
+    walkToPull(hd, hf);
+    fullWipe(hd, hf);
+    CHECK(hd.stepWipeRounds == 2);
+    reviveAndRest(hd, hf);
+    CHECK(hd.step < 3 && hd.deathRoundHold && hd.stepWipeRounds == 2); // landed before the area, rounds held
+    setPos(hf, 1067.1f, 1394.4f, 30.8f);
+    fullWipe(hd, hf);
+    CHECK(hd.state != State::Paused);
+    CHECK(hd.stepWipeRounds == 1 && hd.deathRoundMinStep < 3 && !hd.deathRoundHold);
 
     // Skipping to a nearby step keeps the count; moving >40 yd away or to a new leg resets it.
     Run sk = Start(&plan, 1);
