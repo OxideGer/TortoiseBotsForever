@@ -79,8 +79,10 @@ Three more rows fix the joins the 2026-12-04 run saw. Pull group 8's radius is 1
 re-anchor grew: the Mobile Alert System 7849 that spawns 10.7 yd from the row's centre (guid 20030144) counted as a
 pack member and joined its fight. That spawn's loop runs 177 yd from the spawn to its far point and back, and its lane
 passes 24.2 yd from pull group 8's stand and 16.1 yd from pull group 9's, so a `move` + stand-pull `pull` pair right
-before pull group 8's stand pulls it alone first, at its own waypoint 5 (-828.690 489.572 -303.937, 98.3 yd from the
-nearest wall pack). The pull's 70 yd radius keeps the whole loop inside the step's patroller listing (radius + 30 =
+after the rest and before pull group 7's stand pulls it alone first, at its own waypoint 5 (-828.690 489.572 -303.937,
+98.3 yd from the nearest wall pack, 99.0 and 97.6 yd from the units of pull groups 7 and 8). It goes before group 7's
+stand, not group 8's: pulled later it joined pull group 7's fight (try 1) or pull group 8's (try 2) in the 2026-12-04
+live runs. The pull's 70 yd radius keeps the whole loop inside the step's patroller listing (radius + 30 =
 100 yd, the farthest point 98.6 yd), so the stand-pull gate always sees the patrol and waits for it; a patrol that misses one loop is
 fetched by the straggler pull. The other wall patrol (guid 20030143, its path 800301430) stays 109 yd from that stand,
 outside the gate's clearance. A `wait_clear` row right after pull group 10, at that pack's own centre with 12 yd, holds

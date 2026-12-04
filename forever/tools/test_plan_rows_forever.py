@@ -267,10 +267,15 @@ def check(path, map_id):
             errs.append('gnomeregan: the wall is %d pull rows, not 7 (pull groups 7-13)' % len(wall))
         else:
             at = leg3.index(wall[0])
-            if at < 2 or leg3[at - 1]['kind'] != 'move' or leg3[at - 2]['kind'] != 'rest':
-                errs.append('gnomeregan: the wall does not open with the rest-to-full row, then the stand row of its first pull')
-            elif not (int(leg3[at - 2]['flags']) & 524288):
+            if at < 4 or leg3[at - 1]['kind'] != 'move' or leg3[at - 4]['kind'] != 'rest':
+                errs.append('gnomeregan: the wall does not open with the rest-to-full row, the 7849 move and pull, '
+                            'then the stand row of its first pull')
+            elif not (int(leg3[at - 4]['flags']) & 524288):
                 errs.append('gnomeregan: the rest row before the wall is not a rest to 95 % (flag 524288)')
+            elif not (leg3[at - 3]['kind'] == 'move' and leg3[at - 2]['kind'] == 'pull'
+                      and str(leg3[at - 2]['entries']) == '7849' and int(leg3[at - 2]['flags']) & 8192):
+                errs.append('gnomeregan: the Mobile Alert System 7849 is not pulled right after the rest and before '
+                            'pull group 7\'s stand')
             pos = lambda t: (float(t['x']), float(t['y']), float(t['z']))
             pack = {i: [pos(u) for u in units if (u['leg'], u['seq']) == (p['leg'], p['seq']) and u['role'] == 'pack']
                     for i, p in enumerate(wall)}
@@ -319,8 +324,12 @@ def check(path, map_id):
                     errs.append('gnomeregan: the 7849 pull has no stand row right before it')
                 elif not (int(patrol_pull['flags']) & 8192):
                     errs.append('gnomeregan: the 7849 pull is not a stand pull (flag 8192)')
-                if k > leg3.index(wall[1]):
-                    errs.append('gnomeregan: the 7849 pull is not before pull group 8')
+                if k != leg3.index(wall[0]) - 2:
+                    errs.append('gnomeregan: the 7849 pull is not right before pull group 7\'s stand')
+                if k < 1 or leg3[k - 1]['kind'] != 'move':
+                    errs.append('gnomeregan: the 7849 pull has no move row right before it')
+                elif leg3[k - 2]['kind'] != 'rest':
+                    errs.append('gnomeregan: the 7849 move does not come right after the rest-to-full row')
                 if stand is not None and stand['kind'] == 'move':
                     wall_units = [q for t in wall for q in pack[wall.index(t)]]
                     if min(math.dist(pos(stand), q) for q in wall_units) < 30.0:

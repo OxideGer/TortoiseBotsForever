@@ -477,11 +477,12 @@ def fix_gnomeregan(steps, units, log):
       * pull group 8's radius is 10 yd instead of the 14.3 yd the re-anchor grew to cover its two units: the Mobile
         Alert System 7849 spawned 10.7 yd from the row's centre (TDB guid 20030144, -772.734 555.942 -291.118), so the
         patrol counted as a pack member and joined pull group 8 in the live run. That spawn's loop passes the stands
-        of pull groups 8 and 9 (24.2 and 16.1 yd from it), so the patrol is pulled alone first: a `move` row at its
-        own waypoint 5 (-828.690 489.572 -303.937, 98.3 yd from the nearest wall pack) and a stand-pull `pull` row
-        for 7849 right before pull group 8's stand. The row's 70 yd radius keeps the whole 177 yd loop inside the
-        step's patroller listing (radius + 30 = 100 yd, the farthest point 98.6 yd), so the stand-pull gate always
-        lists the patrol and waits for it; the straggler pull fetches it after one loop.
+        of pull groups 8 and 9 (24.2 and 16.1 yd from it), and it walks into pull group 7's fight, so the patrol is
+        pulled alone first: a `move` row at its own waypoint 5 (-828.690 489.572 -303.937, 98.3 yd from the nearest
+        wall pack) and a stand-pull `pull` row for 7849 right after the rest and before pull group 7's stand. The
+        row's 70 yd radius keeps the whole 177 yd loop inside the step's patroller listing (radius + 30 = 100 yd,
+        the farthest point 98.6 yd), so the stand-pull gate always lists the patrol and waits for it; the straggler
+        pull fetches it after one loop.
       * a `wait_clear` row right after pull group 10, at that pack's own centre with a 12 yd radius: pull group 11's
         stand stands 10.9 yd from the 6232's spawn (TDB guid 20030255, -762.838 625.098 -299.977) and the 6232 joined
         pull group 11 as a second pack in the live run. The wait holds the party on the cleared ground until the 6232
@@ -543,19 +544,41 @@ def fix_gnomeregan(steps, units, log):
     # The 7849 that spawns 10.7 yd from pull group 8 walks a 177 yd loop (spawn -772.734 555.942 -> the far point
     # -861.123 397.329 and back) whose lane passes 24.2 and 16.1 yd from the stands of pull groups 8 and 9, so the
     # party would meet it at the wall. It is pulled alone first, at its own waypoint 5 (the loop's middle, 98.3 yd
-    # from the nearest wall pack), before pull group 8's stand. The 70 yd radius keeps the whole loop inside the
-    # step's patroller listing (radius + 30 = 100 yd, the farthest point 98.6 yd), so the stand-pull gate always
-    # lists the patrol and waits for it.
+    # from the nearest wall pack), right after the rest and before pull group 7's stand: pulled later it joined pull
+    # group 7's fight (try 1) or pull group 8's (try 2) in the 2026-12-04 live runs. The 70 yd radius keeps the whole
+    # loop inside the step's patroller listing (radius + 30 = 100 yd, the farthest point 98.6 yd), so the stand-pull
+    # gate always lists the patrol and waits for it.
     patrol_pull_comment = 'Mobile Alert System 7849 (pulled alone before the wall: 10.7 yd from pull group 8)'
     patrol_radius = 70.0  # its whole loop stays inside the step's patroller listing (radius + 30 yd)
-    if not any(s['leg'] == 3 and s['kind'] == 'pull' and str(s['entries']) == '7849' for s in steps):
-        g8_pull = next(s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
-                       and str(s['comment']).startswith('pull group 8'))
-        stand8 = next(t for t in steps if t['leg'] == 3 and t['kind'] == 'move' and t['seq'] == g8_pull['seq'] - 1)
-        leg3_pulls = [s for s in steps if s['leg'] == 3 and s['kind'] == 'pull']
-        nearest = min(math.dist(patrol_stand, (p['x'], p['y'], p['z'])) for p in leg3_pulls)
-        assert nearest >= 30.0, nearest
-        anchor = stand8['seq']
+    pull7 = next(s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
+                 and str(s['comment']).startswith('pull group 7'))
+    stand7 = next(t for t in steps if t['leg'] == 3 and t['kind'] == 'move' and t['seq'] == pull7['seq'] - 1)
+    # Its own waypoint must stand clear of the two packs the party pulls first: the live run met it in group 7's fight.
+    for group in ('pull group 7', 'pull group 8'):
+        other = next(s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
+                     and str(s['comment']).startswith(group))
+        own = [u for u in units if (u['leg'], u['seq']) == (3, other['seq'])]
+        assert own, group
+        near = min(math.dist(patrol_stand, (u['x'], u['y'], u['z'])) for u in own)
+        assert near >= 25.0, (group, near)
+    leg3_order = [t for t in sorted(steps, key=lambda t: (t['leg'], t['seq'])) if t['leg'] == 3]
+    at7 = leg3_order.index(stand7)
+    in_place = (at7 >= 2 and leg3_order[at7 - 1]['kind'] == 'pull' and str(leg3_order[at7 - 1]['entries']) == '7849'
+                and leg3_order[at7 - 2]['kind'] == 'move'
+                and str(leg3_order[at7 - 2]['comment']).startswith('Mobile Alert System 7849'))
+    if not in_place:
+        # An export (or an older fix) holds the pair after pull group 7: take it out and put it before group 7's stand,
+        # which is right after the rest. Its unit rows go with it; the leg is renumbered dense again.
+        old = [t for t in steps if t['leg'] == 3 and (str(t['entries']) == '7849' or
+               (t['kind'] == 'move' and str(t['comment']).startswith('Mobile Alert System 7849')))]
+        old_seqs = {(t['leg'], t['seq']) for t in old}
+        for t in old:
+            steps.remove(t)
+        units[:] = [u for u in units if (u['leg'], u['seq']) not in old_seqs]
+        if old:
+            renumber_leg(steps, units, 3)
+        rest = next((t for t in steps if t['leg'] == 3 and t['kind'] == 'rest' and t['comment'] == rest_comment), None)
+        anchor = rest['seq'] + 1 if rest is not None else first_seq
         insert_step(steps, units, 3, anchor,
                     dict(kind='move', x=patrol_stand[0], y=patrol_stand[1], z=patrol_stand[2],
                          comment='Mobile Alert System 7849 approach (its own waypoint 5, 98.3 yd from the wall)'))
@@ -564,10 +587,13 @@ def fix_gnomeregan(steps, units, log):
                          flags=8192, entries='7849', comment=patrol_pull_comment))
         units.append(dict(plan=steps[0]['plan'], leg=3, seq=anchor + 1, idx=0, entry=7849,
                           x=patrol_7849[0], y=patrol_7849[1], z=patrol_7849[2], role='patrol', comment=''))
+        nearest = min(math.dist(patrol_stand, (p['x'], p['y'], p['z']))
+                      for p in steps if p['leg'] == 3 and p['kind'] == 'pull' and str(p['entries']) != '7849')
         log.append("  fix: leg 3: the Mobile Alert System 7849 (guid 20030144, 10.7 yd from pull group 8) is pulled "
-                   f"alone before pull group 8 from its own waypoint 5 ({patrol_stand[0]:.1f} {patrol_stand[1]:.1f} "
-                   f"{patrol_stand[2]:.1f}), {nearest:.1f} yd from the nearest wall pull; radius "
-                   f"{patrol_radius:.0f} yd keeps its whole 177 yd loop in the step's patroller listing")
+                   f"alone after the rest and before pull group 7's stand, from its own waypoint 5 "
+                   f"({patrol_stand[0]:.1f} {patrol_stand[1]:.1f} {patrol_stand[2]:.1f}), {nearest:.1f} yd from the "
+                   f"nearest wall pull; radius {patrol_radius:.0f} yd keeps its whole 177 yd loop in the step's "
+                   "patroller listing")
     else:
         for s in steps:
             if s['leg'] == 3 and s['kind'] == 'pull' and str(s['entries']) == '7849':
@@ -1018,11 +1044,12 @@ def main():
         print('\n'.join(log), file=sys.stderr)
         return
 
-    header = [l for l in text.split('\n') if l.startswith('--') and not re.match(r'-- \w+: map ', l)]
+    tbf_header = ['-- TBF #159: re-anchored to this world by forever/tools/plan_rows_forever.py from the export below: every unit row',
+                  '-- stands on a spawn of the pinned world DB (forever/data/plans/spawns-map<N>.tsv); see the script for the rules.']
+    header = [l for l in text.split('\n') if l.startswith('--') and not re.match(r'-- \w+: map ', l) and l not in tbf_header]
     header = header[:header.index('-- Tables: ai_dungeon_plan, ai_dungeon_leg, ai_dungeon_step, ai_dungeon_step_unit, ai_dungeon_boss.') + 1] \
         if '-- Tables: ai_dungeon_plan, ai_dungeon_leg, ai_dungeon_step, ai_dungeon_step_unit, ai_dungeon_boss.' in header else header
-    header = ['-- TBF #159: re-anchored to this world by forever/tools/plan_rows_forever.py from the export below: every unit row',
-              '-- stands on a spawn of the pinned world DB (forever/data/plans/spawns-map<N>.tsv); see the script for the rules.'] + header + ['']
+    header = tbf_header + header + ['']
     units, absent, used = reanchor(plan, steps, units, spawns, paths, log)
     for e, why in NEVER_KILLABLE.items():
         if any(u['entry'] == e for u in units):
