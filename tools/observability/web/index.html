@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/css/v2-overview.css?v=3">
   <link rel="stylesheet" href="/static/css/v2-profile.css?v=4">
   <link rel="stylesheet" href="/static/css/v2-map.css?v=2">
+  <link rel="stylesheet" href="/static/css/worldmap.css?v=1">
   <link rel="stylesheet" href="/static/css/v2-3d.css?v=1">
   <script src="/static/js/uiv2.js?v=3"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%232ea043%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><polygon points=%2212 2 2 7 12 12 22 7 12 2%22/><polyline points=%222 17 12 22 22 17%22/><polyline points=%222 12 12 17 22 12%22/></svg>">
@@ -46,6 +47,10 @@
       <a class="menu-item" data-tab="map" href="#/map" title="Where the bots are right now">
         <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
         <span>Map</span>
+      </a>
+      <a class="menu-item" data-tab="worldmap" href="#/world-map" title="Both continents on one canvas: pan and zoom the client's art, with every bot on them">
+        <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3 3 3 15 0 18-3-3-3-15 0-18z"/></svg>
+        <span>World map</span>
       </a>
 
       <a class="menu-item" data-tab="dungeons" href="#/dungeons" title="Live view of every dungeon copy that has bots in it">
@@ -454,6 +459,40 @@
             </div>
           </div>
           <div id="map-tooltip" class="map-tooltip" style="display: none;"></div>
+        </div>
+      </section>
+
+      <!-- TAB: WORLD MAP — both continents on one canvas, in the drawing plane's yards -->
+      <section id="tab-worldmap" class="tab-view" style="display: none;">
+        <div class="v2-hero" hidden>
+          <div class="v2-kicker">WoW Forever &middot; The World at Every Zoom</div>
+          <h2 class="v2-display">Azeroth, whole.</h2>
+          <p class="v2-lede">Both continents on one canvas, in the client's own drawing plane. Drag to pan, wheel or the buttons to zoom, hover a zone for its name. Every bot and player on maps 0 and 1 stands where it stands; instances, battlegrounds and other maps are not on this map.</p>
+        </div>
+        <div class="card wm-bar">
+          <div class="toolbar">
+            <div class="seg" role="group" aria-label="map style">
+              <button class="seg-btn active" id="wm-style-terrain" type="button" title="Terrain: the client's own terrain tiles">Terrain</button>
+              <button class="seg-btn" id="wm-style-atlas" type="button" title="Atlas: the hand-drawn world map">Atlas</button>
+            </div>
+            <span class="badge badge-info" id="wm-count"></span>
+            <span class="wm-zoom">
+              <button class="btn" id="wm-zoom-out" type="button" title="Zoom out">&minus;</button>
+              <span class="badge badge-info" id="wm-zoom-label">1&times;</span>
+              <button class="btn" id="wm-zoom-in" type="button" title="Zoom in">+</button>
+              <button class="btn" id="wm-zoom-reset" type="button" title="Show the whole world">Whole world</button>
+            </span>
+          </div>
+          <p class="wm-note" id="wm-note"></p>
+        </div>
+        <div class="card wm-off" id="wm-off" hidden>
+          <p><strong>No map art folder yet.</strong> Start the daemon with <code>--map-art-dir DIR</code> (or <code>TBDASH_MAP_ART_DIR=DIR</code>), pointing at a folder built from your own game client with forever-agent's exporter. With its world frame and pictures the whole map draws here; with only the zone files, the zones and the bots still draw on a plain grid.</p>
+          <pre>python tools/mapart/export_mapart.py --map-dir &lt;extract&gt; --out &lt;folder&gt;</pre>
+          <p>The folder is never committed: it is built from your own client, and the daemon only reads it.</p>
+        </div>
+        <div class="map-viewport wm-stage" id="wm-stage">
+          <svg id="wm-svg" class="wm-svg" role="img" aria-label="World map of both continents with the live bots"></svg>
+          <div id="wm-tooltip" class="map-tooltip wm-tooltip" hidden></div>
         </div>
       </section>
 
@@ -953,6 +992,8 @@
 <script src="/static/js/trash.js?v=1"></script>
 <script src="/static/js/underperf.js?v=2"></script>
 <script src="/static/js/model3d.js?v=7"></script>
-<script src="/static/js/app.js?v=69"></script>
+<script src="/static/js/mapdraw.js?v=1"></script>
+<script src="/static/js/worldmap.js?v=1"></script>
+<script src="/static/js/app.js?v=70"></script>
 </body>
 </html>

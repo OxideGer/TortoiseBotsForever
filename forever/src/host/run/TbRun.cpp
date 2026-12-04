@@ -1463,7 +1463,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
             break;
         case SystemRun::JoinStep::Resume:
             rec.pausedForPlayer = false;
-            DungeonRun::Resume(run);
+            DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic);
             BaselineOrders(rec);
             break;
         case SystemRun::JoinStep::None:
@@ -1636,7 +1636,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     {
         gather::Decision const verdict = gather::Decide(rec.gatherExt, run.step, run.note, facts.maxMemberYd, facts.leadAlive);
         int32 const at = run.step < plan->steps.size() ? int32(run.step) : -1;
-        if (verdict.extend && DungeonRun::Resume(run))
+        if (verdict.extend && DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic))
             Note(rec, nowMs, "gather-wait", at, verdict.why);
         else if (!verdict.why.empty())
             Note(rec, nowMs, "gather-stop", at, verdict.why);
@@ -1669,7 +1669,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
                 Issue(rec, "revive party", nowMs);
                 BaselineOrders(rec);
             }
-            DungeonRun::Resume(run);
+            DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic); // the retry keeps the step's death rounds
             Note(rec, nowMs, "self-recover", at, verdict.why);
         }
         else if (!verdict.why.empty())
@@ -1699,6 +1699,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     (void)DungeonRun::SpeedRateNow(run, facts, dt);     // test speed is off (1.0): this touches nothing, the policy keeps its own clock
     // What the policy leaves for the glue to do, and this host does not: dropped with the reason (a flag left set would only repeat).
     (void)DungeonRun::TakeLinkedEvents(run);
+    // An approach skip the run refused (its guard, the spent count): into the event ring, so a live run shows why a
+    // skip did not go even when the step defers instead of pausing.
+    for (std::string const& refused : DungeonRun::TakeSkipRefusals(run))
+        Note(rec, nowMs, "skip-refused", run.step < plan->steps.size() ? int32(run.step) : -1, refused);
     if (std::string const say = DungeonRun::TakeSay(run); !say.empty())
         sLog.outString("TortoiseBots run: %s says: %s", rec.leaderName.c_str(), say.c_str());
     if (!run.deferLog.empty())
