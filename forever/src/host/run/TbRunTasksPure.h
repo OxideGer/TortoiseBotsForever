@@ -289,8 +289,6 @@ struct TaskRec
     uint32_t totalMs = 0;
     bool scriptUse = false;         // a goober: its script handles the use (GameObject::Use, GOOBER case: `OnGossipHello` / the linked event), so the object's own state may never change
     uint32_t actMs = 0;             // since the use was delivered
-    uint32_t castMs = 0;            // Use: the item's own cast time (0: an instant use); a bar gone before it ran out was interrupted
-    bool castSeen = false;          // Use: the item's cast was under way at a look (or stood at the start)
     std::string lastCode, lastMessage;
 };
 
@@ -434,16 +432,11 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
     if (r.actStarted)
         r.actMs += diffMs;
 
-    // The item's cast is the act: it is over when the bar is gone, and interrupted when the core says so or when
-    // the bar went before the cast's own time ran out (one look of slack, as the opening cast reads it:
-    // RC::ActCastBroken). An instant use (castMs 0) or one that never showed a bar is done on the next look.
-    if (r.kind == Kind::Use && r.state.stage == RC::TaskStage::Act)
-    {
-        if (o.casting)
-            r.castSeen = true;
-        else if (r.actStarted && (o.castInterrupted || (r.castSeen && r.castMs && r.actMs + RC::kTaskTickMs < r.castMs)))
-            return Failed(RC::kCodeFailed, ItemCastInterruptedText());
-    }
+    // The item's cast is the act: it is over when the bar is gone, and interrupted when the core reported the cast
+    // broken (its failure is kept beside the engine's queue; a completed or instant cast sends none). The act's own
+    // clock is not used: a cast the caster's modifiers shorten would look broken next to the spell's base time.
+    if (r.kind == Kind::Use && r.state.stage == RC::TaskStage::Act && r.actStarted && !o.casting && o.castInterrupted)
+        return Failed(RC::kCodeFailed, ItemCastInterruptedText());
 
     RC::TaskFacts facts;
     facts.botAvailable = o.botAvailable;

@@ -400,11 +400,6 @@ ActResult BeginItemUseAct(Task& task, Player* bot, PlayerbotAI* ai)
     if (!used.cast)
         return ActFailed(RC::kCodeFailed, ItemCastNotStartedText());
     task.spellId = spellId;
-    task.rec.castMs = used.castDuration;
-    Spell* generic = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
-    Spell* channeled = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
-    task.rec.castSeen = (generic && generic->GetSpellInfo() && generic->GetSpellInfo()->Id == spellId) ||
-        (channeled && channeled->GetSpellInfo() && channeled->GetSpellInfo()->Id == spellId);
     return Started();
 }
 
@@ -654,15 +649,20 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
         else
             o.casting = generic != nullptr || channeled != nullptr;
         // A cast the core broke (an interrupt, a failed check at its end): its failure is kept beside the engine's
-        // queue, so the act is a resendable failure and never read as a use that completed.
+        // queue, so the act is a resendable failure and never read as a use that completed. A failure that arrives
+        // while this bot's bar is still up belongs to another request of the spell (a duplicate use is refused while
+        // the first one prepares) and is dropped, never taken for this cast's end.
         if (task.rec.kind == Kind::Use && task.rec.actStarted && task.spellId)
         {
+            bool failed = false;
             if (auto* session = dynamic_cast<TortoiseBots::BotSession*>(bot->GetSession()))
             {
                 TortoiseBots::CastResult failure;
-                if (session->TakeSpellFailure(task.spellId, task.failureSerial, failure))
-                    task.castBroken = true;
+                while (session->TakeSpellFailure(task.spellId, task.failureSerial, failure))
+                    failed = true;
             }
+            if (failed && !o.casting)
+                task.castBroken = true;
             o.castInterrupted = task.castBroken;
         }
         if (task.walkSeq)
