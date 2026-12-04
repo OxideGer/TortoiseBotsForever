@@ -39739,6 +39739,52 @@ static void TestPartialPathReplaysTheAssumedCrossedHole()
     CHECK(r.walkBackIdx == 1);
 }
 
+// A boss step whose only open unit is the boss and cannot be attacked (his spawn's flags or an event hold him): the
+// standing note and the idle-cap pause name the state and the way out (.bot run skip). The step is never skipped by
+// itself, so an event-gated boss still waits for his gate. An attackable boss is unchanged.
+static void TestBossUnattackableNoteAndPause()
+{
+    DungeonPlan plan;
+    PlanStep boss = Step(PlanStepKind::Boss, 10);
+    boss.entry = 4542;
+    ai::NormalizePlanStep(boss);
+    plan.steps = {boss, Step(PlanStepKind::Move, 30)};
+
+    Facts f = Party(0);
+    UnitFact held = Unit(1, 4542, 25);
+    held.attackable = false;
+    f.units = {held};
+    Run r = Start(&plan);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 0 && r.state == State::Running);
+    CHECK(r.note.find("boss 4542 cannot be attacked") == 0);
+    CHECK(r.note.find(".bot run skip goes on without him") != std::string::npos);
+    // The idle ceiling pauses with the same reason, and the step is still the boss step (no auto-skip).
+    for (std::uint32_t i = 0; i < StepIdleCapMs(boss) / kTickMs + 2 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("step 1 (boss) took more than 300 s out of combat") == 0);
+    CHECK(r.note.find("boss 4542 cannot be attacked") != std::string::npos);
+    CHECK(r.note.find(".bot run skip goes on without him") != std::string::npos);
+
+    // An attackable boss is pulled as before, with no such note.
+    Facts g = Party(0);
+    g.units = {Unit(2, 4542, 25)};
+    Run a = Start(&plan);
+    CHECK(Tick(a, g) == "pullback 2");
+    CHECK(a.note.find("cannot be attacked") == std::string::npos);
+
+    // Another open unit means no such note: the step waits for the pack as before.
+    Facts h = Party(0);
+    UnitFact add = Unit(3, 4540, 18);
+    add.attackable = false;
+    h.units = {held, add};
+    Run s = Start(&plan);
+    for (int i = 0; i < 20 && s.state == State::Running; ++i)
+        Tick(s, h);
+    CHECK(s.state == State::Running && s.note.find("cannot be attacked") == std::string::npos);
+}
+
 int main()
 {
     TestZgC3HopDipsIntoThePool();
@@ -40825,6 +40871,7 @@ int main()
     TestPlayerPauseResumeKeepsNearestRoutePoint();
     TestInPlaceResumeSpendsThePauseRecovery();
     TestPartialPathReplaysTheAssumedCrossedHole();
+    TestBossUnattackableNoteAndPause();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }

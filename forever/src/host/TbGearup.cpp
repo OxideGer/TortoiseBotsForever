@@ -5,19 +5,26 @@
 // Nothing is written to the database from here: the pieces are granted through the same Player::StoreNewItemInBestSlots path `.tb additem`
 // uses (host/TbTestKitItems.h), then the core's own Player::CanEquipItem/Player::SwapItem move the instance onto the body and the displaced
 // piece into the bags (the calls a client's equip click makes). A refused slot leaves the character exactly as it was: the granted instance
-// is destroyed again. Engine-facing like the other test-kit commands, so the option-OFF build answers through TbH3Off.cpp.
+// is destroyed again. With `replace` the displaced piece is destroyed too, on a test or run bot on a pool or test account only (DestroyReplaced;
+// a real player's bot keeps it). Engine-facing like the other test-kit commands, so the option-OFF build answers through TbH3Off.cpp.
 #include "host/TbH3.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbLootHelpers.h"
 #include "host/TbTestKitItems.h"
 #include "host/cmd/TbGearupPure.h"
+#include "host/cmd/TbReplacePure.h"
 #include "host/gear/TbGearGen.h"
+#include "TbBotMgr.h"
+#include "runtime/ClaimLifecycle.h"
+#include "runtime/HireLifecycle.h"
 
 #include "Chat.h"
 #include "Item.h"
 #include "ItemTemplate.h"
+#include "Log.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "QuestDef.h"
 
 #include <algorithm>
 #include <cctype>
@@ -26,6 +33,13 @@
 #include <vector>
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+// The account rule (`.tb create`, PoolRegistryPolicy.h) and the config it reads: only the slice-1 code below uses them, and the option-OFF
+// build has no playerbot include path, so they are included here and not above.
+#include "AccountMgr.h"
+#include "Config.h"
+#include "WorldSession.h"
+#include "playerbot/policy/world/PoolRegistryPolicy.h"
+
 namespace TortoiseBots
 {
 namespace h3
@@ -109,6 +123,7 @@ struct EquipAnswer
     bool equipped = false;
     uint8 slot = 0;
     uint32 replaced = 0;
+    ObjectGuid displaced;   // the piece the swap put in the bags (empty when the slot was free or the bags took none)
     std::string why;
 };
 
@@ -253,6 +268,79 @@ bool EquipGranted(Player* target, uint32 itemId, uint8 wantedSlot, EquipAnswer& 
             answer.replaced = moved->GetEntry();
         tbhost::loot::NoteBagItem(target, displacedGuid);   // the host's move, not a pickup: no equip upgrade on it
     }
+    answer.displaced = displacedGuid;
+    return true;
+}
+
+// The item objectives of every quest still in the character's log (incomplete, complete, failed): the items `replace` may not destroy.
+// The same rule as `.tb equip replace` (TbTestKit.cpp ActiveItemObjectives); the quest log is the core's own map.
+std::vector<replace::ActiveObjective> ActiveItemObjectives(Player* player)
+{
+    std::vector<replace::ActiveObjective> objectives;
+    for (auto const& logged : player->getQuestStatusMap())
+    {
+        QuestStatus const status = logged.second.Status;
+        if (status != QUEST_STATUS_INCOMPLETE && status != QUEST_STATUS_COMPLETE && status != QUEST_STATUS_FAILED)
+            continue;
+        Quest const* quest = sObjectMgr->GetQuestTemplate(logged.first);
+        if (!quest)
+            continue;
+        for (QuestObjective const& objective : quest->GetObjectives())
+            if (objective.Type == QUEST_OBJECTIVE_ITEM)
+                objectives.push_back({int(objective.Type), objective.ObjectID});
+    }
+    return objectives;
+}
+
+// The account rule of `.tb create` (world::CreateAccountAllowed, PoolRegistryPolicy.h) on the account the character is on: a pool account
+// (TBPOOL<nnnn>) or a test account that TortoiseBots.Create.TestAccounts names. `.tb login` takes a character from ANY account, so a real
+// player's alt that a GM logs in is not a test or run bot. An account that cannot be named is refused (fail closed).
+bool ReplacedPieceAccountAllowed(Player* target)
+{
+    WorldSession* const session = target->GetSession();
+    std::string accountName;
+    if (!session || !AccountMgr::GetName(session->GetAccountId(), accountName))
+        return false;
+    return TortoiseBots::world::CreateAccountAllowed(accountName, sConfigMgr->GetStringDefault("TortoiseBots.Create.TestAccounts", ""));
+}
+
+// `replace` destroys the piece the swap put in the bags, when TbGearupPure.h DestroysReplacedPiece says so: a test or run bot on a pool or test
+// account, never the sender's own character, never a real player's bot (an owner's alt, a hire, a claim), never a quest item. Only the displaced
+// piece is passed in, never the off hand a two-hander moves. The piece is re-resolved by GUID after the swap (a merged stack is gone, a worn one
+// is not in the bags), it must be a single item in the bags, and the core's own rules hold: not in a trade, not protected from a player's destroy.
+// Returns true when destroyed. `keptWhy` is set to `account-not-allowed` when the account is the only reason a piece the rule would destroy stays.
+bool DestroyReplaced(Player* target, ObjectGuid const& guid, bool replace, Player* sender, std::string& keptWhy)
+{
+    Item* const piece = target->GetItemByGuid(guid);
+    if (!piece || !Player::IsInventoryPos(piece->GetBagSlot(), piece->GetSlot()))
+        return false;
+    ItemTemplate const* const proto = piece->GetTemplate();
+    if (!proto)
+        return false;
+    ObjectGuid const botGuid = target->GetGUID();
+    bool const playerOwned = BotMgr::Instance().IsOwnedBot(botGuid) ||
+        HireLifecycle::Instance().IsHired(botGuid) ||
+        ClaimLifecycle::Instance().IsClaimed(uint32(botGuid.GetCounter()));
+    bool const questItem = replace::IsQuestItem(piece->GetEntry(), proto->GetClass() == ITEM_CLASS_QUEST,
+        proto->GetBonding() == BIND_QUEST, proto->GetStartQuest() != 0, ActiveItemObjectives(target));
+    bool const hostBot = IsHostBot(target);
+    bool const senderIsTarget = sender == target;
+    // The account is read only when the rest of the rule asks for a destroy.
+    bool const destroyIgnoringAccount = gearup::DestroysReplacedPiece(replace, hostBot, senderIsTarget, playerOwned, questItem, true);
+    bool const accountAllowed = !destroyIgnoringAccount || ReplacedPieceAccountAllowed(target);
+    if (!gearup::DestroysReplacedPiece(replace, hostBot, senderIsTarget, playerOwned, questItem, accountAllowed))
+    {
+        if (destroyIgnoringAccount)
+            keptWhy = "account-not-allowed";
+        return false;
+    }
+    if (piece->IsInTrade() || target->GetTradeData() || piece->IsNotEmptyBag() || piece->GetCount() != 1 ||
+        proto->HasFlag(ITEM_FLAG_NO_USER_DESTROY))
+        return false;
+    // One durable line per destroy: what left the character, whose it was, and why (a replaced piece of a test or run bot).
+    TC_LOG_INFO("tortoisebots", "TestKit: .tb gearup destroyed {} ({}) of {} ({}): the replaced piece of a test or run bot",
+        piece->GetEntry(), piece->GetGUID().ToString(), target->GetName(), botGuid.ToString());
+    target->DestroyItem(piece->GetBagSlot(), piece->GetSlot(), true);
     return true;
 }
 
@@ -260,12 +348,13 @@ struct Tally
 {
     uint32 equipped = 0;
     uint32 replaced = 0;
+    uint32 destroyed = 0;
     uint32 kept = 0;
     uint32 none = 0;
     uint32 refused = 0;
 };
 
-void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level, bool replace, Tally& tally)
+void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level, bool replace, Player* sender, Tally& tally)
 {
     bool const canDualWield = target->CanDualWield();
     bool mainHandIsTwoHanded = false;
@@ -362,7 +451,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         uint32 const best = gearup::ChooseBest(pool, context, replacing ? &worn : nullptr);
 
         auto const say = [&](char const* result, uint32 itemId, int32 score, std::string const& why = {}, uint32 replaced = 0,
-                             uint32 candidateId = 0, int reportSlot = -1)
+                             uint32 candidateId = 0, int reportSlot = -1, bool destroyed = false)
         {
             Rec rec("gearup");
             rec.S("bot", target->GetName()).N("slot", reportSlot < 0 ? slot : reportSlot).S("result", result);
@@ -372,6 +461,8 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                 rec.N("score", score);
             if (replaced)
                 rec.N("replaced", replaced);
+            if (destroyed)
+                rec.N("destroyed", 1);
             if (candidateId)
                 rec.N("candidate", candidateId);
             if (!why.empty())
@@ -436,13 +527,17 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         ++tally.equipped;
         if (answer.replaced)
             ++tally.replaced;
+        std::string keptWhy;
+        bool const destroyed = !answer.displaced.IsEmpty() && DestroyReplaced(target, answer.displaced, replace, sender, keptWhy);
+        if (destroyed)
+            ++tally.destroyed;
         gearup::ReserveSlot(best, picked);
         if (answer.slot == EQUIPMENT_SLOT_MAINHAND)
         {
             ItemTemplate const* const wornProto = sObjectMgr->GetItemTemplate(best);
             mainHandIsTwoHanded = wornProto && wornProto->GetInventoryType() == INVTYPE_2HWEAPON;
         }
-        say("equipped", best, bestScore, {}, answer.replaced, 0, answer.slot);
+        say("equipped", best, bestScore, keptWhy, answer.replaced, 0, answer.slot, destroyed);
     }
 }
 } // namespace
@@ -450,7 +545,9 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
 // ---- `.tb gearup <character> [level] [role] [replace] | .tb gearup party [#token]` ----
 // The target rule is the test kit's (TB-1): a host bot or the sender's own character, never another real player. Every slot takes the best
 // rare, else the best uncommon, the character can wear at the level; a slot is left alone when its worn piece is at least as good, unless
-// `replace` asks for the best set. One record per equipment slot (slot, item, name, result), one end record with the counts.
+// `replace` asks for the best set, and then the piece it displaces is destroyed on a test or run bot on a pool or test account (DestroyReplaced;
+// a real player's bot keeps it, and so does a character on any other account: its record says `why=account-not-allowed`). One record per
+// equipment slot (slot, item, name, result), one end record with the counts.
 bool HandleGearup(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
     Words const args = Split(tail);
@@ -518,15 +615,17 @@ bool HandleGearup(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 
     Reply reply(handler, args, "gearup");
     reply.Begin();
+    Player* const sender = SenderPlayer(handler);
     Tally total;
     for (Player* target : who.bots)
     {
         gearup::Role const role = requestedRole != gearup::Role::None ? requestedRole : RoleFor(target);
         uint32 const level = requestedLevel ? requestedLevel : target->GetLevel();
         Tally tally;
-        GearUpTarget(reply, target, role, level, replace, tally);
+        GearUpTarget(reply, target, role, level, replace, sender, tally);
         total.equipped += tally.equipped;
         total.replaced += tally.replaced;
+        total.destroyed += tally.destroyed;
         total.kept += tally.kept;
         total.none += tally.none;
         total.refused += tally.refused;
@@ -534,7 +633,7 @@ bool HandleGearup(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     Rec end("gearup");
     end.P("target", LabelParts(who.label)).N("bots", who.bots.size())
        .N("equipped", total.equipped).N("replaced", total.replaced).N("kept", total.kept).N("none", total.none)
-       .N("refused", total.refused);
+       .N("refused", total.refused).N("destroyed", total.destroyed);
     if (requestedLevel)
         end.N("level", requestedLevel);
     reply.End(end);
