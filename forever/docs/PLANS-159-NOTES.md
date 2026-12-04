@@ -87,9 +87,9 @@ outside the gate's clearance. A `wait_clear` row right after pull group 10, at t
 the party on the cleared ground until the 6232 there is dead: pull group 11's stand stands 10.9 yd from its spawn, and
 the 6232 joined pull group 11 as a second pack. Pull group 11's own pack is 16.5 yd from the wait's point, outside its
 radius. Dark Iron Land Mine 8035 has no spawn row on map 90 in the pinned TDB because the wall's Dark Iron Agent 6212
-summons it in combat: its SmartAI casts spell 11802 (Dark Iron Land Mine) on its victim every 20-24 s (`smart_scripts`
-entry 6212, id 1), and the spell summons 8035 there for 1 min. No row can pull or wait for it; the pull of the 6212
-brings it and the party fights it where it lands, at the stand.
+summons it in combat: its SmartAI casts spell 11802 (Dark Iron Land Mine) on itself every 20-24 s (`smart_scripts`
+entry 6212, id 1, target self), and the spell summons 8035 at the agent's feet for 1 min. No row can pull or wait for
+it; the pull of the 6212 brings it and the party fights it at the stand.
 
 ## 4. The plans
 

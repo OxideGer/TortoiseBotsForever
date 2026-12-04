@@ -489,9 +489,9 @@ def fix_gnomeregan(steps, units, log):
 
     The rows already hold one pack each (radius 10-17.1 yd). Dark Iron Land Mine 8035 has no spawn row on map 90 in the
     pinned TDB because the wall's Dark Iron Agent 6212 summons it in combat: its SmartAI casts spell 11802 (Dark Iron
-    Land Mine) on its victim every 20-24 s (TDB `smart_scripts`, entry 6212, id 1), and the spell summons 8035 at that
-    spot for 1 min. No plan row can pull or wait for it: the pull of the 6212 brings it and the party fights it where
-    it lands, at the stand. The wall's units are 6212 Dark Iron Agent, 6234 Mechanized Guardian and 6232 Arcane
+    Land Mine) on itself every 20-24 s (TDB `smart_scripts`, entry 6212, id 1, target self), and the spell summons 8035
+    at the agent's feet for 1 min. No plan row can pull or wait for it: the pull of the 6212 brings it and the party
+    fights it at the stand. The wall's units are 6212 Dark Iron Agent, 6234 Mechanized Guardian and 6232 Arcane
     Nullifier X-21; the plan's crowd-control lists cannot mark the two mechanical ones, and the live runs show the
     automatic crowd control on with no mark on the wall, so no cc row is added."""
     # (pull group, the stand x/y/z on the ramp above its pack, the unit entries of the pack in the export)
