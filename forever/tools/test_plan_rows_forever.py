@@ -234,10 +234,11 @@ def check(path, map_id):
         # 189 yd away; the straight row is no walk from there (the hop loop paused 195 yd out), so the tail of leg 4 walks
         # the den corridor instead, every hop a sight line
         order = [t for _k, t in sorted(steps.items()) if _k[0] in (4, 5)]
-        last4 = max(i for i, t in enumerate(order) if t['leg'] == 4)
-        chain = order[last4:]
+        pull = max(i for i, t in enumerate(order) if t['leg'] == 4 and t['kind'] == 'pull')
+        den = next(i for i, t in enumerate(order) if t['leg'] == 5 and t['seq'] == 0)
+        chain = order[pull:den + 1]
         hops = [math.dist((a['x'], a['y'], a['z']), (b['x'], b['y'], b['z'])) for a, b in zip(chain, chain[1:])]
-        if not hops or max(hops) > 60.0:
+        if len(chain) < 2 or max(hops) > 60.0:
             errs.append('razorfen_kraul: the leg 4 -> leg 5 walk hops %.0f yd (the pocket to the den entry is no walk from '
                         'there: the tail of leg 4 must use the den corridor points)' % (max(hops) if hops else 0.0))
     return name, len(units), errs

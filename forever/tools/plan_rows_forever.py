@@ -369,10 +369,11 @@ def fix_razorfen_kraul(steps, units, log):
     entry 2090.7 1922.9 66.3, 189 yd away. The walker's route from the pocket to the den entry is the 1158-yd one that
     stops 26.5 yd short, so a live run's party could not get nearer than 195 yd and paused at the leg's first move after
     8 approach hops. The den's floor is reached by the corridor the plan walks the other way in legs 7 and 8: the route
-    from the leg's own pull group 1 stand (2092.61 1774.1, the corridor's south mouth) up to the leg 8 corner over the den
-    (2112 1877.3), then down to the den. The pocket stands 26.6 yd from that leg's pull group 0 stand, so the tail of leg 4
-    gets four move rows on points the plan already carries: 26.6, 24.0, 51.1, 55.4 and 50.8 yd to the leg 5 point (each a
-    complete walk on map 47, at most 1.4 yd of drop)."""
+    from the leg's own pull group 1 stand (2092.61 1774.1, the corridor's south mouth) up past the leg 7 via point
+    2110.1 1827.2 (4.9 yd off the leg 8 pack's own spawns, not on them) to the leg 8 corner over the den (2112 1877.3),
+    then down to the den. The pocket stands 26.6 yd from that leg's pull group 0 stand, so the tail of leg 4 gets four move
+    rows on points the plan already carries: 26.6, 24.0, 55.9, 50.7 and 50.8 yd to the leg 5 point (each a complete walk
+    on map 47, at most 1.5 yd of drop)."""
     way = [
         (2113.330, 1709.870, 81.620), (2128.710, 1666.110, 82.650), (2161.900, 1631.510, 81.920),
         (2177.160, 1585.890, 78.640), (2170.300, 1538.160, 72.200), (2155.490, 1492.810, 68.030),
@@ -407,10 +408,10 @@ def fix_razorfen_kraul(steps, units, log):
     to5 = step_at(steps, 5, 0)
     assert leg4[-1]['kind'] == 'pull' and str(leg4[-1]['comment']).startswith('pull group ') \
         and to5['kind'] == 'move' and abs(to5['x'] - 2090.7) < 0.01 and abs(to5['y'] - 1922.9) < 0.01, 'leg 4 -> leg 5'
-    # Points the plan already walks: this leg's pull group 0 and 1 stands, then the leg 8 corridor points from the
-    # den's south mouth up over the den.
+    # Points the plan already walks: this leg's pull group 0 and 1 stands, then the corridor's leg 7 via point (beside
+    # the leg 8 pack, not on its spawns) and the leg 8 corner over the den.
     den = [(2089.820, 1750.240, 77.730), (2092.610, 1774.100, 78.280),
-           (2108.930, 1822.500, 80.210), (2112.000, 1877.333, 72.820)]
+           (2110.100, 1827.200, 80.400), (2112.000, 1877.333, 72.820)]
     for i, (x, y, z) in enumerate(den):
         insert_step(steps, units, 4, leg4[-1]['seq'] + 1 + i, dict(kind='move', x=x, y=y, z=z, comment=den_comment))
     log.append(f"  fix: leg 4 -> leg 5: the {leg4[-1]['x']:.1f} {leg4[-1]['y']:.1f} -> {to5['x']:.1f} {to5['y']:.1f} walk "
