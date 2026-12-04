@@ -4689,18 +4689,14 @@ static void MemberDies(Run& r, Facts& f, const std::string& name)
 static void TestMemberDeathLoopPauses()
 {
     DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 100)};
     {
         Run r = Start(&plan);
         Facts f = Party(0);
         MemberDies(r, f, "Mage");
         MemberDies(r, f, "Mage");
-        MemberDies(r, f, "Healer"); // another member's death is its own count
         CHECK(r.state == State::Running);
-        f.deadNames = {"Mage"};
-        f.dead = 1;
-        f.alive = 4;
-        Tick(r, f);
+        MemberDies(r, f, "Mage");
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("a death loop: Mage died 3 times at this step") == 0);
         // A resume starts the count over: the same bot still dead is no new death, one more is the first.
@@ -4742,6 +4738,405 @@ static void TestMemberDeathLoopPauses()
         }
         CHECK(r.note.find("a death loop") == std::string::npos);
     }
+}
+
+// The pack a party cannot clear kills a different member each pull (Armory step 24, Cathedral steps 18-19): three
+// death rounds at one step are a back-off, even when no member dies twice and the party never reaches the wipe
+// level. One fight that lost a member is one round, however many deaths it took; a wipe is the wipe rules' business;
+// an automatic resume keeps the count; a player's resume starts it over; another step starts it over.
+static void TestDeathRoundBackOff()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    {
+        // A different member each pull: the third round is the back-off. Before the back-off existed this run kept
+        // running and re-pulled the same step.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("a back-off: 3 death rounds at leg ") == 0);
+        CHECK(r.note.find(".bot run skip") != std::string::npos);
+    }
+    {
+        // Two members dying in one pull are one round: the party has not stood up from it until everyone is alive.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.deadNames = {"Mage", "Healer"};
+        f.dead = 2;
+        f.alive = 3;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        Tick(r, f);
+        CHECK(r.stepDeathRounds == 1);
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        MemberDies(r, f, "Paladin");
+        CHECK(r.state == State::Paused && r.stepDeathRounds == 3);
+    }
+    {
+        // The third round is committed when the fight ends, as the member death-loop pause waits for it.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        f.anyInCombat = true;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        f.anyInCombat = false;
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.stepDeathRounds == 3 && r.note.find("a back-off") == 0);
+    }
+    {
+        // Staggered deaths in ONE fight, with a battle resurrection between them, are one round: the fight has not
+        // ended, so the party has not tried the step again.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.anyInCombat = true;
+        f.deadNames = {"Mage"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        Tick(r, f);
+        f.deadNames = {"Healer"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        Tick(r, f);
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 0);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        f.anyInCombat = false;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 1);
+    }
+    {
+        // A fight that develops into a wipe is counted as a wipe round and pauses on the third round.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        f.anyInCombat = true;
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        f.deadNames = {"Tanky", "Mage", "Healer"};
+        f.dead = 3;
+        f.alive = 2;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        f.dead = 5;
+        f.alive = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.stepDeathRounds == 3 && r.stepWipeRounds == 1);
+        CHECK(r.note.find("wipe loop at ") == 0);
+    }
+    {
+        // A fight the quiet view hides (an unattackable or respawn-nest combat) still holds the round open: the raw
+        // fight has not ended, so the back-off waits. The next tick, with the raw fight over, closes and pauses.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        f.anyInCombat = false;
+        CHECK(!MemberDeathLoopTick(r, f, true));
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        CHECK(MemberDeathLoopTick(r, f, false));
+        CHECK(r.state == State::Paused && r.stepDeathRounds == 3);
+    }
+    {
+        // A rolling window wipe (every bot died within 90 s, with revivals between) completed on the tick a third
+        // round would close: counted as a wipe round, records the wipe, and pauses with 'wipe loop'.
+        Run r = Start(&plan);
+        r.deathRoundAreaOn = true;
+        r.deathRoundX = 40;
+        r.stepDeathRounds = 2;
+        r.deathRoundInCombat = true;
+        r.deathRoundDeaths = true;
+        r.runMs = 100000;
+        r.diedAtMs = {{"Tanky", 99000}, {"Mage", 99500}, {"Healer", 99800}, {"Paladin", 99950}};
+        Facts f = Party(0);
+        f.deadNames = {"Rogue"};
+        f.dead = 1;
+        f.alive = 4;
+        f.members = {Mem("Tanky", 0), Mem("Mage", 0), Mem("Healer", 0), Mem("Paladin", 0)};
+        f.anyInCombat = false;
+        CHECK(MemberDeathLoopTick(r, f, false));
+        CHECK(r.state == State::Paused && r.stepDeathRounds == 3 && r.stepWipeRounds == 1);
+        CHECK(r.wipes == 1 && r.note.find("wipe loop at ") == 0);
+    }
+    {
+        // A tick that returns before NoteWipes must not make the same corpse a fresh death on the next tick: the
+        // rolling wipe window is measured from the death, not from when the corpse was last seen.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.deadNames = {"Mage"};
+        f.dead = 1;
+        f.alive = 4;
+        r.runMs = 1000;
+        MemberDeathLoopTick(r, f, false);
+        CHECK(r.diedAtMs["Mage"] == 1000);
+        r.runMs = 95000;
+        MemberDeathLoopTick(r, f, false);
+        CHECK(r.diedAtMs["Mage"] == 1000);
+    }
+    {
+        // Full wipes and near-wipes count toward the area escalation: wipes 1-2 regroup and arm full rest; wipe 3 pauses.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 2; ++i)
+        {
+            f.deadNames = {"Tanky", "Mage", "Healer"};
+            f.dead = 3;
+            f.alive = 2;
+            Tick(r, f);
+            f.deadNames.clear();
+            f.dead = 0;
+            f.alive = 5;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2 && r.stepWipeRounds == 2); // the party is rested, so the full-rest flag is already spent
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        f.dead = 5;
+        f.alive = 0;
+        f.leadAlive = false;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.stepDeathRounds == 3 && r.stepWipeRounds == 3);
+        CHECK(r.note.find("wipe loop at ") == 0);
+    }
+    {
+        // Moving past the area (>40 yd) starts the count over; nearby steps in the same area keep it.
+        DungeonPlan wide;
+        wide.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 55), Step(PlanStepKind::Move, 100)};
+        Run r = Start(&wide);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        r.step = 1; // 15 yd away: same area
+        MemberDies(r, f, "Healer");
+        CHECK(r.state == State::Running && r.stepDeathRounds == 2);
+        r.step = 2; // 60 yd from anchor: new area
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Running && r.stepDeathRounds == 1);
+    }
+    {
+        // The run's own self-recover retries the same step: its resume keeps the rounds. A player's resume starts
+        // them over.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Healer");
+        Pause(r, "test pause");
+        CHECK(Resume(r, ResumeKind::Automatic));
+        CHECK(r.stepDeathRounds == 2);
+        MemberDies(r, f, "Rogue");
+        CHECK(r.state == State::Paused && r.note.find("a back-off") == 0);
+
+        Run p = Start(&plan);
+        Facts g = Party(0);
+        MemberDies(p, g, "Mage");
+        MemberDies(p, g, "Healer");
+        Pause(p, "test pause");
+        CHECK(Resume(p));
+        CHECK(p.stepDeathRounds == 0);
+        MemberDies(p, g, "Rogue");
+        CHECK(p.state == State::Running && p.stepDeathRounds == 1);
+    }
+}
+
+// Synthetic replay of the Cathedral 18-19 wipe loop: wipes 1-2 across nearby steps in the same leg regroup and rest
+// to full before the re-pull (even with DungeonRunNearWipeStopParty=0 and lightRest=1), and wipe 3 pauses with
+// 'wipe loop at <area>'. Killing the pack, moving >40 yd past the area, or entering a new leg resets the count.
+static void TestCathedralWipeLoop()
+{
+    auto makeStep = [](std::uint8_t leg, PlanStepKind kind, float x, float y, float z,
+                       std::vector<std::uint32_t> entries = {})
+    {
+        PlanStep s;
+        s.leg = leg;
+        s.kind = kind;
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.entries = std::move(entries);
+        ai::NormalizePlanStep(s);
+        return s;
+    };
+    DungeonPlan plan;
+    plan.legs = {{0, "high_inquisitor_fairbanks"}, {1, "scarlet_commander_mograine"}};
+    plan.steps = {
+        makeStep(0, PlanStepKind::Move, 876.7f, 1322.5f, 18.1f),          // 0: entrance
+        makeStep(0, PlanStepKind::Move, 1067.1f, 1394.4f, 30.8f),         // 1: Cathedral step 18
+        makeStep(0, PlanStepKind::Move, 1074.5f, 1395.8f, 30.3f),         // 2: Cathedral step 19 (7.5 yd)
+        makeStep(0, PlanStepKind::Pull, 1087.1f, 1382.6f, 30.5f, {4295}), // 3: pull in same area (23.2 yd from 1)
+        makeStep(0, PlanStepKind::Pull, 1140.2f, 1340.5f, 30.4f, {4300}), // 4: later pull >40 yd away
+        makeStep(1, PlanStepKind::Move, 1131.2f, 1390.6f, 30.4f),         // 5: leg 1
+    };
+    auto setPos = [](Facts& f, float x, float y, float z)
+    {
+        f.leadX = x;
+        f.leadY = y;
+        f.leadZ = z;
+    };
+    auto fullWipe = [&](Run& r, Facts& f)
+    {
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+    };
+    auto reviveAndRest = [&](Run& r, Facts& f)
+    {
+        CHECK(r.state == State::Running && r.regroup && r.wipeFullRestDue);
+        CHECK(Tick(r, f) == "revive party");
+        setPos(f, 876.7f, 1322.5f, 18.1f);
+        f.seen = true;
+        f.leadAlive = true;
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        // Above light rest start lines (60/35/25) and light end lines (75/60/45): wipe escalation still rests to full.
+        f.minHealthPct = 70;
+        f.minHealerManaPct = 55;
+        f.minManaPct = 45;
+        std::string out = Tick(r, f); // finishes regroup; enters Rest at once or starts WalkBack first
+        CHECK(!r.regroup);
+        if (out != "rest")
+            out = Tick(r, f);
+        CHECK(out == "rest");
+        CHECK(r.phase == Phase::Rest && !r.restLight);
+        CHECK(r.note == "resting to full after wipe");
+        f.minHealthPct = 80;
+        f.minHealerManaPct = 70;
+        f.minManaPct = 50;
+        Tick(r, f);
+        CHECK(r.phase == Phase::Rest); // still resting past light end lines (75/60/45)
+        f.minHealthPct = 95;
+        f.minHealerManaPct = 90;
+        f.minManaPct = 80;
+        Tick(r, f);
+        CHECK(r.phase != Phase::Rest && !r.wipeFullRestDue);
+    };
+
+    // Replay: DungeonRunNearWipeStopParty=0 (nearWipeStopCount=0), lightRest=true.
+    Run r = Start(&plan, 1);
+    r.startStep = 0;
+    r.routeKnown = true;
+    r.checkpoint = 0;
+    Facts f = Party(1067.1f);
+    setPos(f, 1067.1f, 1394.4f, 30.8f);
+    f.nearWipeStopCount = 0;
+    f.lightRest = true;
+
+    // Wipe 1 at step 18 (index 1): regroup + rest to full.
+    fullWipe(r, f);
+    CHECK(r.stepWipeRounds == 1 && r.stepDeathRounds == 1 && r.wipes == 1);
+    reviveAndRest(r, f);
+
+    // Walk back through step 18 -> advances to step 19 (index 2): count stays 1 across nearby steps.
+    setPos(f, 1067.1f, 1394.4f, 30.8f);
+    Tick(r, f);
+    CHECK(r.step == 2 && r.stepWipeRounds == 1);
+
+    // Wipe 2 at step 19 (index 2): regroup + rest to full.
+    setPos(f, 1074.5f, 1395.8f, 30.3f);
+    fullWipe(r, f);
+    CHECK(r.stepWipeRounds == 2 && r.stepDeathRounds == 2 && r.wipes == 2);
+    reviveAndRest(r, f);
+
+    // Finish WalkBack through index 1 and arrive at index 2 -> advances to pull step (index 3, same area).
+    setPos(f, 1067.1f, 1394.4f, 30.8f);
+    Tick(r, f);
+    setPos(f, 1074.5f, 1395.8f, 30.3f);
+    Tick(r, f);
+    Tick(r, f); // the walk-back ends here; the next tick advances to the pull step
+    CHECK(r.step == 3 && r.stepWipeRounds == 2);
+
+    // Wipe 3 in the same area: pauses with 'wipe loop at <area>'.
+    setPos(f, 1087.1f, 1382.6f, 30.5f);
+    fullWipe(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.wipes == 3);
+    CHECK(r.stepWipeRounds == 3);
+    CHECK(r.note.find("wipe loop at ") == 0);
+    CHECK(r.note.find("high_inquisitor_fairbanks") != std::string::npos);
+    CHECK(r.note.find("steps 2-4") != std::string::npos);
+    CHECK(r.note.find("regroups by itself at this step did not hold") == std::string::npos);
+
+    // Killing the pack after 2 wipes resets the area count.
+    Run kill = Start(&plan, 3);
+    kill.startStep = 3;
+    Facts kf = Party(1087.1f);
+    setPos(kf, 1087.1f, 1382.6f, 30.5f);
+    kf.units = {Unit(9, 4295, 20)};
+    fullWipe(kill, kf);
+    CHECK(kill.stepWipeRounds == 1);
+    reviveAndRest(kill, kf);
+    setPos(kf, 1087.1f, 1382.6f, 30.5f);
+    fullWipe(kill, kf);
+    CHECK(kill.stepWipeRounds == 2);
+    reviveAndRest(kill, kf);
+    setPos(kf, 1087.1f, 1382.6f, 30.5f);
+    CHECK(kill.phase == Phase::AwaitPull); // the rest tick already sent the pull order; the pack is being pulled
+    kf.anyInCombat = true;
+    Tick(kill, kf);
+    kf.anyInCombat = false;
+    kf.units.clear();
+    Tick(kill, kf);
+    CHECK(kill.step == 4 && kill.stepWipeRounds == 0 && kill.stepDeathRounds == 0 && !kill.deathRoundAreaOn);
+
+    // Skipping to a nearby step keeps the count; moving >40 yd away or to a new leg resets it.
+    Run sk = Start(&plan, 1);
+    Facts sf = Party(1067.1f);
+    setPos(sf, 1067.1f, 1394.4f, 30.8f);
+    fullWipe(sk, sf);
+    CHECK(sk.stepWipeRounds == 1);
+    CHECK(Skip(sk));
+    CHECK(sk.step == 2 && sk.stepWipeRounds == 1);
+    sk.step = 4;
+    SyncDeathRoundArea(sk);
+    CHECK(sk.stepWipeRounds == 0 && !sk.deathRoundAreaOn);
+
+    Run lg = Start(&plan, 4);
+    Facts lf = Party(1140.2f);
+    setPos(lf, 1140.2f, 1340.5f, 30.4f);
+    fullWipe(lg, lf);
+    CHECK(lg.stepWipeRounds == 1);
+    lg.step = 5;
+    SyncDeathRoundArea(lg);
+    CHECK(lg.stepWipeRounds == 0 && !lg.deathRoundAreaOn);
 }
 
 // #312's review: a member dead for several ticks is one death; deaths at the wipe level, and a member out of the
@@ -7245,8 +7640,8 @@ static void TestWipeRegroupsAndWalksBack()
     f.alive = 0;
     f.leadAlive = false;
     Tick(r, f);
-    CHECK(r.state == State::Paused && r.wipes == 3 && r.note.find("did not hold") != std::string::npos);
-    CHECK(r.note.find("(cmd revive party)") != std::string::npos);
+    CHECK(r.state == State::Paused && r.wipes == 3 && r.note.find("wipe loop at ") == 0);
+    CHECK(r.note.find(".bot run skip") != std::string::npos);
     // A resume gives the step its regroups back; a new step too.
     CHECK(Resume(r) && r.autoRegroups == 0);
 }
@@ -43217,6 +43612,8 @@ int main()
     TestHopNeverPullsAnEventUnit();
     TestWipeAndLeadDeathPause();
     TestMemberDeathLoopPauses();
+    TestDeathRoundBackOff();
+    TestCathedralWipeLoop();
     TestMemberDeathLoopEdges();
     TestDeadLeadPausesOnTheRegroupsRevive();
     TestFewDeadReviveBeforePull();

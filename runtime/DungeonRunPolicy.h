@@ -106,6 +106,8 @@ constexpr std::uint32_t kPlayerGatherWaitMs = 60000; // a regroup waits this lon
 constexpr std::uint32_t kPlayerHoldCapMs = 300000;   // a step held (or a regroup waiting) for a player this long pauses
 constexpr std::uint32_t kAutoRegroupsPerStep = 2; // regroups the run does by itself per step, then it pauses
 constexpr std::uint32_t kMemberDeathsPerStep = 3; // one member dead this often at one step: a death loop, the run pauses
+constexpr std::uint32_t kDeathRoundsPerStep = 3;  // death or wipe rounds in one area: the run backs off or pauses
+constexpr float kDeathRoundAreaYd = 40.0f;        // rounds within this distance on the same leg share an area
 constexpr std::uint32_t kGatherTries = 2;         // a gather refused this often: the run goes on without it
 constexpr std::uint32_t kHeldSummonTries = 3;     // a held bot's summon refused this often: it stays held, the party walks back without it
 // A held bot's accepted summon that never brings it to the lead bot answers nothing: PlayerConvenience drops it
@@ -2308,6 +2310,8 @@ inline bool FrozenMember(const Facts& f, const std::string& name)
 inline std::uint32_t WipeDead(const Facts& f);
 inline bool WipeLevel(const Facts& f, std::uint32_t dead);
 inline std::uint32_t PartyDead(const Facts& f);
+struct Run;
+inline bool WindowWipe(const Run& r, const Facts& f);
 inline bool PartyGathered(const Facts& f);
 
 // A bot's own stand point in a hold (HoldStands): the glue walks it there and
@@ -2996,6 +3000,25 @@ struct Run
     std::unordered_map<std::string, std::uint32_t> stepDeaths;
     std::size_t stepDeathsStep = static_cast<std::size_t>(-1);
     std::unordered_set<std::string> deadLastTick;
+    // Death and wipe rounds in one area (MemberDeathLoopTick): one fight that lost a member or wiped and then ended.
+    // Wipes 1-2 in the same area regroup and rest to full before the re-pull; kDeathRoundsPerStep (3) rounds or wipes
+    // pause the run instead of re-pulling the same area.
+    std::uint32_t stepDeathRounds = 0;
+    std::uint32_t stepWipeRounds = 0;
+    bool deathRoundAreaOn = false;
+    std::uint8_t deathRoundLeg = 0;
+    float deathRoundX = 0.0f;
+    float deathRoundY = 0.0f;
+    float deathRoundZ = 0.0f;
+    std::size_t deathRoundMinStep = 0;
+    std::size_t deathRoundMaxStep = 0;
+    bool deathRoundInCombat = false;   // a fight is on; its deaths or wipe are one round, committed when it ends
+    bool deathRoundDeaths = false;     // this fight lost a member
+    bool deathRoundWipe = false;       // ... or reached the wipe level
+    bool deathRoundWipeSeen = false;   // partyWipe was already active on the previous tick
+    bool deathRoundCleanFight = false; // a fight ended cleanly since the last death/wipe round in this area
+    bool wipeFullRestDue = false;      // a wipe happened in this area: rest to full before the re-pull
+
     // A member revived away from the party walks to the lead bot (AiPlayerbot.DungeonRunReviveRouteReturn):
     // name -> how far it got. Started from Run::waitFor (the member was seen dead and is alive again, farther than
     // kGatherYd from the lead bot, on the plan's map); it drives the tick with one `walk` to the lead bot's spot at a
@@ -4738,21 +4761,190 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // lead bot down or the party at the wipe level is not counted, and the pause waits for a tick with the lead bot
 // alive. A member out of the world (Facts::absentNames: teleporting, loading) is not dead: never counted, never
 // named. The pause waits for the fight to end, as the near-wipe stop does. The counts start over at another step
-// and on a resume. True: the run paused.
-inline bool MemberDeathLoopTick(Run& r, const Facts& f)
+// and on a resume.
+//
+// A pack the party cannot clear causes repeated death rounds or wipes across nearby steps in the same area (Cathedral
+// steps 18-19, SMG 34/37/46, RFK 9-17). A death or wipe round is one fight that lost a member or reached the wipe
+// level and ended; kDeathRoundsPerStep (3) of them in the same area (same leg, within kDeathRoundAreaYd, reset only
+// when the party moves past the area, enters a new leg, clears the pack, or gets a player's resume) pause the run:
+// `'wipe loop at <area>'` when wipes hit the cap (or finish it), or `'a back-off'` for non-wipe death rounds.
+// Wipes 1-2 in the same area regroup and rest to full before the re-pull. An automatic resume keeps the count (it is
+// the run's own retry, not a fresh one). `combatForRounds` is the raw plan-instance fight flag before Tick's quiet view:
+// a round does not close while that fight is still on. True: the run paused.
+inline std::string LegText(const Run& r, std::uint8_t leg);
+inline void RearmRescueAfterDeath(Run& r);
+inline void NoteLeadDeath(Run& r, const Facts& f);
+inline void NoteWipes(Run& r, const Facts& f);
+
+inline void ClearDeathRoundArea(Run& r)
+{
+    r.stepDeathRounds = 0;
+    r.stepWipeRounds = 0;
+    r.deathRoundAreaOn = false;
+    r.deathRoundLeg = 0;
+    r.deathRoundX = r.deathRoundY = r.deathRoundZ = 0.0f;
+    r.deathRoundMinStep = 0;
+    r.deathRoundMaxStep = 0;
+    r.deathRoundInCombat = false;
+    r.deathRoundDeaths = false;
+    r.deathRoundWipe = false;
+    r.deathRoundWipeSeen = false;
+    r.deathRoundCleanFight = false;
+    r.wipeFullRestDue = false;
+}
+
+inline void SyncDeathRoundArea(Run& r)
+{
+    const PlanStep* s = Current(r);
+    if (!s)
+    {
+        ClearDeathRoundArea(r);
+        return;
+    }
+    if (!r.deathRoundAreaOn)
+        return;
+    if (s->leg != r.deathRoundLeg ||
+        ai::PlanDistance(s->x, s->y, s->z, r.deathRoundX, r.deathRoundY, r.deathRoundZ) > kDeathRoundAreaYd)
+    {
+        ClearDeathRoundArea(r);
+        return;
+    }
+    r.deathRoundMinStep = std::min(r.deathRoundMinStep, r.step);
+    r.deathRoundMaxStep = std::max(r.deathRoundMaxStep, r.step);
+}
+
+inline void NoteDeathRoundAreaAnchor(Run& r)
+{
+    const PlanStep* s = Current(r);
+    if (!s)
+        return;
+    if (!r.deathRoundAreaOn)
+    {
+        r.deathRoundAreaOn = true;
+        r.deathRoundLeg = s->leg;
+        r.deathRoundX = s->x;
+        r.deathRoundY = s->y;
+        r.deathRoundZ = s->z;
+        r.deathRoundMinStep = r.step;
+        r.deathRoundMaxStep = r.step;
+    }
+    else
+    {
+        r.deathRoundMinStep = std::min(r.deathRoundMinStep, r.step);
+        r.deathRoundMaxStep = std::max(r.deathRoundMaxStep, r.step);
+    }
+}
+
+inline std::string DeathRoundAreaText(const Run& r)
+{
+    std::string const leg = LegText(r, r.deathRoundLeg);
+    std::string const steps = r.deathRoundMinStep == r.deathRoundMaxStep
+        ? "step " + std::to_string(r.deathRoundMinStep + 1)
+        : "steps " + std::to_string(r.deathRoundMinStep + 1) + "-" + std::to_string(r.deathRoundMaxStep + 1);
+    return "leg " + leg + ", " + steps + " (" + Num(r.deathRoundX) + " " + Num(r.deathRoundY) + " " +
+        Num(r.deathRoundZ) + ")";
+}
+
+inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
 {
     if (r.stepDeathsStep != r.step)
     {
         r.stepDeaths.clear();
         r.stepDeathsStep = r.step;
     }
+    SyncDeathRoundArea(r);
     std::unordered_set<std::string> const absent(f.absentNames.begin(), f.absentNames.end());
-    bool const wipe = !f.leadAlive || WipeLevel(f, PartyDead(f)) || (f.total > 0 && f.alive == 0);
-    if (!wipe)
-        for (const std::string& name : f.deadNames)
-            if (!absent.count(name) && !r.deadLastTick.count(name))
-                ++r.stepDeaths[name];
+    // The same death times NoteWipes records, so a wipe the rolling window completes on this tick is known before a
+    // round is committed (and the back-off cannot take precedence over it). The edge set is written with the times:
+    // a tick that returns before NoteWipes must not see the same corpse as a new death on the next one.
+    std::unordered_set<std::string> const deadNow(f.deadNames.begin(), f.deadNames.end());
+    for (const std::string& name : deadNow)
+        if (!r.deadNow.count(name))
+            r.diedAtMs[name] = r.runMs;
+    r.deadNow = deadNow;
+    bool const partyWipe = WipeLevel(f, PartyDead(f)) || (f.total > 0 && f.alive == 0) || WindowWipe(r, f);
+    bool const wipeForMember = !f.leadAlive || partyWipe;
+    bool const newWipe = partyWipe && !r.deathRoundWipeSeen;
+    r.deathRoundWipeSeen = partyWipe;
+    bool newRealDead = false;
+    for (const std::string& name : f.deadNames)
+    {
+        if (absent.count(name))
+            continue;
+        if (r.deadLastTick.count(name))
+            continue;
+        newRealDead = true;
+        if (!wipeForMember)
+            ++r.stepDeaths[name];
+    }
     r.deadLastTick = std::unordered_set<std::string>(f.deadNames.begin(), f.deadNames.end());
+    bool const inCombat = combatForRounds;
+    bool committedWipe = false;
+    if (inCombat && !r.deathRoundInCombat)
+    {
+        r.deathRoundDeaths = false;
+        r.deathRoundWipe = false;
+    }
+    if ((newRealDead || newWipe) && (inCombat || r.deathRoundInCombat))
+    {
+        r.deathRoundDeaths = true;
+        NoteDeathRoundAreaAnchor(r);
+    }
+    if (partyWipe && (inCombat || r.deathRoundInCombat))
+    {
+        r.deathRoundWipe = true;
+        NoteDeathRoundAreaAnchor(r);
+    }
+    if (!inCombat)
+    {
+        if (r.deathRoundInCombat)
+        {
+            if (r.deathRoundDeaths || r.deathRoundWipe)
+            {
+                NoteDeathRoundAreaAnchor(r);
+                ++r.stepDeathRounds;
+                if (r.deathRoundWipe)
+                {
+                    ++r.stepWipeRounds;
+                    committedWipe = true;
+                }
+                r.deathRoundCleanFight = false;
+            }
+            else if (r.deathRoundAreaOn)
+                r.deathRoundCleanFight = true;
+            r.deathRoundDeaths = false;
+            r.deathRoundWipe = false;
+        }
+        else if (newWipe || (newRealDead && !partyWipe))
+        {
+            NoteDeathRoundAreaAnchor(r);
+            ++r.stepDeathRounds;
+            if (newWipe)
+            {
+                ++r.stepWipeRounds;
+                committedWipe = true;
+            }
+            r.deathRoundCleanFight = false;
+        }
+    }
+    r.deathRoundInCombat = inCombat;
+    if (committedWipe)
+        r.wipeFullRestDue = true;
+    if (combatForRounds)
+        return false;
+    if (r.stepWipeRounds >= kDeathRoundsPerStep || (r.stepDeathRounds >= kDeathRoundsPerStep && committedWipe))
+    {
+        NoteWipes(r, f);
+        NoteLeadDeath(r, f);
+        r.fighting = false;
+        RearmRescueAfterDeath(r);
+        Pause(r, "wipe loop at " + DeathRoundAreaText(r) + ": " + std::to_string(r.stepWipeRounds) + " wipe" +
+            (r.stepWipeRounds == 1 ? "" : "s") + " (" + std::to_string(r.stepDeathRounds) +
+            " death rounds) in this area (the party is not clearing it): rest to full, use crowd control or another "
+            "pull spot, .bot run skip leaves the step out, or .bot run stop ends the run (.bot run resume tries it "
+            "again)");
+        return true;
+    }
     if (!f.leadAlive)
         return false;
     if (f.anyInCombat && !(f.staleCombat && r.staleMs > kStaleCombatGraceMs))
@@ -4767,6 +4959,13 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f)
         Pause(r, "a death loop: " + name + " died " + std::to_string(it->second) + " times at this step (revived away "
             "from the party, it dies again on its way back): bring it to the party (or set "
             "AiPlayerbot.RunTeleportReturnYd), then .bot run resume");
+        return true;
+    }
+    if (r.stepDeathRounds >= kDeathRoundsPerStep)
+    {
+        Pause(r, "a back-off: " + std::to_string(r.stepDeathRounds) + " death rounds at " + DeathRoundAreaText(r) +
+            " (the party is not clearing it): rest to full, use crowd control or another pull spot, .bot run skip "
+            "leaves the step out, or .bot run stop ends the run (.bot run resume tries it again)");
         return true;
     }
     return false;
@@ -6608,6 +6807,7 @@ inline void NextStep(Run& r, const std::string& note)
     ClearApproachStand(r);
     std::string full = note;
     r.step = StepAfter(r, full);
+    SyncDeathRoundArea(r);
     r.autoRegroups = 0;
     r.spawnPatrolGaveUp.clear(); // the step a spawn-owned patroller was given up on is over; a new step judges it afresh
     ResetStep(r);
@@ -7341,7 +7541,15 @@ inline bool PullMayBeDeferred(const Run& r)
     return true;
 }
 
-inline bool Resume(Run& r)
+// Who resumes decides the step's death-round budget: a player's resume is a fresh attempt, the run's own recovery
+// (self-recover, a gather extension, a cause that ended, a player who left) is a retry of the same attempt.
+enum class ResumeKind
+{
+    Player,
+    Automatic,
+};
+
+inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
 {
     if (r.state != State::Paused || !Current(r))
         return false;
@@ -7355,12 +7563,15 @@ inline bool Resume(Run& r)
     r.fighting = false;
     r.autoRegroups = 0;
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
-    r.stepDeaths.clear(); // ... and a fresh death-loop count (MemberDeathLoopTick)
+    r.stepDeaths.clear(); // ... and a fresh per-member death-loop count (MemberDeathLoopTick)
     r.fruitlessFights = 0; // ... and a fresh pull/rest/fight-end round count (FruitlessFightsTick): the resume's own try
     r.stallStep = static_cast<std::size_t>(-1); // ... and a fresh stalled-round window with its one re-pull (PullStallTick)
     r.stallRepulled = false;
     r.stallIdleEnds = 0;
     r.stallIdleSinceMs = 0;
+    // An automatic resume is a retry of the same area, not a player's fresh attempt: its death and wipe rounds stay.
+    if (kind == ResumeKind::Player)
+        ClearDeathRoundArea(r);
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
     r.otherPartRescues = 0; // a resume gives the lead bot in another part fresh rescue teleports
@@ -7407,7 +7618,7 @@ enum class DoorRead
     Open,
 };
 
-inline bool DoorOpenWhilePaused(Run& r, const Facts& f);
+inline bool DoorOpenWhilePaused(Run& r, const Facts& f, ResumeKind kind = ResumeKind::Automatic);
 
 inline void RearmRescueAfterDeath(Run& r);
 
@@ -7439,7 +7650,7 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
             Facts open;
             open.doorNeedRead = true;
             open.doorNeedState = 1;
-            return DoorOpenWhilePaused(r, open);
+            return DoorOpenWhilePaused(r, open, ResumeKind::Player);
         }
         if (door == DoorRead::Unread)
         {
@@ -7541,7 +7752,7 @@ inline bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint32_
     if (r.ceilingQuietMs < kCeilingQuietMs)
         return false;
     r.ceilingResumedStep = r.step;
-    if (!Resume(r))
+    if (!Resume(r, ResumeKind::Automatic))
         return false;
     r.note = "the fight past the ceiling is over: going on by itself (regrouping)";
     return true;
@@ -7602,7 +7813,7 @@ inline bool LeadBackWhilePaused(Run& r, bool leadBack, std::uint32_t dt)
     if (r.leadBackMs <= kLeadBackSettleMs)
         return false;
     r.leadBackResumedStep = r.step;
-    if (!Resume(r))
+    if (!Resume(r, ResumeKind::Automatic))
         return false;
     r.note = "the lead bot is back: going on by itself (regrouping)";
     return true;
@@ -7630,7 +7841,7 @@ inline bool PlayerHoldBackWhilePaused(Run& r, const Facts& f, std::uint32_t dt)
     if (r.playerHoldBackMs <= kPlayerHoldBackSettleMs)
         return false;
     r.playerHoldResumedStep = r.step;
-    if (!Resume(r))
+    if (!Resume(r, ResumeKind::Automatic))
         return false;
     r.note = "the player is back with the party: going on by itself (regrouping)";
     return true;
@@ -7952,13 +8163,13 @@ inline bool DoorKeyOpen(Run& r, const Facts& f, std::uint32_t dt, std::string& o
 
 // The door hold's pause ends by itself the tick the glue reads the door open (it reads the door while paused too);
 // the run resumes with a resume's regroup. True when it resumed.
-inline bool DoorOpenWhilePaused(Run& r, const Facts& f)
+inline bool DoorOpenWhilePaused(Run& r, const Facts& f, ResumeKind kind)
 {
     if (r.state != State::Paused || !r.doorPaused || !f.doorNeedRead || f.doorNeedState != 1)
         return false;
     std::uint8_t const leg = r.doorPausedLeg;
     r.legNeedDecided.insert(leg);
-    if (!Resume(r))
+    if (!Resume(r, kind))
         return false;
     r.note = "door to leg " + (r.plan ? NeedLegLabel(*r.plan, leg) : std::to_string(leg)) +
         " reads open: going on by itself (regrouping)";
@@ -17330,6 +17541,7 @@ inline SpawnEventGate SpawnEventsOff(const std::vector<std::vector<int>>& events
 // than printing 0 0 0 as its place.
 inline void BossSearchDown(Run& r, const Facts& f, const PlanStep& s, std::uint32_t awayMs)
 {
+    ClearDeathRoundArea(r);
     std::string const after = " (an instance search after " + std::to_string(awayMs / 1000) + " s)";
     if (!f.bossSearchCorpseGuid)
     {
@@ -17696,6 +17908,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         if (WaitForPatroller(r, f, s, dt, order, timedOut))
             return;
         bool const fought = r.pulls > 0;
+        if (fought || r.deathRoundCleanFight)
+            ClearDeathRoundArea(r);
         // Read before NextStep: its ResetStep clears the step's passes and zeroes its pulls.
         std::string const passedNote = PassedResidueNote(r, f, s);
         std::string const nearestNote = NearestLeftNote(r, f, s);
@@ -17713,6 +17927,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         std::string const diedAs = f.bossOwnDead && f.bossOwnDeadEntry && f.bossOwnDeadEntry != s.entry
             ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
         bool const fought = r.pulls > 0;
+        ClearDeathRoundArea(r);
         NextStep(r, "boss down" + diedAs);
         r.fightForwardDue = fought; // FightForwardTick
     }
@@ -24191,7 +24406,7 @@ inline bool RegroupPlayerWait(Run& r, const Facts& f, std::uint32_t dt)
     return true;
 }
 
-inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines);
+inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds);
 inline void EndRetreat(Run& r);
 inline std::string JoinerReport(const Run& r);
 
@@ -24224,6 +24439,9 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // gather's ceiling waits for them meanwhile (HeldStragglerWait).
     std::string const dropNote = CombatDropTick(r, in, dt);
     const Facts& f = (unattackable || nestOnly || unengaged) ? quiet : in;
+    // A round boundary follows the fight the party really had, not the quiet view the step rules run on; a stale
+    // combat flag older than the same grace the fight rules use is over.
+    bool const combatForRounds = in.anyInCombat && !(in.staleCombat && r.staleMs > kStaleCombatGraceMs);
     // The boss's patrol round, read once by the glue for the current boss step: latched here so a paused tick does
     // not ask the world again (ResetStep clears it for a resumed step).
     if (f.bossPatrolRead && !r.bossPatrolRead)
@@ -24272,13 +24490,13 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
                     r.note = "waiting for the summoned " + pending;
                 }
                 else
-                    order = TickBody(r, HoldView(r, f), dt, lines);
+                    order = TickBody(r, HoldView(r, f), dt, lines, combatForRounds);
             }
             held = true;
         }
     }
     if (!held)
-        order = TickBody(r, f, dt, lines);
+        order = TickBody(r, f, dt, lines, combatForRounds);
     // A jump in the tick body set r.step straight at the stop, after the check at the tick's start
     // (AbandonDeferRetry): any order built for the stop step is dropped.
     if (r.untilHit || StopAtUntil(r))
@@ -24721,7 +24939,7 @@ inline void JoinersTick(Run& r, const Facts& f, std::uint32_t dt)
     }
 }
 
-inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines)
+inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds)
 {
     std::string order;
     if (r.state != State::Running)
@@ -24779,7 +24997,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.returnHold.clear();
     UpdateSummonOutcomes(r, f);
     NoteDeadSeen(r, f);
-    if (MemberDeathLoopTick(r, f))
+    if (MemberDeathLoopTick(r, f, combatForRounds))
         return order;
     NoteLeadDeath(r, f);
     // A member revived away from the party walks to the lead bot (#313, #801): before the fight, regroup and step rules,
@@ -25965,7 +26183,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // With the aggro estimate off, a pack of kBigPackUnits or more in sight on this pull step is a big pull: the full
     // lines (BigPackHere), and a rest to them before its pull once a step.
     bool const bigHere = BigPackHere(r, f, *s, stepOver);
-    bool const lightAhead = f.lightRest && !bigHere && LightRestAhead(r, stepOver ? r.step + 1 : r.step);
+    bool const lightAhead = f.lightRest && !bigHere && !r.wipeFullRestDue && r.stepWipeRounds == 0 &&
+        LightRestAhead(r, stepOver ? r.step + 1 : r.step);
     // A `rest` row with the full flag runs to the full-rest lines (95 % health and mana), never the ordinary ones.
     RestLines const gate = s->kind == PlanStepKind::Rest && (s->flags & ai::kPlanFlagRestFull) ? kFullRestLines : lines;
     RestLines const light = LightLines(gate);
@@ -26003,6 +26222,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.restForEating = false;
             r.restForPullMana = false;
             r.restLight = false;
+            if (Rested(f, lines) || r.phaseMs >= kRestCapMs)
+                r.wipeFullRestDue = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
             EnterPhase(r, Phase::Begin);
         }
@@ -26037,11 +26258,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             return order;
         }
     }
-    if (r.phase == Phase::Begin && (r.restDue || (s->kind == PlanStepKind::Rest && !r.stepRested)))
+    if (r.phase == Phase::Begin &&
+        (r.restDue || (r.wipeFullRestDue && !InEvent(r)) || (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
-        bool const lightRest = !forced && lightAhead;
-        bool const restWanted = forced || NeedsRest(f, lightRest ? light : gate);
+        bool const wipeRest = (r.wipeFullRestDue ||
+            (r.stepWipeRounds > 0 && (s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss))) && !InEvent(r);
+        bool const lightRest = !forced && !wipeRest && lightAhead;
+        bool const restWanted = forced || (wipeRest ? !Rested(f, lines) : NeedsRest(f, lightRest ? light : gate));
         // A rest due while the run lets the fight go stays pending: the queued combat drop clears the flags a tick
         // later, and the same step then rests before its pull instead of going out at the fight's health. The
         // step's own idle ceiling bounds the wait if the drop never clears them.
@@ -26060,10 +26284,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.restForJoiners = false;
             r.restForPullMana = false; // an ordinary rest: only the healer mana gate's own rest ends on the mana line
             r.restRepeatMs = 0;
-            r.note = "resting";
+            r.note = wipeRest ? "resting to full after wipe" : "resting";
             order = "rest";
             return order;
         }
+        if (wipeRest && Rested(f, lines))
+            r.wipeFullRestDue = false;
     }
     // A bot that sat down to eat or drink after the fight is resting even
     // above the start lines (the tank at 82 % ate before Uldaman pull 17 and
