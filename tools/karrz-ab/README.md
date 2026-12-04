@@ -40,8 +40,68 @@ Comparability caveats:
 - WC's last boss only appears after the Naralex event.
 - The 10-minute stop flag is only a flag. Any in-combat sample or one failed tank
   poll cancels it, so both sides must be stopped by the same rule.
-- Boss index order is not verified against the instance scripts here.
+- The extended catalogue uses explicit GetBossState indices verified against the pinned Classic
+  core. These are not legacy GetData event slots or DungeonEncounter DBC identifiers.
+  Side B must expose the same Classic encounter-index contract; its live compatibility
+  has not been exercised by these offline fixtures.
 
 Tests (standard library only):
 
-    python3 -m unittest tools/karrz-ab/test_karrz_ab.py
+    python3 -m unittest discover -s tools/karrz-ab -p 'test_*.py'
+
+## Extended dungeon catalogue
+
+`dungeon_catalog.py` adds 13 keys. The sampler polls required bosses in plan order,
+then the optional observations. Both sides send the **explicit** encounter index to
+`.instance getbossstate`; using the position in a reordered list would poll the wrong
+boss. Optional observations get normal `<label>_alive` CSV fields.
+
+| Key | Map | Final label (metadata) |
+|---|---:|---|
+| uldaman | 70 | Archaedas |
+| zf | 209 | Ukorz |
+| mara_orange | 349 | Theradras |
+| mara_purple | 349 | Theradras |
+| st | 109 | Eranikus |
+| brd | 230 | Thaurissan |
+| lbrs | 229 | Wyrmthalak |
+| strat_live | 329 | Willey |
+| strat_ud | 329 | Rivendare |
+| scholo | 289 | Gandling |
+| dm_east | 429 | Alzzin |
+| dm_west | 429 | Tortheldrin |
+| dm_north | 429 | Gordok |
+
+The catalogue's `(label, encounter_index)` pairs record route order in `bosses` and
+unscored observations in `optional`. The original RFC/WC/SFK creature/DBC tuples remain
+unchanged; `sampler.DUNGEONS[*].encounter_ids` is the common authoritative polling map.
+
+`final` and `optional` are data, not new scoring rules or sampler stop conditions.
+**score.py is unchanged:** it requires transitions for every required `bosses` entry,
+uses the last required death for clear time, and ignores optional columns. A final-label
+death alone is not a clear. RFC/WC/SFK commands, column order and scoring are retained.
+The sampler still ends at its duration/error limit or interruption, not a boss flag.
+
+Provenance: the v2 dungeon entry list was reconciled with reviewed local plan changes
+(high `9f3b8a8f5`, low `a985e5e`). Compared with the original v2 list:
+
+- Orange Mara adds Celebras after Razorlash; Vyletongue remains optional.
+- LBRS adds Gizrul after Halycon.
+- Live Stratholme adds Timmy before Galford. Balnazzar stays before Willey;
+  Willey remains the final route label.
+- Undead Stratholme adds Ramstein before Rivendare.
+- Scholomance adds Gandling after Alexei and makes Gandling the final label.
+- BRD adds Plugger then Phalanx after Fineous, and Seven after Flamelash.
+  Ring of Law remains optional.
+
+IDs match `*ENC_*` enum values in the Classic instance scripts at core
+`909a69a07dc19bec30bbe5729f566aee2a34fe3f`, the module's pinned core. The plan fixes
+are catalogue provenance, not silently applied migrations: ensure both test sides
+use the agreed required list before comparing runs. Mara/Stratholme share maps
+across wings; a map ID does not identify which route was run. Choose the matching
+key explicitly. Added observations increase command count per sample; the sampler
+retains its existing interval/timeout handling.
+
+The tests use fake transports only, including non-contiguous/reordered IDs, unknown
+replies, optional CSV fields and unchanged clear-time semantics. They do not start
+any server, access credentials, or prove live encounter-state persistence.
