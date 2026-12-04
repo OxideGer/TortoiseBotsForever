@@ -670,6 +670,7 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
             read.ownWaypoint = c.ownWaypoint;
             read.followsWaypointLeader = c.followsWaypointLeader;
             read.airborne = c.airborne;
+            read.fleeing = c.fleeing;
             if (AirborneFloorAsked(read, step.radius, marginYd) && ground)
             {
                 float groundZ = 0.0f;
@@ -1567,7 +1568,10 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             if (step->entry)
                 entries.push_back(step->entry);
             float const range = std::min(toPoint + step->radius, 2.0f * kSeeYd);
-            float const packRange = std::min(toPoint + step->radius + (f.packClearMarginYd > 0.0f ? kSpawnPatrolSeeYd : kPatrolSeeYd), 2.0f * kSeeYd);
+            float const packSee = f.packClearMarginYd > 0.0f ? kSpawnPatrolSeeYd : kPatrolSeeYd;
+            // kPullRowAliveYd (40) is no key's: a unit of the row's entry that close to the step point is read even with the
+            // pack-clear band off.
+            float const packRange = std::min(toPoint + std::max(step->radius + packSee, kPullRowAliveYd), 2.0f * kSeeYd);
             std::vector<CreatureObs> creatures;
             for (std::uint32_t entry : entries)
             {

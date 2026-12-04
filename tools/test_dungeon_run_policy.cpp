@@ -1682,6 +1682,65 @@ static void TestRestFullGate()
     }
 }
 
+// A rest-to-full row that a fight interrupts: the fight's end moves the phase back to Begin, and the gate then
+// decides again. It must use the full lines (95 %), never the light ones: at 84 % health the light end (75 %) is
+// already met and the row would finish on the tick after the fight, with the party never rested (the Gnomeregan wall
+// rest ended in 2-3 s in the 2026-12-04 live runs). The ordinary row keeps its light lines (the control case).
+static void TestRestFullHoldsAfterAFight()
+{
+    auto planWith = [](std::uint32_t flags)
+    {
+        DungeonPlan plan;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = flags;
+        plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        return plan;
+    };
+    for (std::uint32_t const flags : {ai::kPlanFlagRestFull, 0u})
+    {
+        DungeonPlan plan = planWith(flags);
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 84;
+        f.minHealerManaPct = 82;
+        f.minManaPct = 62;
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+        // A fight in the rest (a patrol walked in): the rest keeps its phase through it.
+        UnitFact u = Unit(0x9001, 6234, 12.0f);
+        u.hostile = true;
+        u.attackable = true;
+        f.anyInCombat = true;
+        f.engagedUnits = {u};
+        Tick(r, f);
+        CHECK(r.phase == Phase::Rest && r.fighting);
+        // The fight is over, the party at 84/82/62: over the light lines, under the full ones.
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f);
+        if (flags & ai::kPlanFlagRestFull)
+        {
+            CHECK(r.step == 0);
+            CHECK(r.phase == Phase::Rest); // the full row rests again, it is not "rested"
+            CHECK(Tick(r, f).empty());
+            CHECK(r.phase == Phase::Rest);
+            // Everybody at 95 %: now the row is done.
+            f.minHealthPct = 95;
+            f.minHealerManaPct = 95;
+            f.minManaPct = 95;
+            for (int i = 0; i < 2 && r.step == 0; ++i)
+                Tick(r, f);
+            CHECK(r.step == 1);
+        }
+        else
+        {
+            // The ordinary row: its light lines, met, finish it (unchanged).
+            CHECK(r.step == 1);
+        }
+    }
+}
+
 // T1 through the tick: a rest fight whose tank leaves stay without a guard
 // pick-up, so no guard return is pending: a kill_first focus (CommanderFocus
 // takes every bot off "stay", RelaxTacticalMovement). Only Run::fighting
@@ -22419,10 +22478,11 @@ static void TestClassifyPullRead()
     in.spawnYd = 25.0f;
     in.ownWaypoint = true;
     CHECK(ClassifyPullRead(in, 20.5f, 10.0f) == PullRead::Left); // not spawn-owned, beyond radius + kPatrolSeeYd
-    // Formation followers of a waypoint leader count as patrollers while the gate is on, not with it off.
+    // Formation followers of a waypoint leader count as patrollers while the gate is on, not with it off. (Past
+    // kPullRowAliveYd: inside it the row's own band makes any unit of the entry residue, gate or no gate.)
     in = PullReadIn();
-    in.fromPoint = 40.0f;
-    in.fromPoint2d = 40.0f;
+    in.fromPoint = 45.0f;
+    in.fromPoint2d = 45.0f;
     in.followsWaypointLeader = true;
     CHECK(ClassifyPullRead(in, 20.5f, 10.0f) == PullRead::Patroller);
     CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Left);
@@ -22431,6 +22491,31 @@ static void TestClassifyPullRead()
     in.fromPoint2d = 40.0f;
     in.ownWaypoint = true;
     CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Patroller);
+    // A unit of the step's own entry within kPullRowAliveYd (40) of the pull point, not fled, is the row's own pack:
+    // residue, so the step waits for it. The rule is no key's (the band off leaves it standing), and a unit past 40 yd,
+    // one that fled, or one on another floor is left as before.
+    in = PullReadIn();
+    in.fromPoint = 35.0f;
+    in.fromPoint2d = 33.0f;
+    in.dz = 2.0f;
+    CHECK(ClassifyPullRead(in, 20.5f, 10.0f) == PullRead::Residue);
+    CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Residue);
+    in = PullReadIn();
+    in.fromPoint = 41.0f;
+    in.fromPoint2d = 41.0f;
+    in.dz = 2.0f;
+    CHECK(ClassifyPullRead(in, 20.5f, 10.0f) == PullRead::Left);
+    PullReadIn fled = PullReadIn();
+    fled.fromPoint = 35.0f;
+    fled.fromPoint2d = 35.0f;
+    fled.dz = 2.0f;
+    fled.fleeing = true;
+    CHECK(ClassifyPullRead(fled, 20.5f, 10.0f) == PullRead::Left);
+    PullReadIn above = PullReadIn();
+    above.fromPoint = 35.0f;
+    above.fromPoint2d = 35.0f;
+    above.dz = 15.0f;
+    CHECK(ClassifyPullRead(above, 20.5f, 10.0f) == PullRead::Left);
 }
 
 // --- Zul'Gurub walk 3 (2026-10-30, run.log 252-253, 400-401): two Bloodseeker Bats (11368) flew 12-20 yd above a
@@ -22464,7 +22549,7 @@ static void TestFlyingUnitOverTheCentresFloorIsResidue()
     f.packResidue = {Residue(0xc001, 11368, 21.0f, 6.7f, -12160.4f, -1484.6f, 150.9f)};
     CHECK(Tick(r, f) == "pullback 49153");
     CHECK(r.step == 0);
-    CHECK(r.note == "pack not cleared: 1 left within 30.5 yd of the pull centre (re-pull 1 of 3); pulling 11368");
+    CHECK(r.note == "pack not cleared: 1 left within 40.0 yd of the pull centre (re-pull 1 of 3); pulling 11368");
 }
 
 static void TestFlyingUnitOverAnotherFloorIsNotResidue()
@@ -22561,7 +22646,7 @@ static void TestPackResidueIsPulledBeforePackCleared()
     f.packResidue = {Residue(0xc001, 11368, 29.3f, 23.2f, -12155.5f, -1455.09f, 130.6f)};
     CHECK(Tick(r, f) == "pullback 49153");
     CHECK(r.step == 0);
-    CHECK(r.note == "pack not cleared: 1 left within 30.5 yd of the pull centre (re-pull 1 of 3); pulling 11368");
+    CHECK(r.note == "pack not cleared: 1 left within 40.0 yd of the pull centre (re-pull 1 of 3); pulling 11368");
     f.packResidue.clear();
     r.phase = Phase::Begin;
     CHECK(Tick(r, f).empty());
@@ -22604,8 +22689,9 @@ static void TestPackResidueCapPauses()
     CHECK(pulls == 3 && r.state == State::Running);
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Paused);
-    CHECK(r.note == "pack not cleared after 3 re-pulls: 2 left within 30.5 yd of the pull centre "
-        "(11368 0x000000000000c001 23.2 yd, 11368 0x000000000000bfff 24.0 yd): clear it, then .bot run resume, or .bot run skip");
+    CHECK(r.note == "pack left alive: 11368 hp not read 0x000000000000c001 23.2 yd, 11368 hp not read "
+        "0x000000000000bfff 24.0 yd (2 left within 40.0 yd of the pull centre; 3 re-pulls did not clear it): "
+        "clear it, then .bot run resume, or .bot run skip");
 }
 
 // --- Zul'Gurub walk 5 (2026-10-30, run.log 352-367 and 592-614): Bloodseeker Bats (11368) hovering over the centre's
@@ -22721,8 +22807,8 @@ static void TestAloftResidueAtTheCapIsLeftNotPaused()
         }
         CHECK(Tick(m, mf).empty());
         CHECK(m.state == State::Paused);
-        CHECK(m.note == "pack not cleared after 3 re-pulls: 1 left within 30.5 yd of the pull centre "
-            "(11368 0x000000000000bfff 24.0 yd): clear it, then .bot run resume, or .bot run skip");
+        CHECK(m.note == "pack left alive: 11368 hp not read 0x000000000000bfff 24.0 yd (1 left within 40.0 yd of the "
+            "pull centre; 3 re-pulls did not clear it): clear it, then .bot run resume, or .bot run skip");
     }
     // Two fliers: the nearest takes all three re-pulls; the other, never pulled, is not waived: the cap pauses for
     // it (Codex review of the walk 5 fix).
@@ -22737,8 +22823,8 @@ static void TestAloftResidueAtTheCapIsLeftNotPaused()
         }
         CHECK(Tick(m, mf).empty());
         CHECK(m.state == State::Paused);
-        CHECK(m.note == "pack not cleared after 3 re-pulls: 1 left within 30.5 yd of the pull centre "
-            "(11368 0x000000000000c004 22.0 yd): clear it, then .bot run resume, or .bot run skip");
+        CHECK(m.note == "pack left alive: 11368 hp not read 0x000000000000c004 22.0 yd (1 left within 40.0 yd of the "
+            "pull centre; 3 re-pulls did not clear it): clear it, then .bot run resume, or .bot run skip");
         CHECK(m.residueOutOfReach.count(0xc001) && !m.residueOutOfReach.count(0xc004));
     }
 }
@@ -22752,7 +22838,7 @@ static void TestReachableFlierStillRepulls()
     Facts f = ZgParty();
     f.packResidue = {Walk5Bat(0xc001, 21.0f, 6.7f)};
     CHECK(Tick(r, f) == "pullback 49153");
-    CHECK(r.note == "pack not cleared: 1 left within 30.5 yd of the pull centre (re-pull 1 of 3); pulling 11368");
+    CHECK(r.note == "pack not cleared: 1 left within 40.0 yd of the pull centre (re-pull 1 of 3); pulling 11368");
     r.phase = Phase::Begin; // no refusal: the pull drew no fight this time
     CHECK(Tick(r, f) == "pullback 49153");
     CHECK(r.packRepulls == 2 && r.state == State::Running);
@@ -22762,15 +22848,20 @@ static void TestReachableFlierStillRepulls()
     CHECK(r.step == 1 && r.note == "pack cleared");
 }
 
-static void TestPackClearGateOff()
+// The pack-clear band off (AiPlayerbot.DungeonRunPackClearMarginYd = 0) no longer ends a pull step with one of its own
+// units left alive: the row's own 40 yd rule (kPullRowAliveYd) holds whatever the key says (the 40 yd reach is the
+// facts' classification, ClassifyPullRead's cases above).
+static void TestPackClearGateOffStillHoldsTheRowsOwnUnit()
 {
-    DungeonPlan plan = ZgPlateauPlan();
-    Run r = Start(&plan);
-    Facts f = ZgParty();
-    f.packClearMarginYd = 0.0f;
-    f.packResidue = {Residue(0xc001, 11368, 29.3f, 23.2f, -12155.5f, -1455.09f, 130.6f)};
-    CHECK(Tick(r, f).empty());
-    CHECK(r.step == 1 && r.note == "pack cleared");
+    {
+        DungeonPlan plan = ZgPlateauPlan();
+        Run r = Start(&plan);
+        Facts f = ZgParty();
+        f.packClearMarginYd = 0.0f;
+        f.packResidue = {Residue(0xc001, 11368, 29.3f, 23.2f, -12155.5f, -1455.09f, 130.6f)};
+        CHECK(Tick(r, f) == "pullback 49153");
+        CHECK(r.step == 0 && r.packRepulls == 1);
+    }
 }
 
 static void TestResidueInAnotherStepsRadiusIsLeft()
@@ -23120,6 +23211,35 @@ static void TestFightStepEndWaitsOnResidue()
     CHECK(FightStepEnd(r, f, plan.steps[0]) == FightEnd::NotYet);
     f.packResidue.clear();
     CHECK(FightStepEnd(r, f, plan.steps[0]) == FightEnd::Cleared);
+}
+
+// 2026-12-04 Gnomeregan wall, pull group 6: the fight ended with its Dark Iron Agent at 13 % and a Mechanized Guardian
+// at 5 % left alive 25-38 yd from the pull point; the step ended "cleared" and the run walked on (the agent then killed
+// the party during the next step). The row's own unit inside kPullRowAliveYd now keeps the step open, the residue pull
+// goes out for it, and a unit the re-pulls could not clear is named with its hp before the next step.
+static void TestPullRowLeftAliveBlocksTheStep()
+{
+    DungeonPlan plan = ZgPlateauPlan();
+    Run r = Start(&plan);
+    Facts f = ZgParty();
+    UnitFact agent = Residue(0xabc1, 11368, 38.0f, 35.0f, -12130.0f, -1460.0f, 130.9f);
+    agent.health = 13;
+    agent.maxHealth = 100;
+    f.packResidue = {agent};
+    CHECK(FightStepEnd(r, f, plan.steps[0]) == FightEnd::NotYet);
+    CHECK(Tick(r, f) == "pullback 43969");
+    CHECK(r.step == 0);
+    r.phase = Phase::Begin;
+    for (int i = 1; i < 3; ++i)
+    {
+        CHECK(Tick(r, f) == "pullback 43969");
+        r.phase = Phase::Begin;
+    }
+    CHECK(r.state == State::Running && r.packRepulls == 3);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note == "pack left alive: 11368 13% 0x000000000000abc1 35.0 yd (1 left within 40.0 yd of the pull centre; "
+        "3 re-pulls did not clear it): clear it, then .bot run resume, or .bot run skip");
 }
 
 static void TestZeroPullClearNamesNearestLeft()
@@ -43446,7 +43566,7 @@ int main()
     TestStepUnitRefusalAfterResiduePullKeepsTheApproach();
     TestAloftResidueAtTheCapIsLeftNotPaused();
     TestReachableFlierStillRepulls();
-    TestPackClearGateOff();
+    TestPackClearGateOffStillHoldsTheRowsOwnUnit();
     TestResidueInAnotherStepsRadiusIsLeft();
     TestPassedResidueIsNamed();
     TestSpawnOwnedPatrollerCapPauses();
@@ -43463,6 +43583,7 @@ int main()
     TestStragglerPullWaitsAtTheLoopPointForThePatrolToComeNear();
     TestSpawnOwnedPatrollerGateOffUsesTheOldRule();
     TestFightStepEndWaitsOnResidue();
+    TestPullRowLeftAliveBlocksTheStep();
     TestZeroPullClearNamesNearestLeft();
     TestNoPatrollerWaitWithoutALivingHostilePatroller();
     TestBigPackStandWalkWaitsForTheParty();
@@ -43534,6 +43655,7 @@ int main()
     TestPullGatherAndFight();
     TestLeadHoldsStayWhileResting();
     TestRestFullGate();
+    TestRestFullHoldsAfterAFight();
     TestRestFightLeavesTheLeadOffStay();
     TestRestFightFocusLeavesTheLeadOffStay();
     TestRestStaleCombatStillHoldsTheLead();

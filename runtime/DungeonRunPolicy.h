@@ -713,6 +713,11 @@ constexpr std::uint32_t kHpHeldMs = 60000;
 // the patrol was decided whether it came alone or into the Keeper's fight.
 constexpr std::uint32_t kPatrolWaitMs = 60000;    // ... waited for this long at most (a shorter timeout_s of the step caps it)
 constexpr float kPatrolSeeYd = 30.0f;             // the glue reads patrollers of the step's entries this far outside its radius
+// A pull step is not done while a unit of its own entry stands this close to the pull point and not fled (the 2026-12-04
+// Gnomeregan wall: pull group 6 ended "cleared" with its Dark Iron Agent at 13 % and a Mechanized Guardian at 5 % left
+// 25-38 yd from the point; the agent then killed the party during the next step). The residue band (radius + the key)
+// is narrower and leaves such a unit by; this one is the row's own pack, not another row's.
+constexpr float kPullRowAliveYd = 40.0f;
 // The straggler pull (AiPlayerbot.DungeonRunStragglerPull): a pack unit or a patrol the step waits for that did not
 // come is pulled by the acting tank instead of the pause. Each try's walk in and pull, and the clearance the walk
 // keeps off another not-yet-pulled pack's aggro reach (the pack's own reach plus this).
@@ -1676,6 +1681,7 @@ struct PullReadIn
     bool ownWaypoint = false; // its default movement type is WAYPOINT
     bool followsWaypointLeader = false; // formation member (not the leader), its living leader on WAYPOINT
     bool airborne = false;    // the creature flies (Creature::CanFly: InhabitType air, or flying/levitating now)
+    bool fleeing = false;     // it runs at low health: it has left the pack (PullRowLeft)
     // ... and the floor under it (the map height at its x,y from its z down) is within kPackResidueZYd of the
     // centre's z: no other floor between it and the pull. Read only where AirborneFloorAsked says (one height query).
     bool airborneSameFloor = false;
@@ -16420,16 +16426,25 @@ inline bool SameFloorUnder(bool groundFound, float groundZ, float centreZ)
 {
     return groundFound && std::fabs(groundZ - centreZ) <= kPackResidueZYd;
 }
+// A unit of the step's entry left alive within kPullRowAliveYd of the pull point is the row's own pack: the step waits
+// for it (residue, pulled again) instead of walking on. Not one that fled at low health (it left the pack) and not one
+// on another floor.
+inline bool PullRowLeft(const PullReadIn& in)
+{
+    return !in.fleeing && in.fromPoint <= kPullRowAliveYd && std::fabs(in.dz) <= kPackResidueZYd;
+}
 // `patrolSeeYd`: how far outside the radius a waypoint patroller is listed (kStandPullSeeYd on a stand-pull pull row).
 inline PullRead ClassifyPullRead(const PullReadIn& in, float radius, float marginYd, float patrolSeeYd = kPatrolSeeYd)
 {
     if (in.fromPoint <= radius)
         return PullRead::Unit;
     if (marginYd <= 0.0f) // the gate off: today's patroller rule exactly (a stand-pull row: its spawn and followers too)
-        return (in.ownWaypoint || (patrolSeeYd > kPatrolSeeYd && (in.followsWaypointLeader || SpawnOwned(in, radius)))) &&
-                in.fromPoint <= radius + patrolSeeYd
-            ? PullRead::Patroller
-            : PullRead::Left;
+    {
+        if ((in.ownWaypoint || (patrolSeeYd > kPatrolSeeYd && (in.followsWaypointLeader || SpawnOwned(in, radius)))) &&
+            in.fromPoint <= radius + patrolSeeYd)
+            return PullRead::Patroller;
+        return PullRowLeft(in) ? PullRead::Residue : PullRead::Left;
+    }
     // A flying unit over the centre's own floor is residue at any height (ZG walk 3's bats); over another floor, or
     // a ground unit, keeps the height bound.
     if (in.fromPoint2d <= radius + marginYd &&
@@ -16439,7 +16454,7 @@ inline PullRead ClassifyPullRead(const PullReadIn& in, float radius, float margi
         return PullRead::Patroller;
     if ((in.ownWaypoint || in.followsWaypointLeader) && in.fromPoint <= radius + patrolSeeYd)
         return PullRead::Patroller;
-    return PullRead::Left;
+    return PullRowLeft(in) ? PullRead::Residue : PullRead::Left;
 }
 
 // Whether a residue unit (Facts::packResidue) is still open: hostile, attackable, not passed, not out of reach, and
@@ -16452,10 +16467,10 @@ inline bool PackResidueOpenUnit(const Run& r, const Facts& f, const UnitFact& u)
     return u.spawnOwned || !(r.plan && ai::OwnedByOtherStep(*r.plan, r.step, u.entry, u.x, u.y, u.z, f.team));
 }
 
-// The open residue of a pull step; 0 with the gate off or on another kind.
+// The open residue of a pull step (the band, plus the row's own unit within kPullRowAliveYd); 0 on another kind.
 inline std::size_t PackResidueOpen(const Run& r, const Facts& f, const PlanStep& s)
 {
-    if (f.packClearMarginYd <= 0.0f || s.kind != PlanStepKind::Pull)
+    if (s.kind != PlanStepKind::Pull)
         return 0;
     std::size_t n = 0;
     for (const UnitFact& u : f.packResidue)
@@ -16518,13 +16533,13 @@ inline std::string NearestLeftNote(const Run& r, const Facts& f, const PlanStep&
 // step's own, with the same way back and PullUnit. True: the step waits or pulls; false: nothing is open.
 inline bool PackResidueTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
-    if (f.packClearMarginYd <= 0.0f || f.anyInCombat || s.kind != PlanStepKind::Pull)
+    if (f.anyInCombat || s.kind != PlanStepKind::Pull)
         return false;
     std::size_t const open = PackResidueOpen(r, f, s);
     if (open == 0)
         return false;
-    std::string const left = std::to_string(open) + " left within " + Num(s.radius + f.packClearMarginYd) +
-        " yd of the pull centre";
+    float const band = std::max(s.radius + f.packClearMarginYd, kPullRowAliveYd);
+    std::string const left = std::to_string(open) + " left within " + Num(band) + " yd of the pull centre";
     if (r.packRepulls >= f.packClearRepulls)
     {
         // A flier above the height bound that re-pulls went out for and did not bring down (ZG walk 5 step 37: a
@@ -16540,8 +16555,7 @@ inline bool PackResidueTick(Run& r, const Facts& f, const PlanStep& s, std::uint
         std::size_t const kept = PackResidueOpen(r, f, s);
         if (kept == 0)
             return false;
-        std::string const keptLeft = std::to_string(kept) + " left within " +
-            Num(s.radius + f.packClearMarginYd) + " yd of the pull centre";
+        std::string const keptLeft = std::to_string(kept) + " left within " + Num(band) + " yd of the pull centre";
         std::vector<const UnitFact*> units;
         for (const UnitFact& u : f.packResidue)
             if (PackResidueOpenUnit(r, f, u))
@@ -16555,10 +16569,12 @@ inline bool PackResidueTick(Run& r, const Facts& f, const PlanStep& s, std::uint
         {
             if (!list.empty())
                 list += ", ";
-            list += std::to_string(u->entry) + " " + GuidArg(u->guid) + " " + Num(u->distSpot) + " yd";
+            list += std::to_string(u->entry) + " " +
+                (u->maxHealth ? std::to_string(u->health) + "%" : std::string("hp not read")) + " " +
+                GuidArg(u->guid) + " " + Num(u->distSpot) + " yd";
         }
-        Pause(r, "pack not cleared after " + std::to_string(f.packClearRepulls) + " re-pulls: " + keptLeft + " (" + list +
-            "): clear it, then .bot run resume, or .bot run skip");
+        Pause(r, "pack left alive: " + list + " (" + keptLeft + "; " + std::to_string(f.packClearRepulls) +
+            " re-pulls did not clear it): clear it, then .bot run resume, or .bot run skip");
         return true;
     }
     const UnitFact* pick = nullptr;
@@ -26186,8 +26202,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     bool const lightAhead = f.lightRest && !bigHere && !r.wipeFullRestDue && r.stepWipeRounds == 0 &&
         LightRestAhead(r, stepOver ? r.step + 1 : r.step);
     // A `rest` row with the full flag runs to the full-rest lines (95 % health and mana), never the ordinary ones.
-    RestLines const gate = s->kind == PlanStepKind::Rest && (s->flags & ai::kPlanFlagRestFull) ? kFullRestLines : lines;
+    bool const fullRestRow = s->kind == PlanStepKind::Rest && (s->flags & ai::kPlanFlagRestFull);
+    RestLines const gate = fullRestRow ? kFullRestLines : lines;
     RestLines const light = LightLines(gate);
+    // A full-rest row never takes the light lines: a fight that interrupts it (the rest's phase goes back to Begin and
+    // the gate decides again) would find the party over the light end lines (75 % health) and finish the row un-rested
+    // (the Gnomeregan wall rest ended in 2-3 s in the 2026-12-04 live runs).
+    bool const lightAheadRow = lightAhead && !fullRestRow;
     // A party whose whole fight is with units the group cannot attack has no rest to gain (CombatLetGo): the bots
     // cannot sit, so the rest would spend its cap without a point of health or mana. The rest gate stands down and a
     // running rest ends; the rest stays due and the step waits for the queued combat drop, then rests before its pull.
@@ -26198,7 +26219,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.eatWaitMs += dt;
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
-        bool const lightDone = r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
+        bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
         // The pull's healer mana gate rests only until its line, not to the full rest lines: the next pull needs that much.
         // Its own clock ending the wait leaves the rest too, so the gate (not the rest phase) decides the pull or pause.
         bool const pullManaDone = r.restForPullMana && f.minHealerManaPct >= PullHealerManaLine(r, f);
@@ -26245,7 +26266,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.joinerRest)
     {
         r.joinerRest = false;
-        if (!Rested(f, lines) && !InEvent(r) && !combatLetGo)
+        if (!Rested(f, gate) && !InEvent(r) && !combatLetGo)
         {
             EnterPhase(r, Phase::Rest);
             r.restForEating = false;
@@ -26264,7 +26285,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
         bool const wipeRest = (r.wipeFullRestDue ||
             (r.stepWipeRounds > 0 && (s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss))) && !InEvent(r);
-        bool const lightRest = !forced && !wipeRest && lightAhead;
+        bool const lightRest = !forced && !wipeRest && lightAheadRow;
         bool const restWanted = forced || (wipeRest ? !Rested(f, lines) : NeedsRest(f, lightRest ? light : gate));
         // A rest due while the run lets the fight go stays pending: the queued combat drop clears the flags a tick
         // later, and the same step then rests before its pull instead of going out at the fight's health. The
@@ -26300,12 +26321,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if ((r.phase == Phase::Begin || r.phase == Phase::Gather) && r.eatWaitMs < kRestCapMs)
     {
         // Under the light lines only while the lead bot itself is seated or the party is under them.
-        bool const mealHolds = lightAhead ? (f.leadResting && !Rested(f, gate)) || !Rested(f, light) : !Rested(f, gate);
+        bool const mealHolds = lightAheadRow ? (f.leadResting && !Rested(f, gate)) || !Rested(f, light) : !Rested(f, gate);
         if (f.eating > 0 && mealHolds && !InEvent(r) && !combatLetGo)
         {
             EnterPhase(r, Phase::Rest);
             r.restForJoiners = false;
-            r.restLight = lightAhead;
+            r.restLight = lightAheadRow;
             r.restForEating = true;
             r.restRepeatMs = 0;
             r.note = "resting: " + std::to_string(f.eating) + " eating or drinking";
@@ -26511,7 +26532,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             break;
         }
         case PlanStepKind::Rest:
-            NextStep(r, "rested");
+            // Why the row ended, with the party's own readings: the live log then says whether the lines were met or
+            // the 60 s cap ended a rest the party was still short of (the Gnomeregan wall row's 2-3 s endings).
+            NextStep(r, (Rested(f, gate) ? std::string("rested") : std::string("rest cap, the party still short")) +
+                " (party at " + std::to_string(f.minHealthPct) + " % health, " +
+                std::to_string(f.minHealerManaPct) + " % healer mana, " + std::to_string(f.minManaPct) + " % mana)");
             break;
         case PlanStepKind::Ritual:
             RitualStep(r, f, *s, order);

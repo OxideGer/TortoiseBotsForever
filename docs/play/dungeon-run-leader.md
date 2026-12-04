@@ -376,7 +376,7 @@ The run protects itself with these rules:
 - A refused pull whose stand search found none while the lead bot stands on a navmesh island hops it off first instead of pausing.
 - Risky fear families (`AiPlayerbot.DungeonRunAutoCcRisky`) are used only with the automatic crowd control on and room to run; see [Crowd control](#crowd-control).
 - `AiPlayerbot.DungeonRunNearWipeStopParty` gives parties the near-wipe stop too (raid default).
-- `AiPlayerbot.DungeonRunPackClearMarginYd` (default 10) is the pack-clear band, and `AiPlayerbot.DungeonRunPackClearRepulls` (default 3) the repulls before pausing.
+- `AiPlayerbot.DungeonRunPackClearMarginYd` (default 10) is the pack-clear band, and `AiPlayerbot.DungeonRunPackClearRepulls` (default 3) the repulls before pausing. Whatever the band, a pull step waits for a unit of its own entry left alive within 40 yd of its pull point and not fled: the run pulls it again, and after the repulls it pauses naming it with its health (`pack left alive: 6212 13%`).
 - The raid healer-guard (`AiPlayerbot.DungeonRunRaidHealerGuard`) is **Not on ForeverCore yet** (a raid run reads no guard: pathing and trash only).
 
 Retreat at 2 dead is opt-in with `AiPlayerbot.DungeonRunRetreatAt2Dead = 1` (default `0`), see the [dungeon and raid settings](../server/settings/dungeons-raids.md#aiplayerbotdungeonrunretreatat2dead).
@@ -419,9 +419,9 @@ Off: the run places no automatic mark and uses only the plan's own crowd-control
 
 The rest gate runs after every fight and before every step.
 It rests a living bot under 80% health, a healer under 50% mana, or other mana under 35% mana until 90% health, 80% healer mana, or 60% other mana, or for 60 s, and checks again every 20 s.
-A plan `rest` row with flag `524288` starts the gate even when nobody is low and ends it only at 95% health and 95% mana for every member (the healer's mana and the other mana users' too), still for at most 60 s.
+A plan `rest` row with flag `524288` starts the gate even when nobody is low and ends it only at 95% health and 95% mana for every member (the healer's mana and the other mana users' too), still for at most 60 s. Such a row never takes the light lines: a fight that interrupts the rest sends the party back to the gate at 95%, not at 75% health. The step the row ended leaves a note with the party's own readings (`rested (party at 95 % health, 95 % healer mana, 95 % mana)` or `rest cap, the party still short ...`), so a run says whether the rest reached the lines or its 60 s ran out.
 A party held in combat only by units the group cannot attack (a scripted NPC such as Shadowfang Keep's courtyard Arugal) does not rest: the bots cannot sit, so after those units have held the party for 10 s the gate stands down and the step goes on without waiting out a rest it cannot take. A rest that was due or under way stays pending and runs as soon as the combat flags drop, before the step's pull.
-With `AiPlayerbot.DungeonRunLightRest = 1` (default `1`), before a plain pull or with no fight ahead it starts only under 60% health, 35% healer mana, or 25% other mana, and ends at 75% health, 60% healer mana, or 45% other mana.
+With `AiPlayerbot.DungeonRunLightRest = 1` (default `1`), before a plain pull or with no fight ahead it starts only under 60% health, 35% healer mana, or 25% other mana, and ends at 75% health, 60% healer mana, or 45% other mana. A `rest` row with flag `524288` is never a light rest.
 With `AiPlayerbot.DungeonRunFightForward = 1` (default `1`), the next pack within 30 yd is pulled from where the tank stands.
 - Walking to and pulling a waited-for unit that never comes (`AiPlayerbot.DungeonRunStragglerPull`) is **Not on ForeverCore yet**.
 - A fight held open only by the run's own crowd control is broken one held unit at a time, without re-applying the hold.
