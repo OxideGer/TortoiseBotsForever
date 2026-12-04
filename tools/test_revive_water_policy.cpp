@@ -1,5 +1,5 @@
 // Standalone regression test for the dungeon run's water teleport of a revived member (ReviveWaterPolicy.h): it may only
-// fire for a member in its post-revive run-back, on the lead's map, in water, out of combat, with no boss movement claim and
+// fire for a member in its post-revive run-back, on the lead's map, in water or not, out of combat, with no boss movement claim and
 // no breath surfacing, and only after 30 s without 5 yd of progress toward the lead. A blocked tick (a fight, a boss claim,
 // a surfacing) keeps the clock: only real progress restarts it.
 //
@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 using namespace ai::revwater;
 
@@ -52,13 +53,55 @@ static void TestRejoinedIsNotTracked()
     CHECK(!MayFire(gate));
 }
 
-// The water teleport needs water: a member on dry land waits for the run's own encouragement.
-static void TestDryLandIsNotTracked()
+// The teleport does not need water: a member stranded on land (a cliff, the mouth of a flooded cave) is as stuck as one in the
+// pool. Live (BFD, three revived members 'running back' for 220 s, 110 yd out on land): the old rule dropped them at once.
+static void TestDryLandIsTrackedAndMayFire()
 {
     Gate gate = Eligible();
     gate.inWater = false;
-    CHECK(!Tracked(gate));
-    CHECK(!MayFire(gate));
+    CHECK(Tracked(gate));
+    CHECK(MayFire(gate));
+    CHECK(BlockedBy(gate) == Blocker::None);
+}
+
+// The live facts: three revived members stood 'running back' at 110-170 yd from the lead for 220 s, none of them in water, out
+// of combat, not surfacing, no boss movement. The decision function fires for each at the 30 s mark and is never held.
+static void TestLiveRunBackFactsFire()
+{
+    float const yd[3] = { 111.0f, 150.0f, 112.0f };   // (-198,133), (-248,162), (-202,134) from the lead
+    for (float d : yd)
+    {
+        Gate gate = Eligible();
+        gate.inWater = false;
+        Watch watch;
+        CHECK(Tick(watch, d, 394000) == Step::Waiting);
+        CHECK(Tick(watch, d + 2.0f, 394000 + 29000) == Step::Waiting);
+        CHECK(Tick(watch, d + 1.0f, 394000 + 30000) == Step::Fire);
+        CHECK(MayFire(gate));
+    }
+}
+
+// A due teleport that is held back names the condition (the live run had no line to say which): the first blocker in the rule's
+// order wins, and the note is throttled per member.
+static void TestBlockedByNamesTheCondition()
+{
+    Gate gate = Eligible();
+    CHECK(BlockedBy(gate) == Blocker::None);
+    gate.surfacingForBreath = true;
+    CHECK(BlockedBy(gate) == Blocker::Surfacing);
+    gate.bossMovementOwner = true;
+    CHECK(BlockedBy(gate) == Blocker::BossMovement);
+    gate.inCombat = true;
+    CHECK(BlockedBy(gate) == Blocker::InCombat);
+    gate.runningBack = false;
+    CHECK(BlockedBy(gate) == Blocker::NotTracked);
+    CHECK(std::string(BlockerName(Blocker::InCombat)).find("combat") != std::string::npos);
+    CHECK(std::string(BlockerName(Blocker::None)) == "nothing");
+
+    Watch watch;
+    CHECK(BlockedNoteDue(watch, 1000));                        // the first held tick writes
+    CHECK(!BlockedNoteDue(watch, 1000 + kBlockedNoteMs - 1));  // then once per window
+    CHECK(BlockedNoteDue(watch, 1000 + kBlockedNoteMs));
 }
 
 // A member on another map is not a water run-back in this instance: the distance measures nothing and the teleport would
@@ -172,7 +215,9 @@ int main()
 {
     TestSwimOffIsNotTracked();
     TestRejoinedIsNotTracked();
-    TestDryLandIsNotTracked();
+    TestDryLandIsTrackedAndMayFire();
+    TestLiveRunBackFactsFire();
+    TestBlockedByNamesTheCondition();
     TestAnotherMapIsNotTracked();
     TestCombatBlocks();
     TestBossOwnerBlocks();

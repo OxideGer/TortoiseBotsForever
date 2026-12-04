@@ -273,6 +273,33 @@ static void TestBreathWatchdog()
     CHECK(!BreathSeenDue(false, 600000, 1000));              // out of the water: no row (and no clock spent)
 }
 
+// The live rows of the breath watch (BFD, bot_events BreathWatchSeen, every one of them deep=0 because the depth probe read no map
+// grid in a model-only dungeon): a bot under water with the breath the row shows. The decision functions (what the trigger and the
+// action call) must be due for 19.4 s and below, quiet above, and the surfacing must aim above the bot, never at ground level 0.
+static void TestBreathWatchLiveFacts()
+{
+    // Live rows: breath in ms of a living human-race bot under water, in the order the run saw them.
+    std::int32_t const due[] = { 19453, 7539, 5327, 4184, 801, 684, 289, 253 };
+    std::int32_t const quiet[] = { 59960, 58995, 49906, 34213, 29427, 26077, 25521, 20000 };
+    for (std::int32_t breath : due)
+        CHECK(BreathWatchDue(true, breath, 100000, 40000, 0, 0));
+    for (std::int32_t breath : quiet)
+        CHECK(!BreathWatchDue(true, breath, 100000, 40000, 0, 0));
+    // One bot walked through: 60 s of air, fine at 34 s, due at 19.4 s, surfaced by the action's own step.
+    std::uint32_t underwater = 0, surface = 0, retry = 0;
+    CHECK(BreathWatchStep(true, 59960, 1000, underwater, surface, retry) == BreathWatch::None);
+    CHECK(BreathWatchStep(true, 34213, 26000, underwater, surface, retry) == BreathWatch::None);
+    CHECK(BreathWatchStep(true, 19453, 41000, underwater, surface, retry) == BreathWatch::Surface);
+    CHECK(BreathWatchStep(true, 7539, 53000, underwater, surface, retry) == BreathWatch::Hold);
+
+    // The move aims one yard over the surface when the surface is known, else well above the bot; never below the bot.
+    CHECK(SurfaceTargetZ(true, -48.0f, -61.0f) == -47.0f);
+    CHECK(SurfaceTargetZ(false, 0.0f, -61.0f) == -53.0f);
+    CHECK(SurfaceTargetZ(false, 0.0f, -61.0f) > -61.0f);
+    // A pool read the way the core reads it: surface -48, floor -66, collision height 2.03: deep, and a bot at -61 is 13 yd down.
+    CHECK(IsDeep(-48.0f, -66.0f, 2.03128f));
+}
+
 // A surfacing that cannot end is dropped by the order queue's reader: the action that owns the flag does not run while the bot is
 // dead (the dead engine has no dungeon strategy) or its move is refused (stunned, rooted, feared), so the flag would freeze the
 // queued orders forever. Dead, out of the water, or the minute spent is stale; a surfacing still in the water keeps its hold.
@@ -310,6 +337,7 @@ int main()
     TestShouldSettle();
     TestCombatSettleNeedsLowBreath();
     TestBreathWatchdog();
+    TestBreathWatchLiveFacts();
     TestBreathSurfaceStale();
     std::cout << "bot swim policy: all tests passed\n";
     return 0;

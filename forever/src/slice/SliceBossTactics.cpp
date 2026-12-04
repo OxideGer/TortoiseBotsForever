@@ -7,6 +7,7 @@
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
+#include <cstdio>
 #include "SpellAuraDefines.h"
 #include "playerbot/RaidStrategyPolicy.h"
 #include "playerbot/strategy/generic/BossTacticsStrategy.h"
@@ -2821,19 +2822,25 @@ bool BreathWatchTrigger::IsActive()
     uint32 const nowMs = WorldTimer::getMSTime();
     // The live run's question -- is the watch evaluated for a run member at all? -- answers itself here: one bot event row per
     // bot per 30 s whenever the trigger reaches it under water, whatever the breath and whether the water is deep enough for the
-    // surfacing rule. No row in a run's bot_events.csv means the trigger did not run, not that the bot had air.
+    // surfacing rule. No row in a run's bot_events.csv means the trigger did not run, not that the bot had air. The row also
+    // carries the liquid read (surface, floor, lava/slime) and the fatigue timer, so a bot that dies with no Due row can be
+    // told apart: a wrong depth read, a dark-water fatigue death, or a trigger that did not run.
     if (ai::BotSwimPolicy::BreathSeenDue(true, nowMs, lastMove.breathSeenLogMs))
     {
         lastMove.breathSeenLogMs = nowMs ? nowMs : 1;
+        float seenLevel = 0.0f, seenFloor = 0.0f;
+        bool seenHazard = false;
+        bool const read = ai::BotLiquidRead(bot, seenLevel, seenFloor, seenHazard);
+        char liquidText[128];
+        std::snprintf(liquidText, sizeof(liquidText), " read=%d level=%.1f floor=%.1f z=%.1f hazard=%d fatigue=%dms",
+            read ? 1 : 0, seenLevel, seenFloor, bot->GetPositionZ(), seenHazard ? 1 : 0,
+            bot->GetMirrorTimerLeft(FATIGUE_TIMER));
         sPlayerbotAIConfig.logEvent(ai, "BreathWatchSeen",
-            "breath=" + std::to_string(bot->GetMirrorTimerLeft(BREATH_TIMER)) + "ms", deep ? "deep=1" : "deep=0");
+            "breath=" + std::to_string(bot->GetMirrorTimerLeft(BREATH_TIMER)) + "ms",
+            std::string(deep ? "deep=1" : "deep=0") + liquidText);
     }
-    if (!deep)
-    {
-        lastMove.breathUnderwaterSinceMs = 0;
-        lastMove.breathRetrySinceMs = 0;
-        return false;
-    }
+    // No depth gate: the bot is under water by the core's own state (checked above), which is what runs the breath timer. The
+    // deep-water probe is only the surface level for the move (the live run read it false for bots at 0 ms of breath).
     int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
     // Water breathing disables the core timer: the bot cannot drown, so the unknown-timer fallback must not surface it.
     if (breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING))

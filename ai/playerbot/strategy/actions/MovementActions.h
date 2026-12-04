@@ -29,6 +29,11 @@ namespace ai
     // this gate, so only a bot that floats is asked to.
     bool DeepWaterUnder(Player* bot, float& level, float& groundZ);
 
+    // The liquid under the bot's own point, as the core reads it for the bot's own IsUnderWater (vmap liquid, then the map grid):
+    // `level` is the surface, `floorZ` the liquid's floor, `hazard` is true for lava or slime. False when there is no water at the
+    // bot's point or it stands above it. It does not need a loaded map grid, so it holds in model-only dungeons (Blackfathom Deeps).
+    bool BotLiquidRead(Player* bot, float& level, float& floorZ, bool& hazard);
+
     // A bot left standing in deep water is settled onto its swim z (BotSwimPolicy.h ShouldSettle): the navmesh holds deep water on
     // its surface and a goal's ground probe finds the lake floor, so an idle bot stands on the water or under it until it drowns.
     // One vertical move, only while no generator owns the bot (a boss mover, a spline), inside `followRange` of `anchor` -- unless

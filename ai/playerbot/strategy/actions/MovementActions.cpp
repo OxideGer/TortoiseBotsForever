@@ -1415,6 +1415,32 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
 }
 
 
+bool ai::BotLiquidRead(Player* bot, float& level, float& floorZ, bool& hazard)
+{
+    level = 0.0f;
+    floorZ = 0.0f;
+    hazard = false;
+    Map* const map = bot ? bot->GetMap() : nullptr;
+    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+    if (!terrain)
+        return false;
+    // The liquid under the bot's own point, read the way the core reads it for the bot's own IsUnderWater (vmap liquid first, then
+    // the map grid). The earlier read asked the terrain's water-or-ground level, which answers only where the map GRID is loaded: a
+    // dungeon built of models alone (Blackfathom Deeps) has no grid, so it answered "invalid height" with the ground left at 0 and
+    // every bot there read as "not in deep water", whatever the core said (live: 38 BreathWatchSeen rows, all deep=0, breath 0 ms).
+    LiquidData liquid;
+    ZLiquidStatus const status = const_cast<TerrainInfo*>(terrain)->GetLiquidStatus(bot->GetPhaseShift(), terrain->GetId(),
+        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), Optional<map_liquidHeaderTypeFlags>(), &liquid,
+        bot->GetCollisionHeight());
+    if (status == LIQUID_MAP_NO_WATER || status == LIQUID_MAP_ABOVE_WATER)
+        return false;
+    level = liquid.level;
+    floorZ = liquid.depth_level;
+    // Lava and slime are no water to settle onto (the liquid status bits do not say which liquid it is).
+    hazard = liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) || liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Slime);
+    return true;
+}
+
 bool ai::DeepWaterUnder(Player* bot, float& level, float& groundZ)
 {
     if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport())
@@ -1424,16 +1450,9 @@ bool ai::DeepWaterUnder(Player* bot, float& level, float& groundZ)
     ZLiquidStatus const liquid = bot->GetLiquidStatus();
     if (!(liquid & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK)))
         return false;
-    Map* const map = bot->GetMap();
-    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
-    if (!terrain)
+    bool hazard = false;
+    if (!BotLiquidRead(bot, level, groundZ, hazard) || hazard)
         return false;
-    // Lava and slime are no water to settle onto (the liquid status bits do not say which liquid it is).
-    if (WorldPosition(bot).isInMagma(terrain) || WorldPosition(bot).isInSlime(terrain))
-        return false;
-    groundZ = 0.0f;
-    level = const_cast<TerrainInfo*>(terrain)->GetWaterOrGroundLevel(bot->GetPhaseShift(), terrain->GetId(),
-        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 0.5f, &groundZ);
     return level > groundZ + 0.01f && BotSwimPolicy::IsDeep(level, groundZ, bot->GetCollisionHeight());
 }
 
@@ -1516,7 +1535,11 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
     }
     float level = 0.0f, groundZ = 0.0f;
     bool const deep = DeepWaterUnder(bot, level, groundZ);
-    if (!deep && !lastMove.breathSurfaceSinceMs)
+    // The core's own word on drowning is its under-water state, not the deep-water probe: a bot whose head is under any liquid
+    // runs the breath timer, so the rule needs no depth, no liquid type and no ground read to start (live: the probe said "not
+    // deep" for bots at 0 ms of breath). The probe only gives the surface level to swim to.
+    bool const submerged = bot->IsUnderWater();
+    if (!deep && !submerged && !lastMove.breathSurfaceSinceMs)
         return false;
     uint32 const nowMs = WorldTimer::getMSTime();
     int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
@@ -1528,10 +1551,10 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
         lastMove.breathRetrySinceMs = 0;
         return false;
     }
-    if (!deep)
+    if (!submerged)
     {
-        // Surfaced: the deep-water read no longer holds at the bot's own z (the water lies below it). While it is still over
-        // the pool (ABOVE_WATER), hold it there until the breath is full or the minute is spent; over dry land the surfacing ends.
+        // Surfaced: the head is out of the water. While the bot is still over the pool (ABOVE_WATER), hold it there until the
+        // breath is full or the minute is spent; over dry land the surfacing ends.
         if (bot->GetLiquidStatus() == LIQUID_MAP_NO_WATER)
         {
             lastMove.breathSurfaceSinceMs = 0;
@@ -1542,7 +1565,7 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
             lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
         return held == BotSwimPolicy::BreathWatch::Hold;
     }
-    BotSwimPolicy::BreathWatch const step = BotSwimPolicy::BreathWatchStep(bot->IsUnderWater(), breathLeft, nowMs,
+    BotSwimPolicy::BreathWatch const step = BotSwimPolicy::BreathWatchStep(true, breathLeft, nowMs,
         lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
     if (step == BotSwimPolicy::BreathWatch::None || step == BotSwimPolicy::BreathWatch::End)
         return false;
@@ -1554,7 +1577,21 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
         sPlayerbotAIConfig.logEvent(ai, "BreathWatchSurface", "surface",
             "breath=" + std::to_string(breathLeft) + "ms");
     }
-    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), level + 1.0f, false);
+    // The surface to swim to: the deep-water read when it holds, else the bot's own liquid read (a lava or slime pool, or a pool
+    // the deep rule refuses), else a point well above the bot (the move ends at the surface).
+    bool haveLevel = deep;
+    if (!haveLevel)
+    {
+        float lvl = 0.0f, floorZ = 0.0f;
+        bool hazard = false;
+        if (BotLiquidRead(bot, lvl, floorZ, hazard) && lvl > bot->GetPositionZ())
+        {
+            level = lvl;
+            haveLevel = true;
+        }
+    }
+    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(),
+        BotSwimPolicy::SurfaceTargetZ(haveLevel, level, bot->GetPositionZ()), false);
     return true;
 }
 

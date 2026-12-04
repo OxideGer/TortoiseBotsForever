@@ -48,6 +48,23 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertIn("ai::revwater::Tick(watch, member->GetDistance(lead), nowMs)", self.body)
         self.assertIn("!ai::revwater::MayFire(gate)", self.body)
 
+    def test_a_held_teleport_says_which_condition_holds_it(self):
+        # Live: no teleport and no line. A due teleport that is held back writes a note naming the condition (throttled per member);
+        # the refused-run-back path names its condition the same way instead of returning silently.
+        self.assertIn("ai::revwater::BlockedNoteDue(watch, nowMs)", self.body)
+        self.assertIn("ai::revwater::BlockerName(ai::revwater::BlockedBy(gate))", self.body)
+        refused = function_body(
+            self.run, r"void TeleportRevivedRefused\(RunRec& rec, Player\* lead, std::string const& order, std::string const& answer, uint32 nowMs\)")
+        for why in ("the party is in combat", "it (or its pet) is in combat", "a boss tactic holds its movement",
+                    "it is surfacing for breath", "it is no longer on a run-back", "its master is not the run's leader"):
+            self.assertIn(why, refused)
+
+    def test_land_is_watched_too(self):
+        # The water test is gone from the rule: a stranded member on land is teleported like one in the pool.
+        policy = text(AI / "policy" / "dungeon" / "ReviveWaterPolicy.h")
+        self.assertIn("return gate.swimOn && gate.runningBack && gate.sameMap;", policy)
+        self.assertNotIn("gate.inWater &&", policy)
+
     def test_the_gate_reads_every_condition(self):
         # The swim mode the rescue exists for, switched off by default.
         self.assertIn("gate.swimOn = sPlayerbotAIConfig.dungeonRunSwim", self.body)
@@ -110,10 +127,13 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertIn('order.compare(0, 7, "summon ") == 0', body)
         # The #860 r4 terms, unchanged for a teleport of a run's own member.
         self.assertIn("BotMgr::Instance().RunningBack(member->GetGUID())", body)
-        self.assertIn("!rec.bound.count(member->GetGUID()) || BotMgr::Instance().MasterOf(member->GetGUID()) != rec.leader", body)
+        self.assertIn("!rec.bound.count(member->GetGUID())", body)
+        self.assertIn("BotMgr::Instance().MasterOf(member->GetGUID()) != rec.leader", body)
         self.assertIn("member->GetMap() != lead->GetMap()", body)
-        self.assertIn("InCombatWithPet(member) || PartyInCombat(rec)", body)
-        self.assertIn("ai::BossMovementOwnedByTactics(ai, member) || ai::SurfacingForBreath(ai)", body)
+        self.assertIn("if (InCombatWithPet(member))", body)
+        self.assertIn("if (PartyInCombat(rec))", body)
+        self.assertIn("ai::BossMovementOwnedByTactics(ai, member)", body)
+        self.assertIn("ai::SurfacingForBreath(ai)", body)
         self.assertIn("h4::TeleportBotNextTo(member, lead, false, needed, nullptr, false, true, true)", body)
         self.assertIn('Note(rec, nowMs, "revive-teleport"', body)
         self.assertIn("rec.revivePending[member->GetGUID()] = nowMs", body)

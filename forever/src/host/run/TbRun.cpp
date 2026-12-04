@@ -1385,8 +1385,9 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
 
 // A revived member walks back the way the run walks: its follow uses the same swim route lowering (WorldPosition::getPathStepFrom). A follow
 // through water can still find no route (a follow never hands its move to the core's swim), and the party then waits for a bot that cannot come
-// back: the regroup's gather ceiling pauses the run. The water teleport is a last resort (ReviveWaterPolicy.h): a bot that was revived
-// (BotMgr::RunningBack) and whose distance to the lead has not shrunk by 5 yd in 30 s while in the water is put beside the lead once, and
+// back: the regroup's gather ceiling pauses the run. The teleport is a last resort (ReviveWaterPolicy.h): a bot that was revived
+// (BotMgr::RunningBack) and whose distance to the lead has not shrunk by 5 yd in 30 s, in the water or on land (a cliff, the mouth of
+// a flooded cave), is put beside the lead once, and
 // never while it is in a fight, holds a boss tactic's movement or is surfacing for breath. Bots only: never the commander, a real player,
 // or the lead itself.
 void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
@@ -1423,15 +1424,27 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         }
         ai::revwater::Watch& watch = watching != rec.reviveStuck.end() ? watching->second : rec.reviveStuck[slot.guid];
         // The clock runs through a fight, a boss claim or a surfacing; only MayFire keeps the teleport back this tick.
-        if (ai::revwater::Tick(watch, member->GetDistance(lead), nowMs) != ai::revwater::Step::Fire ||
-            !ai::revwater::MayFire(gate))
+        if (ai::revwater::Tick(watch, member->GetDistance(lead), nowMs) != ai::revwater::Step::Fire)
             continue;
+        if (!ai::revwater::MayFire(gate))
+        {
+            // Due and held back: say which condition holds it (a run with no teleport and no line cannot be told from a rule that
+            // never ran), once per kBlockedNoteMs per member.
+            if (ai::revwater::BlockedNoteDue(watch, nowMs))
+                Note(rec, nowMs, "revive-teleport", rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1,
+                    std::string("revived member ") + member->GetName() + " made no 5 yd of progress toward the lead in 30 s (" +
+                    std::to_string(int(member->GetDistance(lead))) + " yd, " + (gate.inWater ? "in water" : "on land") +
+                    "): teleport held back, " + ai::revwater::BlockerName(ai::revwater::BlockedBy(gate)));
+            continue;
+        }
         h3::Rec answer("tele");
         h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, answer, nullptr, false, true, true);
         int32 const at = rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1;
         Note(rec, nowMs, "revive-teleport", at, result.started
-            ? std::string("revived member in the water made no 5 yd of progress toward the lead in 30 s: ") + member->GetName() + " is put beside the lead"
-            : std::string("revived member in the water made no 5 yd of progress toward the lead in 30 s: teleport refused (") + result.code + ") " + result.text);
+            ? std::string("revived member made no 5 yd of progress toward the lead in 30 s (") + (gate.inWater ? "in water" : "on land") + "): " +
+                member->GetName() + " is put beside the lead"
+            : std::string("revived member made no 5 yd of progress toward the lead in 30 s (") + (gate.inWater ? "in water" : "on land") +
+                "): teleport refused (" + result.code + ") " + result.text);
         if (result.started)
             rec.revivePending[slot.guid] = nowMs ? nowMs : 1;
         rec.reviveStuck.erase(slot.guid);
@@ -1470,14 +1483,32 @@ void TeleportRevivedRefused(RunRec& rec, Player* lead, std::string const& order,
     if (!member || member == lead || !member->IsAlive() || !member->IsInWorld() || member->IsBeingTeleported() ||
         member->GetMap() != lead->GetMap() || !BotMgr::Instance().IsBot(member->GetGUID()))
         return;
-    if (!rec.bound.count(member->GetGUID()) || BotMgr::Instance().MasterOf(member->GetGUID()) != rec.leader ||
-        !BotMgr::Instance().RunningBack(member->GetGUID()))
-        return;
-    if (InCombatWithPet(member) || PartyInCombat(rec))
-        return;
+    // A refused run-back that is not taken says why, once per kBlockedNoteMs per member: the live run had a refusal ("the lead bot has no
+    // walkable path") and no teleport and no line, so the held condition could not be told.
+    auto const held = [&](char const* why)
+    {
+        uint32& last = rec.reviveRefusedNoteMs[member->GetGUID()];
+        if (last && nowMs - last < ai::revwater::kBlockedNoteMs)
+            return;
+        last = nowMs ? nowMs : 1;
+        Note(rec, nowMs, "revive-teleport", rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1,
+            std::string("revived member ") + name + "'s run-back was refused (" + answer + "): teleport held back, " + why);
+    };
+    if (!rec.bound.count(member->GetGUID()))
+        return held("it is not one of the run's bound members");
+    if (BotMgr::Instance().MasterOf(member->GetGUID()) != rec.leader)
+        return held("its master is not the run's leader");
+    if (!BotMgr::Instance().RunningBack(member->GetGUID()))
+        return held("it is no longer on a run-back");
+    if (InCombatWithPet(member))
+        return held("it (or its pet) is in combat");
+    if (PartyInCombat(rec))
+        return held("the party is in combat");
     PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
-    if (ai && (ai::BossMovementOwnedByTactics(ai, member) || ai::SurfacingForBreath(ai)))
-        return;
+    if (ai && ai::BossMovementOwnedByTactics(ai, member))
+        return held("a boss tactic holds its movement");
+    if (ai && ai::SurfacingForBreath(ai))
+        return held("it is surfacing for breath");
     h3::Rec needed("tele");
     h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, needed, nullptr, false, true, true);
     int32 const at = rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1;
@@ -1626,6 +1657,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
         // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
         rec.reviveStuck.clear();
         rec.revivePending.clear();
+        rec.reviveRefusedNoteMs.clear();
         if (run.leadOffMapPaused)
         {
             // #313: a dead lead bot on the plan's map counts as back (it is a corpse or a ghost there, the policy's death rules deal with it), so a

@@ -48,7 +48,7 @@ class BreathWatchWiring(unittest.TestCase):
     def test_the_seen_row_sits_before_every_return_that_could_hide_a_bot(self):
         seen = self.body.index('"BreathWatchSeen"')
         self.assertLess(self.body.index("if (!bot->IsUnderWater())"), seen)      # a bot under water is the trigger's subject
-        self.assertLess(seen, self.body.index("if (!deep)"))                     # whatever the depth
+        self.assertNotIn("if (!deep)", self.body)                                 # the depth probe gates nothing (see below)
         self.assertLess(seen, self.body.index("SPELL_AURA_WATER_BREATHING"))     # whatever its breath (water breathing included)
         self.assertLess(seen, self.body.index("if (due)"))
         self.assertLess(seen, self.body.index("BreathWatchDue("))
@@ -58,6 +58,17 @@ class BreathWatchWiring(unittest.TestCase):
         self.assertIn('"breath=" + std::to_string(bot->GetMirrorTimerLeft(BREATH_TIMER)) + "ms"', self.body)
         self.assertIn('deep ? "deep=1" : "deep=0"', self.body)
         self.assertIn("lastMove.breathSeenLogMs = nowMs ? nowMs : 1", self.body)
+
+    def test_the_decision_does_not_hang_on_the_depth_probe(self):
+        # Live: the probe read "not deep" for every bot of a model-only dungeon (no map grid), while the same bots stood under water at
+        # 0 ms of breath: 38 rows, deep=0, no Due row, nine environment deaths. The bot's under-water state (checked first) is what
+        # runs the breath timer; the probe may not veto the rule.
+        self.assertIn("if (!bot->IsUnderWater())", self.body)
+        self.assertNotRegex(self.body, r"if \([^)]*\bdeep\b")
+        # The row carries what the next run needs to tell a wrong read from a dark-water fatigue death.
+        for field in ("read=%d", "level=%.1f", "floor=%.1f", "hazard=%d", "fatigue=%dms"):
+            self.assertIn(field, self.body)
+        self.assertIn("bot->GetMirrorTimerLeft(FATIGUE_TIMER)", self.body)
 
     def test_the_throttle_is_a_pure_window(self):
         policy = POLICY.read_text()

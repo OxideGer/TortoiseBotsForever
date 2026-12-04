@@ -125,7 +125,21 @@ class SwimSettleWiringTest(unittest.TestCase):
         self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport())", self.water)
         self.assertIn("if (!DeepWaterUnder(bot, level, groundZ))", self.settle)
         # Lava and slime are no water to settle onto.
-        self.assertIn("isInMagma(terrain) || WorldPosition(bot).isInSlime(terrain)", self.water)
+        self.assertIn("if (!BotLiquidRead(bot, level, groundZ, hazard) || hazard)", self.water)
+        read = body(MOVES, "bool ai::BotLiquidRead(Player* bot, float& level, float& floorZ, bool& hazard)", "\n}\n")
+        self.assertIn("map_liquidHeaderTypeFlags::Magma", read)
+        self.assertIn("map_liquidHeaderTypeFlags::Slime", read)
+
+    def test_the_water_read_needs_no_map_grid(self):
+        # Live (BFD, a model-only dungeon): GetWaterOrGroundLevel answers only where the map GRID is loaded, so every bot read "not
+        # deep" (38 BreathWatchSeen rows, all deep=0, breath down to 0 ms) and the settle and the watchdog never started. The read is
+        # the core's own liquid query at the bot's point (vmap liquid first), which is what its IsUnderWater uses.
+        read = body(MOVES, "bool ai::BotLiquidRead(Player* bot, float& level, float& floorZ, bool& hazard)", "\n}\n")
+        self.assertNotIn("GetWaterOrGroundLevel", read)
+        self.assertNotIn("GetWaterOrGroundLevel", self.water)
+        self.assertIn("->GetLiquidStatus(bot->GetPhaseShift(), terrain->GetId(),", read)
+        self.assertIn("bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()", read)
+        self.assertIn("floorZ = liquid.depth_level;", read)
 
     def test_combat_surfaces_only_a_drowning_bot(self):
         self.assertIn("int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);", self.settle)
@@ -292,10 +306,14 @@ class BreathWatchWiringTest(unittest.TestCase):
 
     def test_the_action_is_the_watchdog(self):
         surface = body(MOVES, "bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)", "\n}\n")
-        self.assertIn("BotSwimPolicy::BreathWatchStep(bot->IsUnderWater(), breathLeft, nowMs,", surface)
+        # The core's under-water state starts the rule, not the deep-water probe (which only gives the surface level to swim to).
+        self.assertIn("bool const submerged = bot->IsUnderWater();", surface)
+        self.assertIn("if (!deep && !submerged && !lastMove.breathSurfaceSinceMs)", surface)
+        self.assertIn("BotSwimPolicy::BreathWatchStep(true, breathLeft, nowMs,", surface)
         self.assertIn("lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs", surface)
         self.assertIn("getMSTime()", surface)
-        self.assertIn("level + 1.0f", surface)
+        self.assertIn("BotSwimPolicy::SurfaceTargetZ(haveLevel, level, bot->GetPositionZ())", surface)
+        self.assertIn("BotLiquidRead(bot, lvl, floorZ, hazard)", surface)
         self.assertIn('"TortoiseBots: surface for breath: %s breath %d s"', surface)
         # The rule is gated on the swim knob like the settle (DeepWaterUnder checks it) and clears the state when it is off.
         self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive()", surface)

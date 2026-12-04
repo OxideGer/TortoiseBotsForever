@@ -201,6 +201,15 @@ namespace ai::BotSwimPolicy
         return BreathWatch::Surface;
     }
 
+    // The z the surfacing move aims at: one yard above the liquid surface when the surface is known, else well above the bot (a
+    // bot that is under water has the surface above it, and the move ends there). Never a point under the bot.
+    inline constexpr float kSurfaceAbove = 1.0f;
+    inline constexpr float kSurfaceUnknownRise = 8.0f;
+    inline float SurfaceTargetZ(bool haveLevel, float level, float botZ)
+    {
+        return haveLevel ? level + kSurfaceAbove : botZ + kSurfaceUnknownRise;
+    }
+
     // The surfacing flag freezes the bot's queued orders (the run waits while it is set), and the action that owns it does not run
     // while the bot is dead (the dead engine has no dungeon strategy) or its move is refused (stunned, rooted, feared). The readers
     // therefore drop a surfacing that can no longer end: the bot died, it left the water, or the minute is spent.
