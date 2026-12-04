@@ -16680,7 +16680,32 @@ inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s)
     return FightEnd::NotYet;
 }
 
-// Where a place lies from the lead bot, for a boss step's pause: "N yd from the lead bot (M yd above it)" (or below),
+// The note of a boss step whose only open unit is the boss and who cannot be attacked: his spawn's unit flags (the
+// Cathedral's Fairbanks lies uninteractible until an event that no core script runs) or an event hold him, so no pull
+// is ever picked and the step would wait out its idle ceiling for a kill that cannot happen. Empty when any other
+// unit is open or the boss can be attacked: an event-gated boss (the Sunken Temple's Weaver) keeps waiting for his
+// gate, so this only names the state; the step still ends by .bot run skip.
+inline std::string BossUnattackableNote(const Run& r, const Facts& f, const PlanStep& s)
+{
+    if (s.kind != PlanStepKind::Boss)
+        return std::string();
+    const UnitFact* only = nullptr;
+    for (const UnitFact& u : f.units)
+    {
+        if (!u.hostile || r.passed.count(u.guid) || r.unreachable.count(u.guid))
+            continue;
+        if (only)
+            return std::string();
+        only = &u;
+    }
+    if (!only || !IsStepBoss(s, *only) || only->attackable)
+        return std::string();
+    return "boss " + std::to_string(s.entry) +
+        " cannot be attacked (not selectable or not attackable: an event or his spawn flags hold him): "
+        ".bot run skip goes on without him";
+}
+
+// Where a place lies from the lead bot, for a step's pause: "N yd from the lead bot (M yd above it)" (or below),
 // `dz` the place's height over the lead bot. Shadowfang Keep r36 slot A: Fenrus 0.0 yd from his spot, the party 33 yd
 // below him, which the pause did not say.
 inline std::string FromLeadBot(float yd, float dz)
@@ -17046,8 +17071,11 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     if (OpenUnits(r, f.units) > 0)
     {
         // Only evading or stealthed units left: let them settle (the step's
-        // idle ceiling bounds this), and walk through a stealthed pack.
-        r.note = "waiting for the pack to settle";
+        // idle ceiling bounds this), and walk through a stealthed pack. A boss
+        // the party cannot attack is named instead: his spawn's flags or an
+        // event hold him, and no pull will ever be picked.
+        std::string const unattackable = BossUnattackableNote(r, f, s);
+        r.note = unattackable.empty() ? "waiting for the pack to settle" : unattackable;
         bool const stealthOnly = [&] {
             for (const UnitFact& u : f.units)
                 if (u.hostile && !r.passed.count(u.guid) && !u.stealthed)
@@ -24986,8 +25014,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.stepIdleMs += dt;
     if (r.stepIdleMs > StepIdleCapMs(*s))
     {
+        std::string const unattackable = BossUnattackableNote(r, f, *s);
         Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s->kind) + ") took more than " +
-            std::to_string(StepIdleCapMs(*s) / 1000) + " s out of combat");
+            std::to_string(StepIdleCapMs(*s) / 1000) + " s out of combat" +
+            (unattackable.empty() ? std::string() : "; " + unattackable));
         return order;
     }
 
