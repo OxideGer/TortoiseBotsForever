@@ -12941,6 +12941,8 @@ inline std::string SkipRosterKey(const Facts& f)
 // ring is not. A ledge or a step under the party has no room for the full ring, and a member's landing is judged like the
 // lead bot's: one it cannot have is never a reason to pause a skip the lead bot's own landing allows. Two bots may stand on
 // one point (the teleport puts them there; the party walks on from it).
+// The live-hostile clearance is the lead bot's landing's: every member landing stands within kSkipSpreadYd of it, and that
+// read already keeps kLiveHostileMarginYd (8 yd, four times the ring) clear of every live hostile's aggro reach.
 constexpr float kSkipNarrowSpreadYd = 1.0f; // the second try of a member's landing ring, when kSkipSpreadYd is off its floor
 inline void SkipMemberLanding(const Facts& f, std::size_t k, std::size_t n, float ox, float oy, float oz, float& mx, float& my)
 {
@@ -14922,11 +14924,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     if (!r.strandDue)
         return false;
     // An approved approach skip (its point passed the read and the guards) sends each other member's teleport, then the lead bot's,
-    // one order a tick. A real player who joins stops it; a member who goes down is waited for (bounded).
-    // An approved approach skip sends each other member's teleport, one order a tick, while members remain; the lead bot's own order
-    // waits for the regular path below, which judges its read and landing afresh. A real player who joins, a member who goes down, a
-    // fight anywhere in the party (held), or a roster that changed since the approval stops or holds it.
-    if (r.strandApproach && r.skipApproved && r.skipMembersSent < SkipMemberList(f).size())
+    // one order a tick. A real player who joins stops it; a member who goes down is waited for (bounded); a fight anywhere in the
+    // party holds the next teleport; and a party that changed since the approval stops it. The party is checked before every
+    // teleport, the lead bot's too: a party that shrank to the number of members already sent must not slip the check and send
+    // the lead bot alone while a member it was approved with never got its landing.
+    if (r.strandApproach && r.skipApproved)
     {
         std::string const label = WipeSkip(r) ? "wipe return" : "approach skip";
         if (!f.players.empty())
@@ -14962,8 +14964,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 " member(s) moved)");
             return true;
         }
-        SkipNextMember(r, f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z), order);
-        return true;
+        if (r.skipMembersSent < SkipMemberList(f).size())
+        {
+            SkipNextMember(r, f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z), order);
+            return true;
+        }
     }
     // An approach skip is for a point out of sight. While its read is pending the lead bot's walk is held back (RescueDue);
     // a point that comes into sight before anything is sent is walked to by the move step, so the skip is dropped unspent.
