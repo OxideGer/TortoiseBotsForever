@@ -44,9 +44,9 @@ Whether a craft order may take a missing reagent out of the guild bank.
 
 **Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no
 
-On, a craft order checks the guild bank for a missing reagent before it crafts, buys or gathers it. The bot must stand near a guild banker (within 300 yards) and walks to one it can see; the withdrawal uses the bot rank's tab rights and its daily withdrawal allowance, so a tab it cannot open or an allowance already spent refuses the withdraw. A refusal keeps the bank off that order for ten minutes and the order works the other sources in the meantime. The bank count is read from the characters database at most once per guild every 30 seconds, never per bot tick.
+On, a craft order checks the guild bank for a missing reagent before it crafts, buys or gathers it. A banker within 300 yards is walked to and used at once; otherwise the bot walks to a guild banker on its own continent, the same walk a finished delivery uses, so a reagent banked by a sub-order in the field is not stranded. The withdrawal uses the bot rank's tab rights and its daily withdrawal allowance, so a tab it cannot open or an allowance already spent refuses the withdraw. A refusal keeps the bank off that order for ten minutes and the order works the other sources in the meantime. The bank count is read from the characters database at most once per guild every 30 seconds, never per bot tick.
 
-Off, the guild bank is not read for reagents: a craft order crafts, buys and gathers only. A sub-order's delivery then goes by mail to the parent instead of the bank, because the parent could not take a banked reagent back out. Bank delivery of a top-level order's finished items is not affected, and neither is `AiPlayerbot.GuildOrderBankGold`, which funds auction purchases.
+Off, the guild bank is not read for reagents: a craft order crafts, buys and gathers only. A sub-order's interim reagent then goes bot to bot instead of through the bank, since the parent could not take a banked reagent back out: a trade when the crafting bot is within reach, otherwise mail. Bank delivery of a top-level order's finished items is not affected, and neither is `AiPlayerbot.GuildOrderBankGold`, which funds auction purchases.
 
 See [guild orders](../../play/guild-orders.md#where-the-bot-gets-items) and [guild bank access](../../play/guild-orders.md#guild-bank-access).
 
@@ -78,7 +78,7 @@ Whether a craft order may ask another guild bot for a reagent it cannot source.
 
 **Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no
 
-On, a craft order that has no source for a missing reagent queues a child order for a free guild bot that knows the recipe or can reach the item. The child delivers into the guild bank (or mails the parent when no banker can be reached), and the parent keeps working its other components while it waits. The full rules are on [guild orders](../../play/guild-orders.md#sub-orders).
+On, a craft order that has no source for a missing reagent queues a child order for a free guild bot that knows the recipe or can reach the item. The child hands the reagent over by the fastest path: a trade window when the crafting bot is close, a mailbox sooner than the guild bank, otherwise the guild bank (the crafting bot walks to a banker and withdraws it). The parent keeps working its other components while it waits. The full rules are on [guild orders](../../play/guild-orders.md#sub-orders).
 
 Off, a missing reagent with no source leaves the order as it does with no sub-orders: the item stays unsupplied and the parent keeps retrying its own sources. Nothing is ever asked of another bot.
 

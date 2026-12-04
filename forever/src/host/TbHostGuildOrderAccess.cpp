@@ -315,6 +315,43 @@ bool RankMayDepositItems(uint32_t guildId, uint32_t rankId)
     return may;
 }
 
+bool RankMayWithdrawItems(uint32_t guildId, uint32_t rankId)
+{
+    struct Entry
+    {
+        bool may = false;
+        std::time_t readAt = 0;
+    };
+    static std::mutex mutex;
+    static std::map<std::pair<uint32_t, uint32_t>, Entry> cache;
+    if (!guildId)
+        return false;
+    std::time_t const now = std::time(nullptr);
+    std::pair<uint32_t, uint32_t> const key{ guildId, rankId };
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto const it = cache.find(key);
+        if (it != cache.end() && now - it->second.readAt < 60)
+            return it->second.may;
+    }
+
+    // Ask the rows the core loads: a bought tab whose rank mask carries the
+    // view right and whose daily slot budget is positive. One query, so a
+    // caller that asks per bot tick does not walk up to eight tabs.
+    std::string const sql =
+        "SELECT r.`TabId` FROM `guild_bank_right` r "
+        "INNER JOIN `guild_bank_tab` t ON t.`guildid` = r.`guildid` AND t.`TabId` = r.`TabId` "
+        "WHERE r.`guildid` = " + std::to_string(guildId) + " AND r.`rid` = " + std::to_string(rankId) +
+        " AND (r.`gbright` & " + std::to_string(kBankRightViewTab) + ") <> 0 AND r.`SlotPerDay` > 0 LIMIT 1";
+    bool may = false;
+    if (QueryResult result = QueryGuarded(sql, "guild_bank_right"))
+        may = result->GetRowCount() > 0;
+
+    std::lock_guard<std::mutex> lock(mutex);
+    cache[key] = Entry{ may, now };
+    return may;
+}
+
 bool BotRankEnabled()
 {
     return sConfigMgr->GetBoolDefault(kConfigKey, true);

@@ -93,6 +93,10 @@ void OpenBotBankTabForNextStart();
 // once a minute per guild and rank, so a delivery tick can ask it.
 bool RankMayDepositItems(uint32_t guildId, uint32_t rankId);
 
+// Whether the rank may take items out of a bought tab: the core's view right plus a positive daily slot budget
+// (`guild_bank_right.SlotPerDay`). Read and cached the same way as the deposit check.
+bool RankMayWithdrawItems(uint32_t guildId, uint32_t rankId);
+
 // The management gate, read from a cache so no bot tick touches the roster or the
 // database: true when the guild has a real player member and the bots hold the
 // shared bot rank. A bot in such a guild refuses to invite, promote, demote or

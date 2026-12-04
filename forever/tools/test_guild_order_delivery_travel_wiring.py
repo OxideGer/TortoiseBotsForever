@@ -10,8 +10,9 @@ Pieces pinned here:
     delivery row instead of ending no-source (GuildOrderWorkPolicy.h);
   * the host tick starts the delivery leg, clears the farm leg, and only ends
     the order when the leg has no point left;
-  * the leg walks to the nearest point on the bot's own continent, banker
-    points only when the bot's rank may deposit, mailbox otherwise;
+  * the leg walks to the nearest point on the bot's own continent, the
+    nearest guild-vault gameobject when the bot's rank may deposit, a
+    mailbox otherwise;
   * the leg is cleared when the row stops delivering and on logout;
   * order hand-overs (delivery, sub-order to parent, enchant and disenchant
     leftovers) mail through MailDraft with no delivery delay, so the stock is
@@ -101,6 +102,11 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("ai::TravelDestinationPurpose::GuildVault", leg)
         self.assertNotIn("GuildBankerGossip", leg)
         self.assertNotIn("62008", leg)
+        # A banked reagent needs a withdrawal-capable tab, and the interim
+        # hand-off asks the walk's own vault/mail distances.
+        self.assertIn("HasWithdrawableBankTab", leg)
+        self.assertIn("NearestHandOffDistances", leg)
+        self.assertIn("TravelMode", leg)
         self.assertIn("HasUsableBankTab(", leg)
         self.assertIn("RankMayDepositItems(", leg)
         self.assertIn("point->GetMapId() != bot->GetMapId()", leg)
@@ -230,7 +236,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("keptMail.front().sqDistance", leg)
         # A continent change (spirit healer, teleport) rebuilds the plan.
         self.assertIn("trip.candidates[trip.index].mapId != bot->GetMapId()", leg)
-        self.assertIn("BuildCandidates(bot, guildId, trip.candidates);", leg)
+        self.assertIn("BuildCandidates(bot, guildId, mode, trip.candidates);", leg)
 
     def test_delivery_is_a_courier_trip(self):
         # AttackAnythingAction starts no new fight while the bot delivers:
@@ -286,7 +292,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         # The hand-over itself skips the vault and the mailbox walk: instant
         # mail needs neither.
         self.assertIn("bool const handOverAtOnce = row && row->deliverNow;", orders)
-        self.assertIn("if (!mailOnly && bankUsable && !handOverAtOnce)", orders)
+        self.assertIn("if (!mailOnly && !preferMail && bankUsable && !handOverAtOnce)", orders)
         self.assertIn("GameObject* mailbox = handOverAtOnce ? nullptr : tbhost::town::FindNearestMailbox(bot);", orders)
 
     def test_destination_dropped_before_it_is_freed(self):
