@@ -11,7 +11,7 @@ relates_to:
 
 # Host seams and module contract
 
-**Target:** ForeverCore (TrinityCore-based, branch `forever-bots`) at the commit pinned in `forever/PINNED_CORE`.
+**Target:** ForeverCore (TrinityCore-based, branch `forever`) at the commit pinned in `forever/PINNED_CORE`.
 
 **Purpose:** describe the generic core/module boundary the Forever build actually uses.
 

@@ -1702,6 +1702,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     (void)DungeonRun::SpeedRateNow(run, facts, dt);     // test speed is off (1.0): this touches nothing, the policy keeps its own clock
     // What the policy leaves for the glue to do, and this host does not: dropped with the reason (a flag left set would only repeat).
     (void)DungeonRun::TakeLinkedEvents(run);
+    // An approach skip the run refused (its guard, the spent count): into the event ring, so a live run shows why a
+    // skip did not go even when the step defers instead of pausing.
+    for (std::string const& refused : DungeonRun::TakeSkipRefusals(run))
+        Note(rec, nowMs, "skip-refused", run.step < plan->steps.size() ? int32(run.step) : -1, refused);
     if (std::string const say = DungeonRun::TakeSay(run); !say.empty())
         sLog.outString("TortoiseBots run: %s says: %s", rec.leaderName.c_str(), say.c_str());
     if (!run.deferLog.empty())
