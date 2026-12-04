@@ -285,6 +285,66 @@ bool ai::AttackAnythingAction::Execute(Event& event)
     return result;
 }
 
+Unit* DefendSelfAction::GetTarget()
+{
+    // SelfDefenceTarget() is the damage memory: an attacker that holds the bot
+    // as its victim, or the newest unit that hit it inside the answer window.
+    // Players keep their own kit (attack enemy player); this order answers
+    // creatures only.
+    Unit* target = ai->SelfDefenceTarget();
+    if (!target || target->IsPlayer() || !target->IsInWorld() || !target->IsAlive())
+        return nullptr;
+    return target;
+}
+
+bool DefendSelfAction::isUseful()
+{
+    Unit* target = GetTarget();
+    // Already swinging at it: the order is in effect, no need to re-issue.
+    return target && bot->GetVictim() != target;
+}
+
+void DefendSelfAction::LogTarget(Unit* target)
+{
+    // An attacker that evade-resets and comes back would otherwise write one row
+    // per re-order; the memory already answers on the next hit, so one row per
+    // target per ten seconds is the whole trace the lead needs.
+    uint32 const now = WorldTimer::getMSTime();
+    if (lastLogGuid == target->GetGUID() && WorldTimer::getMSTimeDiff(lastLogMs, now) < 10000)
+        return;
+    lastLogGuid = target->GetGUID();
+    lastLogMs = now;
+    sPlayerbotAIConfig.logEvent(ai, "SelfDefence", target->GetName(), std::to_string(target->GetEntry()));
+}
+
+bool DefendSelfAction::Execute(Event& event)
+{
+    Unit* target = GetTarget();
+    if (!target)
+        return false;
+
+    if (AttackAction::Execute(event))
+    {
+        LogTarget(target);
+        return true;
+    }
+
+    // The core refuses evading/unreachable creatures in Unit::Attack itself; the
+    // same reasons the grind order reports. An attacking creature that cannot be
+    // hit is still worth closing on (the reach gives up after 15 s), an evading
+    // one walks home invulnerable and is left alone.
+    bool const evading = target->IsCreature() && static_cast<Creature*>(target)->IsInEvadeMode();
+    ai->NoteNoAnswer(target, evading ? "evading" : "attack-refused");
+    if (!evading)
+    {
+        bool const rangedKit = ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
+            !ai->HasStrategy("close", BotState::BOT_STATE_COMBAT);
+        if (ai->DoSpecificAction(rangedKit ? "reach spell" : "reach melee", event, true))
+            SetDuration(ai->GetAIInternalUpdateDelay());
+    }
+    return false;
+}
+
 void ai::AttackAnythingAction::LogRepeatOrder(Unit* target)
 {
     // A second order on the same mob inside this window is a repeat: a bot that killed a

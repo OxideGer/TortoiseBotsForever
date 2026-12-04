@@ -224,6 +224,23 @@ namespace ai
         return victimIsBot || damagedBotRecently;
     }
 
+    // The self-defence order (DefendSelfAction and its trigger): the damage
+    // memory is the only record of a unit the bot is not allowed to leave
+    // unanswered, so the order fires for a remembered damager even when no
+    // target chain resolves one (possible attack targets drops an unseen,
+    // unreachable or CC'd unit before the pick; the grind row loses to travel
+    // and to pass-through actions). It never starts a new fight: the target is
+    // the damager itself. A bot that already fights somebody else keeps that
+    // fight - switching between two attackers only spreads the damage - and an
+    // already-engaged damager needs no order.
+    inline bool SelfDefenceOrderDue(bool hasDamager, bool damagerIsPlayer, bool damagerIsVictim,
+        bool fightingSomebodyElse)
+    {
+        if (!hasDamager || damagerIsPlayer || damagerIsVictim)
+            return false;
+        return !fightingSomebodyElse;
+    }
+
     // Hard-mob ignore (AttackersValue::IgnoreTarget): a +6 mob on a long
     // trip is walked past - unless it is already fighting the bot (victim
     // or threat), in which case it stays a valid attacker so combat state
