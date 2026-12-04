@@ -1021,3 +1021,37 @@ across the walk's steps). `TestDiscipleDiesMidFight` now expects the pause on th
 wait. `TestWalk`'s harness keeps the Disciple with the party through the walk legs and reads the lead's tank role out of
 combat (`guardRead` every tick, as the glue does), so the full plan still walks to Mutanus.
 `test_run_wc: 958 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+
+## 18. The fix after live run 12-04, #3 (the escort's guard on the walk legs)
+
+The guard ran only inside a fight (`CheckGuard` in the fight block), and the walk legs' first rule cleared the road
+ahead without looking at the NPC. A mob on him on a walk leg with no bot in combat therefore got no order at all,
+while `EscortClearAheadTick` pulled the pack 25-40 yd off: two fights, the NPC alone. Four rules changed:
+
+* **The escort guard runs on the walk legs, in and out of combat.** `MoveStep` asks `EscortNpcGuardOrder` before the
+  clear-ahead, with the guard's own spacing clock; the holds keep their own `HoldStep` pull (the guard still runs
+  inside a fight, through `CheckGuard`, which now calls the same function). The order stays one per 2 s and per unit
+  (the tank's in `guardUnitOrders`, the party-wide ones in `escortPartyOrders`).
+* **The damage bots are focused on the NPC's attacker too.** `EscortNpcFocusPick` is the fight's focus between a
+  player's skull and the plan's kill_first (`IssueEscortNpcFocus`, the run's `focus <guid>`), and the walk legs issue
+  it on the spacing ticks: inside the tank's `kGuardYd` the guard names only the tank, and every other bot used to
+  stay on the pack's skull while the mob killed the NPC. The reach is the escort's own (`kEscortAttackerYd` from the
+  NPC, or the lead's `kGuardYd`); the guard's budgets do not hold it back.
+* **No road is cleared while a unit is on the NPC.** `EscortClearAheadTick` refuses while any hostile, attackable
+  unit has him as its victim (the guard's order may be between attempts, and the ring of the rule must not spend the
+  tick).
+* **The clear-ahead distance is the NPC's road, not the straight line.** The move rows between the current step and
+  the pull are summed from where he stands (`roadYd`) before the pull point's own distance is added: a pack 25 yd
+  off across a bend is 60 yd of his walking, and pulling it now took the party away while he walked alone. With no
+  move row between (no road to measure) the rule does not fire.
+
+Tests: `TestEscortGuardOutOfCombat` (a walk leg with a mob on the NPC and no bot in combat gets `attack <guid> Mtank`
+and stays on the road; 1 s on, the guard's spacing holds and `focus <guid>` goes out), `TestEscortNpcAttackerOnTheWalk`
+adds the focus on the tick after the tank's order (5 yd, inside `kGuardYd`), the party-wide spacing cases in
+`TestEscortNpcAttackerFirst`/`TestEscortAttackerBudgetsAndOffSight` expect `focus <guid>` on the spacing tick, and
+`TestEscortClearAhead` adds the bend case (30 yd straight, 80 yd along the road: not pulled).
+`TestBlyCrewDeadBeforeTheLegRunsUnattended`, `TestUnitsHoldWaitsForAFriendlyBossToTurn`,
+`TestUnitsHoldBaselineCorpsesDoNotEnd`, `tools/test_dungeon_hold_policy.cpp` and
+`tools/test_dungeon_event_policy.cpp` mark their directly-set unit lists as full reads (`Facts::holdUnitsRead`), as
+the glue's own holds do: the round-6 read gate was skipping `CountEvent` for them.
+`test_run_wc: 1012 checks, 0 failed`.

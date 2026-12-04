@@ -62,6 +62,7 @@ static Facts Party(float x = 0)
     f.leadX = x;
     f.carrier = "Tanky";
     f.seen = true;  // the step's point within kSeeYd; tests of far steps clear it
+    f.holdUnitsRead = true; // a test's unit list is a full read (the glue's own read)
     return f;
 }
 

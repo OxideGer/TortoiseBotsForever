@@ -2106,8 +2106,13 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
         for (MemberFact& m : g.members)
             m.frozen = false;
         std::string tankOrder;
-        for (int t = 0; t < 3 && tankOrder.empty(); ++t)
-            tankOrder = Tick(at, g, 1000);
+        for (int t = 0; t < 4 && tankOrder.empty(); ++t)
+        {
+            std::string const o = Tick(at, g, 1000);
+            // The damage line's focus on the same unit may take the spacing tick before the tank's own order.
+            if (o.find("Mtank") != std::string::npos)
+                tankOrder = o;
+        }
         CHECK(tankOrder == "attack 7801 Mtank");
         CHECK(at.guardUnitOrders[7801] == 1);
     }
@@ -2130,7 +2135,10 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
         CHECK(Tick(at, f, 1000) == "attack 7801 Mtank");
         CHECK(at.guardOrders == 0);
         CHECK(at.guardUnitOrders[7801] == 1);
-        CHECK(Tick(at, f, 1000).empty());       // the guard's spacing: nothing in the next tick
+        // The guard's spacing holds the tank's next order, but the damage line's focus on the same unit goes out:
+        // inside the tank's reach only the tank was ordered, and every other bot stayed on the pack's skull.
+        CHECK(Tick(at, f, 1000) == "focus 7801");
+        CHECK(at.focusGuid == 7801);
     }
 
     // A unit on the NPC outside the row's radius, and one of another entry (the rows list the wave's own units): both are the
@@ -2267,8 +2275,13 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         Facts h = readNow(w, at);
         inFight(h);
         std::string order;
-        for (int t = 0; t < 4 && order.empty(); ++t)
-            order = Tick(at, h, 1000);
+        for (int t = 0; t < 6 && order.empty(); ++t)
+        {
+            std::string const o = Tick(at, h, 1000);
+            // The damage line's focus may take the spacing tick before the tank's own order.
+            if (o.find("Mtank") != std::string::npos)
+                order = o;
+        }
         CHECK(order == "attack 7902 Mtank");
         CHECK(!at.escortWalkOn);
         CHECK(at.guardUnitOrders[7902] == 1);
@@ -2322,7 +2335,7 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         CHECK(at.guardUnitOrders[7912] == 0);
         for (int t = 1; t < 8; ++t)
             orders.push_back(Tick(at, f, 1000));
-        CHECK(orders[1].empty());                   // the guard's spacing
+        CHECK(orders[1] == "focus 7912");           // the damage line's focus on the spacing tick
         CHECK(orders[2] == "attack 7912");
         CHECK(at.escortPartyOrders[7912] == DungeonRun::kGuardOrdersPerUnit);
         CHECK(at.holdEngageGuid == 7912);
@@ -2440,10 +2453,10 @@ void TestEscortAttackerBudgetsAndOffSight(ai::DungeonPlan const* plan)
         Facts f = readNow(w, at);
         inFight(f);
         std::vector<std::string> far;
-        for (int t = 0; t < 3; ++t)                 // order, spacing, order
+        for (int t = 0; t < 3; ++t)                 // order, focus, order
             far.push_back(Tick(at, f, 1000));
         CHECK(far[0] == "attack 7932");
-        CHECK(far[1].empty());
+        CHECK(far[1] == "focus 7932");              // the damage line's focus on the spacing tick
         CHECK(far[2] == "attack 7932");
         CHECK(at.escortPartyOrders[7932] == DungeonRun::kGuardOrdersPerUnit);
         CHECK(at.guardUnitOrders[7932] == 0);
@@ -3220,6 +3233,85 @@ void TestEscortNpcAttackerOnTheWalk(ai::DungeonPlan const* plan)
     std::string const order = Tick(at, f, 1000);
     CHECK(order == "attack 8301 Mtank");
     CHECK(at.guardUnitOrders.count(8301) == 1);
+    // 1 s on (the escort's attacker is 5 yd from the tank, inside kGuardYd): the guard's spacing holds the tank's
+    // second order, and the damage line's focus on the same unit goes out. Before this the other bots stayed on the
+    // pack's skull while only the tank was ordered.
+    CHECK(Tick(at, f, 1000) == "focus 8301");
+    CHECK(at.focusGuid == 8301);
+}
+
+// Walk leg, a mob hits the escort NPC, NO bot in combat: the escort guard runs outside the fight block too, sends the
+// tank at the mob, and the road ahead is not cleared while the NPC has an attacker (the old order pulled a pack 30 yd
+// away instead: two fights, the NPC alone). 1 s on the guard's spacing holds the tank's second order and the damage
+// line's focus on the same mob goes out.
+void TestEscortGuardOutOfCombat()
+{
+    ai::DungeonPlan plan;
+    plan.name = "escort_guard_walk";
+    plan.map = 43;
+    plan.legs.push_back(ai::PlanLeg{ 0, "road" });
+    auto add = [&plan](PlanStepKind kind, float y, std::uint32_t entry, std::vector<std::uint32_t> entries,
+                 std::uint32_t flags = 0) {
+        PlanStep s;
+        s.leg = 0;
+        s.seq = std::uint16_t(plan.steps.size());
+        s.kind = kind;
+        s.entry = entry;
+        s.entries = entries;
+        s.x = 0.0f;
+        s.y = y;
+        s.z = 0.0f;
+        s.radius = kind == PlanStepKind::Pull ? 5.0f : 0.0f;
+        s.flags = flags;
+        s.timeoutS = 60;
+        plan.steps.push_back(s);
+    };
+    add(PlanStepKind::Gossip, 0.0f, 3678, {});
+    add(PlanStepKind::Move, 5.0f, 0, {});
+    add(PlanStepKind::Move, 15.0f, 0, {});
+    add(PlanStepKind::Pull, 30.0f, 0, { 3636 });
+    add(PlanStepKind::Hold, 45.0f, 0, { 5755 }, ai::kPlanFlagEscortNpc);
+
+    World w;
+    Run at = Start(&plan, 1);
+    w.x = plan.steps[1].x;
+    w.y = plan.steps[1].y;
+    w.z = plan.steps[1].z;
+    Mob disciple;
+    disciple.handle = 8400;
+    disciple.entry = 3678;
+    disciple.x = 0.0f;
+    disciple.y = 0.0f;
+    disciple.z = 0.0f;
+    w.mobs.push_back(disciple);
+    Mob wave;
+    wave.handle = 8401;
+    wave.entry = 5755;
+    wave.x = 0.0f;
+    wave.y = 10.0f;
+    wave.z = 0.0f;
+    wave.engaged = true;
+    wave.victim = disciple.handle;
+    w.mobs.push_back(wave);
+    Facts f;
+    BuildPartyFacts(f, w);
+    fx::LeadView lead;
+    lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+    DungeonRun::MoveProbeCache probe;
+    fx::ReadStepFacts(f, at, lead, probe, w);
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    CHECK(!f.anyInCombat);
+
+    std::string const order = Tick(at, f, 1000);
+    CHECK(order == "attack 8401 Mtank");
+    CHECK(at.step == 1);                        // the road was not cleared
+    CHECK(at.note.find("pulled before") == std::string::npos);
+    CHECK(at.guardUnitOrders.count(8401) == 1);
+
+    std::string const focus = Tick(at, f, 1000);
+    CHECK(focus == "focus 8401");               // the damage line, at any distance within the event
+    CHECK(at.focusGuid == 8401);
+    CHECK(at.step == 1);
 }
 
 // Clear ahead: a plan pull step 30 yd from a walking escort is pulled before he arrives (the walk rows between are left
@@ -3300,6 +3392,39 @@ void TestEscortClearAhead()
         CHECK(step < 3);
         CHECK(note.find("pulled before he walks into it") == std::string::npos);
     }
+    // The distance is his road, not the straight line from where he stands: a pack 30 yd off him but 80 yd of
+    // walking away (the road turns east and back) is not pulled now; the straight-line rule pulled it and took the
+    // party away while he walked alone.
+    {
+        ai::DungeonPlan plan;
+        plan.name = "escort_clear_bend";
+        plan.map = 43;
+        plan.legs.push_back(ai::PlanLeg{ 0, "road" });
+        auto add = [&plan](PlanStepKind kind, float x, float y, std::uint32_t entry,
+                     std::vector<std::uint32_t> entries, std::uint32_t flags = 0) {
+            PlanStep s;
+            s.leg = 0;
+            s.seq = std::uint16_t(plan.steps.size());
+            s.kind = kind;
+            s.entry = entry;
+            s.entries = entries;
+            s.x = x;
+            s.y = y;
+            s.z = 0.0f;
+            s.radius = kind == PlanStepKind::Pull ? 5.0f : 0.0f;
+            s.flags = flags;
+            s.timeoutS = 60;
+            plan.steps.push_back(s);
+        };
+        add(PlanStepKind::Gossip, 0.0f, 0.0f, 3678, {});
+        add(PlanStepKind::Move, 0.0f, 20.0f, 0, {});
+        add(PlanStepKind::Move, 30.0f, 20.0f, 0, {});
+        add(PlanStepKind::Pull, 0.0f, 30.0f, 0, { 3636 });
+        add(PlanStepKind::Hold, 0.0f, 45.0f, 0, { 5755 }, ai::kPlanFlagEscortNpc);
+        auto const [step, note] = runPlan(plan, 0.0f);
+        CHECK(step < 3);
+        CHECK(note.find("pulled before he walks into it") == std::string::npos);
+    }
 }
 
 int main(int argc, char** argv)
@@ -3345,6 +3470,7 @@ int main(int argc, char** argv)
     TestEscortFollowYieldsUnorderedTicks(plan);
     TestEscortFollowsOnTheWalk(plan);
     TestEscortNpcAttackerOnTheWalk(plan);
+    TestEscortGuardOutOfCombat();
     TestEscortClearAhead();
     TestEscortMembersWalkOnTheWalk(plan);
     TestEscortRestWaitsForTheWalk(plan);

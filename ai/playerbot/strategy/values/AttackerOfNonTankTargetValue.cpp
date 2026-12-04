@@ -83,6 +83,16 @@ Unit* AttackerOfNonTankTargetValue::Calculate()
                 {
                     if (!unit || !unit->IsAlive() || unit->IsPlayer() || unit->GetVictim() != npc)
                         continue;
+                    // The NPC's attacker set also holds a charmed party bot (Dominate Mind): a taunt on it does
+                    // nothing and it is no mob on the escort.
+                    if (!sServerFacade.IsHostileTo(unit, bot))
+                        continue;
+                    // The same needs_aura gate as the party-attacker candidates above: a unit this bot cannot hurt
+                    // (the Shade of Jin'do without the curse) is no pick for the taunt or the Charge.
+                    std::uint32_t const requiredAura = GetBossTactics().RequiredAura(bot->GetMapId(), unit->GetEntry());
+                    if (AttackerOfNonTankSkipsUnit(sPlayerbotAIConfig.dungeonRunTauntGate, requiredAura,
+                            requiredAura != 0 && bot->HasAura(requiredAura)))
+                        continue;
                     AttackerOfNonTankCandidate candidate;
                     candidate.victimIsEscortNpc = true;
                     candidate.distance = sServerFacade.GetDistance2d(bot, unit);
