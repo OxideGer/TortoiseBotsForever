@@ -44,6 +44,7 @@ With [`TortoiseBots.Chat.Say`](../server/configuration.md) on (off by default), 
 - **When:** critically low health, low health, low mana, three or more attackers on the bot, or (for a hunter in a party) fewer than 100 rounds carried. The line is the bot's own remark, not a command.
 - **How often:** at most one line per bot per 30 seconds; each condition has three English lines and the bot picks one.
 - **Who hears it:** `/say` reaches the players near the bot, as a player's own `/say` would; it is not sent to party or raid chat. A bot that has a real player as its master keeps following that player's orders while it talks.
+- **On request:** with the switch on, the `say it` chat command makes your bots say the old line "wth this is bs" in `/say`, all at once from party chat ([Whisper Commands](../play/commands/whispers.md#recovery-and-chat)). It is a command, so it skips the 30-second window and does not count toward it; each bot says it at most once every 10 seconds, and a dead bot stays silent.
 - **Why off:** bots used to chatter constantly, so the default is quiet; this switch brings back only the short calls listed above. Suggestions and role-play lines have their own switches (below); channel posts and model-driven conversations are not part of it.
 
 <a id="idle-suggestions"></a>
