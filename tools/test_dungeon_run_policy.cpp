@@ -7398,6 +7398,9 @@ static void TestGatheredPartyDoesNotPauseOverTheAnchor()
     r.anchorX = 0; r.anchorY = 0; r.anchorZ = 20;
     Facts f = Party(0);
     f.leadZ = 0;
+    f.anchorPathRead = true; // the way back leads the long way round: a storey down and 80 yd of path
+    f.anchorReachable = true;
+    f.anchorPathYd = 80.0f;
     f.maxMemberYd = 5;
     f.members = {Mem("Tanky", 0), Mem("Healy", 5)};
     f.units = {Unit(7, 1, 50)};
@@ -7415,6 +7418,9 @@ static void TestGatheredPartyDoesNotPauseOverTheAnchor()
     p.anchorX = 0; p.anchorY = 0; p.anchorZ = 20;
     Facts g = Party(0);
     g.leadZ = 0;
+    g.anchorPathRead = true;
+    g.anchorReachable = true;
+    g.anchorPathYd = 80.0f;
     g.maxMemberYd = 5;
     g.members = {Mem("Tanky", 0), Mem("Healy", 5)};
     g.units = {Unit(7, 1, 50)};
@@ -40470,6 +40476,8 @@ static void TestBossUnattackableNoteAndPause()
     for (int i = 0; i < 20 && s.state == State::Running; ++i)
         Tick(s, h);
     CHECK(s.state == State::Running && s.note.find("cannot be attacked") == std::string::npos);
+}
+
 // A member in r.routeReturn (or qualifying for one) keeps RouteReturnTick as its single movement owner;
 // no summon-turned-walk path overrides it, even on ticks between RouteReturnTick's 10 s resends.
 // Conversely, RouteReturnTick does not hijack a member already walking under an active summon path.
