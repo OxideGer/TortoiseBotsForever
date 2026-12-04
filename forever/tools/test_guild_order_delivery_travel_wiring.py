@@ -28,6 +28,7 @@ ORDERS = "forever/src/host/TbHostGuildOrders.cpp"
 DELIVER = "forever/src/host/TbHostGuildOrderDeliver.cpp"
 GUILD = "forever/src/host/TbHostGuild.cpp"
 POLICY = "runtime/GuildOrderWorkPolicy.h"
+DELIVERY_POLICY = "runtime/GuildOrderDeliveryPolicy.h"
 ENCHANT = "forever/src/host/TbHostGuildOrderEnchant.cpp"
 DISENCHANT = "forever/src/host/TbHostGuildOrderDisenchant.cpp"
 
@@ -96,13 +97,16 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         leg = read(DELIVER)
         self.assertIn("sTravelMgr.GetDestinations(", leg)
         self.assertIn("ai::TravelDestinationPurpose::Mail", leg)
-        # ForeverCore's bank is a GAMEOBJECT_TYPE_GUILD_BANK vault, not a
-        # banker NPC: the banker point comes from the world's vault spawns.
-        self.assertIn("`gameobject_template`", leg)
-        self.assertIn("`type` = 34", leg)
-        self.assertIn("WorldQueryCompat(", leg)
-        self.assertIn("CollectVaultPoints(", leg)
-        self.assertNotIn("GuildBankerEntries", leg)
+        # A ForeverCore guild bank is a vault gameobject, not a Turtle banker
+        # NPC: the leg asks the destination map for the vault purpose.
+        self.assertIn("ai::TravelDestinationPurpose::GuildVault", leg)
+        self.assertNotIn("GuildBankerGossip", leg)
+        self.assertNotIn("62008", leg)
+        # A banked reagent needs a withdrawal-capable tab, and the interim
+        # hand-off asks the walk's own vault/mail distances.
+        self.assertIn("HasWithdrawableBankTab", leg)
+        self.assertIn("NearestHandOffDistances", leg)
+        self.assertIn("TravelMode", leg)
         self.assertIn("HasUsableBankTab(", leg)
         self.assertIn("RankMayDepositItems(", leg)
         self.assertIn("point->GetMapId() != bot->GetMapId()", leg)
@@ -183,7 +187,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("tbhost::taxi::NodeRoute(bot, botTaxiNode, node).size() >= 2", leg)
         self.assertIn("FlyableTo(bot, botTaxiNode, point)", leg)
         self.assertNotIn("FlyableTo(bot, botTaxiNode, point, team)", leg)
-        self.assertIn("if (std::any_of(out.begin(), out.end(), reachable))", leg)
+        self.assertIn("if (std::any_of(pool.begin(), pool.end(), reachable))", leg)
         # The leg re-arms its own point when its clock ran out or the engine
         # parked it in cooldown; only the engine's failed-move drop spends it.
         self.assertIn("target->GetStatus() != ai::TravelStatus::TRAVEL_STATUS_COOLDOWN", leg)
@@ -206,16 +210,73 @@ class TestDeliveryTravelWiring(unittest.TestCase):
 
     def test_a_stalled_delivery_walk_hands_over_from_where_it_stands(self):
         leg = read(DELIVER)
-        # A walk that keeps fighting or dying at the same place runs out of
-        # budget and reports no walk; the host then mails the stock from where
-        # the bot stands (the DeliverMail fallback asserted above).
-        self.assertIn("DeliveryWalkStalled(onPointSec)", leg)
+        # The clock is no-progress, not wall time: a tick that closes the gap
+        # restarts it, so a walk fighting across a zone keeps going; a bot
+        # that stops getting closer times out and the host mails the stock
+        # from where it stands (the DeliverMail fallback asserted above).
+        self.assertIn("DeliveryWalkProgressed(trip.bestDistanceYd", leg)
+        self.assertIn("DeliveryWalkStalled(noProgressSec)", leg)
         self.assertIn("(GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000", leg)
         self.assertIn("trip.armedAtMs = GameTime::GetGameTimeMS();", leg)
-        stall = leg[leg.index("DeliveryWalkStalled(onPointSec)"):]
+        stall = leg[leg.index("DeliveryWalkStalled(noProgressSec)"):]
         stall = stall[:stall.index("// A point the bot already reached")]
         self.assertIn('outReason = "cannot: travel";', stall)
         self.assertIn("DropTarget(bot, trip);", stall)
+
+    def test_delivery_prefers_its_own_zone_and_plans_the_endpoint(self):
+        leg = read(DELIVER)
+        # A straight line to a mailbox in the next zone crosses a mountain:
+        # the bot walks a point in its own zone when one exists.
+        self.assertIn("uint32_t const botZone = ZoneOf(ai::WorldPosition(bot));", leg)
+        self.assertIn("point.zoneId == botZone", leg)
+        self.assertIn("point.zoneId != botZone", leg)
+        # The bank is the planned hand-off; a much nearer mailbox wins.
+        self.assertIn("TortoiseBots::GuildOrders::DeliveryPrefersMail(bankUsable, bankYd, mailYd)", leg)
+        self.assertIn("keptBankers.front().sqDistance", leg)
+        self.assertIn("keptMail.front().sqDistance", leg)
+        # A continent change (spirit healer, teleport) rebuilds the plan.
+        self.assertIn("trip.candidates[trip.index].mapId != bot->GetMapId()", leg)
+        self.assertIn("BuildCandidates(bot, guildId, mode, trip.candidates);", leg)
+
+    def test_delivery_is_a_courier_trip(self):
+        # AttackAnythingAction starts no new fight while the bot delivers:
+        # otherwise every pack on the road stopped the walk and the 8-minute
+        # fallback mailed the stock (r6 Grimshade/Thor).
+        attack = read("ai/playerbot/strategy/actions/ChooseTargetActions.cpp")
+        body = attack[attack.index("bool AttackAnythingAction::isUseful()"):]
+        body = body[:body.index("bool ai::AttackAnythingAction::isPossible()")]
+        revenge = body.index("if (isRevenge)")
+        courier = body.index('AI_VALUE(bool, "has guild order delivery")')
+        self.assertLess(revenge, courier)
+        self.assertIn("return false;", body[courier:courier + 120])
+
+    def test_state_shows_the_delivery_walk(self):
+        leg_header = read("forever/src/host/TbHostGuildOrderDeliver.h")
+        state = read("forever/src/host/TbPartyState.cpp")
+        self.assertIn("struct DeliveryWalkState", leg_header)
+        self.assertIn("bool WalkState(Player* bot, DeliveryWalkState& out);", leg_header)
+        self.assertIn("guild_order_deliver::WalkState(bot, walk)", state)
+        self.assertIn('rec.S("dlv", walk.banker ? "bank" : "mail");', state)
+        self.assertIn('rec.N("dlvd", int64(walk.distanceYd + 0.5f));', state)
+        self.assertIn('rec.N("dlvt", int64(walk.noProgressSec));', state)
+
+    def test_bank_deposit_uses_forevercore_tab_numbers(self):
+        policy = read(DELIVERY_POLICY)
+        # ForeverCore stores into a 0-based tab and allows eight; trying tabs
+        # 1..5 never deposited into a guild's first (only) tab.
+        self.assertIn("inline constexpr uint8_t kDeliveryFirstTab = 0;", policy)
+        self.assertIn("inline constexpr uint8_t kDeliveryTabCount = 8;", policy)
+
+    def test_vault_gameobjects_become_travel_destinations(self):
+        core = read("forever/src/host/travel/TbTravelCore.cpp")
+        self.assertIn("info.type == GAMEOBJECT_TYPE_GUILD_BANK);", core)
+        self.assertIn("travel_errand::GuildVault == uint32(TravelDestinationPurpose::GuildVault)", core)
+        mgr = read("ai/playerbot/TravelMgr.cpp")
+        self.assertIn("case TravelDestinationPurpose::GuildVault:", mgr)
+        self.assertIn("for (uint32 purposeFlagNr = 6; purposeFlagNr < 21; purposeFlagNr++)", mgr)
+        values = read("ai/playerbot/strategy/values/TravelValues.h")
+        self.assertIn("GuildVault = 1 << 20,", values)
+        self.assertIn('{TravelDestinationPurpose::GuildVault, "GuildVault"},', values)
 
     def test_cancel_while_delivering_hands_over_at_once(self):
         orders = read(ORDERS)

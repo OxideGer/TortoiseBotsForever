@@ -11,6 +11,7 @@
 // logout/stop. The candidate points come from the travel manager's
 // destination map (built once at boot); the per-tick work is distance checks.
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -33,8 +34,8 @@ enum class TravelMode : uint8_t
 
 struct HandOffDistances
 {
-    // Yards to the nearest usable point on the bot's map; kNone when the guild
-    // has no such point the bot could reach (or no usable tab at all).
+    // Yards to the nearest usable point on the bot's map; the float maximum
+    // when the guild has no such point the bot could reach (or no usable tab).
     float bankYd = std::numeric_limits<float>::max();
     float mailYd = std::numeric_limits<float>::max();
 };
@@ -59,6 +60,24 @@ HandOffDistances NearestHandOffDistances(Player* bot, uint64_t guildId);
 // False with a reason when no bank or mailbox exists on the bot's continent.
 bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t itemId,
     std::string& outReason, TravelMode mode = TravelMode::Any);
+
+// What the delivery leg is doing right now, for `.tb state`: the endpoint it
+// walks to, how far it still is, and how long it has gone without getting
+// closer. Empty (walking == false) when no delivery walk owns the bot.
+struct DeliveryWalkState
+{
+    bool walking = false;
+    bool banker = false;
+    uint32_t itemId = 0;
+    uint32_t noProgressSec = 0;
+    float distanceYd = -1.0f;
+    size_t pointIndex = 0;
+    size_t pointCount = 0;
+};
+
+// The live delivery walk of this bot, read from the leg's own trip state.
+// Cheap: one map lookup and one distance. False when the bot is not on a walk.
+bool WalkState(Player* bot, DeliveryWalkState& out);
 
 // The leg ended (order stopped, delivered, cancelled, or another leg owns the
 // bot): drop the travel target and the per-bot trip state.

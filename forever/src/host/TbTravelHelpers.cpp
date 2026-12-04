@@ -293,6 +293,9 @@ namespace
             return travel_purpose::Group::Auction;
         case TravelDestinationPurpose::Mail:
             return travel_purpose::Group::Mail;
+        case TravelDestinationPurpose::GuildVault:
+            // A guild bank vault is a town service the order leg requests.
+            return travel_purpose::Group::Town;
         case TravelDestinationPurpose::Boss:
             return travel_purpose::Group::Boss;
         default:

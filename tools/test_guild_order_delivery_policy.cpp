@@ -14,13 +14,15 @@ static int failures = 0;
 
 int main()
 {
-    CHECK(kDeliveryFirstTab == 1);
-    CHECK(kDeliveryTabCount == 5);
+    // ForeverCore numbers bank tabs from 0 and allows 8: a guild with its
+    // first tab bought stores deposits in tab 0.
+    CHECK(kDeliveryFirstTab == 0);
+    CHECK(kDeliveryTabCount == 8);
     CHECK(kDeliveryBankRetries == 3);
 
-    // Tabs are tried in order, 1 through 5.
-    CHECK(DeliveryTabAt(0) == 1);
-    CHECK(DeliveryTabAt(4) == 5);
+    // Tabs are tried in order, 0 through 7.
+    CHECK(DeliveryTabAt(0) == 0);
+    CHECK(DeliveryTabAt(7) == 7);
     for (size_t i = 1; i < kDeliveryTabCount; ++i)
         CHECK(DeliveryTabAt(i) == DeliveryTabAt(i - 1) + 1);
 
@@ -159,13 +161,35 @@ int main()
     // never walk into the same wall again.
     CHECK(DeliveryTripStep(false, false, true) == DeliveryTripAction::Spend);
 
-    // A walk that keeps fighting or dying at the same place spends its
-    // budget and hands the stock over from where the bot stands.
+    // A walk that stops getting closer spends its budget and hands the stock
+    // over from where the bot stands; a tick that closes the gap restarts it.
     CHECK(kDeliveryWalkStallSeconds == 8 * 60);
     CHECK(!DeliveryWalkStalled(0));
     CHECK(!DeliveryWalkStalled(7 * 60));
     CHECK(DeliveryWalkStalled(8 * 60));
     CHECK(DeliveryWalkStalled(9 * 60 + 59));
+    {
+        float best = -1.0f;
+        CHECK(DeliveryWalkProgressed(best, 500.0f));      // first measurement
+        CHECK(best == 500.0f);
+        CHECK(!DeliveryWalkProgressed(best, 495.0f));     // less than the step
+        CHECK(best == 500.0f);
+        CHECK(DeliveryWalkProgressed(best, 489.0f));      // closes more than a step
+        CHECK(best == 489.0f);
+        CHECK(!DeliveryWalkProgressed(best, 520.0f));     // retreating does not count
+        CHECK(best == 489.0f);
+        CHECK(DeliveryWalkProgressed(best, 478.0f));
+    }
+
+    // The guild bank is the planned hand-off; a mailbox wins only when the
+    // bank is unusable, absent, or much farther.
+    CHECK(DeliveryPrefersMail(false, 100.0f, 900.0f));     // no usable bank
+    CHECK(DeliveryPrefersMail(true, 100.0f, 40.0f));      // mail 40 * 2 < bank 100
+    CHECK(DeliveryPrefersMail(true, 100.0f, 49.0f));      // mail 49 * 2 < bank 100
+    CHECK(!DeliveryPrefersMail(true, 100.0f, 50.0f));     // exactly half is not much closer
+    CHECK(!DeliveryPrefersMail(true, 60.0f, 40.0f));      // 40 is nearer but not half of 60
+    CHECK(!DeliveryPrefersMail(true, 100.0f, -1.0f));     // no mailbox known
+    CHECK(DeliveryPrefersMail(true, -1.0f, 600.0f));      // no banker point
 
     // One request per bot pending; the drain takes all in arrival order.
     DeliveryQueue queue;
