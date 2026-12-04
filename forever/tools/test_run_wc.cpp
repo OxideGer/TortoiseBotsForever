@@ -139,6 +139,7 @@ struct Mob
     bool alive = true;
     bool boss = false;
     bool engaged = false;   // in a fight with a victim (a hold's wave unit: the escort NPC, or a party bot)
+    std::uint64_t victim = 0; // ... and that victim's handle (the escort NPC's: the wave is on him)
 };
 
 // The scripted world: one plan step at a time. The lead walks to its point, pulls and boss steps fight their pack for a few ticks, a hold's
@@ -242,6 +243,7 @@ public:
             c.hasSpawn = true; c.spawnX = m.x; c.spawnY = m.y; c.spawnZ = m.z;
             c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 20; c.healthPct = 100.0f;
             c.engaged = m.engaged;
+            c.victim = m.victim;
             out.push_back(c);
         }
         return out;
@@ -957,7 +959,10 @@ void TestEscortWavePulledAtOnce(ai::DungeonPlan const* plan)
         Mob disciple;
         disciple.handle = 7600;
         disciple.entry = 3678;
-        disciple.x = -134.965f; disciple.y = 125.402f; disciple.z = -78.094f;
+        // At the stop the wave comes to: the party holds there with him (an NPC who walks off the point is followed).
+        disciple.x = p->steps[hold].x + 2.0f;
+        disciple.y = p->steps[hold].y;
+        disciple.z = p->steps[hold].z;
         w.mobs.push_back(disciple);
         for (int i = 0; i < 3; ++i)
         {
@@ -1006,6 +1011,259 @@ void TestEscortWavePulledAtOnce(ai::DungeonPlan const* plan)
         for (int t = 0; t < 3 && !pulled; ++t)
             pulled = isPull(Tick(at, readNow(w, at), 1000));
         CHECK(pulled);
+    }
+}
+
+// An escort hold follows its NPC: a Disciple 40 yd past the stop takes the anchor (the lead walks to a point short of him
+// and stops inside the follow's reach), and when he walks on the lead follows again, with the anchor on him. Between the
+// walks no move goes out (bounded re-orders), and the party's places on the old point are let go.
+void TestEscortFollowsNpc(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    World w;
+    Run at;
+    ReadAt(plan, vipers, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 7700;
+    disciple.entry = 3678;
+    disciple.x = hold.x;
+    disciple.y = hold.y + 40.0f;
+    disciple.z = hold.z;
+    w.mobs.push_back(disciple);
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    auto applyMove = [](World& w, std::string const& order) {
+        std::istringstream os(order);
+        std::string verb;
+        float tx = 0, ty = 0, tz = 0;
+        if (!(os >> verb >> tx >> ty >> tz) || verb != "move")
+            return false;
+        float const dx = tx - w.x, dy = ty - w.y, dz = tz - w.z;
+        float const d = std::sqrt(dx * dx + dy * dy);
+        if (d > 0.5f)
+        {
+            float const st = std::min(14.0f, d);
+            w.x += dx / d * st;
+            w.y += dy / d * st;
+            w.z += dz / std::max(1.0f, d) * st;
+        }
+        return true;
+    };
+    auto toNpc = [&]() {
+        return std::sqrt((w.x - w.mobs[0].x) * (w.x - w.mobs[0].x) + (w.y - w.mobs[0].y) * (w.y - w.mobs[0].y) +
+            (w.z - w.mobs[0].z) * (w.z - w.mobs[0].z));
+    };
+    auto walkToNpc = [&]() {
+        int moves = 0;
+        for (int t = 0; t < 40; ++t)
+        {
+            std::string const order = Tick(at, readNow(w, at), 1000);
+            if (order.rfind("move ", 0) == 0)
+            {
+                ++moves;
+                applyMove(w, order);
+            }
+            else if (at.phase == Phase::Walk)
+            {
+                // The walk's order already stands: the bot carries on toward its own point.
+                char point[64];
+                std::snprintf(point, sizeof point, "move %.1f %.1f %.1f", at.walkX, at.walkY, at.walkZ);
+                applyMove(w, point);
+            }
+            float const toPoint = std::sqrt((w.x - at.walkX) * (w.x - at.walkX) + (w.y - at.walkY) * (w.y - at.walkY));
+            if (at.phase == Phase::Walk && toPoint <= DungeonRun::kArriveYd)
+                break;
+        }
+        Tick(at, readNow(w, at), 1000);   // the tick the walk arrives on: the anchor goes to the walk's point
+        return moves;
+    };
+
+    // 40 yd ahead: the first order walks toward him, not to the plan's point.
+    std::string const first = Tick(at, readNow(w, at), 1000);
+    CHECK(first.rfind("move ", 0) == 0);
+    applyMove(w, first);
+    int const restMoves = walkToNpc();
+    CHECK(restMoves >= 0 && restMoves <= 4);            // 40 yd at 14 yd a tick, on a point short of him
+    CHECK(toNpc() <= DungeonRun::kEscortFollowYd + 0.01f);
+    CHECK(at.holdArrived);
+    CHECK(ai::PlanDistance(at.anchorX, at.anchorY, at.anchorZ, w.mobs[0].x, w.mobs[0].y, w.mobs[0].z) <=
+        DungeonRun::kEscortFollowYd);
+    CHECK(at.holdStands.empty());                       // the old point's places are let go: the party follows the lead
+    // Standing in reach: no move goes out (a follow, not a chase).
+    int quiet = 0;
+    for (int t = 0; t < 5; ++t)
+        quiet += Tick(at, readNow(w, at), 1000).empty() ? 1 : 0;
+    CHECK(quiet == 5);
+
+    // He walks on, 3 yd a tick for 20 s: the lead follows and the anchor stays on him, with a move per stretch walked, not
+    // one per tick.
+    int followMoves = 0;
+    for (int t = 0; t < 20; ++t)
+    {
+        w.mobs[0].y += 3.0f;
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        if (order.rfind("move ", 0) == 0)
+        {
+            ++followMoves;
+            applyMove(w, order);
+        }
+        else if (toNpc() > DungeonRun::kEscortFollowYd)
+            followMoves += walkToNpc();
+    }
+    if (toNpc() > DungeonRun::kEscortFollowYd)
+        followMoves += walkToNpc();
+    CHECK(followMoves >= 1 && followMoves <= 8);        // 60 yd walked: a handful of moves, never one per tick
+    CHECK(toNpc() <= DungeonRun::kEscortFollowYd + 0.01f);
+    CHECK(ai::PlanDistance(at.anchorX, at.anchorY, at.anchorZ, w.mobs[0].x, w.mobs[0].y, w.mobs[0].z) <=
+        DungeonRun::kEscortFollowYd);
+}
+
+// A unit on the escort NPC goes before the party's own group: the hold's pull takes it first (the tank's pullback), and in
+// a fight the guard sends the tank at it before its own pick-up of the pack the party is fighting.
+void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    auto arm = [&](World& w, bool npcAttacked) {
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7800;
+        disciple.entry = 3678;
+        disciple.x = hold.x + 2.0f;
+        disciple.y = hold.y;
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        // Another awake unit of the wave, nearer the tank and on a party bot: the old pick would take this one first.
+        Mob other;
+        other.handle = 7802;
+        other.entry = 5755;
+        other.x = hold.x + 1.0f;
+        other.y = hold.y + 1.0f;
+        other.z = hold.z;
+        other.engaged = true;
+        other.victim = 900;                 // a party bot
+        w.mobs.push_back(other);
+        Mob wave;
+        wave.handle = 7801;
+        wave.entry = 5755;
+        wave.x = hold.x + 3.0f;
+        wave.y = hold.y + 1.0f;
+        wave.z = hold.z;
+        wave.engaged = true;
+        wave.victim = npcAttacked ? disciple.handle : 901;  // the Disciple, or another party bot
+        w.mobs.push_back(wave);
+    };
+
+    // Out of the fight: the pull takes the unit on the NPC at once, though the one nearer the tank is engaged too.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        arm(w, true);
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        CHECK(order.rfind("pullback 7801", 0) == 0);
+    }
+
+    // In a fight: the tank is sent at the unit on the NPC before the guard's own pick-up of the party's pack.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        arm(w, true);
+        Facts f = readNow(w, at);
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        UnitFact pack;
+        pack.guid = 7900;
+        pack.entry = 3636;
+        pack.distLead = 4.0f;
+        pack.distSpot = 4.0f;
+        pack.hostile = true;
+        pack.attackable = true;
+        pack.engaged = true;
+        pack.partyHits = true;
+        pack.hitsParty = true;
+        pack.hitting = true;
+        pack.victimHealer = true;           // on the healer: the guard's own first pick
+        f.engagedUnits.push_back(pack);
+        f.partyAttackers.push_back(pack);
+        f.leadIsTank = true;                // the glue's guard read: the lead bot holds its stay
+        f.leadStaying = true;
+        for (MemberFact& m : f.members)
+            m.inCombat = true;
+        std::string const order = Tick(at, f, 1000);
+        CHECK(order == "attack 7801 Mtank");
+    }
+
+    // ... and without a unit on the NPC the same fight sends the tank at its own pick-up instead (the pickup's wait rule
+    // keeps the first seconds quiet).
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        arm(w, false);
+        Facts f = readNow(w, at);
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        UnitFact pack;
+        pack.guid = 7900;
+        pack.entry = 3636;
+        pack.distLead = 4.0f;
+        pack.distSpot = 4.0f;
+        pack.hostile = true;
+        pack.attackable = true;
+        pack.engaged = true;
+        pack.partyHits = true;
+        pack.hitsParty = true;
+        pack.hitting = true;
+        pack.victimHealer = true;
+        f.engagedUnits.push_back(pack);
+        f.partyAttackers.push_back(pack);
+        f.leadIsTank = true;
+        f.leadStaying = true;
+        for (MemberFact& m : f.members)
+            m.inCombat = true;
+        std::string order;
+        for (int t = 0; t < 6 && order.empty(); ++t)
+            order = Tick(at, f, 1000);
+        CHECK(order == "attack 7900 Mtank");
+        CHECK(order.find("7801") == std::string::npos);
     }
 }
 
@@ -1385,6 +1643,8 @@ int main(int argc, char** argv)
     TestEscortNpcGone(plan);
     TestDiscipleDiesMidFight(plan);
     TestEscortWavePulledAtOnce(plan);
+    TestEscortFollowsNpc(plan);
+    TestEscortNpcAttackerFirst(plan);
     TestOldCorpseHold(plan);
     std::printf("test_run_wc: %d checks, %d failed (plan: %zu steps, %zu legs, %d unit rows)\n", g_checks, g_fail,
         plan->steps.size(), plan->legs.size(), unitRows);

@@ -471,6 +471,7 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
     Unit* const victim = creature->GetVictim();
     o.engaged = o.hostile && creature->IsInCombat() && victim;
     o.victimLead = victim == c.lead;
+    o.victim = victim ? c.H(victim->GetGUID()) : 0;
     o.victimHealer = victim && victim->IsPlayer() && PlayerbotAI::IsHeal(static_cast<Player*>(victim));
     return o;
 }

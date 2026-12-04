@@ -189,9 +189,15 @@ last hold goes back to the gossip instead of walking on into the Mutanus step's 
 The Moccasin hold's ceiling is 300 s (it was 180): the Disciple needs about 105 s for stops 15 -> 30 plus 12 s to the
 summon, and the party may fight on the road; 180 s left about 60 s of margin.
 
-The escort does not need a "follow the NPC" rule: `Start(false, ObjectGuid::Empty)` keeps the core's `_despawnAtFar` check
-off (an empty player guid), so the party may stand at the next stop while the Disciple walks; the waves run at him and
-the party is at the stop they run through.
+The escort does need a "follow the NPC" rule (live run 12-04: the party held the plan's stop while the Disciple walked
+on, and the Vipers killed him 111 yd from the party before any pull went out). `Start(false, ObjectGuid::Empty)` does
+keep the core's `_despawnAtFar` check off, but standing at the next stop is not enough: the waves reach him on the road,
+not at the stop they run through. An escort hold whose NPC walks more than 10 yd off the spot now anchors on him -- the
+lead follows within about 15 yd with bounded moves, the party follows the lead, and the spot is used while he stands near
+it -- and a unit fighting him is the tank's first target, ahead of the party's own fight (`kEscortAwayYd`,
+`kEscortFollowYd`, `kEscortStopYd`, `kEscortRetargetYd`, `HoldNpcAttacker`). Healers cannot heal him: the heal pick
+(`PartyMemberToHeal.cpp`) chooses group players, their pets and the healer's own selected target, and nothing targets the
+Disciple, so the escort's survival is the tank's fights alone.
 
 ## 4. What the engine needed (module code, no core change)
 
@@ -844,3 +850,30 @@ when the wave is already on him.
 Tests: `forever/tools/test_run_wc.cpp` `TestEscortWavePulledAtOnce` (an engaged Viper at step 283 is pulled on the first
 tick; three not-yet-fighting ones still wait) fails on the old hold and passes on the new one. `test_run_wc: 796 checks,
 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+
+## 16. The fix after live run 12-04 (the escort's road)
+
+The live run (targeted-a 12-04, check 3) started the escort fine, then at the stop-7 hold the party stood on the plan's
+point while the Disciple walked on: he died to the Viper wave 111 yd from the party ~60 s after the event began
+(1299 -> 1243 -> 791 -> 232 -> dead), the waves were pulled only once the party fought its own group, the run stopped
+`event failed (the event's NPC is dead or gone)` and `resume` was refused `no-npc 3678` (he does not respawn).
+
+Two rules changed:
+
+* **The anchor moves to the NPC.** An escort hold (`kPlanFlagEscortNpc`) whose NPC stands more than `kEscortAwayYd`
+  (10 yd) from its point walks the lead bot to a point `kEscortStopYd` (5 yd) short of him, keeping it within
+  `kEscortFollowYd` (15 yd); the walk's own point stands until the NPC has walked `kEscortRetargetYd` (10 yd) away from
+  it, so a follow costs a move per stretch of his road, not one per tick. The party's places on the old point are let go
+  and the bots follow the lead bot. While he stands on or near the point the hold is the old one.
+* **His attackers come first.** A hold unit whose victim is the NPC (`UnitFact::victimNpc`, read from
+  `Facts::eventNpcGuid` through `CreatureObs::victim`) is pulled at once in the hold (`HoldStep`) and, in a fight, the
+  guard sends the tank at it before its own pick-up (`HoldNpcAttacker` in `CheckGuard`, which outranks both the guard's
+  pick and its order budget, keeping only the 2 s spacing); the hold's engage ranking (`HoldEngageTarget`) puts it first
+  too. Healers cannot heal the NPC: `PartyMemberToHeal` picks group players, their pets and the healer's own selected
+  target, and nothing targets the Disciple.
+
+Tests: `TestEscortFollowsNpc` (a Disciple 40 yd ahead takes the anchor, the lead stops within 15 yd, no move goes out
+while he stands there, and a 60 yd walk costs a handful of moves, the anchor staying on him) and
+`TestEscortNpcAttackerFirst` (the pull takes the unit on the NPC before a nearer engaged one, and a fight sends the tank
+at it before the party's own pack, with the pack's pick-up as the contrast). `test_run_wc: 812 checks, 0 failed (plan:
+302 steps, 31 legs, 193 unit rows)`.

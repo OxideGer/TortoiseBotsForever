@@ -430,6 +430,9 @@ struct CreatureObs
     bool engaged = false;
     bool victimLead = false;
     bool victimHealer = false;
+    // Its victim's handle (Ctx::H), 0 for none: a hold unit whose victim is the escort NPC (Facts::eventNpcGuid) is the
+    // escort's attacker.
+    std::uint64_t victim = 0;
     std::uint32_t creatureType = 0;
     // G8 crowd control: a run crowd-control aura on it (polymorph family), its soonest-ending remaining time (0: none or not read) and the families it is immune to (CcBit).
     bool polymorphed = false;
@@ -1400,6 +1403,7 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.engaged = c.engaged;
         u.victimLead = c.victimLead;
         u.victimHealer = c.victimHealer;
+        u.victimNpc = f.eventNpcGuid != 0 && c.victim == f.eventNpcGuid;
         f.units.push_back(u);
     }
 }
@@ -1717,6 +1721,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                             f.eventNpcX = c.x;
                             f.eventNpcY = c.y;
                             f.eventNpcZ = c.z;
+                            f.eventNpcGuid = c.handle;
                         }
                     f.eventNpcRead = true;
                     f.eventNpcAlive = alive;
