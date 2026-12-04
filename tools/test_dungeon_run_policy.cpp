@@ -9609,6 +9609,15 @@ static void TestWipeReturnFallsBackToTheLegStartAndEntrance()
     CHECK(WipeReturnTarget(r, f) == 8); // the leg's start point
     // The landing guard's chain: the leg's start point held too, then the plan's entrance (step 0).
     CHECK(WipeReturnBackPoint(r, f, 8) == 0);
+    // The return arms to the leg's start point (the landing guard reads that point live before any teleport).
+    r.wipeReturnDue = true;
+    CHECK(WipeReturnRescue(r, f));
+    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 8);
+    r.strandDue = false;
+    r.strandWipe = false;
+    r.strandApproach = false;
+    r.walkBack = false;
+    r.rescueScanWanted = false;
     // A pack reaching over the whole route leaves no candidate: the refusal names it and a retry may clear it.
     plan.steps[12].radius = 200.0f;
     CHECK(WipeReturnTarget(r, f) == std::size_t(-1));

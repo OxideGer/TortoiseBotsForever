@@ -22964,7 +22964,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
     // A full wipe's return (issue #828) teleports every bot from where it revived (the instance entrance), so nobody
     // walks the plan's way back first. The regroup used to wait for that walk (4-5 min); by its end the lead bot stood
     // at the last reached point, the return found a short walk and the run walked the rest anyway.
-    if (r.regroup && r.wipeReturnDue && f.players.empty() && !f.raid.on && f.walkBackRescue)
+    if (r.regroup && WipeReturnDecided(r) && f.players.empty() && !f.raid.on && f.walkBackRescue)
     {
         r.routeReturn.clear();
         return false;
