@@ -1230,6 +1230,77 @@ std::unordered_set<uint32_t>& LiftedFollow()
     return bots;
 }
 
+// An approach the leg already changed after three deaths at one place. The
+// note outlives the trip (ClearTrip drops the walk): the next tick's fresh
+// trip has to know it must not walk the same corridor again, and a repeat
+// cluster at the same place means the alternate approach failed too.
+struct ApproachReroute
+{
+    uint32_t itemId = 0;
+    uint32_t zoneId = 0;
+    uint32_t mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    uint32_t notedMs = 0;
+};
+
+std::mutex& RerouteMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::unordered_map<uint32_t, ApproachReroute>& Reroutes()
+{
+    static std::unordered_map<uint32_t, ApproachReroute> reroutes;
+    return reroutes;
+}
+
+// True while the leg is taking the alternate approach to this zone.
+bool ApproachRerouteActive(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId, uint32_t nowMs)
+{
+    std::lock_guard<std::mutex> lock(RerouteMutex());
+    auto const it = Reroutes().find(botGuidLow);
+    if (it == Reroutes().end())
+        return false;
+    ApproachReroute const& reroute = it->second;
+    return reroute.itemId == itemId && reroute.zoneId == zoneId &&
+        nowMs - reroute.notedMs <= TortoiseBots::GuildOrders::kOrderDeathPlaceWindowMs;
+}
+
+// Remember a cluster of approach deaths. True when it repeats one already
+// re-routed inside the window: the flight or other corridor did not break the
+// loop, so another walk at the same place only feeds the same camp.
+bool NoteApproachReroute(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId, uint32_t mapId,
+    float x, float y, uint32_t nowMs)
+{
+    std::lock_guard<std::mutex> lock(RerouteMutex());
+    auto& reroutes = Reroutes();
+    auto const it = reroutes.find(botGuidLow);
+    if (it != reroutes.end())
+    {
+        ApproachReroute const& prev = it->second;
+        if (prev.itemId == itemId && prev.zoneId == zoneId &&
+            TortoiseBots::GuildOrders::SameOrderDeathPlace(prev.mapId, prev.x, prev.y, prev.notedMs,
+                mapId, x, y, nowMs))
+            return true;
+    }
+    ApproachReroute& reroute = reroutes[botGuidLow];
+    reroute.itemId = itemId;
+    reroute.zoneId = zoneId;
+    reroute.mapId = mapId;
+    reroute.x = x;
+    reroute.y = y;
+    reroute.notedMs = nowMs;
+    return false;
+}
+
+void ClearApproachReroute(uint32_t botGuidLow)
+{
+    std::lock_guard<std::mutex> lock(RerouteMutex());
+    Reroutes().erase(botGuidLow);
+}
+
 std::vector<FarmPoint> PointsFor(uint32_t itemId, uint32_t zoneId, uint32_t mapId)
 {
     std::vector<FarmPoint> points;
@@ -1304,8 +1375,19 @@ bool SetTarget(Player* bot, Trip& trip)
         purpose->Set("guild order");
     // A far farm point is a flight trip like any other long walk: the flight
     // master is the intermediate target and the bot flies instead of crossing
-    // several hostile zones on foot.
-    ai::DecideFlightPlanForTarget(ai, bot, target);
+    // several hostile zones on foot. A leg whose approach already killed the
+    // bot three times at one place boards even where the landing saves little:
+    // the flight is there to leave that road, not to shorten the walk.
+    uint32_t const botGuidLow = uint32_t(bot->GetGUID().GetCounter());
+    if (trip.itemId && trip.zoneId &&
+        ApproachRerouteActive(botGuidLow, trip.itemId, trip.zoneId, uint32_t(GameTime::GetGameTimeMS())))
+    {
+        bool const planned = ai::DecideFlightPlanForTarget(ai, bot, target, true);
+        TC_LOG_INFO("tortoisebots", "[W9] reroute-flight bot={} item={} zone={} planned={}",
+            bot->GetName(), trip.itemId, trip.zoneId, planned ? 1 : 0);
+    }
+    else
+        ai::DecideFlightPlanForTarget(ai, bot, target);
     return true;
 }
 
@@ -1642,11 +1724,20 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
 
     // The worked clock is per zone and starts on arrival: walking or flying
     // to the zone is not an hour of farming. A new item in the bags starts it
-    // over too. Deaths come from the row, counted only while in the zone.
+    // over too. The death counter on the row is what happened at one place on
+    // the whole leg; the move rule below reads it with the zone the bot stood
+    // in at death (see DeathMovesFarmZone).
     if (zoneId != 0 && trip.zoneId == zoneId)
     {
         if (inZone)
+        {
             StartZoneClockOnArrival(trip, nowMs, bagCount);
+            // The alternate approach worked: stop forcing the flight and
+            // stop reporting the move that got the bot here.
+            ClearApproachReroute(botGuidLow);
+            if (row->reason == OrderReason::Deaths)
+                TortoiseBots::GuildOrders::NoteFarmReason(botGuidLow, OrderReason::None);
+        }
         else
             trip.zoneSinceMs = 0;
     }
@@ -1934,9 +2025,12 @@ void ClearTrip(Player* bot)
 // node is in reach, so a bot with a node beside it never met the rule and
 // walked back into the same mobs after every revive. The deaths counted are
 // the order's (any place on the leg, road included) - the store groups them by
-// place, so three ambushes far apart do not move a healthy zone. The caller
-// runs it at the start of the farm step, before the recovery and local-gather
-// gates.
+// place, so three ambushes far apart do not move a healthy zone - and each
+// death records whether the bot stood in its farm zone: three at one place
+// outside it are an approach verdict, and a one-zone plan then changes the
+// way it travels (a forced flight) instead of re-walking the same corridor.
+// The caller runs it at the start of the farm step, before the recovery and
+// local-gather gates.
 bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
 {
     using namespace TortoiseBots::GuildOrders;
@@ -1967,30 +2061,64 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     if (pick >= plan.zones.size())
         return false;
     uint32_t const nextZone = plan.zones[pick].zoneId;
+    // Deaths at one place while the bot stood outside its planned zone are an
+    // approach verdict: the road to the zone (or the graveyard on it) keeps
+    // killing it. The death memory then refuses the same camp and the
+    // one-zone branch below changes the way it travels there.
+    uint32_t deathMapId = 0;
+    float deathX = 0.0f;
+    float deathY = 0.0f;
+    bool inFarmZone = false;
+    bool const haveDeathPlace = LastFarmDeathPlace(botGuidLow, deathMapId, deathX, deathY, inFarmZone);
+    bool const approach = haveDeathPlace && ApproachDeathsMoveRoute(row->deathsInZone, inFarmZone);
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    if (approach)
+    {
+        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+            ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs);
+    }
+    // The row says why the zone or route changed while the order works; the
+    // next arrival clears it.
+    NoteFarmReason(botGuidLow, OrderReason::Deaths);
+
     // The bot stands beside the nodes that kept it in the ground that killed
     // it: block the local search for one pause so the leg moves on instead of
     // gathering there again. Clear the trip first; it also forgets the
     // per-bot state the block lives in.
     if (nextZone == zoneId)
     {
-        // A plan with no other zone cannot move the zone; it changes the
-        // route inside it. Reporting that as a zone move ("from=1 to=1")
+        // A plan with no other zone cannot move the zone; it changes the way
+        // it travels there. Reporting that as a zone move ("from=1 to=1")
         // re-armed the same camp every three deaths, so the fresh approach
         // starts with the death count and the worked clock cleared and the
-        // trip forgotten - the point pick then takes another spot, skipping
-        // the one the engine's death memory holds.
+        // trip forgotten. An approach re-route also forces a flight plan (the
+        // same walk through the same camp is what killed the bot), and a
+        // second cluster at that place means the alternate route failed too.
+        if (approach &&
+            NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs))
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] route-giveup bot={} item={} zone={} deaths={} reason=deaths approach=1",
+                bot->GetName(), itemId, zoneId, row->deathsInZone);
+            GiveUpFarmLeg(bot, botGuidLow, itemId);
+            return true;
+        }
+        if (!approach)
+            ClearApproachReroute(botGuidLow);
         SetFarmZone(botGuidLow, zoneId, row->farmChance, row->zoneIndex, itemId);
         ClearTrip(bot);
         NoteGatherMiss(botGuidLow, itemId);
-        TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths",
-            bot->GetName(), itemId, zoneId, row->deathsInZone);
+        TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths approach={}",
+            bot->GetName(), itemId, zoneId, row->deathsInZone, approach ? 1 : 0);
         return true;
     }
+    // Moving to another plan zone is the alternate approach: a forced flight
+    // to the zone the leg just left must not pull the bot back.
+    ClearApproachReroute(botGuidLow);
     SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId);
     ClearTrip(bot);
     NoteGatherMiss(botGuidLow, itemId);
-    TC_LOG_INFO("tortoisebots", "[W9] zone-move bot={} item={} from={} to={} deaths={} reason=deaths",
-        bot->GetName(), itemId, zoneId, nextZone, row->deathsInZone);
+    TC_LOG_INFO("tortoisebots", "[W9] zone-move bot={} item={} from={} to={} deaths={} reason=deaths approach={}",
+        bot->GetName(), itemId, zoneId, nextZone, row->deathsInZone, approach ? 1 : 0);
     return true;
 }
 
@@ -2025,9 +2153,12 @@ void ForgetTrip(uint32_t botGuidLow)
 {
     if (!botGuidLow)
         return;
-    std::lock_guard<std::mutex> lock(TripMutex());
-    Trips().erase(botGuidLow);
-    LiftedFollow().erase(botGuidLow);
+    {
+        std::lock_guard<std::mutex> lock(TripMutex());
+        Trips().erase(botGuidLow);
+        LiftedFollow().erase(botGuidLow);
+    }
+    ClearApproachReroute(botGuidLow);
 }
 
 } // namespace guild_order_farm

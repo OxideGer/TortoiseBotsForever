@@ -48,6 +48,15 @@ int main()
     CHECK(ClassifyZoneMove(0, kZoneMoveDeaths) == ZoneMoveTrigger::Deaths);
     CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 0) == ZoneMoveTrigger::NoProgress);
 
+    // Deaths off the planned zone are approach deaths: three at one place
+    // there change the approach (another zone, or a flight for a one-zone
+    // plan), while the same count inside the zone is the ordinary zone move.
+    CHECK(!ApproachDeathsMoveRoute(0, false));
+    CHECK(!ApproachDeathsMoveRoute(kZoneMoveDeaths - 1, false));
+    CHECK(ApproachDeathsMoveRoute(kZoneMoveDeaths, false));
+    CHECK(!ApproachDeathsMoveRoute(kZoneMoveDeaths, true));
+    CHECK(!ApproachDeathsMoveRoute(kZoneMoveDeaths + 5, true));
+
     // ---- death place ----
     // The order's death count groups by place: the same camp on the road to
     // the plan counts like one inside the zone, a distant death starts over.

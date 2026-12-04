@@ -8,6 +8,7 @@ FARM = (ROOT / "forever/src/host/TbHostGuildOrderFarm.cpp").read_text()
 ADDON = (ROOT / "forever/src/host/TbAddonOrders.cpp").read_text()
 ORDERS = (ROOT / "forever/src/host/TbHostGuildOrders.cpp").read_text()
 GIVEUP = (ROOT / "runtime/GuildOrderGiveUpPolicy.h").read_text()
+CONTRACT = (ROOT / "runtime/GuildOrderContract.h").read_text()
 
 
 class FarmSpotWiring(unittest.TestCase):
@@ -61,6 +62,29 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("if (nextZone == zoneId)", FARM)
         self.assertIn("[W9] route-move", FARM)
         self.assertIn("IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs)", FARM)
+
+    def test_approach_deaths_change_the_way_the_leg_travels(self):
+        # Each death records whether the bot stood in its farm zone. Three at
+        # one place outside it are an approach verdict: the leg forces a
+        # flight (not the same corridor), marks the death spot avoided, and a
+        # repeat cluster at that place ends the leg instead of feeding it.
+        self.assertIn("bool FarmStoreLastDeathPlace(", ORDERS)
+        self.assertIn(
+            "place.inFarmZone = record.farmZoneId != 0 &&\n"
+            "        guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;", ORDERS)
+        self.assertIn("ApproachDeathsMoveRoute(row->deathsInZone, inFarmZone)", FARM)
+        self.assertIn("LastFarmDeathPlace(botGuidLow, deathMapId, deathX, deathY, inFarmZone)", FARM)
+        self.assertIn("ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs)", FARM)
+        self.assertIn("NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs)", FARM)
+        self.assertIn("[W9] route-giveup", FARM)
+        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, true)", FARM)
+        self.assertIn("[W9] reroute-flight", FARM)
+        # The row carries the reason while the order works; the arrival clears
+        # it again, so the addon never shows a stale move.
+        self.assertIn("NoteFarmReason(botGuidLow, OrderReason::Deaths)", FARM)
+        self.assertIn("if (row->reason == OrderReason::Deaths)", FARM)
+        self.assertIn("NoteFarmReason(botGuidLow, OrderReason::None)", FARM)
+        self.assertIn("case OrderReason::Deaths:   return OrderState::Working;", CONTRACT)
 
     def test_stopped_farm_leg_hands_over_its_partial_stock(self):
         start = ORDERS.index("void GiveUpFarmLeg(")

@@ -89,6 +89,15 @@ inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t
     return ZoneMoveTrigger::None;
 }
 
+// Three deaths at one place while the bot stood outside its planned farm zone
+// are approach deaths: the road to the zone, or the graveyard on it, is what
+// keeps killing it. The leg then changes the approach itself (a flight or
+// another zone) instead of re-picking a spot in a zone it never reached.
+inline bool ApproachDeathsMoveRoute(uint32_t deathsAtPlace, bool inFarmZone)
+{
+    return deathsAtPlace >= kZoneMoveDeaths && !inFarmZone;
+}
+
 // Next zone of the plan after a move or re-plan: the zone after the listed
 // one, or the stored index when the current zone is cleared (a farm-rule move
 // bumps the stored index first) or no longer planned. Wraps around to the

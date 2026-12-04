@@ -40,8 +40,11 @@ namespace ai
     // Decide-once flight plan (#426): evaluates fly-or-walk for a freshly
     // set travel target and stores the verdict on manual values. Defined in
     // MoveToTravelTargetAction.cpp (owns the boarding helper); called from
-    // ChooseTravelTargetAction::setNewTarget.
-    void DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target);
+    // ChooseTravelTargetAction::setNewTarget. Returns whether a plan was
+    // stored. `force` lets a leg that already lost the walk to deaths take a
+    // taxi even where the landing saves less than the normal worthwhile walk.
+    bool DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target,
+        bool force = false);
 
     class ChooseTravelTargetAction : public Action {
     public:

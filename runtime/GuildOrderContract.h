@@ -49,6 +49,8 @@ enum class OrderReason : uint8_t
     Cooldown,
     // Every place the item comes from has creatures too strong for the bot.
     Dangerous,
+    // Three deaths at one place moved the farm leg to another zone or route.
+    Deaths,
 };
 
 struct NeedItem
@@ -218,13 +220,14 @@ inline char const* ReasonToken(OrderReason reason)
         case OrderReason::NeedsProfession: return "needsprofession";
         case OrderReason::Cooldown: return "cooldown";
         case OrderReason::Dangerous: return "dangerous";
+        case OrderReason::Deaths:   return "deaths";
     }
     return "-";
 }
 
 inline bool ParseReason(std::string const& token, OrderReason& out)
 {
-    for (uint8_t i = 0; i <= uint8_t(OrderReason::Dangerous); ++i)
+    for (uint8_t i = 0; i <= uint8_t(OrderReason::Deaths); ++i)
         if (token == ReasonToken(OrderReason(i))) { out = OrderReason(i); return true; }
     return false;
 }
@@ -240,6 +243,7 @@ inline OrderState StateForReason(OrderReason reason)
         case OrderReason::NoBanker:return OrderState::Working;
         case OrderReason::NoAuctioneer:return OrderState::Working;
         case OrderReason::NoListing:return OrderState::Working;
+        case OrderReason::Deaths:   return OrderState::Working;
         case OrderReason::NoSkill:
         case OrderReason::LowSkill: return OrderState::NoSkill;
         case OrderReason::LowLevel:
@@ -360,7 +364,7 @@ struct OrderRecord
     uint32_t zoneIndex = 0;    // position in the current farm plan
     uint32_t farmItemId = 0;   // item actually farmed: order item, or the reagent of the current craft leg (0 = order item)
     bool farmRest = false;     // buy order whose AH attempt is over: farm what is missing
-    uint32_t deathsInZone = 0; // deaths in the current farm zone
+    uint32_t deathsInZone = 0; // deaths at the last place on the leg (road or zone; the store groups by place)
     bool farmZoneGathered = false; // memory-only: the current farm zone already yielded the order item
     uint32_t searchFailsInZone = 0; // consecutive rejected/empty order-leg searches in farmZoneId
     uint32_t searchZoneMoves = 0; // farm-zone moves forced by failed searches since the last landed pick

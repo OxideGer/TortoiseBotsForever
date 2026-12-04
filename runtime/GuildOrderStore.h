@@ -319,6 +319,16 @@ void NoteFarmRest(uint32_t botGuidLow);
 // The bot died while the order ran. Only deaths in Working count.
 void NoteDeath(uint32_t botGuidLow);
 
+// Where the last counted farm-order death happened and whether the bot stood
+// in the order's farm zone there. Three deaths at one place off the zone are
+// approach verdicts: the leg changes the way it travels, not just a spot.
+// Memory only (a restart forgets it); false when no death is recorded.
+bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone);
+
+// The work reason shown on a working farm row (`deaths` after a farm-rule
+// move); a landed zone or the next reason clears it. Only Working farm rows.
+void NoteFarmReason(uint32_t botGuidLow, OrderReason reason);
+
 // The farm leg's travel probe found no route to one target point in the
 // planned zone (a mesh hole or a partial path), or the trip stalled without
 // closing the distance: remember that per bot and zone, so the plan leaves

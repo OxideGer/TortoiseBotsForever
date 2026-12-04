@@ -124,6 +124,10 @@ namespace ai
         bool destinationUsable = false; // the cached destination zone resolves and passes the level gate
         bool legWorthwhile = false;     // long trip, and the landing is meaningfully closer
         bool affordable = false;        // the fare leaves the trainer reserve
+        // A leg that already lost the walk to deaths (a guild order's approach)
+        // boards even where the landing saves little: the flight leaves a lethal
+        // corridor, it is not there to shorten the walk.
+        bool forced = false;
     };
 
     struct FlightPlanDecision
@@ -146,7 +150,7 @@ namespace ai
             return { false, "no-route" };
         if (!facts.destinationUsable)
             return { false, "bad-destination" };
-        if (!facts.legWorthwhile)
+        if (!facts.legWorthwhile && !facts.forced)
             return { false, "not-worthwhile" };
         if (!facts.affordable)
             return { false, "money" };

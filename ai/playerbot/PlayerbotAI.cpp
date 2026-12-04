@@ -2027,6 +2027,15 @@ bool PlayerbotAI::IsDeathSpotAvoided(uint32 mapId, float x, float y, uint32 nowM
     return ai::IsDeathPositionAvoided(mapId, x, y, nowMs, deathAvoidSpots_, ai::kDeathAvoidSpots);
 }
 
+void PlayerbotAI::MarkDeathSpotAvoided(uint32 mapId, float x, float y, uint32 nowMs)
+{
+    if (!bot)
+        return;
+    uint32 const botLevel = bot->GetLevel();
+    ai::AddDeathAvoidSpot(deathAvoidSpots_, ai::kDeathAvoidSpots, mapId, x, y, nowMs,
+        ai::DeathAvoidDurationMs(botLevel), ai::DeathAvoidRadiusYd(botLevel));
+}
+
 // Death-cluster escape (OnDeath): how many deaths inside one hunting ground,
 // within how long, before the bot leaves it, and for how long the
 // destination/kind stays blacklisted. Calibrated on the cycle-3 pool's 769

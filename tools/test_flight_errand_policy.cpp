@@ -135,7 +135,20 @@ int main()
         FlightPlanFacts pointless = plan;
         pointless.legWorthwhile = false;
         CHECK(std::strcmp(DecideFlightTransportPlan(pointless).refuseCode, "not-worthwhile") == 0);
-        std::cout << "  [PASS] planner refuses unknown destination, no fare and no flight master\n";
+
+        // A leg that already lost the walk to deaths boards even where the
+        // landing saves less than the worthwhile walk: the flight is there to
+        // leave the lethal corridor. Every other fact still gates it.
+        FlightPlanFacts forced = pointless;
+        forced.forced = true;
+        CHECK(DecideFlightTransportPlan(forced).planned);
+        FlightPlanFacts forcedNoRoute = forced;
+        forcedNoRoute.route = false;
+        CHECK(std::strcmp(DecideFlightTransportPlan(forcedNoRoute).refuseCode, "no-route") == 0);
+        FlightPlanFacts forcedNoFare = forced;
+        forcedNoFare.affordable = false;
+        CHECK(std::strcmp(DecideFlightTransportPlan(forcedNoFare).refuseCode, "money") == 0);
+        std::cout << "  [PASS] a death re-route may board a leg that saves little\n";
     }
 
     // 10. The taxi node zone cache fails closed: unknown, unresolved (0) and

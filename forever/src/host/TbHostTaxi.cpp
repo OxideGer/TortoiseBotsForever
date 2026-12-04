@@ -188,6 +188,31 @@ uint32_t KnownNodeCount(Player const* bot)
     return count;
 }
 
+uint32_t NearestBoardingNode(Player const* bot, uint32_t mapId, float x, float y, float z)
+{
+    if (!bot)
+        return 0;
+
+    uint32_t const teamIdx = bot->GetTeam() == ALLIANCE ? 1 : 0;
+    uint32_t best = 0;
+    float bestSq = FLT_MAX;
+    for (TaxiNodesEntry const* node : sTaxiNodesStore)
+    {
+        if (!node || node->ContinentID != mapId || !node->MountCreatureID[teamIdx])
+            continue;
+        float const dx = node->Pos.X - x;
+        float const dy = node->Pos.Y - y;
+        float const dz = node->Pos.Z - z;
+        float const sq = dx * dx + dy * dy + dz * dz;
+        if (sq < bestSq)
+        {
+            bestSq = sq;
+            best = node->ID;
+        }
+    }
+    return best;
+}
+
 uint32_t NearestKnownNode(Player const* bot, uint32_t mapId, float x, float y, float z)
 {
     if (!bot)
