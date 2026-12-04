@@ -2289,6 +2289,7 @@ static void TestApproachSkipFreshReadBeforeEverySend()
     f.rescueReadY = 0.0f;
     f.rescueReadZ = 0.0f;
     f.rescueReach.clear();
+    r.rescueScanMs = 2 * kTickMs; // the approval's read waited most of its window: each send starts a fresh one
     std::string first;
     StrandedTeleportTick(r, f, kTickMs, first);
     CHECK(first.find("rescue Priest from ") == 0);
