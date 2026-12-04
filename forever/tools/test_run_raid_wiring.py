@@ -243,6 +243,14 @@ def check_boundaries():
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
                "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinPullStrategy.h",
+               # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the sell and
+               # loot-roll actions, the maintenance strategy and the triggers it registers change with it.
+               "ai/playerbot/policy/gear/BetweenRunsVendorPolicy.h", "ai/playerbot/policy/loot/LootRollPolicy.h",
+               "ai/playerbot/strategy/actions/LootRollAction.cpp", "ai/playerbot/strategy/actions/LootRollAction.h",
+               "ai/playerbot/strategy/actions/SellAction.cpp", "ai/playerbot/strategy/actions/SellAction.h",
+               "ai/playerbot/strategy/generic/MaintenanceStrategy.cpp",
+               "ai/playerbot/strategy/triggers/GenericTriggers.cpp", "ai/playerbot/strategy/triggers/GenericTriggers.h",
+               "ai/playerbot/strategy/triggers/TriggerContext.h",
                # The pull's healer gate is the run leader's own policy and its keys are read by the run glue: the shared
                # run policy, the shared config registry and the decision schema generated from their fields are that
                # feature's engine code.
@@ -292,12 +300,15 @@ def check_boundaries():
             continue
         text = read(ROOT / name)
         # A host file reaches the world only through the module's schema guard: TbSqlNames::Query for a read and
-        # TbWorldWrite's ExecuteIfSchema for the one guarded write. tools/test_forever_no_direct_queries.py counts every
-        # raw pool call repo-wide; these tokens keep the other host files off the database entirely.
-        for token in ("WorldDatabase", "CharacterDatabase"):
-            if token in text:
-                raise AssertionError("%s reads the database directly (%s)" % (name, token))
-        if "QueryResult" in text and "host/TbSqlNames.h" not in text:
+        # TbWorldWrite's ExecuteIfSchema for the one guarded write. The characters DB goes through its own guard
+        # (TbCharStore), whose stores are the only host code that also commits a direct CharacterDatabase transaction:
+        # the async item-durability commit. tools/test_forever_no_direct_queries.py counts every raw pool call
+        # repo-wide; these tokens keep the other host files off the database entirely.
+        if "WorldDatabase" in text:
+            raise AssertionError("%s reads the database directly (WorldDatabase)" % name)
+        if "CharacterDatabase" in text and "host/TbCharStore.h" not in text:
+            raise AssertionError("%s reads the database directly (CharacterDatabase)" % name)
+        if "QueryResult" in text and "host/TbSqlNames.h" not in text and "host/TbCharStore.h" not in text:
             raise AssertionError("%s reads a query result without the schema guard" % name)
     return None
 
