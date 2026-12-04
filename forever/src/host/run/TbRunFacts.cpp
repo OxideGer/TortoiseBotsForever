@@ -260,6 +260,7 @@ fx::Config ReadConfig()
     c.reviveRouteReturn = sPlayerbotAIConfig.dungeonRunReviveRouteReturn;
     c.routeReturnStallSec = sPlayerbotAIConfig.dungeonRunRouteReturnStallSec;
     c.routeReturnFarYd = sPlayerbotAIConfig.dungeonRunRouteReturnFarYd;
+    c.moveReachYd = sPlayerbotAIConfig.reactDistance;
     c.routeReturnFightCeilingSec = sPlayerbotAIConfig.dungeonRunRouteReturnFightCeilingSec;
     c.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     c.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
@@ -283,6 +284,10 @@ fx::Config ReadConfig()
     c.autoCcAbove = sPlayerbotAIConfig.dungeonRunAutoCcAbove;
     c.autoCcRisky = sPlayerbotAIConfig.dungeonRunAutoCcRisky;
     c.swim = sPlayerbotAIConfig.dungeonRunSwim;
+    c.pullHealerMana = sPlayerbotAIConfig.dungeonRunPullHealerMana;
+    c.pullHealerManaAfterDeath = sPlayerbotAIConfig.dungeonRunPullHealerManaAfterDeath;
+    c.pullHealerWaitSec = sPlayerbotAIConfig.dungeonRunPullHealerWaitSec;
+    c.pullHealerFloor = sPlayerbotAIConfig.dungeonRunPullHealerFloor;
     return c;
 }
 
@@ -612,6 +617,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.z = bot->GetPositionZ();
         m.healer = e.healer;
         m.tank = e.tank;
+        m.manaPct = e.manaPct;
         // The pull's healer gate (DungeonRun::HealerOutOfReach): a healer's sight line to the lead bot, read fresh each tick (one LOS query a healer).
         // A raid run reads none: HealerOutOfReach returns early on raid.on, so the gate's one query a healer would answer nothing.
         m.healerSight = bot == lead || raidRun || (e.healer && sameMap && IsWithinLOSInMapCompat(bot, lead));

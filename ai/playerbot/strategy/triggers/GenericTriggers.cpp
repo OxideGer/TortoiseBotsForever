@@ -21,6 +21,7 @@
 #include "playerbot/SurvivePolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "GenericTriggers.h"
+#include "playerbot/strategy/actions/SellAction.h"
 #include "playerbot/strategy/generic/ThreatStrategy.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
@@ -2169,4 +2170,9 @@ bool DangerousEliteNearTrigger::IsActive()
     Creature* elite = dynamic_cast<Creature*>(AI_VALUE(Unit*, "dangerous elite"));
     return elite && elite->GetDefaultMovementType() != IDLE_MOTION_TYPE &&
         bot->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD);
+}
+
+bool VendorBetweenRunsTrigger::IsActive()
+{
+    return SellAction::BetweenRunsVendorEnabled() && SellAction::BetweenRunsVendorReady(ai);
 }

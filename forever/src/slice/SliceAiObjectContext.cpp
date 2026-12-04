@@ -918,6 +918,7 @@ namespace slice
             creators["corpse near"] = [](PlayerbotAI* ai) { return new CorpseNearTrigger(ai); };
             creators["val"] = [](PlayerbotAI* ai) { return new ValueTrigger(ai); };
             creators["equipment audit"] = [](PlayerbotAI* ai) { return new EquipmentAuditTrigger(ai); };
+            creators["vendor between runs"] = [](PlayerbotAI* ai) { return new VendorBetweenRunsTrigger(ai); };
             creators["feared"] = [](PlayerbotAI* ai) { return new FearedTrigger(ai); };
             creators["stunned"] = [](PlayerbotAI* ai) { return new StunnedTrigger(ai); };
             creators["fear sleep sap"] = [](PlayerbotAI* ai) { return new FearSleepSapTrigger(ai); };

@@ -833,6 +833,8 @@ public:
             // The item-leg skip's crash ledger: an instance a run gave this bot before the server stopped is destroyed before the
             // bot can use it (a live run that still owns it keeps it).
             TortoiseBots::run::CleanupGivenOnLogin(player);
+            // #815: a bot that logged out of a bot-led run's party goes back into it (once, at this login).
+            TortoiseBots::run::RestoreRelogOnLogin(player);
 #endif
             // A bot's first login after its creation, and every later one, catches up on the class-quest spells its level earns.
             tbhost::autotrain::Sync(player, "login");

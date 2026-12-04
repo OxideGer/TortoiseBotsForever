@@ -413,6 +413,33 @@ void BotSession::PushCastResult(CastResult const& result)
     }
     _castResults.push_back(result);
     ++_castResultCounts.queued;
+    // A failed cast of the bot's own spell is kept beside the queue too (TakeSpellFailure): the engine's drain
+    // empties the queue, and the run task still has to see the failure that ended its item's cast.
+    if (!result.injected && (result.kind == CastResult::Kind::SpellFailure || result.kind == CastResult::Kind::CastFailed))
+    {
+        if (_spellFailures.size() >= CastResultCapacity)
+            _spellFailures.pop_front();
+        _spellFailures.push_back(SpellFailure{ result, ++_spellFailureSerial });
+    }
+}
+
+uint64_t BotSession::CastFailureSerial() const
+{
+    std::lock_guard<std::mutex> lock(_castResultLock);
+    return _spellFailureSerial;
+}
+
+bool BotSession::TakeSpellFailure(uint32 spellId, uint64 afterSerial, CastResult& out)
+{
+    std::lock_guard<std::mutex> lock(_castResultLock);
+    for (auto it = _spellFailures.begin(); it != _spellFailures.end(); ++it)
+        if (it->result.spellId == spellId && it->serial > afterSerial)
+        {
+            out = it->result;
+            _spellFailures.erase(it);
+            return true;
+        }
+    return false;
 }
 
 std::string BotSession::InjectCastResult(uint32 spellId, uint32 reason, bool interrupted)
