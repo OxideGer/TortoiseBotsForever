@@ -39578,15 +39578,18 @@ static void TestFruitlessFightsEndTheRow()
     f.units = {PackUnit(42, 7078, 10)};
     f.engagedRead = true;
     f.engagedUnits = {PackUnit(42, 7078, 10)};
+    // The pack evades and cannot be re-pulled: three rounds count and the fourth pauses the row, naming the step, its
+    // unit and what the fights engaged; never a skip.
     int rounds = 0;
     for (; rounds < 20 && r.step == 0 && r.state == State::Running; ++rounds)
         FightRound(r, f);
-    CHECK(r.state == State::Running && r.step == 1);
-    CHECK(rounds <= 4); // the third fight ends the row, the tick after it counts the round
-    CHECK(r.note.find("fights that killed nothing") != std::string::npos);
-    CHECK(r.note.find("skipped, not cleared") != std::string::npos);
-    CHECK(r.notCleared.count(0) == 1);
-    CHECK(r.unreachable.count(42) == 1);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(rounds == static_cast<int>(kFruitlessFightPause));
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("step 1 (pull, unit 7078)") != std::string::npos);
+    CHECK(r.note.find("7078") != std::string::npos);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
 
     // Threat/combat read via a member's engaged list also counts the pack as engaged, and a prior pullback that saw
     // no kill does not reset fruitlessFights before the 3rd round.
@@ -39598,25 +39601,27 @@ static void TestFruitlessFightsEndTheRow()
         pf.units = {PackUnit(42, 7078, 10)};
         pf.members = {Mem("Tanky", 0)};
         pf.members[0].engaged = {PackUnit(42, 7078, 10)};
-        for (int i = 0; i < 4 && pa.step == 0 && pa.state == State::Running; ++i)
+        for (int i = 0; i < 6 && pa.state == State::Running; ++i)
         {
             if (i == 2)
                 pa.pulls = 1;
             FightRound(pa, pf);
         }
-        CHECK(pa.state == State::Running && pa.step == 1);
-        CHECK(pa.notCleared.count(0) == 1);
+        CHECK(pa.state == State::Paused && pa.step == 0);
+        CHECK(pa.fruitlessFights == kFruitlessFightPause);
+        CHECK(pa.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(pa.notCleared.empty() && pa.unreachable.empty());
     }
 
-    // A unit attacking the party is party damage: that cycle is no fruitless round (the fight ceiling and the wipe
-    // paths own it), and the stall's own count takes the row after its 5 ends, not the 3 of the fruitless count.
+    // A unit attacking the party counts like any other no-kill round (the hurt is no gate): the fourth cycle pauses
+    // the row with the unit named, never a skip.
     {
         Run pa = Start(&plan);
         pa.restDue = false;
         Facts pf = Party(0);
         pf.seen = true;
         pf.units = {PackUnit(42, 7078, 10)};
-        for (int i = 0; i < 5 && pa.step == 0; ++i)
+        for (int i = 0; i < 6 && pa.state == State::Running; ++i)
         {
             pf.anyInCombat = true;
             pf.partyAttackers = {PackUnit(42, 7078, 10)};
@@ -39626,10 +39631,11 @@ static void TestFruitlessFightsEndTheRow()
             pf.partyAttackers.clear(); // the fight ended: the unit that attacked the party is gone from the read
             Tick(pa, pf);
         }
-        CHECK(pa.fruitlessFights == 0);
-        CHECK(pa.state == State::Running && pa.step == 1);
-        CHECK(pa.notCleared.count(0) == 1);
-        CHECK(pa.note.find("stalled") != std::string::npos);
+        CHECK(pa.state == State::Paused && pa.step == 0);
+        CHECK(pa.fruitlessFights == kFruitlessFightPause);
+        CHECK(pa.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(pa.note.find("7078") != std::string::npos);
+        CHECK(pa.notCleared.empty() && pa.unreachable.empty());
     }
 
     // A row that lost a unit is still making progress: one round with a kill starts the count over, and a unit
@@ -39652,9 +39658,11 @@ static void TestFruitlessFightsEndTheRow()
     FightRound(g, h);
     FightRound(g, h);
     CHECK(g.step == 0 && g.state == State::Running); // two rounds: not yet the third
-    FightRound(g, h);
-    Tick(g, h);
-    CHECK(g.step == 1 && g.state == State::Running);
+    FightRound(g, h); // the third: the pack evades, so its one re-pull stays unspent
+    CHECK(g.step == 0 && g.state == State::Running && g.fruitlessFights == 3);
+    FightRound(g, h); // the fourth: the row pauses, never skipped
+    CHECK(g.state == State::Paused && g.step == 0);
+    CHECK(g.note.find("fight ends kill nothing") != std::string::npos);
 
     // A unit that moves out of the row's open list to the residue or patroller read is alive, not a kill: its move
     // does not start the count over (a newcomer keeping the count level is no mask either).
@@ -39677,8 +39685,8 @@ static void TestFruitlessFightsEndTheRow()
         Tick(m, n);
         m.patrolGaveUp.clear(); // the wait rule is not the point of this case
     }
-    CHECK(m.state == State::Running && m.step == 1);
-    CHECK(kept <= 4);
+    CHECK(m.state == State::Paused && m.step == 0);
+    CHECK(kept == static_cast<int>(kFruitlessFightPause));
 
     // A row cleared while the run rested after the third round is the row's own end, not a skip: the check reads
     // the current facts before it applies the count.
@@ -39704,9 +39712,9 @@ static void TestFruitlessFightsEndTheRow()
     CHECK(c.unreachable.count(42) == 0);
 }
 
-// A boss row pauses for the party instead of being skipped (the kFruitlessPulls rule's answer), and a boss row with
-// kPlanFlagSkipUnreachable is left as out of reach like a pack.
-static void TestFruitlessFightsBossPausesOrSkips()
+// A boss row pauses for the party at the fourth fruitless round, whatever its flags: a boss the run cannot kill is a
+// pause's, never a skip's (leaving him out for good is worse than stopping).
+static void TestFruitlessFightsBossPauses()
 {
     PlanStep boss = Step(PlanStepKind::Boss, 10);
     boss.entry = 63131;
@@ -39722,8 +39730,11 @@ static void TestFruitlessFightsBossPausesOrSkips()
     for (int i = 0; i < 10 && r.state == State::Running && r.step == 0; ++i)
         FightRound(r, f);
     CHECK(r.state == State::Paused && r.step == 0);
-    CHECK(r.note.find("out of reach after 3 fights that killed nothing") != std::string::npos);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("step 1 (boss, unit 63131)") != std::string::npos);
     CHECK(r.note.find(".bot run resume") != std::string::npos);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
     // The pause's advice is a resume after the party was moved: the resume starts the count over, or the tick after
     // it would pause the run again before the party could try.
     CHECK(Resume(r));
@@ -39767,8 +39778,9 @@ static void TestFruitlessFightsBossPausesOrSkips()
     g.engagedUnits = {PackUnit(1, 63131, 10)};
     for (int i = 0; i < 10 && s.state == State::Running && s.step == 0; ++i)
         FightRound(s, g);
-    CHECK(s.state == State::Running && s.step == 1);
-    CHECK(s.note.find("boss skipped, not cleared") != std::string::npos);
+    CHECK(s.state == State::Paused && s.step == 0);
+    CHECK(s.note.find("boss skipped") == std::string::npos);
+    CHECK(s.note.find("fight ends kill nothing") != std::string::npos);
 }
 
 // A move step's fights on the way are no row's loop: the count never ends a move step.
@@ -39845,8 +39857,8 @@ static void TestFruitlessFightsReadAnyEngagedList()
         CHECK(r.state == State::Paused && r.step == 0);
     }
 
-    // 3. An unrelated unit that was fought (a pet's target, its hp down) counts like the row's own pack: three such
-    // cycles end the row not cleared.
+    // 3. An unrelated unit that was fought (a pet's target, its hp down) counts like the row's own pack: the fourth
+    // round pauses the row, naming the unit, never a skip.
     {
         Run r = Start(&plan);
         r.restDue = false;
@@ -39855,15 +39867,17 @@ static void TestFruitlessFightsReadAnyEngagedList()
         pack(f);
         f.engagedRead = true;
         f.engagedUnits = {FullUnit(99, 7099, 8, 40)};
-        for (int i = 0; i < 5 && r.step == 0 && r.state == State::Running; ++i)
+        for (int i = 0; i < 6 && r.state == State::Running; ++i)
             FightRound(r, f);
-        CHECK(r.step == 1 && r.state == State::Running);
-        CHECK(r.notCleared.count(0) == 1 && r.unreachable.count(42) == 1);
-        CHECK(r.note.find("skipped, not cleared") != std::string::npos);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
+        CHECK(r.notCleared.empty() && r.unreachable.empty());
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("7099") != std::string::npos);
     }
 
-    // 4. A cycle where the party was hit is no fruitless round (the fight ceiling and the wipe paths own it): five of
-    // them leave the step as it was.
+    // 4. A cycle where the party was hit counts like any other no-kill round (the hurt is no gate): the fourth pauses
+    // the row, and the shape names the hitter as the party's victim.
     {
         Run r = Start(&plan);
         r.restDue = false;
@@ -39874,15 +39888,18 @@ static void TestFruitlessFightsReadAnyEngagedList()
         UnitFact hitter = FullUnit(99, 7099, 8, 60);
         hitter.hitsParty = true;
         f.engagedUnits = {hitter};
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < 6 && r.state == State::Running; ++i)
             FightRound(r, f);
-        CHECK(r.state == State::Running && r.step == 0);
-        CHECK(r.fruitlessFights == 0 && r.stallFightEnds == 0 && r.stallIdleEnds == 0);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
         CHECK(r.notCleared.empty() && r.unreachable.empty());
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("7099") != std::string::npos);
+        CHECK(r.note.find("victim") != std::string::npos);
     }
 
     // 5. The count is the row's one count: a fought patrol cycle and the pack's own round fill it together (the
-    // engaged list is no gate), so two patrol cycles and one pack cycle skip the pack.
+    // engaged list is no gate), so two patrol cycles, a third and a fourth end in the pause, not a skip.
     {
         Run r = Start(&plan);
         r.restDue = false;
@@ -39898,9 +39915,98 @@ static void TestFruitlessFightsReadAnyEngagedList()
         CHECK(r.step == 0 && r.fruitlessFights == 2);
         f.engagedUnits = {FullUnit(99, 7099, 8, 40)};
         FightRound(r, f);
-        CHECK(r.step == 1 && r.state == State::Running);
-        CHECK(r.notCleared.count(0) == 1);
+        CHECK(r.state == State::Running && r.fruitlessFights == 3);
+        FightRound(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.notCleared.empty() && r.unreachable.empty());
     }
+}
+
+// #806 r4: the third fruitless round spends the step's one re-pull (the body-pull retry sends it at the row's first
+// pullable unit); the fourth pauses the row with the step, its unit and the shape of what the fights engaged, never a
+// skip. A pack that is not pullable at the third (it evades) leaves the re-pull unspent for the stall's own count.
+static void TestFruitlessFightsRePullThenPause()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact pack = PackUnit(42, 7078, 10);
+    pack.evading = false; // pullable: the third round's re-pull can go out
+    f.units = {pack};
+    f.engagedRead = true;
+    f.engagedUnits = {pack};
+    auto round = [&]()
+    {
+        f.anyInCombat = true;
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        return Tick(r, f);
+    };
+    CHECK(round() == "pullback 42" && r.fruitlessFights == 1 && r.pulls == 1);
+    CHECK(round() == "pullback 42" && r.fruitlessFights == 2 && r.pulls == 2);
+    CHECK(round() == "pull 42 body"); // the third: the step's one re-pull, no pull of the step's count
+    CHECK(r.fruitlessFights == 3 && r.stallRepulled && r.pulls == 2);
+    pack.evading = true; // the re-pull drew nothing: the fourth round pauses the row
+    f.units = {pack};
+    CHECK(round().empty());
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("step 1 (pull, unit 7078)") != std::string::npos);
+    CHECK(r.note.find("7078") != std::string::npos);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
+}
+
+// The fight-end event's shape (#806 r4): the engaged entries, their hp and victim flag, the party's lowest hp and the
+// kill count, kept under the event text's 400-byte cap.
+static void TestFightShapeText()
+{
+    Run::FightShape empty;
+    CHECK(FightShapeText(empty) == "engaged none; party min 100%; kills 0");
+
+    Run::FightShape s;
+    NoteFightShapeUnit(s, 0x10, 7078, 60, false);
+    NoteFightShapeUnit(s, 0x11, 7099, 100, true);
+    CHECK(FightShapeText(s) == "engaged 7078 60%, 7099 100% victim; party min 100%; kills 0");
+    // A later read updates hp and latches the victim flag; the first read keeps its place.
+    NoteFightShapeUnit(s, 0x10, 7078, 12, true);
+    CHECK(FightShapeText(s) == "engaged 7078 12% victim, 7099 100% victim; party min 100%; kills 0");
+    // An unread hp is said so, and a guid that is not read again keeps what it had.
+    NoteFightShapeUnit(s, 0x10, 7078, -1, false);
+    NoteFightShapeUnit(s, 0x12, 7080, -1, false);
+    CHECK(FightShapeText(s) == "engaged 7078 12% victim, 7099 100% victim, 7080 hp?; party min 100%; kills 0");
+    // No guid joins twice; the cap holds at four.
+    NoteFightShapeUnit(s, 0x10, 7078, 90, false);
+    NoteFightShapeUnit(s, 0x13, 7081, 50, false);
+    NoteFightShapeUnit(s, 0x14, 7082, 50, false);
+    CHECK(s.units.size() == kFightShapeUnits);
+    CHECK(FightShapeText(s).find("7082") == std::string::npos);
+
+    // The ticks' reads: the engaged list, the party attackers, a member's engaged list and the lowest party hp.
+    Facts f = Party(0);
+    f.engagedUnits = {Unit(1, 7078, 5.0f)};
+    f.engagedUnits[0].maxHealth = 200;
+    f.engagedUnits[0].health = 100;
+    f.partyAttackers = {Unit(2, 7099, 6.0f)};
+    f.members = {Mem("Tanky", 0)};
+    f.members[0].engaged = {Unit(3, 7080, 7.0f)};
+    f.minHealthPct = 42;
+    Run::FightShape t;
+    NoteFightShapeFacts(t, f);
+    CHECK(FightShapeText(t) == "engaged 7078 50%, 7099 hp?, 7080 hp?; party min 42%; kills 0");
+
+    // Four ten-digit entries at full hp with victims, the lowest hp at 0 and the largest kill count: still under the
+    // event text's 400-byte cap.
+    Run::FightShape big;
+    for (std::uint64_t i = 0; i < kFightShapeUnits; ++i)
+        NoteFightShapeUnit(big, i + 1, 4294967295u, 100, true);
+    big.minHpPct = 0;
+    big.kills = 4294967295u;
+    CHECK(FightShapeText(big).size() < 400);
 }
 
 // Wiping fights (wiped or near-wiped) belong to wipe escalation, never to the fruitless-fight skip:
@@ -40597,7 +40703,7 @@ static void TestIdleFightEndsRePullThenPause()
 }
 
 // #806, the captured live loop replayed (fix4/fix3, Razorfen Kraul step 17 unit 4442). The events: 12 fight-end rows in
-// five minutes at one step, the pull counter frozen at 10, no death and no wipe, and 17-47 s between them (around
+// five minutes at one step, the pull counter frozen at 10, no death and no wipe, and 15-80 s between them (around
 // kPullNoFightMs). Status at the time: all 5 bots at 100 % hp, out of combat, no victim. The facts the events do not
 // carry are that shape: the flag was held by a unit no member fought (#830's phantom), the row's pack stood whole 110
 // yd out, and no pull of the run's went out after the first. The loop must not end in a "not cleared" skip: a cycle
@@ -40682,34 +40788,44 @@ static void TestRfkStep17PhantomReplay()
         CHECK(r.pulls == 10); // no pull of the run's went out in the loop
     }
 
-    // 2. The same rhythm with a holder the party fought (a pet's target, its hp down): every cycle counts, and the
-    // third leaves the row not cleared (#813).
+    // 2. The same rhythm with a holder the party fought (a pet's target, its hp down): every cycle counts whatever
+    // held it, and the fourth pauses the row with the engaged unit named, never a skip (#813's count).
     {
         Run r;
         Facts f;
         UnitFact holder;
         setup(r, f, holder);
         holder.health = 40;
-        for (int i = 0; i < 3 && r.step == 0; ++i)
+        int cycles = 0;
+        for (; cycles < 6 && r.state == State::Running; ++cycles)
             CHECK(!cycle(r, f, holder)); // a fought unit is no phantom: #830 keeps the fight
-        CHECK(r.step == 1 && r.state == State::Running);
-        CHECK(r.notCleared.count(0) == 1 && r.unreachable.count(4442) == 1);
-        CHECK(r.note.find("skipped, not cleared") != std::string::npos);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(cycles == static_cast<int>(kFruitlessFightPause));
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
+        CHECK(r.notCleared.empty() && r.unreachable.empty()); // never a skip
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("unit 4442") != std::string::npos);
+        CHECK(r.note.find("4519") != std::string::npos); // the engaged holder, by entry
+        CHECK(r.note.find("skipped") == std::string::npos);
     }
 
-    // 3. A holder that hits the party is a real fight: no fruitless round, no idle stall, no skip (the fight ceiling
-    // and the wipe paths own it).
+    // 3. A holder that hits the party counts too (the hurt is no gate): the fourth pauses the row, and the shape says
+    // its victim was the party.
     {
         Run r;
         Facts f;
         UnitFact holder;
         setup(r, f, holder);
         holder.hitsParty = true;
-        for (int i = 0; i < 5; ++i)
+        int cycles = 0;
+        for (; cycles < 6 && r.state == State::Running; ++cycles)
             CHECK(!cycle(r, f, holder));
-        CHECK(r.state == State::Running && r.step == 0);
-        CHECK(r.fruitlessFights == 0 && r.stallFightEnds == 0 && r.stallIdleEnds == 0);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
         CHECK(r.notCleared.empty());
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("4519") != std::string::npos);
+        CHECK(r.note.find("victim") != std::string::npos);
     }
 }
 
@@ -41802,9 +41918,11 @@ int main()
     TestRaidTrashSwarmLatchedAfterThreeTries();
     TestHopUnitReachable();
     TestFruitlessFightsEndTheRow();
-    TestFruitlessFightsBossPausesOrSkips();
+    TestFruitlessFightsBossPauses();
     TestFruitlessFightsLeaveMoveStepsAlone();
     TestFruitlessFightsReadAnyEngagedList();
+    TestFruitlessFightsRePullThenPause();
+    TestFightShapeText();
     TestFruitlessFightsExcludeWipingFights();
     TestBossStepDoesNotSkipOnFruitlessPullsOrOutOfReach();
     TestPlayerPauseResumeKeepsNearestRoutePoint();

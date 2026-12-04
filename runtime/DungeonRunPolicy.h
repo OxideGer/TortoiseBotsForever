@@ -231,14 +231,18 @@ constexpr std::uint32_t kJoinerWindowMs = 10000;
 constexpr std::uint32_t kPullTriesPerUnit = 2;    // a unit two pulls could not start a fight with is passed
 constexpr std::uint32_t kMaxPullsPerTarget = 3;  // a unit three fought pulls did not kill is out of reach
 constexpr std::uint32_t kFruitlessPulls = 3;      // three pulls in a row that kill nothing: the rest of the pack is out of reach
-// Three fights at one pull or boss step that killed nothing and hurt nobody: the pull/rest/fight-end loop (a pack
-// that leashes home and wakes again, a party split from its tank, a pack that wakes the rest). Most of those fights
-// start without a pull of the run's, so kFruitlessPulls' count never sees them; the engaged list is no gate, only the
-// absence of any fight at all is (a phantom, kIdleFightEnds, is never a fruitless round).
+// Fights at one pull or boss step that killed nothing: the pull/rest/fight-end loop (a pack that leashes home and wakes
+// again, a party split from its tank, a pack that wakes the rest). Most of those fights start without a pull of the
+// run's, so kFruitlessPulls' count never sees them; the engaged list and the party's hp are no gate, only the absence of
+// any fight at all is (a phantom, kIdleFightEnds, is never a fruitless round). The third round spends the step's one
+// re-pull; the fourth pauses the run (FruitlessFightsTick), never a skip.
 constexpr std::uint32_t kFruitlessFights = 3;
+constexpr std::uint32_t kFruitlessFightPause = kFruitlessFights + 1;
+// How many engaged units the fight-end event's shape names (FightShapeText); the rest of the fight is not named.
+constexpr std::size_t kFightShapeUnits = 4;
 // The stalled pull round (PullRoundStalled): fight-end cycles with the pull counter frozen before the round is
-// stalled. Two past kFruitlessFights, so the #813 count decides first whenever it applies (it reads a pack that
-// engaged and never left the read); the stall covers the rest (a pack that leashes home between its wakes).
+// stalled. Two past kFruitlessFights, so the #813 count decides first; the stall covers a cycle that count's own kill
+// proof restarted, and the out-of-combat time after one.
 constexpr std::uint32_t kPullStallFightEnds = kFruitlessFights + 2;
 constexpr std::uint32_t kPullStallMs = 180000; // ... or this long out of combat after one such cycle
 // A pull row's fight-end cycles nobody fought: the party's combat flag wakes and ends beside a pack the run never
@@ -2497,9 +2501,9 @@ struct Run
     std::size_t openAtLastPull = 0;
     std::uint32_t fruitlessPulls = 0;
     // The pull/rest/fight-end loop (kFruitlessFights): the step the run's fight rounds belong to, how many non-wipe
-    // rounds engaged the step's own pack and ended with every unit the row had open when the fight began still open
-    // (no unit of it went), the guids of those units, and whether this fight engaged the pack's own units or hit a
-    // wipe / near-wipe. ResetStep and any wiping fight clear them so a pack is never skipped after wiping fights.
+    // rounds ended with none of the row's open units gone (whatever held them), the guids of those units, and whether
+    // this fight engaged the pack's own units or hit a wipe / near-wipe. ResetStep and any wiping fight or kill clear
+    // the count, so a row is never paused for after wiping fights or a kill.
     std::size_t fightRoundStep = static_cast<std::size_t>(-1);
     std::set<std::uint64_t> fightOpen;
     bool fightOwnEngaged = false;
@@ -2507,14 +2511,31 @@ struct Run
     std::uint32_t fruitlessFights = 0;
     // What the fight itself was, latched over its ticks (the facts of the fight-end tick read nothing engaged):
     // fightFought = an engaged unit lost hp, had a party member or pet as its victim or was whole-fought (a polymorph,
-    // a read without its hp), or a member was attacked or lost hp; fightPartyHurt = the party took a hit (a unit with
-    // a member or pet as victim, a member's attackers, or minHealthPct under its value at the fight's open). A fight
-    // that hit nothing is a unit holding a flag from its threat list (#830's phantom): no fruitless round and no skip
-    // for it, the stall's idle count takes it. ResetStep and every fight open clear them.
+    // a read without its hp), or a member was attacked or lost hp. A fight that hit nothing is a unit holding a flag
+    // from its threat list (#830's phantom): no fruitless round for it, the stall's idle count takes it. ResetStep and
+    // every fight open clear them.
     bool fightFought = false;
-    bool fightPartyHurt = false;
     bool fightFullRead = false;         // an engaged read of the fight was full: the phantom can be told from a cut read
     std::uint32_t fightStartHealthPct = 100;
+    // The fight-end event's compact shape (FightShapeText): what the fight engaged, the party's lowest hp and the row's
+    // open units it killed. The tick that ends a fight reads nothing engaged, so it is latched while the fight goes on;
+    // fightShapeReady marks it as the fight that just ended, for the host's `fight-end` event, and every fight open
+    // clears it.
+    struct FightShape
+    {
+        struct Unit
+        {
+            std::uint64_t guid = 0;
+            std::uint32_t entry = 0;
+            std::int32_t hpPct = -1; // -1: the read gave no hit points
+            bool victim = false;     // its victim is a party bot or pet
+        };
+        std::vector<Unit> units;      // at most kFightShapeUnits, first engaged first
+        std::uint32_t minHpPct = 100; // the party's lowest over the fight
+        std::uint32_t kills = 0;      // the row's open units proven dead or gone in the fight
+    };
+    FightShape fightShape;
+    bool fightShapeReady = false;
     // The stalled pull round window (PullStallTick): the step and the pull counter it opened at, the row's units still
     // to be proven gone (a unit proven dead restarts it), its fight-end cycles of the step's own pack, its fight-end
     // cycles that engaged nothing at all (kIdleFightEnds) and out-of-combat time, the last tick's combat and whether
@@ -3528,6 +3549,74 @@ struct Run
     std::uint32_t runBacks = 0;  // run backs this run (the report)
 };
 
+// The fight-end event's shape (Run::FightShape): one engaged unit joins once and keeps the place it was first read at; a
+// later read updates its hp and latches its victim flag. Only the engaged read carries hit points, so a unit from
+// another list joins with its hp unread (-1).
+inline void NoteFightShapeUnit(Run::FightShape& shape, std::uint64_t guid, std::uint32_t entry, std::int32_t hpPct,
+    bool victim)
+{
+    if (!guid)
+        return;
+    for (Run::FightShape::Unit& u : shape.units)
+        if (u.guid == guid)
+        {
+            if (hpPct >= 0)
+                u.hpPct = hpPct;
+            u.victim = u.victim || victim;
+            return;
+        }
+    if (shape.units.size() >= kFightShapeUnits)
+        return;
+    Run::FightShape::Unit unit;
+    unit.guid = guid;
+    unit.entry = entry;
+    unit.hpPct = hpPct;
+    unit.victim = victim;
+    shape.units.push_back(unit);
+}
+
+// One tick's fight reads into the shape: every engaged unit and the party's lowest hp. The kills are the run's own count
+// (a unit of the row's open set proven dead or gone), never a tick read.
+inline void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f)
+{
+    auto note = [&shape](const UnitFact& u)
+    {
+        std::int32_t const hp = u.maxHealth
+            ? static_cast<std::int32_t>(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) : -1;
+        NoteFightShapeUnit(shape, u.guid, u.entry, hp, u.hitsParty);
+    };
+    for (const UnitFact& u : f.engagedUnits)
+        note(u);
+    for (const UnitFact& u : f.partyAttackers)
+        note(u);
+    for (const MemberFact& m : f.members)
+        for (const UnitFact& u : m.engaged)
+            note(u);
+    if (f.minHealthPct < shape.minHpPct)
+        shape.minHpPct = f.minHealthPct;
+}
+
+// The shape as the fight-end event's text: the engaged entries, their hp and victim flag, the party's lowest hp and the
+// kills. Four units of ten-digit entries stay far under the event text's 400-byte cap.
+inline std::string FightShapeText(const Run::FightShape& shape)
+{
+    std::string text = "engaged ";
+    if (shape.units.empty())
+        text += "none";
+    for (std::size_t i = 0; i < shape.units.size(); ++i)
+    {
+        Run::FightShape::Unit const& u = shape.units[i];
+        if (i)
+            text += ", ";
+        text += std::to_string(u.entry) + " ";
+        text += u.hpPct < 0 ? std::string("hp?") : std::to_string(u.hpPct) + "%";
+        if (u.victim)
+            text += " victim";
+    }
+    text += "; party min " + std::to_string(shape.minHpPct) + "%; kills " + std::to_string(shape.kills);
+    return text;
+}
+
 // The look-ahead estimate's one answer for a row (ReadPullAhead): the row it was computed on, the bodies, the
 // ceiling and their guids. Kept on the slot, so later ticks refill Facts from it instead of reading again.
 struct AheadEstimate
@@ -4035,8 +4124,9 @@ inline void ResetStep(Run& r)
     r.fightOwnEngaged = false;
     r.fightWipe = false;
     r.fightFought = false;
-    r.fightPartyHurt = false;
     r.fightFullRead = false;
+    r.fightShape = Run::FightShape();
+    r.fightShapeReady = false;
     r.fruitlessFights = 0;
     r.stallStep = static_cast<std::size_t>(-1);
     r.stallRepulled = false;
@@ -12449,15 +12539,16 @@ inline bool UnitStillRead(const Facts& f, std::uint64_t guid)
 // fight on the party without losing a unit: the run sat in pull/rest/fight-end rounds at one step with the row's pack
 // whole. Those fights start without a pull of the run's, so kMaxPullsPerTarget and kFruitlessPulls (which count pulls
 // that went out) never saw them, and only the step's 300 s out-of-combat ceiling ended it, ten minutes into the loop.
-// Every non-wipe fight that killed nothing of the row's open set and hurt no member counts a round, whatever its
-// engaged list held: the row's own pack, an other-step, leashed or pet-target unit, all of them (Run::fruitlessFights,
-// counted where the fight ends). kFruitlessFights of them end the row as kFruitlessPulls does: a pack is left, not
-// counted cleared, and a boss pauses for the party. A fight that hit nothing at all is no round: that is the phantom a
-// threat list holds (#830 lets it go), and a skip for it would leave a pack nobody fought; the stall's idle count
-// (kIdleFightEnds) takes it and re-pulls once, then pauses. Wiping fights (wiped or near-wiped) belong to the
-// wipe-escalation path and clear the count so a pack is never skipped after wiping fights. The row's own end is read
-// first: a pack cleared, or a boss's death confirmed, during the rest after the third round is that end, not a skip. A
-// row the lead bot cannot see is not judged here (the split-party rules own that state): only a row in the read counts.
+// Every non-wipe fight that killed nothing of the row's open set counts a round, whatever held it (the row's own pack,
+// an other-step, leashed or pet-target unit, an empty engaged list) and whether or not the party was hurt
+// (Run::fruitlessFights, counted where the fight ends). Only a fight that hit nothing at all is no round: that is the
+// phantom a threat list holds (#830 lets it go), and the stall's idle count (kIdleFightEnds) takes it. kFruitlessFights
+// rounds spend the step's one re-pull (StalledPullRoundTick shares it); the next one pauses the run with the step, its
+// unit and what the fight engaged (FightShapeText), because a skip would leave a pack that may be out of reach out for
+// good. Wiping fights (wiped or near-wiped) belong to the wipe-escalation path and clear the count so a pack is never
+// paused for after wiping fights. The row's own end is read first: a pack cleared, or a boss's death confirmed, during
+// the rest after a round is that end, not a pause. A row the lead bot cannot see is not judged here (the split-party
+// rules own that state): only a row in the read counts.
 inline bool StepOwnEngagedUnit(const Run& r, const Facts& f, const UnitFact& u);
 inline bool FightEngagedOwnPack(const Run& r, const Facts& f)
 {
@@ -12512,19 +12603,35 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
     std::size_t const open = OpenUnits(r, f.units);
     if (open == 0)
         return false; // the row's own end resolves it (FightStepEnd: cleared)
-    if (s.kind == PlanStepKind::Boss && !(s.flags & ai::kPlanFlagSkipUnreachable))
+    // The third round spends the step's one re-pull on the row's first unit it can still pull (the body-pull retry
+    // sends it). Nothing pullable now (the pack evades, or it leashed home) leaves the count to run to its pause.
+    if (r.fruitlessFights < kFruitlessFightPause)
     {
-        Pause(r, "boss " + std::to_string(s.entry) + " out of reach after " + std::to_string(kFruitlessFights) +
-            " fights that killed nothing: bring the party where it can reach him, then .bot run resume, or .bot run skip");
-        return true;
+        if (!r.stallRepulled)
+            for (const UnitFact& u : f.units)
+                if (Pullable(r, u))
+                {
+                    r.stallRepulled = true;
+                    r.bodyPullGuid = u.guid;
+                    r.bodyPullStep = r.step;
+                    break;
+                }
+        return false;
     }
-    for (const UnitFact& u : f.units)
-        if (u.hostile && !r.passed.count(u.guid))
-            r.unreachable.insert(u.guid);
-    r.notCleared.insert(r.step);
-    NextStep(r, std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " skipped, not cleared: " +
-        std::to_string(open) + " units out of reach after " + std::to_string(kFruitlessFights) +
-        " fights that killed nothing");
+    std::uint32_t unit = s.entry;
+    if (!unit)
+        for (const UnitFact& u : f.units)
+            if (u.hostile && !r.passed.count(u.guid))
+            {
+                unit = u.entry;
+                break;
+            }
+    if (!unit && !s.entries.empty())
+        unit = s.entries.front();
+    Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s.kind) +
+        (unit ? ", unit " + std::to_string(unit) : std::string()) + "): " + std::to_string(r.fruitlessFights) +
+        " fight ends kill nothing; " + FightShapeText(r.fightShape) +
+        ": bring the party where it can kill them, then .bot run resume, or .bot run skip");
     return true;
 }
 
@@ -16595,7 +16702,9 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     if (r.phase == Phase::AwaitPull)
     {
         AwaitPull(r);
-        if (r.phase == Phase::AwaitPull)
+        // The fourth fruitless round pauses the row now, not after the re-pull's no-fight wait: the count reads the
+        // pull counter and the fights, never the phase.
+        if (r.phase == Phase::AwaitPull && r.fruitlessFights < kFruitlessFightPause)
             return;
     }
     // The pull/rest/fight-end loop ended the row's patience: the pack is left (FruitlessFightsTick).
@@ -24147,9 +24256,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightOwnEngaged = false;
                 r.fightWipe = wipeNow;
                 r.fightFought = false;
-                r.fightPartyHurt = false;
                 r.fightFullRead = f.engagedRead;
                 r.fightStartHealthPct = f.minHealthPct;
+                r.fightShape = Run::FightShape();
+                r.fightShapeReady = false;
                 r.ccOpenDue = true; // the pull's opening: the marks are cast at once (RunAutoCcPrePullOpenTick)
                 r.ccOpenOrders = 0;
                 r.ccOpenSent.clear();
@@ -24183,17 +24293,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         {
             if (inFight || !u.maxHealth || u.health < u.maxHealth || u.partyHits || u.hitsParty || u.polymorphed)
                 r.fightFought = true;
-            if (u.hitsParty)
-                r.fightPartyHurt = true;
         };
         r.fightFullRead = r.fightFullRead || f.engagedRead;
         for (const UnitFact& u : f.engagedUnits)
             foughtUnit(u, false);
         for (const UnitFact& u : f.partyAttackers)
-        {
             foughtUnit(u, true);
-            r.fightPartyHurt = true; // its victim is a member or a pet: the party was hit
-        }
         for (const UnitFact& u : f.ccHeld)
             foughtUnit(u, true);
         if (f.leadHasAttacker || !f.leadAttackers.empty())
@@ -24201,12 +24306,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         for (const MemberFact& m : f.members)
         {
             if (m.attackers > 0)
-                r.fightFought = r.fightPartyHurt = true;
+                r.fightFought = true;
             for (const UnitFact& u : m.engaged)
                 foughtUnit(u, false);
         }
         if (f.minHealthPct < r.fightStartHealthPct)
-            r.fightFought = r.fightPartyHurt = true;
+            r.fightFought = true;
+        // The fight-end event's shape (FightShapeText): the units the fight engaged, the party's lowest hp and the
+        // row's open units proven dead or gone. The fight-end tick reads nothing engaged, so it is latched here while
+        // the fight goes on. The erase above took a dead or gone own unit out of ownFightGuids, so it counts once.
+        NoteFightShapeFacts(r.fightShape, f);
+        if (f.ownFightRead)
+            for (const OwnUnitFact& u : f.ownFightUnits)
+                if ((u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone) && r.fightOpen.count(u.guid))
+                    ++r.fightShape.kills;
         if (wipeNow)
             r.fightWipe = true;
         // A stale flag (nothing hostile engaged) is waited out for a grace
@@ -24487,12 +24600,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         return order;
     if (r.fighting)
     {
-        // The pull/rest/fight-end loop (FruitlessFightsTick): a non-wipe fight that killed nothing and hurt nobody
-        // counts, whatever its engaged list held (the row's own pack, an other-step or leashed unit, a pet's target):
-        // the list is no gate, only whether anything was fought at all. A fight that hit nothing is the phantom a
-        // threat list holds (#830 lets it go): nobody fought it, so it is no round and no skip, and the stall's idle
-        // count takes it. A wiping fight (wiped or near-wiped) or a unit of the row's open set gone resets the count,
-        // so a pack is never skipped after wiping fights or a kill.
+        // The pull/rest/fight-end loop (FruitlessFightsTick): a non-wipe fight that killed nothing counts, whatever
+        // held it (the row's own pack, an other-step or leashed unit, a pet's target, an empty engaged list) and
+        // whether or not the party was hurt. Only a fight that hit nothing is the phantom a threat list holds (#830
+        // lets it go): nobody fought it, so it is no round, and the stall's idle count takes it. A wiping fight (wiped
+        // or near-wiped) or a unit of the row's open set gone resets the count, so a pack is never paused for after
+        // wiping fights or a kill.
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -24509,9 +24622,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             else
                 for (std::uint64_t guid : r.fightOpen)
                     lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid));
-            if (r.fightWipe || wipeNow || lost)
+            if (r.fightWipe || wipeNow || lost || r.fightShape.kills)
                 r.fruitlessFights = 0;
-            else if (r.fightFought && !r.fightPartyHurt && (!r.fightOpen.empty() || !openNow.empty()))
+            else if (r.fightFought)
                 ++r.fruitlessFights;
         }
         else
@@ -24519,12 +24632,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.fightRoundStep = r.step;
             r.fruitlessFights = 0;
         }
-        // Back to the step's start: it looks at what is left, and rests first.
+        // Back to the step's start: it looks at what is left, and rests first. The shape stays for this tick's
+        // `fight-end` event (the host reads it) and the next fight open clears it.
+        r.fightShapeReady = true;
         r.fighting = false;
         r.fightOwnEngaged = false;
         r.fightWipe = false;
         r.fightFought = false;
-        r.fightPartyHurt = false;
         r.fightFullRead = false;
         r.restDue = true;
         r.eatWaitMs = 0;

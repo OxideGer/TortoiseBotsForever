@@ -1055,7 +1055,24 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         Note(rec, nowMs, "rest", current);
     rec.seenPhase = run.phase;
     if (rec.seenCombat && !f->anyInCombat)
-        Note(rec, nowMs, "fight-end", current);
+    {
+        // The fight's shape (#806): what it engaged, the party's lowest hp and its kills, so a run's events prove the
+        // shape the fight had. The policy latched it over the fight's ticks (the fight-end tick reads nothing
+        // engaged); a fight it did not see end (a paused or a player-led run) takes this tick's reads instead.
+        std::string why;
+        if (rec.run.fightShapeReady)
+        {
+            why = DungeonRun::FightShapeText(rec.run.fightShape);
+            rec.run.fightShapeReady = false;
+        }
+        else
+        {
+            DungeonRun::Run::FightShape shape;
+            DungeonRun::NoteFightShapeFacts(shape, *f);
+            why = DungeonRun::FightShapeText(shape);
+        }
+        Note(rec, nowMs, "fight-end", current, why);
+    }
     rec.seenCombat = f->anyInCombat;
     std::set<std::string> dead(f->deadNames.begin(), f->deadNames.end());
     for (std::string const& name : dead)
