@@ -271,6 +271,8 @@ namespace
             "purpose bit: GatherHerbalism");
         static_assert(travel_errand::SpellFocus == uint32(TravelDestinationPurpose::SpellFocus),
             "purpose bit: SpellFocus");
+        static_assert(travel_errand::GuildVault == uint32(TravelDestinationPurpose::GuildVault),
+            "purpose bit: GuildVault");
 
         static EntryTravelPurposeMap const map = []()
         {
@@ -359,7 +361,8 @@ namespace
                 DestinationPurose const purpose = travel_errand::GameObjectPurposeFlags(questMask,
                     info.type == GAMEOBJECT_TYPE_MAILBOX, info.type == GAMEOBJECT_TYPE_SPELL_FOCUS,
                     (gather & uint32(TravelDestinationPurpose::GatherMining)) != 0,
-                    (gather & uint32(TravelDestinationPurpose::GatherHerbalism)) != 0);
+                    (gather & uint32(TravelDestinationPurpose::GatherHerbalism)) != 0,
+                    info.type == GAMEOBJECT_TYPE_GUILD_BANK);
 
                 if (purpose > 0)
                     out[-int32(entry)] = purpose;

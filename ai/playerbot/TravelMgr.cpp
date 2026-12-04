@@ -162,6 +162,8 @@ std::string EntryTravelDestination::GetShortName() const
         return "repair";
     case TravelDestinationPurpose::Mail:
         return "mail";
+    case TravelDestinationPurpose::GuildVault:
+        return "guildvault";
     case TravelDestinationPurpose::Trainer:
         return "trainer";
     case TravelDestinationPurpose::Explore:
@@ -2072,7 +2074,7 @@ void TravelMgr::LoadQuestTravelTable()
         if (guidpMap.find(entry) == guidpMap.end())
             continue;
 
-        for (uint32 purposeFlagNr = 6; purposeFlagNr < 20; purposeFlagNr++)
+        for (uint32 purposeFlagNr = 6; purposeFlagNr < 21; purposeFlagNr++)
         {
             TravelDestinationPurpose purposeFlag = (TravelDestinationPurpose)(1 << purposeFlagNr);
             if (purpose & (uint32)purposeFlag)
@@ -2084,6 +2086,7 @@ void TravelMgr::LoadQuestTravelTable()
                 case TravelDestinationPurpose::Vendor:
                 case TravelDestinationPurpose::AH:
                 case TravelDestinationPurpose::Mail:
+                case TravelDestinationPurpose::GuildVault:
                     dests.push_back(AddDestination<RpgTravelDestination>(entry, purposeFlag));
                     break;
                 case TravelDestinationPurpose::GatherSkinning:

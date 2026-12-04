@@ -13,9 +13,12 @@ namespace TortoiseBots
 namespace GuildOrders
 {
 
-// The Turtle bank has five tabs, numbered 1-5 in the deposit message.
-inline constexpr uint8_t kDeliveryFirstTab = 1;
-inline constexpr uint8_t kDeliveryTabCount = 5;
+// ForeverCore numbers guild bank tabs from 0 (`SwapItemsWithInventory` refuses
+// tabId >= the purchased tab count) and allows up to GUILD_BANK_MAX_TABS (8).
+// The drain tried the first five (Turtle's count), so a guild's sixth to
+// eighth tabs were never tried.
+inline constexpr uint8_t kDeliveryFirstTab = 0;
+inline constexpr uint8_t kDeliveryTabCount = 8;
 
 // A save running on the bank refuses everything for a moment. The drain
 // runs one pass per world tick and counts consecutive passes that moved
@@ -119,14 +122,54 @@ inline DeliveryTripAction DeliveryTripStep(bool samePoint, bool targetActive, bo
 }
 
 // A delivery walk that keeps fighting or dying at the same place never
-// reaches the box: after this long on one candidate the leg stops walking and
-// hands the stock over from where the bot stands (instant mail needs no
-// mailbox). A normal delivery walk reaches a same-map point in well under it.
+// reaches the box: after this long WITHOUT getting closer to the current
+// point the leg stops walking and hands the stock over from where the bot
+// stands (instant mail needs no mailbox). A normal delivery walk closes the
+// distance well inside it, even when a fight or a death interrupts it.
 inline constexpr uint32_t kDeliveryWalkStallSeconds = 8 * 60;
 
-inline bool DeliveryWalkStalled(uint32_t secondsOnPoint)
+// How much closer a tick must bring the bot before the walk clock restarts.
+// The donor's hand-in trip uses the same shape (HandInTripProgressed): a walk
+// that is fighting its way across a zone still arrives, and only a bot that
+// stops closing the gap falls back.
+inline constexpr float kDeliveryProgressYd = 10.0f;
+
+// True when this tick is the first measurement or closed the gap by at least
+// kDeliveryProgressYd. `bestDistanceYd` is the closest this walk has come.
+inline bool DeliveryWalkProgressed(float& bestDistanceYd, float nowDistanceYd)
 {
-    return secondsOnPoint >= kDeliveryWalkStallSeconds;
+    if (bestDistanceYd < 0.0f)
+    {
+        bestDistanceYd = nowDistanceYd;
+        return true;
+    }
+    if (nowDistanceYd + kDeliveryProgressYd >= bestDistanceYd)
+        return false;
+    bestDistanceYd = nowDistanceYd;
+    return true;
+}
+
+inline bool DeliveryWalkStalled(uint32_t secondsWithoutProgress)
+{
+    return secondsWithoutProgress >= kDeliveryWalkStallSeconds;
+}
+
+// Which endpoint the leg plans first. The guild bank is the primary hand-off
+// (owner rule); the nearest mailbox wins only when the guild has no usable
+// tab, when no banker can be named, or when the mailbox is much closer than
+// the banker (a field mailbox beats a capital walk). The other kind stays in
+// the candidate list as the fallback.
+inline constexpr float kDeliveryMailMuchCloserFactor = 2.0f;
+
+inline bool DeliveryPrefersMail(bool bankUsable, float bankYd, float mailYd)
+{
+    if (!bankUsable)
+        return true;
+    if (mailYd < 0.0f)
+        return false;
+    if (bankYd < 0.0f)
+        return true;
+    return mailYd * kDeliveryMailMuchCloserFactor < bankYd;
 }
 
 // A timed-out (or gain-stalled) delivery never goes back to work: the farm
