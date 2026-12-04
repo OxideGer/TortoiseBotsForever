@@ -1,0 +1,132 @@
+// Standalone check of package #809 (run observability, forever/src/host/run/TbRunObservePure.h): no game types, no server.
+//   g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_run_observe.cpp -o /tmp/test_run_observe && /tmp/test_run_observe
+//
+// What it pins: the death-cause table (recorded once, taken once, capped so a server full of deaths cannot grow it), the text of a
+// death event (killer name, entry and guid, the unknown and environment cases, the position), the wipe rule (every member in the
+// world dead and at least one in the world; a party all out of the world is no wipe), and the text of a member that left.
+#include "forever/src/host/run/TbRunObservePure.h"
+
+#include <cstdio>
+#include <string>
+
+using namespace TortoiseBots::run;
+
+namespace
+{
+int failures = 0;
+int checks = 0;
+
+void Check(bool ok, std::string const& what)
+{
+    ++checks;
+    if (!ok)
+    {
+        ++failures;
+        std::printf("FAIL: %s\n", what.c_str());
+    }
+}
+
+void Reset()
+{
+    DeathCauseTable().clear();
+    DeathCauseSeq() = 0;
+}
+
+DeathCause Creature(std::string const& name, std::uint32_t entry, std::string const& guid)
+{
+    DeathCause c;
+    c.killerKnown = true;
+    c.killerName = name;
+    c.killerEntry = entry;
+    c.killerGuid = guid;
+    return c;
+}
+} // namespace
+
+int main()
+{
+    // ---- the table: recorded once, taken once ----
+    Reset();
+    {
+        DeathCause out;
+        Check(!TakeDeathCause(7, out), "an unrecorded victim has no cause");
+        RecordDeathCause(7, Creature("Defias Pillager", 644, "Creature-0-1-2-644-0000000001"));
+        Check(TakeDeathCause(7, out) && out.killerName == "Defias Pillager" && out.killerEntry == 644, "the recorded cause comes back with its entry");
+        Check(out.killerGuid == "Creature-0-1-2-644-0000000001", "the recorded guid comes back");
+        Check(!TakeDeathCause(7, out), "a cause is taken once");
+    }
+    // a second death of the same victim replaces the first (the newer blow is the one the run reads)
+    {
+        RecordDeathCause(9, Creature("Old", 1, "g1"));
+        RecordDeathCause(9, Creature("New", 2, "g2"));
+        DeathCause out;
+        Check(TakeDeathCause(9, out) && out.killerName == "New", "the newer death replaces the older cause");
+        Check(!TakeDeathCause(9, out), "the replaced cause is gone");
+    }
+    // ---- the table is capped: the oldest record goes, a re-record of a kept victim evicts nothing ----
+    Reset();
+    for (std::uint64_t v = 1; v <= kDeathCauseKeep; ++v)
+        RecordDeathCause(v, Creature("K", 1, ""));
+    Check(DeathCauseTable().size() == kDeathCauseKeep, "the table fills to its cap");
+    RecordDeathCause(1, Creature("K", 1, ""));
+    Check(DeathCauseTable().size() == kDeathCauseKeep, "re-recording a kept victim does not evict");
+    RecordDeathCause(kDeathCauseKeep + 1, Creature("K", 1, ""));
+    {
+        DeathCause out;
+        Check(DeathCauseTable().size() == kDeathCauseKeep, "one past the cap keeps the table at the cap");
+        Check(!TakeDeathCause(2, out), "the oldest record (victim 2, the first not re-recorded) is dropped");
+        Check(TakeDeathCause(1, out), "the re-recorded victim 1 is kept");
+        Check(TakeDeathCause(kDeathCauseKeep + 1, out), "the newest record is kept");
+    }
+    Reset();
+
+    // ---- the death text ----
+    {
+        DeathCause c = Creature("Defias Pillager", 644, "Creature-0-1-2-644-0000000001");
+        Check(DescribeDeath("Mtank", c, true, 1.26f, -3.0f, 40.0f) ==
+                "Mtank killed by Defias Pillager (entry 644, guid Creature-0-1-2-644-0000000001) at 1.3 -3.0 40.0",
+            "a creature killer: name, entry, guid and the position");
+    }
+    {
+        DeathCause c;
+        c.killerKnown = true;
+        c.killerIsPlayer = true;
+        c.killerName = "Mdps";
+        c.killerGuid = "Player-1-2";
+        Check(DescribeDeath("Mhealer", c, true, 0, 0, 0) == "Mhealer killed by Mdps (player, guid Player-1-2) at 0.0 0.0 0.0",
+            "a player killer has no entry");
+    }
+    {
+        DeathCause c = Creature("Hogger", 448, "");
+        Check(DescribeDeath("Mtank", c, true, 0, 0, 0) == "Mtank killed by Hogger (entry 448, guid unknown) at 0.0 0.0 0.0",
+            "the last-attacker fallback names the killer and says its guid is unknown");
+    }
+    {
+        DeathCause c;
+        Check(DescribeDeath("Mtank", c, true, 2, 2, 2) == "Mtank killed by unknown at 2.0 2.0 2.0", "no cause recorded: unknown");
+    }
+    {
+        DeathCause c;
+        c.environment = true;
+        Check(DescribeDeath("Mtank", c, true, 0, 0, 0) == "Mtank killed by the environment at 0.0 0.0 0.0", "a fall or lava is the environment");
+    }
+    {
+        DeathCause c = Creature("Hogger", 448, "g");
+        Check(DescribeDeath("Mtank", c, false, 0, 0, 0) == "Mtank killed by Hogger (entry 448, guid g) at unknown",
+            "a member the world cannot find: the position is unknown");
+    }
+
+    // ---- the wipe rule ----
+    Check(PartyWiped(5, 0, 0), "5 members, all dead: a wipe");
+    Check(!PartyWiped(5, 0, 1), "5 members, one alive: no wipe");
+    Check(PartyWiped(5, 2, 0), "5 members, 2 out of the world and 3 dead: a wipe");
+    Check(!PartyWiped(5, 5, 0), "5 members, all out of the world (logout or between maps): no wipe");
+    Check(!PartyWiped(0, 0, 0), "an empty party is no wipe");
+    Check(PartyWiped(1, 0, 0), "a party of one, dead: a wipe");
+
+    // ---- the left text ----
+    Check(LeftWorldText("Mmage") == "member left the world: Mmage", "a member that left the world");
+
+    std::printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "RESULT: PASS", checks, failures);
+    return failures ? 1 : 0;
+}

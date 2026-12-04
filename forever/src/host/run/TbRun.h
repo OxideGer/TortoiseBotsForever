@@ -118,6 +118,7 @@ struct RunRec
     bool seenCombat = false;
     bool seenWipe = false;
     std::set<std::string> seenDead;
+    std::set<std::string> seenAbsent;           // #809: the members the facts read out of the world (a 'left' event is written once per absence)
     gather::Extension gatherExt;                 // G8: the regroup gather's bounded extensions at the current step (TbRunGatherPure.h)
     recover::State recover;                     // proof-1 B: the self-recover after "regroups did not hold" pauses, per step and per run (TbRunRecoverPure.h)
     ai::stall::TankStillWatch tankStill;        // [tank_still]: where the tank stopped and when it last said why (TankStillPolicy.h)

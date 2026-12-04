@@ -13,6 +13,7 @@
 #include "host/run/TbRunBindingPure.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunFactsPure.h"
+#include "host/run/TbRunObservePure.h"
 #include "host/run/TbRunGiveItems.h"
 #include "host/run/TbRunOrders.h"
 #include "host/run/TbRunPlan.h"
@@ -684,20 +685,44 @@ int32 UnitOfStep(ai::PlanStep const& step)
     return step.entries.empty() ? -1 : int32(step.entries.front());
 }
 
+// An event with its unit given (a death names the killer's entry, #809). The leg is the step's.
+void NoteWithUnit(RunRec& rec, uint32 nowMs, char const* kind, int32 step, int32 unit, std::string why)
+{
+    ai::DungeonPlan const* plan = rec.run.plan;
+    int32 leg = -1;
+    if (plan && step >= 0 && size_t(step) < plan->steps.size())
+        leg = plan->steps[step].leg;
+    uint32 const seq = AddEvent(rec, nowMs, kind, step, leg, unit, why);
+    sLog.outString("TortoiseBots run: %s #%u %s step=%d leg=%d unit=%d %s", rec.leaderName.c_str(), seq, kind, step, leg, unit, why.c_str());
+}
+
 // An event: the ring (`.tb run events`) and one server log line (`TortoiseBots run: ...`, which replaces the legacy run line).
 void Note(RunRec& rec, uint32 nowMs, char const* kind, int32 step, std::string why)
 {
     ai::DungeonPlan const* plan = rec.run.plan;
-    int32 leg = -1, unit = -1;
+    int32 unit = -1;
     if (plan && step >= 0 && size_t(step) < plan->steps.size())
     {
-        leg = plan->steps[step].leg;
         ai::PlanStepKind const k = plan->steps[step].kind;
         if (k == ai::PlanStepKind::Pull || k == ai::PlanStepKind::Boss)
             unit = UnitOfStep(plan->steps[step]);
     }
-    uint32 const seq = AddEvent(rec, nowMs, kind, step, leg, unit, why);
-    sLog.outString("TortoiseBots run: %s #%u %s step=%d leg=%d unit=%d %s", rec.leaderName.c_str(), seq, kind, step, leg, unit, why.c_str());
+    NoteWithUnit(rec, nowMs, kind, step, unit, std::move(why));
+}
+
+// #809: a member death. The cause is the one the slice feed recorded when the core reported the death (TbRunObservePure.h): the
+// killer's entry is the event's unit (-1 for a player, the environment or an unknown killer), and the text names the killer, its
+// guid (unknown when only the bot's last-attacker record is left) and where the member fell.
+void NoteDeath(RunRec& rec, uint32 nowMs, int32 step, std::string const& member)
+{
+    run::DeathCause cause;
+    Player* fallen = ObjectAccessor::FindPlayerByName(member);
+    if (fallen)
+        run::TakeDeathCause(GuidKeyCompat(fallen->GetGUID()), cause);
+    int32 const unit = cause.killerKnown && cause.killerEntry > 0 ? int32(cause.killerEntry) : -1;
+    NoteWithUnit(rec, nowMs, "death", step, unit,
+        run::DescribeDeath(member, cause, fallen != nullptr,
+            fallen ? fallen->GetPositionX() : 0.0f, fallen ? fallen->GetPositionY() : 0.0f, fallen ? fallen->GetPositionZ() : 0.0f));
 }
 
 // ---- the binding (decision D1): the tank is every other member's commander for the run; `.tb run stop` and the end of the run restore the old one ----
@@ -998,18 +1023,29 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
     if (rec.seenCombat && !f->anyInCombat)
         Note(rec, nowMs, "fight-end", current);
     rec.seenCombat = f->anyInCombat;
-    std::set<std::string> dead(f->deadNames.begin(), f->deadNames.end());
+    // #809: a member out of the world is not dead (the facts list it among the dead so the run waits for it): it is written once as left,
+    // and it is no death.
+    std::set<std::string> absent(f->absentNames.begin(), f->absentNames.end());
+    for (std::string const& name : absent)
+        if (!rec.seenAbsent.count(name))
+            Note(rec, nowMs, "left", current, run::LeftWorldText(name));
+    std::set<std::string> dead;
+    for (std::string const& name : f->deadNames)
+        if (!absent.count(name))
+            dead.insert(name);
     for (std::string const& name : dead)
         if (!rec.seenDead.count(name))
         {
             ++rec.deaths;
-            Note(rec, nowMs, "death", current, name);
+            NoteDeath(rec, nowMs, current, name);
             if (Player* fallen = ObjectAccessor::FindPlayerByName(name))
                 NoteSpot(rec.deathSpots, rec, nowMs, fallen->GetPositionX(), fallen->GetPositionY(),
                     fallen->GetPositionZ(), SpotRole(fallen));
         }
     rec.seenDead = std::move(dead);
-    bool const wipe = f->total > 0 && f->alive == 0;
+    rec.seenAbsent = std::move(absent);
+    // #809: a wipe is every member in the world dead at once, and at least one member in the world (TbRunObservePure.h).
+    bool const wipe = run::PartyWiped(uint32(f->total), uint32(f->absentNames.size()), uint32(f->alive));
     if (wipe && !rec.seenWipe)
     {
         ++rec.wipes;

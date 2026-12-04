@@ -8,6 +8,9 @@
 #include "playerbot/PlayerbotAI.h"
 #include "PlayerbotAIStorage.h"
 
+#include "host/TbUnitHelpers.h"
+#include "host/run/TbRunObservePure.h"
+
 namespace tbhost
 {
 namespace botai
@@ -25,8 +28,30 @@ void NoteKiller(Unit* victim, Unit* killer)
 {
     if (!victim || !victim->IsPlayer())
         return;
-    if (PlayerbotAI* ai = GET_PLAYERBOT_AI(victim->ToPlayer()))
+    PlayerbotAI* ai = GET_PLAYERBOT_AI(victim->ToPlayer());
+    if (ai)
         ai->SetLastKiller(killer);
+    // #809: the run's death event names the killer. The unit that dealt the blow is read here, while the core still has it; the
+    // bot's own record is the fallback when the core named no unit (its guid is then unknown), and it can be the environment.
+    TortoiseBots::run::DeathCause cause;
+    if (killer && killer != victim)
+    {
+        cause.killerKnown = true;
+        cause.killerIsPlayer = killer->IsPlayer();
+        cause.killerName = killer->GetName();
+        cause.killerEntry = killer->IsCreature() ? killer->GetEntry() : 0;
+        cause.killerGuid = GuidTextCompat(killer->GetGUID());
+    }
+    else if (ai)
+    {
+        auto const& last = ai->GetLastKiller();
+        cause.environment = last.isEnvironment;
+        cause.killerKnown = !last.isEnvironment && !last.name.empty();
+        cause.killerName = last.name;
+        cause.killerEntry = last.entry;
+        cause.killerIsPlayer = cause.killerKnown && last.entry == 0;
+    }
+    TortoiseBots::run::RecordDeathCause(GuidKeyCompat(victim->GetGUID()), std::move(cause));
 }
 
 } // namespace botai
