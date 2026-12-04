@@ -88,9 +88,9 @@ struct RunnerPackFact
     float reachYd = 0.0f;
 };
 
-// The living, hostile creatures within DungeonRun::kFleeScanYd of a point, the runner itself left out (the same read
-// the run's flee scan uses). False when the map is gone, a grid around the point is not loaded, or the list was cut: no
-// read, never a guess.
-bool ReadRunnerPacks(Player* lead, uint64 skip, float x, float y, float z, std::vector<RunnerPackFact>& out);
+// The living, hostile creatures within DungeonRun::kFleeScanYd of a point, the runner (`skip`, itself) left out (the
+// same read the run's flee scan uses). False when the map is gone, a grid around the point is not loaded, or the list
+// was cut: no read, never a guess.
+bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out);
 }
 }

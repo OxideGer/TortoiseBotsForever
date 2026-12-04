@@ -2738,7 +2738,7 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
         }
     }
     std::vector<RunnerPackFact> packs;
-    bool const read = ReadRunnerPacks(member, key, rx, ry, rz, packs);
+    bool const read = ReadRunnerPacks(member, runner->GetGUID(), rx, ry, rz, packs);
     RunnerPackCacheEntry& entry = cache[key];
     entry.untilMs = now + kRunnerPackCacheMs;
     entry.x = rx;

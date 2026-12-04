@@ -258,12 +258,12 @@ void ReadRescueFacts(Player* lead, std::vector<Player*> const& bots, float x, fl
 struct FleePackHostileNear
 {
     Unit const* lead = nullptr;
-    std::uint64_t skip = 0; // the runner's guid key
+    ObjectGuid skip; // the runner itself
     float x = 0.0f, y = 0.0f, z = 0.0f, range = 0.0f;
     bool operator()(Unit* unit) const
     {
         if (!unit || !unit->IsCreature() || !unit->IsAlive() || !unit->GetOwnerGUID().IsEmpty() ||
-            GuidKeyCompat(unit->GetGUID()) == skip || !lead->IsHostileTo(unit))
+            unit->GetGUID() == skip || !lead->IsHostileTo(unit))
             return false;
         float const dx = unit->GetPositionX() - x;
         float const dy = unit->GetPositionY() - y;
@@ -272,7 +272,17 @@ struct FleePackHostileNear
     }
 };
 
-bool ReadRunnerPacksImpl(Player* lead, std::uint64_t skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
+// The scan's own answer: the creature's guid, so the caller keys it as its side does (the policy by the run's guid
+// handle, the bots by the raw guid key).
+struct RunnerPackObs
+{
+    ObjectGuid guid;
+    uint32 entry = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float reachYd = 0.0f;
+};
+
+bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackObs>& out)
 {
     out.clear();
     Map* const map = lead ? lead->FindMap() : nullptr;
@@ -286,8 +296,8 @@ bool ReadRunnerPacksImpl(Player* lead, std::uint64_t skip, float x, float y, flo
         return false; // a cut list could have dropped the near one: not read
     for (Creature* creature : found)
     {
-        RunnerPackFact pack;
-        pack.guid = GuidKeyCompat(creature->GetGUID());
+        RunnerPackObs pack;
+        pack.guid = creature->GetGUID();
         pack.entry = creature->GetEntry();
         pack.x = creature->GetPositionX();
         pack.y = creature->GetPositionY();
@@ -298,15 +308,20 @@ bool ReadRunnerPacksImpl(Player* lead, std::uint64_t skip, float x, float y, flo
     return true;
 }
 
-void ReadFleeFacts(Player* lead, std::uint64_t skip, float x, float y, float z, DungeonRun::Facts& f)
+void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, DungeonRun::Facts& f)
 {
-    std::vector<RunnerPackFact> packs;
-    if (!ReadRunnerPacksImpl(lead, skip, x, y, z, packs))
+    // The policy keys units by the run's handle (UnitFact::guid), so the read answers in handles too; the runner's
+    // handle is what the scan leaves out.
+    ObjectGuid runner;
+    if (!skip || !c.state->handles.Resolve(skip, runner))
         return;
-    for (RunnerPackFact const& p : packs)
+    std::vector<RunnerPackObs> packs;
+    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, packs))
+        return;
+    for (RunnerPackObs const& p : packs)
     {
         DungeonRun::StandPackReach reach;
-        reach.guid = p.guid;
+        reach.guid = c.H(p.guid);
         reach.entry = p.entry;
         reach.x = p.x;
         reach.y = p.y;
@@ -1884,9 +1899,24 @@ void ReadStep(Ctx& c, Facts& f)
 }
 }   // namespace
 
-bool ReadRunnerPacks(Player* lead, uint64 skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
+bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
 {
-    return ReadRunnerPacksImpl(lead, skip, x, y, z, out);
+    out.clear();
+    std::vector<RunnerPackObs> packs;
+    if (!ReadRunnerPacksImpl(lead, skip, x, y, z, packs))
+        return false;
+    for (RunnerPackObs const& p : packs)
+    {
+        RunnerPackFact fact;
+        fact.guid = GuidKeyCompat(p.guid);
+        fact.entry = p.entry;
+        fact.x = p.x;
+        fact.y = p.y;
+        fact.z = p.z;
+        fact.reachYd = p.reachYd;
+        out.push_back(fact);
+    }
+    return true;
 }
 
 // One definition for every run read of a member's tank-ness (TbRunFacts.h): `PlayerbotAI::IsTank` reads the forced role bit before the kit, so a
@@ -1971,7 +2001,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ReadRescueFacts(c.lead, c.bots, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
-        ReadFleeFacts(c.lead, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ, f);
+        ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ, f);
     NotKnownField(c, "leadShotYd");
     NotKnownField(c, "members.actedMs(exact)");
     return finish(true);
