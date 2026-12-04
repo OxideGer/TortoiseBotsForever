@@ -33,11 +33,14 @@ inline bool InFight(FightRead const& read)
     return read.petAlive && (read.petHasVictim || read.petHasAttackers);
 }
 
-// A skip is refused while a member (the run's leader or a bound bot) is in a fight, and on a player-led run while the
-// player who leads it is: the skipped step's fight is not cut under either. A real player is never read for a bot-led
-// run (playerLed false), so a bystander's fight does not hold the bots.
-inline bool PartyFighting(std::vector<FightRead> const& members, bool playerLed, FightRead const& player)
+// A skip is refused while the run still counts a fight (runFighting: a boss or event phase holds it with no victim),
+// while a member (the run's leader or a bound bot) is in a fight, and on a player-led run while the player who leads
+// it is: the skipped step's fight is not cut under either. A real player is never read for a bot-led run (playerLed
+// false), so a bystander's fight does not hold the bots.
+inline bool PartyFighting(std::vector<FightRead> const& members, bool playerLed, FightRead const& player, bool runFighting)
 {
+    if (runFighting)
+        return true;
     for (FightRead const& member : members)
         if (InFight(member))
             return true;

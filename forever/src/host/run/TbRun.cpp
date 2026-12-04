@@ -509,8 +509,10 @@ combat::FightRead FightReadOf(Player* unit)
 
 // A member or its pet in a fight: it has a victim, or something is attacking it. A combat flag with neither is a
 // unit holding the bot on a threat list (the party fights nothing), and it must not refuse a skip: such a flag can
-// stand for minutes after the pull that drew it failed. A player-led run's player is read too: the skip follows the
-// player, so his fight holds it even while every bot carries such a flag only (combat::PartyFighting).
+// stand for minutes after the pull that drew it failed. A fight the run still counts (rec.run.fighting) keeps the
+// skip however quiet its links read: a boss or event phase holds the flag with no victim (Scarlet Cathedral
+// Mograine's fake death), and the step is not cut in it. A player-led run's player is read too: the skip follows
+// the player, so his fight holds it even while every bot carries such a flag only (combat::PartyFighting).
 bool PartyFighting(RunRec const& rec)
 {
     std::vector<combat::FightRead> members;
@@ -518,7 +520,27 @@ bool PartyFighting(RunRec const& rec)
         if (Player* bot = InWorld(guid))
             members.push_back(FightReadOf(bot));
     bool const playerLed = IsPlayerLed(rec);
-    return combat::PartyFighting(members, playerLed, playerLed ? FightReadOf(InWorld(rec.commander)) : combat::FightRead());
+    return combat::PartyFighting(members, playerLed, playerLed ? FightReadOf(InWorld(rec.commander)) : combat::FightRead(),
+        rec.run.fighting);
+}
+
+// Run::combatDrops (CombatDropTick): the bots the policy named, held in combat by units that fight nobody. Bots only:
+// a run never clears a real player's flag. Re-read right before the stop, so a bot that engaged since the policy's
+// read keeps its fight.
+void ApplyCombatDrops(DungeonRun::Run const& run)
+{
+    for (std::string const& name : run.combatDrops)
+    {
+        Player* bot = ObjectAccessor::FindPlayerByName(name);
+        if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()) || !bot->IsAlive())
+            continue;
+        Pet* pet = bot->GetPet();
+        bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+        if (bot->GetVictim() || !bot->getAttackers().empty() || (petLive && (pet->GetVictim() || !pet->getAttackers().empty())))
+            continue;
+        if (bot->IsInCombat() || (petLive && pet->IsInCombat()))
+            bot->CombatStopWithPets(false); // the flag only: an in-flight cast (a bandage) is not cut
+    }
 }
 
 // Issue #139: the live run of a party. A bot-led run is keyed by the party leader (the tank bot); a player-led run by its tank bot too, but the party
@@ -1510,7 +1532,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
         DecisionCaptureService::Instance().BeforeTick(captureKey, run, facts, dt);
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
+    {
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+        ApplyCombatDrops(run);
+    }
     // G8 (item 5): the regroup's gather ceiling ended in a pause. A revived member that is still walking back (or drinking first) is waited for a bounded time more
     // by the policy's own resume (a fresh regroup, its gather ceiling sized by the farthest bot), instead of a pause nobody asked for; the host has no `summon`
     // (decision D3), this is the choice that does less.
