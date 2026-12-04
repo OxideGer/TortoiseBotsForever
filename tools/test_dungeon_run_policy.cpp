@@ -25120,7 +25120,6 @@ static void TestUnattackableCombatDoesNotHoldTheRest()
     ResetStep(r);
     CHECK(Tick(r, out) == "rest" && r.phase == Phase::Rest);
 }
-}
 
 // A unit the group cannot attack is never pulled, picked up, engaged, focused or crowd-controlled by the run,
 // and no wait holds the party for it (the guard's wait on a healer's attacker included).
