@@ -65,8 +65,9 @@ OrderAnswer Issue(Party const& party, std::string const& order, uint32 nowMs, bo
 // `order` is exactly the string the policy returned (`DungeonRun::MoveOrder`, `WalkOrder`, "pull 12 body", "pullback 12", "attack 12 Mdps", "focus 12",
 // "rest", "revive party", "summon Mdps", ...). `nowMs` is the run tick's clock (GameTime::GetGameTimeMS). `gather`: DungeonRun::IsGatherOrder(run, order):
 // a move onto the lead bot's own spot is "hold here" within 3 yd (T s_runGather). Unit guids in the order are handles from ReadFacts: they are resolved
-// with run::ResolveHandle and a handle that no longer resolves is refused invalid-target, never guessed. Unsupported verbs (escape rescue fetch return
-// rejoin cc loot lootmethod open use ritual gossip, and `summon` by decision D3) are refused `unsupported`.
+// with run::ResolveHandle and a handle that no longer resolves is refused invalid-target, never guessed. Unsupported verbs (escape fetch return
+// rejoin cc loot lootmethod open use ritual gossip) are refused `unsupported`; `summon` of a run's bot is carried out as a walk to
+// the lead bot (no teleport, decision D3), and a commander's `summon` is refused.
 OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather = false);
 
 // Orders accepted earlier whose queued work FAILED when the bot's engine ran it (or never ran within 20 s). Each is reported once, with the order text the

@@ -7323,12 +7323,12 @@ static void TestStillBotInsideSummonRangeIsSummoned()
     CHECK(r.note.find("Stoutster") != std::string::npos && r.note.find("has not moved") != std::string::npos);
 }
 
-// ... and a busy bot is not stuck: one in a fight, or with something on it
+// ... and a busy bot is not summoned: one in a fight, or with something on it
 // (units attacking it), is left alone, exactly as in a regroup
-// (SummonStuckInRegroup) and as the revived bot's summon does -- `cmd summon`
-// refuses a bot in combat, so the order would only be refused. The gather's
-// ceiling then pauses as before.
-static void TestStuckBotInCombatIsNotSummoned()
+// (SummonStuckInRegroup) and as the revived bot's summon does -- a summon of a
+// bot in combat would only be refused. The gather's ceiling waits for it to
+// come out of the fight (StragglerFightWait), then the pull goes out.
+static void TestStuckBotInCombatIsWaitedFor()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100, {1})};
@@ -7339,16 +7339,32 @@ static void TestStuckBotInCombatIsNotSummoned()
     f.members[1].inCombat = true;
     f.units = {Unit(7, 1, 50)};
     CHECK(Tick(r, f) == "move 0.0 0.0 0.0"); // the gather
-    std::string order;
-    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
     {
-        order = Tick(r, f);
-        CHECK(order.find("summon") == std::string::npos);
+        CHECK(Tick(r, f).find("summon") == std::string::npos);
+        CHECK(r.state == State::Running);
     }
-    CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
+    CHECK(r.note.find("Stoutster") != std::string::npos && r.note.find("in a fight") != std::string::npos);
+    // Its fight ends and it closes in: the pull goes out.
+    f.members[1].inCombat = false;
+    f.members[1].yd = 10;
+    f.members[1].x = 10;
+    f.maxMemberYd = 10;
+    CHECK(Tick(r, f) == "pullback 7");
+    // A fight that never ends: the wait is bounded, then the run pauses.
+    Run p = Start(&plan);
+    Facts g = Party(0);
+    g.maxMemberYd = 34.9f;
+    g.members = {Mem("Tanky", 0), Mem("Stoutster", 34.9f)};
+    g.members[1].inCombat = true;
+    g.units = {Unit(7, 1, 50)};
+    CHECK(Tick(p, g) == "move 0.0 0.0 0.0");
+    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 6 && p.state == State::Running; ++i)
+        CHECK(Tick(p, g).find("summon") == std::string::npos);
+    CHECK(p.state == State::Paused && p.note.find("did not gather") != std::string::npos);
 }
 
-static void TestStuckBotWithAttackersIsNotSummoned()
+static void TestStuckBotWithAttackersIsWaitedFor()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100, {1})};
@@ -7359,13 +7375,55 @@ static void TestStuckBotWithAttackersIsNotSummoned()
     f.members[1].attackers = 1; // a mob on it: it runs, it does not stand (RunBack)
     f.units = {Unit(7, 1, 50)};
     CHECK(Tick(r, f) == "move 0.0 0.0 0.0"); // the gather
-    std::string order;
-    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
     {
-        order = Tick(r, f);
-        CHECK(order.find("summon") == std::string::npos);
+        CHECK(Tick(r, f).find("summon") == std::string::npos);
+        CHECK(r.state == State::Running);
     }
+    CHECK(r.note.find("in a fight") != std::string::npos);
+    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 6 && r.state == State::Running; ++i)
+        Tick(r, f);
     CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
+}
+
+// A party that already stands together must not pause the run at the gather's ceiling: the gather can be held
+// by another cause (here a lead bot that stands 20 yd off the way back to its anchor). The ceiling waits for that
+// cause inside the coming budget; only a lead bot that never gets back pauses it, and the note says so.
+static void TestGatheredPartyDoesNotPauseOverTheAnchor()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {1})};
+    Run r = Start(&plan);
+    r.anchorKnown = true;
+    r.anchorX = 0; r.anchorY = 0; r.anchorZ = 20;
+    Facts f = Party(0);
+    f.leadZ = 0;
+    f.maxMemberYd = 5;
+    f.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+    f.units = {Unit(7, 1, 50)};
+    CHECK(Tick(r, f) == "move 0.0 0.0 20.0"); // the gather walks the lead bot back to the anchor
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.note.find("every bot stands within 5.0 yd") != std::string::npos &&
+        r.note.find("way back") != std::string::npos);
+    // The lead bot back on the anchor: the pull goes out.
+    f.leadZ = 20;
+    CHECK(Tick(r, f) == "pullback 7");
+    // A lead bot that never gets back to its anchor pauses after the 90 s coming budget (intended ceiling).
+    Run p = Start(&plan);
+    p.anchorKnown = true;
+    p.anchorX = 0; p.anchorY = 0; p.anchorZ = 20;
+    Facts g = Party(0);
+    g.leadZ = 0;
+    g.maxMemberYd = 5;
+    g.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+    g.units = {Unit(7, 1, 50)};
+    CHECK(Tick(p, g) == "move 0.0 0.0 20.0");
+    std::uint32_t waited = 0;
+    for (; waited < (kGatherComingMaxMs / kTickMs) + 5 && p.state == State::Running; ++waited)
+        CHECK(Tick(p, g).empty());
+    CHECK(p.state == State::Paused && waited == kGatherComingMaxMs / kTickMs);
+    CHECK(p.note.find("in " + std::to_string(kGatherComingMaxMs / 1000) + " s: bring it back") != std::string::npos);
 }
 
 // Live r4-19z21 slot 2 step 102 (13:57:42): the gather paused "the party did not
@@ -7531,21 +7589,27 @@ static void TestComingStragglerIsSummonedAfterTheComingLimit()
     CHECK(order == "summon Slowpoke");
     CHECK(ticks >= kGatherComingMaxMs / kTickMs - 5 && ticks <= kGatherComingMaxMs / kTickMs + 8);
     CHECK(r.phase == Phase::Gather && r.note.find("Slowpoke") != std::string::npos);
-    // Once only: it is still far at the next ceiling (the summon was refused or did not bring it).
-    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+    // While she keeps coming after the summon, the walk budget + keeps-coming reset waits without sending a
+    // second summon; once she stalls without gaining, the run pauses.
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
     {
         float const yd = 100.0f - 0.5f * static_cast<float>(i);
         f.members[1] = Mem("Slowpoke", yd);
         f.maxMemberYd = yd;
         CHECK(Tick(r, f).find("summon") == std::string::npos);
+        CHECK(r.state == State::Running);
     }
+    f.members[1] = Mem("Slowpoke", 84.5f);
+    f.maxMemberYd = 84.5f;
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).find("summon") == std::string::npos);
     CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
 }
 
-// A bot that is not walking in is not waited for even if it is nearer than at
-// the last look: one that stands still in a fight (busy, `cmd summon` refuses
-// it) pauses the run as before.
-static void TestStillBotInAFightIsNotWaitedFor()
+// A bot that is not walking in is not waited for as coming even if it is nearer than at
+// the last look: one that stands still in a fight (busy, a summon of it would be refused)
+// is still waited for while the fight lasts (StragglerFightWait), then the run pauses.
+static void TestStillBotInAFightIsWaitedFor()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100, {1})};
@@ -7559,22 +7623,28 @@ static void TestStillBotInAFightIsNotWaitedFor()
     f.members[1] = Mem("Stoutster", 38); // nearer by 7 yd, then it stops
     f.members[1].inCombat = true;
     f.maxMemberYd = 38;
-    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
+    {
         CHECK(Tick(r, f).find("summon") == std::string::npos);
+        CHECK(r.state == State::Running);
+    }
+    CHECK(r.note.find("in a fight") != std::string::npos);
+    for (std::uint32_t i = 0; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 6 && r.state == State::Running; ++i)
+        Tick(r, f);
     CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
 }
 
 // A bot far from the lead bot (past kSummonYd, or on another floor) that is in
 // a fight, or has attackers on it, is never summoned by a gather's ceiling:
 // the summon would drag the encounter to the lead bot or leave the bot alone
-// in it, and `cmd summon` refuses a bot in combat. Walking or standing, it is
-// not waited for as stuck either: the run pauses as before.
+// in it, and a summon of a bot in combat would only be refused. The ceiling
+// waits for the fight to end, inside the coming budget, then pauses.
 static void TestFarBusyBotIsNeverSummonedAtTheCeiling()
 {
     for (int variant = 0; variant < 4; ++variant)
     {
         bool const inCombat = variant % 2 == 1; // attackers only, or in combat
-        bool const otherFloor = variant >= 2;   // 60 yd out, or 10 yd away but 12 yd up
+        bool const otherFloor = variant >= 2;   // 60 yd out, or 25 yd away but 12 yd up
         DungeonPlan plan;
         plan.steps = {PullStep(100, {1})};
         Run r = Start(&plan);
@@ -7584,11 +7654,21 @@ static void TestFarBusyBotIsNeverSummonedAtTheCeiling()
         f.members = {Mem("Tanky", 0), Mem("Busy", yd, otherFloor ? 12.0f : 0.0f)};
         f.units = {Unit(7, 1, 50)};
         CHECK(Tick(r, f) == "move 0.0 0.0 0.0");
-        for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2 && r.state == State::Running; ++i)
+        std::uint32_t i = 0;
+        for (; i < kGatherCapMs / kTickMs + 2; ++i)
         {
             f.members[1] = Mem("Busy", yd, otherFloor ? 12.0f : 0.0f);
             if (i % 2 == 0)
                 f.members[1].x += 3.0f; // some ticks walking, then standing still for 6 s
+            f.members[1].inCombat = inCombat;
+            f.members[1].attackers = inCombat ? 0 : 2;
+            CHECK(Tick(r, f).find("summon") == std::string::npos);
+            CHECK(r.state == State::Running);
+        }
+        CHECK(r.note.find("in a fight") != std::string::npos);
+        for (; i < (kGatherComingMaxMs + kGatherCapMs) / kTickMs + 8 && r.state == State::Running; ++i)
+        {
+            f.members[1] = Mem("Busy", yd, otherFloor ? 12.0f : 0.0f);
             f.members[1].inCombat = inCombat;
             f.members[1].attackers = inCombat ? 0 : 2;
             CHECK(Tick(r, f).find("summon") == std::string::npos);
@@ -12429,7 +12509,7 @@ static void TestFailedReviveSummonWalks()
     OrderRefused(r, "summon Quelinator", "unavailable: That bot is dead, in combat, on a taxi or teleporting.");
     CHECK(r.state == State::Running && r.reviveSummons.empty() && r.note.find("it walks back") != std::string::npos);
     CHECK(Tick(r, f) == "move 0.0 0.0 0.0");
-    // Acknowledged but she never came: after kReviveSummonWaitMs she walks.
+    // Acknowledged but she never came: she gets her walking-time budget (270 / 7 + 10 s), then she walks.
     Run t = DeathsInAWalk(plan, f, {"Quelinator"});
     f.dead = 0;
     f.alive = 5;
@@ -12437,11 +12517,62 @@ static void TestFailedReviveSummonWalks()
     f.members = {Mem("Tanky", 0), Mem("Quelinator", 270)};
     f.maxMemberYd = 270;
     CHECK(Tick(t, f) == "summon Quelinator");
+    std::uint32_t const reviveBudgetMs = SummonWalkBudgetMs(270.0f, kReviveSummonWaitMs);
     std::string order;
     std::uint32_t ms = 0;
-    for (; ms <= kReviveSummonWaitMs + kTickMs && order.empty(); ms += kTickMs)
+    for (; ms <= reviveBudgetMs + kTickMs && order.empty(); ms += kTickMs)
         order = Tick(t, f);
-    CHECK(order == "move 0.0 0.0 0.0" && ms >= kReviveSummonWaitMs && t.reviveSummons.empty());
+    CHECK(order == "move 0.0 0.0 0.0" && ms >= reviveBudgetMs && t.reviveSummons.empty());
+}
+
+// The run's summon is carried out as a walk to the lead bot: a revived bot that keeps coming when the old
+// teleport's arrival clock runs out is not a failed summon, and its clock starts over from that sample. A walk
+// that stalls still fails on the next clock.
+static void TestReviveSummonWalkThatKeepsComing()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), PullStep(60, {1})};
+    Run r = Start(&plan);
+    r.waitFor.insert("Quelinator");
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.members = {Mem("Tanky", 0), Mem("Quelinator", 60)};
+    f.maxMemberYd = 60;
+    std::string order;
+    CHECK(SummonRevived(r, f, order) && order == "summon Quelinator");
+    CHECK(r.reviveSummonYd.at("Quelinator") == 60);
+    // 8 yd closer by the time the walking-time budget runs out: still coming, no failure.
+    f.members[1] = Mem("Quelinator", 52);
+    f.maxMemberYd = 52;
+    r.reviveSummons["Quelinator"] = SummonWalkBudgetMs(60.0f, kReviveSummonWaitMs) - kTickMs;
+    UpdateReviveSummons(r, f, kTickMs);
+    CHECK(r.reviveSummons.count("Quelinator") == 1 && r.reviveSummonYd.at("Quelinator") == 52);
+    // It stood still from here: the next walking-time budget fails it and it walks back.
+    r.reviveSummons["Quelinator"] = SummonWalkBudgetMs(52.0f, kReviveSummonWaitMs) - kTickMs;
+    UpdateReviveSummons(r, f, kTickMs);
+    CHECK(r.reviveSummons.empty() && r.note.find("it walks back") != std::string::npos);
+}
+// Two stragglers, one in a fight and one walking its ladder: the regroup cannot hold forever on the ladder. It
+// lets the ladder finish (its clocks run independent of the regroup clock), waits for the fight inside the
+// regroup's own clock, and pauses once the grace is out.
+static void TestMixedCombatRegroupIsBounded()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), PullStep(60, {1})};
+    Run r = Start(&plan);
+    BeginRegroup(r);
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.members = {Mem("Tanky", 0), Mem("Walky", 60), Mem("Busy", 80)};
+    f.members[2].inCombat = true;
+    f.maxMemberYd = 80;
+    std::uint32_t ticks = 0;
+    for (; ticks < 400 && r.state == State::Running; ++ticks)
+    {
+        f.members[1].x += (ticks % 2 ? 3.0f : -3.0f); // Walky walks, never arrives (wobbles)
+        Tick(r, f);
+    }
+    CHECK(r.state == State::Paused && r.note.find("did not gather") != std::string::npos);
 }
 
 static void TestRegroupGatherCapScales()
@@ -16112,11 +16243,12 @@ static void TestHeldSummonWaitIsBounded()
     f.members = {Mem("Tanky", 0), Mem("Fyran", 305)};
     f.maxMemberYd = 305;
     CHECK(Tick(r, f) == "summon Fyran");
+    std::uint32_t const heldBudgetMs = SummonWalkBudgetMs(305.0f, static_cast<std::uint32_t>(kHeldSummonExpiryMs));
     auto const expire = [&]() {
         // The tick that sends a summon does not run the step's clock; each
         // waiting tick adds it, so the expiry fires on the tick after the clock
-        // passes kHeldSummonExpiryMs.
-        for (std::uint32_t i = 0; i < kHeldSummonExpiryMs / kTickMs + 1; ++i)
+        // passes the walking-time budget.
+        for (std::uint32_t i = 0; i < heldBudgetMs / kTickMs + 1; ++i)
             CHECK(Tick(r, f).empty());
         CHECK(!r.walkBack);
         return Tick(r, f);
@@ -16198,7 +16330,8 @@ static void TestRefusedHeldSummonStaysHeld()
     CHECK(r.note.find("refused") != std::string::npos && r.note.find("already pending") != std::string::npos);
     order.clear();
     CHECK(!SummonHeldToLead(r, f, order) && order.empty());
-    r.runMs = r.heldSummons["Fyran"].ms + kHeldSummonExpiryMs + kTickMs;
+    r.runMs = r.heldSummons["Fyran"].ms +
+        SummonWalkBudgetMs(100.0f, static_cast<std::uint32_t>(kHeldSummonExpiryMs)) + kTickMs;
     order.clear();
     CHECK(SummonHeldToLead(r, f, order) && order == "summon Fyran");
     CHECK(r.heldSummons["Fyran"].pending && r.heldSummons["Fyran"].refusals == 1);
@@ -16305,15 +16438,16 @@ static void TestHeldSummonExpiresAndCountsATry()
     CHECK(SummonHeldToLead(r, f, order) && order == "summon Fyran");
     std::uint64_t const sentAt = r.heldSummons["Fyran"].ms;
     CHECK(sentAt == r.runMs && r.heldSummons["Fyran"].pending);
-    // The subsystem's clock at its end: still in flight, nothing counted.
-    r.runMs = sentAt + kHeldSummonExpiryMs;
+    // The walking-time budget at its end: still in flight, nothing counted.
+    std::uint32_t const heldBudgetMs = SummonWalkBudgetMs(100.0f, static_cast<std::uint32_t>(kHeldSummonExpiryMs));
+    r.runMs = sentAt + heldBudgetMs;
     order.clear();
     CHECK(!SummonHeldToLead(r, f, order) && order.empty());
     CHECK(r.heldSummons.count("Fyran") == 1 && r.heldSummons["Fyran"].pending);
     CHECK(r.heldSummons["Fyran"].refusals == 0);
-    // Past it: not there, so the mark clears and the try counts; the same tick
+    // Past it without progress: the mark clears and the try counts; the same tick
     // sends the summon again.
-    r.runMs = sentAt + kHeldSummonExpiryMs + kTickMs;
+    r.runMs = sentAt + heldBudgetMs + kTickMs;
     order.clear();
     CHECK(SummonHeldToLead(r, f, order) && order == "summon Fyran");
     CHECK(r.heldSummons["Fyran"].pending && r.heldSummons["Fyran"].refusals == 1);
@@ -16338,7 +16472,8 @@ static void TestExpiredHeldSummonsReachTheCap()
     {
         order.clear();
         CHECK(SummonHeldToLead(r, f, order) && order == "summon Fyran");
-        r.runMs = r.heldSummons["Fyran"].ms + kHeldSummonExpiryMs + kTickMs;
+        r.runMs = r.heldSummons["Fyran"].ms +
+        SummonWalkBudgetMs(100.0f, static_cast<std::uint32_t>(kHeldSummonExpiryMs)) + kTickMs;
     }
     order.clear();
     CHECK(!SummonHeldToLead(r, f, order) && order.empty());
@@ -20250,33 +20385,135 @@ static void TestRevivedMemberWalksTheRoute()
     CHECK(r.routeReturn.find("Healer") == r.routeReturn.end());
 }
 
-// #313 point 4 (a): a route-returning member that makes no progress to its next point is stopped where it stands and the run pauses naming it.
-static void TestRouteReturnStallPauses()
+// #801: a route-returning member that makes no way to its next point is not stopped for a human. The plan point is
+// passed over (a waypoint the mover's path cannot reach), up to kRouteReturnPasses; then the route is dropped and the
+// regroup's gather brings the member in by its own follow. The run keeps running throughout.
+static void TestRouteReturnStallPassesThePoints()
 {
     DungeonPlan p;
-    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 20, {11322}) };
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Move, 20, 0, 0),
+        Step(PlanStepKind::Move, 30, 0, 0), Step(PlanStepKind::Pull, 40, {11322}) };
     Run r = Start(&p);
-    r.step = 2;
+    r.step = 4;
     r.waitFor.insert("Healer");
-    Facts f = Party(20);
+    Facts f = Party(40);
     f.reviveRouteReturn = true;
     f.routeReturnStallMs = 30000;
     MemberFact tanky = Mem("Tanky", 0);
-    tanky.x = 20.0f;
-    MemberFact healer = Mem("Healer", 120.0f);
+    tanky.x = 40.0f;
+    MemberFact healer = Mem("Healer", 140.0f);
     healer.x = -100.0f;
     f.members = {tanky, healer};
-    f.maxMemberYd = 120.0f;
-    std::string order = Tick(r, f);              // the walk to the first point
-    CHECK(order.rfind("walk Healer ", 0) == 0);
-    // The member does not move: the same spot every tick, 10 s each. The 30 s budget runs out and the run pauses naming it.
-    order.clear();
-    for (int i = 0; i < 4 && r.state == State::Running; ++i)
+    f.maxMemberYd = 140.0f;
+    CHECK(Tick(r, f).rfind("walk Healer 0.0 0.0 0.0", 0) == 0);
+    // The member does not move: each budget passes the point it cannot reach, one point at a time, and the run stays running.
+    char const* const walkTo[] = { "walk Healer 10.0 0.0 0.0", "walk Healer 20.0 0.0 0.0", "walk Healer 30.0 0.0 0.0" };
+    for (std::uint32_t pass = 0; pass < kRouteReturnPasses; ++pass)
+    {
+        std::string walked;
+        for (int i = 0; i < 3; ++i)                  // 30 s: one stall budget, then the point is passed
+        {
+            std::string const order = Tick(r, f, 10000);
+            if (order.rfind("walk Healer ", 0) == 0)
+                walked = order;
+        }
+        CHECK(r.state == State::Running);
+        CHECK(r.routeReturn.count("Healer") == 1);
+        CHECK(r.routeReturn["Healer"].idx == pass + 1);
+        CHECK(walked == walkTo[pass]);
+    }
+    // The last point has no next one: the route is dropped, the gather takes the member, and the run is still running.
+    std::string order;
+    for (int i = 0; i < 3; ++i)
         order = Tick(r, f, 10000);
-    CHECK(r.state == State::Paused);
-    CHECK(order == "stay Healer");               // the member stops where it stands
-    CHECK(r.note.find("route return: Healer") != std::string::npos);
-    CHECK(r.note.find("no progress") != std::string::npos);
+    CHECK(r.state == State::Running);
+    CHECK(order.rfind("stay", 0) != 0);
+    CHECK(r.routeReturn.count("Healer") == 0);
+}
+
+// #801: a plan point farther than one `walk` moves a bot on this host (Facts::moveReachYd, AiPlayerbot.ReactDistance) cannot
+// be walked at all: the route passes it at once instead of holding the run for a walk that never went out, and a route with
+// no point in reach ends at the gather.
+static void TestRouteReturnPassesPointsBeyondTheWalkReach()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 400, 0, 0), Step(PlanStepKind::Move, 420, 0, 0),
+        Step(PlanStepKind::Pull, 500, {11322}) };
+    Run r = Start(&p);
+    r.step = 3;
+    r.waitFor.insert("Healer");
+    Facts f = Party(500);
+    f.reviveRouteReturn = true;
+    f.routeReturnStallMs = 120000;   // the stall clock is no part of this: the points are out of reach, not stalled
+    f.moveReachYd = 150.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 500.0f;
+    MemberFact healer = Mem("Healer", 500.0f);
+    healer.x = 0.0f;                 // at the first point
+    f.members = {tanky, healer};
+    f.maxMemberYd = 500.0f;
+    std::string const order = Tick(r, f);
+    CHECK(r.state == State::Running);
+    CHECK(r.routeReturn.count("Healer") == 0);
+    CHECK(order.rfind("walk", 0) != 0);
+    // The first point out of reach already keeps the route from starting.
+    Run e = Start(&p);
+    e.step = 3;
+    e.waitFor.insert("Healer");
+    healer.x = -400.0f;              // 400 yd from the first point
+    f.members[1] = healer;
+    f.maxMemberYd = 900.0f;
+    (void)Tick(e, f);
+    CHECK(e.state == State::Running);
+    CHECK(e.routeReturn.empty());
+    {
+        // A plan z far from the floor is no reason to skip: the move judge snaps the point to its floor before it reads the
+        // distance, so 100 yd across the floor is inside the walk's reach and the walk goes out.
+        DungeonPlan z;
+        z.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 200), PullStep(200, {11322}) };
+        Run w = Start(&z);
+        w.step = 2;
+        w.waitFor.insert("Healer");
+        Facts g = Party(0);
+        g.reviveRouteReturn = true;
+        g.routeReturnStallMs = 120000;
+        g.moveReachYd = 150.0f;
+        MemberFact wtanky = Mem("Tanky", 0);
+        wtanky.x = 500.0f;
+        MemberFact whealer = Mem("Healer", 500.0f);
+        whealer.x = 0.0f;
+        g.members = {wtanky, whealer};
+        g.maxMemberYd = 500.0f;
+        CHECK(Tick(w, g) == "walk Healer 100.0 0.0 200.0");
+        CHECK(w.routeReturn.count("Healer") == 1);
+    }
+}
+
+// #801: a plan waypoint counts as reached a few yards short of it: the mover's path can end there (the point sits inside a
+// wall or behind a door's navmesh), and the route goes on instead of re-walking the same spot until the stall clock.
+static void TestRouteReturnArrivesNearThePoint()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 40, 0, 0), Step(PlanStepKind::Pull, 60, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(60);
+    f.reviveRouteReturn = true;
+    f.routeReturnStallMs = 30000;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 60.0f;
+    MemberFact healer = Mem("Healer", 160.0f);
+    healer.x = -100.0f;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 160.0f;
+    CHECK(Tick(r, f) == "walk Healer 0.0 0.0 0.0");
+    // Four yards short of the point (its walk's own end): reached, on to the next one.
+    healer.x = -4.0f;
+    f.members[1] = healer;
+    CHECK(Tick(r, f, 1000) == "walk Healer 40.0 0.0 0.0");
+    CHECK(r.state == State::Running);
+    CHECK(r.note.find("on to the point") == std::string::npos);
 }
 
 // A pause drops a member's route walk: its stall clock would otherwise carry into the resume's regroup and pause the
@@ -20339,11 +20576,11 @@ static void TestRouteReturnResumesMidwayBackAfterPause()
         CHECK(Tick(r, f, 1000) == "walk Healer 50.0 0.0 0.0");
 
         // Healer walks midway back: beyond kRouteReturnEntranceYd (40) from step 0, still > kGatherYd (20)
-        // from Tanky, yet < routeReturnFarYd (60) from Tanky.
-        healer.x = 45.0f;
-        healer.yd = 50.0f;
+        // from Tanky, yet < routeReturnFarYd (60) from Tanky, and still 8 yd short of the point (not arrived).
+        healer.x = 42.0f;
+        healer.yd = 53.0f;
         f.members[1] = healer;
-        f.maxMemberYd = 50.0f;
+        f.maxMemberYd = 53.0f;
         CHECK(Tick(r, f, 1000).empty());                 // still walking toward step 1; regroup holds
         CHECK(r.routeReturn.count("Healer") == 1);
 
@@ -20364,7 +20601,7 @@ static void TestRouteReturnResumesMidwayBackAfterPause()
         CHECK(r.routeReturn.empty());
         CHECK(r.note.find("a death loop: Mage died 3 times at this step") == 0);
 
-        // Mage is up with the party; Healer is still midway back at x=45 (50 yd from lead, 45 yd from entrance).
+        // Mage is up with the party; Healer is still midway back at x=42 (53 yd from lead, 42 yd from entrance).
         f.alive = 5;
         f.dead = 0;
         f.deadNames.clear();
@@ -20413,7 +20650,8 @@ static void TestRouteReturnResumesMidwayBackAfterPause()
         CHECK(r.routeReturn.empty());
     }
     {
-        // A walker that stalled midway back (50 yd from lead, >40 yd from entrance) also resumes its route with a fresh clock.
+        // A walker that makes no way to a point midway back passes it; a pause after that keeps its route, and the resume
+        // starts the walk again with a fresh clock.
         Run r = Start(&p);
         r.step = 3;
         r.waitFor.insert("Healer");
@@ -20428,16 +20666,20 @@ static void TestRouteReturnResumesMidwayBackAfterPause()
         f.members = {tanky, healer};
         f.maxMemberYd = 95.0f;
         CHECK(Tick(r, f, 1000) == "walk Healer 50.0 0.0 0.0");
-        healer.x = 45.0f;
-        healer.yd = 50.0f;
+        healer.x = 30.0f;                            // 20 yd short of the point: no progress to it
+        healer.yd = 65.0f;
         f.members[1] = healer;
-        f.maxMemberYd = 50.0f;
-        for (int i = 0; i < 4 && r.state == State::Running; ++i)
-            (void)Tick(r, f, 10000);
-        CHECK(r.state == State::Paused);
-        CHECK(r.note.find("no progress") != std::string::npos);
+        f.maxMemberYd = 65.0f;
+        std::string order;
+        for (int i = 0; i < 4; ++i)
+            order = Tick(r, f, 10000);
+        CHECK(r.state == State::Running);            // no stall pause: the point is passed
+        CHECK(order == "walk Healer 80.0 0.0 0.0");
+        CHECK(Tick(r, f, 1000).empty());
+        Pause(r, "test pause");
+        CHECK(r.routeReturn.empty());
         CHECK(Resume(r));
-        CHECK(Tick(r, f, 10000) == "walk Healer 50.0 0.0 0.0");
+        CHECK(Tick(r, f, 1000) == "walk Healer 50.0 0.0 0.0");   // the route starts again from the nearest point, fresh clock
         CHECK(r.state == State::Running);
         CHECK(r.routeReturn.count("Healer") == 1);
     }
@@ -20463,11 +20705,11 @@ static void TestRouteReturnSurvivesAHoldAfterTheResume()
     f.members = {tanky, healer};
     f.maxMemberYd = 95.0f;
     CHECK(Tick(r, f, 1000) == "walk Healer 50.0 0.0 0.0");
-    // Midway back: beyond the entrance radius (40), nearer than routeReturnFarYd (60) to the lead bot.
-    healer.x = 45.0f;
-    healer.yd = 50.0f;
+    // Midway back: beyond the entrance radius (40), nearer than routeReturnFarYd (60) to the lead bot, 8 yd short of the point.
+    healer.x = 42.0f;
+    healer.yd = 53.0f;
     f.members[1] = healer;
-    f.maxMemberYd = 50.0f;
+    f.maxMemberYd = 53.0f;
     CHECK(Tick(r, f, 1000).empty());
     CHECK(r.routeReturn.count("Healer") == 1);
     PausePlayer(r, "paused by .bot run pause");
@@ -20580,8 +20822,8 @@ static void TestRouteReturnStartsAtTheNearestPoint()
         Run e = Start(&p);
         e.step = 2;
         e.waitFor.insert("Healer");
-        healer.x = -5.0f;                              // 5 yd from the plan's first point: the entrance
-        healer.yd = 105.0f;
+        healer.x = -15.0f;                             // 15 yd from the plan's first point: the entrance
+        healer.yd = 115.0f;
         f.members[1] = healer;
         f.routeReturnFarYd = 500.0f;                   // far distance out of reach: only the entrance can start it
         CHECK(Tick(e, f) == "walk Healer 0.0 0.0 0.0");
@@ -20629,11 +20871,17 @@ static void TestRouteReturnStallIgnoresAPartyFight()
         CHECK(r.state == State::Running);
     }
     CHECK(!sent.empty());
-    // Still no progress once free: the stall pause comes, after its budget.
-    for (int i = 0; i < 15 && r.state == State::Running; ++i)
-        (void)Tick(r, f, 1000);
-    CHECK(r.state == State::Paused);
-    CHECK(r.note.find("no progress") != std::string::npos);
+    // Still no way once free: the point is passed after its budget, and the run stays running.
+    std::string passed;
+    for (int i = 0; i < 15; ++i)
+    {
+        std::string const order = Tick(r, f, 1000);
+        if (order.rfind("walk Healer 10.0", 0) == 0)
+            passed = order;
+        CHECK(r.state == State::Running);
+    }
+    CHECK(passed == "walk Healer 10.0 0.0 0.0");
+    CHECK(r.routeReturn.count("Healer") == 1);
 }
 
 // #784: a route-returning member in a fight the party is not in is no pause: the tank goes at the enemy the member
@@ -24854,11 +25102,16 @@ static void TestGatherWaitsForABotHeldByUnattackable()
         gc.note.find("held in combat") != std::string::npos);
     Facts gh = f;
     MemberFact hunter = Mem("Helmina", 36);
-    hunter.inCombat = true;
+    hunter.inCombat = true; // far, in a fight and not held: waited for, inside the same budget
     gh.members.push_back(hunter);
     Run gp = Start(&plan);
     CombatDropTick(gp, gh, kTickMs);
     GatherCeiling(gp, gh, gorder, "the party did not gather within 30 s");
+    CHECK(gp.state == State::Running && gorder.empty() && gp.note.find("Helmina") != std::string::npos &&
+        gp.note.find("in a fight") != std::string::npos);
+    // Both budgets out: the pause stands.
+    for (int i = 0; i < 12 && gp.state == State::Running; ++i)
+        GatherCeiling(gp, gh, gorder, "the party did not gather within 30 s");
     CHECK(gp.state == State::Paused && gp.note == "the party did not gather within 30 s");
     // Through the regroup: its gather ceiling past, the run does not pause while the held priest's budget lasts.
     Run q = Start(&plan);
@@ -24877,7 +25130,12 @@ static void TestGatherWaitsForABotHeldByUnattackable()
     n.regroupMs = kGatherCapMs + 1000;
     n.straggle["Helmina"].rung = 2; // the straggler ladder walked and summoned her already
     n.straggle["Helmina"].rungMs = kStragglerSettleMs;
-    Tick(n, g);
+    // Her fight still on: the regroup waits inside its own clock (the gather ceiling plus the coming budget),
+    // never restarting it, then pauses.
+    Tick(n, gh);
+    CHECK(n.state == State::Running && n.note.find("in a fight") != std::string::npos);
+    for (std::uint32_t i = 0; i < kGatherComingMaxMs / kTickMs + 4 && n.state == State::Running; ++i)
+        Tick(n, gh);
     CHECK(n.state == State::Paused && n.note.find("regroup: the party did not gather within") != std::string::npos);
 }
 
@@ -30942,7 +31200,7 @@ static void TestStragglerLadderWalksThenSummonsBeforeThePause()
             ladderSummon = i;
     }
     CHECK(walk < orders.size() && ladderSummon < orders.size());
-    CHECK(orders[walk].first == kStragglerWalkMs / kTickMs);
+    CHECK(orders[walk].first == kStragglerWalkMs / kTickMs + 1); // one tick later since #811 (the 90 s gather anchor pause)
     CHECK(orders[ladderSummon].first == orders[walk].first + kStragglerSummonMs / kTickMs);
     CHECK(notes[walk].find("Thunderward walked to the lead by path") != std::string::npos);
     CHECK(notes[ladderSummon].find("Thunderward summoned to the lead") != std::string::npos);
@@ -31327,7 +31585,7 @@ static void TestStragglerLadderKeepsItsRungWhenTheBotCycles()
         // Down the stair until its walk (45 s); from then on, every 20 s at the top for 3 s (in the gather: the
         // walk or the summon brought it; never on a ceiling's tick), then down the stair again on its formation
         // station.
-        bool const in = tick > kStragglerWalkMs / kTickMs && tick % 20 >= 5 && tick % 20 < 8;
+        bool const in = tick > kStragglerWalkMs / kTickMs && tick % 20 >= 8 && tick % 20 < 11; // phase shifted by 3 so the walk (one tick later since #811, tick 46) lands while it is out
         f.members[1] = in ? Mem("Thunderward", 4.0f) : StairBot(tick);
         f.maxMemberYd = in ? 25.0f : f.members[1].yd;
         std::string const got = Tick(r, f);
@@ -35790,12 +36048,14 @@ static void TestRunawaySummonCapAndStepReset()
         Tick(r, f);
     }
     CHECK(r.runawaySummons == 1);
+    r.summonWalks.clear(); // the summon walk budget (#811) has run out: the bot is out again and due another summon
     for (int i = 0; i < 30; ++i)
     {
         WalkOn(f);
         Tick(r, f);
     }
     CHECK(r.runawaySummons == 2);
+    r.summonWalks.clear(); // ... and again: the step's cap, not a walk in progress, is what holds the third
     for (int i = 0; i < 30; ++i)
     {
         WalkOn(f);
@@ -40210,6 +40470,689 @@ static void TestBossUnattackableNoteAndPause()
     for (int i = 0; i < 20 && s.state == State::Running; ++i)
         Tick(s, h);
     CHECK(s.state == State::Running && s.note.find("cannot be attacked") == std::string::npos);
+// A member in r.routeReturn (or qualifying for one) keeps RouteReturnTick as its single movement owner;
+// no summon-turned-walk path overrides it, even on ticks between RouteReturnTick's 10 s resends.
+// Conversely, RouteReturnTick does not hijack a member already walking under an active summon path.
+static void TestRouteReturnOwnerNeverSummonedByRegroupOrStragglerPaths()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80),
+        PullStep(100, {1})};
+    {
+        Run r = Start(&plan, 3);
+        r.waitFor.insert("Healer");
+        Facts f = Party(80);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 60.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 80.0f;
+        MemberFact healer = Mem("Healer", 80.0f);
+        healer.x = 0.0f; // at entrance, >= routeReturnFarYd
+        f.members = {tank, healer};
+        f.maxMemberYd = 80.0f;
+        std::string order;
+        // Direct calls before RouteReturnTick runs: every summon path skips a qualifying member.
+        CHECK(!SummonRevived(r, f, order) && order.empty());
+        CHECK(!SummonStraggler(r, f, order) && order.empty());
+        r.regroup = true;
+        r.regroupMs = kStuckSummonMs + kTickMs;
+        r.still["Healer"] = {0.0f, 0.0f, 0.0f, kStuckSummonMs + kTickMs};
+        CHECK(!SummonStuckInRegroup(r, f, order) && order.empty());
+        r.straggle["Healer"] = {kStragglerWalkMs, 0, 0};
+        CHECK(!StragglerLadderTick(r, f, order) && order.empty());
+        r.regroup = false;
+        // Tick 1 starts routeReturn (advances past step 0 where she stands, walks to step 1 at 40);
+        // ticks 2..9 have RouteReturnTick return false between 10 s resends: no summon or follow-walk may fire.
+        CHECK(Tick(r, f) == "walk Healer 40.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Healer") == 1);
+        healer.x = 15.0f;
+        healer.yd = 65.0f;
+        f.members[1] = healer;
+        f.maxMemberYd = 65.0f;
+        for (int i = 0; i < 8; ++i)
+        {
+            std::string const o = Tick(r, f);
+            CHECK(o.compare(0, 7, "summon ") != 0);
+            CHECK(r.routeReturn.count("Healer") == 1);
+        }
+        // Outside regroup (e.g. runaway/wedged/summonDue/held/strand): all skip Healer while in routeReturn.
+        r.regroup = false;
+        r.summonDue = "Healer";
+        f.raid.on = true;
+        r.runawayMs["Healer"] = kRunawayMs;
+        CHECK(!RunawaySummon(r, f, kTickMs, order) && order.empty());
+        healer.dz = -12.0f;
+        f.members[1] = healer;
+        CHECK(!WedgedSummon(r, f, kTickMs, order) && order.empty());
+        r.hold = {"Healer"};
+        CHECK(!SummonHeldToLead(r, f, order) && order.empty());
+        r.hold.clear();
+        r.phase = Phase::Begin;
+        r.eventOn = true; // InEvent keeps WaitForFallen from preempting before summonDue runs
+        std::string const after = Tick(r, f);
+        CHECK(after != "summon Healer");
+        CHECK(r.summonDue.empty());
+    }
+    // Reverse direction: a bot revived 45 yd away (< 60 yd, > 40 yd from entrance) gets SummonRevived; if it
+    // drifts >= 60 yd, RouteReturnTick must not hijack it while r.reviveSummons owns it.
+    {
+        DungeonPlan p2;
+        p2.steps = {Step(PlanStepKind::Move, -50), Step(PlanStepKind::Move, 20), PullStep(100, {1})};
+        Run r2 = Start(&p2, 2);
+        BeginRegroup(r2);
+        r2.waitFor.insert("Healer");
+        Facts f = Party(80);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 60.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 80.0f;
+        MemberFact healer = Mem("Healer", 45.0f);
+        healer.x = 35.0f; // > 40 yd past the entrance at -50, and < 60 yd routeReturnFarYd
+        f.members = {tank, healer};
+        f.maxMemberYd = 45.0f;
+        CHECK(Tick(r2, f) == "summon Healer");
+        CHECK(r2.reviveSummons.count("Healer") == 1 && r2.routeReturn.empty());
+        healer.x = 15.0f;
+        healer.yd = 65.0f; // >= routeReturnFarYd while reviveSummons is active
+        f.members[1] = healer;
+        f.maxMemberYd = 65.0f;
+        std::string const next = Tick(r2, f);
+        CHECK(next.compare(0, 5, "walk ") != 0 && r2.routeReturn.empty() && r2.reviveSummons.count("Healer") == 1);
+    }
+}
+
+// Every converted summon-to-walk path gets the walking-time budget (distance / 7 yd/s + margin) and the
+// "keeps coming" clock reset instead of timing out on teleport arrival times.
+static void TestSummonWalkBudgetsAndKeepsComing()
+{
+    // 1. heldSummons (SummonHeldToLead): 120 yd -> budget ~27.1 s (does not expire at 15 s), resets when coming.
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 200), PullStep(220, {1})};
+        Run r = Start(&plan, 2);
+        BeginRegroup(r);
+        r.hold = {"Fyran"};
+        Facts f = Party(200);
+        f.members = {Mem("Tanky", 0), Mem("Fyran", 120)};
+        f.maxMemberYd = 120;
+        std::string order;
+        CHECK(SummonHeldToLead(r, f, order) && order == "summon Fyran");
+        std::uint64_t const sentAt = r.heldSummons["Fyran"].ms;
+        std::uint32_t const budgetMs = SummonWalkBudgetMs(120.0f, static_cast<std::uint32_t>(kHeldSummonExpiryMs));
+        CHECK(budgetMs > kHeldSummonExpiryMs);
+        r.runMs = sentAt + kHeldSummonExpiryMs + kTickMs; // past old 15 s teleport clock: still pending
+        order.clear();
+        CHECK(!SummonHeldToLead(r, f, order) && r.heldSummons["Fyran"].pending && r.heldSummons["Fyran"].refusals == 0);
+        // Past budget with progress (120 -> 70): keeps coming, resets clock with 0 refusals.
+        f.members[1] = Mem("Fyran", 70);
+        f.maxMemberYd = 70;
+        r.runMs = sentAt + budgetMs + kTickMs;
+        order.clear();
+        CHECK(!SummonHeldToLead(r, f, order) && order.empty());
+        CHECK(r.heldSummons["Fyran"].pending && r.heldSummons["Fyran"].refusals == 0);
+        CHECK(r.heldSummons["Fyran"].startYd == 70.0f);
+    }
+    // 2. strandSummoned (StrandedTeleportTick): 100 yd -> budget ~24.3 s (does not retry at 10 s), resets when coming.
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 100), PullStep(120, {1})};
+        Run r = Start(&plan, 2);
+        r.strandSummon = true;
+        r.strandIdx = 1;
+        Facts f = Party(100);
+        f.members = {Mem("Tanky", 0), Mem("Yssia", 100)};
+        std::string order;
+        CHECK(StrandedTeleportTick(r, f, kTickMs, order) && order == "summon Yssia");
+        std::uint32_t const budgetMs = SummonWalkBudgetMs(100.0f, kReviveSummonWaitMs);
+        CHECK(budgetMs > kReviveSummonWaitMs);
+        for (std::uint32_t ms = kTickMs; ms < kReviveSummonWaitMs + kTickMs; ms += kTickMs)
+        {
+            order.clear();
+            CHECK(StrandedTeleportTick(r, f, kTickMs, order) && order.empty());
+        }
+        CHECK(r.strandSummonTries["Yssia"] == 1); // no premature retry at 10 s
+        f.members[1] = Mem("Yssia", 50);
+        for (std::uint32_t ms = r.strandSummoned["Yssia"]; ms < budgetMs; ms += kTickMs)
+        {
+            order.clear();
+            CHECK(StrandedTeleportTick(r, f, kTickMs, order) && order.empty());
+        }
+        CHECK(r.strandSummonTries["Yssia"] == 1 && r.strandSummoned.count("Yssia") == 1 &&
+            r.strandSummonYd["Yssia"] == 50.0f);
+    }
+    // 3. summonDue / summonWait: 70 yd -> budget 20 s (does not give up at 6 s), resets while coming.
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::MoveDirect, 5)};
+        Run r = Start(&plan);
+        r.summonDue = "Jinkla";
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Jinkla", 70)};
+        f.maxMemberYd = 70;
+        CHECK(Tick(r, f) == "summon Jinkla");
+        std::uint32_t const budgetMs = SummonWalkBudgetMs(70.0f, kSummonWaitMs);
+        CHECK(budgetMs > kSummonWaitMs);
+        for (std::uint32_t ms = 0; ms < kSummonWaitMs + 2 * kTickMs; ms += kTickMs)
+            CHECK(Tick(r, f).empty() && r.summonWait == "Jinkla");
+        f.members[1] = Mem("Jinkla", 35);
+        f.maxMemberYd = 35;
+        for (std::uint32_t ms = r.summonWaitMs; ms < budgetMs; ms += kTickMs)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.summonWait == "Jinkla" && r.summonWaitStartYd == 35.0f); // kept coming -> reset
+    }
+    // 4. SummonStraggler + GatherCeiling: 200 yd straggler gets walking budget (~38.6 s > 30 s gather cap) + reset.
+    {
+        DungeonPlan plan;
+        plan.steps = {PullStep(100, {1})};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Slowpoke", 200)};
+        f.maxMemberYd = 200;
+        f.units = {Unit(7, 1, 50)};
+        CHECK(Tick(r, f) == "move 0.0 0.0 0.0");
+        std::string order;
+        for (std::uint32_t i = 0; i <= kGatherCapMs / kTickMs + 2 && order.empty(); ++i)
+            order = Tick(r, f);
+        CHECK(order == "summon Slowpoke" && r.summonWalks.count("Slowpoke") == 1);
+        // Walks 200 -> 140 over the next 30 s gather cap (still > 20 yd, within 38.6 s budget / keeps coming): no pause.
+        for (std::uint32_t i = 0; i < kGatherCapMs / kTickMs + 2; ++i)
+        {
+            float const yd = 200.0f - 2.0f * static_cast<float>(i);
+            f.members[1] = Mem("Slowpoke", yd);
+            f.maxMemberYd = yd;
+            CHECK(Tick(r, f).empty());
+            CHECK(r.state == State::Running);
+        }
+        // Arrives within kGatherYd: pull goes out.
+        f.members[1] = Mem("Slowpoke", 10);
+        f.maxMemberYd = 10;
+        CHECK(Tick(r, f) == "pullback 7");
+    }
+    // 5. SummonStuckInRegroup: 140 yd stuck bot gets summon, then keeps coming past regroupGatherCapMs without pausing.
+    {
+        DungeonPlan plan;
+        plan.steps = {PullStep(100, {1})};
+        Run r = Start(&plan);
+        BeginRegroup(r);
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Stoutster", 140)};
+        f.maxMemberYd = 140;
+        CHECK(Tick(r, f) == "move 0.0 0.0 0.0");
+        std::string order;
+        for (std::uint32_t i = 0; i < 20 && order.empty(); ++i)
+            order = Tick(r, f);
+        CHECK(order == "summon Stoutster" && r.summonWalks.count("Stoutster") == 1);
+        // Past regroupGatherCapMs while steadily walking in: waited for, no pause.
+        for (std::uint32_t i = 0; i < (r.regroupGatherCapMs / kTickMs) + 5; ++i)
+        {
+            float const yd = std::max(25.0f, 140.0f - 2.0f * static_cast<float>(i));
+            f.members[1] = Mem("Stoutster", yd);
+            f.maxMemberYd = yd;
+            (void)Tick(r, f);
+            CHECK(r.state == State::Running);
+        }
+    }
+}
+
+// A summon walk refused beyond AiPlayerbot.ReactDistance falls back to the run's existing cleared route
+// walk when the member lies behind the lead bot on the route; a held member ahead of the entrance stays held.
+static void TestSummonTooFarFallsBackToRouteWalk()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 60), Step(PlanStepKind::Move, 120),
+        Step(PlanStepKind::Move, 180), PullStep(200, {1})};
+    {
+        Run r = Start(&plan, 4);
+        Facts f = Party(180);
+        f.reviveRouteReturn = true;
+        f.seen = true;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 180.0f;
+        MemberFact strag = Mem("Strag", 180.0f);
+        strag.x = 0.0f;
+        f.members = {tank, strag};
+        f.maxMemberYd = 180.0f;
+        f.units = {Unit(7, 1, 200)};
+        r.phase = Phase::Gather;
+        r.phaseMs = kGatherCapMs;
+        r.memberYd["Strag"] = 180.0f;
+        std::string const summon = Tick(r, f);
+        CHECK(summon == "summon Strag");
+        OrderRefused(r, summon,
+            "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.");
+        CHECK(r.summonRouteDue.count("Strag") == 1);
+        // Next tick starts RouteReturnTick along cleared points (60 -> 120 -> 180), each within ReactDistance.
+        CHECK(Tick(r, f) == "walk Strag 60.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").fromSummon);
+        strag.x = 60.0f;
+        strag.yd = 120.0f;
+        f.members[1] = strag;
+        CHECK(Tick(r, f) == "walk Strag 120.0 0.0 0.0");
+        strag.x = 180.0f;
+        strag.yd = 0.0f;
+        f.members[1] = strag;
+        f.maxMemberYd = 0.0f;
+        CHECK(Tick(r, f) == "pullback 7");
+        CHECK(r.routeReturn.empty());
+    }
+    // Held bot ahead of the lead bot at the entrance: forward route walk cannot bring it back, so it stays held.
+    {
+        Run r = Start(&plan, 4);
+        BeginRegroup(r);
+        r.walkBackDue = true;
+        r.hold = {"Fyran"};
+        Facts f = Party(0);
+        f.reviveRouteReturn = true;
+        MemberFact fyran = Mem("Fyran", 180.0f);
+        fyran.x = 180.0f;
+        f.members = {Mem("Tanky", 0), fyran};
+        f.maxMemberYd = 180.0f;
+        CHECK(Tick(r, f) == "summon Fyran");
+        OrderRefused(r, "summon Fyran",
+            "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.");
+        CHECK(r.summonRouteDue.count("Fyran") == 1);
+        CHECK(Tick(r, f).compare(0, 5, "walk ") != 0);
+        CHECK(r.routeReturn.empty() && r.hold.size() == 1);
+    }
+}
+
+// With both reviveRouteReturn and teleportReturnYd enabled, FarReturnTick never queues or issues a
+// teleport fetch for a member already walking the cleared route back, including between waypoint resends.
+static void TestRouteReturnOwnerNeverFetchedByFarReturn()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80),
+        Step(PlanStepKind::Move, 180), PullStep(200, {1})};
+    Run r = Start(&plan, 4);
+    r.waitFor.insert("Healer");
+    Facts f = Party(180);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    f.teleportReturnYd = 100.0f;
+    MemberFact tank = Mem("Tanky", 0);
+    tank.x = 180.0f;
+    MemberFact healer = Mem("Healer", 180.0f);
+    healer.x = 0.0f;
+    f.members = {tank, healer};
+    f.maxMemberYd = 180.0f;
+    CHECK(Tick(r, f) == "walk Healer 40.0 0.0 0.0");
+    CHECK(r.routeReturn.count("Healer") == 1 && r.fetch.empty());
+    healer.x = 15.0f;
+    healer.yd = 165.0f;
+    healer.summonCancels = 1;
+    f.members[1] = healer;
+    f.maxMemberYd = 165.0f;
+    for (int i = 0; i < 6; ++i)
+    {
+        std::string const o = Tick(r, f);
+        CHECK(o.compare(0, 6, "fetch ") != 0);
+        CHECK(r.fetch.empty() && r.routeReturn.count("Healer") == 1);
+    }
+}
+
+// A stranded summon refused too-far (beyond AiPlayerBot.ReactDistance) is not sent again and again (#811): it queues the
+// cleared-route fallback (Run::summonRouteDue) once; when no route walk ever takes the bot, StrandedTeleportTick still
+// reaches its bounded pause after kStrandSummonWaitMs.
+static void TestStrandedSummonRefusalsStopAtRetryLimitAndPause()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 180), PullStep(200, {1})};
+    Run r = Start(&plan, 2);
+    r.strandSummon = true;
+    r.strandIdx = 0;
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    MemberFact yssia = Mem("Yssia", 180.0f);
+    yssia.x = 180.0f; // ahead of the lead bot at entrance: no backward route-return fallback
+    f.members = {Mem("Tanky", 0), yssia};
+    f.maxMemberYd = 180.0f;
+    std::uint32_t summons = 0;
+    for (int i = 0; i < 6; ++i)
+    {
+        std::string o;
+        StrandedTeleportTick(r, f, kTickMs, o);
+        if (o == "summon Yssia")
+        {
+            ++summons;
+            OrderRefused(r, o,
+                "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.");
+        }
+    }
+    CHECK(summons == 1 && r.strandSummonTries["Yssia"] == 1); // one summon, then the route fallback instead of a retry
+    CHECK(r.summonRouteDue.count("Yssia") == 1);
+    while (r.state == State::Running && r.strandSummonMs < kStrandSummonWaitMs + kTickMs)
+    {
+        std::string o;
+        StrandedTeleportTick(r, f, kTickMs, o);
+        CHECK(o.empty());
+    }
+    CHECK(r.state == State::Paused);
+}
+
+// Stacked #810 + #811: the arrival radius follows the route's kind. A dead bot walking back (waitFor) has reached a
+// plan waypoint within kRouteReturnArriveYd (6: a waypoint is a direction marker) and goes on; a summoned bot's fallback
+// walk (fromSummon) goes in to the exact kArriveYd (3), so the same 5 yd short of the point is still a walk to it.
+static void TestRouteReturnArrivalRadiusFollowsTheRouteKind()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 220),
+        Step(PlanStepKind::Move, 270), PullStep(290, {1})};
+    auto setup = [&](Run& r, Facts& f, bool summoned)
+    {
+        f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact m = Mem("Walker", 120.0f);
+        m.x = 215.0f; // 5 yd short of the point at 220
+        f.members = {tank, m};
+        f.maxMemberYd = 120.0f;
+        if (summoned)
+            r.summonRouteDue.insert("Walker");
+        else
+            r.waitFor.insert("Walker");
+    };
+    {
+        Run r = Start(&plan, 4);
+        Facts f;
+        setup(r, f, false);
+        std::string const w = Tick(r, f);
+        CHECK(w == "walk Walker 270.0 0.0 0.0"); // 5 yd is arrived at 220: on to the point at 270
+        CHECK(r.routeReturn.count("Walker") == 1 && !r.routeReturn.at("Walker").fromSummon);
+    }
+    {
+        Run r = Start(&plan, 4);
+        Facts f;
+        setup(r, f, true);
+        std::string const w = Tick(r, f);
+        CHECK(w == "walk Walker 220.0 0.0 0.0"); // not arrived at the exact radius: still walks to 220
+        CHECK(r.routeReturn.count("Walker") == 1 && r.routeReturn.at("Walker").fromSummon);
+    }
+}
+
+// A route-return waypoint refused beyond AiPlayerbot.ReactDistance pauses without erasing the
+// route before Pause records it for resume (for both waitFor and fromSummon routes).
+static void TestRouteReturnTooFarRefusalPreservesRouteForResume()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 220),
+        Step(PlanStepKind::Move, 270), PullStep(290, {1})};
+    // 1. Revived waitFor member: resume restores its cleared-route walk midway back (< routeReturnFarYd).
+    {
+        Run r = Start(&plan, 4);
+        r.waitFor.insert("Healer");
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact healer = Mem("Healer", 220.0f);
+        healer.x = 50.0f;
+        f.members = {tank, healer};
+        f.maxMemberYd = 220.0f;
+        std::string const w = Tick(r, f);
+        CHECK(w == "walk Healer 220.0 0.0 0.0");
+        OrderRefused(r, w,
+            "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.");
+        CHECK(r.state == State::Paused);
+        CHECK(r.routeReturnResume.count("Healer") == 1);
+        healer.x = 205.0f; // more than kRouteReturnArriveYd (6) short of the point at 220, or the walk counts as arrived
+        healer.yd = 65.0f; // < routeReturnFarYd and > kRouteReturnEntranceYd from entrance
+        f.members[1] = healer;
+        f.maxMemberYd = 65.0f;
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "walk Healer 220.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Healer") == 1);
+    }
+    // 2. Summon-origin fallback route (not in waitFor): resume restores fromSummon walk when still behind lead.
+    {
+        Run r = Start(&plan, 4);
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact strag = Mem("Strag", 220.0f);
+        strag.x = 50.0f;
+        f.members = {tank, strag};
+        f.maxMemberYd = 220.0f;
+        r.summonRouteDue.insert("Strag");
+        std::string const w = Tick(r, f);
+        CHECK(w == "walk Strag 220.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").fromSummon);
+        OrderRefused(r, w,
+            "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.");
+        CHECK(r.state == State::Paused);
+        CHECK(r.routeReturnResumeFromSummon.count("Strag") == 1);
+        strag.x = 215.0f;
+        strag.yd = 55.0f;
+        f.members[1] = strag;
+        f.maxMemberYd = 65.0f;
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "walk Strag 220.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").fromSummon);
+    }
+    // 3. Summon-origin fallback paused midway through its final leg (nearest to lead's waypoint, still > kGatherYd):
+    // resume keeps the saved cursor and finishes walking to the lead's waypoint.
+    {
+        DungeonPlan finalLegPlan;
+        finalLegPlan.steps = {
+            Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 170), Step(PlanStepKind::Move, 270),
+            PullStep(290, {1})};
+        Run r = Start(&finalLegPlan, 3);
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact strag = Mem("Strag", 100.0f);
+        strag.x = 170.0f;
+        f.members = {tank, strag};
+        f.maxMemberYd = 100.0f;
+        r.summonRouteDue.insert("Strag");
+        CHECK(Tick(r, f) == "walk Strag 270.0 0.0 0.0");
+        strag.x = 235.0f;
+        strag.yd = 35.0f; // nearest to lead's 270 waypoint, > kGatherYd
+        f.members[1] = strag;
+        f.maxMemberYd = 35.0f;
+        PausePlayer(r, "paused midway on final leg");
+        CHECK(r.routeReturnResumeFromSummon.count("Strag") == 1);
+        CHECK(r.routeReturnResumeFromSummon.at("Strag").idx == 2);
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "walk Strag 270.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").fromSummon);
+    }
+    // 4. Folded cleared route: a cleared waypoint beyond the lead's waypoint lies physically closer to
+    // the returning bot on its final leg; neither Resume nor active ticks drop the final-leg walk early.
+    {
+        DungeonPlan foldedPlan;
+        foldedPlan.steps = {
+            Step(PlanStepKind::Move, 0, 0, 0),
+            Step(PlanStepKind::Move, 170, 0, 0),
+            Step(PlanStepKind::Move, 270, 0, 0),
+            Step(PlanStepKind::Move, 236, 0, 0), // folded back beyond the lead (lead at step 2 / x=270)
+            PullStep(220, {1})};
+        Run r = Start(&foldedPlan, 4);
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact strag = Mem("Strag", 100.0f);
+        strag.x = 170.0f;
+        f.members = {tank, strag};
+        f.maxMemberYd = 100.0f;
+        r.summonRouteDue.insert("Strag");
+        CHECK(Tick(r, f) == "walk Strag 270.0 0.0 0.0");
+        strag.x = 235.0f;
+        strag.yd = 35.0f; // 1 yd from folded step 3 (236) and 35 yd from lead's step 2 (270)
+        f.members[1] = strag;
+        f.maxMemberYd = 35.0f;
+        PausePlayer(r, "paused midway on folded final leg");
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "walk Strag 270.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").fromSummon);
+        for (int i = 0; i < 4; ++i)
+        {
+            std::string const o = Tick(r, f);
+            CHECK(o.compare(0, 7, "summon ") != 0);
+            CHECK(r.routeReturn.count("Strag") == 1);
+        }
+    }
+    // 5. Folded corner inside the lead bound plus a small lead displacement near an earlier waypoint:
+    // Resume keeps the saved corner waypoint, and active ticks keep the stored stopIdx until arrival.
+    {
+        DungeonPlan cornerPlan;
+        cornerPlan.steps = {
+            Step(PlanStepKind::Move, 0, 0, 0),
+            Step(PlanStepKind::Move, 100, 0, 0),
+            Step(PlanStepKind::Move, 200, 0, 0), // corner inside stopIdx
+            Step(PlanStepKind::Move, 104, 0, 0), // folds back near step 1
+            Step(PlanStepKind::Move, 270, 0, 0), // lead waypoint (stopIdx = 4)
+            PullStep(290, {1})};
+        Run r = Start(&cornerPlan, 5);
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact strag = Mem("Strag", 170.0f);
+        strag.x = 100.0f;
+        f.members = {tank, strag};
+        f.maxMemberYd = 170.0f;
+        r.summonRouteDue.insert("Strag");
+        CHECK(Tick(r, f) == "walk Strag 200.0 0.0 0.0"); // advances past 100 -> walks corner idx 2 (200)
+        strag.x = 103.0f; // 1 yd from folded step 3 (104), heading to corner idx 2 (200)
+        strag.yd = 167.0f;
+        f.members[1] = strag;
+        PausePlayer(r, "paused before corner on folded route");
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "walk Strag 200.0 0.0 0.0");
+        // Now on final leg (idx 4, 270) at x=210 while lead jitters slightly closer to step 2 (200) than 270:
+        // stored stopIdx=4 keeps ownership until Strag arrives within gather range.
+        r.routeReturn["Strag"].idx = 4;
+        strag.x = 210.0f;
+        f.leadX = 234.0f;
+        strag.yd = 24.0f;
+        tank.x = 234.0f;
+        f.members = {tank, strag};
+        f.maxMemberYd = 24.0f;
+        for (int i = 0; i < 4; ++i)
+        {
+            std::string const o = Tick(r, f);
+            CHECK(o.compare(0, 7, "summon ") != 0);
+            CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").idx == 4);
+        }
+    }
+    // 6. Bot still in waitFor on a saved summon-origin return beyond routeReturnFarYd restores its saved
+    // idx/stopIdx on Resume instead of letting the waitFor loop overwrite it with a standard return.
+    {
+        DungeonPlan cornerPlan;
+        cornerPlan.steps = {
+            Step(PlanStepKind::Move, 0, 0, 0),
+            Step(PlanStepKind::Move, 100, 0, 0),
+            Step(PlanStepKind::Move, 200, 0, 0),
+            Step(PlanStepKind::Move, 104, 0, 0),
+            Step(PlanStepKind::Move, 270, 0, 0),
+            PullStep(290, {1})};
+        Run r = Start(&cornerPlan, 5);
+        r.waitFor.insert("Strag");
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact strag = Mem("Strag", 167.0f);
+        strag.x = 103.0f; // > routeReturnFarYd and closer to folded step 3 (104) than corner step 2 (200)
+        f.members = {tank, strag};
+        f.maxMemberYd = 167.0f;
+        r.routeReturn["Strag"] = {2, static_cast<std::uint32_t>(r.runMs), 0, 97.0f, true, 4};
+        PausePlayer(r, "paused with waitFor still active");
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "walk Strag 200.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").fromSummon);
+        CHECK(r.routeReturn.at("Strag").idx == 2 && r.routeReturn.at("Strag").stopIdx == 4);
+    }
+    // 7. Folded corridor coming within gather range (<= kGatherYd) of the lead across a wall before reaching
+    // stopIdx: both active ticks and Resume keep summon-origin route ownership until the corner is cleared.
+    {
+        DungeonPlan wallFoldPlan;
+        wallFoldPlan.steps = {
+            Step(PlanStepKind::Move, 0, 0, 0),
+            Step(PlanStepKind::Move, 260, 0, 0), // 10 yd across a wall from lead at x=270
+            Step(PlanStepKind::Move, 200, 0, 0), // required corridor corner
+            Step(PlanStepKind::Move, 270, 0, 0), // stopIdx = 3
+            PullStep(290, {1})};
+        Run r = Start(&wallFoldPlan, 4);
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact strag = Mem("Strag", 15.0f);
+        strag.x = 255.0f; // within kGatherYd (20 yd) of lead at 270, before corner step 2 (200)
+        f.members = {tank, strag};
+        f.maxMemberYd = 15.0f;
+        r.routeReturn["Strag"] = {1, static_cast<std::uint32_t>(r.runMs), 0, 5.0f, true, 3};
+        CHECK(Tick(r, f) == "walk Strag 260.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").idx == 1);
+        PausePlayer(r, "paused while within gather distance across wall");
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "walk Strag 260.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").idx == 1);
+    }
+    // 8. Penultimate waypoint within gather distance across a wall: reaching penultimate advances cursor to
+    // stopIdx without completing early; final walk goes out on both active ticks and Resume until arrival.
+    {
+        DungeonPlan wallFoldPlan;
+        wallFoldPlan.steps = {
+            Step(PlanStepKind::Move, 0, 0, 0),
+            Step(PlanStepKind::Move, 260, 0, 0), // 10 yd across a wall from lead at x=270
+            Step(PlanStepKind::Move, 270, 0, 0), // stopIdx = 2
+            PullStep(290, {1})};
+        Run r = Start(&wallFoldPlan, 3);
+        Facts f = Party(270);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 100.0f;
+        f.units = {Unit(7, 1, 290)};
+        MemberFact tank = Mem("Tanky", 0);
+        tank.x = 270.0f;
+        MemberFact strag = Mem("Strag", 10.0f);
+        strag.x = 260.0f; // at penultimate step 1 (260), <= kGatherYd (20 yd) from lead at 270
+        f.members = {tank, strag};
+        f.maxMemberYd = 10.0f;
+        r.routeReturn["Strag"] = {1, static_cast<std::uint32_t>(r.runMs), 0, 0.0f, true, 2};
+        CHECK(Tick(r, f) == "walk Strag 270.0 0.0 0.0");
+        CHECK(r.routeReturn.count("Strag") == 1 && r.routeReturn.at("Strag").idx == 2);
+        // Between waypoint resends while Strag is still within gather distance across the wall,
+        // the pull gate must not start pulling before Strag reaches stopPt.
+        for (int i = 0; i < 3; ++i)
+        {
+            std::string const o = Tick(r, f);
+            CHECK(o.compare(0, 4, "pull") != 0);
+            CHECK(r.routeReturn.count("Strag") == 1);
+        }
+        // Once Strag actually reaches stopPt (270.0), route ownership releases and the pull fires.
+        strag.x = 270.0f;
+        strag.yd = 0.0f;
+        f.members[1] = strag;
+        f.maxMemberYd = 0.0f;
+        CHECK(Tick(r, f) == "pullback 7");
+        CHECK(r.routeReturn.empty());
+
+        // Same across Pause/Resume while cursor already advanced to stopIdx (270.0) across the wall.
+        Run r2 = Start(&wallFoldPlan, 3);
+        strag.x = 260.0f;
+        strag.yd = 10.0f;
+        f.members[1] = strag;
+        f.maxMemberYd = 10.0f;
+        r2.routeReturn["Strag"] = {2, static_cast<std::uint32_t>(r2.runMs), 0, 10.0f, true, 2};
+        PausePlayer(r2, "paused with cursor on stopIdx across wall");
+        CHECK(Resume(r2));
+        CHECK(Tick(r2, f) == "walk Strag 270.0 0.0 0.0");
+        CHECK(r2.routeReturn.count("Strag") == 1 && r2.routeReturn.at("Strag").idx == 2);
+    }
 }
 
 int main()
@@ -40538,13 +41481,14 @@ int main()
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();
-    TestStuckBotInCombatIsNotSummoned();
-    TestStuckBotWithAttackersIsNotSummoned();
+    TestStuckBotInCombatIsWaitedFor();
+    TestStuckBotWithAttackersIsWaitedFor();
+    TestGatheredPartyDoesNotPauseOverTheAnchor();
     TestMovingBotThatDoesNotGainIsSummoned();
     TestComingStragglerIsWaitedFor();
     TestComingStragglerIsWaitedForAtDirectGathers();
     TestComingStragglerIsSummonedAfterTheComingLimit();
-    TestStillBotInAFightIsNotWaitedFor();
+    TestStillBotInAFightIsWaitedFor();
     TestFarBusyBotIsNeverSummonedAtTheCeiling();
     TestRegroupSummonsAStuckFarBotEarly();
     TestStuckSummonCountsFromTheGather();
@@ -40728,7 +41672,9 @@ int main()
     TestNoReviveSummonInCombat();
     TestOneReviveSummonPerRevive();
     TestFailedReviveSummonWalks();
+    TestReviveSummonWalkThatKeepsComing();
     TestRegroupGatherCapScales();
+    TestMixedCombatRegroupIsBounded();
     TestAggroEstimateOffChangesNothing();
     TestAggroEstimateHoldsOnceForARest();
     TestJoinerRestsAreBudgetedAndNotIdleTime();
@@ -40918,7 +41864,9 @@ int main()
     TestPullHoldsHealerInPlace();
     TestPullHoldReleasesOutOfReach();
     TestRevivedMemberWalksTheRoute();
-    TestRouteReturnStallPauses();
+    TestRouteReturnStallPassesThePoints();
+    TestRouteReturnPassesPointsBeyondTheWalkReach();
+    TestRouteReturnArrivesNearThePoint();
     TestRouteReturnClockDoesNotSurviveAPause();
     TestRouteReturnResumesMidwayBackAfterPause();
     TestRouteReturnSurvivesAHoldAfterTheResume();
@@ -41310,6 +42258,13 @@ int main()
     TestInPlaceResumeSpendsThePauseRecovery();
     TestPartialPathReplaysTheAssumedCrossedHole();
     TestBossUnattackableNoteAndPause();
+    TestRouteReturnOwnerNeverSummonedByRegroupOrStragglerPaths();
+    TestRouteReturnOwnerNeverFetchedByFarReturn();
+    TestStrandedSummonRefusalsStopAtRetryLimitAndPause();
+    TestRouteReturnTooFarRefusalPreservesRouteForResume();
+    TestRouteReturnArrivalRadiusFollowsTheRouteKind();
+    TestSummonWalkBudgetsAndKeepsComing();
+    TestSummonTooFarFallsBackToRouteWalk();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }

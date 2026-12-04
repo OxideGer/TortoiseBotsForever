@@ -79,6 +79,7 @@ struct Config
     bool reviveRouteReturn = true;
     std::uint32_t routeReturnStallSec = 30;
     float routeReturnFarYd = 60.0f;
+    float moveReachYd = 150.0f;             // AiPlayerbot.ReactDistance: one `walk`'s own far limit
     std::uint32_t routeReturnFightCeilingSec = 120;
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
@@ -125,6 +126,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.reviveRouteReturn = c.reviveRouteReturn;
     f.routeReturnStallMs = c.routeReturnStallSec * 1000u;
     f.routeReturnFarYd = c.routeReturnFarYd;
+    f.moveReachYd = c.moveReachYd;
     f.routeReturnFightCeilingMs = c.routeReturnFightCeilingSec * 1000u;
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
