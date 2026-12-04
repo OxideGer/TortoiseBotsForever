@@ -144,7 +144,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `use_item` | Entry, item, param | Uses the item from the bags and the made item must appear, `param` is a second item in the same bags. |
 | `use_on` | Object, near point (required), item | The carrier's item is used ON the object. |
 | `wait_object` | Entry, near point, state, timeout | Waits until the object reads the wanted state, with flag 256 counting gone as done. |
-| `wait_clear` | Point, radius, timeout | Waits until no living hostile stands in the radius, and past the timeout bystanders on another floor finish it with a note. |
+| `wait_clear` | Point, radius, timeout | Waits until no living hostile stands in the radius. Past the timeout the remaining hostiles finish it with a note when none of them fights the party (a bystander on any floor, a patrol that walked in); a hostile that targets the party still pauses the step. |
 | `rest` | None | Rests even when nobody is low. |
 | `ritual` | Entry, near point, bot count | Several bots use the object together, and its answer starts the event or pauses. |
 | `hold` | Spot, radius, units, done condition, timeout | Stands on the spot and fights what comes until the done condition reads true (see Events). |
@@ -275,7 +275,7 @@ Once a second the run reads the party and the current step's surroundings and an
 | `loot` | Counts the step done when any party bot already carries the item, else sends the loot order and pauses when the item is still missing after; a loot-rule refusal pauses. The free-for-all detour (`DungeonRunLootFfa`) is **Not on ForeverCore yet**: a run starts and goes on only on group loot or need-before-greed. |
 | `open` | Ends at once when its object is a door that already reads open; else pauses when the carrier lacks the key item, or sends the open order and waits for its task. |
 | `gossip` | Ends at once when its `door` already reads open; a gone or dead NPC with the door shut pauses naming the door (flag 4096 ends it skipped). Else sends the talk and waits for one answer. |
-| `use_item`, `use_on` | Sends the matching order once a carrier with the items is found, where a `use_on` ACK alone does not end the step because the object must change state or the boss must show within 30 s. |
+| `use_item`, `use_on` | Sends the matching order once a carrier with the items is found. A `use_item` is cast from the carrier's bags where it stands (no walk), and the task ends when the cast is over; a `use_on` ACK alone does not end the step because the object must change state or the boss must show within 30 s. |
 | `wait_object`, `wait_clear` | Waits as the Step kinds table says, bounded by `timeout_s`. |
 | `rest`, `ritual` | Rests through the rest gate, and a ritual answer starts the event while an error or no answer pauses. |
 | `hold` | See Events. |

@@ -122,7 +122,6 @@ constexpr float kStandZTolYd = 4.5f;              // a stand this far above or b
 // own, a creature_linking_template row always does.
 constexpr std::uint32_t kInvalidMapId = 0xFFFFFFFF;
 constexpr float kSeeYd = 60.0f;                   // a pack, boss or spot is judged only from this close
-constexpr float kWaitClearMaxDz = 10.0f;          // wait_clear: past the step's own wait, a remaining hostile this far above or below the spot counts as another floor (WaitClearOffFloorOnly)
 // A lead bot revived in another part of the instance (LeadInOtherPart, Scarlet
 // Monastery r20-19z39 slot 7): raised at a door's destination ...
 constexpr float kDoorSpotYd = 10.0f;              // ... this close to it
@@ -2032,7 +2031,7 @@ struct Facts
     float eventNpcX = 0.0f, eventNpcY = 0.0f, eventNpcZ = 0.0f; // ... and where the living one stands (a gossip that did not start the escort leaves it at its stand)
     std::vector<HostileSpot> clearUnits; // wait_clear: the living hostiles within the 2D radius of the step's
                                          // point, with z and whether engaged with the party; the wait counts every
-                                         // one, and only the timeout boundary drops all-off-floor bystanders.
+                                         // one, and only the timeout boundary drops the ones that do not fight the party.
     std::string carrier;                // the bot that does object and item steps (the lead bot)
     // open / use_item: the step's inputs (its item, and `param` when set) are
     // split between bots, none carries them all: who holds what (PickItemCarrier).
@@ -8879,12 +8878,12 @@ inline std::uint32_t WaitClearCount(const PlanStep& s, const Facts& f)
     return nearCount;
 }
 
-// Whether every remaining hostile stands on another floor and none fights the
-// party: non-engaged and more than kWaitClearMaxDz above or below the spot.
-// At the timeout such bystanders (Shadowfang Keep r38 slotA step 308: z
-// ~100-157 against the spot's z 129) finish the step instead of pausing it.
-// Any engaged hostile, or one within |dz| <= 10 of the spot, pauses as before.
-inline bool WaitClearOffFloorOnly(const PlanStep& s, const Facts& f)
+// Whether every remaining hostile in the radius is one the party has not fought:
+// none of them fights a party member. At the timeout such bystanders (a patrol
+// that walked in on the step's own floor, Deadmines step 126; a mob left on
+// another floor, Shadowfang Keep r38 slotA step 308) finish the step instead of
+// pausing it. Any engaged hostile pauses as before.
+inline bool WaitClearUnfoughtOnly(const PlanStep& s, const Facts& f)
 {
     bool any = false;
     for (const HostileSpot& h : f.clearUnits)
@@ -8893,7 +8892,7 @@ inline bool WaitClearOffFloorOnly(const PlanStep& s, const Facts& f)
         if (std::sqrt(dx * dx + dy * dy) > s.radius)
             continue;
         any = true;
-        if (h.engaged || std::fabs(h.z - s.z) <= kWaitClearMaxDz)
+        if (h.engaged)
             return false;
     }
     return any;
@@ -17444,12 +17443,14 @@ inline bool LootFfaRestoreTick(Run& r, const Facts& f, std::string& order)
     return true;
 }
 
-// A task answer that is worth one more try: the cast was cut (an interrupted opening, the party's fight), or the
-// bot or the object was busy. The fight is handled first by the run (it holds the tick), then the same order goes out.
+// A task answer that is worth one more try: the cast was cut (an interrupted opening or item use, the party's
+// fight), or the bot or the object was busy. The fight is handled first by the run (it holds the tick), then the
+// same order goes out.
 inline bool TaskResendable(const std::string& text)
 {
     auto starts = [&](const std::string& prefix) { return text.compare(0, prefix.size(), prefix) == 0; };
-    return starts("in-combat:") || starts("busy:") || starts("failed: The opening cast was interrupted");
+    return starts("in-combat:") || starts("busy:") || starts("failed: The opening cast was interrupted") ||
+        starts("failed: The item's cast did not start") || starts("failed: The item's cast was interrupted");
 }
 
 // The first sentence of a module answer, for a note ("2.5 s" does not end it: a full stop ends it when a space or
@@ -24451,13 +24452,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 NextStep(r, "no hostile left near the spot");
             else if (r.phaseMs >= s->timeoutS * 1000)
             {
-                // The wait ran out: bystanders left on other floors (every
-                // remaining hostile non-engaged and |dz| > 10 from the spot)
-                // finish the step instead of pausing it. Anything engaged or
-                // on the spot's floor pauses exactly as before.
-                if (WaitClearOffFloorOnly(*s, f))
-                    NextStep(r, "the spot is clear on its floor: " + std::to_string(nearCount) +
-                        " hostiles left on other floors (|dz| > 10)");
+                // The wait ran out: hostiles left that do not fight the party (a
+                // bystander on any floor, a patrol that walked in) finish the step
+                // instead of pausing it. Anything engaged with the party pauses.
+                if (WaitClearUnfoughtOnly(*s, f))
+                    NextStep(r, "waited " + std::to_string(s->timeoutS) + " s: " + std::to_string(nearCount) +
+                        (nearCount == 1 ? " hostile" : " hostiles") + " left near the spot, none fighting the party");
                 else
                     Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " + std::to_string(nearCount) +
                         " hostiles still near the spot");

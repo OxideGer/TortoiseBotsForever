@@ -4919,6 +4919,42 @@ static void TestTaskResendAfterInterruptedCast()
     }
 }
 
+// A use_item's cast is its act: a refused cast and one cut before its cast time ran out are sent again
+// (TaskResendable), and a third failure pauses like any other task failure.
+static void TestUseItemResendAfterAFailedCast()
+{
+    char const* const texts[] = {"failed: The item's cast did not start.",
+        "failed: The item's cast was interrupted before it finished."};
+    for (char const* text : texts)
+    {
+        DungeonPlan plan;
+        PlanStep use = Step(PlanStepKind::UseItem);
+        use.entry = 7740;
+        use.item = 7733;
+        plan.steps = {use, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.carrierHasEntryItem = true;
+        std::string const first = Tick(r, f);
+        CHECK(first == "use 7740 Tanky");
+        CHECK(r.orderSent && r.phase == Phase::AwaitTask);
+
+        AnswerErr(r, f, text);
+        CHECK(r.state == State::Running && r.step == 0 && r.phase == Phase::Begin && !r.orderSent);
+        CHECK(r.note.find("sending it again (1 of 2)") != std::string::npos);
+        CHECK(Tick(r, f) == first);
+
+        AnswerErr(r, f, text);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent);
+        CHECK(r.note.find("sending it again (2 of 2)") != std::string::npos);
+        CHECK(Tick(r, f) == first);
+
+        AnswerErr(r, f, text);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find(std::string("failed: ") + text) != std::string::npos);
+    }
+}
+
 static void TestTaskResendInCombatAndBusy()
 {
     for (const char* text : {"in-combat: The bot is in combat and stopped.", "busy: The chest is in use."})
@@ -10420,7 +10456,12 @@ static void TestStepIdleCeiling()
     Run r = Start(&plan);
     Facts f = Party(0);
     f.seen = true;
-    f.clearUnits = {HostileSpot{5.0f, 0.0f, 0.0f}, HostileSpot{-5.0f, 0.0f, 0.0f}};
+    // Engaged hostiles: at the timeout they still pause the step, which is what this ceiling test waits out.
+    HostileSpot a{5.0f, 0.0f, 0.0f};
+    a.engaged = true;
+    HostileSpot b{-5.0f, 0.0f, 0.0f};
+    b.engaged = true;
+    f.clearUnits = {a, b};
     for (int i = 0; i < 100 && r.state == State::Running; ++i)
         Tick(r, f);
     CHECK(r.state == State::Paused && r.note.find("hostiles still near") != std::string::npos);
@@ -10434,7 +10475,6 @@ static void TestStepIdleCeiling()
 // bystanders. This test guards the count; the boundary has its own test below.
 static void TestWaitClearCountsEveryHostileInRadius()
 {
-    CHECK(kWaitClearMaxDz == 10.0f);
     DungeonPlan plan;
     PlanStep clear = Step(PlanStepKind::WaitClear, -147.1f, 2171.6f, 129.0f);
     clear.radius = 35.0f;
@@ -10466,11 +10506,11 @@ static void TestWaitClearCountsEveryHostileInRadius()
     CHECK(WaitClearCount(plan.steps[0], f3) == 0);
 }
 
-// Round 2: the timeout boundary. Past the step's own wait, bystanders left on
-// other floors (every remaining hostile non-engaged and |dz| > 10) finish the
-// step instead of pausing it; anything engaged or on the spot's floor pauses
-// exactly as before. Uses a second step so the finish note survives DoneNote.
-static void TestWaitClearTimeoutDropsOffFloorBystanders()
+// Round 3: the timeout boundary. Past the step's own wait, remaining hostiles
+// that do not fight the party finish the step instead of pausing it, on the
+// spot's floor or another (Deadmines step 126: a lone non-engaged patrol
+// inside the 45 yd). An engaged hostile still pauses the step.
+static void TestWaitClearTimeoutDropsUnfoughtHostiles()
 {
     auto Plan = []() {
         DungeonPlan plan;
@@ -10502,9 +10542,20 @@ static void TestWaitClearTimeoutDropsOffFloorBystanders()
         Spot(-150.0f, 2175.0f, 100.0f, false), Spot(-147.1f, 2171.6f, 156.0f, false)};
     AtTimeout(r, f);
     CHECK(r.state == State::Running && r.step == 1);
-    CHECK(r.note.find("the spot is clear on its floor: 4 hostiles left on other floors (|dz| > 10)") != std::string::npos);
-    CHECK(WaitClearOffFloorOnly(plan.steps[0], f));
-    // (c) at the timeout with one engaged hostile at dz 27: pause as before.
+    CHECK(r.note.find("waited 2 s: 4 hostiles left near the spot, none fighting the party") != std::string::npos);
+    CHECK(WaitClearUnfoughtOnly(plan.steps[0], f));
+    // (c) the Deadmines step 126 case: one non-engaged patrol on the spot's
+    // floor (dz 1) finishes the step too, with the singular note.
+    DungeonPlan planB = Plan();
+    Run rb = Start(&planB);
+    Facts fb = Party(0);
+    fb.seen = true;
+    fb.clearUnits = {Spot(-147.0f, 2172.5f, 130.0f, false)};
+    AtTimeout(rb, fb);
+    CHECK(rb.state == State::Running && rb.step == 1);
+    CHECK(rb.note.find("waited 2 s: 1 hostile left near the spot, none fighting the party") != std::string::npos);
+    CHECK(WaitClearUnfoughtOnly(planB.steps[0], fb));
+    // (d) at the timeout with one engaged hostile at dz 27: pause as before.
     DungeonPlan planC = Plan();
     Run rc = Start(&planC);
     Facts fc = Party(0);
@@ -10512,37 +10563,22 @@ static void TestWaitClearTimeoutDropsOffFloorBystanders()
     fc.clearUnits = {Spot(-147.1f, 2171.6f, 148.0f, false), Spot(-140.0f, 2170.0f, 100.0f, true)};
     AtTimeout(rc, fc);
     CHECK(rc.state == State::Paused && rc.note.find("hostiles still near the spot") != std::string::npos);
-    CHECK(!WaitClearOffFloorOnly(planC.steps[0], fc));
-    // (d) at the timeout with one non-engaged hostile at dz 5: pause as before.
+    CHECK(!WaitClearUnfoughtOnly(planC.steps[0], fc));
+    // (e) the radius still bounds the boundary: an engaged hostile outside it
+    // does not pause the step.
     DungeonPlan planD = Plan();
     Run rd = Start(&planD);
     Facts fd = Party(0);
     fd.seen = true;
-    fd.clearUnits = {Spot(-147.1f, 2171.6f, 148.0f, false), Spot(-147.1f, 2171.6f, 134.0f, false)};
+    fd.clearUnits = {Spot(-147.1f, 2171.6f, 148.0f, false), Spot(-100.0f, 2171.6f, 129.0f, true)};
     AtTimeout(rd, fd);
-    CHECK(rd.state == State::Paused && rd.note.find("hostiles still near the spot") != std::string::npos);
-    CHECK(!WaitClearOffFloorOnly(planD.steps[0], fd));
-    // The boundary keeps the edge: exactly dz 10.0 still pauses, 10.1 finishes.
-    DungeonPlan planE = Plan();
-    Run re = Start(&planE);
-    Facts fe = Party(0);
-    fe.seen = true;
-    fe.clearUnits = {Spot(-147.1f, 2171.6f, 139.0f, false)};
-    AtTimeout(re, fe);
-    CHECK(re.state == State::Paused && re.note.find("hostiles still near the spot") != std::string::npos);
-    DungeonPlan planF = Plan();
-    Run rf = Start(&planF);
-    Facts ff = Party(0);
-    ff.seen = true;
-    ff.clearUnits = {Spot(-147.1f, 2171.6f, 139.1f, false)};
-    AtTimeout(rf, ff);
-    CHECK(rf.state == State::Running && rf.step == 1);
-    CHECK(rf.note.find("the spot is clear on its floor: 1 hostiles left on other floors (|dz| > 10)") != std::string::npos);
+    CHECK(rd.state == State::Running && rd.step == 1);
+    CHECK(WaitClearUnfoughtOnly(planD.steps[0], fd));
 }
 
 // Round 2: the engaged flag still matters, but only at the boundary now. An
 // engaged hostile at dz 27 holds the normal wait (as does any hostile), and at
-// the timeout it pauses the step; bystanders alone finish it (covered above).
+// the timeout it pauses the step; unfought hostiles alone finish it (covered above).
 static void TestWaitClearEngagedPausesAtTimeout()
 {
     DungeonPlan plan;
@@ -10563,7 +10599,7 @@ static void TestWaitClearEngagedPausesAtTimeout()
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.note.find("waiting for the spot to clear") != std::string::npos);
     CHECK(WaitClearCount(plan.steps[0], f) == 1);
-    CHECK(!WaitClearOffFloorOnly(plan.steps[0], f));
+    CHECK(!WaitClearUnfoughtOnly(plan.steps[0], f));
     // Mixed before the timeout: one engaged far above plus bystanders below still waits.
     Run r3 = Start(&plan);
     Facts f3 = Party(0);
@@ -10572,7 +10608,7 @@ static void TestWaitClearEngagedPausesAtTimeout()
     CHECK(Tick(r3, f3).empty());
     CHECK(r3.state == State::Running);
     CHECK(WaitClearCount(plan.steps[0], f3) == 2);
-    CHECK(!WaitClearOffFloorOnly(plan.steps[0], f3));
+    CHECK(!WaitClearUnfoughtOnly(plan.steps[0], f3));
 }
 
 static void TestTeamFlags()
@@ -40151,6 +40187,7 @@ int main()
     TestPlainOpenStillPausesWithoutChange();
     TestTaskResendNotForOtherFailures();
     TestTaskResendAfterInterruptedCast();
+    TestUseItemResendAfterAFailedCast();
     TestTaskResendInCombatAndBusy();
     TestTaskResendCounterResetsPerStep();
     TestTaskResendKeepsTheLootBot();
@@ -40160,7 +40197,7 @@ int main()
     TestPlayerOrderAndRefusalPause();
     TestStepIdleCeiling();
     TestWaitClearCountsEveryHostileInRadius();
-    TestWaitClearTimeoutDropsOffFloorBystanders();
+    TestWaitClearTimeoutDropsUnfoughtHostiles();
     TestWaitClearEngagedPausesAtTimeout();
     TestTeamFlags();
     TestOtherTeamBossIsLookedAtAndFoughtUnlessFriendly();
