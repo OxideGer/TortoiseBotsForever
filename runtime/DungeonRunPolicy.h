@@ -8342,6 +8342,13 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         r.note = order + " refused: " + answer + ": tried again in " + std::to_string(kFetchRetryMs / 1000) + " s";
         return;
     }
+    // The route return's teleport (RouteReturnTick): never a pause. The member goes on walking the lead bot's spot, and
+    // the next stall budget tries it again (kRouteReturnBringTries, then the regroup's gather).
+    if (order.compare(0, 6, "bring ") == 0)
+    {
+        r.note = order + " refused: " + answer + ": the member keeps walking, and the next stall budget tries it again";
+        return;
+    }
     // The return of a bot outside the instance (OffMapReturnTick): never a pause; the next one after its 30 s.
     if (order.compare(0, 7, "return ") == 0)
     {

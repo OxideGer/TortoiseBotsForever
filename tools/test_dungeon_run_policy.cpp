@@ -20180,6 +20180,11 @@ static void TestRouteReturnTeleportsToTheLeadAfterTheStall()
     CHECK(r.note.find("bringing it to the lead bot") != std::string::npos);
     CHECK(r.routeReturn["Healer"].brings == 1);
     CHECK(r.state == State::Running);
+    // A refused teleport is no pause: the member keeps walking, and the next budget tries it again.
+    OrderRefused(r, "bring Healer", "in-combat: one of the two is in combat");
+    CHECK(r.state == State::Running);
+    CHECK(r.routeReturn.count("Healer") == 1);
+    CHECK(r.note.find("the member keeps walking") != std::string::npos);
     // The teleport did not bring it (refused, or the member still away): one more budget, one more try.
     order.clear();
     for (int i = 0; i < 6; ++i)
