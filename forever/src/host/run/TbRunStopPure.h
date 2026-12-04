@@ -160,6 +160,34 @@ inline std::string DeadLeadNote(std::string const& leadName, uint32_t deadMs, ui
         return head + "the whole party is dead, the run revives it (.tb run stop ends the run at once)";
     return head + "the others fight on, the run revives it after the fight (.tb run stop ends the run at once)";
 }
+
+// What a stopped or finished run leaves a member's fight as. The stop is the party's decision to stop fighting the plan, not a reason to keep
+// swinging at mobs that fight nobody: a member that no unit attacks drops its own victim and its combat flag (the same safe drop the run's own
+// CombatDropTick carries out), and a member something is attacking keeps its fight. Bots only: the glue never writes a real player's combat.
+struct StopFight
+{
+    bool alive = false;
+    bool anyVictim = false;     // the bot or its live pet has an attack target
+    bool anyAttackers = false;  // a unit is attacking the bot or its live pet
+    bool anyFlag = false;       // the bot or its live pet carries the combat flag
+};
+
+inline bool DropsStopFight(StopFight const& fight)
+{
+    if (!fight.alive || fight.anyAttackers)
+        return false;
+    return fight.anyVictim || fight.anyFlag;
+}
+
+// The stop's combat drops are bounded: one pass at the stop or the end, and one re-check (a bot the AI re-engages on its own next tick is let go
+// once more), then the party is left to itself.
+constexpr uint32_t kStopDropRecheckMs = 5000;
+constexpr uint8_t kStopDropPasses = 2;
+
+inline bool StopDropDue(uint8_t passes, uint32_t nextMs, uint32_t nowMs)
+{
+    return passes < kStopDropPasses && int32_t(nowMs - nextMs) >= 0;
+}
 }
 }
 }
