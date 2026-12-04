@@ -2,6 +2,7 @@
 // (CMakeLists.txt): the AI that owns the two fields does not exist in the option-OFF build.
 #include "host/TbHostBehaviourFeed.h"
 
+#include "GameTime.h"
 #include "Player.h"
 #include "Unit.h"
 
@@ -34,6 +35,7 @@ void NoteKiller(Unit* victim, Unit* killer)
     // #809: the run's death event names the killer. The unit that dealt the blow is read here, while the core still has it; the
     // bot's own record is the fallback when the core named no unit (its guid is then unknown), and it can be the environment.
     TortoiseBots::run::DeathCause cause;
+    cause.atMs = GameTime::GetGameTimeMS();
     if (killer && killer != victim)
     {
         cause.killerKnown = true;

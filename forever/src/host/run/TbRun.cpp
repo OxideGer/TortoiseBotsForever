@@ -718,7 +718,7 @@ void NoteDeath(RunRec& rec, uint32 nowMs, int32 step, std::string const& member)
     run::DeathCause cause;
     Player* fallen = ObjectAccessor::FindPlayerByName(member);
     if (fallen)
-        run::TakeDeathCause(GuidKeyCompat(fallen->GetGUID()), cause);
+        run::TakeDeathCause(GuidKeyCompat(fallen->GetGUID()), nowMs, cause);
     int32 const unit = cause.killerKnown && cause.killerEntry > 0 ? int32(cause.killerEntry) : -1;
     NoteWithUnit(rec, nowMs, "death", step, unit,
         run::DescribeDeath(member, cause, fallen != nullptr,

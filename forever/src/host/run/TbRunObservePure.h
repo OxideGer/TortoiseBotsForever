@@ -28,8 +28,12 @@ struct DeathCause
     std::string killerName;
     std::uint32_t killerEntry = 0;  // creature entry (0 for a player or the environment)
     std::string killerGuid;         // the killer's guid text; empty when only the last-attacker fallback is known (no unit to read it from)
+    std::uint32_t atMs = 0;         // the run clock (GameTime::GetGameTimeMS) when the death was reported
     std::uint64_t seq = 0;          // record order, for dropping the oldest when the table is full
 };
+
+// A cause older than this is not the death the run is reading (its hook was missed, or the run was paused across it): it is no cause.
+constexpr std::uint32_t kDeathCauseMaxAgeMs = 120000;
 
 // The table keeps the causes not yet read. Every player's death is recorded (the hook runs for all of them), so it is capped: the
 // oldest entry goes when a new one would pass the cap. 256 entries of a few hundred bytes each is well under 100 KB.
@@ -63,15 +67,19 @@ inline void RecordDeathCause(std::uint64_t victim, DeathCause cause)
     table[victim] = std::move(cause);
 }
 
-// Takes (and forgets) the recorded cause of the victim's death. False when none was recorded.
-inline bool TakeDeathCause(std::uint64_t victim, DeathCause& out)
+// Takes (and forgets) the recorded cause of the victim's death, when it was reported no more than kDeathCauseMaxAgeMs before `nowMs`.
+// False when none was recorded or the record is too old.
+inline bool TakeDeathCause(std::uint64_t victim, std::uint32_t nowMs, DeathCause& out)
 {
     auto& table = DeathCauseTable();
     auto it = table.find(victim);
     if (it == table.end())
         return false;
-    out = std::move(it->second);
+    DeathCause cause = std::move(it->second);
     table.erase(it);
+    if (nowMs < cause.atMs || nowMs - cause.atMs > kDeathCauseMaxAgeMs)
+        return false;
+    out = std::move(cause);
     return true;
 }
 

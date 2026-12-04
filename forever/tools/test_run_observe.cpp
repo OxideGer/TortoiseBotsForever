@@ -49,19 +49,35 @@ int main()
     Reset();
     {
         DeathCause out;
-        Check(!TakeDeathCause(7, out), "an unrecorded victim has no cause");
+        Check(!TakeDeathCause(7, 1000, out), "an unrecorded victim has no cause");
         RecordDeathCause(7, Creature("Defias Pillager", 644, "Creature-0-1-2-644-0000000001"));
-        Check(TakeDeathCause(7, out) && out.killerName == "Defias Pillager" && out.killerEntry == 644, "the recorded cause comes back with its entry");
+        Check(TakeDeathCause(7, 1000, out) && out.killerName == "Defias Pillager" && out.killerEntry == 644, "the recorded cause comes back with its entry");
         Check(out.killerGuid == "Creature-0-1-2-644-0000000001", "the recorded guid comes back");
-        Check(!TakeDeathCause(7, out), "a cause is taken once");
+        Check(!TakeDeathCause(7, 1000, out), "a cause is taken once");
     }
     // a second death of the same victim replaces the first (the newer blow is the one the run reads)
     {
         RecordDeathCause(9, Creature("Old", 1, "g1"));
         RecordDeathCause(9, Creature("New", 2, "g2"));
         DeathCause out;
-        Check(TakeDeathCause(9, out) && out.killerName == "New", "the newer death replaces the older cause");
-        Check(!TakeDeathCause(9, out), "the replaced cause is gone");
+        Check(TakeDeathCause(9, 1000, out) && out.killerName == "New", "the newer death replaces the older cause");
+        Check(!TakeDeathCause(9, 1000, out), "the replaced cause is gone");
+    }
+    // a record older than the age limit is no cause for a later death (its hook was missed); one at the limit still is
+    {
+        DeathCause old = Creature("Old", 1, "g");
+        old.atMs = 1000;
+        RecordDeathCause(11, old);
+        DeathCause out;
+        Check(!TakeDeathCause(11, 1000 + kDeathCauseMaxAgeMs + 1, out), "a cause older than the age limit is not taken");
+        DeathCause edge = Creature("Edge", 2, "g");
+        edge.atMs = 5000;
+        RecordDeathCause(12, edge);
+        Check(TakeDeathCause(12, 5000 + kDeathCauseMaxAgeMs, out) && out.killerName == "Edge", "a cause at the age limit is taken");
+        DeathCause later = Creature("Later", 3, "g");
+        later.atMs = 9000;
+        RecordDeathCause(13, later);
+        Check(!TakeDeathCause(13, 8000, out), "a record newer than the clock reads is not taken");
     }
     // ---- the table is capped: the oldest record goes, a re-record of a kept victim evicts nothing ----
     Reset();
@@ -74,9 +90,9 @@ int main()
     {
         DeathCause out;
         Check(DeathCauseTable().size() == kDeathCauseKeep, "one past the cap keeps the table at the cap");
-        Check(!TakeDeathCause(2, out), "the oldest record (victim 2, the first not re-recorded) is dropped");
-        Check(TakeDeathCause(1, out), "the re-recorded victim 1 is kept");
-        Check(TakeDeathCause(kDeathCauseKeep + 1, out), "the newest record is kept");
+        Check(!TakeDeathCause(2, 1000, out), "the oldest record (victim 2, the first not re-recorded) is dropped");
+        Check(TakeDeathCause(1, 1000, out), "the re-recorded victim 1 is kept");
+        Check(TakeDeathCause(kDeathCauseKeep + 1, 1000, out), "the newest record is kept");
     }
     Reset();
 
