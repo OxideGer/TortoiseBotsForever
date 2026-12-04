@@ -872,6 +872,7 @@
     overview: { hash: 'overview', title: 'Overview' },
     roster: { hash: 'bots', title: 'Bots' },
     map: { hash: 'map', title: 'Map' },
+    worldmap: { hash: 'world-map', title: 'World map' },
     dungeons: { hash: 'dungeons', title: 'Dungeons' },
     raids: { hash: 'raids', title: 'Raids' },
     agentmaps: { hash: 'agent-maps', title: 'Agent maps' },
@@ -1071,6 +1072,7 @@
   function renderTab(tab) {
     if (tab === 'overview') { renderOverviewCharts(); renderStates(); renderAttention(); }
     else if (tab === 'map') renderMap();
+    else if (tab === 'worldmap' && typeof WorldMap !== 'undefined') WorldMap.show({ bots: () => state.bots, classColor, openBot: showProfile });
     else if (tab === 'commanders') renderCommanders();
     else if (tab === 'dungeons') renderDungeons();
     else if (tab === 'raids') renderRaids();
@@ -6325,6 +6327,7 @@
     const tab = state.activeTab;
     if (tab === 'overview') { renderStates(); renderAttention(); }
     else if (tab === 'map') renderMap();
+    else if (tab === 'worldmap' && typeof WorldMap !== 'undefined') WorldMap.render();
     else if (tab === 'roster') renderRoster();
     else if (tab === 'progress') { renderProgressKpis(); renderLevelBands(); }
     renderProfileLive();

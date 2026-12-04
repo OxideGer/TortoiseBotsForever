@@ -295,6 +295,24 @@ func TestMapPositionsRouteWired(t *testing.T) {
 	}
 }
 
+// TestMapArtRouteWired guards the World map's folder and routes: the flag, the folder opened once at startup, and
+// all four routes behind the GM session.
+func TestMapArtRouteWired(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`flag.String("map-art-dir", getEnv("TBDASH_MAP_ART_DIR"`,
+		"mapart.New(*mapArtDirRaw)",
+		"mapart.Register(mux, requireAuth, mapArt)",
+	} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("main.go does not contain %q", want)
+		}
+	}
+}
+
 func TestMapPositionQuery(t *testing.T) {
 	cases := []struct {
 		raw         string
