@@ -10,7 +10,7 @@
 #include "PlayerbotAIStorage.h"
 
 #include "host/TbUnitHelpers.h"
-#include "host/run/TbRunObservePure.h"
+#include "host/run/TbRunDeathCause.h"
 
 namespace tbhost
 {
@@ -34,6 +34,7 @@ void NoteKiller(Unit* victim, Unit* killer)
         ai->SetLastKiller(killer);
     // #809: the run's death event names the killer. The unit that dealt the blow is read here, while the core still has it; the
     // bot's own record is the fallback when the core named no unit (its guid is then unknown), and it can be the environment.
+    // The hook runs on map threads, so the table is entered through its lock (host/run/TbRunDeathCause.h).
     TortoiseBots::run::DeathCause cause;
     cause.atMs = GameTime::GetGameTimeMS();
     if (killer && killer != victim)
@@ -53,7 +54,7 @@ void NoteKiller(Unit* victim, Unit* killer)
         cause.killerEntry = last.entry;
         cause.killerIsPlayer = cause.killerKnown && last.entry == 0;
     }
-    TortoiseBots::run::RecordDeathCause(GuidKeyCompat(victim->GetGUID()), std::move(cause));
+    TortoiseBots::run::deathcause::Record(GuidKeyCompat(victim->GetGUID()), std::move(cause));
 }
 
 } // namespace botai

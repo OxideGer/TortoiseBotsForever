@@ -11,6 +11,7 @@
 #include "host/TbCcPure.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRunBindingPure.h"
+#include "host/run/TbRunDeathCause.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunObservePure.h"
@@ -718,7 +719,7 @@ void NoteDeath(RunRec& rec, uint32 nowMs, int32 step, std::string const& member)
     run::DeathCause cause;
     Player* fallen = ObjectAccessor::FindPlayerByName(member);
     if (fallen)
-        run::TakeDeathCause(GuidKeyCompat(fallen->GetGUID()), nowMs, cause);
+        run::deathcause::Take(GuidKeyCompat(fallen->GetGUID()), nowMs, cause);
     int32 const unit = cause.killerKnown && cause.killerEntry > 0 ? int32(cause.killerEntry) : -1;
     NoteWithUnit(rec, nowMs, "death", step, unit,
         run::DescribeDeath(member, cause, fallen != nullptr,
@@ -1024,9 +1025,15 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         Note(rec, nowMs, "fight-end", current);
     rec.seenCombat = f->anyInCombat;
     // #809: a member out of the world is not dead (the facts list it among the dead so the run waits for it): it is written once as left,
-    // and it is no death.
+    // and it is no death. A member the core still has connected is between maps (a zone-in, a teleport), not gone: only one whose player
+    // object is gone (logout, disconnect) left the world.
     std::set<std::string> absent(f->absentNames.begin(), f->absentNames.end());
+    std::set<std::string> connected;
     for (std::string const& name : absent)
+        if (ObjectAccessor::FindConnectedPlayerByName(name))
+            connected.insert(name);
+    std::set<std::string> gone = run::GoneFromWorld(absent, connected);
+    for (std::string const& name : gone)
         if (!rec.seenAbsent.count(name))
             Note(rec, nowMs, "left", current, run::LeftWorldText(name));
     std::set<std::string> dead;
@@ -1042,8 +1049,10 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
                 NoteSpot(rec.deathSpots, rec, nowMs, fallen->GetPositionX(), fallen->GetPositionY(),
                     fallen->GetPositionZ(), SpotRole(fallen));
         }
-    rec.seenDead = std::move(dead);
-    rec.seenAbsent = std::move(absent);
+    // An absent member keeps its seen-dead mark: it cannot die out of the world, so a dead member that logs out and comes back dead is
+    // not a second death with an unknown killer (TbRunObservePure.h SeenDeadNext).
+    rec.seenDead = run::SeenDeadNext(rec.seenDead, dead, absent);
+    rec.seenAbsent = std::move(gone);
     // #809: a wipe is every member in the world dead at once, and at least one member in the world (TbRunObservePure.h).
     bool const wipe = run::PartyWiped(uint32(f->total), uint32(f->absentNames.size()), uint32(f->alive));
     if (wipe && !rec.seenWipe)

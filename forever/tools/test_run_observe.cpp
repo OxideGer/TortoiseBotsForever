@@ -3,10 +3,12 @@
 //
 // What it pins: the death-cause table (recorded once, taken once, capped so a server full of deaths cannot grow it), the text of a
 // death event (killer name, entry and guid, the unknown and environment cases, the position), the wipe rule (every member in the
-// world dead and at least one in the world; a party all out of the world is no wipe), and the text of a member that left.
+// world dead and at least one in the world; a party all out of the world is no wipe), the seen-dead marks across an absence, the
+// members that really left the world, and the text of a member that left.
 #include "forever/src/host/run/TbRunObservePure.h"
 
 #include <cstdio>
+#include <set>
 #include <string>
 
 using namespace TortoiseBots::run;
@@ -139,6 +141,35 @@ int main()
     Check(!PartyWiped(5, 5, 0), "5 members, all out of the world (logout or between maps): no wipe");
     Check(!PartyWiped(0, 0, 0), "an empty party is no wipe");
     Check(PartyWiped(1, 0, 0), "a party of one, dead: a wipe");
+
+    // ---- the seen-dead marks: an absent member keeps its mark, so a dead logout is no second death on return ----
+    {
+        std::set<std::string> const seen{ "Mtank", "Mdps" };
+        std::set<std::string> const deadInWorld{ "Mhealer" };
+        std::set<std::string> const absent{ "Mtank", "Mage" };
+        std::set<std::string> const next = SeenDeadNext(seen, deadInWorld, absent);
+        Check(next == (std::set<std::string>{ "Mtank", "Mhealer" }),
+            "an absent member keeps its mark, a present dead one gets one, an absent one never seen dead gets none, a living member's goes");
+        Check(!SeenDeadNext(seen, {}, {}).count("Mtank"), "a member back in the world alive drops its mark");
+        Check(SeenDeadNext(seen, {}, { "Mtank" }).count("Mtank"), "a member out of the world keeps its mark");
+    }
+    // a member that leaves and comes back dead: its mark is still there, so the tick counts no second death (the Observe loop skips it)
+    {
+        std::set<std::string> const seen{ "Mtank" };
+        std::set<std::string> const deadInWorld{};     // it is absent, so the facts list it in deadNames but not here
+        std::set<std::string> const absent{ "Mtank" };
+        Check(SeenDeadNext(seen, deadInWorld, absent).count("Mtank"), "the dead member absent keeps its mark");
+    }
+
+    // ---- the members that really left the world: a connected member between maps did not leave ----
+    {
+        std::set<std::string> const absent{ "Mtank", "Mhealer" };
+        std::set<std::string> const connected{ "Mhealer" };
+        Check(GoneFromWorld(absent, connected) == (std::set<std::string>{ "Mtank" }),
+            "only the absent member the core no longer has connected left");
+        Check(GoneFromWorld(absent, absent).empty(), "a zone-in or teleport of every member writes no left");
+        Check(GoneFromWorld({}, {}).empty(), "nobody absent writes no left");
+    }
 
     // ---- the left text ----
     Check(LeftWorldText("Mmage") == "member left the world: Mmage", "a member that left the world");

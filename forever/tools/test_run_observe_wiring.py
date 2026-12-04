@@ -20,7 +20,7 @@ def read(rel):
 class RunObserveWiring(unittest.TestCase):
     def test_feed_records_the_killer_from_the_death_hook(self):
         feed = read("forever/src/host/TbHostBehaviourFeed.cpp")
-        self.assertEqual(feed.count("TortoiseBots::run::RecordDeathCause(GuidKeyCompat(victim->GetGUID()), std::move(cause));"), 1)
+        self.assertEqual(feed.count("TortoiseBots::run::deathcause::Record(GuidKeyCompat(victim->GetGUID()), std::move(cause));"), 1)
         self.assertEqual(feed.count("cause.killerGuid = GuidTextCompat(killer->GetGUID());"), 1)
         self.assertIn("ai->GetLastKiller()", feed)
 
@@ -32,16 +32,45 @@ class RunObserveWiring(unittest.TestCase):
 
     def test_tick_takes_the_cause_once_per_death(self):
         run = read("forever/src/host/run/TbRun.cpp")
-        self.assertEqual(run.count("run::TakeDeathCause(GuidKeyCompat(fallen->GetGUID()), nowMs, cause);"), 1)
+        self.assertEqual(run.count("run::deathcause::Take(GuidKeyCompat(fallen->GetGUID()), nowMs, cause);"), 1)
         self.assertEqual(run.count("NoteDeath(rec, nowMs, current, name);"), 1)
         self.assertIn('NoteWithUnit(rec, nowMs, "death", step, unit,', run)
+
+    def test_the_cause_table_is_guarded_for_map_threads(self):
+        wrapper = read("forever/src/host/run/TbRunDeathCause.cpp")
+        self.assertEqual(wrapper.count("std::mutex& TableMutex()"), 1)
+        # Both entries (the hook's record and the tick's take) hold the one lock.
+        self.assertEqual(wrapper.count("std::lock_guard<std::mutex> lock(TableMutex());"), 2)
+        self.assertIn("RecordDeathCause(victim, std::move(cause));", wrapper)
+        self.assertIn("return TakeDeathCause(victim, nowMs, out);", wrapper)
+        # No production file reaches the unlocked primitives around the wrapper.
+        for rel in ("forever/src/host/TbHostBehaviourFeed.cpp", "forever/src/host/run/TbRun.cpp"):
+            text = read(rel)
+            self.assertNotIn("run::RecordDeathCause(", text)
+            self.assertNotIn("run::TakeDeathCause(", text)
+        # The pure test stays the single-threaded one it was (the lock is proved above, not there).
+        pure = read("forever/tools/test_run_observe.cpp")
+        self.assertNotIn("mutex", pure)
 
     def test_absent_members_are_left_not_dead(self):
         run = read("forever/src/host/run/TbRun.cpp")
         self.assertIn('Note(rec, nowMs, "left", current, run::LeftWorldText(name));', run)
         self.assertIn("if (!absent.count(name))\n            dead.insert(name);", run)
-        self.assertIn("rec.seenAbsent = std::move(absent);", run)
         self.assertIn("std::set<std::string> seenAbsent;", read("forever/src/host/run/TbRun.h"))
+
+    def test_only_a_member_really_out_of_the_world_is_left(self):
+        run = read("forever/src/host/run/TbRun.cpp")
+        # A connected member (a zone-in, a teleport) is not left: only the absent ones the core no longer has connected.
+        self.assertIn("ObjectAccessor::FindConnectedPlayerByName(name)", run)
+        self.assertIn("std::set<std::string> gone = run::GoneFromWorld(absent, connected);", run)
+        self.assertIn("for (std::string const& name : gone)\n        if (!rec.seenAbsent.count(name))", run)
+        self.assertIn("rec.seenAbsent = std::move(gone);", run)
+
+    def test_a_dead_member_keeps_its_mark_across_an_absence(self):
+        run = read("forever/src/host/run/TbRun.cpp")
+        self.assertIn("rec.seenDead = run::SeenDeadNext(rec.seenDead, dead, absent);", run)
+        # The mark is not overwritten by the in-world dead alone, which dropped an absent member's mark and counted its return as a death.
+        self.assertNotIn("rec.seenDead = std::move(dead);", run)
 
     def test_wipe_uses_the_party_rule(self):
         run = read("forever/src/host/run/TbRun.cpp")

@@ -1,16 +1,19 @@
 // Run observability (#809), with no game type (pure functions and a small table: forever/tools/test_run_observe.cpp).
 //  - The cause of a member death: the slice feed (host/TbHostBehaviourFeed.cpp, the only file that sees the Unit) records it
 //    when the core reports the death, keyed by the victim's 64-bit key (GuidKeyCompat); the run takes it once, at the tick
-//    that reads the death (TbRun.cpp NoteDeath). A death nobody recorded reads as unknown.
+//    that reads the death (TbRun.cpp NoteDeath). A death nobody recorded reads as unknown. Production goes through the one
+//    locked entry, host/run/TbRunDeathCause.h: the hook runs on map threads and the run tick on the world thread.
 //  - The wipe rule: every member of the party that is in the world is dead, and at least one is. A party whose members are
 //    all out of the world (logged out, between maps) is not a wipe.
-//  - The event text of a death and of a member that left the world.
+//  - The seen-dead marks across an absence, the members that really left the world, and the event text of a death and of a
+//    member that left it.
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -35,8 +38,9 @@ struct DeathCause
 // A cause older than this is not the death the run is reading (its hook was missed, or the run was paused across it): it is no cause.
 constexpr std::uint32_t kDeathCauseMaxAgeMs = 120000;
 
-// The table keeps the causes not yet read. Every player's death is recorded (the hook runs for all of them), so it is capped: the
-// oldest entry goes when a new one would pass the cap. 256 entries of a few hundred bytes each is well under 100 KB.
+// The table keeps the causes not yet read; it is single-threaded here and production access is locked in host/run/TbRunDeathCause.cpp.
+// Every player's death is recorded (the hook runs for all of them), so it is capped: the oldest entry goes when a new one would pass
+// the cap. 256 entries of a few hundred bytes each is well under 100 KB.
 constexpr std::size_t kDeathCauseKeep = 256;
 
 inline std::map<std::uint64_t, DeathCause>& DeathCauseTable()
@@ -90,6 +94,30 @@ inline bool PartyWiped(std::uint32_t total, std::uint32_t absent, std::uint32_t 
     return alive == 0 && total > absent;
 }
 
+// The seen-dead marks of the next tick: every member dead in the world, plus every absent member that already had one. A member
+// cannot die out of the world, so its mark carries across the absence and a dead member that logs out and comes back dead is not a
+// second death; a mark of a member back in the world alive is dropped (its next death is a new one).
+inline std::set<std::string> SeenDeadNext(std::set<std::string> const& seen, std::set<std::string> const& deadInWorld,
+    std::set<std::string> const& absent)
+{
+    std::set<std::string> out = deadInWorld;
+    for (std::string const& name : absent)
+        if (seen.count(name))
+            out.insert(name);
+    return out;
+}
+
+// The absent members that really left the world: a member the core still has connected is between maps (a zone-in, a teleport) and
+// did not leave. `connected` holds the absent names the core still has (ObjectAccessor::FindConnectedPlayerByName).
+inline std::set<std::string> GoneFromWorld(std::set<std::string> const& absent, std::set<std::string> const& connected)
+{
+    std::set<std::string> out;
+    for (std::string const& name : absent)
+        if (!connected.count(name))
+            out.insert(name);
+    return out;
+}
+
 // The text of a member death event: the member, what killed it (the killer's name, entry and guid, or unknown), and where it fell.
 // `placed` is false when the member could not be found (the position is then left out as unknown).
 inline std::string DescribeDeath(std::string const& member, DeathCause const& cause, bool placed, float x, float y, float z)
@@ -116,7 +144,7 @@ inline std::string DescribeDeath(std::string const& member, DeathCause const& ca
     return out;
 }
 
-// The text of a member that left the world (logout or disconnect; also a member between maps, which the facts read as absent too).
+// The text of a member that left the world (logout or disconnect; a member between maps is still the core's and did not leave).
 inline std::string LeftWorldText(std::string const& member)
 {
     return "member left the world: " + member;
