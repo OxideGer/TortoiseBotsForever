@@ -70,8 +70,25 @@ class RelogWiring(unittest.TestCase):
         self.assertIn("BotMgr::Instance().GroupWith(botGuid, leaderGuid, false)", restore)
         for forbidden in ("RemoveFromGroup", "RemoveMember", "Invite", "IsBot(leaderGuid) ||"):
             self.assertNotIn(forbidden, restore)
-        self.assertIn("relog::Decide(true,", restore)
+        self.assertIn("relog::Decide(facts)", restore)
+        self.assertIn("relog::KeepForStart(verdict)", restore)
         self.assertIn("relog::Ledger<ObjectGuid>", run_cpp)
+
+    def test_logout_notes_the_group_and_the_time(self):
+        run_cpp = read("forever/src/host/run/TbRun.cpp")
+        note = body_of(run_cpp, "void NoteRelogLeave(Player* bot)")
+        self.assertIn("group->GetGUID()", note)
+        self.assertIn("GameTime::GetGameTimeMS()", note)
+        self.assertIn("RelogLedger().Prune(nowMs);", note)
+
+    def test_run_start_readds_the_kept_entries(self):
+        run_cpp = read("forever/src/host/run/TbRun.cpp")
+        self.assertRegex(run_cpp, r"\nvoid RejoinRelogOnStart\(Player\* leader, Group\* group, uint32 nowMs\)\n\{")
+        start = body_of(run_cpp, "StartOutcome StartRun(Player* leader")
+        self.assertIn("RejoinRelogOnStart(leader, group, nowMs);", start)
+        self.assertLess(start.index("RejoinRelogOnStart(leader, group, nowMs);"),
+                        start.index("for (Group::MemberSlot const& slot : group->GetMemberSlots())"),
+                        "the re-add must run before the member checks read the party")
 
     def test_ledger_keeps_guids_not_pointers(self):
         pure = read("forever/src/host/run/TbRunRelogPure.h")

@@ -1634,7 +1634,7 @@ void ReleasePendingOver(std::vector<std::uint64_t> const& party, uint32 nowMs)
 }
 
 // ---- #815: a bot that relogs between two runs rejoins its run party ----
-// The ledger (TbRunRelogPure.h): bot guid -> the bot-led run party's leader it logged out of. Plain guids, world thread only.
+// The ledger (TbRunRelogPure.h): bot guid -> the bot-led run party (leader, group guid, logout time) it logged out of. Plain guids, world thread only.
 namespace
 {
 relog::Ledger<ObjectGuid>& RelogLedger()
@@ -1642,19 +1642,37 @@ relog::Ledger<ObjectGuid>& RelogLedger()
     static relog::Ledger<ObjectGuid> ledger;
     return ledger;
 }
+
+// The leader is on a dungeon or battleground map, or its group is a BG group: a bot does not follow it in at login (the run start re-adds instead).
+bool LeaderInInstanceOrBg(Player* leader, Group* group)
+{
+    Map* map = leader->GetMap();
+    return (map && (map->IsDungeon() || map->IsBattlegroundOrArena())) || (group && group->isBGGroup());
+}
+
+// A real character in the leader's party: a run party is bots only, so the login leaves the party alone.
+bool PartyHasPlayer(Group* group)
+{
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (!BotMgr::Instance().IsBot(slot.guid))
+            return true;
+    return false;
+}
 }
 
 void NoteRelogLeave(Player* bot)
 {
     if (!bot)
         return;
+    uint32 const nowMs = GameTime::GetGameTimeMS();
+    RelogLedger().Prune(nowMs);
     ObjectGuid const botGuid = bot->GetGUID();
     Group* group = bot->GetGroup();
     ObjectGuid const leader = group ? group->GetLeaderGUID() : ObjectGuid::Empty;
     // Only the party of a BOT leader that has a run record is the run's: a real player's party is never remembered (so never touched later).
     RunRec* rec = leader.IsEmpty() || leader == botGuid ? nullptr : Find(leader);
     bool const runParty = rec && BotMgr::Instance().IsBot(leader);
-    RelogLedger().Note(botGuid, runParty ? leader : ObjectGuid::Empty);
+    RelogLedger().Note(botGuid, runParty ? leader : ObjectGuid::Empty, runParty ? group->GetGUID() : ObjectGuid::Empty, nowMs);
     if (runParty)
         sLog.outString("TortoiseBots run: %s logged out of the party of %s; it rejoins at its next login", bot->GetName().c_str(), rec->leaderName.c_str());
 }
@@ -1663,28 +1681,106 @@ void RestoreRelogOnLogin(Player* bot)
 {
     if (!bot)
         return;
+    uint32 const nowMs = GameTime::GetGameTimeMS();
     ObjectGuid const botGuid = bot->GetGUID();
-    ObjectGuid const leaderGuid = RelogLedger().Take(botGuid);     // one attempt per login
-    if (leaderGuid.IsEmpty())
+    relog::Entry<ObjectGuid> const* found = RelogLedger().Find(botGuid);
+    if (!found)
         return;
+    relog::Entry<ObjectGuid> const entry = *found;
+    RelogLedger().Prune(nowMs);     // other bots' spent entries go now; this bot's is logged as expired below
+    ObjectGuid const leaderGuid = entry.leader;
+    ObjectGuid const groupGuid = entry.group;
+    uint32 const notedMs = entry.atMs;
     Player* leader = ObjectAccessor::FindPlayer(leaderGuid);
     bool const online = leader && leader->IsInWorld();
     Group* group = online ? leader->GetGroup() : nullptr;
-    bool const roomy = group && group->GetLeaderGUID() == leaderGuid && !group->isRaidGroup() && group->GetMembersCount() < MAX_GROUP_SIZE;
-    relog::Verdict const verdict = relog::Decide(true, !BotMgr::Instance().MasterOf(botGuid).IsEmpty(), bot->GetGroup() != nullptr, online,
-        online && BotMgr::Instance().IsBot(leaderGuid), roomy);
-    if (verdict != relog::Verdict::Rejoin)
+    RunRec* rec = Find(leaderGuid);
+    relog::LoginFacts facts;
+    facts.elapsedMs = relog::Elapsed(nowMs, notedMs);
+    // The party must be the same object it was at the logout: a leader that regrouped with others has a new group and the old party is gone.
+    facts.groupChanged = online && (!group || group->GetGUID() != groupGuid);
+    facts.botBound = !BotMgr::Instance().MasterOf(botGuid).IsEmpty();
+    facts.botGrouped = bot->GetGroup() != nullptr;
+    facts.leaderOnline = online;
+    facts.leaderIsBot = online && BotMgr::Instance().IsBot(leaderGuid);
+    facts.leaderInCombat = online && leader->IsInCombat();
+    facts.leaderInInstance = online && LeaderInInstanceOrBg(leader, group);
+    facts.runActive = rec && !Ended(*rec);
+    facts.partyHasPlayer = group && PartyHasPlayer(group);
+    facts.partyRoomy = group && group->GetLeaderGUID() == leaderGuid && !group->isRaidGroup() && group->GetMembersCount() < MAX_GROUP_SIZE;
+    relog::Verdict const verdict = relog::Decide(facts);
+    if (verdict == relog::Verdict::Rejoin)
     {
-        sLog.outString("TortoiseBots run: %s did not rejoin its run party at login (%s)", bot->GetName().c_str(), relog::Text(verdict));
+        // GroupWith binds the bot to the leader (its master and commander): the binding its run gave it. Its run role stays in the role storage across
+        // the logout, and the next run's start sets the roles again.
+        std::string const error = BotMgr::Instance().GroupWith(botGuid, leaderGuid, false);
+        if (error.empty())
+        {
+            RelogLedger().Forget(botGuid);
+            sLog.outString("TortoiseBots run: %s rejoined the party of %s at login", bot->GetName().c_str(), leader->GetName().c_str());
+        }
+        else
+            sLog.outString("TortoiseBots run: %s did not rejoin the party of %s at login: %s", bot->GetName().c_str(), leader->GetName().c_str(),
+                error.c_str());
         return;
     }
-    // GroupWith binds the bot to the leader (its master and commander): the binding its run gave it. Its run role stays in the role storage across
-    // the logout, and the next run's start sets the roles again.
-    std::string const error = BotMgr::Instance().GroupWith(botGuid, leaderGuid, false);
-    if (error.empty())
-        sLog.outString("TortoiseBots run: %s rejoined the party of %s at login", bot->GetName().c_str(), leader->GetName().c_str());
+    if (relog::KeepForStart(verdict))
+        sLog.outString("TortoiseBots run: %s did not rejoin its run party at login (%s): the next run start re-adds it", bot->GetName().c_str(),
+            relog::Text(verdict));
     else
-        sLog.outString("TortoiseBots run: %s did not rejoin the party of %s at login: %s", bot->GetName().c_str(), leader->GetName().c_str(), error.c_str());
+    {
+        RelogLedger().Forget(botGuid);
+        sLog.outString("TortoiseBots run: %s did not rejoin its run party at login (%s): the entry is dropped", bot->GetName().c_str(),
+            relog::Text(verdict));
+    }
+}
+
+// A bot whose login could not rejoin (the leader was fighting, inside an instance or a BG, or the party's run still ran) is put back by the next start
+// of that leader's run: bots only, into the same party, when it has a free seat and the bot is still free. Anything else drops the entry.
+void RejoinRelogOnStart(Player* leader, Group* group, uint32 nowMs)
+{
+    // A run that still runs (the login kept the entry for exactly that) owns the party until it ends; a mixed party is refused by the start anyway.
+    RunRec* active = Find(leader->GetGUID());
+    if ((active && !Ended(*active)) || PartyHasPlayer(group))
+        return;
+    RelogLedger().Prune(nowMs);
+    for (auto const& [botGuid, entry] : RelogLedger().Entries())
+    {
+        if (entry.leader != leader->GetGUID())
+            continue;
+        if (entry.group != group->GetGUID())
+        {
+            RelogLedger().Forget(botGuid);
+            sLog.outString("TortoiseBots run: %s logged out of another party of %s; the relog entry is dropped", botGuid.ToString().c_str(),
+                leader->GetName().c_str());
+            continue;
+        }
+        Player* bot = InWorld(botGuid);
+        if (!bot || !BotMgr::Instance().IsBot(botGuid))
+        {
+            RelogLedger().Forget(botGuid);
+            sLog.outString("TortoiseBots run: %s is not a host bot in the world; the relog entry is dropped", botGuid.ToString().c_str());
+            continue;
+        }
+        if (bot->GetGroup() || !BotMgr::Instance().MasterOf(botGuid).IsEmpty())
+        {
+            RelogLedger().Forget(botGuid);
+            sLog.outString("TortoiseBots run: %s is grouped or commanded already; the relog entry is dropped", bot->GetName().c_str());
+            continue;
+        }
+        // The run start needs every member in its instance; a bot elsewhere would refuse the start, so it waits for a later one.
+        if (bot->GetMapId() != leader->GetMapId() || bot->GetInstanceId() != leader->GetInstanceId())
+            continue;
+        if (group->GetMembersCount() >= MAX_GROUP_SIZE)
+            continue;       // a later start may have a seat
+        std::string const error = BotMgr::Instance().GroupWith(botGuid, leader->GetGUID(), false);
+        RelogLedger().Forget(botGuid);
+        if (error.empty())
+            sLog.outString("TortoiseBots run: %s rejoined the party of %s at the run start", bot->GetName().c_str(), leader->GetName().c_str());
+        else
+            sLog.outString("TortoiseBots run: %s did not rejoin the party of %s at the run start: %s", bot->GetName().c_str(),
+                leader->GetName().c_str(), error.c_str());
+    }
 }
 
 void OnBotLogout(ObjectGuid leader)
@@ -1982,6 +2078,9 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     Group* group = leader->GetGroup();
     if (!group || group->GetLeaderGUID() != leader->GetGUID())
         return refuse("not-leader", name + " does not lead a party");
+    // A bot of this party whose login could not rejoin (the leader was fighting, inside an instance or in a run) is put back before the member checks
+    // read the party.
+    RejoinRelogOnStart(leader, group, nowMs);
     // #351: a raid group may start a run of its own. The knob is read once, here: a conf reload mid-run changes nothing for a running run.
     raidrun::GroupObs kind;
     kind.knobOn = sPlayerbotAIConfig.dungeonRunRaid;
