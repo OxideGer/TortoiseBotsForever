@@ -43,7 +43,7 @@ namespace ai
     // the surfacing move went out (or was held) this tick.
     bool SurfaceForBreath(PlayerbotAI* ai, Player* bot);
 
-    // True while SurfaceForBreath owns the bot's movement (#727): other movement orders wait until the surfacing ends.
+    // True while SurfaceForBreath owns the bot's movement: other movement orders wait until the surfacing ends.
     bool SurfacingForBreath(PlayerbotAI* ai);
 
     class MovementAction : public Action

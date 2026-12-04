@@ -2771,7 +2771,7 @@ void BossTacticsStrategy::InitReactionMultipliers(std::list<Multiplier*>& multip
 void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     // The breath watchdog is in both engines: an idle party, a follower and a fighting bot all run the dungeon
-    // strategy, so whichever engine is ticking surfaces a bot whose breath runs low (#727: it owns the movement then).
+    // strategy, so whichever engine is ticking surfaces a bot whose breath runs low; it owns the movement while it does.
     triggers.push_back(new TriggerNode("breath low",
         NextAction::array(0, new NextAction("surface for breath", ACTION_EMERGENCY + 5), nullptr)));
     triggers.push_back(new TriggerNode("enter boss tactics",NextAction::array(0,new NextAction("enable boss tactics strategy",100),nullptr)));

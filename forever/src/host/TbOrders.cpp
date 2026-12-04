@@ -1337,7 +1337,7 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     if (rec->second.queue.empty())
         return;
     uint32 const now = NowMs();
-    // #727: the breath watchdog owns the bot's movement while it surfaces (SurfaceForBreath). Every queued order waits here
+    // The breath watchdog owns the bot's movement while it surfaces (SurfaceForBreath). Every queued order waits here
     // instead of pulling the bot back down; refreshing queuedAt stops the order age timer from expiring an order the watchdog
     // made wait, and the queue (the bot's engine is ticking) is the same one the run reads as pending.
     if (ai::SurfacingForBreath(ai))
