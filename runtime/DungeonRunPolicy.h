@@ -22937,8 +22937,6 @@ inline bool CombatLetGoAllowsSkip(const Run& r, bool fighting)
     return !fighting || CombatLetGo(r);
 }
 
-// One tick of that grace (Codex adversarial review of b981daeb): any engaged unit attackable, a step that does
-// not let it go, or a changed set starts it over at once. True once the same set has stood kUnattackableGraceMs.
 // One tick of that grace (Codex adversarial review of b981daeb): an engaged unit that is attackable and not held
 // (CannotDieNow), a step that does not let it go, or a changed set starts it over at once. True once the same set
 // has stood kUnattackableGraceMs.
