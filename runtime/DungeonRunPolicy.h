@@ -15619,19 +15619,25 @@ inline bool RescueHostileHolds(float dz, float distance2d, float range, bool noA
         distance2d <= range;
 }
 
-// One unit of the glue's rescue read holds (x, y, z): within its own aggro reach plus kLiveHostileMarginYd of it, and
-// on its floor. The reach is an aggro sphere, not a column: a unit kStragglerDzYd up or down is on another storey
-// and cannot wake on the point (the walking covers the same rule), so it holds nothing.
+// One unit of the glue's rescue read holds (x, y, z): within its own aggro reach plus kLiveHostileMarginYd of it.
+// Height alone is no drop: a unit 9 yd up a ramp 5 yd away wakes on the point (the aggro model reads aggro across
+// dz 11), and one straight overhead inside its reach holds too. It stops holding only when it is on another storey
+// (|dz| past the aggro model's floor limit) AND out of its reach in 2D — the same reach plus margin the hold uses.
 inline bool LiveHostileHoldsPoint(const StandPackReach& u, float x, float y, float z)
 {
-    return std::fabs(u.z - z) <= kStragglerDzYd &&
-        ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= u.reachYd + kLiveHostileMarginYd;
+    float const reach = u.reachYd + kLiveHostileMarginYd;
+    float const dx = u.x - x;
+    float const dy = u.y - y;
+    bool const outOfReach2d = dx * dx + dy * dy > reach * reach;
+    if (std::fabs(u.z - z) > ai::kAggroFloorDz && outOfReach2d)
+        return false;
+    return ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= reach;
 }
 
-// A live hostile stands within its own aggro reach plus kLiveHostileMarginYd of (x, y, z), on its floor: the glue's
-// rescue read (Facts::rescueReach: living, not evading creatures with their aggro reach at the party's lowest level).
-// An empty read holds nothing; a read that never came (Facts::rescueRead false) is the caller's to refuse, not this
-// test's.
+// A live hostile stands within its own aggro reach plus kLiveHostileMarginYd of (x, y, z) (LiveHostileHoldsPoint):
+// the glue's rescue read (Facts::rescueReach: living, not evading creatures with their aggro reach at the party's
+// lowest level). An empty read holds nothing; a read that never came (Facts::rescueRead false) is the caller's to
+// refuse, not this test's.
 inline bool LiveHostileNearPoint(const std::vector<StandPackReach>& reach, float x, float y, float z)
 {
     for (const StandPackReach& u : reach)

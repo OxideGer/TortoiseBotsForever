@@ -17036,18 +17036,31 @@ static void TestTheRescueNeverTeleportsAloneOntoLiveHostiles()
     CHECK(LiveHostileNearPoint(live, -422.4f, 82.4f, -172.9f));
     CHECK(LiveHostileNearPoint(live, -422.4f, 82.4f + 28.0f, -172.9f));
     CHECK(!LiveHostileNearPoint(live, -422.4f, 82.4f + 29.0f, -172.9f));
-    // A unit on another floor holds nothing (kStragglerDzYd: 8 yd up or down is another floor), even standing
-    // right over the point inside its aggro reach.
+    // Height alone is no drop: a unit 9 yd up a ramp and 5 yd away in 2D (10.3 yd in 3D) still wakes on the point
+    // (the aggro model reads aggro across dz 11), and one straight overhead inside its reach holds too.
     {
+        std::vector<StandPackReach> ramp = {mob};
+        ramp[0].z = -172.9f + 9.0f;
+        ramp[0].y = 82.4f + 5.0f;
+        CHECK(LiveHostileNearPoint(ramp, -422.4f, 82.4f, -172.9f));
         std::vector<StandPackReach> above = {mob};
         above[0].z = -172.9f + 10.0f;
-        CHECK(!LiveHostileNearPoint(above, -422.4f, 82.4f, -172.9f));
+        CHECK(LiveHostileNearPoint(above, -422.4f, 82.4f, -172.9f));
         std::vector<StandPackReach> below = {mob};
         below[0].z = -172.9f - 10.0f;
-        CHECK(!LiveHostileNearPoint(below, -422.4f, 82.4f, -172.9f));
-        std::vector<StandPackReach> near = {mob};
-        near[0].z = -172.9f + kStragglerDzYd;
-        CHECK(LiveHostileNearPoint(near, -422.4f, 82.4f, -172.9f));
+        CHECK(LiveHostileNearPoint(below, -422.4f, 82.4f, -172.9f));
+    }
+    // Another storey's pack: past the aggro model's floor limit (dz 15) AND out of its 2D reach (30 yd of 28)
+    // holds nothing; 3 yd away in 2D still holds.
+    {
+        std::vector<StandPackReach> far = {mob};
+        far[0].z = -172.9f + 15.0f;
+        far[0].y = 82.4f + 30.0f;
+        CHECK(!LiveHostileNearPoint(far, -422.4f, 82.4f, -172.9f));
+        std::vector<StandPackReach> close = {mob};
+        close[0].z = -172.9f - 15.0f;
+        close[0].y = 82.4f + 3.0f;
+        CHECK(LiveHostileNearPoint(close, -422.4f, 82.4f, -172.9f));
     }
 
     // The plan alone calls the point clear; the live read does not.
