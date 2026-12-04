@@ -385,10 +385,13 @@ public:
     // StartPullWindow writes the pull's delay into "wait for attack time" and
     // adds "wait for attack" to the engines that lack it; the window owns only
     // those copies and puts the old delay back when it ends.
-    void StartPullWindow(uint8 windowSeconds, bool leadKeyed = false, uint8 minSeconds = 0, bool fightStart = false);
+    // pullerGuid: the bot whose pull opened the window (StartPullWindow). A live mob on that bot is the pull landing, not a party
+    // add, so a hunter's or rogue's own pull is not ended at once by PullHoldExpiredTrigger.
+    void StartPullWindow(uint8 windowSeconds, bool leadKeyed = false, uint8 minSeconds = 0, bool fightStart = false, uint64_t pullerGuid = 0);
     void StartEngageWindow(uint64_t requesterGuid, uint32 delaySeconds = ai::kEngageDefaultDelaySeconds, uint32 timeoutSeconds = ai::kEngageTimeoutSeconds);
     bool HasEngagePullWindow() const { return pullWindow_.Running() && pullWindow_.engage; }
     uint64_t EngageRequesterGuid() const { return pullWindow_.engageRequesterGuid; }
+    uint64_t PullWindowPullerGuid() const { return pullWindow_.pullerGuid; }
     void MarkEngageCombatStarted() { pullWindow_.MarkEngageCombatStarted(time(0)); }
     bool EngageCombatStarted() const { return pullWindow_.engageCombatStart != 0; }
     uint32 EngageCombatElapsed() const { return pullWindow_.engageCombatStart ? uint32(time(0) - pullWindow_.engageCombatStart) : 0; }
@@ -441,12 +444,12 @@ public:
     // other movement order clears it.
     bool RunHoldActive() const { return runHoldActive_; }
     void SetRunHoldActive(bool on) { runHoldActive_ = on; }
-    // Lift the run's hold: drop "stay" from every engine and, when that leaves
-    // no movement mode, put the bot's default back. The hold's position entry
-    // stays; only the rooting goes. A player's own stay was never marked, so
-    // this never reaches it. The pull's anchor hold ("pull hold") is not the
-    // run's and is left to its own release.
-    void LiftRunHold();
+    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves
+    // none; a lift in a fight of a run that is still going passes false, because the default (`follow` of a real player master)
+    // runs in the reaction engine in combat and would walk the lead toward its commander mid-pull. The hold's position entry
+    // stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
+    // ("pull hold") is not the run's and is left to its own release.
+    void LiftRunHold(bool restoreDefault);
     // An explicit `.bot` movement order supersedes the movement orders still
     // waiting from chat ("stay", "follow", ...): drops them from the queued
     // chat commands and clears their triggers, so an older `/p stay` cannot

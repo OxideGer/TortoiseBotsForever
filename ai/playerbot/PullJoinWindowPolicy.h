@@ -49,6 +49,7 @@ namespace ai
         bool landed = false;           // Restamp(now, true) ran: the pull landed (ordinary pull) or the pullback tank is back
         bool fightStart = false;       // a fight-start hold (no pull), not a run-leader pull
         bool engage = false;           // player-pull engage hold: waiting for requester combat + delay or melee
+        std::uint64_t pullerGuid = 0;  // the bot whose pull opened the window (a hunter's or rogue's own pull is not a party add)
         std::uint64_t engageRequesterGuid = 0;
         std::time_t engageCombatStart = 0;
         unsigned engageDelaySeconds = kEngageDefaultDelaySeconds;
@@ -61,7 +62,8 @@ namespace ai
         // "wait for attack time" before this pull wrote its delay. A pull
         // ordered while an earlier one still runs (a chain pull) keeps that
         // pull's engines and the value from before the first one.
-        void Start(std::time_t now, unsigned addedMask, unsigned previousWaitSeconds, bool leadKeyedIn = false, unsigned minSecondsIn = 0, bool fightStartIn = false)
+        void Start(std::time_t now, unsigned addedMask, unsigned previousWaitSeconds, bool leadKeyedIn = false, unsigned minSecondsIn = 0,
+            bool fightStartIn = false, std::uint64_t pullerGuidIn = 0)
         {
             if (start)
                 addedEngines |= addedMask;
@@ -74,6 +76,7 @@ namespace ai
             leadKeyed = leadKeyedIn;
             minSeconds = minSecondsIn;
             fightStart = fightStartIn;
+            pullerGuid = pullerGuidIn;
             landed = false;
             engage = false;
             engageRequesterGuid = 0;
@@ -96,6 +99,7 @@ namespace ai
             leadKeyed = false;
             minSeconds = 0;
             fightStart = false;
+            pullerGuid = 0;
             landed = false;
             engage = true;
             engageRequesterGuid = requesterGuid;

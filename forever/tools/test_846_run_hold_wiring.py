@@ -29,16 +29,16 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
         triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
         scan = block(triggers, "bool PartyMemberAddHit(", "}  // namespace")
         # A live, in-combat, not crowd-controlled mob whose victim is a live group member on the bot's map, and
-        # neither the bot nor the tank nor the engage requester.
+        # neither the bot nor the tank nor the puller.
         self.assertIn('GetValue<std::list<ObjectGuid>>("attackers")', scan)
         self.assertIn("IsCrowdControlled(ai, unit)", scan)
-        self.assertIn("victim == bot || victim == tank || victim == requester", scan)
+        self.assertIn("GuidKeyCompat(victim->GetGUID()) == pullerKey", scan)
         self.assertIn("member->GetGroup() != group", scan)
         # Both fact structures get it.
         engage = block(triggers, "if (ai->HasEngagePullWindow())", "const char* reason = ai::EngageReleaseReason(facts);")
-        self.assertIn("facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, requester);", engage)
+        self.assertIn("facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, ai->EngageRequesterGuid());", engage)
         lead = block(triggers, "ai::PullLeadFacts facts;", "const char* reason = ai::PullLeadReleaseReason(facts);")
-        self.assertIn("facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, nullptr);", lead)
+        self.assertIn("facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, ai->PullWindowPullerGuid());", lead)
 
     def test_the_plain_pullback_window_releases_on_a_party_add(self):
         triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
@@ -46,20 +46,43 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
         self.assertIn('SetPullReleaseReason("party-add")', plain)
         self.assertIn("return true;", plain)
 
+    def test_the_plain_window_asks_the_puller_itself(self):
+        # A pull opened by a non-tank (hunter, rogue) must not end at once on the mob that landed on the puller: the
+        # window carries the bot whose pull opened it.
+        triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
+        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (ai->PullWindowExpired")
+        self.assertIn("PartyMemberAddHit(ai, bot, PartyTank(bot), ai->PullWindowPullerGuid())", plain)
+        ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.h").read_text()
+        self.assertIn("uint64_t PullWindowPullerGuid() const", ai)
+        actions = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
+        self.assertIn("GuidKeyCompat(tank->GetGUID())", actions)
+        window = (ROOT / "ai" / "playerbot" / "PullJoinWindowPolicy.h").read_text()
+        self.assertIn("pullerGuid = pullerGuidIn;", window)
+        self.assertIn("pullerGuid = 0;", window)
+
 
 class TheRunMarksItsOwnHolds(unittest.TestCase):
     def test_orders_marks_only_the_hold_verbs_and_clears_the_rest(self):
         orders = text("host/TbOrders.cpp")
         spec = block(orders, 'if (o.verb == "follow")\n    {\n        if (!o.arg.empty()', 'if (o.verb == "come")')
         self.assertIn('bool const holdOrder = o.verb == "stay" || o.verb == "come" || o.verb == "move-direct";', orders)
-        self.assertIn("if (!holdOrder && ai->RunHoldActive())", orders)
-        self.assertIn("NoteRunHold(bot, ai, o.fromRun);", spec)
+        self.assertIn("if (!holdOrder)", orders)
+        self.assertIn("NoteRunHold(bot, ai, o);", spec)
+
+    def test_a_strategy_command_naming_a_movement_mode_ends_the_claim(self):
+        # `.bot co +stay` (the chat form) never goes through the order queue, so the claim must end where every strategy
+        # change meets: the AI's own ChangeStrategy. The order form reaches the same place.
+        ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.cpp").read_text()
+        change = block(ai, "void PlayerbotAI::ChangeStrategy(", "void PlayerbotAI::PrintStrategies")
+        self.assertIn("ai::StrategyListNamesMovementMode(names)", change)
+        self.assertIn("runHoldActive_ = false;", change)
 
     def test_the_lead_hold_is_the_runs(self):
         orders = text("host/TbOrders.cpp")
         hold = block(orders, "if (ShouldHoldLead(following, bot->IsInCombat(), pullActive))", "// M2:")
         self.assertIn('ai->SetMovementStrategy("stay");', hold)
         self.assertIn("ai->SetRunHoldActive(true);", hold)
+        self.assertIn("RememberLeadStand(bot);", hold)
 
     def test_the_rescue_and_the_end_of_a_bot_led_run_are_marked(self):
         self.assertIn("ai->SetRunHoldActive(true);", text("host/run/TbRunOrders.cpp"))
@@ -79,22 +102,48 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
         orders = text("host/TbOrders.cpp")
         tick = block(orders, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)", "// #313 (b)")
         self.assertIn("LiftRunHoldInFight(bot, ai);", tick)
-        lift = block(orders, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)", "// The provenance")
+        self.assertIn("ResumeLiftedRunHold(bot, ai);", tick)
+        lift = block(orders, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)", "// #846: the other half")
         self.assertIn("run::RunHoldLifted(true, inCombat, mobOnPartyMember)", lift)
-        self.assertIn("ai->LiftRunHold();", lift)
-        note = block(orders, "void NoteRunHold(", "std::string Run(")
-        self.assertIn("ai->SetRunHoldActive(fromRun);", note)
+        self.assertIn("run::RunHoldRestoresDefault(runActive, inCombat)", lift)
+        self.assertIn("ai->LiftRunHold(", lift)
+        # A hold a fight lifted is remembered with its run and step, so it can go back out of the fight.
+        remember = block(orders, "void RememberRunHold(Player* bot, Order const& o)", "// The lead's stand between pulls")
+        self.assertIn("hold.step = runRec->run.step;", remember)
+        self.assertIn("hold.runId = runRec->runId;", remember)
+        self.assertIn("RunHolds()[bot->GetGUID()] = hold;", remember)
+        note = block(orders, "void NoteRunHold(", "std::string Run(Player* bot")
+        self.assertIn("ai->SetRunHoldActive(o.fromRun);", note)
+        self.assertIn("RememberRunHold(bot, o);", note)
         self.assertIn("LiftRunHoldInFight(bot, ai);", note)
+
+    def test_the_lift_back_is_the_runs_own_order_on_the_same_step(self):
+        orders = text("host/TbOrders.cpp")
+        resume = block(orders, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)", "// The provenance")
+        # Out of the fight only; the fight decides when the hold comes back.
+        self.assertIn("bot->IsInCombat()", resume)
+        self.assertIn("bot->IsBeingTeleported()", resume)
+        # The same run, still running, on the same step: otherwise it is dropped with its reason.
+        self.assertIn("run::RunHoldFate(", resume)
+        self.assertIn("run::HoldFateNote(fate)", resume)
+        self.assertIn("h3::QueueOrder(bot, hold.spec, code, detail, seq)", resume)
+        self.assertIn("run::HoldFate::TakenOver", resume)
+        # The record is one per bot and goes with the bot's order record at logout.
+        self.assertIn("RunHolds().erase(guid);", block(orders, "void ForgetBotRecords(", "\n}\n"))
+        pure = (ROOT / "forever" / "src" / "host" / "run" / "TbRunHoldPure.h").read_text()
+        self.assertIn("enum class HoldFate", pure)
+        self.assertIn("inline HoldFate RunHoldFate(bool found", pure)
+        self.assertIn("inline char const* HoldFateNote(HoldFate fate)", pure)
 
     def test_the_lift_drops_stay_in_every_engine_and_keeps_a_pull_hold(self):
         ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.cpp").read_text()
-        lift = block(ai, "void PlayerbotAI::LiftRunHold()", "std::string PlayerbotAI::HandleRemoteCommand")
+        lift = block(ai, "void PlayerbotAI::LiftRunHold(bool restoreDefault)", "std::string PlayerbotAI::HandleRemoteCommand")
         self.assertIn("runHoldActive_ = false;", lift)
         for engine in ("BOT_STATE_REACTION", "BOT_STATE_NON_COMBAT", "BOT_STATE_COMBAT"):
             self.assertIn(engine, lift)
         self.assertIn('ChangeStrategy("-stay"', lift)
         self.assertIn('positions.find("pull hold")', lift)
-        self.assertIn("HasActiveMovementStrategy()", lift)
+        self.assertIn("restoreDefault && !HasActiveMovementStrategy()", lift)
         self.assertIn('"+" + GetDefaultMovementStrategy()', lift)
 
     def test_a_movement_mode_change_ends_the_claim(self):

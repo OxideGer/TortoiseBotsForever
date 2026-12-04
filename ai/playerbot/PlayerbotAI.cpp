@@ -3949,6 +3949,12 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
     if (names.find("-wait for attack") != std::string::npos)
         ReleasePullHold();
 
+    // A movement mode set through a strategy command (`co +stay`, `nc +follow`, the chat form and the `.tb order` one
+    // alike) is the player's own hold, or its release: the run ceases to own the bot's stay, so a fight never lifts it as
+    // the run's (#846).
+    if (ai::StrategyListNamesMovementMode(names))
+        runHoldActive_ = false;
+
     if(type == BotState::BOT_STATE_ALL)
     {
         for (uint8 i = 0; i < (uint8)BotState::BOT_STATE_ALL; i++)
@@ -5088,7 +5094,7 @@ void PlayerbotAI::ReleasePullHold()
     }
 }
 
-void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 minSeconds, bool fightStart)
+void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 minSeconds, bool fightStart, uint64_t pullerGuid)
 {
     if (!aiObjectContext)
         return;
@@ -5117,7 +5123,7 @@ void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 min
     }
 
     waitTime->Set(windowSeconds);
-    pullWindow_.Start(time(0), added, previousSeconds, leadKeyed, minSeconds, fightStart);
+    pullWindow_.Start(time(0), added, previousSeconds, leadKeyed, minSeconds, fightStart, pullerGuid);
 }
 
 void PlayerbotAI::StartEngageWindow(uint64_t requesterGuid, uint32 delaySeconds, uint32 timeoutSeconds)
@@ -5401,12 +5407,12 @@ void PlayerbotAI::EndStayForOrder()
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
 }
 
-void PlayerbotAI::LiftRunHold()
+void PlayerbotAI::LiftRunHold(bool restoreDefault)
 {
     runHoldActive_ = false;
     // The run's hold is a stay like any other in the engines; its position
-    // entry is left alone (a later run order walks the bot back to it, the
-    // lead's own hold is re-applied at the spot it stands on). A pull's anchor
+    // entry is left alone (the run re-issues the hold it lifted, the lead's
+    // own stand is re-applied at the spot it stands on). A pull's anchor
     // hold owns its stay and releases it itself, so it is not touched here.
     if (aiObjectContext)
     {
@@ -5418,7 +5424,7 @@ void PlayerbotAI::LiftRunHold()
     ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
     ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
-    if (!HasActiveMovementStrategy())
+    if (restoreDefault && !HasActiveMovementStrategy())
     {
         std::string const movement = "+" + GetDefaultMovementStrategy();
         ChangeStrategy(movement, BotState::BOT_STATE_REACTION);

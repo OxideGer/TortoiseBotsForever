@@ -52,10 +52,12 @@ namespace
     }
 
     // #846: a live hostile in combat whose victim is a live party member other
-    // than the tank (and the requester of an engage hold, and this bot) has
-    // landed on the party: the careful pull is over. A crowd-controlled mob is
-    // hitting nobody, so its stale victim does not end the pull.
-    bool PartyMemberAddHit(PlayerbotAI* ai, Player* bot, Player* tank, Player* requester)
+    // than the tank (and the puller, and this bot) has landed on the party: the
+    // careful pull is over. A crowd-controlled mob is hitting nobody, so its
+    // stale victim does not end the pull. `pullerKey`: the window's own guid key
+    // (PlayerbotAI::PullWindowPullerGuid), so a hunter's or rogue's own pull
+    // landing on the puller is not read as an add; 0 = no puller known.
+    bool PartyMemberAddHit(PlayerbotAI* ai, Player* bot, Player* tank, uint64 pullerKey)
     {
         Group* group = bot->GetGroup();
         AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
@@ -69,7 +71,7 @@ namespace
             if (ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit))
                 continue;
             Unit* victim = unit->GetVictim();
-            if (!victim || victim == bot || victim == tank || victim == requester)
+            if (!victim || victim == bot || victim == tank || GuidKeyCompat(victim->GetGUID()) == pullerKey)
                 continue;
             Player* member = dynamic_cast<Player*>(victim);
             if (!member || !member->IsAlive() || !member->IsInWorld() ||
@@ -278,7 +280,7 @@ bool PullHoldExpiredTrigger::IsActive()
         if (facts.requesterAlive && !facts.botIsVictim)
         {
             Player* tank = PartyTank(bot);
-            facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, requester);
+            facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, ai->EngageRequesterGuid());
 
             auto checkMeleeOn = [&](Player* anchor)
             {
@@ -333,8 +335,10 @@ bool PullHoldExpiredTrigger::IsActive()
     // #846: an add on a party member who is not the tank ends the careful pull
     // at once on every window, the plain pullback's included (the lead-keyed
     // window asks the same rule through PullLeadReleaseReason). The held bots
-    // join the fight; the tank picks the add up (TankTargetValue).
-    if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit(ai, bot, PartyTank(bot), nullptr))
+    // join the fight; the tank picks the add up (TankTargetValue). The puller
+    // itself is not a party add: a hunter's or rogue's own pull landing on it
+    // is what the window is for.
+    if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit(ai, bot, PartyTank(bot), ai->PullWindowPullerGuid()))
     {
         ai->SetPullReleaseReason("party-add");
         return true;
@@ -358,7 +362,7 @@ bool PullHoldExpiredTrigger::IsActive()
     facts.tankAlive = tank != nullptr;
     if (tank)
         facts.tankLow = tank->GetHealthPct() < ai::kPullLeadPanicHpPct;
-    facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, nullptr);
+    facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, ai->PullWindowPullerGuid());
     for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "attackers"))
     {
         Unit* unit = ai->GetUnit(guid);

@@ -188,6 +188,17 @@ int main()
     }
     std::cout << "  [PASS] plain pull: window ends join delay after the landing\n";
 
+    // #846: the window remembers the bot whose pull opened it, so a live mob on that bot is the pull landing and not a party
+    // add. An engage window is a player's hold, not a pull: it carries no puller.
+    {
+        ai::PullJoinWindow window;
+        window.Start(100, 0xF, 10, false, 0, false, 42);
+        CHECK(window.pullerGuid == 42);
+        window.StartEngage(200, 0xF, 10, 7, 2, 10);
+        CHECK(window.pullerGuid == 0);
+    }
+    std::cout << "  [PASS] the pull window carries its puller; an engage window does not\n";
+
     // The leak (headless repro L1b): the mob dies inside the window. Combat
     // end releases the anchor; the window must still end on its own clock.
     {
