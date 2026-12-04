@@ -229,10 +229,15 @@ def check_boundaries():
     # The formation slot walk is the formation feature's own engine code: its
     # policy, shapes, trigger and action change with it.
     # The run leader's step machine is the run feature's own engine code: a run
-    # fix changes it with its policy test and its documentation.
+    # fix changes it with its policy test and its documentation. The runner finish
+    # is the bot AI's own policy: a runner's chase is bounded where its movement is
+    # decided, so it changes with its policy, its value glue and the fight anchor.
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h",
                "runtime/DecisionCaptureFields.gen.h",
+               "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
+               "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
+               "ai/playerbot/strategy/values/DpsTargetValue.cpp",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h"}
