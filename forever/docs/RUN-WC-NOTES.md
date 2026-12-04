@@ -871,8 +871,9 @@ Two rules changed:
   (`HoldEngageTarget`) puts it first too. Its orders are no pick-up: they leave `guardOrders` (the pick-ups' budget)
   alone and take only their own unit's retries in `guardUnitOrders` (kGuardOrdersPerUnit), so a persistent attacker
   cannot starve a healer's pick-up; `holdEngageGuid` keeps the guard's 2 s spacing in both directions, and while a unit
-  is on the NPC the hold's engage never re-sends it through `HoldEngageTarget` (CheckGuard stands the tick down instead),
-  so the retries stay bounded and the pick-ups' budget is never charged.
+  is on the NPC the hold's engage never re-sends it through `HoldEngageTarget` (CheckGuard stands the tick down instead,
+  and `HoldEngageTarget` itself never takes an NPC attacker), so the retries stay bounded and the pick-ups' budget is
+  never charged -- not even after they are spent.
 * **The escort is read where he walks.** The NPC is read before the spot's `kSeeYd` visibility gate
   (`ReadEscortNpc`): a follow may take the party past the point's window, and there the hold goes on with him instead of
   walking back to the point (past the window, `HoldStep`'s approach hop is skipped for him). The hold's units are read
@@ -895,5 +896,6 @@ leaves `guardOrders` at 0 and nothing follows it in the next tick; at 80 yd from
 radius fixes (41 and 3 checks); `TestEscortNpcDiesFarFromPoint` holds the party where he fell (no move order) and pauses
 on the gossip with his name; `TestEscortReadRules` covers the stray before the wave, the unread list on a started event,
 and a refused escort target (its own `kGuardOrdersPerUnit` retries, then the healer's pick-up with `guardOrders` at 1).
-These fail on the code before the three fixes (4 and 6 checks). `test_run_wc: 854 checks, 0 failed (plan: 302 steps, 31
-legs, 193 unit rows)`.
+These fail on the code before the three fixes (4 and 6 checks), and `TestEscortRetriesStopEngage` (a spent attacker is
+not re-sent through the ordinary engage, its count stays at the cap, `guardOrders` at 0) fails on the old fallback.
+`test_run_wc: 858 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.

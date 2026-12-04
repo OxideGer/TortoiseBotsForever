@@ -19969,17 +19969,18 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
     for (const UnitFact& u : f.units)
         if (awake(u) && u.victimLead)
             holding = true;
-    // The escort NPC's attacker first (his death ends the event), then a healer's, then any awake unit, then the tank's own.
-    auto const rank = [](const UnitFact& u) { return u.victimNpc ? 0 : u.victimHealer ? 1 : u.victimLead ? 3 : 2; };
+    // A healer's attacker first, then any awake unit, then the tank's own.
+    auto const rank = [](const UnitFact& u) { return u.victimHealer ? 0 : u.victimLead ? 2 : 1; };
     const UnitFact* best = nullptr;
     for (const UnitFact& u : f.units)
     {
         if (!awake(u))
             continue;
-        if (CcOrderOut(r, u.guid))
+        // An escort NPC's attacker is HoldNpcAttacker's alone (with its own per-unit retries): here a spent retry would be
+        // re-sent and charged to the pick-ups' budget, and a unit the escort order did not take would take every one.
+        if (u.victimNpc || CcOrderOut(r, u.guid))
             continue;
-        // The NPC's attacker is taken even off its stay: the escort's fight outranks the tank's own.
-        if (!f.leadStaying && !u.victimNpc && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer)))
+        if (!f.leadStaying && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer)))
             continue;
         if (!best || rank(u) < rank(*best) || (rank(u) == rank(*best) && u.distLead < best->distLead))
             best = &u;

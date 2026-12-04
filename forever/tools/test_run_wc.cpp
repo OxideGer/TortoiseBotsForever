@@ -1581,6 +1581,66 @@ void TestEscortReadRules(ai::DungeonPlan const* plan)
     }
 }
 
+// An escort attacker whose retries are spent is not re-sent through the hold's ordinary engage either: nothing goes out for
+// it (the path is not charged to the pick-ups' budget, but a spent retry must not become an order there), and its own count
+// stays at the cap.
+void TestEscortRetriesStopEngage(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    World w;
+    Run at;
+    ReadAt(plan, vipers, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 7850;
+    disciple.entry = 3678;
+    disciple.x = hold.x + 2.0f;
+    disciple.y = hold.y;
+    disciple.z = hold.z;
+    w.mobs.push_back(disciple);
+    Mob wave;
+    wave.handle = 7851;
+    wave.entry = 5755;
+    wave.x = disciple.x + 1.0f;
+    wave.y = disciple.y;
+    wave.z = disciple.z;
+    wave.engaged = true;
+    wave.victim = disciple.handle;          // it never changes: the order never takes
+    w.mobs.push_back(wave);
+    at.eventStarted = true;
+    Facts f;
+    BuildPartyFacts(f, w);
+    {
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+    }
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;                   // no ordinary pick: the party fights its own group elsewhere (partyAttackers empty)
+    for (MemberFact& m : f.members)
+        m.inCombat = true;
+    int orders = 0;
+    for (int t = 0; t < 12; ++t)
+        if (Tick(at, f, 1000) == "attack 7851 Mtank")
+            ++orders;
+    CHECK(orders == DungeonRun::kGuardOrdersPerUnit);
+    CHECK(at.guardUnitOrders[7851] == DungeonRun::kGuardOrdersPerUnit);
+    CHECK(at.guardOrders == 0);
+}
+
 // An old corpse of the entry (a Ravager pack killed on the way in) does not end a hold early; a corpse this hold saw die does.
 void TestOldCorpseHold(ai::DungeonPlan const* plan)
 {
@@ -1961,6 +2021,7 @@ int main(int argc, char** argv)
     TestEscortNpcAttackerFirst(plan);
     TestEscortNpcDiesFarFromPoint(plan);
     TestEscortReadRules(plan);
+    TestEscortRetriesStopEngage(plan);
     TestOldCorpseHold(plan);
     std::printf("test_run_wc: %d checks, %d failed (plan: %zu steps, %zu legs, %d unit rows)\n", g_checks, g_fail,
         plan->steps.size(), plan->legs.size(), unitRows);
