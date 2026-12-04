@@ -39,7 +39,7 @@ The command is a GameMaster command: in game, on the console, over remote access
 ### Controls while the run goes on
 
 - `until boss|step <N>|leg <leg>` (a bot-led start only) stops the run before that step: the party stays where it stands and the done note says `stopped before step N (until ...)`. The status line carries `until ... (step N)` while the stop has not come. A player-led run follows the player, so it takes no `until`.
-- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared, the step's queued orders, tasks and pull are dropped with it, and a fight already going on ends first (the skip answers `in-fight` until then). A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
+- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared, the step's queued orders, tasks and pull are dropped with it, and a fight the run still counts (a boss or event phase holds it with no victim) or one a member or the player leading a player-led run is actually in (it has a target or is being attacked) ends first (the skip answers `in-fight` until then; a stale combat flag that nothing fights does not hold it). A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
 - `status <leader>` prints the run line; while the run's boss steps include one waived (alive elsewhere or not found), it ends with `waived boss <entry> (step <N>)` for each, and the done note names them too (`waived: still alive` or `waived: not found`), so a skipped boss is never read as a kill.
 - `list [<leader>]` prints the loaded plans (map, legs, steps) and, with a leader, the legs of its run's plan.
 - `mode <leader>` prints `mode=bot|player` (or `no-run`) and the player-led sentence.
@@ -368,6 +368,7 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 ### Combat reads
 
 - A stale flag gets 20 s grace, then the ceiling runs.
+- A unit that only holds a combat flag (it is at full health, no member or pet has it as a victim, and it hits nobody) stops counting as the fight once the pull's 25 s no-fight retry has passed: the step goes on and the ceiling does not pause on it, and the bots' and their pets' own flags are cleared (never a real player's). A boss or event unit of the plan is never such a unit, whatever the step: its room's fight stays.
 - A critter or a one-hp ambient creature is never an engaged unit: a combat flag held by such units alone ends the fight at once, with no ceiling.
 - An unattackable-only fight is let go, with no ceiling.
 - A pause for the fight ceiling goes on by itself only when every engaged unit cannot be attacked; respawn-nest units are real fights on ForeverCore.
