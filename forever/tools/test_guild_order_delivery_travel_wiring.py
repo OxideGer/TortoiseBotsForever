@@ -10,8 +10,9 @@ Pieces pinned here:
     delivery row instead of ending no-source (GuildOrderWorkPolicy.h);
   * the host tick starts the delivery leg, clears the farm leg, and only ends
     the order when the leg has no point left;
-  * the leg walks to the nearest point on the bot's own continent, banker
-    points only when the bot's rank may deposit, mailbox otherwise;
+  * the leg walks to the nearest point on the bot's own continent, the
+    nearest guild-vault gameobject when the bot's rank may deposit, a
+    mailbox otherwise;
   * the leg is cleared when the row stops delivering and on logout;
   * order hand-overs (delivery, sub-order to parent, enchant and disenchant
     leftovers) mail through MailDraft with no delivery delay, so the stock is
@@ -95,7 +96,13 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         leg = read(DELIVER)
         self.assertIn("sTravelMgr.GetDestinations(", leg)
         self.assertIn("ai::TravelDestinationPurpose::Mail", leg)
-        self.assertIn("ai::TravelDestinationPurpose::GenericRpg", leg)
+        # ForeverCore's bank is a GAMEOBJECT_TYPE_GUILD_BANK vault, not a
+        # banker NPC: the banker point comes from the world's vault spawns.
+        self.assertIn("`gameobject_template`", leg)
+        self.assertIn("`type` = 34", leg)
+        self.assertIn("WorldQueryCompat(", leg)
+        self.assertIn("CollectVaultPoints(", leg)
+        self.assertNotIn("GuildBankerEntries", leg)
         self.assertIn("HasUsableBankTab(", leg)
         self.assertIn("RankMayDepositItems(", leg)
         self.assertIn("point->GetMapId() != bot->GetMapId()", leg)
