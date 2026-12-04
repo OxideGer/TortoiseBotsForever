@@ -700,3 +700,70 @@ func TestMapArtReadOnlyHandlers(t *testing.T) {
 		}
 	}
 }
+
+// fdCount is the test's view of the process's open descriptors; absent /proc it skips.
+func fdCount(t *testing.T) int {
+	t.Helper()
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("no /proc/self/fd here")
+	}
+	return len(ents)
+}
+
+// Repeated manifest, world and image requests close every handle they open: the daemon must not run out of
+// descriptors after a few hundred map loads.
+func TestMapArtNoDescriptorLeak(t *testing.T) {
+	dir := t.TempDir()
+	const man = `{"map":0,"name":"Eastern Kingdoms","layers":[
+		{"id":"a","tiles":[{"file":"a.png","x":0,"y":0,"w":1,"h":1}]},
+		{"id":"b","tiles":[{"file":"b.png","x":1,"y":0,"w":1,"h":1}]}]}`
+	writeManifest(t, dir, "0.json", man, "a.png", "b.png")
+	writeFile(t, dir, "world.json", `{"atlas":"world_atlas.png","continents":[{"map":0,"terrain":"crop_0.png"}]}`)
+	writeFile(t, dir, "world_atlas.png", "\x89PNG atlas")
+	writeFile(t, dir, "crop_0.png", "\x89PNG crop")
+	srv := newServer(t, newDir(t, dir))
+
+	http.DefaultClient.CloseIdleConnections()
+	before := fdCount(t)
+	for range 60 {
+		for _, path := range []string{
+			"/api/v1/mapart/0",
+			"/api/v1/mapart",
+			"/api/v1/mapdata/world",
+			"/mapart/0/a.png",
+			"/mapart/0/world_atlas.png",
+			"/mapart/0/crop_0.png",
+			"/mapart/0/missing.png",
+		} {
+			get(t, srv, path)
+		}
+	}
+	http.DefaultClient.CloseIdleConnections()
+	if after := fdCount(t); after > before+8 {
+		t.Fatalf("descriptors %d -> %d after 420 requests, want them closed", before, after)
+	}
+}
+
+// A name swapped for a link out of the folder between the containment check and the open is refused by the
+// post-open check, so a concurrent asset update cannot hand out a file from outside.
+func TestMapArtSwappedOut(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, outside, "secret.png", "\x89PNG secret")
+	dir := t.TempDir()
+	writeManifest(t, dir, "0.json", oneTile("a.png", 0, 0, 1, 1), "a.png")
+
+	testHookAfterResolve = func(resolved string) {
+		testHookAfterResolve = nil
+		_ = os.Remove(resolved)
+		_ = os.Symlink(filepath.Join(outside, "secret.png"), resolved)
+	}
+	t.Cleanup(func() { testHookAfterResolve = nil })
+	d := newDir(t, dir)
+	if _, err := d.statIn("a.png"); err == nil {
+		t.Fatal("a name swapped for a link out of the folder was opened")
+	}
+	if _, err := d.LoadMapArt(0); err == nil {
+		t.Fatal("a manifest with a swapped tile was loaded")
+	}
+}

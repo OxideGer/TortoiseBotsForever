@@ -265,25 +265,19 @@
   function drawLayers(frag) {
     const world = state.world, u = state.unit, v = state.view;
     if (!world) return;
-    const W = u.w, H = u.h;
+    const W = u.w, H = u.h, s = metrics().s;
     for (const c of world.continents || []) {
       const art = state.arts.get(+c.map);
       const fr = MD.frameOf(world, +c.map);
       if (!art || !fr || !Array.isArray(art.layers)) continue;
       const a = MD.frameToPlane(fr, v.x, v.y, W, H), b = MD.frameToPlane(fr, v.x + v.w, v.y + v.h, W, H);
       const box = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)];
-      const ypp = MD.worldYdPerPx(fr, W) * (v.w / W);
+      const ypp = MD.worldYdPerPx(fr, W) / s;
       for (const hit of MD.tilesIn(art.layers, state.style, ypp, box)) {
         const t = hit.tile, p0 = MD.planeToFrame(fr, t.x, t.y, W, H), p1 = MD.planeToFrame(fr, t.x + t.w, t.y + t.h, W, H);
         frag.appendChild(mapImage(t.url, Math.min(p0.u, p1.u), Math.min(p0.v, p1.v), Math.abs(p1.u - p0.u), Math.abs(p1.v - p0.v)));
       }
     }
-  }
-
-  function toPanel(u, v) {
-    const view = state.view, dom = state.dom;
-    const pw = dom.svg.clientWidth || 1, ph = dom.svg.clientHeight || 1;
-    return { x: ((u - view.x) / view.w) * pw, y: ((v - view.y) / view.h) * ph };
   }
 
   function projFor(mapId) {
@@ -298,7 +292,8 @@
 
   function zoneBox(z) {
     const p = projFor(z.map);
-    const a = toPanel(p(z.xN, z.y0).x, p(z.xN, z.y0).y), b = toPanel(p(z.xS, z.y1).x, p(z.xS, z.y1).y);
+    const q0 = p(z.xN, z.y0), q1 = p(z.xS, z.y1);
+    const a = toPanel(q0.x, q0.y), b = toPanel(q1.x, q1.y);
     return { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) };
   }
 

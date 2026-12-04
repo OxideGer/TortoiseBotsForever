@@ -117,9 +117,14 @@ func safeRel(name string) bool {
 // are refused before any open.
 var mapArtPath = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*\.png$`)
 
+// testHookAfterResolve, set only by tests, runs between the containment check and the open so a test can swap the
+// name for a link out of the folder and prove the post-open check refuses it.
+var testHookAfterResolve func(string)
+
 // openIn opens one file of the folder and returns it with its stat. The name and the file it resolves to must
 // both stay inside the folder: a symbolic link is followed only when its target does, like every other served
-// folder here.
+// folder here. After the open the name is resolved once more and compared with the handle, so a path component
+// swapped for a link between the check and the open is refused instead of read.
 func (d *Dir) openIn(name string) (*os.File, os.FileInfo, error) {
 	if d == nil || d.root == "" {
 		return nil, nil, errors.New(mapArtNoFolder)
@@ -132,9 +137,11 @@ func (d *Dir) openIn(name string) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	rel, err := filepath.Rel(d.root, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !insideRoot(d.root, resolved) {
 		return nil, nil, fs.ErrNotExist
+	}
+	if testHookAfterResolve != nil {
+		testHookAfterResolve(resolved)
 	}
 	f, err := os.Open(resolved)
 	if err != nil {
@@ -145,7 +152,32 @@ func (d *Dir) openIn(name string) (*os.File, os.FileInfo, error) {
 		f.Close()
 		return nil, nil, err
 	}
+	again, err := filepath.EvalSymlinks(full)
+	if err != nil || again != resolved || !insideRoot(d.root, again) {
+		f.Close()
+		return nil, nil, fs.ErrNotExist
+	}
+	if cur, err := os.Stat(resolved); err != nil || !os.SameFile(st, cur) {
+		f.Close()
+		return nil, nil, fs.ErrNotExist
+	}
 	return f, st, nil
+}
+
+// insideRoot reports whether path is the resolved folder or lies under it.
+func insideRoot(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// statIn measures one file of the folder without keeping its handle open.
+func (d *Dir) statIn(name string) (os.FileInfo, error) {
+	f, st, err := d.openIn(name)
+	if err != nil {
+		return nil, err
+	}
+	_ = f.Close()
+	return st, nil
 }
 
 // readIn returns at most max bytes of a file of the folder. The regular-file test and the size cap run on the
@@ -276,7 +308,7 @@ func (d *Dir) LoadMapArt(id uint32) (MapArt, error) {
 			if !finiteRect(t.X, t.Y, t.W, t.H) || t.W <= 0 || t.H <= 0 {
 				return MapArt{}, fmt.Errorf("map art for map %d: tile %q has rectangle %v,%v %vx%v, want finite numbers and a size above zero", id, t.File, t.X, t.Y, t.W, t.H)
 			}
-			if _, st, err := d.openIn(t.File); err != nil || !st.Mode().IsRegular() {
+			if st, err := d.statIn(t.File); err != nil || !st.Mode().IsRegular() {
 				return MapArt{}, fmt.Errorf("map art for map %d: tile %q is not in the folder", id, t.File)
 			}
 			l.Tiles = append(l.Tiles, MapArtTile{URL: ImagePrefix + base + "/" + t.File, X: t.X, Y: t.Y, W: t.W, H: t.H})
@@ -342,7 +374,7 @@ func (d *Dir) mapArtWorldFiles() map[string]bool {
 	if d == nil || d.root == "" {
 		return map[string]bool{}
 	}
-	_, st, err := d.openIn("world.json")
+	st, err := d.statIn("world.json")
 	if err != nil || !st.Mode().IsRegular() {
 		artWorldNames.mu.Lock()
 		delete(artWorldNames.byDir, d.root)
@@ -433,6 +465,9 @@ func (d *Dir) HandleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	f, st, err := d.openIn(file)
 	if err != nil || !st.Mode().IsRegular() {
+		if f != nil {
+			_ = f.Close()
+		}
 		mapArtMissing(w, "No such map art picture: the folder does not hold it")
 		return
 	}
