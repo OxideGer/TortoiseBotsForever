@@ -486,7 +486,7 @@
           <p class="wm-note" id="wm-note"></p>
         </div>
         <div class="card wm-off" id="wm-off" hidden>
-          <p><strong>No map art folder yet.</strong> Start the daemon with <code>--map-art-dir DIR</code> (or <code>TBDASH_MAP_ART_DIR=DIR</code>), pointing at a folder built from your own game client with forever-agent's exporter. The zone files and the two continents' pictures then draw here; the bots need neither and stay on a plain grid until then.</p>
+          <p><strong>No map art folder yet.</strong> Start the daemon with <code>--map-art-dir DIR</code> (or <code>TBDASH_MAP_ART_DIR=DIR</code>), pointing at a folder built from your own game client with forever-agent's exporter. With its world frame and pictures the whole map draws here; with only the zone files, the zones and the bots still draw on a plain grid.</p>
           <pre>python tools/mapart/export_mapart.py --map-dir &lt;extract&gt; --out &lt;folder&gt;</pre>
           <p>The folder is never committed: it is built from your own client, and the daemon only reads it.</p>
         </div>

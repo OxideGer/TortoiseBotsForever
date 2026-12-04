@@ -87,7 +87,7 @@
     arts: new Map(), artAsked: new Set(),
     style: MD.DEFAULT_STYLE,
     unit: null, unitKey: "", view: null, hover: null,
-    drag: null, raf: 0, sig: ""
+    drag: null, raf: 0
   };
 
   function getJSON(url) {
@@ -184,16 +184,24 @@
     state.view = viewFor(state.unit);
   }
 
+  // zoomView is one zoom step around a panel point: the view shrinks by factor (clamped to the world and MIN_ZOOM)
+  // and the point under (px, py) stays under it. Kept pure so the node check can hold the anchor.
+  function zoomView(view, unit, factor, px, py, pw, ph) {
+    const s = Math.min(pw / view.w, ph / view.h) || 1;
+    const ox = (pw - view.w * s) / 2, oy = (ph - view.h * s) / 2;
+    const atX = view.x + (px - ox) / s, atY = view.y + (py - oy) / s;
+    const w = clamp(view.w / factor, unit.w / MIN_ZOOM, unit.w);
+    const k = w / view.w;
+    return { x: atX - k * (px - ox) / s, y: atY - k * (py - oy) / s, w: w, h: view.h * k };
+  }
+
   function zoomAt(factor, px, py) {
-    const v = state.view, u = state.unit;
-    if (!v || !u) return;
-    const at = toView(px, py);
-    const w = clamp(v.w / factor, u.w / MIN_ZOOM, u.w);
-    const k = w / v.w;
-    const m = metrics();
-    v.w = w; v.h = v.h * k;
-    v.x = at.x - (px - m.ox) / m.s;
-    v.y = at.y - (py - m.oy) / m.s;
+    const v = state.view, u = state.unit, dom = state.dom;
+    if (!v || !u || !dom) return;
+    const next = zoomView(v, u, factor, px, py, dom.svg.clientWidth || 1, dom.svg.clientHeight || 1);
+    v.x = next.x; v.y = next.y; v.w = next.w; v.h = next.h;
+    state.hover = null;
+    if (dom.tip) dom.tip.hidden = true;
     clampView();
     paint();
   }
@@ -561,7 +569,7 @@
 
   const api = {
     planeOf: planeOf, botsOnContinents: botsOnContinents, projectBot: projectBot, planeBounds: planeBounds,
-    classColor: classColor, zoneAtPoint: zoneAtPoint,
+    classColor: classColor, zoneAtPoint: zoneAtPoint, zoomView: zoomView,
     init: init, show: show, hide: hide, render: render
   };
   if (hasModule) module.exports = api; else root.WorldMap = api;

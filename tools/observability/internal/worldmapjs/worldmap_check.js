@@ -59,4 +59,23 @@ assert.strictEqual(W.planeBounds(null), null, "no data, no grid");
 assert.strictEqual(W.classColor("Mage"), "#69ccf0");
 assert.strictEqual(W.classColor(""), "#8b949e");
 
+// A zoom step keeps the point under the cursor under it, and stops at the whole world and 60x.
+const unit = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+let view = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+for (let i = 0; i < 8; i++) {
+  const px = 760, py = 240;
+  const s0 = Math.min(WIDTH / view.w, HEIGHT / view.h), ox0 = (WIDTH - view.w * s0) / 2;
+  const before = view.x + (px - ox0) / s0;
+  view = W.zoomView(view, unit, 1.5, px, py, WIDTH, HEIGHT);
+  const s1 = Math.min(WIDTH / view.w, HEIGHT / view.h), ox1 = (WIDTH - view.w * s1) / 2;
+  const after = view.x + (px - ox1) / s1;
+  assert.ok(Math.abs(after - before) < 0.01, "the cursor point stays under the cursor, step " + i + ": " + after + " vs " + before);
+}
+assert.ok(view.w >= WIDTH / 60 - 0.01, "the closest view is 60x, got " + (WIDTH / view.w));
+const whole = W.zoomView({ x: 10, y: 10, w: WIDTH, h: HEIGHT }, unit, 0.5, 0, 0, WIDTH, HEIGHT);
+assert.strictEqual(whole.w, WIDTH, "zooming out past the world stops at the world");
+assert.strictEqual(whole.h, HEIGHT);
+const offCentre = W.zoomView({ x: 0, y: 0, w: WIDTH, h: HEIGHT }, unit, 2, 750, 250, WIDTH, HEIGHT);
+assert.ok(Math.abs(offCentre.x - 375) < 0.01 && Math.abs(offCentre.y - 125) < 0.01, "a zoom at (750,250) anchors there, got " + offCentre.x + "," + offCentre.y);
+
 console.log("ok");
