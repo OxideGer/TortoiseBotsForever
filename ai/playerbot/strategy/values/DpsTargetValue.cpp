@@ -17,6 +17,7 @@
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
 #include "host/TbGuidKey.h"
 #include "host/TbIgnore.h"
+#include "runtime/RunReleaseHold.h"
 
 using namespace ai;
 
@@ -443,6 +444,20 @@ namespace
         return target;
     }
 
+    // A run leader's chase order on a runner that has run past the runner leash from where the fight started: the
+    // run's own chase is bounded the same way (DungeonRun::FleeFinishTarget), so the order is let go there rather than
+    // walking the party into the pack the runner runs to. A player's order is always obeyed.
+    bool RunChasePastTheLeash(PlayerbotAI* ai, Player* bot, Unit* target)
+    {
+        if (!target || !ai->combatAnchorSet_ || !AttackersValue::IsRunningMob(target) ||
+            target->GetHealthPct() >= ai::kRunnerFinishHealthPct || !TortoiseBots::RunReleaseHold::HeldByRun(bot))
+            return false;
+        float const dx = target->GetPositionX() - ai->combatAnchorX_;
+        float const dy = target->GetPositionY() - ai->combatAnchorY_;
+        float const dz = target->GetPositionZ() - ai->combatAnchorZ_;
+        return std::sqrt(dx * dx + dy * dy + dz * dz) > ai::kRunnerFightLeashYd;
+    }
+
     // Finish a mob of the party's fight that runs away at low health
     // (RunnerFinishPolicy): ranged in range, melee and the tank on a short leash
     // from where the fight started; during a hold ("stay") only what the bot
@@ -526,9 +541,10 @@ Unit* DpsTargetValue::Calculate()
 
     // Explicit orders and raid marks remain ahead of tank assistance. A one_at_a_time non-pick is the one exception:
     // the ordered bot falls through to the normal pick, which converges on the sole pick with everyone else.
-    // (No recursion: the non-pick falls through to the picks below, which never read the explicit target.)
+    // (No recursion: the non-pick falls through to the picks below, which never read the explicit target.) A run
+    // leader's chase of a runner past its leash falls through too, to the picks below.
     if (Unit* explicitTarget = GetExplicitAttackTarget())
-        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget))
+        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChasePastTheLeash(ai, bot, explicitTarget))
             return explicitTarget;
 
     // A Four Horsemen mark carrier fights the horseman at its new corner

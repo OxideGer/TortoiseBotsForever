@@ -875,9 +875,10 @@ constexpr float kKillFirstMaxYd = 15.0f;
 // runs is its pack's. A unit above the health line is no finish yet: it is a runner the bots' own AI may take.
 constexpr float kFleeFinishHealthPct = 30.0f;
 constexpr float kFleeFinishLeashYd = 30.0f;
-// The chase order goes out again while the party is not on the runner (an order lost, a bot that walked back), this
-// often at most. A party-wide `attack` leaves the healers healing.
-constexpr std::uint32_t kFleeChaseResendMs = 5000;
+// A fight that ended with such a unit is no round of the row's yet: its round is settled (a kill clears the count, a
+// fruitless one counts) once the chase is over, and at most this long after the fight ended. One order per unit, never
+// repeated: an order's own reach recovery is not re-armed and a picked target is not sent at again and again.
+constexpr std::uint32_t kFleeRoundSettleMs = 15000;
 // A kill_first focus every bot refused (OrderRefused: "No bot of the group
 // accepted the focus order"; AttackAction refuses an evading target) leaves
 // its unit out of the pick for this long, and the focus goes to the next one
@@ -2560,9 +2561,15 @@ struct Run
     // (FleeFinishTarget) and no farther, whatever the party's own spread: the way it runs is its pack's.
     bool fightAnchorKnown = false;
     float fightAnchorX = 0.0f, fightAnchorY = 0.0f, fightAnchorZ = 0.0f;
-    // The out-of-combat chase of such a unit (FleeChaseTick): the unit the last `attack` went out on and when.
+    // The out-of-combat chase of such a unit (FleeChaseTick): the unit the `attack` went out on (one order per unit,
+    // never repeated), and the fight round it kept open. That round is settled once the chase is over (a kill clears
+    // the count, a fruitless one counts), or kFleeRoundSettleMs after the fight ended: a chase that fails must not
+    // erase the round the pause depends on.
     std::uint64_t fleeChaseGuid = 0;
-    std::uint32_t fleeChaseMs = 0;
+    bool fleeRoundPending = false;
+    std::size_t fleeRoundStep = static_cast<std::size_t>(-1);
+    std::uint64_t fleeRoundGuid = 0;
+    std::uint32_t fleeRoundMs = 0;
     // The stalled pull round window (PullStallTick): the step and the pull counter it opened at, the row's units still
     // to be proven gone (a unit proven dead restarts it), its fight-end cycles of the step's own pack, its fight-end
     // cycles that engaged nothing at all (kIdleFightEnds) and out-of-combat time, the last tick's combat and whether
@@ -4163,7 +4170,10 @@ inline void ResetStep(Run& r)
     r.fightShapeReady = false;
     r.fightAnchorKnown = false;
     r.fleeChaseGuid = 0;
-    r.fleeChaseMs = 0;
+    r.fleeRoundPending = false;
+    r.fleeRoundStep = static_cast<std::size_t>(-1);
+    r.fleeRoundGuid = 0;
+    r.fleeRoundMs = 0;
     r.fruitlessFights = 0;
     r.stallStep = static_cast<std::size_t>(-1);
     r.stallRepulled = false;
@@ -22911,22 +22921,57 @@ inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
     return best;
 }
 
+// Whether the glue's own read proves the chased unit dead or gone (Run::fleeRoundGuid): the chase's round is a killed
+// one then, not a fruitless one. Without that read nothing is proven: the round counts.
+inline bool FleeRoundKilled(const Run& r, const Facts& f)
+{
+    if (!r.fleeRoundGuid || !f.ownFightRead)
+        return false;
+    for (const OwnUnitFact& u : f.ownFightUnits)
+        if (u.guid == r.fleeRoundGuid)
+            return u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone;
+    return false;
+}
+
+// Settles the fight round a chase kept open (Run::fleeRoundPending): a proven kill clears the count like any kill of
+// the row, a chase that ended without one counts the round. Called when the chase is over, and by the chase tick's
+// own ceiling (kFleeRoundSettleMs after the fight ended).
+inline void SettleFleeRound(Run& r, const Facts& f)
+{
+    if (!r.fleeRoundPending)
+        return;
+    r.fleeRoundPending = false;
+    if (FleeRoundKilled(r, f))
+        r.fruitlessFights = 0;
+    else
+        ++r.fruitlessFights;
+    r.fleeRoundGuid = 0;
+}
+
 // The chase of a unit of the step that runs at low health (FleeFinishTarget): out of combat, the party's attack goes
-// out on it (`attack <guid>`, which leaves the healers healing and the tank's own AI takes it within its leash), and
-// again while the party is not on it, kFleeChaseResendMs at most. True when `order` holds the chase. The fight's own
-// round count is not spent while the unit lives within the leash (the fight-end block): the fight is not over.
+// out on it (`attack <guid>`, which leaves the healers healing), once per unit, never sent again: an order re-sent
+// would re-arm the reach recovery a bot gave up on. True when `order` holds the chase. A chase that is over (the unit
+// died, healed, stopped running or left the leash) settles the round it kept open; so does its own ceiling.
 inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
 {
     const UnitFact* const u = FleeFinishTarget(r, f);
     if (!u)
     {
+        // The chase is over (it died, healed, stopped running or left the leash): the round it kept open settles now.
         r.fleeChaseGuid = 0;
+        if (r.fleeRoundPending)
+            SettleFleeRound(r, f);
         return false;
     }
-    if (u->guid == r.fleeChaseGuid && r.runMs >= r.fleeChaseMs && r.runMs - r.fleeChaseMs < kFleeChaseResendMs)
+    if (u->guid == r.fleeChaseGuid)
+    {
+        // Its order is out: an order is chased, not sent every tick. One that got nowhere in kFleeRoundSettleMs is
+        // over (its round counts) and the unit is left to the bots' own runner rule.
+        if (r.fleeRoundPending && r.runMs - r.fleeRoundMs >= kFleeRoundSettleMs)
+            SettleFleeRound(r, f);
         return false;
+    }
     r.fleeChaseGuid = u->guid;
-    r.fleeChaseMs = r.runMs;
     r.note = "chasing " + std::to_string(u->entry) + ": it is running at " +
         std::to_string(u->health * 100u / u->maxHealth) + "%";
     order = "attack " + std::to_string(u->guid);
@@ -24688,16 +24733,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         // A unit of the step that runs at low health within the leash is this fight's first target, ahead of the
         // crowd control, the guard and the focus picks: left for one of them it leaves the fight and heals whole
-        // (Razorfen Kraul 4442 sat at 4 % through a whole run). A party-wide `attack` leaves the healers healing; the
-        // tank's own AI takes the runner within its leash.
+        // (Razorfen Kraul 4442 sat at 4 % through a whole run). A party-wide `attack` leaves the healers healing; one
+        // order per unit, never repeated (a re-sent order re-arms a reach recovery a bot gave up on).
         if (const UnitFact* const flee = FleeFinishTarget(r, f))
         {
-            bool const sent = flee->guid == r.fleeChaseGuid && r.runMs >= r.fleeChaseMs &&
-                r.runMs - r.fleeChaseMs < kFleeChaseResendMs;
-            if (!sent)
+            if (flee->guid != r.fleeChaseGuid)
             {
                 r.fleeChaseGuid = flee->guid;
-                r.fleeChaseMs = r.runMs;
                 r.note = "fighting: finish " + std::to_string(flee->entry) + " first, it is running at " +
                     std::to_string(flee->health * 100u / flee->maxHealth) + "%";
                 order = "attack " + std::to_string(flee->guid);
@@ -24788,9 +24830,27 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid) && !r.fightFled.count(guid));
             // A unit of the step that runs at low health within the leash keeps the fight open: the party goes after
             // it (FleeChaseTick) and the round is not spent on a fight that is not over (a 1 % mob the party leaves
-            // heals to whole out of combat). Nothing is reset either: this is the same fight's last tick.
-            bool const fleeUp = FleeFinishTarget(r, f) != nullptr;
+            // heals to whole out of combat). Nothing is reset either: this is the same fight's last tick. The round is
+            // not lost meanwhile: it is settled (a kill clears the count, a fruitless chase counts) when the chase is
+            // over, or at kFleeRoundSettleMs.
+            const UnitFact* const flee = FleeFinishTarget(r, f);
+            bool const fleeUp = flee != nullptr;
             fleeLive = fleeUp;
+            if (fleeUp)
+            {
+                if (!r.fleeRoundPending || r.fleeRoundStep != r.step)
+                {
+                    r.fleeRoundPending = true;
+                    r.fleeRoundStep = r.step;
+                    r.fleeRoundMs = r.runMs;
+                }
+                r.fleeRoundGuid = flee->guid;
+            }
+            else if (r.fleeRoundPending && r.fleeRoundStep == r.step)
+            {
+                // The chase that kept the last round open is over: settle it before this round counts.
+                SettleFleeRound(r, f);
+            }
             if (!fleeUp && (r.fightWipe || wipeNow || lost || r.fightShape.kills))
                 r.fruitlessFights = 0;
             else if (!fleeUp && r.fightFought)

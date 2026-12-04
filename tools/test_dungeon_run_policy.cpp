@@ -39849,8 +39849,9 @@ static void TestFruitlessFightsPauseAwayFromTheStepPoint()
 }
 
 // A unit of the step that runs at low health is finished, not left: it is the party's first target (a party-wide
-// `attack`, so the healers keep healing) and the chase holds while it stays within kFleeFinishLeashYd of where the
-// fight started. The fight is not over while it runs there: no fruitless round is spent and the party does not rest.
+// `attack`, so the healers keep healing) and the fight is not counted as over while it runs within kFleeFinishLeashYd
+// of where the fight started. The round it kept open is settled, never lost: a proven kill clears the count, a chase
+// that ends without one counts it.
 static void TestFleeingUnitIsFinishedWithinTheLeash()
 {
     DungeonPlan plan;
@@ -39874,34 +39875,49 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
     f.anyInCombat = true;
     CHECK(Tick(r, f) == "attack 77"); // the running unit is this fight's first target
     CHECK(r.note.find("finish 4442 first, it is running at 3%") != std::string::npos);
-    Tick(r, f); // the order stands: nothing is sent over it
-    // The fight ends with the runner alive at 20 yd: the fight is not over (no round, no rest), and the chase holds.
+    CHECK(Tick(r, f) != "attack 77"); // one order per unit, never repeated
+    // The fight ends with the runner alive at 20 yd: the fight is not over, its round is pending, and no rest starts.
     f.anyInCombat = false;
     f.engagedUnits.clear();
     Tick(r, f);
     CHECK(r.fruitlessFights == 0);
+    CHECK(r.fleeRoundPending);
     CHECK(!r.restDue);
     CHECK(r.fleeChaseGuid == 77);
-    // While the party is on it the order is not repeated every tick; past kFleeChaseResendMs it goes out again.
+    // The chase still holds; the order is not sent again.
     CHECK(Tick(r, f) != "attack 77");
-    std::string resent;
-    int waited = 2;
-    for (; waited < 12 && resent.empty(); ++waited)
-        if (Tick(r, f) == "attack 77")
-            resent = "attack 77";
-    CHECK(!resent.empty());
-    CHECK(waited <= 12);
-    // It died (gone from every read): the next fight with no kill counts as a fruitless round.
-    f.units.clear();
-    f.anyInCombat = true;
-    f.engagedUnits = {Unit(90, 4514, 8)};
-    Tick(r, f);
-    Tick(r, f);
-    f.anyInCombat = false;
-    f.engagedUnits.clear();
-    f.minHealthPct = 100;
-    Tick(r, f);
-    CHECK(r.fruitlessFights == 1);
+    // It leaves the leash (here 40 yd out, toward another pack): the chase is over and its round counts as fruitless.
+    runner.x = 40.0f;
+    f.units = {runner};
+    CHECK(Tick(r, f) != "attack 77");
+    CHECK(!r.fleeRoundPending && r.fruitlessFights == 1);
+
+    // The chase order goes out of the fight too, when the runner only turns to run as the fight breaks off.
+    Run o = Start(&plan);
+    o.restDue = false;
+    Facts g = Party(0);
+    UnitFact late = runner;
+    late.guid = 78;
+    late.x = 20.0f;
+    late.health = 55; // fought at half health: no finish while it stands
+    g.units = {late};
+    g.engagedRead = true;
+    g.engagedUnits = {late};
+    g.anyInCombat = true;
+    Tick(o, g);
+    late.health = 4; // it runs at the last hit
+    late.fleeing = true;
+    g.units = {late};
+    g.anyInCombat = false;
+    g.engagedUnits.clear();
+    CHECK(Tick(o, g) == "attack 78"); // the chase goes out as the fight ends
+    CHECK(o.fleeRoundPending && o.fruitlessFights == 0);
+    // Its death is proven by the glue's own read: the round it kept open is a killed one, not a fruitless one.
+    g.ownFightRead = true;
+    g.ownFightUnits = {OwnUnitFact{78, OwnUnitState::Dead}};
+    g.units.clear();
+    Tick(o, g);
+    CHECK(!o.fleeRoundPending && o.fruitlessFights == 0);
 }
 
 // A unit that runs past the leash (here 60 yd from where the fight started, toward another pack) is left alone: no
