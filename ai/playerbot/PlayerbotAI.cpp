@@ -5002,6 +5002,10 @@ void PlayerbotAI::SetMovementStrategy(const std::string& movement)
     // release. Callers that place the hold write the marker after calling this.
     if (aiObjectContext)
         aiObjectContext->GetValue<PositionMap&>("position")->Get().erase("pull hold");
+    // A movement mode set here replaces whatever hold was in place, so the run ceases to own it: the run's own
+    // callers mark the flag again after this call (TbOrders.cpp NoteRunHold). This is what keeps a `stay` the player
+    // gives the bot (a chat shortcut, not an order the host sees) from ever being lifted as the run's (#846).
+    runHoldActive_ = false;
 
     // Keep the mature chat-shortcut semantics in one place. Follow, wander,
     // and stay are the mutually exclusive owner-controlled modes. Guard and

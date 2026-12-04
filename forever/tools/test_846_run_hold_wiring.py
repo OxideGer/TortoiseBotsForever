@@ -30,7 +30,7 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
         scan = block(triggers, "bool PartyMemberAddHit(", "}  // namespace")
         # A live, in-combat, not crowd-controlled mob whose victim is a live group member on the bot's map, and
         # neither the bot nor the tank nor the engage requester.
-        self.assertIn('AI_VALUE(std::list<ObjectGuid>, "attackers")', scan)
+        self.assertIn('GetValue<std::list<ObjectGuid>>("attackers")', scan)
         self.assertIn("IsCrowdControlled(ai, unit)", scan)
         self.assertIn("victim == bot || victim == tank || victim == requester", scan)
         self.assertIn("member->GetGroup() != group", scan)
@@ -96,6 +96,25 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
         self.assertIn('positions.find("pull hold")', lift)
         self.assertIn("HasActiveMovementStrategy()", lift)
         self.assertIn('"+" + GetDefaultMovementStrategy()', lift)
+
+    def test_a_movement_mode_change_ends_the_claim(self):
+        # A chat `stay` the player gives the bot never goes through an order, so the claim must end where the movement
+        # mode changes for every caller; the run's own callers mark it again afterwards.
+        ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.cpp").read_text()
+        setter = block(ai, "void PlayerbotAI::SetMovementStrategy(", 'if (movement == "follow")')
+        self.assertIn("runHoldActive_ = false;", setter)
+
+
+class TheSkullDefersToTheTanksFight(unittest.TestCase):
+    def test_calculate_defers_the_skull_and_its_snap(self):
+        dps = (ROOT / "ai" / "playerbot" / "strategy" / "values" / "DpsTargetValue.cpp").read_text()
+        calc = block(dps, "Unit* DpsTargetValue::Calculate()", "Unit* DpsAoeTargetValue::Calculate()")
+        self.assertIn("ai::SkullYieldsToTank(", calc)
+        self.assertIn("rtiIsSkull && skullDefers", calc)
+        self.assertIn("bool const skullAllowed = !skullDefers;", calc)
+        self.assertIn("GeneralDpsStrategy strategy(ai, groupDps, skullAllowed);", calc)
+        snap = block(dps, "bool CheckSkull(Unit* attacker)", "float Lifetime(Unit* unit)")
+        self.assertIn("if (!skullAllowed)", snap)
 
 
 if __name__ == "__main__":
