@@ -364,29 +364,14 @@ bool SetTarget(Player* bot, Trip& trip)
 // so a tab that fills up mid-walk falls back to mail.
 bool HasUsableBankTab(Player* bot, uint64_t guildId)
 {
-    if (!bot || !guildId)
-        return false;
-    Guild const* guild = sGuildMgr->GetGuildById(guildId);
-    Guild::Member const* member = guild ? guild->GetMember(bot->GetGUID()) : nullptr;
-    if (!member)
-        return false;
-    return tbhost::guild_order_access::RankMayDepositItems(uint32_t(guildId), uint32_t(member->GetRankId()));
+    return tbhost::guild_order_access::HasUsableGuildBank(
+        bot, guildId, tbhost::guild_order_access::GuildBankOp::Deposit);
 }
 
-// The core gates withdrawals with the per-tab daily slots (a rank right with
-// a positive limit), not with a separate right bit, so ask the same stored
-// rows the startup grant writes.
 bool HasWithdrawableBankTab(Player* bot, uint64_t guildId)
 {
-    if (!bot || !guildId)
-        return false;
-    Guild const* guild = sGuildMgr->GetGuildById(guildId);
-    Guild::Member const* member = guild ? guild->GetMember(bot->GetGUID()) : nullptr;
-    if (!member)
-        return false;
-    if (member->IsRank(GuildRankId::GuildMaster))
-        return true;
-    return tbhost::guild_order_access::RankMayWithdrawItems(uint32_t(guildId), uint32_t(member->GetRankId()));
+    return tbhost::guild_order_access::HasUsableGuildBank(
+        bot, guildId, tbhost::guild_order_access::GuildBankOp::Withdraw);
 }
 
 HandOffDistances NearestHandOffDistances(Player* bot, uint64_t guildId)

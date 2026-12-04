@@ -519,7 +519,7 @@ public:
                 TortoiseBots::cmd::LoadFeeds();      // P4: the boss roster (the plans are sealed now) and the feeds' keys
                 tbhost::guild_orders::LoadOrders();  // W9: guarded characters-DB load of tortoise_bots_guild_order
                 tbhost::guild_order_access::LoadBotRankAtStartup();  // the stored guild bot ranks
-                tbhost::guild_order_access::OpenBotBankTabForNextStart();  // tab 1 for the bot rank, from the next start
+                tbhost::guild_order_access::ApplyGuildBankAccessAtStartup();  // the bot rank's tabs, through the core where a leader is online
                 tbhost::guild_order_access::LoadBotRankManagementAtStartup();  // the mixed-guild management gate
                 tbhost::guild_orders::LoadDisenchantQueue(); // W9: the disenchant service queue
                 TortoiseBots::h3::RebuildQuestEligibility();
@@ -870,6 +870,11 @@ public:
             tbhost::cosmetic::ApplyOnLogin(player);
 #endif
         }
+        // The guild master's login is when a bot-led guild's tab can be bought
+        // and a stored rank grant can reach the core's loaded guild.
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        tbhost::guild_order_access::EnsureGuildBankAccessOnLogin(player);
+#endif
         TortoiseBots::cmd::NoteLogin(player);     // P2: a commander back inside the grace, or the last member of a stored binding
         // A GM can open the dashboard that this server runs; the port is the one it actually picked (the next free one
         // when another program holds the configured port).

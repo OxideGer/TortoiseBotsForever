@@ -1244,6 +1244,14 @@ private:
         outWalking = false;
         if (!want || !order.guildId || tbhost::guild::GetGuildId(bot) != order.guildId)
             return false;
+        // No bought tab and no withdrawal right for the bot's rank means the
+        // core would refuse the move; do not walk to a vault for it.
+        if (!tbhost::guild_order_access::HasUsableGuildBank(bot, order.guildId,
+                tbhost::guild_order_access::GuildBankOp::Withdraw))
+        {
+            outReason = "no-bank";
+            return false;
+        }
         GameObject* banker = tbhost::guild::FindGuildBanker(bot, kW2MaxVisitDistYd);
         if (!banker)
         {

@@ -206,7 +206,7 @@ class Wiring(unittest.TestCase):
     def test_access_bank_gold_bit(self):
         self.assertIn("bool bankGold", self.access_h)
         self.assertIn("GR_RIGHT_WITHDRAW_GOLD", self.access_cpp)
-        self.assertIn("`rights` FROM `guild_rank`", self.access_cpp)
+        self.assertIn("`rights`, `BankMoneyPerDay` FROM `guild_rank`", self.access_cpp)
 
 
 if __name__ == "__main__":

@@ -112,6 +112,47 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
         self.assertIn("guild_order_access::BotRankBlocksManagement(", join)
         self.assertIn("tb_guild_mixed_guild", join)
 
+    def test_bank_bringup_is_runtime_and_shared(self):
+        access = read("forever/src/host/TbHostGuildOrderAccess.cpp")
+        header = read("forever/src/host/TbHostGuildOrderAccess.h")
+        scripts = read("forever/src/TbScripts.cpp")
+        join = read("forever/src/host/TbHostGuildJoin.cpp")
+        deliver = read("forever/src/host/TbHostGuildOrderDeliver.cpp")
+        orders = read("forever/src/host/TbHostGuildOrders.cpp")
+        # The public bring-up and the one shared delivery/craft gate.
+        for symbol in ("bool EnsureGuildBankAccess(uint32_t guildId)",
+                       "bool HasUsableGuildBank(Player const* bot, uint64_t guildId, GuildBankOp op)",
+                       "void ApplyGuildBankAccessAtStartup()"):
+            self.assertIn(symbol, header)
+        self.assertIn("bool EnsureGuildBankAccess(uint32_t guildId)", access)
+        self.assertIn("bool HasUsableGuildBank(Player const* bot", access)
+        self.assertIn("void ApplyGuildBankAccessAtStartup()", access)
+        # The startup sweep and every leader login bring the bank up; a founded
+        # bot guild buys its tab at once.
+        if MUTATE:
+            scripts = scripts.replace("ApplyGuildBankAccessAtStartup();", "Nothing();")
+            scripts = scripts.replace("EnsureGuildBankAccessOnLogin(player);", "")
+        self.assertIn("ApplyGuildBankAccessAtStartup()", scripts)
+        self.assertIn("EnsureGuildBankAccessOnLogin(player)", scripts)
+        self.assertIn("EnsureGuildBankAccess(static_cast<uint32_t>(bot->GetGuildId()))", join)
+        self.assertIn("EnsureGuildBankAccess(guildId)", access)   # rank change / bot join
+        # A tab bought during the run is granted on the next world tick: the
+        # core's bank event fires before the tab row commits.
+        queues = read("forever/src/host/TbHostGuildOrderQueues.cpp")
+        self.assertIn("void OnBankEvent(Guild* guild", access)
+        self.assertIn("GUILD_BANK_LOG_BUY_TAB", access)
+        self.assertIn("FlushPendingGuildBankAccess()", queues)
+        # Tab purchase and the runtime grant go through the core's Guild API.
+        for symbol in ("HandleBuyBankTab(", "HandleMemberDepositMoney(", "HandleSetRankInfo("):
+            self.assertIn(symbol, access)
+        self.assertNotIn("INSERT INTO `guild_bank_tab`", access)
+        self.assertNotIn("INSERT INTO `guild_bank_right`", access)
+        # Delivery asks the shared gate for deposit, craft for withdrawal.
+        self.assertIn("HasUsableGuildBank(", deliver)
+        self.assertIn("GuildBankOp::Deposit", deliver)
+        self.assertIn("HasUsableGuildBank(", orders)
+        self.assertIn("GuildBankOp::Withdraw", orders)
+
     def test_commands_are_dispatched(self):
         orders = read("forever/src/host/TbHostGuildOrders.cpp")
         if MUTATE:

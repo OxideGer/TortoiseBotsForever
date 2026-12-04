@@ -104,6 +104,15 @@ bool RecordGuildGoldRefunded(uint32_t botGuidLow, uint32_t guildId, uint32_t mov
 } // namespace guild_orders
 } // namespace tbhost
 
+namespace tbhost
+{
+namespace guild_order_access
+{
+// The refund pass ticks the deferred bank grant; this check has no guild store.
+void FlushPendingGuildBankAccess() { }
+} // namespace guild_order_access
+} // namespace tbhost
+
 static int g_checks = 0, g_fail = 0;
 #define CHECK(cond) do { ++g_checks; if (!(cond)) { ++g_fail; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
