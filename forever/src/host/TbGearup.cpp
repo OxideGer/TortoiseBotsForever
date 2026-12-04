@@ -133,6 +133,8 @@ std::string EquipFailureName(InventoryResult result)
     {
     case EQUIP_ERR_CANT_EQUIP_LEVEL_I: return "level";
     case EQUIP_ERR_CANT_EQUIP_SKILL: return "skill";
+    case EQUIP_ERR_CLIENT_LOCKED_OUT: return "busy";   // mid-cast: the core refuses an equip a casting character asks for
+    case EQUIP_ERR_PLAYER_DEAD: return "dead";
     case EQUIP_ERR_CANT_EQUIP_EVER:
     case EQUIP_ERR_PROFICIENCY_NEEDED: return "proficiency";
     case EQUIP_ERR_NOT_EQUIPPABLE: return "not-equippable";
@@ -405,14 +407,6 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                 continue;
             if (std::find(picked.begin(), picked.end(), candidate.itemId) != picked.end())
                 continue;
-            // The class policy above is head knowledge; the core also checks the live character (weapon skill, unique-equip, level,
-            // two-hand/off-hand state). A candidate it would refuse is not a candidate, or the best pick could block a usable fallback.
-            if (candidate.itemId != wornEntry)
-            {
-                uint16 probe = 0;
-                if (target->CanEquipNewItem(slot, probe, candidate.itemId, true) != EQUIP_ERR_OK)
-                    continue;
-            }
 
             gearup::Candidate entry;
             entry.itemId = candidate.itemId;
@@ -448,8 +442,6 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             worn.quality = static_cast<uint8>(currentProto->GetQuality());
             worn.score = ScoreItem(wornEntry, role);
         }
-        uint32 const best = gearup::ChooseBest(pool, context, replacing ? &worn : nullptr);
-
         auto const say = [&](char const* result, uint32 itemId, int32 score, std::string const& why = {}, uint32 replaced = 0,
                              uint32 candidateId = 0, int reportSlot = -1, bool destroyed = false)
         {
@@ -470,7 +462,32 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             reply.Line(rec);
         };
 
-        if (!best)
+        // Every wearable piece for the slot in the order the command picks by, the spec's own armour type first and the lower armour
+        // type the class can still wear after it. A slot is attempted down this list: one piece the core refuses (a full backpack, a
+        // missing weapon skill, a unique already owned) must not leave the slot empty while the next piece would fit.
+        std::vector<gearup::Candidate> attempts;
+        for (bool armorFallback : { false, true })
+        {
+            std::vector<gearup::Candidate> part;
+            for (gearup::Candidate const& candidate : pool)
+                if (gearup::Eligible(candidate, context, armorFallback) &&
+                    (!armorFallback || !gearup::Eligible(candidate, context, false)))
+                    part.push_back(candidate);
+            std::sort(part.begin(), part.end(), gearup::Preferred);
+            attempts.insert(attempts.end(), part.begin(), part.end());
+        }
+        if (replacing)
+            attempts.erase(std::remove_if(attempts.begin(), attempts.end(),
+                [&worn](gearup::Candidate const& candidate) { return !gearup::Replaces(candidate, worn); }), attempts.end());
+
+        if (!attempts.empty() && current && attempts.front().itemId == current->GetEntry())
+        {
+            ++tally.kept;
+            gearup::ReserveSlot(current->GetEntry(), picked);
+            say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role) : 0, {}, 0, 0);
+            continue;
+        }
+        if (attempts.empty())
         {
             if (current)
             {
@@ -485,59 +502,48 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             }
             continue;
         }
-        int32 const bestScore = ScoreItem(best, role);
-        ItemTemplate const* const bestProto = sObjectMgr->GetItemTemplate(best);
-        uint8 const bestQuality = bestProto ? static_cast<uint8>(bestProto->GetQuality()) : 0;
-        if (current && current->GetEntry() == best)
-        {
-            ++tally.kept;
-            gearup::ReserveSlot(best, picked);
-            say("kept", best, bestScore);
-            continue;
-        }
 
-        bool want = !current || replace;
-        if (!want && currentProto)
+        // Four pieces are enough to tell "the core refuses this slot" from "the best pick was unlucky": a slot with more than four
+        // refusals ends the same way, and every refused grant is created and undone again.
+        constexpr size_t kMaxAttempts = 4;
+        uint32 const firstCandidate = attempts.front().itemId;
+        int32 const firstScore = ScoreItem(firstCandidate, role);
+        std::string firstWhy;
+        uint32 chosen = 0;
+        int32 chosenScore = 0;
+        for (size_t attempt = 0; attempt < attempts.size() && attempt < kMaxAttempts; ++attempt)
         {
-            // Only a worse piece is replaced: the role score, then the item level; an equal piece stays.
-            want = gearup::Replaces(
-                gearup::Candidate{ best, 0, 0, 0xFFFFFFFFu,
-                    static_cast<uint16>(bestProto ? bestProto->GetBaseItemLevel() : 0), 0, bestQuality,
-                    0, 0, 0, bestScore },
-                gearup::Candidate{ current->GetEntry(), 0, 0, 0xFFFFFFFFu,
-                    static_cast<uint16>(currentProto->GetBaseItemLevel()), 0,
-                    static_cast<uint8>(currentProto->GetQuality()), 0, 0, 0,
-                    ScoreItem(current->GetEntry(), role) });
+            uint32 const itemId = attempts[attempt].itemId;
+            EquipAnswer answer;
+            if (!EquipGranted(target, itemId, slot, answer))
+            {
+                if (firstWhy.empty())
+                    firstWhy = answer.why;
+                continue;
+            }
+            chosen = itemId;
+            chosenScore = ScoreItem(itemId, role);
+            ++tally.equipped;
+            if (answer.replaced)
+                ++tally.replaced;
+            std::string keptWhy;
+            bool const destroyed = !answer.displaced.IsEmpty() && DestroyReplaced(target, answer.displaced, replace, sender, keptWhy);
+            if (destroyed)
+                ++tally.destroyed;
+            gearup::ReserveSlot(itemId, picked);
+            if (answer.slot == EQUIPMENT_SLOT_MAINHAND)
+            {
+                ItemTemplate const* const wornProto = sObjectMgr->GetItemTemplate(itemId);
+                mainHandIsTwoHanded = wornProto && wornProto->GetInventoryType() == INVTYPE_2HWEAPON;
+            }
+            say("equipped", itemId, chosenScore, keptWhy, answer.replaced, 0, answer.slot, destroyed);
+            break;
         }
-        if (!want)
-        {
-            ++tally.kept;
-            gearup::ReserveSlot(current->GetEntry(), picked);
-            say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role) : 0, {}, 0, best);
-            continue;
-        }
-
-        EquipAnswer answer;
-        if (!EquipGranted(target, best, slot, answer))
+        if (!chosen)
         {
             ++tally.refused;
-            say("refused", best, bestScore, answer.why);
-            continue;
+            say("refused", firstCandidate, firstScore, firstWhy);
         }
-        ++tally.equipped;
-        if (answer.replaced)
-            ++tally.replaced;
-        std::string keptWhy;
-        bool const destroyed = !answer.displaced.IsEmpty() && DestroyReplaced(target, answer.displaced, replace, sender, keptWhy);
-        if (destroyed)
-            ++tally.destroyed;
-        gearup::ReserveSlot(best, picked);
-        if (answer.slot == EQUIPMENT_SLOT_MAINHAND)
-        {
-            ItemTemplate const* const wornProto = sObjectMgr->GetItemTemplate(best);
-            mainHandIsTwoHanded = wornProto && wornProto->GetInventoryType() == INVTYPE_2HWEAPON;
-        }
-        say("equipped", best, bestScore, keptWhy, answer.replaced, 0, answer.slot, destroyed);
     }
 }
 } // namespace
@@ -603,11 +609,14 @@ bool HandleGearup(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         }
     }
 
-    // Refuse before changing anyone: combat blocks an equip, and a level above the character cannot be worn.
+    // Refuse before changing anyone: combat blocks an equip, a dead character cannot be equipped at all (the core's own SwapItem refuses
+    // it, and a piece placed anyway would carry no stats until it was worn again), and a level above the character cannot be worn.
     for (Player* target : who.bots)
     {
         if (target->IsInCombat())
             return Fail(handler, args, "gearup", "in-combat", target->GetName() + " is in combat");
+        if (!target->IsAlive())
+            return Fail(handler, args, "gearup", "dead", target->GetName() + " is dead: revive it first");
         if (requestedLevel && requestedLevel > target->GetLevel())
             return Fail(handler, args, "gearup", "level-above-character",
                 target->GetName() + " is level " + std::to_string(target->GetLevel()));

@@ -59,7 +59,8 @@ class EquipPath(unittest.TestCase):
         self.text = read(HANDLER)
 
     def test_choice_comes_from_the_pure_rule_and_the_gear_index(self):
-        self.assertIn("gearup::ChooseBest(", self.text)
+        self.assertIn("gearup::Preferred", self.text)
+        self.assertIn("gearup::Eligible(", self.text)
         self.assertIn("gear::SlotCandidates(slot)", self.text)
         self.assertIn("ai::GearSetSlotOrder()", self.text)
 
@@ -68,8 +69,10 @@ class EquipPath(unittest.TestCase):
         # The intended slot is passed on, so a paired slot cannot undo one this command keeps.
         self.assertIn("target->CanEquipItem(wantedSlot, dest, fresh, true)", self.text)
         self.assertIn("target->SwapItem(fresh->GetPos(), dest)", self.text)
-        # A candidate the live character cannot use is not a candidate (weapon skill, unique, two-hand state).
-        self.assertIn("target->CanEquipNewItem(slot, probe, candidate.itemId, true)", self.text)
+        # A candidate the live character cannot use is skipped and the next piece is tried (weapon skill, unique, two-hand state, a
+        # full backpack): one refused pick must not leave the slot empty.
+        self.assertIn("EquipGranted(target, itemId, slot, answer)", self.text)
+        self.assertIn("kMaxAttempts", self.text)
         # A grant that auto-equipped a sibling slot is moved to the slot the command chose.
         self.assertIn("target->SwapItem(fresh->GetPos(), wantedPos)", self.text)
         # A unique piece worn in the slot under test stays eligible, so `replace` cannot swap it for a weaker fallback.
@@ -92,7 +95,7 @@ class EquipPath(unittest.TestCase):
     def test_every_slot_reserves_its_final_piece(self):
         # A kept slot reserves its piece for the paired slot too, so a rerun cannot grant a second copy of a non-unique ring or trinket.
         self.assertIn("gearup::ReserveSlot(current->GetEntry(), picked)", self.text)
-        self.assertEqual(self.text.count("gearup::ReserveSlot("), 4)
+        self.assertEqual(self.text.count("gearup::ReserveSlot("), 3)
 
     def test_paired_slots_do_not_duplicate_a_worn_piece(self):
         # The piece worn in the other finger or trinket slot is not a candidate for its pair.
@@ -110,8 +113,16 @@ class EquipPath(unittest.TestCase):
         self.assertIn("target->DestroyItem(fresh->GetBagSlot(), fresh->GetSlot(), true)", self.text)
 
     def test_a_worn_slot_ranks_improvements_first(self):
-        # Without replace a worn piece restricts the pool, so a weaker rare cannot hide an uncommon upgrade.
-        self.assertIn("gearup::ChooseBest(pool, context, replacing ? &worn : nullptr)", self.text)
+        # Without replace a worn piece restricts the attempts, so a weaker rare cannot hide an uncommon upgrade.
+        self.assertIn("gearup::Replaces(candidate, worn)", self.text)
+
+    def test_a_dead_character_is_refused_before_any_change(self):
+        # A dead target cannot be equipped at all: the core's SwapItem refuses it. Say so once instead of answering `none` per slot.
+        self.assertIn('return Fail(handler, args, "gearup", "dead"', self.text)
+
+    def test_a_lower_armour_type_fills_a_slot_the_spec_type_has_not(self):
+        # Every class keeps its lower armour types: the fallback keeps a level band from losing a slot to an empty top type.
+        self.assertIn("ClassCanWearAnyArmorSubClass(", read(PURE))
 
     def test_a_two_hander_must_beat_the_worn_pair(self):
         self.assertIn("gearup::TwoHandBeatsPair(", self.text)

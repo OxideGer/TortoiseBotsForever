@@ -307,6 +307,27 @@ void TestProficiency()
     }
 }
 
+void TestArmorFallback()
+{
+    // The test kit fills a slot from a lower armour type its class can still wear, but only when the spec's own type has no piece.
+    g::Candidate clothShoulders = Make(1600, g::kQualityRare, 15, 9, 3, kArmor, kCloth);
+    g::Context feralShoulders = Slot(11, g::Role::Tank, 10, 2);
+    CHECK(!g::Eligible(clothShoulders, feralShoulders));
+    CHECK(g::Eligible(clothShoulders, feralShoulders, true));
+    // A priest's own type is cloth: no fallback needed, and leather never passes even with the fallback.
+    CHECK(g::Eligible(clothShoulders, Slot(5, g::Role::Healer, 10, 2)));
+    g::Candidate leatherShoulders = Make(1601, g::kQualityRare, 15, 9, 3, kArmor, kLeather);
+    CHECK(!g::Eligible(leatherShoulders, Slot(5, g::Role::Healer, 10, 2), true));
+
+    // A warrior falls back to cloth and leather below 40, and plate only once the level earns it.
+    g::Candidate clothChest = Make(1610, g::kQualityRare, 12, 10, kChest, kArmor, kCloth);
+    CHECK(!g::Eligible(clothChest, Slot(1, g::Role::Tank, 10, 4)));
+    CHECK(g::Eligible(clothChest, Slot(1, g::Role::Tank, 10, 4), true));
+    g::Candidate plateChest = Make(1611, g::kQualityRare, 30, 35, kChest, kArmor, kPlate);
+    CHECK(!g::Eligible(plateChest, Slot(1, g::Role::Melee, 39, 4), true));
+    CHECK(g::Eligible(plateChest, Slot(1, g::Role::Melee, 40, 4), true));
+}
+
 void TestLevelCap()
 {
     // At level 10 the rare that needs 30 loses to the green that needs 10.
@@ -383,6 +404,7 @@ int main()
     TestTwoHandBeatsPair();
     TestReplacementRule();
     TestProficiency();
+    TestArmorFallback();
     TestLevelCap();
     TestWords();
     TestReplacedPieceDestroy();
