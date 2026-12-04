@@ -271,11 +271,13 @@ std::vector<uint32_t> CollectableSubOrderItems(uint32_t botGuidLow);
 // the queue inside its staleness window: the craft ladder skips these while it
 // sources the other components.
 std::vector<uint32_t> UnfinishedSubOrderItems(uint32_t botGuidLow);
-// Whether a live bot can take a sub-order for the item now: it knows the
-// recipe, or can reach the item (farm it in sight, fish it, or take a delivery
-// already waiting in its mailbox). `gathers` says the bot would farm it with
-// its own gathering skill rather than craft it.
-bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& canFarm, bool& gathers);
+// Whether a live bot can take a sub-order for `count` of the item now: its bags
+// or mail already hold that many, it knows the recipe, or it can reach the item
+// (farm it in sight, fish it, or take a delivery already waiting in its
+// mailbox). `gathers` says the bot would farm it with its own gathering skill
+// rather than craft it; `holdsItem` says the stock covers the ask on its own.
+bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, uint32_t count, bool& canMake, bool& canFarm,
+    bool& gathers, bool& holdsItem);
 // Wear off the reagent the craft leg just failed to source (set by the host
 // provider); consumed once. World thread only.
 bool TakeMissingReagentRequest(uint32_t botGuidLow, uint32_t& itemId, uint32_t& count);

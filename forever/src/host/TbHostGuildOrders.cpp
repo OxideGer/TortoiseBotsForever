@@ -848,26 +848,37 @@ public:
     {
         bool canFarm = false;
         bool gathers = false;
+        // The source planner has a zone this bot can work the item in. Unlike
+        // canFarm it excludes the mail fallback, so the sub-order pick can tell
+        // a real source from a stack already waiting in a mailbox.
+        bool planFarm = false;
     };
 
     // What the farm leg could use for the item right now: a takeable mail
     // delivery, a node in sight or a fishing spot, plus a farm zone. The bot's
     // own order asks its running trip (HasFarmPlan also checks the bot can be
     // moved); the sub-order scan probes an idle candidate, which has no trip
-    // yet, so it asks the source planner instead.
+    // yet, so it asks the source planner instead. `gathers` means the bot's
+    // own gathering skill or tool can yield the item; a plan that only offers
+    // mob drops stays a farm with `gathers` false, so the pick ranks it below
+    // a bot with the matching profession.
     static FarmAbility FarmAbilityFor(Player* bot, uint32_t itemId, bool idleCandidate = false)
     {
         FarmAbility out;
         if (!bot || !itemId)
             return out;
+        uint8_t planSources = 0;
+        bool const planned = idleCandidate
+            ? tbhost::guild_order_farm::CanFarmItem(bot, itemId, &planSources)
+            : tbhost::guild_order_farm::HasFarmPlan(bot, itemId);
         out.gathers = tbhost::prof::HasGatherableNodeInSight(bot, 150.0f, itemId) ||
             tbhost::fishing::CanFishOrder(bot, itemId) ||
-            (idleCandidate ? tbhost::guild_order_farm::CanFarmItem(bot, itemId)
-                           : tbhost::guild_order_farm::HasFarmPlan(bot, itemId));
+            (planSources & (SourceHerb | SourceOre | SourceSkin | SourceFish)) != 0;
+        out.planFarm = planned;
         // Mail counts only once it can be taken and a mailbox can be reached;
         // otherwise the order would wait on a fetch it cannot make instead of
         // ending its verdict.
-        out.canFarm = out.gathers ||
+        out.canFarm = out.gathers || out.planFarm ||
             guild_order_supply::FarmDefersToMail(HasDeliverableMailWithItem(bot, itemId),
                 tbhost::town::FindNearestMailbox(bot) || tbhost::town::FindNearestMailbox(bot, kW2MaxVisitDistYd));
         return out;
@@ -930,7 +941,7 @@ public:
         return bot && tbhost::prof::FindCraftRecipeForItem(bot, itemId) != 0;
     }
 
-    bool StepGatherOrCraft(uint32_t botGuidLow, uint32_t itemId, uint32_t /*wantCount*/, std::string& outReason,
+    bool StepGatherOrCraft(uint32_t botGuidLow, uint32_t itemId, uint32_t wantCount, std::string& outReason,
         bool hasGoldCap = false, uint32_t remainingCopper = 0) override
     {
         Player* bot = FindOnlineBot(botGuidLow);
@@ -1172,13 +1183,24 @@ public:
                 if (rdec.action == tbhost::craft_order::CraftReagentAction::MissingReagents)
                 {
                     ReleaseAuctionGold(botGuidLow);
+                    // The craft leg asks for the whole remaining run, not one
+                    // craft's share: a child (or the giver) then fetches the
+                    // reagent once instead of round after round.
+                    uint32_t requestCount = rdec.missingCount;
+                    for (tbhost::craft_order::ReagentRequirement const& r : reqs)
+                        if (r.itemId == rdec.reagentItemId)
+                        {
+                            requestCount = tbhost::craft_order::ReagentRunShortfall(r.needPerCraft, r.inBags,
+                                wantCount);
+                            break;
+                        }
                     // A ticked reagent nothing local could supply is the
                     // giver's remainder: it joins the need list so the player
                     // sees the count, instead of delegating or spinning on it.
                     if (order && BringTickedBlocksLeg(order->bringItems, rdec.reagentItemId))
-                        AddNeedItem(botGuidLow, rdec.reagentItemId, rdec.missingCount);
+                        AddNeedItem(botGuidLow, rdec.reagentItemId, requestCount);
                     else
-                        _missingReagent[botGuidLow] = { rdec.reagentItemId, rdec.missingCount };
+                        _missingReagent[botGuidLow] = { rdec.reagentItemId, requestCount };
                     outReason = "missing-reagents";
                     return false;
                 }
@@ -2687,13 +2709,20 @@ bool TakeMissingReagentRequest(uint32_t botGuidLow, uint32_t& itemId, uint32_t& 
     return g_hostGatherCraft.TakeMissingReagent(botGuidLow, itemId, count);
 }
 
-bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& canFarm, bool& gathers)
+bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, uint32_t count, bool& canMake, bool& canFarm,
+    bool& gathers, bool& holdsItem)
 {
     canMake = false;
     canFarm = false;
     gathers = false;
+    holdsItem = false;
     if (!bot || !bot->IsInWorld() || !itemId)
         return false;
+    // Stock already in the bags or the mailbox covers the ask and goes over
+    // without a source. Less than the ask still needs a leg to finish it, so
+    // only the full amount makes the bot a candidate on the stock alone.
+    uint32_t const held = BagItemCount(bot, itemId) + MailItemCount(bot, itemId);
+    holdsItem = count != 0 && held >= count;
     // The recipe, not a cast that could start: the child's own craft leg
     // sources its missing reagents, exactly like the parent's.
     canMake = tbhost::prof::FindCraftRecipeForItem(bot, itemId) != 0;
@@ -2703,9 +2732,12 @@ bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& 
         !bot->HasSkill(SKILL_MINING) && !bot->HasSkill(SKILL_FISHING))
         return true;
     HostGatherCraftProvider::FarmAbility const farm = HostGatherCraftProvider::FarmAbilityFor(bot, itemId, true);
-    canFarm = farm.canFarm;
+    // A mail stack alone is a source only when bags and mail cover the whole
+    // ask (holdsItem); a partial stack would end the child short and drop the
+    // rest on the parent's need list. A gather or a real plan covers any count.
+    canFarm = farm.gathers || farm.planFarm;
     gathers = farm.gathers;
-    return canMake || canFarm;
+    return canMake || canFarm || holdsItem;
 }
 
 namespace
@@ -4754,8 +4786,8 @@ void TickSubOrderPlacement(uint32_t nowMs)
             candidate.keepHolder = candidate.hasOrder && existing->second->state == OrderState::Stocked &&
                 existing->second->keep;
             ++plannerEvals;
-            if (!SubOrderCandidateUsable(bot, request.itemId, candidate.canMake, candidate.canFarm,
-                    candidate.gathers))
+            if (!SubOrderCandidateUsable(bot, request.itemId, request.count, candidate.canMake,
+                    candidate.canFarm, candidate.gathers, candidate.holdsItem))
                 continue;
             candidate.queuedBusy = candidate.hasOrder;
             NoteSubOrderCandidate(best, candidate);

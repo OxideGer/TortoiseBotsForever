@@ -107,7 +107,7 @@ class GuildOrderOptionsWiring(unittest.TestCase):
     def test_ticked_materials_are_never_sourced(self):
         host = read(HOST)
         if MUTATE:
-            host = host.replace("AddNeedItem(botGuidLow, rdec.reagentItemId, rdec.missingCount);", ";")
+            host = host.replace("AddNeedItem(botGuidLow, rdec.reagentItemId, requestCount);", ";")
         giver = host.index("bool const giverBrings = order && BringTickedBlocksLeg(order->bringItems, rId);")
         gate = host.index("if (!giverBrings)", giver)
         sub = host.index("r.canCraftSub", gate)
@@ -116,8 +116,10 @@ class GuildOrderOptionsWiring(unittest.TestCase):
         self.assertGreater(sub, gate)
         self.assertGreater(gather, gate)
         self.assertGreater(buy, gate)
-        # Bags and mailbox are still collected and the remainder is recorded.
-        self.assertIn("AddNeedItem(botGuidLow, rdec.reagentItemId, rdec.missingCount);", host)
+        # Bags and mailbox are still collected and the remainder is recorded,
+        # sized for the whole remaining run of crafts.
+        self.assertIn("AddNeedItem(botGuidLow, rdec.reagentItemId, requestCount);", host)
+        self.assertIn("requestCount = tbhost::craft_order::ReagentRunShortfall(r.needPerCraft, r.inBags,", host)
         self.assertIn("void AddNeedItem(uint32_t botGuidLow, uint32_t itemId, uint32_t count, bool bankDenied)", host)
         self.assertIn("MergeNeedItem(merged, itemId, count);", host)
 

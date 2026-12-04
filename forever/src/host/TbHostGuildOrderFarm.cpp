@@ -1479,8 +1479,10 @@ bool RecordsPointFailure(Player* bot, uint32_t pointZoneId)
     return row->farmZoneId == pointZoneId && BotFarmZoneId(bot) == pointZoneId;
 }
 
-bool CanFarmItem(Player* bot, uint32_t itemId)
+bool CanFarmItem(Player* bot, uint32_t itemId, uint8_t* outSources)
 {
+    if (outSources)
+        *outSources = 0;
     if (!bot || !itemId)
         return false;
     SourcePlan plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
@@ -1488,7 +1490,13 @@ bool CanFarmItem(Player* bot, uint32_t itemId)
     // continent. A plan whose only zones lie across the sea can never be
     // walked, so a sub-order candidate standing here must not be promised it.
     DropCrossSeaFarmZones(plan.zones);
-    return !plan.zones.empty() && plan.zones.front().onBotMap;
+    bool const usable = !plan.zones.empty() && plan.zones.front().onBotMap;
+    // Only a usable plan's sources count: a skill-gated node the bot cannot
+    // walk to must not make the candidate look like a gatherer.
+    if (outSources && usable)
+        for (FarmZone const& zone : plan.zones)
+            *outSources |= zone.sources;
+    return usable;
 }
 
 // Every zone in the plan already proved unreachable for this order (a stalled

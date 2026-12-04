@@ -110,8 +110,10 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         self.assertIn("RequestSupply(botGuidLow, itemId, count)", block)
         self.assertIn("SupplyStep::Sub", block)
         self.assertIn('res == "missing-reagents"', store)
-        # The host provider hands the failed reagent to the tick.
-        self.assertIn("_missingReagent[botGuidLow] = { rdec.reagentItemId, rdec.missingCount };", store)
+        # The host provider hands the failed reagent to the tick, sized for
+        # the whole remaining run of crafts, not one craft.
+        self.assertIn("ReagentRunShortfall(r.needPerCraft, r.inBags,", store)
+        self.assertIn("_missingReagent[botGuidLow] = { rdec.reagentItemId, requestCount };", store)
         self.assertIn("TakeMissingReagentRequest", store)
         # A delivered child stops covering the item once the parent took it
         # from the guild bank.
@@ -186,18 +188,22 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         ability = between(store, "static FarmAbility FarmAbilityFor(", "void ClearPending(")
         # The idle candidate asks the planner; the bot's own order keeps the
         # running-trip check (a bot told to stay must still refuse).
-        self.assertIn("idleCandidate ? tbhost::guild_order_farm::CanFarmItem(bot, itemId)", ability)
+        self.assertIn("CanFarmItem(bot, itemId, &planSources)", ability)
         self.assertIn(": tbhost::guild_order_farm::HasFarmPlan(bot, itemId)", ability)
         self.assertIn("FarmAbilityFor(bot, itemId, true)", store)
+        # A plan that only offers mob drops is not a gather: the rank must not
+        # put a bot without the matching profession ahead of one that has it.
+        self.assertIn("(planSources & (SourceHerb | SourceOre | SourceSkin | SourceFish)) != 0", ability)
         farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
-        probe = between(farm, "bool CanFarmItem(Player* bot, uint32_t itemId)",
+        probe = between(farm, "bool CanFarmItem(Player* bot, uint32_t itemId, uint8_t* outSources)",
                         "bool HasFarmPlan(Player* bot, uint32_t itemId)")
         self.assertIn("PlanGuildOrderSources(bot, itemId, OrderType::Farm, false)", probe)
         # The probe obeys the leg's own-continent rule: a plan whose zones all
         # lie across the sea can never be walked, so a candidate there is not
         # promised the order.
         self.assertIn("DropCrossSeaFarmZones(plan.zones);", probe)
-        self.assertIn("return !plan.zones.empty() && plan.zones.front().onBotMap;", probe)
+        self.assertIn("bool const usable = !plan.zones.empty() && plan.zones.front().onBotMap;", probe)
+        self.assertIn("return usable;", probe)
         # No order row and no running trip: that is exactly what made every
         # idle candidate fail the old probe.
         self.assertNotIn("FindOrder", probe)
