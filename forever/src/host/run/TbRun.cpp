@@ -1047,6 +1047,21 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
             NoteSpot(rec.wipeSpots, rec, nowMs, x / fallen, y / fallen, z / fallen, firstRole);
     }
     rec.seenWipe = wipe;
+    // An escort event's NPC health, every kEscortHpEventMs: the run's own fights are what protect him (a healer cannot
+    // heal him), so a live run's events show the damage curve. The event's first read logs at once.
+    if (f->eventNpcRead && f->eventNpcAlive && f->eventNpcHealthPct >= 0.0f && plan)
+    {
+        if (rec.escortHpNoteMs == 0 || run.runMs - rec.escortHpNoteMs >= DungeonRun::kEscortHpEventMs)
+        {
+            rec.escortHpNoteMs = run.runMs ? run.runMs : 1;
+            std::size_t const start = DungeonRun::EventGossipStartStep(run);
+            std::string why = "the escort's NPC";
+            if (start != static_cast<std::size_t>(-1) && start < plan->steps.size() && plan->steps[start].entry)
+                why += " (" + std::to_string(plan->steps[start].entry) + ")";
+            why += " " + std::to_string(int(f->eventNpcHealthPct + 0.5f)) + " %";
+            Note(rec, nowMs, "event-hp", current, why);
+        }
+    }
     // The boss the run stands at: read dead or alive only from what the facts really read (a boss never read is not listed).
     if (current >= 0 && plan->steps[current].kind == ai::PlanStepKind::Boss && plan->steps[current].entry)
     {
@@ -2758,6 +2773,18 @@ uint32_t BotRunPlanMap(Player* bot)
 {
     RunRec* rec = RunOfBot(bot);
     return rec && rec->run.plan ? rec->run.plan->map : 0;
+}
+
+ObjectGuid BotRunEscortNpc(Player* bot)
+{
+    RunRec* rec = RunOfBot(bot);
+    if (!rec || rec->run.state != State::Running || !rec->run.escortNpcGuid)
+        return ObjectGuid::Empty;
+    ObjectGuid guid;
+    if (!ResolveHandle(rec->leader, rec->run.escortNpcGuid, guid) || !bot)
+        return ObjectGuid::Empty;
+    Unit* npc = ObjectAccessor::GetUnit(*bot, guid);
+    return npc && npc->IsAlive() && npc->IsInWorld() ? guid : ObjectGuid::Empty;
 }
 
 std::string LootMethodWord(Group const* group)

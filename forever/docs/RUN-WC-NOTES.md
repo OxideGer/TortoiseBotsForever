@@ -195,7 +195,11 @@ keep the core's `_despawnAtFar` check off, but standing at the next stop is not 
 not at the stop they run through. An escort hold whose NPC walks more than 10 yd off the spot now anchors on him -- the
 lead follows within about 15 yd with bounded moves, the party follows the lead, and the spot is used while he stands near
 it -- and a unit fighting him is the tank's first target, ahead of the party's own fight (`kEscortAwayYd`,
-`kEscortFollowYd`, `kEscortStopYd`, `kEscortRetargetYd`, `HoldNpcAttacker`). Healers cannot heal him: the heal pick
+`kEscortFollowYd`, `kEscortStopYd`, `kEscortRetargetYd`, `HoldNpcAttacker`). Since round 6 that holds on every step of the
+event, its walk legs and the pulls beside him too (`EscortNpcGuardOn`, `ReadEscortAttackers`), and the tank's own taunt
+takes the unit off him (the `attacker of non-tank target` value reads the run's NPC through `BotCommands::RunEscortNpc`).
+A plan pull step within 40 yd of his road is pulled while he is still 25 yd away (`EscortClearAheadTick`), and his health
+goes to the run events every 10 s (`kind=event-hp`). Healers cannot heal him: the heal pick
 (`PartyMemberToHeal.cpp`) chooses group players, their pets and the healer's own selected target, and nothing targets the
 Disciple, so the escort's survival is the tank's fights alone.
 

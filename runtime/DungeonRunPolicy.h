@@ -773,6 +773,16 @@ constexpr float kEscortFightOrderYd = 20.0f;
 // A unit on the escort NPC is ordered while it is this close to him, whatever the lead bot's distance: the NPC's death
 // ends the event first, and the party may still be 60+ yd behind him at the hold spot.
 constexpr float kEscortAttackerYd = 30.0f;
+// Clear ahead: a plan pull step whose point stands this close to the walking escort's own ground (kEscortClearYd), and
+// kEscortClearMinYd or more from him while he is still at his previous stop, is pulled now: the move rows between are
+// left out (at most kEscortClearMoves) and the pack dies before he walks into it, not beside him. The pull's own rules
+// stay (its gather, stand, crowd control); after it the party follows him again.
+constexpr float kEscortClearYd = 40.0f;
+constexpr float kEscortClearMinYd = 25.0f;
+constexpr std::size_t kEscortClearMoves = 4;
+// The escort NPC's health in the run's events this often while the event is on: a live run then shows the damage
+// curve of the NPC (the run's fights protect him; a healer cannot heal him).
+constexpr std::uint32_t kEscortHpEventMs = 10000;
 // The follow's re-sends: a new move no sooner than this, and only once the NPC has walked kEscortRetargetYd from the
 // point it walks to. A refused follow ends it for the step (OrderRefused); it is not re-sent every tick.
 constexpr std::uint32_t kEscortWalkResendMs = 2000;
@@ -2119,6 +2129,13 @@ struct Facts
     bool eventNpcCorpse = false;        // ... and a dead one of it was read: proof of his death, not a scan that found nothing
     float eventNpcX = 0.0f, eventNpcY = 0.0f, eventNpcZ = 0.0f; // ... and where the living one stands (a gossip that did not start the escort leaves it at its stand)
     std::uint64_t eventNpcGuid = 0;     // ... and which creature it is (a hold unit whose victim it is attacks the escort)
+    // ... and his health per cent (-1: not read). The run's events log it every kEscortHpEventMs, so a live run shows
+    // the damage curve of the NPC nobody can heal.
+    float eventNpcHealthPct = -1.0f;
+    // The living units whose victim is the escort's NPC, read on every step of the event (its walk legs and the pulls
+    // beside him too, not only a hold): the guard sends the party at them off the NPC, whatever their entry or distance.
+    std::vector<UnitFact> escortAttackers;
+    bool escortAttackersRead = false;   // the list was read this tick (an empty unread one says nothing)
     std::vector<HostileSpot> clearUnits; // wait_clear: the living hostiles within the 2D radius of the step's
                                          // point, with z and whether engaged with the party; the wait counts every
                                          // one, and only the timeout boundary drops the ones that do not fight the party.
@@ -3607,6 +3624,9 @@ struct Run
     bool escortNpcStandKnown = false;
     float escortNpcStandX = 0.0f, escortNpcStandY = 0.0f, escortNpcStandZ = 0.0f;
     std::uint32_t escortNpcStandMs = 0;
+    // The escort's NPC (Facts::eventNpcGuid), latched on every tick of the event so the world's own hook (the tank's
+    // taunt value: BotCommands::RunEscortNpc) can name him between ticks. A handle (Ctx::H), 0 outside the event.
+    std::uint64_t escortNpcGuid = 0;
     // A member left behind the escort NPC, walked to him by its own path (EscortMemberWalkTick): the point its last walk
     // went to and the run clock it went out at, so a walking NPC costs a walk per kEscortRetargetYd of his road, not one
     // a tick. Kept across the event's walk legs (a new run starts empty).
@@ -17479,6 +17499,54 @@ inline bool EscortBeyondPoint(const Run& r, const Facts& f)
     return false;
 }
 
+// The escort's road, cleared ahead: while the event is on and the party walks its walk legs (no fight, no rest, no walk
+// in flight), the next plan pull step behind moves only (kEscortClearMoves) is pulled as soon as its point stands
+// within kEscortClearYd of the NPC and he is still kEscortClearMinYd or more from it (he stands at his previous stop):
+// the move rows between are left out, so the party meets the pack before he walks into it instead of beside him. The
+// pull's own rules stay (its gather, firing stand, crowd control and estimate); after it the escort follow leads the
+// party back to him. False: nothing left out.
+inline bool EscortClearAheadTick(Run& r, const Facts& f)
+{
+    if (!r.plan || !EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive || !f.leadAlive || f.anyInCombat ||
+        f.dead > 0 || r.regroup || r.walkBack || r.phase != Phase::Begin)
+        return false;
+    const PlanStep* s = Current(r);
+    if (!s || s->kind != PlanStepKind::Move)
+        return false;
+    std::uint8_t const leg = s->leg;
+    std::size_t moves = 0;
+    for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
+    {
+        const PlanStep& p = r.plan->steps[i];
+        if (p.leg != leg)
+            return false;
+        if (p.kind == PlanStepKind::Move)
+        {
+            if (++moves > kEscortClearMoves || IsExactPoint(r.plan, i) ||
+                ExactLaunch(r.plan, i) != static_cast<std::size_t>(-1))
+                return false;
+            continue;
+        }
+        if (p.kind != PlanStepKind::Pull || !moves || !ai::StepForTeam(p, f.team) ||
+            (p.flags & ai::kPlanFlagAmbush) || r.notCleared.count(i) || (r.untilStep != static_cast<std::size_t>(-1) &&
+                i >= r.untilStep))
+            return false;
+        float const fromNpc = ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, p.x, p.y, p.z);
+        if (fromNpc > kEscortClearYd || fromNpc < kEscortClearMinYd)
+            return false;
+        std::size_t const first = r.step;
+        while (r.step < i && r.state == State::Running && Current(r) && Current(r)->kind == PlanStepKind::Move)
+            NextStep(r, "escort clear ahead");
+        if (r.step != i)
+            return true; // StepAfter went another way (a deferred pack): its own rules from here
+        r.note = "event: the pack of step " + std::to_string(i + 1) + " is " + Num(fromNpc) +
+            " yd from the escort: pulled before he walks into it" +
+            (i - first == 1 ? "" : " (" + std::to_string(i - first) + " road points left out)");
+        return true;
+    }
+    return false;
+}
+
 inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
     // The look-ahead estimate (Facts::aheadBodies): the last move row before the pull says once what
@@ -17510,6 +17578,10 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (r.phase == Phase::AwaitPull)
             return;
     }
+    // An event's road is cleared ahead: the pack of a pull step just past these walk rows is pulled before the escort
+    // walks into it, not beside him (EscortClearAheadTick).
+    if (EscortClearAheadTick(r, f))
+        return;
     if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);
@@ -20868,46 +20940,63 @@ inline const PlanStep* EscortHoldStep(const Run& r, const Facts& f)
     return s;
 }
 
-// In an escort hold (kPlanFlagEscortNpc): the unit of the event on the NPC himself, without the order pacing. His death ends
-// the event, so this unit goes before the party's own group. A unit the run already sent kGuardOrdersPerUnit times in its
-// own dispatch mode is passed over: a refused or unreachable one does not take every order (the next NPC attacker or the
-// ordinary pick-up goes then). The reach is measured from the NPC: the party holds the plan's spot while he walks his
-// road, and a unit on him 60 yd from the lead bot is the one whose kill saves the event. A unit beyond the lead bot's
-// own kGuardYd is the damage line's (escortPartyOrders); one within it is the tank's (guardUnitOrders) unless the tank
-// is held still (`partyMode`: a rooted tank takes no order, so the unit is the damage line's whatever the reach). The
-// two counts are separate: two distant orders must not leave the tank unable to go when the NPC then comes back within
-// reach.
+// The party defends an escort event's NPC on EVERY step of the event while he is read alive: at a hold, on its walk
+// legs between them, and in the pull's fight beside him. The run's guard then takes any unit on him before the party's
+// own group (the tank's own taunt, through the tank kit's "attacker of non-tank" value, takes it off him). Before the
+// gossip there is no event (EscortEventOn names none) and a stray attacker is not looked for.
+inline bool EscortNpcGuardOn(const Run& r, const Facts& f)
+{
+    return EscortEventOn(r) && f.eventNpcRead && f.eventNpcAlive && f.leadAlive && f.leadIsTank && !f.carrier.empty();
+}
+
+// In an escort event (kPlanFlagEscortNpc, on any of its steps: EscortNpcGuardOn): the unit on the NPC himself, without
+// the order pacing. His death ends the event, so this unit goes before the party's own group. A unit the run already
+// sent kGuardOrdersPerUnit times in its own dispatch mode is passed over: a refused or unreachable one does not take
+// every order (the next NPC attacker or the ordinary pick-up goes then). The reach is measured from the NPC: the party
+// holds the plan's spot while he walks his road, and a unit on him 60 yd from the lead bot is the one whose kill saves
+// the event. A unit beyond the lead bot's own kGuardYd is the damage line's (escortPartyOrders); one within it is the
+// tank's (guardUnitOrders) unless the tank is held still (`partyMode`: a rooted tank takes no order, so the unit is the
+// damage line's whatever the reach). The two counts are separate: two distant orders must not leave the tank unable to
+// go when the NPC then comes back within reach.
 inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f, bool partyMode = false)
 {
-    if (!EscortHoldStep(r, f))
+    if (!EscortNpcGuardOn(r, f))
         return nullptr;
     const UnitFact* best = nullptr;
     float bestFromNpc = 0.0f;
-    for (const UnitFact& u : f.units)
+    // A hold's own read lists his attackers in `units`; the event's walk legs and pulls read them apart
+    // (escortAttackers). A unit in both is considered once.
+    auto consider = [&](const UnitFact& u)
     {
         if (!u.victimNpc || !u.engaged || !u.hostile || !u.attackable || u.evading || u.polymorphed ||
             CcOrderOut(r, u.guid))
-            continue;
+            return;
+        if (best && best->guid == u.guid)
+            return;
         float const fromNpc = ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, u.x, u.y, u.z);
         if (fromNpc > kEscortAttackerYd && u.distLead > kGuardYd)
-            continue;
+            return;
         auto const refused = r.escortRefused.find(u.guid);
         if (refused != r.escortRefused.end() && r.runMs < refused->second)
-            continue;
+            return;
         auto const refusals = r.escortRefusalCounts.find(u.guid);
         if (refusals != r.escortRefusalCounts.end() && refusals->second >= kEscortRefusalsPerUnit)
-            continue;
+            return;
         std::unordered_map<std::uint64_t, std::uint32_t> const& sent =
             (partyMode || u.distLead > kGuardYd) ? r.escortPartyOrders : r.guardUnitOrders;
         auto const it = sent.find(u.guid);
         if (it != sent.end() && it->second >= kGuardOrdersPerUnit)
-            continue;
+            return;
         if (!best || fromNpc < bestFromNpc || (fromNpc == bestFromNpc && u.distLead < best->distLead))
         {
             best = &u;
             bestFromNpc = fromNpc;
         }
-    }
+    };
+    for (const UnitFact& u : f.units)
+        consider(u);
+    for (const UnitFact& u : f.escortAttackers)
+        consider(u);
     return best;
 }
 
@@ -21016,9 +21105,16 @@ inline bool EscortFollowLeadTick(Run& r, const Facts& f, std::uint32_t dt, std::
     float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
     bool const attackerInReach = [&f]
     {
+        auto const inReach = [](const UnitFact& u)
+        {
+            return u.victimNpc && u.engaged && u.hostile && u.attackable && !u.evading && !u.polymorphed &&
+                u.distLead <= kGuardYd;
+        };
         for (const UnitFact& u : f.units)
-            if (u.victimNpc && u.engaged && u.hostile && u.attackable && !u.evading && !u.polymorphed &&
-                u.distLead <= kGuardYd)
+            if (inReach(u))
+                return true;
+        for (const UnitFact& u : f.escortAttackers)
+            if (inReach(u))
                 return true;
         return false;
     }();
@@ -21437,11 +21533,11 @@ inline bool RaidSwarmJoin(Run& r, const Facts& f, std::string& order, std::uint3
 inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     // A frozen lead bot (the carrier) obeys no order: it stands still until its aura is gone, so the guard sends
-    // none (an off-tank's would still be fine, but the main tank's are the fight's usual pick-ups). An escort hold's
+    // none (an off-tank's would still be fine, but the main tank's are the fight's usual pick-ups). An escort event's
     // attacker still goes out: its party-wide order names no bot, and the damage line shoots from range while the
     // rooted tank cannot walk to him (the tank's own order waits).
     bool const frozen = FrozenMember(f, f.carrier);
-    if (frozen && !EscortHoldStep(r, f))
+    if (frozen && !EscortNpcGuardOn(r, f))
         return false;
     r.guardSinceOrderMs += dt;
     bool const hold = InHoldArea(r, f) != nullptr;
@@ -21450,9 +21546,10 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
         r.guardEventDown = r.eventDown;
         r.guardOrders = 0;
     }
-    // An escort hold's attacker goes before the party's own group, in the hold's area or outside it: a fight can take
-    // the tank off the spot while the NPC walks his road, and the unit on him still ends the event when it kills him.
-    if (EscortHoldStep(r, f))
+    // An escort event's attacker goes before the party's own group, on every step of the event (a hold, its walk legs,
+    // the pull's fight beside him): a fight can take the tank off the spot while the NPC walks his road, and the unit
+    // on him still ends the event when it kills him.
+    if (EscortNpcGuardOn(r, f))
     {
         float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
         if (const UnitFact* npcHit = HoldNpcAttacker(r, f, frozen))
@@ -24659,6 +24756,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // walk legs between them, and a fight on either (not only the hold's own read).
     if (EscortNpcGoneTick(r, f, dt))
         return order;
+    // The NPC the party defends, for the world hook the tank's own taunt value reads (BotCommands::RunEscortNpc): latched
+    // on every tick of the event, its walk legs too, and cleared on the ticks outside it.
+    r.escortNpcGuid = EscortEventOn(r) && f.eventNpcRead && f.eventNpcAlive ? f.eventNpcGuid : 0;
     EscortNpcStandTick(r, f, dt);
     JoinersTick(r, f, dt);
     ForgetUnitsThatCame(r, f);

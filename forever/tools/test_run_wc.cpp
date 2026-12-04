@@ -3151,6 +3151,157 @@ void TestPlacedStartNumbering(ai::DungeonPlan const* plan)
     CHECK(r.step == 53 && DungeonRun::ReplayFloor(r) >= 53);
 }
 
+// A unit on the escort NPC on a walk leg of the event (not only at a hold): the party's own fight is on (the step's
+// pack), the NPC's attacker is 5 yd from the tank, and the tank is sent at it before the party's picked-up pack. This is
+// the tick that used to read only a hold's attackers: at the step-292 pack the whole party stood within 10 yd of the
+// NPC and nobody took the pack off him.
+void TestEscortNpcAttackerOnTheWalk(ai::DungeonPlan const* plan)
+{
+    std::size_t road = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].leg == 29 && plan->steps[i].kind == PlanStepKind::Move)
+        {
+            road = i;
+            break;
+        }
+    CHECK(road != 0);
+    World w;
+    Run at;
+    ReadAt(plan, road, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 8300;
+    disciple.entry = 3678;
+    disciple.x = w.x + 2.0f;
+    disciple.y = w.y;
+    disciple.z = w.z;
+    w.mobs.push_back(disciple);
+    Mob wave;
+    wave.handle = 8301;
+    wave.entry = 5755;
+    wave.x = w.x + 5.0f;
+    wave.y = w.y + 1.0f;
+    wave.z = w.z;
+    wave.engaged = true;
+    wave.victim = disciple.handle;          // on the Disciple, whatever the row's entries
+    w.mobs.push_back(wave);
+    Facts f;
+    BuildPartyFacts(f, w);
+    fx::LeadView lead;
+    lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+    DungeonRun::MoveProbeCache probe;
+    fx::ReadStepFacts(f, at, lead, probe, w);
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    CHECK(f.escortAttackersRead);
+    bool listed = false;
+    for (UnitFact const& u : f.escortAttackers)
+        listed = listed || (u.guid == 8301 && u.victimNpc);
+    CHECK(listed);                          // the walk leg reads the unit on him beside the step's own unit list
+
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    UnitFact pack;
+    pack.guid = 8302;
+    pack.entry = 3636;
+    pack.distLead = 4.0f;
+    pack.distSpot = 4.0f;
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.engaged = true;
+    pack.partyHits = true;
+    pack.hitsParty = true;
+    pack.hitting = true;
+    pack.victimHealer = true;               // the guard's own first pick
+    f.engagedUnits.push_back(pack);
+    f.partyAttackers.push_back(pack);
+    for (MemberFact& m : f.members)
+        m.inCombat = true;
+    std::string const order = Tick(at, f, 1000);
+    CHECK(order == "attack 8301 Mtank");
+    CHECK(at.guardUnitOrders.count(8301) == 1);
+}
+
+// Clear ahead: a plan pull step 30 yd from a walking escort is pulled before he arrives (the walk rows between are left
+// out); one 20 yd from him is not (he is already there), nor one 60 yd off his road.
+void TestEscortClearAhead()
+{
+    auto makePlan = [](float pullY) {
+        ai::DungeonPlan plan;
+        plan.name = "escort_clear";
+        plan.map = 43;
+        plan.legs.push_back(ai::PlanLeg{ 0, "road" });
+        auto add = [&plan](PlanStepKind kind, float y, std::uint32_t entry, std::vector<std::uint32_t> entries,
+                     std::uint32_t flags = 0) {
+            PlanStep s;
+            s.leg = 0;
+            s.seq = std::uint16_t(plan.steps.size());
+            s.kind = kind;
+            s.entry = entry;
+            s.entries = entries;
+            s.x = 0.0f;
+            s.y = y;
+            s.z = 0.0f;
+            s.radius = kind == PlanStepKind::Pull ? 5.0f : 0.0f;
+            s.flags = flags;
+            s.timeoutS = 60;
+            plan.steps.push_back(s);
+        };
+        add(PlanStepKind::Gossip, 0.0f, 3678, {});
+        add(PlanStepKind::Move, 5.0f, 0, {});
+        add(PlanStepKind::Move, 15.0f, 0, {});
+        add(PlanStepKind::Pull, pullY, 0, { 3636 });
+        add(PlanStepKind::Hold, 45.0f, 0, { 5755 }, ai::kPlanFlagEscortNpc);
+        return plan;
+    };
+    auto runPlan = [](ai::DungeonPlan const& plan, float npcY) {
+        World w;
+        Run at = Start(&plan, 1);
+        w.x = plan.steps[1].x;
+        w.y = plan.steps[1].y;
+        w.z = plan.steps[1].z;
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 8400;
+        disciple.entry = 3678;
+        disciple.x = 0.0f;
+        disciple.y = npcY;
+        disciple.z = 0.0f;
+        w.mobs.push_back(disciple);
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        CHECK(f.eventNpcRead && f.eventNpcAlive);
+        std::string const order = Tick(at, f, 1000);
+        return std::make_pair(at.step, at.note);
+    };
+
+    // 30 yd from the NPC: the two road points are left out and the pull step is current, with the note.
+    {
+        ai::DungeonPlan plan = makePlan(30.0f);
+        auto const [step, note] = runPlan(plan, 0.0f);
+        CHECK(step == 3);
+        CHECK(note.find("pulled before he walks into it") != std::string::npos);
+    }
+    // 20 yd from him: he is nearly there, the party keeps its road.
+    {
+        ai::DungeonPlan plan = makePlan(20.0f);
+        auto const [step, note] = runPlan(plan, 0.0f);
+        CHECK(step < 3);
+        CHECK(note.find("pulled before he walks into it") == std::string::npos);
+    }
+    // 60 yd off his road: not the rule's pack.
+    {
+        ai::DungeonPlan plan = makePlan(60.0f);
+        auto const [step, note] = runPlan(plan, 0.0f);
+        CHECK(step < 3);
+        CHECK(note.find("pulled before he walks into it") == std::string::npos);
+    }
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -3193,6 +3344,8 @@ int main(int argc, char** argv)
     TestEscortFollowsNpc(plan);
     TestEscortFollowYieldsUnorderedTicks(plan);
     TestEscortFollowsOnTheWalk(plan);
+    TestEscortNpcAttackerOnTheWalk(plan);
+    TestEscortClearAhead();
     TestEscortMembersWalkOnTheWalk(plan);
     TestEscortRestWaitsForTheWalk(plan);
     TestEscortMemberWalkCap(plan);

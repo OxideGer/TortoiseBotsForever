@@ -1511,6 +1511,7 @@ inline bool ReadEscortNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, Le
         return false;
     bool alive = false;
     f.eventNpcCorpse = false;
+    f.eventNpcHealthPct = -1.0f;
     for (CreatureObs const& c : w.CreaturesOfEntry(run.plan->steps[start].entry, DungeonRun::kEscortNpcRangeYd))
     {
         if (!c.alive)
@@ -1522,6 +1523,7 @@ inline bool ReadEscortNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, Le
             f.eventNpcY = c.y;
             f.eventNpcZ = c.z;
             f.eventNpcGuid = c.handle;
+            f.eventNpcHealthPct = c.healthPct;
         }
     }
     f.eventNpcRead = true;
@@ -1530,6 +1532,53 @@ inline bool ReadEscortNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, Le
     // must not send the party walking back before the stop).
     return f.eventNpcRead && (!alive || (f.eventNpcGuid != 0 &&
         Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= DungeonRun::kSeeYd));
+}
+
+// The living units on an escort event's NPC, whatever their entry and wherever they stand: the event's walk legs and the
+// pull beside him read them apart from the step's own units (a pull's list is its pack's, never a stranger's), so the
+// run's guard can send the party at the unit on him on every step of the event. One read a tick while the event is on.
+inline void ReadEscortAttackers(Facts& f, StepWorld& w)
+{
+    f.escortAttackers.clear();
+    if (f.eventNpcGuid == 0 || !f.eventNpcAlive)
+        return;
+    std::vector<CreatureObs> attackers;
+    w.CreatureAttackers(f.eventNpcGuid, attackers);
+    f.escortAttackersRead = true;
+    for (CreatureObs const& c : attackers)
+    {
+        if (!c.alive || c.victim != f.eventNpcGuid || f.escortAttackers.size() >= kMaxListed)
+            continue;
+        bool known = false;
+        for (UnitFact const& have : f.escortAttackers)
+            known = known || have.guid == c.handle;
+        if (known)
+            continue;
+        UnitFact u;
+        u.guid = c.handle;
+        u.entry = c.entry;
+        u.formOf = c.formOf;
+        u.distLead = c.distLead;
+        u.x = c.x;
+        u.y = c.y;
+        u.z = c.z;
+        u.hostile = c.hostile;
+        u.stealthed = c.stealthed;
+        u.evading = c.evading;
+        u.creatureType = c.creatureType;
+        u.normalRank = c.normalRank;
+        u.caster = c.caster;
+        u.level = c.level;
+        u.polymorphed = c.polymorphed;
+        u.ccRemainMs = c.ccRemainMs;
+        u.ccImmune = c.ccImmune;
+        u.attackable = c.attackable;
+        u.engaged = c.engaged;
+        u.victimLead = c.victimLead;
+        u.victimHealer = c.victimHealer;
+        u.victimNpc = true;
+        f.escortAttackers.push_back(u);
+    }
 }
 
 inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& lead, DungeonRun::MoveProbeCache& probe, StepWorld& w)
@@ -1553,9 +1602,14 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
     float const toPoint = Dist3(lead.x, lead.y, lead.z, step->x, step->y, step->z);
     f.seen = toPoint <= kSeeYd;
     // An escort event's NPC is read on every step of it, its walk legs too: his death stops the run on that tick (the
-    // run's own check), and a member far from him is walked back. One entry scan, only while the event is on.
+    // run's own check), a member far from him is walked back, and the units on him are the party's to take off him on
+    // every step (a pull's fight beside him too, where the step's own list holds only its pack). One entry scan, only
+    // while the event is on.
     if (EscortEventOn(run))
+    {
         ReadEscortNpc(f, run, w, lead);
+        ReadEscortAttackers(f, w);
+    }
     bool const wantsApproach = !f.seen && run.phase != Phase::Walk && !run.regroup && lead.mapId == run.plan->map;
     f.approachRead = f.seen || wantsApproach;
     bool const ownStep = run.step < run.plan->steps.size() && step == &run.plan->steps[run.step];
