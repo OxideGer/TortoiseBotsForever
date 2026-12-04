@@ -62,6 +62,13 @@ int main()
         CHECK(!SameOrderDeathPlace(1, 100.0f, 200.0f, nowMs - kOrderDeathPlaceWindowMs - 1u, 1, 100.0f, 200.0f, nowMs));
         // No previous place (the counter was reset): a fresh count.
         CHECK(!SameOrderDeathPlace(0, 0.0f, 0.0f, 0u, 1, 100.0f, 200.0f, nowMs));
+        // Map 0 is the Eastern Kingdoms, a real place: the Flame Crest
+        // graveyard loop (deaths at ~2115,-7493) and the Jangolode Mine camp
+        // both sit there, and reading map 0 as "no previous place" pinned
+        // their death count at 1 forever.
+        CHECK(SameOrderDeathPlace(0, 2115.28f, -7493.53f, nowMs - 60u * 1000u, 0, 2116.00f, -7494.00f, nowMs));
+        CHECK(SameOrderDeathPlace(0, -1442.49f, -9922.90f, nowMs - 60u * 1000u, 0, -1442.49f, -9922.90f, nowMs));
+        CHECK(!SameOrderDeathPlace(0, 2115.28f, -7493.53f, nowMs - 60u * 1000u, 0, 2515.28f, -7493.53f, nowMs));
         // WorldTimer wraps: a counter 100 ms before the wrap and a death just
         // after it are one place.
         uint32_t const nearWrap = UINT32_MAX - 50u;
