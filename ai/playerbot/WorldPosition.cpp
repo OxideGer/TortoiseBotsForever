@@ -241,7 +241,7 @@ namespace
             floorZ = RouteFloorHeight(map, x, y, z);
             return true;
         };
-        std::vector<float> const before;
+        std::vector<float> before;
         before.reserve(path.size());
         for (WorldPosition const& p : path)
             before.push_back(p.z);
