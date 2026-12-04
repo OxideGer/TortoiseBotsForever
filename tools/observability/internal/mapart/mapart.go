@@ -10,9 +10,13 @@
 // regular before it is opened (a symbolic link is followed only when it resolves inside the folder), the request
 // is GET or HEAD, a served file is capped (1 MiB for a manifest, 8 MiB for a map data file or picture), and a
 // served picture must start with the PNG signature.
+//
+// The folder is operator-owned: keep it and its ancestors writable only by the operator, because a writer who can
+// replace folders inside it can race path resolution between the checks below and the open.
 package mapart
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -508,21 +512,20 @@ func (d *Dir) HandleImage(w http.ResponseWriter, r *http.Request) {
 	if testHookAfterImageStat != nil {
 		testHookAfterImageStat(file)
 	}
-	// ServeContent measures the reader again, so it gets one bounded to the size just accepted: a file that grows
-	// after the check cannot stream past the cap.
-	sec := io.NewSectionReader(f, 0, st.Size())
-	var sig [len(pngSignature)]byte
-	if _, err := io.ReadFull(sec, sig[:]); err != nil || string(sig[:]) != pngSignature {
-		mapArtMissing(w, "No such map art picture: its first bytes are not the PNG signature")
+	// Read the picture once, bounded to the size that passed the check, and serve that snapshot: checking the
+	// signature on one read and then serving a second could hand out bytes that changed in between.
+	b, err := io.ReadAll(io.LimitReader(f, st.Size()))
+	if err != nil {
+		mapArtMissing(w, "No such map art picture: it cannot be read")
 		return
 	}
-	if _, err := sec.Seek(0, io.SeekStart); err != nil {
-		mapArtMissing(w, "No such map art picture: it cannot be read")
+	if len(b) < len(pngSignature) || string(b[:len(pngSignature)]) != pngSignature {
+		mapArtMissing(w, "No such map art picture: its first bytes are not the PNG signature")
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeContent(w, r, file, st.ModTime(), sec)
+	http.ServeContent(w, r, file, st.ModTime(), bytes.NewReader(b))
 }
 
 // upperFirst capitalises a lower-case error string for the page's one-line reason.
