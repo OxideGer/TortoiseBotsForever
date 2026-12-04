@@ -48,6 +48,25 @@ int main()
     CHECK(ClassifyZoneMove(0, kZoneMoveDeaths) == ZoneMoveTrigger::Deaths);
     CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 0) == ZoneMoveTrigger::NoProgress);
 
+    // ---- where the local node search runs ----
+    // The planned zone owns the 150-yard node search: while the order works
+    // another zone the trip there owns the bot, so a node in sight cannot pull
+    // it off the route. An unplanned row (0) keeps the search free.
+    CHECK(FarmZoneOwnsLocalGather(406, 406));
+    CHECK(!FarmZoneOwnsLocalGather(406, 405));
+    CHECK(!FarmZoneOwnsLocalGather(357, 16));
+    CHECK(FarmZoneOwnsLocalGather(0, 16));
+
+    // ---- why a zone moved ----
+    // The deaths/no-progress rules win over a plan re-rank; a cleared zone id
+    // is the failed-search streak; a zone the plan no longer lists is the
+    // plan's verdict.
+    CHECK(FarmZoneMoveReason(0, false, false, ZoneMoveTrigger::None) == OrderReason::ZoneSearch);
+    CHECK(FarmZoneMoveReason(406, false, false, ZoneMoveTrigger::None) == OrderReason::ZonePlan);
+    CHECK(FarmZoneMoveReason(406, true, true, ZoneMoveTrigger::None) == OrderReason::ZonePlan);
+    CHECK(FarmZoneMoveReason(406, true, false, ZoneMoveTrigger::Deaths) == OrderReason::ZoneDeaths);
+    CHECK(FarmZoneMoveReason(0, false, false, ZoneMoveTrigger::NoProgress) == OrderReason::ZoneNoProgress);
+
     // ---- death place ----
     // The order's death count groups by place: the same camp on the road to
     // the plan counts like one inside the zone, a distant death starts over.

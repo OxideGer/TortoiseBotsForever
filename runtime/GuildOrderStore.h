@@ -131,10 +131,15 @@ bool IsOthersAlt(uint32_t guidLow, uint32_t requesterAccountId);
 // has a usable farm plan. Reads only the passed player; the world-thread
 // drain and the reassign path share it.
 bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& canFarm, bool& gathers);
-// Remember the zone the bot farms in (0 = re-plan next time), with its
-// position in the current farm plan and the item actually farmed there (the
-// order item, or the reagent of the current craft leg; 0 = the order item).
-void SetFarmZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t zoneIndex, uint32_t farmItemId);
+// Remember the zone the bot farms in, with its position in the current farm
+// plan and the item actually farmed there (the order item, or the reagent of
+// the current craft leg; 0 = the order item). fromZone is the zone the leg
+// worked before (0 when the row was cleared by failed searches: the store
+// remembers the cleared zone) and moveReason says why it moved, so every
+// zone change is logged as [W9] zone-move and the reason lands on the row the
+// order window reads. OrderReason::None is the first pick and logs nothing.
+void SetFarmZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t zoneIndex,
+    uint32_t farmItemId, uint32_t fromZone, OrderReason moveReason = OrderReason::None);
 
 // Change state and reason (the next Update reports it to the giver).
 void SetState(uint32_t botGuidLow, OrderState state, OrderReason reason);

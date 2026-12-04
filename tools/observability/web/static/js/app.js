@@ -3538,6 +3538,14 @@
     recovering: 'recovering after a death before going back',
     dangerous: 'every source is too dangerous for the bot\'s level'
   };
+  // A working farm order carries why its zone last changed; say it after the
+  // farming line so a zone the player did not plan is explained.
+  const GO_ZONE_MOVE = {
+    search: 'This is a new zone: the last one had no spots left to search.',
+    deaths: 'This is a new zone: the last one kept killing the bot.',
+    'dry-zone': 'This is a new zone: an hour there without the item.',
+    plan: 'This is a new zone: the plan no longer lists the last one.'
+  };
   const GO_HOW = {
     bags: 'Looked in its bags and mail for', bank: 'Took from the guild bank:', ah: 'Bought on the auction house:',
     farm: 'Farmed', craft: 'Crafted', sub: 'Asked another bot for', need: 'Asked you for', deliver: 'Took it to the guild bank'
@@ -3682,8 +3690,9 @@
       case 'bags': return `Checking its bags and mail for ${goB(n + item)}.`;
       case 'bank': return `Getting ${goB(n + item)} from the guild bank.`;
       case 'ah': return o.type === 'buy' ? `Looking for ${goB(n + item)} on the auction house.` : `Buying ${goB(n + item)} on the auction house.`;
-      case 'farm': return o.supply_vendor ? `Buying ${goB(n + item)} from a vendor.`
-        : `Farming ${goB(n + item)}${o.farm_zone ? ` in ${goB(getZoneName(o.farm_zone))}` : ''}.`;
+      case 'farm': return (o.supply_vendor ? `Buying ${goB(n + item)} from a vendor.`
+        : `Farming ${goB(n + item)}${o.farm_zone ? ` in ${goB(getZoneName(o.farm_zone))}` : ''}.`)
+        + (GO_ZONE_MOVE[o.reason] ? ` ${GO_ZONE_MOVE[o.reason]}` : '');
       case 'craft': return `Crafting ${goB(n + item)}.`;
       case 'sub': {
         const k = kids.find(c => c.item_id === o.supply_item && !GO_FINISHED[c.state]);
@@ -3695,7 +3704,8 @@
     if (o.type === 'craft') return 'Working out what the recipe still needs.';
     if (o.type === 'enchant') return `Gathering the materials for ${goB(o.item_name)}.`;
     if (o.type === 'farm') {
-      return o.farm_zone ? `Farming ${goB(o.item_name)} in ${goB(getZoneName(o.farm_zone))}.` : `Getting ready to farm ${goB(o.item_name)}.`;
+      const line = o.farm_zone ? `Farming ${goB(o.item_name)} in ${goB(getZoneName(o.farm_zone))}.` : `Getting ready to farm ${goB(o.item_name)}.`;
+      return line + (GO_ZONE_MOVE[o.reason] ? ` ${GO_ZONE_MOVE[o.reason]}` : '');
     }
     return 'Just started.';
   }

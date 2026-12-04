@@ -1445,7 +1445,16 @@ private:
 
         std::string stateOut, detail;
         bool const localBlocked = tbhost::guild_order_farm::LocalGatherBlocked(botGuidLow, itemId);
-        if (!localBlocked && tbhost::prof::StartGatherNearest(bot, 150.0f, 0, stateOut, detail, itemId))
+        // A local node is the planned zone's work. While the order's zone is
+        // elsewhere the trip to it owns the bot: a node in sight on the way
+        // chained the bot across the continent (a Stonetalon order walked
+        // 2,000 yd the wrong way through Desolace), and a node it could not
+        // reach kept the leg from ever travelling (the Azshara plateau).
+        std::optional<OrderRecord> const zoneRow = FindOrder(botGuidLow);
+        bool const inFarmZone = !zoneRow || FarmZoneOwnsLocalGather(zoneRow->farmZoneId,
+            tbhost::guild_order_farm::BotFarmZoneId(bot));
+        if (!localBlocked && inFarmZone &&
+            tbhost::prof::StartGatherNearest(bot, 150.0f, 0, stateOut, detail, itemId))
         {
             // A landed node serves the planned zone: the failed-search streak
             // starts over.
@@ -6060,7 +6069,7 @@ uint64_t FarmFailureKey(uint32_t botGuidLow, uint32_t zoneId)
 } // namespace
 
 void FarmStoreSetZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t zoneIndex,
-    uint32_t farmItemId)
+    uint32_t farmItemId, uint32_t fromZone, OrderReason moveReason)
 {
     if (!botGuidLow)
         return;
@@ -6070,10 +6079,34 @@ void FarmStoreSetZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint
     if (it == s.orders.end())
         return;
     OrderRecord& record = it->second;
-    if (record.farmZoneId == zoneId && record.farmChance == chance &&
+    if (moveReason == OrderReason::None && record.farmZoneId == zoneId && record.farmChance == chance &&
         record.zoneIndex == zoneIndex && record.farmItemId == farmItemId &&
         record.searchFailsInZone == 0 && record.deathsInZone == 0)
         return;
+    if (moveReason != OrderReason::None && record.state == OrderState::Working)
+    {
+        // The failed-search clear zeroed the row's zone: the remembered one
+        // names the move. Either way the row says why the zone changed, so a
+        // zone the player did not plan is explained in the order window.
+        uint32_t const leftZone = fromZone ? fromZone : (record.farmZoneLeftId ? record.farmZoneLeftId : record.farmZoneId);
+        uint32_t const deaths = record.deathsInZone;
+        uint32_t const logItem = farmItemId ? farmItemId : record.itemId;
+        Player* bot = FindOnlineBot(botGuidLow);
+        record.reason = moveReason;
+        if (leftZone && leftZone == zoneId)
+        {
+            // A one-zone plan changes the route inside the zone; reporting it
+            // as "from=1 to=1" would read as a move that went nowhere.
+            TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason={}",
+                bot ? bot->GetName() : "?", logItem, zoneId, deaths, ReasonToken(moveReason));
+        }
+        else
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] zone-move bot={} item={} from={} to={} deaths={} reason={}",
+                bot ? bot->GetName() : "?", logItem, leftZone, zoneId, deaths, ReasonToken(moveReason));
+        }
+    }
+    record.farmZoneLeftId = 0;
     record.farmZoneId = zoneId;
     record.farmChance = chance;
     record.zoneIndex = zoneIndex;
@@ -6106,6 +6139,10 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     ++record.searchFailsInZone;
     if (SearchFailsMoveZone(record.searchFailsInZone, gathered))
     {
+        // The zone id is cleared for the next pick; the leg remembers which
+        // zone it left so the [W9] zone-move line can name it and the row can
+        // carry the search verdict.
+        record.farmZoneLeftId = record.farmZoneId;
         ++record.zoneIndex;
         ++record.searchZoneMoves;
         record.farmZoneId = 0;
@@ -6203,9 +6240,10 @@ namespace TortoiseBots
 namespace GuildOrders
 {
 
-void SetFarmZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t zoneIndex, uint32_t farmItemId)
+void SetFarmZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t zoneIndex, uint32_t farmItemId,
+    uint32_t fromZone, OrderReason moveReason)
 {
-    tbhost::guild_orders::FarmStoreSetZone(botGuidLow, zoneId, chance, zoneIndex, farmItemId);
+    tbhost::guild_orders::FarmStoreSetZone(botGuidLow, zoneId, chance, zoneIndex, farmItemId, fromZone, moveReason);
 }
 
 void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)

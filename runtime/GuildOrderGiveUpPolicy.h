@@ -160,6 +160,33 @@ inline bool SearchFailsMoveZone(uint32_t searchFailsInZone, bool zoneGathered = 
     return !zoneGathered && searchFailsInZone >= kSearchFailZoneMove;
 }
 
+// The local 150-yard node search is the planned zone's work. While the order's
+// zone is elsewhere, the trip to it owns the bot: a node in sight on the way
+// (or one it cannot reach) must not chain the bot across the continent instead
+// of travelling. A row with no zone yet (a re-plan) leaves the search free.
+inline bool FarmZoneOwnsLocalGather(uint32_t farmZoneId, uint32_t botZoneId)
+{
+    return farmZoneId == 0 || farmZoneId == botZoneId;
+}
+
+// Why a farm leg left its zone: the deaths and no-progress rules read the
+// trigger, the store's failed-search streak cleared the zone id, and a zone
+// the plan no longer lists (or one across the sea) is the plan's verdict. The
+// row carries the answer and the [W9] zone-move line names it.
+inline OrderReason FarmZoneMoveReason(uint32_t leftZoneId, bool listed, bool acrossSea,
+    ZoneMoveTrigger trigger)
+{
+    if (trigger == ZoneMoveTrigger::Deaths)
+        return OrderReason::ZoneDeaths;
+    if (trigger == ZoneMoveTrigger::NoProgress)
+        return OrderReason::ZoneNoProgress;
+    if (!leftZoneId)
+        return OrderReason::ZoneSearch;
+    if (acrossSea || !listed)
+        return OrderReason::ZonePlan;
+    return OrderReason::ZoneSearch;
+}
+
 // Auction-house visits that never reach an auctioneer. The search layer
 // keeps offering the next city while the bot stands where it landed, so the
 // count lives on the leg, not the pick streak: after this many arrived visits
