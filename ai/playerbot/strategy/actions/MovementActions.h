@@ -24,11 +24,16 @@ namespace ai
     // public (the friend below).
     bool RunOutFromGroup(MovementAction& mover, PlayerbotAI* ai, Player* bot, float radius, bool requireHealer);
 
+    // The deep water the bot stands in (AiPlayerbot.DungeonRunSwim): `level` and `groundZ` under its own spot. False on dry land
+    // or in shallower water (a wade), in magma or slime, and with the swim knob off. The stay action's trigger and the settle share
+    // this gate, so only a bot that floats is asked to.
+    bool DeepWaterUnder(Player* bot, float& level, float& groundZ);
+
     // A bot left standing in deep water is settled onto its swim z (BotSwimPolicy.h ShouldSettle): the navmesh holds deep water on
     // its surface and a goal's ground probe finds the lake floor, so an idle bot stands on the water or under it until it drowns.
-    // One vertical move, only while no generator owns the bot (a boss mover, a spline, a fight) and inside `followRange` of
-    // `anchor` -- unless it is under water and must come up. `anchor` may be null (a stay: the bot's own spot). True: the settle
-    // move went out.
+    // One vertical move, only while no generator owns the bot (a boss mover, a spline), inside `followRange` of `anchor` -- unless
+    // it is under water and must come up -- and, in combat, only while its breath timer runs out. `anchor` may be null (a stay:
+    // the bot's own spot). Bounded to BotSwimPolicy::kSettleTriesPerWindow orders a window. True: the settle move went out.
     bool SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange);
 
     class MovementAction : public Action

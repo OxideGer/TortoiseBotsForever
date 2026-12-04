@@ -219,10 +219,11 @@ namespace
     // Lowers a route over deep water to the swim z (SwimPathPolicy.h LowerSwimRoute): the core's navmesh holds deep water on its
     // surface, so a route point over a pool would send the bot walking on top of the water. Only water and ocean count (the swim
     // line's own rule); a point over magma, slime or dry land keeps its z. The bot's collision height sets the float depth, as in
-    // the core's own bands.
+    // the core's own bands. Every point the lowering moved is marked (WorldPosition::swimLowered) for the move dispatch; the knob
+    // off keeps today's routes.
     void LowerSwimRouteFor(Unit const* bot, std::vector<WorldPosition>& path)
     {
-        if (!bot || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())
+        if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())
             return;
         Map* const map = bot->FindMap();
         TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
@@ -240,7 +241,13 @@ namespace
             floorZ = RouteFloorHeight(map, x, y, z);
             return true;
         };
+        std::vector<float> const before;
+        before.reserve(path.size());
+        for (WorldPosition const& p : path)
+            before.push_back(p.z);
         ai::LowerSwimRoute(path, levelFloorAt, bot->GetCollisionHeight());
+        for (std::size_t i = 0; i < path.size(); ++i)
+            path[i].swimLowered = path[i].z != before[i];
     }
 }
 

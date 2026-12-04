@@ -91,6 +91,8 @@ namespace ai
             moveTries = other.moveTries;
             magmaLogAt = other.magmaLogAt;
             swimHandoffLogAt = other.swimHandoffLogAt;
+            swimSettleWindowMs = other.swimSettleWindowMs;
+            swimSettleTries = other.swimSettleTries;
             routeReplayLogAt = other.routeReplayLogAt;
             magmaRefusal = other.magmaRefusal;
             placeUnstick = other.placeUnstick;
@@ -182,6 +184,10 @@ namespace ai
         // Wall-clock of the last "swim hand-off" log line (one per bot per 10 s, MovementActions.cpp);
         // clear() leaves it alone.
         time_t swimHandoffLogAt = 0;
+        // The swim settle's retry budget (SettleSwimZ): orders in the window opened at swimSettleWindowMs. clear() leaves them
+        // alone, so a move's clear cannot refill a budget that is already spent.
+        uint32 swimSettleWindowMs = 0;
+        uint32 swimSettleTries = 0;
         // Wall-clock of the last "route replay kept the stored leg" line (one
         // per bot per kRouteReplayLogSeconds, MovementActions.cpp); clear()
         // leaves it alone.

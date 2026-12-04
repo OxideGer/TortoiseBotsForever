@@ -50,10 +50,15 @@ class SwimPathWiringTest(unittest.TestCase):
         # A route over deep water is lowered to the swim z at both returns (issue #786): the navmesh holds a pool on its surface,
         # so the bot would otherwise walk on top of it.
         self.assertIn("LowerSwimRouteFor(bot, retvec);\n            return retvec;", self.step)
+        self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())", WORLDPOS)
         self.assertIn("ai::LowerSwimRoute(path, levelFloorAt, bot->GetCollisionHeight());", WORLDPOS)
         self.assertIn("floorZ = RouteFloorHeight(map, x, y, z);", WORLDPOS)
-        # DispatchMovement keeps a lowered swim z the core's clamp would raise.
-        self.assertIn("if (point.isInWater() || point.isUnderWater())\n                p.z = navmeshZ;", MOVES)
+        # Only the points the lowering moved carry the mark.
+        self.assertIn("path[i].swimLowered = path[i].z != before[i];", WORLDPOS)
+        # DispatchMovement keeps a lowered swim z the core's clamp would raise -- only the marked point, and only with the knob
+        # on: a shallow waypoint the clamp raised from under the floor takes the floor.
+        self.assertIn("bool const swimLowered = swimKnob && i < path.size() && path[i].swimLowered;", MOVES)
+        self.assertIn("if (swimLowered && !bot->GetTransport() && clampedZ > navmeshZ)\n            p.z = navmeshZ;", MOVES)
 
     def test_step_keeps_the_underwater_incomplete_branch(self):
         # Codex review 2026-10-23: the partial path's swim-on step asks the full-line test.
@@ -105,6 +110,36 @@ class SwimPathWiringTest(unittest.TestCase):
         # getPathStepFrom was the bot's route filter; the module's own move code
         # must not grow a second equality filter on the route.
         self.assertNotRegex(MOVES, r"getPathType\(\)\s*==\s*PATHFIND_NORMAL\s*\)\s*\n\s*return")
+
+
+# The settle and the stay trigger (SwimSettleWiringTest): the deep-water gate, the combat breath gate and the retry budget.
+POS = (ROOT / "ai/playerbot/strategy/actions/PositionAction.cpp").read_text()
+
+
+class SwimSettleWiringTest(unittest.TestCase):
+    def setUp(self):
+        self.water = body(MOVES, "bool ai::DeepWaterUnder(Player* bot, float& level, float& groundZ)", "\n}\n")
+        self.settle = body(MOVES, "bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange)", "\n}\n")
+
+    def test_the_knob_gates_the_settle(self):
+        self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport())", self.water)
+        self.assertIn("if (!DeepWaterUnder(bot, level, groundZ))", self.settle)
+        # Lava and slime are no water to settle onto.
+        self.assertIn("isInMagma(terrain) || WorldPosition(bot).isInSlime(terrain)", self.water)
+
+    def test_combat_surfaces_only_a_drowning_bot(self):
+        self.assertIn("int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);", self.settle)
+        self.assertIn("BotSwimPolicy::CombatSettleAllowed(bot->IsInCombat(), bot->IsUnderWater(), breathLeft)", self.settle)
+        self.assertNotIn("if (bot->IsInCombat())\n        return false;", self.settle)
+
+    def test_the_settle_is_bounded(self):
+        self.assertIn("lastMove.swimSettleTries >= BotSwimPolicy::kSettleTriesPerWindow", self.settle)
+        self.assertIn("WorldTimer::getMSTimeDiff(lastMove.swimSettleWindowMs, nowMs) >= BotSwimPolicy::kSettleWindowMs", self.settle)
+
+    def test_the_stay_asks_only_in_deep_water(self):
+        useful = body(POS, "bool ReturnToStayPositionAction::isUseful()", "\n}\n")
+        self.assertIn("if (DeepWaterUnder(bot, level, groundZ))", useful)
+        self.assertNotIn("LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK", useful)
 
 
 POLICY = (ROOT / "ai/playerbot/SwimPathPolicy.h").read_text()

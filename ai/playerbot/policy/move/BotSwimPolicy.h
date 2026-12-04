@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 // Pure rules for a bot in deep water; no core types, so tools/test_bot_swim_policy.cpp builds it standalone.
 //
@@ -116,4 +117,17 @@ namespace ai::BotSwimPolicy
             return false;
         return breathTimerRunning || SettleKeepsFollowRange(dx, dy, dz, followRange);
     }
+
+    // The breath left (ms) under which a bot in combat is surfaced: a melee chase under water (Blackfathom Deeps' Ghamoo-ra) would
+    // otherwise stand on the pool floor until it drowned, with no follow tick to surface it. -1 is the core's disabled timer (water
+    // breathing, dead): no drowning, no settle.
+    inline constexpr std::int32_t kCombatBreathLowMs = 20000;
+    inline bool CombatSettleAllowed(bool inCombat, bool underWater, std::int32_t breathLeftMs)
+    {
+        return !inCombat || (underWater && breathLeftMs >= 0 && breathLeftMs < kCombatBreathLowMs);
+    }
+
+    // The settle is bounded: at most three orders in each 30 s window, so a bot that cannot surface is not ordered up every tick.
+    inline constexpr std::uint32_t kSettleTriesPerWindow = 3;
+    inline constexpr std::uint32_t kSettleWindowMs = 30000;
 }

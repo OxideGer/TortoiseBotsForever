@@ -1241,8 +1241,13 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     bool botMagmaChecked = false;
     bool botInMagma = false;
 
-    for (auto& p : pointPath)
+    // Only a point the route lowering moved (WorldPosition::swimLowered, AiPlayerbot.DungeonRunSwim) is kept against the core's
+    // clamp: a shallow waypoint the clamp raised from under the floor is no lowered point and takes the floor.
+    bool const swimKnob = sPlayerbotAIConfig.dungeonRunSwim;
+    for (std::size_t i = 0; i < pointPath.size(); ++i)
     {
+        G3D::Vector3& p = pointPath[i];
+        bool const swimLowered = swimKnob && i < path.size() && path[i].swimLowered;
         if (Transport* botTransport = dynamic_cast<Transport*>(bot->GetTransport()))
         {
             Position const world = botTransport->GetPositionWithOffset(Position(p.x, p.y, p.z));
@@ -1256,19 +1261,15 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         // classification must see what the core produced, not what the stair
         // workaround already restored.
         float const clampedZ = p.z;
-        // A swim point the route lowered sits a body's depth under the surface; the clamp raises some water points (a WMO
-        // deck's liquid level), which would put the bot back on top of the pool. Keep the lowered z; wet water is no stair
-        // floor either, so the two restores below are not for it.
+        // A lowered swim point sits a body's depth under the surface; the clamp raises some water points (a WMO deck's liquid
+        // level), which would put the bot back on top of the pool. Keep the lowered z; wet water is no stair floor either, so
+        // the two restores below are not for it.
         bool navmeshWetWater = false;
-        if (!bot->GetTransport() && clampedZ > navmeshZ)
-        {
-            WorldPosition const point(bot->GetMapId(), p.x, p.y, navmeshZ);
-            if (point.isInWater() || point.isUnderWater())
-                p.z = navmeshZ;
-        }
+        if (swimLowered && !bot->GetTransport() && clampedZ > navmeshZ)
+            p.z = navmeshZ;
         bool const magmaFloorLowered = p.z < navmeshZ;
         bool const waypointBigDrop = navmeshZ - clampedZ > kMaxWaypointDrop;
-        if (!bot->GetTransport() && magmaFloorLowered && waypointBigDrop)
+        if (swimLowered && !bot->GetTransport() && magmaFloorLowered && waypointBigDrop)
         {
             WorldPosition const point(bot->GetMapId(), p.x, p.y, navmeshZ);
             navmeshWetWater = !point.isInMagma(dispatchTerrain) && !point.isInSlime(dispatchTerrain) &&
@@ -1419,23 +1420,15 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
 }
 
 
-bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange)
+bool ai::DeepWaterUnder(Player* bot, float& level, float& groundZ)
 {
-    if (!ai || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() || bot->IsFlying())
-        return false;
-    if (bot->IsInCombat())
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport())
         return false;
     // Only a bot whose cached liquid read says it stands in, under or on water is probed: walking on top of a deep pool is the
-    // case this settle exists for, and IsInWater() alone does not report it (WATER_WALK is no IN_WATER bit).
+    // case the settle exists for, and IsInWater() alone does not report it (WATER_WALK is no IN_WATER bit).
     ZLiquidStatus const liquid = bot->GetLiquidStatus();
     if (!(liquid & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK)))
         return false;
-    if (sServerFacade.isMoving(bot) || !bot->movespline->Finalized())
-        return false;
-#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-    if (BossMovementOwnerOf(ai, bot) != BossMover::None)
-        return false;
-#endif
     Map* const map = bot->GetMap();
     TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
     if (!terrain)
@@ -1443,13 +1436,32 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
     // Lava and slime are no water to settle onto (the liquid status bits do not say which liquid it is).
     if (WorldPosition(bot).isInMagma(terrain) || WorldPosition(bot).isInSlime(terrain))
         return false;
-    float groundZ = 0.0f;
-    float const level = const_cast<TerrainInfo*>(terrain)->GetWaterOrGroundLevel(bot->GetPhaseShift(), terrain->GetId(),
+    groundZ = 0.0f;
+    level = const_cast<TerrainInfo*>(terrain)->GetWaterOrGroundLevel(bot->GetPhaseShift(), terrain->GetId(),
         bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 0.5f, &groundZ);
-    float const collisionHeight = bot->GetCollisionHeight();
-    if (!(level > groundZ + 0.01f) || !BotSwimPolicy::IsDeep(level, groundZ, collisionHeight))
+    return level > groundZ + 0.01f && BotSwimPolicy::IsDeep(level, groundZ, bot->GetCollisionHeight());
+}
+
+bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange)
+{
+    if (!ai || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() || bot->IsFlying())
         return false;
-    float const swimZ = BotSwimPolicy::SwimZ(level, collisionHeight);
+    float level = 0.0f, groundZ = 0.0f;
+    if (!DeepWaterUnder(bot, level, groundZ))
+        return false;
+    // In combat only a bot under water whose breath timer runs out is surfaced (a melee chase under an underwater boss would
+    // drown otherwise); every other combat tick keeps the fight's own movement. The breath is the core's mirror timer; -1 means
+    // it cannot drown (water breathing, dead).
+    int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    if (!BotSwimPolicy::CombatSettleAllowed(bot->IsInCombat(), bot->IsUnderWater(), breathLeft))
+        return false;
+    if (sServerFacade.isMoving(bot) || !bot->movespline->Finalized())
+        return false;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (BossMovementOwnerOf(ai, bot) != BossMover::None)
+        return false;
+#endif
+    float const swimZ = BotSwimPolicy::SwimZ(level, bot->GetCollisionHeight());
     float dx = 0.0f, dy = 0.0f, dz = 0.0f;
     if (anchor && anchor != bot)
     {
@@ -1460,6 +1472,18 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
     if (!BotSwimPolicy::ShouldSettle(true, false, bot->GetPositionZ(), swimZ, dx, dy, dz, followRange,
             bot->IsUnderWater()))
         return false;
+    // Bounded: three orders in each window, so a bot that cannot surface is not ordered up every tick.
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (!lastMove.swimSettleWindowMs ||
+        WorldTimer::getMSTimeDiff(lastMove.swimSettleWindowMs, nowMs) >= BotSwimPolicy::kSettleWindowMs)
+    {
+        lastMove.swimSettleWindowMs = nowMs;
+        lastMove.swimSettleTries = 0;
+    }
+    if (lastMove.swimSettleTries >= BotSwimPolicy::kSettleTriesPerWindow)
+        return false;
+    ++lastMove.swimSettleTries;
     bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), swimZ, false);
     return true;
 }

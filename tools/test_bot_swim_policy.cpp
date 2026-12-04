@@ -186,6 +186,20 @@ static void TestShouldSettle()
     CHECK(!ShouldSettle(true, true, level, swimZ, 0.0f, 0.0f, 0.0f, 8.0f, true));
 }
 
+// In combat the settle is only for a bot under water whose breath timer runs out; a bot with water breathing (the core's -1) cannot
+// drown and is never surfaced out of its fight.
+static void TestCombatSettleNeedsLowBreath()
+{
+    CHECK(CombatSettleAllowed(false, false, -1));      // no fight: the follow settle keeps its own rules
+    CHECK(CombatSettleAllowed(false, true, 5000));
+    CHECK(!CombatSettleAllowed(true, false, 5000));    // a fight on dry ground: never
+    CHECK(!CombatSettleAllowed(true, true, -1));       // water breathing: no timer, no drowning
+    CHECK(!CombatSettleAllowed(true, true, kCombatBreathLowMs)); // exactly the threshold: not yet
+    CHECK(CombatSettleAllowed(true, true, kCombatBreathLowMs - 1));
+    CHECK(CombatSettleAllowed(true, true, 0));
+    CHECK(!CombatSettleAllowed(true, false, 0));       // under water only
+}
+
 int main()
 {
     TestSwimDepthKeepsHeadOut();
@@ -198,6 +212,7 @@ int main()
     TestLoweredLegsRestoreWhenUnderTheBank();
     TestFollowSettleKeepsRange();
     TestShouldSettle();
+    TestCombatSettleNeedsLowBreath();
     std::cout << "bot swim policy: all tests passed\n";
     return 0;
 }

@@ -9,7 +9,6 @@
 #include "playerbot/strategy/values/NearestGameObjects.h"
 #include "playerbot/ServerFacade.h"
 #include "DB2Stores.h"
-#include "MapDefines.h"
 #include "MoveSpline.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
@@ -272,9 +271,10 @@ bool ReturnToStayPositionAction::isUseful()
     PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
     if (!stayPosition.isSet() || stayPosition.mapId != bot->GetMapId() || !ai->CanMove())
         return false;
-    // A bot standing in, under or on water is settled onto its swim z each tick (SettleSwimZ): Execute takes that before the
-    // stay walk. WATER_WALK counts: a bot left on the navmesh's water polygon stands on top of a deep pool.
-    if (bot->GetLiquidStatus() & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK))
+    // A bot standing in deep water is settled onto its swim z each tick (SettleSwimZ): Execute takes that before the stay walk.
+    // Only deep water counts (a shallow wade keeps the stay walk's own due test), and only with AiPlayerbot.DungeonRunSwim on.
+    float level = 0.0f, groundZ = 0.0f;
+    if (DeepWaterUnder(bot, level, groundZ))
         return true;
     return StayWalkDueNow(ai, bot, stayPosition);
 }
