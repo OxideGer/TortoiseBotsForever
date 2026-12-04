@@ -165,6 +165,23 @@ int main()
         CHECK(AttackerOfNonTankSkipsUnit(true, kDelusions, false));
     }
 
+    // #846: the tank's loose-add pick ranks a mob on a non-tank party member
+    // (the healer's first) above one on nobody, nearest within a rank.
+    {
+        CHECK(TankLooseAddVictimRank(true, true) > TankLooseAddVictimRank(true, false));
+        CHECK(TankLooseAddVictimRank(true, false) > TankLooseAddVictimRank(false, false));
+        CHECK(TankLooseAddVictimRank(false, true) == 0);   // a healer flag without a party victim ranks nothing
+        CHECK(TankLooseAddVictimRank(true, false) == 1);
+
+        // A far healer's add still outranks a near idle mob.
+        CHECK(TankLooseAddBetter(TankLooseAddVictimRank(true, true), 40.0f, TankLooseAddVictimRank(false, false), 2.0f));
+        // Within a rank the nearer mob wins.
+        CHECK(TankLooseAddBetter(1, 10.0f, 1, 20.0f));
+        CHECK(!TankLooseAddBetter(1, 20.0f, 1, 10.0f));
+        // An idle mob does not outrank a member's add by being nearer.
+        CHECK(!TankLooseAddBetter(0, 1.0f, 2, 30.0f));
+    }
+
     // Empty scan / nothing fighting: no pick.
     {
         std::vector<AttackerOfNonTankCandidate> candidates;

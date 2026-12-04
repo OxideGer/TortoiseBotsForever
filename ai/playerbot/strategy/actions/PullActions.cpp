@@ -137,6 +137,9 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
         if (!healer)
         {
             memberAi->SetMovementStrategy("stay");
+            // The pull's anchor hold now owns this bot's stay: it must not be
+            // lifted as if it were the run's own hold (#846).
+            memberAi->SetRunHoldActive(false);
             ai::PositionMap& posMap = memberAi->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
             ai::PositionEntry stayPos = posMap["stay"];
             stayPos.Set(anchor.getX(), anchor.getY(), anchor.getZ(), anchor.GetMapId());

@@ -5397,6 +5397,31 @@ void PlayerbotAI::EndStayForOrder()
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
 }
 
+void PlayerbotAI::LiftRunHold()
+{
+    runHoldActive_ = false;
+    // The run's hold is a stay like any other in the engines; its position
+    // entry is left alone (a later run order walks the bot back to it, the
+    // lead's own hold is re-applied at the spot it stands on). A pull's anchor
+    // hold owns its stay and releases it itself, so it is not touched here.
+    if (aiObjectContext)
+    {
+        PositionMap& positions = aiObjectContext->GetValue<PositionMap&>("position")->Get();
+        auto const hold = positions.find("pull hold");
+        if (hold != positions.end() && hold->second.isSet())
+            return;
+    }
+    ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
+    ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
+    ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
+    if (!HasActiveMovementStrategy())
+    {
+        std::string const movement = "+" + GetDefaultMovementStrategy();
+        ChangeStrategy(movement, BotState::BOT_STATE_REACTION);
+        ChangeStrategy(movement, BotState::BOT_STATE_NON_COMBAT);
+    }
+}
+
 std::string PlayerbotAI::HandleRemoteCommand(std::string command)
 {
     if (command == "state")

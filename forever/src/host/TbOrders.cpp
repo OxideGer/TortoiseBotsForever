@@ -35,6 +35,7 @@
 #include "host/cmd/TbTestTargetPure.h"
 #include "host/run/TbRunLiquid.h"
 #include "host/run/TbRunFacts.h"
+#include "host/run/TbRunHoldPure.h"
 #include "host/run/TbRunOrdersPure.h"
 #include "runtime/DungeonRunPolicy.h"     // #313: the pull healer's hold rule (PullHoldHealer, PullHoldHealerStillHeld)
 #include "slice/SliceHybridPolicy.h"
@@ -49,6 +50,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <deque>
+#include <list>
 #include <map>
 #include <set>
 #include <sstream>
@@ -398,6 +400,8 @@ void HoldRunPullHealers(Player* tank)
         if (!spot.held)
             continue;
         healerAi->SetMovementStrategy("stay");
+        // The pull's healer hold owns this stay, not the run's own hold (#846).
+        healerAi->SetRunHoldActive(false);
         ai::PositionMap& positions = healerAi->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
         ai::PositionEntry stay = positions["stay"];
         stay.Set(spot.x, spot.y, spot.z, healer->GetMapId());
@@ -511,12 +515,64 @@ void ApplyKit(PlayerbotAI* ai, uint8 role, bool setRole)
     ai->SetMovementStrategy(freeMove ? "free" : (stay ? "stay" : (guard ? "guard" : "follow")));
 }
 
+// #846: whether a live, in-combat hostile of this bot's fight has a live party member of its group as victim. The attackers
+// value holds the mobs in combat with the bot or its group, so this is the party's fight, not only the bot's own.
+bool MobsOnPartyMember(Player* bot, PlayerbotAI* ai)
+{
+    Group* group = bot->GetGroup();
+    if (!group || !ai || !ai->GetAiObjectContext())
+        return false;
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get())
+    {
+        Unit* unit = ai->GetUnit(guid);
+        if (!unit || !unit->IsAlive() || !unit->IsInCombat())
+            continue;
+        Player* victim = dynamic_cast<Player*>(unit->GetVictim());
+        if (!victim || !victim->IsAlive() || !victim->IsInWorld() || victim->GetMapId() != bot->GetMapId() ||
+            victim->GetGroup() != group)
+            continue;
+        return true;
+    }
+    return false;
+}
+
+// #846: the run's own hold never roots a bot in a fight. While the bot fights a mob on a party member the hold is lifted -
+// the tank has to move and taunt - and the run puts its hold back once the bot is out of the fight. A `stay` a player gave
+// the bot was never marked, so it is not lifted here.
+void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
+{
+    if (!bot || !ai || !ai->RunHoldActive())
+        return;
+    if (!run::RunHoldLifted(true, bot->IsInCombat(), MobsOnPartyMember(bot, ai)))
+        return;
+    ai->LiftRunHold();
+    sLog.outString("TortoiseBots: %s's run hold lifts (a mob is on a party member)", bot->GetName().c_str());
+}
+
+// The provenance of the hold the order just placed: the run's own (fromRun) or not. A run hold is lifted at once when the
+// bot is already fighting (the order and the fight can start in either order). Never a guess: only the executor's flag
+// marks a hold as the run's.
+void NoteRunHold(Player* bot, PlayerbotAI* ai, bool fromRun)
+{
+    if (!ai)
+        return;
+    ai->SetRunHoldActive(fromRun);
+    if (fromRun)
+        LiftRunHoldInFight(bot, ai);
+}
+
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
     if (!owner || !owner->IsInWorld())
         owner = bot;
     auto const act = [&](char const* key, Event event) { return ai->DoSpecificAction(key, event, true); };
+
+    // #846: only a stay, come or direct step places a hold. Every other order ends the claim, so a later lift never
+    // touches a stay the run did not place (a player's own `stay`, a pull's anchor).
+    bool const holdOrder = o.verb == "stay" || o.verb == "come" || o.verb == "move-direct";
+    if (!holdOrder && ai->RunHoldActive())
+        ai->SetRunHoldActive(false);
 
     if (o.verb == "follow")
     {
@@ -525,7 +581,12 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         return act("follow chat shortcut", Event("tb order", std::string(), owner)) ? "ok" : "fail:follow";
     }
     if (o.verb == "stay")
-        return act("stay chat shortcut", Event("tb order", std::string(), owner)) ? "ok" : "fail:stay";
+    {
+        bool const stayed = act("stay chat shortcut", Event("tb order", std::string(), owner));
+        if (stayed)
+            NoteRunHold(bot, ai, o.fromRun);
+        return stayed ? "ok" : "fail:stay";
+    }
     if (o.verb == "come")
     {
         // The stay position is the spot (PullActions.cpp:128-133 writes it the same way); the stay strategy's own trigger
@@ -582,7 +643,10 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         if (come.keepCombatStayOut)
             ai->ChangeStrategy("-stay", BotState::BOT_STATE_COMBAT);
         TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
-        return ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT) ? "ok" : "fail:strategy-not-registered:stay";
+        bool const staying = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
+        if (staying)
+            NoteRunHold(bot, ai, o.fromRun);
+        return staying ? "ok" : "fail:strategy-not-registered:stay";
     }
     if (o.verb == "attack" || o.verb == "assist")
     {
@@ -925,6 +989,8 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
                 ai->SetActionDuration(std::min<uint32>(uint32(length / speed * 1000.0f) + sPlayerbotAIConfig.reactDelay,
                     RemoteCommander::kDirectMaxSleepMs));
             }
+            // A follower crossing ends on the follow shortcut: that is not a hold.
+            ai->SetRunHoldActive(false);
             return "ok";
         }
         if (run::liquid::SegmentPrefixRefusedOnMap(map, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), o.x, o.y, o.z))
@@ -943,6 +1009,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
             float const speed = bot->GetSpeed(MOVE_RUN) > 1.0f ? bot->GetSpeed(MOVE_RUN) : 7.0f;
             ai->SetActionDuration(std::min<uint32>(uint32(length / speed * 1000.0f) + sPlayerbotAIConfig.reactDelay, 4000u));
         }
+        NoteRunHold(bot, ai, o.fromRun);
         return ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT) ? "ok" : "fail:strategy-not-registered:stay";
     }
     if (o.verb == "pullback")
@@ -1232,6 +1299,10 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // strategy does not win over the host table.
     tactics::BeforeTick(bot, ai);
 
+    // #846: a run-issued hold never roots a bot in a fight. The moment the bot fights a mob on a party member it is
+    // lifted (the tank has to move and taunt); the run re-applies its own hold when the bot is out of the fight again.
+    LiftRunHoldInFight(bot, ai);
+
     // #313 (b): a healer the run's pull holds on its own spot is let go the moment the tank leaves its reach or its sight.
     SuperviseRunPullHealer(bot, ai);
 
@@ -1294,6 +1365,7 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         {
             WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
             ai->SetMovementStrategy("stay");
+            ai->SetRunHoldActive(true);
         }
     }
 

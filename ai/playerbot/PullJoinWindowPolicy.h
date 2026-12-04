@@ -180,6 +180,10 @@ namespace ai
         bool tankAlive = false;       // a live main tank in the group, on the bot's map
         bool tankLow = false;         // its health < kPullLeadPanicHpPct
         bool botIsVictim = false;     // a live hostile's victim is this bot
+        // A live, in-combat, not crowd-controlled hostile's victim is a live
+        // party member other than the tank and this bot: an add landed on the
+        // party, and the careful pull is over however far it had got.
+        bool partyMemberHit = false;
         unsigned packUnits = 0;       // live, in-combat, not crowd-controlled group attackers within kPullLeadPackYd of the tank
         unsigned packOnTank = 0;      // ... of them, the ones whose victim is the tank
     };
@@ -189,6 +193,12 @@ namespace ai
     // raises the setting past the cap still waits it out.
     inline const char* PullLeadReleaseReason(PullLeadFacts const& f)
     {
+        // An add on a party member ends the careful pull at once, landed or
+        // not: the tank has to take it and every held bot has to assist. A
+        // pull that never landed still has nothing to wait for once somebody
+        // else is being hit.
+        if (f.partyMemberHit)
+            return "party-add";
         if (!f.landed)
             return nullptr;
         unsigned const cap = f.minSeconds > kPullLeadCapSeconds ? f.minSeconds : kPullLeadCapSeconds;
@@ -260,6 +270,9 @@ namespace ai
         bool requesterInCombat = false;   // requester is currently in combat
         bool mobInMelee = false;          // a live in-combat hostile unit is within melee range of requester or group tank
         bool botIsVictim = false;         // a live hostile's victim is this bot (self-defence)
+        // A live, in-combat hostile's victim is a live party member other than
+        // the requester, the tank and this bot: an add landed on the party.
+        bool partyMemberHit = false;
         unsigned elapsedSinceOrder = 0;   // seconds since the engage order was issued
         unsigned timeoutSeconds = kEngageTimeoutSeconds;
         bool combatStarted = false;       // requester entered combat since the engage order
@@ -274,6 +287,10 @@ namespace ai
             return "requester-gone";
         if (f.botIsVictim)
             return "hit";
+        // An add on a party member ends the careful pull at once, before the
+        // join delay: the tank has to take it and the held bots have to assist.
+        if (f.partyMemberHit)
+            return "party-add";
         if (f.mobInMelee)
             return "melee";
         if (f.combatStarted && f.elapsedSinceCombat >= f.delaySeconds)

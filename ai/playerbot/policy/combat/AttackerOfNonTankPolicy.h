@@ -79,4 +79,23 @@ namespace ai
 
         return best;
     }
+
+    // The tank's loose-add pick uses the same victim priority: a mob on a
+    // non-tank group member outranks one on nobody, and the healer's mob
+    // first. 0 = not on a non-tank group member.
+    inline int TankLooseAddVictimRank(bool victimIsNonTankMember, bool victimIsHealer)
+    {
+        if (!victimIsNonTankMember)
+            return 0;
+        return victimIsHealer ? 2 : 1;
+    }
+
+    // Whether a loose add outranks another for the tank's pick: the higher
+    // victim rank first, then the nearer mob (the tank's own distance).
+    inline bool TankLooseAddBetter(int newRank, float newDistance, int oldRank, float oldDistance)
+    {
+        if (newRank != oldRank)
+            return newRank > oldRank;
+        return newDistance < oldDistance;
+    }
 }

@@ -434,6 +434,19 @@ public:
     // rejoins after the fight. Used by the .bot tactical orders and the
     // whispered attack.
     void EndStayForOrder();
+    // The run's own hold (`.tb run`'s stay, come and direct steps, and the
+    // lead bot's stand between pulls) is marked on the bot it holds, so a
+    // fight can lift it without touching a `stay` a player gave the bot. The
+    // flag follows the last order that placed a hold: a run order sets it, any
+    // other movement order clears it.
+    bool RunHoldActive() const { return runHoldActive_; }
+    void SetRunHoldActive(bool on) { runHoldActive_ = on; }
+    // Lift the run's hold: drop "stay" from every engine and, when that leaves
+    // no movement mode, put the bot's default back. The hold's position entry
+    // stays; only the rooting goes. A player's own stay was never marked, so
+    // this never reaches it. The pull's anchor hold ("pull hold") is not the
+    // run's and is left to its own release.
+    void LiftRunHold();
     // An explicit `.bot` movement order supersedes the movement orders still
     // waiting from chat ("stay", "follow", ...): drops them from the queued
     // chat commands and clears their triggers, so an older `/p stay` cannot
@@ -1260,6 +1273,7 @@ protected:
     bool deathHandled_ = false; // this death was logged and counted; cleared when the bot is seen alive again
     ai::PullJoinWindow pullWindow_; // see StartPullWindow
     bool runHealOnly_ = false;      // see RunHealOnly
+    bool runHoldActive_ = false;    // see RunHoldActive/LiftRunHold
     std::string pullReleaseReason_; // PullHoldExpiredTrigger's reason, logged by EndPullWindow
     // Pet stance the pull hold parked passive (PausePartyPullHold): the
     // stance from before the hold, restored by EndPullWindow on this same
