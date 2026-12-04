@@ -262,6 +262,7 @@ class SwimHandoffWiringTest(unittest.TestCase):
 # owns the movement while it surfaces, and the run's orders wait rather than sending the bot back down.
 BOSS = (ROOT / "forever/src/slice/SliceBossTactics.cpp").read_text()
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+RUNORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 FACTORY = (ROOT / "forever/src/slice/SliceAiFactory.cpp").read_text()
 ACTCTX = (ROOT / "ai/playerbot/strategy/actions/ActionContext.h").read_text()
 TRIGCTX = (ROOT / "ai/playerbot/strategy/triggers/TriggerContext.h").read_text()
@@ -323,6 +324,10 @@ class BreathWatchWiringTest(unittest.TestCase):
         self.assertIn("for (Order& pending : rec->second.queue)", block)
         self.assertIn("pending.queuedAt = now;", block)
         self.assertNotIn("MovementWaitsForBreath", ORDERS)
+        # The run's own pending age is refreshed too: a held order is not called failed while a member surfaces.
+        self.assertIn("ai::SurfacingForBreath(memberAi)", RUNORDERS)
+        self.assertIn("if (surfacing(slot.bot))", RUNORDERS)
+        self.assertIn("it->queuedMs = nowMs;", RUNORDERS)
 
     def test_the_state_survives_a_move_clear(self):
         self.assertIn("breathSurfaceSinceMs = other.breathSurfaceSinceMs;", LASTMOVE)

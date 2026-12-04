@@ -43,6 +43,7 @@
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
 
 namespace TortoiseBots
@@ -1183,6 +1184,14 @@ void TakeLateFailures(RunRec& rec, uint32 nowMs, std::vector<LateFailure>& out)
     if (found == PendingByRun().end())
         return;
     std::vector<Pending>& list = found->second;
+    // The breath watchdog owns a member's movement while it surfaces, and its queued movement orders wait (TbOrders.cpp). The run
+    // must not call such an order failed for the wait: refresh the pending age and let Settle see the slot as still queued.
+    auto const surfacing = [](ObjectGuid bot)
+    {
+        Player* member = ObjectAccessor::FindPlayer(bot);
+        PlayerbotAI* memberAi = member ? AiOf(member) : nullptr;
+        return memberAi && ai::SurfacingForBreath(memberAi);
+    };
     auto const lookup = [](ObjectGuid bot, uint32 seq)
     {
         od::SlotResult r;
@@ -1200,6 +1209,12 @@ void TakeLateFailures(RunRec& rec, uint32 nowMs, std::vector<LateFailure>& out)
     };
     for (auto it = list.begin(); it != list.end();)
     {
+        for (od::Slot<ObjectGuid> const& slot : it->slots)
+            if (surfacing(slot.bot))
+            {
+                it->queuedMs = nowMs;
+                break;
+            }
         std::string failure;
         if (od::Settle(*it, nowMs, lookup, failure))
         {
