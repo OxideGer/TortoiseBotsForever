@@ -236,9 +236,11 @@ def check_boundaries():
                # run policy and the plan flags change with it.
                "ai/playerbot/DungeonPlanPolicy.h", "ai/playerbot/SwimPathPolicy.h",
                "ai/playerbot/policy/move/BotSwimPolicy.h", "ai/playerbot/WorldPosition.cpp",
+               "ai/playerbot/WorldPosition.h", # the lowered-point mark the move dispatch reads
                "ai/playerbot/PlayerbotAIConfig.cpp", "ai/playerbot/PlayerbotAIConfig.h",
                "ai/playerbot/strategy/actions/MovementActions.cpp", "ai/playerbot/strategy/actions/MovementActions.h",
-               "ai/playerbot/strategy/actions/PositionAction.cpp", "runtime/DungeonRunPolicy.h"}
+               "ai/playerbot/strategy/actions/PositionAction.cpp", "runtime/DungeonRunPolicy.h",
+               "runtime/DecisionCaptureFields.gen.h"} # generated from the run policy structs
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
