@@ -33,7 +33,6 @@ PRIVACY_ALLOW = {
     "passY": "islandPass",
     "passZ": "islandPass",
     "passed": "pullPassed",
-    "passes": "routeReturnPasses",
     "goalKey": "goalSpot",
 }
 

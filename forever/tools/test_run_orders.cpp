@@ -128,6 +128,12 @@ static void TestParse()
     CHECK(p.verb == od::Verb::Rescue && std::fabs(p.fromX + 445.0f) < 0.1f && std::fabs(p.x + 422.4f) < 0.1f);
     CHECK(CodeOf("rescue from a to 1 2 3") == "invalid");
     CHECK(CodeOf("rescue -445.0 101.0 -190.0 to -422.4 82.4 -172.9") == "invalid");
+    // The route return's own teleport (DungeonRunPolicy.h RouteReturnTick: "bring <bot>"): a host bot brought to the lead
+    // bot by the executor (TbRunOrders.cpp DoBring); a broken one is `invalid`.
+    p = Parse("bring Mheal");
+    CHECK(p.verb == od::Verb::Bring && p.bot == "Mheal");
+    CHECK(CodeOf("bring") == "invalid");
+    CHECK(CodeOf("bring Mheal Mheal") == "invalid");
     // Refused by grammar: the verbs the module does not carry out are `unsupported`, a broken one `invalid`.
     for (char const* order : { "escape from 1 2 3 4 5 6", "fetch 1 2 3", "return Mdps 389", "rejoin Mdps",
              "ritual 5 A B", "state 5", "enter near" })
