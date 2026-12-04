@@ -83,6 +83,7 @@ bool HandleSchool(ChatHandler* handler, Trinity::ChatCommands::Tail args)   { re
 bool HandleLearn(ChatHandler* handler, Trinity::ChatCommands::Tail args)    { return NotBuilt(handler, args, "learn"); }
 bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail args)    { return NotBuilt(handler, args, "equip"); }
 bool HandleRemoveItem(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "removeitem"); }
+bool HandleBags(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "bags"); }
 bool HandleUnequip(ChatHandler* handler, Trinity::ChatCommands::Tail args)  { return NotBuilt(handler, args, "unequip"); }
 bool HandleItemScan(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "itemscan"); }
 bool HandleStatCensus(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "statcensus"); }

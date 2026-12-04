@@ -660,7 +660,7 @@ namespace slice
         }
     };
 
-    // the registry of ChatActionContext (104 of its keys)
+    // the registry of ChatActionContext (105 of its keys)
     class SliceChatActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -737,6 +737,7 @@ namespace slice
             creators["repop"] = [](PlayerbotAI* ai) { return new RepopAction(ai); };
             creators["gossip hello"] = [](PlayerbotAI* ai) { return new GossipHelloAction(ai); };
             creators["speak"] = [](PlayerbotAI* ai) { return new SpeakAction(ai); };
+            creators["say it"] = [](PlayerbotAI* ai) { return new SayItAction(ai); };
             creators["cast"] = [](PlayerbotAI* ai) { return new CastCustomSpellAction(ai); };
             creators["keep"] = [](PlayerbotAI* ai) { return new KeepItemAction(ai); };
             creators["destroy"] = [](PlayerbotAI* ai) { return new DestroyItemAction(ai); };
@@ -1026,7 +1027,7 @@ namespace slice
         }
     };
 
-    // the registry of ChatTriggerContext (117 of its keys)
+    // the registry of ChatTriggerContext (118 of its keys)
     class SliceChatTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -1104,6 +1105,7 @@ namespace slice
             creators["log"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "log"); };
             creators["set value"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "set value"); };
             creators["speak"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "speak"); };
+            creators["say it"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "say it"); };
             creators["cast"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "cast"); };
             creators["keep"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "keep"); };
             creators["outfit"] = [](PlayerbotAI* ai) { return new ChatCommandTrigger(ai, "outfit"); };
@@ -1475,7 +1477,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 110, kActions = 322, kTriggers = 348, kValues = 287;
+    constexpr unsigned kStrategies = 110, kActions = 323, kTriggers = 349, kValues = 287;
 }
 }
 
