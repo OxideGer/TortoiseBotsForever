@@ -13,8 +13,10 @@
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRunBindingPure.h"
 #include "host/run/TbRunCombatPure.h"
+#include "host/run/TbRunDeathCause.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunFactsPure.h"
+#include "host/run/TbRunObservePure.h"
 #include "host/run/TbRunGiveItems.h"
 #include "host/run/TbRunOrders.h"
 #include "host/run/TbRunPlan.h"
@@ -759,20 +761,44 @@ int32 UnitOfStep(ai::PlanStep const& step)
     return step.entries.empty() ? -1 : int32(step.entries.front());
 }
 
+// An event with its unit given (a death names the killer's entry, #809). The leg is the step's.
+void NoteWithUnit(RunRec& rec, uint32 nowMs, char const* kind, int32 step, int32 unit, std::string why)
+{
+    ai::DungeonPlan const* plan = rec.run.plan;
+    int32 leg = -1;
+    if (plan && step >= 0 && size_t(step) < plan->steps.size())
+        leg = plan->steps[step].leg;
+    uint32 const seq = AddEvent(rec, nowMs, kind, step, leg, unit, why);
+    sLog.outString("TortoiseBots run: %s #%u %s step=%d leg=%d unit=%d %s", rec.leaderName.c_str(), seq, kind, step, leg, unit, why.c_str());
+}
+
 // An event: the ring (`.tb run events`) and one server log line (`TortoiseBots run: ...`, which replaces the legacy run line).
 void Note(RunRec& rec, uint32 nowMs, char const* kind, int32 step, std::string why)
 {
     ai::DungeonPlan const* plan = rec.run.plan;
-    int32 leg = -1, unit = -1;
+    int32 unit = -1;
     if (plan && step >= 0 && size_t(step) < plan->steps.size())
     {
-        leg = plan->steps[step].leg;
         ai::PlanStepKind const k = plan->steps[step].kind;
         if (k == ai::PlanStepKind::Pull || k == ai::PlanStepKind::Boss)
             unit = UnitOfStep(plan->steps[step]);
     }
-    uint32 const seq = AddEvent(rec, nowMs, kind, step, leg, unit, why);
-    sLog.outString("TortoiseBots run: %s #%u %s step=%d leg=%d unit=%d %s", rec.leaderName.c_str(), seq, kind, step, leg, unit, why.c_str());
+    NoteWithUnit(rec, nowMs, kind, step, unit, std::move(why));
+}
+
+// #809: a member death. The cause is the one the slice feed recorded when the core reported the death (TbRunObservePure.h): the
+// killer's entry is the event's unit (-1 for a player, the environment or an unknown killer), and the text names the killer, its
+// guid (unknown when only the bot's last-attacker record is left) and where the member fell.
+void NoteDeath(RunRec& rec, uint32 nowMs, int32 step, std::string const& member)
+{
+    run::DeathCause cause;
+    Player* fallen = ObjectAccessor::FindPlayerByName(member);
+    if (fallen)
+        run::deathcause::Take(GuidKeyCompat(fallen->GetGUID()), nowMs, cause);
+    int32 const unit = cause.killerKnown && cause.killerEntry > 0 ? int32(cause.killerEntry) : -1;
+    NoteWithUnit(rec, nowMs, "death", step, unit,
+        run::DescribeDeath(member, cause, fallen != nullptr,
+            fallen ? fallen->GetPositionX() : 0.0f, fallen ? fallen->GetPositionY() : 0.0f, fallen ? fallen->GetPositionZ() : 0.0f));
 }
 
 // ---- the binding (decision D1): the tank is every other member's commander for the run; `.tb run stop` and the end of the run restore the old one ----
@@ -1090,18 +1116,37 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         Note(rec, nowMs, "fight-end", current, why);
     }
     rec.seenCombat = f->anyInCombat;
-    std::set<std::string> dead(f->deadNames.begin(), f->deadNames.end());
+    // #809: a member out of the world is not dead (the facts list it among the dead so the run waits for it): it is written once as left,
+    // and it is no death. A member the core still has connected is between maps (a zone-in, a teleport), not gone: only one whose player
+    // object is gone (logout, disconnect) left the world.
+    std::set<std::string> absent(f->absentNames.begin(), f->absentNames.end());
+    std::set<std::string> connected;
+    for (std::string const& name : absent)
+        if (ObjectAccessor::FindConnectedPlayerByName(name))
+            connected.insert(name);
+    std::set<std::string> gone = run::GoneFromWorld(absent, connected);
+    for (std::string const& name : gone)
+        if (LeftOnce(rec.seenAbsent, name))
+            Note(rec, nowMs, "left", current, run::LeftWorldText(name));
+    std::set<std::string> dead;
+    for (std::string const& name : f->deadNames)
+        if (!absent.count(name))
+            dead.insert(name);
     for (std::string const& name : dead)
         if (!rec.seenDead.count(name))
         {
             ++rec.deaths;
-            Note(rec, nowMs, "death", current, name);
+            NoteDeath(rec, nowMs, current, name);
             if (Player* fallen = ObjectAccessor::FindPlayerByName(name))
                 NoteSpot(rec.deathSpots, rec, nowMs, fallen->GetPositionX(), fallen->GetPositionY(),
                     fallen->GetPositionZ(), SpotRole(fallen));
         }
-    rec.seenDead = std::move(dead);
-    bool const wipe = f->total > 0 && f->alive == 0;
+    // An absent member keeps its seen-dead mark: it cannot die out of the world, so a dead member that logs out and comes back dead is
+    // not a second death with an unknown killer (TbRunObservePure.h SeenDeadNext).
+    rec.seenDead = run::SeenDeadNext(rec.seenDead, dead, absent);
+    rec.seenAbsent = std::move(gone);
+    // #809: a wipe is every member in the world dead at once, and at least one member in the world (TbRunObservePure.h).
+    bool const wipe = run::PartyWiped(uint32(f->total), uint32(f->absentNames.size()), uint32(f->alive));
     if (wipe && !rec.seenWipe)
     {
         ++rec.wipes;
@@ -1735,6 +1780,41 @@ void ReleasePendingOver(std::vector<std::uint64_t> const& party, uint32 nowMs)
         uint32 const stayed = ReleaseParty(*other, nowMs);
         NoteTaskEvent(*other, nowMs, "release", -1, "released early: a new run took the party (stay=" + std::to_string(stayed) + ")");
     }
+}
+
+// #809: a member of a live run that logs out. The run tick cannot see it: BotMgr::OnPlayerLogout takes the bot out of the group right
+// after this call, so the next tick's party no longer has it and never reads it as absent (and a paused run reads no facts at all). The
+// hook writes the `left` event here, while the group still has the member, once per absence. A logout is a member really out of the
+// world (a zone-in or a teleport never logs out), so the connected test the tick makes does not apply. A member that is already dead
+// is the death the tick never read: it is counted here, still no death of the absent member.
+void NoteMemberLeft(Player* member)
+{
+    if (!member)
+        return;
+    Group* group = member->GetGroup();
+    if (!group)
+        return;
+    RunRec* rec = RunOfGroupLeader(group->GetLeaderGUID());
+    if (!rec || Ended(*rec))
+        return;
+    uint32 const nowMs = GameTime::GetGameTimeMS();
+    ai::DungeonPlan const* plan = rec->run.plan;
+    size_t const steps = plan ? plan->steps.size() : 0;
+    int32 const current = rec->run.step < steps ? int32(rec->run.step) : -1;
+    std::string const name = member->GetName();
+    // A member that died before the tick read it dead (it died and logged out between two reads, or while the run was paused, which reads no
+    // facts) would be lost with its cause: the death is counted here, while the member is still in the party. The seen-dead mark keeps the
+    // tick from counting it twice, and a member back in the world alive drops it as usual.
+    if (!member->IsAlive() && !rec->seenDead.count(name))
+    {
+        rec->seenDead.insert(name);
+        ++rec->deaths;
+        NoteDeath(*rec, nowMs, current, name);
+        NoteSpot(rec->deathSpots, *rec, nowMs, member->GetPositionX(), member->GetPositionY(), member->GetPositionZ(), SpotRole(member));
+    }
+    if (!LeftOnce(rec->seenAbsent, name))
+        return;
+    Note(*rec, nowMs, "left", current, LeftWorldText(name));
 }
 
 // ---- #815: a bot that relogs between two runs rejoins its run party ----
