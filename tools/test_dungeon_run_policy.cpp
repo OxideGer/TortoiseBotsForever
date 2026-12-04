@@ -9143,6 +9143,174 @@ static void TestCombatDropThatDoesNotClearPauses()
     CHECK(r.combatDrops.empty());
 }
 
+// Issue #828 live replay round 3 (Shadowfang Keep, PR #837): the run was started at step 270, wiped at step 276 by the
+// Lupine Horror pack, and the party revived at the entrance graveyard. The return must not be refused by the fight the
+// revived party walks into there (the graveyard's worgs engaged at +17 s): no unit of that fight is one of step 276's
+// own, so the wipe may leave it behind, host included (a wipe return's rescue allows an in-combat bot). No walk back,
+// and the last reached point is teleported to inside 60 s with the fight on.
+static void TestWipeReturnReplaysTheLiveGraveyardFight()
+{
+    DungeonPlan plan;
+    for (int i = 0; i < 270; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>((i + 1) * 10)));
+    for (int i = 0; i < 6; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, 2700.0f + static_cast<float>((i + 1) * 10)));
+    plan.steps.push_back(PullStep(2800, {1}));
+    Run r = Start(&plan, 270);
+    r.startStep = 270;
+    r.step = 276;
+    r.checkpoint = 275;
+    r.routeKnown = true;
+    Facts dead = Party(2750);
+    dead.seen = false;
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue && r.walkBackDue && r.autoRegroups == 1);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && !r.walkBackDue);
+    CHECK(r.note.find("every bot is teleported") != std::string::npos);
+    // +17 s: the graveyard's pack engages the revived party; none of its units is one of step 276's own read.
+    UnitFact worg = Unit(4242, 3863, 12);
+    Facts fight = up;
+    fight.engagedRead = true;
+    fight.engagedUnits = {worg};
+    fight.anyInCombat = true;
+    fight.leadInCombat = true;
+    for (MemberFact& m : fight.members)
+    {
+        m.inCombat = true;
+        m.engagedRead = true;
+        m.engaged = {worg};
+    }
+    CHECK(!r.wipeFightAfterUp);
+    Tick(r, fight);
+    CHECK(r.wipeFightAfterUp && r.strandDue && r.strandWipe);
+    std::vector<std::string> sent;
+    for (int i = 0; i < static_cast<int>(kWipeReturnStartMs / kTickMs) && sent.size() < 5; ++i)
+    {
+        RescueReadClear(fight, r);
+        std::string const o = Tick(r, fight);
+        CHECK(r.state == State::Running);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5); // the whole party, with the fight on, inside the 60 s bound
+    CHECK(sent[0].compare(0, 15, "rescue Ann from") == 0);
+    CHECK(sent[4].find(" skip") != std::string::npos);
+    for (std::string const& o : sent)
+        CHECK(o.compare(0, 6, "summon") != 0);
+}
+
+// Issue #828 (round 3): a run started at step N counts step N's point (and every point after it the party reached) as
+// reached, so the wipe's return finds a target. A checkpoint from before the placed start names a point this run never
+// walked and is no target.
+static void TestWipeReturnFromAStepCountsItsOwnPoint()
+{
+    DungeonPlan plan;
+    for (int i = 0; i < 270; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>((i + 1) * 10)));
+    for (int i = 0; i < 6; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, 2700.0f + static_cast<float>((i + 1) * 10)));
+    plan.steps.push_back(PullStep(2800, {1}));
+    Facts f = Party(0);
+    f.seen = false;
+    // No checkpoint at all: the last move point before the wipe's step is the target.
+    Run r = Start(&plan, 270);
+    r.startStep = 270;
+    r.step = 276;
+    CHECK(WipeReturnReached(r) == 275);
+    CHECK(WipeReturnRescue(r, f));
+    CHECK(r.strandIdx == 275);
+    // A checkpoint before the placed start: the start step's own point counts instead.
+    Run r2 = Start(&plan, 270);
+    r2.startStep = 270;
+    r2.step = 276;
+    r2.checkpoint = 269;
+    r2.routeKnown = true;
+    CHECK(WipeReturnReached(r2) == 270);
+    CHECK(WipeReturnRescue(r2, f));
+    CHECK(r2.strandIdx == 270);
+}
+
+// Issue #828 (round 3): every refusal of the wipe's return names its reason in the run's events, once per change; a
+// fight with the step's own units is one (a retry may clear it), the entrance's graveyard fight is none.
+static void TestWipeReturnSaysWhyItRefused()
+{
+    DungeonPlan plan;
+    for (int i = 0; i < 270; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>((i + 1) * 10)));
+    plan.steps.push_back(Step(PlanStepKind::Move, 2710));
+    plan.steps.push_back(PullStep(2800, {1}));
+    Run r = Start(&plan, 270);
+    r.startStep = 270;
+    r.step = 271;
+    r.checkpoint = 270;
+    r.routeKnown = true;
+    r.wipeReturnDue = true;
+    Facts f = Party(0);
+    f.seen = false;
+    PlayerFact visitor;
+    visitor.name = "Visitor";
+    f.players.push_back(visitor);
+    CHECK(!WipeReturnRescue(r, f));
+    std::vector<std::string> refusals = TakeWipeReturnRefusals(r);
+    CHECK(refusals.size() == 1 && refusals[0] == "wipe return refused: a real player is in the party");
+    CHECK(!WipeReturnRescue(r, f));
+    CHECK(TakeWipeReturnRefusals(r).empty()); // the same reason is not queued again
+    // The step's own unit in the fight: refused with its reason, and a retry may clear it.
+    f.players.clear();
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.units = {Unit(7, 2529, 5)};
+    f.engagedUnits = {Unit(7, 2529, 5)};
+    r.wipeFightAfterUp = true;
+    bool waits = false;
+    CHECK(!WipeReturnRescue(r, f, &waits));
+    CHECK(waits);
+    refusals = TakeWipeReturnRefusals(r);
+    CHECK(refusals.size() == 1 &&
+        refusals[0] == "wipe return refused: the party is in a fight with the step's own units");
+    // A graveyard unit (none of the step's) is no refusal: the return arms with the fight on.
+    f.units.clear();
+    f.engagedUnits = {Unit(9, 3863, 5)};
+    CHECK(WipeReturnRescue(r, f, &waits));
+    CHECK(r.strandDue && r.strandWipe);
+}
+
+// Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
+// (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
+// arms. The sweep's order (the rescue first) is the regroup end's own.
+static void TestWipeReturnWaitsInsteadOfWalkingBack()
+{
+    DungeonPlan plan;
+    Run r;
+    Facts back = WipedDeepIn(plan, r, {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)});
+    back.maxMemberYd = 5;
+    r.strandDue = true; // a rescue already due: a wait clears it
+    CHECK(Tick(r, back).empty());
+    CHECK(r.regroup && r.walkBackDue && r.wipeReturnDue && !r.walkBack);
+    CHECK(r.wipeReturnRefused == "a rescue is already due");
+    CHECK(r.note.find("the full wipe's return waits: a rescue is already due") == 0);
+    r.strandDue = false;
+    CHECK(Tick(r, back).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.walkBackDue);
+}
+
+
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
 // gather), then walks the plan's own move points back from the entrance to
 // the step; it counts the wipe; the third at one step pauses as before.
@@ -42148,6 +42316,10 @@ int main()
     TestWipeReturnWaitsForGhosts();
     TestWipeReturnDoesNotWaitOnLeftOverCombat();
     TestCombatDropThatDoesNotClearPauses();
+    TestWipeReturnReplaysTheLiveGraveyardFight();
+    TestWipeReturnFromAStepCountsItsOwnPoint();
+    TestWipeReturnSaysWhyItRefused();
+    TestWipeReturnWaitsInsteadOfWalkingBack();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();

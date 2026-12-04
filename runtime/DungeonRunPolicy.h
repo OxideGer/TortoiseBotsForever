@@ -3099,6 +3099,14 @@ struct Run
     // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
     // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
     std::uint32_t wipeUpMs = 0;
+    // Why the full wipe's return did not go (WipeReturnWhy), the last reason queued and the queue the glue turns
+    // into run events (`wipe return refused: <reason>`): a live run says why the teleport did not happen.
+    std::string wipeReturnRefused;
+    std::vector<std::string> wipeReturnRefusals;
+    // The fight the revived party walks into at the entrance (WipeGraveyardFight): seen with every member up, or, when
+    // a fight outlived the party, while a member was still down (that one is not a post-revive fight).
+    bool wipeFightAfterUp = false;
+    bool wipeFightBeforeUp = false;
     // WipeGhostReturn: a released member still down after kWipeGhostRunBackMs, which the glue raises where it stands
     // and teleports to the lead bot (bots only, the revive+tele path), the run time of its last try and the tries.
     std::vector<std::string> ghostRescues;
@@ -5887,6 +5895,8 @@ inline void BeginRegroup(Run& r)
     r.leadDied = false; // the regroup revives and gathers whoever died
     r.wipeReturnDue = false; // set again only by the full party's wipe (the autoRegroup branch)
     r.wipeUpMs = 0;
+    r.wipeFightAfterUp = false;
+    r.wipeFightBeforeUp = false;
     r.ghostRescueTries.clear(); // a new regroup judges its own ghosts
     r.ghostRescuedAt.clear();
 }
@@ -14972,28 +14982,207 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // A point or landing that fails its checks before anybody moved gives the rescue up and the party walks back as before
 // (WholePartyStops); after a member moved the step pauses with the reason, as a refused member order does (OrderRefused).
 // Bots only: a real player in the party keeps the walk back. It reuses the stranded lead bot's bounds (RescueAllowed:
-// AiPlayerbot.DungeonRunWalkBackRescue, out of combat, once a step). False, and the walk back goes on as before, when
-// none of that holds, when no point is safe, when a direct step has not been crossed (StartWalkBack's holes are walked),
-// or when the lead bot already stands on the point. A raid run keeps its own walk back. The wipe's counting
-// (autoRegroups, the wipe loop) is not touched here. The caller has given up a deferred pull's retry
-// (AbandonDeferRetry) before it asks.
-inline bool WipeReturnRescue(Run& r, const Facts& f)
+// AiPlayerbot.DungeonRunWalkBackRescue, once a step). A fight the revived party walked into at the entrance is no
+// refusal (WipeGraveyardFight): the rescue may leave it behind, the host included, since the party stands where it was
+// placed and not at the step's own units. Every refusal says why in the run's events (`wipe return refused: <reason>`,
+// TakeWipeReturnRefusals), and the caller keeps trying the return for its window before it starts the walk back.
+// False, and the walk back goes on as before, when none of that holds, when no point is safe, when a direct step has
+// not been crossed (StartWalkBack's holes are walked), or when the lead bot already stands on the point. A raid run
+// keeps its own walk back. The wipe's counting (autoRegroups, the wipe loop) is not touched here. The caller has given
+// up a deferred pull's retry (AbandonDeferRetry) before it asks.
+struct WipeReturnCheck
 {
-    if (!r.plan || r.step >= r.plan->steps.size() || !f.players.empty() || f.raid.on || !RescueAllowed(r, f))
+    std::string why;     // empty: the return can go now
+    bool waits = false;  // a wait can clear it (the party's fight, a rescue already on, no clear point yet)
+    std::size_t target = static_cast<std::size_t>(-1);
+};
+
+// One refusal of the full wipe's return, queued once per change for the glue's run events.
+inline void NoteWipeReturnRefused(Run& r, std::string const& why)
+{
+    if (r.wipeReturnRefused == why)
+        return;
+    r.wipeReturnRefused = why;
+    if (r.wipeReturnRefusals.size() >= 8)
+        r.wipeReturnRefusals.erase(r.wipeReturnRefusals.begin());
+    r.wipeReturnRefusals.push_back("wipe return refused: " + why);
+}
+
+// The refusals since the last call, taken once by the glue for its run event ring (`wipe return refused: <reason>`).
+inline std::vector<std::string> TakeWipeReturnRefusals(Run& r)
+{
+    std::vector<std::string> out;
+    out.swap(r.wipeReturnRefusals);
+    return out;
+}
+
+// Whether the full wipe's return is still waiting to send (armed, or its regroup not over).
+inline bool WipeReturnInFlight(const Run& r)
+{
+    return r.wipeReturnDue || WipeSkip(r);
+}
+
+// A unit of the current step's own read (its pack, its boss, a patroller): a fight with one is the run's, not the
+// entrance's. A guid match is the unit; an entry match stands for one the read could not name (a dragged unit).
+inline bool StepOwnsEngagedUnit(const Facts& f, const UnitFact& u)
+{
+    for (const UnitFact& own : f.units)
+        if (own.guid == u.guid || (u.entry != 0 && own.entry == u.entry))
+            return true;
+    return false;
+}
+
+// The fight the revived party walks into at the entrance after a full wipe (live Shadowfang Keep: revived at +1 s,
+// the graveyard's worgs engaged at +17 s). Every member is up, the engaged units are no unit of the current step, and
+// the fight was first seen after the revive: it is not the wipe's fight and the return may leave it behind. A fight
+// that outlived the party (a pet still on something from before the revive) is not one (Run::wipeFightBeforeUp), and
+// an unread engaged set is no answer (fail closed).
+inline bool WipeGraveyardFight(const Run& r, const Facts& f)
+{
+    if (!WipeReturnInFlight(r) || !f.players.empty() || f.dead != 0 || r.wipeFightBeforeUp || !r.wipeFightAfterUp)
         return false;
-    std::size_t const last = LastReachedBefore(r, r.step);
-    if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+    if ((!f.anyInCombat && !f.leadInCombat) || !f.engagedRead || f.engagedUnits.empty())
         return false;
+    for (const UnitFact& u : f.engagedUnits)
+        if (StepOwnsEngagedUnit(f, u))
+            return false;
+    return true;
+}
+
+// The last point of the run the party reached before `r.step` for the wipe's return: the checkpoint or the last move
+// point (LastReachedBefore), and, for a run started at a step N, step N's own point when nothing after it was reached
+// (the party was placed there). A checkpoint before the run's start step names a point this run never walked, so it
+// does not count. npos when there is none.
+inline std::size_t WipeReturnReached(const Run& r)
+{
+    std::size_t last = LastReachedBefore(r, r.step);
+    if (r.startStep > 0 && r.startStep < r.step && (last == static_cast<std::size_t>(-1) || last < r.startStep))
+        last = r.startStep;
+    return last;
+}
+
+// The point the wipe's return teleports to: the safe point at or before WipeReturnReached (SafePointAtOrBefore).
+// A run placed at step N goes back to step N's own point when no point after it is clear: it stood there when the run
+// started, and the send's own live read still refuses hostiles at it. npos when there is none.
+inline std::size_t WipeReturnTarget(const Run& r, const Facts& f)
+{
+    std::size_t const last = WipeReturnReached(r);
+    if (!r.plan || last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+        return static_cast<std::size_t>(-1);
     std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
-    if (target == static_cast<std::size_t>(-1) || FirstUncrossedDirect(r) != static_cast<std::size_t>(-1))
-        return false;
+    if (target != static_cast<std::size_t>(-1) || last != r.startStep)
+        return target;
+    const PlanStep& p = r.plan->steps[last];
+    if (p.kind == PlanStepKind::Move && !PointInLiquid(&f, p.x, p.y, p.z))
+        return last;
+    return static_cast<std::size_t>(-1);
+}
+
+// Why the full wipe's return cannot go now, and whether a wait can clear it: every early return of
+// WipeReturnRescue is one of these, so a live run names the cause in its events.
+inline WipeReturnCheck WipeReturnWhy(const Run& r, const Facts& f)
+{
+    WipeReturnCheck out;
+    if (!f.walkBackRescue)
+    {
+        out.why = "the walk-back rescue is off";
+        return out;
+    }
+    if (r.state != State::Running)
+    {
+        out.why = "the run is not running";
+        return out;
+    }
+    if (!r.plan || r.step >= r.plan->steps.size())
+    {
+        out.why = "the run has no plan step to return to";
+        return out;
+    }
+    if (!f.players.empty())
+    {
+        out.why = "a real player is in the party";
+        return out;
+    }
+    if (f.raid.on)
+    {
+        out.why = "the run is a raid";
+        return out;
+    }
+    if (PartyInFight(f) && !WipeGraveyardFight(r, f))
+    {
+        out.why = r.wipeFightBeforeUp ? "the party is in a fight it was in before it was up"
+                                      : "the party is in a fight with the step's own units";
+        out.waits = true;
+        return out;
+    }
+    if (r.strandDue)
+    {
+        out.why = "a rescue is already due";
+        out.waits = true;
+        return out;
+    }
+    if (r.strandOn)
+    {
+        out.why = "a rescue is on";
+        out.waits = true;
+        return out;
+    }
+    if (r.strandStep == r.step)
+    {
+        out.why = "the step was already teleported to";
+        return out;
+    }
+    if (r.strandCountStep == r.step && r.strandTries >= kStrandTries)
+    {
+        out.why = "the step's teleport tries are spent";
+        return out;
+    }
+    std::size_t const last = WipeReturnReached(r);
+    if (last == static_cast<std::size_t>(-1))
+    {
+        out.why = "no point was reached before the wipe's step";
+        return out;
+    }
+    out.target = WipeReturnTarget(r, f);
+    if (out.target == static_cast<std::size_t>(-1))
+    {
+        out.why = "no point before the wipe's step is clear of every live pack";
+        out.waits = true;
+        return out;
+    }
+    if (FirstUncrossedDirect(r) != static_cast<std::size_t>(-1))
+    {
+        out.why = "a direct step has not been crossed";
+        return out;
+    }
     // A short walk is walked as before (kSeeYd), and so is a party revived back at the step (StartWalkBack's own rule).
-    const PlanStep& p = r.plan->steps[target];
+    const PlanStep& p = r.plan->steps[out.target];
     const PlanStep& cur = r.plan->steps[r.step];
     float const toTarget = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z);
     float const toStep = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cur.x, cur.y, cur.z);
     if (toTarget <= kSeeYd || (toStep <= kApproachYd && toStep <= toTarget))
+    {
+        out.why = "the party is already at the point of step " + std::to_string(out.target + 1) + " (" + Num(toTarget) +
+            " yd)";
+        return out;
+    }
+    out.why.clear();
+    return out;
+}
+
+// Arms the full wipe's return (see the block above). `waits` says a retry within kWipeReturnStartMs may clear the
+// refusal; every refusal is queued for the run's events.
+inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
+{
+    WipeReturnCheck const check = WipeReturnWhy(r, f);
+    if (waits)
+        *waits = check.waits;
+    if (!check.why.empty())
+    {
+        NoteWipeReturnRefused(r, check.why);
         return false;
+    }
+    std::size_t const target = check.target;
     RescueDue(r, f, target);
     r.strandApproach = true; // the whole-party rescue: members first, the lead bot last (StrandedTeleportTick), ...
     r.strandWipe = true;     // ... a wipe return: not counted, never a summon, a walk back when nothing has moved
@@ -15001,6 +15190,7 @@ inline bool WipeReturnRescue(Run& r, const Facts& f)
     r.straightBackoffs = 0;
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
     r.walkBackRestarted = false;
+    r.wipeReturnRefused.clear();
     r.note = "the party is back at the entrance after the full wipe: every bot is teleported to the last reached point "
         "(step " + std::to_string(target + 1) + ")";
     return true;
@@ -15311,7 +15501,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             SkipWaitsForDead(r, "between teleports");
             return true;
         }
-        if (PartyInFight(f))
+        if (PartyInFight(f) && !(WipeSkip(r) && WipeGraveyardFight(r, f)))
         {
             r.note = label + ": the party is in a fight, the next teleport waits for it to end";
             r.rescueScanWanted = false; // a read taken before the fight says nothing its end will use
@@ -15387,7 +15577,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.rescueHoldMs = 0;
         return false;
     }
-    if (PartyInFight(f))
+    // A full wipe's return may leave the graveyard fight behind (WipeGraveyardFight): its teleports go out with the
+    // fight on, the host's own rescue allowing them for a wipe (DoRescueMember).
+    if (PartyInFight(f) && !(WipeSkip(r) && WipeGraveyardFight(r, f)))
     {
         // A read taken now says nothing the send will use: the point's live hostiles have moved by the fight's end.
         // The glue's bounded grid visit is not made every tick of a long fight; out of combat the rescue asks again
@@ -24303,6 +24495,21 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A wipe also ends the run's own fight below (the bots' all-dead: a dead player cannot be revived by the run).
     bool const allDead = f.total > 0 && f.alive == 0;
     std::uint32_t const partyDead = PartyDead(f);
+    // The full wipe's return and the fight the revived party walks into at the entrance (WipeGraveyardFight): a fight
+    // first seen with every member up started after the revive and is not the wipe's; one seen with a member still
+    // down outlived the party (a pet on something from before) and is no entrance fight.
+    if (WipeReturnInFlight(r) && (f.anyInCombat || f.leadInCombat))
+    {
+        if (f.dead == 0)
+            r.wipeFightAfterUp = true;
+        else
+            r.wipeFightBeforeUp = true;
+    }
+    // A full wipe's return with the entrance's fight on: its teleports go out before the step's own fight handling
+    // (the bots' fight is their AI's), so the run leaves the graveyard pack behind instead of feeding the fight orders
+    // (WipeGraveyardFight). WalkBack holds or sends, as the walk back after the return does.
+    if (r.state == State::Running && WipeGraveyardFight(r, f) && WalkBack(r, f, dt, order))
+        return order;
     // The near-wipe stop: enough wipe events in the window pause the run once the fight is over, before any regroup
     // (a regroup would only walk the party back into the same cost).
     if (r.wipeStopDue && (!f.anyInCombat || OnlyGmFightOverDeadBots(f) || (f.staleCombat && r.staleMs > kStaleCombatGraceMs)))
@@ -24614,10 +24821,23 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const abandoned = r.walkBackDue && wipeReturn;
         if (abandoned)
             AbandonDeferRetry(r);
-        if (r.walkBackDue && wipeReturn && WipeReturnRescue(r, f))
+        // The return is tried before the walk back, and a refusal a wait can clear keeps the regroup on for the rest
+        // of its window (kWipeReturnStartMs from the party being up) instead of sending the party the old way back
+        // (live Shadowfang Keep: revived at the entrance graveyard, a worg fight from +17 s, the walk back from t=189
+        // and the party still 100 yd short after 7 min). A refusal no wait changes falls to the walk back at once.
+        bool wipeReturnWaits = false;
+        if (r.walkBackDue && wipeReturn && WipeReturnRescue(r, f, &wipeReturnWaits))
         {
             r.walkBackDue = false;
             return order; // the rest gate, then the teleports (WalkBack's StrandedTeleportTick)
+        }
+        if (r.walkBackDue && wipeReturn && wipeReturnWaits && r.wipeUpMs < kWipeReturnStartMs)
+        {
+            r.wipeReturnDue = true; // the next tick reads it again (the window keeps running)
+            r.regroup = true;
+            r.note = "the full wipe's return waits: " + r.wipeReturnRefused + " (it is tried again until " +
+                std::to_string(kWipeReturnStartMs / 1000) + " s of the party being up)";
+            return order;
         }
         if (r.walkBackDue)
         {

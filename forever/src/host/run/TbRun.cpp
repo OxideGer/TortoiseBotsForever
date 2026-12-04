@@ -1614,6 +1614,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // skip did not go even when the step defers instead of pausing.
     for (std::string const& refused : DungeonRun::TakeSkipRefusals(run))
         Note(rec, nowMs, "skip-refused", run.step < plan->steps.size() ? int32(run.step) : -1, refused);
+    // A full wipe's return that did not go, and why: its every refusal (`wipe return refused: <reason>`), so a live
+    // run says what stood in the way of the teleport instead of only its regain from the entrance.
+    for (std::string const& refused : DungeonRun::TakeWipeReturnRefusals(run))
+        Note(rec, nowMs, "wipe-return", run.step < plan->steps.size() ? int32(run.step) : -1, refused);
     if (std::string const say = DungeonRun::TakeSay(run); !say.empty())
         sLog.outString("TortoiseBots run: %s says: %s", rec.leaderName.c_str(), say.c_str());
     if (!run.deferLog.empty())
