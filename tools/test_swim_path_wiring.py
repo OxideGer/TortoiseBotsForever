@@ -320,6 +320,14 @@ class BreathWatchWiringTest(unittest.TestCase):
         # The trigger starts the same underwater clock the action reads, so the unknown-timer wait is not doubled.
         self.assertIn("lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;", BOSS)
         self.assertIn("lastMove.breathRetrySinceMs", BOSS)
+        # The live run could not tell "never needed" from "needed but never run": a due count rides a bot event row (the action's
+        # own line is detail-only), and the action marks each surfacing it starts.
+        self.assertIn("++lastMove.breathDueCount;", BOSS)
+        self.assertIn('sPlayerbotAIConfig.logEvent(ai, "BreathWatchDue", "breath=" + std::to_string(breathLeft) + "ms",', BOSS)
+        self.assertIn('"due=" + std::to_string(lastMove.breathDueCount)', BOSS)
+        self.assertIn('sPlayerbotAIConfig.logEvent(ai, "BreathWatchSurface", "surface",', surface)
+        self.assertIn("uint32 breathDueCount = 0;", LASTMOVE)
+        self.assertIn("breathDueCount = other.breathDueCount;", LASTMOVE)
         # Holds never keep it under: passive, freeze and seek multipliers let the watchdog's action through.
         self.assertIn('allowedActions.push_back("surface for breath");',
                       (ROOT / "ai/playerbot/strategy/PassiveMultiplier.cpp").read_text())
@@ -327,6 +335,18 @@ class BreathWatchWiringTest(unittest.TestCase):
         self.assertIn('action->getName() == "surface for breath"', hold)
         seek = body(BOSS, "float BossTacticsSeekHoldMultiplier::GetValue(Action* action)", "\n}\n")
         self.assertIn('action->getName() == "surface for breath"', seek)
+
+    def test_the_lead_move_loads_the_tiles_it_judges(self):
+        # The run's first Blackfathom Deeps point (-323.85 193.84 -64.68) lies in a cave pool about 200 yd from the instance
+        # entrance, in navmesh tiles nothing had loaded yet: the judge's raw PathGenerator found no end polygon and refused the
+        # move as unreachable, while the mover's own path step (WorldPosition::getPathStepFrom) loads the tiles between its spot
+        # and the goal before it queries. The judge loads the same tiles, before its query.
+        check = body(RUNORDERS, "MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gather, bool wade, bool swim)", "\n}\n")
+        self.assertIn("WorldPosition const startPos(mover->GetMapId(), ox, oy, oz);", check)
+        self.assertIn("WorldPosition const goalPos(mover->GetMapId(), point.x, point.y, point.z);", check)
+        self.assertIn("startPos.loadMapAndVMaps(goalPos, mover->GetInstanceId());", check)
+        self.assertLess(check.index("loadMapAndVMaps"), check.index("PathGenerator path(mover)"))
+        self.assertIn('#include "playerbot/WorldPosition.h"', RUNORDERS)
 
     def test_the_run_waits_while_surfacing(self):
         # The queue is held, not popped-with-ok: the order stays pending and is executed after the surfacing ends.

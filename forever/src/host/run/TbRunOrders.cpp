@@ -43,6 +43,7 @@
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/WorldPosition.h"
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
 
@@ -258,6 +259,12 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         return check;
     if (!RemoteCommander::IsAtLead(check.facts.distanceFromLead))
     {
+        // The mover's own path step loads the navmesh tiles between its spot and the goal before it queries (WorldPosition::getPathStepFrom),
+        // and the judge must load the same ones: a goal in a part of the map nothing has loaded yet answers NOPATH here while the move
+        // itself would find the route (a run's first point in a cave pool 200 yd from the entrance paused at "unreachable").
+        WorldPosition const startPos(mover->GetMapId(), ox, oy, oz);
+        WorldPosition const goalPos(mover->GetMapId(), point.x, point.y, point.z);
+        startPos.loadMapAndVMaps(goalPos, mover->GetInstanceId());
         PathGenerator path(mover);
         PathCalculateCompat(path, G3D::Vector3(ox, oy, oz), G3D::Vector3(point.x, point.y, point.z), false);
         check.facts.pathType = PathTypeCompat(path);
