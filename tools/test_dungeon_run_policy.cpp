@@ -39922,7 +39922,7 @@ static void TestFruitlessFightsReadAnyEngagedList()
     }
 }
 
-// #806 r4: the third fruitless round spends the step's one re-pull (the body-pull retry sends it at the row's first
+// The third fruitless round spends the step's one re-pull (the body-pull retry sends it at the row's first
 // pullable unit); the fourth pauses the row with the step, its unit and the shape of what the fights engaged, never a
 // skip. A pack that is not pullable at the third (it evades) leaves the re-pull unspent for the stall's own count.
 static void TestFruitlessFightsRePullThenPause()
@@ -39961,7 +39961,7 @@ static void TestFruitlessFightsRePullThenPause()
     CHECK(r.notCleared.empty() && r.unreachable.empty());
 }
 
-// The fight-end event's shape (#806 r4): the engaged entries, their hp and victim flag, the party's lowest hp and the
+// The fight-end event's shape: the engaged entries, their hp and victim flag, the party's lowest hp and the
 // kill count, kept under the event text's 400-byte cap.
 static void TestFightShapeText()
 {

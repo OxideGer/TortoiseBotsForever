@@ -1056,7 +1056,7 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
     rec.seenPhase = run.phase;
     if (rec.seenCombat && !f->anyInCombat)
     {
-        // The fight's shape (#806): what it engaged, the party's lowest hp and its kills, so a run's events prove the
+        // The fight's shape: what it engaged, the party's lowest hp and its kills, so a run's events prove the
         // shape the fight had. The policy latched it over the fight's ticks (the fight-end tick reads nothing
         // engaged); a fight it did not see end (a paused or a player-led run) takes this tick's reads instead.
         std::string why;
