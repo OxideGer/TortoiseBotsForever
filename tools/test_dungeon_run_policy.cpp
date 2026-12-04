@@ -40272,6 +40272,42 @@ static void TestPullManaGateUsesTheAfterDeathLine()
     CHECK(!r.pullDeathLatch); // the pull went out: the ordinary line is back
 }
 
+// #853/#858: a healer mana hold that is let go (the party's whole fight is with units it cannot attack) is no hold for
+// the rest that follows: a later restDue rest ends on the ordinary lines, not on the healer's mana alone.
+static void TestRestLetGoClearsThePullManaHold()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = ManaParty(30);
+    f.minHealthPct = 30; // the tank is at 30 %: a 40 % mana line alone would let the pull out early
+    f.members[0].healthPct = 30;
+    CHECK(Tick(r, f) == "rest");
+    CHECK(r.phase == Phase::Rest && r.restForPullMana);
+    // A fight with units the group cannot attack is no rest: the hold's rest is let go, and the rest stays due.
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {Bomb()};
+    r.fighting = true;
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    for (std::uint32_t i = 0; i < graceTicks; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.unattackableFight && r.phase != Phase::Rest && r.restDue);
+    CHECK(!r.restForPullMana);
+    // The flags drop: the ordinary rest (the tank at 30 % health) starts, and the healer's mana does not end it.
+    f.anyInCombat = false;
+    f.leadInCombat = false;
+    f.engagedUnits.clear();
+    f.minHealerManaPct = 60;
+    f.members[1].manaPct = 60;
+    CHECK(Tick(r, f) == "rest");
+    CHECK(r.phase == Phase::Rest && !r.restForPullMana);
+    CHECK(Tick(r, f) != "pullback 7");
+    CHECK(r.phase == Phase::Rest);
+}
+
 static void TestPullManaGateSpendsAndPauses()
 {
     DungeonPlan plan;
@@ -41274,6 +41310,7 @@ static void TestRouteReturnTooFarRefusalPreservesRouteForResume()
 int main()
 {
     TestPullManaGateHoldsThePull();
+    TestRestLetGoClearsThePullManaHold();
     TestPullManaGateUsesTheAfterDeathLine();
     TestPullManaGateSpendsAndPauses();
     TestPullManaGateRestDoesNotHitTheStepCeiling();

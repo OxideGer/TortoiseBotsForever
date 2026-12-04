@@ -24773,6 +24773,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fighting = false;
         r.restDue = true;
         r.eatWaitMs = 0;
+        r.restForPullMana = false; // a fight ended the hold's rest: the rest due now is an ordinary rest, not the mana line's
         r.pullGuid = 0;
         DropFocus(r);
         DropStaleFocusIcon(r);
@@ -24931,6 +24932,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         {
             r.restForEating = false;
             r.restLight = false;
+            r.restForPullMana = false; // a rest let go is no healer mana hold: a later restDue rest ends on the ordinary lines
             r.restWalkDue = true;
             r.restDue = true; // the rest is not over: it goes on once the flags drop
             EnterPhase(r, Phase::Begin);
@@ -24997,6 +24999,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.restForEating = false;
             r.restLight = lightRest;
             r.restForJoiners = false;
+            r.restForPullMana = false; // an ordinary rest: only the healer mana gate's own rest ends on the mana line
             r.restRepeatMs = 0;
             r.note = "resting";
             order = "rest";
