@@ -2034,6 +2034,9 @@ struct Facts
     // hold (units: the living units of its `entries` within its radius, the
     // friendly, still dormant ones too):
     std::uint32_t eventDown = 0;        // dead units of its `entries` within its radius
+    // A units hold's list was read this tick (the spot in sight, or an escort's NPC in reach of the lead bot while the party
+    // follows him). An unread list is empty but says nothing: no rule may take it for "every unit of it is dead".
+    bool holdUnitsRead = false;
     long long eventData = -1;           // done by instance data: the value now; -1 the map has no instance data
     bool eventNpcRead = false;          // a kPlanFlagEscortNpc hold: the event's start NPC (the gossip step's entry) was searched
     bool eventNpcAlive = false;         // ... and one of it is alive and in the world
@@ -18401,7 +18404,10 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         }
     }
     r.eventOn = true;
-    CountEvent(r, f, s);
+    // A units hold's list read this tick: an unread one (the spot out of sight, the escort's NPC out of reach) is empty but
+    // says nothing, and none of the unit rules below may take it for "every unit of it is dead".
+    if (f.holdUnitsRead)
+        CountEvent(r, f, s);
     std::string const progress = EventProgress(r);
     std::string const tail = progress.empty() ? std::string() : " (" + progress + ")";
     std::string const data = "data " + std::to_string(s.entry);
@@ -18456,7 +18462,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         // kUnitsHoldResetMs of ticks with the whole radius friendly again
         // (UnitsHoldResetSeen), with the spot in sight (this code runs only
         // then). A wipe recovery re-arms at once instead (RearmEventOnWipe).
-        r.unitsResetMs = UnitsHoldResetSeen(r, f, s) ? r.unitsResetMs + dt : 0;
+        r.unitsResetMs = f.holdUnitsRead && UnitsHoldResetSeen(r, f, s) ? r.unitsResetMs + dt : 0;
         if (r.unitsResetMs >= kUnitsHoldResetMs)
         {
             EventFailed(r, "every unit of it is back to friendly: the event reset");
@@ -18466,7 +18472,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         // turn the units hostile from that NPC's own update, so the hold ends as soon as no unit of it is hostile (all dead, or
         // only friendly survivors left). A unit that is hostile somehow is fought as today. A hold entered without that
         // gossip row (a run resumed at it) has no startNpcDeadStep; "no start step" must not match it (both are npos).
-        if ((s.flags & ai::kPlanFlagDeadGossipOk) && r.startNpcDeadStep != static_cast<std::size_t>(-1) &&
+        if ((s.flags & ai::kPlanFlagDeadGossipOk) && f.holdUnitsRead && r.startNpcDeadStep != static_cast<std::size_t>(-1) &&
             r.startNpcDeadStep == EventStartStep(r))
         {
             bool awake = false;
@@ -18525,7 +18531,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         // the event's success. The NPC's own 10 s gone timer above is the rule that names it; until it fires this hold keeps
         // holding (the walk on to the next wave or into Mutanus's "not found" pause is what the timer exists to prevent).
         bool const escortNpc = (s.flags & ai::kPlanFlagEscortNpc) != 0;
-        if (r.eventStarted && f.units.empty() && (!escortNpc || f.eventNpcAlive))
+        if (r.eventStarted && f.holdUnitsRead && f.units.empty() && (!escortNpc || f.eventNpcAlive))
         {
             NextStep(r, "event done: every unit of it is dead" + tail);
             return;
@@ -18538,7 +18544,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         // count, except after a gossip row that counted its dead starting NPC as done: the event's script can never run, so its
         // baseline corpses are the event's own dead.
         bool const deadStartNpc = r.startNpcDeadStep != static_cast<std::size_t>(-1) && r.startNpcDeadStep == EventStartStep(r);
-        if (!r.eventStarted && !r.holdUnitSeen && f.units.empty() && f.eventDown > 0 &&
+        if (f.holdUnitsRead && !r.eventStarted && !r.holdUnitSeen && f.units.empty() && f.eventDown > 0 &&
             (f.eventDown > r.eventDownBase || deadStartNpc) && r.eventMs >= kHoldAllDeadMs)
         {
             NextStep(r, "event done: none of its units is alive (they died before the hold)" + tail);
@@ -19981,18 +19987,14 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
     return best;
 }
 
-// In an escort hold (kPlanFlagEscortNpc): the unit of the event on the NPC himself. His death ends the event, so this unit
-// goes before the party's own group (CheckGuard sends the tank at it before its own pick-up) and before the hold's idle pull.
-// A unit the run already sent the tank at kGuardOrdersPerUnit times is passed over: a refused or unreachable one does not
-// take every order (the unit's own retries are the guard's, and the next NPC attacker or the ordinary pick-up goes then).
-inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f)
+// In an escort hold (kPlanFlagEscortNpc): the unit of the event on the NPC himself, without the order pacing. His death ends
+// the event, so this unit goes before the party's own group. A unit the run already sent the tank at kGuardOrdersPerUnit
+// times is passed over: a refused or unreachable one does not take every order (the next NPC attacker or the ordinary
+// pick-up goes then).
+inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
 {
     const PlanStep* s = InHoldArea(r, f);
     if (!s || !(s->flags & ai::kPlanFlagEscortNpc) || !f.eventNpcRead || !f.eventNpcAlive)
-        return nullptr;
-    // The guard's order spacing holds here too: its urgent orders are kept out of guardOrders (the budget the spacing check
-    // keys on), so holdEngageGuid stands in for "an order went out" within kGuardRepeatMs.
-    if (r.holdEngageGuid != 0 && r.guardSinceOrderMs < kGuardRepeatMs)
         return nullptr;
     const UnitFact* best = nullptr;
     for (const UnitFact& u : f.units)
@@ -20008,6 +20010,15 @@ inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f)
             best = &u;
     }
     return best;
+}
+
+// ... and the same unit once the guard's order spacing is over. The urgent orders are kept out of guardOrders (the budget
+// the spacing check keys on), so holdEngageGuid stands in for "an order went out" within kGuardRepeatMs.
+inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f)
+{
+    if (r.holdEngageGuid != 0 && r.guardSinceOrderMs < kGuardRepeatMs)
+        return nullptr;
+    return HoldNpcAttackerPick(r, f);
 }
 
 // Engage on arrival (PLAN-THREAT-265, M1a). The tank on "stay" at a stand
@@ -20472,6 +20483,16 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     const UnitFact* npcHit = hold ? HoldNpcAttacker(r, f) : nullptr;
     if (npcHit)
         u = nullptr;
+    else if (hold && HoldNpcAttackerPick(r, f))
+    {
+        // A unit is on the escort NPC and its own order is between attempts (the guard's spacing, or its retries are spent
+        // but another attacker is left): no other guard order this tick, and no engage either, so the same unit is not
+        // re-sent through HoldEngageTarget. The pick-ups' budget is untouched meanwhile.
+        r.guardMs = 0;
+        r.healerGuardLooseGuid = 0;
+        r.healerGuardLooseMs = 0;
+        return false;
+    }
     const UnitFact* engage = hold && !u ? (npcHit ? npcHit : HoldEngageTarget(r, f)) : nullptr;
     if (!u && !engage)
     {
@@ -24059,10 +24080,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // awake unit marks it started (CountEvent); else it waited to timeout_s
         // with every unit dead (Codex review of 81b9fc71). Data and object
         // holds keep HoldStep's start.
-        if (s->kind == PlanStepKind::Hold && f.seen &&
+        if (s->kind == PlanStepKind::Hold && f.holdUnitsRead &&
             !(s->flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject)))
             r.eventOn = true;
-        if (s->kind == PlanStepKind::Hold && r.eventOn && f.seen)
+        if (s->kind == PlanStepKind::Hold && r.eventOn && f.holdUnitsRead)
         {
             CountEvent(r, f, *s);
             std::string const progress = EventProgress(r);

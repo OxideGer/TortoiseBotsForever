@@ -1759,10 +1759,12 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                         creatures.push_back(c);
                 }
             // Whatever attacks the escort NPC, whatever its entry: the rows list the wave's own units, and any unit on him is
-            // his death.
-            if (f.eventNpcGuid)
+            // his death. Only once the event is on: before the wave comes, a stray attacker must not pass for its start (the
+            // rows' own units decide that).
+            if (f.eventNpcGuid && run.eventStarted)
                 w.CreatureAttackers(f.eventNpcGuid, creatures);
             ReadHoldUnits(f, *step, creatures);
+            f.holdUnitsRead = true;
             break;
         }
         default:

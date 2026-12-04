@@ -166,6 +166,7 @@ objectState	1893	check	skipped	12	not read by an RFC run (doors, objects, loot, 
 objectReadable	1898	no	skipped	2	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 objectIsDoor	2022	no	skipped	2	set by ReadWaitObject (TbRunFactsPure.h:1191, o.found && o.door), called at TbRunFactsPure.h:1637-1702; read only by DoorReadsOpen and DoorReadsClosed (DungeonRunPolicy.h:7957, 7961; used at 17468, 17764, 17802); not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 eventDown	1901	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
+holdUnitsRead	2039	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (a units hold's list was read this tick)
 eventData	1902	check	skipped	15	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcRead	1912	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcAlive	1913	check	skipped	5	not read by an RFC run (hold, ritual, event): the Facts() default stands

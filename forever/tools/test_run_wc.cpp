@@ -1354,9 +1354,11 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
         road.victim = disciple.handle;
         w.mobs.push_back(road);
         w.x = disciple.x; w.y = disciple.y; w.z = disciple.z;
+        at.eventStarted = true;                 // the wave is up: a road mob on him is read too
         Facts f = readNow(w, at);
         CHECK(!f.seen);
         CHECK(f.eventNpcRead && f.eventNpcAlive);
+        CHECK(f.holdUnitsRead);
         bool viperRead = false, roadRead = false, viperOnNpc = false, roadOnNpc = false;
         for (UnitFact const& u : f.units)
         {
@@ -1417,6 +1419,166 @@ void TestEscortNpcDiesFarFromPoint(ai::DungeonPlan const* plan)
     CHECK(at.state == State::Paused);
     CHECK(at.note.find("Disciple of Naralex") != std::string::npos);
     CHECK(plan->steps[at.step].kind == PlanStepKind::Gossip);
+}
+
+// The escort's own read rules: a stray attacker before the wave neither starts the event nor finishes the hold, an unread
+// list is not "every unit of it is dead", and a refused escort order spends its own retries without the pick-ups' budget.
+void TestEscortReadRules(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+
+    // A stray of another entry on the NPC before the wave comes: not read, so it neither starts the event nor finishes the
+    // hold when it leaves (the rows' own units decide both).
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7840;
+        disciple.entry = 3678;
+        disciple.x = hold.x + 2.0f;
+        disciple.y = hold.y;
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        Mob stray;
+        stray.handle = 7841;
+        stray.entry = 3636;
+        stray.x = disciple.x + 1.0f;
+        stray.y = disciple.y;
+        stray.z = disciple.z;
+        stray.engaged = true;
+        stray.victim = disciple.handle;
+        w.mobs.push_back(stray);
+        Facts f = readNow(w, at);
+        CHECK(f.holdUnitsRead);
+        CHECK(f.units.empty());                 // the event is not on: no extra attacker is read
+        for (int t = 0; t < 3; ++t)
+            Tick(at, f, 1000);
+        CHECK(!at.eventStarted);
+        CHECK(at.step == vipers && at.state == State::Running);
+        w.mobs.resize(1);                       // it leaves
+        f = readNow(w, at);
+        Tick(at, f, 1000);
+        CHECK(!at.eventStarted);
+        CHECK(at.step == vipers && at.state == State::Running);
+    }
+
+    // A started event whose list was not read this tick (the party lagging out of the NPC's reach, the point out of sight):
+    // the empty list is not "every unit of it is dead", and the hold goes on.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7842;
+        disciple.entry = 3678;
+        disciple.x = hold.x;
+        disciple.y = hold.y + 30.0f;
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        Mob viper;
+        viper.handle = 7843;
+        viper.entry = 5755;
+        viper.x = disciple.x + 1.0f;
+        viper.y = disciple.y;
+        viper.z = disciple.z;
+        viper.engaged = true;
+        viper.victim = disciple.handle;
+        w.mobs.push_back(viper);
+        w.x = hold.x;
+        w.y = hold.y - 100.0f;                  // 100 yd off the point, 130 yd behind him
+        w.z = hold.z;
+        at.eventStarted = true;
+        at.eventUp = 1;
+        Facts f = readNow(w, at);
+        CHECK(!f.seen);
+        CHECK(f.eventNpcRead && f.eventNpcAlive);   // read, but out of the lead bot's reach
+        CHECK(!f.holdUnitsRead);                    // so his hold's list was not read
+        Tick(at, f, 1000);
+        CHECK(at.step == vipers && at.state == State::Running);
+    }
+
+    // A refused escort order: its retries are its own (kGuardOrdersPerUnit), and once they are spent the guard's own pick-up
+    // goes out, with its budget untouched (the escort orders never charged guardOrders).
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7844;
+        disciple.entry = 3678;
+        disciple.x = hold.x + 2.0f;
+        disciple.y = hold.y;
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        Mob wave;
+        wave.handle = 7845;
+        wave.entry = 5755;
+        wave.x = disciple.x + 1.0f;
+        wave.y = disciple.y;
+        wave.z = disciple.z;
+        wave.engaged = true;
+        wave.victim = disciple.handle;          // it never changes: the order never takes
+        w.mobs.push_back(wave);
+        at.eventStarted = true;
+        Facts f = readNow(w, at);
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        f.leadIsTank = true;
+        f.leadStaying = true;
+        UnitFact pack;
+        pack.guid = 7950;
+        pack.entry = 3636;
+        pack.distLead = 4.0f;
+        pack.distSpot = 4.0f;
+        pack.hostile = true;
+        pack.attackable = true;
+        pack.engaged = true;
+        pack.partyHits = true;
+        pack.hitsParty = true;
+        pack.hitting = true;
+        pack.victimHealer = true;               // the healer's attacker: the ordinary pick-up
+        f.engagedUnits.push_back(pack);
+        f.partyAttackers.push_back(pack);
+        for (MemberFact& m : f.members)
+            m.inCombat = true;
+        int escortOrders = 0;
+        std::string order;
+        bool picked = false;
+        for (int t = 0; t < 10 && !picked; ++t)
+        {
+            order = Tick(at, f, 1000);
+            if (order == "attack 7845 Mtank")
+                ++escortOrders;
+            picked = order == "attack 7950 Mtank";
+        }
+        CHECK(escortOrders == DungeonRun::kGuardOrdersPerUnit);  // its own retries, no more
+        CHECK(at.guardUnitOrders[7845] == DungeonRun::kGuardOrdersPerUnit);
+        CHECK(picked);
+        CHECK(at.guardOrders == 1);             // only the pick-up's own order: the escort orders charged nothing
+    }
 }
 
 // An old corpse of the entry (a Ravager pack killed on the way in) does not end a hold early; a corpse this hold saw die does.
@@ -1798,6 +1960,7 @@ int main(int argc, char** argv)
     TestEscortFollowsNpc(plan);
     TestEscortNpcAttackerFirst(plan);
     TestEscortNpcDiesFarFromPoint(plan);
+    TestEscortReadRules(plan);
     TestOldCorpseHold(plan);
     std::printf("test_run_wc: %d checks, %d failed (plan: %zu steps, %zu legs, %d unit rows)\n", g_checks, g_fail,
         plan->steps.size(), plan->legs.size(), unitRows);
