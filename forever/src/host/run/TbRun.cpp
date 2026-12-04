@@ -1463,10 +1463,13 @@ constexpr uint32 kReviveTeleportPendingMs = 15000;
 
 // A revived member's run-back order the server refused `unreachable` (no navmesh route reaches the point): the policy would wait out
 // its stall budget before the `bring` teleport, and the regroup's gather would pause on the member meanwhile. The run puts the member
-// beside the lead now instead, under the #860 r4 terms: only the run's own bound bots, only out of combat (its pet's fight counts),
+// beside the lead now instead, under the #860 r4 terms: the swim mode on and a bot-led run (AiPlayerbot.DungeonRunSwim = 0 keeps the
+// old behaviour; a player-led run summons its own members), only the run's own bound bots, only out of combat (its pet's fight counts),
 // never the lead, never a bot under a boss tactic's movement or a breath surfacing, never a member on another map.
 void TeleportRevivedRefused(RunRec& rec, Player* lead, std::string const& order, std::string const& answer, uint32 nowMs)
 {
+    if (!ai::revwater::MayReviveTeleport(sPlayerbotAIConfig.dungeonRunSwim, IsPlayerLed(rec)))
+        return;
     if (!lead || !lead->IsAlive() || !lead->IsInWorld() || answer.compare(0, 11, "unreachable") != 0)
         return;
     std::string name;
@@ -1483,23 +1486,23 @@ void TeleportRevivedRefused(RunRec& rec, Player* lead, std::string const& order,
     if (!member || member == lead || !member->IsAlive() || !member->IsInWorld() || member->IsBeingTeleported() ||
         member->GetMap() != lead->GetMap() || !BotMgr::Instance().IsBot(member->GetGUID()))
         return;
-    // A refused run-back that is not taken says why, once per kBlockedNoteMs per member: the live run had a refusal ("the lead bot has no
+    // A refused run-back that is not taken says why, once per note window per member: the live run had a refusal ("the lead bot has no
     // walkable path") and no teleport and no line, so the held condition could not be told.
     auto const held = [&](char const* why)
     {
         uint32& last = rec.reviveRefusedNoteMs[member->GetGUID()];
-        if (last && nowMs - last < ai::revwater::kBlockedNoteMs)
+        if (!ai::revwater::NoteDue(last, nowMs))
             return;
-        last = nowMs ? nowMs : 1;
         Note(rec, nowMs, "revive-teleport", rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1,
             std::string("revived member ") + name + "'s run-back was refused (" + answer + "): teleport held back, " + why);
     };
+    // Not the run's member, or not on a run-back: an ordinary refused order, not a revive the teleport holds back, so no note.
     if (!rec.bound.count(member->GetGUID()))
-        return held("it is not one of the run's bound members");
+        return;
     if (BotMgr::Instance().MasterOf(member->GetGUID()) != rec.leader)
         return held("its master is not the run's leader");
     if (!BotMgr::Instance().RunningBack(member->GetGUID()))
-        return held("it is no longer on a run-back");
+        return;
     if (InCombatWithPet(member))
         return held("it (or its pet) is in combat");
     if (PartyInCombat(rec))

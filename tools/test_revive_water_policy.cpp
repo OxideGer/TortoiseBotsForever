@@ -104,6 +104,28 @@ static void TestBlockedByNamesTheCondition()
     CHECK(BlockedNoteDue(watch, 1000 + kBlockedNoteMs));
 }
 
+// The revived-member teleports are the swim feature's and a bot-led run's: with the swim mode off the run behaves as it always
+// did, and a player-led run summons a member by its own policy, so the run must leave the member to it.
+static void TestReviveTeleportOnlyForSwimOnAndBotLed()
+{
+    CHECK(MayReviveTeleport(true, false));    // the one case the rescue exists for
+    CHECK(!MayReviveTeleport(false, false));  // AiPlayerbot.DungeonRunSwim = 0: the default, the old behaviour
+    CHECK(!MayReviveTeleport(true, true));    // player-led: PlayerLedPolicy sends its own `summon <bot>`
+    CHECK(!MayReviveTeleport(false, true));
+}
+
+// The refused run-back's held-back note shares the water rescue's throttle: the first held refusal writes, then one per window,
+// and a window that has not run out writes nothing (an inline `>` would write on every refused order inside the window).
+static void TestRefusedOrderNoteThrottle()
+{
+    std::uint32_t last = 0;
+    CHECK(NoteDue(last, 1000));                              // the first held refusal writes
+    CHECK(!NoteDue(last, 1000 + kBlockedNoteMs - 1));        // inside the window: nothing
+    CHECK(!NoteDue(last, 1000 + 1));                         // any early tick of the same window: nothing
+    CHECK(NoteDue(last, 1000 + kBlockedNoteMs));             // a full window later: the next note is due
+    CHECK(!NoteDue(last, 1000 + kBlockedNoteMs + 1));
+}
+
 // A member on another map is not a water run-back in this instance: the distance measures nothing and the teleport would
 // summon a bot from outside the dungeon.
 static void TestAnotherMapIsNotTracked()
@@ -218,6 +240,8 @@ int main()
     TestDryLandIsTrackedAndMayFire();
     TestLiveRunBackFactsFire();
     TestBlockedByNamesTheCondition();
+    TestReviveTeleportOnlyForSwimOnAndBotLed();
+    TestRefusedOrderNoteThrottle();
     TestAnotherMapIsNotTracked();
     TestCombatBlocks();
     TestBossOwnerBlocks();

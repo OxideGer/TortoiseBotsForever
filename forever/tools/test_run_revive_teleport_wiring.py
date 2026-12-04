@@ -56,8 +56,25 @@ class ReviveTeleportWiring(unittest.TestCase):
         refused = function_body(
             self.run, r"void TeleportRevivedRefused\(RunRec& rec, Player\* lead, std::string const& order, std::string const& answer, uint32 nowMs\)")
         for why in ("the party is in combat", "it (or its pet) is in combat", "a boss tactic holds its movement",
-                    "it is surfacing for breath", "it is no longer on a run-back", "its master is not the run's leader"):
+                    "it is surfacing for breath", "its master is not the run's leader"):
             self.assertIn(why, refused)
+
+    def test_the_refused_teleport_is_gated_like_the_water_rescue(self):
+        # Swim off (the default) keeps the old behaviour, and a player-led run summons its own members: both must return before
+        # the refusal is looked at.
+        body = function_body(
+            self.run, r"void TeleportRevivedRefused\(RunRec& rec, Player\* lead, std::string const& order, std::string const& answer, uint32 nowMs\)")
+        self.assertIn("ai::revwater::MayReviveTeleport(sPlayerbotAIConfig.dungeonRunSwim, IsPlayerLed(rec))", body)
+        # The held-back note shares the rescue's throttle; an inline comparison here is a second rule to drift.
+        self.assertIn("ai::revwater::NoteDue(last, nowMs)", body)
+        self.assertNotIn("kBlockedNoteMs", body)
+
+    def test_a_refused_order_that_is_no_revive_says_nothing(self):
+        # A member that is not bound to the run, or no longer on a run-back, is not a revive held back: return silently.
+        body = function_body(
+            self.run, r"void TeleportRevivedRefused\(RunRec& rec, Player\* lead, std::string const& order, std::string const& answer, uint32 nowMs\)")
+        self.assertNotIn("held(\"it is not one of the run's bound members\")", body)
+        self.assertNotIn("held(\"it is no longer on a run-back\")", body)
 
     def test_land_is_watched_too(self):
         # The water test is gone from the rule: a stranded member on land is teleported like one in the pool.

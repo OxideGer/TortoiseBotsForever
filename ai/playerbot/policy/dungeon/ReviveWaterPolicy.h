@@ -45,6 +45,14 @@ inline bool Tracked(Gate const& gate)
     return gate.swimOn && gate.runningBack && gate.sameMap;
 }
 
+// The revived-member teleports belong to the swim mode and to a bot-led run only: with AiPlayerbot.DungeonRunSwim off the run
+// behaves as it always did, and a player-led run summons a member by its own policy (`summon <bot>`), so the run's teleport
+// would move a member the player's run is already handling.
+inline bool MayReviveTeleport(bool swimOn, bool playerLed)
+{
+    return swimOn && !playerLed;
+}
+
 // What keeps a due teleport back this tick (None: nothing does).
 enum class Blocker
 {
@@ -98,12 +106,19 @@ struct Watch
 // A due teleport that is held back says so at most this often per member (the held tick repeats every second).
 constexpr std::uint32_t kBlockedNoteMs = 30000u;
 
+// One shared throttle for the "due but held back" notes (the water rescue's and the refused run-back's): the first one writes,
+// then one per kBlockedNoteMs per member. Only a full window makes a note due, so a stalled member cannot fill the run log.
+inline bool NoteDue(std::uint32_t& lastNoteMs, std::uint32_t nowMs)
+{
+    if (lastNoteMs && nowMs - lastNoteMs < kBlockedNoteMs)
+        return false;
+    lastNoteMs = nowMs ? nowMs : 1u;
+    return true;
+}
+
 inline bool BlockedNoteDue(Watch& watch, std::uint32_t nowMs)
 {
-    if (watch.blockedNoteMs && nowMs - watch.blockedNoteMs < kBlockedNoteMs)
-        return false;
-    watch.blockedNoteMs = nowMs ? nowMs : 1u;
-    return true;
+    return NoteDue(watch.blockedNoteMs, nowMs);
 }
 
 enum class Step
