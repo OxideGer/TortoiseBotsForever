@@ -105,6 +105,31 @@ static void TestMethod()
     CHECK(DR::kTaskCapMs > tk::kTaskCapMs);
 }
 
+static void TestStartBags()
+{
+    // A ready party: nothing to clean, nothing to refuse.
+    tk::StartBagsPlan plan = tk::PlanStartBags({ { 12, 0 }, { 20, 0 } });
+    CHECK(!plan.refuse && plan.clean == std::vector<uint32_t>({ 0, 0 }));
+
+    // One member short: it loses exactly its shortfall, and only it.
+    plan = tk::PlanStartBags({ { 5, 9 }, { 16, 0 } });
+    CHECK(!plan.refuse && plan.clean == std::vector<uint32_t>({ 7, 0 }));
+
+    // The junk must cover the whole shortfall: one slot short refuses and destroys nothing.
+    plan = tk::PlanStartBags({ { 5, 9 }, { 4, 7 } });
+    CHECK(plan.refuse && plan.refuseAt == 1 && plan.clean == std::vector<uint32_t>({ 0, 0 }));
+
+    // All or nothing: a member that could clean keeps its junk when another member refuses.
+    plan = tk::PlanStartBags({ { 0, 12 }, { 11, 0 } });
+    CHECK(plan.refuse && plan.refuseAt == 1 && plan.clean == std::vector<uint32_t>({ 0, 0 }));
+
+    // Exactly enough junk, and a shortfall at the floor boundary.
+    plan = tk::PlanStartBags({ { 0, 12 }, { 11, 1 } });
+    CHECK(!plan.refuse && plan.clean == std::vector<uint32_t>({ 12, 1 }));
+    plan = tk::PlanStartBags({});
+    CHECK(!plan.refuse && plan.clean.empty());
+}
+
 static void TestLock()
 {
     RC::LockFacts f;
@@ -645,6 +670,7 @@ int main()
     TestGrammar();
     TestGossip();
     TestMethod();
+    TestStartBags();
     TestLock();
     TestDoor();
     TestDoorFailures();

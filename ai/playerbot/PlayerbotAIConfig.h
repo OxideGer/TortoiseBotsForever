@@ -1467,6 +1467,8 @@ public:
     // item-level-derived required level is above the bot. Restores what the
     // Turtle item data does through the core's own required-level check.
     bool autoEquipUpgradeRespectsRequiredLevel = true;
+    // Between-runs automatic vendor of a dungeon run: off by default (a known quest-item gap, see the issue).
+    bool dungeonRunBetweenRunsVendor = false;
     bool claimedBotSelfEquip = true;
     // Equip-upgrade score threshold (AG-1): a new item must beat the old
     // stat weight by this factor to count as an upgrade. Stops epsilon

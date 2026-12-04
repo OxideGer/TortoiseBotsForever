@@ -242,6 +242,48 @@ inline bool RunLootMethodOk(int policyMethod, std::string& why)
 constexpr uint32_t kStartFreeSlots = 12;
 inline bool StartBagsOk(uint32_t freeSlots) { return freeSlots >= kStartFreeSlots; }
 
+// One member's bags at a start: the empty inventory slots it counts and the slots its own disposable
+// junk can free (the picks of the loot code's room-making rule: grey or white junk it does not need,
+// cheapest first; 0 for an autonomous alt, which throws nothing out).
+struct StartBagsMember
+{
+    uint32_t freeSlots = 0;
+    uint32_t reliefSlots = 0;
+};
+
+// What a start does about the party's bags: `clean` is the slots to free per member. A member that is
+// ready is left alone; a member short of the floor loses exactly its shortfall. The whole party either
+// cleans or the start refuses (`refuseAt` is the first member whose junk cannot cover its shortfall):
+// a partial clean that still refuses would cost the junk for nothing.
+struct StartBagsPlan
+{
+    std::vector<uint32_t> clean;
+    bool refuse = false;
+    size_t refuseAt = 0;
+};
+
+inline StartBagsPlan PlanStartBags(std::vector<StartBagsMember> const& members)
+{
+    StartBagsPlan plan;
+    plan.clean.assign(members.size(), 0);
+    for (size_t i = 0; i < members.size(); ++i)
+    {
+        if (StartBagsOk(members[i].freeSlots))
+            continue;
+        uint32_t const shortfall = kStartFreeSlots - members[i].freeSlots;
+        if (members[i].reliefSlots < shortfall)
+        {
+            plan.refuse = true;
+            plan.refuseAt = i;
+            for (uint32_t& slots : plan.clean)
+                slots = 0;
+            return plan;
+        }
+        plan.clean[i] = shortfall;
+    }
+    return plan;
+}
+
 // ---- the lock (RCT CheckLock on the core's lock row) ----
 struct LockJudgement
 {
