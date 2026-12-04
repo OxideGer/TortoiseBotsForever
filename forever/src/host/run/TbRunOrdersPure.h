@@ -35,7 +35,7 @@ enum class Verb : uint8_t
     Rest,           // rest
     ReviveParty,     // revive party
     Stay,           // stay          (not emitted by the policy: the run's stop and the glue use it)
-    Follow,         // follow        (same)
+    Follow,         // follow        (the run's own: the flee chase's withdrawal. `stay` for the lead, `follow` for the rest)
     Hold,           // hold          (+passive in combat and non-combat)
     Summon,         // summon <bot>: the run walks it to the lead bot (no teleport, D3); a commander's is refused
     Cc,             // cc <mark> <handle> [<bot>|<family>] [family] (G8: h8::ApplyCcOrder; no bot: M4's pick)
