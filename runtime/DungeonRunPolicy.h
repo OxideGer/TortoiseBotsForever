@@ -3298,8 +3298,9 @@ struct Run
     // never dropped for looking wedged on the re-read.
     std::unordered_set<std::string> combatDropWedged;
     // CannotDieTick: per engaged unit (guid) at 1 hp (or 1 % or less) its entry, the hit points it stands at, and how
-    // long a party member has had it as its victim since without a change. Cleared out of combat, and by ResetStep
-    // only when the step's leg changes: a held unit that still fights the party keeps its watch across a step.
+    // long a party member has had it as its victim since without a change. Kept out of combat and by ResetStep when
+    // the step's leg stays: a drop leaves the party out of combat with the unit, and its next attack is held at once;
+    // the leg's end and the run's end clear it.
     struct HpWatch
     {
         std::uint32_t entry = 0;
@@ -4010,7 +4011,10 @@ inline void ResetStep(Run& r)
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
     if (const PlanStep* const watchStep = Current(r); !watchStep || watchStep->leg != r.hpWatchLeg)
+    {
         r.hpWatch.clear();
+        r.hpWatchLeg = 0xFF;
+    }
     ClearFightProgress(r);
     r.patrolWaitMs = 0;
     ResetStragglerPull(r);
@@ -22243,12 +22247,11 @@ inline bool CannotDiePauseWanted(const Run& r, const Facts& f)
 // and HpHeldTick pauses instead.
 inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
 {
+    // No combat read (the drop of such a fight leaves the party out of combat, and a tick can come before the units
+    // are read): the watch stands for the leg rather than dying with the fight, or the unit's next attack would
+    // start the 60 s over. ResetStep clears it at the leg's end, EndRunEarly with the run.
     if (!f.anyInCombat || !f.engagedRead)
-    {
-        r.hpWatch.clear();
-        r.hpWatchLeg = 0xFF;
         return std::string();
-    }
     bool const pauseWanted = CannotDiePauseWanted(r, f);
     std::string note;
     std::unordered_map<std::uint64_t, Run::HpWatch> next;

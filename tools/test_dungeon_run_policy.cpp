@@ -27604,7 +27604,8 @@ static void TestUnitThatCannotDieNowPauses()
     for (std::uint32_t i = 0; i <= heldTicks && b.state == State::Running; ++i)
         Tick(b, f);
     CHECK(b.state == State::Paused && b.note.find("entry 3977 stays at 1 hp") == 0);
-    // Out of combat between two stretches: the watch starts over.
+    // Out of combat between two stretches (the drop of such a fight, or a gap in the reads): the watch stands for the
+    // leg, so the second stretch is held at once instead of serving the 60 s over again.
     Run c = Start(&plan);
     c.fighting = true;
     for (std::uint32_t i = 0; i < heldTicks - 5; ++i)
@@ -27612,11 +27613,13 @@ static void TestUnitThatCannotDieNowPauses()
     CHECK(!c.hpWatch.empty());
     Facts quiet = Party(0);
     quiet.units = f.units;
-    Tick(c, quiet);
-    CHECK(c.hpWatch.empty());
-    for (std::uint32_t i = 0; i < heldTicks - 5; ++i)
-        Tick(c, f);
+    for (std::uint32_t i = 0; i < 20; ++i)
+        Tick(c, quiet);
     CHECK(c.state == State::Running);
+    CHECK(c.hpWatch.count(f.engagedUnits[0].guid) == 1);
+    for (std::uint32_t i = 0; i < 6 && c.state == State::Running; ++i)
+        Tick(c, f);
+    CHECK(c.state == State::Paused && c.note.find("entry 3977 stays at 1 hp") == 0);
     // A wipe (kWipeDead or more dead) with a lone survivor still on the 1-hp boss: no 1-hp pause; the regroup
     // follows once the fight is over (Opus cold review of bfd5aa1e).
     Run w = Start(&plan);
@@ -27766,6 +27769,70 @@ static void TestHeldUnitOnAPullStepIsIgnored()
     CHECK(HeldByUnattackable(low));
     low.engaged[0].health = 250;
     CHECK(!HeldByUnattackable(low));
+}
+
+// Shadowfang Keep leg 7: the drop takes the party out of combat with Vincent, and he re-aggros a bot a moment later.
+// The watch stands for the leg, so he is held again at once: no fresh 60 s watch, no "stays at" note and no pause on
+// his fight, and the run does not count it as one it has to win.
+static void TestHeldUnitIsRecognisedAfterTheCombatDrop()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 500)};
+    UnitFact vincent = Engaged(Unit(0xF13000115C0022ull, 4444, 20));
+    vincent.hostile = true;
+    vincent.attackable = true;
+    vincent.health = 5;
+    vincent.maxHealth = 500;
+    vincent.partyHits = true;
+    MemberFact tank = Mem("Tanky", 0);
+    MemberFact mage = Mem("Varcus", 5);
+    for (MemberFact* m : {&tank, &mage})
+    {
+        m->inCombat = true;
+        m->engagedRead = true;
+        m->engaged = {vincent};
+    }
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {vincent};
+    f.members = {tank, mage};
+    f.maxMemberYd = 5;
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.hpWatch[vincent.guid] = Run::HpWatch{4444, 5, kHpHeldMs};
+    r.hpWatchLeg = Current(r) ? Current(r)->leg : 0;
+    // The party is out of combat after the drop: nothing reads the units, and the watch is not cleared.
+    Facts out = Party(0);
+    out.maxMemberYd = 5;
+    tank.inCombat = false;
+    tank.engagedRead = true;
+    tank.engaged.clear();
+    mage.inCombat = false;
+    mage.engagedRead = true;
+    mage.engaged.clear();
+    out.members = {tank, mage};
+    for (int i = 0; i < 5; ++i)
+        Tick(r, out);
+    CHECK(r.state == State::Running);
+    CHECK(r.hpWatch.count(vincent.guid) == 1);
+    CHECK(CannotDieNow(r, vincent.guid));
+    // He re-aggros a bot: held at once, with no new watch and no pause.
+    Tick(r, f);
+    CHECK(r.state == State::Running);
+    CHECK(CannotDieNow(r, vincent.guid));
+    CHECK(r.hpWatch.at(vincent.guid).ms >= kHpHeldMs);
+    CHECK(r.note.find("stays at") == std::string::npos);
+    CHECK(r.focusGuid == 0);
+    // The watch is the leg's: a new leg still clears it.
+    DungeonPlan nextLeg = plan;
+    nextLeg.steps[1].leg = 1;
+    Run moved = Start(&nextLeg);
+    moved.hpWatch = r.hpWatch;
+    moved.hpWatchLeg = r.hpWatchLeg;
+    NextStep(moved, "test");
+    CHECK(moved.step == 1 && moved.hpWatch.empty());
 }
 
 // The glue's re-check of the run's combat drops (DropCombatNames): a named bot is kept only while the member's own
@@ -40686,6 +40753,7 @@ int main()
     TestSpawnEventsOffReadsEveryAssociation();
     TestUnitThatCannotDieNowPauses();
     TestHeldUnitOnAPullStepIsIgnored();
+    TestHeldUnitIsRecognisedAfterTheCombatDrop();
     TestCombatDropNamesRecheckTheRead();
     TestSlowSteadyBossFightNeverPausesBeforeTheHardCap();
     TestFightWithNoHpLossPastTheCeilingPauses();

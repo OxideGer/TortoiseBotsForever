@@ -369,7 +369,7 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 - A stale flag gets 20 s grace, then the ceiling runs.
 - A critter or a one-hp ambient creature is never an engaged unit: a combat flag held by such units alone ends the fight at once, with no ceiling.
 - An unattackable-only fight is let go, with no ceiling.
-- A unit held at 1 hp (or 1 % or less) for 60 s with a party member on it cannot die now: it is no kill target, is never pulled, is left out of the pack, and each party bot's combat with it is stopped. The watch carries across the steps of a leg while the unit stays engaged with a party member; it starts over with a new leg or the fight's end. A fight of only such units is let go like an unattackable-only one. On a boss step, in an event or with a plan boss engaged the fight is the plan's: the run pauses and names the unit instead.
+- A unit held at 1 hp (or 1 % or less) for 60 s with a party member on it cannot die now: it is no kill target, is never pulled, is left out of the pack, and each party bot's combat with it is stopped. The watch carries across the steps of a leg and stands while the party is out of combat with it after that stop, so a unit that attacks a bot again is held at once; it starts over with a new leg or the run's end. A fight of only such units is let go like an unattackable-only one. On a boss step, in an event or with a plan boss engaged the fight is the plan's: the run pauses and names the unit instead.
 - A pause for the fight ceiling goes on by itself only when every engaged unit cannot be attacked or cannot die now; respawn-nest units are real fights on ForeverCore.
 - Charmed and fake-death units read as cannot-attack.
 - A game-event-gated boss is skipped, not paused.
