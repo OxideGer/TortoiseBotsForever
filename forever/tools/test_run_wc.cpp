@@ -1373,6 +1373,158 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
     }
 }
 
+// A party fighting at the hold spot with the escort NPC 60 yd on, and a wave unit on him: the escort comes before the
+// party's own fight. The order names no bot, so the host sends every damage bot at his attacker (a healer and a tank on
+// a living mob of its own stay where they are) while the tank keeps its fight where it stands. The old pick measured
+// from the lead bot (kGuardYd) never saw a unit 60 yd away; the reach is the NPC's now (kEscortAttackerYd). The orders
+// keep the escort's own pacing and per-unit retries, and the party's own pack gets its pick-up only once they are spent.
+void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    World w;
+    Run at;
+    ReadAt(plan, vipers, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 7901;
+    disciple.entry = 3678;
+    disciple.x = hold.x;
+    disciple.y = hold.y + 60.0f;
+    disciple.z = hold.z;
+    w.mobs.push_back(disciple);
+    Mob viper;
+    viper.handle = 7902;
+    viper.entry = 5755;
+    viper.x = disciple.x + 1.0f;
+    viper.y = disciple.y;
+    viper.z = disciple.z;
+    viper.engaged = true;
+    viper.victim = disciple.handle;         // the wave is on him, 60 yd from the party at the hold spot
+    w.mobs.push_back(viper);
+    at.eventStarted = true;
+    Facts f;
+    BuildPartyFacts(f, w);
+    {
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+    }
+    CHECK(f.holdUnitsRead);
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    bool waveRead = false;
+    float waveFromLead = 0.0f;
+    for (UnitFact const& u : f.units)
+        if (u.guid == 7902)
+        {
+            waveRead = u.victimNpc;
+            waveFromLead = u.distLead;
+        }
+    CHECK(waveRead);
+    CHECK(waveFromLead > DungeonRun::kGuardYd);    // out of the old pick's reach from the lead bot
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    UnitFact pack;
+    pack.guid = 7900;
+    pack.entry = 3636;
+    pack.distLead = 4.0f;
+    pack.distSpot = 4.0f;
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.engaged = true;
+    pack.partyHits = true;
+    pack.hitsParty = true;
+    pack.hitting = true;
+    pack.victimHealer = true;               // the party's own fight at the spot
+    f.engagedUnits.push_back(pack);
+    f.partyAttackers.push_back(pack);
+    for (MemberFact& m : f.members)
+        m.inCombat = true;
+    std::vector<std::string> orders;
+    orders.push_back(Tick(at, f, 1000));
+    CHECK(orders[0] == "attack 7902");             // no bot named: every damage bot, the busy tank left on its mob
+    CHECK(at.guardOrders == 0);                    // the escort's order is no pick-up
+    for (int t = 1; t < 8; ++t)
+        orders.push_back(Tick(at, f, 1000));
+    CHECK(orders[1].empty());                      // the guard's spacing
+    CHECK(orders[2] == "attack 7902");
+    CHECK(at.guardUnitOrders[7902] == DungeonRun::kGuardOrdersPerUnit);
+    CHECK(at.holdEngageGuid == 7902);
+    int toNpc = 0;
+    bool picked = false;
+    for (std::string const& order : orders)
+    {
+        toNpc += order == "attack 7902" ? 1 : 0;
+        picked = picked || order == "attack 7900 Mtank";
+    }
+    CHECK(toNpc == DungeonRun::kGuardOrdersPerUnit);
+    CHECK(picked);                                 // the party's own pack waits for the escort's retries
+
+    // The fight pinned the tank 45 yd off the spot (outside its 40 yd radius), the Disciple 70 yd on in the other
+    // direction: the rescue is not the hold area's, and the party-wide order still goes out.
+    {
+        World w2;
+        Run at2;
+        ReadAt(plan, vipers, w2, at2);
+        w2.mobs.clear();
+        Mob disciple2;
+        disciple2.handle = 7911;
+        disciple2.entry = 3678;
+        disciple2.x = hold.x;
+        disciple2.y = hold.y + 70.0f;
+        disciple2.z = hold.z;
+        w2.mobs.push_back(disciple2);
+        Mob viper2;
+        viper2.handle = 7912;
+        viper2.entry = 5755;
+        viper2.x = disciple2.x + 1.0f;
+        viper2.y = disciple2.y;
+        viper2.z = disciple2.z;
+        viper2.engaged = true;
+        viper2.victim = disciple2.handle;
+        w2.mobs.push_back(viper2);
+        w2.x = hold.x;
+        w2.y = hold.y - 45.0f;
+        w2.z = hold.z;
+        at2.eventStarted = true;
+        Facts g;
+        BuildPartyFacts(g, w2);
+        {
+            fx::LeadView lead;
+            lead.x = w2.x; lead.y = w2.y; lead.z = w2.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+            DungeonRun::MoveProbeCache probe;
+            fx::ReadStepFacts(g, at2, lead, probe, w2);
+        }
+        CHECK(g.holdUnitsRead);
+        CHECK(g.eventNpcRead && g.eventNpcAlive);
+        bool waveRead = false;
+        for (UnitFact const& u : g.units)
+            waveRead = waveRead || (u.guid == 7912 && u.victimNpc);
+        CHECK(waveRead);
+        CHECK(ai::PlanDistance(w2.x, w2.y, w2.z, hold.x, hold.y, hold.z) > hold.radius);
+        g.anyInCombat = true;
+        g.leadInCombat = true;
+        g.engagedRead = true;
+        g.leadIsTank = true;
+        g.leadStaying = true;
+        for (MemberFact& m : g.members)
+            m.inCombat = true;
+        CHECK(Tick(at2, g, 1000) == "attack 7912");
+    }
+}
+
 // A Disciple who dies far from the hold point (the party followed him there): the hold is still read on him, and his own 10 s
 // timer names him where he fell and goes back to the gossip, without walking the party back to the point first.
 void TestEscortNpcDiesFarFromPoint(ai::DungeonPlan const* plan)
@@ -2019,6 +2171,7 @@ int main(int argc, char** argv)
     TestEscortWavePulledAtOnce(plan);
     TestEscortFollowsNpc(plan);
     TestEscortNpcAttackerFirst(plan);
+    TestEscortAttackerAwayInFight(plan);
     TestEscortNpcDiesFarFromPoint(plan);
     TestEscortReadRules(plan);
     TestEscortRetriesStopEngage(plan);

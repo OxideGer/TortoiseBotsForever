@@ -874,6 +874,14 @@ Two rules changed:
   is on the NPC the hold's engage never re-sends it through `HoldEngageTarget` (CheckGuard stands the tick down instead,
   and `HoldEngageTarget` itself never takes an NPC attacker), so the retries stay bounded and the pick-ups' budget is
   never charged -- not even after they are spent.
+* **The escort comes before the fight on his road.** When the NPC is more than `kEscortFightOrderYd` (20 yd) from the
+  lead bot in a fight, the order names no bot: a party-wide `attack <guid>` sends every damage bot at the unit on him
+  (`DoAttack` leaves a healer alone and a tank on a living mob of its own on it), so the tank keeps its fight where it
+  stands while the others break off and walk with the NPC. Closer than 20 yd the tank itself goes, as before. The pick's
+  reach is the NPC's (`kEscortAttackerYd`, 30 yd) or the lead bot's own `kGuardYd`: the party holds the plan's spot
+  while he walks, so a unit on him 60+ yd from the lead bot is still the one whose kill saves the event (live 12-04:
+  the Vipers killed him while the party fought 3636 at the spot). No movement order is added: the fight block keeps its
+  one movement owner, and the escort orders keep the same spacing and retries.
 * **The escort is read where he walks.** The NPC is read before the spot's `kSeeYd` visibility gate
   (`ReadEscortNpc`): a follow may take the party past the point's window, and there the hold goes on with him instead of
   walking back to the point (past the window, `HoldStep`'s approach hop is skipped for him). The hold's units are read
@@ -898,4 +906,9 @@ on the gossip with his name; `TestEscortReadRules` covers the stray before the w
 and a refused escort target (its own `kGuardOrdersPerUnit` retries, then the healer's pick-up with `guardOrders` at 1).
 These fail on the code before the three fixes (4 and 6 checks), and `TestEscortRetriesStopEngage` (a spent attacker is
 not re-sent through the ordinary engage, its count stays at the cap, `guardOrders` at 0) fails on the old fallback.
-`test_run_wc: 858 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+`TestEscortAttackerAwayInFight` has the party fighting 3636 at the hold spot with the Disciple 60 yd on and a Viper on
+him: the first order is the party-wide `attack <viper>` (no bot named, `guardOrders` still 0), the next tick is the
+spacing, the second is the same again, and the party's own pack gets its pick-up only once the escort's tries are spent.
+The same order goes out with the tank pinned 45 yd off the spot (outside its 40 yd radius) and the Disciple on the
+other side, 115 yd off: the rescue is not gated on the hold's area.
+`test_run_wc: 876 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
