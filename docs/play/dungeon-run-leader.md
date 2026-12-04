@@ -16,7 +16,7 @@ relates_to:
 
 > Work in progress: this page describes an unfinished feature that is still changing.
 
-`.tb run` lets a bound party of bots clear a stored dungeon plan by itself. It needs `AiPlayerbot.DungeonSelfClear = 1` (default `1`, on) and a party of host bots that one bot leads; every other member must already be bound with `.tb master party <leader> <commander>` (or `.tb master <bot> <commander>`). `start` sets the named bot tank and any other automatic tank in the party dps; both come back when the run ends, so the leader needs no separate role step. A `.tb role` someone changed during the run is kept, and a member that leaves the party gets the role the run set back at once. The run sends at most one order per second, through the same order judge as a commander's own orders.
+`.tb run` lets a bound party of bots clear a stored dungeon plan by itself. It needs `AiPlayerbot.DungeonSelfClear = 1` (default `1`, on) and a party of host bots that one bot leads; every other member must already be bound with `.tb master party <leader> <commander>` (or `.tb master <bot> <commander>`). `start` sets the named bot tank and any other automatic tank in the party dps; both come back when the run ends, so the leader needs no separate role step. A `.tb role` someone changed during the run is kept, and a member that leaves the party gets the role the run set back at once. A member that relogs between two runs rejoins its leader's party at its next login, once, when that is still the same party, its leader is a bot standing out of combat and out of a dungeon, battleground or run, no real player is in the party and there is a free seat; a leader that was fighting, inside a dungeon or in a run gets its bot back at the next `.tb run start`, and an old logout is forgotten after 30 minutes. A party led by a real player is never touched. The run sends at most one order per second, through the same order judge as a commander's own orders.
 
 The command is a GameMaster command: in game, on the console, over remote access or over SOAP. Its shape:
 
@@ -34,12 +34,14 @@ The command is a GameMaster command: in game, on the console, over remote access
 .tb run here [<leader>]
 ```
 
-`start` refuses a leader that is not a host bot leading a party (a raid group is refused unless the ForeverCore build has the raid-run key on and the plan's map is a raid instance; only a warrior tank or a bear druid can lead a run as its tank), a plan the server has not loaded, a party member that is not a host bot, offline or in another instance, a member with too few free bag slots, a member with no commander, a party with a bot another live run still holds, a party whose loot method is neither group loot nor need-before-greed, and a bot-only party that does not carry an item the plan cannot make and `AiPlayerbot.DungeonRunGiveItems` is `0` (the refusal names the item and the leg or step). `status all` also prints the run's tick cost.
+`start` refuses a leader that is not a host bot leading a party (a raid group is refused unless the ForeverCore build has the raid-run key on and the plan's map is a raid instance; only a warrior tank, a bear druid or a protection paladin can lead a run as its tank), a plan the server has not loaded, a party member that is not a host bot, offline or in another instance, a member with fewer than 12 free slots that ordinary loot can use (the backpack and plain bags; a quiver's or a profession bag's free slot does not count; before refusing, the start throws out the junk the member can spare: grey items and unused white trade goods or vendor trash, cheapest first, never soulbound items, white or better armor/weapons, green or better items, quest items, tools, ammo, reagents used by its class or professions, its hearthstone, keys or bags, and never an autonomous alt's belongings; if those cannot reach 12 free slots the start also throws out spare green or blue gear, cheapest vendor value first: pieces the bot cannot use (wrong armor type or weapon class, or a required level above the bot), then duplicates of an item it already wears, never soulbound or worn items, items the plan needs, tools or items its professions or class use, items in a trade, or any bot outside the pool and test accounts (a real player's own alt); each item thrown out is named in the run's `bag-clear` events; a refused start destroys nothing, and between runs a bot standing next to a vendor with fewer than 12 free slots sells grey and non-soulbound unneeded items so a second dungeon starts without a manual clean), a member with no commander, a lead bot farther than `AiPlayerbot.ReactDistance` (150 yd by default) from the step the run starts at (refused `too-far`, naming the distance: a party elsewhere in the dungeon or wing would only pause on the run's first move), a party with a bot another live run still holds, a party whose loot method is neither group loot nor need-before-greed, and a bot-only party that does not carry an item the plan cannot make and `AiPlayerbot.DungeonRunGiveItems` is `0` (the refusal names the item and the leg or step). `status all` also prints the run's tick cost.
+
+A protection paladin tank plays the protection kit: once it knows Seal of Fury (level 10), it keeps the Seal up and its Judgement (`Judgement of Fury`) taunts, and its pull opens under Seal of Fury instead of swapping to Seal of Righteousness, so the pull Judgement taunts too. The start reads the tank role, not the talent points: a `paladin prot` hire, or `.tb role <paladin> tank` on a bot with no ordered spec, plays that kit whatever the points say; a paladin with an ordered non-protection spec has no `pull` kit and is refused `no-tank`.
 
 ### Controls while the run goes on
 
 - `until boss|step <N>|leg <leg>` (a bot-led start only) stops the run before that step: the party stays where it stands and the done note says `stopped before step N (until ...)`. The status line carries `until ... (step N)` while the stop has not come. A player-led run follows the player, so it takes no `until`.
-- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared, the step's queued orders, tasks and pull are dropped with it, and a fight already going on ends first (the skip answers `in-fight` until then). A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
+- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared, the step's queued orders, tasks and pull are dropped with it, and a fight already going on ends first (the skip answers `in-fight` until then). A party held in combat only by units it cannot attack (a scripted NPC) is not in a fight for the skip. A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
 - `status <leader>` prints the run line; while the run's boss steps include one waived (alive elsewhere or not found), it ends with `waived boss <entry> (step <N>)` for each, and the done note names them too (`waived: still alive` or `waived: not found`), so a skipped boss is never read as a kill.
 - `list [<leader>]` prints the loaded plans (map, legs, steps) and, with a leader, the legs of its run's plan.
 - `mode <leader>` prints `mode=bot|player` (or `no-run`) and the player-led sentence.
@@ -144,7 +146,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `use_item` | Entry, item, param | Uses the item from the bags and the made item must appear, `param` is a second item in the same bags. |
 | `use_on` | Object, near point (required), item | The carrier's item is used ON the object. |
 | `wait_object` | Entry, near point, state, timeout | Waits until the object reads the wanted state, with flag 256 counting gone as done. |
-| `wait_clear` | Point, radius, timeout | Waits until no living hostile stands in the radius, and past the timeout bystanders on another floor finish it with a note. |
+| `wait_clear` | Point, radius, timeout | Waits until no living hostile stands in the radius. Past the timeout the remaining hostiles finish it with a note when none of them fights the party (a bystander on any floor, a patrol that walked in); a hostile that targets the party still pauses the step. |
 | `rest` | None | Rests even when nobody is low. |
 | `ritual` | Entry, near point, bot count | Several bots use the object together, and its answer starts the event or pauses. |
 | `hold` | Spot, radius, units, done condition, timeout | Stands on the spot and fights what comes until the done condition reads true (see Events). |
@@ -213,7 +215,7 @@ The run leads the bound party and nobody else's.
 
 - `from leg <leg>` or `from step <N>` starts the run partway instead of at the beginning.
 - `AiPlayerbot.DungeonRunMaxMinutes` (default 180, `0` for none) ends a run that has lasted that long with a note; paused time counts.
-- `.tb run stop <leader> [reason]` keeps the reason in the end note.
+- `.tb run stop <leader> [reason]` keeps the reason in the end note. The run is stopped at once, also in a fight; only the party's release (the bots' `stay`, the lead's hold, the commanders given back) waits for the fight to end, at most 90 s, and a fight is never interrupted (a hand order to a bot, a new start over the party or a second stop releases it at once).
 - `.tb run events <leader> [since=<seq>]` prints the run's event ring.
 - `.tb run decisions <leader|run> [since=<seq>] [limit=<n>]` prints the run's decision rows from the decision capture (below).
 - `.tb run skip <leader>` leaves the current step out (see Controls while the run goes on).
@@ -267,7 +269,7 @@ Once a second the run reads the party and the current step's surroundings and an
 
 | Step | What the run does |
 | :--- | :--- |
-| Walks | Approach stands ring 15-25 yd, defer-off-floor packs, split too-far in 120 yd legs, walk back stops at the last cleared fight; island hops off twice per step, stranded rescue teleports once per step, 3-miss rewind; before a direct step the party gathers and every member must be able to take the lead bot's line (a navmesh path of at most 40 yd to its spot, or within 5 yd of it on its floor in sight, or its own line to the point), and a member that cannot is refused by name, then summoned; movement counts as walk progress up to 120 s. |
+| Walks | Approach stands ring 15-25 yd, defer-off-floor packs, split too-far in 120 yd legs, walk back stops at the last cleared fight; island hops off twice per step, stranded rescue teleports once per step, 3-miss rewind; before a direct step the party gathers and every member must be able to take the lead bot's line (a navmesh path of at most 40 yd to its spot, or within 5 yd of it on its floor in sight, or its own line to the point), and a member that cannot is refused by name, then walked to the lead bot; movement counts as walk progress up to 120 s. |
 | `move`, `move_direct` | Done within 3 yd, or within 6 yd after 3 s stalled (12 s for `move_direct`), where 6 yd is measured on the ground plane when within 4.5 yd of height and in 3D beyond that. |
 | `pull` | Walks in hops toward the centre until within 60 yd, gathers the party within 20 yd (30 s), then sends pullback, where a pull with no fight in 25 s is retried once and then that unit is passed, and a unit surviving 3 pulled fights is left as out of reach. |
 | `boss` | Runs like a pull in kill order, pulls a neutral boss and leaves only a friendly one alone, needs the boss's death in sight (a dead unit in the step radius plus 60 yd, or within 60 yd of the lead bot once seen alive), and after waiting one full round of his own patrol (never past `timeout_s`, and the round counts the path's own waypoint delays plus a script's pause at a waypoint) for an absent boss searches the whole instance for him: any spawn of his there that lies dead, or whose body has already gone, records the kill, so a boss that spawns at one of several spots (one alive per reset) is down at whichever spot he died; a boss still alive elsewhere, or not found anywhere (no spawn row at all, or none of his spawns showing him), is waived and the run goes on, with him named in the end note and the status line, unless his row carries 262144 (the loader sets that by itself on a boss whose own leg reaches a door or object step before its next fight step, and on the two required bosses whose gate stands outside their leg). A search that covered only loaded grids proves nothing and keeps the pause. |
@@ -275,7 +277,7 @@ Once a second the run reads the party and the current step's surroundings and an
 | `loot` | Counts the step done when any party bot already carries the item, else sends the loot order and pauses when the item is still missing after; a loot-rule refusal pauses. The free-for-all detour (`DungeonRunLootFfa`) is **Not on ForeverCore yet**: a run starts and goes on only on group loot or need-before-greed. |
 | `open` | Ends at once when its object is a door that already reads open; else pauses when the carrier lacks the key item, or sends the open order and waits for its task. |
 | `gossip` | Ends at once when its `door` already reads open; a gone or dead NPC with the door shut pauses naming the door (flag 4096 ends it skipped). Else sends the talk and waits for one answer. |
-| `use_item`, `use_on` | Sends the matching order once a carrier with the items is found, where a `use_on` ACK alone does not end the step because the object must change state or the boss must show within 30 s. |
+| `use_item`, `use_on` | Sends the matching order once a carrier with the items is found. A `use_item` is cast from the carrier's bags where it stands (no walk), and the task ends when the cast is over; a `use_on` ACK alone does not end the step because the object must change state or the boss must show within 30 s. |
 | `wait_object`, `wait_clear` | Waits as the Step kinds table says, bounded by `timeout_s`. |
 | `rest`, `ritual` | Rests through the rest gate, and a ritual answer starts the event while an error or no answer pauses. |
 | `hold` | See Events. |
@@ -301,38 +303,52 @@ The run protects itself with these rules:
   left farther away cannot heal from there. `AiPlayerbot.DungeonRunPullHoldHealer` (default `1`) turns this off: `0` is the old free healer that follows the
   tank in.
 - A reaching pull ends once any creature has a party victim.
+- An add that lands on a party member who is not the tank ends the careful pull at once, before or after the pull lands: the held damage bots join the
+  fight instead of waiting out their clock, the tank takes the add (a mob on the healer before one on a damage dealer, then the nearest), and the party
+  assists the tank's target. The damage bots' skull mark gives way to the tank's fight: they assist the tank's target and only pick the skull while the
+  tank is on it or has no target of its own.
+- The run's own holds (the lead bot's stand between pulls, the run's `stay`, `come` and direct steps) never root a bot in a fight: the moment it fights
+  a mob that is on a party member the hold lifts, so the tank can move and taunt, and the run puts the hold back once the fight is over, as long as the
+  run is still on the step that placed it (a hold whose step has passed is dropped). A `stay` a player gives a bot is kept as it is.
 - A big pack (8+ joiners) stand walk is watched every tick.
 - It regroups by itself after 3 dead or a wipe, within the fight ceiling of 180 s (420 s on a boss), by reviving the party, gathering it, and walking back.
-- It waits for every fallen member until that bot is back alive within 20 yd of the lead bot. A member the core revived far from the party (60 yd or more,
-  `AiPlayerbot.DungeonRunRouteReturnFarYd`) or at the instance entrance is not told to follow: it walks the plan's own points the party already cleared,
-  in order, one walk per point, starting at the point nearest it and never an earlier one, so it never takes the navmesh's shortest path through packs the
-  party has not pulled (`AiPlayerbot.DungeonRunReviveRouteReturn`, default `1`; `0` is the old follow). A member resurrected near its party just follows,
-  and a player-led run always keeps the follow (the bots follow the player). If the member makes no progress to its next point for 30 s
-  (`AiPlayerbot.DungeonRunRouteReturnStallSec`; the time the walk is held back by a party fight does not count), it stops where it stands and the run
-  pauses naming it. A fight of its own (the party not in it) is no pause: the tank goes to the enemy the member fights, the walk waits, and the route
-  goes on when that fight ends; only a fight that lasts 120 s with the enemy losing no health pauses the run, naming the enemy and whether the member
-  is losing (`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`). A pause drops the walk: after a resume the member starts the route again with a fresh clock, even if a revive or a summon holds it for a moment after the resume. A member still dead is revived meanwhile.
+- It waits for every fallen member until that bot is back alive within 20 yd of the lead bot. A member the core revived far from the party (30 yd or more,
+  `AiPlayerbot.DungeonRunRouteReturnFarYd`) or at the instance entrance is not told to follow: it walks to the lead bot's own spot, re-sent while it is
+  not there, so a return never walks the plan's earlier points (which can stand on another floor and cost minutes) or the navmesh's shortest path through
+  packs the party has not pulled (`AiPlayerbot.DungeonRunReviveRouteReturn`, default `1`; `0` is the old follow). A member resurrected near its party just
+  follows, and a player-led run always keeps the follow (the bots follow the player). A member that did not get closer to the lead bot by 5 yd for 60 s
+  (`AiPlayerbot.DungeonRunRouteReturnStallSec`; the time the walk is held back by a party fight does not count) is brought to it by teleport (bot-only
+  parties: a real player in the party would see it, and the ordinary gather walks the member in there); two teleports, each with its own budget, then the
+  ordinary gather takes the member; the route itself never pauses the run (the gather keeps its own ceiling). A member farther from
+  the lead bot than one `walk` reaches (`AiPlayerbot.ReactDistance`) is never walked to it: the stall budget's teleport brings it in
+  instead. A summon walk the run had converted for a straggler, refused as beyond that reach while the member lies behind the lead
+  bot on the plan's route, falls back to the plan's own cleared points, one `walk` per point, to the lead bot's own point; there a
+  point beyond one `walk`'s reach is passed, and three points without a way on end the route at the ordinary gather. A fight of its own (the party not in it) is no pause: the tank goes to the
+  enemy the member fights, the walk waits, and the route goes on when that fight ends; only a fight that lasts 120 s with the enemy losing no health
+  pauses the run, naming the enemy and whether the member is losing (`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`). A pause drops the walk: after a
+  resume the member starts the walk again with a fresh clock, even if a revive or a summon holds it for a moment after the resume. A member still dead is
+  revived meanwhile.
 - It pauses when the same member dies 3 times at one step, naming it: a bot revived at the entrance that walks back alone through the same pack would otherwise die and revive without end. Deaths while the lead bot is down or the party is at the wipe level are not counted, a bot that is only teleporting or loading is not dead, and the pause waits for the fight to end. A resume or the next step starts the count over; the lead bot's own deaths and wipes keep their own limits.
 - It also counts death and wipe rounds in the same area (same leg within 40 yd): one fight that lost a member or reached the wipe level, whichever member it was. Wipes 1 and 2 in the same area regroup and rest to full before the re-pull; 3 wipes in the same area pause the run with `wipe loop at <area>`, and 3 non-wipe death rounds pause with a back-off (rest to full, crowd control or another pull spot, `.bot run skip` leaves the step out, `.bot run stop` ends the run). The deaths of one fight are one round; the count resets when the party clears the pack, moves past the area, enters a new leg, or resumes by hand, while the run's own automatic recovery keeps it across retries.
 - It recovers a lead bot that is back at the entrance alone by regrouping on it and walking back over the plan's own points.
 - It always holds for a party resurrection when a living resurrector is available (`AiPlayerbot.DungeonRunRezHold` is hard-coded on in ForeverCore; the setting has no effect).
-- A revived bot over 40 yd away or 8 yd of height walks back; the run leader does not summon bots on ForeverCore (summon orders are refused as `unsupported`).
+- A revived bot over 40 yd away or 8 yd of height walks back. The run leader's own summon of a straggler is a walk order to the lead bot on ForeverCore: no bot is teleported (a player's `.tb cmd summon` stays refused as `unsupported`). Each such walk gets a walking-time budget (`distance / 7 yd/s + 10 s` margin, at least its base wait) and keeps resetting while the bot moves at least 5 yd closer per budget; a walk refused as beyond `AiPlayerbot.ReactDistance` falls back to the plan's cleared route walk when the bot lies behind the lead bot on that route (held bots ahead of a revived lead bot stay held while the party walks back to them). Members walking the cleared route back are never overridden by summon walks or `follow` orders (one movement owner per bot per tick).
 - It regroups on resume by reviving, gathering over 60-180 s, and walking back.
 - When a player pause moves the lead bot off its last spot, a resume starts the walk back from the nearest route point the party had already reached rather than from the entrance, and from the point before a direct-step hole when the pause moved it behind one; if the way to the restored point is cut by such a hole (a route that folds back near it), or only partly walkable, it replays the plan's own points from before that hole. The whole way is still walked from the first move point when the lead bot was brought back there. That restore belongs to that resume's walk back: a resume that needs no walk back spends it, so a later wipe's walk back is read on its own.
-- It gathers back on the run's anchor when a fight left the lead bot off it.
+- It gathers back on the run's anchor when a fight left the lead bot off it and the way back is no way back: no navmesh path at all, a path more than three times the straight-line distance (a chase up a ridge that has to go round), or, with a floor or more of height between the lead bot and the anchor, more than 60 yards of path back. A staircase or ramp is short and nearly straight, so a fight that leaves the lead bot partway up one is still on the way. A party that already stands together is not paused at the 30 s gather ceiling, and instead waits up to 90 s (intended ceiling so the run never loops forever) before pausing and naming the lead bot if it never gets back.
 - It passes hop pulls that draw no fight for the rest of the run.
 - It walks back over the plan's own points across a navmesh hole.
 - It sends no step while a member is dead and regroups first.
 - It retries a refused gather once and then skips it.
-- It stops waiting for a straggler at the gather ceiling (30 s, 60 s on regroup); the straggler walks back (no summon on ForeverCore).
-- It first walks a straggler by path; there is no summon to fall back on (summon orders are refused as `unsupported`).
-- It never summons a member onto a lead bot that stands off the floor: more than 3 yards of air under it, read the way the teleport landing reads the floor, so a lead bot left hovering in mid-air is no summon point and its own landing or rescue comes first. A wedged member's teleport return is no summon and still runs. A lead bot on a game-object platform or an elevator counts as on the floor. A lead bot left hanging that way for 30 seconds pauses the run with both heights.
+- It stops waiting for a straggler at the gather ceiling (30 s, 60 s on regroup); a straggler in a fight is waited for inside the same 90 s budget, and one still out then walks back (a summon by the run is a walk order, never a teleport).
+- It first walks a straggler by path; the run's summon of it is the same walk to the lead bot (no teleport).
+- It never sends a member to a lead bot that stands off the floor: more than 5 yards of air under it (a staircase or ramp reads a few yards above the floor under it, so the margin covers them; a hovering bot is a storey down), read the way the teleport landing reads the floor, so a lead bot left hovering in mid-air is no summon point and its own landing or rescue comes first. A wedged member's teleport return is no summon and still runs. A lead bot on a game-object platform or an elevator counts as on the floor. A lead bot left hanging that way for 30 seconds pauses the run with both heights.
 - It runs a member with attackers back to the party as a passive follower within 120 yd.
 - It pauses once on a missing item and then skips the dependent steps.
 - It still treats a boss that changed entry mid-fight as the boss.
 - It rejoins a bot stuck in another copy of the dungeon instance, at most 3 times per step and 15 s apart.
 - With `AiPlayerbot.DungeonRunLinkedDeath = 1` (default `0`), linked deaths run the die-together tactic with a `fighting: linked` line.
-- It bounds every wait (gather 30 s, summon 10 s, walk back 90 s, pull 25 s, fight 180 s and boss 420 s, ritual answer 5 s, rest 60 s, task 90 s, step 300 s out of combat, and at most 20 pulls per step).
+- It bounds every wait (gather 30 s, summon walk `distance / 7 yd/s + 10 s` margin while closing in, walk back 90 s, pull 25 s, fight 180 s and boss 420 s, ritual answer 5 s, rest 60 s, task 90 s, step 300 s out of combat, and at most 20 pulls per step).
 - It pauses at ceilings and nothing loops forever.
 - With `AiPlayerbot.DungeonRunStallGuards = 1` (default `0`) it also names a walk it can never move on. The no-motion guard watches the lead bot's own
   position while the walk to the next point is re-sent: four 8-second windows without moving 3 yards. It does not pause the walk by itself: the walk's own
@@ -347,7 +363,9 @@ The run protects itself with these rules:
   the lead's corpse run) deal with, so it never pauses, while a lead bot that died on another map (its ghost at an overland graveyard the run's revive cannot
   reach) pauses for `lead-off-map`. The pause also goes out for a living lead bot away from the plan's map, one teleporting, or one not in the world, and it
   ends by itself once the lead bot is back on the plan's map (alive or dead there) or alive. A tick or two in which a dead lead bot on the plan's map cannot
-  be read (its release or resurrection teleport) is waited out, not paused.
+  be read (its release or resurrection teleport) is waited out, not paused, for at most 30 s: a dead lead bot that stays out of the world or mid-teleport past
+  that pauses the run for `lead-unreadable` (a `.tb run resume` goes on once the lead bot is back, `.tb run stop` ends the run). A dead lead bot that can be
+  read keeps the run fighting on with the others; the run says so once, as a `lead-dead` event, after 30 s of it.
 - It applies the player-led rules below.
 - Orders go to bots only, and summon and revive never pause the run.
 - A rest walk is resent once when the lead gains under 2 yd in 3 s.
@@ -398,6 +416,7 @@ Off: the run places no automatic mark and uses only the plan's own crowd-control
 
 The rest gate runs after every fight and before every step.
 It rests a living bot under 80% health, a healer under 50% mana, or other mana under 35% mana until 90% health, 80% healer mana, or 60% other mana, or for 60 s, and checks again every 20 s.
+A party held in combat only by units the group cannot attack (a scripted NPC such as Shadowfang Keep's courtyard Arugal) does not rest: the bots cannot sit, so after those units have held the party for 10 s the gate stands down and the step goes on without waiting out a rest it cannot take. A rest that was due or under way stays pending and runs as soon as the combat flags drop, before the step's pull.
 With `AiPlayerbot.DungeonRunLightRest = 1` (default `1`), before a plain pull or with no fight ahead it starts only under 60% health, 35% healer mana, or 25% other mana, and ends at 75% health, 60% healer mana, or 45% other mana.
 With `AiPlayerbot.DungeonRunFightForward = 1` (default `1`), the next pack within 30 yd is pulled from where the tank stands.
 - Walking to and pulling a waited-for unit that never comes (`AiPlayerbot.DungeonRunStragglerPull`) is **Not on ForeverCore yet**.
@@ -442,7 +461,7 @@ The plan's locked-door and item rows (`ai_dungeon_leg_need`) are read. Before a 
 ### Player-led runs
 
 Player-led runs (`AiPlayerbot.DungeonRunPlayerLed = 1`, the default) sit on top of `AiPlayerbot.DungeonSelfClear = 1`.
-The leading player starts the run with `.tb run start <tank> <plan> lead=player`; this is a GameMaster command typed in game by the player who leads. The start requires a party of at most five, never a raid, led by the starter, with at least one bot, every bot commanded by the starter, and the named tank a bot of that party that can lead a run as its tank (a warrior or a bear druid); it commits that tank's role first, like the bot-led start.
+The leading player starts the run with `.tb run start <tank> <plan> lead=player`; this is a GameMaster command typed in game by the player who leads. The start requires a party of at most five, never a raid, led by the starter, with at least one bot, every bot commanded by the starter, and the named tank a bot of that party that can lead a run as its tank (a warrior, a bear druid or a protection paladin); it commits that tank's role first, like the bot-led start.
 The player walks and the run leader pulls near him (within `AiPlayerbot.DungeonRunPlayerLedPullYd`, default 40).
 Player orders never pause the run (only pause and stop do).
 Staying away from the dungeon instance for over `AiPlayerbot.DungeonRunPlayerLedAwayMinutes` (default 10) stops the run.

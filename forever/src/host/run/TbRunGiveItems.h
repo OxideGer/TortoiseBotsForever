@@ -30,6 +30,7 @@ struct NeedStart
     std::string detail;
     std::string warn;
     std::vector<RunItemNeed::GiveOrder> give;
+    std::vector<uint32> items;   // the plan's needed ids from the start step: the start's bag cleanup never throws one out
     bool giveRun = false;   // the run hands items out (bot-only, or DungeonRunBotKeysForPlayers = 1)
 };
 

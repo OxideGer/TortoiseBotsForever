@@ -117,6 +117,50 @@ class EquipPath(unittest.TestCase):
         self.assertIn("gearup::TwoHandBeatsPair(", self.text)
 
 
+class ReplacedPiece(unittest.TestCase):
+    """`replace` destroys the one piece the swap displaced, on a test or run bot only (#827)."""
+
+    def setUp(self):
+        self.text = read(HANDLER)
+
+    def test_the_destroy_decision_is_the_pure_rule(self):
+        self.assertIn("gearup::DestroysReplacedPiece(", self.text)
+
+    def test_the_account_is_a_pool_or_test_account(self):
+        # `.tb login` takes a character from any account, so the destroy reads the account and applies the `.tb create` rule itself.
+        self.assertIn("AccountMgr::GetName(", self.text)
+        self.assertIn("TortoiseBots::world::CreateAccountAllowed(", self.text)
+        self.assertIn('"TortoiseBots.Create.TestAccounts"', self.text)
+        self.assertIn('"account-not-allowed"', self.text)
+
+    def test_real_players_bots_and_the_sender_keep_their_gear(self):
+        # An owner's alt, a hired companion and a claimed bot are a real player's bots; the sender's own character is a real player.
+        self.assertIn("BotMgr::Instance().IsOwnedBot(", self.text)
+        self.assertIn("HireLifecycle::Instance().IsHired(", self.text)
+        self.assertIn("ClaimLifecycle::Instance().IsClaimed(", self.text)
+        self.assertIn("sender == target", self.text)
+
+    def test_quest_items_and_pieces_in_a_trade_are_kept(self):
+        self.assertIn("replace::IsQuestItem(", self.text)
+        self.assertIn("piece->IsInTrade()", self.text)
+        self.assertIn("ITEM_FLAG_NO_USER_DESTROY", self.text)
+
+    def test_only_the_displaced_piece_is_destroyed_after_the_swap(self):
+        # The destroy re-resolves the displaced GUID after the swap (a merged stack is gone), checks it is a single bag item, and
+        # destroys that one instance; the off hand a two-hander moves is never passed in.
+        self.assertIn("answer.displaced", self.text)
+        self.assertIn("piece->GetCount() != 1", self.text)
+        self.assertIn("target->DestroyItem(piece->GetBagSlot(), piece->GetSlot(), true)", self.text)
+
+    def test_each_destroy_is_logged_and_reported(self):
+        self.assertIn('TC_LOG_INFO("tortoisebots", "TestKit: .tb gearup destroyed', self.text)
+        self.assertIn('.N("destroyed", total.destroyed)', self.text)
+
+    def test_the_plain_upgrade_keeps_its_piece(self):
+        # `replace` is the only switch: DestroyReplaced is called with the command's own flag.
+        self.assertIn("DestroyReplaced(target, answer.displaced, replace, sender, keptWhy)", self.text)
+
+
 class Docs(unittest.TestCase):
     def test_admin_commands_lists_the_command(self):
         self.assertIn(".tb gearup", read(DOC))
