@@ -2110,6 +2110,26 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     dmf.pointFloorZ = [](float, float, float z) { return z; };
     dragBack(dm, dmf);
     CHECK(!dm.strandDue && dm.state == State::Paused);
+    // A skip the cap does not take names the guard that refused it: the live runs paused with the bare hop text and no way
+    // to tell a walk back from combat or a wet point.
+    Run why = Start(&plan);
+    why.restDue = false;
+    Facts wf = Party(0);
+    wf.pointLiquid = [](float, float, float) { return false; };
+    wf.pointFloorZ = [](float, float, float z) { return z; };
+    PlanStep const& ps = plan.steps[0];
+    CHECK(MoveSkipRefusal(why, wf, ps) == nullptr);
+    wf.anyInCombat = true;
+    CHECK(std::string(MoveSkipRefusal(why, wf, ps)) == "the party is in combat");
+    wf.anyInCombat = false;
+    why.walkBack = true;
+    CHECK(std::string(MoveSkipRefusal(why, wf, ps)) == "a walk back is on");
+    why.walkBack = false;
+    why.strandStep = why.step;
+    CHECK(std::string(MoveSkipRefusal(why, wf, ps)) == "the step was already teleported to");
+    why.strandStep = static_cast<std::size_t>(-1);
+    wf.pointLiquid = [](float, float, float) { return true; };
+    CHECK(std::string(MoveSkipRefusal(why, wf, ps)) == "its point is wet or off its floor");
 }
 
 // The 12-03 live hop cap (Razorfen Kraul leg 4, step 152: a move point on the ledge chain, the party 134.8 yd out,
@@ -2198,6 +2218,47 @@ static void TestApproachHopCapSkipsNarrowLedgeWholeParty()
     CHECK(r.approachSkips == 1);
     CHECK(r.note.find("8 approach hops did not bring the party within 60.0 yd of the next point") == 0);
     CHECK(r.note.find("the step was already teleported to") != std::string::npos);
+}
+
+// The party a skip was approved with is checked before every teleport, and a party that shrinks to the number already
+// sent does not slip past it: the lead bot's order never goes out while a member it was approved with is missing.
+static void TestApproachSkipRosterShrinkPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.members = {Mem("Priest", 3), Mem("Mage", 4)};
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+    {
+        f.approachX = 40;
+        Tick(r, f);
+        f.leadX = 40;
+        Tick(r, f);
+        f.leadX = 0;
+    }
+    CHECK(r.strandDue && r.strandApproach);
+    f.rescueRead = true;
+    f.rescueReadX = 1000.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach.clear();
+    std::string first;
+    StrandedTeleportTick(r, f, kTickMs, first);
+    CHECK(first.find("rescue Priest from ") == 0); // the approval sends the first member
+    CHECK(r.skipMembersSent == 1 && r.state == State::Running);
+    // One member leaves: one send now equals the members left, and the lead bot's teleport must not go out without it.
+    f.members = {Mem("Priest", 3)};
+    std::string next;
+    StrandedTeleportTick(r, f, kTickMs, next);
+    CHECK(next.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the party changed before every teleport was sent (1 member(s) moved)") != std::string::npos);
 }
 
 // The approach cap's teleport skips are counted per run (Run::approachSkips, kMaxApproachSkips): a skip counts when its
@@ -41130,6 +41191,7 @@ int main()
     TestApproachHopCapCountsHopsWithoutProgress();
     TestApproachHopCapSkipsMoveStepByTeleport();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
+    TestApproachSkipRosterShrinkPauses();
     TestApproachSkipsStopAtThreePerRun();
     TestApproachSkipCountIsSentNotLanded();
     TestApproachSkipRetryKeepsTheCap();
