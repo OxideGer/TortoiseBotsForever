@@ -3079,6 +3079,9 @@ struct Run
     bool deathRoundWipeSeen = false;   // partyWipe was already active on the previous tick
     bool deathRoundCleanFight = false; // a fight ended cleanly since the last death/wipe round in this area
     bool wipeFullRestDue = false;      // a wipe happened in this area: rest to full before the re-pull
+    // The full wipe's return put the run on an earlier point (WipeReturnLanded): the area's death and wipe rounds, the
+    // owed full rest and the wipe loop stay while the run walks forward to the area again (SyncDeathRoundArea).
+    bool deathRoundHold = false;
 
     // A member revived away from the party walks to the lead bot (AiPlayerbot.DungeonRunReviveRouteReturn):
     // name -> how far it got. Started from Run::waitFor (the member was seen dead and is alive again, farther than
@@ -4909,6 +4912,7 @@ inline void ClearDeathRoundArea(Run& r)
     r.deathRoundWipeSeen = false;
     r.deathRoundCleanFight = false;
     r.wipeFullRestDue = false;
+    r.deathRoundHold = false;
 }
 
 inline void SyncDeathRoundArea(Run& r)
@@ -4920,7 +4924,18 @@ inline void SyncDeathRoundArea(Run& r)
         return;
     }
     if (!r.deathRoundAreaOn)
+    {
+        r.deathRoundHold = false;
         return;
+    }
+    // The wipe's return landed the run before the area (#812 + #828): the area's counts and the full rest it owes
+    // survive the jump back; the hold ends once the run is at the area's first step again, then the usual rules apply.
+    if (r.deathRoundHold)
+    {
+        if (r.step < r.deathRoundMinStep)
+            return;
+        r.deathRoundHold = false;
+    }
     if (s->leg != r.deathRoundLeg ||
         ai::PlanDistance(s->x, s->y, s->z, r.deathRoundX, r.deathRoundY, r.deathRoundZ) > kDeathRoundAreaYd)
     {
@@ -16548,6 +16563,9 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
 {
     r.step = target;
     NoteCheckpoint(r, target);
+    // #812's wipe state stays: the run walks forward to the wipe's area again, rests to full on the way and counts
+    // the next wipe there towards the wipe loop (SyncDeathRoundArea).
+    r.deathRoundHold = r.deathRoundAreaOn && target < r.deathRoundMinStep;
     r.wipeReturnDue = false;
     r.wipeReturnOwed = false;
     r.wipeReturnRefused.clear();

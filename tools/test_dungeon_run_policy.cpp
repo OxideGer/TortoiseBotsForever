@@ -6659,12 +6659,13 @@ static void TestCathedralWipeLoop()
     CHECK(r.stepWipeRounds == 2 && r.stepDeathRounds == 2 && r.wipes == 2);
     reviveAndRest(r, f);
 
-    // Finish WalkBack through index 1 and arrive at index 2 -> advances to pull step (index 3, same area).
+    // The wipe's return landed the party at the entrance point (#828) with the area's counts and the full rest kept;
+    // it walks forward through index 1 and arrives at index 2 -> advances to the pull step (index 3, same area). The
+    // landing needs no walk-back's closing tick.
     setPos(f, 1067.1f, 1394.4f, 30.8f);
     Tick(r, f);
     setPos(f, 1074.5f, 1395.8f, 30.3f);
     Tick(r, f);
-    Tick(r, f); // the walk-back ends here; the next tick advances to the pull step
     CHECK(r.step == 3 && r.stepWipeRounds == 2);
 
     // Wipe 3 in the same area: pauses with 'wipe loop at <area>'.
@@ -6681,6 +6682,7 @@ static void TestCathedralWipeLoop()
     // Killing the pack after 2 wipes resets the area count.
     Run kill = Start(&plan, 3);
     kill.startStep = 3;
+    kill.routeKnown = true; // the plan's route is known, as in the run above: the landing walks forward
     Facts kf = Party(1087.1f);
     setPos(kf, 1087.1f, 1382.6f, 30.5f);
     kf.units = {Unit(9, 4295, 20)};
@@ -6691,8 +6693,17 @@ static void TestCathedralWipeLoop()
     fullWipe(kill, kf);
     CHECK(kill.stepWipeRounds == 2);
     reviveAndRest(kill, kf);
+    // The wipe's return landed the run before the area (#828): it walks forward through the plan's points to the pull.
+    setPos(kf, 1067.1f, 1394.4f, 30.8f);
+    Tick(kill, kf);
+    setPos(kf, 1074.5f, 1395.8f, 30.3f);
+    Tick(kill, kf);
     setPos(kf, 1087.1f, 1382.6f, 30.5f);
-    CHECK(kill.phase == Phase::AwaitPull); // the rest tick already sent the pull order; the pack is being pulled
+    kf.anchorPathRead = true; // the way back to the last point (1074.5, 1395.8) is read: 13 yd, reachable
+    kf.anchorReachable = true;
+    kf.anchorPathYd = 13.0f;
+    Tick(kill, kf); // the run is at the pull step: the pull order goes out
+    CHECK(kill.phase == Phase::AwaitPull); // the pack is being pulled
     kf.anyInCombat = true;
     Tick(kill, kf);
     kf.anyInCombat = false;
