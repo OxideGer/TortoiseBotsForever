@@ -24838,7 +24838,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             fleeLive = fleeUp;
             if (fleeUp)
             {
-                if (!r.fleeRoundPending || r.fleeRoundStep != r.step)
+                // A fight that hit nothing is no round of its own (a phantom): it keeps no pending one either.
+                if (r.fightFought && (!r.fleeRoundPending || r.fleeRoundStep != r.step))
                 {
                     r.fleeRoundPending = true;
                     r.fleeRoundStep = r.step;
