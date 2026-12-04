@@ -9,6 +9,7 @@
 //
 // Header-only and free of core types on purpose: forever/tools/test_guild_order_access_policy.cpp
 // exercises the matrix standalone, the host code feeds plain values it already read.
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -86,6 +87,44 @@ inline BotGuildBankSetup PlanBotGuildBankSetup(bool botLedGuild, bool hasTab,
     plan.buyFirstTab = true;
     plan.depositCopper = bankCopper < tabCopper ? uint32_t(tabCopper - bankCopper) : 0;
     return plan;
+}
+
+// Whether the guild already has its bank tab as far as the module can tell.
+// The core adds a bought tab to the guild's in-memory list at once and writes
+// the characters row on an async commit, so a read taken right after the
+// purchase can miss the tab. Trusting only the read would mint and deposit the
+// price a second time and ask for a tab the core no longer has free.
+inline bool GuildBankTabExists(std::size_t storedTabs, bool boughtInCore)
+{
+    return storedTabs != 0 || boughtInCore;
+}
+
+// The tabs to plan the bot rank's grant from: the rows the read returned, or
+// tab 0 with no rights yet when the core bought it and its row has not landed.
+// The caller fills in the planned grant before handing the list to the core.
+inline std::vector<BankTabState> BankTabsToGrant(std::vector<BankTabState> const& stored, bool purchasedRowPending)
+{
+    if (!stored.empty() || !purchasedRowPending)
+        return stored;
+    return { BankTabState{ 0, 0, 0 } };
+}
+
+// What the tab-list read answered. Only the column guard refusing the query
+// (the table or its columns are missing) leaves the guild's state unknown; the
+// characters pool answers a query with no rows with a null result, which is the
+// normal "no tab yet" case a bot-led guild buys for.
+enum class BankTabRead : uint8_t
+{
+    Unreadable = 0,
+    NoTab,
+    Tabs,
+};
+
+inline BankTabRead ClassifyBankTabRead(bool answered, std::size_t rows)
+{
+    if (!answered)
+        return BankTabRead::Unreadable;
+    return rows == 0 ? BankTabRead::NoTab : BankTabRead::Tabs;
 }
 
 // A member counts as an order bot for the rank rule when the module owns it: a

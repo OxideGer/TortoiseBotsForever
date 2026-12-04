@@ -121,6 +121,38 @@ int main()
     assert(!PlanBotGuildBankSetup(false, false, 0).buyFirstTab);
     assert(!PlanBotGuildBankSetup(true, true, 0).buyFirstTab);
 
+    // A tab the core bought is authoritative before its characters row lands:
+    // the next pass must not deposit the price again, and the grant is planned
+    // from the in-memory tab.
+    assert(GuildBankTabExists(0, true));
+    assert(GuildBankTabExists(1, false));
+    assert(!GuildBankTabExists(0, false));
+    // A readable read with no rows is the normal no-tab case and still buys;
+    // only the column guard refusing the query is unreadable (the pool's null
+    // QueryResult means zero rows, not a failure).
+    assert(ClassifyBankTabRead(true, 0) == BankTabRead::NoTab);
+    assert(ClassifyBankTabRead(true, 1) == BankTabRead::Tabs);
+    assert(ClassifyBankTabRead(false, 0) == BankTabRead::Unreadable);
+    {
+        BankTabRead const read = ClassifyBankTabRead(true, 0);
+        assert(read == BankTabRead::NoTab);
+        BotGuildBankSetup const plan = PlanBotGuildBankSetup(true, GuildBankTabExists(0, false), 0);
+        assert(plan.buyFirstTab);
+        assert(plan.depositCopper == kFirstGuildBankTabCopper);
+    }
+    assert(!PlanBotGuildBankSetup(true, GuildBankTabExists(0, true), 0).buyFirstTab);
+    assert(PlanBotGuildBankSetup(true, GuildBankTabExists(0, true), 0).depositCopper == 0);
+    {
+        std::vector<BankTabState> const tabs = BankTabsToGrant({}, true);
+        assert(tabs.size() == 1);
+        assert(tabs[0].tabId == 0 && tabs[0].rights == 0 && tabs[0].slots == 0);
+    }
+    assert(BankTabsToGrant({}, false).empty());
+    {
+        std::vector<BankTabState> const tabs = BankTabsToGrant({ { 0, kBankRightDepositItem, 5 } }, true);
+        assert(tabs.size() == 1 && tabs[0].rights == kBankRightDepositItem && tabs[0].slots == 5);
+    }
+
     // Every bought tab is granted the same raise-only deposit/withdraw rows.
     {
         std::vector<BankTabGrantWrite> const writes = PlanBotRankTabGrants(

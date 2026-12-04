@@ -136,8 +136,8 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
         self.assertIn("EnsureGuildBankAccessOnLogin(player)", scripts)
         self.assertIn("EnsureGuildBankAccess(static_cast<uint32_t>(bot->GetGuildId()))", join)
         self.assertIn("EnsureGuildBankAccess(guildId)", access)   # rank change / bot join
-        # A tab bought during the run is granted on the next world tick: the
-        # core's bank event fires before the tab row commits.
+        # A tab bought during the run is verified from the core's bank event,
+        # which fires before the tab row commits; the tick re-runs the grant.
         queues = read("forever/src/host/TbHostGuildOrderQueues.cpp")
         self.assertIn("void OnBankEvent(Guild* guild", access)
         self.assertIn("GUILD_BANK_LOG_BUY_TAB", access)
@@ -152,6 +152,20 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
         self.assertIn("GuildBankOp::Deposit", deliver)
         self.assertIn("HasUsableGuildBank(", orders)
         self.assertIn("GuildBankOp::Withdraw", orders)
+
+    def test_a_read_with_no_rows_still_buys_the_first_tab(self):
+        access = read("forever/src/host/TbHostGuildOrderAccess.cpp")
+        # QueryGuarded's nullopt is the column guard's refusal. The characters
+        # pool answers a zero-row query with a null QueryResult
+        # (AdhocStatement.cpp), so the tab read must keep that as "no rows" —
+        # otherwise a fresh guild reads as unreadable and never buys its tab.
+        self.assertIn("std::optional<QueryResult> QueryGuarded(", access)
+        body = access[access.index("std::optional<std::vector<BankTabState>> ReadBankTabs"):]
+        body = body[:body.index("\n}\n")]
+        self.assertRegex(body, r"if \(!result\)\s+return std::nullopt;")
+        self.assertRegex(body, r"if \(\*result\)")
+        self.assertNotRegex(body, r"!\*result\)\s+return std::nullopt")
+        self.assertIn("ClassifyBankTabRead(", access)
 
     def test_commands_are_dispatched(self):
         orders = read("forever/src/host/TbHostGuildOrders.cpp")
