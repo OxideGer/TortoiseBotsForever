@@ -342,6 +342,63 @@ def test_from_steps_reproduces(shipped_files, work):
     return problems
 
 
+def test_unfightable_boss(shipped_files, work):
+    """A boss this world spawns unattackable (4542, the Cathedral's Fairbanks) leaves no boss step and no unit row:
+    a synthetic plan on map 189 drops its 4542 step (with the step's `first` unit 4540) and renumbers the step after
+    it, and the shipped Cathedral plan has no such step while its leg-1 event hold stays."""
+    problems = []
+    source = os.path.join(work, 'unfightable.sql')
+    with open(source, 'w') as out:
+        out.write("""INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`) VALUES
+('unfightable_test', 189, '', '', '', 'test', '');
+INSERT INTO `ai_dungeon_leg` (`plan`, `leg`, `name`, `comment`) VALUES
+('unfightable_test', 0, 'boss_leg', ''),
+('unfightable_test', 1, 'next_leg', '');
+INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
+('unfightable_test', 0, 0, 'pull', 0, 876.701, 1322.550, 18.089, 10.000, 0, 0, 0, 0, '4295', 'pull group 0'),
+('unfightable_test', 0, 1, 'boss', 4542, 1158.860, 1354.270, 30.389, 0, 0, 0, 0, 0, '4540', 'boss'),
+('unfightable_test', 0, 2, 'move', 0, 900.000, 1300.000, 18.000, 0, 0, 0, 0, 0, '', 'out'),
+('unfightable_test', 1, 0, 'pull', 0, 889.970, 1376.130, 18.760, 11.900, 0, 0, 0, 0, '4295', 'pull group 0'),
+('unfightable_test', 1, 1, 'boss', 3975, 1965.090, -431.607, 6.261, 0, 0, 0, 0, 0, '', 'boss');
+""")
+    out = os.path.join(work, 'unfightable_out.sql')
+    run = subprocess.run([sys.executable, os.path.join(HERE, 'plan_rows_forever.py'), '--from-steps',
+                          '--plan', 'unfightable_test', '--sql', source, '--source', 'test', '--out', out],
+                         capture_output=True, text=True)
+    if run.returncode:
+        return [f'synthetic: the exporter failed: {run.stderr.strip()[:300]}']
+    if 'dropped boss step leg 0 seq 1: boss 4542 cannot be fought' not in run.stderr:
+        problems.append(f'synthetic: the drop is not logged: {run.stderr.strip()[:300]}')
+    T = read_plan(out)
+    steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
+    units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    if any(s['kind'] == 'boss' and int(s['entry']) == 4542 for s in steps.values()):
+        problems.append('synthetic: the 4542 boss step is still there')
+    if any(int(u['entry']) in (4542, 4540) for u in units):
+        problems.append('synthetic: a unit row of the dropped boss or its first unit stays')
+    if (0, 1) not in steps or steps[(0, 1)]['kind'] != 'move' or (1, 0) not in steps:
+        problems.append(f'synthetic: the steps after the drop are not renumbered: {sorted(steps)}')
+    # A fightable boss keeps its step and its unit row: the rule is the entry, not the step kind.
+    if (1, 1) not in steps or steps[(1, 1)]['kind'] != 'boss' or int(steps[(1, 1)]['entry']) != 3975:
+        problems.append('synthetic: the fightable boss step went too')
+    if not any(int(u['entry']) == 3975 and u['role'] == 'boss' for u in units):
+        problems.append('synthetic: the fightable boss kept no unit row')
+
+    path = shipped_files.get('scarlet_cathedral')
+    if not path:
+        return problems + ['scarlet_cathedral: no shipped file']
+    S = read_plan(path[0])
+    steps = {(int(s['leg']), int(s['seq'])): s for s in S['ai_dungeon_step'][1]}
+    if any(s['kind'] == 'boss' and int(s['entry']) == 4542 for s in steps.values()):
+        problems.append('scarlet_cathedral: the shipped plan still has the 4542 boss step')
+    if any(int(u['entry']) == 4542 for u in S.get('ai_dungeon_step_unit', (None, []))[1]):
+        problems.append('scarlet_cathedral: the shipped plan still has a 4542 unit row')
+    hold = [s for s in steps.values() if int(s['leg']) == 1 and s['kind'] == 'hold']
+    if not hold or hold[0]['entries'] != '3976,3977':
+        problems.append('scarlet_cathedral: the leg-1 event hold changed')
+    return problems
+
+
 def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     """The shipped Zul'Farrak plan's walk-in move names trigger 962 after every migration.
 
@@ -428,6 +485,11 @@ def main():
         if problem:
             print('   ', problem)
             bad += 1
+        problems = test_unfightable_boss(files, work)
+        print('unfightable boss:', 'PASS' if not problems else 'FAIL')
+        for problem in problems:
+            print('   ', problem)
+        bad += bool(problems)
         for problem in test_from_steps_reproduces(files, work):
             print('reproduce:', problem)
             bad += 1

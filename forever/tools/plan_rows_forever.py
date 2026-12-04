@@ -340,6 +340,14 @@ NEVER_KILLABLE = {
            "twice, 'a fight lasted more than 180 s (kept on by nothing hostile engaged)')",
 }
 
+# Bosses this world spawns but cannot be fought: the spawn's unit flags hold them (Fairbanks lies on his altar with
+# UNINTERACTIBLE + STUNNED) and no core script clears them, so a boss step would wait on an attack that never comes.
+# The step and its unit rows go; a spawn this world makes fightable again needs its step back.
+UNFIGHTABLE_BOSSES = {
+    4542: "flags 0x22040000 (uninteractible, stunned); the core never clears them; put the step back if ForeverCore "
+          "spawns him fightable",
+}
+
 # Bosses with no creature row that this world's scripts bring in: their boss steps stay.
 EVENT_BOSSES = {
     10813: "Balnazzar: Grand Crusader Dathrohan (10812) turns into him in the fight (Stratholme)",
@@ -760,14 +768,16 @@ def write(path, header, plan, P, steps, units):
         L.append(',\n'.join('(' + ', '.join(sql_val(r[c]) if c in r else '0' for c in cols) + ')' for r in rows) + ';')
     if 'ai_dungeon_boss' in P:
         cols, rows = P['ai_dungeon_boss']
-        for r in rows:
-            for c in cols:
-                w = WIDTHS.get(('ai_dungeon_boss', c))
-                if w is not None and isinstance(r[c], str) and len(r[c]) > w:
-                    r[c] = r[c][:w]
-        L.append(f"INSERT INTO `ai_dungeon_boss` (" + ', '.join(f'`{c}`' for c in cols) + ') VALUES')
-        L.append(',\n'.join('(' + ', '.join(sql_val(r[c]) for c in cols) + ')' for r in rows))
-        L.append("ON DUPLICATE KEY UPDATE `name` = IF(VALUES(`name`) <> '', VALUES(`name`), `name`);")
+        # A plan whose every boss step went (a boss this world cannot fight) has no row of its own to write.
+        if rows:
+            for r in rows:
+                for c in cols:
+                    w = WIDTHS.get(('ai_dungeon_boss', c))
+                    if w is not None and isinstance(r[c], str) and len(r[c]) > w:
+                        r[c] = r[c][:w]
+            L.append(f"INSERT INTO `ai_dungeon_boss` (" + ', '.join(f'`{c}`' for c in cols) + ') VALUES')
+            L.append(',\n'.join('(' + ', '.join(sql_val(r[c]) for c in cols) + ')' for r in rows))
+            L.append("ON DUPLICATE KEY UPDATE `name` = IF(VALUES(`name`) <> '', VALUES(`name`), `name`);")
     L.append('COMMIT;')
     with open(path, 'w') as f:
         f.write('\n'.join(L) + '\n')
@@ -814,7 +824,11 @@ def main():
         original_nonmove = {leg for leg in original_nonmove if leg not in {l['leg'] for l in legs if l['name'] in drop}}
         spawned = {s['entry'] for s in spawns}
         for s in list(steps):
-            if s['kind'] == 'boss' and s['entry'] not in spawned:
+            if s['kind'] == 'boss' and s['entry'] in UNFIGHTABLE_BOSSES:
+                log.append(f"  dropped boss step leg {s['leg']} seq {s['seq']}: boss {s['entry']} cannot be fought in "
+                           f"this world: {UNFIGHTABLE_BOSSES[s['entry']]}")
+                steps.remove(s)
+            elif s['kind'] == 'boss' and s['entry'] not in spawned:
                 if s['entry'] in EVENT_BOSSES:
                     log.append(f"  kept boss step leg {s['leg']} seq {s['seq']}: {s['entry']} has no spawn row: {EVENT_BOSSES[s['entry']]}")
                 else:
@@ -879,7 +893,12 @@ def main():
     # Turtle-only boss and its step goes (the leg's packs stay: they are this world's)
     spawned = {s['entry'] for s in spawns}
     for s in list(steps):
-        if s['kind'] == 'boss' and s['entry'] not in spawned:
+        if s['kind'] == 'boss' and s['entry'] in UNFIGHTABLE_BOSSES:
+            log.append(f"  dropped boss step leg {s['leg']} seq {s['seq']}: boss {s['entry']} cannot be fought in this "
+                       f"world: {UNFIGHTABLE_BOSSES[s['entry']]}")
+            units = [u for u in units if (u['leg'], u['seq']) != (s['leg'], s['seq'])]
+            steps.remove(s)
+        elif s['kind'] == 'boss' and s['entry'] not in spawned:
             if s['entry'] in EVENT_BOSSES:
                 log.append(f"  kept boss step leg {s['leg']} seq {s['seq']}: {s['entry']} has no spawn row: {EVENT_BOSSES[s['entry']]}")
             else:
