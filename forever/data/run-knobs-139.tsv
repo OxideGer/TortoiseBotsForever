@@ -7,7 +7,7 @@
 #   not-read      no TBF source reads it, the config line has no effect (where = the TB reader, note = why)
 # Kept in step with the source by forever/tools/test_run_knobs.py; forever/tools/gen_aiplayerbot_conf.py writes the status into aiplayerbot.conf.dist.
 # Notes: forever/docs/RUN-KNOBS-139-NOTES.md.
-DungeonRunRaid	0	read	forever/src/host/run/TbRun.cpp:2260	a raid run needs it on (#351): a raid group on a raid map starts, raid.on set; off = group-raid refusal
+DungeonRunRaid	0	read	forever/src/host/run/TbRun.cpp:2271	a raid run needs it on (#351): a raid group on a raid map starts, raid.on set; off = group-raid refusal
 DungeonRunRaidBossRules	0	hard-coded	0	forced off for a raid run (RollUpRaid)
 DungeonRunRaidHealerGuard	0	hard-coded	0	forced off for a raid run (RollUpRaid)
 DungeonRunLinkedDeath	0	read	forever/src/host/run/TbRunFacts.cpp:257; ai/playerbot/strategy/values/DpsTargetValue.cpp:555	run glue and bot side
@@ -81,10 +81,10 @@ DungeonRunThreatSuccessorKeepsAway	0	read	ai/playerbot/strategy/values/ThreatVal
 DungeonRunFactJudgeCharmedLead	0	hard-coded	1	always on: a charmed or dead lead is replaced by a living, uncharmed member as the attack-rules judge (ReadParty, forever/src/host/run/TbRunFacts.cpp)
 DungeonRunTauntGate	0	read	ai/playerbot/strategy/values/AttackerOfNonTankTargetValue.cpp:37	bot side only: the run-glue half of this key (TB reader ai/playerbot/strategy/actions/BossTacticsActions.cpp:6853) is not ported
 DungeonRunTauntAfterSkipsMain	0	not-read	TB reader: ai/playerbot/strategy/actions/BossTacticsActions.cpp:11874	boss-tactic action of the bot side (BossTacticsActions.cpp), not in the TBF build (forever/SLICE-W4.txt); it acts on ai_boss_tactic rows of kind tank_post / swap_on_aura / add_crew / taunt_after_cast (TB has them on Onyxia 249, Zul'Gurub 309 and AQ20 509 only: raids); no row ships for a TBF plan (forever/sql/README.md: tables only)
-DungeonRunMaxMinutes	180	read	forever/src/host/run/TbRun.cpp:1333	run glue
-DungeonRunAggroEstimate	0	read	forever/src/host/run/TbRunFacts.cpp:279	ApplyConfig sets Facts.joinerCeiling from it (0 when off); the pull estimate reads the ceiling. The joiner count itself is not read on ForeverCore yet
-DungeonRunAggroCeiling	6	read	forever/src/host/run/TbRunFacts.cpp:280	the ceiling ApplyConfig puts in Facts.joinerCeiling when DungeonRunAggroEstimate is on
-DungeonRunAggroWalkRing	0	read	forever/src/host/run/TbRunFacts.cpp:281	ApplyConfig sets Facts.aggroWalkRing only with DungeonRunAggroEstimate on
+DungeonRunMaxMinutes	180	read	forever/src/host/run/TbRun.cpp:1316	run glue
+DungeonRunAggroEstimate	0	read	forever/src/host/run/TbRunFacts.cpp:278	ApplyConfig sets Facts.joinerCeiling from it (0 when off); the pull estimate reads the ceiling. The joiner count itself is not read on ForeverCore yet
+DungeonRunAggroCeiling	6	read	forever/src/host/run/TbRunFacts.cpp:279	the ceiling ApplyConfig puts in Facts.joinerCeiling when DungeonRunAggroEstimate is on
+DungeonRunAggroWalkRing	0	read	forever/src/host/run/TbRunFacts.cpp:280	ApplyConfig sets Facts.aggroWalkRing only with DungeonRunAggroEstimate on
 DungeonRunAggroRingYd	20.0f	not-read	TB reader: commands/Commander.cpp:10254	a value of a feature that ApplyConfig (forever/src/host/run/TbRunFactsPure.h) forces off, so it is never read; the TB reader is the geometry/aggro search of Commander.cpp that is not ported (not ported blind: it needs a live tune)
 DungeonRunPackClearMarginYd	10.0f	read	forever/src/host/run/TbRunFacts.cpp:267	run glue
 DungeonRunPackClearRepulls	3	read	forever/src/host/run/TbRunFacts.cpp:268	run glue
@@ -96,14 +96,14 @@ DungeonRunRezHold	0	hard-coded	1	forced ON: the regroup waits for a living resur
 DungeonRunPullStand	0	read	forever/src/host/run/TbRunFacts.cpp:275	ApplyConfig copies it to Facts.pullStand every tick; the stand and patrol reads are not ported yet, so HoldForShot keeps its plain pull (fact-level test: forever/tools/test_run_leader_controls.cpp)
 DungeonRunStandClearance	0	read	forever/src/host/run/TbRunFacts.cpp:276	ApplyConfig copies it to Facts.standClearance every tick (needs DungeonRunPullStand for a stand to exist)
 DungeonRunStandPullPreCc	0	not-read	TB reader: commands/Commander.cpp:11091	forced off by ApplyConfig (ApplyConfig, forever/src/host/run/TbRunFactsPure.h) because its reader is not ported; the reader is a geometry search of Commander.cpp (hostile scan, navmesh and line-of-sight queries) that needs a live tune, so it is not ported blind in this PR
-DungeonRunStandDiscipline	0	read	forever/src/host/run/TbRunFacts.cpp:277	ApplyConfig copies it to Facts.standDiscipline every tick (needs DungeonRunPullStand for a stand to exist)
-DungeonRunAutoCc	0	read	forever/src/host/run/TbRunFacts.cpp:283; ai/playerbot/strategy/values/AttackerWithoutAuraTargetValue.cpp:23; ai/playerbot/strategy/values/CcTargetValue.cpp:105	the run glue reads it every tick (ReadConfig -> Facts.autoCc) and the run marks the pack's families above DungeonRunAutoCcAbove; the bot side keeps its dotted-unit rule (AttackerWithoutAuraTargetValue.cpp:23)
-DungeonRunAutoCcAbove	6	read	forever/src/host/run/TbRunFacts.cpp:284	ReadConfig copies it to Facts.autoCcAbove every tick; the run's crowd control starts above it (TBF default 2: a pack of 3 or more; TB shipped 6, from 7 bodies)
-DungeonRunAutoCcRisky	0	read	forever/src/host/run/TbRunFacts.cpp:285	ReadConfig copies it every tick; ApplyConfig sets Facts.autoCcRisky only while DungeonRunAutoCc is on, and the fear families are then picked only with room to run
-DungeonRunWalkBackAfterWonFight	0	read	forever/src/host/run/TbRunFacts.cpp:265	run glue
-DungeonRunRetreatAt2Dead	0	read	forever/src/host/run/TbRunFacts.cpp:266	run glue
-DungeonRunWalkBackRescue	1	read	forever/src/host/run/TbRunFacts.cpp:278	ApplyConfig copies it to Facts.walkBackRescue every tick; the rescue scan (ReadRescueFacts) and the run's own `rescue from ... to ...` order (TbRunOrders.cpp DoRescue) make the teleport work
-DungeonRunStallGuards	0	read	forever/src/host/run/TbRunFacts.cpp:282; forever/src/host/run/TbRun.cpp:1971	run glue: ApplyConfig copies it to Facts.stallGuards, and WalkTo abandons a goal re-sent without motion (DungeonRunPolicy.h StallNoMotionAllowsRun) or a partial route re-driven without closing in (StallPartialRouteAllowsRun); with the key on the run's tank also writes the [tank_still] line, with it off only at debug level
+DungeonRunStandDiscipline	0	read	forever/src/host/run/TbRunFacts.cpp:276	ApplyConfig copies it to Facts.standDiscipline every tick (needs DungeonRunPullStand for a stand to exist)
+DungeonRunAutoCc	0	read	forever/src/host/run/TbRunFacts.cpp:282; ai/playerbot/strategy/values/AttackerWithoutAuraTargetValue.cpp:23; ai/playerbot/strategy/values/CcTargetValue.cpp:105	the run glue reads it every tick (ReadConfig -> Facts.autoCc) and the run marks the pack's families above DungeonRunAutoCcAbove; the bot side keeps its dotted-unit rule (AttackerWithoutAuraTargetValue.cpp:23)
+DungeonRunAutoCcAbove	6	read	forever/src/host/run/TbRunFacts.cpp:283	ReadConfig copies it to Facts.autoCcAbove every tick; the run's crowd control starts above it (TBF default 2: a pack of 3 or more; TB shipped 6, from 7 bodies)
+DungeonRunAutoCcRisky	0	read	forever/src/host/run/TbRunFacts.cpp:284	ReadConfig copies it every tick; ApplyConfig sets Facts.autoCcRisky only while DungeonRunAutoCc is on, and the fear families are then picked only with room to run
+DungeonRunWalkBackAfterWonFight	0	read	forever/src/host/run/TbRunFacts.cpp:264	run glue
+DungeonRunRetreatAt2Dead	0	read	forever/src/host/run/TbRunFacts.cpp:265	run glue
+DungeonRunWalkBackRescue	1	read	forever/src/host/run/TbRunFacts.cpp:277	ApplyConfig copies it to Facts.walkBackRescue every tick; the rescue scan (ReadRescueFacts) and the run's own `rescue from ... to ...` order (TbRunOrders.cpp DoRescue) make the teleport work
+DungeonRunStallGuards	0	read	forever/src/host/run/TbRunFacts.cpp:281; forever/src/host/run/TbRun.cpp:1982	run glue: ApplyConfig copies it to Facts.stallGuards, and WalkTo abandons a goal re-sent without motion (DungeonRunPolicy.h StallNoMotionAllowsRun) or a partial route re-driven without closing in (StallPartialRouteAllowsRun); with the key on the run's tank also writes the [tank_still] line, with it off only at debug level
 DungeonRunDryWalk	0	hard-coded	0	forced off: no reader for the dry walk (ApplyConfig, forever/src/host/run/TbRunFactsPure.h)
 DungeonRunSwim	0	read	ai/playerbot/PlayerbotAIConfig.cpp:260; ai/playerbot/WorldPosition.cpp:226; ai/playerbot/strategy/actions/MovementActions.cpp:1420; forever/src/host/run/TbRunOrders.cpp:240	run glue: a run-issued move, pull or boss point over deep water swims at the surface (DungeonRunPolicy.h MoveMaySwim, BotSwimPolicy.h SwimGoalZ) and the route is judged by the swim rule (TbRunLiquid.h SwimPointOf: water and ocean pass, lava, slime and dark water refuse, a wet stretch over 80 yd refuses); the walk to it is judged at the swim z (Facts::walkSwim)
 DungeonRunFightForward	1	read	forever/src/host/run/TbRunFacts.cpp:258	run glue
