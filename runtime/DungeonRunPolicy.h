@@ -118,6 +118,7 @@ constexpr float kArriveYd = 3.0f;                 // a walk is done this close t
 constexpr float kSkipFloorBelowYd = 2.0f;        // the approach skip's landing: a floor this far below the point's z (PointOnFloor) ...
 constexpr float kSkipFloorAboveYd = 0.5f;        // ... and at most this far above it (an overhead floor is no landing)
 constexpr std::uint32_t kMaxApproachSkips = 3;   // the approach cap's teleport skips per run (Run::approachSkips)
+constexpr float kPullSkipOwnYd = 15.0f;          // a pull skip's own pack: its units this close to the step's point (the stand is 25 yd out)
 constexpr float kSkipSpreadYd = 2.0f;            // an approach skip moves each other member to its own landing this far around the lead bot's
 constexpr float kStalledArriveYd = 6.0f;          // ... or this close once it stopped gaining ground (a point
                                                   // just off the mesh or on a ledge the bot cannot reach)
@@ -14231,31 +14232,32 @@ inline bool LiveHostileNearPoint(const std::vector<StandPackReach>& reach, float
     return false;
 }
 
-// Whether the read's unit is one the pull step already resolves as its own pack: a guid in Facts::units (the step's
-// living units within its radius) or Facts::patrollers (its patrollers). Entry alone is not enough: another pack of
-// the same entry stands in most dungeons and is no target of this step. A read unit with no guid, or no own unit
-// read, is no exemption (fail closed).
-inline bool OwnPullUnit(const Facts& f, const StandPackReach& u)
+// Whether a stand-scan unit is one of the pull step's own pack. The scan runs round the stand while the step's unit
+// read (Facts::units) runs round the lead within 120 yd, so a lead bot stranded farther away has no own units read at
+// all (the landings this skip exists for): the own pack is told from the scan itself. The entry alone is not enough,
+// since a second pack of the same entry stands in most dungeons, so the unit must also stand within kPullSkipOwnYd of
+// the step's point (the stand is 25 yd out, the other pack was 40 yd out). A guid the step read did resolve still
+// counts wherever it stands.
+inline bool OwnPullUnit(const Facts& f, const PlanStep& s, const StandPackReach& u)
 {
-    if (!u.guid)
-        return false;
-    for (std::vector<UnitFact> const* const list : {&f.units, &f.patrollers})
-        for (const UnitFact& own : *list)
-            if (own.guid == u.guid)
-                return true;
-    return false;
+    if (u.guid)
+        for (std::vector<UnitFact> const* const list : {&f.units, &f.patrollers})
+            for (const UnitFact& own : *list)
+                if (own.guid == u.guid)
+                    return true;
+    return IsStepTarget(s, u.entry) && ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= kPullSkipOwnYd;
 }
 
 // A skip's landing read (Facts::rescueReach): LiveHostileNearPoint's rule, except that a pull skip lands beside
-// the pack it is about to pull, so the units the pull already resolves (OwnPullUnit) are no refusal. Units of any
-// other live pack, the same entry included, still hold the landing.
-inline bool SkipReadHostilesHold(const Run& r, const Facts& f, const std::vector<StandPackReach>& reach, float x,
-    float y, float z)
+// the pack it is about to pull, so its own units (OwnPullUnit, from the scan round the stand) are no refusal. Units
+// of any other live pack, the same entry included, still hold the landing.
+inline bool SkipReadHostilesHold(const Run& r, const Facts& f, const PlanStep& s,
+    const std::vector<StandPackReach>& reach, float x, float y, float z)
 {
     if (!r.strandStand)
         return LiveHostileNearPoint(reach, x, y, z);
     for (const StandPackReach& u : reach)
-        if (!OwnPullUnit(f, u) && ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= u.reachYd + kLiveHostileMarginYd)
+        if (!OwnPullUnit(f, s, u) && ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= u.reachYd + kLiveHostileMarginYd)
             return true;
     return false;
 }
@@ -15098,7 +15100,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, destX, destY, destZ))
             {
                 if (!f.pointFloorZ ||
-                    SkipReadHostilesHold(r, f, *live, ox, oy, f.pointFloorZ(ox, oy, oz) + kSkipFloorAboveYd))
+                    SkipReadHostilesHold(r, f, p, *live, ox, oy, f.pointFloorZ(ox, oy, oz) + kSkipFloorAboveYd))
                 {
                     r.strandDue = false;
                     r.strandApproach = false;
@@ -15303,11 +15305,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point.
             if (r.strandApproach && f.pointFloorZ)
             {
-                held = SkipReadHostilesHold(r, f, *liveRead, ordX, ordY,
+                held = SkipReadHostilesHold(r, f, p, *liveRead, ordX, ordY,
                     f.pointFloorZ(ordX, ordY, ordZ) + kSkipFloorAboveYd);
             }
             else
-                held = SkipReadHostilesHold(r, f, *liveRead, p.x, p.y, p.z);
+                held = SkipReadHostilesHold(r, f, p, *liveRead, p.x, p.y, p.z);
         }
         else if (r.rescueBackFrom == static_cast<std::size_t>(-1) && r.rescueScanMs < kRescueScanWaitMs &&
             RequestRescueScan(r, r.strandIdx))
