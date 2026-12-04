@@ -1275,6 +1275,14 @@ public:
     // A run's own pull keeps each healer where it stands (TbOrders.cpp HoldRunPullHealers: on "stay" under the pull window,
     // heals only) while the tank is within the pull healer's reach and in its sight; 0: the healer follows as before.
     bool dungeonRunPullHoldHealer;
+    // A pull waits while the party's lowest living healer is under this mana percent, and the party rests to the line
+    // (DungeonRunPolicy.h HealerManaShort). After a tick with a dead party member the after-death line holds the next pull.
+    uint32 dungeonRunPullHealerMana;
+    uint32 dungeonRunPullHealerManaAfterDeath;
+    // ... for at most this long; then the pull goes out with a note when the healer is at or above the floor, and the
+    // run pauses naming the healer when it is below.
+    uint32 dungeonRunPullHealerWaitSec;
+    uint32 dungeonRunPullHealerFloor;
     // A member revived away from the party walks the plan's cleared points back instead of following the lead through the
     // packs the party never cleared (DungeonRunPolicy.h RouteReturnTick); 0: the old follow.
     bool dungeonRunReviveRouteReturn;

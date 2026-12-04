@@ -48,6 +48,10 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunPlayerLed`](#aiplayerbotdungeonrunplayerled) | `1` | Lets a player who leads his own party start a player-led run. |
 | [`AiPlayerbot.DungeonRunPlayerLedAwayMinutes`](#aiplayerbotdungeonrunplayerledawayminutes) | `10` | How long the leading player may be away before the run stops. |
 | [`AiPlayerbot.DungeonRunPlayerLedPullYd`](#aiplayerbotdungeonrunplayerledpullyd) | `40` | How close he stands to a pack or boss for the run to pull it. |
+| [`AiPlayerbot.DungeonRunPullHealerFloor`](#aiplayerbotdungeonrunpullhealerfloor) | `20` | Under this mana percent the spent pull hold stops the run instead of pulling. |
+| [`AiPlayerbot.DungeonRunPullHealerMana`](#aiplayerbotdungeonrunpullheelermana) | `40` | A pull waits while the party's lowest living healer is under this mana percent. |
+| [`AiPlayerbot.DungeonRunPullHealerManaAfterDeath`](#aiplayerbotdungeonrunpullheelermanaafterdeath) | `70` | The line the next pull uses after a party member died. |
+| [`AiPlayerbot.DungeonRunPullHealerWaitSec`](#aiplayerbotdungeonrunpullhealerwaitsec) | `90` | How long that hold may rest the party before it decides. |
 | [`AiPlayerbot.DungeonRunPullHoldHealer`](#aiplayerbotdungeonrunpullholdhealer) | `1` | At a pull the run keeps each healer where it stands instead of letting it follow the tank in. |
 | [`AiPlayerbot.DungeonRunRetreatAt2Dead`](#aiplayerbotdungeonrunretreatat2dead) | `0` | `1`: with two dead in a losing fight the living pull back once. |
 | [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) | `1` | A member revived away from the party walks the plan's cleared points back instead of following the lead through unpulled packs. |
@@ -422,6 +426,65 @@ healer is never left standing beyond heal range of the fight. Without this the h
 
 </details>
 
+### `AiPlayerbot.DungeonRunPullHealerMana`
+A pull waits while the party's lowest living healer is under this mana percent.
+**Default:** `40` · **Values:** `0`-`100` percent (`0` = off) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Before its `pull` or `pullback`, and on the walks back and hop pulls, the run sends the party `rest` and waits until the lowest living healer reaches this
+line. The rest is the gate's own: it ends at the line, not at the full rest lines. The hold has its own clock
+([`AiPlayerbot.DungeonRunPullHealerWaitSec`](#aiplayerbotdungeonrunpullhealerwaitsec)) and its own floor
+([`AiPlayerbot.DungeonRunPullHealerFloor`](#aiplayerbotdungeonrunpullhealerfloor)).
+
+The pull also waits for a healer within 30 yards of the tank in its line of sight. A healer in reach with no sight of the tank is walked to it by its own path
+4 seconds after the gather starts, again every 8 seconds, at most three times a pull.
+
+A raid run keeps its own healer rules and is never held by this gate; a body pull is a fight already on and never waits.
+
+</details>
+
+### `AiPlayerbot.DungeonRunPullHealerManaAfterDeath`
+The healer mana line the next pull uses after a party member died.
+**Default:** `70` · **Values:** `0`-`100` percent (`0` = off) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+A tick with a dead party member raises the line to this one for the next pull, so a pack after a death is not pulled on the mana the fight just spent. The
+dead member's recovery or the run's wipe back-off usually rests the party past it already, in which case the pull goes out with no extra rest. The line goes
+back to [`AiPlayerbot.DungeonRunPullHealerMana`](#aiplayerbotdungeonrunpullheelermana) when that pull goes out or the step changes. A player who resumes the run after the pause the gate itself made lets its
+current pull go out below the line; a resume after any other pause keeps it.
+
+</details>
+
+### `AiPlayerbot.DungeonRunPullHealerWaitSec`
+How long the pull's healer mana hold may rest the party before it decides.
+**Default:** `90` · **Values:** `0`-`600` seconds (`0` = decide at once) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+When the wait runs out, the pull goes out anyway if the healer reached
+[`AiPlayerbot.DungeonRunPullHealerFloor`](#aiplayerbotdungeonrunpullhealerfloor); the note says the gate was spent and names the healer and its mana. Below
+the floor the run stops and names the healer instead, since a pull on that little mana is what the gate exists to prevent. Rest or revive the healer, then
+`.bot run resume`.
+
+</details>
+
+### `AiPlayerbot.DungeonRunPullHealerFloor`
+The mana percent under which the spent pull hold stops the run instead of pulling.
+**Default:** `20` · **Values:** `0`-`100` percent · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Read only when [`AiPlayerbot.DungeonRunPullHealerWaitSec`](#aiplayerbotdungeonrunpullhealerwaitsec) runs out with the healer still under the line. Above or
+at the floor the pull goes out with a "gate spent" note; under it the run pauses naming the healer. `0` never pauses.
+
+</details>
+
 ### `AiPlayerbot.DungeonRunReviveRouteReturn`
 A member revived away from the party walks the plan's cleared points back.
 **Default:** `1` · **Values:** `0` the old follow, `1` on · **Restart:** needed
@@ -601,6 +664,6 @@ These settings exist in the configuration file but do nothing on the ForeverCore
 - **Raid runs:** `DungeonRunRaidBossRules`, `DungeonRunRaidHealerGuard`, `RaidHealerSeatsByClass`. **Not on ForeverCore yet.**
 - **Raid runs, the start:** `DungeonRunRaid` is read on ForeverCore (`.tb run start` on a raid group, a raid map only, up to 40 members, the leader the one main tank): the run walks the plan and fights its trash, without the boss rules or the healer guard above.
 - **Bot LFG crews:** `BotLfgGroups` (default `0`), `BotLfgChat`, `BotLfgFillAfterMinutes`, `BotLfgGroupsPer100Bots`, `BotLfgMaxGroups`, `BotLfgOnlyWithPlayersOnline` are live: the server forms crews of four free bots from `ai_bot_lfg_plan`, leaves one role open for a player, advertises in LookingForGroup and releases the crew when it ends. They need `DungeonSelfClear = 1`. See [Dungeon & battleground queues](../../world/queues.md#bot-formed-lfg-crews) and [Queue settings](queues.md#aiplayerbotbotlfggroups).
-- **Run leader: aggro and pulls:** `DungeonSelfClear` is read. The keys `DungeonRunAggroEstimate`, `DungeonRunAggroCeiling`, `DungeonRunAggroWalkRing`, `DungeonRunStragglerPull`, `DungeonRunRespawnNest`, `DungeonRunPullStand`, `DungeonRunStandClearance`, `DungeonRunStandDiscipline`, `DungeonRunAutoCc`, `DungeonRunAutoCcAbove` and `DungeonRunAutoCcRisky` are copied into the run's facts every tick, so a reload switches them mid-run; the readers behind the straggler pull, the firing stand and the nest are not all ported yet, so those keys may pause where TortoiseBots walked (see the run knob table). Still absent: `DungeonRunAggroRingYd`, `DungeonRunTotemFocus`, `DungeonRunPackFocusSparesTacticUnits`, `DungeonRunStandPullPreCc`. **Not on ForeverCore yet.**
+- **Run leader: aggro and pulls:** `DungeonSelfClear` is read. The keys `DungeonRunAggroEstimate`, `DungeonRunAggroCeiling`, `DungeonRunAggroWalkRing`, `DungeonRunStragglerPull`, `DungeonRunRespawnNest`, `DungeonRunPullStand`, `DungeonRunStandClearance`, `DungeonRunStandDiscipline`, `DungeonRunAutoCc`, `DungeonRunAutoCcAbove`, `DungeonRunAutoCcRisky`, `DungeonRunPullHealerMana`, `DungeonRunPullHealerManaAfterDeath`, `DungeonRunPullHealerWaitSec` and `DungeonRunPullHealerFloor` are copied into the run's facts every tick, so a reload switches them mid-run; the readers behind the straggler pull, the firing stand and the nest are not all ported yet, so those keys may pause where TortoiseBots walked (see the run knob table). Still absent: `DungeonRunAggroRingYd`, `DungeonRunTotemFocus`, `DungeonRunPackFocusSparesTacticUnits`, `DungeonRunStandPullPreCc`. **Not on ForeverCore yet.**
 - **Run leader: loot, death and recovery:** `DungeonRunGiveItems` and `DungeonRunBotKeysForPlayers` run the plan's item needs (the start check, the handed-out items, the door keys), and `DungeonRunWalkBackRescue` runs the stranded lead bot's rescue scan and teleport. Still absent: `DungeonRunRezHold`, `DungeonRunLootFfa`, `DungeonRunDryWalk`, `RunTeleportReturnYd`, `DungeonReviveHoldYd`. **Not on ForeverCore yet.**
 - **Other combat extras:** `HazardEvasionDistance`, `ReactionHealCastGuardPct`, `AirborneWandYieldsToNukes`, `HoverCastHoldsSpread`, `SpreadRangedMinRange`, `RaidEntryByCommander`. **Not on ForeverCore yet.**

@@ -237,7 +237,11 @@ def check_boundaries():
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
                "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
-               "ai/playerbot/strategy/paladin/PaladinPullStrategy.h"}
+               "ai/playerbot/strategy/paladin/PaladinPullStrategy.h",
+               # The pull's healer gate is the run leader's own policy and its keys are read by the run glue: the shared
+               # run policy, the shared config registry and the decision schema generated from their fields are that
+               # feature's engine code.
+               "ai/playerbot/PlayerbotAIConfig.h", "ai/playerbot/PlayerbotAIConfig.cpp"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""

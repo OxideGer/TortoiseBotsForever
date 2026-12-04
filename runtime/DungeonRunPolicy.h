@@ -460,6 +460,12 @@ constexpr std::uint32_t kMaxWalkBackPulls = 8;    // pulls on the way of a walk 
 // stop an unattended run).
 constexpr float kPullHealerMaxYd = 30.0f;
 constexpr std::uint32_t kPullHealerHoldMs = 25000;
+// A healer in the pull's reach with no line of sight (a corner of the cave, a floor above): once the gather has had this
+// long, the run walks the healer to the tank by its own path, again every kHealerSightWalkRepeatMs, at most
+// kHealerSightWalkMax times a pull. A walk order paths around the corner the follow order cannot.
+constexpr std::uint32_t kHealerSightWalkMs = 4000;
+constexpr std::uint32_t kHealerSightWalkRepeatMs = 8000;
+constexpr std::uint32_t kHealerSightWalkMax = 3;
 // A lead bot on a navmesh island (IslandEscape). Zul'Farrak r3-19z20: the tank
 // chased a Shadowhunter onto a ~3 x 3 yd patch of mesh at 1589 1046 that no
 // path leaves; every walk-back point was refused or a zero-length hop, and the
@@ -1498,6 +1504,8 @@ struct MemberFact
     // A healer's line of sight to the lead bot, read fresh each tick by a host that asks for Facts::healerPullGate (the pull's
     // healer gate, HealerOutOfReach). Unread: false.
     bool healerSight = false;
+    // Its mana percent (the pull's healer mana gate, HealerManaShort): the lowest living healer names itself in the hold's note.
+    std::uint32_t manaPct = 100;
     // How many of its summons the summon portal dropped since the server started (the bot was in combat, dead,
     // teleporting or flying when the portal went: PlayerConvenience::SummonCancels). A rise is a failed summon
     // (UpdateSummonOutcomes), whoever queued it. Unread: 0.
@@ -1805,6 +1813,15 @@ struct Facts
     // The pull's healer gate (HealerOutOfReach, kPullHealerMaxYd): the host reads each healer's MemberFact::healerSight this tick
     // (its sight line to the lead bot) and asks for the gate. Off (default): no gate, as before.
     bool healerPullGate = false;
+    // The pull's healer mana gate (HealerManaShort): a living healer under this mana percent holds the pull, and the
+    // party rests until it reaches the line. After a tick with a dead party member the after-death line applies to the
+    // next pull. AiPlayerbot.DungeonRunPullHealerMana / DungeonRunPullHealerManaAfterDeath.
+    std::uint32_t pullHealerMana = 40;
+    std::uint32_t pullHealerManaAfterDeath = 70;
+    // The hold's cap (AiPlayerbot.DungeonRunPullHealerWaitSec): past it the pull goes out with a note when the healer is
+    // at or above pullHealerFloor, and the run pauses naming the healer when it is below.
+    std::uint32_t pullHealerWaitMs = 90000;
+    std::uint32_t pullHealerFloor = 20;
     // The most pulls a walk back may make on its way before it pauses (kMaxWalkBackPulls when 0). A host whose dungeon packs
     // respawn while the run is away (ForeverCore: spawntimesecs 7200 in Wailing Caverns) meets respawned packs on the way
     // back after a wipe and pulls them one at a time; it raises the cap.
@@ -2607,6 +2624,18 @@ struct Run
     // The time the pull's healer gate (HealerOutOfReach) has held this pull: its own clock, not the gather phase's (an unrelated gather
     // that ran long must not spend it). Starts over when a healer covers the tank, when the pull goes out and with the step.
     std::uint32_t healerHoldMs = 0;
+    // The sight walk's clock and count for this hold: a healer with no line of sight is walked to the tank
+    // kHealerSightWalkMs after the hold starts, again every kHealerSightWalkRepeatMs, at most kHealerSightWalkMax times.
+    std::uint32_t healerSightWalkMs = 0;
+    std::uint32_t healerSightWalks = 0;
+    // The pull's healer mana gate (HealerManaShort): its own clock (the rest phase's is another reason's), the latch a
+    // dead party member sets until the next pull or a step reset, the pause below the floor, and a player's resume
+    // after that pause letting this pull go out below the line.
+    std::uint32_t pullManaHoldMs = 0;
+    bool pullDeathLatch = false;
+    bool restForPullMana = false;
+    bool pullManaGateSpent = false;
+    bool pullManaPaused = false;
     // Run-wide (kept across steps).
     std::unordered_set<std::uint64_t> unreachable;   // units given up on: never pulled again this run
     // Units that never came (PLAN-ZF-NOFIGHT; Zul'Farrak r3/r6, the island
@@ -3935,6 +3964,13 @@ inline void ResetStep(Run& r)
     r.restDue = true;
     r.eatWaitMs = 0;
     r.restForEating = false;
+    r.restForPullMana = false;
+    r.pullManaHoldMs = 0;
+    r.pullDeathLatch = false;
+    r.pullManaGateSpent = false;
+    r.pullManaPaused = false;
+    r.healerSightWalkMs = 0;
+    r.healerSightWalks = 0;
     r.stepRested = false;
     r.orderSent = false;
     r.taskResends = 0;
@@ -6828,6 +6864,9 @@ inline void RearmRescueAfterDeath(Run& r);
 inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, DoorRead door = DoorRead::Closed)
 {
     refusal.clear();
+    // A player's resume after the healer mana pause lets this pull go out below the line: the resume answers that
+    // pause's own "rest or revive the healer" (Run::pullManaPaused). After any other pause the gate still holds.
+    bool const manaPaused = r.pullManaPaused;
     // The door hold: only the door read open ends it, through the same read
     // the tick runs (DoorOpenWhilePaused, with its note), so a resume after
     // the player opened the door goes on instead of being refused; closed
@@ -6861,6 +6900,7 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
                 RearmRescueAfterDeath(r);
                 if (!Resume(r))
                     return false;
+                r.pullManaGateSpent = manaPaused;
                 r.note = "resumed: the lead bot is in another part of the instance (" + Num(planYd) +
                     " yd from the run): regrouping, then the rescue teleport";
                 return true;
@@ -6871,7 +6911,12 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
             return false;
         }
     }
-    return Resume(r);
+    bool const resumed = Resume(r);
+    // The player answered the healer mana pause: the gate does not hold this pull again. An automatic resume (a wipe's
+    // self-recovery, a regroup extension, a player back after a hold) goes through Resume, not this, and keeps it.
+    if (resumed)
+        r.pullManaGateSpent = manaPaused;
+    return resumed;
 }
 
 // `.bot run skip`: leaves the current step out and goes on running (from a
@@ -11981,7 +12026,8 @@ inline bool BossGateTick(Run& r, const Facts& f, std::uint32_t entry, std::uint3
 // them stands within kPullHealerMaxYd of the lead bot in its line of sight (MemberFact::healerSight, read by the glue this
 // tick). `who` names the healer nearest the lead bot and why it does not cover the tank. A party with no healer, a healer
 // that is itself the lead bot, a raid (its own healer rules) and a host that does not ask for the gate are all "covered".
-inline bool HealerOutOfReach(const Facts& f, std::string& who)
+inline bool HealerOutOfReach(const Facts& f, std::string& who, const MemberFact** nearestOut = nullptr,
+    bool* sightMissing = nullptr)
 {
     if (!f.healerPullGate || f.raid.on)
         return false;
@@ -12000,6 +12046,34 @@ inline bool HealerOutOfReach(const Facts& f, std::string& who)
     who = nearest->name + (nearest->yd > kPullHealerMaxYd ? " is " + Num(nearest->yd) + " yd from the tank (more than " +
                                                                   Num(kPullHealerMaxYd) + ")"
                                                             : std::string(" has no line of sight to the tank"));
+    if (nearestOut)
+        *nearestOut = nearest;
+    if (sightMissing)
+        *sightMissing = !nearest->healerSight;
+    return true;
+}
+
+// The pull's healer mana line: after a tick with a dead party member (Run::pullDeathLatch) the higher after-death line,
+// otherwise the ordinary one. Both are AiPlayerbot.DungeonRunPullHealerMana(AfterDeath); 0 turns the gate off.
+inline std::uint32_t PullHealerManaLine(const Run& r, const Facts& f)
+{
+    return r.pullDeathLatch ? f.pullHealerManaAfterDeath : f.pullHealerMana;
+}
+
+// The pull's healer mana gate: true when the party's lowest living healer is under the line (a raid's own healer rules
+// answer for it instead). `who` names the healer and `manaPct` its mana. The mana gate is not the sight gate's: a healer
+// in reach with sight still holds the pull while it cannot pay for a heal, and the hold rests the party.
+inline bool HealerManaShort(const Run& r, const Facts& f, std::string& who, std::uint32_t* manaPct = nullptr)
+{
+    if (f.raid.on || f.minHealerManaPct >= PullHealerManaLine(r, f))
+        return false;
+    const MemberFact* lowest = nullptr;
+    for (const MemberFact& m : f.members)
+        if (m.healer && !m.name.empty() && (!lowest || m.manaPct < lowest->manaPct))
+            lowest = &m;
+    who = lowest ? lowest->name : std::string("the healer");
+    if (manaPct)
+        *manaPct = f.minHealerManaPct;
     return true;
 }
 
@@ -12243,11 +12317,56 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         r.standDisciplineGuid = 0;
         r.standDisciplineMs = 0;
     }
+    // The healer mana gate (HealerManaShort): a healer under the line holds the pull and the party rests to it, for at
+    // most AiPlayerbot.DungeonRunPullHealerWaitSec. Its own clock: another rest's does not spend it, and a player's
+    // resume lets the pull go out below the line (Run::pullManaGateSpent). The walk-back and hop pulls wait too; a
+    // body-pull retry is a fight already on and never waits.
+    std::string manaWho;
+    std::uint32_t manaPct = 0;
+    if (!body && !r.pullManaGateSpent && HealerManaShort(r, f, manaWho, &manaPct))
+    {
+        bool const spent = r.pullManaHoldMs >= f.pullHealerWaitMs;
+        if (!spent)
+        {
+            r.pullManaHoldMs += dt;
+            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the wait is the step's work, not idling
+            std::string const note = "pull held: healer " + manaWho + " at " + std::to_string(manaPct) + "% mana (line " +
+                std::to_string(PullHealerManaLine(r, f)) + "): resting";
+            if (r.phase != Phase::Rest)
+            {
+                EnterPhase(r, Phase::Rest);
+                r.restForEating = false;
+                r.restLight = false;
+                r.restForJoiners = false;
+                r.restForPullMana = true;
+                r.restRepeatMs = 0;
+                order = "rest";
+            }
+            r.note = note;
+            return;
+        }
+        if (manaPct < f.pullHealerFloor)
+        {
+            r.pullManaPaused = true;
+            Pause(r, "healer " + manaWho + " at " + std::to_string(manaPct) + "% mana after " +
+                std::to_string(f.pullHealerWaitMs / 1000u) + " s of rest (no drink?): the pull waits no longer; "
+                "rest or revive the healer, then .bot run resume");
+            return;
+        }
+        outOfPlace += "; healer mana gate spent: " + manaWho + " at " + std::to_string(manaPct) + "%";
+    }
+    else if (!body)
+    {
+        r.pullManaHoldMs = 0; // the healer covers the line: the next short healer starts a fresh hold
+        r.pullManaPaused = false;
+    }
     // The healer gate (Facts::healerPullGate): the pull waits, in the gather phase, until a healer stands within heal range of
     // the tank in its line of sight, for at most kPullHealerHoldMs; the walk-back and hop pulls wait too. A body-pull retry
     // is a fight already on and never waits.
     std::string healerWhy;
-    if (!body && HealerOutOfReach(f, healerWhy))
+    const MemberFact* healerNearest = nullptr;
+    bool healerNoSight = false;
+    if (!body && HealerOutOfReach(f, healerWhy, &healerNearest, &healerNoSight))
     {
         bool const spent = r.healerHoldMs >= kPullHealerHoldMs;
         if (!spent)
@@ -12261,6 +12380,22 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
             }
             else if (first)
                 SendGather(r, f, order); // already gathering for another reason: this hold's own gather order, once (Codex review round 2)
+            else if (healerNoSight)
+            {
+                // No line of sight after the gather: the follow path is the one that cannot get around the corner, so
+                // walk the healer to the tank by its own path, once, again every kHealerSightWalkRepeatMs, bounded.
+                r.healerSightWalkMs += dt;
+                if (r.healerSightWalkMs >= kHealerSightWalkMs + r.healerSightWalks * kHealerSightWalkRepeatMs &&
+                    r.healerSightWalks < kHealerSightWalkMax)
+                {
+                    ++r.healerSightWalks;
+                    order = WalkOrder(healerNearest->name, f.leadX, f.leadY, f.leadZ);
+                    r.note = "pull held: the healer " + healerWhy + "; walking " + healerNearest->name +
+                        " to the tank (" + std::to_string(r.healerSightWalks) + " of " + std::to_string(kHealerSightWalkMax) + ")";
+                    r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+                    return;
+                }
+            }
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the wait is the step's work, not idling
             r.note = "pull held: the healer " + healerWhy;
             return;
@@ -12268,7 +12403,12 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         outOfPlace += "; healer gate spent: the healer " + healerWhy;
     }
     else if (!body)
-        r.healerHoldMs = 0; // a healer covers the tank: the next uncovered healer starts a fresh hold
+    {
+        // A healer covers the tank: the next uncovered healer starts a fresh hold, and so does its sight walk.
+        r.healerHoldMs = 0;
+        r.healerSightWalkMs = 0;
+        r.healerSightWalks = 0;
+    }
     std::uint32_t& tries = r.pullTries[u.guid];
     if (tries >= kMaxPullsPerTarget)
     {
@@ -12303,6 +12443,12 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     r.pullHop = hop;
     r.residuePullGuid = 0; // a residue pull marks its unit after this (PackResidueTick)
     r.healerHoldMs = 0;    // the pull went out: its healer hold is spent or was never needed
+    r.healerSightWalkMs = 0;
+    r.healerSightWalks = 0;
+    r.pullManaHoldMs = 0;
+    r.pullDeathLatch = false;  // the next pull after a death has gone out: the ordinary line is back
+    r.pullManaGateSpent = false;
+    r.pullManaPaused = false;
     r.reachStopped = false;
     EndBigWalk(r);
     EnterPhase(r, Phase::AwaitPull);
@@ -23059,6 +23205,8 @@ inline std::string NearWipeStopNote(const Run& r, const Facts& f, std::uint32_t 
 // The run's wipe, near-wipe and lead-death counts for the report, once per running tick (TickBody).
 inline void NoteWipes(Run& r, const Facts& f)
 {
+    if (!f.deadNames.empty())
+        r.pullDeathLatch = true; // the next pull rests the healer to the after-death line
     for (const std::string& n : f.deadNames)
         if (!r.deadNow.count(n))
             r.diedAtMs[n] = r.runMs;
@@ -24148,8 +24296,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A walk back is bounded point by point (WalkTo), not by the step's ceiling.
     // The joiner rest (aggro estimate) is bounded by kRestCapMs and kMaxJoinerRests a step, and does not count
     // toward the step's idle ceiling: several loud packs in one pull step must not pause the run.
+    // The pull's healer mana hold rests the party for AiPlayerbot.DungeonRunPullHealerWaitSec at most and is the gate's
+    // own work, not idling: its rest ticks must not spend the step's ceiling before the gate can decide.
     // A hold for a real player (PlayerHoldNote) is not idle time either: it ends by itself when he is back.
-    if (!r.walkBack && !(r.phase == Phase::Rest && r.restForJoiners) && PlayerHoldNote(r, f, *s).empty())
+    if (!r.walkBack && !(r.phase == Phase::Rest && (r.restForJoiners || r.restForPullMana)) &&
+        PlayerHoldNote(r, f, *s).empty())
         r.stepIdleMs += dt;
     if (r.stepIdleMs > StepIdleCapMs(*s))
     {
@@ -24189,6 +24340,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
+        // The pull's healer mana gate rests only until its line, not to the full rest lines: the next pull needs that much.
+        // Its own clock ending the wait leaves the rest too, so the gate (not the rest phase) decides the pull or pause.
+        bool const pullManaDone = r.restForPullMana && f.minHealerManaPct >= PullHealerManaLine(r, f);
+        bool const pullManaWaitDone = r.restForPullMana && r.pullManaHoldMs >= f.pullHealerWaitMs;
+        // The hold's rest ends on its own line (or its clock), never on the ordinary rest lines: a pull line set above
+        // them would end and restart the rest every tick, sending `rest` at every tick instead of the resend cadence.
+        bool const rested = Rested(f, lines) && !r.restForPullMana;
         if (combatLetGo)
         {
             r.restForEating = false;
@@ -24198,16 +24356,19 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             EnterPhase(r, Phase::Begin);
             r.note = "rest skipped: the party is in combat with units it cannot attack only";
         }
-        else if (Rested(f, lines) || lightDone || r.phaseMs >= kRestCapMs ||
+        else if (rested || lightDone || pullManaDone || pullManaWaitDone || r.phaseMs >= kRestCapMs ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
             r.restForEating = false;
+            r.restForPullMana = false;
             r.restLight = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
             EnterPhase(r, Phase::Begin);
         }
         else
         {
+            if (r.restForPullMana)
+                r.pullManaHoldMs += dt; // the pull's own clock runs while its rest does
             r.restRepeatMs += dt;
             if (r.restRepeatMs >= kRestRepeatMs)
             {
