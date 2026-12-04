@@ -14229,6 +14229,20 @@ inline bool LiveHostileNearPoint(const std::vector<StandPackReach>& reach, float
     return false;
 }
 
+// A skip's landing read (Facts::rescueReach): LiveHostileNearPoint's rule, except that a pull skip lands beside
+// the pack it is about to pull, so that pack's own units are no refusal (their reach covers the whole stand ring).
+// Units of any other live pack still hold the landing.
+inline bool SkipReadHostilesHold(const Run& r, const PlanStep& s, const std::vector<StandPackReach>& reach,
+    float x, float y, float z)
+{
+    if (!r.strandStand)
+        return LiveHostileNearPoint(reach, x, y, z);
+    for (const StandPackReach& u : reach)
+        if (!IsStepTarget(s, u.entry) && ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= u.reachYd + kLiveHostileMarginYd)
+            return true;
+    return false;
+}
+
 // The biggest group of the party a rescued lead bot joins when its plan point is held by live hostiles: the living
 // members out of combat (no attackers, on the plan's map), clustered within kGatherYd of each other. The group's point
 // is one member's own spot (a real standing position), the cluster's member nearest the point being replaced on a tie,
@@ -15066,7 +15080,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             float const ox = OrderedCoord(destX), oy = OrderedCoord(destY), oz = OrderedCoord(destZ);
             if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, destX, destY, destZ))
             {
-                if (!f.pointFloorZ || LiveHostileNearPoint(*live, ox, oy, f.pointFloorZ(ox, oy, oz) + kSkipFloorAboveYd))
+                if (!f.pointFloorZ ||
+                    SkipReadHostilesHold(r, p, *live, ox, oy, f.pointFloorZ(ox, oy, oz) + kSkipFloorAboveYd))
                 {
                     r.strandDue = false;
                     r.strandApproach = false;
@@ -15271,10 +15286,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point.
             if (r.strandApproach && f.pointFloorZ)
             {
-                held = LiveHostileNearPoint(*liveRead, ordX, ordY, f.pointFloorZ(ordX, ordY, ordZ) + kSkipFloorAboveYd);
+                held = SkipReadHostilesHold(r, p, *liveRead, ordX, ordY,
+                    f.pointFloorZ(ordX, ordY, ordZ) + kSkipFloorAboveYd);
             }
             else
-                held = LiveHostileNearPoint(*liveRead, p.x, p.y, p.z);
+                held = SkipReadHostilesHold(r, p, *liveRead, p.x, p.y, p.z);
         }
         else if (r.rescueBackFrom == static_cast<std::size_t>(-1) && r.rescueScanMs < kRescueScanWaitMs &&
             RequestRescueScan(r, r.strandIdx))
