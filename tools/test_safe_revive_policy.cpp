@@ -29,6 +29,23 @@ int main()
     CHECK(ShouldEscapeReviveSpot(4));
     CHECK(kReviveEscapeYd > 0.0f);
 
+    // A quiet graveyard is used as picked.
+    CHECK(ChooseGraveyardRevive(0, true, 0, false) == GraveyardReviveChoice::ReviveHere);
+    CHECK(ChooseGraveyardRevive(0, false, 9, true) == GraveyardReviveChoice::ReviveHere);
+    // A hostile graveyard prefers a quiet body, whether or not a yard is found.
+    CHECK(ChooseGraveyardRevive(1, true, 0, true) == GraveyardReviveChoice::CorpseRun);
+    CHECK(ChooseGraveyardRevive(4, true, 0, false) == GraveyardReviveChoice::CorpseRun);
+    // A hostile graveyard and a hostile body walk to the next quiet yard.
+    CHECK(ChooseGraveyardRevive(1, true, 2, true) == GraveyardReviveChoice::NextGraveyard);
+    CHECK(ChooseGraveyardRevive(1, false, 0, true) == GraveyardReviveChoice::NextGraveyard);
+    // No quiet yard: revive where it is and let the escape walk take the bot out.
+    CHECK(ChooseGraveyardRevive(1, true, 2, false) == GraveyardReviveChoice::ReviveHere);
+    CHECK(ChooseGraveyardRevive(1, false, 0, false) == GraveyardReviveChoice::ReviveHere);
+
+    CHECK(kNextGraveyardSearchYd > kGraveyardMinSeparationYd);
+    CHECK(kGraveyardMinSeparationYd > 0.0f);
+    CHECK(kReviveAggroScanYd >= 45.0f);
+
     std::printf("test_safe_revive_policy: %d checks passed\n", checks);
     return 0;
 }

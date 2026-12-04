@@ -54,4 +54,39 @@ inline bool ShouldEscapeReviveSpot(std::uint32_t aggroUnits)
     return aggroUnits > 0;
 }
 
+// Where the spirit-healer revive itself should happen when the graveyard the
+// ghost was released at has hostiles on its revive point. The healer revives in
+// place, so the same camp that killed the bot is used: the body is the first
+// answer when it has stayed quiet (no sickness, no relocation), otherwise the
+// ghost walks to the next graveyard whose revive point is quiet, and only when
+// there is none does it revive at the hostile yard (the escape walk above then
+// moves the fresh bot out of reach).
+enum class GraveyardReviveChoice
+{
+    ReviveHere,
+    CorpseRun,
+    NextGraveyard,
+};
+
+inline GraveyardReviveChoice ChooseGraveyardRevive(std::uint32_t graveyardAggro, bool corpseKnown,
+    std::uint32_t corpseAggro, bool nextGraveyardFound)
+{
+    if (graveyardAggro == 0)
+        return GraveyardReviveChoice::ReviveHere;
+    if (corpseKnown && corpseAggro == 0)
+        return GraveyardReviveChoice::CorpseRun;
+    return nextGraveyardFound ? GraveyardReviveChoice::NextGraveyard : GraveyardReviveChoice::ReviveHere;
+}
+
+// How far from the corpse the next quiet graveyard may be. A ghost walks this;
+// 1500 yd keeps the walk under the host's ~5-minute dead-bot rescue.
+inline constexpr float kNextGraveyardSearchYd = 1500.0f;
+
+// A candidate closer than this to the yard already ruled out is the same yard.
+inline constexpr float kGraveyardMinSeparationYd = 50.0f;
+
+// Hostile reach scanned around a revive point before it is judged quiet (the
+// core caps creature aggro at 45 yd).
+inline constexpr float kReviveAggroScanYd = 60.0f;
+
 } // namespace TortoiseBots

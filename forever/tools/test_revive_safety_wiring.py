@@ -22,6 +22,8 @@ def read(rel):
     if MUTATE:
         text = text.replace("creature->GetAttackDistance(bot)", "creature->GetMeleeRange(bot)")
         text = text.replace("if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))", "if (false)")
+        text = text.replace(", false, false, false, true, \"move_revive_escape\")",
+                            ", false, false, false, false, \"move_revive_escape\")")
     return text
 
 
@@ -68,6 +70,47 @@ class TestReviveSafety(unittest.TestCase):
         second = src.index("if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))", first + 1)
         self.assertGreater(first, corpse)
         self.assertGreater(second, healer)
+
+    def test_escape_walk_ignores_hostiles_and_logs_result(self):
+        # The hostiles stand on the revive point: the enemy clip would cut the
+        # escape route at its first point and nothing would move. The escape is
+        # the one move that walks through them, and it logs where and whether it
+        # actually dispatched (the round-7 rows fired without any displacement).
+        src = read("ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp")
+        self.assertEqual(
+            2, src.count(', false, false, false, true, "move_revive_escape")'))
+        self.assertEqual(2, src.count('escaped ? "moving" : "refused"'))
+        self.assertEqual(
+            2, src.count('sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "corpse", escapeInfo)') +
+               src.count('sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "healer", escapeInfo)'))
+        self.assertIn("revive escape (corpse) to", src)
+        self.assertIn("revive escape (healer) to", src)
+
+    def test_hostile_graveyard_is_not_used_for_a_healer_revive(self):
+        src = read("ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp")
+        # The policy decides between a quiet body, the next quiet yard and
+        # reviving where it is; the healer path applies it after picking a yard.
+        self.assertIn("TortoiseBots::ChooseGraveyardRevive", src)
+        self.assertIn("TortoiseBots::kNextGraveyardSearchYd", src)
+        self.assertIn("GetWorldSafeLocs()", src)
+        self.assertIn("ClosestGraveyardSafe(bot,", src)
+        self.assertIn("GetUnitsAggro(units, bot)", src)
+        self.assertIn('logEvent(ai, "ReviveGraveyardAvoided"', src)
+        pick = src.index('AI_VALUE(GuidPosition, "best graveyard")')
+        resolve = src.index("ResolveHealerGraveyard(ai, bot, corpse, graveEntry, grave)")
+        healer = src.index("if (grave && grave.fDist(bot) < sPlayerbotAIConfig.sightDistance)")
+        self.assertGreater(resolve, pick)
+        self.assertLess(resolve, healer)
+        # The choice belongs to one death and is cleared by every revival path.
+        self.assertGreaterEqual(src.count("ai->ClearReviveGraveChoice();"), 2)
+        self.assertIn("reviveGraveDecidedGhostTime_", src)
+
+    def test_graveyard_choice_state_is_per_death(self):
+        src = read("ai/playerbot/PlayerbotAI.h")
+        self.assertIn("reviveGraveSafeLocId_", src)
+        self.assertIn("reviveGraveDecidedGhostTime_", src)
+        self.assertIn("reviveGraveCorpseRun_", src)
+        self.assertIn("ClearReviveGraveChoice", src)
 
 
 if __name__ == "__main__":

@@ -1051,6 +1051,20 @@ public:
     uint32 safeReviveUnsafeSinceMs_ = 0;
     time_t safeReviveCorpseGhostTime_ = 0;
     bool safeReviveNoSafePoint_ = false;
+    // The spirit-healer graveyard chosen for the current death when the
+    // ordinary pick sits in a hostile camp (SpiritHealerAction): the
+    // world_safe_locs id to walk to (0 = keep the ordinary pick), the corpse
+    // ghost time the choice belongs to, and whether the healer is skipped for
+    // a corpse run instead.
+    uint32 reviveGraveSafeLocId_ = 0;
+    time_t reviveGraveDecidedGhostTime_ = 0;
+    bool reviveGraveCorpseRun_ = false;
+    void ClearReviveGraveChoice()
+    {
+        reviveGraveSafeLocId_ = 0;
+        reviveGraveDecidedGhostTime_ = 0;
+        reviveGraveCorpseRun_ = false;
+    }
     // Last seek-role roll (world-thread ms, 0 = never) and its next deadline
     // with jitter applied by RandomBotService.
     uint32 worldPvpSeekRollMs_ = 0;
