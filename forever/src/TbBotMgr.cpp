@@ -974,6 +974,9 @@ void BotMgr::OnPlayerLogout(Player* player)
 #endif
     DropBrain(itr->second);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // #809: the logout is the member's leave, and the run tick never reads it (the removal below takes the bot out of the party): the event
+    // is written here, while the run can still see it as its member.
+    run::NoteMemberLeft(player);
     // #815: a bot of a bot-led run's party is remembered with its leader, so its next login puts it back into that party (before the removal below).
     run::NoteRelogLeave(player);
 #endif
