@@ -43,11 +43,20 @@ class RunObserveWiring(unittest.TestCase):
         self.assertEqual(wrapper.count("std::lock_guard<std::mutex> lock(TableMutex());"), 2)
         self.assertIn("RecordDeathCause(victim, std::move(cause));", wrapper)
         self.assertIn("return TakeDeathCause(victim, nowMs, out);", wrapper)
-        # No production file reaches the unlocked primitives around the wrapper.
-        for rel in ("forever/src/host/TbHostBehaviourFeed.cpp", "forever/src/host/run/TbRun.cpp"):
-            text = read(rel)
-            self.assertNotIn("run::RecordDeathCause(", text)
-            self.assertNotIn("run::TakeDeathCause(", text)
+        # No production file reaches the unlocked primitives around the wrapper (the pure header defines them, the wrapper is the
+        # only caller; the pure test is single-threaded and reads its table directly).
+        unlocked = ("RecordDeathCause(", "TakeDeathCause(", "DeathCauseTable(", "DeathCauseSeq(")
+        skip = {
+            ROOT / "forever/src/host/run/TbRunObservePure.h",
+            ROOT / "forever/src/host/run/TbRunDeathCause.cpp",
+        }
+        src = ROOT / "forever/src"
+        for path in sorted(src.rglob("*")):
+            if path.suffix not in (".cpp", ".h") or path in skip:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for token in unlocked:
+                self.assertNotIn(token, text, f"{path} reaches the unlocked cause table")
         # The pure test stays the single-threaded one it was (the lock is proved above, not there).
         pure = read("forever/tools/test_run_observe.cpp")
         self.assertNotIn("mutex", pure)
