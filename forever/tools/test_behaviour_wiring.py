@@ -336,6 +336,13 @@ struct Unit {{
     bool IsCreature() const {{ return creature; }}
     uint32_t GetEntry() const {{ return entry; }}
     float GetHealthPct() const {{ return hpPct; }}
+    uint32_t GetGUID() const {{ return entry; }}
+}};
+// The self-defence ring NoteDamager feeds (ai/playerbot/PlayerbotAI.h): the harness
+// only exercises the death-attribution path, so the guid is the entry.
+struct RecentDamager {{
+    uint32_t guid = 0;
+    uint32_t ms = 0;
 }};
 struct LastKillerInfo {{
     std::string name;
@@ -350,6 +357,9 @@ public:
     Unit* bot = nullptr;
     LastKillerInfo lastKiller_;
     LastKillerInfo lastDamager_;
+    static constexpr uint8_t kRecentDamagerSlots = 4;
+    RecentDamager recentDamagers_[kRecentDamagerSlots];
+    uint8_t recentDamagerNext_ = 0;
     void NoteDamager(Unit* damager);
     void SetLastKiller(Unit* killer);
 }};

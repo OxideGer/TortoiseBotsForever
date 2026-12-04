@@ -1917,6 +1917,149 @@ void PlayerbotAI::NoteDamager(Unit* damager)
     lastDamager_.time = WorldTimer::getMSTime();
     lastDamager_.entry = damager->IsCreature() ? damager->GetEntry() : 0;
     lastDamager_.healthPct = damager->GetHealthPct();
+
+    // Self-defence memory: the hit itself, not an attacker scan, is what proves
+    // the unit is fighting the bot. The core drops an evading/unreachable
+    // creature from getAttackers() (combat stop) long before it stops hurting the
+    // bot, and every "attackers" read then comes back empty while the bot dies.
+    RecentDamager& slot = recentDamagers_[recentDamagerNext_];
+    slot.guid = damager->GetGUID();
+    slot.ms = lastDamager_.time;
+    recentDamagerNext_ = (recentDamagerNext_ + 1) % kRecentDamagerSlots;
+}
+
+void PlayerbotAI::ClearRecentDamagers()
+{
+    for (RecentDamager& damager : recentDamagers_)
+        damager = RecentDamager();
+    recentDamagerNext_ = 0;
+    noAnswerLogGuid_ = ObjectGuid();
+    noAnswerLogMs_ = 0;
+    noAnswerSeenGuid_ = ObjectGuid();
+    noAnswerSeenMs_ = 0;
+}
+
+bool PlayerbotAI::WasRecentlyDamagedBy(Unit* unit)
+{
+    if (!unit || !unit->IsInWorld() || !unit->IsAlive())
+        return false;
+    uint32 const now = WorldTimer::getMSTime();
+    for (RecentDamager const& damager : recentDamagers_)
+    {
+        if (!damager.guid.IsEmpty() && damager.guid == unit->GetGUID() &&
+            ai::AttackedBotRecently(WorldTimer::getMSTimeDiff(damager.ms, now)))
+            return true;
+    }
+    return false;
+}
+
+Unit* PlayerbotAI::RecentHostileDamager()
+{
+    if (!bot || !bot->IsInWorld())
+        return nullptr;
+    uint32 const now = WorldTimer::getMSTime();
+    // Newest slot first: the ring is filled in damage order, so walk backwards
+    // from the last written slot.
+    for (uint8 i = 0; i < kRecentDamagerSlots; ++i)
+    {
+        uint8 const index = (recentDamagerNext_ + kRecentDamagerSlots - 1 - i) % kRecentDamagerSlots;
+        RecentDamager const& damager = recentDamagers_[index];
+        if (damager.guid.IsEmpty() || !ai::AttackedBotRecently(WorldTimer::getMSTimeDiff(damager.ms, now)))
+            continue;
+        Unit* unit = GetUnit(damager.guid);
+        if (!unit || unit == bot || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId() ||
+            !unit->IsAlive() || sServerFacade.IsFriendlyTo(bot, unit))
+            continue;
+        return unit;
+    }
+    return nullptr;
+}
+
+Unit* PlayerbotAI::SelfDefenceTarget()
+{
+    if (!bot || !bot->IsInWorld())
+        return nullptr;
+
+    // A unit that holds the bot as its victim is attacking it right now; prefer
+    // that over the damage memory (a second attacker that hit seconds ago).
+    for (Unit* attacker : bot->getAttackers())
+    {
+        if (!attacker || attacker == bot || !attacker->IsInWorld() ||
+            attacker->GetMapId() != bot->GetMapId() || !attacker->IsAlive() ||
+            sServerFacade.IsFriendlyTo(bot, attacker))
+            continue;
+        if (attacker->GetVictim() == bot)
+            return attacker;
+    }
+    return RecentHostileDamager();
+}
+
+void PlayerbotAI::NoteNoAnswer(Unit* attacker, char const* gate)
+{
+    if (!bot || !attacker || !gate)
+        return;
+    uint32 const now = WorldTimer::getMSTime();
+    ObjectGuid const guid = attacker->GetGUID();
+    if (guid == noAnswerLogGuid_ && WorldTimer::getMSTimeDiff(noAnswerLogMs_, now) < 10000)
+        return;
+    noAnswerLogGuid_ = guid;
+    noAnswerLogMs_ = now;
+    TC_LOG_INFO("tortoisebots", "[W1] no-answer bot={} attacker={} gate={}",
+        bot->GetName(), attacker->IsCreature() ? attacker->GetEntry() : 0, gate);
+}
+
+// Observation only: the damage hook proves the bot was hit; after the engine has
+// had its tick, if the bot still has neither attacker as victim nor target, name
+// the state that blocks it. Two seconds of sustained non-answer keeps the one-tick
+// engine flip (reaction -> combat engine) out of the log.
+void PlayerbotAI::UpdateSelfDefenceProbe()
+{
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive())
+    {
+        noAnswerSeenGuid_ = ObjectGuid();
+        return;
+    }
+
+    uint32 const now = WorldTimer::getMSTime();
+    if (lastSelfDefenceProbeMs_ && WorldTimer::getMSTimeDiff(lastSelfDefenceProbeMs_, now) < 2000)
+        return;
+    lastSelfDefenceProbeMs_ = now;
+
+    Unit* attacker = RecentHostileDamager();
+    if (!attacker)
+    {
+        noAnswerSeenGuid_ = ObjectGuid();
+        return;
+    }
+
+    if (bot->GetVictim() == attacker || bot->GetTarget() == attacker->GetGUID())
+    {
+        noAnswerSeenGuid_ = ObjectGuid();
+        return;
+    }
+
+    if (noAnswerSeenGuid_ != attacker->GetGUID())
+    {
+        noAnswerSeenGuid_ = attacker->GetGUID();
+        noAnswerSeenMs_ = now;
+        return;
+    }
+    if (WorldTimer::getMSTimeDiff(noAnswerSeenMs_, now) < 2000)
+        return;
+
+    char const* gate = "unanswered";
+    if (IsStateActive(BotState::BOT_STATE_DEAD))
+        gate = "engine-dead";
+    else if (attacker->IsCreature() && static_cast<Creature*>(attacker)->IsInEvadeMode())
+        gate = "evading";
+    else if (attacker->IsCreature() && static_cast<Creature*>(attacker)->CanNotReachTarget())
+        gate = "unreachable";
+    else if (!IsStateActive(BotState::BOT_STATE_COMBAT))
+        gate = "no-combat";
+    else if (AI_VALUE(Unit*, "current target") != attacker &&
+        AI_VALUE(ObjectGuid, "attack target") != attacker->GetGUID())
+        gate = "no-target";
+    NoteNoAnswer(attacker, gate);
 }
 
 void PlayerbotAI::SetLastKiller(Unit* killer)
@@ -2587,6 +2730,9 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName().c_str() : "(null)");
 	DoNextAction(minimal);
+    // After the engine has had its tick: a damaged bot that still is not
+    // answering gets the throttled `[W1] no-answer` line (diagnostics only).
+    UpdateSelfDefenceProbe();
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName().c_str() : "(null)");
 }
 

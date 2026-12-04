@@ -1010,13 +1010,23 @@ public:
     uint32 avoidPlayerKillerMs_ = 0;
     void SetLastKiller(Unit* killer);
     const LastKillerInfo& GetLastKiller() const { return lastKiller_; }
-    void ClearLastKiller() { lastKiller_ = LastKillerInfo(); lastDamager_ = LastKillerInfo(); }
+    void ClearLastKiller() { lastKiller_ = LastKillerInfo(); lastDamager_ = LastKillerInfo(); ClearRecentDamagers(); }
     // Last non-self damager, fed by the UNITHOOK_ON_DAMAGE hook: a death the
     // core reports with no killer (a periodic tick whose caster left the map)
     // is credited to it within 30 s. Environmental self-damage clears it, so a
     // fall or lava death is still reported as Environment. Cleared on
-    // resurrect with the killer.
+    // resurrect with the killer. The same hook also keeps the short self-defence
+    // memory below, so a hit is answered even after the attacker scan drops it.
     void NoteDamager(Unit* damager);
+    // Self-defence: the live hostile unit that holds this bot as victim, else the
+    // one that damaged it within ai::AttackerAnswerWindowMs. No pick gate.
+    Unit* SelfDefenceTarget();
+    // The most recent live hostile damager inside the answer window, if any.
+    Unit* RecentHostileDamager();
+    bool WasRecentlyDamagedBy(Unit* unit);
+    // Throttled `[W1] no-answer` line: a unit hit the bot and the named gate
+    // refused the answer. Per bot and attacker at most one row per 10 s.
+    void NoteNoAnswer(Unit* attacker, char const* gate);
     // 10-minute avoidance window after a player kill (matches the lethal-kind
     // 15-min/30-min shape, shorter because the killer is one named player).
     void SetAvoidPlayerKiller(std::string const& name) { avoidPlayerKiller_ = name; avoidPlayerKillerMs_ = WorldTimer::getMSTime(); }
@@ -1275,6 +1285,26 @@ protected:
     SpellCastResult lastCastCheckFail = SPELL_CAST_OK;
     LastKillerInfo lastKiller_;
     LastKillerInfo lastDamager_; // last non-self damager (UNITHOOK_ON_DAMAGE); fallback for a death with no killer
+    // Self-defence damage memory (NoteDamager): the last few units that damaged
+    // the bot, newest first by ring position. Fixed size - the damage hook runs
+    // on every hit and must not allocate. A target is answered while its damage
+    // age is within ai::AttackerAnswerWindowMs.
+    struct RecentDamager
+    {
+        ObjectGuid guid;
+        uint32 ms = 0;
+    };
+    static constexpr uint8 kRecentDamagerSlots = 4;
+    RecentDamager recentDamagers_[kRecentDamagerSlots];
+    uint8 recentDamagerNext_ = 0;
+    void ClearRecentDamagers();
+    // `[W1] no-answer` throttle and the sustained-hit watchdog that writes it.
+    ObjectGuid noAnswerLogGuid_;
+    uint32 noAnswerLogMs_ = 0;
+    ObjectGuid noAnswerSeenGuid_;
+    uint32 noAnswerSeenMs_ = 0;
+    uint32 lastSelfDefenceProbeMs_ = 0;
+    void UpdateSelfDefenceProbe();
     bool deathHandled_ = false; // this death was logged and counted; cleared when the bot is seen alive again
     ai::PullJoinWindow pullWindow_; // see StartPullWindow
     bool runHealOnly_ = false;      // see RunHealOnly

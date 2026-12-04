@@ -248,7 +248,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         revenge = body.index("if (isRevenge)")
         courier = body.index('AI_VALUE(bool, "has guild order delivery")')
         self.assertLess(revenge, courier)
-        self.assertIn("return false;", body[courier:courier + 120])
+        self.assertIn('return refuse("delivery");', body[courier:courier + 120])
 
     def test_state_shows_the_delivery_walk(self):
         leg_header = read("forever/src/host/TbHostGuildOrderDeliver.h")

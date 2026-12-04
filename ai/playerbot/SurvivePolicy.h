@@ -203,14 +203,25 @@ namespace ai
         return (ungrouped || !hasRealPlayerMaster) && ShouldGrantPoolFlee(meleeHoldGround, true);
     }
 
+    // Self-defence memory: a unit that dealt damage to the bot this recently is
+    // still attacking it for target choice, even after the core dropped the fight
+    // from getAttackers() (evade / not-reachable reset) and every attacker scan
+    // stopped listing it. The damage hook fires on the hit itself, so it cannot
+    // miss a fight the way a scan can.
+    inline constexpr std::uint32_t AttackerAnswerWindowMs = 10000;
+    inline bool AttackedBotRecently(std::uint32_t lastDamageAgeMs)
+    {
+        return lastDamageAgeMs <= AttackerAnswerWindowMs;
+    }
+
     // Revenge (self-defence) answers before every other gate in
     // AttackAnythingAction::isUseful: a mob that already holds the bot as
-    // its victim is fought while travelling, while wounded, and by healers
-    // that otherwise start no fights. Answering pulls nothing new.
-    // Callers pass target->GetVictim() == bot (non-player hostile target).
-    inline bool ShouldAnswerAttacker(bool victimIsBot)
+    // its victim, or that damaged it in the answer window above, is fought
+    // while travelling, while wounded, and by healers that otherwise start no
+    // fights. Answering pulls nothing new.
+    inline bool ShouldAnswerAttacker(bool victimIsBot, bool damagedBotRecently = false)
     {
-        return victimIsBot;
+        return victimIsBot || damagedBotRecently;
     }
 
     // Hard-mob ignore (AttackersValue::IgnoreTarget): a +6 mob on a long

@@ -29,34 +29,47 @@ bool DpsAssistAction::isUseful()
 
 bool AttackAnythingAction::isUseful()
 {
+    // A unit that just hit the bot must not be left unanswered; when the live run
+    // still shows a death, this names the first gate that refused. Throttled per
+    // bot and attacker in NoteNoAnswer (`[W1] no-answer`).
+    auto refuse = [this](char const* gate)
+    {
+        if (Unit* attacker = ai->RecentHostileDamager())
+            ai->NoteNoAnswer(attacker, gate);
+        return false;
+    };
+
     if (!bot->IsAlive()) // a ghost travelling or picking fights instead of going for its corpse
         return false;
 
     if (!ai->AllowActivity(GRIND_ACTIVITY)) //Bot not allowed to be active
-        return false;
+        return refuse("activity");
 
     if (ai->HasRealPlayerMaster())
-        return false;
+        return refuse("has-master");
 
     if (!AI_VALUE(bool, "can move around"))
-        return false;
+        return refuse("cannot-move");
 
     Unit* target = GetTarget();
 
     if (!target || !ai->IsSafe(target))
-        return false;
+        return refuse(target ? "not-safe" : "no-target");
 
-    // Revenge first: a mob already fighting the bot (victim set) is always
-    // answered, even wounded and even while travelling - this is self-defence
-    // on every trip, including a completed hand-in walk. Like the donor (whose
+    // Revenge first: a mob already fighting the bot (victim set), or one that
+    // damaged it inside ai::AttackerAnswerWindowMs, is always answered, even
+    // wounded and even while travelling - this is self-defence on every trip,
+    // including a completed hand-in walk. Like the donor (whose
     // AttackAnythingAction has no facing gate), there is no isInFront check: a
     // mob that aggros from the side or behind while the bot walks on never
     // stands in front, and requiring it left travelling bots dying without
     // fighting back (quest-taker trips: 5% fought back within 90 s vs 60-93%
     // elsewhere, Oct 2026 pool). Answering an attacker that already holds the
-    // bot as victim pulls nothing new, so there is no adds risk.
+    // bot as victim pulls nothing new, so there is no adds risk; the damage
+    // memory covers the attacker the core dropped from the attacker scan after
+    // an evade/not-reachable combat stop.
     bool const isRevenge = !target->IsPlayer() && target->IsHostileTo(bot) &&
-        ai::ShouldAnswerAttacker(target->GetVictim() == bot);
+        ai::ShouldAnswerAttacker(target->GetVictim() == bot, ai->WasRecentlyDamagedBy(target));
     if (isRevenge)
         return true;
 
@@ -66,34 +79,34 @@ bool AttackAnythingAction::isUseful()
     // that attacks it; without this the live delivery walks stopped at every
     // pack and the 8-minute fallback mailed the stock instead.
     if (AI_VALUE(bool, "has guild order delivery"))
-        return false;
+        return refuse("delivery");
 
     // An order bot healing from a death (resurrection sickness or under half
     // health) starts no new fight: the camp that killed it is where it stands,
     // and each new pull there ended at the spirit healer with a fresh sickness.
     // The revenge above still answers everything that attacks it.
     if (ai::GuildOrderRecovering(bot))
-        return false;
+        return refuse("recovering");
 
     // Healers start no fights on their own: without a dps kit (offdps) the
     // order would arm a target the combat engine never swings at. Revenge
     // above already answered, so this gate only ever refuses a NEW pull.
     if (ai->ContainsStrategy(STRATEGY_TYPE_HEAL) && !ai->HasStrategy("offdps", BotState::BOT_STATE_COMBAT))
-        return false;
+        return refuse("healer");
 
     // A pool bot fresh from a revive (50% health, standing where it died or
     // at the graveyard) pulls nothing for the revive grace minute: it rests
     // first. Over half of all revives died again within 10 min (Oct 2026
     // pool). Revenge above still answers anything that attacks it.
     if (ai->InReviveGrace() && sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
-        return false;
+        return refuse("revive-grace");
 
     // The same for the whole resurrection sickness: at a quarter of its stats a
     // free bot that pulls a mob its own level dies again, back at the healer
     // with a fresh sickness. Revenge above still answers anything that attacks.
     if (bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS) && sRandomBotFacade.IsFreeBot(bot) &&
         !ai->HasRealPlayerMaster())
-        return false;
+        return refuse("sickness");
 
     // A finished quest waiting at its taker is the bot's own business: the walk
     // to the hand-in must not lose to "attack before being attacked", or a bot
@@ -111,7 +124,7 @@ bool AttackAnythingAction::isUseful()
         QuestTravelDestination* questDestination = static_cast<QuestTravelDestination*>(destination);
         if (bot->GetQuestStatus(questDestination->GetQuestId()) == QUEST_STATUS_COMPLETE &&
             CanFreeMoveValue::CanFreeMoveTo(ai, *travelTarget->getPosition()))
-            return false;
+            return refuse("quest-taker");
     }
     // A wounded pool bot sits out a NEW pull until it eats/drinks back above
     // mediumHealth (mana users: mediumMana too). Revenge above already
@@ -126,7 +139,7 @@ bool AttackAnythingAction::isUseful()
         uint8 const manaPct = hasMana ? AI_VALUE2(uint8, "mana", "self target") : 100;
         if (ai::ShouldDeferGrindPull(healthPct, hasMana, manaPct,
             sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.mediumMana))
-            return false;
+            return refuse("low-resource");
     }
 
     // The pre-emptive "attack before being attacked" strike while travelling
@@ -139,7 +152,7 @@ bool AttackAnythingAction::isUseful()
         return true;
 
     if (AI_VALUE(bool, "travel target traveling") && CanFreeMoveValue::CanFreeMoveTo(ai, *travelTarget->getPosition())) //Bot is traveling
-        return false;
+        return refuse("travelling");
 
     return true;
 }
@@ -152,17 +165,42 @@ bool ai::AttackAnythingAction::isPossible()
 bool ai::AttackAnythingAction::Execute(Event& event)
 {
     // Recheck cached picks before AttackAction can arm a target or start moving.
-    if (!GrindTargetValue::IsAllowedInstanceTarget(ai, GetTarget()))
+    Unit* selfTarget = GetTarget();
+    if (!GrindTargetValue::IsAllowedInstanceTarget(ai, selfTarget))
         return false;
 
     bool result = AttackAction::Execute(event);
+    if (!result && selfTarget && ai->WasRecentlyDamagedBy(selfTarget))
+    {
+        // An attacker the core has flagged evading/unreachable refuses the arm (the
+        // same flag drops all damage aimed at it), but standing still in its range is
+        // what killed the bot. Close the distance anyway unless it is walking home
+        // invulnerable - the reach action refuses that chase on purpose. The flag
+        // clears once the target can be hit; the next order then lands.
+        bool const evading = selfTarget->IsCreature() && static_cast<Creature*>(selfTarget)->IsInEvadeMode();
+        char const* gate = "attack-refused";
+        if (evading)
+            gate = "evading";
+        else if (selfTarget->IsCreature() && static_cast<Creature*>(selfTarget)->CanNotReachTarget())
+            gate = "unreachable";
+        ai->NoteNoAnswer(selfTarget, gate);
+        if (!evading)
+        {
+            const bool rangedKit = ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
+                !ai->HasStrategy("close", BotState::BOT_STATE_COMBAT);
+            if (ai->DoSpecificAction(rangedKit ? "reach spell" : "reach melee", event, true))
+                SetDuration(ai->GetAIInternalUpdateDelay());
+        }
+    }
     if (result)
     {
         Unit* grindTarget = GetTarget();
+        bool const selfDefence = grindTarget && ai->WasRecentlyDamagedBy(grindTarget);
         // The grind pick is cached: a mob the core flagged unreachable after the pick
         // still gets ordered here. Refuse it before "current target" arms, so the bot
-        // never holds a ghost it cannot path to.
-        if (grindTarget && grindTarget->IsCreature() &&
+        // never holds a ghost it cannot path to. Self-defence keeps the order: the
+        // reach action gives up on it, but the next hit updates the memory anyway.
+        if (!selfDefence && grindTarget && grindTarget->IsCreature() &&
             static_cast<Creature*>(grindTarget)->CanNotReachTarget())
         {
             return false;

@@ -241,6 +241,21 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         return !AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry()));
     };
 
+    // Self-defence first: the unit that holds the bot as victim, or that damaged
+    // it inside ai::AttackerAnswerWindowMs, is the pick whatever the travel,
+    // recovery, level, leash, evade and unreachable rules say. The damage hook
+    // remembers a hit the core has already dropped from the attacker scan, and
+    // the action's revenge block needs the pick to be non-null to run at all.
+    // Players are left to the enemy-player kit, as every grind path does.
+    if (Unit* attacker = ai->SelfDefenceTarget())
+    {
+        if (!attacker->IsPlayer() && IsAllowedInstanceTarget(ai, attacker))
+        {
+            logGrind(attacker, "(hostile) selected (self-defence).");
+            return attacker;
+        }
+    }
+
     std::list<ObjectGuid> attackers = context->GetValue<std::list<ObjectGuid>>("possible attack targets")->Get();
     for (std::list<ObjectGuid>::iterator i = attackers.begin(); i != attackers.end(); i++)
     {
@@ -255,12 +270,16 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         // The core flags a creature it cannot path to long before it walks home:
         // m_TargetNotReachableTimer > 3 s (IsEvadeBecauseTargetNotReachable) while the
         // full evade reset takes 24 s. An order placed in that window never lands.
-        if (unit->IsCreature() && static_cast<Creature*>(unit)->CanNotReachTarget())
+        // Self-defence: an attacker that just hit the bot keeps the order even while
+        // the core has it flagged; the reach action decides how far to chase, and it
+        // refuses to follow an evading one home on purpose. New pulls keep both flags.
+        bool const selfDefence = ai->WasRecentlyDamagedBy(unit);
+        if (!selfDefence && unit->IsCreature() && static_cast<Creature*>(unit)->CanNotReachTarget())
         {
             logGrind(unit, "(hostile) ignored (unreachable).");
             continue;
         }
-        if (unit->IsCreature() && static_cast<Creature*>(unit)->IsInEvadeMode())
+        if (!selfDefence && unit->IsCreature() && static_cast<Creature*>(unit)->IsInEvadeMode())
         {
             logGrind(unit, "(hostile) ignored (evading).");
             continue;

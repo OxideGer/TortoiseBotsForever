@@ -16,6 +16,8 @@ using ai::FormatDeathAttackers;
 using ai::IsDeathAttackerSnapshotFresh;
 using ai::IsHopelessSingleAttacker;
 using ai::RestStopHealthPct;
+using ai::AttackerAnswerWindowMs;
+using ai::AttackedBotRecently;
 using ai::ShouldAnswerAttacker;
 using ai::ShouldDrinkAtManaPct;
 using ai::ShouldResumeDrink;
@@ -134,10 +136,18 @@ int main()
         CHECK(formatted.first == "Mob0(5)Mob1(5)Mob2(5)Mob3(5)Mob4(5)Mob5(5)Mob6(5)Mob7(5)");
     }
 
-    // Revenge answers whenever the mob holds the bot as victim - the only
-    // input; wounds, travel and healer spec are decided by other gates.
+    // Revenge answers whenever the mob holds the bot as victim or damaged it
+    // inside the answer window; wounds, travel and healer spec are decided by
+    // other gates. The window covers an attacker the core has already dropped
+    // from getAttackers() after an evade/not-reachable combat stop.
     CHECK(ShouldAnswerAttacker(true));
+    CHECK(ShouldAnswerAttacker(true, true));
+    CHECK(ShouldAnswerAttacker(false, true));
     CHECK(!ShouldAnswerAttacker(false));
+    CHECK(!ShouldAnswerAttacker(false, false));
+    CHECK(AttackedBotRecently(0));
+    CHECK(AttackedBotRecently(AttackerAnswerWindowMs));
+    CHECK(!AttackedBotRecently(AttackerAnswerWindowMs + 1));
 
     // Hard-mob ignore keeps the old +5 line, but never for a mob already
     // fighting the bot: that one stays valid so revenge can answer.
