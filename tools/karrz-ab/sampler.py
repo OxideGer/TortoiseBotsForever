@@ -45,7 +45,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from dungeon_catalog import DUNGEONS_EXTENDED
+from dungeon_catalog import DUNGEONS_EXTENDED, dev_baselines
 
 SOAP_ACTION = "urn:TC#executeCommand"
 SOAP_ENVELOPE = (
@@ -112,7 +112,7 @@ for _dungeon in DUNGEONS.values():
     _dungeon["encounter_ids"] = {boss[0]: index for index, boss in enumerate(_dungeon["bosses"])}
     _dungeon["optional"] = []
     _dungeon["final"] = _dungeon["bosses"][-1][0]
-for _key, _dungeon in DUNGEONS_EXTENDED.items():
+for _key, _dungeon in {**DUNGEONS_EXTENDED, **dev_baselines()}.items():
     DUNGEONS[_key] = dict(_dungeon, encounter_ids=dict(_dungeon["bosses"] + _dungeon["optional"]))
 
 

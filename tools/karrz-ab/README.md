@@ -109,3 +109,42 @@ retains its existing interval/timeout handling.
 The tests use fake transports only, including non-contiguous/reordered IDs, unknown
 replies, optional CSV fields and unchanged clear-time semantics. They do not start
 any server, access credentials, or prove live encounter-state persistence.
+
+## Opt-in dev-plan baseline
+
+The existing dungeon keys still use the reviewed-fix requirements above. For the
+first baseline against **dev `d06c5c5cfa45706e318497aeafccaac86536b860`**, choose one
+of these explicit aliases with `--dungeon` in **both** sampler and scorer:
+
+| Baseline key | Required count | Remain recorded, now optional | Final label |
+|---|---:|---|---|
+| `mara_orange_dev` | 6 | Celebras | Theradras |
+| `brd_dev` | 10 | Plugger, Phalanx, Seven | Thaurissan |
+| `lbrs_dev` | 7 | Gizrul | Wyrmthalak |
+| `strat_live_dev` | 3 | Timmy | Willey |
+| `strat_ud_dev` | 5 | Ramstein | Rivendare |
+| `scholo_dev` | 10 | Gandling | Alexei |
+
+These are frozen baseline lists, not an automatic promise to track future dev
+changes. Every omitted requirement remains an optional CSV observation with the
+same core encounter index. The original optional observations remain too. The
+baseline choice changes the required set only; scoring formulas, final-label
+semantics and optional-error handling remain unchanged. No routes or migrations
+are installed by selecting an alias. Ramstein being optional in the old explicit
+plan list does not remove his actual core prerequisite for Baron access.
+
+Example (only run when the game test itself is authorized):
+
+```
+python3 tools/karrz-ab/sampler.py --side a --dungeon scholo_dev \
+    --out run-a-scholo-dev-1.csv --members Atank,Ahealer,Amage,Arogue,Ahunter \
+    --tank Atank --tag dev-d06c5c5cf --config /path/to/soap.json
+python3 tools/karrz-ab/score.py --csv run-a-scholo-dev-1.csv --dungeon scholo_dev
+```
+
+Use the same alias and core encounter contract on side B. Keep the key/revision
+in the capture filename/tag and review record: CSV map/column sets do not select
+a baseline automatically. Scoring a baseline capture under `scholo` instead of
+`scholo_dev` deliberately retains the Gandling requirement and may report no clear.
+The result's `dungeon` key records the alias selected for scoring. Other routes
+retain their existing keys; no baseline aliases are needed for them.

@@ -154,3 +154,28 @@ DUNGEONS_EXTENDED = {'uldaman': {'name': 'Uldaman',
                          ('Gordok', 16)],
               'optional': [('Kreeg', 11), ('Chorush', 15)],
               'final': 'Gordok'}}
+
+# Explicit snapshot, not a moving "current dev" promise. Existing route keys keep
+# their reviewed-fix requirements; baseline aliases only change catalogue data.
+DEV_BASELINE_REVISION = 'd06c5c5cfa45706e318497aeafccaac86536b860'
+DEV_BASELINE_EXCLUSIONS = {
+    'mara_orange': ('Celebras',),
+    'brd': ('Plugger', 'Phalanx', 'Seven'),
+    'lbrs': ('Gizrul',),
+    'strat_live': ('Timmy',),
+    'strat_ud': ('Ramstein',),
+    'scholo': ('Gandling',),
+}
+
+
+def dev_baselines():
+    """Independent, opt-in catalogues retaining excluded bosses as observations."""
+    profiles = {}
+    for key, excluded in DEV_BASELINE_EXCLUSIONS.items():
+        source = DUNGEONS_EXTENDED[key]
+        required = [boss for boss in source['bosses'] if boss[0] not in excluded]
+        optional = list(source['optional']) + [boss for boss in source['bosses'] if boss[0] in excluded]
+        profiles[key + '_dev'] = dict(source, name=source['name'] + ' [dev d06c5c5cf baseline]',
+                                     bosses=required, optional=optional, final=required[-1][0],
+                                     baseline_revision=DEV_BASELINE_REVISION)
+    return profiles
