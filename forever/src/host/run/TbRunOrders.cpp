@@ -777,9 +777,10 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
 }
 
 // The route return's teleport (DungeonRun::RouteReturnTick): one member that made no way to the lead bot for the stall
-// budget is brought to it, its combat dropped first (the summon portal is cancelled by any combat and a bot left to walk
-// back pulls every pack on the way). The run's own order, never a `.tb cmd`; a host bot only, never a real player. The
-// member takes `stay` at the lead bot once it lands; the run's next tick orders it on. A refused stay never teleports it.
+// budget is brought to it (a bot left to walk back pulls every pack on the way). The run's own order, never a `.tb cmd`;
+// a host bot only, never a real player. The glue refuses the teleport while either side is in combat or teleporting: the
+// member keeps walking and the next stall budget tries again. It takes `stay` at the lead bot once it lands; the run's
+// next tick orders it on. A refused stay never teleports it.
 OrderAnswer DoBring(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs)
 {
     if (!ctx.fromRun)

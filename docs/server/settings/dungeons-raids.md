@@ -444,7 +444,8 @@ How long a route-returning member may make no progress toward the lead bot befor
 **Default:** `60` · **Values:** `5`-`600` seconds · **Restart:** needed
 
 Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member that did not get 5 yd closer to the
-lead bot for this long is teleported to it (its combat dropped first), and the run notes it. Two teleports, each with its own budget, then the route is
+lead bot for this long is teleported to it, and the run notes it (the teleport is refused while either side is in combat: the walk keeps going and the next
+budget tries again). Two teleports, each with its own budget, then the route is
 dropped and the ordinary regroup gather walks the member in by its own follow: the run never pauses over a walk back that cannot move, and still waits
 for the member. A real player in the party is never teleported. A fight of its own is no stall: the walk is held while it fights and the time does not
 count ([`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec)). The time the walk is held back while the
