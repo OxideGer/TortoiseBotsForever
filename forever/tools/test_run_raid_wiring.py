@@ -228,10 +228,12 @@ def check_boundaries():
     # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
     # The formation slot walk is the formation feature's own engine code: its
     # policy, shapes, trigger and action change with it.
+    # The dungeon-run policy is the run leader's own: a run fix (a step's boundary, a task's answer) changes it.
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
-               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h"}
+               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
+               "runtime/DungeonRunPolicy.h"}
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
