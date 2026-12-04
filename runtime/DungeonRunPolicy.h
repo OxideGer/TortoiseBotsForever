@@ -21246,6 +21246,16 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             std::string const who = it->first;
             std::string const reason = who + " made no way to the lead bot for " +
                 std::to_string(f.routeReturnStallMs / 1000) + " s (" + Num(yd) + " yd from it)";
+            // The lead bot hangs off the floor (a ledge, mid-air: the glue's feet probe): no teleport lands a bot there,
+            // and the walk goes on. The budget is spent, so a lead bot that stays off the floor ends at the gather.
+            if (f.leadOffFloor)
+            {
+                ++it->second.brings;
+                it->second.ms = r.runMs;
+                it->second.sentMs = 0;
+                r.note = "route return: " + reason + ": the lead bot is off the floor, no teleport lands on it";
+                return true;
+            }
             // A real player in the party would see the teleport: the gather's own follow walks the member in instead.
             if (!f.players.empty() || it->second.brings >= kRouteReturnBringTries)
             {

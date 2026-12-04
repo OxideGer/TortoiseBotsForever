@@ -310,7 +310,7 @@ The run protects itself with these rules:
   follows, and a player-led run always keeps the follow (the bots follow the player). A member that did not get closer to the lead bot by 5 yd for 60 s
   (`AiPlayerbot.DungeonRunRouteReturnStallSec`; the time the walk is held back by a party fight does not count) is brought to it by teleport (bot-only
   parties: a real player in the party would see it, and the ordinary gather walks the member in there); two teleports, each with its own budget, then the
-  gather takes over, so the run never pauses over a walk back that cannot move. A fight of its own (the party not in it) is no pause: the tank goes to the
+  ordinary gather takes the member; the route itself never pauses the run (the gather keeps its own ceiling). A fight of its own (the party not in it) is no pause: the tank goes to the
   enemy the member fights, the walk waits, and the route goes on when that fight ends; only a fight that lasts 120 s with the enemy losing no health
   pauses the run, naming the enemy and whether the member is losing (`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`). A pause drops the walk: after a
   resume the member starts the walk again with a fresh clock, even if a revive or a summon holds it for a moment after the resume. A member still dead is

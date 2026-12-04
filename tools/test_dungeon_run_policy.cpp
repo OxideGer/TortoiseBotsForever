@@ -20199,6 +20199,36 @@ static void TestRouteReturnTeleportsToTheLeadAfterTheStall()
     CHECK(r.routeReturnFailed.count("Healer") == 1);
 }
 
+// #801 review: a lead bot hanging off the floor is no landing for a teleport (the glue's own rule for the summon and the
+// teleport return): the route spends the budget and the member walks on; a lead bot that stays off the floor ends at the gather.
+static void TestRouteReturnNoTeleportOntoALeadOffTheFloor()
+{
+    DungeonPlan p;
+    p.steps = { Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Pull, 40, {11322}) };
+    Run r = Start(&p);
+    r.step = 2;
+    r.waitFor.insert("Healer");
+    Facts f = Party(40);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 30.0f;
+    f.routeReturnStallMs = 60000;
+    f.leadOffFloor = true;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 40.0f;
+    MemberFact healer = Mem("Healer", 140.0f);
+    healer.x = -100.0f;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 140.0f;
+    CHECK(Tick(r, f) == "walk Healer 40.0 0.0 0.0");
+    std::string order;
+    for (int i = 0; i < 6; ++i)
+        order = Tick(r, f, 10000);
+    CHECK(order.rfind("bring", 0) != 0);
+    CHECK(r.note.find("off the floor") != std::string::npos);
+    CHECK(r.routeReturn["Healer"].brings == 1);
+    CHECK(r.state == State::Running);
+}
+
 // #801: a member that keeps closing on the lead bot is never teleported: every 5 yd it bettered restarts the stall budget,
 // however long the walk takes.
 static void TestRouteReturnProgressKeepsWalking()
@@ -40544,6 +40574,7 @@ int main()
     TestRouteReturnWalksToTheLeadBot();
     TestRouteReturnTeleportsToTheLeadAfterTheStall();
     TestRouteReturnProgressKeepsWalking();
+    TestRouteReturnNoTeleportOntoALeadOffTheFloor();
     TestRouteReturnNeverTeleportsWithAPlayerInTheParty();
     TestRouteReturnEndsAtTheLeadBot();
     TestRouteReturnClockDoesNotSurviveAPause();
