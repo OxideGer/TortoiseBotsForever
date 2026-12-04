@@ -1,3 +1,5 @@
+#include <cmath>
+#include <vector>
 
 #include "playerbot/playerbot.h"
 #include "DpsTargetValue.h"
@@ -16,6 +18,7 @@
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
 #include "host/TbGuidKey.h"
 #include "host/TbIgnore.h"
+#include "host/run/TbRunPlan.h"
 
 using namespace ai;
 
@@ -449,33 +452,69 @@ namespace
         return target;
     }
 
-    // A gap closer castable on this mob right now. In 1.12 only Intercept
-    // counts: Charge is out-of-combat only, and Feral Charge needs bear form
-    // (bears tank, and tanks never chase runners). Intercept still needs
-    // Berserker Stance, rage and its cooldown, which CanCastSpell checks; its
-    // range is the runner leash, so range is left to the policy.
-    bool GapCloserReady(PlayerbotAI* ai, Player* bot, Unit* unit)
+    // Whether a live, unpulled pack stands by this runner's way (the run's own flee guard, ai::RunnerBesidePack): a
+    // run member does not chase it there, whatever its own leash says. The glue's read is the run's own flee scan
+    // (TbRunPlan.h RunnerPacksOfMember); the units of this bot's fight are not another pack's.
+    bool RunPackBlocksRunner(PlayerbotAI* ai, Player* bot, Unit* unit)
     {
-        return bot->GetClass() == CLASS_WARRIOR &&
-            ai->CanCastSpell("intercept", unit, 0, nullptr, true);
+        if (!ai || !bot || !unit)
+            return false;
+        std::vector<ai::RunnerPackReach> packs;
+        if (!TortoiseBots::run::RunnerPacksOfMember(bot, unit, packs))
+            return false;
+        std::list<ObjectGuid> const& attackers =
+            ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get();
+        auto const pulled = [&attackers](std::uint64_t guid)
+        {
+            for (ObjectGuid const& g : attackers)
+                if (TortoiseBots::guid::Key(g) == guid)
+                    return true;
+            return false;
+        };
+        return ai::RunnerBesidePack(TortoiseBots::guid::Key(unit->GetGUID()), unit->GetPositionX(),
+            unit->GetPositionY(), unit->GetPositionZ(), packs, pulled);
+    }
+
+    // A run leader's chase order on a runner that has run past the runner leash from where this step's fight started,
+    // or that has a live unpulled pack by its way: the run's own chase is bounded the same way (DungeonRun::
+    // FleeFinishTarget, FleeChaseIntoPack), so the order is let go there rather than walking the party into the pack
+    // the runner runs to. A player's order is always obeyed, and a bot with no running run is not bounded by it (the
+    // leash is the run's rule, not every group's).
+    bool RunChaseLetGo(PlayerbotAI* ai, Player* bot, Unit* target)
+    {
+        float ax = 0.0f, ay = 0.0f, az = 0.0f;
+        if (!target || !AttackersValue::IsRunningMob(target) || target->GetHealthPct() >= ai::kRunnerFinishHealthPct ||
+            !TortoiseBots::run::FightAnchorOfMember(bot, ax, ay, az))
+            return false;
+        if (RunPackBlocksRunner(ai, bot, target))
+            return true;
+        float const dx = target->GetPositionX() - ax;
+        float const dy = target->GetPositionY() - ay;
+        float const dz = target->GetPositionZ() - az;
+        return std::sqrt(dx * dx + dy * dy + dz * dz) > ai::kRunnerFightLeashYd;
     }
 
     // Finish a mob of the party's fight that runs away at low health
-    // (RunnerFinishPolicy): ranged in range, melee with a gap closer on a short
-    // leash; during a hold ("stay") only what the bot reaches from its spot.
-    // The current target wins a tie, so a runner is never dropped for a fresh
-    // mob. Reads the cached attackers list only.
+    // (RunnerFinishPolicy): ranged in range, melee and the tank on a short leash
+    // from where the fight started; during a hold ("stay") only what the bot
+    // reaches from its spot. The current target wins a tie, so a runner is never
+    // dropped for a fresh mob. Reads the cached attackers list only.
     Unit* FinishRunnerTarget(PlayerbotAI* ai, Player* bot, Unit* current, GeneralDpsStrategy& ccProbe)
     {
         ai::RunnerChaser chaser;
         chaser.healer = PlayerbotAI::IsHeal(bot);
-        chaser.tank = PlayerbotAI::IsTank(bot);
-        if (chaser.healer || chaser.tank)
+        if (chaser.healer)
             return nullptr;
+        chaser.tank = PlayerbotAI::IsTank(bot);
         chaser.ranged = ai->IsRanged(bot);
         chaser.holding = ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT);
         chaser.spellRange = ai->GetRange("spell");
         chaser.meleeReach = sPlayerbotAIConfig.meleeDistance + 5.0f;
+
+        // The run's step anchor bounds the chase, kept for the whole step so a chase that re-enters combat does not
+        // slide the leash forward; a bot outside a run has no such bound (its own fight is enough).
+        float ax = 0.0f, ay = 0.0f, az = 0.0f;
+        bool const runBound = TortoiseBots::run::FightAnchorOfMember(bot, ax, ay, az);
 
         Unit* const ccTarget = ai->GetAiObjectContext()->GetValue<Unit*>("cc target")->Get();
         Unit* best = nullptr;
@@ -497,13 +536,20 @@ namespace
             facts.feared = unit->HasAuraType(SPELL_AURA_MOD_FEAR);
             facts.healthPct = unit->GetHealthPct();
             facts.distance = bot->GetDistance(unit);
+            if (runBound)
+            {
+                float const dx = unit->GetPositionX() - ax;
+                float const dy = unit->GetPositionY() - ay;
+                float const dz = unit->GetPositionZ() - az;
+                facts.anchorDistance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            }
             facts.ccTarget = unit == ccTarget || ccProbe.IsCcTarget(unit);
             if (!ai::IsFinishableRunner(facts))
                 continue;
-            // The gap closer is judged per mob, and only for a melee bot.
-            ai::RunnerChaser mobChaser = chaser;
-            mobChaser.hasGapCloser = !chaser.ranged && GapCloserReady(ai, bot, unit);
-            if (!ai::ShouldFinishRunner(facts, mobChaser))
+            // A live unpulled pack by its way: no chase (the run's own flee guard, the same rule and the same read).
+            if (runBound)
+                facts.besidePack = RunPackBlocksRunner(ai, bot, unit);
+            if (!ai::ShouldFinishRunner(facts, chaser))
                 continue;
             if (IsWastedDpsTarget(ai, unit) || HeldDpsTarget(ai, bot, unit) ||
                 AttackersValue::IsKeepoutSetAside(unit, bot))
@@ -539,9 +585,10 @@ Unit* DpsTargetValue::Calculate()
 
     // Explicit orders and raid marks remain ahead of tank assistance. A one_at_a_time non-pick is the one exception:
     // the ordered bot falls through to the normal pick, which converges on the sole pick with everyone else.
-    // (No recursion: the non-pick falls through to the picks below, which never read the explicit target.)
+    // (No recursion: the non-pick falls through to the picks below, which never read the explicit target.) A run
+    // leader's chase of a runner past its leash falls through too, to the picks below.
     if (Unit* explicitTarget = GetExplicitAttackTarget())
-        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget))
+        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChaseLetGo(ai, bot, explicitTarget))
             return explicitTarget;
 
     // A Four Horsemen mark carrier fights the horseman at its new corner
