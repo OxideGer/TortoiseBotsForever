@@ -1529,6 +1529,7 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
         if (bot->GetLiquidStatus() == LIQUID_MAP_NO_WATER)
         {
             lastMove.breathSurfaceSinceMs = 0;
+            lastMove.breathRetrySinceMs = 0;
             return false;
         }
         BotSwimPolicy::BreathWatch const held = BotSwimPolicy::BreathWatchStep(false, breathLeft, nowMs,

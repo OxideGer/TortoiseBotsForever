@@ -299,6 +299,8 @@ namespace ai
         SurfaceForBreathAction(PlayerbotAI* ai) : MovementAction(ai, "surface for breath") {}
         bool Execute(Event&) override { return SurfaceForBreath(ai, bot); }
         bool isUseful() override { return true; }
+        // A run's revive return hold stops ordinary movement; a bot running out of breath still comes up.
+        bool isPossible() override { return ai->CanMove(true); }
     };
 
     class FleeAction : public MovementAction
