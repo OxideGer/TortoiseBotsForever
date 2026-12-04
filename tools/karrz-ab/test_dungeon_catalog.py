@@ -31,6 +31,16 @@ CASES = {
 }
 
 
+OPTIONAL_NAMES = {
+    'uldaman': '', 'zf': 'Nekrum', 'mara_orange': 'Vyletongue',
+    'mara_purple': 'Noxxion Razorlash', 'st': 'Hazzas Avatar',
+    'brd': 'Roccor RingOfLaw Loregrain Stilgiss Hurley Ribbly Vault Moira',
+    'lbrs': 'Urok', 'strat_live': 'Forresten Malor Unforgiven Hammersmith Ezra Malown Skul',
+    'strat_ud': 'Swordsmith Malown Stonespine', 'scholo': 'Kirtonos Marduk Kormok',
+    'dm_east': 'Pusillin', 'dm_west': 'Helnurath Tsuzee', 'dm_north': 'Kreeg Chorush',
+}
+
+
 class FakeTransport:
     def __init__(self, map_id, unknown=None):
         self.map_id = map_id
@@ -56,6 +66,7 @@ class DungeonCatalog(unittest.TestCase):
         self.assertEqual(spec['map'], map_id)
         self.assertEqual([b[0] for b in spec['bosses']], names.split())
         self.assertEqual(spec['final'], final)
+        self.assertEqual(spec['optional'], list(zip(OPTIONAL_NAMES[key].split(), optional_ids)))
         polls = sampler.polled_encounters(spec)
         self.assertEqual([index for _, index in polls], ids + optional_ids)
         self.assertEqual(len({name for name, _ in polls}), len(polls))
@@ -98,6 +109,25 @@ class DungeonCatalog(unittest.TestCase):
             with open(path, newline='') as f:
                 rows = list(csv.DictReader(f))
         return rc, rows, stderr.getvalue()
+
+
+    def test_cases_cover_each_extended_dungeon(self):
+        self.assertEqual(set(CASES), set(sampler.DUNGEONS_EXTENDED))
+        self.assertEqual(set(OPTIONAL_NAMES), set(CASES))
+
+    def test_optional_poll_time_can_overrun_interval_and_duration(self):
+        class SlowOptional(FakeTransport):
+            def command(self, command):
+                if command in ('.instance getbossstate 11 Tank', '.instance getbossstate 15 Tank'):
+                    # run_main_fixture replaces sleep with a clock advance; no wall-clock delay.
+                    sampler.time.sleep(20)
+                return super().command(command)
+        rc, rows, diagnostic = self.run_main_fixture(SlowOptional(429))
+        self.assertEqual((rc, len(rows)), (0, 1))
+        self.assertEqual(float(rows[0]['elapsed_s']), 40)
+        self.assertNotIn('consecutive failed samples', diagnostic)
+        self.assertEqual(rows[0]['Kreeg_alive'], '1')
+        self.assertEqual(rows[0]['Chorush_alive'], '1')
 
     def test_optional_failure_does_not_abort_after_five_samples(self):
         rc, rows, diagnostic = self.run_main_fixture(FakeTransport(429, unknown=11))

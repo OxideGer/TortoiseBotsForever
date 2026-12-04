@@ -86,8 +86,9 @@ uses the last required death for clear time, and ignores optional columns. A fin
 death alone is not a clear. RFC/WC/SFK commands, column order and scoring are retained.
 The sampler still ends at its duration/error limit or interruption, not a boss flag.
 
-Provenance: the v2 dungeon entry list was reconciled with reviewed local plan changes
-(high `9f3b8a8f5`, low `a985e5e`). Compared with the original v2 list:
+Provenance: the Timmy, Celebras and Gizrul requirements come from the plan work
+on `fix/dungeon-plan-events`. The v2 dungeon entry list was reconciled with the
+reviewed high `9f3b8a8f5` and low `a985e5e` changes. Compared with the original v2 list:
 
 - Orange Mara adds Celebras after Razorlash; Vyletongue remains optional.
 - LBRS adds Gizrul after Halycon.
@@ -103,8 +104,27 @@ IDs match `*ENC_*` enum values in the Classic instance scripts at core
 are catalogue provenance, not silently applied migrations: ensure both test sides
 use the agreed required list before comparing runs. Mara/Stratholme share maps
 across wings; a map ID does not identify which route was run. Choose the matching
-key explicitly. Added observations increase command count per sample; the sampler
-retains its existing interval/timeout handling.
+key explicitly.
+
+### Optional-poll timing limitation
+
+There is **no total optional-poll time cap per sample**. Optional commands run
+sequentially after required commands, using the existing transport's default
+20-second timeout for each request. That timeout is not a strict aggregate
+wall-clock deadline (a response body can involve multiple socket reads).
+`--interval` is a target cadence: the sampler sleeps only when polling finishes
+within it. `--max-minutes` is checked between samples, so an in-flight sample can
+finish after that duration. Optional failures are nonfatal, but they can still
+delay the CSV row and the next required sample.
+
+For example, DM North has two optional observations. If each takes 20 seconds,
+they alone add 40 seconds to a sample, even with `--interval 1`. The dev BRD
+baseline has 11 optional observations, so repeated per-request delays can be
+much longer. The fake-clock regression exercises the real main loop with the
+DM North example: one row is retained at 40 seconds despite a 6.6-second run
+duration. This documents existing behavior; it does not introduce a timeout cap
+or establish a 40-second maximum. Account for this when selecting cadence and
+comparing capture timing on both sides.
 
 The tests use fake transports only, including non-contiguous/reordered IDs, unknown
 replies, optional CSV fields and unchanged clear-time semantics. They do not start
