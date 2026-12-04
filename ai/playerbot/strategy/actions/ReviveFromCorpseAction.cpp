@@ -571,7 +571,13 @@ bool ReviveFromCorpseAction::Execute(Event& event)
         char escapeInfo[96];
         snprintf(escapeInfo, sizeof(escapeInfo), "%.1f,%.1f,%.1f %s",
             escapeX, escapeY, escapeZ, escaped ? "moving" : "refused");
-        sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "corpse", escapeInfo);
+        char escapeMap[16];
+        snprintf(escapeMap, sizeof(escapeMap), "map %u", bot->GetMapId());
+        char escapeWhy[32] = "";
+        if (!escaped)
+            snprintf(escapeWhy, sizeof(escapeWhy), "%s",
+                ai::MoveFailReasonName(AI_VALUE(LastMovement&, "last movement").moveFailReason));
+        sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "corpse", escapeInfo, escapeMap, escapeWhy);
         sLog.outDetail("[BOT CORPSE] %s: revive escape (corpse) to %s",
             bot->GetName().c_str(), escapeInfo);
     }
@@ -1180,7 +1186,13 @@ bool SpiritHealerAction::Execute(Event& event)
                 char escapeInfo[96];
                 snprintf(escapeInfo, sizeof(escapeInfo), "%.1f,%.1f,%.1f %s",
                     escapeX, escapeY, escapeZ, escaped ? "moving" : "refused");
-                sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "healer", escapeInfo);
+                char escapeMap[16];
+                snprintf(escapeMap, sizeof(escapeMap), "map %u", bot->GetMapId());
+                char escapeWhy[32] = "";
+                if (!escaped)
+                    snprintf(escapeWhy, sizeof(escapeWhy), "%s",
+                        ai::MoveFailReasonName(AI_VALUE(LastMovement&, "last movement").moveFailReason));
+                sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "healer", escapeInfo, escapeMap, escapeWhy);
                 sLog.outDetail("[BOT CORPSE] %s: revive escape (healer) to %s",
                     bot->GetName().c_str(), escapeInfo);
             }

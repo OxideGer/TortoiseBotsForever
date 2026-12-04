@@ -81,8 +81,11 @@ class TestReviveSafety(unittest.TestCase):
             2, src.count(', false, false, false, true, "move_revive_escape")'))
         self.assertEqual(2, src.count('escaped ? "moving" : "refused"'))
         self.assertEqual(
-            2, src.count('sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "corpse", escapeInfo)') +
-               src.count('sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "healer", escapeInfo)'))
+            2, src.count('sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "corpse", escapeInfo,') +
+               src.count('sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "healer", escapeInfo,'))
+        # A refusal logs the map and the MoveTo failure site, so the next round
+        # can tell a bad destination from a clipped route.
+        self.assertEqual(2, src.count('ai::MoveFailReasonName(AI_VALUE(LastMovement&, "last movement").moveFailReason)'))
         self.assertIn("revive escape (corpse) to", src)
         self.assertIn("revive escape (healer) to", src)
 
