@@ -3546,6 +3546,11 @@ struct Run
     // once per step (PlayerHoldBackWhilePaused). Any other pause, Resume and Skip clear it.
     bool playerHoldPaused = false;
     std::uint32_t playerHoldBackMs = 0;
+    // The pause goes on by itself (PauseLeadOffMap, the fight ceiling, PausePlayerHold, PauseDoor, PauseOtherPart): only
+    // such a pause may take the lead-off-map name on the paused tick, because that name brings LeadBackWhilePaused with
+    // it. A pause that needs a human (a wipe loop, a death loop, a back-off, a step's ceiling, a player's order) keeps
+    // its own note and stop. Any other pause, Resume and Skip clear it.
+    bool resumesByItself = false;
     // The last tick's combat was with units the group cannot attack only (UnattackableOnlyFight): the note
     // about it is made on the first tick of each such stretch, and the run's own gates read it as no fight
     // (CombatLetGo).
@@ -4183,6 +4188,7 @@ inline void Pause(Run& r, const std::string& why)
     r.leadBackMs = 0;
     r.playerHoldPaused = false; // PausePlayerHold sets it after
     r.playerHoldBackMs = 0;
+    r.resumesByItself = false; // PauseLeadOffMap and the other pauses that go on by themselves set it
     r.doorPaused = false; // PauseDoor sets it after
     ClearRunBack(r); // a paused run leaves every bot to its own AI
     r.returnHold.clear(); // ... the glue's revive hold still covers a bot revived far meanwhile
@@ -5288,6 +5294,7 @@ inline void PauseOtherPart(Run& r, const Facts& f, OtherPartBlock why)
     r.holdWhilePaused = !keep.empty();
     r.otherPartPaused = true;
     r.otherPartResumeRescue = resumeRescues;
+    r.resumesByItself = true;
 }
 
 // The lead bot's summon point: a near teleport can end in mid-air (Jin'do's Banish 24466 lands a bot 12.3 yd over the
@@ -7629,6 +7636,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
     r.doorPaused = false;
+    r.resumesByItself = false;
     r.fighting = false;
     r.autoRegroups = 0;
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
@@ -7800,6 +7808,7 @@ inline bool Skip(Run& r)
     r.leadOffMapPaused = false;
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
+    r.resumesByItself = false;
     NextStep(r, "skipped step " + std::to_string(skipped));
     if (wasPaused && r.state == State::Running)
         BeginRegroup(r);
@@ -7861,6 +7870,7 @@ inline void PauseLeadOffMap(Run& r, unsigned planMap)
 {
     Pause(r, "lead off the plan map: the lead bot is not on the plan's map (" + std::to_string(planMap) + ")");
     r.leadOffMapPaused = true;
+    r.resumesByItself = true;
 }
 // Whether the lead bot is off the plan's map, the one pause PauseLeadOffMap makes (the glue asks it every running tick).
 // A lead bot that is DEAD counts as off the map ONLY when its map is not the plan's map: a corpse or a ghost on the plan's map
@@ -7877,13 +7887,30 @@ inline bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool telepo
         return leadMap != planMap;  // a corpse or a ghost: the death rules only on the plan's map
     return teleporting || leadMap != planMap;
 }
-// A PAUSED run's lead that can be read and stands on another map (a live bot or a dead ghost): a pause the lead had no part
-// in (a step's ceiling, a fight ceiling, a loot wait) is renamed to PauseLeadOffMap at once instead of hiding the cause until
-// the next resume. An unreadable lead (out of the world, mid-teleport) keeps the pause it caused: a release or resurrection
-// is waited out, and `lead-unreadable` has its own clock.
+// A pause that goes on by itself (Run::resumesByItself): the fight ceiling, the player hold, the door hold, the lead bot
+// in another part. These may be renamed to the lead-off-map pause (it goes on by itself too). A pause that needs a human
+// (a wipe loop, a death loop, a back-off, a step's ceiling, a player's order) never may: its note and its stop stay.
+inline bool PauseGoesOnByItself(const Run& r)
+{
+    return r.resumesByItself;
+}
+// A PAUSED run's lead that can be read and stands on another map (a live bot or a dead ghost). An unreadable lead (out
+// of the world, mid-teleport) is waited out: a release or resurrection, and `lead-unreadable` has its own clock.
 inline bool LeadStandsOffPlanMap(bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap)
 {
     return present && inWorld && !teleporting && leadMap != planMap;
+}
+// The paused tick's rename: a pause that goes on by itself, whose lead can be read on another map, becomes the
+// lead-off-map pause at once, so the real cause is named without waiting for the pause's own resume. Renaming a pause
+// that needs a human would lose its note and let LeadBackWhilePaused resume it by itself: those keep the pause they
+// made. A player's pause is never renamed. True when it renamed.
+inline bool RenamePauseToLeadOffMap(Run& r, bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap)
+{
+    if (r.state != State::Paused || PausedByPlayer(r) || !PauseGoesOnByItself(r) ||
+        !LeadStandsOffPlanMap(present, inWorld, teleporting, leadMap, planMap))
+        return false;
+    PauseLeadOffMap(r, planMap);
+    return true;
 }
 // leadBack: the lead bot is no longer off the plan's map (!LeadCountsOffMap: a dead one ON the plan's map counts as back, its
 // regroup runs next; a dead one away from it stays off the map, so the pause holds). Once per step; never a player's pause.
@@ -7911,6 +7938,7 @@ inline void PausePlayerHold(Run& r, const std::string& why)
 {
     Pause(r, why);
     r.playerHoldPaused = true;
+    r.resumesByItself = true;
 }
 // The cause gone: every player of the party alive and back on the plan's map
 // within kGatherYd (the regroup's own gather line). Once per step; never a player's pause.
@@ -8138,6 +8166,7 @@ inline void PauseDoor(Run& r, std::uint8_t leg, const std::string& ask, const st
     r.doorPaused = true;
     r.doorPausedLeg = leg;
     r.doorPausedAsk = ask;
+    r.resumesByItself = true;
 }
 
 // The line the bots say on /s this tick, taken once: the glue sends it.
@@ -26537,6 +26566,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 (kept.empty() ? std::string() : " (kept on by " + kept + ")"));
             r.ceilingPaused = true;
             r.ceilingQuietMs = 0;
+            r.resumesByItself = true;
             return order;
         }
         // Two dead in a fight being lost: the living pull back to the last stand once (RetreatTick, key off by default).

@@ -56,7 +56,8 @@ def compile_and_run(source, binary, includes):
 
 class RunLeadFollow(unittest.TestCase):
     def test_the_pure_rule_is_the_acceptance(self):
-        self.assertIn("return isLead ? MasterTarget::Nobody : MasterTarget::RunLead;", PURE)
+        self.assertIn("return MasterTarget::Nobody;\n    return leadReadable ? MasterTarget::RunLead : MasterTarget::LeadUnreadable;", PURE)
+        self.assertIn("return groupMasterReadable && !groupMasterIsCommander ? LeadFallbackChoice::GroupMaster : LeadFallbackChoice::StandStill;", PURE)
         self.assertIn("return !(botLedRun && isLead);", PURE)
         build = pathlib.Path(tempfile.mkdtemp(prefix="tbf834-follow-"))
         try:
@@ -85,6 +86,17 @@ class RunLeadFollow(unittest.TestCase):
         self.assertLess(nobody, commander)
         self.assertIn("BotLedRunLead(bot)", calculate)
         self.assertIn("return bot;", calculate[nobody:commander])
+
+        # A member whose lead cannot be read takes the fallback before the commanded branch: the group master when that
+        # is not the commander, else the bot itself. The commander is never the answer to an unreadable lead.
+        unreadable = calculate.index("MasterTarget::LeadUnreadable")
+        self.assertLess(switch, unreadable)
+        self.assertLess(unreadable, commander)
+        fallback = calculate[unreadable:commander]
+        self.assertIn("ChooseLeadFallback(", fallback)
+        self.assertIn("GetGroupMaster()", fallback)
+        self.assertIn("GetMaster()", fallback)
+        self.assertIn("return bot;", fallback)
 
     def test_the_engine_summons_and_portal_helpers_skip_the_lead(self):
         # A GM commander inside the party is a real-player master: the dungeon summon, the mage-portal walk and the party
@@ -118,16 +130,24 @@ class RunLeadFollow(unittest.TestCase):
         self.assertIn("master = nullptr;", unstick[lead:has_master])
 
     def test_a_paused_run_names_a_lead_off_the_plan_map(self):
-        # The paused tick watches the lead like the running one: a 300 s step pause cannot hide it until a resume.
+        # The paused tick watches the lead like the running one, but only a pause that goes on by itself may be renamed:
+        # the name brings LeadBackWhilePaused with it, which must never resume a wipe loop, a back-off or a player's stop.
         paused = RUN.index("// ---- paused: only the pauses that end by themselves are watched ----")
         running = RUN.index("// ---- running ----")
         block = RUN[paused:running]
-        self.assertIn("LeadStandsOffPlanMap(", block)
-        self.assertIn("PauseLeadOffMap(run, plan->map)", block)
+        self.assertIn("RenamePauseToLeadOffMap(", block)
+        self.assertNotIn("PauseLeadOffMap(run, plan->map)", block)
         self.assertIn("PauseWith(rec, \"lead-off-map\")", block)
-        self.assertIn("PausedByPlayer(run)", block)
-        self.assertIn("lead off the plan map: the lead bot is not on the plan's map (",
-                      (ROOT / "runtime/DungeonRunPolicy.h").read_text())
+        policy = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+        self.assertIn("inline bool PauseGoesOnByItself(", policy)
+        self.assertIn("inline bool RenamePauseToLeadOffMap(", policy)
+        rename = func(policy, "inline bool RenamePauseToLeadOffMap(")
+        self.assertIn("PauseGoesOnByItself(r)", rename)
+        self.assertIn("LeadStandsOffPlanMap(", rename)
+        self.assertIn("PauseLeadOffMap(r, planMap)", rename)
+        self.assertIn("lead off the plan map: the lead bot is not on the plan's map (", policy)
+        # The pauses that need a human never take the name: their note and their stop stay.
+        self.assertIn("leadOffMapPaused = false; // PauseLeadOffMap sets it after", policy)
 
 
 if __name__ == "__main__":

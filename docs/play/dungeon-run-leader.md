@@ -214,7 +214,7 @@ The other way in needs no command: with `AiPlayerbot.BotLfgGroups = 1` and `AiPl
 The run leads the bound party and nobody else's.
 
 - The commander binding never moves the crew. While a bot-led run is live the bound commander can issue run commands, but the party follows the run's lead and the lead itself follows nobody: it is never put next to its master by the follow, the catch-up teleport or the navmesh rescue, even when that master is the bound commander on another map. A commander that wanders off, out of the instance included, cannot take the lead with it.
-- A pause the lead had no part in (a step's 300 s ceiling, a fight ceiling, a loot wait) names a lead that is on another map at once, as `lead-off-map` with the note `lead off the plan map: ...`, instead of leaving it for the next resume; the run goes on by itself once the lead is back.
+- A pause that goes on by itself (a fight ceiling, a wait for a player, a door hold, the lead bot in another part) names a lead that is on another map at once, as `lead-off-map` with the note `lead off the plan map: ...`, instead of leaving it for the next resume; the run goes on by itself once the lead is back. A pause that needs a human (a wipe loop, a death loop, a back-off, a step's ceiling, a player's order) keeps its own note and its stop: it is never renamed, and the lead coming back never resumes it.
 
 - `from leg <leg>` or `from step <N>` starts the run partway instead of at the beginning.
 - `AiPlayerbot.DungeonRunMaxMinutes` (default 180, `0` for none) ends a run that has lasted that long with a note; paused time counts.

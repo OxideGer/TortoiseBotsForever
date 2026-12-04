@@ -20,16 +20,34 @@ enum class MasterTarget
 {
     GroupMaster,    // the ordinary rule: the group master (a commanded bot's commander only when the binding names one on its map)
     RunLead,        // a member of the run: the run's lead, whatever the binding says
+    LeadUnreadable, // a member whose lead cannot be read: ChooseLeadFallback, never the commander's branch
     Nobody          // the run's lead: itself, so it follows nobody and is put next to nobody
 };
 
 // `botLedRun`: the bot's party is in a live bot-led run (a player-led run is the player's). `isLead`: botLedRun and the
-// bot is that run's leader. Outside a bot-led run the binding's ordinary rule stands.
-inline MasterTarget ChooseMasterTarget(bool botLedRun, bool isLead)
+// bot is that run's leader. `leadReadable`: the run's lead resolves to a player the bot's map can see (another map, a
+// ghost out of the world or a logged-out lead is not). Outside a bot-led run the binding's ordinary rule stands.
+inline MasterTarget ChooseMasterTarget(bool botLedRun, bool isLead, bool leadReadable)
 {
     if (!botLedRun)
         return MasterTarget::GroupMaster;
-    return isLead ? MasterTarget::Nobody : MasterTarget::RunLead;
+    if (isLead)
+        return MasterTarget::Nobody;
+    return leadReadable ? MasterTarget::RunLead : MasterTarget::LeadUnreadable;
+}
+
+// What a member follows when its run's lead cannot be read (another map, a ghost at a graveyard, logged out): the group
+// master when that is someone else, else nothing (the bot stands still). The binding's commander is never the answer,
+// or the crew would walk out of the run with it.
+enum class LeadFallbackChoice
+{
+    GroupMaster,
+    StandStill
+};
+
+inline LeadFallbackChoice ChooseLeadFallback(bool groupMasterReadable, bool groupMasterIsCommander)
+{
+    return groupMasterReadable && !groupMasterIsCommander ? LeadFallbackChoice::GroupMaster : LeadFallbackChoice::StandStill;
 }
 
 // The catch-up teleport (BotMgr::Think) and the navmesh rescue (MovementAction::TryPlaceUnstick) put a bot beside its
