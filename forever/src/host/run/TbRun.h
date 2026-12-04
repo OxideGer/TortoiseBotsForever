@@ -30,7 +30,7 @@ namespace run
 {
 constexpr size_t kEventRing = 1024;   // a 63-minute run overflowed 200 events; `events since=` names the oldest seq kept
 
-// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt, and since
+// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt | bag-clear, and since
 // slice 9 (package C9) open | object | loot | item | clear (a task or a wait step of the plan ended: `unit` = the object's or boss's entry, `why` = what it saw).
 // `step`, `leg` and `unit` are -1 when the event has none (the record then omits the key: an unknown number is never written as a number).
 struct RunEvent
@@ -117,7 +117,8 @@ struct RunRec
     size_t seenStep = 0;
     bool seenCombat = false;
     bool seenWipe = false;
-    std::set<std::string> seenDead;
+    std::set<std::string> seenDead;             // #809: the members whose current death is counted; an absent member keeps its mark
+    std::set<std::string> seenAbsent;           // #809: the members really out of the world, the connected only between maps left out (a 'left' event is written once per absence)
     gather::Extension gatherExt;                 // G8: the regroup gather's bounded extensions at the current step (TbRunGatherPure.h)
     recover::State recover;                     // proof-1 B: the self-recover after "regroups did not hold" pauses, per step and per run (TbRunRecoverPure.h)
     ai::stall::TankStillWatch tankStill;        // [tank_still]: where the tank stopped and when it last said why (TankStillPolicy.h)
@@ -171,6 +172,9 @@ inline bool IsPlayerLed(RunRec const& rec) { return !rec.commander.IsEmpty(); }
 // player's walk, the capture records the policy's ticks, and an empty capture folder would only be a read path that
 // answers with no rows.
 RunRec* Find(ObjectGuid leader);
+// A leader or bound member of a run whose live read let its whole fight go (DungeonRun::CombatLetGo): the setup
+// teleport and summon paths read its combat flag as quiet.
+bool CombatLetGoFor(ObjectGuid bot);
 RunRec* Create(ObjectGuid leader, std::string const& leaderName, ai::DungeonPlan const* plan, uint32 nowMs, size_t fromStep = 0,
     bool captureTicks = true);
 bool Remove(ObjectGuid leader);
@@ -226,7 +230,7 @@ void DropPendingCc(std::string const& botName);
 
 struct StartOutcome
 {
-    std::string code;           // empty = started; else not-bot not-leader group-raid group-bg group-too-large raid-map mixed-faction player-in-group not-tank no-engine wrong-map already-running not-commanded bind-failed no-plan bags loot-method requirement
+    std::string code;           // empty = started; else not-bot not-leader group-raid group-bg group-too-large raid-map mixed-faction player-in-group not-tank no-engine wrong-map too-far already-running not-commanded bind-failed no-plan bags loot-method requirement
     std::string detail;
     std::string warn;           // item-leg skip: what the run needs and the party does not carry (empty: nothing)
     RunRec* rec = nullptr;
