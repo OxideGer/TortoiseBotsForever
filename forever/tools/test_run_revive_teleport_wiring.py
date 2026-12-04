@@ -128,18 +128,35 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertLess(self.run.index("TeleportRevivedRefused(rec, lead, order, answer.text"),
                         self.run.index("DungeonRun::OrderRefused(run, order, answer.text)"))
 
-    def test_the_gather_waits_for_the_pending_teleport(self):
-        # The revive teleport's own pause note does not stand while a member it is bringing in is still in flight.
-        body = self.run
-        self.assertIn("gather::IsGatherCeilingPause(run.note)", body)
-        self.assertIn("!rec.revivePending.empty()", body)
-        self.assertIn("a revived member is being put beside the lead: the gather waits for the teleport", body)
+    def test_the_gather_holds_the_pending_teleport_without_a_resume(self):
+        # A revived member a teleport is bringing in does not count against the gather's ceilings: the tick hands the policy
+        # facts with the member at the lead bot's spot and a recomputed farthest member, so the ceiling never pauses for it.
+        hold = function_body(
+            self.run, r"void HoldGatherForReviveTeleport\(RunRec& rec, DungeonRun::Facts& facts, uint32 nowMs\)")
+        self.assertIn("rec.revivePending", hold)
+        self.assertIn("m.yd = 0.0f;", hold)
+        self.assertIn("m.dz = 0.0f;", hold)
+        self.assertIn("facts.maxMemberYd", hold)
+        self.assertIn("facts.absentNames", hold)          # the out-of-the-world member keeps its 1000 yd
+        # Never a resume from this path: a resume clears autoRegroups, stepDeaths, nearWipeMarks and the wipe flags, so a
+        # death -> refused run-back -> teleport -> resume loop would dodge the death-loop and wipe stops.
+        self.assertNotIn("Resume", hold)
+        self.assertNotIn("IsGatherCeilingPause", self.run)
+        # Applied to this tick's facts after the late refusals start a teleport and before the policy decides.
+        call = self.run.index("HoldGatherForReviveTeleport(rec, facts, nowMs)")
+        self.assertGreater(call, self.run.index("for (LateFailure const& failure : late)"))
+        self.assertLess(call, self.run.index("DungeonRun::Tick(run, facts, dt)"))
+        # The note is said once per window through the pure rule.
+        self.assertIn("gather::HoldNoteDue(nowMs, rec.reviveHoldNoteMs)", hold)
         # Bounded: the window, and a landed/left/dead member drops the pending entry.
         prune = function_body(self.run, r"void PruneRevivePending\(RunRec& rec, uint32 nowMs\)")
         self.assertIn("kReviveTeleportPendingMs", prune)
         self.assertIn("!BotMgr::Instance().RunningBack(it->first)", prune)
         self.assertIn("constexpr uint32 kReviveTeleportPendingMs = 15000;", self.run)
         self.assertIn("PruneRevivePending(rec, nowMs)", self.run)
+        # Both teleport paths (the water rescue and the refused run-back) are a pending window for the gather.
+        self.assertEqual(self.run.count("rec.revivePending["), 2)
+        self.assertIn("rec.revivePending[slot.guid] = nowMs ? nowMs : 1;", self.run)
         # A real pause starts every watch over, as the water rescue's clock does.
         paused = self.run.index("---- paused: only the pauses that end by themselves are watched ----")
         self.assertGreater(self.run.index("rec.revivePending.clear();"), paused)
@@ -147,6 +164,7 @@ class ReviveTeleportWiring(unittest.TestCase):
     def test_the_record_keeps_the_pending_map(self):
         hdr = text(SRC / "run" / "TbRun.h")
         self.assertIn("std::map<ObjectGuid, uint32> revivePending;", hdr)
+        self.assertIn("uint32 reviveHoldNoteMs = 0;", hdr)
 
     def test_the_owner_query_is_declared_and_defined(self):
         hdr = text(AI / "BossTacticsStand.h")

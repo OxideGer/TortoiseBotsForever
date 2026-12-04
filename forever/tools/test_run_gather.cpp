@@ -23,14 +23,6 @@ static void TestGather()
     CHECK(!gt::IsRegroupGatherPause("regroup: 2 still dead after 240 s (cmd revive <bot>, then .bot run resume)"));
     CHECK(!gt::IsRegroupGatherPause(""));
 
-    // The revive teleport holds both gather ceilings: the regroup's and a step's own (the live BFD step-9 pause was the step's,
-    // "the party did not gather within 30 s"), and nothing else.
-    CHECK(gt::IsGatherCeilingPause(kGatherPause));
-    CHECK(gt::IsGatherCeilingPause("the party did not gather within 30 s (a bot is 227.2 yd from the lead bot)"));
-    CHECK(!gt::IsGatherCeilingPause("regroup: 2 still dead after 240 s (cmd revive <bot>, then .bot run resume)"));
-    CHECK(!gt::IsGatherCeilingPause("route return: Tkrog walks to the lead bot (227.2 yd from it)"));
-    CHECK(!gt::IsGatherCeilingPause(""));
-
     // The first pause of a step is extended whatever the distance did (a bot that drinks first has not moved yet) ...
     gt::Extension s;
     gt::Decision d = gt::Decide(s, 56, kGatherPause, 72.5f, true);
@@ -114,9 +106,25 @@ static void TestPolicyPick()
     CHECK(DR::PickCcOrderPlan(run, f, pullUnit.guid).unit == nullptr);
 }
 
+// The gather's hold for a pending revive teleport says why once per kHoldNoteMs, not once a tick.
+static void TestReviveHoldNote()
+{
+    std::uint32_t last = 0;
+    CHECK(gt::HoldNoteDue(1000, last) && last == 1000);
+    CHECK(!gt::HoldNoteDue(10999, last));
+    CHECK(gt::HoldNoteDue(11000, last) && last == 11000);
+    CHECK(!gt::HoldNoteDue(11001, last));
+    // The clock at 0 is a real time (the run's fields start at 0 = never said; the helper stores 1 for it).
+    std::uint32_t start = 0;
+    CHECK(gt::HoldNoteDue(0, start) && start == 1);
+    CHECK(!gt::HoldNoteDue(9999, start));
+    CHECK(gt::HoldNoteDue(10001, start));
+}
+
 int main()
 {
     TestGather();
+    TestReviveHoldNote();
     TestUnitCcFacts();
     TestPolicyPick();
     std::printf("test_run_gather: %d checks, %d failed\n", g_checks, g_fail);

@@ -1354,6 +1354,8 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         Note(rec, nowMs, "revive-teleport", at, result.started
             ? std::string("revived member in the water made no 5 yd of progress toward the lead in 30 s: ") + member->GetName() + " is put beside the lead"
             : std::string("revived member in the water made no 5 yd of progress toward the lead in 30 s: teleport refused (") + result.code + ") " + result.text);
+        if (result.started)
+            rec.revivePending[slot.guid] = nowMs ? nowMs : 1;
         rec.reviveStuck.erase(slot.guid);
     }
     // A member that left the party stops being watched; an ineligible or teleported one was dropped above.
@@ -1422,6 +1424,42 @@ void PruneRevivePending(RunRec& rec, uint32 nowMs)
         else
             ++it;
     }
+}
+
+// A revive teleport is the run's own summon, and the policy does not count a bot being summoned against a gather's ceiling
+// (Run::reviveSummons: "A bot being summoned does not count against the ceiling"). The host's teleport must not either: on every
+// tick the policy is about to decide, a member a teleport is still bringing in reads at the lead bot's spot (where the teleport
+// lands it) and is left out of the farthest member, so no gather ceiling pauses the run for it. The note says so once per
+// gather::kHoldNoteMs. Never a resume: a resume clears the death-loop and wipe counts, so a death -> refused run-back ->
+// teleport -> resume loop would never reach the stops those counts exist for.
+void HoldGatherForReviveTeleport(RunRec& rec, DungeonRun::Facts& facts, uint32 nowMs)
+{
+    if (rec.revivePending.empty())
+        return;
+    bool straggler = false;
+    for (auto const& entry : rec.revivePending)
+    {
+        Player* const member = ObjectAccessor::FindPlayer(entry.first);
+        if (!member)
+            continue;
+        for (DungeonRun::MemberFact& m : facts.members)
+            if (m.name == member->GetName())
+            {
+                straggler = straggler || m.yd > DungeonRun::kGatherYd;
+                m.yd = 0.0f;
+                m.dz = 0.0f;
+            }
+    }
+    if (!straggler)
+        return;
+    // RollUpParty's own rule for the farthest member: the living members' distances, 1000 yd for one out of the world.
+    float farthest = 0.0f;
+    for (DungeonRun::MemberFact const& m : facts.members)
+        farthest = std::max(farthest, m.yd);
+    facts.maxMemberYd = facts.absentNames.empty() ? farthest : std::max(farthest, 1000.0f);
+    if (gather::HoldNoteDue(nowMs, rec.reviveHoldNoteMs))
+        Note(rec, nowMs, "gather-wait", rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1,
+            "a revived member is being put beside the lead: the gather does not count it");
 }
 
 // ---- one second of one run ----
@@ -1648,6 +1686,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
         TeleportRevivedRefused(rec, lead, failure.order, failure.text, nowMs);
         DungeonRun::OrderRefused(run, failure.order, failure.text);
     }
+    // A revived member a teleport is still bringing in is no straggler for this tick's gather (and a water rescue's teleport
+    // started above counts too): the policy decides on facts that do not count it, and no resume is needed to undo a pause.
+    HoldGatherForReviveTeleport(rec, facts, nowMs);
     if (run.state != State::Running)
     {
         Observe(rec, nowMs, &facts);
@@ -1680,14 +1721,6 @@ void TickRun(RunRec& rec, uint32 nowMs)
             Note(rec, nowMs, "gather-wait", at, verdict.why);
         else if (!verdict.why.empty())
             Note(rec, nowMs, "gather-stop", at, verdict.why);
-    }
-    // A revived member the run put beside the lead (a run-back the server called unreachable) is still landing: the gather
-    // does not pause on the member its teleport is bringing in. The window is short (PruneRevivePending bounds it); once the
-    // teleport lands or expires, the pause stands as before.
-    if (run.state == State::Paused && !rec.revivePending.empty() && gather::IsGatherCeilingPause(run.note) && DungeonRun::Resume(run))
-    {
-        int32 const at = run.step < plan->steps.size() ? int32(run.step) : -1;
-        Note(rec, nowMs, "gather-wait", at, "a revived member is being put beside the lead: the gather waits for the teleport");
     }
     // proof-1 B: the policy's own regroups at a step did not hold (its pause note says so, both sites). The host answers that pause itself, once per step and
     // at most kMaxRecoversPerRun per run, with what a player party does: the dead release their spirits (the core revives them at the entrance, D2) and the

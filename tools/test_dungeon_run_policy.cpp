@@ -4858,6 +4858,20 @@ static void TestMemberDeathLoopEdges()
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("a death loop: Mage died 3 times at this step") == 0);
     }
+    {
+        // A revived member a teleport is bringing back reads beside the lead bot (the gather's hold: the member at 0 yd,
+        // the farthest member recomputed), and the same loop still stops: the hold is a fact of the tick and never a
+        // resume, so stepDeaths is not cleared under it.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        MemberDies(r, f, "Mage");
+        MemberDies(r, f, "Mage");
+        f.members = {Mem("Priest", 0)};
+        f.maxMemberYd = 0;
+        MemberDies(r, f, "Mage");
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("a death loop: Mage died 3 times at this step") == 0);
+    }
 }
 
 // A dead lead bot whose party cannot raise it does not spin: the regroup sends `revive party` and its own revive

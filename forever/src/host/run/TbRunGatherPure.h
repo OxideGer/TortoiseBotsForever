@@ -38,13 +38,17 @@ inline bool IsRegroupGatherPause(std::string const& note)
     return note.compare(0, sizeof prefix - 1, prefix) == 0;
 }
 
-// Any gather-ceiling pause: the regroup's (above) and a step's own "the party did not gather within N s". The revive teleport
-// the run started holds both while it is in flight, so one member's teleport is not turned into a pause by the same tick's
-// gather ceiling.
-inline bool IsGatherCeilingPause(std::string const& note)
+// The revive-teleport hold's note: a member a teleport is bringing in leaves the gather's ceilings alone for the teleport's
+// whole window, and the hold says why once per this many ms (the note is a record, not a per-tick log line).
+constexpr uint32_t kHoldNoteMs = 10000;
+
+// True (and `lastMs` moves) once per kHoldNoteMs: 0 means never said. The caller passes the run's own clock.
+inline bool HoldNoteDue(uint32_t nowMs, uint32_t& lastMs)
 {
-    static char const prefix[] = "the party did not gather within";
-    return IsRegroupGatherPause(note) || note.compare(0, sizeof prefix - 1, prefix) == 0;
+    if (lastMs != 0 && nowMs - lastMs < kHoldNoteMs)
+        return false;
+    lastMs = nowMs ? nowMs : 1;
+    return true;
 }
 
 struct Extension
