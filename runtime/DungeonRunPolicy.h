@@ -732,23 +732,31 @@ constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose dat
 // awake one, corpses in sight): it ends this long after the first look at the spot, on a tick with the spot in sight (HoldStep; ZF r15-19z33: Bly's crew
 // killed by the troll waves, "4 of 4 down" held the whole 300 s).
 constexpr std::uint32_t kHoldAllDeadMs = 10000;
-// A units hold with kPlanFlagEscortNpc whose event's start NPC (the gossip step before it: the Disciple of Naralex) is read dead or gone for this long
-// stops the event by itself: the escort cannot finish, so the run goes back to the gossip and pauses with that reason (a respawned NPC can start it
-// again once; after the one re-arm a further death pauses with the same words instead).
+// An escort event (kPlanFlagEscortNpc) whose start NPC (the gossip step before it: the Disciple of Naralex) is read dead
+// stops the event on that tick: the escort cannot finish, so the run goes back to the gossip and pauses with that reason
+// (a respawned NPC can start it again once; after the one re-arm a further death pauses with the same words instead). The
+// read is taken on every step of the event, its walk legs too, not only at its holds. An ABSENCE (no living NPC within
+// kEscortNpcRangeYd of the lead bot, no corpse read either) waits this long first: a scan that covered no part of his road
+// is not proof of his death, and a few seconds of walking after a release must not stop the run.
 constexpr std::uint32_t kEscortNpcGoneMs = 10000;
 constexpr float kEscortNpcRangeYd = 300.0f;   // the start NPC is looked for this far around the lead bot: the road's stand-to-ritual span is 274 yd, and the core fails the escort past 100 yd
 // A gossip that did not start the escort leaves the Disciple at his stand: an escort hold with no wave up and the start NPC still within this distance of
 // the gossip row's point after this long says so (a no-op select, a refused hello). The Disciple walks off within seconds of a real start.
 constexpr float kEscortStillYd = 5.0f;
 constexpr std::uint32_t kEscortStartMs = 30000;
-// An escort hold's anchor is its NPC once he walks off the point (more than this far from it): the lead bot follows him
-// and the party gathers on the lead bot. Within kEscortFollowYd of the NPC the lead bot stands (a walking NPC is followed,
-// never stood on); a follow's walk stops kEscortStopYd short of him and keeps its point until he has walked kEscortRetargetYd
-// away from it, so one follow of a walking NPC costs a move per that much of his road, not one per tick.
+// An escort's anchor is its NPC once he walks off the hold's point (more than this far from it): the lead bot follows
+// him and the party gathers on the lead bot, for the whole event (its walk legs too). Within kEscortFollowYd of the NPC
+// the lead bot stands (a walking NPC is followed, never stood on); a follow's walk stops kEscortStopYd short of him and
+// keeps its point until he has walked kEscortRetargetYd away from it, so one follow of a walking NPC costs a move per
+// that much of his road, not one per tick.
 constexpr float kEscortAwayYd = 10.0f;
 constexpr float kEscortFollowYd = 15.0f;
 constexpr float kEscortStopYd = 5.0f;
 constexpr float kEscortRetargetYd = 10.0f;
+// A member left this far from the escort NPC walks to him by its own path (WalkOrder), whatever the lead bot's distance:
+// following the lead alone leaves a bot taken by its own fight behind (the tank and healer 100 yd back on the ritual walk
+// while the other three stood elsewhere). One member a tick, the farthest due first.
+constexpr float kEscortMemberYd = 30.0f;
 // A fight at an escort hold with its NPC this far from the lead bot: the escort comes before the party's own fight. A
 // unit on the NPC within the lead bot's own guard reach is ordered first (the damage bots break off to it, or the tank
 // goes); farther than that the lead bot follows the NPC (EscortFollowTick), the party follows him, and the tank drags its
@@ -757,10 +765,15 @@ constexpr float kEscortFightOrderYd = 20.0f;
 // A unit on the escort NPC is ordered while it is this close to him, whatever the lead bot's distance: the NPC's death
 // ends the event first, and the party may still be 60+ yd behind him at the hold spot.
 constexpr float kEscortAttackerYd = 30.0f;
-// The follow's re-sends in a fight: a new move no sooner than this (and only once the NPC has walked kEscortRetargetYd
-// from the point it walks to), and no follow at all after this long (the party is pinned: the guard fights on).
+// The follow's re-sends: a new move no sooner than this, and only once the NPC has walked kEscortRetargetYd from the
+// point it walks to. A refused follow ends it for the step (OrderRefused); it is not re-sent every tick.
 constexpr std::uint32_t kEscortWalkResendMs = 2000;
-constexpr std::uint32_t kEscortWalkCapMs = 20000;
+// A follow whose accepted move makes no progress (a wall, a fight pinning the tank) would otherwise report "following"
+// forever while the plan's walk waits on it: the move is re-sent after kEscortWalkStallMs without progress, at most
+// kEscortWalkStallTries times, and then the follow is over for the step and the plan's own walk (its route recovery)
+// goes on.
+constexpr std::uint32_t kEscortWalkStallMs = 8000;
+constexpr std::uint32_t kEscortWalkStallTries = 2;
 // An escort unit whose order the host refused (unseen, no line) is passed over this long: the refusal spends no try,
 // and the party is not re-ordered at it every tick.
 constexpr std::uint64_t kEscortRefusedIgnoreMs = 5000;
@@ -2056,8 +2069,9 @@ struct Facts
     // follows him). An unread list is empty but says nothing: no rule may take it for "every unit of it is dead".
     bool holdUnitsRead = false;
     long long eventData = -1;           // done by instance data: the value now; -1 the map has no instance data
-    bool eventNpcRead = false;          // a kPlanFlagEscortNpc hold: the event's start NPC (the gossip step's entry) was searched
+    bool eventNpcRead = false;          // an escort event (kPlanFlagEscortNpc): the event's start NPC (the gossip step's entry) was searched
     bool eventNpcAlive = false;         // ... and one of it is alive and in the world
+    bool eventNpcCorpse = false;        // ... and a dead one of it was read: proof of his death, not a scan that found nothing
     float eventNpcX = 0.0f, eventNpcY = 0.0f, eventNpcZ = 0.0f; // ... and where the living one stands (a gossip that did not start the escort leaves it at its stand)
     std::uint64_t eventNpcGuid = 0;     // ... and which creature it is (a hold unit whose victim it is attacks the escort)
     std::vector<HostileSpot> clearUnits; // wait_clear: the living hostiles within the 2D radius of the step's
@@ -3496,12 +3510,29 @@ struct Run
     std::unordered_map<std::uint64_t, std::uint64_t> escortRefused;
     std::unordered_map<std::uint64_t, std::uint32_t> escortRefusalCounts; // refunded orders the host refused
     // A fight at an escort hold whose NPC walked away from the lead bot: the lead follows him (EscortFollowTick) and the
-    // party follows the lead. `done`: the cap ran out this fight, no more follow; the point is where the walk goes.
+    // party follows the lead. `done`: the follow was refused this step, no more of it until the next one.
     bool escortWalkOn = false;
     bool escortWalkDone = false;
-    std::uint32_t escortWalkMs = 0;
     std::uint32_t escortWalkResendMs = 0;
     float escortWalkX = 0.0f, escortWalkY = 0.0f, escortWalkZ = 0.0f;
+    // The lead bot's progress toward the NPC while a follow is on: the closest it got, how long it has made no progress
+    // (EscortFollowLeadTick re-sends then, and ends the follow after kEscortWalkStallTries).
+    float escortWalkBestYd = 0.0f;
+    std::uint32_t escortWalkStallMs = 0;
+    std::uint32_t escortWalkStallTries = 0;
+    // A member left behind the escort NPC, walked to him by its own path (EscortMemberWalkTick): the point its last walk
+    // went to and the run clock it went out at, so a walking NPC costs a walk per kEscortRetargetYd of his road, not one
+    // a tick. Kept across the event's walk legs (a new run starts empty).
+    struct EscortMemberWalk
+    {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        std::uint64_t ms = 0;
+    };
+    std::unordered_map<std::string, EscortMemberWalk> escortMemberWalk;
+    // The last member walk issued (OrderRefused drops its stored point) and the members whose walk the host refused,
+    // retried at runMs (the point's own bound would hold them until the NPC moved again, which a standstill never does).
+    std::string escortMemberOrder;
+    std::unordered_map<std::string, std::uint64_t> escortMemberRefused;
     std::uint32_t fightOrders = 0;
     bool guardRefilled = false; // a refill since the last order: that order's note says so
     std::uint32_t guardRefills = 0; // refills this fight: the per-unit cap applies only once there was one
@@ -3586,6 +3617,29 @@ struct PullEstimateCache
 inline const PlanStep* Current(const Run& r)
 {
     return r.plan && r.step < r.plan->steps.size() ? &r.plan->steps[r.step] : nullptr;
+}
+
+// The run is on an escort event (Wailing Caverns' Disciple of Naralex): a gossip row before the current step starts it
+// and one of its escort holds (kPlanFlagEscortNpc) still lies at or after it. The event runs from the move after the
+// gossip through its last escort hold, so its walk legs are the escort's too: the NPC is read and followed there, and his
+// death is seen there, not only at a hold.
+inline bool EscortEventOn(const Run& r)
+{
+    if (!r.plan || r.step >= r.plan->steps.size())
+        return false;
+    std::size_t gossip = static_cast<std::size_t>(-1);
+    for (std::size_t i = r.step; i-- > 0;)
+        if (r.plan->steps[i].kind == PlanStepKind::Gossip)
+        {
+            gossip = i;
+            break;
+        }
+    if (gossip == static_cast<std::size_t>(-1))
+        return false;
+    for (std::size_t i = r.step; i < r.plan->steps.size(); ++i)
+        if (r.plan->steps[i].kind == PlanStepKind::Hold && (r.plan->steps[i].flags & ai::kPlanFlagEscortNpc))
+            return true;
+    return false;
 }
 
 // The hold a start step leads into: the current step is a ritual, open,
@@ -4174,7 +4228,8 @@ inline void ResetStep(Run& r)
     r.eventMs = 0;
     r.eventDownBase = 0;
     r.eventDownBaseSet = false;
-    r.eventNpcGoneMs = 0;
+    // eventNpcGoneMs stays: an escort's absence is counted across its walk legs and holds (a step change is not the NPC
+    // coming back); EscortNpcGoneTick zeroes it as soon as he is read alive, outside the event, or on a corpse.
     r.eventStarted = false;
     r.holdUnitSeen = false;
     r.unitsResetMs = 0;
@@ -4193,12 +4248,17 @@ inline void ResetStep(Run& r)
     r.escortPartyOrders.clear();
     r.escortWalkOn = false;
     r.escortWalkDone = false;
-    r.escortWalkMs = 0;
     r.escortWalkResendMs = 0;
+    r.escortWalkBestYd = 0.0f;
+    r.escortWalkStallMs = 0;
+    r.escortWalkStallTries = 0;
     r.escortOrder.clear();
     r.escortOrderParty = false;
     r.escortRefused.clear();
     r.escortRefusalCounts.clear();
+    r.escortMemberOrder.clear();
+    r.escortMemberRefused.clear();
+    // escortMemberWalk stays: a member's walk bound runs across the event's walk legs (a step change is no new walk).
     r.guardRefilled = false;
     r.guardRefills = 0;
     r.fightOrders = 0;
@@ -8218,6 +8278,21 @@ inline bool OffMapReturnTick(Run& r, const Facts& f, std::string& order);
 
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer)
 {
+    // A member's catch-up walk the host refused (no path to the escort): its stored point is dropped and it is tried
+    // again after the order spacing, whatever the NPC does (a standstill would otherwise hold the retry off for good).
+    if (!r.escortMemberOrder.empty() && order == r.escortMemberOrder)
+    {
+        std::string const rest = order.substr(5);
+        std::string const bot = rest.substr(0, rest.find(' '));
+        r.escortMemberOrder.clear();
+        if (!bot.empty())
+        {
+            r.escortMemberWalk.erase(bot);
+            r.escortMemberRefused[bot] = r.runMs + kEscortWalkResendMs;
+            r.note = "event: " + bot + " was not walked to the escort (" + answer + "): tried again";
+        }
+        return;
+    }
     // An escort order the host refused (the unit on the NPC unseen or without a line, the follow's move): it spends
     // no try. The unit is passed over kEscortRefusedIgnoreMs (an unseen one is refused again), and a refused follow
     // move ends the follow for this fight so the party fights where it stands.
@@ -8701,6 +8776,8 @@ inline RestLines LightLines(const RestLines& full)
 
 inline const PlanStep* EventHoldAhead(const Run& r);
 inline bool InEvent(const Run& r);
+inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order);
+inline bool EscortFollowWanted(const Run& r, const Facts& f);
 inline std::size_t OpenUnits(const Run& r, const std::vector<UnitFact>& units);
 inline bool PlanBossEntry(const Run& r, std::uint32_t entry);
 inline bool LinkedDeathMemberEntry(const Run& r, const Facts& f, std::uint32_t entry); // below (the straggler pull's rule)
@@ -16823,6 +16900,27 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     }
 }
 
+// The escort NPC walked past the current move row's point: he stands nearer a later point of the plan than this one
+// (a party beside him has covered the row, and walking back to it would only take it away from him; a run resumed on the
+// road whose first points are behind him walks on). A row the plan repeats (a wave hold on the last move's own point)
+// is skipped: the next DISTINCT point decides.
+inline bool EscortBeyondPoint(const Run& r, const Facts& f)
+{
+    if (!r.plan || r.step + 1 >= r.plan->steps.size())
+        return false;
+    const PlanStep& here = r.plan->steps[r.step];
+    float const toHere = ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, here.x, here.y, here.z);
+    for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
+    {
+        const PlanStep& next = r.plan->steps[i];
+        if (ai::PlanDistance(next.x, next.y, next.z, here.x, here.y, here.z) <= kEscortStopYd)
+            continue;
+        return ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, next.x, next.y, next.z) + kEscortStopYd <
+            toHere;
+    }
+    return false;
+}
+
 inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
     // The look-ahead estimate (Facts::aheadBodies): the last move row before the pull says once what
@@ -16858,6 +16956,31 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     {
         PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);
         return;
+    }
+    // The escort event walks on with its NPC, and its walk legs are his, not the row's point's. A row whose point the
+    // escort has walked past with the party beside him is reached there and then (walking back to it would take the
+    // party away from him); while he is ahead the follow's bounded moves take the lead after him, and a member he left
+    // behind walks to him (EscortMemberWalkTick, inside EscortFollowTick).
+    if (EscortEventOn(r) && f.eventNpcRead && f.eventNpcAlive)
+    {
+        float const leadToNpc = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
+        bool const npcAtPoint =
+            ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s.x, s.y, s.z) <= kEscortStopYd;
+        // The follow and a member's catch-up go before the row is left: a member still far behind gets its walk while
+        // the lead stands beside the NPC, not after the step has moved on.
+        if (EscortFollowTick(r, f, dt, order))
+            return;
+        if (leadToNpc <= kEscortFollowYd && (npcAtPoint || EscortBeyondPoint(r, f)))
+        {
+            NoteCheckpoint(r, r.step);
+            NextStep(r, "the escort walked past the point");
+            return;
+        }
+        if (EscortFollowWanted(r, f))
+        {
+            note("event: following the escort (" + Num(leadToNpc) + " yd on)");
+            return;
+        }
     }
     // Far away (after a wipe the lead bot comes back from the entrance; a
     // long plan hop): walk back on the navmesh in hops first.
@@ -18234,6 +18357,38 @@ inline void EventFailed(Run& r, const std::string& why)
     EventFailedAt(r, EventStartStep(r), why);
 }
 
+// The escort event's NPC (the gossip row before its holds: the Disciple of Naralex) read dead or gone, on any tick of the
+// event, its walk legs included. A corpse is proof of his death and stops the run on that tick; an absence (no living one
+// within kEscortNpcRangeYd of the lead bot, no corpse either) has to stand kEscortNpcGoneMs, so a scan that covered no
+// part of his road is not taken for it. Either way the event cannot finish: a named stop once per event (the run goes back
+// to the gossip, so a respawned NPC can start it again), a pause with the same words after that. True: the run stopped.
+inline bool EscortNpcGoneTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    if (!EscortEventOn(r) || !f.eventNpcRead)
+    {
+        r.eventNpcGoneMs = 0;
+        return false;
+    }
+    if (f.eventNpcAlive)
+    {
+        r.eventNpcGoneMs = 0;
+        return false;
+    }
+    r.eventNpcGoneMs = f.eventNpcCorpse ? kEscortNpcGoneMs : r.eventNpcGoneMs + dt;
+    if (r.eventNpcGoneMs < kEscortNpcGoneMs)
+        return false;
+    std::string const why = "the event's NPC (the Disciple of Naralex) is dead or gone";
+    std::size_t const start = EventGossipStartStep(r);
+    if (start != static_cast<std::size_t>(-1) && !r.eventRearmed.count(start))
+    {
+        r.eventRearmed.insert(start);
+        EventFailedAt(r, start, why);
+    }
+    else
+        Pause(r, "event failed (" + why + "): .bot run resume waits for it again, .bot run skip goes on without it");
+    return true;
+}
+
 // A wipe regroup inside a hold whose encounter has reset: the encounter is not
 // done, so waiting on the spot would wait for an event nobody restarted
 // (events-5: the wipe at 01:38:23 was followed by a regroup and a walk back to
@@ -18601,33 +18756,17 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
                 return;
             }
         }
-        // The event's start NPC (the gossip row before this hold) is dead or gone: the escort cannot finish. A named stop, once per event (the
-        // run goes back to the gossip, so a respawned NPC can start it again); after the one re-arm a further death pauses with the same words.
+        // A gossip that did not start the escort: the Disciple is still at his stand and no wave came. (His death is the
+        // run's own check on every tick of the event, EscortNpcGoneTick, before any step rule runs.)
         if ((s.flags & ai::kPlanFlagEscortNpc) && f.eventNpcRead)
         {
             std::size_t const start = EventGossipStartStep(r);
-            bool refused = false;
-            r.eventNpcGoneMs = f.eventNpcAlive ? 0 : r.eventNpcGoneMs + dt;
-            if (r.eventNpcGoneMs >= kEscortNpcGoneMs)
-            {
-                refused = true;
-                std::string const why = "the event's NPC (the Disciple of Naralex) is dead or gone";
-                if (start != static_cast<std::size_t>(-1) && !r.eventRearmed.count(start))
-                {
-                    r.eventRearmed.insert(start);
-                    EventFailedAt(r, start, why);
-                }
-                else
-                    Pause(r, "event failed (" + why + "): .bot run resume waits for it again, .bot run skip goes on without it");
-            }
-            // A gossip that did not start the escort: the Disciple is still at his stand and no wave came.
-            else if (start != static_cast<std::size_t>(-1) && f.eventNpcAlive && !r.eventStarted && r.eventUp == 0 &&
+            if (start != static_cast<std::size_t>(-1) && f.eventNpcAlive && !r.eventStarted && r.eventUp == 0 &&
                 r.eventMs >= kEscortStartMs)
             {
                 PlanStep const& gossip = r.plan->steps[start];
                 if (ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, gossip.x, gossip.y, gossip.z) <= kEscortStillYd)
                 {
-                    refused = true;
                     std::string const why = "the Disciple did not leave his stand: the gossip did not start the escort";
                     if (!r.eventRearmed.count(start))
                     {
@@ -18636,10 +18775,9 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
                     }
                     else
                         Pause(r, "event failed (" + why + "): .bot run resume waits for it again, .bot run skip goes on without it");
+                    return;
                 }
             }
-            if (refused)
-                return;
         }
         if (r.eventUp)
             r.eventStarted = true;
@@ -18673,13 +18811,6 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         std::string const read = (s.flags & ai::kPlanFlagDoneObject) ? "; " + HoldObjectRead(f, s) : std::string();
         Pause(r, "event not done after " + std::to_string(s.timeoutS) + " s" + tail + read +
             ": .bot run resume waits again, .bot run skip goes on");
-        return;
-    }
-    // A dead or gone escort NPC: the hold stays where it is and its own timer above names him. A walk back to the point would
-    // only spend the timer's seconds on the road (the party may stand 80 yd past it, following him).
-    if ((s.flags & ai::kPlanFlagEscortNpc) && f.eventNpcRead && !f.eventNpcAlive)
-    {
-        r.note = "event: the escort's NPC is dead or gone" + tail;
         return;
     }
     // Hold the spot: walk there first, and back after a fight that took the
@@ -20170,16 +20301,91 @@ inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f, bool partyM
     return HoldNpcAttackerPick(r, f, partyMode);
 }
 
-// A fight at an escort hold whose NPC walked away from the lead bot: the lead bot follows him with the same `move` the
-// retreat uses, the party follows the lead, and the tank drags its target along. A unit on the NPC is CheckGuard's
-// first, in the lead's own guard reach (the tank goes) or beyond it (the party-wide order: ranged bots shoot from
-// range), so the follow yields the tick to it and walks on the next. Bounded: a new move no sooner than
-// kEscortWalkResendMs and only once the NPC has walked kEscortRetargetYd from the point it walks to, the point stops
-// kEscortStopYd short of him, and no follow at all after kEscortWalkCapMs. True only on a tick that issues a move (no
-// other movement order goes out then); a tick without one falls through to the guard, the healer guard and kill_first.
-inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+// The escort's follow is the run's while its event is on and its NPC is read alive, whatever the step: its holds
+// (EscortHoldStep) and the walk legs between them. The lead bot has to be a living tank: the move names it.
+inline bool EscortFollowOn(const Run& r, const Facts& f)
 {
-    if (!EscortHoldStep(r, f) || FrozenMember(f, f.carrier))
+    if (!f.eventNpcRead || !f.eventNpcAlive || !f.leadAlive || !f.leadIsTank || f.carrier.empty())
+        return false;
+    return EscortHoldStep(r, f) != nullptr || EscortEventOn(r);
+}
+
+// Whether this tick's walk belongs to the escort: the lead bot more than kEscortFollowYd from the NPC once a follow is
+// under way (and until that closes), or more than kEscortFightOrderYd to start one. The two gates are the follow's own,
+// so the plan's walk is not walked again mid-catch-up and a deadlock between them cannot happen.
+inline bool EscortFollowWanted(const Run& r, const Facts& f)
+{
+    if (!EscortFollowOn(r, f) || r.escortWalkDone || FrozenMember(f, f.carrier))
+        return false;
+    float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
+    return r.escortWalkOn ? fromLead > kEscortFollowYd : fromLead > kEscortFightOrderYd;
+}
+
+// A member left behind the escort NPC walks to him by its own path (`walk <bot>`, RunBotWalk): the lead bot's follow
+// keeps the tank with the NPC and the party follows the lead, but a bot taken by its own fight, a fear or a knockback
+// stays where it is (the ritual walk: the tank and healer 100 yd back while the other three stood elsewhere). One member
+// a tick, the farthest due first, on the event's walk legs (a hold's own stands place the party; the row before it
+// is not left while a member's catch-up is due, MoveStep's own order). Bounded per member: the next walk waits
+// kEscortWalkResendMs and the NPC has to have walked kEscortRetargetYd from the point its last walk went to.
+inline bool EscortMemberWalkTick(Run& r, const Facts& f, std::string& order)
+{
+    if (!order.empty() || !EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive || f.carrier.empty())
+        return false;
+    const PlanStep* s = Current(r);
+    if (!s || (s->kind != PlanStepKind::Move && s->kind != PlanStepKind::MoveDirect))
+        return false;
+    const MemberFact* pick = nullptr;
+    float pickFrom = 0.0f;
+    for (const MemberFact& m : f.members)
+    {
+        if (m.name.empty() || m.name == f.carrier || m.frozen || m.held || m.offPlanMap)
+            continue;
+        float const fromNpc = ai::PlanDistance(m.x, m.y, m.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
+        if (fromNpc <= kEscortMemberYd)
+            continue;
+        auto const refused = r.escortMemberRefused.find(m.name);
+        if (refused != r.escortMemberRefused.end() && r.runMs < refused->second)
+            continue;
+        auto const it = r.escortMemberWalk.find(m.name);
+        if (it != r.escortMemberWalk.end())
+        {
+            if (r.runMs < it->second.ms + kEscortWalkResendMs)
+                continue;
+            if (ai::PlanDistance(it->second.x, it->second.y, it->second.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <=
+                kEscortRetargetYd)
+                continue;
+        }
+        if (!pick || fromNpc > pickFrom)
+        {
+            pick = &m;
+            pickFrom = fromNpc;
+        }
+    }
+    if (!pick)
+        return false;
+    Run::EscortMemberWalk& walk = r.escortMemberWalk[pick->name];
+    float const k = (pickFrom - kEscortStopYd) / pickFrom;
+    walk.x = pick->x + (f.eventNpcX - pick->x) * k;
+    walk.y = pick->y + (f.eventNpcY - pick->y) * k;
+    walk.z = pick->z + (f.eventNpcZ - pick->z) * k;
+    walk.ms = r.runMs;
+    order = WalkOrder(pick->name, walk.x, walk.y, walk.z);
+    r.escortMemberOrder = order;
+    r.note = "event: " + pick->name + " is " + Num(pickFrom) + " yd from the escort: walking to him";
+    return true;
+}
+
+// The lead bot's walk after the escort NPC (EscortFollowTick's own half): a fight at an escort hold whose NPC walked
+// away, and the event's walk legs. The same `move` the retreat uses, the party follows the lead, and the tank drags its
+// target along. A unit on the NPC is CheckGuard's first, in the lead's own guard reach (the tank goes) or beyond it (the
+// party-wide order: ranged bots shoot from range), so the follow yields the tick to it and walks on the next. Bounded: a
+// new move no sooner than kEscortWalkResendMs and only once the NPC has walked kEscortRetargetYd from the point it walks
+// to, the point stops kEscortStopYd short of him, and the walk goes out on every step of the event, for as long as he
+// walks (no cap: a pinned party walks on when the fight lets it). True only on a tick that issues a move (no other
+// movement order goes out then); a tick without one falls through to the guard, the healer guard and kill_first.
+inline bool EscortFollowLeadTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    if (!EscortFollowOn(r, f) || FrozenMember(f, f.carrier))
     {
         r.escortWalkOn = false;
         return false;
@@ -20211,15 +20417,45 @@ inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
     };
     if (r.escortWalkOn)
     {
-        r.escortWalkMs += dt;
         r.escortWalkResendMs += dt;
-        if (fromLead <= kEscortFollowYd || !f.leadAlive || r.escortWalkMs >= kEscortWalkCapMs)
+        if (fromLead <= kEscortFollowYd || !f.leadAlive)
         {
             r.escortWalkOn = false;
-            r.escortWalkDone = r.escortWalkDone || r.escortWalkMs >= kEscortWalkCapMs;
             return false;
         }
+        // An accepted move that makes no progress (a wall, a fight pinning the tank) is not "following" forever: its
+        // point is re-sent after kEscortWalkStallMs without progress, at most kEscortWalkStallTries times, and then the
+        // follow is over for the step so the plan's own walk (with its route recovery) goes on.
+        if (fromLead + 1.0f < r.escortWalkBestYd)
+        {
+            r.escortWalkBestYd = fromLead;
+            r.escortWalkStallMs = 0;
+        }
+        else
+            r.escortWalkStallMs += dt;
         bool issued = false;
+        if (r.escortWalkStallMs >= kEscortWalkStallMs)
+        {
+            if (r.escortWalkStallTries >= kEscortWalkStallTries)
+            {
+                r.escortWalkOn = false;
+                r.escortWalkDone = true;
+                r.note = "event: the lead bot made no progress toward the escort for " +
+                    std::to_string((kEscortWalkStallMs / 1000) * (kEscortWalkStallTries + 1)) +
+                    " s (" + Num(fromLead) + " yd on): the step's own walk goes on";
+                return false;
+            }
+            ++r.escortWalkStallTries;
+            r.escortWalkStallMs = 0;
+            r.escortWalkBestYd = fromLead;
+            r.escortWalkResendMs = 0;
+            walkPoint();
+            order = MoveOrder(r.escortWalkX, r.escortWalkY, r.escortWalkZ, false);
+            r.escortOrder = order;
+            r.escortOrderParty = false;
+            r.note = "event: following the escort (" + Num(fromLead) + " yd on): the walk re-sent";
+            return true;
+        }
         if (r.escortWalkResendMs >= kEscortWalkResendMs &&
             ai::PlanDistance(r.escortWalkX, r.escortWalkY, r.escortWalkZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ) >
                 kEscortRetargetYd)
@@ -20234,15 +20470,26 @@ inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
         r.note = "event: following the escort (" + Num(fromLead) + " yd on)";
         return issued;
     }
-    if (r.escortWalkDone || !f.leadAlive || fromLead <= kEscortFightOrderYd || r.escortWalkMs >= kEscortWalkCapMs)
+    if (r.escortWalkDone || !f.leadAlive || fromLead <= kEscortFightOrderYd)
         return false;
     r.escortWalkOn = true;
+    r.escortWalkBestYd = fromLead;
+    r.escortWalkStallMs = 0;
+    r.escortWalkStallTries = 0;
     walkPoint();
     order = MoveOrder(r.escortWalkX, r.escortWalkY, r.escortWalkZ, false);
     r.escortOrder = order;
     r.escortOrderParty = false;
     r.note = "event: the escort is " + Num(fromLead) + " yd ahead: following him";
     return true;
+}
+
+// The escort's follow for this tick: the lead bot after the NPC, else a member left behind him.
+inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    if (EscortFollowLeadTick(r, f, dt, order))
+        return true;
+    return EscortMemberWalkTick(r, f, order);
 }
 
 // Engage on arrival (PLAN-THREAT-265, M1a). The tank on "stay" at a stand
@@ -23569,6 +23816,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     }
     r.runMs += dt;
     r.phaseMs += dt;
+    // An escort's NPC read dead or gone stops the run on this tick, wherever the event's steps stand: its holds, its
+    // walk legs between them, and a fight on either (not only the hold's own read).
+    if (EscortNpcGoneTick(r, f, dt))
+        return order;
     JoinersTick(r, f, dt);
     ForgetUnitsThatCame(r, f);
     if (r.eventOn)
@@ -24121,11 +24372,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.restWalkDue = false; // a fight is on: the walk after the rest is over
                 r.joinerRest = false; // a fight is on: the aggro estimate's rest wait is moot
                 EndBigWalk(r);        // ... and so is the big pack's stand walk gate
-                // A new fight gets its own escort follow (an earlier one may have hit its cap).
+                // A new fight gets its own escort follow.
                 r.escortWalkOn = false;
                 r.escortWalkDone = false;
-                r.escortWalkMs = 0;
                 r.escortWalkResendMs = 0;
+                r.escortWalkBestYd = 0.0f;
+                r.escortWalkStallMs = 0;
+                r.escortWalkStallTries = 0;
                 r.escortOrder.clear();
                 r.escortOrderParty = false;
                 r.escortRefused.clear();

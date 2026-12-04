@@ -363,20 +363,34 @@ Result Walk(ai::DungeonPlan const* plan, int maxTicks)
     for (int tick = 0; tick < maxTicks && !res.done; ++tick)
     {
         w.Prepare(r);
-        // The event's start NPC walks his road alive through the escort (kPlanFlagEscortNpc): a units hold of the escort ends only
-        // while he is read alive, and the real event has him there.
-        if (w.step && w.step->kind == PlanStepKind::Hold && (w.step->flags & ai::kPlanFlagEscortNpc))
+        // The event's start NPC walks his road alive through the whole escort (kPlanFlagEscortNpc), its walk legs too: a
+        // units hold of the escort ends only while he is read alive, and the run's own read follows him there. On a walk
+        // leg it stands beside the lead, as the scripted escorter does on his road.
+        if (w.step && EscortEventOn(r))
         {
-            bool have = false;
-            for (Mob const& m : w.mobs)
-                have = have || m.entry == 3678;
-            if (!have)
+            std::size_t at = w.mobs.size();
+            for (std::size_t i = 0; i < w.mobs.size(); ++i)
+                if (w.mobs[i].entry == 3678)
+                {
+                    at = i;
+                    break;
+                }
+            if (at == w.mobs.size())
             {
                 Mob d;
                 d.handle = w.nextHandle++;
                 d.entry = 3678;
-                d.x = w.step->x + 2.0f; d.y = w.step->y; d.z = w.step->z;
                 w.mobs.push_back(d);
+                at = w.mobs.size() - 1;
+            }
+            Mob& d = w.mobs[at];
+            if (w.step->kind == PlanStepKind::Hold)
+            {
+                d.x = w.step->x + 2.0f; d.y = w.step->y; d.z = w.step->z;
+            }
+            else if (std::fabs(d.x - (w.x + 2.0f)) > 0.01f || std::fabs(d.y - w.y) > 0.01f)
+            {
+                d.x = w.x + 2.0f; d.y = w.y; d.z = w.z;
             }
         }
         // The script's own progress, as the instance would show it.
@@ -424,8 +438,8 @@ Result Walk(ai::DungeonPlan const* plan, int maxTicks)
         lo.x = w.x; lo.y = w.y; lo.z = w.z;
         lo.name = "Mtank";
         lo.ground.mmapLoaded = true; lo.ground.mapFloorZ = w.z;
-        lo.guardRead = w.fightTicks > 0;
-        lo.isTank = true; lo.staying = !w.walking;
+        lo.guardRead = true;
+        lo.isTank = true; lo.staying = w.fightTicks > 0 && !w.walking;
         lo.resting = r.phase == Phase::Rest;
         lo.iconsRead = true;
         if (w.fightTicks > 0)
@@ -656,7 +670,10 @@ void BuildPartyFacts(Facts& f, World const& w)
     lo.x = w.x; lo.y = w.y; lo.z = w.z;
     lo.name = "Mtank";
     lo.ground.mmapLoaded = true; lo.ground.mapFloorZ = w.z;
-    lo.isTank = true; lo.staying = true; lo.iconsRead = true;
+    // The lead's own guard read, as the glue takes it every tick: the lead is the run's tank. Its stay is not read here,
+    // so the role alone reaches the rules (an out-of-combat escort follow names the lead).
+    lo.guardRead = true;
+    lo.isTank = true; lo.staying = false; lo.iconsRead = true;
     f.pointLiquid = [](float, float, float) { return false; };
     fx::ReadLeadFacts(f, lo);
 }
@@ -918,8 +935,9 @@ void TestDiscipleDiesMidFight(ai::DungeonPlan const* plan)
         CHECK(at.eventNpcGoneMs == 0);
     }
 
-    // The Disciple dies on the tick his wave dies: the hold keeps holding (no "event done"), and after kEscortNpcGoneMs it names him
-    // and goes back to the gossip.
+    // The Disciple dies on the tick his wave dies: the run's own read is a corpse, and that tick names him and goes back
+    // to the gossip (the hold never gets to take "every unit of it is dead" for the event's success, and no 10 s wait
+    // stands between the party and the event's end).
     {
         World w;
         Run at;
@@ -929,15 +947,10 @@ void TestDiscipleDiesMidFight(ai::DungeonPlan const* plan)
         CHECK(at.step == holds[0]);
         arm(w, plan, holds[0], false, false);
         Tick(at, readNow(w, at), 1000);
-        CHECK(at.step == holds[0]);             // the old rule advanced here ("every unit of it is dead")
-        CHECK(at.state == State::Running);
-        for (int t = 0; t < 12 && at.step == holds[0]; ++t)
-            Tick(at, readNow(w, at), 1000);
-        CHECK(plan->steps[at.step].kind == PlanStepKind::Gossip);
-        for (int t = 0; t < 20 && at.state == State::Running; ++t)
-            Tick(at, readNow(w, at), 1000);
         CHECK(at.state == State::Paused);
+        CHECK(plan->steps[at.step].kind == PlanStepKind::Gossip);
         CHECK(at.note.find("Disciple of Naralex") != std::string::npos);
+        CHECK(at.note.find("dead or gone") != std::string::npos);
     }
 
     // The last hold (the Ectoplasm wave before Mutanus): the same death must go back to the gossip, never on to the Mutanus boss step
@@ -950,14 +963,9 @@ void TestDiscipleDiesMidFight(ai::DungeonPlan const* plan)
         Tick(at, readNow(w, at), 1000);
         arm(w, plan, holds.back(), false, false);
         Tick(at, readNow(w, at), 1000);
-        CHECK(at.step == holds.back());
-        for (int t = 0; t < 12 && at.step == holds.back(); ++t)
-            Tick(at, readNow(w, at), 1000);
+        CHECK(at.state == State::Paused);
         CHECK(at.step != holds.back() + 1);     // not the Mutanus boss step
         CHECK(plan->steps[at.step].kind == PlanStepKind::Gossip);
-        for (int t = 0; t < 20 && at.state == State::Running; ++t)
-            Tick(at, readNow(w, at), 1000);
-        CHECK(at.state == State::Paused);
         CHECK(at.note.find("Disciple of Naralex") != std::string::npos);
         CHECK(at.note.find("not found") == std::string::npos);
     }
@@ -1171,7 +1179,7 @@ void TestEscortFollowsNpc(ai::DungeonPlan const* plan)
 
 // The follow owns only the ticks it issues a move on: a tick without one falls through to the guard, so a mob on the
 // healer is ordered while the lead walks after the NPC (the follow's note alone used to hold the tick, and with it the
-// guard, the healer guard and kill_first, for up to kEscortWalkCapMs).
+// guard, the healer guard and kill_first, for up to the old 20 s follow cap).
 void TestEscortFollowYieldsUnorderedTicks(ai::DungeonPlan const* plan)
 {
     std::size_t vipers = 0;
@@ -1242,6 +1250,461 @@ void TestEscortFollowYieldsUnorderedTicks(ai::DungeonPlan const* plan)
     CHECK(Tick(at, g, 1000) == "attack 7702 Mtank");
     CHECK(at.escortWalkOn);                     // the follow is still on: another order's tick is not a stop
 }
+
+// The escort is followed on the event's walk legs too, out of combat, not only at its holds: a Disciple 60 yd ahead of a
+// move row takes the lead after him, and the row's point is not walked back to while he is ahead (the party stops inside
+// the follow's reach of him).
+void TestEscortFollowsOnTheWalk(ai::DungeonPlan const* plan)
+{
+    std::size_t road = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].leg == 29 && plan->steps[i].kind == PlanStepKind::Move)
+        {
+            road = i;
+            break;
+        }
+    CHECK(road != 0);
+    World w;
+    Run at;
+    ReadAt(plan, road, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 8001;
+    disciple.entry = 3678;
+    disciple.x = w.x;
+    disciple.y = w.y + 60.0f;
+    disciple.z = w.z;
+    w.mobs.push_back(disciple);
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    auto toNpc = [&]() {
+        return std::sqrt((w.x - w.mobs[0].x) * (w.x - w.mobs[0].x) + (w.y - w.mobs[0].y) * (w.y - w.mobs[0].y) +
+            (w.z - w.mobs[0].z) * (w.z - w.mobs[0].z));
+    };
+    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+    bool walking = false;
+    auto takeMove = [&](std::string const& order) {
+        std::istringstream os(order);
+        std::string verb;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        if (!(os >> verb >> x >> y >> z) || verb != "move")
+            return false;
+        tx = x; ty = y; tz = z;
+        walking = true;
+        return true;
+    };
+    auto walkOn = [&]() {
+        if (!walking)
+            return;
+        float const dx = tx - w.x, dy = ty - w.y, dz = tz - w.z;
+        float const d = std::sqrt(dx * dx + dy * dy);
+        if (d > 0.5f)
+        {
+            float const st = std::min(14.0f, d);
+            w.x += dx / d * st;
+            w.y += dy / d * st;
+            w.z += dz / std::max(1.0f, d) * st;
+        }
+        else
+            walking = false;
+    };
+    Facts f = readNow(w, at);
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    std::string const first = Tick(at, f, 1000);
+    CHECK(first.rfind("move ", 0) == 0);
+    CHECK(takeMove(first));
+    int moves = 1;
+    for (int t = 0; t < 20 && toNpc() > DungeonRun::kEscortFollowYd; ++t)
+    {
+        walkOn();
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        if (takeMove(order))
+            ++moves;
+    }
+    CHECK(toNpc() <= DungeonRun::kEscortFollowYd + 0.01f);
+    CHECK(moves >= 1 && moves <= 3);            // one walk's point: the NPC stands still, so nothing is re-sent
+    CHECK(at.state == State::Running);          // the walk legs go on after the catch-up
+
+    // An accepted move that makes no progress (the tank blocked, the NPC standing at a waypoint): the follow re-sends
+    // its point a bounded number of times, then gives the step's own walk back instead of reporting "following" forever
+    // while the plan's walk waits on it.
+    {
+        World w2;
+        Run at2;
+        ReadAt(plan, road, w2, at2);
+        w2.mobs.clear();
+        Mob npc;
+        npc.handle = 8002;
+        npc.entry = 3678;
+        npc.x = w2.x;
+        npc.y = w2.y + 60.0f;
+        npc.z = w2.z;
+        w2.mobs.push_back(npc);
+        std::string const order = Tick(at2, readNow(w2, at2), 1000);
+        CHECK(order.rfind("move ", 0) == 0);
+        int sent = 1;
+        int t = 0;
+        for (; t < 40 && at2.state == State::Running && at2.escortWalkOn; ++t)
+        {
+            std::string const again = Tick(at2, readNow(w2, at2), 1000);
+            if (again.rfind("move ", 0) == 0)
+                ++sent;
+        }
+        CHECK(sent >= 2);                       // the stall re-sent the point before giving up
+        CHECK(t < 40 && !at2.escortWalkOn);     // the follow let go: its own walk goes on, it is not "following" forever
+        CHECK(at2.state == State::Running);
+    }
+
+    // The plan repeats a point (leg 28's last move and its wave hold stand on the same spot): a Disciple who walked on
+    // still reads as past the row, so catching him does not take the tank back to the old waypoint.
+    {
+        std::size_t dup = 0;
+        for (std::size_t i = 0; i + 1 < plan->steps.size(); ++i)
+            if (plan->steps[i].kind == PlanStepKind::Move && plan->steps[i + 1].kind == PlanStepKind::Hold &&
+                (plan->steps[i + 1].flags & ai::kPlanFlagEscortNpc) &&
+                ai::PlanDistance(plan->steps[i].x, plan->steps[i].y, plan->steps[i].z, plan->steps[i + 1].x,
+                                 plan->steps[i + 1].y, plan->steps[i + 1].z) <= DungeonRun::kEscortStopYd)
+            {
+                dup = i;
+                break;
+            }
+        CHECK(dup != 0);
+        std::size_t nxt = dup + 1;
+        while (nxt < plan->steps.size() &&
+               ai::PlanDistance(plan->steps[nxt].x, plan->steps[nxt].y, plan->steps[nxt].z, plan->steps[dup].x,
+                                plan->steps[dup].y, plan->steps[dup].z) <= DungeonRun::kEscortStopYd)
+            ++nxt;
+        CHECK(nxt < plan->steps.size());
+        float const dx = plan->steps[nxt].x - plan->steps[dup].x;
+        float const dy = plan->steps[nxt].y - plan->steps[dup].y;
+        float const d = std::sqrt(dx * dx + dy * dy);
+        World w2;
+        Run at2;
+        ReadAt(plan, dup, w2, at2);
+        w2.mobs.clear();
+        Mob npc;
+        npc.handle = 8021;
+        npc.entry = 3678;
+        npc.x = plan->steps[nxt].x + dx / d * 10.0f;
+        npc.y = plan->steps[nxt].y + dy / d * 10.0f;
+        npc.z = plan->steps[nxt].z;
+        w2.mobs.push_back(npc);
+        w2.x = plan->steps[nxt].x;
+        w2.y = plan->steps[nxt].y;
+        w2.z = plan->steps[nxt].z;
+        Facts g = readNow(w2, at2);
+        CHECK(g.eventNpcRead && g.eventNpcAlive);
+        Tick(at2, g, 1000);
+        CHECK(at2.step > dup);                  // the repeated point is no reason to walk back
+        CHECK(at2.state == State::Running);
+    }
+
+    // A moving escort and a lead that does not move: routine retargets must not erase the stall clock, or the follow
+    // would hold the step forever while the NPC walks on.
+    {
+        World w2;
+        Run at2;
+        ReadAt(plan, road, w2, at2);
+        w2.mobs.clear();
+        Mob npc;
+        npc.handle = 8022;
+        npc.entry = 3678;
+        npc.x = w2.x;
+        npc.y = w2.y + 60.0f;
+        npc.z = w2.z;
+        w2.mobs.push_back(npc);
+        Tick(at2, readNow(w2, at2), 1000);      // the follow starts
+        CHECK(at2.escortWalkOn);
+        int t = 0;
+        for (; t < 40 && at2.state == State::Running && at2.escortWalkOn; ++t)
+        {
+            w2.mobs[0].y += 3.0f;               // the escort walks on, the lead does not
+            Tick(at2, readNow(w2, at2), 1000);
+        }
+        CHECK(t < 40 && !at2.escortWalkOn);
+        CHECK(at2.state == State::Running);
+    }
+}
+
+// A member still far behind when the escort's last walk row ends is brought in at the wave hold too: the row before the
+// hold is reached (the party stands beside the NPC), and the healer, then 40 yd out, still gets its own walk.
+void TestEscortMemberCatchUpAtWave(ai::DungeonPlan const* plan)
+{
+    std::size_t dup = 0;
+    for (std::size_t i = 0; i + 1 < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Move && plan->steps[i + 1].kind == PlanStepKind::Hold &&
+            (plan->steps[i + 1].flags & ai::kPlanFlagEscortNpc) &&
+            ai::PlanDistance(plan->steps[i].x, plan->steps[i].y, plan->steps[i].z, plan->steps[i + 1].x,
+                             plan->steps[i + 1].y, plan->steps[i + 1].z) <= DungeonRun::kEscortStopYd)
+        {
+            dup = i;
+            break;
+        }
+    CHECK(dup != 0);
+    World w;
+    Run at;
+    ReadAt(plan, dup, w, at);
+    w.mobs.clear();
+    Mob npc;
+    npc.handle = 8031;
+    npc.entry = 3678;
+    npc.x = plan->steps[dup].x;
+    npc.y = plan->steps[dup].y;
+    npc.z = plan->steps[dup].z;
+    w.mobs.push_back(npc);
+    w.x = npc.x + 5.0f;
+    w.y = npc.y;
+    w.z = npc.z;
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    // The healer is already 40 yd behind when the row is covered: its catch-up goes out on the tick the row would be
+    // left, so the step advances only after it (the wave does not start with the healer lost).
+    bool walked = false;
+    for (int t = 0; t < 3 && !walked && at.step == dup; ++t)
+    {
+        Facts f = readNow(w, at);
+        for (MemberFact& m : f.members)
+            if (m.name == "Mpriest")
+            {
+                m.x = w.x;
+                m.y = w.y - 40.0f;
+                m.z = w.z;
+            }
+        walked = Tick(at, f, 1000).rfind("walk Mpriest", 0) == 0;
+    }
+    CHECK(walked);
+    CHECK(at.step == dup);                      // the order went out before the row was left
+    Tick(at, readNow(w, at), 1000);
+    CHECK(at.step == dup + 1);                  // ... and then the hold is entered
+}
+
+// Every member the escort NPC left behind walks to him by its own path (WalkOrder), one a tick, on the event's walk legs:
+// following the lead alone leaves a bot taken by its own fight behind (the ritual walk's tank and healer 100 yd back).
+void TestEscortMembersWalkOnTheWalk(ai::DungeonPlan const* plan)
+{
+    std::size_t road = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].leg == 29 && plan->steps[i].kind == PlanStepKind::Move)
+        {
+            road = i;
+            break;
+        }
+    CHECK(road != 0);
+    World w;
+    Run at;
+    ReadAt(plan, road, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 8051;
+    disciple.entry = 3678;
+    disciple.x = w.x;
+    disciple.y = w.y + 40.0f;
+    disciple.z = w.z;
+    w.mobs.push_back(disciple);
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        // The four bots 60 yd behind the NPC, the lead 40: they are not beside the lead any more.
+        for (std::size_t i = 1; i < f.members.size(); ++i)
+        {
+            MemberFact& m = f.members[i];
+            m.x = w.x + float(i) * 2.0f;
+            m.y = w.y - 20.0f;
+            m.z = w.z;
+            m.yd = std::sqrt(float(i) * float(i) * 4.0f + 400.0f);
+        }
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    std::set<std::string> walked;
+    for (int t = 0; t < 8; ++t)
+    {
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        if (order.rfind("walk ", 0) != 0)
+            continue;
+        std::istringstream os(order);
+        std::string verb, bot;
+        os >> verb >> bot;
+        walked.insert(bot);
+    }
+    CHECK(walked.count("Mpriest"));
+    CHECK(walked.count("Mdpsa"));
+    CHECK(walked.count("Mdpsb"));
+    CHECK(walked.count("Mdpsc"));
+    CHECK(walked.count("Mtank") == 0);          // the lead is walked by the follow's own move
+
+    // A refused catch-up is not lost: its stored point is dropped and the member is tried again after the order
+    // spacing, with the NPC standing still (the point's own bound would never come due).
+    {
+        World w2;
+        Run at2;
+        ReadAt(plan, road, w2, at2);
+        w2.mobs.clear();
+        Mob npc;
+        npc.handle = 8052;
+        npc.entry = 3678;
+        npc.x = w2.x;
+        npc.y = w2.y + 40.0f;
+        npc.z = w2.z;
+        w2.mobs.push_back(npc);
+        auto read2 = [](World& w, Run& at) {
+            Facts f;
+            BuildPartyFacts(f, w);
+            for (std::size_t i = 1; i < f.members.size(); ++i)
+            {
+                MemberFact& m = f.members[i];
+                m.x = w.x;
+                m.y = w.y - 20.0f;
+                m.z = w.z;
+                m.yd = 20.0f;
+            }
+            fx::LeadView lead;
+            lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+            DungeonRun::MoveProbeCache probe;
+            fx::ReadStepFacts(f, at, lead, probe, w);
+            return f;
+        };
+        std::string firstWalk;
+        for (int t = 0; t < 6 && firstWalk.empty(); ++t)
+        {
+            std::string const order = Tick(at2, read2(w2, at2), 1000);
+            if (order.rfind("walk ", 0) == 0)
+                firstWalk = order;
+        }
+        CHECK(firstWalk.rfind("walk Mpriest", 0) == 0);
+        DungeonRun::OrderRefused(at2, firstWalk, "refused:unreachable");
+        int again = 0;
+        for (int t = 0; t < 6; ++t)
+            again += Tick(at2, read2(w2, at2), 1000).rfind("walk Mpriest", 0) == 0 ? 1 : 0;
+        CHECK(again >= 1);
+    }
+}
+
+// An escort hold's read covers the spot as well as the NPC: a wave unit left at the spot (a pet pull) is read while
+// the party stands with the Disciple 130 yd on, so an empty list cannot call the wave dead.
+void TestEscortHoldReadsTheSpot(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    World w;
+    Run at;
+    ReadAt(plan, vipers, w, at);
+    w.mobs.clear();
+    Mob npc;
+    npc.handle = 8061;
+    npc.entry = 3678;
+    npc.x = hold.x;
+    npc.y = hold.y + 130.0f;
+    npc.z = hold.z;
+    w.mobs.push_back(npc);
+    Mob wave;
+    wave.handle = 8062;
+    wave.entry = 5755;
+    wave.x = hold.x;
+    wave.y = hold.y;
+    wave.z = hold.z;
+    w.mobs.push_back(wave);
+    w.x = npc.x;
+    w.y = npc.y;
+    w.z = npc.z;
+    Facts f;
+    BuildPartyFacts(f, w);
+    fx::LeadView lead;
+    lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+    DungeonRun::MoveProbeCache probe;
+    fx::ReadStepFacts(f, at, lead, probe, w);
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    CHECK(f.holdUnitsRead);                     // the spot's area is in the scan too
+    bool waveRead = false;
+    for (UnitFact const& u : f.units)
+        waveRead = waveRead || u.guid == 8062;
+    CHECK(waveRead);
+}
+
+// The escort NPC's death is seen on the event's walk legs, not only at its holds: a corpse stops the run on the tick it
+// is read, and an absence stops it after its grace with the same note.
+void TestEscortNpcDiesOnTheWalk(ai::DungeonPlan const* plan)
+{
+    std::size_t road = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].leg == 29 && plan->steps[i].kind == PlanStepKind::Move)
+        {
+            road = i;
+            break;
+        }
+    CHECK(road != 0);
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    // A corpse on the road: the run stops on the tick it is read.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, road, w, at);
+        w.mobs.clear();
+        Mob dead;
+        dead.handle = 8101;
+        dead.entry = 3678;
+        dead.alive = false;
+        dead.x = w.x + 5.0f;
+        dead.y = w.y + 5.0f;
+        dead.z = w.z;
+        w.mobs.push_back(dead);
+        Facts f = readNow(w, at);
+        CHECK(f.eventNpcRead && !f.eventNpcAlive && f.eventNpcCorpse);
+        Tick(at, f, 1000);
+        CHECK(at.state == State::Paused);
+        CHECK(at.note.find("Disciple of Naralex") != std::string::npos);
+        CHECK(at.note.find("dead or gone") != std::string::npos);
+        CHECK(plan->steps[at.step].kind == PlanStepKind::Gossip);
+    }
+    // No corpse and nothing alive in the read's reach (a scan that covered no part of his road): the grace runs across
+    // the walk's steps, and the run stops after it.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, road, w, at);
+        w.mobs.clear();
+        Facts f = readNow(w, at);
+        CHECK(f.eventNpcRead && !f.eventNpcAlive && !f.eventNpcCorpse);
+        for (int t = 0; t < 12 && at.state == State::Running; ++t)
+            Tick(at, readNow(w, at), 1000);
+        CHECK(at.state == State::Paused);
+        CHECK(at.note.find("dead or gone") != std::string::npos);
+    }
+}
+
 
 // A unit on the escort NPC goes before the party's own group: the hold's pull takes it first (the tank's pullback), and in
 // a fight the guard sends the tank at it before its own pick-up of the pack the party is fighting.
@@ -1539,7 +2002,7 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         w.mobs.push_back(viper);
         Facts f = readNow(w, at);
         CHECK(!at.eventStarted);
-        CHECK(!f.holdUnitsRead);                    // the scan around the lead never covered the NPC's radius
+        CHECK(f.holdUnitsRead);                     // the widened scan covers the NPC's area too
         CHECK(f.eventNpcRead && f.eventNpcAlive);
         bool waveRead = false;
         for (UnitFact const& u : f.units)
@@ -1547,7 +2010,7 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         CHECK(waveRead);                            // read off him, though 60 yd from the party
         inFight(f);
         std::string const first = Tick(at, f, 1000);
-        CHECK(at.eventStarted);                     // the hostile beside him started the event on the partial read
+        CHECK(at.eventStarted);                     // the hostile beside him started the event
         CHECK(first == "attack 7902");              // the damage line goes at once: 60 yd is the ranged bots' own range
         CHECK(at.escortPartyOrders[7902] == 1);
         CHECK(!at.escortWalkOn);
@@ -1661,7 +2124,7 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         w2.z = hold.z;
         at2.eventStarted = true;
         Facts g = readNow(w2, at2);
-        CHECK(!g.holdUnitsRead);                    // the NPC's radius is out of the scan's reach
+        CHECK(g.holdUnitsRead);                     // the widened scan covers both the spot's and the NPC's areas
         CHECK(g.eventNpcRead && g.eventNpcAlive);
         bool waveRead = false;
         for (UnitFact const& u : g.units)
@@ -2488,6 +2951,11 @@ int main(int argc, char** argv)
     TestEscortWavePulledAtOnce(plan);
     TestEscortFollowsNpc(plan);
     TestEscortFollowYieldsUnorderedTicks(plan);
+    TestEscortFollowsOnTheWalk(plan);
+    TestEscortMembersWalkOnTheWalk(plan);
+    TestEscortNpcDiesOnTheWalk(plan);
+    TestEscortMemberCatchUpAtWave(plan);
+    TestEscortHoldReadsTheSpot(plan);
     TestEscortNpcAttackerFirst(plan);
     TestEscortAttackerAwayInFight(plan);
     TestEscortAttackerBudgetsAndOffSight(plan);

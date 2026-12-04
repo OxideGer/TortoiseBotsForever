@@ -183,8 +183,8 @@ standing keep the 10 s wait.
 
 A Disciple who dies **mid-fight** is the same stop, not a success: his summons vanish on the tick he dies, and the units
 rule ("every unit of it is dead") would otherwise end the hold there. An escort hold now counts that rule as done only
-while the start NPC is read alive (`DungeonRunPolicy.h` HoldStep); the 10 s gone timer above is what names him, so the
-last hold goes back to the gossip instead of walking on into the Mutanus step's 300 s "not found" pause.
+while the start NPC is read alive (`EscortNpcGoneTick` stops the run first); his death is named on that tick (section
+17), so the last hold goes back to the gossip instead of walking on into the Mutanus step's 300 s "not found" pause.
 
 The Moccasin hold's ceiling is 300 s (it was 180): the Disciple needs about 105 s for stops 15 -> 30 plus 12 s to the
 summon, and the party may fight on the road; 180 s left about 60 s of margin.
@@ -881,7 +881,7 @@ Two rules changed:
   killed him while the party fought 3636 at the spot). While it is beyond the tank's own `kGuardYd` the party heads
   there first: `EscortFollowTick` sends the lead bot a `move` to a point `kEscortStopYd` short of the NPC, the party
   follows the lead, and the tank drags its target along; a new move goes out no sooner than `kEscortWalkResendMs` and
-  only once the NPC walked `kEscortRetargetYd` from the point, with no follow after `kEscortWalkCapMs` (one movement
+  only once the NPC walked `kEscortRetargetYd` from the point (one movement
   owner, #727: the follow holds the tick it moves on, and a tick without a move falls through to
   `CheckGuard` -- the escort's order, the healer guard and `kill_first` -- instead of holding them off for the whole
   walk). A unit on him beyond the tank's reach gets the damage line's order at once, even while the lead still walks to
@@ -894,7 +894,7 @@ Two rules changed:
   before. The escort orders keep the guard's 2 s spacing and their own `kGuardOrdersPerUnit` tries; an order the host
   refuses (the unit unseen, no line) spends no try: only the mode's own count is given back, the unit is passed over
   `kEscortRefusedIgnoreMs` (5 s) and tried again, and after `kEscortRefusalsPerUnit` refusals it is left alone for the
-  fight. A refused follow move ends the follow for that fight; the follow's cap is per fight, not per interruption.
+  fight. A refused follow move ends the follow for that step, not the event.
 * **The escort is read where he walks.** The NPC is read before the spot's `kSeeYd` visibility gate
   (`ReadEscortNpc`): a follow may take the party past the point's window, and there the hold goes on with him instead of
   walking back to the point (past the window, `HoldStep`'s approach hop is skipped for him). The hold's units are read
@@ -909,8 +909,8 @@ Two rules changed:
   his radius, not the old point's (the road spans ~274 yd, so one side's scan can never cover both); a unit left at the
   old point is the event's no more. A partial list still starts the event on a hostile it saw (`LatchEventStart`), so
   a wave killed before the scan covers him is not lost as an unfired start. A dead
-  one is read too, and the hold then stands where it is while its own 10 s gone timer names him (no walk back to the
-  point first). Two limits keep the wide read honest: the extra attackers are
+  one is read too, on every tick of the event (see 17: a corpse stops the run that tick, no walk back to the point
+  first). Two limits keep the wide read honest: the extra attackers are
   read only once `Run::eventStarted` (a stray before the wave must not pass for the event's start, and its leaving must
   not finish the hold), and `Facts::holdUnitsRead` marks an unread list (the party out of the NPC's reach, the point out
   of sight) so no rule takes an empty list for "every unit of it is dead".
@@ -943,7 +943,71 @@ follow going out after it. The 60 yd case starts
 with `eventStarted` false: the hostile beside him latches it on the partial read, and the damage line's order goes out.
 `TestEscortFollowYieldsUnorderedTicks` shows a follow tick without a move (1 s into the walk) falling through to the
 guard: a mob on the healer is ordered (`attack` with the tank named) while the walk stays on -- it used to get an empty
-tick for up to `kEscortWalkCapMs`. `TestEscortNpcAttackerFirst` also covers a rooted (`MemberFact::frozen`) tank: the
+tick for up to the old 20 s follow cap. `TestEscortNpcAttackerFirst` also covers a rooted (`MemberFact::frozen`) tank: the
 unit on the NPC goes to the damage line at once, `guardUnitOrders` stays at 0, and once the aura is gone the tank's own
 order goes out on the next spacing. The bug tests fail on the code before these fixes (12 checks).
 `test_run_wc: 920 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+
+## 17. The fix after live run 12-04, #2 (the ritual walk)
+
+The second live run (targeted-f 12-04, check 1) had the party with the Disciple through the waves (0-30 yd) and he
+survived steps 274-283, but after the last wave, on the leg-29 ritual walk (steps 284-288), the party let him walk
+130+ yd ahead: the tank and healer stood 100 yd back, the other three elsewhere, and the run went on 4-6 min (pulls on
+the way) before the step-299 loop back read him dead. `EscortFollowTick` ran only in a fight branch and only while the
+current step was a hold (`EscortHoldStep`), and his death was read only by a hold's own timer.
+
+Three rules changed:
+
+* **The follow is the event's, not the hold's.** `EscortEventOn` (a gossip row before the current step and an escort
+  hold at or after it) is the event's span: the legacy `EscortHoldStep` still scopes the hold-only rules, but
+  `EscortFollowOn` takes the wide one for the follow. `MoveStep` asks the follow before its own walk: while the NPC is
+  more than `kEscortFightOrderYd` (20 yd) ahead the lead bot walks after him (`EscortFollowLeadTick`, the same bounded
+  `move`: `kEscortWalkResendMs`, `kEscortRetargetYd`) and the row's point is not walked (walking back to it would only
+  take the party away from him). A row whose point the NPC walked past with the party beside him is reached there
+  (`EscortBeyondPoint`: he stands nearer a later row's point; a row the plan repeats, a wave hold on the last move's
+  own point, is skipped), and the walk goes on. The follow is asked before the row is left, so a member's catch-up
+  goes out on that tick and the step advances after it.
+* **The whole party, not only the lead.** `EscortMemberWalkTick` walks every member more than `kEscortMemberYd` (30 yd)
+  from the NPC to a point `kEscortStopYd` short of him by its own path (`walk <bot>`, `WalkOrder`), one member a tick,
+  the farthest due first, on the event's walk legs (a hold's own stands place the party; the move row before it is
+  not left while a member's catch-up is due, so the healer is brought in before the wave). Bounded per member by
+  `kEscortWalkResendMs` and `kEscortRetargetYd`, keyed in `Run::escortMemberWalk`; the follow's 20 s cap is gone (a
+  pinned party walks on when the fight lets it; the refusals still end a step's follow, and `ResetStep` clears it). A
+  catch-up whose accepted move makes no progress is not "following" forever: `kEscortWalkStallMs` (8 s) without
+  progress re-sends the point, at most `kEscortWalkStallTries` (2) times, and then the follow ends for the step and
+  the plan's own walk (with its route recovery) goes on. The stall clock is charged only by real progress toward him
+  (a lead that closes the distance), never by a routine retarget of a walking NPC.
+* **His death is read on every tick.** `EscortNpcGoneTick` (top of `TickBody`) takes `Facts::eventNpcRead/Alive` on any
+  step of the event, its walk legs too (`ReadStepFacts` reads the NPC whenever `EscortEventOn`). A corpse
+  (`Facts::eventNpcCorpse`, a dead creature of his entry in the read) stops the run on that tick; an absence (no
+  living NPC in the read's reach, no corpse either) keeps the old `kEscortNpcGoneMs` (10 s) grace, counted across the
+  event's steps (`ResetStep` no longer zeroes `eventNpcGoneMs`). Either way the hold's death timer and its
+  "the escort's NPC is dead or gone" standing note are gone: `EventFailedAt` the gossip once, a pause with the same
+  words after the one re-arm.
+
+Two read/retry rules went with it:
+
+* **The hold's scan covers both areas.** Its units count within the row's radius of the spot **or** of the NPC
+  (`ReadHoldUnits`), so the one entry scan centered on the lead bot is widened to `max(toPoint, lead-to-NPC) + radius +
+  kPatrolSeeYd`, capped at `kEscortNpcRangeYd` (300 yd, the reach the NPC's own read already uses).
+  `Facts::holdUnitsRead` now needs both the spot's area and the NPC's, so an empty list cannot end the hold as "every
+  unit of it is dead" while a wave unit left at the spot (a pet pull) was never in the scan. Past the cap the list
+  stays unread and the hold waits, rather than clearing the wave falsely.
+* **A refused catch-up is retried.** The member walk's point is written before the order is accepted, and its retry
+  needed the NPC to move `kEscortRetargetYd`: a refused walk at a standstill was never tried again. `OrderRefused`
+  drops that member's point and sets `Run::escortMemberRefused` (retry after `kEscortWalkResendMs`), so a member left
+  behind the wave stop is brought in on a later tick.
+
+Tests: `TestEscortFollowsOnTheWalk` (a Disciple 60 yd ahead of a leg-29 move row takes the lead after him out of
+combat; the lead stops within 15 yd; an accepted move that never moves the lead is re-sent twice and then the follow
+lets go instead of holding the step forever, with a moving escort too, and a Disciple past a repeated wave point still
+reads as past the row), `TestEscortMemberCatchUpAtWave` (the row before the hold is not left while the healer, 40 yd
+out, has its catch-up due), `TestEscortHoldReadsTheSpot` (a wave unit at the stop, the party with the Disciple 130 yd
+on: the widened read finds it and `holdUnitsRead` is true), `TestEscortMembersWalkOnTheWalk` (the lead 40 yd off and the four bots 60 yd off:
+all four get their own `walk` within 8 ticks, the lead none -- it is the follow's `move`, and a refused member walk is
+tried again at a standstill) and `TestEscortNpcDiesOnTheWalk`
+(a corpse on the road pauses on the tick it is read, back at the gossip; an empty read stops after the 10 s grace,
+across the walk's steps). `TestDiscipleDiesMidFight` now expects the pause on the death tick instead of the old 10 s
+wait. `TestWalk`'s harness keeps the Disciple with the party through the walk legs and reads the lead's tank role out of
+combat (`guardRead` every tick, as the glue does), so the full plan still walks to Mutanus.
+`test_run_wc: 953 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.

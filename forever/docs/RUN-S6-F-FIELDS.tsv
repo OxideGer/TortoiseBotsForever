@@ -170,6 +170,7 @@ holdUnitsRead	2039	no	skipped	0	not read by an RFC run (hold, ritual, event): th
 eventData	1902	check	skipped	15	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcRead	1912	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcAlive	1913	check	skipped	5	not read by an RFC run (hold, ritual, event): the Facts() default stands
+eventNpcCorpse	2074	check	skipped	1	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcX	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcY	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcZ	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
