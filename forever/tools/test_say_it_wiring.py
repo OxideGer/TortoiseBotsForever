@@ -61,7 +61,7 @@ class SayItWiring(unittest.TestCase):
 
     def test_switch_gates_action_and_line(self):
         self.assertIn("if (!tbhost::botsay::Enabled() || !bot->IsAlive())\n        return false;", function(SAY_CPP, "bool SayItAction::Execute("))
-        self.assertIn("return tbhost::botsay::Enabled() && bot->IsAlive();", function(SAY_CPP, "bool SayItAction::isUseful("))
+        self.assertIn("if (!tbhost::botsay::Enabled() || !bot->IsAlive())\n        return false;", function(SAY_CPP, "bool SayItAction::isUseful("))
         self.assertIn("std::string SayItLine();", HOST_H)
         line = function(HOST_CPP, "std::string SayItLine()")
         self.assertIn("if (!Enabled())\n        return std::string();", line)
@@ -80,6 +80,16 @@ class SayItWiring(unittest.TestCase):
         self.assertIn("inline constexpr std::int64_t kSayItCooldownSeconds = 10;", PURE)
         for name in ("bool SayItAction::Execute(", "bool SayItAction::isUseful("):
             self.assertNotIn("last said", function(SAY_CPP, name))
+
+    def test_cooldown_refused_before_reaction_selection(self):
+        useful = function(SAY_CPP, "bool SayItAction::isUseful(")
+        self.assertIn('GetValue<time_t>("manual time", kSayItStamp)->Get()', useful)
+        self.assertRegex(useful, r"return\s+TortoiseBots::botsay::pure::MaySay\(lastSaid \? lastSaid : -1, time\(nullptr\),\s*TortoiseBots::botsay::pure::kSayItCooldownSeconds\);")
+        self.assertNotIn("->Set(", useful)
+        self.assertNotIn("ai->Say(", useful)
+        execute = function(SAY_CPP, "bool SayItAction::Execute(")
+        self.assertIn("pure::MaySay(", execute)
+        self.assertIn("pure::kSayItCooldownSeconds", execute)
 
     def test_a_dead_bot_stays_silent(self):
         # Review of 9922cba08: the core's own /say refuses a dead sender; Player::Say does not.

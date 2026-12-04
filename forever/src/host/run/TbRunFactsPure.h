@@ -77,8 +77,9 @@ struct Config
     bool fightForward = true;
     bool lightRest = true;
     bool reviveRouteReturn = true;
-    std::uint32_t routeReturnStallSec = 30;
-    float routeReturnFarYd = 60.0f;
+    std::uint32_t routeReturnStallSec = 60;
+    float routeReturnFarYd = 30.0f;
+    float moveReachYd = 150.0f;             // AiPlayerbot.ReactDistance: one `walk`'s own far limit
     std::uint32_t routeReturnFightCeilingSec = 120;
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
@@ -105,6 +106,13 @@ struct Config
     bool autoCc = false;
     std::uint32_t autoCcAbove = 2;
     bool autoCcRisky = false;
+    // The pull's healer mana gate (AiPlayerbot.DungeonRunPullHealerMana / ...AfterDeath / ...WaitSec / ...Floor):
+    // the line a healer must reach before a pull, the higher line after a death, how long the rest is held and the floor
+    // under which the run pauses instead of pulling.
+    std::uint32_t pullHealerMana = 40;
+    std::uint32_t pullHealerManaAfterDeath = 70;
+    std::uint32_t pullHealerWaitSec = 90;
+    std::uint32_t pullHealerFloor = 20;
 };
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
@@ -118,6 +126,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.reviveRouteReturn = c.reviveRouteReturn;
     f.routeReturnStallMs = c.routeReturnStallSec * 1000u;
     f.routeReturnFarYd = c.routeReturnFarYd;
+    f.moveReachYd = c.moveReachYd;
     f.routeReturnFightCeilingMs = c.routeReturnFightCeilingSec * 1000u;
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
@@ -128,6 +137,10 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.nearWipeStopWindowMs = c.nearWipeStopMinutes * 60000u;
     // on here: the pull's healer gate (WC run 8: the tank died first, out of its healer's reach) and the respawn-aware walk back's pull cap
     f.healerPullGate = true;
+    f.pullHealerMana = c.pullHealerMana;
+    f.pullHealerManaAfterDeath = c.pullHealerManaAfterDeath;
+    f.pullHealerWaitMs = c.pullHealerWaitSec * 1000u;
+    f.pullHealerFloor = c.pullHealerFloor;
     f.walkBackPullCap = kWalkBackPullCap;
     // The rescue switches: read from the conf every tick (a reload switches them mid-run).
     f.stragglerPull = c.stragglerPull;
@@ -1481,6 +1494,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
     {
         PathObs const path = w.PathFromLead(run.anchorX, run.anchorY, run.anchorZ);
         f.anchorPathRead = true;
+        f.anchorPathYd = path.lengthYd;
         float const offset = Dist3(path.endX, path.endY, path.endZ, run.anchorX, run.anchorY, run.anchorZ);
         // RemoteCommander::kMaxMoveEndOffset is 3 yd; a path that could not be read is "not reachable".
         f.anchorReachable = path.valid && !path.noPath && (path.incomplete || offset <= 3.0f);

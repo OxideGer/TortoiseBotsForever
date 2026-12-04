@@ -10,6 +10,7 @@
 
 
 #include "host/TbH3.h"
+#include "host/TbH4.h"
 #include "host/TbCc.h"
 #include "host/TbCcPure.h"
 #include "host/TbOrdersApi.h"
@@ -96,6 +97,25 @@ std::string NameOf(Player* player)
 bool LeadAvailable(Player* lead)
 {
     return lead && lead->IsAlive() && !lead->IsInFlight() && !lead->IsBeingTeleported();
+}
+
+bool IsRouteReturnOwned(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec || !bot)
+        return false;
+    std::string const name = NameOf(bot);
+    DungeonRun::Run const& run = ctx.runRec->run;
+    return run.routeReturn.count(name) > 0 || run.summonRouteDue.count(name) > 0;
+}
+
+bool IsRouteOrWalkOwned(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec || !bot)
+        return false;
+    std::string const name = NameOf(bot);
+    DungeonRun::Run const& run = ctx.runRec->run;
+    return run.routeReturn.count(name) > 0 || run.summonRouteDue.count(name) > 0 ||
+        DungeonRun::HasActiveSummonWalk(run, name);
 }
 
 OrderAnswer Refuse(std::string const& code, std::string const& message)
@@ -682,6 +702,8 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 OrderAnswer refusal = Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`): it would not follow.");
                 return refusal;
             }
+            if (IsRouteOrWalkOwned(ctx, bot))
+                continue;
             batch.Add(bot, "follow", false, false);
         }
     OrderAnswer refusal;
@@ -838,10 +860,50 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     ai->DropQueuedMovementOrders();
     ai->Reset();
     ai->SetMovementStrategy("stay");
+    // #846: the run's own hold, so a fight lifts it (TbOrders.cpp LiftRunHoldInFight).
+    ai->SetRunHoldActive(true);
     lead->GetMotionMaster()->Clear();
     OrderAnswer answer;
     Commit(ctx, order, nowMs, batch, answer);
     return Accept(answer, "bot:" + NameOf(lead), 1);
+}
+
+// The route return's teleport (DungeonRun::RouteReturnTick): one member that made no way to the lead bot for the stall
+// budget is brought to it (a bot left to walk back pulls every pack on the way). The run's own order, never a `.tb cmd`;
+// a host bot only, never a real player. The glue refuses the teleport while either side is in combat or teleporting: the
+// member keeps walking and the next stall budget tries again. It takes `stay` at the lead bot once it lands; the run's
+// next tick orders it on. A refused stay never teleports it.
+OrderAnswer DoBring(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs)
+{
+    if (!ctx.fromRun)
+        return Refuse("unsupported", "bring is the run leader's own order: a commander's `.tb cmd` does not teleport a party member.");
+    Player* lead = party.lead;
+    if (!LeadAvailable(lead))
+        return Refuse("lead-unavailable", "The lead bot is dead, on a taxi or teleporting.");
+    Player* bot = FindBotNamed(party, p.bot);
+    if (!bot)
+        return Refuse("no-bot", "That bot is not in your commanded group.");
+    if (bot == lead)
+        return Refuse("invalid", "bring names a party member, not the lead bot.");
+    if (!IsHostBot(bot))
+        return Refuse("not-bot", "bring teleports a host bot only, never a real player.");
+    if (!bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInFlight())
+        return Refuse("unavailable", NameOf(bot) + " is dead, on a taxi or teleporting.");
+    Batch batch(ctx.fromRun);
+    batch.Add(bot, "stay", true, true);
+    OrderAnswer refusal;
+    if (!PreflightBatch(batch, refusal))
+        return refusal;
+    h3::Rec rec("bring");
+    rec.S("bot", NameOf(bot)).S("to", NameOf(lead));
+    h4::TeleportResult const tele = h4::TeleportBotNextTo(bot, lead, false, rec);
+    if (!tele)
+        return Refuse(tele.code.empty() ? "failed" : tele.code, tele.text);
+    if (PlayerbotAI* ai = AiOf(bot))
+        ai->DropQueuedMovementOrders();
+    OrderAnswer answer;
+    Commit(ctx, order, nowMs, batch, answer);
+    return Accept(answer, "bot:" + NameOf(bot), 1);
 }
 
 OrderAnswer DoPull(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs)
@@ -1081,7 +1143,8 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
             {
                 if (h3::CommanderGuid(bot->GetGUID()) != party.expectedCommander)
                     return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`): it would not follow.");
-                batch.Add(bot, "follow", false, false);
+                if (!IsRouteOrWalkOwned(ctx, bot))
+                    batch.Add(bot, "follow", false, false);
             }
             continue;
         }
@@ -1124,14 +1187,30 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
     std::string code, message;
     if (!od::ParseOrder(order, p, code, message))
         return Refuse(code, message);
-    if (p.verb == od::Verb::Summon)
-        return Refuse("unsupported", "summon is not carried out on this core (decision D3): no bot is teleported to the lead bot; the party walks to it.");
     if (p.verb == od::Verb::Rescue && !ctx.fromRun)
         return Refuse("unsupported", "rescue is the run leader's own order: a commander's `.tb cmd` does not teleport a party.");
     ResolvedParty party;
     OrderAnswer refusal;
     if (!ReadParty(ctx, party, refusal))
         return refusal;
+    if (p.verb == od::Verb::Summon)
+    {
+        // The run's own straggler order (a gather's ceiling, a revived member, a bot left behind the lead bot): on
+        // this core it is the walk to the lead bot, never a teleport of the bot (decision D3). The walk holds at
+        // the lead's spot, the same arrival a summon would give.
+        if (!ctx.fromRun)
+            return Refuse("unsupported", "summon is not carried out for a player's `.tb cmd` (decision D3): no bot is teleported to the lead bot; the party walks to it.");
+        if (!party.lead || !Usable(party.lead))
+            return Refuse("lead-unavailable", "The lead bot is not in the world.");
+        if (Player* target = FindBotNamed(party, p.bot); IsRouteReturnOwned(ctx, target))
+            return Refuse("route-return", NameOf(target) + " is walking the cleared route back.");
+        od::Parsed walk = p;
+        walk.verb = od::Verb::Walk;
+        walk.x = party.lead->GetPositionX();
+        walk.y = party.lead->GetPositionY();
+        walk.z = party.lead->GetPositionZ();
+        return DoWalk(ctx, party, walk, order, nowMs);
+    }
     switch (p.verb)
     {
         case od::Verb::Move:
@@ -1140,6 +1219,8 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
             return DoWalk(ctx, party, p, order, nowMs);
         case od::Verb::Rescue:
             return DoRescue(ctx, party, p, order, nowMs);
+        case od::Verb::Bring:
+            return DoBring(ctx, party, p, order, nowMs);
         case od::Verb::Pull:
         case od::Verb::Pullback:
             return DoPull(ctx, party, p, order, nowMs);
@@ -1161,17 +1242,18 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
             return DoCc(ctx.runRec, ctx, party, p);
         case od::Verb::CcClear:
             return DoCcClear(ctx.runRec, ctx, party, p);
-        // S9 (O9): the object, loot and loot-method orders are the task module's (TbRunTasks.cpp); `use <item>` is refused with its reason.
+        // S9 (O9): the object, loot, use-item and loot-method orders are the task module's (TbRunTasks.cpp). A `use <item> <bot>`
+        // with no target is the run's own use_item step (the item is cast from the carrier's bags); at the console the item
+        // form stays refused (TbCmdTasks) and only an object use, with a resolved target, comes this way.
         case od::Verb::Open:
         case od::Verb::Loot:
+        case od::Verb::Use:
             return ctx.runRec ? tasks::Begin(*ctx.runRec, party.lead, party.bots, p.task, nowMs) : Refuse("unsupported", "The order `" + p.word + "` is not carried out by `.tb cmd`.");
         case od::Verb::LootMethod:
             return ctx.runRec ? tasks::SetLootMethod(*ctx.runRec, party.lead, party.bots, p.task) : Refuse("unsupported", "The order `lootmethod` is not carried out by `.tb cmd`.");
         case od::Verb::Gossip:
             return ctx.runRec ? tasks::BeginGossip(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
                               : Refuse("unsupported", "The order `gossip` is not carried out by `.tb cmd` (the run's own gossip steps are).");
-        case od::Verb::Use:
-            return Refuse("unsupported", tasks::UseUnsupportedText());
         default:
             break;
     }
@@ -1280,12 +1362,12 @@ bool StartCheck(ObjectGuid leader, std::string& code, std::string& message)
         return false;
     }
     // Slice 10: the role bit alone is not a tank kit. `PlayerbotAI::IsTank` reads the forced role first, so a shaman ordered tank answered true while its
-    // kit was the restoration one; only the warrior tank and the bear druid lead a run (D1: the protection paladin is recorded only). The kit itself must
+    // kit was the restoration one; only a class with a run tank kit leads a run (warrior protection, bear druid, protection paladin). The kit itself must
     // carry "pull", which the run's first tank order needs (TbOrders.cpp:844); a class with a tank order but no tank kit is refused here, not started.
     if (!TortoiseBots::slice::hybrid::CanLeadRun(unsigned(lead->GetClass())))
     {
         code = "no-tank";
-        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank and a bear druid can.";
+        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank, a bear druid or a protection paladin can.";
         return false;
     }
     if (!AiOf(lead)->HasStrategy("pull", BotState::BOT_STATE_COMBAT))
@@ -1349,7 +1431,7 @@ bool PlayerLedStartCheck(ObjectGuid tank, std::string& code, std::string& messag
     if (!TortoiseBots::slice::hybrid::CanLeadRun(unsigned(lead->GetClass())))
     {
         code = "no-tank";
-        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank and a bear druid can.";
+        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank, a bear druid or a protection paladin can.";
         return false;
     }
     if (!AiOf(lead)->HasStrategy("pull", BotState::BOT_STATE_COMBAT))
