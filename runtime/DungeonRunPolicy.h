@@ -15730,12 +15730,9 @@ inline const std::vector<StandPackReach>* RescueLiveReach(const Facts& f, float 
 // hold used. The wipe's return names it in its refusal note, so a live run says what each candidate was held by.
 struct PackHold
 {
-    bool unit = false;          // a live unit held it; false: a plan pack's authored radius
-    std::uint32_t entry = 0;    // the unit's entry
-    std::uint64_t guid = 0;     // the unit's guid handle (StandPackReach::guid)
-    float distanceYd = 0.0f;    // from the point to the unit, or to the plan pack's point
-    float clearYd = 0.0f;       // reachYd + kLiveHostileMarginYd, or radius + kPackClearanceYd
-    std::size_t step = static_cast<std::size_t>(-1); // the plan pack's step (unit holds leave it npos)
+    bool unit = false;       // a live unit held it; false: a plan pack's authored radius
+    float clearYd = 0.0f;    // reachYd + kLiveHostileMarginYd, or radius + kPackClearanceYd
+    std::size_t step = static_cast<std::size_t>(-1); // the plan pack's step (a unit hold leaves it npos)
 };
 
 // Whether (x, y, z) lies within a live pull or boss group's radius plus kPackClearanceYd (PathCrossesUnclearedPack's
@@ -15766,9 +15763,6 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
                 if (hold)
                 {
                     hold->unit = true;
-                    hold->entry = nearest->entry;
-                    hold->guid = nearest->guid;
-                    hold->distanceYd = best;
                     hold->clearYd = nearest->reachYd + kLiveHostileMarginYd;
                     hold->step = static_cast<std::size_t>(-1);
                 }
@@ -15800,9 +15794,6 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
         if (hold)
         {
             hold->unit = false;
-            hold->entry = 0;
-            hold->guid = 0;
-            hold->distanceYd = best;
             hold->clearYd = bestClear;
             hold->step = static_cast<std::size_t>(nearest - r.plan->steps.data());
         }
