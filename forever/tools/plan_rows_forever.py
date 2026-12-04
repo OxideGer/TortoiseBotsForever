@@ -466,7 +466,12 @@ def fix_blackfathom_deeps(steps, units, log):
     mode its z is lifted to the surface, so the last hop is the 4 yd swim onto the point.
 
     The entrance row is what a start at the entrance measures against (0 yd), so `.tb run start ... blackfathom_deeps`
-    now walks the party in instead of requiring a teleport."""
+    now walks the party in instead of requiring a teleport.
+
+    The mesh has one route in. It passes the packs leg 2 pulls later: 4815, 4818 and 4821 stand 0.6-6 yd off it around
+    x -230..-255 y 40-55, and 4815 again 5.9 yd off at -353 137. Pulling them on the way in needs a stand and a radius
+    tuned in game (the Razorfen Kraul way); a pull row written blind would be worse than the walk, so they are left to
+    the live round."""
     first = step_at(steps, 0, 0)
     if first['kind'] == 'move' and abs(first['x'] + 150.234) < 0.01 and abs(first['y'] - 106.594) < 0.01:
         log.append("  fix: the entry walk is already in the plan (leg 0 seq 0 is the instance entrance)")
