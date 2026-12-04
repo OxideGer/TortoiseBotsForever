@@ -51,6 +51,14 @@ uint32_t BotRunPlanMap(Player* bot);                            // BotCommands::
 // own rule). World thread only.
 void OnBotLogout(ObjectGuid leader);
 
+// #815: a bot that logs out of a bot-led run's party (BotMgr::OnPlayerLogout, before the core takes it out of the group) is remembered with its
+// leader and group; its next login (PlayerScript::OnLogin, a bot) puts it back into that party once, when the group is the same and its leader is a
+// bot out of combat, out of an instance and out of a run, with no real character in the party and a free seat. A leader that was fighting, inside an
+// instance or in a run keeps the entry, and the next run start re-adds the bot; an entry older than 30 minutes is spent.
+// World thread only.
+void NoteRelogLeave(Player* bot);
+void RestoreRelogOnLogin(Player* bot);
+
 // `.tb grammar selftest`: one `plan`, `leg`, `unit`, `run` and `event` record with fixed example values, built by the real record writers.
 void SelfTestRecords(h3::Reply& reply);
 }
