@@ -53,28 +53,10 @@ Item* GetWeaponForAttack(Player const* player, WeaponAttackType attackType, bool
 uint32 ItemDurability(Item const* item) { return *item->m_itemData->Durability; }
 uint32 ItemMaxDurability(Item const* item) { return *item->m_itemData->MaxDurability; }
 
-// The quest's required item i: the item objectives in order; a quest with fewer item objectives answers false for the rest.
-bool QuestRequiredItem(Quest const* quest, int index, uint32& itemId, uint32& count)
+// The item a quest hands out at its start; the core keeps one.
+bool QuestSourceItem(Quest const* quest, uint32& itemId, uint32& count)
 {
-    int seen = 0;
-    for (QuestObjective const& objective : quest->GetObjectives())
-    {
-        if (objective.Type != QUEST_OBJECTIVE_ITEM)
-            continue;
-        if (seen++ == index)
-        {
-            itemId = uint32(objective.ObjectID);
-            count = uint32(std::max(0, objective.Amount));
-            return true;
-        }
-    }
-    return false;
-}
-
-// The items a quest hands out at its start; the core keeps one slot.
-bool QuestSourceItem(Quest const* quest, int index, uint32& itemId, uint32& count)
-{
-    if (index != 0 || !quest->GetSrcItemId())
+    if (!quest->GetSrcItemId())
         return false;
     itemId = quest->GetSrcItemId();
     count = quest->GetSrcItemCount();
@@ -1413,12 +1395,14 @@ bool ItemUsageValue::IsNeededForQuest(Player* player, uint32 itemId, bool ignore
         if (player->GetQuestStatus(quest->GetQuestId()) != QUEST_STATUS_INCOMPLETE)
             continue;
 
-        for (int i = 0; i < 4; i++)
+        // The core stores objectives as an open list, so walk every item objective.
+        for (QuestObjective const& objective : quest->GetObjectives())
         {
-            uint32 reqItemId = 0;
-            uint32 reqItemCount = 0;
-            if (!QuestRequiredItem(quest, i, reqItemId, reqItemCount) || !reqItemCount)
+            if (objective.Type != QUEST_OBJECTIVE_ITEM || objective.Amount <= 0)
                 continue;
+
+            uint32 const reqItemId = uint32(objective.ObjectID);
+            uint32 const reqItemCount = uint32(objective.Amount);
 
             if (reqItemId != itemId && ItemCreatedFrom(reqItemId) != itemId)
                 continue;
@@ -1429,22 +1413,17 @@ bool ItemUsageValue::IsNeededForQuest(Player* player, uint32 itemId, bool ignore
             return true;
         }
 
-        for (int j = 0; j < 4; ++j)
+        // The core keeps one source item per quest, so no walk is needed.
+        uint32 sourceId = 0;
+        uint32 sourceCount = 0;
+        if (QuestSourceItem(quest, sourceId, sourceCount) && sourceId == itemId)
         {
-            uint32 sourceId = 0;
-            uint32 sourceCount = 0;
-            if (!QuestSourceItem(quest, j, sourceId, sourceCount) || sourceId != itemId)
-                continue;
-
             if (ignoreInventory)
                 return true;
 
             ItemTemplate const* sourceProto = sObjectMgr->GetItemTemplate(itemId);
-            if (!sourceProto)
-                continue;
-
-            if (ai::QuestSourceItemStillNeeded(player->GetItemCount(itemId, true), sourceProto->GetMaxCount(),
-                                              sourceCount, tbhost::GetItemStackable(sourceProto)))
+            if (sourceProto && ai::QuestSourceItemStillNeeded(player->GetItemCount(itemId, true),
+                    sourceProto->GetMaxCount(), sourceCount, tbhost::GetItemStackable(sourceProto)))
                 return true;
         }
     }
@@ -1460,7 +1439,9 @@ uint32 ItemUsageValue::QuestLogKeepCount(Player* player, uint32 itemId)
     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
     uint32 const stackable = proto ? tbhost::GetItemStackable(proto) : 0;
 
-    uint32 needed = 0;
+    // One ask per waiting quest; the log holds at most MAX_QUEST_LOG_SIZE quests.
+    uint32 asks[MAX_QUEST_LOG_SIZE];
+    uint32 askCount = 0;
     for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
     {
         uint32 const entry = player->GetQuestSlotQuestId(slot);
@@ -1475,27 +1456,30 @@ uint32 ItemUsageValue::QuestLogKeepCount(Player* player, uint32 itemId)
             continue;
 
         // Every waiting quest consumes its own turn-in copies, so the counts add up
-        // instead of taking the largest single quest's ask.
-        for (int i = 0; i < 4; ++i)
+        // instead of taking the largest single quest's ask. The core stores objectives
+        // as an open list, so walk every item objective.
+        uint32 questAsk = 0;
+        for (QuestObjective const& objective : quest->GetObjectives())
         {
-            uint32 reqItemId = 0;
-            uint32 reqItemCount = 0;
-            if (!QuestRequiredItem(quest, i, reqItemId, reqItemCount) || !reqItemCount || reqItemId != itemId)
+            if (objective.Type != QUEST_OBJECTIVE_ITEM)
                 continue;
-            needed += reqItemCount;
+            questAsk = ai::QuestKeepAsk(questAsk,
+                ai::QuestItemObjectiveKeep(itemId, uint32(std::max(0, objective.ObjectID)),
+                                           uint32(std::max(0, objective.Amount))));
         }
 
-        for (int j = 0; j < 4; ++j)
-        {
-            uint32 sourceId = 0;
-            uint32 sourceCount = 0;
-            if (!QuestSourceItem(quest, j, sourceId, sourceCount) || sourceId != itemId)
-                continue;
-            needed += QuestSourceItemKeepCount(proto ? proto->GetMaxCount() : 0, sourceCount, stackable);
-        }
+        // The core keeps one source item per quest, so one check covers it.
+        uint32 sourceId = 0;
+        uint32 sourceCount = 0;
+        if (QuestSourceItem(quest, sourceId, sourceCount) && sourceId == itemId)
+            questAsk = ai::QuestKeepAsk(questAsk,
+                ai::QuestSourceItemKeepCount(proto ? proto->GetMaxCount() : 0, sourceCount, stackable));
+
+        if (questAsk)
+            asks[askCount++] = questAsk;
     }
 
-    return needed;
+    return ai::QuestLogKeepSum(asks, asks + askCount);
 }
 
 bool ItemUsageValue::IsItemNeededForSkill(ItemTemplate const* proto)

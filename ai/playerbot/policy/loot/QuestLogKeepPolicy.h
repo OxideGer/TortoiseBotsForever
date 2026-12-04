@@ -12,6 +12,32 @@ namespace ai
         return inLog && !rewarded && (incomplete || complete);
     }
 
+    // The copies one item objective adds to a waiting quest's keep: the objective's
+    // amount when it asks for the item, else nothing.
+    inline std::uint32_t QuestItemObjectiveKeep(std::uint32_t itemId, std::uint32_t objectiveItemId,
+        std::uint32_t objectiveAmount)
+    {
+        return objectiveItemId == itemId ? objectiveAmount : 0;
+    }
+
+    // Adds one ask to the copies a waiting quest keeps: its turn-in items and its
+    // source item of the same quest add up, never replace each other.
+    inline std::uint32_t QuestKeepAsk(std::uint32_t kept, std::uint32_t objectiveKeep)
+    {
+        return kept + objectiveKeep;
+    }
+
+    // The copies the whole log keeps for one item: every waiting quest's ask adds up,
+    // because each waits for its own turn-in, so a later ask never replaces an earlier one.
+    template <class It>
+    inline std::uint32_t QuestLogKeepSum(It begin, It end)
+    {
+        std::uint32_t total = 0;
+        for (; begin != end; ++begin)
+            total += *begin;
+        return total;
+    }
+
     // Copies of one stack the between-runs vendor may take: 0 for a quest starter
     // (using it starts a quest, so it is never stock), else the bag total above what
     // every waiting quest still needs, capped at the stack. A stack is sold whole when

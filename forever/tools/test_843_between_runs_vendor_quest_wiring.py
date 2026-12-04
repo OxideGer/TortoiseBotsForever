@@ -54,10 +54,20 @@ class BetweenRunsVendorQuestGuard(unittest.TestCase):
         self.assertIn("status == QUEST_STATUS_INCOMPLETE", body)
         self.assertIn("status == QUEST_STATUS_COMPLETE", body)
         # both the turn-in items and the source items count, per the quest log's own counts
-        self.assertIn("QuestRequiredItem(quest, i, reqItemId, reqItemCount)", body)
-        self.assertIn("QuestSourceItem(quest, j, sourceId, sourceCount)", body)
-        self.assertIn("QuestSourceItemKeepCount(", body)
-        self.assertIn("needed += reqItemCount;", body)
+        self.assertIn("for (QuestObjective const& objective : quest->GetObjectives())", body)
+        self.assertIn("ai::QuestItemObjectiveKeep(", body)
+        self.assertIn("ai::QuestKeepAsk(", body)
+        self.assertIn("QuestSourceItem(quest, sourceId, sourceCount)", body)
+        self.assertIn("ai::QuestSourceItemKeepCount(", body)
+        self.assertIn("ai::QuestLogKeepSum(", body)
+
+    def test_no_fixed_objective_count(self):
+        # a quest's item objectives are an open list in the core: a 5th or 6th item must be kept too
+        for body in (block(USAGE, "bool ItemUsageValue::IsNeededForQuest(", "uint32 ItemUsageValue::QuestLogKeepCount("),
+                     block(USAGE, "uint32 ItemUsageValue::QuestLogKeepCount(", "bool ItemUsageValue::IsItemNeededForSkill(")):
+            self.assertIn("for (QuestObjective const& objective : quest->GetObjectives())", body)
+            self.assertNotIn("i < 4", body)
+            self.assertNotIn("j < 4", body)
 
     def test_stock_list_drops_a_fully_protected_stack(self):
         stock = block(SELL, "std::list<Item*> SellAction::BetweenRunsVendorStock(", "bool SellAction::BetweenRunsVendorReady(")

@@ -59,6 +59,31 @@ int main()
     CHECK(ai::QuestSourceItemKeepCount(0, 0, 5) == 5);
     std::cout << "  [PASS] a source item keeps the count the quest log needs\n";
 
+    // Two waiting quests need the same item: one as its turn-in item (3), one as its
+    // source item (its ReqSourceCount 5). The log keeps 8, the sum, not 5.
+    {
+        std::uint32_t const requiredQuest = ai::QuestKeepAsk(0,
+            ai::QuestItemObjectiveKeep(/*itemId*/6001, /*objectiveItemId*/6001, /*amount*/3));
+        std::uint32_t const sourceQuest = ai::QuestKeepAsk(0,
+            ai::QuestSourceItemKeepCount(/*maxCount*/0, /*reqSourceCount*/5, /*stackable*/20));
+        std::uint32_t const asks[] = {requiredQuest, sourceQuest};
+        CHECK(ai::QuestLogKeepSum(asks, asks + 2) == 8);
+    }
+    std::cout << "  [PASS] two waiting quests add their asks for the same item\n";
+
+    // A quest with six item objectives: the sixth item is kept too. The core stores
+    // objectives as an open list, so no fixed count may stop the walk.
+    {
+        std::uint32_t const itemIds[6] = {7001, 7002, 7003, 7004, 7005, 6001};
+        std::uint32_t const amounts[6] = {1, 1, 1, 1, 1, 4};
+        std::uint32_t questAsk = 0;
+        for (int i = 0; i < 6; ++i)
+            questAsk = ai::QuestKeepAsk(questAsk,
+                ai::QuestItemObjectiveKeep(/*itemId*/6001, itemIds[i], amounts[i]));
+        CHECK(questAsk == 4);
+    }
+    std::cout << "  [PASS] the sixth item objective is kept\n";
+
     std::cout << "All quest-log keep policy tests passed.\n";
     return 0;
 }
