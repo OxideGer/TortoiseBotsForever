@@ -421,5 +421,21 @@ inline uint32_t ChooseBest(std::vector<Candidate> const& pool, Context const& co
     return best ? best->itemId : 0;
 }
 
+// Whether the piece `.tb gearup <character> ... replace` swapped off the body is destroyed (it goes to the bags otherwise). The handler reads
+// the facts from the core:
+//   replaceAsked:   the command said `replace` (a plain upgrade keeps the piece it displaces, as before);
+//   hostBot:        the target is a host bot (the test kit's TB-1 gate; another real player's character is refused before this);
+//   senderIsTarget: the target is the sender's own character, a real player's, so it keeps its gear;
+//   playerOwned:    an owner's alt, a hired companion or a claimed bot: a real player's bot keeps its gear, soulbound or not;
+//   questItem:      a quest item, or an item an active quest requires (TbReplacePure.h IsQuestItem): never destroyed;
+//   accountAllowed: the character's account is a pool account (TBPOOL<nnnn>) or a test account that TortoiseBots.Create.TestAccounts names
+//                   (the `.tb create` rule, world::CreateAccountAllowed). `.tb login` takes a character from ANY account, so a real player's
+//                   alt that a GM logs in is not a test or run bot and keeps its gear.
+// Soulbound is not a fact here: a soulbound piece on a test bot is destroyed as well.
+inline bool DestroysReplacedPiece(bool replaceAsked, bool hostBot, bool senderIsTarget, bool playerOwned, bool questItem, bool accountAllowed)
+{
+    return replaceAsked && hostBot && !senderIsTarget && !playerOwned && !questItem && accountAllowed;
+}
+
 } // namespace gearup
 } // namespace TortoiseBots
