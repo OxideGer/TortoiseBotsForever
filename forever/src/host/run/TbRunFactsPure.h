@@ -1731,6 +1731,15 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // "no walkable path toward the event spot" while the data is all the hold needs.
             if (!f.seen && !escortNear)
             {
+                // An escort NPC read alive but out of the lead bot's sight, the spot too (a fight pinned the party off
+                // both): his attackers are still the event's, and the run sends the party at them. Only they are read;
+                // the row's own units are not looked for here, so the list stays an unread one (holdUnitsRead).
+                if ((step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcGuid && run.eventStarted)
+                {
+                    std::vector<CreatureObs> attackers;
+                    w.CreatureAttackers(f.eventNpcGuid, attackers);
+                    ReadHoldUnits(f, *step, attackers);
+                }
                 if (wantsApproach)
                     approach(step->x, step->y, step->z, true, false);
                 break;

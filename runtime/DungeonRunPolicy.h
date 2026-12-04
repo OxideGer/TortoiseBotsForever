@@ -3475,6 +3475,9 @@ struct Run
     // (kGuardOrdersPerUnit, kGuardOrdersFightCap).
     std::unordered_set<std::uint64_t> guardSeen;
     std::unordered_map<std::uint64_t, std::uint32_t> guardUnitOrders;
+    // The escort's party-wide orders this fight, per unit (kGuardOrdersPerUnit each): a count of its own, so the distant
+    // dispatch's tries cannot spend the tank's close ones (the NPC can come back within reach).
+    std::unordered_map<std::uint64_t, std::uint32_t> escortPartyOrders;
     std::uint32_t fightOrders = 0;
     bool guardRefilled = false; // a refill since the last order: that order's note says so
     std::uint32_t guardRefills = 0; // refills this fight: the per-unit cap applies only once there was one
@@ -4163,6 +4166,7 @@ inline void ResetStep(Run& r)
     r.engageOrders = 0;
     r.guardSeen.clear();
     r.guardUnitOrders.clear();
+    r.escortPartyOrders.clear();
     r.guardRefilled = false;
     r.guardRefills = 0;
     r.fightOrders = 0;
@@ -20009,11 +20013,14 @@ inline const PlanStep* EscortHoldStep(const Run& r, const Facts& f)
 }
 
 // In an escort hold (kPlanFlagEscortNpc): the unit of the event on the NPC himself, without the order pacing. His death ends
-// the event, so this unit goes before the party's own group. A unit the run already sent the tank at kGuardOrdersPerUnit
-// times is passed over: a refused or unreachable one does not take every order (the next NPC attacker or the ordinary
-// pick-up goes then). The reach is measured from the NPC: the party holds the plan's spot while he walks his road, and a
-// unit on him 60 yd from the lead bot is the one whose kill saves the event.
-inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
+// the event, so this unit goes before the party's own group. A unit the run already sent kGuardOrdersPerUnit times in its
+// own dispatch mode is passed over: a refused or unreachable one does not take every order (the next NPC attacker or the
+// ordinary pick-up goes then). The reach is measured from the NPC: the party holds the plan's spot while he walks his
+// road, and a unit on him 60 yd from the lead bot is the one whose kill saves the event. `escortAway`: the NPC is more
+// than kEscortFightOrderYd from the lead bot, so a unit within kEscortAttackerYd of him is the damage line's
+// (escortPartyOrders) and one only within kGuardYd of the lead bot is the tank's (guardUnitOrders). The two counts are
+// separate: two distant orders must not leave the tank unable to go when the NPC then comes back within reach.
+inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f, bool escortAway)
 {
     if (!EscortHoldStep(r, f))
         return nullptr;
@@ -20027,9 +20034,10 @@ inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
         float const fromNpc = ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, u.x, u.y, u.z);
         if (fromNpc > kEscortAttackerYd && u.distLead > kGuardYd)
             continue;
-        // Its own retries (CheckGuard counts them in guardUnitOrders): a unit the order did not take is not sent at forever.
-        auto const sent = r.guardUnitOrders.find(u.guid);
-        if (sent != r.guardUnitOrders.end() && sent->second >= kGuardOrdersPerUnit)
+        bool const partyWide = escortAway && fromNpc <= kEscortAttackerYd;
+        std::unordered_map<std::uint64_t, std::uint32_t> const& sent = partyWide ? r.escortPartyOrders : r.guardUnitOrders;
+        auto const it = sent.find(u.guid);
+        if (it != sent.end() && it->second >= kGuardOrdersPerUnit)
             continue;
         if (!best || fromNpc < bestFromNpc || (fromNpc == bestFromNpc && u.distLead < best->distLead))
         {
@@ -20040,13 +20048,13 @@ inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
     return best;
 }
 
-// ... and the same unit once the guard's order spacing is over. The urgent orders are kept out of guardOrders (the budget
-// the spacing check keys on), so holdEngageGuid stands in for "an order went out" within kGuardRepeatMs.
-inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f)
+// ... and the same unit once the guard's order spacing is over. The escort orders are kept out of guardOrders (the budget
+// the spacing check keys on), so holdEngageGuid stands in for "an order went out" within kGuardRepeatMs, both modes alike.
+inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f, bool escortAway)
 {
     if (r.holdEngageGuid != 0 && r.guardSinceOrderMs < kGuardRepeatMs)
         return nullptr;
-    return HoldNpcAttackerPick(r, f);
+    return HoldNpcAttackerPick(r, f, escortAway);
 }
 
 // Engage on arrival (PLAN-THREAT-265, M1a). The tank on "stay" at a stand
@@ -20385,34 +20393,36 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     // the tank off the spot while the NPC walks his road, and the unit on him still ends the event when it kills him.
     if (EscortHoldStep(r, f))
     {
-        if (const UnitFact* npcHit = HoldNpcAttacker(r, f))
+        float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
+        bool const escortAway = fromLead > kEscortFightOrderYd;
+        if (const UnitFact* npcHit = HoldNpcAttacker(r, f, escortAway))
         {
-            float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
+            float const fromNpc = ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, npcHit->x, npcHit->y, npcHit->z);
+            bool const partyWide = escortAway && fromNpc <= kEscortAttackerYd;
             r.holdUnstayed = true;
             r.holdEngageGuid = npcHit->guid;
             r.guardMs = 0;
             r.guardSinceOrderMs = 0;
-            ++r.guardUnitOrders[npcHit->guid];
-            if (fromLead > kEscortFightOrderYd)
+            if (partyWide)
             {
+                ++r.escortPartyOrders[npcHit->guid];
                 // The NPC has walked off from the lead bot: the order names no bot, so the host sends every damage bot
                 // at his attacker (DoAttack leaves a healer alone, and a tank on a living mob of its own on it) while the
                 // tank keeps its fight where it stands.
                 r.note = "event: the escort is " + Num(fromLead) + " yd ahead: the party goes at his attacker " +
-                    std::to_string(npcHit->entry) + " (" +
-                    Num(ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, npcHit->x, npcHit->y, npcHit->z)) +
-                    " yd from him)";
+                    std::to_string(npcHit->entry) + " (" + Num(fromNpc) + " yd from him)";
                 order = "attack " + std::to_string(npcHit->guid);
             }
             else
             {
+                ++r.guardUnitOrders[npcHit->guid];
                 r.note = "event: the tank goes at the escort's attacker " + std::to_string(npcHit->entry) + " (" +
                     Num(npcHit->distLead) + " yd)";
                 order = "attack " + std::to_string(npcHit->guid) + " " + f.carrier;
             }
             return true;
         }
-        if (HoldNpcAttackerPick(r, f))
+        if (HoldNpcAttackerPick(r, f, escortAway))
         {
             // A unit is on the escort NPC and its own order is between attempts (the guard's spacing, or its retries
             // are spent but another attacker is left): no other guard order this tick, and no engage either, so the
@@ -24126,7 +24136,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // awake unit marks it started (CountEvent); else it waited to timeout_s
         // with every unit dead (Codex review of 81b9fc71). Data and object
         // holds keep HoldStep's start.
-        if (s->kind == PlanStepKind::Hold && f.holdUnitsRead &&
+        // A hold's list read this tick opens its event; so does an escort whose NPC is read alive and whose event is
+        // on while the party stands off the spot (the read has only his attackers then, holdUnitsRead stays false).
+        bool const holdRead = f.holdUnitsRead ||
+            ((s->flags & ai::kPlanFlagEscortNpc) && r.eventStarted && f.eventNpcRead && f.eventNpcAlive);
+        if (s->kind == PlanStepKind::Hold && holdRead &&
             !(s->flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject)))
             r.eventOn = true;
         if (s->kind == PlanStepKind::Hold && r.eventOn && f.holdUnitsRead)
@@ -24223,6 +24237,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.engageOrders = 0;
         r.guardSeen.clear();
         r.guardUnitOrders.clear();
+        r.escortPartyOrders.clear();
         r.guardRefilled = false;
         r.guardRefills = 0;
         r.fightOrders = 0;
