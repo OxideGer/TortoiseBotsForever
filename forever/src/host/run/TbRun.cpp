@@ -21,6 +21,7 @@
 #include "host/run/TbRunRaidPure.h"
 #include "host/run/TbRunRolesPure.h"
 #include "host/run/TbRunRelogPure.h"
+#include "host/run/TbRunStartPure.h"
 #include "host/TbOrdersApi.h"
 #include "host/run/TbRunStands.h"
 #include "host/run/TbRunTasks.h"
@@ -2074,6 +2075,25 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
         return refuse("not-bot", "the leader must be a host bot in the world");
     if (!plan || plan->steps.empty())
         return refuse("no-plan", "the plan has no steps");
+    // #836: the first order of a start is a move to its step, and the executor refuses a move past ReactDistance from the lead bot. A
+    // party standing elsewhere (the wrong dungeon or wing) would only pause on that first order, so the start refuses now and names
+    // the distance while the party can still be teleported there.
+    if (fromStep < plan->steps.size())
+    {
+        ai::PlanStep const& step = plan->steps[fromStep];
+        startcheck::PointObs place;
+        place.havePoint = step.x != 0.0f || step.y != 0.0f || step.z != 0.0f;
+        place.leadX = leader->GetPositionX();
+        place.leadY = leader->GetPositionY();
+        place.leadZ = leader->GetPositionZ();
+        place.x = step.x;
+        place.y = step.y;
+        place.z = step.z;
+        place.maxYd = sPlayerbotAIConfig.reactDistance;
+        startcheck::Verdict const far = startcheck::CheckStartDistance(place, leader->GetName(), plan->name, fromStep);
+        if (far.refuse)
+            return refuse("too-far", far.detail);
+    }
     std::string const name = leader->GetName();
     Group* group = leader->GetGroup();
     if (!group || group->GetLeaderGUID() != leader->GetGUID())

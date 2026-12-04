@@ -3,6 +3,7 @@
 //
 // It pins the four choices the command makes without a server: the role stat weights, the class/level proficiency gate, the blue-before-
 // green quality order and the item-id tie-break, and the level cap (stored and derived required level).
+#include "ai/playerbot/policy/world/PoolRegistryPolicy.h"
 #include "forever/src/host/cmd/TbGearupPure.h"
 
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <vector>
 
 namespace g = TortoiseBots::gearup;
+namespace w = TortoiseBots::world;
 
 namespace
 {
@@ -347,6 +349,25 @@ void TestWords()
     CHECK(g::SpecForRole(7, g::Role::Tank) == "shamantank");
     CHECK(std::string(g::RoleName(g::Role::Healer)) == "healer");
 }
+
+// `.tb gearup ... replace` destroys the piece its swap put in the bags, on a test or run bot only, and only when the character's account is a
+// pool or test account (the `.tb create` rule, world::CreateAccountAllowed, read here for real). A plain upgrade keeps the piece it displaces,
+// the sender's own character keeps its gear, a real player's bot (an owner's alt, a hire, a claim) keeps its gear, a quest item is never
+// destroyed, and a character on any other account keeps its gear: `.tb login` takes any account, so a GM's login of a real player's alt is a
+// host bot on that account. Soulbound is not a fact here: a soulbound piece on a test bot is destroyed too.
+void TestReplacedPieceDestroy()
+{
+    CHECK(g::DestroysReplacedPiece(true, true, false, false, false, w::CreateAccountAllowed("TBPOOL0001", "")));
+    CHECK(g::DestroysReplacedPiece(true, true, false, false, false, w::CreateAccountAllowed("tbtest1", "TBTEST1, TBTEST2")));
+    CHECK(!g::DestroysReplacedPiece(true, true, false, false, false, w::CreateAccountAllowed("RealPlayer", "TBTEST1, TBTEST2")));
+    CHECK(!g::DestroysReplacedPiece(true, true, false, false, false, w::CreateAccountAllowed("", "TBTEST1")));
+    bool const allowed = w::CreateAccountAllowed("TBPOOL0001", "");
+    CHECK(!g::DestroysReplacedPiece(false, true, false, false, false, allowed));
+    CHECK(!g::DestroysReplacedPiece(true, false, false, false, false, allowed));
+    CHECK(!g::DestroysReplacedPiece(true, true, true, false, false, allowed));
+    CHECK(!g::DestroysReplacedPiece(true, true, false, true, false, allowed));
+    CHECK(!g::DestroysReplacedPiece(true, true, false, false, true, allowed));
+}
 } // namespace
 
 int main()
@@ -364,6 +385,7 @@ int main()
     TestProficiency();
     TestLevelCap();
     TestWords();
+    TestReplacedPieceDestroy();
 
     if (g_fail)
     {

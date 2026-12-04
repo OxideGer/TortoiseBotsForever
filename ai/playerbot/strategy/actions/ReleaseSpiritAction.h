@@ -22,6 +22,7 @@
 #include "host/TbH3.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/policy/travel/GraveyardTeleportPolicy.h"
+#include "playerbot/policy/travel/LongStuckRescuePolicy.h"
 #include "playerbot/policy/rpg/GroupHygienePolicy.h"
 #include "playerbot/policy/death/DeathReleasePausePolicy.h"
 
@@ -419,6 +420,13 @@ namespace ai
         virtual bool isUseful() override
         {
             if (bot->InBattleground())
+                return false;
+
+            // A repop of a LIVING bot is the unstuck chain's forced relocation, and its targets are
+            // world maps. A bot inside a dungeon or raid is kept there by its party's run
+            // (LongStuckRescuePolicy.h). A dead bot keeps the repop: an instance whose entrance is
+            // unknown has no other way out (the release and the dead backstop both wait).
+            if (bot->IsAlive() && !StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
                 return false;
 
             if (ai->HasActivePlayerMaster())
