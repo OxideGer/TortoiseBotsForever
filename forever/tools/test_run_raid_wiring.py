@@ -228,7 +228,10 @@ def check_boundaries():
     # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
     # The formation slot walk is the formation feature's own engine code: its
     # policy, shapes, trigger and action change with it.
+    # The run leader's step machine is the run feature's own engine code: a run
+    # fix changes it with its policy test and its documentation.
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
+               "runtime/DungeonRunPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
@@ -237,10 +240,40 @@ def check_boundaries():
                # feature's engine code.
                "runtime/DungeonRunPolicy.h", "runtime/DecisionCaptureFields.gen.h", "ai/playerbot/PlayerbotAIConfig.h",
                "ai/playerbot/PlayerbotAIConfig.cpp"}
+
+    def perf_guard_only(name, base_sha):
+        """True when the shared file's change is only perf-guard instrumentation and its config read."""
+        diff = git("diff", "--unified=0", base_sha, "--", name)
+        if diff.returncode != 0:
+            return False
+        # Instrumentation, its include, and exactly one config read: the key this lever adds. Any other
+        # config.GetIntDefault line is a real engine change and must still fail the boundary.
+        allowed = ("TbPerfGuard", "perfguard::", "SetFarTeleportAcksPerPass",
+                   'config.GetIntDefault("AiPlayerbot.FarTeleportAcksPerPass"')
+        for line in diff.stdout.splitlines():
+            if line.startswith("-") and not line.startswith("---"):
+                if line[1:].strip():
+                    return False
+                continue
+            if not line.startswith("+") or line.startswith("+++"):
+                continue
+            text = line[1:].strip()
+            if not text or text.startswith("//"):
+                continue
+            if not any(token in text for token in allowed):
+                return False
+        return True
+
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
         if name.startswith(("runtime/", "ai/", "commands/")) and name not in settled:
+            # The perf guard is cross-cutting instrumentation: its include, its config read and one step scope may
+            # enter a shared engine file, because the step has to name the work inside it. Any other edit still
+            # fails the boundary.
+            if name in ("ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAIConfig.cpp") \
+                    and perf_guard_only(name, base.stdout.strip()):
+                continue
             raise AssertionError("a shared file changed: " + name)
     for name in sorted(names):
         if not name.startswith("forever/src/host/"):
