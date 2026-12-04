@@ -8651,6 +8651,8 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 // No hop off and no way back: the teleport, the next walk-back tick out of combat.
                 StrandCountsForStep(r);
                 r.strandDue = true;
+                r.strandApproach = false; // an older rescue, not an approach skip
+                r.strandSkip = false;     // ... nor a pull skip's own landing
                 r.strandBotOnly = false; // an older rescue: never a bot-only kind
                 r.strandFromOtherPart = false; // ... nor an other-part rescue
                 r.strandIdx = r.walkBackIdx;
@@ -14871,7 +14873,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     const PlanStep& p = r.plan->steps[r.strandIdx];
     // A pull step's skip lands on a stand beside the pack, not on the plan point: the landing checks, the reads and
     // the send below all use this point (a move skip's is the plan point itself).
-    bool const skipPoint = r.strandApproach && r.strandSkip;
+    bool const skipPoint = r.strandSkip; // through the settle and the summons too: they name where the lead bot went
     float const destX = skipPoint ? r.strandSkipX : p.x;
     float const destY = skipPoint ? r.strandSkipY : p.y;
     float const destZ = skipPoint ? r.strandSkipZ : p.z;
