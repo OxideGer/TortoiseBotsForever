@@ -267,6 +267,26 @@ void TestReplacementRule()
     CHECK(!g::Replaces(blueLight, wornGreen));
 }
 
+// What `replace` may still grant: with a worn piece the ranking holds the worn piece and every weaker piece after the improvements,
+// so only the improvements may be attempted. The sequence that lost a better worn piece: the best piece A is refused by the core,
+// the worn unique piece W is next (it can never be granted again), a worse piece B follows; only A may be attempted, so the worn
+// piece is never displaced for B.
+void TestReplaceNeverGrantsPastTheWornPiece()
+{
+    g::Candidate worn = Make(1800, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 100);
+    g::Candidate best = Make(1801, g::kQualityRare, 41, 55, kChest, kArmor, kPlate, 150);
+    g::Candidate worse = Make(1802, g::kQualityUncommon, 35, 30, kChest, kArmor, kPlate, 40);
+    std::vector<g::Candidate> attempts = { best, worn, worse };
+    std::vector<g::Candidate> grantable = g::GrantableAttempts(attempts, &worn);
+    CHECK(grantable.size() == 1);
+    CHECK(grantable[0].itemId == 1801);
+
+    // An empty slot grants down the whole list, and an equal piece never churns the worn one.
+    g::Candidate same = Make(1803, g::kQualityRare, 40, 55, kChest, kArmor, kPlate, 100);
+    CHECK(g::GrantableAttempts({ best, same }, nullptr).size() == 2);
+    CHECK(g::GrantableAttempts({ same }, &worn).empty());
+}
+
 void TestProficiency()
 {
     // A mage wears cloth only: the plate piece never wins, however heavy its stats.
@@ -305,6 +325,27 @@ void TestProficiency()
         std::vector<g::Candidate> pool = { Make(1530, g::kQualityRare, 60, 55, kInvShield, kArmor, kShield, 10) };
         CHECK(g::ChooseBest(pool, Slot(1, g::Role::Tank, 60, kOffhand, false, true)) == 0);
     }
+}
+
+void TestArmorFallback()
+{
+    // The test kit fills a slot from a lower armour type its class can still wear, but only when the spec's own type has no piece.
+    g::Candidate clothShoulders = Make(1600, g::kQualityRare, 15, 9, 3, kArmor, kCloth);
+    g::Context feralShoulders = Slot(11, g::Role::Tank, 10, 2);
+    CHECK(!g::Eligible(clothShoulders, feralShoulders));
+    CHECK(g::Eligible(clothShoulders, feralShoulders, true));
+    // A priest's own type is cloth: no fallback needed, and leather never passes even with the fallback.
+    CHECK(g::Eligible(clothShoulders, Slot(5, g::Role::Healer, 10, 2)));
+    g::Candidate leatherShoulders = Make(1601, g::kQualityRare, 15, 9, 3, kArmor, kLeather);
+    CHECK(!g::Eligible(leatherShoulders, Slot(5, g::Role::Healer, 10, 2), true));
+
+    // A warrior falls back to cloth and leather below 40, and plate only once the level earns it.
+    g::Candidate clothChest = Make(1610, g::kQualityRare, 12, 10, kChest, kArmor, kCloth);
+    CHECK(!g::Eligible(clothChest, Slot(1, g::Role::Tank, 10, 4)));
+    CHECK(g::Eligible(clothChest, Slot(1, g::Role::Tank, 10, 4), true));
+    g::Candidate plateChest = Make(1611, g::kQualityRare, 30, 35, kChest, kArmor, kPlate);
+    CHECK(!g::Eligible(plateChest, Slot(1, g::Role::Melee, 39, 4), true));
+    CHECK(g::Eligible(plateChest, Slot(1, g::Role::Melee, 40, 4), true));
 }
 
 void TestLevelCap()
@@ -382,7 +423,9 @@ int main()
     TestImprovementBeforeQuality();
     TestTwoHandBeatsPair();
     TestReplacementRule();
+    TestReplaceNeverGrantsPastTheWornPiece();
     TestProficiency();
+    TestArmorFallback();
     TestLevelCap();
     TestWords();
     TestReplacedPieceDestroy();
