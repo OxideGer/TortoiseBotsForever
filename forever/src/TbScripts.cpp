@@ -601,10 +601,16 @@ public:
             botPerf.worldSumMs += worldMs;
             if (botPerf.elapsedMs >= 30000)
             {
+                // The completed passes' pathing maxima and slowest pass since this line's previous window.
+                TortoiseBots::perfguard::WindowCounters const counters = TortoiseBots::perfguard::Counters();
+                botPerf.pathsMax = counters.maxPaths;
+                botPerf.travelMax = counters.maxTravel;
+                botPerf.worst = TortoiseBots::perfguard::WorstField(counters.worst, counters.worstMs);
                 BotMgr::FleetCounts const counts = BotMgr::Instance().GetFleetCounts();
                 TC_LOG_INFO("tortoisebots", "{}", TortoiseBots::perf::BotPerfLine(botPerf, counts.bots, counts.engines,
                     counts.owned, counts.mastered, counts.free, counts.pool));
                 botPerf = TortoiseBots::perf::Window();
+                TortoiseBots::perfguard::ResetCounters();
             }
         }
         else
@@ -2009,6 +2015,13 @@ public:
             perf.lastBudgetUs, perf.lastPoolUs, perf.lastCombatUs, perf.targetMs, perf.smoothedMs,
             (unsigned long long)perf.processedSum, (unsigned long long)perf.poolBotsSum,
             (unsigned long long)perf.cutTicks, (unsigned long long)perf.heldTicks);
+        // The completed module passes: pathfind/travel scopes per pass at most, and the pass that held the world
+        // thread longest with the work it ended in. Both windows are reset by whichever report runs first.
+        TortoiseBots::perfguard::WindowCounters const counters = TortoiseBots::perfguard::Counters();
+        handler->PSendSysMessage("TortoiseBots: perf: paths=%u travel=%u worst=%s (calls per pass at most; slowest pass).",
+            counters.maxPaths, counters.maxTravel,
+            TortoiseBots::perfguard::WorstField(counters.worst, counters.worstMs).c_str());
+        TortoiseBots::perfguard::ResetCounters();
         perf.Reset();
         return true;
     }

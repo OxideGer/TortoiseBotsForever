@@ -20,6 +20,7 @@
 
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
+#include "host/TbPerfGuard.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbH3.h"
 #include "host/TbH4.h"
@@ -1384,6 +1385,7 @@ bool GotoTripPending(std::uint64_t guid)
 // therefore recorded here, once, and a later save reads the record instead of the caller's map.
 void RecordGotoAdmission(Player* player)
 {
+    TortoiseBots::perfguard::ScopedWork perfWork("entry", "map-changed", "goto");
     std::uint32_t const mapId = player->GetMapId();
     std::uint32_t const instanceId = player->GetInstanceId();
     std::lock_guard lock(GotoLock());
