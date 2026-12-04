@@ -1043,6 +1043,13 @@ public:
     // up after WorldPvpPursuitSeconds or when the target leaves sight range.
     uint32 worldPvpPursuitGuidLow_ = 0;
     uint32 worldPvpPursuitStartMs_ = 0;
+    // Where this bot stood when its current fight started (OnCombatStarted). A
+    // fleeing runner is chased no farther than RunnerFinishPolicy's fight leash
+    // from here, so the party never walks into the pack it runs to.
+    float combatAnchorX_ = 0.0f;
+    float combatAnchorY_ = 0.0f;
+    float combatAnchorZ_ = 0.0f;
+    bool combatAnchorSet_ = false;
     // Last player killed and when: ignored for WorldPvpKillIgnoreSeconds (0 = none).
     uint32 worldPvpIgnoreGuidLow_ = 0;
     uint32 worldPvpIgnoreStartMs_ = 0;

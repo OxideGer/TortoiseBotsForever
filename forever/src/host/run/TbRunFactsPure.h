@@ -421,6 +421,8 @@ struct CreatureObs
     bool hostile = true;
     bool stealthed = false;
     bool evading = false;
+    // Running from the fight at low health (UNIT_STATE_FLEEING, or a flee / seek-assistance motion): UnitFact::fleeing.
+    bool fleeing = false;
     bool attackable = true;
     bool selectable = true;
     bool caster = false;
@@ -611,6 +613,7 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.z = c.z;
         u.hostile = c.hostile;
         u.evading = c.evading;
+        u.fleeing = c.fleeing;
         u.spawnOwned = spawnOwned;
         u.spawnYd = read.spawnYd;
         f.patrollers.push_back(u);
@@ -707,6 +710,14 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.hostile = c.hostile;
         u.stealthed = c.stealthed;
         u.evading = c.evading;
+        u.fleeing = c.fleeing;
+        // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
+        // percentage math exact, and -1 (not read) stays no health at all.
+        if (c.healthPct >= 0.0f)
+        {
+            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.maxHealth = 100;
+        }
         u.creatureType = c.creatureType;
         u.normalRank = c.normalRank;
         u.caster = c.caster;
@@ -1035,6 +1046,7 @@ struct EngagedObs
     float distLead = 0.0f;
     bool attackable = true;
     bool evading = false;
+    bool fleeing = false;           // UNIT_STATE_FLEEING or a flee / seek-assistance motion (UnitFact::fleeing)
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
@@ -1060,6 +1072,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.engaged = true;
     u.attackable = e.attackable;
     u.evading = e.evading;
+    u.fleeing = e.fleeing;
     u.health = e.health;
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
@@ -1389,6 +1402,14 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.hostile = c.hostile;
         u.stealthed = c.stealthed;
         u.evading = c.evading;
+        u.fleeing = c.fleeing;
+        // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
+        // percentage math exact, and -1 (not read) stays no health at all.
+        if (c.healthPct >= 0.0f)
+        {
+            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.maxHealth = 100;
+        }
         u.creatureType = c.creatureType;
         u.normalRank = c.normalRank;
         u.caster = c.caster;

@@ -868,6 +868,16 @@ constexpr std::uint32_t kRaidHealerGuardLastResortsPerFight = 3;
 // is the stand's melee and close-caster reach, well inside the 20 yd at which
 // the camp woke; a unit farther off is left to come to the tank (r3 lived that way).
 constexpr float kKillFirstMaxYd = 15.0f;
+// A unit of the step that runs away at low health is finished, not left: it is the party's first target and the tank
+// goes after it too, so it dies before it is out of reach or heals (Razorfen Kraul 4442 and its pack sat at 0-6 % hp
+// through fight after fight, each ending with the mobs running off and coming back whole). The chase is bounded by the
+// spot the fight started on (Run::fightAnchor*): past kFleeFinishLeashYd the unit is left alone, because the way it
+// runs is its pack's. A unit above the health line is no finish yet: it is a runner the bots' own AI may take.
+constexpr float kFleeFinishHealthPct = 30.0f;
+constexpr float kFleeFinishLeashYd = 30.0f;
+// The chase order goes out again while the party is not on the runner (an order lost, a bot that walked back), this
+// often at most. A party-wide `attack` leaves the healers healing.
+constexpr std::uint32_t kFleeChaseResendMs = 5000;
 // A kill_first focus every bot refused (OrderRefused: "No bot of the group
 // accepted the focus order"; AttackAction refuses an evading target) leaves
 // its unit out of the pick for this long, and the focus goes to the next one
@@ -987,6 +997,9 @@ struct UnitFact
     bool hostile = true;     // not friendly to the party (hostile or neutral): it may be pulled
     bool stealthed = false;
     bool evading = false;    // running home: not pulled this tick
+    // Running from the fight at low health: UNIT_STATE_FLEEING, or a flee / seek-assistance motion (the core's low-health
+    // flee for help). A unit that only left the read while this was set is alive at its last sight, no kill.
+    bool fleeing = false;
     // A run crowd-control aura is on it, any family (kRunCc's auras; the name
     // is from when the run had only Polymorph).
     bool polymorphed = false;
@@ -1096,8 +1109,10 @@ struct UnitFact
     // No UNIT_FLAG_NOT_SELECTABLE on it: with attackable, the guard clock's hittable test (a boss still in the air
     // is neither). Unread: true.
     bool selectable = true;
-    // Facts::engagedUnits only: its hit points now and its most (0: not read), and a party bot or pet has it as
-    // its victim. HpHeldTick watches such a unit that stays at 1 hp (or 1 % or less, unchanged).
+    // Its hit points now and its most (0: not read), and a party bot or pet has it as its victim. The engaged read
+    // fills the real numbers; a step's own unit (Facts::units) fills them as percentage points out of 100 (the glue's
+    // CreatureObs::healthPct), which the percentage rules (FleeFinishable) read exactly. HpHeldTick watches such a unit
+    // that stays at 1 hp (or 1 % or less, unchanged).
     std::uint32_t health = 0;
     std::uint32_t maxHealth = 0;
     bool partyHits = false;
@@ -2506,6 +2521,10 @@ struct Run
     // the count, so a row is never paused for after wiping fights or a kill.
     std::size_t fightRoundStep = static_cast<std::size_t>(-1);
     std::set<std::uint64_t> fightOpen;
+    // The fight's open units last read running (fleeing at low health, or evading home): a unit that leaves the read
+    // while it runs is alive at its last sight, so its leaving is no kill and clears no round count. Cleared with the
+    // fight.
+    std::set<std::uint64_t> fightFled;
     bool fightOwnEngaged = false;
     bool fightWipe = false;
     std::uint32_t fruitlessFights = 0;
@@ -2536,6 +2555,14 @@ struct Run
     };
     FightShape fightShape;
     bool fightShapeReady = false;
+    // Where the fight started: the lead bot's spot at the fight's first tick (a run's fight begins at the tank's
+    // pickup stand). A unit of the step that runs at low health is finished within kFleeFinishLeashYd of it
+    // (FleeFinishTarget) and no farther, whatever the party's own spread: the way it runs is its pack's.
+    bool fightAnchorKnown = false;
+    float fightAnchorX = 0.0f, fightAnchorY = 0.0f, fightAnchorZ = 0.0f;
+    // The out-of-combat chase of such a unit (FleeChaseTick): the unit the last `attack` went out on and when.
+    std::uint64_t fleeChaseGuid = 0;
+    std::uint32_t fleeChaseMs = 0;
     // The stalled pull round window (PullStallTick): the step and the pull counter it opened at, the row's units still
     // to be proven gone (a unit proven dead restarts it), its fight-end cycles of the step's own pack, its fight-end
     // cycles that engaged nothing at all (kIdleFightEnds) and out-of-combat time, the last tick's combat and whether
@@ -3549,6 +3576,12 @@ struct Run
     std::uint32_t runBacks = 0;  // run backs this run (the report)
 };
 
+// The row's own end (FightStepEnd): the fruitless-round count reads it before it pauses, so a row the step has really
+// cleared is its own end and no pause. An empty unit list on a step point out of the lead bot's sight is no cleared
+// pack (NotYet): the glue does not read a step's creatures from there.
+enum class FightEnd : std::uint8_t { NotYet, OutOfReach, Friendly, Cleared, BossDown };
+inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s);
+
 // The fight-end event's shape (Run::FightShape): one engaged unit joins once and keeps the place it was first read at; a
 // later read updates its hp and latches its victim flag. Only the engaged read carries hit points, so a unit from
 // another list joins with its hp unread (-1).
@@ -4121,12 +4154,16 @@ inline void ResetStep(Run& r)
     r.fruitlessPulls = 0;
     r.fightRoundStep = static_cast<std::size_t>(-1);
     r.fightOpen.clear();
+    r.fightFled.clear();
     r.fightOwnEngaged = false;
     r.fightWipe = false;
     r.fightFought = false;
     r.fightFullRead = false;
     r.fightShape = Run::FightShape();
     r.fightShapeReady = false;
+    r.fightAnchorKnown = false;
+    r.fleeChaseGuid = 0;
+    r.fleeChaseMs = 0;
     r.fruitlessFights = 0;
     r.stallStep = static_cast<std::size_t>(-1);
     r.stallRepulled = false;
@@ -12598,11 +12635,16 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 {
     if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
         return false;
-    if (!f.seen || BossDownEvidence(r, f))
+    if (BossDownEvidence(r, f))
         return false;
-    std::size_t const open = OpenUnits(r, f.units);
-    if (open == 0)
-        return false; // the row's own end resolves it (FightStepEnd: cleared)
+    // The row's own end resolves it (a cleared pack, a friendly or an out-of-reach one), and then it is that end and
+    // no pause. A step point out of the lead bot's sight is not read at all (the glue reads a step's creatures only
+    // from kSeeYd), so an empty list there is no cleared pack (FightStepEnd: NotYet): the count's own fights already
+    // said that nothing of the row dies, and the pause is the bound. Waiting for a pack the glue does not read is the
+    // loop this count exists against (a fight that drags the party from the point, or a pack that flees: Razorfen
+    // Kraul 4442, 9 fight ends and no pause).
+    if (OpenUnits(r, f.units) == 0 && f.seen && FightStepEnd(r, f, s) != FightEnd::NotYet)
+        return false;
     // The third round spends the step's one re-pull on the row's first unit it can still pull (the body-pull retry
     // sends it). Nothing pullable now (the pack evades, or it leashed home) leaves the count to run to its pause.
     if (r.fruitlessFights < kFruitlessFightPause)
@@ -12639,9 +12681,10 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 // the pull counter stays where it was. The window opens with the step and restarts when a pull goes out or a unit of
 // the row dies. Every fall of the party out of combat during it is a fight-end cycle (a wiping one is the regroup's,
 // not a cycle), and the out-of-combat time counts once one cycle has passed. The #813 count (FruitlessFightsTick)
-// needs a row whose units never left the read; a pack that leashes home and wakes again outside that read resets it,
-// and the loop went on for ten minutes. A cycle nobody fought (kIdleFightEnds: an empty engaged list, or the phantom
-// a threat list holds, #830) is its own count: no pack count can see it, and it must never end in a skip.
+// keeps its rounds while a row's units are read running (Run::fightFled) and pauses with the step's point out of sight
+// too; the stall still covers a row the count never saw a fight of at all, and is the belt to that suspenders. A cycle
+// nobody fought (kIdleFightEnds: an empty engaged list, or the phantom a threat list holds, #830) is its own count: no
+// pack count can see it, and it must never end in a skip.
 inline void PullStallTick(Run& r, const Facts& f, bool wiping, std::uint32_t dt)
 {
     PlanStep const* const s = Current(r);
@@ -16161,7 +16204,6 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
 // empty unit list there is no clear pack), a unit is still open, an ambush is
 // not walked through yet, a patroller is still to come (WaitForPatroller may
 // give it up later), or a boss's death was not witnessed (he may be away).
-enum class FightEnd : std::uint8_t { NotYet, OutOfReach, Friendly, Cleared, BossDown };
 
 inline std::size_t UnitsOutOfReach(const Run& r, const Facts& f)
 {
@@ -22812,6 +22854,85 @@ inline bool LaterStepOwnsEngagedUnit(const Run& r, const Facts& f, const UnitFac
     return ai::OwnedByLaterStep(*r.plan, r.step, u.entry, u.x, u.y, u.z, f.team);
 }
 
+// Whether a unit is running at a health where finishing it is the fight's work (FleeFinishTarget): fleeing (the
+// core's UNIT_STATE_FLEEING, or a flee / seek-assistance motion), alive and hittable, its health at or under
+// kFleeFinishHealthPct, and within kFleeFinishLeashYd of where the fight started (Run::fightAnchor*). Evading (running
+// home, untouchable) and polymorphed units are no finish. A unit whose health the read did not fill is no finish
+// either: it cannot be told from a whole one.
+inline bool FleeFinishable(const Run& r, const UnitFact& u)
+{
+    if (!r.fightAnchorKnown || !u.guid || !u.fleeing || u.evading || !u.hostile || !u.attackable || u.polymorphed)
+        return false;
+    if (!u.health || !u.maxHealth)
+        return false; // a corpse still flagged, or a read without hit points: no finish
+    if (static_cast<std::uint64_t>(u.health) * 100u >
+        static_cast<std::uint64_t>(u.maxHealth) * static_cast<std::uint64_t>(kFleeFinishHealthPct))
+        return false;
+    return ai::PlanDistance(u.x, u.y, u.z, r.fightAnchorX, r.fightAnchorY, r.fightAnchorZ) <= kFleeFinishLeashYd;
+}
+
+// The unit of the step to finish now: the lowest health of the fight's engaged and the step's own read, then the
+// nearest to the lead bot (FleeFinishable's rules). For a pull or boss row only its own pack (a joiner of another pack
+// that runs is that pack's); on any other step an engaged unit (a fight met on the way). Null for none.
+inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
+{
+    const PlanStep* const s = Current(r);
+    if (!s || InEvent(r))
+        return nullptr;
+    bool const ownRow = s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss;
+    const UnitFact* best = nullptr;
+    auto consider = [&](const UnitFact& u)
+    {
+        if (!FleeFinishable(r, u))
+            return;
+        if (ownRow ? !StepOwnEngagedUnit(r, f, u) : !(u.engaged || u.hitsParty || u.partyHits))
+            return;
+        if (!best)
+        {
+            best = &u;
+            return;
+        }
+        std::uint64_t const hp = static_cast<std::uint64_t>(u.health) * best->maxHealth;
+        std::uint64_t const bestHp = static_cast<std::uint64_t>(best->health) * u.maxHealth;
+        if (hp < bestHp || (hp == bestHp && u.distLead < best->distLead))
+            best = &u;
+    };
+    for (const UnitFact& u : f.engagedUnits)
+        consider(u);
+    for (const UnitFact& u : f.partyAttackers)
+        consider(u);
+    for (const UnitFact& u : f.units)
+        consider(u);
+    for (const UnitFact& u : f.packResidue)
+        consider(u);
+    for (const MemberFact& m : f.members)
+        for (const UnitFact& u : m.engaged)
+            consider(u);
+    return best;
+}
+
+// The chase of a unit of the step that runs at low health (FleeFinishTarget): out of combat, the party's attack goes
+// out on it (`attack <guid>`, which leaves the healers healing and the tank's own AI takes it within its leash), and
+// again while the party is not on it, kFleeChaseResendMs at most. True when `order` holds the chase. The fight's own
+// round count is not spent while the unit lives within the leash (the fight-end block): the fight is not over.
+inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
+{
+    const UnitFact* const u = FleeFinishTarget(r, f);
+    if (!u)
+    {
+        r.fleeChaseGuid = 0;
+        return false;
+    }
+    if (u->guid == r.fleeChaseGuid && r.runMs >= r.fleeChaseMs && r.runMs - r.fleeChaseMs < kFleeChaseResendMs)
+        return false;
+    r.fleeChaseGuid = u->guid;
+    r.fleeChaseMs = r.runMs;
+    r.note = "chasing " + std::to_string(u->entry) + ": it is running at " +
+        std::to_string(u->health * 100u / u->maxHealth) + "%";
+    order = "attack " + std::to_string(u->guid);
+    return true;
+}
+
 // What the fight ceiling's hp watch (FightProgressTick) saw over its last kFightProgressWindowMs.
 enum class FightProgress
 {
@@ -24253,6 +24374,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 r.fightOpen.clear();
                 OpenGuids(r, f.units, r.fightOpen);
+                r.fightFled.clear();
+                r.fightAnchorKnown = true;
+                r.fightAnchorX = f.leadX;
+                r.fightAnchorY = f.leadY;
+                r.fightAnchorZ = f.leadZ;
+                r.fleeChaseGuid = 0;
                 r.fightOwnEngaged = false;
                 r.fightWipe = wipeNow;
                 r.fightFought = false;
@@ -24320,6 +24447,24 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             for (const OwnUnitFact& u : f.ownFightUnits)
                 if ((u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone) && r.fightOpen.count(u.guid))
                     ++r.fightShape.kills;
+        // A row's unit read running (fleeing at low health, or evading home) is alive at that sight: its leaving the
+        // read afterwards is no kill (the fight-end count below). Standing still again clears it.
+        auto noteFled = [&r](const UnitFact& u)
+        {
+            if (!r.fightOpen.count(u.guid))
+                return;
+            if (u.fleeing || u.evading)
+                r.fightFled.insert(u.guid);
+            else
+                r.fightFled.erase(u.guid);
+        };
+        for (const std::vector<UnitFact>* const list : {&f.units, &f.packResidue, &f.patrollers, &f.engagedUnits,
+                 &f.partyAttackers})
+            for (const UnitFact& u : *list)
+                noteFled(u);
+        for (const MemberFact& m : f.members)
+            for (const UnitFact& u : m.engaged)
+                noteFled(u);
         if (wipeNow)
             r.fightWipe = true;
         // A stale flag (nothing hostile engaged) is waited out for a grace
@@ -24541,6 +24686,24 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     return order;
                 }
         }
+        // A unit of the step that runs at low health within the leash is this fight's first target, ahead of the
+        // crowd control, the guard and the focus picks: left for one of them it leaves the fight and heals whole
+        // (Razorfen Kraul 4442 sat at 4 % through a whole run). A party-wide `attack` leaves the healers healing; the
+        // tank's own AI takes the runner within its leash.
+        if (const UnitFact* const flee = FleeFinishTarget(r, f))
+        {
+            bool const sent = flee->guid == r.fleeChaseGuid && r.runMs >= r.fleeChaseMs &&
+                r.runMs - r.fleeChaseMs < kFleeChaseResendMs;
+            if (!sent)
+            {
+                r.fleeChaseGuid = flee->guid;
+                r.fleeChaseMs = r.runMs;
+                r.note = "fighting: finish " + std::to_string(flee->entry) + " first, it is running at " +
+                    std::to_string(flee->health * 100u / flee->maxHealth) + "%";
+                order = "attack " + std::to_string(flee->guid);
+            }
+            return order; // nothing takes the party off it while it runs at low health in the leash
+        }
         if (CheckCc(r, f, dt, order))
             return order;
         // Automatic crowd control in the fight: a broken hold first, then a joiner (Facts::autoCc).
@@ -24606,6 +24769,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // lets it go): nobody fought it, so it is no round, and the stall's idle count takes it. A wiping fight (wiped
         // or near-wiped) or a unit of the row's open set gone resets the count, so a pack is never paused for after
         // wiping fights or a kill.
+        bool fleeLive = false;
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -24621,10 +24785,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             }
             else
                 for (std::uint64_t guid : r.fightOpen)
-                    lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid));
-            if (r.fightWipe || wipeNow || lost || r.fightShape.kills)
+                    lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid) && !r.fightFled.count(guid));
+            // A unit of the step that runs at low health within the leash keeps the fight open: the party goes after
+            // it (FleeChaseTick) and the round is not spent on a fight that is not over (a 1 % mob the party leaves
+            // heals to whole out of combat). Nothing is reset either: this is the same fight's last tick.
+            bool const fleeUp = FleeFinishTarget(r, f) != nullptr;
+            fleeLive = fleeUp;
+            if (!fleeUp && (r.fightWipe || wipeNow || lost || r.fightShape.kills))
                 r.fruitlessFights = 0;
-            else if (r.fightFought)
+            else if (!fleeUp && r.fightFought)
                 ++r.fruitlessFights;
         }
         else
@@ -24640,7 +24809,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fightWipe = false;
         r.fightFought = false;
         r.fightFullRead = false;
-        r.restDue = true;
+        r.restDue = !fleeLive;
         r.eatWaitMs = 0;
         r.pullGuid = 0;
         DropFocus(r);
@@ -24703,6 +24872,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (r.phase != Phase::AwaitTask && r.phase != Phase::Wait)
             EnterPhase(r, Phase::Begin);
     }
+
+    // A unit of the step that runs at low health within the leash is finished before anything else: the fight it
+    // belongs to is not over (the fight-end block above spent no round on it), and out of combat its health only goes
+    // up. A party-wide `attack` leaves the healers healing.
+    if (!r.regroup && !r.walkBack && !InEvent(r) && FleeChaseTick(r, f, order))
+        return order;
 
     // After a pick-up (CheckGuard): the tank walks back to the spot it stood
     // on at the first pick-up, with the party, before the step goes on; one

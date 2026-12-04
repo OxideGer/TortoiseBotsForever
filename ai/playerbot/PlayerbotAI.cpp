@@ -1437,6 +1437,11 @@ void PlayerbotAI::OnCombatStarted()
     {
         // Reset the combat start timestamp
         aiObjectContext->GetValue<time_t>("combat start time")->Set(time(0));
+        // Where the fight started: the runner chase's bound (DpsTargetValue's FinishRunnerTarget).
+        combatAnchorX_ = bot->GetPositionX();
+        combatAnchorY_ = bot->GetPositionY();
+        combatAnchorZ_ = bot->GetPositionZ();
+        combatAnchorSet_ = true;
 
         // Update stay position on location when combat starts
         // An assigned Patchwerk soaker keeps its saved stay position: it leaves

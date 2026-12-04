@@ -1,3 +1,4 @@
+#include <cmath>
 
 #include "playerbot/playerbot.h"
 #include "DpsTargetValue.h"
@@ -442,29 +443,18 @@ namespace
         return target;
     }
 
-    // A gap closer castable on this mob right now. In 1.12 only Intercept
-    // counts: Charge is out-of-combat only, and Feral Charge needs bear form
-    // (bears tank, and tanks never chase runners). Intercept still needs
-    // Berserker Stance, rage and its cooldown, which CanCastSpell checks; its
-    // range is the runner leash, so range is left to the policy.
-    bool GapCloserReady(PlayerbotAI* ai, Player* bot, Unit* unit)
-    {
-        return bot->GetClass() == CLASS_WARRIOR &&
-            ai->CanCastSpell("intercept", unit, 0, nullptr, true);
-    }
-
     // Finish a mob of the party's fight that runs away at low health
-    // (RunnerFinishPolicy): ranged in range, melee with a gap closer on a short
-    // leash; during a hold ("stay") only what the bot reaches from its spot.
-    // The current target wins a tie, so a runner is never dropped for a fresh
-    // mob. Reads the cached attackers list only.
+    // (RunnerFinishPolicy): ranged in range, melee and the tank on a short leash
+    // from where the fight started; during a hold ("stay") only what the bot
+    // reaches from its spot. The current target wins a tie, so a runner is never
+    // dropped for a fresh mob. Reads the cached attackers list only.
     Unit* FinishRunnerTarget(PlayerbotAI* ai, Player* bot, Unit* current, GeneralDpsStrategy& ccProbe)
     {
         ai::RunnerChaser chaser;
         chaser.healer = PlayerbotAI::IsHeal(bot);
-        chaser.tank = PlayerbotAI::IsTank(bot);
-        if (chaser.healer || chaser.tank)
+        if (chaser.healer)
             return nullptr;
+        chaser.tank = PlayerbotAI::IsTank(bot);
         chaser.ranged = ai->IsRanged(bot);
         chaser.holding = ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT);
         chaser.spellRange = ai->GetRange("spell");
@@ -490,13 +480,17 @@ namespace
             facts.feared = unit->HasAuraType(SPELL_AURA_MOD_FEAR);
             facts.healthPct = unit->GetHealthPct();
             facts.distance = bot->GetDistance(unit);
+            if (ai->combatAnchorSet_)
+            {
+                float const dx = unit->GetPositionX() - ai->combatAnchorX_;
+                float const dy = unit->GetPositionY() - ai->combatAnchorY_;
+                float const dz = unit->GetPositionZ() - ai->combatAnchorZ_;
+                facts.anchorDistance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            }
             facts.ccTarget = unit == ccTarget || ccProbe.IsCcTarget(unit);
             if (!ai::IsFinishableRunner(facts))
                 continue;
-            // The gap closer is judged per mob, and only for a melee bot.
-            ai::RunnerChaser mobChaser = chaser;
-            mobChaser.hasGapCloser = !chaser.ranged && GapCloserReady(ai, bot, unit);
-            if (!ai::ShouldFinishRunner(facts, mobChaser))
+            if (!ai::ShouldFinishRunner(facts, chaser))
                 continue;
             if (IsWastedDpsTarget(ai, unit) || HeldDpsTarget(ai, bot, unit) ||
                 AttackersValue::IsKeepoutSetAside(unit, bot))
