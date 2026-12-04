@@ -240,6 +240,9 @@ constexpr std::uint32_t kFruitlessFights = 3;
 constexpr std::uint32_t kFruitlessFightPause = kFruitlessFights + 1;
 // How many engaged units the fight-end event's shape names (FightShapeText); the rest of the fight is not named.
 constexpr std::size_t kFightShapeUnits = 4;
+// How far above or below a pull row's point a unit may stand and still be on the row's floor (the same platform, not
+// the one overhead or under it): the step's pack area matches nothing outside it.
+constexpr float kPackFloorDz = 6.0f;
 // The stalled pull round (PullRoundStalled): fight-end cycles with the pull counter frozen before the round is
 // stalled. Two past kFruitlessFights, so the #813 count decides first; the stall covers a cycle that count's own kill
 // proof restarted, and the out-of-combat time after one.
@@ -13229,7 +13232,8 @@ inline std::string RowPackText(const Run& r, const Facts& f, const PlanStep& s)
     }
     if (list.empty())
         list = "none";
-    std::string text = "row pack " + list + " at z " + Num(z) + ", party at z " + Num(f.leadZ);
+    std::string text = "row pack " + list + " at z " + Num(z) + ", party at z " + Num(f.leadZ) + ", " +
+        Num(ai::PlanDistance(s.x, s.y, s.z, f.leadX, f.leadY, f.leadZ)) + " yd away";
     // The last fight's shape names what it engaged: none of the row's units there means the last fight never reached it.
     bool engaged = false;
     for (const Run::FightShape::Unit& u : r.fightShape.units)
@@ -25298,6 +25302,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         for (const OwnUnitFact& u : f.ownFightUnits)
             if (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone)
                 r.ownFightGuids.erase(u.guid);
+    // The row's kills are counted from the glue's proof of death whatever tick lands it, also the fight-end one: a
+    // stray that is the fight's last unit drops combat on the tick it dies, and the combat block below never runs
+    // (Razorfen Kraul 4442): #813 would take the kill for no progress and pause the row. The dead unit is read once
+    // (the erase above took it out of the glue's list), so it counts once.
+    if (f.ownFightRead && (r.fighting || f.anyInCombat))
+        for (const OwnUnitFact& u : f.ownFightUnits)
+            if (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone)
+            {
+                if (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid))
+                    ++r.fightShape.kills;
+                for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
+                    if (shapeUnit.guid == u.guid)
+                        shapeUnit.hpPct = 0;
+            }
     if (f.anyInCombat && f.engagedRead)
     {
         for (const UnitFact& u : f.engagedUnits)
@@ -25459,20 +25477,23 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         if (f.minHealthPct < r.fightStartHealthPct)
             r.fightFought = true;
-        // The fight's pack for the kill count: a unit of the row's entry list, or any engaged unit within the row's
-        // pack radius of its point, is the row's even when it stands off the row's own read (a stray spawn of the
-        // same entry on the same floor). It joins the glue's own-unit lookup, so its death is proven (ownFightUnits)
-        // and counted once; the row's own open set (fightOpen) stays what the row read, so its "leaving the read"
-        // fallback never takes a stray that leashes home for gone.
+        // The fight's pack for the kill count: an engaged unit within the row's pack radius of its point on the
+        // row's own floor is the row's even when it stands off the row's own read (a stray spawn of the same entry
+        // there). It joins the glue's own-unit lookup, so its death is proven (ownFightUnits) and counted once; the
+        // row's own open set (fightOpen) stays what the row read, so its "leaving the read" fallback never takes a
+        // stray that leashes home for gone. Only engaged units join: an unengaged one is no part of this fight, and
+        // its guid would cost the glue a lookup a tick for nothing.
         if (s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss)
         {
             auto notePack = [&](const UnitFact& u)
             {
                 if (!u.guid || r.passed.count(u.guid) || r.unreachable.count(u.guid))
                     return;
+                // The row's pack area is its radius on its own floor: a unit of its entries (or an add) overhead or
+                // under it is another spawn, and no pack of this row.
                 bool const near = s->radius > 0.0f && (u.x != 0.0f || u.y != 0.0f || u.z != 0.0f) &&
                     ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= s->radius;
-                if (!IsStepTarget(*s, u.entry) && !near)
+                if (!near || std::fabs(u.z - s->z) > kPackFloorDz)
                     return;
                 r.fightPackGuids.insert(u.guid);
                 r.ownFightGuids.insert(u.guid);
@@ -25485,26 +25506,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             for (const MemberFact& m : f.members)
                 for (const UnitFact& u : m.engaged)
                     notePack(u);
-            for (const std::vector<UnitFact>* own : {&f.units, &f.packResidue, &f.patrollers})
-                for (const UnitFact& u : *own)
-                    notePack(u);
         }
         // The fight-end event's shape (FightShapeText): the units the fight engaged, the party's lowest hp and the
-        // row's open units proven dead or gone. The fight-end tick reads nothing engaged, so it is latched here while
-        // the fight goes on. The erase above took a dead or gone own unit out of ownFightGuids, so it counts once.
-        // A dead or gone unit reads 0 %: the shape keeps its last living read, and a 3 % line would read as an enemy
-        // still standing.
+        // row's open units proven dead or gone (the kill count above, whatever tick proved the death).
         NoteFightShapeFacts(r.fightShape, f);
-        if (f.ownFightRead)
-            for (const OwnUnitFact& u : f.ownFightUnits)
-                if (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone)
-                {
-                    if (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid))
-                        ++r.fightShape.kills;
-                    for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
-                        if (shapeUnit.guid == u.guid)
-                            shapeUnit.hpPct = 0;
-                }
         // A row's unit read running (fleeing at low health, or evading home) is alive at that sight: its leaving the
         // read afterwards is no kill (the fight-end count below). Standing still again clears it.
         auto noteFled = [&r](const UnitFact& u)
@@ -25857,9 +25862,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (f.ownFightRead)
             {
                 // A kill is proven by the glue's own read of the row's units (PullStallTick's progress): a unit that
-                // only left the read (it leashed home) is no kill and no round reset.
+                // only left the read (it leashed home) is no kill and no round reset. The fight's pack counts too: a
+                // stray of the row's entries that died last drops combat on its own death tick.
                 for (const OwnUnitFact& u : f.ownFightUnits)
-                    if ((u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone) && r.fightOpen.count(u.guid))
+                    if ((u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone) &&
+                        (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid)))
                         lost = true;
             }
             else

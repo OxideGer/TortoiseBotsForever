@@ -256,6 +256,35 @@ def check(path, map_id):
                         % ('?' if hit is None else on_the_way[hit]['kind']))
         if not any(t['leg'] == 8 and t['kind'] == 'pull' and str(t['comment']) == 'pull group 0' for t in steps.values()):
             errs.append("razorfen_kraul: leg 8's own pull group 0 row is gone (it stays: its pack is cleared on the way in)")
+        # The walk to the z 80 platform (pull group 10) passes leg 0's later packs. Each is pulled by its own row
+        # before the walk reaches it, so every move point of that walk keeps 15 yd from each leg-0 pull or boss row
+        # whose step still lies ahead (the distance the kill count and the fruitless pause use for a pack).
+        approach = [(l, q) for (l, q), t in steps.items() if l == 0 and t['kind'] in ('move', 'move_direct')
+                    and str(t['comment']).startswith('pull group 10 approach')]
+        if len(approach) < 2:
+            errs.append('razorfen_kraul: the leg 0 walk to the platform (pull group 10 approach) is missing')
+        for l, q in approach:
+            t = steps[(l, q)]
+            later = [(l2, q2) for (l2, q2), u in steps.items() if l2 == 0 and q2 > q and u['kind'] in ('pull', 'boss')]
+            if not later:
+                errs.append(f'razorfen_kraul: approach move leg {l} seq {q} has no pull or boss after it')
+                continue
+            d = min(math.dist((float(t['x']), float(t['y']), float(t['z'])),
+                              (float(steps[k]['x']), float(steps[k]['y']), float(steps[k]['z']))) for k in later)
+            if d < 15.0:
+                errs.append(f"razorfen_kraul: approach move leg {l} seq {q} stands {d:.1f} yd from a leg-0 pack whose own "
+                            f"step pulls it later (the walk would aggro an unpulled pack)")
+        # The stray 4442 at 2036.8 1475.8 lies 7.4 yd from that walk: its own row pulls it on the way, in leg 0, and
+        # leg 1 no longer owns it.
+        stray = [(l, q) for (l, q), t in steps.items() if t['kind'] == 'pull' and str(t['entries']) == '4442'
+                 and abs(float(t['x']) - 2036.76) < 0.1 and abs(float(t['y']) - 1475.77) < 0.1]
+        if len(stray) != 1 or stray[0][0] != 0:
+            errs.append(f'razorfen_kraul: the stray 4442 at 2036.8 1475.8 is not exactly one leg-0 pull row ({stray})')
+        # The Turtle staircase rows that walked the lower floor up to the shelf and back are replaced by the walk's
+        # own packs: they would send the party down again after pull group 15.
+        for c in ('approach path', 'pull group 20 approach', 'pull group 23 approach'):
+            if any(t['leg'] == 0 and t['kind'] == 'move' and str(t['comment']) == c for t in steps.values()):
+                errs.append(f'razorfen_kraul: leg 0 still has the old staircase move {c!r}')
     return name, len(units), errs
 
 

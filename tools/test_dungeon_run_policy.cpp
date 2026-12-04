@@ -40225,9 +40225,9 @@ static void TestFruitlessFightsEndTheRow()
 
 // #877 (Razorfen Kraul step 17): the row's own pack (the z 80 platform) never engaged, while the party fought
 // strays of the same entries on the lower floor; the kills counted only the row's own open read, so every fight
-// ended "kills 0" and #813 paused the run. A unit of the row's entry list, or any engaged unit within the row's
-// pack radius of its point, is the row's now: its proven death is a kill, and a dead unit reads 0 % in the shape
-// (the last living read is not a still-standing enemy).
+// ended "kills 0" and #813 paused the run. A unit of the row's entry list on the row's floor inside its pack
+// radius, or any engaged unit within that radius, is the row's now: its proven death is a kill, and a dead unit
+// reads 0 % in the shape (the last living read is not a still-standing enemy).
 static void TestStrayOfTheRowsPackCountsAsKill()
 {
     DungeonPlan plan;
@@ -40248,9 +40248,9 @@ static void TestStrayOfTheRowsPackCountsAsKill()
     for (int i = 0; i < 10 && order.empty(); ++i)
         order = Tick(r, f);
     CHECK(order == "pullback 257");
-    // The party fights a stray spawn of the row's own entry on the lower floor: the row's pack itself never engages.
+    // The party fights a stray spawn of the row's own entry in its pack area: the row's pack itself never engages.
     UnitFact stray = Unit(0x200, 4516, 40);
-    stray.x = 2064.30f; stray.y = 1459.09f; stray.z = 67.47f;
+    stray.x = 2110.00f; stray.y = 1590.00f; stray.z = 80.50f;
     f.anyInCombat = true;
     f.engagedRead = true;
     f.engagedUnits = {stray};
@@ -40272,6 +40272,102 @@ static void TestStrayOfTheRowsPackCountsAsKill()
     CHECK(r.fruitlessFights == 0);
     CHECK(FightShapeText(r.fightShape).find("4516 0%") != std::string::npos);
     CHECK(FightShapeText(r.fightShape).find("kills 1") != std::string::npos);
+}
+
+// The stray as the fight's LAST unit: combat drops on the tick it dies, so no in-combat tick reads the death and
+// nothing else keeps the party fighting. The kill is still the row's: it counts, the #813 rounds start over, and
+// the row is not paused for a fight that killed something.
+static void TestStrayKilledLastCountsAtFightEnd()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    p1.hostile = true; p1.attackable = true;
+    f.units = {p1};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // Three fruitless rounds with the stray engaged, then it is the fight's last unit and dies on the tick combat
+    // drops: the fight-end tick itself reads it dead.
+    UnitFact stray = Unit(0x200, 4516, 40);
+    stray.x = 2110.00f; stray.y = 1590.00f; stray.z = 80.50f;
+    for (int i = 0; i < 3; ++i)
+    {
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {stray};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        if (i == 0)
+        {
+            Tick(r, f);
+            continue;
+        }
+        if (i == 1)
+        {
+            Tick(r, f);
+            CHECK(r.fruitlessFights == 2);
+            continue;
+        }
+        // The third fight ends on the stray's death, with nothing else engaged. The row's own pack unit stays in
+        // the read (alive), so the step itself goes on: only the stray's kill is at stake here.
+        r.fruitlessPulls = 0;
+        r.openAtLastPull = 1;
+        f.ownFightRead = true;
+        f.ownFightUnits = {{0x200, OwnUnitState::Dead}};
+        Tick(r, f);
+    }
+    CHECK(r.state == State::Running);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(FightShapeText(r.fightShape).find("4516 0%") != std::string::npos);
+}
+
+// A unit of the row's entry list, or an engaged unit, outside the row's pack area is another spawn: overhead or
+// under the row's floor, or past its pack radius, it is no kill of this fight even if it dies in it.
+static void TestPackMatchStaysOnTheRowsFloorAndRadius()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    f.units = {p1};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // Same entry, same floor, 40 yd from the point: outside the 18.3 yd pack radius.
+    UnitFact far = Unit(0x201, 4516, 10);
+    far.x = 2144.14f; far.y = 1601.53f; far.z = 80.71f;
+    // Same entry, within the radius on the ground plane, but a floor below.
+    UnitFact below = Unit(0x202, 4516, 10);
+    below.x = 2104.14f; below.y = 1601.53f; below.z = 68.71f;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {far, below};
+    Tick(r, f);
+    CHECK(r.fightPackGuids.empty());
+    CHECK(r.ownFightGuids.count(0x201) == 0);
+    CHECK(r.ownFightGuids.count(0x202) == 0);
 }
 
 // Any engaged unit within the row's pack radius of its point is the row's too, whatever its entry (a linked add
@@ -40323,7 +40419,7 @@ static void TestStrayThatLeavesTheReadAliveIsNoKill()
         order = Tick(r, f);
     CHECK(order == "pullback 257");
     UnitFact stray = Unit(0x200, 4516, 40);
-    stray.x = 150.0f; stray.fleeing = true;
+    stray.x = 108.0f; stray.fleeing = true; // inside the row's pack radius, alive at every read
     f.anyInCombat = true;
     f.engagedRead = true;
     f.engagedUnits = {stray};
@@ -44135,6 +44231,8 @@ int main()
     TestHopUnitReachable();
     TestFruitlessFightsEndTheRow();
     TestStrayOfTheRowsPackCountsAsKill();
+    TestStrayKilledLastCountsAtFightEnd();
+    TestPackMatchStaysOnTheRowsFloorAndRadius();
     TestEngagedUnitWithinTheRowsRadiusCountsAsKill();
     TestStrayThatLeavesTheReadAliveIsNoKill();
     TestFruitlessPauseNamesTheRowsPackAndHeights();

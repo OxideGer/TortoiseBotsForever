@@ -390,12 +390,12 @@ def fix_razorfen_kraul(steps, units, log):
     check` matches a spawn to one row of the plan). Leg 8's own pull of group 0 stays: it finds the units gone and clears
     at once (DungeonRunPolicy.h, WaitForPatroller: a pull step with no unit in reach is cleared as before).
 
-    Leg 0 pull group 10 (z 80 platform). The Turtle route walks straight from pull group 9's pocket to the pack; this
-    world's mesh reaches the platform only over a ledge north-east of it (the walk is 536 yd and partial, ending 20.9 yd
-    short), and the party fought the lower floor's strays until the fruitless-fight pause. The approach walks the mesh's
-    own way round (the pocket's corridor south, round the east side, up to the ledge at 2122.7 1610.4, z 84.8), then one
-    direct step down the 2.3 yd ledge onto the platform: the two floors touch, but Detour has no edge across the step, so
-    a plain move cannot cross it. The pull row's own point and radius stay. Every hop is a complete server path."""
+    Leg 0 pull group 10 (z 80 platform). The walk from pull group 9's stand to the row's own point is 449.6 yd, and it
+    passes the leg's later packs on the lower floor and the east ramp, so the run fought strays it did not own until
+    the fruitless-fight pause. The walk is the route now, with each pack it passes pulled by that pack's own row on the
+    way (the rows leave their old places), and the ledge's direct step onto the platform last: Detour has no edge across
+    the 1.1 yd step, so a plain move cannot cross it. The pulls after the drop (10-15) and the boss keep their order.
+    Every hop is a complete server path."""
     way = [
         (2113.330, 1709.870, 81.620), (2128.710, 1666.110, 82.650), (2161.900, 1631.510, 81.920),
         (2177.160, 1585.890, 78.640), (2170.300, 1538.160, 72.200), (2155.490, 1492.810, 68.030),
@@ -460,30 +460,81 @@ def fix_razorfen_kraul(steps, units, log):
                    f"{pack['radius']:.1f}) goes before the corridor waypoint 2110.1 1827.2, with its {len(moved)} unit rows: "
                    f"the walk passes 5.2 and 6.6 yd from the spawns, so the pack is cleared on the way in, not aggroed mid-move")
 
-    # Leg 0 pull group 10 (4442/4519/4516 on the z 80 platform). Turtle's route walks straight from pull group 9's pocket
-    # to the pack; this world's mesh reaches the platform only over a ledge north-east of it, and the straight row's walk
-    # is 536 yd, partial, ending 20.9 yd short (the party fought the lower floor's strays until the fruitless-fight pause).
-    # The approach walks the mesh's own way round: the pocket's corridor south round the east side, up to the ledge at
-    # 2122.7 1610.4 (z 84.8, 20.9 yd from the row's point), then one direct step down the 2.3 yd ledge onto the platform
-    # (the two floors touch there; Detour has no edge across the step, so a plain move cannot cross it), and the row's
-    # own point and radius as before. Every hop is a complete server path.
+    # Leg 0 pull group 10 (4442/4519/4516 on the z 80 platform). The row's own point is reachable from pull group 9's
+    # stand only the long way round (449.6 yd, complete), and that walk passes the packs of leg 0 that come after it:
+    # a plain walk would aggro them unpulled. The route below is that walk (server path-check, map 47: every hop
+    # complete), and every pack it passes is pulled by its own row on the way, in the walk's order: 17, 18, 19, 16 on
+    # the lower floor; then the east ramp's 27-30 and 25, 26, 24, 23; then the shelf's 22, 21, 20. The leg's remaining
+    # pulls (10-15) and the boss come after the drop onto the platform: the mesh has no edge across the 1.1 yd ledge
+    # step, so a plain move cannot cross it, a direct step does. The moved rows leave their old places (a run never
+    # pulls what a later step owns), and the route keeps every walk point at least 15 yd from each pack whose step is
+    # still ahead. Leg 1's pull group 8 (4442 at 2036.8 1475.8) stands 7.4 yd from the walk's southbound leg; its row
+    # comes here too, before the walk passes it.
     pack10 = next(s for s in steps if s['leg'] == 0 and s['kind'] == 'pull' and s['comment'] == 'pull group 10')
     approach10 = "pull group 10 approach (the walkable way round: this world has no walk up to the platform)"
     drop10 = "pull group 10 approach: down the ledge onto the pack's platform (a direct step: the mesh has no edge there)"
     if not any(s['leg'] == 0 and s['kind'] == 'move_direct' and s['comment'] == drop10 for s in steps):
-        way = [
-            (2067.970, 1653.620, 61.710), (2061.730, 1606.030, 62.750), (2055.200, 1559.730, 68.520),
-            (2028.440, 1522.570, 79.720), (2043.200, 1479.300, 68.530), (2078.640, 1446.510, 66.940),
-            (2125.300, 1456.180, 66.660), (2155.490, 1492.810, 68.030), (2170.300, 1538.160, 72.200),
-            (2177.160, 1585.890, 78.640), (2122.700, 1610.400, 84.800),
+        # The walk's own order. A pull names its row's leg and comment; a move is a waypoint of the walk (at most
+        # 60 yd apart, every hop a complete server path). The ledge point is the walk's last floor (1.1 yd above the
+        # platform), and the direct step is the drop onto the platform's own floor.
+        block = [
+            ('pull', 0, 'pull group 17'), ('pull', 0, 'pull group 18'),
+            ('pull', 0, 'pull group 19'), ('pull', 0, 'pull group 16'),
+            ('move', 2055.200, 1559.730, 68.520), ('move', 2028.440, 1522.570, 79.720),
+            ('pull', 1, 'pull group 8'), ('move', 2043.200, 1479.300, 68.530),
+            ('move', 2078.640, 1446.510, 66.940), ('move', 2125.300, 1456.180, 66.660),
+            ('move', 2155.490, 1492.810, 68.030),
+            ('pull', 0, 'pull group 27'), ('pull', 0, 'pull group 28'),
+            ('pull', 0, 'pull group 29'), ('pull', 0, 'pull group 30'),
+            ('pull', 0, 'pull group 26'), ('pull', 0, 'pull group 25'),
+            ('pull', 0, 'pull group 24'), ('pull', 0, 'pull group 23'),
+            ('pull', 0, 'pull group 22'), ('pull', 0, 'pull group 21'),
+            ('pull', 0, 'pull group 20'),
+            ('move', 2123.700, 1610.400, 83.400),
+            ('move_direct', 2117.500, 1611.500, 82.300),
         ]
+        moved = []
+        for entry in block:
+            if entry[0] != 'pull':
+                continue
+            _kind, leg, comment = entry
+            src = next((s for s in steps if s['leg'] == leg and s['kind'] == 'pull' and s['comment'] == comment), None)
+            assert src is not None, f'leg {leg} {comment}'
+            rows = [u for u in units if (u['leg'], u['seq']) == (leg, src['seq'])]
+            assert rows, f'leg {leg} {comment}: no unit row'
+            moved.append((src, rows))
+        for src, rows in moved:
+            steps.remove(src)
+            for u in rows:
+                units.remove(u)
+        # The Turtle rows that walked the lower floor up to the shelf and back ('approach path' and the two stairs to
+        # pulls 20 and 23) are this walk now: after pull 15 they would send the party down again for nothing.
+        for s in [t for t in steps if t['leg'] == 0 and t['kind'] == 'move'
+                  and str(t['comment']) in ('approach path', 'pull group 20 approach', 'pull group 23 approach')]:
+            steps.remove(s)
+        for leg in sorted({src['leg'] for src, _rows in moved}):
+            renumber_leg(steps, units, leg)
+        rows_by_pull = {(src['leg'], src['comment']): (src, rows) for src, rows in moved}
+        pack10 = next(s for s in steps if s['leg'] == 0 and s['kind'] == 'pull' and s['comment'] == 'pull group 10')
         seq = pack10['seq']
-        for i, (x, y, z) in enumerate(way):
-            insert_step(steps, units, 0, seq + i, dict(kind='move', x=x, y=y, z=z, comment=approach10))
-        insert_step(steps, units, 0, seq + len(way), dict(kind='move_direct', x=2117.500, y=1611.500, z=82.300,
-                    comment=drop10))
-        log.append(f"  fix: leg 0 pull group 10: {len(way)} approach moves (the mesh's way round, 9.9-98.5 yd hops) and one "
-                   f"direct step down the ledge onto the pack's platform go before the row")
+        for entry in block:
+            if entry[0] == 'pull':
+                _kind, leg, comment = entry
+                src, rows = rows_by_pull[(leg, comment)]
+                row = {c: v for c, v in src.items() if c not in ('plan', 'leg', 'seq')}
+                if leg != 0:  # leg 0 has a pull group 8 of its own: name this one for where it stands
+                    row['comment'] = "leg 1's pull group 8 (4442 at 2036.8 1475.8, pulled on the way)"
+                insert_step(steps, units, 0, seq, row)
+                for u in rows:
+                    units.append(dict(u, leg=0, seq=seq))
+            else:
+                kind, x, y, z = entry
+                insert_step(steps, units, 0, seq, dict(kind=kind, x=x, y=y, z=z,
+                            comment=approach10 if kind == 'move' else drop10))
+            seq += 1
+        log.append(f"  fix: leg 0 pull group 10: the walkable way round ({len(block)} rows: "
+                   f"{len(moved)} packs the walk passes pulled on the way, the ledge and a direct step down onto the "
+                   f"platform) goes before the row, after the packs' own rows left their old places")
 
 
 PLAN_FIXES = {
