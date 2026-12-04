@@ -9253,7 +9253,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     };
     if (dist <= kArriveYd)
         return arrived(x, y, goalZ);
-    bool const fresh = r.phase != Phase::Walk || r.walkX != x || r.walkY != y || r.walkZ != z;
+    bool const fresh = r.phase != Phase::Walk || r.walkX != x || r.walkY != y || r.walkZ != z || r.walkGoalZ != goalZ;
     if (fresh)
     {
         EnterPhase(r, Phase::Walk);

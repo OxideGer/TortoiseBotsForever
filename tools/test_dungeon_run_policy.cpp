@@ -172,6 +172,27 @@ static void TestSwimWalkKeepsThePointAsItsIdentity()
     CHECK(r.step == 1 && r.note == "arrived");
 }
 
+// The glue's swim read can arrive a tick after the walk starts (it reads the point's liquid before WalkTo runs): the walk restarts
+// on the surface then, rather than keeping the plan point's floor z as its goal.
+static void TestSwimReadOneTickLateRestartsTheWalk()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50, 0, -9), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.swim = true; // the knob is on, the read for this point is not back yet
+    CHECK(Tick(r, f) == "move 50.0 0.0 -9.0");
+    CHECK(r.walkZ == -9.0f && r.walkGoalZ == -9.0f);
+    f.walkSwim = true;
+    f.walkSwimX = 50;
+    f.walkSwimY = 0;
+    f.walkSwimZ = -1.2f;
+    f.leadX = 20;
+    f.leadZ = -1.2f;
+    CHECK(Tick(r, f) == "move 50.0 0.0 -1.2");
+    CHECK(r.walkZ == -9.0f && std::fabs(r.walkGoalZ + 1.2f) < 1e-4f && r.walkTries == 1);
+}
+
 // ... and a walk back to a pool point finishes: the walk-back's own identity test reads true (ResendBound never counts while
 // the lead bot moves) and the walk arrives at the surface.
 static void TestSwimWalkBackFinishes()
@@ -39904,6 +39925,7 @@ int main()
     TestPartialStartGuard();
     TestMove();
     TestSwimWalkKeepsThePointAsItsIdentity();
+    TestSwimReadOneTickLateRestartsTheWalk();
     TestSwimWalkBackFinishes();
     TestWalkStuckIsBounded();
     TestShortHopArrivesWithoutTheRetryWait();
