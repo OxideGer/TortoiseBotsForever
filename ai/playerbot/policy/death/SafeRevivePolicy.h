@@ -37,4 +37,21 @@ inline bool SafeReviveWaitExpired(std::uint32_t unsafeSinceMs, std::uint32_t now
     return nowMs - unsafeSinceMs >= SAFE_REVIVE_MAX_WAIT_MS;
 }
 
+// The revival itself can land in a hostile camp: a spirit healer can stand on
+// its graveyard safe location while aggressive mobs spawn on the same point
+// (the live pool's Flame Crest and Turner's Logging Camp graveyards), so the
+// resurrection puts the bot back beside the pack at half health even though
+// the corpse decision above saw the danger. The bot then stands there and is
+// killed again without damaging the killer (71-86% of the weak-mob deaths at
+// those two graveyards arrived within 60 s of a healer revive).
+//
+// A revived bot that finds hostiles within aggro walks to a point outside
+// their reach before the ordinary AI can park it on the spot again.
+inline constexpr float kReviveEscapeYd = 60.0f;
+
+inline bool ShouldEscapeReviveSpot(std::uint32_t aggroUnits)
+{
+    return aggroUnits > 0;
+}
+
 } // namespace TortoiseBots

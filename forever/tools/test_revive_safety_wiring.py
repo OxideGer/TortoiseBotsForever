@@ -21,6 +21,7 @@ def read(rel):
     text = (ROOT / rel).read_text(encoding="utf-8")
     if MUTATE:
         text = text.replace("creature->GetAttackDistance(bot)", "creature->GetMeleeRange(bot)")
+        text = text.replace("if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))", "if (false)")
     return text
 
 
@@ -43,6 +44,30 @@ class TestReviveSafety(unittest.TestCase):
             src = read(rel)
             self.assertIn('GetBoolDefault("TortoiseBots.World.BotResurrectionSickness", false)', src)
             self.assertIn("bot->RemoveAurasDueToSpell(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS)", src)
+
+    def test_revive_inside_a_camp_moves_the_bot_out(self):
+        # A healer or corpse can revive inside a hostile camp (graveyards with
+        # mobs on the safe loc). Both revive paths must walk the fresh bot out
+        # before normal AI parks it there again.
+        src = read("ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp")
+        self.assertEqual(
+            2, src.count("if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))"))
+        self.assertEqual(2, src.count('logEvent(ai, "ReviveEscape"'))
+        self.assertEqual(2, src.count('"move_revive_escape"'))
+
+        helper = src[src.index("bool FindReviveEscapePoint"):]
+        helper = helper[:helper.index("\n    }")]
+        self.assertIn("TortoiseBots::ShouldEscapeReviveSpot(aggro)", helper)
+        self.assertIn("FleeManager", helper)
+        self.assertIn("TortoiseBots::kReviveEscapeYd", helper)
+
+        # Both call sites sit after the resurrection that makes the bot alive.
+        healer = src.index("ActivateSpiritHealer(bot, spiritHealer)")
+        corpse = src.index("session->HandleReclaimCorpse(packet)")
+        first = src.index("if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))")
+        second = src.index("if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))", first + 1)
+        self.assertGreater(first, corpse)
+        self.assertGreater(second, healer)
 
 
 if __name__ == "__main__":

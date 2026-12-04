@@ -66,6 +66,32 @@ namespace
             height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, 10000.0f);
         return height;
     }
+
+    // The revive can land inside a hostile camp even when the corpse decision
+    // above saw the danger: a spirit healer stands on its graveyard safe
+    // location, and the live pool has graveyards with aggressive mobs spawned
+    // on that exact point. Return a point outside the pack's reach so the
+    // caller can walk the freshly revived bot out before it is parked there.
+    bool FindReviveEscapePoint(PlayerbotAI* ai, Player* bot, float& x, float& y, float& z)
+    {
+        AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+        // A bot answering to a real player stays where the player put it; the
+        // safe-revive rule above is pool-only for the same reason.
+        if (!context || !bot || !bot->IsAlive() || ai->HasActivePlayerMaster())
+            return false;
+
+        Value<std::list<ObjectGuid>>* nearUnits = context->GetValue<std::list<ObjectGuid>>("possible targets no los");
+        if (!nearUnits)
+            return false;
+        nearUnits->Reset();
+
+        uint32 const aggro = WorldPosition(bot).GetUnitsAggro(nearUnits->Get(), bot);
+        if (!TortoiseBots::ShouldEscapeReviveSpot(aggro))
+            return false;
+
+        FleeManager manager(bot, TortoiseBots::kReviveEscapeYd, 0.0f, true, WorldPosition(bot));
+        return manager.CalculateDestination(&x, &y, &z);
+    }
 }
 // Ghost stall (m-stuck §5.2): the corpse-run spline is re-dispatched from IDLE
 // every tick and never ridden (ghost_moves.csv: 2187/2189 rows IDLE->POINT with
@@ -330,6 +356,12 @@ bool ReviveFromCorpseAction::Execute(Event& event)
     // bot is alive and earning again.
     TortoiseBots::BotMgr::Instance().NoteReviveKind(bot->GetGUID(), 0);   // 0: reclaimed at the body
     sPlayerbotAIConfig.logEvent(ai, "ReviveFromCorpseAction");
+    float escapeX, escapeY, escapeZ;
+    if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))
+    {
+        sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "corpse", "");
+        MoveTo(bot->GetMapId(), escapeX, escapeY, escapeZ, false, false, false, false, "move_revive_escape");
+    }
 
     return true;
 }
@@ -904,6 +936,12 @@ bool SpiritHealerAction::Execute(Event& event)
             SET_AI_VALUE2(int32, "manual int", "w1 ghost leg", 0);
             TortoiseBots::BotMgr::Instance().NoteReviveKind(bot->GetGUID(), 1);
             sPlayerbotAIConfig.logEvent(ai, "ReviveFromSpiritHealerAction");
+            float escapeX, escapeY, escapeZ;
+            if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))
+            {
+                sPlayerbotAIConfig.logEvent(ai, "ReviveEscape", "healer", "");
+                MoveTo(bot->GetMapId(), escapeX, escapeY, escapeZ, false, false, false, false, "move_revive_escape");
+            }
             return true;
         }
         if (spiritHealer)

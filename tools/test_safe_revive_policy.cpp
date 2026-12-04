@@ -22,6 +22,13 @@ int main()
     // world timer wrap
     CHECK(SafeReviveWaitExpired(0xFFFFFF00u, 0xFFFFFF00u + SAFE_REVIVE_MAX_WAIT_MS));
 
+    // A revive on a quiet spot stays put; any hostile that would aggro there
+    // sends the fresh bot walking out before normal AI resumes.
+    CHECK(!ShouldEscapeReviveSpot(0));
+    CHECK(ShouldEscapeReviveSpot(1));
+    CHECK(ShouldEscapeReviveSpot(4));
+    CHECK(kReviveEscapeYd > 0.0f);
+
     std::printf("test_safe_revive_policy: %d checks passed\n", checks);
     return 0;
 }
