@@ -29,6 +29,12 @@ namespace run
 // one of its plans).
 ai::DungeonPlan const* PlanOfMember(Player* member);
 
+// Where the active run's current step started its fights (Run::fightAnchor*): the runner chase's leash centre, as
+// the bot's own AI reads it (DpsTargetValue's FinishRunnerTarget and RunChasePastTheLeash). Kept for the whole step,
+// so a chase that re-enters combat never re-anchors. False: the player is in no running run, or its step has not
+// started a fight yet.
+bool FightAnchorOfMember(Player* member, float& x, float& y, float& z);
+
 // One interrupt of a listed cast by a party bot, queued for the next run tick
 // and appended to its run's event ring as kind "interrupt" (`.tb run events`).
 // Safe to call from a map thread: it only appends to the queue, and the world

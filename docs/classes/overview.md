@@ -71,7 +71,7 @@ Without an override, role detection uses:
 When an enemy mob flees below 30% health (fleeing or fleeing for help, still in the fight, and not feared or crowd-controlled):
 - Ranged DPS finish the target within spell range (plus a small slack).
 - Melee bots, the tank included, chase it up to 25 yards from where they stood when the fight started.
-- No chase goes further than 30 yards from the spot the fight started on, so the party never follows a runner into the pack it runs to.
+- In a dungeon run, no chase goes further than 30 yards from where that step's first fight started, and that spot is kept for the whole step: a chase that re-enters combat does not move it. A runner that draws within another, unpulled pack's aggro reach (plus 8 yards) is left alone, and the fight counts as fruitless. Groups outside a run have no such bound beyond each bot's own reach.
 - During `stay` holds, melee bots hold position while ranged bots shoot within spell range.
 - Healers never chase runners.
 - The active runner is kept until it dies or escapes, and crowd-controlled targets are never chased.

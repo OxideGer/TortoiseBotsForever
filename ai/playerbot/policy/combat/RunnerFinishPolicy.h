@@ -19,8 +19,9 @@
 // are reimplemented here for 1.12 groups. The tank goes after a runner too, and
 // melee bots without a gap closer chase one the way any other melee does: the
 // party that left a runner stood still while it healed (Razorfen Kraul 4442 sat
-// at 4 % through a whole run). What bounds every chase is the spot the fight
-// started on (RunnerFacts::anchorDistance), not the bot's own spot alone.
+// at 4 % through a whole run). What bounds a chase in a dungeon run is where that step's first fight started
+// (RunnerFacts::anchorDistance, read only for a bot in a running run), not the bot's own spot alone; outside a run
+// the bot's own leash is the whole rule, as before.
 //
 // Unit* glue lives in DpsTargetValue.cpp; everything here is plain data so it
 // is tested on its own (tools/test_runner_finish_policy.cpp).
@@ -34,8 +35,9 @@ namespace ai
     // Below this health a running mob is finished rather than left to fetch help.
     constexpr float kRunnerFinishHealthPct = 30.0f;
 
-    // How far a runner may be from where the fight started and still be chased: the party's melee and its tank go
-    // after a runner now, and this is what keeps them out of the pack it runs to. Not read (-1): no bound from here.
+    // How far a runner may be from where this step's fight started and still be chased, in a dungeon run: the
+    // party's melee and its tank go after a runner now, and this is what keeps them out of the pack it runs to. Read
+    // only for a bot in a running run (the run's own step anchor); -1: no bound from here.
     constexpr float kRunnerFightLeashYd = 30.0f;
 
     // How far a melee bot (or the tank) goes after a runner: short on purpose, so the party does not chase into the
@@ -133,8 +135,9 @@ namespace ai
         bool inPartyFight = false; // in the bot's attackers list
         float healthPct = 100.0f;
         float distance = 0.0f;     // bot to mob, yards
-        // Mob to where the party's fight started, yards (-1: not read). A runner farther than
-        // kRunnerFightLeashYd from it is not chased: that way lies the pack it runs to.
+        // Mob to where this step's fight started (the run's step anchor), yards (-1: not ready: the bot is in no
+        // running run, or the step has not fought yet). A runner farther than kRunnerFightLeashYd from it is not
+        // chased: that way lies the pack it runs to.
         float anchorDistance = -1.0f;
         // How far the mob, or the end of its run (its movement's last point
         // when it has one), lies below the bot's floor, whichever is lower;
@@ -209,8 +212,8 @@ namespace ai
         return kRunnerMeleeLeash;
     }
 
-    // This bot should go after this runner now: within its own leash, and the runner within the fight's
-    // (kRunnerFightLeashYd of where it started, when that was read).
+    // This bot should go after this runner now: within its own leash, and the runner within the step's fight leash
+    // (kRunnerFightLeashYd of the run's step anchor, when it was read).
     inline bool ShouldFinishRunner(RunnerFacts const& mob, RunnerChaser const& bot)
     {
         if (!IsFinishableRunner(mob) || mob.letGo)

@@ -251,6 +251,52 @@ void ReadRescueFacts(Player* lead, std::vector<Player*> const& bots, float x, fl
     f.rescueReadZ = z;
 }
 
+// The flee chase's pack read (Run::fleeScanWanted): the living, not friendly creatures within kFleeScanYd of the
+// fleeing unit, with the aggro reach the skip guard's read gives them (Creature::GetAttackDistance), the unit itself
+// left out. A runner beside another pack is no chase (FleeChaseIntoPack). A scan that spans an unloaded grid, or one
+// the list cap cut, is no read: the policy then sends no chase rather than one into a pack it did not see.
+struct FleePackHostileNear
+{
+    Unit const* lead = nullptr;
+    std::uint64_t skip = 0; // the runner's guid key
+    float x = 0.0f, y = 0.0f, z = 0.0f, range = 0.0f;
+    bool operator()(Unit* unit) const
+    {
+        if (!unit || !unit->IsCreature() || !unit->IsAlive() || !unit->GetOwnerGUID().IsEmpty() ||
+            GuidKeyCompat(unit->GetGUID()) == skip || !lead->IsHostileTo(unit))
+            return false;
+        float const dx = unit->GetPositionX() - x;
+        float const dy = unit->GetPositionY() - y;
+        float const dz = unit->GetPositionZ() - z;
+        return dx * dx + dy * dy + dz * dz <= range * range;
+    }
+};
+
+void ReadFleeFacts(Player* lead, std::uint64_t skip, float x, float y, float z, DungeonRun::Facts& f)
+{
+    Map* const map = lead ? lead->FindMap() : nullptr;
+    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kFleeScanYd))
+        return;
+    std::list<Creature*> found;
+    FleePackHostileNear check{lead, skip, x, y, z, DungeonRun::kFleeScanYd};
+    Trinity::CreatureListSearcher<FleePackHostileNear> searcher(lead, found, check);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kFleeScanYd);
+    if (found.size() > 4 * fx::kMaxListed)
+        return; // a cut list could have dropped the near one: not read
+    for (Creature* creature : found)
+    {
+        DungeonRun::StandPackReach reach;
+        reach.guid = GuidKeyCompat(creature->GetGUID());
+        reach.entry = creature->GetEntry();
+        reach.x = creature->GetPositionX();
+        reach.y = creature->GetPositionY();
+        reach.z = creature->GetPositionZ();
+        reach.reachYd = creature->GetAttackDistance(lead);
+        f.fleeReach.push_back(reach);
+    }
+    f.fleeReadGuid = skip;
+}
+
 fx::Config ReadConfig()
 {
     fx::Config c;
@@ -1898,6 +1944,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // The rescue's own point read, only while the run asks for it (one grid scan per request, never per tick).
     if (rec.run.rescueScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadRescueFacts(c.lead, c.bots, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
+    // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
+    if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
+        ReadFleeFacts(c.lead, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ, f);
     NotKnownField(c, "leadShotYd");
     NotKnownField(c, "members.actedMs(exact)");
     return finish(true);

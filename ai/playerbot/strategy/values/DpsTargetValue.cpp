@@ -17,7 +17,7 @@
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
 #include "host/TbGuidKey.h"
 #include "host/TbIgnore.h"
-#include "runtime/RunReleaseHold.h"
+#include "host/run/TbRunPlan.h"
 
 using namespace ai;
 
@@ -444,17 +444,19 @@ namespace
         return target;
     }
 
-    // A run leader's chase order on a runner that has run past the runner leash from where the fight started: the
-    // run's own chase is bounded the same way (DungeonRun::FleeFinishTarget), so the order is let go there rather than
-    // walking the party into the pack the runner runs to. A player's order is always obeyed.
-    bool RunChasePastTheLeash(PlayerbotAI* ai, Player* bot, Unit* target)
+    // A run leader's chase order on a runner that has run past the runner leash from where this step's fight started:
+    // the run's own chase is bounded by the same step anchor (DungeonRun::FleeFinishTarget), so the order is let go
+    // there rather than walking the party into the pack the runner runs to. A player's order is always obeyed, and a
+    // bot with no running run is not bounded by it (the leash is the run's rule, not every group's).
+    bool RunChasePastTheLeash(Player* bot, Unit* target)
     {
-        if (!target || !ai->combatAnchorSet_ || !AttackersValue::IsRunningMob(target) ||
-            target->GetHealthPct() >= ai::kRunnerFinishHealthPct || !TortoiseBots::RunReleaseHold::HeldByRun(bot))
+        float ax = 0.0f, ay = 0.0f, az = 0.0f;
+        if (!target || !AttackersValue::IsRunningMob(target) || target->GetHealthPct() >= ai::kRunnerFinishHealthPct ||
+            !TortoiseBots::run::FightAnchorOfMember(bot, ax, ay, az))
             return false;
-        float const dx = target->GetPositionX() - ai->combatAnchorX_;
-        float const dy = target->GetPositionY() - ai->combatAnchorY_;
-        float const dz = target->GetPositionZ() - ai->combatAnchorZ_;
+        float const dx = target->GetPositionX() - ax;
+        float const dy = target->GetPositionY() - ay;
+        float const dz = target->GetPositionZ() - az;
         return std::sqrt(dx * dx + dy * dy + dz * dz) > ai::kRunnerFightLeashYd;
     }
 
@@ -474,6 +476,11 @@ namespace
         chaser.holding = ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT);
         chaser.spellRange = ai->GetRange("spell");
         chaser.meleeReach = sPlayerbotAIConfig.meleeDistance + 5.0f;
+
+        // The run's step anchor bounds the chase, kept for the whole step so a chase that re-enters combat does not
+        // slide the leash forward; a bot outside a run has no such bound (its own fight is enough).
+        float ax = 0.0f, ay = 0.0f, az = 0.0f;
+        bool const runBound = TortoiseBots::run::FightAnchorOfMember(bot, ax, ay, az);
 
         Unit* const ccTarget = ai->GetAiObjectContext()->GetValue<Unit*>("cc target")->Get();
         Unit* best = nullptr;
@@ -495,11 +502,11 @@ namespace
             facts.feared = unit->HasAuraType(SPELL_AURA_MOD_FEAR);
             facts.healthPct = unit->GetHealthPct();
             facts.distance = bot->GetDistance(unit);
-            if (ai->combatAnchorSet_)
+            if (runBound)
             {
-                float const dx = unit->GetPositionX() - ai->combatAnchorX_;
-                float const dy = unit->GetPositionY() - ai->combatAnchorY_;
-                float const dz = unit->GetPositionZ() - ai->combatAnchorZ_;
+                float const dx = unit->GetPositionX() - ax;
+                float const dy = unit->GetPositionY() - ay;
+                float const dz = unit->GetPositionZ() - az;
                 facts.anchorDistance = std::sqrt(dx * dx + dy * dy + dz * dz);
             }
             facts.ccTarget = unit == ccTarget || ccProbe.IsCcTarget(unit);
@@ -544,7 +551,7 @@ Unit* DpsTargetValue::Calculate()
     // (No recursion: the non-pick falls through to the picks below, which never read the explicit target.) A run
     // leader's chase of a runner past its leash falls through too, to the picks below.
     if (Unit* explicitTarget = GetExplicitAttackTarget())
-        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChasePastTheLeash(ai, bot, explicitTarget))
+        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChasePastTheLeash(bot, explicitTarget))
             return explicitTarget;
 
     // A Four Horsemen mark carrier fights the horseman at its new corner

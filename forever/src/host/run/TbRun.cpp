@@ -2642,6 +2642,29 @@ ai::DungeonPlan const* PlanOfMember(Player* member)
     return nullptr;
 }
 
+bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        // A step's anchor is the step's own: an earlier step's is no answer (the bots walk to a new pack).
+        if (!rec->run.fightAnchorKnown || rec->run.fightAnchorStep != rec->run.step)
+            continue;
+        x = rec->run.fightAnchorX;
+        y = rec->run.fightAnchorY;
+        z = rec->run.fightAnchorZ;
+        return true;
+    }
+    return false;
+}
+
 void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)
 {
     if (!caster)

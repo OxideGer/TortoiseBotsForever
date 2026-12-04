@@ -39873,6 +39873,10 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
     f.engagedUnits = {runner};
     f.minHealthPct = 70;
     f.anyInCombat = true;
+    // The chase asks the glue for the live packs around the runner first; no order goes out on an unread one.
+    CHECK(Tick(r, f).empty());
+    f.fleeReadGuid = 77; // the glue's answer: nothing but the fight stands by its way
+    f.fleeReach.clear();
     CHECK(Tick(r, f) == "attack 77"); // the running unit is this fight's first target
     CHECK(r.note.find("finish 4442 first, it is running at 3%") != std::string::npos);
     CHECK(Tick(r, f) != "attack 77"); // one order per unit, never repeated
@@ -39910,7 +39914,11 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
     g.units = {late};
     g.anyInCombat = false;
     g.engagedUnits.clear();
-    CHECK(Tick(o, g) == "attack 78"); // the chase goes out as the fight ends
+    Tick(o, g); // the fight ends: the pack read is asked for and the round stays open
+    CHECK(o.fleeRoundPending && o.fruitlessFights == 0);
+    g.fleeReadGuid = 78;
+    g.fleeReach.clear();
+    CHECK(Tick(o, g) == "attack 78"); // the chase goes out once the read answers
     CHECK(o.fleeRoundPending && o.fruitlessFights == 0);
     // Its death is proven by the glue's own read: the round it kept open is a killed one, not a fruitless one.
     g.ownFightRead = true;
@@ -39956,6 +39964,177 @@ static void TestFleeingUnitPastTheLeashIsNoChase()
         CHECK(r.fruitlessFights == static_cast<std::uint32_t>(round + 1));
     }
     CHECK(r.fruitlessFights == 4); // the run counted the fight as fruitless
+}
+
+// The leash centre is the step's, not the latest fight's: a chase that re-enters combat 29 yd on must not re-anchor
+// there, or each flee/chase cycle walks the party that far closer to the helper pack the runner runs to.
+static void TestFleeLeashStaysAtTheStepPoint()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 500), Step(PlanStepKind::Move, 700)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0); // the lead bot at 0 0 0: the step's first fight starts there
+    f.seen = true;
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    f.anyInCombat = true;
+    CHECK(Tick(r, f) == "attack 77");
+    CHECK(r.fightAnchorKnown && r.fightAnchorX == 0.0f && r.fightAnchorY == 0.0f && r.fightAnchorZ == 0.0f);
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        // The fight ends and the party re-enters it 29 yd on (the runner's way): the leash stays at the step's start.
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f);
+        f.leadX = static_cast<float>(29 * (cycle + 1));
+        f.anyInCombat = true;
+        f.engagedUnits = {runner};
+        Tick(r, f);
+        CHECK(r.fightAnchorKnown);
+        CHECK(r.fightAnchorX == 0.0f && r.fightAnchorY == 0.0f && r.fightAnchorZ == 0.0f);
+    }
+    // 29 yd from the step's own first fight start is still the leash; 31 yd is past it (the latest re-entry would have
+    // called either one in).
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    UnitFact near = runner;
+    near.guid = 79;
+    near.x = 29.0f;
+    near.engaged = true;
+    f.units = {near};
+    f.engagedUnits = {near};
+    f.fleeReadGuid = 79;
+    f.fleeReach.clear();
+    f.anyInCombat = true;
+    CHECK(Tick(r, f) == "attack 79");
+    // 31 yd from it is past the leash: left alone and its round counts (the latest re-entry would have called it in).
+    DungeonPlan farPlan;
+    farPlan.steps = {Step(PlanStepKind::Move, 500), Step(PlanStepKind::Move, 700)};
+    Run far = Start(&farPlan);
+    far.restDue = false;
+    Facts g = Party(0);
+    g.seen = true;
+    UnitFact out = runner;
+    out.guid = 80;
+    out.x = 31.0f;
+    g.units = {out};
+    g.engagedRead = true;
+    g.engagedUnits = {out};
+    g.fleeReadGuid = 80;
+    g.anyInCombat = true;
+    CHECK(Tick(far, g).compare(0, 7, "attack ") != 0);
+    g.anyInCombat = false;
+    g.engagedUnits.clear();
+    Tick(far, g);
+    CHECK(far.fruitlessFights == 1);
+}
+
+// A runner whose way leads by a live unpulled pack is no chase: it is left alone and the fight counts as fruitless,
+// and a chase already out stops on the same read.
+static void TestFleeTowardAnUnpulledPackIsNoChase()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    // A pack 25 yd from the runner, its aggro reach 19 yd: reach + 8 holds the runner.
+    StandPackReach pack;
+    pack.guid = 900;
+    pack.entry = 4519;
+    pack.x = 45.0f;
+    pack.reachYd = 19.0f;
+    f.fleeReach = {pack};
+    f.anyInCombat = true;
+    CHECK(Tick(r, f).compare(0, 7, "attack ") != 0); // no chase starts toward the pack
+    CHECK(r.fleeChaseGuid == 0 && r.note.find("finish 4442") == std::string::npos);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1); // the round counts
+    Tick(r, f);
+    CHECK(r.fleeChaseGuid == 0 && r.fruitlessFights == 1); // and the settled chase sends nothing
+
+    // A chase already out stops when the read later puts a pack by its way.
+    Run o = Start(&plan);
+    o.restDue = false;
+    Facts g = Party(0);
+    UnitFact chase = runner;
+    chase.guid = 78;
+    g.units = {chase};
+    g.engagedRead = true;
+    g.engagedUnits = {chase};
+    g.fleeReadGuid = 78;
+    g.anyInCombat = true;
+    CHECK(Tick(o, g) == "attack 78"); // its way was clear
+    g.fleeReach = {pack};
+    g.anyInCombat = false;
+    g.engagedUnits.clear();
+    Tick(o, g); // the read now holds it: the round counts, no new order
+    CHECK(o.fruitlessFights == 1);
+    Tick(o, g);
+    CHECK(o.fleeChaseGuid == 0 && o.fruitlessFights == 1); // the chase is over
+}
+
+// The healer guard goes first while a unit flees: its pick-up is not held back by the runner, and the runner is the
+// party's next order.
+static void TestGuardGoesBeforeAFleeingTarget()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.anyInCombat = true;
+    OnLead(f, 60, 11517, 2.0f);
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    CHECK(Tick(r, f) == "attack 60 Tanky"); // the guard's engage on arrival, ahead of the runner
+    CHECK(r.note.find("finish 4442") == std::string::npos);
+    f.leadHasAttacker = false;
+    f.leadAttackers.clear();
+    f.partyAttackers.clear();
+    CHECK(Tick(r, f) == "attack 77"); // the guard has nothing left to pick: the runner goes now
 }
 
 // A move step's fights on the way are no row's loop: the count never ends a move step.
@@ -40993,6 +41172,8 @@ static void TestRfkStep17PhantomReplay()
         CHECK(r.note.find("4519") != std::string::npos);
         CHECK(r.note.find("victim") != std::string::npos);
     }
+}
+
 // A boss step whose only open unit is the boss and cannot be attacked (his spawn's flags or an event hold him): the
 // standing note and the idle-cap pause name the state and the way out (.bot run skip). The step is never skipped by
 // itself, so an event-gated boss still waits for his gate. An attackable boss is unchanged.
@@ -42133,6 +42314,9 @@ int main()
     TestFruitlessFightsPauseAwayFromTheStepPoint();
     TestFleeingUnitIsFinishedWithinTheLeash();
     TestFleeingUnitPastTheLeashIsNoChase();
+    TestFleeLeashStaysAtTheStepPoint();
+    TestFleeTowardAnUnpulledPackIsNoChase();
+    TestGuardGoesBeforeAFleeingTarget();
     TestFruitlessFightsReadAnyEngagedList();
     TestFruitlessFightsRePullThenPause();
     TestFightShapeText();

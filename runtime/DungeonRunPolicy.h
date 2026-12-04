@@ -313,6 +313,7 @@ struct StandOther
 struct StandPackReach
 {
     std::uint32_t entry = 0;             // the hold's note names it (HoldForShot)
+    std::uint64_t guid = 0;              // the glue's key (the flee chase's own pack is told apart by it); 0: not read
     bool patrols = false;                // it walks a patrol: its spot may move off the stand
     float x = 0.0f, y = 0.0f, z = 0.0f; // where it stands now
     float reachYd = 0.0f;                // its aggro reach (the aggro estimate's rule, the party's level)
@@ -870,11 +871,16 @@ constexpr std::uint32_t kRaidHealerGuardLastResortsPerFight = 3;
 constexpr float kKillFirstMaxYd = 15.0f;
 // A unit of the step that runs away at low health is finished, not left: it is the party's first target and the tank
 // goes after it too, so it dies before it is out of reach or heals (Razorfen Kraul 4442 and its pack sat at 0-6 % hp
-// through fight after fight, each ending with the mobs running off and coming back whole). The chase is bounded by the
-// spot the fight started on (Run::fightAnchor*): past kFleeFinishLeashYd the unit is left alone, because the way it
-// runs is its pack's. A unit above the health line is no finish yet: it is a runner the bots' own AI may take.
+// through fight after fight, each ending with the mobs running off and coming back whole). The chase is bounded by
+// where this step's first fight started (Run::fightAnchor*): past kFleeFinishLeashYd the unit is left alone, because
+// the way it runs is its pack's. It also never goes by a live unpulled pack: a runner within its aggro reach plus
+// kLiveHostileMarginYd of such a pack is left alone too (the glue's read, Facts::fleeReach). A unit above the health
+// line is no finish yet: it is a runner the bots' own AI may take.
 constexpr float kFleeFinishHealthPct = 30.0f;
 constexpr float kFleeFinishLeashYd = 30.0f;
+// How far around the fleeing unit the glue reads the live packs (Run::fleeScanWanted): enough for any unit whose
+// aggro reach plus kLiveHostileMarginYd could hold the runner, and bounded like the rescue's own read.
+constexpr float kFleeScanYd = 60.0f;
 // A fight that ended with such a unit is no round of the row's yet: its round is settled (a kill clears the count, a
 // fruitless one counts) once the chase is over, and at most this long after the fight ended. One order per unit, never
 // repeated: an order's own reach recovery is not re-armed and a picked target is not sent at again and again.
@@ -1864,6 +1870,11 @@ struct Facts
     float rescueReadX = 0.0f, rescueReadY = 0.0f, rescueReadZ = 0.0f; // ... the point it answered for
     std::vector<StandPackReach> rescueReach;
     std::vector<StandPackReach> fetchReach;
+    // The flee chase's pack read (Run::fleeScanWanted): the live, not friendly creatures within kFleeScanYd of the
+    // fleeing unit, with their aggro reach (the skip guard's read), and the unit it answered for (0: none). A chase
+    // never starts on an unread one, and stops when the read puts a live unpulled pack by its way.
+    std::uint64_t fleeReadGuid = 0;
+    std::vector<StandPackReach> fleeReach;
     std::vector<ai::ApproachPoint> fetchSpots;
     // AiPlayerbot.DungeonRunFightForward (default 1): FightForwardTick may leave the moves to a close pack out.
     bool fightForward = true;
@@ -2556,20 +2567,26 @@ struct Run
     };
     FightShape fightShape;
     bool fightShapeReady = false;
-    // Where the fight started: the lead bot's spot at the fight's first tick (a run's fight begins at the tank's
-    // pickup stand). A unit of the step that runs at low health is finished within kFleeFinishLeashYd of it
-    // (FleeFinishTarget) and no farther, whatever the party's own spread: the way it runs is its pack's.
+    // Where this step's fight started: the lead bot's spot at the step's first fight tick (a run's fight begins at the
+    // tank's pickup stand), kept for the whole step. A runner chase that re-enters combat must not re-anchor there:
+    // that would walk the party pack by pack into the helper pack it runs to. A unit of the step that runs at low
+    // health is finished within kFleeFinishLeashYd of this point (FleeFinishTarget) and no farther, whatever the
+    // party's own spread: the way it runs is its pack's.
     bool fightAnchorKnown = false;
+    std::size_t fightAnchorStep = static_cast<std::size_t>(-1);
     float fightAnchorX = 0.0f, fightAnchorY = 0.0f, fightAnchorZ = 0.0f;
     // The out-of-combat chase of such a unit (FleeChaseTick): the unit the `attack` went out on (one order per unit,
     // never repeated), and the fight round it kept open. That round is settled once the chase is over (a kill clears
     // the count, a fruitless one counts), or kFleeRoundSettleMs after the fight ended: a chase that fails must not
-    // erase the round the pause depends on.
+    // erase the round the pause depends on. fleeScanWanted is the unit the glue reads the live packs around (the
+    // chase's guard, Facts::fleeReach); its position is the tick's own read.
     std::uint64_t fleeChaseGuid = 0;
     bool fleeRoundPending = false;
     std::size_t fleeRoundStep = static_cast<std::size_t>(-1);
     std::uint64_t fleeRoundGuid = 0;
     std::uint32_t fleeRoundMs = 0;
+    std::uint64_t fleeScanWanted = 0;
+    float fleeScanX = 0.0f, fleeScanY = 0.0f, fleeScanZ = 0.0f;
     // The stalled pull round window (PullStallTick): the step and the pull counter it opened at, the row's units still
     // to be proven gone (a unit proven dead restarts it), its fight-end cycles of the step's own pack, its fight-end
     // cycles that engaged nothing at all (kIdleFightEnds) and out-of-combat time, the last tick's combat and whether
@@ -4169,11 +4186,13 @@ inline void ResetStep(Run& r)
     r.fightShape = Run::FightShape();
     r.fightShapeReady = false;
     r.fightAnchorKnown = false;
+    r.fightAnchorStep = static_cast<std::size_t>(-1);
     r.fleeChaseGuid = 0;
     r.fleeRoundPending = false;
     r.fleeRoundStep = static_cast<std::size_t>(-1);
     r.fleeRoundGuid = 0;
     r.fleeRoundMs = 0;
+    r.fleeScanWanted = 0;
     r.fruitlessFights = 0;
     r.stallStep = static_cast<std::size_t>(-1);
     r.stallRepulled = false;
@@ -22949,6 +22968,46 @@ inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
     return best;
 }
 
+// Asks the glue for the live packs around a runner (Facts::fleeReach, read on the tick after). A chase never starts
+// on an unread one: the read is what proves the way into another pack is clear. No runner: nothing is read.
+inline void RequestFleeScan(Run& r, const UnitFact* u)
+{
+    r.fleeScanWanted = u ? u->guid : 0;
+    if (!u)
+        return;
+    r.fleeScanX = u->x;
+    r.fleeScanY = u->y;
+    r.fleeScanZ = u->z;
+}
+
+// Whether the glue's pack read answers for this runner (Facts::fleeReadGuid).
+inline bool FleeChaseRead(const Facts& f, const UnitFact& u)
+{
+    return f.fleeReadGuid != 0 && f.fleeReadGuid == u.guid;
+}
+
+// Whether a live, unpulled pack stands within its aggro reach plus kLiveHostileMarginYd of the runner: chasing it
+// would walk the party into that pack (the skip guard's read, Facts::fleeReach). The runner itself, the pack this
+// fight pulled (Run::joinerPack) and the units already engaged are this fight's, not another pack's.
+inline bool FleeChaseIntoPack(const Run& r, const Facts& f, const UnitFact& u)
+{
+    for (const StandPackReach& g : f.fleeReach)
+    {
+        if (!g.guid || g.guid == u.guid || r.joinerPack.count(g.guid))
+            continue;
+        bool engaged = false;
+        for (const UnitFact& e : f.engagedUnits)
+            engaged = engaged || e.guid == g.guid;
+        for (const UnitFact& e : f.partyAttackers)
+            engaged = engaged || e.guid == g.guid;
+        if (engaged)
+            continue;
+        if (ai::PlanDistance(u.x, u.y, u.z, g.x, g.y, g.z) <= g.reachYd + kLiveHostileMarginYd)
+            return true;
+    }
+    return false;
+}
+
 // Whether the glue's own read proves the chased unit dead or gone (Run::fleeRoundGuid): the chase's round is a killed
 // one then, not a fruitless one. Without that read nothing is proven: the round counts.
 inline bool FleeRoundKilled(const Run& r, const Facts& f)
@@ -22979,13 +23038,25 @@ inline void SettleFleeRound(Run& r, const Facts& f)
 // The chase of a unit of the step that runs at low health (FleeFinishTarget): out of combat, the party's attack goes
 // out on it (`attack <guid>`, which leaves the healers healing), once per unit, never sent again: an order re-sent
 // would re-arm the reach recovery a bot gave up on. True when `order` holds the chase. A chase that is over (the unit
-// died, healed, stopped running or left the leash) settles the round it kept open; so does its own ceiling.
+// died, healed, stopped running, left the leash or a live unpulled pack stands by its way) settles the round it kept
+// open; so does its own ceiling. A read still pending holds the round and sends nothing.
 inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
 {
     const UnitFact* const u = FleeFinishTarget(r, f);
+    RequestFleeScan(r, u);
     if (!u)
     {
         // The chase is over (it died, healed, stopped running or left the leash): the round it kept open settles now.
+        r.fleeChaseGuid = 0;
+        if (r.fleeRoundPending)
+            SettleFleeRound(r, f);
+        return false;
+    }
+    if (!FleeChaseRead(f, *u))
+        return false; // the glue's pack read is still pending: no chase starts blind
+    if (FleeChaseIntoPack(r, f, *u))
+    {
+        // A live unpulled pack stands by its way: the chase stops here and the round it kept open counts.
         r.fleeChaseGuid = 0;
         if (r.fleeRoundPending)
             SettleFleeRound(r, f);
@@ -24448,10 +24519,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightOpen.clear();
                 OpenGuids(r, f.units, r.fightOpen);
                 r.fightFled.clear();
-                r.fightAnchorKnown = true;
-                r.fightAnchorX = f.leadX;
-                r.fightAnchorY = f.leadY;
-                r.fightAnchorZ = f.leadZ;
+                // The step's leash centre: the step's first fight start, kept for the whole step. A chase that
+                // re-enters combat re-anchors at every fight start otherwise, and each flee/chase cycle walks the
+                // party that far closer to the pack it runs to.
+                if (r.fightAnchorStep != r.step)
+                {
+                    r.fightAnchorStep = r.step;
+                    r.fightAnchorKnown = true;
+                    r.fightAnchorX = f.leadX;
+                    r.fightAnchorY = f.leadY;
+                    r.fightAnchorZ = f.leadZ;
+                }
                 r.fleeChaseGuid = 0;
                 r.fightOwnEngaged = false;
                 r.fightWipe = wipeNow;
@@ -24759,13 +24837,22 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     return order;
                 }
         }
-        // A unit of the step that runs at low health within the leash is this fight's first target, ahead of the
-        // crowd control, the guard and the focus picks: left for one of them it leaves the fight and heals whole
-        // (Razorfen Kraul 4442 sat at 4 % through a whole run). A party-wide `attack` leaves the healers healing; one
-        // order per unit, never repeated (a re-sent order re-arms a reach recovery a bot gave up on).
-        if (const UnitFact* const flee = FleeFinishTarget(r, f))
+        // A unit of the step that runs at low health within the step's leash is this fight's first target, ahead of
+        // the crowd control and the focus picks: left for one of them it leaves the fight and heals whole (Razorfen
+        // Kraul 4442 sat at 4 % through a whole run). The healer guard still goes first: an add on a healer is not
+        // held back by a runner. A party-wide `attack` leaves the healers healing and a tank on the mob it holds
+        // (the tank keeps the pack); one order per unit, never repeated (a re-sent order re-arms a reach recovery a
+        // bot gave up on). The chase needs the glue's pack read and never starts toward a live unpulled pack; while
+        // the read is pending the tick waits, so no other pick takes the party at the runner meanwhile.
+        const UnitFact* const flee = FleeFinishTarget(r, f);
+        RequestFleeScan(r, flee);
+        bool const fleeRead = flee && FleeChaseRead(f, *flee);
+        bool const fleeChase = flee && fleeRead && !FleeChaseIntoPack(r, f, *flee);
+        if (flee && (fleeChase || !fleeRead))
         {
-            if (flee->guid != r.fleeChaseGuid)
+            if (CheckGuard(r, f, dt, order))
+                return order;
+            if (fleeChase && flee->guid != r.fleeChaseGuid)
             {
                 r.fleeChaseGuid = flee->guid;
                 r.note = "fighting: finish " + std::to_string(flee->entry) + " first, it is running at " +
@@ -24856,13 +24943,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             else
                 for (std::uint64_t guid : r.fightOpen)
                     lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid) && !r.fightFled.count(guid));
-            // A unit of the step that runs at low health within the leash keeps the fight open: the party goes after
-            // it (FleeChaseTick) and the round is not spent on a fight that is not over (a 1 % mob the party leaves
-            // heals to whole out of combat). Nothing is reset either: this is the same fight's last tick. The round is
-            // not lost meanwhile: it is settled (a kill clears the count, a fruitless chase counts) when the chase is
-            // over, or at kFleeRoundSettleMs.
+            // A unit of the step that runs at low health within the leash keeps the fight open while the glue's pack
+            // read is pending: the party goes after it (FleeChaseTick) and the round is not spent on a fight that is
+            // not over (a 1 % mob the party leaves heals to whole out of combat). Once the read answers, a live
+            // unpulled pack by its way leaves it alone: that is no chase and the round counts. Nothing is reset
+            // either: this is the same fight's last tick. The round is not lost meanwhile: it is settled (a kill
+            // clears the count, a fruitless chase counts) when the chase is over, or at kFleeRoundSettleMs.
             const UnitFact* const flee = FleeFinishTarget(r, f);
-            bool const fleeUp = flee != nullptr;
+            RequestFleeScan(r, flee);
+            bool const fleeRead = flee && FleeChaseRead(f, *flee);
+            bool const fleeUp = flee && (!fleeRead || !FleeChaseIntoPack(r, f, *flee));
             fleeLive = fleeUp;
             if (fleeUp)
             {
