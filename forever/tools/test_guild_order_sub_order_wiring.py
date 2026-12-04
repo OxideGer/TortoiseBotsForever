@@ -210,6 +210,37 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         self.assertIn("OrderType::Farm", active)
         self.assertIn("CanDriveFarmTrip", active)
 
+    def test_interim_reagent_handoff(self):
+        # An interim reagent goes from the sub-order bot to the crafting bot by
+        # the fastest of a close trade, a sooner mailbox or the guild bank.
+        store = store_text()
+        self.assertIn('#include "runtime/GuildOrderHandOffPolicy.h"', store)
+        self.assertIn("PickReagentHandOff", store)
+        self.assertIn("ChooseReagentHandOff", store)
+        self.assertIn("TradeToBot", store)
+        self.assertIn('reason == "traded"', store)
+        # A traded reagent already reached the crafter's bags: the child row
+        # stops covering the item, just like a bank withdrawal.
+        self.assertIn("rec.handedOver = true;", store)
+        # The step aims at the chosen point instead of whichever is in reach.
+        self.assertIn("in.canDeliverMail = false;", store)
+        self.assertIn("TravelMode::BankerOnly", store)
+        # The parent walks to a guild banker to take a delivered reagent out.
+        withdraw = between(store, "bool TryWithdrawFromBank(",
+                           "// The farm leg's whole supply")
+        self.assertIn("TravelMode::BankerOnly", withdraw)
+        self.assertIn("guild_order_deliver::ClearTrip(bot)", withdraw)
+        deliver_h = read("forever/src/host/TbHostGuildOrderDeliver.h")
+        self.assertIn("HasWithdrawableBankTab", deliver_h)
+        self.assertIn("NearestHandOffDistances", deliver_h)
+        self.assertIn("TravelMode", deliver_h)
+        # ForeverCore gates withdrawals with the per-tab daily slots, not a
+        # separate right bit.
+        access = read("forever/src/host/TbHostGuildOrderAccess.cpp")
+        self.assertIn("RankMayWithdrawItems", access)
+        self.assertIn("SlotPerDay", access)
+        self.assertIn("kBankRightViewTab", access)
+
     def test_craft_order_bot_starts_no_optional_fight(self):
         # A craft order's mail/cast/travel step only runs out of combat; a bot
         # in a camp that keeps pulling never lets the order tick run.
@@ -259,6 +290,9 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
 
     def test_compiled_craft_blocked_component_behaviour(self):
         self._compile_and_run("test_craft_order.cpp", "test_craft_order", "PASS:")
+
+    def test_compiled_handoff_behaviour(self):
+        self._compile_and_run("test_guild_order_handoff.cpp", "test_guild_order_handoff", "PASS:")
 
 
 if __name__ == "__main__":

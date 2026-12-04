@@ -54,9 +54,13 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
+#include "ObjectDefines.h"
 #include "Player.h"
 #include "StringFormat.h"
+#include "TradeData.h"
+#include "TradePackets.h"
 #include "World.h"
+#include "WorldPacket.h"
 
 #include "playerbot/policy/ah/AhBuyPolicy.h"
 #include "playerbot/GuildOrderSources.h"
@@ -76,6 +80,7 @@
 #include "runtime/GuildOrderContract.h"
 #include "runtime/GuildOrderDeliveryPolicy.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
+#include "runtime/GuildOrderHandOffPolicy.h"
 #include "runtime/GuildOrderKeepPolicy.h"
 #include "runtime/GuildOrderNeedPolicy.h"
 #include "runtime/GuildOrderProtectedItems.h"
@@ -89,6 +94,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <ctime>
@@ -743,6 +749,7 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
         }
         if (!anyMatchingMail)
         {
+            tbhost::guild_order_deliver::ClearTrip(bot);
             if (trackPending)
                 _pendingAhMail.erase(botGuidLow);
             return false;
@@ -760,6 +767,17 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
             mailbox = tbhost::town::FindNearestMailbox(bot, kW2MaxVisitDistYd);
         if (!mailbox)
         {
+            // A sub-order mails an interim reagent to the crafting bot, which
+            // may stand anywhere on the continent: walk to a mailbox like a
+            // finished delivery instead of refusing the pickup.
+            std::optional<OrderRecord> const order = FindOrder(botGuidLow);
+            std::string travelReason;
+            if (order && tbhost::guild_order_deliver::StepTravel(bot, botGuidLow, order->guildId, mailItemId,
+                    travelReason, tbhost::guild_order_deliver::TravelMode::MailboxOnly))
+            {
+                outReason = "walking";
+                return true;
+            }
             if (trackPending)
                 _pendingAhMail.erase(botGuidLow);
             outReason = "cannot: travel";
@@ -789,6 +807,7 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
             _pendingAhMail.erase(botGuidLow);
         if (tookAny)
         {
+            tbhost::guild_order_deliver::ClearTrip(bot);
             outCollected = true;
             outReason = "mail-collected";
             return true;
@@ -1228,6 +1247,17 @@ private:
         GameObject* banker = tbhost::guild::FindGuildBanker(bot, kW2MaxVisitDistYd);
         if (!banker)
         {
+            // The reagent is in the bank but no banker is in sight: a craft
+            // order standing in the field must walk to one, exactly like a
+            // finished delivery, or the banked reagent never reaches its bags.
+            std::string travelReason;
+            if (tbhost::guild_order_deliver::StepTravel(bot, botGuidLow, order.guildId, itemId, travelReason,
+                    tbhost::guild_order_deliver::TravelMode::BankerOnly))
+            {
+                outReason = travelReason.empty() ? "walking" : travelReason;
+                outWalking = true;
+                return false;
+            }
             outReason = "no-banker"; // the normal legs run here
             return false;
         }
@@ -1244,6 +1274,7 @@ private:
         {
             // The cached count outlived the stack: an empty look is not a
             // rank refusal, so the lane stays open and the normal legs run.
+            tbhost::guild_order_deliver::ClearTrip(bot);
             outReason = "bank-empty";
             return false;
         }
@@ -1278,6 +1309,7 @@ private:
 
         if (!moved)
         {
+            tbhost::guild_order_deliver::ClearTrip(bot);
             if (!refused)
                 return false;
             // One refusal keeps the bank lane off the order for the retry
@@ -1308,6 +1340,7 @@ private:
             }
         }
         outReason = "bank-withdraw";
+        tbhost::guild_order_deliver::ClearTrip(bot);
         return true;
     }
 
@@ -2242,6 +2275,34 @@ private:
     std::unordered_map<uint32_t, AuctionMemory> _memory;
 };
 
+// The fastest hand-off for an interim reagent from a sub-order bot to its
+// crafting parent: a trade window at arm's length, a mailbox the child can
+// walk to, or a guild bank both bots can use. The guild bank stays the
+// primary path; only a closer trade or mailbox outranks it.
+TortoiseBots::GuildOrders::ReagentHandOff PickReagentHandOff(Player* child, uint64_t guildId,
+    uint32_t parentBotGuidLow, tbhost::guild_order_deliver::HandOffDistances& outDistances)
+{
+    outDistances = tbhost::guild_order_deliver::NearestHandOffDistances(child, guildId);
+    Player* parent = FindOnlineBot(parentBotGuidLow);
+    TortoiseBots::GuildOrders::ReagentHandOffInput in;
+    // The parent is normally online while its order runs; when it is not, the
+    // shared bot rank is the same one the child holds, so ask the child.
+    Player* withdrawer = parent ? parent : child;
+    in.bankUsable = sPlayerbotAIConfig.guildOrderBankWithdraw && child && withdrawer && guildId &&
+        tbhost::guild_order_deliver::HasUsableBankTab(child, guildId) &&
+        tbhost::guild_order_deliver::HasWithdrawableBankTab(withdrawer, guildId);
+    in.mailReachable = outDistances.mailYd != TortoiseBots::GuildOrders::kNoHandOffDistance;
+    in.bankYd = outDistances.bankYd;
+    in.mailYd = outDistances.mailYd;
+    if (child && parent && parent != child && child->IsInWorld() && parent->IsInWorld() &&
+        child->GetMapId() == parent->GetMapId() && child->IsWithinDistInMap(parent, TRADE_DISTANCE, false))
+    {
+        in.tradeReachable = true;
+        in.tradeYd = child->GetDistance(parent);
+    }
+    return TortoiseBots::GuildOrders::ChooseReagentHandOff(in);
+}
+
 class HostDeliveryProvider final : public IDeliveryProvider
 {
     static uint32_t ResolveMailTarget(Player const* bot, uint64_t guildId, uint32_t giverGuidLow, std::string& outReason)
@@ -2303,6 +2364,85 @@ class HostDeliveryProvider final : public IDeliveryProvider
         }
         outReason = "bags-full";
         return nullptr;
+    }
+
+    // Hand `count` of `itemId` to another bot through the core's trade
+    // window. Both sides are headless bots on the world thread, so the window
+    // is opened, filled and accepted in one call instead of waiting on an AI
+    // tick; a step that fails cancels the window and leaves the stock in the
+    // child's bags for the bank or mail path.
+    static bool TradeToBot(Player* bot, Player* target, uint32_t itemId, uint32_t count, std::string& outReason)
+    {
+        if (!bot || !target || bot == target || !bot->GetSession() || !target->GetSession())
+            return false;
+        if (!bot->IsInWorld() || !target->IsInWorld() || !bot->IsAlive() || !target->IsAlive())
+            return false;
+        if (bot->GetTradeData() || target->GetTradeData())
+        {
+            outReason = "trade-busy";
+            return false;
+        }
+        if (bot->GetMapId() != target->GetMapId() ||
+            !bot->IsWithinDistInMap(target, TRADE_DISTANCE, false))
+        {
+            outReason = "trade-far";
+            return false;
+        }
+
+        std::vector<Item*> stacks;
+        CollectBagStacks(bot, itemId, stacks);
+        if (stacks.empty())
+            return false;
+        Item* item = SplitDeliveryStack(bot, itemId, stacks.front(), count, outReason);
+        if (!item)
+            return false;
+
+        WorldPackets::Trade::InitiateTrade initiate{ WorldPacket(CMSG_INITIATE_TRADE) };
+        initiate.Guid = target->GetGUID();
+        bot->GetSession()->HandleInitiateTradeOpcode(initiate);
+        TradeData* mine = bot->GetTradeData();
+        TradeData* theirs = target->GetTradeData();
+        if (!mine || !theirs || mine->GetTrader() != target || theirs->GetTrader() != bot)
+        {
+            outReason = "trade-refused";
+            return false;
+        }
+
+        WorldPackets::Trade::SetTradeItem setItem{ WorldPacket(CMSG_SET_TRADE_ITEM) };
+        setItem.TradeSlot = 0;
+        setItem.PackSlot = item->GetBagSlot();
+        setItem.ItemSlotInPack = item->GetSlot();
+        bot->GetSession()->HandleSetTradeItemOpcode(setItem);
+        if (!mine->HasItem(item->GetGUID()))
+        {
+            outReason = "trade-refused";
+            return false;
+        }
+
+        uint32_t const before = BagItemCount(target, itemId);
+        // The partner accepts against the child's post-placement state; the
+        // child's own accept then completes the window on the partner's.
+        WorldPackets::Trade::AcceptTrade partnerAccept{ WorldPacket(CMSG_ACCEPT_TRADE) };
+        partnerAccept.StateIndex = mine->GetServerStateIndex();
+        target->GetSession()->HandleAcceptTradeOpcode(partnerAccept);
+        mine = bot->GetTradeData();
+        theirs = target->GetTradeData();
+        if (!mine || !theirs)
+            return BagItemCount(target, itemId) > before;
+        WorldPackets::Trade::AcceptTrade selfAccept{ WorldPacket(CMSG_ACCEPT_TRADE) };
+        selfAccept.StateIndex = theirs->GetServerStateIndex();
+        bot->GetSession()->HandleAcceptTradeOpcode(selfAccept);
+        if (BagItemCount(target, itemId) <= before)
+        {
+            // A refused window leaves both trade rows behind: cancel them so
+            // neither bot is stuck for the next source leg.
+            if (bot->GetTradeData())
+                bot->TradeCancel(true);
+            outReason = "trade-refused";
+            return false;
+        }
+        outReason = "traded";
+        return true;
     }
 
 public:
@@ -2370,6 +2510,17 @@ public:
         bool const mailOnly = recipientIsBot && !sPlayerbotAIConfig.guildOrderBankWithdraw;
         bool const bankUsable = guildId != 0 && tbhost::guild::GetGuildId(bot) == guildId &&
             tbhost::guild_order_deliver::HasUsableBankTab(bot, guildId);
+        // Interim materials pick the fastest way to the crafting bot: a trade
+        // window at arm's length, a mailbox sooner than the bank, or the bank
+        // itself. The finished product (a player recipient) keeps bank-first.
+        TortoiseBots::GuildOrders::ReagentHandOff handOff = TortoiseBots::GuildOrders::ReagentHandOff::Bank;
+        if (recipientIsBot)
+        {
+            tbhost::guild_order_deliver::HandOffDistances distances;
+            handOff = PickReagentHandOff(bot, guildId, recipientGuidLow, distances);
+        }
+        bool const preferMail = recipientIsBot && handOff == TortoiseBots::GuildOrders::ReagentHandOff::Mail;
+        bool const preferBank = recipientIsBot && handOff == TortoiseBots::GuildOrders::ReagentHandOff::Bank;
         // A cancelled order hands the stock over where the bot stands: neither
         // a vault nor a box it must walk to first, just the instant mail.
         std::optional<OrderRecord> const row = FindOrder(botGuidLow);
@@ -2401,13 +2552,26 @@ public:
             return tbhost::guild::PlanDeliveryPass(stackCounts, missing);
         };
 
-        if (!mailOnly && bankUsable && !handOverAtOnce)
+        // The crafting bot is close enough for a window: hand the reagent
+        // over now, before any walk. A refused window falls through to the
+        // bank or mail path with the stock still in the bags.
+        if (recipientIsBot && !handOverAtOnce && handOff == TortoiseBots::GuildOrders::ReagentHandOff::Trade)
+        {
+            if (Player* parent = FindOnlineBot(recipientGuidLow))
+            {
+                if (TradeToBot(bot, parent, itemId, missingNow(), outReason))
+                    return true;
+            }
+        }
+
+        if (!mailOnly && !preferMail && bankUsable && !handOverAtOnce)
         if (GameObject* banker = FindNearestGameObjectByType(bot, GAMEOBJECT_TYPE_GUILD_BANK, kW2MaxVisitDistYd))
         {
             // Walk to the vault only when no mailbox can take the delivery where the bot stands: a guild without bank tabs (or a
             // vault the bot cannot reach) otherwise sent it walking to the bank every tick and the order never mailed.
             bool const mailHere = tbhost::town::FindNearestMailbox(bot) != nullptr;
-            if (!bot->GetGameObjectIfCanInteractWith(banker->GetGUID(), GAMEOBJECT_TYPE_GUILD_BANK) && !mailHere)
+            if (!bot->GetGameObjectIfCanInteractWith(banker->GetGUID(), GAMEOBJECT_TYPE_GUILD_BANK) &&
+                (preferBank || !mailHere))
             {
                 bot->GetMotionMaster()->MovePoint(0, banker->GetPositionX(), banker->GetPositionY(), banker->GetPositionZ());
                 outReason = "walking";
@@ -5237,6 +5401,28 @@ void TickBotOrder(Player* bot)
     in.canDeliverBank = Delivery().CanDeliverToBank(botGuidLow, rec.guildId);
     in.canDeliverMail = Delivery().CanDeliverByMail(botGuidLow, rec.giverGuidLow);
     in.bagsFull = !HasBagRoomForItem(bot, rec.itemId);
+    // An interim reagent for a parent craft order hands off the fastest way:
+    // the step must aim at the chosen point, not at whichever one is in reach.
+    // The provider makes the same choice again when it runs. Only a child with
+    // stock to hand over asks: the point scan is not per gather tick.
+    bool const interimHandOff = rec.parentBotGuidLow != 0 &&
+        (rec.delivered + inBagsBefore >= rec.amount || in.bagsFull ||
+            rec.state == OrderState::Delivering);
+    TortoiseBots::GuildOrders::ReagentHandOff interimChoice = TortoiseBots::GuildOrders::ReagentHandOff::Bank;
+    if (interimHandOff)
+    {
+        tbhost::guild_order_deliver::HandOffDistances distances;
+        interimChoice = PickReagentHandOff(bot, rec.guildId, rec.parentBotGuidLow, distances);
+        if (interimChoice == TortoiseBots::GuildOrders::ReagentHandOff::Trade)
+            in.canDeliverBank = true;
+        else if (interimChoice == TortoiseBots::GuildOrders::ReagentHandOff::Mail)
+        {
+            in.canDeliverBank = false;
+            in.canDeliverMail = true;
+        }
+        else
+            in.canDeliverMail = false;
+    }
 
     // A farm order only farms: it never crafts, buys or delegates, so the
     // sources it could not use are not even looked up.
@@ -5378,8 +5564,12 @@ void TickBotOrder(Player* bot)
             GiveOrder(rec);
 
         std::string travelReason;
+        tbhost::guild_order_deliver::TravelMode const walkMode =
+            interimHandOff && interimChoice == TortoiseBots::GuildOrders::ReagentHandOff::Bank
+                ? tbhost::guild_order_deliver::TravelMode::BankerOnly
+                : tbhost::guild_order_deliver::TravelMode::Any;
         bool const walking = tbhost::guild_order_deliver::StepTravel(
-            bot, botGuidLow, rec.guildId, rec.itemId, travelReason);
+            bot, botGuidLow, rec.guildId, rec.itemId, travelReason, walkMode);
         if (walking)
         {
             bool const logInfo = recordTick(false, true, "walking");
@@ -5472,6 +5662,11 @@ void TickBotOrder(Player* bot)
             if (moved > 0)
             {
                 rec.delivered += moved;
+                // A direct trade put the reagent in the crafting bot's bags:
+                // the child's row stops covering the item now, exactly like a
+                // bank withdrawal the parent made.
+                if (reason == "traded" && rec.parentBotGuidLow)
+                    rec.handedOver = true;
                 rec.reportedHave = ReportedHaveOnGain(rec.delivered, inBagsAfter, rec.amount);
                 bool const mailed = reason == "mailed" || reason == "mailed-bank-denied";
                 if (rec.delivered >= rec.amount)

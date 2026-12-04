@@ -3,8 +3,6 @@
 #include "host/TbHostGuildOrderFarm.h"
 #include "host/TbHostTaxi.h"
 
-#include "host/travel/TbTravelCore.h"
-
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
@@ -13,6 +11,8 @@
 
 #include "runtime/GuildOrderDeliveryPolicy.h"
 
+#include "DatabaseEnv.h"
+#include "host/TbWorldQueryHelpers.h"
 #include "Guild.h"
 #include "GuildMgr.h"
 #include "GameTime.h"
@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -65,7 +66,7 @@ public:
     std::string GetTitle() const override { return "guild order delivery"; }
     std::string GetShortName() const override
     {
-        return purpose == uint32(ai::TravelDestinationPurpose::Mail) ? "mailbox" : "guild banker";
+        return purpose == uint32(ai::TravelDestinationPurpose::Mail) ? "mailbox" : "guild vault";
     }
     int32_t GetEntry() const override { return 0; }
     ai::TravelDestinationPurpose GetPurpose() const override
@@ -99,6 +100,7 @@ private:
 struct Trip
 {
     uint32_t itemId = 0;
+    TravelMode mode = TravelMode::Any;
     bool built = false;
     bool lentTravelOnce = false;
     // The walk to one candidate started here, in server uptime ms: a walk
@@ -122,36 +124,97 @@ std::unordered_map<uint32_t, std::unique_ptr<Trip>>& Trips()
     return trips;
 }
 
-// Every guild banker template the client knows: the fixed service ids plus
-// whatever gossip offers the guild bank. Built once; the entries only filter
-// the destination map lookup.
-std::vector<int32> const& GuildBankerEntries()
+// ForeverCore's guild bank is a GAMEOBJECT_TYPE_GUILD_BANK vault, not a
+// banker NPC: the item and money handlers only accept that gameobject within
+// its interaction distance. Every vault spawn on the world map is a possible
+// walk target; the list is read once and then distance-checked per tick.
+struct VaultPoint
 {
-    static std::vector<int32> const entries = []()
+    uint32_t mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+std::vector<VaultPoint> const& VaultPoints()
+{
+    static std::vector<VaultPoint> const points = []()
     {
-        std::vector<int32> found = { 62008, 62009, 62010, 62011, 62012, 80917, 80918 };
-        for (auto const& [entry, info] : sObjectMgr->GetCreatureTemplates())
+        std::vector<VaultPoint> out;
+        std::vector<uint32_t> entries;
+        // Two guarded single-table reads: the module must never issue a raw
+        // world query (test_addon_hint_wiring), and ForeverCore aborts on a
+        // statement naming a missing column.
+        if (QueryResult templates = WorldQueryCompat("SELECT `entry` FROM `gameobject_template` WHERE `type` = 34"))
         {
-            if (std::find(found.begin(), found.end(), int32(entry)) != found.end())
-                continue;
-            if (tbhost::travel::GuildBankerGossip(&info))
-                found.push_back(int32(entry));
+            do
+                entries.push_back(templates->Fetch()[0].GetUInt32());
+            while (templates->NextRow());
         }
-        return found;
+        for (uint32_t entry : entries)
+        {
+            std::string const sql = "SELECT `map`, `position_x`, `position_y`, `position_z` FROM `gameobject` "
+                "WHERE `id` = " + std::to_string(entry);
+            if (QueryResult spawns = WorldQueryCompat(sql.c_str()))
+            {
+                do
+                {
+                    Field* fields = spawns->Fetch();
+                    VaultPoint point;
+                    point.mapId = fields[0].GetUInt32();
+                    point.x = fields[1].GetFloat();
+                    point.y = fields[2].GetFloat();
+                    point.z = fields[3].GetFloat();
+                    out.push_back(point);
+                } while (spawns->NextRow());
+            }
+        }
+        return out;
     }();
-    return entries;
+    return points;
+}
+
+// The nearest vaults on the bot's map, nearest first. A point in the opposing
+// faction's home territory or beside its town guards is skipped, like a
+// mailbox; a few are kept so an unreachable one does not strand the walk.
+void CollectVaultPoints(Player* bot, std::vector<Candidate>& out)
+{
+    ai::WorldPosition const botPos(bot);
+    std::vector<Candidate> found;
+    for (VaultPoint const& vault : VaultPoints())
+    {
+        if (vault.mapId != bot->GetMapId())
+            continue;
+        ai::WorldPosition const point(vault.mapId, vault.x, vault.y, vault.z);
+        if (point.IsEnemyHomeZoneFor(bot->GetTeam()))
+            continue;
+        if (point.IsGuardedHostileTownFor(bot, kGuardedTownScanYd, false))
+            continue;
+        Candidate candidate;
+        candidate.mapId = vault.mapId;
+        candidate.x = vault.x;
+        candidate.y = vault.y;
+        candidate.z = vault.z;
+        candidate.sqDistance = point.sqDistance2d(botPos);
+        candidate.banker = true;
+        found.push_back(candidate);
+    }
+    std::sort(found.begin(), found.end(),
+        [](Candidate const& a, Candidate const& b) { return a.sqDistance < b.sqDistance; });
+    if (found.size() > 4)
+        found.resize(4);
+    out.insert(out.end(), found.begin(), found.end());
 }
 
 // One spawn point per destination entry, nearest first, on the bot's own
 // continent. A point in the opposing faction's home territory or beside its
 // town guards is skipped: a mailbox in an enemy camp is not worth the walk.
-void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entries, bool banker,
-    size_t limit, std::vector<Candidate>& out)
+void CollectPoints(Player* bot, uint32_t purpose, size_t limit, std::vector<Candidate>& out)
 {
     ai::PlayerTravelInfo const info(bot);
     ai::WorldPosition const botPos(bot);
     std::vector<Candidate> found;
-    for (ai::TravelDestination* dest : sTravelMgr.GetDestinations(info, purpose, entries, false, 0.0f))
+    for (ai::TravelDestination* dest : sTravelMgr.GetDestinations(info, purpose, {}, false, 0.0f))
     {
         if (!dest)
             continue;
@@ -174,7 +237,7 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
             best.y = point->getY();
             best.z = point->getZ();
             best.sqDistance = distance;
-            best.banker = banker;
+            best.banker = false;
         }
         if (bestDistance < FLT_MAX)
             found.push_back(best);
@@ -205,15 +268,19 @@ bool FlyableTo(Player* bot, uint32_t botTaxiNode, Candidate const& point)
     return tbhost::taxi::NodeRoute(bot, botTaxiNode, node).size() >= 2;
 }
 
-void BuildCandidates(Player* bot, uint64_t guildId, std::vector<Candidate>& out)
+void BuildCandidates(Player* bot, uint64_t guildId, TravelMode mode, std::vector<Candidate>& out)
 {
     // The cap applies after the reachable filter: a nearer point the bot
     // cannot fly to must not push a flyable one out of the list.
     std::vector<Candidate> bankers;
     std::vector<Candidate> mail;
-    if (HasUsableBankTab(bot, guildId))
-        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GenericRpg), GuildBankerEntries(), true, 16, bankers);
-    CollectPoints(bot, uint32(ai::TravelDestinationPurpose::Mail), {}, false, 16, mail);
+    bool const wantBank = mode != TravelMode::MailboxOnly &&
+        (mode == TravelMode::BankerOnly ? HasWithdrawableBankTab(bot, guildId) : HasUsableBankTab(bot, guildId));
+    bool const wantMail = mode != TravelMode::BankerOnly;
+    if (wantBank)
+        CollectVaultPoints(bot, bankers);
+    if (wantMail)
+        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::Mail), 16, mail);
     out.clear();
     out.reserve(bankers.size() + mail.size());
     out.insert(out.end(), bankers.begin(), bankers.end());
@@ -300,11 +367,16 @@ bool SetTarget(Player* bot, Trip& trip)
         if (delivering->Get())
             conditions.emplace_back("has guild order delivery");
     }
+    // A working order walking to a banker for a reagent is not delivering:
+    // the same leg must stay pinned under the working-order condition or the
+    // travel layer idles it out as a leisure stay.
+    if (conditions.empty())
+        conditions.emplace_back("has guild travel order");
     target->SetConditions(conditions);
     if (ai::Value<std::string>* purpose = context->GetValue<std::string>("manual string", "future travel purpose"))
         purpose->Set("guild order");
     if (ai::Value<std::string>* detail = context->GetValue<std::string>("manual string", "future travel detail"))
-        detail->Set(trip.candidates[trip.index].banker ? "guild banker" : "guild mail");
+        detail->Set(trip.candidates[trip.index].banker ? "guild vault" : "guild mail");
     // A far delivery point is a flight trip like any other long walk: the
     // flight master is the intermediate target and the bot flies instead of
     // crossing several hostile zones on foot.
@@ -328,7 +400,42 @@ bool HasUsableBankTab(Player* bot, uint64_t guildId)
     return tbhost::guild_order_access::RankMayDepositItems(uint32_t(guildId), uint32_t(member->GetRankId()));
 }
 
-bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t itemId, std::string& outReason)
+// The core gates withdrawals with the per-tab daily slots (a rank right with
+// a positive limit), not with a separate right bit, so ask the same stored
+// rows the startup grant writes.
+bool HasWithdrawableBankTab(Player* bot, uint64_t guildId)
+{
+    if (!bot || !guildId)
+        return false;
+    Guild const* guild = sGuildMgr->GetGuildById(guildId);
+    Guild::Member const* member = guild ? guild->GetMember(bot->GetGUID()) : nullptr;
+    if (!member)
+        return false;
+    if (member->IsRank(GuildRankId::GuildMaster))
+        return true;
+    return tbhost::guild_order_access::RankMayWithdrawItems(uint32_t(guildId), uint32_t(member->GetRankId()));
+}
+
+HandOffDistances NearestHandOffDistances(Player* bot, uint64_t guildId)
+{
+    HandOffDistances out;
+    if (!bot || !guildId)
+        return out;
+    std::vector<Candidate> points;
+    BuildCandidates(bot, guildId, TravelMode::Any, points);
+    for (Candidate const& point : points)
+    {
+        float const distance = std::sqrt(point.sqDistance);
+        if (point.banker)
+            out.bankYd = std::min(out.bankYd, distance);
+        else
+            out.mailYd = std::min(out.mailYd, distance);
+    }
+    return out;
+}
+
+bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t itemId, std::string& outReason,
+    TravelMode mode)
 {
     outReason.clear();
     if (!bot || !bot->IsInWorld() || !bot->FindMap())
@@ -352,7 +459,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
 
     std::lock_guard<std::mutex> lock(TripMutex());
     std::unique_ptr<Trip>& tripPtr = Trips()[botGuidLow];
-    if (tripPtr && tripPtr->itemId != itemId)
+    if (tripPtr && (tripPtr->itemId != itemId || tripPtr->mode != mode))
     {
         DropTarget(bot, *tripPtr);
         tripPtr.reset();
@@ -361,12 +468,13 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         tripPtr = std::make_unique<Trip>();
     Trip& trip = *tripPtr;
     trip.itemId = itemId;
+    trip.mode = mode;
     if (tbhost::guild_order_farm::LendTripMovement(bot, ai))
         trip.lentTravelOnce = true;
 
     if (!trip.built)
     {
-        BuildCandidates(bot, guildId, trip.candidates);
+        BuildCandidates(bot, guildId, mode, trip.candidates);
         trip.built = true;
     }
     if (trip.candidates.empty())

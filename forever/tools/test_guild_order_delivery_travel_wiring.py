@@ -224,7 +224,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         # The hand-over itself skips the vault and the mailbox walk: instant
         # mail needs neither.
         self.assertIn("bool const handOverAtOnce = row && row->deliverNow;", orders)
-        self.assertIn("if (!mailOnly && bankUsable && !handOverAtOnce)", orders)
+        self.assertIn("if (!mailOnly && !preferMail && bankUsable && !handOverAtOnce)", orders)
         self.assertIn("GameObject* mailbox = handOverAtOnce ? nullptr : tbhost::town::FindNearestMailbox(bot);", orders)
 
     def test_destination_dropped_before_it_is_freed(self):
