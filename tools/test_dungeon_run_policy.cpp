@@ -9212,6 +9212,48 @@ static void TestWipeReturnReplaysTheLiveGraveyardFight()
     CHECK(sent[4].find(" skip") != std::string::npos);
     for (std::string const& o : sent)
         CHECK(o.compare(0, 6, "summon") != 0);
+
+    // The fight is on at the first tick the whole party is up and gathered: the regroup's work is done and the
+    // return arms from inside the fight (the clock and the arming are not held by a combat tick).
+    Run early = Start(&plan, 270);
+    early.startStep = 270;
+    early.step = 276;
+    early.checkpoint = 275;
+    early.routeKnown = true;
+    Facts earlyDead = Party(2750);
+    earlyDead.seen = false;
+    earlyDead.dead = 5;
+    earlyDead.alive = 0;
+    earlyDead.leadAlive = false;
+    earlyDead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    earlyDead.members.clear();
+    Tick(early, earlyDead);
+    CHECK(early.regroup && early.wipeReturnDue);
+    CHECK(Tick(early, earlyDead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(early, earlyDead);
+    Facts earlyFight = up;
+    earlyFight.engagedRead = true;
+    earlyFight.engagedUnits = {worg};
+    earlyFight.anyInCombat = true;
+    earlyFight.leadInCombat = true;
+    for (MemberFact& m : earlyFight.members)
+    {
+        m.inCombat = true;
+        m.engagedRead = true;
+        m.engaged = {worg};
+    }
+    CHECK(Tick(early, earlyFight).empty());
+    CHECK(!early.regroup && early.strandDue && early.strandWipe);
+    std::vector<std::string> earlySent;
+    for (int i = 0; i < static_cast<int>(kWipeReturnStartMs / kTickMs) && earlySent.size() < 5; ++i)
+    {
+        RescueReadClear(earlyFight, early);
+        std::string const o = Tick(early, earlyFight);
+        if (!o.empty())
+            earlySent.push_back(o);
+    }
+    CHECK(earlySent.size() == 5);
 }
 
 // Issue #828 (round 3): a run started at step N counts step N's point (and every point after it the party reached) as

@@ -15044,8 +15044,14 @@ inline bool WipeGraveyardFight(const Run& r, const Facts& f)
     if ((!f.anyInCombat && !f.leadInCombat) || !f.engagedRead || f.engagedUnits.empty())
         return false;
     for (const UnitFact& u : f.engagedUnits)
+    {
         if (StepOwnsEngagedUnit(f, u))
             return false;
+        // A unit 60 yd off the lead bot is a threat leftover, not the entrance fight the revived party stands in
+        // (Dire Maul West r36: the party up at another door, in combat with units 305 yd away).
+        if (u.distLead > kSeeYd)
+            return false;
+    }
     return true;
 }
 
@@ -24541,7 +24547,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.regroup && !f.anyInCombat && (WipeLevel(f, partyDead) || allDead) &&
         static_cast<int>(partyDead) > r.regroupDead)
         r.regroup = false;
-    if (r.regroup && !runBackWait && !f.anyInCombat)
+    // The full wipe's return with the entrance's fight on and the party up and together: the regroup's work is done
+    // and the return arms from inside the fight (WipeGraveyardFight: its teleports may leave it), so a fight that
+    // starts before the first quiet tick does not hold the return's clock or keep it from arming.
+    bool const graveyardReturn = r.regroup && WipeGraveyardFight(r, f) && f.dead == 0 && PartyGathered(f);
+    if (r.regroup && !runBackWait && (!f.anyInCombat || graveyardReturn))
     {
         r.regroupMs += dt;
         // Issue #828: a full party's wipe returns by one rescue teleport from the entrance (WipeReturnRescue), so the
@@ -24801,7 +24811,6 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.gatherRefusals = 0;
         r.waitFor.clear(); // everyone alive and gathered: the fallen are back
         bool const wipeReturn = r.wipeReturnDue; // a full party's wipe: the return is the rescue (below)
-        r.wipeReturnDue = false;
         r.leadDied = false;
         r.holdDue = false;
         r.note = "regrouped";
@@ -24829,6 +24838,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (r.walkBackDue && wipeReturn && WipeReturnRescue(r, f, &wipeReturnWaits))
         {
             r.walkBackDue = false;
+            r.wipeReturnDue = false;
             return order; // the rest gate, then the teleports (WalkBack's StrandedTeleportTick)
         }
         if (r.walkBackDue && wipeReturn && wipeReturnWaits && r.wipeUpMs < kWipeReturnStartMs)
@@ -24845,6 +24855,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (r.walkBack)
                 return order; // the next tick reads the facts for the first point
         }
+        r.wipeReturnDue = false; // the return is settled: armed, held, or given up to the walk back
         // The pause's walk back is settled here even when none was needed (an in-place resume): a later
         // wipe's walk back must not read the pause's restore or its hole replay.
         if (!r.walkBack)
