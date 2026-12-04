@@ -444,15 +444,58 @@ def test_blackfathom_entry_walk(shipped_files, work):
     if pool is None:
         return problems + ['blackfathom_deeps: the pool point move is gone']
     entry = leg0[:pool]
-    if any(s['kind'] != 'move' for s in entry):
-        problems.append('blackfathom_deeps: the entry walk is not all move rows')
+    walk = [s for s in entry if s['kind'] == 'move']
+    if any(s['kind'] not in ('move', 'pull') for s in entry):
+        problems.append('blackfathom_deeps: the entry walk carries a row that is neither a move nor a pack pull')
     if not (abs(float(entry[-1]['x']) - float(leg0[pool]['x'])) < 0.01 and abs(float(entry[-1]['y']) - float(leg0[pool]['y'])) < 0.01
             and abs(float(entry[-1]['z']) - float(leg0[pool]['z'])) > 5.0):
         problems.append('blackfathom_deeps: the entry walk does not end on the surface above the pool point')
     hops = [math.dist((float(a['x']), float(a['y']), float(a['z'])), (float(b['x']), float(b['y']), float(b['z'])))
-            for a, b in zip(entry, entry[1:])]
+            for a, b in zip(walk, walk[1:])]
     if not hops or max(hops) > 32.0:
         problems.append(f'blackfathom_deeps: an entry hop is {max(hops or [0.0]):.1f} yd (the mesh route is at most 31)')
+
+    # Every pack that stands within the check's near radius (15 yd) of a walk point is pulled on the way in: its own
+    # pull row (same stand, radius and entries) sits before the nearest walk point, its unit rows are on that row, and
+    # the leg it came from keeps its row without unit rows (it finds them gone). The packs come from the fix's own
+    # input (the previous migration, which still has every unit row), so the rule is checked against the data it read.
+    shipped_steps = new['ai_dungeon_step'][1]
+    shipped_units = new.get('ai_dungeon_step_unit', (None, []))[1]
+    by_step = {}
+    for u in shipped_units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    old_units = {}
+    for u in old.get('ai_dungeon_step_unit', (None, []))[1]:
+        old_units.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    walk_pts = [(float(s['x']), float(s['y']), float(s['z'])) for s in walk]
+    entry_pulls = [s for s in entry if s['kind'] == 'pull']
+    expected = 0
+    for s in old['ai_dungeon_step'][1]:
+        leg, seq = int(s['leg']), int(s['seq'])
+        if s['kind'] != 'pull' or leg == 0 or (leg, seq) not in old_units:
+            continue
+        us = old_units[(leg, seq)]
+        near = min(math.dist((float(u['x']), float(u['y']), float(u['z'])), p) for u in us for p in walk_pts)
+        if near > 15.0:
+            continue
+        expected += 1
+        row = next((p for p in entry_pulls if str(p['comment']) == f"cleared on the way in: leg {leg} {s['comment']}"), None)
+        if row is None:
+            problems.append(f"blackfathom_deeps: the pack of leg {leg} {s['comment']} ({s['entries']}, {near:.1f} yd off "
+                            f"the walk) is not pulled on the way in")
+            continue
+        if (round(float(row['x']), 3), round(float(row['y']), 3), round(float(row['z']), 3),
+                float(row['radius']), str(row['entries'])) != (round(float(s['x']), 3), round(float(s['y']), 3),
+                                                               round(float(s['z']), 3), float(s['radius']), str(s['entries'])):
+            problems.append(f"blackfathom_deeps: the entry-walk pull of leg {leg} {s['comment']} is not the pack's own row")
+        moved = by_step.get((0, int(row['seq'])), [])
+        if sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in moved) != \
+                sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in us):
+            problems.append(f"blackfathom_deeps: the unit rows of leg {leg} {s['comment']} did not move with its entry-walk pull")
+        if by_step.get((leg, seq)):
+            problems.append(f"blackfathom_deeps: leg {leg} {s['comment']} kept its unit rows")
+    if expected != len(entry_pulls):
+        problems.append(f'blackfathom_deeps: {len(entry_pulls)} entry-walk pulls for {expected} packs near the walk')
 
     # The fix is idempotent: a plan that already carries the walk is left alone.
     steps2 = [dict(s) for s in new['ai_dungeon_step'][1]]
