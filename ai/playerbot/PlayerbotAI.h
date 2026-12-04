@@ -1024,7 +1024,7 @@ public:
     // The most recent live hostile damager inside the answer window, if any.
     Unit* RecentHostileDamager();
     bool WasRecentlyDamagedBy(Unit* unit);
-    // Throttled `[W1] no-answer` line: a unit hit the bot and the named gate
+    // Throttled `NoAnswer` bot_events row: a unit hit the bot and the named gate
     // refused the answer. Per bot and attacker at most one row per 10 s.
     void NoteNoAnswer(Unit* attacker, char const* gate);
     // 10-minute avoidance window after a player kill (matches the lethal-kind
@@ -1298,7 +1298,7 @@ protected:
     RecentDamager recentDamagers_[kRecentDamagerSlots];
     uint8 recentDamagerNext_ = 0;
     void ClearRecentDamagers();
-    // `[W1] no-answer` throttle and the sustained-hit watchdog that writes it.
+    // `NoAnswer` row throttle and the sustained-hit watchdog that writes it.
     ObjectGuid noAnswerLogGuid_;
     uint32 noAnswerLogMs_ = 0;
     ObjectGuid noAnswerSeenGuid_;

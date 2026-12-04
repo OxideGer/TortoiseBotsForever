@@ -2004,8 +2004,9 @@ void PlayerbotAI::NoteNoAnswer(Unit* attacker, char const* gate)
         return;
     noAnswerLogGuid_ = guid;
     noAnswerLogMs_ = now;
-    TC_LOG_INFO("tortoisebots", "[W1] no-answer bot={} attacker={} gate={}",
-        bot->GetName(), attacker->IsCreature() ? attacker->GetEntry() : 0, gate);
+    // bot_events.csv row: this TU sees the module's BotLog as sLog, not the core logger.
+    sPlayerbotAIConfig.logEvent(this, "NoAnswer", gate,
+        std::to_string(attacker->IsCreature() ? attacker->GetEntry() : 0));
 }
 
 // Observation only: the damage hook proves the bot was hit; after the engine has
@@ -2056,7 +2057,8 @@ void PlayerbotAI::UpdateSelfDefenceProbe()
         gate = "unreachable";
     else if (!IsStateActive(BotState::BOT_STATE_COMBAT))
         gate = "no-combat";
-    else if (AI_VALUE(Unit*, "current target") != attacker &&
+    else if (AiObjectContext* context = GetAiObjectContext();
+        context && AI_VALUE(Unit*, "current target") != attacker &&
         AI_VALUE(ObjectGuid, "attack target") != attacker->GetGUID())
         gate = "no-target";
     NoteNoAnswer(attacker, gate);
@@ -2731,7 +2733,7 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName().c_str() : "(null)");
 	DoNextAction(minimal);
     // After the engine has had its tick: a damaged bot that still is not
-    // answering gets the throttled `[W1] no-answer` line (diagnostics only).
+    // answering gets the throttled `NoAnswer` bot_events row (diagnostics only).
     UpdateSelfDefenceProbe();
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName().c_str() : "(null)");
 }

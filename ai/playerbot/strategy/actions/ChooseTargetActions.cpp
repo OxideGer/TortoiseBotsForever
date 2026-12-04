@@ -31,7 +31,7 @@ bool AttackAnythingAction::isUseful()
 {
     // A unit that just hit the bot must not be left unanswered; when the live run
     // still shows a death, this names the first gate that refused. Throttled per
-    // bot and attacker in NoteNoAnswer (`[W1] no-answer`).
+    // bot and attacker in NoteNoAnswer (`NoAnswer` bot_events row).
     auto refuse = [this](char const* gate)
     {
         if (Unit* attacker = ai->RecentHostileDamager())
