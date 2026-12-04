@@ -454,8 +454,72 @@ def fix_razorfen_kraul(steps, units, log):
                    f"the walk passes 5.2 and 6.6 yd from the spawns, so the pack is cleared on the way in, not aggroed mid-move")
 
 
+def fix_gnomeregan(steps, units, log):
+    """The leg 3 wall (pull groups 7-13) gets a rest-to-full and one back-off stand per pull.
+
+    The seven pulls are the descent from the z -291 tier to the z -318 tier: pull groups 10, 11 and 12 stand 16.7 and
+    17.4 yd apart and the rest 22-35 yd. Live runs (2026-12-03 and 2026-12-04) reach the ramp bottom with the healer at
+    2-15 % mana, and the packs chain: the run leader's own stand ring (15-25 yd from the pack centre) lands between two
+    packs, a pulled pack's members assist the other one within the core's 10-yd assistance radius
+    (Creature::CallAssistance, CreatureFamilyAssistanceRadius), and a death or two per pull in that mana state turns into
+    a full wipe (deaths 1 -> 6 in 9 min at the run's steps 151-157, the party back at the instance start).
+
+    Two rows fix the pattern without changing a pack:
+      * a `rest` row before the first pull: the plan's rest gate holds the party to the full lines (health 90 %, healer
+        mana 80 %, other mana 60 %) before the ramp's first pack, so the wall starts with the healer's mana full;
+      * a `move` row right before each pull row, on the cleared ground above its pack, and kPlanFlagStandPull (8192) on
+        the pull: the party holds that point; the tank shoots from it, and the pack walks up to the party instead of the
+        party standing in the next pack's assistance reach. Each stand is 18-27 yd from its pack's nearest spawn (in the
+        tank's shot) and at least 37 yd from every pack of the wall not cleared yet. The stands use the ramp each pull
+        sits on, were read on map 90's own mmaps (floor z at every point, the straight line from the stand to the pack on
+        walkable polygons, and a complete walk between consecutive stands); their z is the mesh floor under the point.
+
+    The rows already hold one pack each (radius 10-17.1 yd; the next pack's nearest spawn is 22+ yd outside it), so no
+    pull is split. The wall's units are 6212 Dark Iron Agent, 6234 Mechanized Guardian and 6232 Arcane Nullifier X-21;
+    the plan's crowd-control lists cannot mark the two mechanical ones, and the live runs show the automatic crowd
+    control on with no mark on the wall, so no cc row is added: the stands are the fix."""
+    # (pull group, the stand x/y/z on the ramp above its pack, the unit entries of the pack in the export)
+    wall = [
+        ('pull group 7', (-711.0, 529.0, -281.977), [6212, 6234]),
+        ('pull group 8', (-753.0, 542.0, -290.460), [6212, 6234]),
+        ('pull group 9', (-774.0, 572.0, -290.532), [6212]),
+        ('pull group 10', (-768.0, 606.0, -293.578), [6232]),
+        ('pull group 11', (-769.0, 617.0, -296.085), [6234]),
+        ('pull group 12', (-761.0, 631.0, -299.949), [6212, 6234]),
+        ('pull group 13', (-748.0, 697.0, -317.468), [6212, 6232]),
+    ]
+    rest_comment = 'rest to the full lines before the wall'
+    first_seq = None
+    for group, (x, y, z), want in wall:
+        pull = next((s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
+                     and str(s['comment']) == group), None)
+        if pull is None:
+            pull = next((s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
+                         and str(s['comment']).startswith(group + ';')), None)
+        assert pull is not None, group
+        assert sorted(int(e) for e in str(pull['entries']).split(',') if e.strip()) == want, group
+        if first_seq is None:
+            first_seq = pull['seq']
+        stand_comment = group + ' approach (back-off stand: the party waits here, the pack walks up to it)'
+        if not any(s['leg'] == 3 and s['kind'] == 'move' and s['comment'] == stand_comment for s in steps):
+            insert_step(steps, units, 3, pull['seq'], dict(kind='move', x=x, y=y, z=z, comment=stand_comment))
+            log.append(f"  fix: leg 3 {group}: a stand row at {x:.1f} {y:.1f} {z:.1f} before the pull, "
+                       f"{math.dist((x, y, z), (pull['x'], pull['y'], pull['z'])):.1f} yd from the pack's centre")
+        if not (pull['flags'] & 8192):
+            pull['flags'] = int(pull['flags']) | 8192
+        if not str(pull['comment']).endswith('; stand pull'):
+            pull['comment'] = str(pull['comment']) + '; stand pull'
+    # The rest goes before the first stand row, on the ramp top the party reaches from pull group 6: the rest row does not
+    # walk anywhere, so its point is the row before it.
+    if not any(s['leg'] == 3 and s['kind'] == 'rest' and s['comment'] == rest_comment for s in steps):
+        insert_step(steps, units, 3, first_seq, dict(kind='rest', x=-690.0, y=526.0, z=-276.400, comment=rest_comment))
+        log.append("  fix: leg 3: a rest-to-full row before the wall (the party rests at -690.0 526.0 -276.4, the ramp "
+                   "top, then walks the wall's stands)")
+
+
 PLAN_FIXES = {
     'razorfen_kraul': fix_razorfen_kraul,
+    'gnomeregan': fix_gnomeregan,
     'deadmines': fix_deadmines,
     'shadowfang_keep': fix_shadowfang_keep,
 }

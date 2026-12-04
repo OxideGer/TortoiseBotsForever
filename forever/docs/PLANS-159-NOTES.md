@@ -62,6 +62,18 @@ From the in-game checks on this world (client 70959 on the repack, sessions 17-1
 An `open` on a door that is already open does nothing (`TbRunTasksPure.h` `AlreadyUsed`: "already open: not used
 again"), so the new rows are safe when Sneed's or Gilnid's death opened the door first.
 
+### Gnomeregan: the leg 3 wall (pull groups 7-13)
+
+Live runs on 2026-12-03 and 2026-12-04 chained the seven pulls of the descent from the z -291 tier to the z -318 tier:
+the packs stand 17-35 yd apart (pull groups 10-12 are 16.7 and 17.4 yd apart), the party arrives with the healer at
+2-15 % mana, a death or two per pull turns into a full wipe and the run's steps 151-157 cost 6+ deaths. The fix is in the
+generator (`fix_gnomeregan`), not in the rows: a `rest` row before the first pull (the plan's rest gate holds the party to
+the full lines) and, for each of the seven pulls, a `move` row at a back-off stand right before the pull with
+`kPlanFlagStandPull` (8192) on the pull, so the party waits on the cleared ramp above its pack and the pack walks up to
+it. Each stand is 18-27 yd from its pack's nearest spawn and at least 37 yd from the pack not cleared yet; the points are
+on map 90's mesh (floor z read from the server's own mmaps, a complete walk between consecutive stands). The pull rows
+already held one pack each (their radius ends 22+ yd short of the next pack), so no pull was split.
+
 ## 4. The plans
 
 Offline `.tb plan check` = the module's match run on the committed spawn list (my copy reproduces the live numbers of
@@ -76,7 +88,7 @@ warnings about long ways round to a pull spot, not failures).
 | blackrock_depths | `2026_11_23_12` | 10 | 909 | 935 | 935 / 0 / 0 | 5 / 0 / 0 | 39 of 1000 points fail (1 root, 38 re-anchored after an earlier failure) |
 | dire_maul_east | `2026_11_23_13` | 4 | 306 | 278 | 273 / 5 / 0 | 56 / 1 / 0 | ok, 275 points on the map 429 navmesh |
 | dire_maul_north | `2026_11_23_14` | 5 | 151 | 244 | 239 / 5 / 0 | 29 / 0 / 0 | ok, 243 points on the map 429 navmesh |
-| gnomeregan | `2026_11_23_15` | 5 | 165 | 164 | 164 / 0 / 0 | 3 / 3 / 0 | 1 of 186 points fail (0 root, 1 re-anchored after an earlier failure) |
+| gnomeregan | `2026_11_23_15` | 5 | 173 | 164 | 164 / 0 / 0 | 3 / 3 / 0 | 1 of 186 points fail (0 root, 1 re-anchored after an earlier failure) |
 | lower_blackrock_spire | `2026_11_23_16` | 7 | 437 | 358 | 357 / 1 / 0 | 55 / 1 / 0 | 10 of 385 points fail (1 root, 9 re-anchored after an earlier failure) |
 | maraudon_orange | `2026_11_23_17` | 6 | 781 | 348 | 348 / 0 / 0 | 79 / 0 / 0 | 1 of 349 points fail (1 root, 0 re-anchored after an earlier failure) |
 | maraudon_purple | `2026_11_23_18` | 6 | 1498 | 395 | 395 / 0 / 0 | 95 / 2 / 0 | 1 of 401 points fail (1 root, 0 re-anchored after an earlier failure) |
