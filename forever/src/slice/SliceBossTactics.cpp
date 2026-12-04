@@ -2602,6 +2602,8 @@ bool BossTacticsStandTrigger::IsActive()
 float BossTacticsFreezeMultiplier::GetValue(Action* action)
 {
     if (!action || !sPlayerbotAIConfig.dungeonRunAuraTactics) return 1.0f;
+    // The breath watchdog is not the bot's own movement: a frozen bot under water still comes up.
+    if (action->getName() == "surface for breath") return 1.0f;
     if (!GetBossTactics().HasAuraTacticMap(bot->GetMapId())) return 1.0f;
     uint32 const aura=FreezeAuraOnBot(ai,bot,ScanBossTactics(ai,bot));
     if (!aura) return 1.0f;
@@ -2611,6 +2613,8 @@ float BossTacticsFreezeMultiplier::GetValue(Action* action)
 float BossTacticsSeekHoldMultiplier::GetValue(Action* action)
 {
     if (!action || !sPlayerbotAIConfig.dungeonRunSeekAura) return 1.0f;
+    // The breath watchdog owns the bot's movement while it surfaces: a hold never keeps it under water.
+    if (action->getName() == "surface for breath") return 1.0f;
     // With the owner rule on, the hold follows the owner (BossMovementOwnerPolicy.h): a gathering bot is held in place
     // at the source too, and a survival owner's step behind is never held.
     if (OwnershipOn())

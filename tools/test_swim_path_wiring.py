@@ -312,6 +312,13 @@ class BreathWatchWiringTest(unittest.TestCase):
         # The trigger starts the same underwater clock the action reads, so the unknown-timer wait is not doubled.
         self.assertIn("lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;", BOSS)
         self.assertIn("lastMove.breathRetrySinceMs", BOSS)
+        # Holds never keep it under: passive, freeze and seek multipliers let the watchdog's action through.
+        self.assertIn('allowedActions.push_back("surface for breath");',
+                      (ROOT / "ai/playerbot/strategy/PassiveMultiplier.cpp").read_text())
+        hold = body(BOSS, "float BossTacticsFreezeMultiplier::GetValue(Action* action)", "\n}\n")
+        self.assertIn('action->getName() == "surface for breath"', hold)
+        seek = body(BOSS, "float BossTacticsSeekHoldMultiplier::GetValue(Action* action)", "\n}\n")
+        self.assertIn('action->getName() == "surface for breath"', seek)
 
     def test_the_run_waits_while_surfacing(self):
         # The queue is held, not popped-with-ok: the order stays pending and is executed after the surfacing ends.
