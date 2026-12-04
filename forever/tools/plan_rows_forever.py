@@ -476,19 +476,24 @@ def fix_gnomeregan(steps, units, log):
         walkable polygons, and a complete walk between consecutive stands); their z is the mesh floor under the point.
       * pull group 8's radius is 10 yd instead of the 14.3 yd the re-anchor grew to cover its two units: the Mobile
         Alert System 7849 spawned 10.7 yd from the row's centre (TDB guid 20030144, -772.734 555.942 -291.118), so the
-        patrol counted as a pack member and joined pull group 8 in the live run. Outside the radius it is another
-        patrol at the stand-pull gate, which holds the pull until its lane is 30-40 yd clear; the lane's next points
-        stand 45-70 yd from that stand.
+        patrol counted as a pack member and joined pull group 8 in the live run. That spawn's loop passes the stands
+        of pull groups 8 and 9 (24.2 and 16.1 yd from it), so the patrol is pulled alone first: a `move` row at its
+        own waypoint 5 (-828.690 489.572 -303.937, 98.3 yd from the nearest wall pack) and a stand-pull `pull` row
+        for 7849 right before pull group 8's stand. The row's 40 yd radius keeps the whole 177 yd loop inside the
+        step's 100 yd read (98.6 yd at the farthest), so the stand-pull gate always lists the patrol and waits for it;
+        the straggler pull fetches it after one loop.
       * a `wait_clear` row right after pull group 10, at that pack's own centre with a 12 yd radius: pull group 11's
         stand stands 10.9 yd from the 6232's spawn (TDB guid 20030255, -762.838 625.098 -299.977) and the 6232 joined
         pull group 11 as a second pack in the live run. The wait holds the party on the cleared ground until the 6232
         is dead; pull group 11's own pack is 16.5 yd from the point, outside the radius.
 
     The rows already hold one pack each (radius 10-17.1 yd). Dark Iron Land Mine 8035 has no spawn row on map 90 in the
-    pinned TDB, so no row can pull or wait for it; a live run met it in the wall fight. The wall's
-    units are 6212 Dark Iron Agent, 6234 Mechanized Guardian and 6232 Arcane Nullifier X-21; the plan's crowd-control
-    lists cannot mark the two mechanical ones, and the live runs show the automatic crowd control on with no mark on
-    the wall, so no cc row is added."""
+    pinned TDB because the wall's Dark Iron Agent 6212 summons it in combat: its SmartAI casts spell 11802 (Dark Iron
+    Land Mine) on its victim every 20-24 s (TDB `smart_scripts`, entry 6212, id 1), and the spell summons 8035 at that
+    spot for 1 min. No plan row can pull or wait for it: the pull of the 6212 brings it and the party fights it where
+    it lands, at the stand. The wall's units are 6212 Dark Iron Agent, 6234 Mechanized Guardian and 6232 Arcane
+    Nullifier X-21; the plan's crowd-control lists cannot mark the two mechanical ones, and the live runs show the
+    automatic crowd control on with no mark on the wall, so no cc row is added."""
     # (pull group, the stand x/y/z on the ramp above its pack, the unit entries of the pack in the export)
     wall = [
         ('pull group 7', (-711.0, 529.0, -281.977), [6212, 6234]),
@@ -501,6 +506,7 @@ def fix_gnomeregan(steps, units, log):
     ]
     rest_comment = 'rest to the full lines before the wall'
     patrol_7849 = (-772.734, 555.942, -291.118)  # its spawn on map 90, guid 20030144 (paths-map90 path 800301440)
+    patrol_stand = (-828.690, 489.572, -303.937)  # waypoint 5 of that path, the loop's middle
     first_seq = None
     for group, (x, y, z), want in wall:
         pull = next((s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
@@ -534,6 +540,32 @@ def fix_gnomeregan(steps, units, log):
                            f"{cover:.1f} yd; the Mobile Alert System 7849 spawn {patrol_yd:.1f} yd out is a patrol, "
                            f"not a pack member: the stand pull's gate waits for it)")
                 pull['radius'] = 10.0
+    # The 7849 that spawns 10.7 yd from pull group 8 walks a 177 yd loop (spawn -772.734 555.942 -> the far point
+    # -861.123 397.329 and back) whose lane passes 24.2 and 16.1 yd from the stands of pull groups 8 and 9, so the
+    # party would meet it at the wall. It is pulled alone first, at its own waypoint 5 (the loop's middle, 98.3 yd
+    # from the nearest wall pack), before pull group 8's stand. The 40 yd radius keeps the whole loop inside the
+    # step's 100 yd read (98.6 yd at the farthest), so the stand-pull gate always lists the patrol and waits for it.
+    patrol_pull_comment = 'Mobile Alert System 7849 (pulled alone before the wall: 10.7 yd from pull group 8)'
+    if not any(s['leg'] == 3 and s['kind'] == 'pull' and str(s['entries']) == '7849' for s in steps):
+        g8_pull = next(s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
+                       and str(s['comment']).startswith('pull group 8'))
+        stand8 = next(t for t in steps if t['leg'] == 3 and t['kind'] == 'move' and t['seq'] == g8_pull['seq'] - 1)
+        leg3_pulls = [s for s in steps if s['leg'] == 3 and s['kind'] == 'pull']
+        nearest = min(math.dist(patrol_stand, (p['x'], p['y'], p['z'])) for p in leg3_pulls)
+        assert nearest >= 30.0, nearest
+        anchor = stand8['seq']
+        insert_step(steps, units, 3, anchor,
+                    dict(kind='move', x=patrol_stand[0], y=patrol_stand[1], z=patrol_stand[2],
+                         comment='Mobile Alert System 7849 approach (its own waypoint 5, 98.3 yd from the wall)'))
+        insert_step(steps, units, 3, anchor + 1,
+                    dict(kind='pull', x=patrol_stand[0], y=patrol_stand[1], z=patrol_stand[2], radius=40.0,
+                         flags=8192, entries='7849', comment=patrol_pull_comment))
+        units.append(dict(plan=steps[0]['plan'], leg=3, seq=anchor + 1, idx=0, entry=7849,
+                          x=patrol_7849[0], y=patrol_7849[1], z=patrol_7849[2], role='patrol', comment=''))
+        log.append("  fix: leg 3: the Mobile Alert System 7849 (guid 20030144, 10.7 yd from pull group 8) is pulled "
+                   f"alone before pull group 8 from its own waypoint 5 ({patrol_stand[0]:.1f} {patrol_stand[1]:.1f} "
+                   f"{patrol_stand[2]:.1f}), {nearest:.1f} yd from the nearest wall pull; radius 40 yd keeps its "
+                   "whole 177 yd loop in the step's read")
     # The rest goes before the first stand row, on the ramp top the party reaches from pull group 6: the rest row does not
     # walk anywhere, so its point is the row before it. The flag makes it a rest to 95 %, not the ordinary lines.
     rest = next((s for s in steps if s['leg'] == 3 and s['kind'] == 'rest' and s['comment'] == rest_comment), None)

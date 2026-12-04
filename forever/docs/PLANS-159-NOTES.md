@@ -75,14 +75,21 @@ those lines; and, for each of the seven pulls, a `move` row at a back-off stand 
 it. Each stand is 18-27 yd from its pack's nearest spawn and at least 37 yd from the pack not cleared yet; the points are
 on map 90's mesh (floor z read from the server's own mmaps, a complete walk between consecutive stands).
 
-Two more rows fix the joins the 2026-12-04 run saw. Pull group 8's radius is 10 yd instead of the 14.3 yd the re-anchor
-grew: the Mobile Alert System 7849 that spawns 10.7 yd from the row's centre (guid 20030144) counted as a pack member
-and joined its fight, and outside the radius the stand-pull gate waits for the patrol's lane (40 yd of the lead bot,
-30 yd of the pull's path). A `wait_clear` row right after pull group 10, at that pack's own centre with 12 yd, holds the
-party on the cleared ground until the 6232 there is dead: pull group 11's stand stands 10.9 yd from its spawn, and the
-6232 joined pull group 11 as a second pack. Pull group 11's own pack is 16.5 yd from the wait's point, outside its
-radius. Dark Iron Land Mine 8035 has no spawn row on map 90 in the pinned TDB, so no row can pull or wait for it; a
-live run met it in the wall fight.
+Three more rows fix the joins the 2026-12-04 run saw. Pull group 8's radius is 10 yd instead of the 14.3 yd the
+re-anchor grew: the Mobile Alert System 7849 that spawns 10.7 yd from the row's centre (guid 20030144) counted as a
+pack member and joined its fight. That spawn's loop runs 177 yd from the spawn to its far point and back, and its lane
+passes 24.2 yd from pull group 8's stand and 16.1 yd from pull group 9's, so a `move` + stand-pull `pull` pair right
+before pull group 8's stand pulls it alone first, at its own waypoint 5 (-828.690 489.572 -303.937, 98.3 yd from the
+nearest wall pack). The pull's 40 yd radius keeps the whole loop inside the step's 100 yd read (98.6 yd at the
+farthest point), so the stand-pull gate always sees the patrol and waits for it; a patrol that misses one loop is
+fetched by the straggler pull. The other wall patrol (guid 20030143, its path 800301430) stays 109 yd from that stand,
+outside the gate's clearance. A `wait_clear` row right after pull group 10, at that pack's own centre with 12 yd, holds
+the party on the cleared ground until the 6232 there is dead: pull group 11's stand stands 10.9 yd from its spawn, and
+the 6232 joined pull group 11 as a second pack. Pull group 11's own pack is 16.5 yd from the wait's point, outside its
+radius. Dark Iron Land Mine 8035 has no spawn row on map 90 in the pinned TDB because the wall's Dark Iron Agent 6212
+summons it in combat: its SmartAI casts spell 11802 (Dark Iron Land Mine) on its victim every 20-24 s (`smart_scripts`
+entry 6212, id 1), and the spell summons 8035 there for 1 min. No row can pull or wait for it; the pull of the 6212
+brings it and the party fights it where it lands, at the stand.
 
 ## 4. The plans
 
@@ -98,7 +105,7 @@ warnings about long ways round to a pull spot, not failures).
 | blackrock_depths | `2026_11_23_12` | 10 | 909 | 935 | 935 / 0 / 0 | 5 / 0 / 0 | 39 of 1000 points fail (1 root, 38 re-anchored after an earlier failure) |
 | dire_maul_east | `2026_11_23_13` | 4 | 306 | 278 | 273 / 5 / 0 | 56 / 1 / 0 | ok, 275 points on the map 429 navmesh |
 | dire_maul_north | `2026_11_23_14` | 5 | 151 | 244 | 239 / 5 / 0 | 29 / 0 / 0 | ok, 243 points on the map 429 navmesh |
-| gnomeregan | `2026_11_23_15` | 5 | 174 | 164 | 164 / 0 / 0 | 3 / 3 / 0 | 1 of 186 points fail (0 root, 1 re-anchored after an earlier failure) |
+| gnomeregan | `2026_11_23_15` | 5 | 176 | 165 | 165 / 0 / 0 | 3 / 3 / 0 | 1 of 186 points fail (0 root, 1 re-anchored after an earlier failure); the patrol row's two points are waypoint 5 of the patrol's own path and were not re-run through the navmesh check |
 | lower_blackrock_spire | `2026_11_23_16` | 7 | 437 | 358 | 357 / 1 / 0 | 55 / 1 / 0 | 10 of 385 points fail (1 root, 9 re-anchored after an earlier failure) |
 | maraudon_orange | `2026_11_23_17` | 6 | 781 | 348 | 348 / 0 / 0 | 79 / 0 / 0 | 1 of 349 points fail (1 root, 0 re-anchored after an earlier failure) |
 | maraudon_purple | `2026_11_23_18` | 6 | 1498 | 395 | 395 / 0 / 0 | 95 / 2 / 0 | 1 of 401 points fail (1 root, 0 re-anchored after an earlier failure) |
