@@ -258,7 +258,7 @@ The art is optional. Start the daemon with `--map-art-dir DIR` (or `TBDASH_MAP_A
 python tools/mapart/export_mapart.py --map-dir <extract> --out <folder>
 ```
 
-The exporter writes one `<map id>.json` manifest per map with the PNGs it names, `world.json` with both continents' UiMap frames and their land crops, and copies the two zone files. The folder is never committed: it is client-derived data, it stays on your machine, and the daemon only reads it. `Terrain` draws each continent's terrain crop (and the detail tiles the zoom allows); `Atlas` draws the hand-drawn world map; the choice is kept in that browser.
+The exporter writes one `<map id>.json` manifest per map with the PNGs it names, `world.json` with both continents' UiMap frames and their land crops, and copies the two zone files. The folder is never committed: it is client-derived data, it stays on your machine, and the daemon only reads it. A daemon the server starts itself inherits `TBDASH_MAP_ART_DIR` from the server's environment. `Terrain` draws each continent's terrain crop (and the detail tiles the zoom allows); `Atlas` draws the hand-drawn world map; the choice is kept in that browser.
 
 Without the folder every route answers 404 with a one-line `reason` and the tab explains how to make one. With the zone files but no pictures it still draws the zones and the bots on a plain grid.
 
