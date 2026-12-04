@@ -292,9 +292,11 @@ struct StandOther
 };
 
 // One unit of the pack the pull takes, and the reach it puts under a firing stand (Facts::standPackReach): a stand
-// within it is walked into and the unit wakes before the shot.
+// within it is walked into and the unit wakes before the shot. The rescue scan fills the same type; its guid is what
+// tells a pull skip's own pack apart from another pack of the same entry.
 struct StandPackReach
 {
+    std::uint64_t guid = 0;              // the unit's handle (UnitFact::guid; 0 when the read gave none)
     std::uint32_t entry = 0;             // the hold's note names it (HoldForShot)
     bool patrols = false;                // it walks a patrol: its spot may move off the stand
     float x = 0.0f, y = 0.0f, z = 0.0f; // where it stands now
@@ -14292,6 +14294,35 @@ inline bool LiveHostileNearPoint(const std::vector<StandPackReach>& reach, float
     return false;
 }
 
+// Whether the read's unit is one the pull step already resolves as its own pack: a guid in Facts::units (the step's
+// living units within its radius) or Facts::patrollers (its patrollers). Entry alone is not enough: another pack of
+// the same entry stands in most dungeons and is no target of this step. A read unit with no guid, or no own unit
+// read, is no exemption (fail closed).
+inline bool OwnPullUnit(const Facts& f, const StandPackReach& u)
+{
+    if (!u.guid)
+        return false;
+    for (std::vector<UnitFact> const* const list : {&f.units, &f.patrollers})
+        for (const UnitFact& own : *list)
+            if (own.guid == u.guid)
+                return true;
+    return false;
+}
+
+// A skip's landing read (Facts::rescueReach): LiveHostileNearPoint's rule, except that a pull skip lands beside
+// the pack it is about to pull, so the units the pull already resolves (OwnPullUnit) are no refusal. Units of any
+// other live pack, the same entry included, still hold the landing.
+inline bool SkipReadHostilesHold(const Run& r, const Facts& f, const std::vector<StandPackReach>& reach, float x,
+    float y, float z)
+{
+    if (!r.strandStand)
+        return LiveHostileNearPoint(reach, x, y, z);
+    for (const StandPackReach& u : reach)
+        if (!OwnPullUnit(f, u) && ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= u.reachYd + kLiveHostileMarginYd)
+            return true;
+    return false;
+}
+
 // The biggest group of the party a rescued lead bot joins when its plan point is held by live hostiles: the living
 // members out of combat (no attackers, on the plan's map), clustered within kGatherYd of each other. The group's point
 // is one member's own spot (a real standing position), the cluster's member nearest the point being replaced on a tie,
@@ -15203,7 +15234,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             float const ox = OrderedCoord(destX), oy = OrderedCoord(destY), oz = OrderedCoord(destZ);
             if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, destX, destY, destZ))
             {
-                if (!f.pointFloorZ || LiveHostileNearPoint(*live, ox, oy, f.pointFloorZ(ox, oy, oz) + kSkipFloorAboveYd))
+                if (!f.pointFloorZ ||
+                    SkipReadHostilesHold(r, f, *live, ox, oy, f.pointFloorZ(ox, oy, oz) + kSkipFloorAboveYd))
                 {
                     r.strandDue = false;
                     r.strandApproach = false;
@@ -15402,10 +15434,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point.
             if (r.strandApproach && f.pointFloorZ)
             {
-                held = LiveHostileNearPoint(*liveRead, ordX, ordY, f.pointFloorZ(ordX, ordY, ordZ) + kSkipFloorAboveYd);
+                held = SkipReadHostilesHold(r, f, *liveRead, ordX, ordY,
+                    f.pointFloorZ(ordX, ordY, ordZ) + kSkipFloorAboveYd);
             }
             else
-                held = LiveHostileNearPoint(*liveRead, p.x, p.y, p.z);
+                held = SkipReadHostilesHold(r, f, *liveRead, p.x, p.y, p.z);
         }
         else if (r.rescueBackFrom == static_cast<std::size_t>(-1) && r.rescueScanMs < kRescueScanWaitMs &&
             RequestRescueScan(r, r.strandIdx))

@@ -2301,6 +2301,99 @@ static void TestApproachHopCapSkipsPullStepToAStand()
     CHECK(events[0].find("skip refused: the step was already teleported to (") == 0);
 }
 
+// A pull step's skip lands on a stand 25 yd from the pack it is about to pull, inside that pack's aggro reach, so the
+// landing read must not count the step's own target units (the pack is what the skip is for). Any other live pack
+// within reach of the stand still refuses it, with the guard's event, even when it has the same entry: the own pack
+// is told by the unit handles the pull already resolves (Facts::units), never by entry.
+static void TestPullSkipIgnoresItsOwnPackButNotAnother()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(1000, {11318})};
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && !r.approachStandWanted && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);   // a hop is ordered
+            f.leadX = 40; // walked to its end ...
+            Tick(r, f);
+            f.leadX = 0;  // ... and dragged back: no nearer to the pack
+        }
+    };
+    auto arm = [&](Facts& f)
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.members = {Mem("Priest", 3), Mem("Pally", 4), Mem("Mage", 5), Mem("Rogue", 6)};
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        r.approachBestYd = 61.7f;
+        dragBack(r, f);
+        ApproachStandFound(r, f, false, 0.0f, 0.0f, 0.0f);
+        CHECK(r.state == State::Running && r.strandDue && r.strandApproach && r.strandStand);
+        CHECK(r.strandStandX == 975.0f && r.strandStandY == 0.0f && r.strandStandZ == 0.0f);
+        return r;
+    };
+    auto readAt = [](Facts& f, const Run& r)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = r.strandStandX;
+        f.rescueReadY = r.strandStandY;
+        f.rescueReadZ = r.strandStandZ;
+    };
+    // Its own pack (entry 11318) 25 yd from the stand, reach 28 yd: the whole party lands and the pull goes on.
+    Facts ownF;
+    Run own = arm(ownF);
+    StandPackReach ownPack;
+    ownPack.guid = 0x11;
+    ownPack.entry = 11318;
+    ownPack.x = 1000.0f;
+    ownPack.reachYd = 28.0f;
+    UnitFact ownUnit;
+    ownUnit.guid = 0x11;
+    ownUnit.entry = 11318;
+    ownF.units = {ownUnit};
+    readAt(ownF, own);
+    ownF.rescueReach = {ownPack};
+    std::vector<std::string> orders;
+    for (int i = 0; i < 20 && orders.size() < 5; ++i)
+    {
+        std::string order;
+        StrandedTeleportTick(own, ownF, kTickMs, order);
+        if (!order.empty())
+            orders.push_back(order);
+    }
+    CHECK(orders.size() == 5);
+    for (std::size_t i = 0; i < 4; ++i)
+        CHECK(orders[i].find("rescue ") == 0 && orders[i].find(" skip") != std::string::npos);
+    CHECK(orders[4] == "rescue from 0.0 0.0 0.0 to 975.0 0.0 0.0 skip");
+    CHECK(own.state == State::Running && own.approachSkips == 1);
+    CHECK(TakeSkipRefusals(own).empty());
+    // Another pack of the SAME entry 20 yd from the stand, reach 28 yd: only the own pack's handle is exempt, so the
+    // landing is held and the guard is named.
+    Facts otherF;
+    Run other = arm(otherF);
+    StandPackReach otherPack;
+    otherPack.guid = 0x22;
+    otherPack.entry = 11318;
+    otherPack.x = 975.0f;
+    otherPack.y = 20.0f;
+    otherPack.reachYd = 28.0f;
+    otherF.units = {ownUnit};
+    readAt(otherF, other);
+    otherF.rescueReach = {ownPack, otherPack};
+    std::string order;
+    StrandedTeleportTick(other, otherF, kTickMs, order);
+    CHECK(order.empty() && other.state == State::Paused && !other.strandDue && !other.strandApproach);
+    CHECK(other.approachSkips == 0);
+    std::vector<std::string> refused = TakeSkipRefusals(other);
+    CHECK(refused.size() == 1);
+    CHECK(refused[0].find("skip refused: the stand is held by live hostiles (") == 0);
+}
+
 // A refused skip is a run event ("skip refused: <guard> (<numbers>)"), also when the step is deferred and no pause
 // follows: a live run then shows which guard blocked the skip.
 static void TestRefusedSkipIsARunEvent()
@@ -41765,6 +41858,7 @@ int main()
     TestApproachHopCapSkipsMoveStepByTeleport();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();
+    TestPullSkipIgnoresItsOwnPackButNotAnother();
     TestRefusedSkipIsARunEvent();
     TestApproachHopCapSkipsMoveStepAtTheLiveSpot();
     TestApproachSkipRosterShrinkPauses();
