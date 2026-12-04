@@ -21,6 +21,8 @@ namespace
 std::vector<g::Candidate> g_pool;
 int g_fail = 0;
 
+#define CHECK_MSG(cond, msg) do { if (!(cond)) { std::printf("test_gearup_sets: %s\n", msg); ++g_fail; } } while (0)
+
 std::vector<g::Candidate> LoadPool(char const* path)
 {
     std::vector<g::Candidate> pool;
@@ -133,6 +135,17 @@ void TestCasterBands()
                 }
         }
 }
+// The fallback must be what makes the thinnest band pass: without it a level-10 feral druid has fewer than ten wearable slots (no green
+// leather helm or shoulders exist at that item level), so a test that never exercises the fallback would be vacuous.
+void TestFallbackIsNeeded()
+{
+    int strict = 0;
+    for (uint8_t slot : ai::GearSetSlotOrder())
+        if (SlotCovered(11, g::Role::Tank, 10, slot, false))
+            ++strict;
+    CHECK_MSG(strict < 10, "level-10 feral druid has ten slots without the armour fallback: the fixture no longer exercises it");
+    CHECK_MSG(SlotCovered(11, g::Role::Tank, 10, 0, true), "cloth head must fill the level-10 feral druid's empty leather band");
+}
 } // namespace
 
 int main()
@@ -140,9 +153,11 @@ int main()
     g_pool = LoadPool("tools/fixtures/gearup/gearup-pool.tsv");
     if (g_pool.empty())
         return 1;
+    CHECK_MSG(g_pool.size() > 1000, "the gear fixture holds too few rows: is tools/fixtures/gearup/gearup-pool.tsv complete?");
 
     TestEveryBandHasASet();
     TestCasterBands();
+    TestFallbackIsNeeded();
 
     if (g_fail)
     {
