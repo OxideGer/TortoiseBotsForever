@@ -535,6 +535,8 @@ constexpr std::uint32_t kRegroupGatherMs = 60000;  // ... and the party gathered
 constexpr std::uint32_t kWipeReturnStartMs = 60000; // a full wipe's return: the party must be up and together and the
                                                     // return armed within this, else the run pauses naming who blocks it
                                                     // (issue #828's 60 s acceptance: one rescue teleport, not a walk)
+constexpr float kWipeReturnLandedYd = 10.0f;        // the party already this close to the return's point: nothing to
+                                                    // teleport, it is landed (the run goes on from that step)
 constexpr std::uint32_t kWipeGhostRunBackMs = 300000; // a released member of a full wipe runs back to its corpse on its
                                                     // own for this long after the wipe (its own resurrection, no pause);
                                                     // still down then, the run raises and teleports it (bots only)
@@ -3984,6 +3986,7 @@ inline void Pause(Run& r, const std::string& why)
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.note = why;
+    r.wipeReturnOwed = false; // a paused run owes no return: a resume regroups and reads the wipe afresh
     r.restWalkDue = false; // a resume regroups and walks afresh
     r.pausedByPlayer = false; // PausePlayer sets it after
     r.ceilingPaused = false; // the fight ceiling sets it after
@@ -6460,6 +6463,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
     for (std::size_t idx : r.deferredPulls)
         NoteGivenUp(r, idx);
     r.deferredPulls.clear();
+    r.wipeReturnOwed = false; // the run ends: no return is owed across a later start
     r.state = State::Done;
     std::string const left = DeferredReport(r);
     std::string const skipped = SkippedLegsReport(r);
@@ -15494,8 +15498,9 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // up a deferred pull's retry (AbandonDeferRetry) before it asks.
 struct WipeReturnCheck
 {
-    std::string why;     // empty: the return can go now
+    std::string why;     // empty: the return can go now, or it is landed already
     bool waits = false;  // a wait can clear it (the party's fight, a rescue already on, no clear point yet)
+    bool landed = false; // the party already stands on the point (kWipeReturnLandedYd): nothing to teleport
     std::size_t target = static_cast<std::size_t>(-1);
 };
 
@@ -15612,12 +15617,11 @@ inline bool WipeReturnFallbackClear(const Run& r, const Facts& f, std::size_t id
     return !PointInLiquid(&f, p.x, p.y, p.z) && !PointNearLivePack(r, f.team, p.x, p.y, p.z, &f);
 }
 
-// The point the wipe's return teleports to: the safe point at or before WipeReturnReached (SafePointAtOrBefore).
-// A run placed at step N goes back to step N's own point when no point after it is clear: it stood there when the run
-// started, and the send's own live read still refuses hostiles at it. With none of the reached points clear (a run
-// placed inside a leg reaches two points, both by the pack that wiped it) the leg's start point and then the plan's
-// own entrance (step 0) are the candidates, before the run's start step; each dry and out of a live pack's reach. npos
-// when none is.
+// The point the wipe's return teleports to: the newest reached point clear of every live pack (SafePointAtOrBefore
+// of WipeReturnReached), then the current leg's start point. Both go through the same pack check: a run placed at
+// step N does not go back to step N's own point when the pack that wiped the party still stands there. The plan's
+// own entrance (step 0) is no candidate: it can lie at the graveyard itself (3.5 yd in Shadowfang Keep), inside the
+// pack that wiped the party. npos when none is.
 inline std::size_t WipeReturnTarget(const Run& r, const Facts& f)
 {
     std::size_t const last = WipeReturnReached(r);
@@ -15626,17 +15630,9 @@ inline std::size_t WipeReturnTarget(const Run& r, const Facts& f)
     std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
     if (target != static_cast<std::size_t>(-1))
         return target;
-    if (last == r.startStep)
-    {
-        const PlanStep& p = r.plan->steps[last];
-        if (p.kind == PlanStepKind::Move && !PointInLiquid(&f, p.x, p.y, p.z))
-            return last;
-    }
     std::size_t const legStart = WipeReturnLegStart(r);
-    if (legStart != static_cast<std::size_t>(-1) && legStart < r.startStep && WipeReturnFallbackClear(r, f, legStart))
+    if (legStart != static_cast<std::size_t>(-1) && legStart < last && WipeReturnFallbackClear(r, f, legStart))
         return legStart;
-    if (r.startStep > 0 && last != 0 && WipeReturnFallbackClear(r, f, 0))
-        return 0;
     return static_cast<std::size_t>(-1);
 }
 
@@ -15648,8 +15644,9 @@ constexpr std::uint32_t kWipeReturnBackReads = 10;
 
 // The earlier point a full wipe's return walks back to (newest first): the nearest run move point strictly before
 // `from` that lies in the wipe's leg or an earlier one, dry and on the near side of a direct step. With no reached
-// point left, a run placed past them falls back to the leg's start point and then the plan's own entrance (step 0);
-// the return is a teleport, so the leg boundary between them is no objection. npos when none.
+// point left, a run placed past them falls back to the leg's start point; the return is a teleport, so the leg
+// boundary between them is no objection. The plan's entrance (step 0) is no candidate (WipeReturnTarget). npos when
+// none is.
 inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t from)
 {
     if (!r.plan || from == 0 || from > r.plan->steps.size())
@@ -15666,14 +15663,11 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
             continue;
         return j;
     }
-    // Every reached point down to the run's start step was tried: the run placed past them (WipeReturnTarget's
-    // fallbacks) goes to the leg's start point, then to the plan's entrance.
+    // Every reached point down to the run's start step was tried: the run placed past them goes to the leg's start point.
     std::size_t const legStart = WipeReturnLegStart(r);
     if (legStart != static_cast<std::size_t>(-1) && legStart < from && legStart < r.startStep &&
         !PointInLiquid(&f, r.plan->steps[legStart].x, r.plan->steps[legStart].y, r.plan->steps[legStart].z))
         return legStart;
-    if (r.startStep > 0 && from > 0 && !PointInLiquid(&f, r.plan->steps[0].x, r.plan->steps[0].y, r.plan->steps[0].z))
-        return 0;
     return static_cast<std::size_t>(-1);
 }
 
@@ -15781,28 +15775,50 @@ inline WipeReturnCheck WipeReturnWhy(const Run& r, const Facts& f)
         out.why = "a direct step has not been crossed";
         return out;
     }
-    // A short walk is walked as before (kSeeYd), and so is a party revived back at the step (StartWalkBack's own rule).
+    // The party already stands on the point (kWipeReturnLandedYd): there is nothing to teleport, so the return is
+    // landed and the run goes on from that step.
     const PlanStep& p = r.plan->steps[out.target];
-    const PlanStep& cur = r.plan->steps[r.step];
-    float const toTarget = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z);
-    float const toStep = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cur.x, cur.y, cur.z);
-    if (toTarget <= kSeeYd || (toStep <= kApproachYd && toStep <= toTarget))
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= kWipeReturnLandedYd)
     {
-        out.why = "the party is already at the point of step " + std::to_string(out.target + 1) + " (" + Num(toTarget) +
-            " yd)";
+        out.landed = true;
         return out;
     }
     out.why.clear();
     return out;
 }
 
+// The wipe's return has nothing left to do: the party already stood on the point (kWipeReturnLandedYd) or the whole
+// party rescue landed it there. The run is placed on that step and goes on with the plan's normal step logic, so a
+// pull or boss between the landed point and the wipe's step runs as a step after the usual rest; the walk back's
+// move-only replay is never its way. The return is settled: nothing stays owed.
+inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note)
+{
+    r.step = target;
+    NoteCheckpoint(r, target);
+    r.wipeReturnDue = false;
+    r.wipeReturnOwed = false;
+    r.wipeReturnRefused.clear();
+    r.autoRegroups = 0; // the run is at another step now: its regroups start over, as the next step's do
+    r.fightMs = 0;
+    ResetStep(r);
+    ForgetMoveRefusals(r); // the run went back: the party comes forward from elsewhere
+    ForgetRewoundRoute(r);
+    r.note = note;
+}
+
 // Arms the full wipe's return (see the block above). `waits` says a retry within kWipeReturnStartMs may clear the
-// refusal; every refusal is queued for the run's events.
+// refusal; every refusal is queued for the run's events. A party already on the point is landed, not refused.
 inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
 {
     WipeReturnCheck const check = WipeReturnWhy(r, f);
     if (waits)
         *waits = check.waits;
+    if (check.landed)
+    {
+        WipeReturnLanded(r, check.target, "the full wipe's return: the party already stands at the point of step " +
+            std::to_string(check.target + 1) + " and the run goes on from there");
+        return true;
+    }
     if (!check.why.empty())
     {
         NoteWipeReturnRefused(r, check.why);
@@ -15987,8 +16003,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 " after it");
             return true;
         }
-        r.strandStep = r.step;
         bool const wipeReturn = WipeSkip(r); // every member stands beside the lead bot's landing: no summon after it
+        r.strandStep = r.step;
         r.strandApproach = false; // the skip went through: nothing to pause for after it
         r.strandWipe = false;
         if (!r.strandParty && !skipPoint)
@@ -16005,6 +16021,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.strandParty = false;
         r.rescueScanWanted = false;
         r.rescueHoldMs = 0;
+        if (wipeReturn)
+        {
+            // The party stands on the point the return chose: the run goes on from that step's plan position, and a
+            // pull or boss between it and the wipe's step runs as a step after the rest (never the walk back's moves).
+            WipeReturnLanded(r, r.strandIdx, "the full wipe's return: the party landed at the point of step " +
+                std::to_string(r.strandIdx + 1) + " and the run goes on from there");
+            r.strandStep = r.step;
+        }
         return true;
     }
     if (r.strandSummon)

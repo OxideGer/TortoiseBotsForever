@@ -8831,9 +8831,11 @@ static void TestFullPartyWipeReturnsByTheRescue()
         CHECK(Tick(r, atPoint).empty());
     CHECK(Tick(r, atPoint).empty() && !r.strandOn && r.strandStep == r.step && !r.strandSummon && !r.strandApproach &&
         !r.strandWipe);
+    // The party stands on the point the return chose: the run takes that step up, never the walk back's replay.
+    CHECK(r.step == 2 && !r.walkBack && !r.wipeReturnDue && !r.wipeReturnOwed);
     for (int i = 0; i < 6; ++i)
         CHECK(Tick(r, atPoint).compare(0, 7, "summon ") != 0);
-    CHECK(r.state != State::Paused && r.approachSkips == kMaxApproachSkips); // on with the walk back, never paused
+    CHECK(r.state != State::Paused && r.approachSkips == kMaxApproachSkips); // on with the plan, never paused
 
     // Hurt: no rest at the entrance (the return has 60 s; a rest to the full lines there spends them): the teleports go
     // out at once, and the party rests at the point it lands on.
@@ -9583,10 +9585,11 @@ static void TestWipeReturnDecidesOnTheWipeNotTheRevive()
     CHECK(r.strandIdx == 2); // the last reached point (90)
 }
 
-// Issue #828 (live, round 5): a run placed inside a leg reaches two points, both by the pack that wiped the party. The
-// return's candidates are then the leg's start point and the plan's own entrance (step 0), before the run's start
-// step: the first dry one out of every live pack's reach, read live by the landing guard when it goes out.
-static void TestWipeReturnFallsBackToTheLegStartAndEntrance()
+// Issue #828 (live, round 6): a run placed inside a leg reaches two points, both by the pack that wiped the party. The
+// return's candidates are the newest reached points clear of live packs, then the current leg's start point, read live
+// by the landing guard when it goes out; the plan's own entrance (step 0) is no candidate any more (live Shadowfang
+// Keep put step 0 3.5 yd from the graveyard).
+static void TestWipeReturnFallsBackToTheLegStart()
 {
     DungeonPlan plan;
     for (int i = 0; i < 8; ++i)
@@ -9607,8 +9610,8 @@ static void TestWipeReturnFallsBackToTheLegStartAndEntrance()
     r.startStep = 10; // placed at step 11: the reached points are the two inside the pack's reach
     CHECK(WipeReturnReached(r) == 11);
     CHECK(WipeReturnTarget(r, f) == 8); // the leg's start point
-    // The landing guard's chain: the leg's start point held too, then the plan's entrance (step 0).
-    CHECK(WipeReturnBackPoint(r, f, 8) == 0);
+    // The landing guard's chain ends at the leg's start: the plan's entrance is no fallback.
+    CHECK(WipeReturnBackPoint(r, f, 8) == std::size_t(-1));
     // The return arms to the leg's start point (the landing guard reads that point live before any teleport).
     r.wipeReturnDue = true;
     CHECK(WipeReturnRescue(r, f));
@@ -9618,6 +9621,23 @@ static void TestWipeReturnFallsBackToTheLegStartAndEntrance()
     r.strandApproach = false;
     r.walkBack = false;
     r.rescueScanWanted = false;
+    // The run's start step gets the same pack check as every other point: held, the leg's start is the candidate.
+    Run placed = Start(&plan, 11);
+    placed.startStep = 10;
+    placed.step = 11;
+    Facts held = Party(0);
+    held.seen = false;
+    held.rescueRead = true;
+    held.rescueReadX = held.rescueReadY = held.rescueReadZ = 0.0f;
+    held.rescueReadX = 100.0f; // a live hostile right on the start step's own point (step 11)
+    StandPackReach hostile;
+    hostile.x = 100.0f;
+    hostile.y = 0.0f;
+    hostile.z = 0.0f;
+    hostile.reachYd = 5.0f;
+    held.rescueReach = {hostile};
+    CHECK(WipeReturnReached(placed) == 10);
+    CHECK(WipeReturnTarget(placed, held) == 8); // never the held start step's point
     // A pack reaching over the whole route leaves no candidate: the refusal names it and a retry may clear it.
     plan.steps[12].radius = 200.0f;
     CHECK(WipeReturnTarget(r, f) == std::size_t(-1));
@@ -9667,9 +9687,64 @@ static void TestWipeReturnPausesInsteadOfWalkingBack()
                      "not walk back into it)");
 }
 
-// Issue #999: a wipe regroups by itself once the fight is over (revive,
-// gather), then walks the plan's own move points back from the entrance to
-// the step; it counts the wipe; the third at one step pauses as before.
+// Issue #828 (live, round 6): a party revived 3 yd from the return's only clear point has nothing to teleport. The
+// return is landed where it stands (no refusal, no walk back) and the run goes on from that step.
+static void TestWipeReturnLandsWhereThePartyStands()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    Run r = Start(&plan, 3);
+    Facts f = Party(93); // 3 yd from the only clear reached point (90)
+    f.seen = false;
+    r.wipeReturnDue = true;
+    r.walkBackDue = true;
+    bool waits = true;
+    CHECK(WipeReturnRescue(r, f, &waits));
+    CHECK(!waits);
+    CHECK(r.step == 2 && !r.walkBack && !r.walkBackDue && !r.strandDue && !r.wipeReturnDue && !r.wipeReturnOwed);
+    CHECK(r.note.find("already stands at the point of step 3") != std::string::npos);
+    CHECK(TakeWipeReturnRefusals(r).empty()); // landed is no refusal
+}
+
+// Issue #828 (live, round 6): the return lands four steps behind the wipe's step. The run is placed on the landed step
+// and the pull or boss steps between run as steps, after the usual rest; the walk back's move-only replay is never its
+// way (the pulls and bosses between were skipped by it).
+static void TestWipeReturnContinuesFromTheLandedStep()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 20), Step(PlanStepKind::Move, 30),
+        Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 60),
+        Step(PlanStepKind::Move, 70), Step(PlanStepKind::Move, 80), PullStep(80, {1}), PullStep(100, {1})};
+    plan.steps[9].radius = 20.0f; // the wipe's own pack (100) reaches 70-80: the two reached points, not 60
+    Run r = Start(&plan, 9);
+    Facts f = Party(0);
+    f.seen = false;
+    CHECK(WipeReturnReached(r) == 7);
+    CHECK(WipeReturnTarget(r, f) == 5); // four steps back: step 5's point (60), clear of the pack
+    r.wipeReturnDue = true;
+    CHECK(WipeReturnRescue(r, f));
+    CHECK(r.strandIdx == 5 && r.strandApproach && r.strandWipe && r.walkBack);
+    // The lead bot lands on the point: the run takes the landed step up, not the walk back.
+    f.leadX = 60.0f;
+    f.seen = true;
+    r.strandOn = true;
+    r.strandMs = kStrandSettleMs - kTickMs;
+    Tick(r, f);
+    CHECK(!r.strandOn && !r.strandApproach && !r.strandWipe && !r.walkBack && !r.wipeReturnOwed);
+    CHECK(r.step == 5 && r.note.find("the run goes on from there") != std::string::npos);
+    CHECK(r.phase == Phase::Begin && r.restDue); // the usual rest of a step
+    // The steps between run as steps; the pull at step 9 (index 8) is reached as a step, never replayed as a move.
+    for (std::size_t i = 5; i < 8 && r.state == State::Running; ++i)
+    {
+        f.leadX = plan.steps[i].x;
+        Tick(r, f);
+        CHECK(r.step == i + 1);
+    }
+    CHECK(r.state == State::Running && r.step == 8 && !r.walkBack);
+}
+
+
 // The walk back here has the rescue teleport off (AiPlayerbot.DungeonRunWalkBackRescue): a full party's wipe returns by
 // the rescue when it is on (TestFullPartyWipeReturnsByTheRescue, #828).
 static void TestWipeRegroupsAndWalksBack()
@@ -9740,6 +9815,7 @@ static void TestWipeRegroupsAndWalksBack()
     Tick(r, f);
     CHECK(r.state == State::Running && r.wipes == 2 && r.autoRegroups == 2);
     f = Party(130); // revived where it stands, near the step: no walk back
+    f.walkBackRescue = false; // the rescue off (see above)
     f.units = {Unit(7, 1, 40)};
     CHECK(Tick(r, f) == "pullback 7");
     CHECK(!r.regroup && !r.walkBack);
@@ -44233,7 +44309,9 @@ int main()
     TestWipeReturnStepsBackToAnEarlierClearPoint();
     TestWipeReturnPausesWhenEveryRecentPointIsHeld();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
-    TestWipeReturnFallsBackToTheLegStartAndEntrance();
+    TestWipeReturnFallsBackToTheLegStart();
+    TestWipeReturnLandsWhereThePartyStands();
+    TestWipeReturnContinuesFromTheLandedStep();
     TestWipeReturnPausesInsteadOfWalkingBack();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
