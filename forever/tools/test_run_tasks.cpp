@@ -524,7 +524,35 @@ static void TestLootTimeoutEvidence()
         CHECK(s.what == tk::Do::Fail && s.code == RC::kCodeTimeout);
         CHECK(s.message.find(view ? "loot-view=yes" : "loot-view=no") != std::string::npos);
         CHECK(s.message.find("items-taken=0") != std::string::npos);
+        CHECK(s.message.find("open-spell=0, cast-seen=no") != std::string::npos);
     }
+    // #874: a cast seen at any look is kept for the timeout's evidence, with the spell the act started.
+    tk::TaskRec r = tk::MakeRec(tk::Kind::Loot, true, false, 7740, 3.0f);
+    r.state.stage = RC::TaskStage::Act;
+    r.actStarted = true;
+    r.openSpell = 6477;
+    tk::Obs o;
+    o.inRange = true;
+    o.watchFound = true;
+    o.openingCastActive = true;
+    tk::Advance(r, o, RC::kTaskTickMs);
+    o.openingCastActive = false;
+    tk::Step s = Run(r, o, 80);
+    CHECK(s.what == tk::Do::Fail && s.code == RC::kCodeTimeout);
+    CHECK(s.message.find("cast-active=no") != std::string::npos);
+    CHECK(s.message.find("open-spell=6477, cast-seen=yes") != std::string::npos);
+}
+
+// #874: a chest the loot code refuses answers with the condition by name, not a list of guesses.
+static void TestLootRefusalText()
+{
+    std::string const bags = tk::LootRefusalText("bags-full");
+    CHECK(bags.find("bags are full") != std::string::npos && bags.find("(refused: bags-full)") != std::string::npos);
+    CHECK(tk::LootRefusalText("not-for-quest").find("quest-only") != std::string::npos);
+    CHECK(tk::LootRefusalText("in-use").find("(refused: in-use)") != std::string::npos);
+    CHECK(tk::LootRefusalText("bone-chew-toy").find("(refused: bone-chew-toy)") != std::string::npos);
+    CHECK(tk::LootRefusalText("").find("(refused: unknown)") != std::string::npos);
+    CHECK(tk::LootRefusalText("bags-full").find(" or ") == std::string::npos);
 }
 
 static void TestTargets()
@@ -765,6 +793,7 @@ int main()
     TestGoober();
     TestUseItem();
     TestLoot();
+    TestLootRefusalText();
     TestChestCastBudget();
     TestLootTimeoutEvidence();
     TestTargets();

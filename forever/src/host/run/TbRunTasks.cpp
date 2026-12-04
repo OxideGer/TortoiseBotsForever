@@ -55,6 +55,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
+#include "playerbot/strategy/actions/LootAction.h"
 #include "PlayerbotAIStorage.h"
 
 namespace TortoiseBots
@@ -449,8 +450,9 @@ ActResult BeginLootAct(Task& task, Player* bot, PlayerbotAI* ai, Player* lead, T
         LockJudgement const lock = JudgeLock(GoLockFacts(bot, target.go));
         if (!lock.ok)
             return ActFailed(lock.code.c_str(), lock.text);
-        if (!lootObject.IsLootPossible(bot))
-            return ActFailed(RC::kCodeFailed, "Nothing in it for this bot (quest-only contents, bags full, or the object is in use).");
+        char const* why = nullptr;
+        if (!lootObject.IsLootPossible(bot, &why))
+            return ActFailed(RC::kCodeFailed, LootRefusalText(why ? why : ""));
     }
     if (bot->IsMounted())
         ai->Unmount();
@@ -478,10 +480,18 @@ ActResult BeginLootAct(Task& task, Player* bot, PlayerbotAI* ai, Player* lead, T
     {
         // The Opening cast of a locked chest runs inside the act stage: give the stage the cast time it just started, on top of the window wait.
         if (Spell* cast = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL))
+        {
             NoteActCast(task.rec, uint32(cast->GetTimer()));
+            task.rec.openSpell = cast->GetSpellInfo()->Id;
+            task.rec.castSeen = true;
+        }
         return Started();
     }
     RC::LootOrders().Forget(GuidKeyCompat(bot->GetGUID()));
+    // The loot code refused the chest itself (IsLootPossible, rechecked at the open): no cast was tried, so this is the bot's answer, not a retry (#874).
+    if (auto const* open = dynamic_cast<ai::OpenLootAction const*>(openLoot))
+        if (char const* why = open->LastRefusal())
+            return ActFailed(RC::kCodeFailed, LootRefusalText(why));
     uint32 const castFail = uint32(ai->GetLastCastCheckFail());
     char const* reason = nullptr;
     if (castFail == uint32(SPELL_CAST_OK) && (target.go->getLootState() != GO_READY || target.go->HasFlag(GO_FLAG_IN_USE)))
