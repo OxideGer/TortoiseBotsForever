@@ -7,6 +7,7 @@
 #include "CraftValues.h"
 #include "playerbot/policy/gear/EquipThresholdPolicy.h"
 #include "playerbot/policy/loot/QuestSourceItemPolicy.h"
+#include "playerbot/policy/loot/QuestLogKeepPolicy.h"
 #include "MountValues.h"
 #include "runtime/policy/provision/AmmoCheatPolicy.h"
 #include "BudgetValues.h"
@@ -1449,6 +1450,52 @@ bool ItemUsageValue::IsNeededForQuest(Player* player, uint32 itemId, bool ignore
     }
 
     return false;
+}
+
+uint32 ItemUsageValue::QuestLogKeepCount(Player* player, uint32 itemId)
+{
+    if (!player || !itemId)
+        return 0;
+
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+    uint32 const stackable = proto ? tbhost::GetItemStackable(proto) : 0;
+
+    uint32 needed = 0;
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        uint32 const entry = player->GetQuestSlotQuestId(slot);
+        Quest const* quest = sObjectMgr->GetQuestTemplate(entry);
+        if (!quest)
+            continue;
+
+        uint32 const questId = quest->GetQuestId();
+        QuestStatus const status = player->GetQuestStatus(questId);
+        if (!ai::QuestAwaitsTurnIn(true, status == QUEST_STATUS_INCOMPLETE, status == QUEST_STATUS_COMPLETE,
+                player->GetQuestRewardStatus(questId)))
+            continue;
+
+        // Every waiting quest consumes its own turn-in copies, so the counts add up
+        // instead of taking the largest single quest's ask.
+        for (int i = 0; i < 4; ++i)
+        {
+            uint32 reqItemId = 0;
+            uint32 reqItemCount = 0;
+            if (!QuestRequiredItem(quest, i, reqItemId, reqItemCount) || !reqItemCount || reqItemId != itemId)
+                continue;
+            needed += reqItemCount;
+        }
+
+        for (int j = 0; j < 4; ++j)
+        {
+            uint32 sourceId = 0;
+            uint32 sourceCount = 0;
+            if (!QuestSourceItem(quest, j, sourceId, sourceCount) || sourceId != itemId)
+                continue;
+            needed += QuestSourceItemKeepCount(proto ? proto->GetMaxCount() : 0, sourceCount, stackable);
+        }
+    }
+
+    return needed;
 }
 
 bool ItemUsageValue::IsItemNeededForSkill(ItemTemplate const* proto)

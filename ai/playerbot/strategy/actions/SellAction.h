@@ -13,8 +13,9 @@ namespace ai
         bool Sell(Player* requester, FindItemVisitor* visitor);
         bool Sell(Player* requester, Item* item);
         // Same sale against an already resolved vendor, so a batch pays for one
-        // reach scan instead of one per item.
-        bool Sell(Player* requester, Item* item, Creature* vendor);
+        // reach scan instead of one per item. count 0 sells the whole stack; a
+        // smaller count leaves the rest, as the between-runs quest guard needs.
+        bool Sell(Player* requester, Item* item, Creature* vendor, uint32 count = 0);
 
         // True when the NPC actually has vendor stock (npc_vendor rows or template rows).
         // A flagged-but-stockless NPC (entry 1650) only prints a core "empty trading

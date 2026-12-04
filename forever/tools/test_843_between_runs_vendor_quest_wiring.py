@@ -1,0 +1,84 @@
+"""Wiring pins for the between-runs vendor quest-log guard (issue #843).
+
+The rule is pure (ai/playerbot/policy/loot/QuestLogKeepPolicy.h) and
+tools/test_quest_log_keep_policy.cpp exercises it standalone. These pins prove the
+decision is reached from the live code: every waiting quest's ReqItemId and
+ReqSourceId count keeps its copies, the stock list drops a fully protected stack,
+and the sale takes only a stack's surplus instead of the whole stack.
+
+Run: python3 -m unittest forever/tools/test_843_between_runs_vendor_quest_wiring.py
+"""
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SELL = (ROOT / "ai/playerbot/strategy/actions/SellAction.cpp").read_text()
+USAGE = (ROOT / "ai/playerbot/strategy/values/ItemUsageValue.cpp").read_text()
+TEST_CPP = ROOT / "tools/test_quest_log_keep_policy.cpp"
+
+
+def block(text, start_marker, end_marker):
+    start = text.index(start_marker)
+    end = text.index(end_marker, start)
+    return text[start:end]
+
+
+def compile_and_run(source, binary):
+    if shutil.which("g++") is None:
+        raise unittest.SkipTest("no g++")
+    built = subprocess.run(
+        ["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT), str(source), "-o", str(binary)],
+        capture_output=True, text=True, timeout=120)
+    if built.returncode != 0:
+        raise AssertionError("compile failed:\n" + built.stdout + built.stderr)
+    return subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+
+
+class BetweenRunsVendorQuestGuard(unittest.TestCase):
+    def test_pure_rule_runs(self):
+        build = pathlib.Path(tempfile.mkdtemp(prefix="tbf843-"))
+        try:
+            ran = compile_and_run(TEST_CPP, build / "test_quest_log_keep_policy")
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertIn("All quest-log keep policy tests passed.", ran.stdout)
+        finally:
+            shutil.rmtree(build, ignore_errors=True)
+
+    def test_every_turn_in_quest_is_counted_incomplete_or_complete(self):
+        body = block(USAGE, "uint32 ItemUsageValue::QuestLogKeepCount(", "bool ItemUsageValue::IsItemNeededForSkill(")
+        # a rewarded quest asks for nothing; both waiting states keep stock
+        self.assertIn("player->GetQuestRewardStatus(questId)", body)
+        self.assertIn("status == QUEST_STATUS_INCOMPLETE", body)
+        self.assertIn("status == QUEST_STATUS_COMPLETE", body)
+        # both the turn-in items and the source items count, per the quest log's own counts
+        self.assertIn("QuestRequiredItem(quest, i, reqItemId, reqItemCount)", body)
+        self.assertIn("QuestSourceItem(quest, j, sourceId, sourceCount)", body)
+        self.assertIn("QuestSourceItemKeepCount(", body)
+        self.assertIn("needed += reqItemCount;", body)
+
+    def test_stock_list_drops_a_fully_protected_stack(self):
+        stock = block(SELL, "std::list<Item*> SellAction::BetweenRunsVendorStock(", "bool SellAction::BetweenRunsVendorReady(")
+        # the existing keep rules decide first; the quest guard only takes more away
+        self.assertLess(stock.index("IsBetweenRunsVendorItem("), stock.index("BetweenRunsQuestSellCount(ai, item)"))
+        self.assertIn("return !BetweenRunsQuestSellCount(ai, item);", stock)
+
+    def test_sale_takes_only_the_stack_surplus(self):
+        sale = block(SELL, "bool SellAction::SellBetweenRuns(", "bool SellAction::Sell(Player* requester, Item* item)")
+        self.assertIn("uint32 const count = BetweenRunsQuestSellCount(ai, item);", sale)
+        self.assertIn("Sell(requester, item, vendor, count)", sale)
+        self.assertIn("maxCount && maxCount < item->GetCount() ? maxCount : item->GetCount()", SELL)
+        # the general sale and errand paths still pass no count, so they keep selling whole stacks
+        self.assertIn("Sell(requester, *i, vendor)", SELL)
+        self.assertIn("Sell(nullptr, item);", SELL)
+
+    def test_quest_starter_is_never_stock(self):
+        guard = block(SELL, "static uint32 BetweenRunsQuestSellCount(", "std::list<Item*> SellAction::BetweenRunsVendorStock(")
+        self.assertIn("proto->GetStartQuest() != 0", guard)
+        self.assertIn("bot->GetItemCount(item->GetEntry())", guard)
+
+
+if __name__ == "__main__":
+    unittest.main()

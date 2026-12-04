@@ -55,7 +55,8 @@ namespace ai
     }
 
     // The between-runs automatic sale runs only when AiPlayerbot.DungeonRunBetweenRunsVendor is set. It is off by default:
-    // a known quest-item gap (a completed quest's turn-in stack can be sold) keeps it off until its issue is fixed.
+    // the step stays opt-in until a live run with the key on, and a stack any quest in the log still awaits a turn-in
+    // for is never sold.
     inline bool BetweenRunsVendorStepAllowed(bool configEnabled)
     {
         return configEnabled;

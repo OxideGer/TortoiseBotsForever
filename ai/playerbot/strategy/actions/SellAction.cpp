@@ -12,6 +12,7 @@
 #include "playerbot/strategy/actions/LootRollAction.h"
 #include "playerbot/policy/gear/SellRefusalPolicy.h"
 #include "playerbot/policy/gear/BetweenRunsVendorPolicy.h"
+#include "playerbot/policy/loot/QuestLogKeepPolicy.h"
 #include "../../../runtime/ClaimLifecycle.h"
 #include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/ClaimedBotPolicy.h"
@@ -294,6 +295,21 @@ static bool BetweenRunsLevelGated(PlayerbotAI* ai, Player* bot, Item* item, Item
     return ai::LevelGatedFor(item->GetRequiredLevel(), effective, bot->GetLevel());
 }
 
+// Copies of this stack the between-runs vendor may take while the quest log still needs the item:
+// the bag total above every quest that awaits its turn-in, capped at the stack. A quest starter is
+// never stock. The sale loop asks again for each stack, so an earlier sale counts against the rest.
+static uint32 BetweenRunsQuestSellCount(PlayerbotAI* ai, Item* item)
+{
+    ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+    Player* bot = ai ? ai->GetBot() : nullptr;
+    if (!bot || !proto)
+        return 0;
+
+    uint32 const needed = ItemUsageValue::QuestLogKeepCount(bot, item->GetEntry());
+    return ai::QuestStockSellCount(proto->GetStartQuest() != 0, bot->GetItemCount(item->GetEntry()),
+        item->GetCount(), needed);
+}
+
 std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
 {
     std::list<Item*> stock = VendorSaleStock(ai, true);
@@ -318,8 +334,12 @@ std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
             bool const levelGated = BetweenRunsLevelGated(ai, bot, item, proto);
             futureUse = ai::IsKeptForFutureUse(refusal.recoverable, refusal.permanent, isEquipGear, proto->GetQuality(), levelGated);
         }
-        return !IsBetweenRunsVendorItem(proto->GetQuality(), proto->GetSellPrice(),
-            item->IsSoulBound(), inTrade, runGiven, guildProtected, futureUse);
+        if (!IsBetweenRunsVendorItem(proto->GetQuality(), proto->GetSellPrice(),
+                item->IsSoulBound(), inTrade, runGiven, guildProtected, futureUse))
+            return true;
+        // A completed-but-not-turned-in quest still needs its copies: the usage verdict above
+        // skips those quests, so the stack stays while the log above the surplus has not moved.
+        return !BetweenRunsQuestSellCount(ai, item);
     });
 
     return stock;
@@ -401,7 +421,11 @@ bool SellAction::SellBetweenRuns(Player* requester)
         Item* item = bot->GetItemByGuid(guid);
         // Each stack takes its own fresh verdict against the bags as they are after the sales so far: a sold stack can change
         // the surplus a quest objective leaves for the next one. A sale also clears the bag-space value the verdicts read.
-        if (!item || !StillBetweenRunsVendorStock(ai, item) || !Sell(requester, item, vendor))
+        if (!item || !StillBetweenRunsVendorStock(ai, item))
+            continue;
+        // A completed-but-not-turned-in quest keeps its copies: sell only what the log leaves as surplus on this stack.
+        uint32 const count = BetweenRunsQuestSellCount(ai, item);
+        if (!count || !Sell(requester, item, vendor, count))
             continue;
         ++soldItems;
         RESET_AI_VALUE(uint8, "bag space");
@@ -427,7 +451,7 @@ bool SellAction::Sell(Player* requester, Item* item)
     return Sell(requester, item, FindSellVendor(bot));
 }
 
-bool SellAction::Sell(Player* requester, Item* item, Creature* vendor)
+bool SellAction::Sell(Player* requester, Item* item, Creature* vendor, uint32 maxCount)
 {
     bool didSell = false;
     // A dungeon run's given item is never sold: the run takes it back.
@@ -481,7 +505,7 @@ bool SellAction::Sell(Player* requester, Item* item, Creature* vendor)
         return false;
 
     ObjectGuid itemguid = item->GetGUID();
-    uint32 count = item->GetCount();
+    uint32 count = maxCount && maxCount < item->GetCount() ? maxCount : item->GetCount();
 
     uint32 botMoney = bot->GetMoney();
 
