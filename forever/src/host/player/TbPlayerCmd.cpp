@@ -3,6 +3,7 @@
 // `flee`, `summon` and `stats`; the pure rule (tiers, ownership, login cap, summon cooldown, the encoded-text decode) is
 // TbPlayerAuthPure.h and is tested standalone by forever/tools/test_player_auth.cpp.
 #include "runtime/ClaimLifecycle.h"
+#include "behavior/PlayerConvenience.h"
 #include "host/player/TbPlayerCmd.h"
 #include "host/player/TbChoiceCmd.h"
 #include "host/player/TbPlayerAuthPure.h"
@@ -12,12 +13,14 @@
 #include "host/player/TbPlayerGotoRefund.h"
 #include "host/player/TbPlayerOps.h"
 #include "host/player/TbPlayerReviveRulePure.h"
+#include "host/player/TbPlayerRolePure.h"
 #include "host/player/TbUpkeep.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
+#include "host/TbPerfGuard.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbH3.h"
 #include "host/TbH4.h"
@@ -49,6 +52,7 @@
 #include "WorldSession.h"
 #include "host/TbAddonInfo.h"
 #include "host/TbArmory.h"
+#include "host/TbTalents.h"
 #include "host/TbHostAhBot.h"
 #include "host/TbText.h"
 #include "host/TbHostRaidChat.h"
@@ -56,10 +60,13 @@
 #include "host/TbOrdersApi.h"
 #include "host/TbHostLfgFill.h"
 #include "host/TbAutogear.h"
+#include "host/chat/TbChatIn.h"
 #include "host/hire/TbHire.h"
 #include "host/hire/TbHireProvision.h"
 #include "host/hire/TbHireProvisionPure.h"
+#include "host/player/TbPlayerChatVerbsPure.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "runtime/BotActivityLease.h"
 #include "runtime/HireLifecycle.h"
 
 #include <algorithm>
@@ -68,6 +75,7 @@
 #include <cmath>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -271,12 +279,20 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot interrupt <bot> - it interrupts your selected caster");
     Say(player, "TortoiseBots: help: .bot pullback - the tank opens from range and returns to you");
     Say(player, "TortoiseBots: help: .bot repair | .bot sell | .bot rest (also drink, eat) - the camp chores at a nearby vendor");
-    Say(player, "TortoiseBots: help: .bot formation [bot] <default|melee|queue|chaos|circle|line|shield|arrow|near|far> - party formation");
+    Say(player, "TortoiseBots: help: .bot formation [bot] <default|melee|queue|chaos|circle|line|shield|arrow|near|far> (or <word> [bot]) - party formation");
     Say(player, "TortoiseBots: help: .bot strategy <+/-/~>name[,name...] [@tank|@heal|@dps|@melee|@ranged|bot] | reset - the bot's strategies");
     Say(player, "TortoiseBots: help: .bot use [bot] - the nearest usable object is used for you");
     Say(player, "TortoiseBots: help: .bot trade [bot] - open a trade window with the bot");
     Say(player, "TortoiseBots: help: .bot stats - your bot fleet in one line");
     Say(player, "TortoiseBots: help: .bot stats <bot> - its level, class, health, mana, money, zone and movement");
+    Say(player, "TortoiseBots: help: .bot status <bot> - its lifecycle, AI, movement, focus mark and master");
+    Say(player, "TortoiseBots: help: .bot lease [status] - the activity lease each online bot holds");
+    Say(player, "TortoiseBots: help: .bot command <bot> <words> - hand the words to that bot as if you whispered them");
+    Say(player, "TortoiseBots: help: .bot cc <mark> [bot] | .bot cc clear [bot] - the crowd-control mark on your target");
+    Say(player, "TortoiseBots: help: .bot ready <bot> - that bot runs its readiness check");
+    Say(player, "TortoiseBots: help: .bot loot [on|off] - the corpse-looting toggle (a bare word flips it)");
+    Say(player, "TortoiseBots: help: .bot focus <bot|party> <mark|clear|status> - the raid mark a bot attacks first");
+    Say(player, "TortoiseBots: help: .bot release [bot] | .bot corpse run [bot] | .bot learn [bot] - release, run back, train");
     Say(player, "TortoiseBots: help: .bot version - module version and credits");
     Say(player, "TortoiseBots: help: .bot features - the server's player-facing switches");
     Say(player, "TortoiseBots: help: .bot offers on|off|status - bots on your quest target may offer you a group (off stops them, until the server restarts)");
@@ -290,15 +306,18 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot add <name> - log one of your own characters in as a bot (it joins your party; an alt that plays on its own is taken back)");
     Say(player, "TortoiseBots: help: .bot logout <bot> - log your bot out");
     Say(player, "TortoiseBots: help: .bot alts - your alts playing on their own, and what they did since your last logout");
+    Say(player, "TortoiseBots: help: .bot role <self|bot> <tank|healer|dps|clear|spec> - the combat role and spec (the kit and gear follow)");
+    Say(player, "TortoiseBots: help: .bot talents <bot> [reset] - spend the bot's free talent points, or reset and re-spend its build");
     Say(player, "TortoiseBots: help: .bot maintenance <bot> - refresh your bot's kit and repair (when enabled)");
     Say(player, "TortoiseBots: help: .bot regear <bot|all> - re-roll a companion's gear (varied companion gear; needs the switch)");
-    Say(player, "TortoiseBots: help: .bot totem <bot|party> <earth|fire|water|air> <totem|auto|none> | set <earth>,<fire>,<water>,<air> | mode <auto|prepull|manual> | status - a shaman's totems, until logout");
-    Say(player, "TortoiseBots: help: .bot behavior <bot|party> <loot|aoe|autocc|savemana|boost|threat|potions|mimic|spread|hold|noblink|offheal|offdps> <on|off> | status - behaviour toggles, until logout");
-    Say(player, "TortoiseBots: help: .bot blessing <bot|party> <warrior|paladin|hunter|rogue|priest|shaman|mage|warlock|druid> <might|wisdom|kings|salvation|sanctuary|light|auto> | player <name> <blessing|auto> | status - a paladin's blessing orders, until logout");
-    Say(player, "TortoiseBots: help: .bot choice <bot|party> <aura|aspect|curse|poison_mh|poison_oh|sting|pet> <value|auto> | status - the ordered buff, poison or demon, until logout");
+    Say(player, "TortoiseBots: help: .bot totem <bot|party|raid> <earth|fire|water|air> <totem|auto|none> | set <earth>,<fire>,<water>,<air> | mode <auto|prepull|manual> | status - a shaman's totems, until logout");
+    Say(player, "TortoiseBots: help: .bot behavior <bot|party|raid> <loot|aoe|autocc|savemana|boost|threat|potions|mimic|spread|hold|noblink|offheal|offdps> <on|off> | status - behaviour toggles, until logout");
+    Say(player, "TortoiseBots: help: .bot blessing <bot|party|raid> <warrior|paladin|hunter|rogue|priest|shaman|mage|warlock|druid> <might|wisdom|kings|salvation|sanctuary|light|auto> | player <name> <blessing|auto> | status - a paladin's blessing orders, until logout");
+    Say(player, "TortoiseBots: help: .bot choice <bot|party|raid> <aura|aspect|curse|poison_mh|poison_oh|sting|pet> <value|auto> | status - the ordered buff, poison or demon, until logout");
     Say(player, "TortoiseBots: help: .bot service <bot> [portal <spellId> | conjure <food|water|healthstone>] - what a bot can conjure or portal");
     Say(player, "TortoiseBots: help: .bot hire <class> [race] [male/female] [tank/healer/dps|spec] [tier] [level=<n>] - hire a companion (recruiter unless HireAnywhere)");
-    Say(player, "TortoiseBots: help: .bot lfg join <dungeon id> <tank|healer|dps> | status | leave - the dungeon fill for your own character");
+    Say(player, "TortoiseBots: help: .bot hire raid <preset|composition> [tier] [level=<n>] - hire a whole raid (needs HireAnywhere; presets zg, aq20, onyxia, mc, bwl, aq40, naxx)");
+    Say(player, "TortoiseBots: help: .bot lfg join <dungeon id> <tank|healer|dps> | status | leave - the dungeon fill for your own character; bot crews advertise in LookingForGroup (whisper inv)");
     if (cmdr::SurfaceOn())
     {
         Say(player, "TortoiseBots: help: .bot commander bind <LeadBot> [<Bot> ...] [inparty] - command your own bots from outside their party, or from inside it");
@@ -310,6 +329,33 @@ bool HandleHelp(Player* player, Caller const& caller)
         Say(player, "TortoiseBots: help: .bot run start [<plan>] [from step <N> | from leg <leg>] [lead=player [tank <Bot>]] - lead the group you command through a dungeon plan");
         Say(player, "TortoiseBots: help: .bot run pause|resume|stop [reason]|status|events [since=<seq>] - pause, go on, end or read the run");
     }
+    return true;
+}
+
+// `.bot hire raid ...`: the command answers a refusal (and the add-on's refused line) at once, or the accepted
+// plan's quote; the queued job sends the `Hired N ...` summary and the add-on frame when it ends.
+bool HandleHireRaid(Player* player, std::string_view args)
+{
+    hire::RaidOutcome const out = hire::Raid(player, args);
+    if (!out.accepted)
+    {
+        Refuse(player, "hire", out.code.empty() ? "failed" : out.code.c_str(), out.message);
+        hire::SendRaidRefusedAddonLine(player, out);
+        return true;
+    }
+    char const* tierName = HireTierName(out.tier);
+    std::string line = "TortoiseBots: hire raid: hiring " + std::to_string(out.planned) + " companions: " +
+        std::to_string(out.planTanks) + " tank / " + std::to_string(out.planHealers) + " healer / " +
+        std::to_string(out.planDps) + " dps, tier " + std::to_string(out.tier);
+    if (tierName)
+        line += std::string(" (") + tierName + ")";
+    line += ", total fee " + std::to_string(out.quote) + " copper.";
+    if (out.capped)
+        line += " Capped by AiPlayerbot.HireMaxBotsPerPlayer or the free raid seats.";
+    if (out.convertedToRaid)
+        line += " Your party became a raid.";
+    line += " They arrive over the next few seconds; a summary follows.";
+    Say(player, line);
     return true;
 }
 
@@ -334,6 +380,8 @@ char const* HireStatusWord(hire::Status status)
 
 bool HandleHire(Player* player, std::string_view tail)
 {
+    if (Lower(FirstWord(tail)) == "raid")
+        return HandleHireRaid(player, AfterFirstWord(tail));
     hire::HireCommandParse const parse = hire::ParseHireCommand(tail, player->GetLevel(), hire::ShamanTankEnabled());
     if (!parse.ok)
     {
@@ -673,6 +721,153 @@ bool HandleMaintenance(Player* player, Caller const& caller, OwnerScope const& s
 
 namespace
 {
+char const* RoleBitName(RoleBit role)
+{
+    switch (role)
+    {
+        case RoleBit::Tank:   return "tank";
+        case RoleBit::Healer: return "healer";
+        case RoleBit::Dps:    return "dps";
+        default:              return "none";
+    }
+}
+}
+
+// `.bot role <self|bot> <tank|healer|dps|clear|spec>`: the word rule is host/player/TbPlayerRolePure.h; the stored role, the
+// forced spec tab and the kit rebuild are the GameMaster path's own write (h3::ApplyRoleSpec). `self` is the caller's character:
+// it has no bot kit, so the role is only stored for the sessions that will play it.
+bool HandleRoleVerb(Player* player, Caller const& caller, OwnerScope const& scope, std::string_view tail)
+{
+    std::string_view const targetWord = FirstWord(tail);
+    std::string_view const wordText = FirstWord(AfterFirstWord(tail));
+    if (targetWord.empty() || wordText.empty())
+    {
+        Refuse(player, "role", "usage", ".bot role <self|bot> <tank|healer|dps|clear|spec>");
+        return true;
+    }
+
+    Player* bot = nullptr;
+    bool const self = Lower(targetWord) == "self" || (player && Lower(targetWord) == Lower(player->GetName()));
+    if (self)
+        bot = player;
+    else
+    {
+        std::string code;
+        if (!ResolveBot(targetWord, bot, code))
+        {
+            Refuse(player, "role", code.c_str(), code == "not-found" ? "no such online bot" : "that character is not a bot");
+            return true;
+        }
+        Verdict const verdict = DecideOwnerOrHirer(caller, FactsOf(player, bot, scope));
+        if (verdict != Verdict::Allowed)
+        {
+            Refuse(player, "role", CodeOf(verdict), "you may not set that bot's role");
+            return true;
+        }
+    }
+    if (!bot)
+    {
+        Refuse(player, "role", "not-found", "there is no such character");
+        return true;
+    }
+
+    RoleWord const parsed = ParseRoleWord(unsigned(bot->GetClass()), wordText);
+    if (!parsed.ok)
+    {
+        if (parsed.error == RoleWordError::NoSuchSpec)
+            Refuse(player, "role", "no-spec", bot->GetName() + " has no " + Lower(wordText) + " spec");
+        else
+            Refuse(player, "role", "bad-role", "tank, healer, dps, clear or a class spec word such as holy, bear or shadow");
+        return true;
+    }
+
+    h3::RoleSpecWrite write;
+    write.roleSet = true;
+    write.role = static_cast<uint8>(parsed.role);
+    // The last `.bot role` word owns the spec: a bare role (or clear) drops the tab an earlier spec word set, so the
+    // role's own tree applies again instead of being shadowed by it.
+    write.specTab = parsed.isSpec ? parsed.specTab : std::int8_t(-1);
+    bool engineNow = false;
+    std::string code, detail;
+    if (!h3::ApplyRoleSpec(bot, write, engineNow, code, detail))
+    {
+        Refuse(player, "role", code.c_str(), detail);
+        return true;
+    }
+
+    std::string answer;
+    if (parsed.clear)
+        answer = "cleared";
+    else if (parsed.isSpec)
+        answer = std::string(slice::spec::SpecTabName(unsigned(bot->GetClass()), parsed.specTab)) + " (" + RoleBitName(parsed.role) + ")";
+    else
+        answer = RoleBitName(parsed.role);
+    if (!engineNow && !self && parsed.isSpec)
+        answer += ", stored for its next engine tick";
+    Say(player, "TortoiseBots: role " + bot->GetName() + ": ok " + answer);
+    return true;
+}
+
+// `.bot talents <bot> [reset]`, the player face of the whisper `talents`: spend the bot's free talent points along its build,
+// or with `reset` clear the spent points and re-spend the whole build (a respec). The build table and the trait writes are
+// host/TbTalents.cpp, shared with `.tb talents` and the whisper word.
+bool HandleTalentsVerb(Player* player, Caller const& caller, OwnerScope const& scope, std::string_view tail)
+{
+    std::string_view const name = FirstWord(tail);
+    if (name.empty())
+    {
+        Refuse(player, "talents", "usage", ".bot talents <bot> [reset]");
+        return true;
+    }
+    Player* bot = nullptr;
+    std::string code;
+    if (!ResolveBot(name, bot, code))
+    {
+        Refuse(player, "talents", code.c_str(), code == "not-found" ? "no such online bot" : "that character is not a bot");
+        return true;
+    }
+    Verdict const verdict = DecideOwnerOrHirer(caller, FactsOf(player, bot, scope));
+    if (verdict != Verdict::Allowed)
+    {
+        Refuse(player, "talents", CodeOf(verdict), "you may not change that bot's talents");
+        return true;
+    }
+
+    std::string const option = Lower(FirstWord(AfterFirstWord(tail)));
+    bool reset = false;
+    if (!option.empty())
+    {
+        if (option == "reset" || option == "respec")
+            reset = true;
+        else
+        {
+            Refuse(player, "talents", "usage", ".bot talents <bot> [reset]");
+            return true;
+        }
+    }
+    if (bot->GetLevel() < 10)
+    {
+        Refuse(player, "talents", "no-talents", bot->GetName() + " has no talent points before level 10");
+        return true;
+    }
+
+    talents::TalentsReport const report = talents::Apply(bot, reset);
+    if (reset && !report.respecced)
+    {
+        Refuse(player, "talents", "respec-failed", "the build could not re-spend a point; the old build was kept");
+        return true;
+    }
+    if (report.tab < 0 && report.spent == 0 && report.free == 0)
+    {
+        Refuse(player, "talents", "no-build", bot->GetName() + " has no active talent build");
+        return true;
+    }
+    Say(player, "TortoiseBots: talents " + bot->GetName() + ": ok " + talents::Describe(bot, report));
+    return true;
+}
+
+namespace
+{
 // D-8: when each bot was last summoned, per bot guid, in this process only (world thread only: a chat opcode is PROCESS_THREADUNSAFE).
 // Nothing about an account or a session is kept here, and a restart forgets the waits, which is right for a courtesy cooldown.
 std::unordered_map<std::uint64_t, std::uint64_t>& SummonStamps()
@@ -779,11 +974,13 @@ bool HandleSummon(Player* player, Caller const& caller, OwnerScope const& scope,
         Refuse(player, "summon", "in-battleground", "a battleground is not a place to summon to or from");
         return true;
     }
+#if !defined(TORTOISEBOTS_SLICE1) || !TORTOISEBOTS_SLICE1
     if (!bot->IsAlive())
     {
         Refuse(player, "summon", "dead", "that bot is dead; raise it first with `.bot revive <bot>`");
         return true;
     }
+#endif
     // The destination must hold still: the shared teleport refuses its own cases (combat, dead, instances), not these two.
     if (player->IsBeingTeleported())
     {
@@ -805,6 +1002,25 @@ bool HandleSummon(Player* player, Caller const& caller, OwnerScope const& scope,
         Refuse(player, "summon", "on-cooldown", "that bot was summoned moments ago; try again in " + std::to_string(left) + " s");
         return true;
     }
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // The one summon service (host/TbHostSummon.cpp): the donor condition dials decide combat, death, revive and repair; the
+    // ownership, battleground, caller and wait rules above stay this command's. The wait is stamped here, once, so the service's
+    // own per-bot stamp stays for the group-accept route.
+    TortoiseBots::SummonConditions conditions;
+    conditions.allowInCombat = sPlayerbotAIConfig.ownedBotSummonAllowInCombat;
+    conditions.allowMasterDead = sPlayerbotAIConfig.ownedBotSummonAllowMasterDead;
+    conditions.allowBotDead = sPlayerbotAIConfig.ownedBotSummonAllowBotDead;
+    conditions.revive = sPlayerbotAIConfig.ownedBotSummonRevive;
+    conditions.repair = sPlayerbotAIConfig.ownedBotSummonRepair;
+    TortoiseBots::PlayerConvenience::SummonOutcome const outcome =
+        TortoiseBots::PlayerConvenience::Instance().RequestGroupSummon(player, bot, conditions, /*requireMaster*/ false);
+    if (!outcome.started)
+    {
+        Refuse(player, "summon", outcome.code.c_str(),
+            outcome.text.empty() ? std::string("the summon did not start") : outcome.text);
+        return true;
+    }
+#else
     h3::Rec rec("summon");
     bool const started = h4::TeleportBotNextTo(bot, player, false, rec);   // no revive for players (D-8)
     if (!started)
@@ -814,7 +1030,8 @@ bool HandleSummon(Player* player, Caller const& caller, OwnerScope const& scope,
         Refuse(player, "summon", refusal.c_str(), text);
         return true;
     }
-    SummonStamps()[bot->GetGUID().GetCounter()] = nowMs;   // D-8: stamped only by a teleport that started
+#endif
+    SummonStamps()[bot->GetGUID().GetCounter()] = nowMs;   // D-8: stamped only by a summon that started
     Say(player, "TortoiseBots: summon " + bot->GetName() + ": ok started; it arrives next to you");
     return true;
 }
@@ -1051,7 +1268,7 @@ bool HandleRevive(Player* player, Caller const& caller, OwnerScope const& scope,
                 if (args.here)
                 {
                     h3::Rec rec("teleport");
-                    if (h4::TeleportBotNextTo(bot, player, false, rec))
+                    if (h4::TeleportBotNextTo(bot, player, false, rec, nullptr, false, false, /*movePet*/ true))
                     {
                         SummonStamps()[bot->GetGUID().GetCounter()] = nowMs;   // a `here` is a summon: no chaining
                         note = "; it arrives next to you";
@@ -1168,6 +1385,7 @@ bool GotoTripPending(std::uint64_t guid)
 // therefore recorded here, once, and a later save reads the record instead of the caller's map.
 void RecordGotoAdmission(Player* player)
 {
+    TortoiseBots::perfguard::ScopedWork perfWork("entry", "map-changed", "goto");
     std::uint32_t const mapId = player->GetMapId();
     std::uint32_t const instanceId = player->GetInstanceId();
     std::lock_guard lock(GotoLock());
@@ -1339,7 +1557,7 @@ bool HandleGoto(Player* player, Caller const& caller, OwnerScope const& scope, s
     if (fee)
         player->ModifyMoney(-static_cast<int64>(fee));
     h3::Rec rec("goto");
-    bool const started = h4::TeleportBotNextTo(player, bot, false, rec);
+    bool const started = h4::TeleportBotNextTo(player, bot, false, rec).started;
     if (!started)
     {
         if (fee)
@@ -1577,6 +1795,141 @@ bool HandleStats(Player* player, Caller const& caller, OwnerScope const& scope, 
     return true;
 }
 
+// TB's lifecycle word for a host bot, read from BotMgr's own session table: the world, a far teleport between maps, or a
+// session that is loading or leaving.
+std::string LifecycleWord(ObjectGuid guid)
+{
+    if (!BotMgr::Instance().IsBot(guid))
+        return "not a bot";
+    Player* snapshot = BotMgr::Instance().SnapshotBot(guid);
+    if (!snapshot)
+        return "not in world";
+    return snapshot->IsInWorld() ? "in world" : "teleporting";
+}
+
+// `.bot command <bot> <words>`: TB's whisper proxy. The named bot is resolved with the order tier, then the words enter the
+// bot's chat inbox through the same admission rule a real whisper passes, so the bot answers as if whispered. A line that
+// rule drops is refused here with its own code instead of disappearing.
+bool HandleCommandProxy(Player* player, Caller const& caller, OwnerScope const& scope, std::string_view tail)
+{
+    playercmd::ForwardRequest const request = playercmd::ParseForward(tail);
+    if (!request.ok)
+    {
+        Refuse(player, "command", "usage", "Usage: .bot command <bot> <words>");
+        return true;
+    }
+    Player* bot = nullptr;
+    std::string code;
+    if (!ResolveBot(request.bot, bot, code))
+    {
+        Refuse(player, "command", code.c_str(), code == "not-found" ? "no such online bot" : "that character is not a bot");
+        return true;
+    }
+    BotFacts const facts = FactsOf(player, bot, scope);
+    Verdict const verdict = Decide(caller, facts, Tier::Tactical);
+    if (verdict != Verdict::Allowed)
+    {
+        Refuse(player, "command", CodeOf(verdict), "you may not order that bot");
+        return true;
+    }
+    chatin::Verdict const delivered = chatin::Hear(bot, player, chatin::KindWhisper, request.words);
+    // `claimed` means a host answer took the line before the engine (a guild join request, an object word): it was
+    // answered, so the proxy reports it forwarded rather than refused.
+    if (!delivered.accepted() && delivered.code != chatin::Code::Claimed)
+    {
+        Refuse(player, "command", chatin::CodeName(delivered.code), "the whisper path refused the line");
+        return true;
+    }
+    // The reply line is also an addon line (`|` separates its fields): a separator typed in the words is shown as a space.
+    std::string printable = request.words;
+    for (char& c : printable)
+        if (c == '|' || c == '\r' || c == '\n')
+            c = ' ';
+    Say(player, "TortoiseBots: command " + bot->GetName() + ": ok forwarded: " + printable);
+    return true;
+}
+
+// `.bot status <bot>`: the lifecycle stage, the AI attachment, the movement word, the focus mark and the master, from the
+// host's ownership/session state.
+bool HandleStatus(Player* player, Caller const& caller, OwnerScope const& scope, std::string_view tail)
+{
+    playercmd::BotRequest const request = playercmd::ParseBotName(tail);
+    if (!request.ok)
+    {
+        Refuse(player, "status", "usage", "Usage: .bot status <bot>");
+        return true;
+    }
+    CharacterCacheEntry const* entry = nullptr;
+    std::string code;
+    if (!ResolveCharacter(request.bot, entry, code))
+    {
+        Refuse(player, "status", "not-found", "no such character");
+        return true;
+    }
+    Player* bot = ObjectAccessor::FindConnectedPlayer(entry->Guid);
+    if (!bot || !BotMgr::Instance().IsBot(bot->GetGUID()))
+    {
+        Refuse(player, "status", "not-a-bot", "that character is not a logged-in bot");
+        return true;
+    }
+    BotFacts const facts = FactsOf(player, bot, scope);
+    Verdict const verdict = Decide(caller, facts, Tier::Tactical);
+    if (verdict != Verdict::Allowed)
+    {
+        Refuse(player, "status", CodeOf(verdict), "you may not read that bot");
+        return true;
+    }
+    ObjectGuid const guid = bot->GetGUID();
+    ObjectGuid const master = BotMgr::Instance().MasterOf(guid);
+    std::string const masterWord = master.IsEmpty() ? "none" : (master == player->GetGUID() ? "you" : "another player");
+    std::string focus = "none";
+    std::string mark;
+    if (playerops::FocusMarkOf(bot, mark) && !mark.empty())
+        focus = mark;
+    Say(player, "TortoiseBots: status " + bot->GetName() + ": ok " + LifecycleWord(guid) + ", ai " +
+                    (BrainWord(guid) == "engine" ? "1" : "0") + ", movement " + MoveWord(guid) + ", focus " + focus +
+                    ", master " + masterWord);
+    return true;
+}
+
+// `.bot lease [status]`: the activity lease each online bot holds (host/TbHostOwnership.cpp answers GetActivity: Idle,
+// Dungeon or PlayerMaster for a host bot). The counts cover the world as TB's do; the per-bot rows name only the bots the
+// caller may see.
+bool HandleLease(Player* player, std::string_view tail)
+{
+    if (!playercmd::ParseLease(tail))
+    {
+        Refuse(player, "lease", "usage", "Usage: .bot lease [status]");
+        return true;
+    }
+    std::uint32_t idle = 0, dungeon = 0, masters = 0, online = 0;
+    std::vector<std::pair<std::string, char const*>> rows;
+    for (ObjectGuid const& guid : BotMgr::Instance().BotGuids())
+    {
+        Player* bot = ObjectAccessor::FindPlayer(guid);
+        if (!bot || !bot->IsInWorld())
+            continue;
+        ++online;
+        BotActivity const activity = BotActivityLeaseManager::Instance().GetActivity(std::uint32_t(guid.GetCounter()));
+        if (activity == BotActivity::Dungeon)
+            ++dungeon;
+        else if (activity == BotActivity::PlayerMaster)
+            ++masters;
+        else
+            ++idle;
+        if (activity != BotActivity::Idle && VisibleToCaller(player, bot))
+            rows.emplace_back(bot->GetName(), BotActivityName(activity));
+    }
+    Say(player, "TortoiseBots: lease: ok Idle " + std::to_string(idle) + ", Dungeon " + std::to_string(dungeon) +
+                    ", PlayerMaster " + std::to_string(masters) + " (online " + std::to_string(online) + ")");
+    std::sort(rows.begin(), rows.end(),
+        [](std::pair<std::string, char const*> const& left, std::pair<std::string, char const*> const& right)
+        { return left.first < right.first; });
+    for (auto const& row : rows)
+        Say(player, "TortoiseBots: lease " + row.first + ": " + row.second);
+    return true;
+}
+
 // `.bot ah <status|reload|empty|update>` (alias `ahbot`): TB's player-facing form of the auction-house
 // seller. TB gates it on a GameMaster session (IsBotAdministrator); on ForeverCore the gate is the command
 // permission the `.tb` table asks for, the same one every other GM row uses.
@@ -1656,6 +2009,9 @@ BotFacts FactsOf(Player* requester, Player* bot, OwnerScope const& scope)
         facts.leaderIsBot = BotMgr::Instance().IsBot(leader);
     }
     facts.inRun = run::BotInRunningRun(bot);
+    // The run's own bot-key switch (AiPlayerbot.DungeonRunBotKeysForPlayers): with it on a player's tactical order reaches a bot in a
+    // running run and the run pauses itself on the outside order; off keeps the refusal. Read per command, so a config reload counts.
+    facts.runOrders = sPlayerbotAIConfig.dungeonRunBotKeysForPlayers;
     facts.guildControl = ClaimLifecycle::Instance().MayControl(std::uint32_t(bot->GetGUID().GetCounter()), requester);
     if (HireLifecycle::Instance().IsHired(guid))
         facts.hirer = HireLifecycle::Instance().GetMaster(guid).GetCounter();
@@ -1776,6 +2132,10 @@ bool Dispatch(Player* player, std::string_view rest)
         return playerops::HandleDowntime(player, AfterFirstWord(rest));
     if (verb == "maintenance")
         return HandleMaintenance(player, caller, scope, AfterFirstWord(rest));
+    if (verb == "role")
+        return HandleRoleVerb(player, caller, scope, AfterFirstWord(rest));
+    if (verb == "talents")
+        return HandleTalentsVerb(player, caller, scope, AfterFirstWord(rest));
     if (verb == "totem")
         return choice::HandleTotem(player, caller, scope, AfterFirstWord(rest));
     if (verb == "behavior" || verb == "behaviour")
@@ -1800,6 +2160,36 @@ bool Dispatch(Player* player, std::string_view rest)
         return HandleGoto(player, caller, scope, AfterFirstWord(rest));
     if (verb == "stats")
         return HandleStats(player, caller, scope, AfterFirstWord(rest));
+    if (verb == "command")
+        return HandleCommandProxy(player, caller, scope, AfterFirstWord(rest));
+    if (verb == "status")
+        return HandleStatus(player, caller, scope, AfterFirstWord(rest));
+    if (verb == "lease")
+        return HandleLease(player, AfterFirstWord(rest));
+    if (verb == "cc")
+        return playerops::HandleCc(player, AfterFirstWord(rest));
+    if (verb == "ready")
+        return playerops::HandleReady(player, AfterFirstWord(rest));
+    if (verb == "loot")
+        return playerops::HandleLoot(player, AfterFirstWord(rest));
+    if (verb == "focus")
+        return playerops::HandleFocus(player, AfterFirstWord(rest));
+    if (verb == "release" || verb == "learn")
+        return playerops::HandleUpkeepOrder(player, verb, AfterFirstWord(rest));
+    if (verb == "corpse")
+        return playerops::HandleCorpseRun(player, verb, AfterFirstWord(rest));
+    if (verb == "corpserun")
+    {
+        // TortoiseBots' one-word spelling of `corpse run`; the same optional bot name follows it.
+        std::string_view const name = AfterFirstWord(rest);
+        std::string words = "run";
+        if (!name.empty())
+        {
+            words += ' ';
+            words += name;
+        }
+        return playerops::HandleCorpseRun(player, verb, words);
+    }
     if (verb == "armory")
         return armory::HandleArmory(player, AfterFirstWord(rest));
     if (verb == "ah" || verb == "ahbot")

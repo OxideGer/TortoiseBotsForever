@@ -3,11 +3,13 @@
 #include "playerbot/strategy/Trigger.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/HealReachPolicy.h"
+#include "playerbot/WanderBandPolicy.h"
 #include "playerbot/strategy/values/HealerCoverage.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/generic/CombatStrategy.h"
 #include "playerbot/strategy/values/PossibleAttackTargetsValue.h"
 #include "playerbot/strategy/values/Formations.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/FormationStationPolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/WorldPosition.h"
@@ -473,45 +475,113 @@ namespace ai
         }
     };
 
-    // Idle station-keeping for formations. "update follow" only fires past
-    // 5 yd from the master, but a formation slot sits ~1.5 yd out, so an
-    // idle bot inside the dead zone never walks to a newly set formation
-    // (queue, circle, shield, ... visibly do nothing). This fires once per
-    // formation change or leader stop while the bot stands off its slot, and "follow" then
-    // walks it there with the formation's angle/offset. Later ticks stay quiet:
-    // chaos re-rolls its slot every 3 s, and chasing each new roll would
-    // fidget the bot in place.
+    // Formation slot-keeping, idle or moving. The follow generator parks a
+    // follower inside its own dead zone (the combat reaches plus the asked
+    // range, about 4.5 yd), so a bot left to the core follow stands out of
+    // formation and the shape disappears as soon as the party walks. This
+    // fires while the bot stands more than kFormationStationExitYd off its
+    // slot (the formation's location, which moves with the leader's facing)
+    // and "formation station" then walks it there; the follow action yields
+    // while that walk owns the bot. FormationStationPolicy.h owns the
+    // hysteresis (walk past 1.5 yd, settle inside 1 yd, re-aim a moving slot
+    // on a throttle, stay put around a still leader) and the per-bot memory
+    // lives in the last movement value, so this trigger, the walk and the
+    // follow action read one state.
     class FormationStationTrigger : public Trigger
     {
     public:
-        FormationStationTrigger(PlayerbotAI* ai) : Trigger(ai, "formation station", 3) {}
+        FormationStationTrigger(PlayerbotAI* ai) : Trigger(ai, "formation station", 1) {}
 
         virtual bool IsActive() override
         {
+            LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
+            FormationStationMemory& memory = lastMove.formationStation;
+            // This tick's verdict only: a stale walk is never replayed.
+            memory.slotFresh = false;
+            memory.wantWalk = false;
+
             if (ai->IsStateActive(BotState::BOT_STATE_COMBAT))
+            {
+                memory.walking = false;
                 return false;
+            }
             Unit* followTarget = AI_VALUE(Unit*, "follow target");
             if (!followTarget || !ai->IsSafe(followTarget))
-                return false;
-            // A walking leader is the core follow's job; a slot point taken
-            // mid-walk is stale by the time the bot gets there. Each stop
-            // re-arms one station walk, so the party lines up again after a move.
-            if (sServerFacade.isMoving(followTarget))
             {
-                memory = FormationStationMemory();
+                memory.walking = false;
+                return false;
+            }
+            // A mounted pair keeps the follow action's wider mounted spacing,
+            // and a flying or taxi leader is the follow action's own case: a
+            // ground slot walk would ride into the follower's mount or drag it
+            // down.
+            if (bot->IsMounted() || followTarget->IsMounted() ||
+                bot->IsFlying() || followTarget->IsFlying() || followTarget->IsInFlight())
+            {
+                memory.walking = false;
+                return false;
+            }
+            // The follow action owns a dead target's corpse walk; a shape round
+            // a corpse is not a formation.
+            if (!followTarget->IsAlive())
+            {
+                memory.walking = false;
                 return false;
             }
             Formation* formation = AI_VALUE(Formation*, "formation");
             if (!formation)
+            {
+                memory.walking = false;
                 return false;
+            }
+
+            float const botX = bot->GetPositionX();
+            float const botY = bot->GetPositionY();
+            float const leaderX = followTarget->GetPositionX();
+            float const leaderY = followTarget->GetPositionY();
+
+            // The common case after a walk: the bot stands on its slot beside a
+            // leader that has not moved since, so this tick needs no formation
+            // location (a vmap floor search), no navmesh probe and no tick. A
+            // slot the station gave up on stays quiet whatever the follow
+            // action does with the bot, until the leader moves.
+            bool const leaderStillSinceSettle =
+                FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) <=
+                    kFormationStationLeaderStillYd;
+            bool const botStillSinceSettle =
+                FormationStationDistance(botX, botY, memory.settleBotX, memory.settleBotY) <=
+                    kFormationStationExitYd;
+            if (memory.formation == formation->GetSerial() && memory.settled && !memory.walking &&
+                leaderStillSinceSettle && (memory.gaveUp || botStillSinceSettle))
+                return false;
+
             WorldPosition loc = formation->GetLocation();
             if (Formation::IsNullLocation(loc) || loc.mapId == -1 || bot->GetMapId() != loc.mapId)
+            {
+                memory.walking = false;
                 return false;
+            }
+            // The station owns the bot only near its slot: the slot can stand
+            // well out from the leader (the outer column of a five-wide line at
+            // the dungeon follow range is 8 yd out), so the reach follows the
+            // slot instead of a flat distance from the leader.
+            if (!FormationStationInReach(sServerFacade.GetDistance2d(bot, followTarget),
+                    FormationStationDistance(loc.x, loc.y, leaderX, leaderY)))
+            {
+                memory.walking = false;
+                return false;
+            }
+            FormationStationTick(memory, formation->GetSerial(), botX, botY, leaderX, leaderY, loc.x, loc.y, loc.z,
+                loc.mapId, sServerFacade.isMoving(bot), WorldTimer::getMSTime());
+            if (!memory.wantWalk)
+                return false;
+
             // A slot whose CORE move point sinks is no station: a point over
             // a thin floor above magma is dry at the navmesh z and liquid
             // level - 2 at the clamp (MagmaHazardPolicy.h, MagmaAtMoveZ). A
             // dry navmesh z above the clamp is a floor MoveTo walks, so only
-            // a clamp the navmesh cannot rescue skips the station.
+            // a clamp the navmesh cannot rescue skips the station. The probe
+            // runs only when a walk is needed, never on a settled bot.
             if (MagmaGuardApplies(bot->GetMap()->IsDungeon()))
             {
                 ai::MagmaMoveProbe const move = ai::MagmaAtMoveZ(bot, loc.x, loc.y, loc.z);
@@ -527,14 +597,17 @@ namespace ai
                     }
                     if (ai::PlanMagmaMoveZ(true, move.moveInMagma, move.navmeshDry, move.navmeshZ, move.moveZ) ==
                         ai::MagmaMoveZPlan::Refuse)
+                    {
+                        memory.walking = false;
+                        memory.wantWalk = false;
                         return false;
+                    }
                 }
             }
-            return FormationStationStep(memory, formation->GetSerial(), bot->GetPositionX(), bot->GetPositionY(), loc.x, loc.y);
+            return true;
         }
 
     private:
-        FormationStationMemory memory;
         time_t stationMagmaLogAt = 0;
     };
 
@@ -561,27 +634,42 @@ namespace ai
         }
     };
 
-    class WanderFarTrigger : public Trigger
+    // The three wander rows split the band the same way: the two `can free
+    // move` answers at AiPlayerbot.WanderMinDistance and WanderMaxDistance.
+    class WanderBandTrigger : public Trigger
     {
     public:
-        WanderFarTrigger(PlayerbotAI * ai, std::string name = "wander far", int checkInterval = 2)
-            : Trigger(ai, name, checkInterval) {
-        }
+        WanderBandTrigger(PlayerbotAI* ai, std::string name, int checkInterval = 2) : Trigger(ai, name, checkInterval) {}
 
-        bool IsActive() override
+    protected:
+        WanderBand Band()
         {
-            return !AI_VALUE2(bool, "can free move", "wandermax");
+            return WanderBandFromFreeMove(AI_VALUE2(bool, "can free move", "wandermin"),
+                                          AI_VALUE2(bool, "can free move", "wandermax"));
         }
     };
 
-    class WanderMediumTrigger : public Trigger
+    class WanderFarTrigger : public WanderBandTrigger
     {
     public:
-        WanderMediumTrigger(PlayerbotAI* ai, std::string name = "wander medium", int checkInterval = 2) : Trigger(ai, name, checkInterval) {}
+        WanderFarTrigger(PlayerbotAI * ai, std::string name = "wander far", int checkInterval = 2)
+            : WanderBandTrigger(ai, name, checkInterval) {
+        }
 
         bool IsActive() override
         {
-            return !AI_VALUE2(bool, "can free move", "wandermin") && AI_VALUE2(bool, "can free move", "wandermax");
+            return Band() == WanderBand::Far;
+        }
+    };
+
+    class WanderMediumTrigger : public WanderBandTrigger
+    {
+    public:
+        WanderMediumTrigger(PlayerbotAI* ai, std::string name = "wander medium", int checkInterval = 2) : WanderBandTrigger(ai, name, checkInterval) {}
+
+        bool IsActive() override
+        {
+            return Band() == WanderBand::Medium;
         }
     };
 
@@ -595,7 +683,8 @@ namespace ai
             if (StopFollowTrigger::IsActive())
                 return true;
 
-            return AI_VALUE2(bool, "can free move", "wandermin");
+            return WanderBandFromFreeMove(AI_VALUE2(bool, "can free move", "wandermin"),
+                                          AI_VALUE2(bool, "can free move", "wandermax")) == WanderBand::Near;
         }
     };
 

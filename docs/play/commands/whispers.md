@@ -19,10 +19,18 @@ You can command one bot directly by whispering it (`/w <BotName> <words>`). In t
 For the command words below, a bot reads only a whisper, a party line or a party-leader line. The multi-user object words ([below](#multi-user-objects-and-summons)) are also read from a raid line, addressed to the bot by name or with `all`:
 
 - The sender must be a **real player** in the world. A bot, a creature or the console cannot order a bot.
-- The sender must be the bot's **master**, the **commander** it is bound to, or a **member of the bot's group**. A stranger's whisper is dropped, except the [guild-join request](#guild-invite-requests) a bot-run guild answers. The multi-user object words below are narrower: only the bot's master or its commander may ask, and a party member who is neither is answered `not-yours`.
+- The sender must be the bot's **master**, the **commander** it is bound to, or a **member of the bot's group**. A stranger's whisper is dropped, except the [guild-join request](#guild-invite-requests) a bot-run guild answers and the words of the owner tier below, which a claimed guild bot also takes from the player who claimed it, or from a guild officer whose rank may edit officer notes. The multi-user object words below are narrower: only the bot's master or its commander may ask, and a party member who is neither is answered `not-yours`.
 - The bot must be a **host bot running the AI engine**. Bots without an engine do nothing with these chat commands.
 - Lines longer than **255 bytes** are dropped, and addon-channel messages never command a bot.
 - The bot's `chat` strategy must be on. Every class kit gets it, so an ordinary bot always has it.
+
+## The `.bot command` proxy
+
+```text
+.bot command <BotName> <words>
+```
+
+Runs `<words>` on that one bot through the same path a whisper takes: you must be able to order the bot, the line passes the admission rule above (real player, master/commander/party member, engine brain, 255 bytes), and the bot answers as if you had whispered it, at its next AI tick. A line the whisper path drops is refused here with its code (`not-authorized`, `no-engine`, `length`, ...), and a line a host answer claims first (a guild join request, a `use`/`ritual`/`soulstone` word) is reported forwarded after that answer. A macro can therefore route an order without knowing the bot's whisper name, and a command separator in `<words>` is split exactly as it would be in a whisper.
 
 ## Permission tiers
 
@@ -31,12 +39,12 @@ Commands fall into three tiers, checked before the bot acts:
 | Tier | Who may use it | Examples |
 | :--- | :--- | :--- |
 | **Group member** | The bot's master, its commander, or a member of its group | `follow`, `stay`, `attack`, `flee`, `pull`, `rti`, `position`, `who`, `stats`, `spells`, `c`, `help` |
-| **Owner or GM** | The bot's owner (the same Battle.net account as the bot's character), or a GameMaster | Economy and inventory words (`s`, `b`, `bb`, `u`, `e`, `ue`, `mail`, `ah`, `repair`), quest and training words (`quests`, `accept`, `quest reward`, `share`, `drop`, `trainer`), strategy edits (`co`, `nc`, `de`, `react`, `all`), `pet`, `speak`, `roll` |
+| **Owner or GM** | The bot's owner (the same Battle.net account as the bot's character), a claimed guild bot's claimer or a guild officer whose rank may edit officer notes, or a GameMaster | Economy and inventory words (`s`, `b`, `bb`, `u`, `e`, `ue`, `keep`, `destroy`, `outfit`, `mail`, `ah`, `repair`), quest and training words (`quests`, `accept`, `quest reward`, `reward`, `r`, `share`, `drop`, `trainer`), strategy edits (`co`, `nc`, `de`, `react`, `all`), `pet`, `speak`, `roll` |
 | **GM only** | A GameMaster | `debug`, `cdebug`, `cs`, `log`, `set value`, `reset ai`, `reset strats`, `reset values` |
 
 Ownership is the Battle.net account, read fresh on every line: two game accounts of one Battle.net account own the same bots. An unknown word fails closed to Owner or GM.
 
-A line from someone the bot may not receive is dropped without a reply. An admitted line that fails its tier answers in chat (`Only this bot's owner (or a GameMaster) may do that.`); a GM-only word from a non-GM answers `That command is restricted to GameMasters.` Other chat kinds stay silent.
+A line from someone the bot may not receive is dropped without a reply. An admitted line that fails its tier answers in chat (`Only this bot's owner (or a GameMaster) may do that.`); a GM-only word from a non-GM answers `That command is restricted to GameMasters.` An admitted whisper that matches no word answers `I do not understand that command.` Other chat kinds stay silent.
 
 ## Chaining with `\\`
 
@@ -87,7 +95,34 @@ The rest of this page is the Forever word list, grouped the way the bot's own co
 | `e` / `equip` | `<item link or name>` | Owner or GM | Equips the item from the bags. |
 | `ue` | `<slot>` | Owner or GM | Unequips the item in that slot. |
 | `u` / `use` | `<item link or name>` | Owner or GM | Uses an item from the bags. |
+| `destroy` | `<item link or name>` | Owner or GM | Destroys that item and every stack of it in the bags. Answers `I don't have <item> in my inventory` when the bags hold none. |
+| `outfit` | `[?\|list]` | Owner or GM | Lists the saved gear sets. |
+| `outfit` | `<name> <item links>` | Owner or GM | Adds the linked items to the named set, or saves a new one. |
+| `outfit` | `<name> -<item links>` | Owner or GM | Removes the linked items from the named set. |
+| `outfit` | `<name>` or `<name> equip` | Owner or GM | Wears the items of the named set that are in the bags. |
+| `outfit` | `<name> replace` | Owner or GM | Takes every worn piece off into the bags, then wears the named set. |
+| `outfit` | `<name> update` | Owner or GM | Replaces the set with the items the bot is wearing now. |
+| `outfit` | `<name> reset` | Owner or GM | Forgets the named set. |
+| `keep` | `[none\|keep\|equip\|bag\|greed\|need\|?] <item link or name>` | Owner or GM | Pins what the bot must do with the item (see [below](#pinning-an-item)); `keep ?` lists the pins. |
 | `loot` / `add all loot` | none | Owner or GM | Loots nearby corpses, nodes and chests. |
+| `ll` | `[?\|clear\|<item link or name>]` | Owner or GM | `?` shows the loot strategy and the always/skip lists; an item adds it to the always list, `!item` skips it, `-item` clears it, `?item` asks whether the bot would loot it, `clear` empties the lists, and anything else sets the loot strategy. |
+
+<a id="pinning-an-item"></a>
+#### Pinning an item
+
+`keep` pins one item so the bot keeps the rule for it everywhere it decides what to do with that item:
+
+```text
+/w Tanky keep [Cured Leather Vest]        keep it: never sell or destroy it
+/w Tanky keep equip [Cured Leather Vest]  always wear it over another piece
+/w Tanky keep bag [Cured Leather Vest]    leave it in the bags, never equip it
+/w Tanky keep greed [Cured Leather Vest]  fetch more of it and always roll greed
+/w Tanky keep need [Cured Leather Vest]   fetch more of it and always roll need
+/w Tanky keep none [Cured Leather Vest]   clear the pin
+/w Tanky keep ?                           list every pinned item with its rule
+```
+
+The item is a link, a name from the bags or bank, or a bag/bank search; a bare `keep` prints the usage. The pin is saved with the bot's other AI values, so it survives a relog and a server restart. A kept item is not sold by `s`; an `equip` item is worn over another piece and not replaced by auto-equip; a `bag` item is never equipped; `greed`/`need` decide the bot's roll on that item; `keep ?` answers one line per pin.
 
 ### Vendors, repairs and money
 
@@ -96,6 +131,7 @@ The rest of this page is the Forever word list, grouped the way the bot's own co
 | `s` | `[gray\|all\|<item>]` | Owner or GM | Sells junk (`s gray`), everything sellable (`s all`) or the named item at an open vendor. |
 | `b` | `<item link or name>` | Owner or GM | Buys the item from the open vendor. |
 | `bb` | `<item link or name>` | Owner or GM | Buys back an item sold by mistake. |
+| `t` / `nt` | `[<item link or name>] [count]` | Owner or GM | Opens a trade with you (or with the player whose link you sent) and hands over the named items and any typed money. |
 | `repair` | none | Owner or GM | Repairs at any repair npc in reach, including a summoned field repair bot. |
 | `mail` | `[?\|take\|delete\|read <filter>]` | Owner or GM | Reads, takes or deletes mail at a nearby mailbox. |
 | `ah` | `[vendor\|itemlink money]` | Owner or GM | Auctions items at a nearby auction house. |
@@ -107,19 +143,28 @@ The rest of this page is the Forever word list, grouped the way the bot's own co
 | Word | Parameters | Tier | What it does |
 | :--- | :--- | :--- | :--- |
 | `quests` | none | Owner or GM | Lists active quests and objective progress. |
+| `q` | `<quest id or title>` | Owner or GM | One quest from the bot's log: status and per-objective progress. An item link instead asks what the bot would do with that item and which quest needs it. |
+| `talk` | `[<option number>]` | Owner or GM | Greets your selected NPC and lists its gossip options; a number picks that option. |
+| `doquest` | `[<quest id>]` or `?` | Owner or GM | Focuses the bot's travel on the named quests (`?` lists them). |
 | `accept` | none | Owner or GM | Accepts the quest offered by the target NPC. |
 | `share` | none | Owner or GM | Shares eligible quests with the party. |
 | `drop` | `<quest link or name>` | Owner or GM | Abandons the quest. |
-| `quest reward` | `<reward index>` | Owner or GM | Picks the reward and turns the quest in. |
+| `quest reward` | `[auto\|list\|ask\|reset\|?]` | Owner or GM | Sets or shows how the bot picks the reward of a quest it turns in: `auto` picks for it, `list` posts the choices, `ask` waits for the owner's pick, `reset` follows the server setting, `?` shows the current mode. |
+| `r` / `reward` | same as `quest reward` | Owner or GM | The Turtle build's short and long names for `quest reward`. |
 
 ### Training, spells and strategies
 
 | Word | Parameters | Tier | What it does |
 | :--- | :--- | :--- | :--- |
 | `trainer` | none | Owner or GM | Learns every class spell and rank it can afford from the selected trainer. |
+| `talents` | `[reset]` | Owner or GM | Spends the bot's free talent points along the build of the spec it plays; `reset` wipes the points spent in the active combat configuration and re-spends the whole build (a respec). |
 | `spells` | none | Group member | Lists known spells. |
 | `spell` | `<spell link or name>` | Owner or GM | Describes one spell. |
 | `cast` | `<spell id, link or name>` | Owner or GM | Casts a spell the bot knows for one attempt, on your selected target. |
+| `ss` | `[?\|reset\|<spell link or name>]` | Owner or GM | Lists, clears or edits the spells the bot may not cast; `-spell` takes one off the list. |
+| `save ai` | `<name>` | GM only | Saves the bot's current strategy setup under that name. |
+| `load ai` | `<name>` | GM only | Loads a saved strategy setup. |
+| `list ai` | none | GM only | Lists the saved strategy setups. |
 | `co` / `nc` / `de` / `react` / `all` | `[+/-/~strategy]` or `?` | Owner or GM | Edits combat, non-combat, dead, reaction or all strategies. |
 | `reset ai` | none | GM only | Resets the bot's strategy setup. |
 | `reset strats` | none | GM only | Resets strategies to the defaults. |
@@ -152,6 +197,34 @@ The rest of this page is the Forever word list, grouped the way the bot's own co
 | `jump` | none | Group member | Jumps. |
 | `wait <seconds>` | `<seconds>` | Group member | Pauses the AI for up to 20 seconds. |
 | `teleport <city>` | `<city>` | Owner or GM | Whispered to a mage bot that knows that city's Teleport spell, casts it (reusing the portal city names and unique prefixes). |
+| `guard` | none | Group member | Guards the spot the bot stands on and fights what comes near. |
+| `grind` | none | Owner or GM | Turns on solo grinding: the bot picks mobs and spots of its own. |
+| `runaway` | none | Group member | Retreats towards you in passive mode. |
+| `warning` | none | Group member | Answers a combat warning the same way: retreats towards you. |
+| `pullback` | `[seconds]` | Group member | A tank pulls your target and walks back with it, joining the fight after the optional delay. |
+| `pull back` | none | Group member | Pulls your target and returns to the spot. |
+| `pull rti` | `<mark>` | Group member | A tank pulls the enemy with that raid mark. |
+| `stance` | `[stance]` | Group member | Shows or sets the combat stance (near, tank, turnback, behind). |
+| `wait for attack time` | `<seconds>` | Group member | Sets how long the bot holds its attacks for the tank's swing timer (1-99). |
+| `buff` | none | Owner or GM | Lists the buff items the bot carries (elixirs, flasks, scrolls, food, enchants). |
+| `emote` | `[emote name]` | Group member | Plays an emote at your selected target, or a random one. |
+| `chat` | `[channel]` | Owner or GM | Shows or sets the channel the bot chats in. |
+| `move style` | `[wait\|noedge]` | Owner or GM | Shows or sets how the bot walks (wait for the group, avoid ledges). |
+| `go` | `[x;y[;z]\|<name>\|travel <name>]` | Owner or GM | Walks the bot to a map coordinate or a nearby unit, or sends it travelling to a named destination. |
+| `where` | none | Group member | Reports the bot's area, zone-map position and current travel target. |
+| `home` | none | Owner or GM | Binds the bot's hearthstone at your selected or a nearby innkeeper. |
+| `taxi` | `[?\|<number>]` | Owner or GM | Lists the flight paths at a nearby flight master, or takes the chosen one. |
+| `ra` | `<aura>` | Owner or GM | Removes that aura from the bot itself. |
+| `self res` | none | Owner or GM | Uses one of the bot's own resurrection spells. |
+
+### Target assignments
+
+| Word | Parameters | Tier | What it does |
+| :--- | :--- | :--- | :--- |
+| `focus heal` | `[+name\|-name\|?\|none]` | Owner or GM | Adds or removes players the healer heals first; bare `?` lists them, `none` clears them. |
+| `buff target` | `[+name\|-name\|?\|none]` | Owner or GM | Adds or removes players the bot buffs first. |
+| `boost target` | `[+name\|-name\|?\|none]` | Owner or GM | Adds or removes players the bot's offensive boosts favour. |
+| `revive target` | `[+name\|-name\|?\|none]` | Owner or GM | Adds or removes players the bot resurrects first. |
 
 ### Pet
 
@@ -168,7 +241,12 @@ The rest of this page is the Forever word list, grouped the way the bot's own co
 | `stats` | none | Group member | Prints money, free bag slots, repair cost, XP to next level and power. |
 | `who` | `[skill or item]` | Group member | Prints a short character summary: spec, area and who it plays with; with a word, a skill or trade query. |
 | `rep` / `reputation` | none | Owner or GM | Reports reputation standings. |
+| `faction` | `[name\|+atwar <name>\|-atwar <name>]` | Owner or GM | Lists the factions the bot knows, or flags one at war / not at war. |
+| `skill` | `[name\|unlearn <name>]` | Owner or GM | Lists the bot's skills and their levels, all of them or the named one; `unlearn <name>` drops that profession. |
 | `leave` | none | Owner or GM | Leaves the current group. |
+| `invite` | `[player]` | Owner or GM | Asks that player into the bot's party (bare, you). |
+| `join` | none | Owner or GM | Accepts the bot's standing party invitation. |
+| `give leader` | none | Owner or GM | Hands the bot's party leadership to you. |
 
 ### Recovery and chat
 
@@ -180,6 +258,7 @@ The rest of this page is the Forever word list, grouped the way the bot's own co
 | `logout` | none | Owner or GM | Logs the bot out cleanly. |
 | `logout cancel` | none | Owner or GM | Cancels a logout in progress. |
 | `speak` | `<text>[/channel text]` | Owner or GM | Makes the bot say the text in chat or a channel. |
+| `say it` | none | Owner or GM | The bot says "wth this is bs" in `/say`. Typed in party chat, every bot of yours in the party says it at once; whispered, only that bot. Needs `TortoiseBots.Chat.Say = 1` (default 0: the bots stay quiet). `.bot command <bot> say it` works too; `.bot cmd` has no `say it` order. |
 | `d` / `do` | `<action name>` | Owner or GM | Runs a registered AI action by name. |
 | `roll <need\|greed\|pass\|auto>` | `[item]` | Owner or GM | Votes on open loot rolls. |
 | `follow target` | `<name\|none>` | Group member | Makes the bot follow that party member; `none` clears the custom target. |
@@ -202,6 +281,8 @@ The module's guild driver answers these whispers itself, before the AI command l
 | `guild leader <player>` | Hands guild leadership to the member. |
 
 A bot refuses any of these with `Only my owner can manage my guild.` when the sender is neither its master nor a GM.
+
+In a guild that also has a real player, the bots share one bot rank (see [Guild bank access](../guild-orders.md#guild-bank-access)), so a bot refuses `guild invite`, `guild promote`, `guild demote` and `guild remove` with `My guild has a real player, so the bots do not change its members.` The bot's rank is not used, so it cannot move a roster the player owns. `guild join`, `guild leave` and `guild leader` still work, and a guild made only of bots keeps all seven words.
 
 <a id="guild-invite-requests"></a>
 ### Asking a bot-run guild for an invite
@@ -307,7 +388,9 @@ A success answers `soulstone on <Name>`.
 
 ## Not on ForeverCore yet
 
-These words belong to the Turtle build and are not answered here: the `.bot command <Bot> ...` proxy, `hire`, `portal`, `castnc`, `talents`, `save ai`, `load ai`, `list ai`, `ll`, `ss`, `bank`, `gbank`, `craft`, `outfit`, `keep`, `t`, `nt`, `wts`, `talk`, `doquest`, `skill`, `faction`, `flag`, `go`, `move style`, `grind`, `home`, `taxi`, `invite`, `join`, `lfg`, `summon`, `bg free`, `give leader`, `warning`, `stance`, `chat`, `emote`, `buff`, `ready`, `focus heal`, `buff target`, `revive target`, `boost target`, `rebuff`, `guard` and `runaway`. The bare words `invite` and `join` are not answered; `invite me` and `can i join` above are the bot-run guild's join request, not these Turtle commands.
+These words belong to a larger feature of their own and are answered once that feature lands: `bank`, `gb`, `gbank`, `sendmail`, `craft`, `wts`, `unlock traded item`, `castnc`, `portal`, `summon`, `hire`, `lfg`, `bg free`, `flag`, `wander`, `cheat`, `ready` and `rebuff`.
+
+The bot-run guild's join request (`invite me`, `can i join`) is answered above, before the AI command list; the guild management words and `teleport <city>` are answered by the module itself, not the engine.
 
 ## See also
 

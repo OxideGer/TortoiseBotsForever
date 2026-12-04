@@ -42,6 +42,7 @@ The bot engine reads `aiplayerbot.conf` once, when it first starts a bot. A chan
 | [`AiPlayerbot.SpellFacingPrecheck`](#aiplayerbotspellfacingprecheck) | `0` | Refuses impossible-facing casts (Gouge, Backstab) before asking the core. |
 | [`AiPlayerbot.RangedPull`](#aiplayerbotrangedpull) | `1` | Lets a tank open a commanded pull from range. |
 | [`AiPlayerbot.RangedPullMeleeApproach`](#aiplayerbotrangedpullmeleeapproach) | `20.0` | Distance in yards beyond which a commanded pull opens from range. |
+| [`AiPlayerbot.PullDpsJoinDelay`](#aiplayerbotpulldpsjoindelay) | `10` | Seconds party DPS wait after an ordinary commanded pull lands. |
 | [`AiPlayerbot.PullBackDpsJoinDelay`](#aiplayerbotpullbackdpsjoindelay) | `5` | Seconds party DPS wait during a pullback. |
 | [`AiPlayerbot.PullBackMaxReturnTime`](#aiplayerbotpullbackmaxreturntime) | `15` | Seconds a tank has to get back to the group during a pullback or an automatic pull. |
 | [`AiPlayerbot.BotAcceptDuelMinimumLevel`](#aiplayerbotbotacceptduelminimumlevel) | `10` | Lowest bot level that accepts a duel. |
@@ -301,6 +302,17 @@ A target farther away than this (and in sight and in shot range) is shot instead
 
 </details>
 
+### `AiPlayerbot.PullDpsJoinDelay`
+Seconds party DPS wait after an ordinary commanded pull lands before they engage.
+**Default:** `10` · **Values:** seconds · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+During `.tb order ... pull` and `.tb cmd pull`, damage dealers hold their fire and stay on the commander's spot while the tank pulls. The window starts when the pull lands, not when the order is given. A per-order `[seconds]` (0–60) overrides the default. Once the delay has passed, the party joins as soon as every mob near the tank is attacking it; a setting above the safety cap is still waited out, and if the pull never lands the hold ends 15 seconds after the order.
+
+</details>
+
 ### `AiPlayerbot.PullBackDpsJoinDelay`
 Seconds party DPS wait during a pullback before they engage.
 **Default:** `5` · **Values:** seconds · **Restart:** needed
@@ -332,7 +344,7 @@ Lowest bot level that accepts a duel.
 <details>
 <summary>How it works in detail</summary>
 
-A bot accepts a duel when it is alive, out of combat and at least this level. A challenger other than the bot's own real player master must also leave the bot at 90 % health or more; the master is accepted at any health.
+A bot accepts a duel when it is alive, out of combat and at least this level. A challenger other than the bot's own real player master must also leave the bot at 90 % health or more; the master is accepted at any health. A bot that belongs to a player's setup — grouped with or commanded by a real player, or driven by a `.tb run` — neither challenges nor accepts another bot's duel, so a test party being geared or lined up is not pulled into one; a real player may still challenge it. A free world bot with none of these keeps the duel flavour.
 
 The bot attacks its opponent with its normal kit. A duel never kills: the core leaves the loser at 1 health. The level comes from `aiplayerbot.conf`, the file the bot engine reads (not `worldserver.conf`).
 

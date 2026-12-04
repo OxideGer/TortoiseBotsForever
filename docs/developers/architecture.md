@@ -84,16 +84,18 @@ Player-facing entry points:
 | `.bot` command | `PlayerScript::OnCommand`, inline on the world thread (chat opcodes are thread-unsafe and run there). It refuses without the engine or with the module off, and the core then answers the word normally. |
 | TBM addon message | `PlayerScript::OnAddonMessageSent` copies the requester key and text into a bounded queue (never a `Player` or session pointer); a separate world `OnUpdate` script drains it. Bots cannot drive the channel. |
 | Bot chat (whispers/party) | `PlayerScript::OnChat` (`host/chat/TbChatIn.cpp`) hands a copy to the bot's inbox; the world tick drains the arrivals before the bot pass and the engine reads them on its next turn. |
+| Player text emote at a bot | `PlayerScript::OnTextEmote` (`host/TbEmoteIn.cpp`) keeps a targeted emote within emote range and raises the bot's `receive text emote` trigger with the packet a client would receive; the engine's `emote` action answers. |
+| Failed buy/equip | `BotSession::SendPacket` copies the core's `SMSG_BUY_FAILED` / `SMSG_INVENTORY_CHANGE_FAILURE` into a bounded queue; the default strategy's tell triggers read it on the world thread (`host/TbFeedback.h`) and whisper the master. |
 | `.tb` console/GM command | `CommandScript` table in `forever/src/TbScripts.cpp`; each handler validates the caller and reads live state through the public API. |
 | Cast result | `BotSession::SendPacket` may be called from any sending thread; it only touches the cast-result queue's mutex and counters. The engine drains it on the world thread. |
 
 ## Lifecycle and shutdown
 
-`BotMgr` owns every bot record and session. Logout paths drop the engine brain before the `Player` is deleted, because the legacy engine holds a `Player` pointer. At server shutdown the module saves and logs out every bot while the world is still up. A bot whose master logs out waits for the configured grace period, then logs out; an owned bot leaves with its owner instead of waiting.
+`BotMgr` owns every bot record and session. Logout paths drop the engine brain before the `Player` is deleted, because the legacy engine holds a `Player` pointer. At server shutdown the module saves and logs out every bot while the world is still up. A bot whose master logs out waits for the configured grace period, then logs out; an owned bot leaves with its owner instead of waiting. The dead-to-alive transition in `BotMgr::TrackLife` is also where the post-revive rescue runs (`relocate::PostRevive`, rules in `ai/playerbot/policy/death/RelocationPolicy.h`): it moves a masterless bot that keeps dying where it cannot survive, and sends a stranded sub-10 bot home.
 
 ## Policy headers by domain
 
-Pure decision rules live in `*Policy.h` headers grouped by domain: `ai/playerbot/policy/<domain>/` for bot-AI rules (ah, bg, class, combat, death, dungeon, gear, group, guild, heal, item, loot, profession, pull, quest, raid, rpg, town, travel, world) and `runtime/policy/<domain>/` for lifecycle/service rules (ah, class, guild, hire, infra, lfg, movement, pet, provision, pvp). Includes use paths relative to the existing include roots (for example `playerbot/policy/travel/TravelRoutePolicy.h`), so no new include directory is needed.
+Pure decision rules live in `*Policy.h` headers grouped by domain: `ai/playerbot/policy/<domain>/` for bot-AI rules (ah, bg, class, combat, death, dungeon, gear, group, guild, heal, item, loot, move, profession, pull, quest, raid, rpg, town, travel, world) and `runtime/policy/<domain>/` for lifecycle/service rules (ah, class, guild, hire, infra, lfg, movement, pet, provision, pvp). Includes use paths relative to the existing include roots (for example `playerbot/policy/travel/TravelRoutePolicy.h`), so no new include directory is needed.
 
 ## Onyxia observer
 

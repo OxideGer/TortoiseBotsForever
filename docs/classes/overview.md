@@ -40,7 +40,7 @@ Bots cover all nine Vanilla classes. Each bot is assigned a spec for its class a
 
 The bot counts spent talent points in each of its three class trees. The tree with the most points picks the combat strategy. Hybrid classes also read stance, form, and gear to confirm the role.
 
-GameMasters can use `.tb role <bot> <tank|healer|dps|none>` to override the result. The forced role also picks the tree the bot's gear is scored against, so a role change re-targets stat weights and upgrade scoring without a respec; `.tb spec` still wins when set.
+A player can override the result with `.bot role <self|bot> <tank|healer|dps|clear|spec>`; a GameMaster has the same write in `.tb role <bot> <tank|healer|dps|none>` and `.tb spec <bot> <tab|spec|none>`. The forced role also picks the tree the bot's gear is scored against, so a role change re-targets stat weights and upgrade scoring without a respec; a class-spec word (or a forced spec tab) sets the tab itself and wins when set.
 Without an override, role detection uses:
 - Party composition, stance or form, and tanking gear.
 - A feral druid plays Bear only when given the tank role; otherwise it plays Cat.
@@ -70,10 +70,10 @@ Without an override, role detection uses:
 
 When an enemy mob flees below 30% health (fleeing or fleeing for help, still in the fight, and not feared or crowd-controlled):
 - Ranged DPS finish the target within spell range (plus a small slack).
-- Warriors finish the runner if *Intercept* is ready (in combat, Berserker Stance, rage available, off cooldown) within 25 yards.
-- Other melee only attack runners already in melee reach.
+- Melee bots, the tank included, chase it up to 25 yards from where they stood when the fight started.
+- In a dungeon run, no chase goes further than 30 yards from where that step's first fight started, and that spot is kept for the whole step: a chase that re-enters combat does not move it. A runner that draws within another, unpulled pack's aggro reach (plus 8 yards) is left alone, and the fight counts as fruitless. The bots' own finish pick reads the same pack rule, so they drop such a runner that tick, and a chase order already out is withdrawn: the tank holds its mob and the rest come back to it. A pack read that does not answer within 2 seconds does not hold the fight on an empty order. Groups outside a run have no such bound beyond each bot's own reach.
 - During `stay` holds, melee bots hold position while ranged bots shoot within spell range.
-- Healers and tanks never chase runners.
+- Healers never chase runners.
 - The active runner is kept until it dies or escapes, and crowd-controlled targets are never chased.
 - In a dungeon run, a bot lets a fleeing enemy go when following means dropping more than 6 yards down or losing the path. Stairs and slopes are still chased, and so is an enemy the player ordered the bot to attack. The enemy is left alone for up to 30 seconds. Pool bots and normal groups are not affected.
 
@@ -109,11 +109,11 @@ Off-heals outbid damage, so they fire the moment an ally enters a band; outside 
 
 ### Switching off-spec behavior on and off
 
-Per bot, use [`.bot behavior <bot|party> offheal|offdps <on|off>`](../play/commands/bot-panel.md#bot-behavior) (the addon's bot panel shows the switch that fits the bot's current spec), whisper the bot, or use `.tb strategy` (GameMaster):
+Per bot, use [`.bot behavior <bot|party|raid> offheal|offdps <on|off>`](../play/commands/bot-panel.md#bot-behavior) (the addon's bot panel shows the switch that fits the bot's current spec), whisper the bot, or use `.tb strategy` (GameMaster):
 - `/w <BotName> co +offheal` or `/w <BotName> co -offdps` (`co ?` lists active combat strategies).
 - `.tb strategy <bot> co +offdps`, or use `role:<tank|healer|dps>` in place of the bot, for one bot or every bot of a role.
 - Changes are saved per bot.
-- A spec change (`.tb spec`, `.tb role <bot> <tank|healer|dps|none>`, the addon's role buttons, or a talent respec) sets the new spec's default again: a healer spec gets `offdps` and loses `offheal`, a damage spec the other way round, a tank spec neither.
+- A spec change (`.bot role <bot> <spec>`, `.tb spec`, `.tb role <bot> <tank|healer|dps|none>`, the addon's role and spec pickers, or a talent respec) sets the new spec's default again: a healer spec gets `offdps` and loses `offheal`, a damage spec the other way round, a tank spec neither.
 - Server admins set the default with `AiPlayerbot.EnableOffSpecStrategies` (`1` on by default; `0` leaves every bot on its spec kit only). A per-bot switch still wins for that bot.
 
 ### Spell Downranking

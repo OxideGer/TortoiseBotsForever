@@ -41,7 +41,7 @@
 #include "../../runtime/StartZoneBalance.h"
 #include "../../runtime/policy/ah/AhBotItemPoolPolicy.h"
 #include "../../runtime/policy/ah/AhBotPricingPolicy.h"
-
+#include "host/TbPerfGuard.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/GuildOrderSources.h"
 #include "playerbot/GuildOrderEnchants.h"
@@ -139,6 +139,7 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunRaidHealerGuard = config.GetBoolDefault("AiPlayerbot.DungeonRunRaidHealerGuard", false);
     interruptIgnoresThreat = config.GetBoolDefault("AiPlayerbot.InterruptIgnoresThreat", false);
     interruptAllowStun = config.GetBoolDefault("AiPlayerbot.InterruptAllowStun", false);
+    dungeonRunInterruptOrder = config.GetBoolDefault("AiPlayerbot.DungeonRunInterruptOrder", false);
     spellFacingPrecheck = config.GetBoolDefault("AiPlayerbot.SpellFacingPrecheck", false);
     fankrissSwapStacks = std::min(9, std::max(1, config.GetIntDefault("AiPlayerbot.FankrissSwapStacks", 5)));
     {
@@ -250,21 +251,31 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunStandDiscipline = config.GetBoolDefault("AiPlayerbot.DungeonRunStandDiscipline", false);
     dungeonRunAutoCc = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCc", false);
     dungeonRunAutoCcAbove = static_cast<uint32>(std::min(40, std::max(2,
-        config.GetIntDefault("AiPlayerbot.DungeonRunAutoCcAbove", 6))));
+        config.GetIntDefault("AiPlayerbot.DungeonRunAutoCcAbove", 2))));
     dungeonRunAutoCcRisky = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCcRisky", false);
     dungeonRunWalkBackAfterWonFight = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackAfterWonFight", false);
     dungeonRunRetreatAt2Dead = config.GetBoolDefault("AiPlayerbot.DungeonRunRetreatAt2Dead", false);
-    dungeonRunWalkBackRescue = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackRescue", true);
+    dungeonRunWalkBackRescue = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackRescue", true); dungeonRunStallGuards = config.GetBoolDefault("AiPlayerbot.DungeonRunStallGuards", false);
     dungeonRunDryWalk = config.GetBoolDefault("AiPlayerbot.DungeonRunDryWalk", false);
     runTeleportReturnYd = std::max(0.0f, config.GetFloatDefault("AiPlayerbot.RunTeleportReturnYd", 0.0f));
     dungeonReviveHoldYd = std::max(0.0f, config.GetFloatDefault("AiPlayerbot.DungeonReviveHoldYd", 0.0f));
     dungeonRunFightForward = config.GetBoolDefault("AiPlayerbot.DungeonRunFightForward", true);
     dungeonRunLightRest = config.GetBoolDefault("AiPlayerbot.DungeonRunLightRest", true);
     dungeonRunPullHoldHealer = config.GetBoolDefault("AiPlayerbot.DungeonRunPullHoldHealer", true);
+    dungeonRunPullHealerMana = static_cast<uint32>(std::min(100, std::max(0,
+        config.GetIntDefault("AiPlayerbot.DungeonRunPullHealerMana", 40))));
+    dungeonRunPullHealerManaAfterDeath = static_cast<uint32>(std::min(100, std::max(0,
+        config.GetIntDefault("AiPlayerbot.DungeonRunPullHealerManaAfterDeath", 70))));
+    dungeonRunPullHealerWaitSec = static_cast<uint32>(std::min(600, std::max(0,
+        config.GetIntDefault("AiPlayerbot.DungeonRunPullHealerWaitSec", 90))));
+    dungeonRunPullHealerFloor = static_cast<uint32>(std::min(100, std::max(0,
+        config.GetIntDefault("AiPlayerbot.DungeonRunPullHealerFloor", 20))));
     dungeonRunReviveRouteReturn = config.GetBoolDefault("AiPlayerbot.DungeonRunReviveRouteReturn", true);
     dungeonRunRouteReturnStallSec = static_cast<uint32>(std::min(600, std::max(5,
-        config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnStallSec", 30))));
-    dungeonRunRouteReturnFarYd = std::min(500.0f, std::max(25.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunRouteReturnFarYd", 60.0f)));
+        config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnStallSec", 60))));
+    dungeonRunRouteReturnFarYd = std::min(500.0f, std::max(25.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunRouteReturnFarYd", 30.0f)));
+    dungeonRunRouteReturnFightCeilingSec = static_cast<uint32>(std::min(900, std::max(10,
+        config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnFightCeilingSec", 120))));
     dungeonRunLootFfa = config.GetBoolDefault("AiPlayerbot.DungeonRunLootFfa", false);
     dungeonRunPlayerLed = config.GetBoolDefault("AiPlayerbot.DungeonRunPlayerLed", true);
     dungeonRunPlayerLedPullYd = std::min(100.0f, std::max(5.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunPlayerLedPullYd", 40.0f)));
@@ -1018,6 +1029,7 @@ bool PlayerbotAIConfig::Initialize()
     randomBotLftUpdateInterval = config.GetIntDefault("AiPlayerbot.RandomBotLftUpdateInterval", 15000);
     randomBotLftMaxFillsPerInterval = config.GetIntDefault("AiPlayerbot.RandomBotLftMaxFillsPerInterval", 1);
     randomBotLftAllowRoleBorrow = config.GetBoolDefault("AiPlayerbot.RandomBotLftAllowRoleBorrow", false);
+    groupFinderMaxBotListings = config.GetIntDefault("AiPlayerbot.GroupFinderMaxBotListings", 2);
     // Issue #192: on-demand companion hiring (see PlayerbotAIConfig.h). All
     // bounds keep the level-scaled copper math inside 32 bits (multiplier x
     // base x level/60 can never overflow a uint32 at sane values).
@@ -1230,8 +1242,8 @@ bool PlayerbotAIConfig::Initialize()
     randomChangeMultiplier = config.GetFloatDefault("AiPlayerbot.RandomChangeMultiplier", 1.0);
 
     randomBotCombatStrategies = config.GetStringDefault("AiPlayerbot.RandomBotCombatStrategies", "+dps assist,-threat");
-    // TB's pool list also names `tfish` and `rpg craft`; the slice builds neither the fishing rows nor the
-    // `craft spells` value, so the engine would drop both names - add them back with that port.
+    // TB's pool list also names `tfish` and `rpg craft`; the slice does not build the fishing rows, and a free bot's
+    // `rpg craft` arrives with its `rpg` kit (SliceAiFactory.cpp), so only `tfish` stays out of the default list.
     randomBotNonCombatStrategies = config.GetStringDefault("AiPlayerbot.RandomBotNonCombatStrategies", "+grind,+loot,+custom::say,+wander");
     randomBotReactStrategies = config.GetStringDefault("AiPlayerbot.RandomBotReactStrategies", "");
     randomBotDeadStrategies = config.GetStringDefault("AiPlayerbot.RandomBotDeadStrategies", "");
@@ -1522,6 +1534,7 @@ bool PlayerbotAIConfig::Initialize()
     autoPickReward = config.GetStringDefault("AiPlayerbot.AutoPickReward", "yes");
     autoEquipUpgradeLoot = config.GetBoolDefault("AiPlayerbot.AutoEquipUpgradeLoot", true);
     autoEquipUpgradeRespectsRequiredLevel = config.GetBoolDefault("AiPlayerbot.AutoEquipUpgradeRespectsRequiredLevel", true);
+    dungeonRunBetweenRunsVendor = config.GetBoolDefault("AiPlayerbot.DungeonRunBetweenRunsVendor", false);
     claimedBotSelfEquip = config.GetBoolDefault("AiPlayerbot.ClaimedBotSelfEquip", true);
     equipUpgradeThreshold = config.GetFloatDefault("AiPlayerbot.EquipUpgradeThreshold", 1.1f);
     syncQuestWithPlayer = config.GetBoolDefault("AiPlayerbot.SyncQuestWithPlayer", false);
@@ -1641,6 +1654,12 @@ bool PlayerbotAIConfig::Initialize()
     sCampMgr.Load();
     sRandomBotFacade.LoadBattleMastersCache();
     sRandomBotFacade.LoadAuctionPrices();
+
+    // AiPlayerbot.FarTeleportAcksPerPass: the live A/B lever for the map-entry tick. 0 = every bot acks at
+    // once (today's behaviour); 1..20 = at most that many bot far-teleport acks per module pass. Read here
+    // because aiplayerbot.conf is this loader's file, not worldserver's.
+    TortoiseBots::perfguard::SetFarTeleportAcksPerPass(static_cast<uint32>(std::clamp<int32>(
+        config.GetIntDefault("AiPlayerbot.FarTeleportAcksPerPass", 0), 0, 20)));
 
     sLog.outString("---------------------------------------");
     sLog.outString("        AI Playerbot initialized       ");

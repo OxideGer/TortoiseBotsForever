@@ -113,8 +113,8 @@ namespace ai
 
     // Step flags (column `flags`).
     constexpr std::uint32_t kPlanFlagAmbush = 1;    // pull: the pack is stealthed; walk through, fight what shows
-    constexpr std::uint32_t kPlanFlagAlliance = 2;  // pull/boss: only for an Alliance party
-    constexpr std::uint32_t kPlanFlagHorde = 4;     // pull/boss: only for a Horde party
+    constexpr std::uint32_t kPlanFlagAlliance = 2;  // only for an Alliance party (pull/boss, and the door and object rows: gossip, open, use_item, use_on, wait_object)
+    constexpr std::uint32_t kPlanFlagHorde = 4;     // only for a Horde party (the same kinds)
     // hold: what ends the event (at most one of the two; neither: every unit of
     // `entries` within `radius` is dead, after one was seen awake).
     constexpr std::uint32_t kPlanFlagDoneData = 8;     // the instance's data `entry` reads `param`
@@ -150,13 +150,15 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 262144 (8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). The next free bit: 524288 (8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
     // boss only: the boss may stand out of the party's reach by design (Stormwrought Ruins' Eldermaw 62661 swims a
     // pool whose bed is the only navmesh, cut off from the shore; specs/sw-eldermaw.md). Where the step would pause on
     // him ALIVE (the instance search finds him away from his spot, or he stands by his spot and the pulls drew no
     // fight), it ends "not cleared" with a note instead. Any other kind with this flag is refused (BadParam).
+    // gossip too: an NPC that is gone or dead and whose `door` reads closed ends the step skipped with a note
+    // instead of pausing on it (the other team's door row is skipped by its team flag before the order, not here).
     constexpr std::uint32_t kPlanFlagSkipUnreachable = 4096;
     // boss or pull: pulled from the stand, the move row right before it, once in the tank's shot; no firing stand search;
     // specs/sw-eldermaw.md Spec B. On a pull row (a patrolling pack) also only while no other patrol stands within
@@ -187,6 +189,13 @@ namespace ai
     // (UNDER_WATER); deep water, lava and a hop that is not this row's own point (an approach hop, a stand, a walk back) keep the rule as it was.
     // The generator sets it only on a row whose own hop a probe found wet (Wailing Caverns' rivers); a row without it pauses on liquid exactly as before.
     constexpr std::uint32_t kPlanFlagWadeOk = 131072;
+    // boss only: never waived. By default a boss still alive elsewhere, or not in the instance at all, after his away
+    // wait ends the step "skipped, not cleared" and the run goes on; a boss whose death gates a door or an event must
+    // not be left alive, so its row sets this and pauses as before. The loader sets it too on a boss whose own leg
+    // reaches a door or object step before its next fight step (MarkGatedBosses: the plan's order says the door opens on
+    // his death). kPlanFlagSkipUnreachable is the old explicit skip and keeps that meaning on the rows that carry it;
+    // both on one row is refused (BadParam). Any other kind with this flag is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagNoSkip = 262144;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -217,6 +226,10 @@ namespace ai
     // kGossipSearchYd of x,y,z (GossipOrder::kSearchYards).
     constexpr std::uint32_t kPlanMaxGossipOption = 15;
     constexpr float kGossipSearchYd = 40.0f;
+    // gossip `door`: the game object the talk opens is looked up by entry within this many yards of the row's point, not
+    // the 5 yd of a row's own object: Shadowfang Keep's Courtyard Door 18895 stands about 46 yd from Deathstalker
+    // Adamant (3849) and Ashcrombe (3850), and the door may already be open when the row runs.
+    constexpr float kPlanDoorSearchYd = 60.0f;
 
     // A row's `comment` as a step label: a UTF-8-safe clip at kPlanMaxLabel (never cut inside a multi-byte sequence).
     inline std::string PlanStepLabel(const std::string& comment)
@@ -239,6 +252,10 @@ namespace ai
         float radius = 0.0f;
         std::uint32_t item = 0;
         std::uint32_t param = 0;
+        // gossip only: the game object the talk opens (looked up by entry within kPlanDoorSearchYd of the row's point),
+        // or 0 none. The step is done when it reads open already, and an NPC that is gone or dead with it closed pauses
+        // naming it (kPlanFlagSkipUnreachable ends the step skipped instead).
+        std::uint32_t door = 0;
         std::uint32_t flags = 0;
         std::uint32_t timeoutS = 0;
         std::vector<std::uint32_t> entries;
@@ -345,6 +362,11 @@ namespace ai
         // Entries the automatic crowd control never marks, whatever else it would pick
         // (AiPlayerbot.DungeonRunAutoCc; a trivial unit needs no list: its NORMAL rank excludes it).
         std::vector<std::uint32_t> ccNever;
+        // Spell ids the party must kick during the run (the trash casts that
+        // matter: a pack healer's heal, a fear, a polymorph, a big AoE). Read
+        // only with AiPlayerbot.DungeonRunInterruptOrder; a hand-authored
+        // ai_boss_tactic interrupt row for the caster wins over this list.
+        std::vector<std::uint32_t> interruptSpells;
 
         // An entry's crowd-control rank (0 best), or -1 when it is not to be
         // crowd-controlled: cc_always entries first, in their order (one of
@@ -404,6 +426,36 @@ namespace ai
         }
     };
 
+    // A step the route cannot pass before it is done: a door or object step. A boss whose own leg reaches one of these
+    // before its next fight step is read as gating it (the exported plan puts the door right behind the boss whose death
+    // opens it; a door a key or a script opens without him is not read as his).
+    inline bool PlanStepIsRouteGate(PlanStepKind kind)
+    {
+        return kind == PlanStepKind::Open || kind == PlanStepKind::WaitObject || kind == PlanStepKind::UseOn;
+    }
+
+    // Sets kPlanFlagNoSkip on every boss row a later route gate of its own leg depends on. The plan's own order is the
+    // data: the gate stands after the boss and before the leg's next pull or boss. A legacy kPlanFlagSkipUnreachable is
+    // cleared (both flags on one row is refused, and the gate must pause, not skip).
+    inline void MarkGatedBosses(std::vector<PlanStep>& steps)
+    {
+        for (std::size_t i = 0; i < steps.size(); ++i)
+        {
+            if (steps[i].kind != PlanStepKind::Boss)
+                continue;
+            for (std::size_t j = i + 1; j < steps.size() && steps[j].leg == steps[i].leg; ++j)
+            {
+                if (steps[j].kind == PlanStepKind::Pull || steps[j].kind == PlanStepKind::Boss)
+                    break;
+                if (!PlanStepIsRouteGate(steps[j].kind))
+                    continue;
+                steps[i].flags |= kPlanFlagNoSkip;
+                steps[i].flags &= ~kPlanFlagSkipUnreachable;
+                break;
+            }
+        }
+    }
+
     // "4851,4852 ,7175" -> {4851, 4852, 7175}. False for an empty token, a
     // non-number, a zero, or more than kPlanMaxEntries entries.
     inline bool ParsePlanEntries(const std::string& text, std::vector<std::uint32_t>& out)
@@ -437,7 +489,7 @@ namespace ai
     // anything else unparseable drops that list alone. Returns "" when the
     // list was kept as written, else why it was cut or dropped, naming the plan and the list.
     inline std::string ParsePlanUnitList(const std::string& plan, const char* list, const std::string& text,
-        std::vector<std::uint32_t>& out)
+        std::vector<std::uint32_t>& out, const char* what = "creature entries")
     {
         std::vector<std::uint32_t> parsed;
         if (ParsePlanEntries(text, parsed))
@@ -455,13 +507,13 @@ namespace ai
             std::size_t first = token.find_first_not_of(" \t");
             std::size_t last = token.find_last_not_of(" \t");
             if (first == std::string::npos)
-                return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
             ++count;
             token = token.substr(first, last - first + 1);
             if (count <= kPlanMaxEntries)
             {
                 if (token.size() > 9 || token.find_first_not_of("0123456789") != std::string::npos)
-                    return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                    return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
                 std::uint32_t value = 0;
                 try
                 {
@@ -469,10 +521,10 @@ namespace ai
                 }
                 catch (...)
                 {
-                    return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                    return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
                 }
                 if (value == 0)
-                    return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+                    return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
                 parsed.push_back(value);
             }
             if (comma == std::string::npos)
@@ -480,7 +532,7 @@ namespace ai
             pos = comma + 1;
         }
         if (count <= kPlanMaxEntries)
-            return "plan '" + plan + "': " + list + " is not a list of creature entries, dropped";
+            return "plan '" + plan + "': " + list + " is not a list of " + what + ", dropped";
         out = std::move(parsed);
         return "plan '" + plan + "': " + list + " has " + std::to_string(count) + " entries, kept the first " +
             std::to_string(kPlanMaxEntries);
@@ -502,12 +554,14 @@ namespace ai
         BadParam,         // wait_object state other than 0-2; hold with both done flags, an encounter
                           // flag without the data flag or a state above 4, an object state above 2;
                           // the exact flag on a step that is not a move; gossip with an option
-                          // outside 1-15 or with any flag; use_on with any flag or param;
-                          // a stand_pull pull with param above kPlanMaxStandPullClear;
+                          // outside 1-15, a flag but 512/4096/2/4, or a door on another kind; use_on with a flag
+                          // but 2/4 or a param; a stand_pull pull with param above kPlanMaxStandPullClear;
+                          // a boss with both the old skip flag and the never-skip flag;
+                          // the never-skip flag on a kind other than boss;
                           // the wade flag on a kind other than move, pull or boss;
                           // a pull row whose item (the bodies ceiling) is above kPlanMaxPullBodies;
-                          // an open_proof whose proof equals its entry (no 2048), with param, a flag but 2048,
-                          // or 2048 on any row that is not open_proof
+                          // an open_proof whose proof equals its entry (no 2048), with param, a flag but
+                          // 2048/2/4, or 2048 on any row that is not open_proof
         BadPoint,         // not a finite point; a use_on or an open_proof without a point (0,0,0)
         BadEntries,       // `entries` is not a comma list of non-zero creature entries; an open_proof names exactly one
     };
@@ -552,7 +606,14 @@ namespace ai
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagNoDefer) && step.kind != PlanStepKind::Pull)
             return PlanStepRefusal::BadParam;
-        if ((step.flags & kPlanFlagSkipUnreachable) && step.kind != PlanStepKind::Boss)
+        if ((step.flags & kPlanFlagSkipUnreachable) && step.kind != PlanStepKind::Boss &&
+            step.kind != PlanStepKind::Gossip)
+            return PlanStepRefusal::BadParam;
+        if (step.door && step.kind != PlanStepKind::Gossip)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagNoSkip) && step.kind != PlanStepKind::Boss)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagNoSkip) && (step.flags & kPlanFlagSkipUnreachable))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagStandPull) && step.kind != PlanStepKind::Boss && step.kind != PlanStepKind::Pull)
             return PlanStepRefusal::BadParam;
@@ -602,7 +663,7 @@ namespace ai
                         return PlanStepRefusal::BadRadius;
                     if (step.x == 0.0f && step.y == 0.0f && step.z == 0.0f)
                         return PlanStepRefusal::BadPoint;
-                    if (step.param != 0 || (step.flags & ~kPlanFlagProofCreature) != 0)
+                    if (step.param != 0 || (step.flags & ~(kPlanFlagProofCreature | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
                         return PlanStepRefusal::BadParam;
                     if (!(step.flags & kPlanFlagProofCreature) && step.entries.front() == step.entry)
                         return PlanStepRefusal::BadParam;
@@ -613,19 +674,20 @@ namespace ai
             case PlanStepKind::Gossip:
                 if (step.entry == 0)
                     return PlanStepRefusal::MissingEntry;
-                // The one flag read on a gossip is kPlanFlagDeadNpcIsDone (team flags come with a later change): any other set
-                // one is refused, not ignored.
-                if (step.param < 1 || step.param > kPlanMaxGossipOption || (step.flags & ~kPlanFlagDeadNpcIsDone) != 0)
+                // A gossip reads the dead-is-done and skip-unreachable flags (a door row per team carries 2 or 4): any
+                // other set one is refused, not ignored.
+                if (step.param < 1 || step.param > kPlanMaxGossipOption ||
+                    (step.flags & ~(kPlanFlagDeadNpcIsDone | kPlanFlagSkipUnreachable | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::UseOn:
                 // The object and the item used on it; the point names the object (the commander's entry:<id>@x,y,z).
-                // No flag or param is read: a set one is refused, not ignored.
+                // Only the team flags are read: any other set flag or a param is refused, not ignored.
                 if (step.entry == 0 || step.item == 0)
                     return PlanStepRefusal::MissingEntry;
                 if (step.x == 0.0f && step.y == 0.0f && step.z == 0.0f)
                     return PlanStepRefusal::BadPoint;
-                if (step.flags != 0 || step.param != 0)
+                if ((step.flags & ~(kPlanFlagAlliance | kPlanFlagHorde)) != 0 || step.param != 0)
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::WaitObject:
@@ -751,6 +813,22 @@ namespace ai
             return failed.empty();
         }
 
+        // Loading only: the plan's must-interrupt spell ids (`interrupt_spells`,
+        // a comma list as in `entries`; '' none). False after the seal or for an
+        // unknown plan. An unparseable list is dropped by itself, empty.
+        bool SetInterruptSpells(const std::string& planName, const std::string& text, std::string& error)
+        {
+            if (Sealed())
+                return false;
+            auto it = plans_.find(planName);
+            if (it == plans_.end())
+                return false;
+            std::vector<std::uint32_t> parsed;
+            error = ParsePlanUnitList(planName, "interrupt_spells", text, parsed, "spell ids");
+            it->second.interruptSpells = std::move(parsed);
+            return error.empty();
+        }
+
         bool AddLeg(const std::string& planName, std::uint8_t leg, const std::string& name)
         {
             if (Sealed())
@@ -781,6 +859,28 @@ namespace ai
             it->second.steps.push_back(std::move(step));
             ++steps_;
             return PlanStepRefusal::None;
+        }
+
+        // Loading only: the never-skip flag on the boss steps of `entry` in the plan (a required boss whose gate stands
+        // outside its own leg, or whose absence means the instance's own completion event failed). The row key is the
+        // plan and the entry, so a plan re-export that renumbers the step keeps the flag. False before the seal, for an
+        // unknown plan or entry, and when no boss step matches (a plan this world does not have).
+        bool MarkBossEntryNoSkip(const std::string& planName, std::uint32_t entry)
+        {
+            if (Sealed() || !entry)
+                return false;
+            auto it = plans_.find(planName);
+            if (it == plans_.end())
+                return false;
+            bool marked = false;
+            for (PlanStep& step : it->second.steps)
+                if (step.kind == PlanStepKind::Boss && step.entry == entry)
+                {
+                    step.flags |= kPlanFlagNoSkip;
+                    step.flags &= ~kPlanFlagSkipUnreachable;
+                    marked = true;
+                }
+            return marked;
         }
 
          // Loading only (the loader reads needs after steps): one ai_dungeon_leg_need row.
@@ -868,6 +968,9 @@ namespace ai
                 {
                     return a.leg != b.leg ? a.leg < b.leg : a.seq < b.seq;
                 });
+                // After the sort: a boss whose leg reaches a door or object step before its next fight step is never
+                // waived (a reload reads the same rows into the same flags, so it is no change).
+                MarkGatedBosses(steps);
                 std::sort(entry.second.legs.begin(), entry.second.legs.end(),
                     [](const PlanLeg& a, const PlanLeg& b) { return a.leg < b.leg; });
                 std::sort(entry.second.needs.begin(), entry.second.needs.end(),
@@ -1008,9 +1111,9 @@ namespace ai
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    // Whether a pull or boss step is meant for a party of `team`
-    // (kPlanFlagAlliance or kPlanFlagHorde; 0 = unknown, everything is). A step
-    // with neither team flag is for both.
+    // Whether a step is meant for a party of `team` (kPlanFlagAlliance or kPlanFlagHorde; 0 = unknown, everything is).
+    // A pull or boss row is fought only for its team, and a gossip, open, use_item, use_on or wait_object row (a door
+    // per team) is skipped for the other one. A step with neither team flag is for both.
     inline bool StepForTeam(const PlanStep& step, std::uint32_t team)
     {
         std::uint32_t const teams = step.flags & (kPlanFlagAlliance | kPlanFlagHorde);

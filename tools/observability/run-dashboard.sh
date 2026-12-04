@@ -80,9 +80,27 @@ resolve_tag() {
 
 download() {
   local tag="$1"
-  local url="https://github.com/${REPO}/releases/download/${tag}/tortoise-observability-linux-amd64"
+  local base="https://github.com/${REPO}/releases/download/${tag}"
   echo "downloading tortoise-observability ${tag} ..."
-  curl -fsSL -o "$BIN.new" "$url"
+  if ! curl -fsSL -o "$BIN.new" "${base}/tortoise-observability-linux-amd64"; then
+    rm -f "$BIN.new"
+    echo "download failed for ${tag}" >&2
+    exit 1
+  fi
+  if ! curl -fsSL -o "$BIN.sha256" "${base}/tortoise-observability-sha256.txt"; then
+    rm -f "$BIN.new" "$BIN.sha256"
+    echo "no checksum published for ${tag}: refusing to install" >&2
+    exit 1
+  fi
+  local want have
+  want="$(grep -E 'tortoise-observability-linux-amd64$' "$BIN.sha256" | cut -d' ' -f1)"
+  have="$(sha256sum "$BIN.new" | cut -d' ' -f1)"
+  if [[ -z "$want" || "$want" != "$have" ]]; then
+    rm -f "$BIN.new" "$BIN.sha256"
+    echo "checksum mismatch for ${tag}: refusing to install" >&2
+    exit 1
+  fi
+  rm -f "$BIN.sha256"
   chmod +x "$BIN.new"
   mv "$BIN.new" "$BIN"
   echo "$tag" > "$BIN.tag"

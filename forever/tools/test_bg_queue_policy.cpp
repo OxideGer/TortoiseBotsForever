@@ -105,6 +105,9 @@ int main()
     CHECK(!bg::BgBoundQueueHeld(true, true, false, false));   // the human left or cancelled the queue
     CHECK(!bg::BgBoundQueueHeld(false, true, true, true));    // no human to follow at all
 
+    // R3: the random queue is the core's BattlegroundTypeId 32 (SharedDefines.h `BATTLEGROUND_RB = 32`), kept in BgIds.h.
+    CHECK(bg::kRandomListId == 32);
+
     // R1: an Alterac Valley banner's node is the classic script's own decode of its spawn group, `(groupId - 300000) / 10`
     // (GetSpawnEvent), inside the 15 nodes; anything outside them is no node.
     CHECK(bg::AvNodeOfSpawnGroup(300000) == 0);

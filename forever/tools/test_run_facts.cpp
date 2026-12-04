@@ -6,7 +6,7 @@
 // It runs the REAL Turtle decision header (DungeonRun::Tick) over the exported Ragefire Chasm plan (9 legs, 84 steps) with a SCRIPTED world that implements
 // the StepWorld interface and fills the plain observation structs the way the ForeverCore reader does; every `Facts` of every tick is built by the
 // glue's pure half (ApplyConfig, RollUpParty, ReadLeadFacts, ReadFightFacts, ReadStepFacts). It then checks:
-//   * each scenario (happy, rest, death, wipe, pack, hop) walks the plan to its end (state Done, step 84 of 84) or, for wipe, through the revive;
+//   * each scenario (happy, rest, death, wipe, pack, hop, critter) walks the plan to its end (state Done, step 84 of 84) or, for wipe, through the revive;
 //   * every field the coverage table (forever/docs/RUN-S6-F-FIELDS.tsv) calls skipped, never or notknown is still its `Facts()` default after every tick of
 //     every scenario (an unfilled field stays the safe default: the proof of "the 86 stay unfilled");
 //   * the fields the table calls filled / config / forced and that the scenarios changed from the default are listed (the rest are core-only reads the
@@ -138,6 +138,7 @@ struct Mob
     bool alive = true;
     bool ownWaypoint = false;
     bool boss = false;
+    bool critter = false;
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -160,6 +161,7 @@ public:
     PlanStep const* step = nullptr;             // the step the mobs belong to
     std::size_t stepIndex = 0;
     bool bossDead = false;
+    bool critterAdded = false;
 
     void Prepare(Run const& r)
     {
@@ -198,6 +200,17 @@ public:
                 m.ownWaypoint = k == 0;
                 mobs.push_back(m);
             }
+        }
+        if (scn == "critter" && step->kind == ai::PlanStepKind::Pull && !critterAdded)
+        {
+            // A Black Rat (2110, 1 hp critter) beside the pull: the party stays in combat with it after the pull's units die.
+            Mob rat;
+            rat.handle = nextHandle++;
+            rat.entry = 2110;
+            rat.x = step->x + 28.0f; rat.y = step->y; rat.z = step->z;
+            rat.critter = true;
+            mobs.push_back(rat);
+            critterAdded = true;
         }
     }
 
@@ -255,6 +268,13 @@ public:
             }
         return !out.empty();
     }
+    bool BossPatrol(ai::PlanStep const& s, std::uint32_t& cycleMs) override
+    {
+        if (!step || step->kind != ai::PlanStepKind::Boss || step->entry != s.entry)
+            return false;
+        cycleMs = 60000;
+        return true;
+    }
     void HopCandidates(float range, float cx, float cy, float, std::vector<fx::HopObs>& out) override
     {
         if (scn != "hop")
@@ -273,7 +293,7 @@ public:
     void HostilesNear(float, std::vector<fx::ForwardObs>& out) override
     {
         for (Mob const& m : mobs)
-            if (m.alive)
+            if (m.alive && !m.critter)
                 out.push_back(fx::ForwardObs{ m.entry, m.x, m.y, m.z, 20.0f });
     }
     void NotKnown(char const* field) override { notKnown.insert(field); }
@@ -296,6 +316,15 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
     fx::ApplyConfig(f, cfg);
 
     char const* names[5] = { "Mtank", "Mpriest", "Mdpsa", "Mdpsb", "Mdpsc" };
+    bool partnerAlive = false, partnersAmbient = true;
+    for (Mob const& m : w.mobs)
+        if (m.alive)
+        {
+            partnerAlive = true;
+            if (!m.critter)
+                partnersAmbient = false;
+        }
+    std::vector<fx::CombatPartners> partners;
     std::vector<fx::PartyEntry> party;
     for (int i = 0; i < 5; ++i)
     {
@@ -322,6 +351,11 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         m.tank = i == 0; m.healer = i == 1; m.core = i < 2; m.level = 18; m.healerSight = true;
         m.actedMs = e.inCombat ? 0u : 0xFFFFFFFFu;
         party.push_back(e);
+        fx::CombatPartners b;
+        b.inCombat = e.inCombat;
+        b.read = partnerAlive;
+        b.allAmbient = partnersAmbient;
+        partners.push_back(b);
     }
     fx::RollUpParty(f, party);
 
@@ -352,6 +386,13 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
             {
                 fx::EngagedObs e;
                 e.handle = m.handle; e.entry = m.entry; e.x = m.x; e.y = m.y; e.z = m.z; e.distLead = Dist2(w.x, w.y, m.x, m.y);
+                e.creature = true;
+                e.health = e.maxHealth = 100;
+                if (m.critter)
+                {
+                    e.creatureType = kCreatureCritter;
+                    e.health = e.maxHealth = 1;
+                }
                 e.partyHits = true; e.hitsParty = true;
                 engaged.push_back(e);
             }
@@ -366,7 +407,7 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
                     o.state = m.alive ? OwnUnitState::Alive : OwnUnitState::Dead;
             own.push_back(o);
         }
-        fx::ReadFightFacts(f, r.plan, engaged, &own, nullptr);
+        fx::ReadFightFacts(f, r.plan, engaged, &own, nullptr, true, fx::CritterOnlyCombat(partners));
     }
     fx::ReadLeadFacts(f, lo);
 }
@@ -458,13 +499,26 @@ Result RunScenario(ai::DungeonPlan const* plan, std::string const& scn, int maxT
             else
                 w.mana = 55;
             for (Mob& m : w.mobs)
-                if (w.step && Dist2(m.x, m.y, w.step->x, w.step->y) <= w.step->radius + 30.0f)
+                if (!m.critter && w.step && Dist2(m.x, m.y, w.step->x, w.step->y) <= w.step->radius + 30.0f)
                     m.alive = false;
+            if (scn == "critter")
+                for (Mob const& m : w.mobs)
+                    if (m.critter && m.alive)
+                    {
+                        // The party stays in combat with the rat beside the finished pull: the read must end the fight.
+                        w.fightTicks = 1;
+                        break;
+                    }
         }
         if (verb == "rest" || r.phase == Phase::Rest)
         {
             w.mana = std::min(100, w.mana + 15);
             w.health = std::min(100, w.health + 15);
+        }
+        if (scn == "critter" && r.step != w.stepIndex)
+        {
+            // The rat's step is behind the run: the world's combat flag goes with it.
+            w.fightTicks = 0;
         }
         res.ticks = tick + 1;
         if (r.state == State::Done || r.state == State::Paused)
@@ -566,8 +620,9 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         if (!g.approachIncomplete || g.approachKnown)
             failures.push_back("a walk back whose path ends short must read approachIncomplete");
     }
-    // boss search: alive, dead, own dead, not loaded grid
-    for (int variant = 0; variant < 4; ++variant)
+    // boss search: alive, dead, own dead, not loaded grid, the pool cases (four spawn rows of the entry, one own), and the two orders
+    // of a dead-and-gone spawn and a loaded corpse (the corpse must survive the dead-and-gone evidence in either order)
+    for (int variant = 0; variant < 10; ++variant)
     {
         ScriptWorld w;
         Run r = Start(plan);
@@ -581,10 +636,57 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
             int variant = 0;
             bool BossSpawns(ai::PlanStep const& s, std::vector<fx::BossSpawnObs>& out) override
             {
-                fx::BossSpawnObs a;
-                a.handle = 9; a.isOwn = variant == 2; a.entry = s.entry; a.x = s.x + 40; a.y = s.y; a.z = s.z;
-                a.loaded = variant != 3; a.gridLoaded = variant != 3; a.alive = variant == 0;
-                out.push_back(a);
+                if (variant >= 8)
+                {
+                    fx::BossSpawnObs gone;
+                    gone.entry = s.entry; gone.loaded = false; gone.gridLoaded = true; gone.respawnPending = true;
+                    gone.x = s.x + 80; gone.y = s.y; gone.z = s.z;
+                    fx::BossSpawnObs corpse;
+                    corpse.entry = s.entry; corpse.handle = 9; corpse.loaded = true; corpse.alive = false;
+                    corpse.x = s.x + 40; corpse.y = s.y; corpse.z = s.z;
+                    if (variant == 8)
+                    {
+                        out.push_back(gone);
+                        out.push_back(corpse);
+                    }
+                    else
+                    {
+                        out.push_back(corpse);
+                        out.push_back(gone);
+                    }
+                    return true;
+                }
+                if (variant < 4)
+                {
+                    fx::BossSpawnObs a;
+                    a.handle = 9; a.isOwn = variant == 2; a.entry = s.entry; a.x = s.x + 40; a.y = s.y; a.z = s.z;
+                    a.loaded = variant != 3; a.gridLoaded = variant != 3; a.alive = variant == 0;
+                    out.push_back(a);
+                    return true;
+                }
+                // A pooled boss: four spawn rows, one of them the step's own (row 0). Each case is one reset of the pool.
+                for (int i = 0; i < 4; ++i)
+                {
+                    fx::BossSpawnObs o;
+                    o.entry = s.entry; o.isOwn = i == 0; o.x = s.x + 40.0f * float(i); o.y = s.y; o.z = s.z;
+                    if (variant == 4)                       // every spot killed, bodies gone
+                    {
+                        o.loaded = false; o.gridLoaded = false; o.respawnPending = true;
+                    }
+                    else if (variant == 5)                  // only a non-own spot killed and gone; the own spot never spawned
+                    {
+                        o.loaded = false; o.gridLoaded = true; o.respawnPending = i == 1;
+                    }
+                    else if (variant == 6)                  // no spot ever spawned; row 0's grid is not loaded
+                    {
+                        o.loaded = false; o.gridLoaded = i != 0; o.respawnPending = false;
+                    }
+                    else                                    // the up spot (a non-own row) lives, at its point
+                    {
+                        o.loaded = i == 1; o.gridLoaded = true; o.alive = i == 1; o.handle = i == 1 ? 9 : 0;
+                    }
+                    out.push_back(o);
+                }
                 return true;
             }
         };
@@ -601,6 +703,12 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         if (variant == 1) ok = ok && f.bossSearchDead && f.bossSearchCorpseGuid == 9;
         if (variant == 2) ok = ok && f.bossSearchOwnDead;
         if (variant == 3) ok = ok && f.bossSearchUnloaded && !f.bossSearchAlive && !f.bossSearchDead;
+        if (variant == 4) ok = ok && f.bossSearchDead && f.bossSearchOwnDead && f.bossSearchCorpseGuid == 0;
+        if (variant == 5) ok = ok && f.bossSearchDead && !f.bossSearchOwnDead && !f.bossSearchAlive && !f.bossSearchUnloaded && f.bossSearchCorpseGuid == 0;
+        if (variant == 6) ok = ok && !f.bossSearchDead && !f.bossSearchAlive && !f.bossSearchOwnDead && f.bossSearchUnloaded;
+        if (variant == 7) ok = ok && f.bossSearchAlive && f.bossSearchAliveEntry == plan->steps[firstBoss].entry && f.bossAliveX == w.x + 40.0f;
+        if (variant == 8 || variant == 9)
+            ok = ok && f.bossSearchDead && !f.bossSearchOwnDead && f.bossSearchCorpseGuid == 9 && f.bossSearchCorpseX == w.x + 40.0f;
         if (!ok)
             failures.push_back("boss search variant " + std::to_string(variant));
     }
@@ -635,6 +743,58 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         if (!(f.anyInCombat && f.leadInCombat && f.minManaPct == 40 && f.minHealerManaPct == 70 && f.minHealthPct == 60 && f.rezzer && f.eating == 1))
             failures.push_back("party roll-up");
     }
+    // A critter (or a one-hp ambient creature) is never an engaged unit, and a combat flag it holds alone is no fight:
+    // the read hands the policy no combat, so a finished pull's fight ends instead of running the ceiling to a pause.
+    {
+        fx::EngagedObs rat;
+        rat.handle = 0xF13000083E00763Dull;
+        rat.entry = 2110;
+        rat.creature = true;
+        rat.creatureType = kCreatureCritter;
+        rat.health = rat.maxHealth = 1;
+        rat.partyHits = true;
+        rat.hitsParty = true;
+        Facts f;
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.members.resize(1);
+        f.members[0].name = "Mtank";
+        f.members[0].inCombat = true;
+        std::size_t cut = 0;
+        fx::ReadFightFacts(f, nullptr, { rat }, nullptr, &cut, true, true);
+        bool ok = cut == 0 && f.engagedRead && f.engagedUnits.empty() && !f.anyInCombat && !f.leadInCombat &&
+            !f.staleCombat && !f.members[0].inCombat;
+        // A real unit beside it is the fight, and only it is engaged.
+        fx::EngagedObs mob = rat;
+        mob.handle = 0xF130000F0F000001ull;
+        mob.entry = 3853;
+        mob.creatureType = kCreatureHumanoid;
+        mob.health = mob.maxHealth = 100;
+        Facts g;
+        g.anyInCombat = true;
+        g.leadInCombat = true;
+        fx::ReadFightFacts(g, nullptr, { rat, mob }, nullptr, &cut, true, false);
+        ok = ok && g.anyInCombat && g.leadInCombat && g.engagedUnits.size() == 1 && g.engagedUnits[0].entry == 3853;
+        // One hp is ambient whatever its creature type.
+        fx::EngagedObs beetle = rat;
+        beetle.creatureType = kCreatureBeast;
+        Facts h;
+        h.anyInCombat = true;
+        fx::ReadFightFacts(h, nullptr, { beetle }, nullptr, &cut, true, true);
+        ok = ok && h.engagedUnits.empty() && !h.anyInCombat;
+        // The decision over the bots' partner reads: any in-combat bot with an unread or real partner keeps the fight.
+        fx::CombatPartners in, out, unread, real;
+        in.inCombat = true; in.read = true;
+        out.inCombat = false;
+        unread.inCombat = true; unread.read = false;
+        real.inCombat = true; real.read = true; real.allAmbient = false;
+        ok = ok && fx::CritterOnlyCombat({ in }) && fx::CritterOnlyCombat({ out, in }) &&
+            !fx::CritterOnlyCombat({ in, unread }) && !fx::CritterOnlyCombat({ in, real }) && !fx::CritterOnlyCombat({ out });
+        if (!ok)
+            failures.push_back("a critter is never an engaged unit and its combat alone is no fight");
+        else
+            std::printf("critter engaged read: excluded, its combat alone is no fight: ok\n");
+    }
 }
 }   // namespace
 
@@ -659,7 +819,7 @@ int main(int argc, char** argv)
     std::printf("plan %s: %zu steps\n", name.c_str(), plan->steps.size());
 
     // ---- the scenarios ----
-    for (char const* scn : { "happy", "rest", "death", "wipe", "pack", "hop" })
+    for (char const* scn : { "happy", "rest", "death", "wipe", "pack", "hop", "critter" })
     {
         Result res = RunScenario(plan, scn, 4000);
         std::printf("scenario %-6s ticks %4d step %zu/%zu state %s  orders:", scn, res.ticks, res.step, plan->steps.size(), StateName(res.state));
@@ -676,7 +836,7 @@ int main(int argc, char** argv)
         DirectChecks(plan, bad);
         for (std::string const& b : bad)
             fail(b);
-        std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x4, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");
+        std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");
     }
 
     // ---- the coverage table ----
@@ -745,10 +905,12 @@ int main(int argc, char** argv)
         Facts f;
         fx::Config cfg;
         fx::ApplyConfig(f, cfg);
-        f.stragglerPull = true; f.autoCc = true; f.pullStand = true; f.dryWalk = true; f.walkBackRescue = true; f.teleportReturnYd = 120.0f; f.respawnNest = true;
-        f.joinerCeiling = 5; f.reviveHoldYd = 100.0f;
+        f.standPullPreCc = true; f.totemFocus = true; f.auraGatedTargets = true; f.packFocusSparesTacticUnits = true;
+        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.lootFfaOn = true; f.rezHold = true;
+        f.botKeysForPlayers = true;
         fx::ApplyConfig(f, cfg);
-        if (f.stragglerPull || f.autoCc || f.pullStand || f.dryWalk || f.walkBackRescue || f.teleportReturnYd != 0.0f || f.respawnNest || f.joinerCeiling || f.reviveHoldYd != 0.0f)
+        if (f.standPullPreCc || f.totemFocus || f.auraGatedTargets || f.packFocusSparesTacticUnits || f.dryWalk ||
+            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.lootFfaOn || f.rezHold || f.botKeysForPlayers)
             fail("ApplyConfig left a forced-off feature on");
         else
             std::printf("ApplyConfig forces the unported features off: ok\n");

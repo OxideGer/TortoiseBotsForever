@@ -46,11 +46,34 @@ call is a public `WorldSession`/`Player`/`BattlegroundMgr`/`ScriptMgr` member th
   position is typed in: the only float constants live in `policy/bg/BgLimits.h`.
 - **Status and events**: `.tb bg status`, `.tb bg events [since=N]` (TB-COMMANDS section 22).
 
+## R3: the random battleground queue (list 32)
+
+`TortoiseBots.Bg.Maps` accepts `random`, the core's random battleground queue (SharedDefines `BATTLEGROUND_RB = 32`). The module
+never picks the map: `CreateNewBattleground` builds the instance from a weighted pick of the core's list and keeps the queue id 32
+(`Battleground::GetQueueID().BattlemasterListId`), while `Battleground::GetTypeID()` is the picked map's list id. So:
+
+- `host/bg/TbBgMapData` grows a fourth entry, `BgMapKind::Random`, whose `mapId` is the list's first map (the core reads a random
+  queue's bracket from it). Its `randomMaps` are the maps the core can pick (template present, game data present, as `GetRandomBG`
+  filters). Random is off, with the first reason in its one log line, unless the template exists, has maps, is not `InternalOnly`,
+  is not disabled, and every playable map is a map this round manages and has enabled; a list whose largest minimum does not fit
+  its smallest side is off too, since one side target serves every pick. `BgMapByMapId` skips the entry, so a WSG match on map
+  489 never reads as random.
+- `Bg.Maps` membership is config, not data: random is played only when `random` **and** every map of `randomMaps` is listed too,
+  because one unlisted map would hand a random pick to a map the fill never queued for. `.tb bg status` names the missing one.
+  Taking that map back out (while `random` stays listed) drains list 32 the same way, and a queued or invited bot whose map is no
+  longer played leaves instead of accepting.
+- `TbBgQueue.cpp` asks `MatchListId(bg)` (`GetQueueID().BattlemasterListId`) everywhere it used `GetTypeID()`: tracks, caps,
+  `DemandInInstance`, the drain and the status line. A random track therefore keys on 32 and the picked map is read through
+  `BgMapByMapId(bg->GetMapId())` for objectives and scores. The core's invite hook names the picked map, not the queue, so the
+  hook resolves the bot's own queue record (`InvitedQueueType`) before it reads `PlayedMap`.
+- The random bucket's target is the largest of its maps' effective minimums (`BgSideMin` per map), capped at the smallest full
+  side, then passed through `HumanBgSideTarget`. Single-map queues keep their old path.
+
 ## Pure half (core-free, tested)
 
 `ai/playerbot/policy/bg/`:
 
-- `BgIds.h` — the maps (489/529), list ids (2/3), GO entries, world states; `forever/tools/test_bg1_wiring.py` greps the pinned core.
+- `BgIds.h` — the maps (489/529), list ids (2/3/32), GO entries, world states; `forever/tools/test_bg1_wiring.py` greps the pinned core.
 - `BgQueuePolicy.h` — D4 eligibility in the spec's order, D5's queue cleanup and follow rule, and the bucket rules the host reads
   every pass: `BgSideNeed` (queued and invited count), `BgVetoCreate` (the creation veto), `BgAcceptEligible` (the refusals that
   still matter at accept), `BgAcceptCapsOver` (an invitation enters an instance that already exists: only Bg.MaxBots is re-read,
@@ -59,7 +82,8 @@ call is a public `WorldSession`/`Player`/`BattlegroundMgr`/`ScriptMgr` member th
   humans are already inside reserves nothing, and only the fill's own bucket is exempt), `BgBoundQueueHeld` with
   `BgHumanInTrackMatch` (only the human's entry into this track's own battleground and instance holds the queue), `BgQueuedDrop`
   (orphan grace and hard timeout), `kBgDeficitMs`, `BgDrainKeepsActiveMatch` (only the match a bot is inside keeps its slot when
-  its map is dropped), and `BgSideMin` with `BgBucketCanMatch`, `BgPlanFill` and `BgChargeBucket` (the floor the core starts at,
+  its map is dropped), `BgRandomSideMin` (a random queue's target: largest minimum, smallest full side), and `BgSideMin` with
+  `BgBucketCanMatch`, `BgPlanFill` and `BgChargeBucket` (the floor the core starts at,
   what the shared bot cap can pay for, and what a cap lowered under reservations already made hands back).
 - `BgJoinLeavePolicy.h` — the accept and leave rolls, `BgHumanEntryInviteAnswer` (a free bot needs a human inside its instance, a
   bound bot its own human; no "invited" input), `BgInviteDeadlinePassed` and `BgMasterLeave` with `kBoundMasterGraceMs`.
@@ -68,13 +92,13 @@ call is a public `WorldSession`/`Player`/`BattlegroundMgr`/`ScriptMgr` member th
 ## Tests
 
 ```
-g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_queue_policy.cpp       # 59 checks
-g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_bucket_policy.cpp      # 116 checks: need/veto/drop/accept/caps/leftovers/follow/AV target/capacity/bot budget/charge/drain
+g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_queue_policy.cpp       # 60 checks
+g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_bucket_policy.cpp      # 119 checks: need/veto/drop/accept/caps/leftovers/follow/AV target/random target/capacity/bot budget/charge/drain
 g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_join_leave_policy.cpp  # 8234 checks: rolls, invites, MaxMinutes, master grace
 g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_pool_schedule_policy.cpp  # the BG hold and the stop skip
 g++ -std=c++17 -O1 -Wall -Wextra tools/test_human_bg_demand_policy.cpp              # the min-5 case (reuses the shared policy)
-python3 -m unittest forever.tools.test_bg1_wiring                                   # the wiring pins (30 tests; the core-text pins skip without a checkout)
-BG_MUTATE=1 python3 -m unittest forever.tools.test_bg1_wiring                       # each pin fails on its own mutation (67)
+python3 -m unittest forever.tools.test_bg1_wiring                                   # the wiring pins (32 tests; the core-text pins skip without a checkout)
+BG_MUTATE=1 python3 -m unittest forever.tools.test_bg1_wiring                       # each pin fails on its own mutation (77)
 python3 forever/tools/slice_gen_context.py --check                                  # clean
 ```
 

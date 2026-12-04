@@ -45,8 +45,29 @@ CMAKE = os.path.join(ROOT, "CMakeLists.txt")
 OUT = os.path.join(ROOT, "forever", "conf", "aiplayerbot.conf.dist")
 DOCS_OUT = os.path.join(ROOT, "docs", "server", "config-keys.md")
 KNOBS = os.path.join(ROOT, "forever", "data", "run-knobs-139.tsv")
+GEAR_PROGRESSION = os.path.join(ROOT, "forever", "data", "gear", "progression.csv")
 
 CALL = re.compile(r"\bconfig\.Get(Bool|Int|Float|String)Default\s*\(")
+# The milestone table's keys are built at run time from phase/class/spec/slot, so the call is not a literal and the
+# census cannot list it as an ordinary advertised key. The rows ship from forever/data/gear/progression.csv.
+GEAR_PROGRESSION_KEY = re.compile(r"^AiPlayerbot\.GearProgressionSystem\.\d+\.")
+
+# Keys the crawl still finds advertised, whose behaviour the module replaces with its own design. They are not shipped
+# and the docs say what runs instead, so an admin is not told the key works.
+REPLACED = {
+    "AiPlayerbot.RandomGearSeedEpicChance":
+        "the spawn kit uses the module's own quality mix (`TortoiseBots.Pool.GearOnCreate`), which never includes epics",
+    "AiPlayerbot.RandomGearUpgradeEnabled":
+        "the spawn kit and level-up gear have their own switches (`TortoiseBots.Pool.GearOnCreate`, `PoolGearTopUpOnLevel`)",
+    "AiPlayerbot.RandomGearTabards":
+        "the spawn kit never seeds a tabard",
+    "AiPlayerbot.RandomGearTabardsChance":
+        "the spawn kit never seeds a tabard",
+    "AiPlayerbot.RandomGearTabardsReplaceGuild":
+        "the spawn kit never seeds a tabard",
+    "AiPlayerbot.RandomGearLoweringChance":
+        "the spawn kit's quality follows the level band and is never lowered by a roll",
+}
 
 # Keys whose Forever default is a core-guarded constant in PlayerbotAIConfig.cpp, so the census cannot read the value
 # from the call. The value here is what the Forever build's own default is; the shared template keeps the Turtle value.
@@ -64,11 +85,23 @@ FOREVER_DEFAULTS = {
     "AiPlayerbot.AhBot.Neutral.MaxItems": "300",
 }
 
+# Keys whose name alone does not say what the switch does: one short line above the key in aiplayerbot.conf.dist.
+TEMPLATE_NOTES = {
+    "AiPlayerbot.DungeonRunStallGuards":
+        "0: the walk to the next point keeps its own retry rule. 1: a walk re-sent without motion is named at its pause "
+        "(the retries, the stand-in search and the rescues run first), and a partial route driven nine times without "
+        "closing in 5 yd pauses with stall:partial instead of the stuck pause",
+    "AiPlayerbot.DungeonRunBetweenRunsVendor":
+        "off: known quest-item gap, see issue. 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs.",
+}
+
 # Keys whose behaviour the census cannot show in a "consumed by" column, and that a reader needs in words.
 DOC_NOTES = {
     "AiPlayerbot.XPRate": "a free pool bot's kill earns this multiple of the server's experience (`3.0` by default); "
                           "a hire, an owned alt, an autonomous alt and a bot with a player master stay at the server "
                           "rate, and `1` turns it off",
+    "AiPlayerbot.DungeonRunBetweenRunsVendor": "off: known quest-item gap, see issue (a completed quest's turn-in stack can be sold); "
+                                               "1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs",
 }
 
 # Wired keys that can still stay idle because the server data does not supply what they act on. Kept in a section under
@@ -338,7 +371,8 @@ def advertised_unread(conf_text, wired):
     return [key for key in dict.fromkeys(listed)
             if not wired.get(key, False)
             and key != "AiPlayerbot.WorldBuff"
-            and not key.startswith("AiPlayerbot.WorldBuff.")]
+            and not key.startswith("AiPlayerbot.WorldBuff.")
+            and not GEAR_PROGRESSION_KEY.match(key)]
 
 
 def load_knobs():
@@ -352,6 +386,23 @@ def load_knobs():
         cols = raw.rstrip("\n").split("\t")
         knobs["AiPlayerbot." + cols[0]] = (cols[2], cols[3])
     return knobs
+
+
+def load_gear_progression():
+    """((phase, min, max), [(phase, class, spec, slot, item)]): the milestone table, written by gen_gear_progression.py."""
+    bands = []
+    rows = []
+    with open(GEAR_PROGRESSION, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("# band,"):
+                _, phase, low, high = line.split(",")
+                bands.append((int(phase), int(low), int(high)))
+            elif line and not line.startswith("#") and not line.startswith("phase,"):
+                rows.append(tuple(int(x) for x in line.split(",")))
+    if not bands or not rows:
+        raise SystemExit("empty or malformed " + GEAR_PROGRESSION)
+    return bands, rows
 
 
 def knob_note(status, where):
@@ -375,7 +426,8 @@ def render(entries, order, nonliteral_keys, wired):
     out.append("# do not edit by hand, run the tool. Every uncommented line is a key with the default the code has; a commented line is a")
     out.append("# key whose default the code computes, so it is left to the code until it is set here.")
     out.append("# Install as aiplayerbot.conf in the directory that holds worldserver.conf (see forever/docs/SLICE1-R4C-NOTES.md).")
-    out.append("# %d keys, %d with a literal default, %d computed; %d reads with a non-literal key are not listed."
+    out.append("# %d keys, %d with a literal default, %d computed; %d reads with a non-literal key are not listed"
+               " except the generated gear progression table at the end."
                % (len(shipped), sum(1 for k in shipped if entries[k]["lit"] is not None),
                   sum(1 for k in shipped if entries[k]["lit"] is None), nonliteral_keys))
     out.append("# %d key(s) the loader reads are consumed by no compiled file and are not listed here; docs/server/config-keys.md names them."
@@ -388,6 +440,8 @@ def render(entries, order, nonliteral_keys, wired):
         out.append("# %s  (%s, PlayerbotAIConfig.cpp:%d)" % (key, e["kind"].lower(), e["line"]))
         for note in e["notes"]:
             out.append("#   note: " + note)
+        if key in TEMPLATE_NOTES:
+            out.append("#   " + TEMPLATE_NOTES[key])
         if key in knobs:
             note = knob_note(*knobs[key])
             if note:
@@ -415,6 +469,19 @@ def render(entries, order, nonliteral_keys, wired):
     out.append("# Darkmoon Faire only (event 4): Sayge's Dark Fortune of Damage.")
     out.append("# AiPlayerbot.WorldBuff.0.0.0.0.0.4 = 23768")
     out.append("")
+    # The milestone table's keys are built at run time from phase/class/spec/slot. They are not literal Get*Default keys,
+    # so the loop above cannot write them; the rows come from the generated data file.
+    bands, rows = load_gear_progression()
+    out.append("# --- Gear progression table (AiPlayerbot.GearProgressionSystem) ---")
+    out.append("# Generated from forever/data/gear/progression.csv by forever/tools/gen_aiplayerbot_conf.py; do not edit by hand.")
+    out.append("# A level-60 pool bot grouped with a real player wears the row for its master's gear-score band.")
+    out.append("")
+    for phase, low, high in bands:
+        out.append("AiPlayerbot.GearProgressionSystem.%d.MinItemLevel = %d" % (phase, low))
+        out.append("AiPlayerbot.GearProgressionSystem.%d.MaxItemLevel = %d" % (phase, high))
+    out.append("")
+    for phase, class_id, spec, slot, item in rows:
+        out.append("AiPlayerbot.GearProgressionSystem.%d.%d.%d.%d = %d" % (phase, class_id, spec, slot, item))
     return "\n".join(out)
 
 
@@ -453,6 +520,15 @@ def render_docs(entries, order, wired, readers):
                "it fills is named there too, or when the loader consumes the value at the read itself (a cast, a "
                "clamp, a setter). The attribution and consumption rules are `tools/verify_config_usage.py`.")
     out.append("")
+    if REPLACED:
+        out.append("**Replaced keys.** A few keys are still advertised by the loader but the module implements the "
+                   "behaviour itself, so setting one changes nothing; the table names what runs instead.")
+        out.append("")
+    out.append("**Gear progression table.** `AiPlayerbot.GearProgressionSystem.<phase>.<class>.<spec>.<slot>` and the "
+               "per-phase `MinItemLevel`/`MaxItemLevel` keys are read through a computed key, so the census cannot list "
+               "them one by one. They ship at the end of `forever/conf/aiplayerbot.conf.dist`, generated from "
+               "`forever/data/gear/progression.csv`; `GearProgressionSystem.Enable` is the switch (default off).")
+    out.append("")
     noted = [key for key in order if key in DOC_NOTES and wired[key]]
     if noted:
         out.append("**Notable keys.** " + " ".join("`%s`: %s." % (key, DOC_NOTES[key]) for key in noted))
@@ -471,6 +547,9 @@ def render_docs(entries, order, wired, readers):
             if not shown:
                 shown = "the config accessor (`PlayerbotAIConfig.cpp:%d`)" % entry["line"]
             status = "yes"
+        elif key in REPLACED:
+            shown = "**replaced** — " + REPLACED[key]
+            status = "no"
         else:
             shown = "**not wired** — nothing in the Forever build reads it"
             status = "no"

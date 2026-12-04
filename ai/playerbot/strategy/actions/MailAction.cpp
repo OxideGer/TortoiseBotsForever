@@ -180,6 +180,12 @@ public:
         if (!GetMailOwner(bot))
             return false;
 
+        // A player-owned character collects at the mailbox only its own
+        // auction deliveries; the owner's personal mail stays in the box.
+        // A whispered `mail take` keeps collecting everything.
+        if (ai->IsOwnedBot() && event.getSource() == "rpg action" && (!mail || mail->messageType != MAIL_AUCTION))
+            return true;
+
         // A guild member's `disenchant` mail is the host service's: taking it
         // here would put the item in the bags with no queue row and no shield.
         if (tbhost::guild_orders::IsDisenchantServiceMail(bot, mail))

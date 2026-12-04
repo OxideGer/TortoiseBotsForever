@@ -19,8 +19,8 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/TravelMgr.h"
 #include "host/TbGuidKey.h"
+#include "host/travel/TbTravelCore.h"
 #include "host/TbTownActionHelpers.h"
-#include "SharedValueContext.h"
 #include "playerbot/WorldPosition.h"
 
 using namespace ai;
@@ -153,20 +153,10 @@ bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
     static std::unordered_set<uint32> ahMaps;
     static std::once_flag ahMapsInitOnce;
     std::call_once(ahMapsInitOnce, []() {
-        EntryGuidps const& guidps = GAI_VALUE_REF(EntryGuidps, "entry guidps");
-        EntryTravelPurposeMap const& purposeMap = GAI_VALUE_REF(EntryTravelPurposeMap, "entry travel purpose");
-        for (auto const& [entry, purpose] : purposeMap)
-        {
-            if (!(purpose & (uint32)TravelDestinationPurpose::AH))
-                continue;
-            auto it = guidps.find(entry);
-            if (it == guidps.end())
-                continue;
-            for (AsyncGuidPosition const& guidp : it->second)
-            {
-                ahMaps.insert(guidp.getMapId());
-            }
-        }
+        // The maps are collected with the purpose map at boot: the spawn index is released after the boot build and
+        // rebuilding it here would pay that cost on a bot tick.
+        for (uint32 mapId : tbhost::travel::AuctionHouseMaps())
+            ahMaps.insert(mapId);
     });
 
     bool sameMapHouse = (ahMaps.find(bot->GetMapId()) != ahMaps.end());
@@ -751,6 +741,10 @@ bool CanGetMailValue::Calculate() {
     if (AI_VALUE(bool, "should sell"))
         return false;
 
+    // A player-owned character walks to a mailbox only for its own auction
+    // deliveries; personal mail stays where the owner left it.
+    bool const owned = ai->IsOwnedBot();
+
     time_t cur_time = time(0);
     Player* master = bot;
     if (!master)
@@ -759,6 +753,9 @@ bool CanGetMailValue::Calculate() {
     for (auto itr = master->GetMails().begin(); itr != master->GetMails().end(); ++itr)
     {
         if ((*itr)->state == MAIL_STATE_DELETED || cur_time < (*itr)->deliver_time)
+            continue;
+
+        if (owned && (*itr)->messageType != MAIL_AUCTION)
             continue;
 
         if (MailHasItems(*itr) || (*itr)->money)

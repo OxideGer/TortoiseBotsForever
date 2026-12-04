@@ -2,7 +2,7 @@
 id: world-queues
 title: Dungeon & battleground queues
 category: world
-summary: How pool bots fill a player's dungeon party through the module's own queue and play Warsong Gulch, Arathi Basin and Alterac Valley.
+summary: How pool bots take part in the Classic Group Finder, fill a player's dungeon party, form crews in LookingForGroup, and play Warsong Gulch, Arathi Basin and Alterac Valley.
 tags: [world, queues, dungeons, battlegrounds, pvp]
 relates_to:
   - world-living-world
@@ -12,37 +12,101 @@ relates_to:
 
 # Dungeon & battleground queues
 
-This page explains how free pool bots fill a player's dungeon party and how they take part in battlegrounds. Their settings live in `aiplayerbot.conf` and `tortoisebots.conf`; see [Queue settings](../server/settings/queues.md).
+This page explains how free pool bots take part in the Classic Group Finder, fill a player's dungeon party, form their own crews in LookingForGroup, and take part in battlegrounds. Their settings live in `aiplayerbot.conf` and `tortoisebots.conf`; see [Queue settings](../server/settings/queues.md).
 
-<a id="looking-for-turtles-lft-dungeon-autofill"></a>
-## Dungeon fill: `.bot lfg`
+<a id="group-finder-and-dungeon-fill"></a>
+## Group Finder and the dungeon fill
 
-The client has no dungeon-finder window. The module runs its own queue, and you fill it from chat:
+ForeverCore's Classic **Group Finder** is the listing board: post a group for an activity, other players search it and
+apply, and joining is a normal group invite. There is no queue, role check or teleport. The module takes part in it.
+
+### Post a listing and wait
+- Post a listing for a dungeon activity. The module starts a fill timer for your group
+  ([`AiPlayerbot.RandomBotLftUpdateInterval`](../server/settings/queues.md#aiplayerbotrandombotlftupdateinterval), 15 s by
+  default). **Real players first:** anyone who applies and joins before the timer runs out takes the place, and the bots
+  only fill what is still missing afterwards.
+- When the timer runs out, the missing tank, healer and damage places are filled from the free pool of your faction. The
+  bots come from the same pool, with the same eligibility and role rules as the manual fill below. Your own bots already
+  in the party count toward the composition; a free bot of yours that is not grouped is used before a pool bot.
+- Delist and the timer stops. Bots already grouped stay with you until you leave the party or the world.
+- Only five-player dungeons are filled. A raid listing is shown on the board but gets no bots.
+
+### Bot-led groups in a search
+- When you search the Group Finder, the module tops up your faction's bot-led listings up to
+  [`AiPlayerbot.GroupFinderMaxBotListings`](../server/settings/queues.md#aiplayerbotgroupfindermaxbotlistings) (2 by
+  default). A listing holds four free bots of your faction in the activity's level band, one tank, one healer and two
+  damage bots, with the fifth seat for you.
+- Search a dungeon activity of your level and the matching bot group appears. Apply to it, or invite one of its members,
+  and you join it: you become the leader and the bots follow and fight for you into the instance.
+- A bot-led listing disappears when the group fills, the group enters the instance, a member is lost, the group breaks
+  up, or the fill is switched off. The number listed per faction never exceeds the bound above.
+
+### Manual shortcut: `.bot lfg`
+The chat command starts the same fill without posting a board listing. Use it when you know the group you want and do
+not need other players to find it.
 
 | Command | What it does |
 | :--- | :--- |
-| `.bot lfg join <dungeon id> <tank\|healer\|dps>` | Puts **you** in the fill queue for that dungeon. You must lead your party (or be alone); a raid and a full party of five are refused. |
+| `.bot lfg join <dungeon id> <tank\|healer\|dps>` | Starts the fill for that dungeon on **your** character. You must lead your party (or be alone); a raid and a full party of five are refused. |
 | `.bot lfg status` | Shows your entry: dungeon, role, the slots still missing and the bots already with you. |
-| `.bot lfg leave` | Leaves the queue and sends every bot it grouped with you back to its free life. |
+| `.bot lfg leave` | Leaves the fill and sends every bot it grouped with you back to its free life. |
 
 GameMasters have the same three verbs as `.tb lfg join|status|leave`; `.tb lfg status` shows every waiting player.
 
-Filling is demand-driven: with nobody waiting in the queue, no bot is grouped. The service is on by default ([`AiPlayerbot.RandomBotLftEnabled`](../server/settings/queues.md#aiplayerbotrandombotlftenabled)) and evaluates the queue every 15 s by default, taking at most one bot per pass.
+Filling is demand-driven: with no listing and nobody waiting, no bot is grouped. The service is on by default
+([`AiPlayerbot.RandomBotLftEnabled`](../server/settings/queues.md#aiplayerbotrandombotlftenabled)) and takes at most one
+bot per pass ([`AiPlayerbot.RandomBotLftMaxFillsPerInterval`](../server/settings/queues.md#aiplayerbotrandombotlftmaxfillsperinterval)).
 
 ### What the fill builds
-- A party is one tank, one healer and three damage dealers. Your own chosen role takes its slot, so a solo damage dealer gets a tank, a healer and two other damage bots.
-- Bots come from the free pool of **your faction**: masterless, ungrouped, alive, level 10 or more, standing in the world, not in a battleground or its queue, not teleporting, not on a flight and not in combat.
+- A party is one tank, one healer and three damage dealers. Your own role takes its slot, so a solo damage dealer gets a tank, a healer and two other damage bots.
+- Bots come from the free pool of **your faction**: masterless, ungrouped, alive, level 10 or more, standing in the world, not in a battleground or its queue, not teleporting, not on a flight and not in combat. A bot of yours needs none of the masterless rules.
 - A bot fills a role its own spec covers: a tanking spec for the tank slot, a healing spec for the healer slot, anything for damage. With [`AiPlayerbot.RandomBotLftAllowRoleBorrow`](../server/settings/queues.md#aiplayerbotrandombotlftallowroleborrow) on, any class that has the kit may be pulled into a missing role instead.
-- The bot joins through the core's own invite and accept, wears the group's role bit, and is rebuilt into the role's kit (the same rebuild `.tb role` runs). When the party breaks up or you leave the queue, its role and group are cleared again.
+- The bot joins through the core's own invite and accept, wears the group's role bit, and is rebuilt into the role's kit (the same rebuild `.tb role` runs). When the party breaks up or you leave, its role and group are cleared again. Your own bots keep their master and are not sent back to the pool.
 
 The fill never teleports anyone: the party walks to the instance portal. To bring a straggler, use [`.bot summon`](../play/commands/roster-and-hiring.md#bot-summon).
 
+<a id="bot-formed-lfg-crews"></a>
+## Bot-formed crews in LookingForGroup
+
+With [`AiPlayerbot.BotLfgGroups`](../server/settings/queues.md#aiplayerbotbotlfggroups) on (default `0`) and
+`AiPlayerbot.DungeonSelfClear = 1`, the server also forms its own crews out of the free pool. A player does not have to
+post a listing or run a command first:
+
+- A crew is four free bots of **one faction** in a proven plan's level band (`ai_bot_lfg_plan`), with one role left open
+  for a player. The role rotates between damage, tank, damage and healer as crews form, and the pool must be able to
+  staff the other four slots.
+- The leader posts in that faction's **LookingForGroup** channel every three minutes (at most one post per faction per
+  30 seconds) and answers whispers. Whisper the leader `inv`, `invite` or `join` to take the open slot. The invite is
+  immediate, lasts 60 seconds, and only one player is invited at a time.
+- The reply checks the faction, the level band and the open role: damage fits every class; a tank or healer slot needs a
+  class with that kit and, once you have spent ten talent points, talents leaned that way. Refusals say which rule stopped
+  it (`in-group`, `wrong-level`, `wrong-role`, `busy`).
+- If no player takes the slot within [`AiPlayerbot.BotLfgFillAfterMinutes`](../server/settings/queues.md#aiplayerbotbotlfgfillafterminutes)
+  (default `10`), a free bot of the open role fills it. That bot-only group is released after two minutes: the module
+  holds the crew for a player, it does not walk it to the dungeon.
+- A crew a player joined stays together: the bots follow and fight for him, and the group's finder role bits and the
+  kits they play are set. The crew lets the bots go when the player leaves, a member is lost and no free bot can replace
+  it, the leader leaves, the switch is turned off, or the server shuts down. The bots then return to the free pool.
+- How many crews exist scales with the bots online
+  ([`AiPlayerbot.BotLfgGroupsPer100Bots`](../server/settings/queues.md#aiplayerbotbotlfggroupsper100bots), default `1`
+  per hundred) and is capped by [`AiPlayerbot.BotLfgMaxGroups`](../server/settings/queues.md#aiplayerbotbotlfgmaxgroups)
+  (default `5`). A new crew forms at most once a minute. With
+  [`AiPlayerbot.BotLfgOnlyWithPlayersOnline`](../server/settings/queues.md#aiplayerbotbotlfggroupsonlywithplayersonline)
+  on (default), no new crew forms while no real player is online. With
+  [`AiPlayerbot.BotLfgChat`](../server/settings/queues.md#aiplayerbotbotlfgchat) off, a crew still forms but never posts
+  or answers a whisper.
+
+The chat crews are a separate entry point from the **Group Finder** board above. A player who posts a listing still gets
+the automatic listing fill, and a search still shows bot-led groups; a player who would rather not post can instead meet
+a crew in LookingForGroup and whisper it. Both take free pool bots, so they never use the same bot at once, but they are
+otherwise independent. `.bot lfg join` remains the way to ask for your own group to be filled.
+
 <a id="battleground-auto-queue-human-demand"></a>
-## Battlegrounds: Warsong Gulch, Arathi Basin and Alterac Valley
+## Battlegrounds: Warsong Gulch, Arathi Basin, Alterac Valley and the random queue
 
-Bot battlegrounds are a separate round, **off by default** ([`TortoiseBots.Bg.Enable`](../server/settings/queues.md#tortoisebotsbgenable)). With it on:
+Bot battlegrounds are a separate round, **on by default** like the pool ([`TortoiseBots.Bg.Enable`](../server/settings/queues.md#tortoisebotsbgenable)). With it on:
 
-- **Three maps, AV opt-in:** Warsong Gulch, Arathi Basin and Alterac Valley ([`TortoiseBots.Bg.Maps`](../server/settings/queues.md#tortoisebotsbgmaps)). AV is off until an operator adds `av`: it needs ten players a side. The arenas and the random queue are not filled.
+- **Four queues, AV and random opt-in:** Warsong Gulch and Arathi Basin by default, Alterac Valley when an operator adds `av` (it needs ten players a side), and the core's random battleground queue when they add `random` ([`TortoiseBots.Bg.Maps`](../server/settings/queues.md#tortoisebotsbgmaps)). The core picks a random match's map from its own list, so `random` is played only while every map of that list is listed too; one unlisted map keeps random off, and `.tb bg status` names it (`random off: av not in Bg.Maps`). The fill's target for a random queue is the largest minimum of its maps, never above the smallest full side. Arenas are not filled.
 - **Human demand first:** while a real player waits in one of those queues, pool bots of that bracket and faction queue on **both** sides until each side holds the module minimum plus one (five plus one by default; ten plus one for AV, never below the map's own minimum). At most five bots per side enter the queue per five-second check.
 - **Bot-only matches (opt-in):** with [`TortoiseBots.Bg.Autonomous`](../server/settings/queues.md#tortoisebotsbgautonomous) on and no real player waiting, the module seeds one match per map on its own. It picks one bracket (the one already holding the module's bots, otherwise the most populated one that can field the map's minimum on both teams) and queues free, ungrouped pool bots on both teams up to the same target, five a side per check. A running match is topped up when a bot leaves; the seeder stops at the instance and bot caps. A bot it queued accepts its invitation without waiting for a human. Off by default: one WSG match costs twelve bots, AB another twelve, AV twenty-two.
 - **No half match:** while a real player waits, the core is not allowed to start an instance before both sides reach that target, so a fill does not open a 1v1 and leave the rest waiting. A side that stays short for three minutes gets one system line to the waiting players, naming the side and its count.
@@ -65,7 +129,6 @@ Your own bots (alts) queue the normal way through the battlemaster's **Join as G
 
 ## Not on ForeverCore yet
 
-- The Looking for Turtles dungeon tool; the module's `.bot lfg` queue replaces it.
 - Warsong Gulch flag roles and Arathi Basin node strategies.
 - Alterac Valley's mines, captains, wing commanders and the map's quest turn-ins; the towers, graveyards, Snowfall and the generals are played.
 - Sunnyglade Valley and the Blood Ring arena fills.

@@ -451,10 +451,11 @@ public:
     {
         return zoneOrAreaId == 5536 || zoneOrAreaId == 5225 || zoneOrAreaId == 2040;
     }
-    // Relocate a random bot that keeps dying where its level cannot survive:
-    // after a successful rez, if the validated zone level exceeds bot level + 5
-    // with 2+ deaths and no master/group, teleport once to a validated
-    // level-fitting point and reset the death count. Default on; fail-closed.
+    // Relocate a pool (or otherwise masterless) bot that keeps dying where its level cannot survive: after a
+    // successful rez, if the validated level of the area it stands in exceeds its own by more than 5 (or it is in a
+    // guarded hostile town, a town death loop, or an isolated start zone) with the deaths the rule needs and no
+    // master/real-player group, teleport once to a validated level-fitting point and reset the death count. A sub-10
+    // bot woken outside its band goes home instead. Default on; fail-closed.
     bool relocateHopelessDeaths = true;
     // Random pause in seconds (min..max) before a free bot releases spirit after dying (0 disables).
     uint32 deathReleasePauseMinSec = 3;
@@ -562,18 +563,19 @@ public:
     // touched. 1.0 = off (no extra roll at all).
     float botLootRateUncommon = 1.0f;
     float botLootRateRare = 1.0f;
-    // Default-on bounded LFT fill: observe native queue (GetQueuedPlayers),
-    // identify human groups/instances and missing 1/1/3 roles, filter in-memory
-    // Headless random candidates by authoritative Turtle client LFT ranges,
-    // team/hardcore/state/role (AiFactory), and call core QueuePlayer through
-    // native offers. Unknown ranges fail closed; no role hook or DB tick scan.
+    // Default-on bounded Group Finder fill: a player's listing starts the timer,
+    // the same pass tops up the missing 1/1/3 roles from free pool bots (or the
+    // player's own bots), and a search posts bot-led listings. No per-tick world
+    // scan and nothing writes sLFGMgr.
     bool randomBotLftEnabled = true;
     uint32 randomBotLftUpdateInterval = 15000;
     uint32 randomBotLftMaxFillsPerInterval = 1;
-    // Issue #189: LFT role borrowing (respec a bot into a missing role) is
-    // opt-in and default-off. Default keeps each bot's own spec; a missing
+    // Role borrowing (respec a bot into a missing role) is opt-in and default-off. Default keeps each bot's own spec; a missing
     // role stays empty with a logged reason.
     bool randomBotLftAllowRoleBorrow = false;
+    // The Classical Group Finder: how many bot-led listings one faction may have on the board at once. A search tops the
+    // board up to this bound; 0 turns bot-led listings off while the player listing fill stays on.
+    uint32 groupFinderMaxBotListings = 2;
     // Issue #192: on-demand companion hiring (.bot hire + <Mercenary Hire>
     // recruiters). All costs are data, never hardcoded; the calculator in
     // runtime/HireCost.h is the single formula (party escalation for hires
@@ -866,6 +868,14 @@ public:
     // interrupt-cast effect and the victim's cast is not silence-prevented. Off = as before (only silence / interrupt
     // effects count, and the tank stun rows never fire).
     bool interruptAllowStun = false;
+    // The run-level interrupt rotation (InterruptRotationPolicy.h): the party's
+    // kickers are ranked once per fight and the first member of that order whose
+    // kick is ready takes a spell the run plan lists
+    // (`ai_dungeon_plan`.`interrupt_spells`) or a hand-authored ai_boss_tactic
+    // interrupt row names at once; a dead or cooling-down kicker passes the cast
+    // to the next ready one. Off, every interrupt row keeps the single-target
+    // pick and the claim rule, as before (default off).
+    bool dungeonRunInterruptOrder = false;
     // PlayerbotAI::CanCastSpell refuses a unit-target cast the target's facing makes impossible (Gouge from behind,
     // Backstab from the front) before it probes the core's CheckCast, which broadcasts a spell failure on every probe.
     // Off = as before (the probe runs, and a Gouge from behind reads as castable and fails in the real cast).
@@ -1249,6 +1259,9 @@ public:
     bool dungeonRunWalkBackAfterWonFight;
     bool dungeonRunRetreatAt2Dead;
     bool dungeonRunWalkBackRescue;
+    // 0 (default): the walk to the next step keeps its own retry rule. 1: a goal re-sent without motion, and a partial route re-driven
+    // without closing in, are abandoned with a `stall:` pause note the run's own pause/resume path handles (DungeonRunPolicy.h WalkTo).
+    bool dungeonRunStallGuards;
     // The run leader's route picks stay off deep water (DungeonRunPolicy.h DryWalkWanted, the glue's DryWayPath;
     // default off).
     bool dungeonRunDryWalk;
@@ -1262,13 +1275,24 @@ public:
     // A run's own pull keeps each healer where it stands (TbOrders.cpp HoldRunPullHealers: on "stay" under the pull window,
     // heals only) while the tank is within the pull healer's reach and in its sight; 0: the healer follows as before.
     bool dungeonRunPullHoldHealer;
-    // A member revived away from the party walks the plan's cleared points back instead of following the lead through the
+    // A pull waits while the party's lowest living healer is under this mana percent, and the party rests to the line
+    // (DungeonRunPolicy.h HealerManaShort). After a tick with a dead party member the after-death line holds the next pull.
+    uint32 dungeonRunPullHealerMana;
+    uint32 dungeonRunPullHealerManaAfterDeath;
+    // ... for at most this long; then the pull goes out with a note when the healer is at or above the floor, and the
+    // run pauses naming the healer when it is below.
+    uint32 dungeonRunPullHealerWaitSec;
+    uint32 dungeonRunPullHealerFloor;
+    // A member revived away from the party walks to the lead bot instead of the plan's earlier points or a follow through the
     // packs the party never cleared (DungeonRunPolicy.h RouteReturnTick); 0: the old follow.
     bool dungeonRunReviveRouteReturn;
-    // ... and no progress to its next point for this long stops the member where it stands and pauses the run naming it.
+    // ... and no progress toward the lead bot for this long brings it there by teleport (bots only).
     uint32 dungeonRunRouteReturnStallSec;
     // ... and starts only for a member this far from the lead bot (or at the instance entrance): a resurrection near the party just follows.
     float dungeonRunRouteReturnFarYd;
+    // A route-returning member that is in a fight of its own (the party not in it) is helped by the tank instead of pausing the run;
+    // a pause waits until the member has been in that fight this long and its enemy lost no health.
+    uint32 dungeonRunRouteReturnFightCeilingSec;
     // A run leader loot step whose item is another member's under the group's loot rules sets free-for-all for the
     // carrier's loot and puts the method back (DungeonRunPolicy.h LootFfaStep; default off).
     bool dungeonRunLootFfa;
@@ -1451,6 +1475,8 @@ public:
     // item-level-derived required level is above the bot. Restores what the
     // Turtle item data does through the core's own required-level check.
     bool autoEquipUpgradeRespectsRequiredLevel = true;
+    // Between-runs automatic vendor of a dungeon run: off by default (a known quest-item gap, see the issue).
+    bool dungeonRunBetweenRunsVendor = false;
     bool claimedBotSelfEquip = true;
     // Equip-upgrade score threshold (AG-1): a new item must beat the old
     // stat weight by this factor to count as an upgrade. Stops epsilon

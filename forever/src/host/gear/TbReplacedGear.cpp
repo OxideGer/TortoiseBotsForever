@@ -102,6 +102,26 @@ void MailToOwner(Player* bot, Item* item)
     CharacterDatabase.CommitTransaction(trans);
 }
 
+// The keep half of the seam: the bags, else the bot's own mailbox. Never destroys.
+ReplacedGearOutcome StoreOrMail(Player* bot, Item* item)
+{
+    uint8 const bag = item->GetBagSlot();
+    uint8 const slot = item->GetSlot();
+    ItemPosCountVec dest;
+    if (bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) == EQUIP_ERR_OK)
+    {
+        // StoreItem (not MoveItemToInventory): the piece already has a
+        // character_inventory row, so the save must run an UPDATE
+        // (ITEM_CHANGED), not an INSERT (ITEM_NEW).
+        bot->RemoveItem(bag, slot, true);
+        bot->StoreItem(dest, item, true);
+        return ReplacedGearOutcome::Stored;
+    }
+
+    MailToOwner(bot, item);
+    return ReplacedGearOutcome::Mailed;
+}
+
 } // namespace
 
 ThrowawayGearScope::ThrowawayGearScope(Player* bot, bool destroyAll)
@@ -151,21 +171,15 @@ ReplacedGearOutcome ReleaseReplacedItem(Player* bot, Item* item)
         return ReplacedGearOutcome::Destroyed;
     }
 
-    uint8 const bag = item->GetBagSlot();
-    uint8 const slot = item->GetSlot();
-    ItemPosCountVec dest;
-    if (bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) == EQUIP_ERR_OK)
-    {
-        // StoreItem (not MoveItemToInventory): the piece already has a
-        // character_inventory row, so the save must run an UPDATE
-        // (ITEM_CHANGED), not an INSERT (ITEM_NEW).
-        bot->RemoveItem(bag, slot, true);
-        bot->StoreItem(dest, item, true);
-        return ReplacedGearOutcome::Stored;
-    }
+    return StoreOrMail(bot, item);
+}
 
-    MailToOwner(bot, item);
-    return ReplacedGearOutcome::Mailed;
+ReplacedGearOutcome KeepReplacedItem(Player* bot, Item* item)
+{
+    if (!bot || !item)
+        return ReplacedGearOutcome::Destroyed;
+
+    return StoreOrMail(bot, item);
 }
 
 } // namespace TortoiseBots

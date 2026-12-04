@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "Action.h"
 #include "ActionFailureBackoff.h"
@@ -142,6 +143,12 @@ namespace ai
             auto it = actionNodePrototypes.find(name);
             return it != actionNodePrototypes.end() && it->second != nullptr;
         }
+        // Whether an attached strategy's trigger pushes `action`: the row is in
+        // the engine's active strategy set, so the bot can be made to run it.
+        bool HasTriggerAction(std::string const& action) const
+        {
+            return triggerActionNames.find(action) != triggerActionNames.end();
+        }
 
     public:
 	    virtual bool DoNextAction(Unit*, int depth, bool minimal, bool isStunned);
@@ -216,6 +223,9 @@ namespace ai
         // Per engine, world thread only; cleared whenever `strategies` changes.
         static constexpr size_t kMaxActionNodePrototypes = 1024;
         std::unordered_map<std::string, std::unique_ptr<ActionNode>> actionNodePrototypes;
+        // Every action name an attached strategy's trigger pushes, read by
+        // HasTriggerAction; rebuilt with the trigger list in Init().
+        std::unordered_set<std::string> triggerActionNames;
         float lastRelevance;
         std::string lastAction;
         char lastOutcomeName[24] = {0};

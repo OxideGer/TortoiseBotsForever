@@ -27,11 +27,24 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 echo "✓ Engine unit tests passed."
 
 echo ""
+echo "=== 3b. Running the whole forever/tools suite ==="
+python3 forever/tools/run_tools_tests.py
+echo "✓ Every forever/tools test ran checks and passed."
+
+echo ""
 echo "=== 4b. Running the ForeverLua test toolkit checks ==="
 # forever/lua/check.sh: luac -p, luacheck when installed, and the mock test (lua5.4, no server).
 if command -v lua5.4 >/dev/null 2>&1 || command -v lua >/dev/null 2>&1; then
-    bash forever/lua/check.sh
-    echo "✓ ForeverLua test toolkit verified (syntax, lint and mock test where the Lua 5.4 tools are installed)."
+    status=0
+    bash forever/lua/check.sh || status=$?
+    if [[ "${status}" -eq 0 ]]; then
+        echo "✓ ForeverLua test toolkit verified (syntax, lint and mock test where the Lua 5.4 tools are installed)."
+    elif [[ "${status}" -eq 2 ]]; then
+        echo "⚠ ForeverLua test toolkit incomplete: every check that could run passed, but at least one was skipped"
+        echo "  (needs a Lua 5.4 interpreter and luac 5.4 for the syntax and mock checks, and luacheck for the lint)."
+    else
+        exit "${status}"
+    fi
 else
     echo "ℹ Skipping the ForeverLua test toolkit checks (no lua5.4/lua on PATH)."
 fi
@@ -134,23 +147,7 @@ echo "✓ Decision trail self-test verified."
 echo ""
 echo "=== 7. Verifying the Forever Config Ships Only Keys It Reads ==="
 python3 forever/tools/gen_aiplayerbot_conf.py --check
-python3 -m unittest forever/tools/test_config_key_wiring.py
-python3 -m unittest forever/tools/test_forever_row_gates.py
-echo "✓ Forever config keys and rotation-row gates verified."
-
-echo ""
-echo "=== 8d. Verifying the Cast Gate's Spell-Targeting Override ==="
-python3 -m unittest forever/tools/test_spell_targeting_wiring.py
-echo "✓ Cast-gate targeting override verified."
-
-echo ""
-echo "=== 8e. Verifying the Pool Bot Kill-Experience Multiplier ==="
-python3 -m unittest forever/tools/test_pool_xp_hook_wiring.py
-echo "✓ Pool bot experience multiplier verified."
-echo ""
-echo "=== 8f. Verifying the 40/60 Mount Grant ==="
-python3 -m unittest forever/tools/test_mount_grant_wiring.py
-echo "✓ Mount grant wiring verified."
+echo "✓ Forever config keys verified (the rows and wiring tests run in step 3b)."
 
 echo ""
 echo "=========================================="

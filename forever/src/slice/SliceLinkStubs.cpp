@@ -16,11 +16,9 @@
 
 #include "playerbot/playerbot.h"
 #include "host/TbHostDowntime.h"   // the downtime gate forwards to the host window
-#include "../../../behavior/PlayerConvenience.h"
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/BossTacticsStand.h"
-#include "playerbot/BotAreaTriggers.h"
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/FankrissGauntletPolicy.h"
@@ -31,7 +29,6 @@
 #include "playerbot/RandomItemMgr.h"
 #include "playerbot/Talentspec.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
-#include "playerbot/strategy/actions/CheatAction.h"
 #include "playerbot/strategy/actions/EquipAction.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
 #include "playerbot/strategy/actions/FankrissRaidActions.h"
@@ -40,7 +37,6 @@
 #include "playerbot/strategy/actions/PatchwerkSafety.h"
 #include "playerbot/strategy/actions/PatchwerkSoakerActions.h"
 #include "playerbot/strategy/actions/PositionAction.h"
-#include "playerbot/strategy/actions/QueryItemUsageAction.h"
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
 #include "playerbot/strategy/values/BudgetValues.h"
@@ -84,7 +80,6 @@ inline void NoteBoss()
 inline void NoteItems()     { tbcompat::Unported(tbcompat::Feature::RandomItems); }
 inline void NoteSpecs()     { tbcompat::Unported(tbcompat::Feature::TalentSpecs); }
 inline void NotePool()      { tbcompat::Unported(tbcompat::Feature::PoolServices); }
-inline void NoteFactory()   { tbcompat::Unported(tbcompat::Feature::BotFactory); }
 inline void NoteMisc()      { tbcompat::Unported(tbcompat::Feature::MiscLegacyServices); }
 }
 
@@ -100,9 +95,6 @@ namespace ai
 // and BossStandMgr.cpp now own their real loaders.
 
 // BossTacticsActions.cpp
-// The loose-add area-taunt count is not part of the boss rules and stays with the engine's own trigger (it would change
-// every five-man fight): the stand-in answers "no area taunt is needed".
-bool AoeTauntStillNeeded(PlayerbotAI*, Player*) { NoteBoss(); return false; }
 // The action layer's per-bot reads (the target gates, the anchor, the hold, the heal reserve, the taunt gate, the dispel
 // ban and the potion) are real now in forever/src/slice/SliceBossTactics.cpp.
 bool IsLiveWalkoutPuller(Player*) { NoteBoss(); return false; }
@@ -125,10 +117,9 @@ bool TauntTargetHeldByOtherTank(Player* bot, Unit* target)
     return TauntStandsDownForTank(in);
 }
 
-// The multipliers the slice's combat strategies push (CombatStrategy.cpp, DungeonStrategy.cpp, AvoidAoeStrategy): 1.0 = no change.
+// The trap multiplier the slice's combat strategies push (CombatStrategy.cpp): 1.0 = no change.
 // The engine evaluates every multiplier for every action candidate on every tick, so counting them made them the hottest boss-tactics
-// counter by far (R8); they answer 1.0 without a count, the rows above and below stay counted.
-float CharmedAllyHoldMultiplier::GetValue(Action*) { return 1.0f; }
+// counter by far; it answers 1.0 without a count, the rows above and below stay counted.
 float TrapHoldMultiplier::GetValue(Action*) { return 1.0f; }
 
 // Fankriss*Actions.cpp, FankrissSpawnTarget.cpp, FankrissGauntletPolicy
@@ -190,11 +181,7 @@ std::vector<GuildOrderEntrySource> GuildOrderSourcesFor(uint32_t) { NotePool(); 
 // =====================================================================================================================
 // FishAction.cpp
 void EndFishingSession(PlayerbotAI*, char const*) { NoteMisc(); }
-// BotAreaTriggers.cpp
-void UpdateBotAreaTriggers(Player*, BotAreaTriggerState&, std::vector<uint32_t> const*) { NoteMisc(); }
 
-// CheatAction.cpp: the mask of cheats a config string names. 0 = none (the cheat actions are not in the slice).
-BotCheatMask CheatAction::GetCheatMask(std::string) { NoteMisc(); return BotCheatMask(0); }
 // UseMeetingStoneAction.cpp: no spot found beside the summoner.
 bool SummonAction::FindSpotBeside(Player*, Player*, float, float, float&, float&, float&) { NoteMisc(); return false; }
 // ItemUsageValue.cpp: the reagent and vendor tables are not built.
@@ -250,8 +237,6 @@ bool ai::GuildOrderMailWaiting(Player*) { NotePool(); return false; }
 bool ai::GuildOrderEntryUsableFor(uint32_t, int32_t, uint32_t, uint32_t, uint32_t, uint32_t, bool) { NotePool(); return false; }
 // RandomBotFacade (runtime/PlayerbotRuntimeFacade.cpp): no teleport cache is built, so the overlay export writes nothing.
 void RandomBotFacade::PrintTeleportCache() { NotePool(); }
-// QueryItemUsageAction.cpp: the `query item usage` chat reply (a debug answer) is not built; the class is the base of the roll actions, which override Execute.
-bool ai::QueryItemUsageAction::Execute(Event&) { NoteMisc(); return false; }
 
 // =====================================================================================================================
 // Managers with tables (owner files: ai/playerbot/RandomItemMgr.cpp, PlayerbotTextMgr.cpp, Talentspec.cpp,
@@ -282,7 +267,7 @@ bool TalentSpec::CheckTalentLink(std::string, std::ostringstream*) { NoteSpecs()
 uint32 TalentSpec::LeveltoPoints(uint32) { NoteSpecs(); return 0; }
 void TalentSpec::SetPublicNote(Player*) { NoteSpecs(); }
 
-// PlayerbotFactory.cpp: the five pet and ammo members are real since slice 11 (forever/src/host/TbHostPetFactory.cpp).
+// PlayerbotFactory.cpp: the five pet and ammo members are real since slice 11 (forever/src/host/TbHostPetFactory.cpp); InitThrown is real there too now.
 
 // PlayerbotDbStore.cpp: real implementation lives in forever/src/slice/SliceDbStore.cpp.
 
@@ -311,12 +296,6 @@ bool SeekCycleSnapshot(std::uint32_t, std::uint64_t, SeekCycleView& out) { NoteB
 
 }
 
-// behavior/PlayerConvenience.cpp:207 (read by the stay / guard chat shortcuts): tells the pending-summon bookkeeping that the bot was ordered to hold, so the
-// summon's restore does not put it back on follow. The real function returns false when the bot has no summon record, which is always
-// the case here (ForeverCore keeps no summon bookkeeping): the host's BotMgr::Think places a far bot next to its master itself.
-// If the host adds it next to the other PlayerConvenience stand-ins in host/TbHostOwnership.cpp, delete this one (duplicate symbol at link).
-bool TortoiseBots::PlayerConvenience::NoteHoldOrder(ObjectGuid) { return false; }
-
 // =====================================================================================================================
 // W2 (town: sell, buy, repair, trainer, mail read): symbols referenced by the W2 action files whose owners (MaintenanceValues,
 // GuildOrders, TravelMgr) are not in the slice yet (waits for W1/W4).
@@ -331,16 +310,6 @@ namespace ai
 // TrainerValues.cpp (its spell map scans the 1.12 trainer templates) is not in the slice; these are its plain helpers.
 uint32 TrainerSpellPrice(TrainerSpell const* tSpell, float discountMod) { return uint32(floor(tSpell->spellCost * discountMod)); }
 bool TrainerTrainsForFree(PlayerbotAI* ai) { return sPlayerbotAIConfig.autoTrainSpells == "free" || ai->HasCheat(BotCheatMask::gold); }
-// The visit's green-row gate. On ForeverCore the visit asks the host seam instead (TrainerAction checks
-// UsesForeverTrainerCompat and CanTeachTrainerSpellForeverCompat), so this body is only reached on a core without the
-// seam: no row is teachable then, which keeps the visit from paying for one.
-bool TrainerSpellLearnableNow(Player* bot, TrainerSpell const* tSpell)
-{
-    (void)bot;
-    (void)tSpell;
-    NoteMisc();
-    return false;
-}
 uint32 TrainerSpendableMoney(PlayerbotAI* ai, TrainerType type)
 {
     if (TrainerTrainsForFree(ai))

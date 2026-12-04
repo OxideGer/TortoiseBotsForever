@@ -101,6 +101,8 @@ namespace ai
                 case PlanStepKind::Gossip:
                     if (!step.entry || !world.hasCreature(step.entry))
                         return PlanCheckPoint(step, "creature " + std::to_string(step.entry) + " does not exist");
+                    if (step.door && !world.hasGameObject(step.door))
+                        return PlanCheckPoint(step, "door game object " + std::to_string(step.door) + " does not exist");
                     break;
                 case PlanStepKind::Open:
                     if (!step.entry || !world.hasGameObject(step.entry))

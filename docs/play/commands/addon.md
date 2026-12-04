@@ -38,11 +38,11 @@ The window groups the work the way a party does it. Fight, Camp, Party, Guild, R
 | **Camp** | Between pulls: rest, loot, repair, sell, the camp and ready orders. |
 | **Party** | Who does what: roles, follow and stay, formation, buffs and blessings. |
 | **Roster** | Who is logged in: your owned characters, their state and the login, logout, invite and summon actions. |
-| **Armory** | Gear readiness: the spec and role each of your bots plays, hit and tank defense against an opponent three levels up, and a strip of equipped slots marking empty slots and missing permanent enchants. Shown when the server advertises `armory`. |
-| **Guild** | The claimed guild bots and their guild orders. |
+| **Armory** | Gear readiness: the spec and role each of your bots plays, hit and tank defense against an opponent three levels up, and a strip of equipped slots marking empty slots and missing permanent enchants. Lists claimed guild bots, your own alts in the guild and your party bots, online or offline; the equipment strip appears only for an online bot. Shown when the server advertises `armory`. |
+| **Guild** | The claimed guild bots, their professions and gear lock, and their guild orders. |
 | **Raid** | The raid layout and raid-only orders; shown only while you are in a raid. |
-| **Dungeon** | The dungeon run status and plans; shown only when the server advertises the `dungeon-run` capability. The Forever build does not, so this tab stays hidden. |
-| **Loot** | Loot and roll history; shown when the server advertises `loot-log`. |
+| **Dungeon** | The dungeon run status and plans; shown only when the server advertises the `dungeon-run` capability. |
+| **Loot** | Loot and roll history; shown when the server advertises `loot-log`. New loot and roll rows arrive live as the bots find them, without re-requesting a page. |
 | **Log** | The protocol log: every `TBM:` line the server sent, for support and checking a panel. |
 
 ## What the server answers
@@ -53,18 +53,20 @@ The addon sends short verbs over the addon channel, not chat text. The Forever s
 | :--- | :--- |
 | `action <intent>` | The party-wide orders: `attack`, `stop`, `follow`, `stay`, `flee`, `guard`, `stance`, `engage`, `rebuff`, `interrupt`, `pull`, `pullback`, `end pull`, `come`, `hold`, `comestay`, `free`, `focus skull`, `cc <mark> [bot]`, `cc clear [bot]`, `aoe [on\|off\|status]`, `loot [on\|off\|status]`, `auto cc [on\|off\|status]`, `sap [on\|off] [bot]`, `corpse run`, `release`, `repair`, `sell`, `learn`, `rest`, `drink`, `eat`, `use [bot]`, `ready`, `trade`, `raid status`, `raid tankface` and `raid douse`. The `raid custom` intents are refused because that content does not exist on ForeverCore. |
 | `free` | A bare `free` from an older panel: the same order as `action free`. |
-| `formation [botName] <formation>` | The party formation, or that bot's. |
+| `formation [botName] <formation>` | The party formation, or that bot's (the formation word may come first). |
 | `strategy <+/-/~>name[,name...] [@role|botName]` / `strategy reset` | The scoped bots' strategies. |
 | `downtime` | The same town errand as `.bot downtime`: the panel gets the ok line or the refusal code. |
 | `roster` / `list` | The roster snapshot, the handshake trailer and the party's movement states. |
-| `who`, `stats`, `add`, `logout`, `remove`, `summon`, `revive`, `maintenance`, `autogear`, `hire` | The same words as the `.bot` commands of those names (`hire` is the fast path and needs `AiPlayerbot.HireAnywhere`). `revive` answers the same `TBM:ACTION_ACK\|revive\|<scope>\|<count>\|<detail>` line: `bot:<Name>` with count 1 for one bot, and `party` with the number raised for `revive all` (its `revive-row` lines are sent as data before it). |
-| `armory [<botName>]` | The gear readiness snapshot of the bots you may order (the `.bot armory` command): `TBM:ARMORY_BEGIN`, one `TBM:ARMORY` plus its `TBM:ARMORY_EQ` strip per bot, `TBM:ARMORY_END`, then the `TBM:ACTION_ACK\|armory\|roster\|<count>\|-` line. Advertised as the `armory` capability. |
+| `who`, `stats`, `add`, `logout`, `remove`, `summon`, `revive`, `maintenance`, `autogear`, `hire`, `status`, `lease`, `command`, `cc`, `ready`, `loot`, `focus`, `release`, `corpse`, `corpserun`, `learn` | The same words as the `.bot` commands of those names (`hire` is the fast path and needs `AiPlayerbot.HireAnywhere`). `revive` answers the same `TBM:ACTION_ACK\|revive\|<scope>\|<count>\|<detail>` line: `bot:<Name>` with count 1 for one bot, and `party` with the number raised for `revive all` (its `revive-row` lines are sent as data before it). |
+| `role <bot\|self> <tank\|healer\|dps\|clear\|spec>` | The `.bot role` command: the bot's combat role or a class spec, with the kit and gear following. The Party tab's role and spec pickers send it. |
+| `talents <bot> [reset]` | The `.bot talents` command: spend the bot's free talent points, or with `reset` wipe and re-spend its build. |
+| `armory [<botName>]` | The gear readiness snapshot of the bots you may order (the `.bot armory` command): claimed guild bots, your own alts in the guild and your party bots, online or offline. Offline bots get a row with their cached name, class and level but no equipment strip. Answers `TBM:ARMORY_BEGIN`, one `TBM:ARMORY` per bot and a `TBM:ARMORY_EQ` strip for each online bot, `TBM:ARMORY_END`, then the `TBM:ACTION_ACK\|armory\|roster\|<count>\|-` line. Advertised as the `armory` capability. |
 | `alts` | One line per owned bot playing on its own (free mode). |
 | `inv` / `inventory` / `item` | The inventory snapshot, and item moves into and out of a bot's bags. |
 | `trade` | Drives a trade window with a bot. |
-| `behavior`, `totem`, `blessing`, `choice`, `service` | The class and behaviour orders behind those `.bot` verbs. |
+| `behavior`, `totem`, `blessing`, `choice`, `service` | The class and behaviour orders behind those `.bot` verbs. `behavior`, `totem`, `blessing` and `choice` take `bot`, `party` or `raid`, and `raid` resolves every bot in the raid, not only your subgroup; `service` takes `bot` or `party`. |
 | `professions` | A bot's profession skills, known recipes and the recipes it could learn. |
-| `lootlog` | Paged loot and roll history. |
+| `lootlog` | Paged loot and roll history. Rows for new loot and roll votes are also pushed live as bots find them. |
 | `order` | Guild orders: list, search, preview, steps and the guild-bot rank report. |
 | `ai` | Saved strategy presets. |
 | `features` | The server's player-facing switches; `features all <text>` searches the module's settings. |
@@ -74,9 +76,13 @@ The addon sends short verbs over the addon channel, not chat text. The Forever s
 
 A verb the server cannot run answers one `TBM:ACTION_ERR|<verb>|<code>|<text>` line, so the addon never waits forever. The addon's Free button sends `action free` (older panels sent a bare `free`); both are the free-move order now.
 
+### Update notice
+
+At server start the module asks GitHub once, in the background, for the newest release of the module and of the addon. The answer rides the handshake as `TBM:LATEST|<module>|<addon>`; the addon compares the two tags with what is installed and offers the newer download. An offline server, a failed or rate-limited lookup and `AiPlayerbot.UpdateCheck = 0` all leave both fields as `-`, and the addon shows nothing. Nothing about the lookup blocks startup: it is one `curl` with a short timeout, off the world thread.
+
 ### Capabilities
 
-The handshake sends `TBM:CAPS` with the features this server really has. Always: `claimed-roster`, `inventory`, `professions`, `loot-log`, `behavior`, `service`, `totem`, `blessing`, `blessing-player`, `choice`, `ai`, `pull-seconds`, `flee`, `engage`, `armory`, `guild-orders`, `guild-order-steps`, `guild-order-nobuy`. For a GameMaster: `tb-gm`. When companion hiring is on: `hiring`; when `.bot hire` works away from a recruiter: `hire-anywhere`. The addon only lights a button whose capability is on the line.
+The handshake sends `TBM:CAPS` with the features this server really has. Always: `claimed-roster`, `inventory`, `professions`, `loot-log`, `behavior`, `service`, `totem`, `blessing`, `blessing-player`, `choice`, `ai`, `pull-seconds`, `flee`, `engage`, `use-object`, `downtime`, `armory`, `guild-orders`, `guild-order-steps`, `guild-order-nobuy`; in the engine build also `dungeon-run` (the `run` verb). For a GameMaster: `tb-gm`. When companion hiring is on: `hiring`; when `.bot hire` works away from a recruiter: `hire-anywhere`. `focus-mark` stays off until the direct focus order lands. The addon only lights a button whose capability is on the line.
 
 ## Transport
 
@@ -93,17 +99,17 @@ Every structured line starts with `TBM:`. The ones the Forever server sends:
 | Stream | Meaning |
 | :--- | :--- |
 | `VERSION`, `PROTO`, `LATEST`, `VERBS_*`, `CAPS`, `TRANSPORT` | Handshake: module version, protocol level and minimum addon level, update-check result (`-` when unknown), advertised verbs, capabilities and the command channel. |
-| `ROSTER_BEGIN`, `ROSTER`, `ROSTER_END` | The roster: one row per owned character (`guid`, name, class id, state, grouped, location, class name). A hired companion is not a row (its Logout would delete it); `BOTSTATE` still names it, so the bot panels work. |
+| `ROSTER_BEGIN`, `ROSTER`, `ROSTER_END` | The roster: one row per owned character (`guid`, name, class id, state, grouped, location, class name). The state is `online`, or `removing` once its session has been asked to log out. A hired companion is not a row (its Logout would delete it); `BOTSTATE` still names it, so the bot panels work. |
 | `ALTBOTS` | Comma-separated alts of yours playing on their own (`AiPlayerbot.AltBots`). |
 | `ALTSUM`, `ALTSUM_END` | One away-summary line per such alt (level, gold, quests, deaths, equipped upgrades, zone), then the count. |
 | `CC_ASSIGN_BEGIN`, `CC_ASSIGN`, `CC_ASSIGN_END` | The party bots holding a crowd-control mark. |
-| `CLAIMED_BEGIN`, `CLAIMED`, `CLAIMED_END` | The Guild tab: one row per guild bot you control (`guid`, name, class id, level, state, grouped, location, gear lock, professions, alt flag, class name), then your own alts playing on their own in your guild (alt flag 1). Professions are `-` and the gear lock 0 on Forever. |
-| `BOTSTATE_BEGIN`, `BOTSTATE`, `BOTSTATE_END` | The party bots' movement and behaviour state (`move=follow\|stay\|free\|...`, `sap=<on|off>`, class toggles and active specs). |
-| `ARMORY_BEGIN`, `ARMORY`, `ARMORY_EQ`, `ARMORY_END` | The gear readiness snapshot from `.bot armory`/the `armory` verb: spec, role, hit and defense against an opponent three levels up, stats, and one `slot:itemId:enchantId:miss:quality` strip per bot. A strip longer than one message arrives in numbered `part/parts` lines. The shapes are on the [Bot Panel](bot-panel.md#bot-armory) page. |
+| `CLAIMED_BEGIN`, `CLAIMED`, `CLAIMED_END` | The Guild tab: one row per guild bot you control (`guid`, name, class id, level, state, grouped, location, gear lock, professions, alt flag, class name), then your own alts playing on their own in your guild (alt flag 1). The state reads `starting`, `online`, `removing` or `offline`; professions are `<skillId>:<value>` pairs in ascending skill order (`-` when none); the gear lock is 1 at level 60. |
+| `BOTSTATE_BEGIN`, `BOTSTATE`, `BOTSTATE_END` | The party bots' movement and behaviour state (`move=follow\|stay\|guard\|free\|flee\|custom`, `sap=<on|off>`, class toggles and active specs). |
+| `ARMORY_BEGIN`, `ARMORY`, `ARMORY_EQ`, `ARMORY_END` | The gear readiness snapshot from `.bot armory`/the `armory` verb: the claimed guild bots, your own alts in the guild and your party bots, online or offline. A row carries spec, role, hit and defense against an opponent three levels up, and stats; an offline row has the cached name, class and level and `-` stats. One `slot:itemId:enchantId:miss:quality` strip follows each online bot only (a strip longer than one message arrives in numbered `part/parts` lines). The shapes are on the [Bot Panel](bot-panel.md#bot-armory) page. |
 | `INV_BEGIN`, `INV_EQ`, `INV_ITEM`, `INV_END` | One bot's inventory snapshot: money, equipped items with durability, carried items, free and total slots. |
 | `PROF_BEGIN`, `PROF`, `RECIPE`, `RECIPE_MISSING`, `PROF_END` | A bot's professions, known recipes (with their skill steps and order verdict) and learnable recipes. |
 | `TOTEM`, `BLESSING`, `CHOICE`, `SERVICE` | The shaman totem loadout, paladin blessings, class choices, and what a bot can conjure or portal. |
-| `LOOT_BEGIN`, `LOOT`, `LOOT_END` | One page of loot and roll history with the cursor for the next page. |
+| `LOOT_BEGIN`, `LOOT`, `LOOT_END` | One page of loot and roll history with the cursor for the next page. A single `TBM:LOOT` row also arrives live, outside any page, as each bot loots an item or casts a roll vote. |
 | `ORDER_BEGIN`, `ORDER`, `ORDER_END` | The guild order list: each row is `TBM:ORDER\|<bot>\|<type>\|<itemId>\|<item>\|<have>\|<want>\|<state>\|<reason>\|<zone>\|<difficulty>\|<hours>\|<keep>\|<parent>\|<goldCap>\|<step>\|<need>\|<carry>\|<bring>`. `<hours>` is `1`–`24` or `inf` (no time limit); `<carry>` is the count in the bot's bags and mailbox not delivered yet (`0` once the hand-off succeeded). |
 | `ORDER_ACCESS` | The guild's bot rank and what it reaches: bank tabs, guild gold and whether you may change the rank. |
 | `ORDER_STEPS_BEGIN`, `ORDER_STEP`, `ORDER_STEPS_END` | The on-demand step timeline of one order. |
@@ -113,6 +119,7 @@ Every structured line starts with `TBM:`. The ones the Forever server sends:
 | `ORDER_PREVIEW` | What an order would do, from the same planner the order uses. |
 | `RUN`, `RUN_HERE` | The party's run status and the nearest plan on your map. |
 | `FEATURE`, `CONFIG_BEGIN`, `CONFIG`, `CONFIG_END` | The server's switches, and the result of a settings search. |
+| `ACTION_TARGET`, `ACTION_PENDING` | A slow order (the `cmd loot\|open\|use\|gossip` tasks) resolved its target and was accepted: `ACTION_TARGET\|<intent>\|bot:<Name>\|<guid>\|<entry>` and `ACTION_PENDING\|<intent>\|bot:<Name>\|<seconds>\|<guid>`, sent before the result line. `<guid>` is the target's 32-hex server guid, the same text the order's reply `target=` field carries. |
 | `ACTION_ACK`, `ACTION_ERR` | One answer to one request: what ran (with the scope and count) or why it did not. |
 
 The Turtle build's perception feed (`VIEW`) and the scout lines are not wired on Forever, so they never arrive.

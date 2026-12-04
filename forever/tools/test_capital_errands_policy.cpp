@@ -201,6 +201,34 @@ int main()
         ++checks;
     }
 
+    // 8. A destination the travel chooser owns (issue #583) stands the host scheduler down: one owner, one walk.
+    {
+        auto in = BaseErrandInput();
+        in.unreadMailCount = 1;
+        in.needsMountPurchase = true;
+        in.ahSellableItemCount = 2;
+        assert(PickCapitalErrand(in) == CapitalErrandKind::Mailbox);
+
+        in.travelTargetActive = true;
+        assert(PickCapitalErrand(in) == CapitalErrandKind::None);
+
+        in.travelTargetActive = false;
+        in.unreadMailCount = 0;
+        assert(PickCapitalErrand(in) == CapitalErrandKind::Mount);
+        ++checks;
+    }
+
+    // 9. A bot in a player's setup (a real-player group, a real-player master, or a `.tb run`) stays out of bot-vs-bot duels; a free
+    //    world bot with none of the three keeps the duel flavour.
+    {
+        assert(BotsMayDuel(false, false, false));
+        assert(!BotsMayDuel(true, false, false));
+        assert(!BotsMayDuel(false, true, false));
+        assert(!BotsMayDuel(false, false, true));
+        assert(!BotsMayDuel(true, true, true));
+        ++checks;
+    }
+
     std::printf("PASS: test_capital_errands_policy (%d checks, 0 failed)\n", checks);
     return 0;
 }

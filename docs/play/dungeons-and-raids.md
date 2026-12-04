@@ -19,7 +19,7 @@ A bot party on **ForeverCore** fights with the same class AI it uses in the open
 
 - The server must be built with the bot engine (`TORTOISEBOTS_SLICE1=ON`) and the module enabled.
 - Your party is made of your own characters (`.bot add <Name>`, four by default; `TortoiseBots.Player.MaxBots` allows up to 39) and, if the server runs a pool, free bots that joined you.
-- Bring a tank and a healer. A bot picks its role from its talents; a protection warrior or bear druid tanks, a holy/restoration bot heals.
+- Bring a tank and a healer. A bot picks its role from its talents; a protection warrior, a protection paladin or a bear druid tanks, a holy/restoration bot heals.
 - Everything in the instance, including the loot rules below, applies to bots in your group. A free bot that is not grouped with you is not yours to order.
 
 ## Pulling
@@ -32,7 +32,7 @@ A bot party on **ForeverCore** fights with the same class AI it uses in the open
 | Abandon a pull | `end pull` | The tank drops the pull and returns. |
 | Give the pull time | `pull 5`, `pull ranged`, `pull body` | Sets the opener or a wait in seconds (up to 60). |
 
-The pullback waits are `AiPlayerbot.PullBackMaxReturnTime` (15 seconds for the tank to come back) and `AiPlayerbot.PullBackDpsJoinDelay` (5 seconds before damage dealers join). If the pack does not arrive, the pull ends instead of holding the party forever. An automatic pull by a tank kit uses the same return leg, so the pack comes to the group instead of being fought where it stands.
+The pull waits are `AiPlayerbot.PullDpsJoinDelay` (10 seconds before damage dealers join an ordinary pull) and, for a pullback, `AiPlayerbot.PullBackMaxReturnTime` (15 seconds for the tank to come back) plus `AiPlayerbot.PullBackDpsJoinDelay` (5 seconds before damage dealers join). If the pack does not arrive, the pull ends instead of holding the party forever. An automatic pull by a tank kit uses the same return leg, so the pack comes to the group instead of being fought where it stands.
 
 ## Crowd control
 
@@ -60,7 +60,12 @@ Bots step out of harmful ground effects and area auras when `AiPlayerbot.HazardE
 - A dead bot can be revived by a player, a healer or a spirit healer. `.bot summon` refuses a dead bot.
 - A **commanded** bot whose body lies in a dungeon with nothing raising it releases after `TortoiseBots.Slice.DeadBackstopSeconds` (180 seconds) and comes back at the instance entrance.
 - A GameMaster can raise a bot directly with `.tb revive`.
-- Free bots (not commanded by you) handle their own death: they release and corpse-run.
+- Free bots (not commanded by you) handle their own death: they release, run back as a ghost and reclaim their body.
+- **Release inside a dungeon:** the bot comes back at the instance entrance. In Scarlet Monastery and Uldaman it comes back at the door nearest its body, so a wipe in the Library does not raise the party in the Graveyard wing; other dungeons keep the instance's own entrance.
+- **Body in a dungeon, ghost outside:** the ghost walks to the door on its own map whose destination lies nearest its body and steps into the instance.
+- **Five minutes in an instance without reaching the body:** the bot revives at the dungeon entrance (and is alive when it arrives, not a ghost).
+- **Stopped corpse run:** a ghost that makes no headway toward its body for 60 seconds is moved a step toward it and keeps running. The spirit healer is used only after a long dead time (ten minutes with failed runs, twenty minutes always) or when little is lost (already resurrection-sick, badly damaged gear, or three failed runs in a row).
+- The `corpse run` order (or a whisper) sends the dead bot's ghost back to its body now instead of waiting for its master to resurrect it.
 
 ## Loot {#loot}
 

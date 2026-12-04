@@ -6,6 +6,7 @@
 #include "playerbot/CombatSpreadPolicy.h"
 #include "playerbot/TravelRouteCachePolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
+#include "playerbot/FormationStationPolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
@@ -94,6 +95,7 @@ namespace ai
             magmaRefusal = other.magmaRefusal;
             placeUnstick = other.placeUnstick;
             stayWalk = other.stayWalk;
+            formationStation = other.formationStation;
             moveEvent = Event();
         }
 
@@ -196,6 +198,10 @@ namespace ai
         // "return to stay position" and its trigger; clear() leaves it alone (a move's clear
         // must not end a back-off the stay walk earned).
         TortoiseBots::StayWalkBackoff stayWalk;
+        // The formation slot walk's state (FormationStationPolicy.h), shared by
+        // its trigger, its action and the follow action's yield. clear() leaves
+        // it alone: a move's clear must not lose the hysteresis mid-walk.
+        FormationStationMemory formationStation;
         Event moveEvent;
     };
 

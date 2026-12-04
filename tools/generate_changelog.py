@@ -4,12 +4,10 @@ tools/generate_changelog.py
 
 Automated changelog generator for TortoiseBotsForever.
 Pulls merged PRs from GitHub since the last tag or CHANGELOG entry,
-uses an OpenCode / OpenAI-compatible model (e.g. DeepSeek) to summarize them
-into human-readable gamer-friendly notes, and optionally updates CHANGELOG.md
+lists them by title, and optionally updates CHANGELOG.md
 and outputs release notes for GitHub Releases.
 
 Usage:
-  export OPENCODE_API_KEY="sk-..."
   python3 tools/generate_changelog.py [--dry-run] [--write] [--out-notes notes.md]
 """
 
@@ -20,12 +18,7 @@ import os
 import re
 import subprocess
 import sys
-import urllib.request
-import urllib.error
-import uuid
 
-DEFAULT_BASE_URL = os.environ.get("OPENCODE_ENDPOINT") or os.environ.get("OPENCODE_BASE_URL", "")
-DEFAULT_MODEL = os.environ.get("OPENCODE_MODEL", "")
 CHANGELOG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "CHANGELOG.md")
 
 
@@ -120,89 +113,9 @@ def get_merged_prs_since(since_iso_date=None, since_tag=None):
     return sorted(prs + dev_prs, key=lambda pr: pr.get("mergedAt") or "")
 
 
-def generate_summary_with_ai(prs, api_key, base_url, model):
-    """Send PR metadata to OpenCode / OpenAI-compatible endpoint for summarization."""
-    pr_summaries = []
-    for pr in prs:
-        body = (pr.get("body") or "").strip()
-        # Truncate long bodies to avoid token limits. A daily dev->main merge
-        # lists every change of the day in its body, so it gets a far larger
-        # budget: cutting it at 600 chars dropped all but the first two items.
-        limit = 8000 if pr.get("title", "").startswith("Daily merge") else 600
-        if len(body) > limit:
-            body = body[:limit] + "..."
-        author = pr.get("author", {}).get("login", "unknown")
-        pr_summaries.append(
-            f"- PR #{pr['number']}: {pr['title']} (by @{author})\n  Details: {body}"
-        )
-
-    pr_text = "\n\n".join(pr_summaries)
-
-    system_prompt = (
-        "You write release notes for TortoiseBotsForever, an optional bot module for ForeverCore servers (WoW Forever) "
-        "(AI companions and a living world of bots). Most readers are players, not programmers: "
-        "they want to know what they will notice in game.\n"
-        "Rules:\n"
-        "1. Write in plain, everyday English. One short sentence per bullet (aim for under 25 words). "
-        "Say what changed in the game and why a player cares, e.g. 'Warlocks now spread their DoTs to extra enemies.'\n"
-        "2. No jargon or internals: no function, file, class or C++ names, no config keys, no 'parity', 'tick', "
-        "'epsilon', 'seam', 'refactor' or similar. Name a config setting or command only when a player or "
-        "server owner has to use it to get the change, and then explain it in a few words.\n"
-        "3. Group bullets under short ### headers players understand, e.g. 'Classes & Combat', 'Groups & Dungeons', "
-        "'Quests & Levelling', 'World & Economy', 'Commands', 'Dashboard', 'Behind the scenes'. Only include headers that have changes; "
-        "put the most noticeable gameplay changes first.\n"
-        "4. Put changes players never see (CI, build, docs, licensing, tests, code cleanup) under one final "
-        "'Behind the scenes' header, at most one short bullet per topic, and combine related pull requests into one bullet.\n"
-        "5. End every bullet with its pull request link(s) as markdown, like [#123](https://github.com/TortoiseBots/TortoiseBotsForever/pull/123).\n"
-        "6. When a pull request body lists several changes (one line per pull request number, e.g. '- #456 ...'), "
-        "cover every listed change and link the listed pull request number (not the daily merge PR); rule 4 may combine "
-        "behind-the-scenes items, but no listed number may be left out.\n"
-        "7. Output ONLY the ### headers and bullets: no introduction, greeting, summary or sign-off. Never write 'we'."
-    )
-
-    user_prompt = f"Summarize the following merged pull requests:\n\n{pr_text}"
-
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ],
-        "temperature": 0.3
-    }
-    effort = os.environ.get("OPENCODE_REASONING_EFFORT", "").strip()
-    if effort:
-        payload["reasoning_effort"] = effort
-
-    if base_url.endswith("/chat/completions"):
-        url = base_url
-    else:
-        url = f"{base_url.rstrip('/')}/chat/completions"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-        "x-opencode-session": str(uuid.uuid4())
-    }
-
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST"
-    )
-
-    try:
-        # A batch merge can carry 50+ PRs; writing that summary takes minutes.
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            content = data["choices"][0]["message"]["content"].strip()
-            return content
-    except urllib.error.HTTPError as e:
-        error_body = e.read().decode("utf-8")
-        raise RuntimeError(f"OpenCode API error ({e.code}): {error_body}")
-    except Exception as e:
-        raise RuntimeError(f"Failed to communicate with OpenCode API: {e}")
+def plain_summary(prs):
+    """One line per merged pull request: its title and a link to it."""
+    return "\n".join(f"- {pr['title']} [#{pr['number']}]({pr['url']})" for pr in prs)
 
 
 def update_or_prepend_changelog(date_str, summary_text):
@@ -242,7 +155,7 @@ def update_or_prepend_changelog(date_str, summary_text):
     print(f"Added new release section for {date_str} in {CHANGELOG_PATH}")
 
 
-VERSION_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")
+VERSION_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION.txt")
 
 BOT_COMMIT_AUTHOR = "github-actions[bot]"
 SKIP_CI_MARKER = "[skip ci]"
@@ -332,14 +245,14 @@ def release_exists_on_github(tag_name):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate release notes from merged PRs using OpenCode AI.")
+    parser = argparse.ArgumentParser(description="Generate release notes from merged PRs.")
     parser.add_argument("--since", help="ISO timestamp or date to search PRs since (default: auto-detect from last tag/changelog)")
     parser.add_argument("--write", action="store_true", help="Prepend or append generated entry to CHANGELOG.md")
     parser.add_argument("--out-notes", help="Write release notes to specified file (useful for gh release create)")
     parser.add_argument("--out-delta", help="Write delta release notes for current run only (useful for Discord notifications)")
-    parser.add_argument("--dry-run", action="store_true", help="Print collected PRs without calling AI API")
+    parser.add_argument("--dry-run", action="store_true", help="Print collected PRs without writing anything")
     parser.add_argument("--date", default=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), help="Release date string (default: today)")
-    parser.add_argument("--out-version", help="Write the per-merge build version (<UTC date>-v<N>) to the given file (e.g. VERSION)")
+    parser.add_argument("--out-version", help="Write the per-merge build version (<UTC date>-v<N>) to the given file (e.g. VERSION.txt)")
     parser.add_argument("--out-build-number", help="Write the day's build number N to the given file")
     parser.add_argument("--version-date", help="UTC date for the build version (default: --date)")
     parser.add_argument("--tag", help="Release tag name (e.g. v1.0.0)")
@@ -361,9 +274,6 @@ def main():
             f.write(str(build_number) + "\n")
         print(f"Saved build number to: {args.out_build_number}")
 
-    api_key = os.environ.get("OPENCODE_API_KEY")
-    base_url = os.environ.get("OPENCODE_BASE_URL", DEFAULT_BASE_URL)
-    model = os.environ.get("OPENCODE_MODEL", DEFAULT_MODEL)
 
     since_tag, since_date = None, None
     if args.since:
@@ -408,16 +318,11 @@ def main():
         print(f"  #{pr['number']}: {pr['title']}")
 
     if args.dry_run:
-        print("\n[Dry Run] PRs collected successfully. Skipping AI API call.")
+        print("\n[Dry Run] PRs collected successfully.")
         sys.exit(0)
 
-    if not api_key or not base_url or not model:
-        print("Error: OPENCODE_API_KEY, OPENCODE_ENDPOINT, and OPENCODE_MODEL environment variables are required.", file=sys.stderr)
-        sys.exit(1)
-
-    print("\nRequesting AI summary from configured provider...")
-    summary = generate_summary_with_ai(prs, api_key, base_url, model)
-    print("\nGenerated Changelog:\n")
+    summary = plain_summary(prs)
+    print("\nChangelog:\n")
     print(summary)
     print("\n" + "=" * 40)
 

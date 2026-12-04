@@ -211,6 +211,28 @@ inline std::uint32_t BgSideMin(std::uint32_t moduleMin, std::uint32_t templateMi
     return std::min(std::max(moduleMin, templateMin), templateMax);
 }
 
+// One map the core's random queue can pick, with its own per-side minimum already passed through BgSideMin and its full side.
+struct BgRandomMapLimits
+{
+    std::uint32_t effectiveMin = 0;
+    std::uint32_t max = 0;
+};
+
+// A random match can land on any map of the core's list, so both sides must reach every pick's own minimum: the largest
+// effective minimum, capped at the smallest full side (a pick that cannot hold that many players would refuse it). No playable
+// map gives 0. The caller passes the result to HumanBgSideTarget with the smallest max.
+inline std::uint32_t BgRandomSideMin(std::vector<BgRandomMapLimits> const& maps)
+{
+    std::uint32_t min = 0;
+    std::uint32_t cap = 0;
+    for (BgRandomMapLimits const& map : maps)
+    {
+        min = std::max(min, map.effectiveMin);
+        cap = cap ? std::min(cap, map.max) : map.max;
+    }
+    return std::min(min, cap);
+}
+
 // D5: a bot that became ineligible while it waited (it got a master, or a run took it) leaves the queue at the next check.
 // Being dead outside is not a reason to leave a queue the core accepted: the bot is revived before the match starts.
 inline bool BgMustLeaveQueue(BgQueueFacts const& facts)
