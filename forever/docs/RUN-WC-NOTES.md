@@ -886,8 +886,9 @@ Two rules changed:
   beyond that reach is the damage line's (the order names no bot: `DoAttack` leaves a healer alone and a tank on a
   living mob of its own on it). Closer than `kEscortFightOrderYd` (20 yd) with no unit on him, the hold stands as
   before. The escort orders keep the guard's 2 s spacing and their own `kGuardOrdersPerUnit` tries; an order the host
-  refuses (the unit unseen, no line) spends no try: the unit is passed over `kEscortRefusedIgnoreMs` (5 s) and tried
-  again, and a refused follow move ends the follow for that fight.
+  refuses (the unit unseen, no line) spends no try: only the mode's own count is given back, the unit is passed over
+  `kEscortRefusedIgnoreMs` (5 s) and tried again, and after `kEscortRefusalsPerUnit` refusals it is left alone for the
+  fight. A refused follow move ends the follow for that fight; the follow's cap is per fight, not per interruption.
 * **The escort is read where he walks.** The NPC is read before the spot's `kSeeYd` visibility gate
   (`ReadEscortNpc`): a follow may take the party past the point's window, and there the hold goes on with him instead of
   walking back to the point (past the window, `HoldStep`'s approach hop is skipped for him). The hold's units are read
@@ -896,9 +897,12 @@ Two rules changed:
   both the hold's while they are on him. A fight that pins the party off both him and the spot still reads the units
   on him (the attackers only; `holdUnitsRead` stays false so no unit rule takes that partial list for a full one), and
   an escort whose NPC is read alive with its event on opens the hold's `eventOn` in the fight block without it. The
-  full list needs the entry scan (centered on the lead bot, `range`) to cover the NPC's own radius (`holdUnitsRead` is
-  false when `range < distance(lead, NPC) + radius`): a wave unit that switched to a pet and stayed out there is alive
-  and unseen by the scan, so the empty list must not end the hold. A dead
+  full list needs the entry scan (centered on the lead bot, `range`) to cover the anchor's radius (`holdUnitsRead` is
+  false when `range < distance(lead, anchor) + radius`): a wave unit that switched to a pet and stayed out there is
+  alive and unseen by the scan, so the empty list must not end the hold. Once the NPC walks off the spot the anchor is
+  his radius, not the old point's (the road spans ~274 yd, so one side's scan can never cover both); a unit left at the
+  old point is the event's no more. A partial list still starts the event on a hostile it saw (`LatchEventStart`), so
+  a wave killed before the scan covers him is not lost as an unfired start. A dead
   one is read too, and the hold then stands where it is while its own 10 s gone timer names him (no walk back to the
   point first). Two limits keep the wide read honest: the extra attackers are
   read only once `Run::eventStarted` (a stray before the wave must not pass for the event's start, and its leaving must
@@ -927,5 +931,6 @@ spot (outside its 40 yd radius) and the Disciple on the other side, 115 yd off (
 `TestEscortAttackerBudgetsAndOffSight` spends the far dispatch's two tries, brings the Disciple within reach and shows
 the tank's own tries (untouched) send it; shows a refused party-wide order (OrderRefused) spending no try, quiet for
 the 5 s window and tried again after it; and with the party pinned 70 yd off the spot and 140 yd off him (both out of
-sight) it shows his attacker still read off him (`holdUnitsRead` false) and the follow going out.
-`test_run_wc: 901 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+sight) it shows his attacker still read off him (`holdUnitsRead` false) and the follow going out. The 60 yd case starts
+with `eventStarted` false: the hostile beside him latches it on the partial read, and the follow still goes out.
+`test_run_wc: 903 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.

@@ -1429,8 +1429,8 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         viper.engaged = true;
         viper.victim = disciple.handle;
         w.mobs.push_back(viper);
-        at.eventStarted = true;
         Facts f = readNow(w, at);
+        CHECK(!at.eventStarted);
         CHECK(!f.holdUnitsRead);                    // the scan around the lead never covered the NPC's radius
         CHECK(f.eventNpcRead && f.eventNpcAlive);
         bool waveRead = false;
@@ -1439,6 +1439,7 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         CHECK(waveRead);                            // read off him, though 60 yd from the party
         inFight(f);
         std::string const first = Tick(at, f, 1000);
+        CHECK(at.eventStarted);                     // the hostile beside him started the event on the partial read
         CHECK(first.rfind("move ", 0) == 0);       // the party heads to him
         CHECK(at.escortWalkOn);
         // The walk took it to him: the lead now stands 25 yd short of him, the Viper in its own guard reach.

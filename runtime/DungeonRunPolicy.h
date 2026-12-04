@@ -764,6 +764,9 @@ constexpr std::uint32_t kEscortWalkCapMs = 20000;
 // An escort unit whose order the host refused (unseen, no line) is passed over this long: the refusal spends no try,
 // and the party is not re-ordered at it every tick.
 constexpr std::uint64_t kEscortRefusedIgnoreMs = 5000;
+// A unit whose escort order the host refused this many times this fight is left alone: a refusal that keeps happening
+// (an unseen unit behind a wall) must not hold the guard off its own pick-ups forever.
+constexpr std::uint32_t kEscortRefusalsPerUnit = 3;
 // A units hold (no done flag) that the script reset: it started (a unit was seen awake) and then the whole radius
 // went friendly again with the first entry's unit alive, no fight. This long so (with the spot in sight), the hold
 // goes back to the step that started it, not into its timeout (ZF Farraki Arena: a wipe or an evade turns Razjal,
@@ -3487,9 +3490,11 @@ struct Run
     // dispatch's tries cannot spend the tank's close ones (the NPC can come back within reach).
     std::unordered_map<std::uint64_t, std::uint32_t> escortPartyOrders;
     std::string escortOrder; // the last escort order issued (OrderRefused tells a refused one apart)
+    bool escortOrderParty = false; // ... and whether it was the party-wide one (its own budget refunds a refusal)
     // An escort unit whose order the host refused (unseen, no line): passed over until runMs reaches its expiry, so a
     // refusal spends no try and cannot be re-ordered every tick.
     std::unordered_map<std::uint64_t, std::uint64_t> escortRefused;
+    std::unordered_map<std::uint64_t, std::uint32_t> escortRefusalCounts; // refunded orders the host refused
     // A fight at an escort hold whose NPC walked away from the lead bot: the lead follows him (EscortFollowTick) and the
     // party follows the lead. `done`: the cap ran out this fight, no more follow; the point is where the walk goes.
     bool escortWalkOn = false;
@@ -4191,7 +4196,9 @@ inline void ResetStep(Run& r)
     r.escortWalkMs = 0;
     r.escortWalkResendMs = 0;
     r.escortOrder.clear();
+    r.escortOrderParty = false;
     r.escortRefused.clear();
+    r.escortRefusalCounts.clear();
     r.guardRefilled = false;
     r.guardRefills = 0;
     r.fightOrders = 0;
@@ -8226,12 +8233,11 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         }
         if (r.holdEngageGuid != 0)
         {
-            auto const party = r.escortPartyOrders.find(r.holdEngageGuid);
-            if (party != r.escortPartyOrders.end() && party->second > 0)
-                --party->second;
-            auto const tank = r.guardUnitOrders.find(r.holdEngageGuid);
-            if (tank != r.guardUnitOrders.end() && tank->second > 0)
-                --tank->second;
+            // Only the count the order charged: the other mode's tries are its own.
+            auto const sent = (r.escortOrderParty ? r.escortPartyOrders : r.guardUnitOrders).find(r.holdEngageGuid);
+            if (sent != (r.escortOrderParty ? r.escortPartyOrders : r.guardUnitOrders).end() && sent->second > 0)
+                --sent->second;
+            ++r.escortRefusalCounts[r.holdEngageGuid];
             r.escortRefused[r.holdEngageGuid] = r.runMs + kEscortRefusedIgnoreMs;
             r.holdEngageGuid = 0;
             r.note = "event: the escort's attacker order was refused (" + answer + "): tried again later";
@@ -18085,6 +18091,23 @@ inline void CountEvent(Run& r, const Facts& f, const PlanStep& s)
         r.holdUnitSeen = true;
 }
 
+// A partial read (the entry scan did not cover the anchor's radius) still proves a hostile unit it saw: the event
+// starts on that evidence, as CountEvent would. Its absence proves nothing, so only the start is latched, never the
+// counts or the end.
+inline void LatchEventStart(Run& r, const Facts& f, const PlanStep& s)
+{
+    if (s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject))
+        return;
+    for (const UnitFact& u : f.units)
+        if (u.hostile)
+        {
+            r.eventStarted = true;
+            if (s.flags & ai::kPlanFlagResetToGossip)
+                r.resetHoldStarted = true;
+            return;
+        }
+}
+
 // The step that started the event a hold waits on: the nearest ritual, open,
 // use_item or gossip before it, with only moves, rests and waits between. npos for none.
 inline std::size_t EventStartStep(const Run& r)
@@ -18468,9 +18491,12 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     }
     r.eventOn = true;
     // A units hold's list read this tick: an unread one (the spot out of sight, the escort's NPC out of reach) is empty but
-    // says nothing, and none of the unit rules below may take it for "every unit of it is dead".
+    // says nothing, and none of the unit rules below may take it for "every unit of it is dead". A partial one (the scan
+    // did not cover the anchor's radius) starts the event on a hostile it saw, and no more.
     if (f.holdUnitsRead)
         CountEvent(r, f, s);
+    else
+        LatchEventStart(r, f, s);
     std::string const progress = EventProgress(r);
     std::string const tail = progress.empty() ? std::string() : " (" + progress + ")";
     std::string const data = "data " + std::to_string(s.entry);
@@ -20088,6 +20114,9 @@ inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
         auto const refused = r.escortRefused.find(u.guid);
         if (refused != r.escortRefused.end() && r.runMs < refused->second)
             continue;
+        auto const refusals = r.escortRefusalCounts.find(u.guid);
+        if (refusals != r.escortRefusalCounts.end() && refusals->second >= kEscortRefusalsPerUnit)
+            continue;
         std::unordered_map<std::uint64_t, std::uint32_t> const& sent =
             u.distLead > kGuardYd ? r.escortPartyOrders : r.guardUnitOrders;
         auto const it = sent.find(u.guid);
@@ -20163,18 +20192,18 @@ inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
             walkPoint();
             order = MoveOrder(r.escortWalkX, r.escortWalkY, r.escortWalkZ, false);
             r.escortOrder = order;
+            r.escortOrderParty = false;
         }
         r.note = "event: following the escort (" + Num(fromLead) + " yd on)";
         return true;
     }
-    if (r.escortWalkDone || !f.leadAlive || fromLead <= kEscortFightOrderYd)
+    if (r.escortWalkDone || !f.leadAlive || fromLead <= kEscortFightOrderYd || r.escortWalkMs >= kEscortWalkCapMs)
         return false;
     r.escortWalkOn = true;
-    r.escortWalkMs = 0;
-    r.escortWalkResendMs = 0;
     walkPoint();
     order = MoveOrder(r.escortWalkX, r.escortWalkY, r.escortWalkZ, false);
     r.escortOrder = order;
+    r.escortOrderParty = false;
     r.note = "event: the escort is " + Num(fromLead) + " yd ahead: following him";
     return true;
 }
@@ -20542,6 +20571,7 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
                 order = "attack " + std::to_string(npcHit->guid) + " " + f.carrier;
             }
             r.escortOrder = order;
+            r.escortOrderParty = partyWide;
             return true;
         }
         if (HoldNpcAttackerPick(r, f))
@@ -24054,7 +24084,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.escortWalkMs = 0;
                 r.escortWalkResendMs = 0;
                 r.escortOrder.clear();
+                r.escortOrderParty = false;
                 r.escortRefused.clear();
+                r.escortRefusalCounts.clear();
                 r.fightMs = 0;
                 r.raidBossFight = false;
                 r.ccBreakGuid = 0;
@@ -24266,7 +24298,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // with every unit dead (Codex review of 81b9fc71). Data and object
         // holds keep HoldStep's start.
         // A hold's list read this tick opens its event; so does an escort whose NPC is read alive and whose event is
-        // on while the party stands off the spot (the read has only his attackers then, holdUnitsRead stays false).
+        // on while the party stands off the spot (the read has only his attackers then, holdUnitsRead stays false). A
+        // partial list still proves a hostile it saw: that latches the event's start (never its end).
+        if (s->kind == PlanStepKind::Hold && !f.holdUnitsRead)
+            LatchEventStart(r, f, *s);
         bool const holdRead = f.holdUnitsRead ||
             ((s->flags & ai::kPlanFlagEscortNpc) && r.eventStarted && f.eventNpcRead && f.eventNpcAlive);
         if (s->kind == PlanStepKind::Hold && holdRead &&
@@ -24279,6 +24314,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (!autoRegroup && f.leadAlive)
                 r.note = "event: fighting" + (progress.empty() ? std::string() : " (" + progress + ")");
         }
+        else if (s->kind == PlanStepKind::Hold && r.eventOn)
+            LatchEventStart(r, f, *s);
         ReleaseHoldStands(r, f);
         CheckReach(r, f);
         // The due totem re-send (resendTotem, read at the top of the branch) goes out ahead of every other order of the
@@ -24372,7 +24409,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.guardUnitOrders.clear();
         r.escortPartyOrders.clear();
         r.escortOrder.clear();
+        r.escortOrderParty = false;
         r.escortRefused.clear();
+        r.escortRefusalCounts.clear();
         r.guardRefilled = false;
         r.guardRefills = 0;
         r.fightOrders = 0;
