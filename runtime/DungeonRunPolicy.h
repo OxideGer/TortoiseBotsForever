@@ -22913,7 +22913,7 @@ inline bool LaterStepOwnsEngagedUnit(const Run& r, const Facts& f, const UnitFac
 
 // Whether a unit is running at a health where finishing it is the fight's work (FleeFinishTarget): fleeing (the
 // core's UNIT_STATE_FLEEING, or a flee / seek-assistance motion), alive and hittable, its health at or under
-// kFleeFinishHealthPct, and within kFleeFinishLeashYd of where the fight started (Run::fightAnchor*). Evading (running
+// kFleeFinishHealthPct, and within kFleeFinishLeashYd of where this step's first fight started (Run::fightAnchor*). Evading (running
 // home, untouchable) and polymorphed units are no finish. A unit whose health the read did not fill is no finish
 // either: it cannot be told from a whole one.
 inline bool FleeFinishable(const Run& r, const UnitFact& u)
