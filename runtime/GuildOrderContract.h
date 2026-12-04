@@ -375,7 +375,7 @@ struct OrderRecord
     uint32_t zoneIndex = 0;    // position in the current farm plan
     uint32_t farmItemId = 0;   // item actually farmed: order item, or the reagent of the current craft leg (0 = order item)
     bool farmRest = false;     // buy order whose AH attempt is over: farm what is missing
-    uint32_t deathsInZone = 0; // deaths in the current farm zone
+    uint32_t deathsInZone = 0; // deaths at the last place on the leg (road or zone; the store groups by place)
     bool farmZoneGathered = false; // memory-only: the current farm zone already yielded the order item
     uint32_t searchFailsInZone = 0; // consecutive rejected/empty order-leg searches in farmZoneId
     uint32_t searchZoneMoves = 0; // farm-zone moves forced by failed searches since the last landed pick

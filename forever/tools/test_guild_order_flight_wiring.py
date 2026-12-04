@@ -56,7 +56,12 @@ class TestGuildOrderFlight(unittest.TestCase):
         # faction's guarded towns; the plain nearest known node is only the
         # fallback when no such node is known.
         self.assertIn("tbhost::taxi::NearestKnownNodeAvoidingTowns(bot, location.GetMapId()", mover)
+        # The boarding master is the nearest node with this team's mount: the
+        # map-visible nearest can be the other faction's master at the same
+        # hub (Flame Crest), and no plan boards from it.
+        self.assertIn("tbhost::taxi::NearestBoardingNode(bot, botLocation.GetMapId()", mover)
         taxi = read(ROOT / "forever/src/host/TbHostTaxi.cpp")
+        self.assertIn("uint32_t NearestBoardingNode(Player const* bot", taxi)
         self.assertIn("uint32_t NearestKnownNodeAvoidingTowns(Player const* bot", taxi)
         self.assertIn("ai::TravelRouteSampleCount(std::sqrt(sq))", taxi)
         self.assertIn("ai::TRAVEL_ROUTE_SAMPLE_RADIUS_YD, false)", taxi)

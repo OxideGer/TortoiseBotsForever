@@ -51,6 +51,13 @@ uint32_t LearnAllTeamNodes(Player* bot);
 // Returns all taxi node ids currently known by the bot.
 std::vector<uint32_t> KnownNodes(Player const* bot);
 
+// The nearest taxi node on that map that carries a mount for the bot's team:
+// the boarding master a flight plan can actually use. GetNearestTaxiNode
+// picks by map visibility, which can name the other faction's master at the
+// same hub (Flame Crest: the Horde node 76 yd away, no mount for an Alliance
+// bot) and then no plan can board. 0 when the map carries none.
+uint32_t NearestBoardingNode(Player const* bot, uint32_t mapId, float x, float y, float z);
+
 // Returns the count of taxi nodes currently known by the bot.
 uint32_t KnownNodeCount(Player const* bot);
 

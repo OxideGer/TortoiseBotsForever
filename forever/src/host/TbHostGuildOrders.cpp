@@ -197,6 +197,10 @@ struct OrderDeathPlace
     float x = 0.0f;
     float y = 0.0f;
     uint32_t atMs = 0;
+    // The bot stood in the order's planned farm zone when it died. False
+    // means the cluster is an approach verdict: the road or graveyard before
+    // the zone is what keeps killing it.
+    bool inFarmZone = false;
 };
 
 struct StoreState
@@ -6258,10 +6262,45 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     place.x = x;
     place.y = y;
     place.atMs = nowMs;
+    place.inFarmZone = record.farmZoneId != 0 &&
+        guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;
     if (record.deathsInZone < UINT32_MAX)
         ++record.deathsInZone;
     // Memory only: the death happens on the bot's map thread, and the next
     // order tick writes the row.
+}
+
+bool FarmStoreLastDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone)
+{
+    if (!botGuidLow)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.farmDeathPlaces.find(botGuidLow);
+    if (it == s.farmDeathPlaces.end())
+        return false;
+    mapId = it->second.mapId;
+    x = it->second.x;
+    y = it->second.y;
+    inFarmZone = it->second.inFarmZone;
+    return true;
+}
+
+void FarmStoreNoteReason(uint32_t botGuidLow, OrderReason reason)
+{
+    if (!botGuidLow)
+        return;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return;
+    OrderRecord& record = it->second;
+    if (record.state != OrderState::Working || record.type != OrderType::Farm ||
+        record.reason == reason)
+        return;
+    record.reason = reason;
+    PersistFarmRowLocked(s, record);
 }
 
 } // namespace guild_orders
@@ -6301,6 +6340,16 @@ std::vector<FarmZoneTargetFailure> FarmZoneFailures(uint32_t botGuidLow, uint32_
 void NoteDeath(uint32_t botGuidLow)
 {
     tbhost::guild_orders::FarmStoreNoteDeath(botGuidLow);
+}
+
+bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone)
+{
+    return tbhost::guild_orders::FarmStoreLastDeathPlace(botGuidLow, mapId, x, y, inFarmZone);
+}
+
+void NoteFarmReason(uint32_t botGuidLow, OrderReason reason)
+{
+    tbhost::guild_orders::FarmStoreNoteReason(botGuidLow, reason);
 }
 
 } // namespace GuildOrders

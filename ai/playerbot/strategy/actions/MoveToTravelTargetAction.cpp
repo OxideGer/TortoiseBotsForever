@@ -637,27 +637,43 @@ static void ClearFlightPlan(PlayerbotAI* ai)
 // travel ticks. Uses the startup taxi-node zone cache and validated area
 // levels only - no WorldPosition::GetArea, no vmap load; the taxi graph route
 // (one Dijkstra over its ~100 nodes) is read once here, not on ticks.
-void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target)
+bool ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target, bool force)
 {
     AiObjectContext* context = ai->GetAiObjectContext();
     ClearFlightPlan(ai);
     if (!ai || !bot || !target || !target->getPosition())
-        return;
+        return false;
     if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot))
-        return;
+        return false;
     if (!bot->IsAlive())
-        return;
+        return false;
     WorldPosition const botLocation(bot);
     WorldPosition const location = *target->getPosition();
     float const tripDistance = botLocation.distance(location);
     if (tripDistance < ai::FLIGHT_TRANSPORT_MIN_TRIP_YD)
-        return;
+        return false;
 
     uint32 const teamIdx = bot->GetTeam() == ALLIANCE ? 1 : 0;
 
-    uint32 const fromNode = sObjectMgr->GetNearestTaxiNode(botLocation.getX(), botLocation.getY(),
+    // Board at the nearest node that actually carries this team's mount: the
+    // plain nearest node can be the other faction's master at the same hub
+    // (Flame Crest: the Horde node 76 yd away, no mount for an Alliance bot),
+    // and a plan from it can never board. The plain answer is kept whenever
+    // it is boardable, so only the unusable case grows a walk to the next
+    // master; a map with no team master keeps the refusal code.
+    uint32 fromNode = sObjectMgr->GetNearestTaxiNode(botLocation.getX(), botLocation.getY(),
         botLocation.getZ(), botLocation.GetMapId(), bot->GetTeam());
     TaxiNodesEntry const* fromEntry = fromNode ? sTaxiNodesStore.LookupEntry(fromNode) : nullptr;
+    if (!fromEntry || !fromEntry->MountCreatureID[teamIdx])
+    {
+        uint32 const boardable = tbhost::taxi::NearestBoardingNode(bot, botLocation.GetMapId(),
+            botLocation.getX(), botLocation.getY(), botLocation.getZ());
+        if (boardable)
+        {
+            fromNode = boardable;
+            fromEntry = sTaxiNodesStore.LookupEntry(fromNode);
+        }
+    }
 
     // An order trip farms where its order says, however low the zone: the
     // source planner already vetted the ground, so the leisure outgrown rule
@@ -730,12 +746,14 @@ void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
         WorldPosition(toEntry->ContinentID, toEntry->Pos.X, toEntry->Pos.Y, toEntry->Pos.Z).distance(location));
     uint32 const trainerReserve = AI_VALUE2(uint32, "total money needed for", (uint32)NeedMoneyFor::spells);
     facts.affordable = ai::FlightTransportAffordable(bot->GetMoney(), fare, trainerReserve);
+    facts.forced = force;
 
     if (!ai::DecideFlightTransportPlan(facts).planned)
-        return;
+        return false;
 
     SET_AI_VALUE2(int32, "manual int", "flight from node", (int32)fromNode);
     SET_AI_VALUE2(int32, "manual int", "flight to node", (int32)toNode);
+    return true;
 }
 
 static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* target,

@@ -943,6 +943,10 @@ public:
     // A death-spot query needs only plain data (map + coordinates), so the
     // travel layer can ask without pulling in the policy header.
     bool IsDeathSpotAvoided(uint32 mapId, float x, float y, uint32 nowMs) const;
+    // Record a place the order leg keeps dying at even when the cluster
+    // escape did not run (an environment death, an owned bot): the same
+    // memory grind and gather picks read, so the next approach avoids it.
+    void MarkDeathSpotAvoided(uint32 mapId, float x, float y, uint32 nowMs);
     // Hostile-town death loop (see OnDeath): deaths within 120 yd of the guards
     // of a town hostile to the bot, the last one less than half an hour ago.
     // The post-rez rescue (the host's relocation) moves the bot away at
