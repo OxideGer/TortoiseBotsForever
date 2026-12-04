@@ -19,6 +19,7 @@ using ai::RestStopHealthPct;
 using ai::AttackerAnswerWindowMs;
 using ai::AttackedBotRecently;
 using ai::ShouldAnswerAttacker;
+using ai::SelfDefenceOrderDue;
 using ai::ShouldDrinkAtManaPct;
 using ai::ShouldResumeDrink;
 using ai::ShouldFleeAtCriticalHealth;
@@ -148,6 +149,16 @@ int main()
     CHECK(AttackedBotRecently(0));
     CHECK(AttackedBotRecently(AttackerAnswerWindowMs));
     CHECK(!AttackedBotRecently(AttackerAnswerWindowMs + 1));
+
+    // The self-defence order: a remembered damager is answered when the bot
+    // holds no other live fight. Already swinging at it needs no order, another
+    // live victim/current target keeps the bot on that fight (no ping-pong),
+    // and hostile players stay with the enemy-player kit.
+    CHECK(SelfDefenceOrderDue(true, false, false, false));
+    CHECK(!SelfDefenceOrderDue(false, false, false, false));
+    CHECK(!SelfDefenceOrderDue(true, true, false, false));    // player damager
+    CHECK(!SelfDefenceOrderDue(true, false, true, false));    // already the victim
+    CHECK(!SelfDefenceOrderDue(true, false, false, true));    // fighting another mob
 
     // Hard-mob ignore keeps the old +5 line, but never for a mob already
     // fighting the bot: that one stays valid so revenge can answer.

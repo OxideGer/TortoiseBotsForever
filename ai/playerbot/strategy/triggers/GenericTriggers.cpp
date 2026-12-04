@@ -740,6 +740,35 @@ bool NoTargetTrigger::IsActive()
 		ai->RecentHostileDamager() != nullptr;
 }
 
+bool SelfDefenceNeededTrigger::IsActive()
+{
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive())
+        return false;
+
+    Unit* damager = ai->SelfDefenceTarget();
+    if (!damager)
+        return false;
+
+    // A bot already fighting somebody else keeps that fight: switching between
+    // two attackers spreads the damage and kills neither. The core victim is
+    // the fight actually in progress; a held "current target" the bot cannot
+    // act on (the unreachable/LoS anomaly) is not one, so it must not veto the
+    // answer. A live attack order elsewhere does count - it is a deliberate
+    // order the bot is walking to.
+    auto fightingElsewhere = [&](Unit* unit)
+    {
+        return unit && unit != bot && unit != damager && unit->IsInWorld() && unit->IsAlive() &&
+            !sServerFacade.IsFriendlyTo(bot, unit);
+    };
+
+    Unit* victim = bot->GetVictim();
+    ObjectGuid attackGuid = AI_VALUE(ObjectGuid, "attack target");
+    Unit* attackTarget = attackGuid.IsEmpty() ? nullptr : ai->GetUnit(attackGuid);
+    bool const fightingSomebodyElse = fightingElsewhere(victim) || fightingElsewhere(attackTarget);
+
+    return ai::SelfDefenceOrderDue(true, damager->IsPlayer(), victim == damager, fightingSomebodyElse);
+}
+
 bool MasterTargetActiveTrigger::IsActive()
 {
     // The follow strategy uses this to decide when to dps-assist the master.
