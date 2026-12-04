@@ -22,6 +22,7 @@
 #include "host/run/TbRunRolesPure.h"
 #include "host/run/TbRunStartPure.h"
 #include "host/TbOrdersApi.h"
+#include "host/TbH4.h"
 #include "host/run/TbRunStands.h"
 #include "host/run/TbRunTasks.h"
 #include "runtime/DecisionCapture.h"
@@ -1244,6 +1245,59 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
     return true;
 }
 
+// A revived member walks back the way the run walks: its follow uses the same swim route lowering (WorldPosition::getPathStepFrom). A follow
+// through water can still find no route (a follow never hands its move to the core's swim), and the party then waits for a bot that cannot come
+// back: the regroup's gather ceiling pauses the run. A bot that was revived (BotMgr::RunningBack) and has not moved a yard for kReviveStuckMs
+// while in the water is put beside the lead once. Bots only: never the commander, a real player, or the lead itself.
+constexpr uint32 kReviveStuckMs = 30000;
+constexpr float kReviveStuckMovedYd = 1.0f;
+
+void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
+{
+    if (!lead || !lead->IsAlive() || !group)
+        return;
+    std::set<ObjectGuid> stuckNow;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        Player* const member = ObjectAccessor::FindPlayer(slot.guid);
+        if (!member || member == lead || !member->IsInWorld() || member->IsBeingTeleported() ||
+            !BotMgr::Instance().IsBot(slot.guid) || !BotMgr::Instance().RunningBack(slot.guid))
+            continue;
+        if (!member->IsInWater() && !member->IsUnderWater())
+            continue;
+        stuckNow.insert(slot.guid);
+        RunRec::ReviveStuck& stuck = rec.reviveStuck[slot.guid];
+        float const moved = stuck.sinceMs
+            ? std::sqrt((member->GetPositionX() - stuck.x) * (member->GetPositionX() - stuck.x) +
+                (member->GetPositionY() - stuck.y) * (member->GetPositionY() - stuck.y) +
+                (member->GetPositionZ() - stuck.z) * (member->GetPositionZ() - stuck.z))
+            : 0.0f;
+        if (!stuck.sinceMs || moved > kReviveStuckMovedYd)
+        {
+            stuck.x = member->GetPositionX();
+            stuck.y = member->GetPositionY();
+            stuck.z = member->GetPositionZ();
+            stuck.sinceMs = nowMs ? nowMs : 1;
+            continue;
+        }
+        if (nowMs - stuck.sinceMs < kReviveStuckMs)
+            continue;
+        h3::Rec answer("tele");
+        h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, answer, nullptr, true, true, true);
+        int32 const at = rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1;
+        Note(rec, nowMs, "revive-teleport", at, result.started
+            ? std::string("revived member in the water with no progress for 30 s: ") + member->GetName() + " is put beside the lead"
+            : std::string("revived member in the water with no progress for 30 s: teleport refused (") + result.code + ") " + result.text);
+        rec.reviveStuck.erase(slot.guid);
+    }
+    // A member that left the water, reached the lead or died starts fresh next time.
+    for (auto it = rec.reviveStuck.begin(); it != rec.reviveStuck.end();)
+        if (stuckNow.count(it->first))
+            ++it;
+        else
+            it = rec.reviveStuck.erase(it);
+}
+
 // ---- one second of one run ----
 void TickRun(RunRec& rec, uint32 nowMs)
 {
@@ -1361,6 +1415,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // What the dead-lead rule costs a tick: a release or a resurrection takes the lead out of the world (InWorldPlayer, TbRunFacts.cpp) and no facts can be
     // read. On the plan's map that is not a pause: the run waits for the next tick, when the ghost stands again and its death is what the policy sees. A
     // dead lead AWAY from the plan's map is an off-map pause (LeadCountsOffMap), so an unreadable tick of it pauses as it always has.
+    if (group && !playerLed)
+        TeleportStuckRevived(rec, lead, group, nowMs);
     bool const leadDeadOnPlan = lead && !lead->IsAlive() && lead->GetMapId() == plan->map;
     std::string who, verb;
     if (playerLed)
