@@ -4,7 +4,7 @@
 // What it pins: the death-cause table (recorded once, taken once, capped so a server full of deaths cannot grow it), the text of a
 // death event (killer name, entry and guid, the unknown and environment cases, the position), the wipe rule (every member in the
 // world dead and at least one in the world; a party all out of the world is no wipe), the seen-dead marks across an absence, the
-// members that really left the world, and the text of a member that left.
+// members that really left the world, the one-event-per-absence mark, and the text of a member that left.
 #include "forever/src/host/run/TbRunObservePure.h"
 
 #include <cstdio>
@@ -173,6 +173,17 @@ int main()
 
     // ---- the left text ----
     Check(LeftWorldText("Mmage") == "member left the world: Mmage", "a member that left the world");
+
+    // ---- one left event per absence: the tick and the logout hook share the mark ----
+    {
+        std::set<std::string> seen;
+        Check(LeftOnce(seen, "Mmage"), "the first absence of a member writes the left event");
+        Check(!LeftOnce(seen, "Mmage"), "a second read of the same absence writes none");
+        Check(LeftOnce(seen, "Mtank"), "another member's absence is its own event");
+        seen.erase("Mmage");    // the tick drops a member's mark once it is back in the world
+        Check(LeftOnce(seen, "Mmage"), "a later absence writes a new left event");
+        Check(!LeftOnce(seen, "Mtank"), "the other member's mark is untouched");
+    }
 
     std::printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "RESULT: PASS", checks, failures);
     return failures ? 1 : 0;

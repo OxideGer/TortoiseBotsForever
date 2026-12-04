@@ -1,9 +1,9 @@
 """Wiring checks for #809 (run observability): the glue that no standalone test can run.
 
-The pure rules (death text, the cause table, the wipe rule, the left text) are proved by forever/tools/test_run_observe.cpp. This file
-pins that the host calls them: the killing blow is recorded from the unit script's death hook (TbHostBehaviourFeed.cpp), the run tick
-takes the cause once per death (TbRun.cpp NoteDeath), a member out of the world is written as left and is not a death, and the wipe
-uses the party rule.
+The pure rules (death text, the cause table, the wipe rule, the left text and the one-event-per-absence mark) are proved by
+forever/tools/test_run_observe.cpp. This file pins that the host calls them: the killing blow is recorded from the unit script's death
+hook (TbHostBehaviourFeed.cpp), the run tick takes the cause once per death (TbRun.cpp NoteDeath), a member out of the world is written
+as left and is not a death, the logout writes its own left event while the party still has the member, and the wipe uses the party rule.
 
 Run: python3 -m unittest forever/tools/test_run_observe_wiring.py  (from the repo root)
 """
@@ -15,6 +15,23 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 def read(rel):
     return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def body_of(text, signature):
+    """The text of the function whose signature line starts with `signature` (brace-matched)."""
+    start = text.find(signature)
+    if start < 0:
+        return ""
+    brace = text.find("{", start)
+    depth = 0
+    for i in range(brace, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[brace:i + 1]
+    return ""
 
 
 class RunObserveWiring(unittest.TestCase):
@@ -72,8 +89,41 @@ class RunObserveWiring(unittest.TestCase):
         # A connected member (a zone-in, a teleport) is not left: only the absent ones the core no longer has connected.
         self.assertIn("ObjectAccessor::FindConnectedPlayerByName(name)", run)
         self.assertIn("std::set<std::string> gone = run::GoneFromWorld(absent, connected);", run)
-        self.assertIn("for (std::string const& name : gone)\n        if (!rec.seenAbsent.count(name))", run)
+        self.assertIn("for (std::string const& name : gone)\n        if (LeftOnce(rec.seenAbsent, name))", run)
         self.assertIn("rec.seenAbsent = std::move(gone);", run)
+
+    def test_logout_writes_left_before_the_party_loses_the_member(self):
+        mgr = read("forever/src/TbBotMgr.cpp")
+        body = body_of(mgr, "void BotMgr::OnPlayerLogout(Player* player)")
+        self.assertEqual(body.count("run::NoteMemberLeft(player);"), 1)
+        self.assertLess(body.index("run::NoteMemberLeft(player);"),
+                        body.index("player->RemoveFromGroup(GROUP_REMOVEMETHOD_LEAVE);"),
+                        "the left event must be written while the run still has the member in its party")
+
+    def test_the_logout_hook_writes_left_only_for_a_live_run(self):
+        run = read("forever/src/host/run/TbRun.cpp")
+        body = body_of(run, "void NoteMemberLeft(Player* member)")
+        self.assertIn("RunOfGroupLeader(group->GetLeaderGUID())", body)
+        self.assertIn("if (!rec || Ended(*rec))", body)
+        self.assertIn("if (!LeftOnce(rec->seenAbsent, name))", body)
+        self.assertIn('Note(*rec, GameTime::GetGameTimeMS(), "left", current, LeftWorldText(name));', body)
+        # An absent member is no death: the hook never touches the seen-dead marks.
+        self.assertNotIn("seenDead", body)
+
+    def test_no_other_path_writes_a_left_event_for_a_world_leave(self):
+        # The tick reads a really absent member and the logout hook writes its own leave; a zone-in or a teleport goes through neither
+        # (the core keeps it connected) and no map-change hook calls the logout writer.
+        callers = set()
+        for path in sorted((ROOT / "forever/src").rglob("*")):
+            if path.suffix not in (".cpp", ".h"):
+                continue
+            if "NoteMemberLeft(" in path.read_text(encoding="utf-8"):
+                callers.add(path.relative_to(ROOT).as_posix())
+        self.assertEqual(callers, {
+            "forever/src/TbBotMgr.cpp",
+            "forever/src/host/run/TbRun.cpp",
+            "forever/src/host/run/TbRunHooks.h",
+        })
 
     def test_a_dead_member_keeps_its_mark_across_an_absence(self):
         run = read("forever/src/host/run/TbRun.cpp")

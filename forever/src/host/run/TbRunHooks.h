@@ -59,6 +59,12 @@ void OnBotLogout(ObjectGuid leader);
 void NoteRelogLeave(Player* bot);
 void RestoreRelogOnLogin(Player* bot);
 
+// #809: a member of a live run that logs out (BotMgr::OnPlayerLogout, before the core takes it out of the group) writes the run's
+// `left` event once per absence, on the run's current step. The tick that reads absent members cannot see this one (the logout takes
+// it out of the group first, and a paused run reads no facts): this hook is the only writer for a logout. A zone-in or a teleport is
+// no logout and writes nothing. World thread only.
+void NoteMemberLeft(Player* bot);
+
 // `.tb grammar selftest`: one `plan`, `leg`, `unit`, `run` and `event` record with fixed example values, built by the real record writers.
 void SelfTestRecords(h3::Reply& reply);
 }

@@ -150,5 +150,14 @@ inline std::string LeftWorldText(std::string const& member)
     return "member left the world: " + member;
 }
 
+// A member out of the world is written as left once per absence: true when the name is not marked yet (the caller writes the event
+// and keeps the mark). Both writers go through this: the tick that reads an absent member, and the logout hook that sees the member
+// while the party still has it. The tick drops a member's mark again once the member is back in the world (its `gone` set no longer
+// has the name), so the next absence writes a new event.
+inline bool LeftOnce(std::set<std::string>& seenAbsent, std::string const& member)
+{
+    return seenAbsent.insert(member).second;
+}
+
 } // namespace run
 } // namespace TortoiseBots

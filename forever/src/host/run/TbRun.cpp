@@ -1036,7 +1036,7 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
             connected.insert(name);
     std::set<std::string> gone = run::GoneFromWorld(absent, connected);
     for (std::string const& name : gone)
-        if (!rec.seenAbsent.count(name))
+        if (LeftOnce(rec.seenAbsent, name))
             Note(rec, nowMs, "left", current, run::LeftWorldText(name));
     std::set<std::string> dead;
     for (std::string const& name : f->deadNames)
@@ -1677,6 +1677,30 @@ void ReleasePendingOver(std::vector<std::uint64_t> const& party, uint32 nowMs)
         uint32 const stayed = ReleaseParty(*other, nowMs);
         NoteTaskEvent(*other, nowMs, "release", -1, "released early: a new run took the party (stay=" + std::to_string(stayed) + ")");
     }
+}
+
+// #809: a member of a live run that logs out. The run tick cannot see it: BotMgr::OnPlayerLogout takes the bot out of the group right
+// after this call, so the next tick's party no longer has it and never reads it as absent (and a paused run reads no facts at all). The
+// hook writes the `left` event here, while the group still has the member, once per absence. A logout is a member really out of the
+// world (a zone-in or a teleport never logs out), so the connected test the tick makes does not apply. The member is no death: only
+// the seen-absent mark changes, never the seen-dead one.
+void NoteMemberLeft(Player* member)
+{
+    if (!member)
+        return;
+    Group* group = member->GetGroup();
+    if (!group)
+        return;
+    RunRec* rec = RunOfGroupLeader(group->GetLeaderGUID());
+    if (!rec || Ended(*rec))
+        return;
+    std::string const name = member->GetName();
+    if (!LeftOnce(rec->seenAbsent, name))
+        return;
+    ai::DungeonPlan const* plan = rec->run.plan;
+    size_t const steps = plan ? plan->steps.size() : 0;
+    int32 const current = rec->run.step < steps ? int32(rec->run.step) : -1;
+    Note(*rec, GameTime::GetGameTimeMS(), "left", current, LeftWorldText(name));
 }
 
 // ---- #815: a bot that relogs between two runs rejoins its run party ----
