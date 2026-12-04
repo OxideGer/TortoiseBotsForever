@@ -30,6 +30,7 @@
 #include "host/TbOrdersApi.h"
 #include "host/run/TbRunStands.h"
 #include "host/run/TbRunTasks.h"
+#include "host/run/TbRunWipeNotePure.h"
 #include "runtime/DecisionCapture.h"
 #include "runtime/SystemRunPolicy.h"
 #include "slice/SliceHybridPolicy.h"
@@ -1416,6 +1417,56 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
     return true;
 }
 
+// The wipe-return refusal note's candidate detail: the points the target search tried, newest first, each with the
+// plan's own hold and the nearest live unit read at it. The note used to say "no point is clear" without saying what
+// was checked, so a live run could not tell a point held by the pack that wiped the party from one the plan's
+// bookkeeping called held with no unit near it.
+std::string WipeRefusalNote(Player* lead, RunRec& rec, std::uint32_t team, std::string const& why)
+{
+    DungeonRun::Run& run = rec.run;
+    if (why != "wipe return refused: no point before the wipe's step is clear of every live pack" || !run.plan ||
+        run.wipeReturnTried.empty())
+        return why;
+    std::vector<wipenote::Candidate> rows;
+    for (std::size_t idx : run.wipeReturnTried)
+    {
+        if (idx >= run.plan->steps.size())
+            continue;
+        ai::PlanStep const& p = run.plan->steps[idx];
+        wipenote::Candidate c;
+        c.step = idx;
+        c.x = p.x;
+        c.y = p.y;
+        c.z = p.z;
+        DungeonRun::PackHold hold;
+        if (DungeonRun::PointNearLivePack(run, team, p.x, p.y, p.z, nullptr, &hold) && !hold.unit)
+        {
+            c.planHeld = true;
+            c.planStep = hold.step;
+            c.planClearYd = hold.clearYd;
+        }
+        if (lead)
+        {
+            PointHostileFact unit;
+            bool read = false;
+            bool const found = NearestPointHostile(lead, p.x, p.y, p.z, unit, &read);
+            c.liveRead = read;
+            c.readRangeYd = DungeonRun::kRescueScanYd;
+            if (found)
+            {
+                c.hasUnit = true;
+                c.entry = unit.entry;
+                c.guidLow = unit.guidLow;
+                c.hpPct = unit.hpPct;
+                c.liveDistanceYd = unit.distanceYd;
+                c.liveClearYd = unit.reachYd + DungeonRun::kLiveHostileMarginYd;
+            }
+        }
+        rows.push_back(c);
+    }
+    return why + wipenote::Detail(rows);
+}
+
 // ---- one second of one run ----
 void TickRun(RunRec& rec, uint32 nowMs)
 {
@@ -1732,7 +1783,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // A full wipe's return that did not go, and why: its every refusal (`wipe return refused: <reason>`), so a live
     // run says what stood in the way of the teleport instead of only its regain from the entrance.
     for (std::string const& refused : DungeonRun::TakeWipeReturnRefusals(run))
-        Note(rec, nowMs, "wipe-return-refused", run.step < plan->steps.size() ? int32(run.step) : -1, refused);
+        Note(rec, nowMs, "wipe-return-refused", run.step < plan->steps.size() ? int32(run.step) : -1,
+            WipeRefusalNote(lead, rec, facts.team, refused));
     if (std::string const say = DungeonRun::TakeSay(run); !say.empty())
         sLog.outString("TortoiseBots run: %s says: %s", rec.leaderName.c_str(), say.c_str());
     if (!run.deferLog.empty())

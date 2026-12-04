@@ -10077,6 +10077,36 @@ static void TestWipeReturnFallsBackToTheLegStart()
     CHECK(!WipeReturnRescue(r, f, &waits));
     CHECK(waits && r.wipeReturnRefused == "no point before the wipe's step is clear of every live pack");
     CHECK(TakeWipeReturnRefusals(r).size() == 1);
+    // The refused return names the points it tried, newest first: the two reached points, then the leg's start.
+    CHECK(r.wipeReturnTried.size() == 3 && r.wipeReturnTried[0] == 11 && r.wipeReturnTried[1] == 10 &&
+        r.wipeReturnTried[2] == 8);
+}
+
+// Issue #828 (live round 9): the refusal was "no point is clear" with no word on what was checked, so the live check
+// could not tell whether every candidate really was held by a live pack. The target search keeps the candidates it
+// tried (newest first), capped at kWipeReturnTrace, for the glue's note.
+static void TestWipeReturnRefusalNamesItsCandidates()
+{
+    DungeonPlan plan;
+    for (int i = 0; i < 8; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>((i + 1) * 10)));
+    PlanStep pack = PullStep(150, {1});
+    pack.radius = 300.0f; // holds every point the run reached and every point before them
+    plan.steps.push_back(pack); // step 8
+    Run r = Start(&plan, 8);
+    Facts f = Party(0);
+    f.seen = false;
+    CHECK(WipeReturnReached(r) == 7);
+    CHECK(WipeReturnTarget(r, f) == std::size_t(-1));
+    bool waits = false;
+    CHECK(!WipeReturnRescue(r, f, &waits));
+    CHECK(waits);
+    CHECK(r.wipeReturnTried.size() == kWipeReturnTrace);
+    CHECK(r.wipeReturnTried[0] == 7); // the newest reached point first
+    bool descending = true;
+    for (std::size_t i = 1; i < r.wipeReturnTried.size(); ++i)
+        descending = descending && r.wipeReturnTried[i] < r.wipeReturnTried[i - 1];
+    CHECK(descending);
 }
 
 // Issue #828 (live, round 5): the return's 60 s window runs out with the pack that wiped the party still holding every
@@ -17006,6 +17036,19 @@ static void TestTheRescueNeverTeleportsAloneOntoLiveHostiles()
     CHECK(LiveHostileNearPoint(live, -422.4f, 82.4f, -172.9f));
     CHECK(LiveHostileNearPoint(live, -422.4f, 82.4f + 28.0f, -172.9f));
     CHECK(!LiveHostileNearPoint(live, -422.4f, 82.4f + 29.0f, -172.9f));
+    // A unit on another floor holds nothing (kStragglerDzYd: 8 yd up or down is another floor), even standing
+    // right over the point inside its aggro reach.
+    {
+        std::vector<StandPackReach> above = {mob};
+        above[0].z = -172.9f + 10.0f;
+        CHECK(!LiveHostileNearPoint(above, -422.4f, 82.4f, -172.9f));
+        std::vector<StandPackReach> below = {mob};
+        below[0].z = -172.9f - 10.0f;
+        CHECK(!LiveHostileNearPoint(below, -422.4f, 82.4f, -172.9f));
+        std::vector<StandPackReach> near = {mob};
+        near[0].z = -172.9f + kStragglerDzYd;
+        CHECK(LiveHostileNearPoint(near, -422.4f, 82.4f, -172.9f));
+    }
 
     // The plan alone calls the point clear; the live read does not.
     Facts read = StrandFacts(-960.0f, 620.0f, -172.9f);
@@ -46448,6 +46491,7 @@ int main()
     TestWipeReturnPausesWhenEveryRecentPointIsHeld();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnFallsBackToTheLegStart();
+    TestWipeReturnRefusalNamesItsCandidates();
     TestWipeReturnLandsWhereThePartyStands();
     TestWipeReturnContinuesFromTheLandedStep();
     TestWipeReturnHostSequence();

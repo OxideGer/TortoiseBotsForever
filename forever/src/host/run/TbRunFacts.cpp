@@ -1943,6 +1943,54 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
     return true;
 }
 
+bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read)
+{
+    out = PointHostileFact();
+    if (read)
+        *read = false;
+    Map* const map = lead ? lead->FindMap() : nullptr;
+    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kRescueScanYd))
+        return false;
+    uint32 lowest = lead->GetLevel();
+    if (Group* const group = lead->GetGroup())
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (Player* const member = ObjectAccessor::FindPlayer(slot.guid))
+                if (member->IsInWorld() && member->IsAlive() && member->FindMap() == map &&
+                    member->GetLevel() < lowest)
+                    lowest = member->GetLevel();
+    float const rate = sWorld->getRate(RATE_CREATURE_AGGRO);
+    std::list<Creature*> found;
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd};
+    Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueScanYd);
+    if (read)
+        *read = true;
+    bool any = false;
+    float best = 0.0f;
+    for (Creature* creature : found)
+    {
+        if (std::fabs(creature->GetPositionZ() - z) > DungeonRun::kStragglerDzYd)
+            continue; // another storey: it cannot wake on the point (the hold's own floor rule)
+        ai::AggroMob mob;
+        mob.level = creature->GetLevel();
+        mob.detectionYd = ai::kAggroDetectionYd;
+        float const d = DistanceTo(creature, x, y, z);
+        if (any && d >= best)
+            continue;
+        any = true;
+        best = d;
+        out.entry = creature->GetEntry();
+        out.guidLow = creature->GetGUID().GetCounter();
+        out.hpPct = uint32(creature->GetHealthPct());
+        out.x = creature->GetPositionX();
+        out.y = creature->GetPositionY();
+        out.z = creature->GetPositionZ();
+        out.distanceYd = d;
+        out.reachYd = ai::AggroRadius(mob, lowest, rate);
+    }
+    return any;
+}
+
 // One definition for every run read of a member's tank-ness (TbRunFacts.h): `PlayerbotAI::IsTank` reads the forced role bit before the kit, so a
 // bit left on a class whose kit cannot tank is not a tank (SliceHybridPolicy.h).
 bool IsTankMember(Player* bot)
