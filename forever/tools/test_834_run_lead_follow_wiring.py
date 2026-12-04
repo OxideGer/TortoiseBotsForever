@@ -1,0 +1,118 @@
+"""Wiring pins: a commander binding never moves a live bot-led run's lead, and the party follows the lead.
+
+The decision is pure (forever/src/host/run/TbRunFollowPure.h) and
+forever/tools/test_834_run_lead_follow.cpp exercises it standalone. These pins prove the decision is reached from the
+live code: the engine's "master target" value, the bot manager's catch-up teleport and the navmesh rescue's move beside
+the master all consult the run's lead, and a paused run names a lead that left the plan's map at once.
+
+Run: python3 -m unittest forever/tools/test_834_run_lead_follow_wiring.py
+"""
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PURE = (ROOT / "forever/src/host/run/TbRunFollowPure.h").read_text()
+QUERY = (ROOT / "runtime/CommandedGroupQuery.h").read_text()
+HOOKS = (ROOT / "forever/src/host/run/TbRunHooks.h").read_text()
+RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
+OWNERSHIP = (ROOT / "forever/src/host/TbHostOwnership.cpp").read_text()
+MASTER_TARGET = (ROOT / "ai/playerbot/strategy/values/MasterTargetValue.h").read_text()
+MANAGER = (ROOT / "forever/src/TbBotMgr.cpp").read_text()
+MOVEMENT = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+TEST_CPP = ROOT / "forever/tools/test_834_run_lead_follow.cpp"
+
+
+def func(text, signature):
+    """The text of the function whose definition line contains `signature` (up to its closing brace)."""
+    i = text.index(signature)
+    j = text.index("{", i)
+    depth = 0
+    for k in range(j, len(text)):
+        if text[k] == "{":
+            depth += 1
+        elif text[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[i:k + 1]
+    raise AssertionError(signature)
+
+
+def compile_and_run(source, binary, includes):
+    if shutil.which("g++") is None:
+        raise unittest.SkipTest("no g++")
+    args = ["g++", "-std=c++20", "-O1", "-Wall", "-Wextra"]
+    for include in includes:
+        args += ["-I", str(include)]
+    args += [str(source), "-o", str(binary)]
+    built = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    if built.returncode != 0:
+        raise AssertionError("compile failed:\n" + built.stdout + built.stderr)
+    return subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+
+
+class RunLeadFollow(unittest.TestCase):
+    def test_the_pure_rule_is_the_acceptance(self):
+        self.assertIn("return isLead ? MasterTarget::Nobody : MasterTarget::RunLead;", PURE)
+        self.assertIn("return !(botLedRun && isLead);", PURE)
+        build = pathlib.Path(tempfile.mkdtemp(prefix="tbf834-follow-"))
+        try:
+            ran = compile_and_run(TEST_CPP, build / "pure", [ROOT / "forever/src"])
+            self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
+            self.assertIn("RESULT: PASS", ran.stdout)
+        finally:
+            shutil.rmtree(build, ignore_errors=True)
+
+    def test_the_engine_asks_the_run_before_the_binding(self):
+        # CommandedGroupQuery -> TbRunHooks -> TbRun.cpp: one lookup, player-led and ended runs answer empty.
+        self.assertIn("ObjectGuid BotLedRunLead(Player* bot);", QUERY)
+        self.assertIn("ObjectGuid BotLedRunLead(Player* bot);", HOOKS)
+        impl = func(RUN, "ObjectGuid BotLedRunLead(Player* bot)")
+        self.assertIn("RunOfBot(bot)", impl)
+        self.assertIn("!IsPlayerLed(*rec)", impl)
+        self.assertIn("return run::BotLedRunLead(bot);", OWNERSHIP)
+
+        # The follow target reads the run first; only the ordinary branch can name the commander, and the lead's own
+        # answer is the bot itself (it follows nobody).
+        calculate = func(MASTER_TARGET, "Unit* Calculate() override")
+        switch = calculate.index("ChooseMasterTarget(")
+        nobody = calculate.index("MasterTarget::Nobody")
+        commander = calculate.index("IsInCommandedGroup(bot)")
+        self.assertLess(switch, nobody)
+        self.assertLess(nobody, commander)
+        self.assertIn("BotLedRunLead(bot)", calculate)
+        self.assertIn("return bot;", calculate[nobody:commander])
+
+    def test_no_master_move_for_the_run_lead(self):
+        # The catch-up teleport: the run's gate sits before every reason and before TeleportTo(master...).
+        think = func(MANAGER, "void BotMgr::Think(")
+        gate = think.index("MasterMoveAllowed(")
+        teleport = think.index("TeleportTo(master->GetWorldLocation())")
+        self.assertIn("BotLedRunLead(me)", think[gate - 200:gate + 200])
+        self.assertLess(gate, teleport)
+
+        # The navmesh rescue beside the master: a run's crew uses the lead, and the lead itself no master at all.
+        unstick = func(MOVEMENT, "bool MovementAction::TryPlaceUnstick(")
+        self.assertIn("BotLedRunLead(bot)", unstick)
+        lead = unstick.index("BotLedRunLead(bot)")
+        has_master = unstick.index("bool const hasMaster")
+        self.assertLess(lead, has_master)
+        self.assertIn("master = nullptr;", unstick[lead:has_master])
+
+    def test_a_paused_run_names_a_lead_off_the_plan_map(self):
+        # The paused tick watches the lead like the running one: a 300 s step pause cannot hide it until a resume.
+        paused = RUN.index("// ---- paused: only the pauses that end by themselves are watched ----")
+        running = RUN.index("// ---- running ----")
+        block = RUN[paused:running]
+        self.assertIn("LeadStandsOffPlanMap(", block)
+        self.assertIn("PauseLeadOffMap(run, plan->map)", block)
+        self.assertIn("PauseWith(rec, \"lead-off-map\")", block)
+        self.assertIn("PausedByPlayer(run)", block)
+        self.assertIn("lead off the plan map: the lead bot is not on the plan's map (",
+                      (ROOT / "runtime/DungeonRunPolicy.h").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

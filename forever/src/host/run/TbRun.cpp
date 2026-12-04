@@ -1476,6 +1476,17 @@ void TickRun(RunRec& rec, uint32 nowMs)
             if (DungeonRun::CeilingFightOverWhilePaused(run, PartyInCombat(rec), dt))
                 BaselineOrders(rec);
         }
+        else if (!DungeonRun::PausedByPlayer(run) && DungeonRun::LeadStandsOffPlanMap(lead != nullptr, lead && lead->IsInWorld(),
+                     lead && lead->IsBeingTeleported(), lead ? lead->GetMapId() : 0u, plan->map))
+        {
+            // A pause the lead had no part in (a step's 300 s ceiling, a fight ceiling, a loot wait) must not hide the lead
+            // leaving the plan's map for the rest of it: the real cause is named at once instead of after the next resume, and the
+            // run goes on by itself once the lead is back.
+            DungeonRun::PauseLeadOffMap(run, plan->map);
+            PauseWith(rec, "lead-off-map");
+            Observe(rec, nowMs, nullptr);
+            return;
+        }
         Observe(rec, nowMs, nullptr);
         return;
     }
@@ -2924,6 +2935,12 @@ uint32_t BotRunPlanMap(Player* bot)
 {
     RunRec* rec = RunOfBot(bot);
     return rec && rec->run.plan ? rec->run.plan->map : 0;
+}
+
+ObjectGuid BotLedRunLead(Player* bot)
+{
+    RunRec* rec = RunOfBot(bot);
+    return rec && !IsPlayerLed(*rec) ? rec->leader : ObjectGuid::Empty;
 }
 
 std::string LootMethodWord(Group const* group)

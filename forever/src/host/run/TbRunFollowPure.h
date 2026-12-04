@@ -1,0 +1,43 @@
+// Who a live bot-led run's party follows, and who may be moved to its master.
+//
+// `.tb master party <leader> <commander>` binds every host bot of the party, the leader included. Its commander is the
+// party's commander for orders, but it is never a movement target: Turtle's binding kept the durable master out of the
+// deal ("Nothing here touches a bot's durable master: the followers follow the lead bot through their per-bot 'manual
+// follow target' value", commands/Commander.cpp), while the port writes a real master for every bound bot. A run's lead
+// that took the bound commander as its `master target` followed it out of the instance (the commander wandered to the
+// exit) and the run then paused `lead-off-map`, so the run's own party is the only authority on where the crew walks.
+//
+// The decision is core-free and tested by forever/tools/test_834_run_lead_follow.cpp.
+#pragma once
+
+namespace TortoiseBots
+{
+namespace run
+{
+// What a bot takes as its "master target" (the value `follow target` reads, and the anchor of the master-bound
+// rescues) while a bot-led run is live.
+enum class MasterTarget
+{
+    GroupMaster,    // the ordinary rule: the group master (a commanded bot's commander only when the binding names one on its map)
+    RunLead,        // a member of the run: the run's lead, whatever the binding says
+    Nobody          // the run's lead: itself, so it follows nobody and is put next to nobody
+};
+
+// `botLedRun`: the bot's party is in a live bot-led run (a player-led run is the player's). `isLead`: botLedRun and the
+// bot is that run's leader. Outside a bot-led run the binding's ordinary rule stands.
+inline MasterTarget ChooseMasterTarget(bool botLedRun, bool isLead)
+{
+    if (!botLedRun)
+        return MasterTarget::GroupMaster;
+    return isLead ? MasterTarget::Nobody : MasterTarget::RunLead;
+}
+
+// The catch-up teleport (BotMgr::Think) and the navmesh rescue (MovementAction::TryPlaceUnstick) put a bot beside its
+// master. A live bot-led run's lead is never moved to its master: the plan map is where it belongs, and the run's own
+// rescue and regroup handle it.
+inline bool MasterMoveAllowed(bool botLedRun, bool isLead)
+{
+    return !(botLedRun && isLead);
+}
+}
+}

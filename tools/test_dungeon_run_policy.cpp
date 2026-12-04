@@ -22236,7 +22236,7 @@ static void TestCeilingPauseResumesByItself()
     // Any other pause after the ceiling's clears it.
     Run o = Start(&plan);
     ceilingPause(o);
-    Pause(o, "the lead bot is not on the plan's map (70)");
+    Pause(o, "lead off the plan map: the lead bot is not on the plan's map (70)");
     CHECK(!o.ceilingPaused);
     CHECK(!CeilingFightOverWhilePaused(o, false, kCeilingQuietMs * 2) && o.state == State::Paused);
     // A manual resume and a skip clear it as well.
@@ -22252,9 +22252,9 @@ static void TestCeilingPauseResumesByItself()
     CHECK(!CeilingFightOverWhilePaused(u, false, kCeilingQuietMs * 2) && u.state == State::Running);
 }
 
-// pip S2 Deadmines 2026-10-26: the lead bot left map 36, the run paused on "the
-// lead bot is not on the plan's map", and nothing resumed it (> 2 min with the
-// lead back beside the player). The pause goes on by itself once the lead bot
+// pip S2 Deadmines 2026-10-26: the lead bot left map 36, the run paused on "lead off
+// the plan map", and nothing resumed it (> 2 min with the lead back beside the
+// player). The pause goes on by itself once the lead bot
 // is alive, in world, not teleporting and on the plan's map for
 // kLeadBackSettleMs, once per step; a player's pause never resumes by itself.
 static void TestLeadOffMapPauseResumesByItself()
@@ -22267,7 +22267,13 @@ static void TestLeadOffMapPauseResumesByItself()
     Run r = Start(&plan);
     PauseLeadOffMap(r, 36);
     CHECK(r.state == State::Paused && r.leadOffMapPaused &&
-        r.note == "the lead bot is not on the plan's map (36)");
+        r.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    // The paused tick's watch: a readable lead on another map renames any pause at once, while a lead that is
+    // out of the world or mid-teleport (a release, a resurrection) keeps the pause it caused.
+    CHECK(LeadStandsOffPlanMap(true, true, false, 0, 36));
+    CHECK(!LeadStandsOffPlanMap(true, true, false, 36, 36));
+    CHECK(!LeadStandsOffPlanMap(false, false, false, 0, 36));
+    CHECK(!LeadStandsOffPlanMap(true, true, true, 0, 36));
     // Off the map (or not back long enough): still paused.
     CHECK(!LeadBackWhilePaused(r, false, 10000) && r.state == State::Paused);
     CHECK(!LeadBackWhilePaused(r, true, 3000) && r.state == State::Paused);
@@ -22294,7 +22300,7 @@ static void TestLeadOffMapPauseResumesByItself()
     // Any other pause after the lead-back one clears it.
     Run o = Start(&plan);
     PauseLeadOffMap(o, 36);
-    Pause(o, "the lead bot is not on the plan's map (70)");
+    Pause(o, "lead off the plan map: the lead bot is not on the plan's map (70)");
     CHECK(!o.leadOffMapPaused);
     CHECK(!LeadBackWhilePaused(o, true, 10000) && o.state == State::Paused);
     // A manual resume and a skip clear it as well.

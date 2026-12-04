@@ -7859,7 +7859,7 @@ inline void TrackRouteWhilePaused(Run& r, bool leadAlive, float x, float y, floa
 // beside the player).
 inline void PauseLeadOffMap(Run& r, unsigned planMap)
 {
-    Pause(r, "the lead bot is not on the plan's map (" + std::to_string(planMap) + ")");
+    Pause(r, "lead off the plan map: the lead bot is not on the plan's map (" + std::to_string(planMap) + ")");
     r.leadOffMapPaused = true;
 }
 // Whether the lead bot is off the plan's map, the one pause PauseLeadOffMap makes (the glue asks it every running tick).
@@ -7876,6 +7876,14 @@ inline bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool telepo
     if (!alive)
         return leadMap != planMap;  // a corpse or a ghost: the death rules only on the plan's map
     return teleporting || leadMap != planMap;
+}
+// A PAUSED run's lead that can be read and stands on another map (a live bot or a dead ghost): a pause the lead had no part
+// in (a step's ceiling, a fight ceiling, a loot wait) is renamed to PauseLeadOffMap at once instead of hiding the cause until
+// the next resume. An unreadable lead (out of the world, mid-teleport) keeps the pause it caused: a release or resurrection
+// is waited out, and `lead-unreadable` has its own clock.
+inline bool LeadStandsOffPlanMap(bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap)
+{
+    return present && inWorld && !teleporting && leadMap != planMap;
 }
 // leadBack: the lead bot is no longer off the plan's map (!LeadCountsOffMap: a dead one ON the plan's map counts as back, its
 // regroup runs next; a dead one away from it stays off the map, so the pause holds). Once per step; never a player's pause.

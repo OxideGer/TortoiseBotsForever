@@ -213,6 +213,9 @@ The other way in needs no command: with `AiPlayerbot.BotLfgGroups = 1` and `AiPl
 
 The run leads the bound party and nobody else's.
 
+- The commander binding never moves the crew. While a bot-led run is live the bound commander can issue run commands, but the party follows the run's lead and the lead itself follows nobody: it is never put next to its master by the follow, the catch-up teleport or the navmesh rescue, even when that master is the bound commander on another map. A commander that wanders off, out of the instance included, cannot take the lead with it.
+- A pause the lead had no part in (a step's 300 s ceiling, a fight ceiling, a loot wait) names a lead that is on another map at once, as `lead-off-map` with the note `lead off the plan map: ...`, instead of leaving it for the next resume; the run goes on by itself once the lead is back.
+
 - `from leg <leg>` or `from step <N>` starts the run partway instead of at the beginning.
 - `AiPlayerbot.DungeonRunMaxMinutes` (default 180, `0` for none) ends a run that has lasted that long with a note; paused time counts.
 - `.tb run stop <leader> [reason]` keeps the reason in the end note. The run is stopped at once, also in a fight; only the party's release (the bots' `stay`, the lead's hold, the commanders given back) waits for the fight to end, at most 90 s, and a fight is never interrupted (a hand order to a bot, a new start over the party or a second stop releases it at once).
@@ -362,7 +365,7 @@ The run protects itself with these rules:
   of combat in the instance, naming what it is waiting for (with the key off that line is written only at debug log level).
 - A dead lead bot is off the map only away from the plan's map: a corpse or ghost on the plan's map is what the run's own death rules (regroup, revive,
   the lead's corpse run) deal with, so it never pauses, while a lead bot that died on another map (its ghost at an overland graveyard the run's revive cannot
-  reach) pauses for `lead-off-map`. The pause also goes out for a living lead bot away from the plan's map, one teleporting, or one not in the world, and it
+  reach) pauses for `lead-off-map` (its note begins `lead off the plan map`). The pause also goes out for a living lead bot away from the plan's map, one teleporting, or one not in the world, and it
   ends by itself once the lead bot is back on the plan's map (alive or dead there) or alive. A tick or two in which a dead lead bot on the plan's map cannot
   be read (its release or resurrection teleport) is waited out, not paused, for at most 30 s: a dead lead bot that stays out of the world or mid-teleport past
   that pauses the run for `lead-unreadable` (a `.tb run resume` goes on once the lead bot is back, `.tb run stop` ends the run). A dead lead bot that can be
