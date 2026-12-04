@@ -485,6 +485,26 @@ bool PartyInCombat(RunRec const& rec)
     return false;
 }
 
+// Run::combatDrops (the policy's CombatDropTick): bots held in combat by nothing that fights them (a left-over flag
+// after a wipe's return, a unit the group cannot attack, a unit far off). Bots only: a run never clears a real
+// player's flag. The bot is read again right before the stop, so one that engaged since the policy's read keeps its
+// fight; the stop takes the flag only (an in-flight cast, a bandage, is not cut).
+void ApplyCombatDrops(DungeonRun::Run const& run)
+{
+    for (std::string const& name : run.combatDrops)
+    {
+        Player* bot = ObjectAccessor::FindPlayerByName(name.c_str());
+        if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()) || !bot->IsAlive())
+            continue;
+        Pet* pet = bot->GetPet();
+        bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+        if (bot->GetVictim() || !bot->getAttackers().empty() || (petLive && (pet->GetVictim() || !pet->getAttackers().empty())))
+            continue;
+        if (bot->IsInCombat() || (petLive && pet->IsInCombat()))
+            bot->CombatStopWithPets(false);
+    }
+}
+
 // Issue #139: the live run of a party. A bot-led run is keyed by the party leader (the tank bot); a player-led run by its tank bot too, but the party
 // leader is the player, so it is found by the run's commander.
 RunRec* RunOfGroupLeader(ObjectGuid groupLeader)
@@ -1474,7 +1494,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
         DecisionCaptureService::Instance().BeforeTick(captureKey, run, facts, dt);
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
+    {
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+        // The policy's combat drops land before this tick's order goes out: a bot freed from a left-over flag (the
+        // wipe's return) must not refuse the rescue teleport the same tick sends.
+        ApplyCombatDrops(run);
+    }
     // G8 (item 5): the regroup's gather ceiling ended in a pause. A revived member that is still walking back (or drinking first) is waited for a bounded time more
     // by the policy's own resume (a fresh regroup, its gather ceiling sized by the farthest bot), instead of a pause nobody asked for; the host has no `summon`
     // (decision D3), this is the choice that does less.
