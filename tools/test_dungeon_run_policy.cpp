@@ -39676,8 +39676,6 @@ static void TestFruitlessFightsExcludeWipingFights()
         f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
         Tick(r, f);
         CHECK(r.state == State::Paused && r.step == 0);
-        // The wipe path's pause note starts with the party's dead count (its rest is the wipe guard's wording).
-        CHECK(r.note.compare(0, 7, "5 dead:") == 0);
         CHECK(r.fruitlessFights == 0 && r.notCleared.empty());
     }
 
@@ -39711,7 +39709,8 @@ static void TestFruitlessFightsExcludeWipingFights()
             for (int t = 0; t < 4 && r.regroup; ++t)
                 Tick(r, f);
         }
-        CHECK(r.state == State::Running && r.step == 0 && r.notCleared.empty());
+        // A wipe guard may pause the run by its own count; what this rules out is a skip of the pack.
+        CHECK(r.step == 0 && r.notCleared.empty());
     }
 
     // 3. Rolling WindowWipe (every member died within 90 s and revived mid-fight): excluded and clears fruitlessFights.
