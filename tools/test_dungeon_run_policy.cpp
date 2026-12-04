@@ -39785,8 +39785,8 @@ static void TestFruitlessFightsBossPauses()
     CHECK(s.note.find("fight ends kill nothing") != std::string::npos);
 }
 
-// The live step-17 sequence (Razorfen Kraul): nine fight ends in a row with no kill, six of them with units engaged
-// (4514, 4442, 4516, 4523, 4532), rests between, and the 4-round pause never fired. The party had been dragged away
+// The live step-17 sequence (Razorfen Kraul): nine fight ends in a row with no kill, seven of them with units engaged
+// (4514, 4442, 4516, 4523, 4532, 4534), rests between, and the 4-round pause never fired. The party had been dragged away
 // from the step's point, so the glue read no creature of the row there (Facts::seen false, an empty unit list): the
 // old check took that for "the row's own end" and never paused. The count's own rounds are the bound.
 static void TestFruitlessFightsPauseAwayFromTheStepPoint()
