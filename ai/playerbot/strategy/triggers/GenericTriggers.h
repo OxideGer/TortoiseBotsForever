@@ -724,6 +724,13 @@ namespace ai
         EquipmentAuditTrigger(PlayerbotAI* ai) : TimeTrigger(ai, "equipment audit", 300) {}
     };
 
+    class VendorBetweenRunsTrigger : public Trigger
+    {
+    public:
+        VendorBetweenRunsTrigger(PlayerbotAI* ai) : Trigger(ai, "vendor between runs", 5) {}
+        virtual bool IsActive() override;
+    };
+
     class AndTrigger : public Trigger, public Qualified
     {
     public:
