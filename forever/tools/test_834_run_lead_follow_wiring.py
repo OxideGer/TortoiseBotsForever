@@ -21,6 +21,7 @@ RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 OWNERSHIP = (ROOT / "forever/src/host/TbHostOwnership.cpp").read_text()
 MASTER_TARGET = (ROOT / "ai/playerbot/strategy/values/MasterTargetValue.h").read_text()
 MANAGER = (ROOT / "forever/src/TbBotMgr.cpp").read_text()
+ENGINE = (ROOT / "ai/playerbot/PlayerbotAI.cpp").read_text()
 MOVEMENT = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
 TEST_CPP = ROOT / "forever/tools/test_834_run_lead_follow.cpp"
 
@@ -70,7 +71,7 @@ class RunLeadFollow(unittest.TestCase):
         self.assertIn("ObjectGuid BotLedRunLead(Player* bot);", QUERY)
         self.assertIn("ObjectGuid BotLedRunLead(Player* bot);", HOOKS)
         impl = func(RUN, "ObjectGuid BotLedRunLead(Player* bot)")
-        self.assertIn("RunOfBot(bot)", impl)
+        self.assertIn("Find(group->GetLeaderGUID())", impl)
         self.assertIn("!IsPlayerLed(*rec)", impl)
         self.assertIn("return run::BotLedRunLead(bot);", OWNERSHIP)
 
@@ -84,6 +85,21 @@ class RunLeadFollow(unittest.TestCase):
         self.assertLess(nobody, commander)
         self.assertIn("BotLedRunLead(bot)", calculate)
         self.assertIn("return bot;", calculate[nobody:commander])
+
+    def test_the_engine_summons_and_portal_helpers_skip_the_lead(self):
+        # A GM commander inside the party is a real-player master: the dungeon summon, the mage-portal walk and the party
+        # flight are the master-moving helpers that must not take the run's lead.
+        update = func(ENGINE, "void PlayerbotAI::DoNextAction(")
+        self.assertIn("BotLedRunLead(bot)", update)
+        gate = update.index("runLeadHeld")
+        summon = update.index("RequestSummon(master, bot)")
+        portal = update.index("UpdatePortalFollow(master, group)")
+        flight = update.index("UpdatePartyFlight(master, group)")
+        self.assertLess(gate, summon)
+        self.assertLess(gate, portal)
+        self.assertLess(gate, flight)
+        self.assertIn("if (!runLeadHeld)", update)
+        self.assertIn("if (!runLeadHeld && group", update)
 
     def test_no_master_move_for_the_run_lead(self):
         # The catch-up teleport: the run's gate sits before every reason and before TeleportTo(master...).

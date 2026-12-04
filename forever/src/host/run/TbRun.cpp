@@ -2939,8 +2939,10 @@ uint32_t BotRunPlanMap(Player* bot)
 
 ObjectGuid BotLedRunLead(Player* bot)
 {
-    RunRec* rec = RunOfBot(bot);
-    return rec && !IsPlayerLed(*rec) ? rec->leader : ObjectGuid::Empty;
+    // A bot-led run is keyed by its leader, which is the party's group leader: one table find, no scan of the runs.
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    RunRec* rec = group ? Find(group->GetLeaderGUID()) : nullptr;
+    return rec && !Ended(*rec) && !IsPlayerLed(*rec) ? rec->leader : ObjectGuid::Empty;
 }
 
 std::string LootMethodWord(Group const* group)
