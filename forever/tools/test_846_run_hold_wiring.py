@@ -107,6 +107,14 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
         self.assertIn("run::RunHoldLifted(true, inCombat, mobOnPartyMember)", lift)
         self.assertIn("run::RunHoldRestoresDefault(runActive, inCombat)", lift)
         self.assertIn("ai->LiftRunHold(", lift)
+        # #858: a fight the party lets go (the whole fight is with units it cannot attack) is no reason to move a held bot:
+        # it holds where it stands until the flags drop, and the lift is asked only for a real fight.
+        self.assertIn("bool const combatLetGo = inCombat && run::CombatLetGoFor(bot->GetGUID());", lift)
+        self.assertIn("if (!run::RunHoldLifted(true, inCombat, mobOnPartyMember) || combatLetGo)", lift)
+        self.assertIn("bool CombatLetGoFor(ObjectGuid bot);", text("host/run/TbRun.h"))
+        let_go = block(text("host/run/TbRun.cpp"), "bool CombatLetGoFor(ObjectGuid bot)", "\n}\n")
+        self.assertIn("DungeonRun::CombatLetGo(rec->run)", let_go)
+        self.assertIn("rec->leader == bot || rec->bound.count(bot)", let_go)
         # A hold a fight lifted is remembered with its run and step, so it can go back out of the fight.
         remember = block(orders, "void RememberRunHold(Player* bot, Order const& o)", "// The lead's stand between pulls")
         self.assertIn("hold.step = runRec->run.step;", remember)
