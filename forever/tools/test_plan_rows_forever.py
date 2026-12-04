@@ -259,7 +259,8 @@ def check(path, map_id):
     if plan['plan'] == 'gnomeregan':
         # live runs 2026-12-03/04 (#878): the leg 3 descent's seven pulls (17-35 yd apart) chain their packs when the run
         # leader's own 15-25 yd stand lands between two of them; the party reaches them with the healer at 2-15 % mana.
-        # The wall must open with a rest-to-full row, then hold each pack's fight on its own back-off stand.
+        # The wall must open with the 7849 pull, then a rest-to-full row, then hold each pack's fight on its own
+        # back-off stand: the rest after the 7849 fight is what group 7 opens the wall on.
         leg3 = [t for _k, t in sorted(steps.items()) if _k[0] == 3]
         wall = [t for t in leg3 if t['kind'] == 'pull'
                 and re.match(r'pull group (7|8|9|10|11|12|13)(;|$)', str(t['comment']))]
@@ -267,14 +268,15 @@ def check(path, map_id):
             errs.append('gnomeregan: the wall is %d pull rows, not 7 (pull groups 7-13)' % len(wall))
         else:
             at = leg3.index(wall[0])
-            if at < 4 or leg3[at - 1]['kind'] != 'move' or leg3[at - 4]['kind'] != 'rest':
-                errs.append('gnomeregan: the wall does not open with the rest-to-full row, the 7849 move and pull, '
+            if at < 4 or leg3[at - 1]['kind'] != 'move' or leg3[at - 2]['kind'] != 'rest':
+                errs.append('gnomeregan: the wall does not open with the 7849 move and pull, the rest-to-full row, '
                             'then the stand row of its first pull')
-            elif not (int(leg3[at - 4]['flags']) & 524288):
+            elif not (int(leg3[at - 2]['flags']) & 524288):
                 errs.append('gnomeregan: the rest row before the wall is not a rest to 95 % (flag 524288)')
-            elif not (leg3[at - 3]['kind'] == 'move' and leg3[at - 2]['kind'] == 'pull'
-                      and str(leg3[at - 2]['entries']) == '7849' and int(leg3[at - 2]['flags']) & 8192):
-                errs.append('gnomeregan: the Mobile Alert System 7849 is not pulled right after the rest and before '
+            elif not (leg3[at - 3]['kind'] == 'pull' and str(leg3[at - 3]['entries']) == '7849'
+                      and int(leg3[at - 3]['flags']) & 8192 and leg3[at - 4]['kind'] == 'move'
+                      and str(leg3[at - 4]['comment']).startswith('Mobile Alert System 7849')):
+                errs.append('gnomeregan: the Mobile Alert System 7849 is not pulled before the rest and before '
                             'pull group 7\'s stand')
             pos = lambda t: (float(t['x']), float(t['y']), float(t['z']))
             pack = {i: [pos(u) for u in units if (u['leg'], u['seq']) == (p['leg'], p['seq']) and u['role'] == 'pack']
@@ -324,12 +326,13 @@ def check(path, map_id):
                     errs.append('gnomeregan: the 7849 pull has no stand row right before it')
                 elif not (int(patrol_pull['flags']) & 8192):
                     errs.append('gnomeregan: the 7849 pull is not a stand pull (flag 8192)')
-                if k != leg3.index(wall[0]) - 2:
-                    errs.append('gnomeregan: the 7849 pull is not right before pull group 7\'s stand')
+                if k != leg3.index(wall[0]) - 3:
+                    errs.append('gnomeregan: the 7849 pull is not right before the rest-to-full row and pull '
+                                'group 7\'s stand')
                 if k < 1 or leg3[k - 1]['kind'] != 'move':
                     errs.append('gnomeregan: the 7849 pull has no move row right before it')
-                elif leg3[k - 2]['kind'] != 'rest':
-                    errs.append('gnomeregan: the 7849 move does not come right after the rest-to-full row')
+                elif leg3[k + 1]['kind'] != 'rest' or leg3[k + 1]['comment'] != 'rest to the full lines before the wall':
+                    errs.append('gnomeregan: the 7849 pull does not come right before the rest-to-full row')
                 if stand is not None and stand['kind'] == 'move':
                     wall_units = [q for t in wall for q in pack[wall.index(t)]]
                     if min(math.dist(pos(stand), q) for q in wall_units) < 30.0:

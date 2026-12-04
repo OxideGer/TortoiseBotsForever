@@ -1682,6 +1682,34 @@ static void TestRestFullGate()
         Tick(r, f, kRestCapMs);
         CHECK(r.phase != Phase::Rest);
     }
+    // The row's 60 s is the row's, the meal hold included: a tank that sits down to eat at the cap does not hold the
+    // row for another 60 s (the wall then opened before group 7 on the next step).
+    {
+        DungeonPlan row;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = ai::kPlanFlagRestFull;
+        row.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&row);
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        f.eating = 1;
+        f.leadResting = true;
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+        Tick(r, f, kRestCapMs);
+        CHECK(r.step == 1);
+        CHECK(r.phase != Phase::Rest);
+        // The clock runs across stints: half the cap, then half again ends the row at the full 60 s.
+        Run early = Start(&row);
+        CHECK(Tick(early, f) == "rest");
+        Tick(early, f, kRestCapMs / 2);
+        CHECK(early.phase == Phase::Rest && early.step == 0);
+        Tick(early, f, kRestCapMs / 2);
+        CHECK(early.step == 1);
+    }
 }
 
 // A rest-to-full row that a fight interrupts: the fight's end moves the phase back to Begin, and the gate then
@@ -24185,7 +24213,7 @@ static void TestClassifyPullRead()
     in.ownWaypoint = true;
     CHECK(ClassifyPullRead(in, 20.5f, 10.0f) == PullRead::Left); // not spawn-owned, beyond radius + kPatrolSeeYd
     // Formation followers of a waypoint leader count as patrollers while the gate is on, not with it off. (Past
-    // kPullRowAliveYd: inside it the row's own band makes any unit of the entry residue, gate or no gate.)
+    // kPullRowAliveYd: inside it a unit of the entry the step fought is residue, gate or no gate.)
     in = PullReadIn();
     in.fromPoint = 45.0f;
     in.fromPoint2d = 45.0f;
@@ -24197,15 +24225,37 @@ static void TestClassifyPullRead()
     in.fromPoint2d = 40.0f;
     in.ownWaypoint = true;
     CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Patroller);
-    // A unit of the step's own entry within kPullRowAliveYd (40) of the pull point, not fled, is the row's own pack:
-    // residue, so the step waits for it. The rule is no key's (the band off leaves it standing), and a unit past 40 yd,
-    // one that fled, or one on another floor is left as before.
+    // A unit of the step's own entry within kPullRowAliveYd (40) of the pull point, not fled, that the step fought
+    // (hurt, engaged, or spawned in the step's radius) is the row's own pack: residue, so the step waits for it. The
+    // rule is no key's (the band off leaves it standing), and a unit past 40 yd, one that fled, or one on another
+    // floor is left as before.
     in = PullReadIn();
     in.fromPoint = 35.0f;
     in.fromPoint2d = 33.0f;
     in.dz = 2.0f;
+    in.healthPct = 40.0f; // it lost health in this step's fight
     CHECK(ClassifyPullRead(in, 20.5f, 10.0f) == PullRead::Residue);
     CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Residue);
+    // ... a full-health unit the step never fought, 30 yd out (past the band, inside the 40 yd row band), is a pack
+    // it skipped, not residue.
+    in = PullReadIn();
+    in.fromPoint = 30.0f;
+    in.fromPoint2d = 30.0f;
+    in.dz = 2.0f;
+    CHECK(ClassifyPullRead(in, 10.0f, 5.0f) == PullRead::Left);
+    CHECK(ClassifyPullRead(in, 10.0f, 0.0f) == PullRead::Left);
+    // ... engaged with the party at full health, or spawn-owned by the step (its spawn in the radius), still counts.
+    in.engagedFight = true;
+    CHECK(ClassifyPullRead(in, 10.0f, 5.0f) == PullRead::Residue);
+    CHECK(ClassifyPullRead(in, 10.0f, 0.0f) == PullRead::Residue);
+    in = PullReadIn();
+    in.fromPoint = 30.0f;
+    in.fromPoint2d = 30.0f;
+    in.dz = 2.0f;
+    in.hasSpawn = true;
+    in.spawnYd = 10.5f;
+    CHECK(ClassifyPullRead(in, 10.0f, 5.0f) == PullRead::Patroller); // the step's own spawn: waited for, not skipped
+    CHECK(ClassifyPullRead(in, 10.0f, 0.0f) == PullRead::Residue);
     in = PullReadIn();
     in.fromPoint = 41.0f;
     in.fromPoint2d = 41.0f;
@@ -24946,6 +24996,22 @@ static void TestPullRowLeftAliveBlocksTheStep()
     CHECK(r.state == State::Paused);
     CHECK(r.note == "pack left alive: 11368 13% 0x000000000000abc1 35.0 yd (1 left within 40.0 yd of the pull centre; "
         "3 re-pulls did not clear it): clear it, then .bot run resume, or .bot run skip");
+}
+
+// A residue unit no pull can pick (stealthed) is named in the settle note: a bare count left a live run waiting out
+// the step's 300 s idle cap without knowing which unit held it.
+static void TestSettleNoteNamesTheUnpullableResidue()
+{
+    DungeonPlan plan = ZgPlateauPlan();
+    Run r = Start(&plan);
+    Facts f = ZgParty();
+    UnitFact u = Residue(0xc001, 11368, 21.0f, 6.7f, -12160.4f, -1484.6f, 130.9f);
+    u.stealthed = true;
+    f.packResidue = {u};
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 0 && r.state == State::Running);
+    CHECK(r.note == "waiting for the pack to settle (1 left within 40.0 yd of the pull centre: "
+                    "11368 0x000000000000c001)");
 }
 
 static void TestZeroPullClearNamesNearestLeft()
@@ -45290,6 +45356,7 @@ int main()
     TestSpawnOwnedPatrollerGateOffUsesTheOldRule();
     TestFightStepEndWaitsOnResidue();
     TestPullRowLeftAliveBlocksTheStep();
+    TestSettleNoteNamesTheUnpullableResidue();
     TestZeroPullClearNamesNearestLeft();
     TestNoPatrollerWaitWithoutALivingHostilePatroller();
     TestBigPackStandWalkWaitsForTheParty();

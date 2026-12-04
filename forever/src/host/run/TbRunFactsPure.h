@@ -671,6 +671,8 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
             read.followsWaypointLeader = c.followsWaypointLeader;
             read.airborne = c.airborne;
             read.fleeing = c.fleeing;
+            read.engagedFight = c.engaged;
+            read.healthPct = c.healthPct;
             if (AirborneFloorAsked(read, step.radius, marginYd) && ground)
             {
                 float groundZ = 0.0f;
