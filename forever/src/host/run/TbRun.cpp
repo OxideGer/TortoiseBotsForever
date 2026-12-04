@@ -1124,6 +1124,9 @@ uint32 EndEarly(RunRec& rec, uint32 nowMs, std::string const& note)
 void PauseWith(RunRec& rec, char const* code)
 {
     rec.pauseCode = code;
+    // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
+    // would belong to an older run-back. A resume starts every watch over.
+    rec.reviveStuck.clear();
 }
 
 // ---- S9 (package C9): the keys and the step-end events of the object, wait and loot steps ----
@@ -1264,13 +1267,17 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         if (!member || member == lead || !member->IsInWorld() || member->IsBeingTeleported() ||
             !BotMgr::Instance().IsBot(slot.guid))
             continue;
+        // Only the run's own members: a joiner the run does not hold (another commander, another live run) is not the run's to
+        // move, and neither is a bound bot whose master was changed under it.
+        if (!rec.bound.count(slot.guid) || BotMgr::Instance().MasterOf(slot.guid) != rec.leader)
+            continue;
         inParty.insert(slot.guid);
         PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
         ai::revwater::Gate gate;
         gate.runningBack = BotMgr::Instance().RunningBack(slot.guid);
         gate.sameMap = member->GetMap() == lead->GetMap();
         gate.inWater = member->IsInWater() || member->IsUnderWater();
-        gate.inCombat = member->IsInCombat() || PartyInCombat(rec);
+        gate.inCombat = InCombatWithPet(member) || PartyInCombat(rec);
         gate.bossMovementOwner = ai && ai::BossMovementOwnedByTactics(ai, member);
         gate.surfacingForBreath = ai && ai::SurfacingForBreath(ai);
         auto const watching = rec.reviveStuck.find(slot.guid);
@@ -1286,7 +1293,7 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
             !ai::revwater::MayFire(gate))
             continue;
         h3::Rec answer("tele");
-        h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, answer, nullptr, true, true, true);
+        h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, answer, nullptr, false, true, true);
         int32 const at = rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1;
         Note(rec, nowMs, "revive-teleport", at, result.started
             ? std::string("revived member in the water made no 5 yd of progress toward the lead in 30 s: ") + member->GetName() + " is put beside the lead"

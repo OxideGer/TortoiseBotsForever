@@ -53,8 +53,8 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertIn("gate.runningBack = BotMgr::Instance().RunningBack(slot.guid)", self.body)
         self.assertIn("gate.sameMap = member->GetMap() == lead->GetMap()", self.body)
         self.assertIn("gate.inWater = member->IsInWater() || member->IsUnderWater()", self.body)
-        # (b) no fight, not its own and not the run's.
-        self.assertIn("gate.inCombat = member->IsInCombat() || PartyInCombat(rec)", self.body)
+        # (b) no fight, not its own (pet included) and not the run's.
+        self.assertIn("gate.inCombat = InCombatWithPet(member) || PartyInCombat(rec)", self.body)
         # (c) no boss tactic owns its movement.
         self.assertIn("gate.bossMovementOwner = ai && ai::BossMovementOwnedByTactics(ai, member)", self.body)
         # (d) no breath surfacing under way.
@@ -66,8 +66,13 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertNotIn("kReviveStuckMs", self.run)
         self.assertIn("member->GetDistance(lead)", self.body)
 
+    def test_only_the_runs_own_members_are_moved(self):
+        # A group joiner another commander or another live run holds is not the run's to teleport.
+        self.assertIn("!rec.bound.count(slot.guid) || BotMgr::Instance().MasterOf(slot.guid) != rec.leader", self.body)
+
     def test_the_teleport_and_the_note(self):
-        self.assertIn("h4::TeleportBotNextTo(member, lead, false, answer, nullptr, true, true, true)", self.body)
+        # allowCombat is false: the helper refuses a teleport if either end turns out to be fighting.
+        self.assertIn("h4::TeleportBotNextTo(member, lead, false, answer, nullptr, false, true, true)", self.body)
         self.assertIn('Note(rec, nowMs, "revive-teleport"', self.body)
         # Fired or refused, the clock is dropped; a member out of the party stops being watched.
         self.assertIn("rec.reviveStuck.erase(", self.body)
@@ -77,6 +82,11 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertLess(call, self.run.index("if (!ReadFacts(rec, nowMs, facts))"))
         # A member the player just ordered must not be moved by the run's automation.
         self.assertLess(self.run.index("else if (OutsideOrder(rec, who, verb))"), call)
+
+    def test_a_pause_drops_every_watch(self):
+        # A pause freezes the run's ticks while the bots live on; a death and revival during it must not reuse an old clock.
+        body = function_body(self.run, r"void PauseWith\(RunRec& rec, char const\* code\)")
+        self.assertIn("rec.reviveStuck.clear();", body)
 
     def test_the_record_keeps_the_stall_window(self):
         hdr = text(SRC / "run" / "TbRun.h")
