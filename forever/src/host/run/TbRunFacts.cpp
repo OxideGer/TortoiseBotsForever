@@ -218,13 +218,14 @@ struct RescueHostileNear
     }
 };
 
-void ReadRescueFacts(Player* lead, std::vector<Player*> const& bots, float x, float y, float z, DungeonRun::Facts& f)
+void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
 {
+    Player* const lead = c.lead;
     Map* const map = lead->FindMap();
     if (!map)
         return;
     uint32 lowest = lead->GetLevel();
-    for (Player* bot : bots)
+    for (Player* bot : c.bots)
         if (bot && bot->IsAlive() && bot->FindMap() == map && bot->GetLevel() < lowest)
             lowest = bot->GetLevel();
     float const rate = sWorld->getRate(RATE_CREATURE_AGGRO);
@@ -238,6 +239,7 @@ void ReadRescueFacts(Player* lead, std::vector<Player*> const& bots, float x, fl
         mob.level = creature->GetLevel();
         mob.detectionYd = ai::kAggroDetectionYd;
         DungeonRun::StandPackReach reach;
+        reach.guid = c.H(creature->GetGUID()); // the same handle UnitFact::guid carries: the policy tells the step's own pack by it
         reach.entry = creature->GetEntry();
         reach.x = creature->GetPositionX();
         reach.y = creature->GetPositionY();
@@ -1891,7 +1893,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // once its members are moving the skip goes on, and the lead bot's own send is judged on this read, so it is serviced then.
     if (rec.run.rescueScanWanted && !(rec.run.strandApproach && !rec.run.skipApproved && f.seen) && c.lead->IsAlive() &&
         c.lead->IsInWorld())
-        ReadRescueFacts(c.lead, c.bots, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
+        ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
     NotKnownField(c, "leadShotYd");
     NotKnownField(c, "members.actedMs(exact)");
     return finish(true);

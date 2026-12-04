@@ -2303,7 +2303,8 @@ static void TestApproachHopCapSkipsPullStepToAStand()
 
 // A pull step's skip lands on a stand 25 yd from the pack it is about to pull, inside that pack's aggro reach, so the
 // landing read must not count the step's own target units (the pack is what the skip is for). Any other live pack
-// within reach of the stand still refuses it, with the guard's event.
+// within reach of the stand still refuses it, with the guard's event, even when it has the same entry: the own pack
+// is told by the unit handles the pull already resolves (Facts::units), never by entry.
 static void TestPullSkipIgnoresItsOwnPackButNotAnother()
 {
     DungeonPlan plan;
@@ -2347,9 +2348,14 @@ static void TestPullSkipIgnoresItsOwnPackButNotAnother()
     Facts ownF;
     Run own = arm(ownF);
     StandPackReach ownPack;
+    ownPack.guid = 0x11;
     ownPack.entry = 11318;
     ownPack.x = 1000.0f;
     ownPack.reachYd = 28.0f;
+    UnitFact ownUnit;
+    ownUnit.guid = 0x11;
+    ownUnit.entry = 11318;
+    ownF.units = {ownUnit};
     readAt(ownF, own);
     ownF.rescueReach = {ownPack};
     std::vector<std::string> orders;
@@ -2366,14 +2372,17 @@ static void TestPullSkipIgnoresItsOwnPackButNotAnother()
     CHECK(orders[4] == "rescue from 0.0 0.0 0.0 to 975.0 0.0 0.0 skip");
     CHECK(own.state == State::Running && own.approachSkips == 1);
     CHECK(TakeSkipRefusals(own).empty());
-    // Another pack (entry 2000) 20 yd from the stand, reach 28 yd: the landing is held and the guard is named.
+    // Another pack of the SAME entry 20 yd from the stand, reach 28 yd: only the own pack's handle is exempt, so the
+    // landing is held and the guard is named.
     Facts otherF;
     Run other = arm(otherF);
     StandPackReach otherPack;
-    otherPack.entry = 2000;
+    otherPack.guid = 0x22;
+    otherPack.entry = 11318;
     otherPack.x = 975.0f;
     otherPack.y = 20.0f;
     otherPack.reachYd = 28.0f;
+    otherF.units = {ownUnit};
     readAt(otherF, other);
     otherF.rescueReach = {ownPack, otherPack};
     std::string order;
