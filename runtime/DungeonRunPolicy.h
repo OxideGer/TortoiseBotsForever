@@ -15225,6 +15225,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         if (r.skipMembersSent == 0)
             r.skipRoster = SkipRosterKey(f);
         r.skipApproved = true;
+        r.rescueScanMs = 0; // the wait for the approval's read is over: each teleport's read has its own
         SkipApprovedStep(r, f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z), chosen, order);
         return true;
     }
