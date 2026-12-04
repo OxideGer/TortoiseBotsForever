@@ -39676,7 +39676,8 @@ static void TestFruitlessFightsExcludeWipingFights()
         f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
         Tick(r, f);
         CHECK(r.state == State::Paused && r.step == 0);
-        CHECK(r.note.find("regroups by itself at this step did not hold") != std::string::npos);
+        // The wipe path's pause note starts with the party's dead count (its rest is the wipe guard's wording).
+        CHECK(r.note.compare(0, 7, "5 dead:") == 0);
         CHECK(r.fruitlessFights == 0 && r.notCleared.empty());
     }
 
@@ -40209,18 +40210,27 @@ static void TestStalledPullRoundRePullsThenLeavesTheRow()
     CHECK(r.unreachable.count(43) == 1);
 }
 
-// The rules of the stall itself: a fight on, a pack unit engaged, or no fight-end yet never stalls; the cycle count
-// or the out-of-combat time after one cycle does. A pet in combat alone does not hold `.tb run skip`.
+// The rules of the stall itself: a fight on, a pack unit engaged, or no fight-end yet never stalls; the cycle counts
+// (the pack's, the idle ones' shorter) or the out-of-combat time after one cycle does. A pet in combat alone does not
+// hold `.tb run skip`.
 static void TestPullRoundStalledRules()
 {
-    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, true, false));
-    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, false, true));
-    CHECK(!PullRoundStalled(0, kPullStallMs, false, false));
-    CHECK(!PullRoundStalled(kPullStallFightEnds - 1, 0, false, false));
-    CHECK(PullRoundStalled(kPullStallFightEnds, 0, false, false));
-    CHECK(PullRoundStalled(1, kPullStallMs, false, false));
-    CHECK(!PullRoundStalled(1, kPullStallMs - kTickMs, false, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, true, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, false, true));
+    CHECK(!PullRoundStalled(0, 0, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds - 1, 0, 0, false, false));
+    CHECK(PullRoundStalled(kPullStallFightEnds, 0, 0, false, false));
+    CHECK(PullRoundStalled(1, 0, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(1, 0, kPullStallMs - kTickMs, false, false));
     CHECK(kPullStallFightEnds == kFruitlessFights + 2);
+    // A window that engaged nothing of the row takes the shorter count and time.
+    CHECK(!PullRoundStalled(0, kIdleFightEnds - 1, 0, false, false));
+    CHECK(PullRoundStalled(0, kIdleFightEnds, 0, false, false));
+    CHECK(PullRoundStalled(0, 1, kIdleStallMs, false, false));
+    CHECK(!PullRoundStalled(0, 1, kIdleStallMs - kTickMs, false, false));
+    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, true, false));
+    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, false, true));
+    CHECK(kIdleFightEnds < kPullStallFightEnds && kIdleStallMs < kPullStallMs);
 
     CHECK(SkipWaitsForFight({{true, true, false}}));
     CHECK(SkipWaitsForFight({{true, false, false}, {true, true, true}}));
@@ -40257,6 +40267,60 @@ static void TestStalledPullRoundTimeRule()
     CHECK(r.note.find("stalled") != std::string::npos);
     CHECK(ticks >= static_cast<int>(kPullStallMs / kTickMs) - 10); // not before the time
     CHECK(ticks < static_cast<int>(kPullStallMs / kTickMs) + 10);
+}
+
+// The live loop this rule exists for (Razorfen Kraul step at unit 4442): the party's combat flag wakes and ends every
+// ~25 s beside a pack the run never touches, the pack's units stay open and the pull counter does not move, so the
+// pack counts (both of which need a fight that engaged the row) stay at zero and only the step's 300 s ceiling ended
+// it. The idle count spends the one re-pull at 3 fight-ends, and the round after it pauses with the step and unit.
+static void TestIdleFightEndsRePullThenPause()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.pulls = 10;
+    Facts f = Party(0);
+    UnitFact pack = Unit(4442, 4442, 25);
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.evading = true; // never pulled: the party's own combat is what wakes and ends
+    f.units = {pack};
+    f.engagedRead = true;
+    // One cycle: two ticks of a combat flag with no engaged unit read, then out of combat (the fight-end).
+    auto cycle = [&]()
+    {
+        f.anyInCombat = true;
+        f.staleCombat = true;
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.staleCombat = false;
+        return Tick(r, f);
+    };
+    cycle();
+    cycle();
+    CHECK(r.step == 0 && r.stallFightEnds == 0 && r.stallIdleEnds == 2 && !r.stallRepulled);
+    CHECK(r.fruitlessFights == 0);
+    pack.evading = false; // pullable again at this fight-end: the third idle cycle's stall spends the re-pull
+    f.units = {pack};
+    CHECK(cycle() == "pull 4442 body");
+    CHECK(r.stallRepulled && r.step == 0 && r.state == State::Running);
+    CHECK(r.pulls == 10); // the re-pull is no pull of the row's count
+    pack.evading = true;
+    f.units = {pack};
+    cycle();
+    cycle();
+    CHECK(r.state == State::Running && r.stallIdleEnds == 2);
+    int ticks = 0;
+    for (; ticks < 90 && r.state == State::Running; ++ticks)
+        cycle();
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("step 1") != std::string::npos);
+    CHECK(r.note.find("unit 4442") != std::string::npos);
+    CHECK(r.note.find("the re-pull killed nothing") != std::string::npos);
+    CHECK(ticks <= static_cast<int>(kIdleFightEnds) * 3 + 3); // three cycles, not the step's 300 s ceiling
+    CHECK(r.notCleared.empty() && r.unreachable.empty()); // no skip: the pack was never fought
 }
 
 int main()
@@ -41129,6 +41193,7 @@ int main()
     TestStalledPullRoundRePullsThenLeavesTheRow();
     TestPullRoundStalledRules();
     TestStalledPullRoundTimeRule();
+    TestIdleFightEndsRePullThenPause();
     TestRaidHealerGuardIgnoresRangedDpsOutOfReachOfTheAdd();
     TestRaidHealerGuardRecordsOnlyAnAcceptedOrder();
     TestRaidHealerGuardExpiresAnAssignmentTheBotNeverTakes();
