@@ -141,6 +141,66 @@ static void TestMove()
     CHECK(StatusLine(r) == "TBM:RUN|t|done|2/2|0|move_direct|begin|plan done");
 }
 
+// #786 review 1: a walk to a plan point over deep water keeps the plan's own z as its identity (Run::walkZ) and the swim z as
+// its goal (Run::walkGoalZ). Before, WalkTo swapped the caller's z for the swim z, so every "am I walking point P" test
+// (ResendBound, the hop and stand walks) read false over water: the resend count rose and a hop walk never finished.
+static void TestSwimWalkKeepsThePointAsItsIdentity()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50, 0, -9), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.swim = true;
+    f.walkSwim = true;
+    f.walkSwimX = 50;
+    f.walkSwimY = 0;
+    f.walkSwimZ = -1.2f;
+    CHECK(Tick(r, f) == "move 50.0 0.0 -1.2");
+    CHECK(r.phase == Phase::Walk);
+    CHECK(r.walkX == 50.0f && r.walkY == 0.0f && r.walkZ == -9.0f);
+    CHECK(std::fabs(r.walkGoalZ + 1.2f) < 1e-4f);
+    // Swimming on: the walk is not restarted and spends no try.
+    for (float x : { 10.0f, 20.0f, 30.0f, 40.0f })
+    {
+        f.leadX = x;
+        f.leadZ = -1.2f;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 0 && r.walkTries == 1 && r.walkZ == -9.0f);
+    }
+    f.leadX = 49.0f;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 1 && r.note == "arrived");
+}
+
+// ... and a walk back to a pool point finishes: the walk-back's own identity test reads true (ResendBound never counts while
+// the lead bot moves) and the walk arrives at the surface.
+static void TestSwimWalkBackFinishes()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40, 0, -9), Step(PlanStepKind::Move, 200), PullStep(400, {1})};
+    Run r = Start(&plan, 2);
+    r.walkBack = true;
+    Facts f = Party(0);
+    f.swim = true;
+    f.walkSwim = true;
+    f.walkSwimX = 40;
+    f.walkSwimY = 0;
+    f.walkSwimZ = -1.2f;
+    CHECK(Tick(r, f) == "move 40.0 0.0 -1.2");
+    CHECK(r.walkBackIdx == 0 && r.walkZ == -9.0f);
+    std::uint32_t const resends = r.resends; // the tick before the walk started counted once
+    for (float x : { 10.0f, 20.0f, 25.0f })
+    {
+        f.leadX = x;
+        f.leadZ = -1.2f;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.walkBackIdx == 0 && r.resends == resends);
+    }
+    f.leadX = 39.0f;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.walkBackIdx == 1);
+}
+
 static void TestWalkStuckIsBounded()
 {
     DungeonPlan plan;
@@ -39843,6 +39903,8 @@ int main()
     TestStartInsideEventGoesBack();
     TestPartialStartGuard();
     TestMove();
+    TestSwimWalkKeepsThePointAsItsIdentity();
+    TestSwimWalkBackFinishes();
     TestWalkStuckIsBounded();
     TestShortHopArrivesWithoutTheRetryWait();
     TestShortDirectHopKeepsTheLongWait();
