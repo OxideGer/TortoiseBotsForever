@@ -11,6 +11,7 @@
 #include "host/TbCcPure.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRunBindingPure.h"
+#include "host/run/TbRunCombatPure.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunGiveItems.h"
@@ -485,23 +486,39 @@ bool PartyInCombat(RunRec const& rec)
     return false;
 }
 
+// One bot, its pet and the combat flags as the skip's fight read takes them (TbRunCombatPure.h).
+combat::FightRead FightReadOf(Player* unit)
+{
+    combat::FightRead read;
+    if (!unit || !unit->IsInWorld())
+        return read;
+    read.alive = unit->IsAlive();
+    if (!read.alive)
+        return read;
+    read.hasVictim = unit->GetVictim() != nullptr;
+    read.hasAttackers = !unit->getAttackers().empty();
+    Pet* pet = unit->GetPet();
+    read.petAlive = pet && pet->IsAlive() && pet->IsInWorld();
+    if (read.petAlive)
+    {
+        read.petHasVictim = pet->GetVictim() != nullptr;
+        read.petHasAttackers = !pet->getAttackers().empty();
+    }
+    return read;
+}
+
 // A member or its pet in a fight: it has a victim, or something is attacking it. A combat flag with neither is a
 // unit holding the bot on a threat list (the party fights nothing), and it must not refuse a skip: such a flag can
-// stand for minutes after the pull that drew it failed.
+// stand for minutes after the pull that drew it failed. A player-led run's player is read too: the skip follows the
+// player, so his fight holds it even while every bot carries such a flag only (combat::PartyFighting).
 bool PartyFighting(RunRec const& rec)
 {
-    auto fighting = [](Player* bot)
-    {
-        if (bot->GetVictim() || !bot->getAttackers().empty())
-            return true;
-        Pet* pet = bot->GetPet();
-        return pet && pet->IsAlive() && pet->IsInWorld() && (pet->GetVictim() || !pet->getAttackers().empty());
-    };
+    std::vector<combat::FightRead> members;
     for (ObjectGuid guid : PartyGuids(rec))
         if (Player* bot = InWorld(guid))
-            if (bot->IsAlive() && fighting(bot))
-                return true;
-    return false;
+            members.push_back(FightReadOf(bot));
+    bool const playerLed = IsPlayerLed(rec);
+    return combat::PartyFighting(members, playerLed, playerLed ? FightReadOf(InWorld(rec.commander)) : combat::FightRead());
 }
 
 // Issue #139: the live run of a party. A bot-led run is keyed by the party leader (the tank bot); a player-led run by its tank bot too, but the party

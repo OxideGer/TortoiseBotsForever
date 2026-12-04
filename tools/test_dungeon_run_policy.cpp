@@ -24194,6 +24194,39 @@ static void TestUnengagedOnlyFightIsNoFight()
     holdPlan.steps = {hold};
     Run ev = Start(&holdPlan);
     CHECK(InEvent(ev) && !UnengagedOnlyFight(ev, f) && FightOn(ev, f, kTickMs));
+    // A plan boss (or a hold step's unit) at full health with no victim on a PULL step is still a fight: the same
+    // guard as UnattackableFightLetGo, so the run does not take the flag for a stale one and walk into the room.
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        PlanStep later = kind == 0 ? Step(PlanStepKind::Boss) : Step(PlanStepKind::Hold, 60);
+        if (kind == 0)
+        {
+            later.entry = 5001;
+            later.entries = {5001};
+        }
+        else
+        {
+            later.radius = 30;
+            later.entries = {5002};
+        }
+        DungeonPlan pullPlan;
+        pullPlan.steps = {PullStep(0, {11321}), Step(PlanStepKind::Move, 9), later};
+        UnitFact holdUnit = UnfoughtUnit();
+        holdUnit.entry = kind == 0 ? 5001 : 5002;
+        Facts pullFacts = f;
+        pullFacts.engagedUnits = {holdUnit};
+        Run pr = Start(&pullPlan);
+        CHECK(Current(pr) && Current(pr)->kind == PlanStepKind::Pull);
+        CHECK(!UnengagedOnlyFight(pr, pullFacts));
+        pr.fighting = true;
+        pr.fightMs = kPullNoFightMs;
+        CHECK(!UnengagedFightTick(pr, pullFacts) && !pr.unengagedFight && pr.fighting);
+        // The control: the same unit on no step of the plan is the stale flag this rule is for.
+        holdUnit.entry = 5003;
+        Facts staleFacts = f;
+        staleFacts.engagedUnits = {holdUnit};
+        CHECK(UnengagedOnlyFight(pr, staleFacts));
+    }
 }
 
 // A unit the group cannot attack is never pulled, picked up, engaged, focused or crowd-controlled by the run,
@@ -24587,6 +24620,51 @@ static void TickTimes(Run& r, const Facts& f, std::uint32_t n, std::string& note
         Tick(r, f);
         notes += r.note;
     }
+}
+
+// A fight every engaged unit was let go of (UnengagedOnlyFight's latch) is dropped off the bots too: their combat
+// flag has neither a victim nor an attacker, and nothing in the run clears it for them (CombatDropTick), so it would
+// stay on into the next step's rest. The drop comes with the latch, at the pull's no-fight retry, once.
+static void TestUnengagedFightDropsTheBotsCombat()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 9)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    UnitFact unfought = Engaged(Unit(kBombGuid, 7897, 20));
+    unfought.health = 100;
+    unfought.maxHealth = 100;
+    f.engagedUnits = {unfought};
+    MemberFact lead = Mem("Tanky", 0);
+    MemberFact priest = Mem("Varcus", 20);
+    for (MemberFact* m : {&lead, &priest})
+    {
+        m->inCombat = true;
+        m->engagedRead = true;
+    }
+    f.members = {lead, priest, Mem("Dinna", 3)};
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kPullNoFightMs - kTickMs;
+    Tick(r, f);
+    CHECK(r.fighting && r.combatDrops.empty()); // before the retry the fight stands, flags and all
+    Tick(r, f);
+    CHECK(r.unengagedFight && !r.fighting);
+    std::vector<std::string> const dropped{"Tanky", "Varcus"};
+    CHECK(r.combatDrops == dropped);
+    CHECK(r.note.find("Tanky dropped combat with entry 7897 (no member fights it)") != std::string::npos);
+    // A real player in the fight keeps it: no let-go, so no drop.
+    Facts withPlayer = f;
+    PlayerFact p;
+    p.alive = true;
+    p.inCombat = true;
+    withPlayer.players = {p};
+    Run q = Start(&plan);
+    q.fighting = true;
+    q.fightMs = kPullNoFightMs + 5 * kTickMs;
+    Tick(q, withPlayer);
+    CHECK(q.fighting && !q.unengagedFight && q.combatDrops.empty());
 }
 
 // The guard of CombatDropTick: a bot held only by units the group cannot attack keeps its combat while one of
@@ -40522,6 +40600,7 @@ int main()
     TestUnengagedOnlyFightIsNoFight();
     TestUnattackableUnitIsNeverPulledOrPickedUp();
     TestBotHeldByUnattackableDropsCombat();
+    TestUnengagedFightDropsTheBotsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();
     TestEngageTakesCcMarkOfAGoneCcBot();
     TestCheckCcDropsAFearHoldThatLostItsRoom();

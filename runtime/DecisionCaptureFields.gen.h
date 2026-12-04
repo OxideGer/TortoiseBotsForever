@@ -106,7 +106,7 @@ namespace DecisionCapture {
 #define TB_DCAP_ENUMVALUES_MemberFact_OffMapBlock(X) X(0) X(1)
 #define TB_DCAP_ENUMVALUES_OwnUnitState(X) X(0) X(1) X(2) X(3)
 #define TB_DCAP_ENUMVALUES_Phase(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7)
-#define TB_DCAP_ENUMVALUES_Run_CombatDropKind(X) X(0) X(1) X(2)
+#define TB_DCAP_ENUMVALUES_Run_CombatDropKind(X) X(0) X(1) X(2) X(3)
 #define TB_DCAP_ENUMVALUES_Run_LinkedState(X) X(0) X(1) X(2) X(3)
 #define TB_DCAP_ENUMVALUES_State(X) X(0) X(1) X(2)
 #define TB_DCAP_ENUMVALUES_RezClass(X) X(0) X(1) X(2) X(3) X(4)
@@ -1389,7 +1389,7 @@ enum LootFfa: Idle=0,Ordered=1,Looting=2,Restoring=3
 enum MemberFact::OffMapBlock: Busy=0,OpenWorld=1
 enum OwnUnitState: Unknown=0,Alive=1,Dead=2,Gone=3
 enum Phase: Begin=0,Gather=1,Walk=2,AwaitPull=3,AwaitTask=4,Rest=5,Wait=6,Hold=7
-enum Run::CombatDropKind: Unattackable=0,FarHeld=1,Wedged=2
+enum Run::CombatDropKind: Unattackable=0,FarHeld=1,Wedged=2,Unengaged=3
 enum Run::LinkedState: None=0,Hold=1,Armed=2,Released=3
 enum State: Running=0,Paused=1,Done=2
 enum RezClass: None=0,Priest=1,Paladin=2,Shaman=3,Druid=4
@@ -1399,7 +1399,7 @@ enum PlanStepKind: None=0,Move=1,MoveDirect=2,Pull=3,Boss=4,Loot=5,Open=6,UseIte
 enum TacticMode: Default=0,Now=1,Clear=2,Never=3,Away=4,ToTank=5,Engage=6,Blink=7,UntilTank=8,Invalid=9,TankAnchor=10,Assigned=11,All=12,Strict=13,HoldSpot=14
 )TBSCHEMA";
 
-inline constexpr char kDecisionSchemaHash[] = "2927ceca1be1ddce";
+inline constexpr char kDecisionSchemaHash[] = "8afbfaa9f41567ae";
 
 struct DecisionSampleField
 {
