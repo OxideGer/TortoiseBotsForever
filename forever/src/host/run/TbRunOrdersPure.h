@@ -56,6 +56,7 @@ struct Parsed
     std::string word;           // the verb word, lower case
     float x = 0, y = 0, z = 0;  // move, walk
     float fromX = 0, fromY = 0, fromZ = 0;  // rescue: where the lead bot was read stranded
+    bool skip = false;          // rescue ... skip: the approach cap's teleport (its landing is judged by the executor)
     bool direct = false;        // move ... direct
     std::string bot;            // walk, attack, summon
     uint64_t handle = 0;        // pull, pullback, attack, focus: the handle of ReadFacts' unit guid (0 when a 32-hex guid)
@@ -221,15 +222,20 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
     }
     if (verb == "rescue")
     {
-        // rescue from <x> <y> <z> to <x> <y> <z> (DungeonRun::StrandedTeleportTick): the run's own teleport of the lead bot to a
-        // point it already walked, never a `.tb cmd` order.
-        if (args.size() != 8 || args[0] != "from" || args[4] != "to")
-            return invalid("rescue from <x> <y> <z> to <x> <y> <z>");
+        // rescue [<bot>] from <x> <y> <z> to <x> <y> <z> [skip] (DungeonRun::StrandedTeleportTick): the run's own teleport of the lead
+        // bot, or of a member of an approach skip (<bot>), to a point it already walked, never a `.tb cmd` order. `skip`: the approach
+        // cap's teleport, whose landing the executor judges (DoRescue).
+        std::size_t const at = (!args.empty() && args[0] != "from") ? 1 : 0;
+        bool const skip = args.size() == at + 9 && args[at + 8] == "skip";
+        if ((args.size() != at + 8 && !skip) || args[at] != "from" || args[at + 4] != "to")
+            return invalid("rescue [<bot>] from <x> <y> <z> to <x> <y> <z> [skip]");
         RemoteCommander::MovePoint from, to;
-        if (!RemoteCommander::ParseMovePoint(args[1] + " " + args[2] + " " + args[3], from) ||
-            !RemoteCommander::ParseMovePoint(args[5] + " " + args[6] + " " + args[7], to))
-            return invalid("rescue from <x> <y> <z> to <x> <y> <z>");
+        if (!RemoteCommander::ParseMovePoint(args[at + 1] + " " + args[at + 2] + " " + args[at + 3], from) ||
+            !RemoteCommander::ParseMovePoint(args[at + 5] + " " + args[at + 6] + " " + args[at + 7], to))
+            return invalid("rescue [<bot>] from <x> <y> <z> to <x> <y> <z> [skip]");
         out.verb = Verb::Rescue;
+        out.bot = at ? args[0] : std::string();
+        out.skip = skip;
         out.fromX = from.x;
         out.fromY = from.y;
         out.fromZ = from.z;
