@@ -6,9 +6,10 @@
 //
 // The folder is optional throughout: without --map-art-dir (or TBDASH_MAP_ART_DIR) every route answers 404 with
 // a one-line reason and the page draws nothing. Every name a request can influence is checked before it reaches
-// the filesystem: a manifest or picture is a relative path inside the folder, a picture is a .png, the opened
-// file is regular (a symbolic link only when it resolves inside the folder), the request is GET or HEAD, and a
-// served file is capped (1 MiB for a manifest, 8 MiB for a map data file).
+// the filesystem: a manifest or picture is a relative path inside the folder, a picture is a .png, the file is
+// regular before it is opened (a symbolic link is followed only when it resolves inside the folder), the request
+// is GET or HEAD, a served file is capped (1 MiB for a manifest, 8 MiB for a map data file or picture), and a
+// served picture must start with the PNG signature.
 package mapart
 
 import (
@@ -89,6 +90,10 @@ const maxMapArtManifest = 1 << 20
 // maxMapData bounds a map data file: the zone list is about 13 KB and the zone shapes about 216 KB.
 const maxMapData = 8 << 20
 
+// pngSignature is the eight bytes every PNG starts with. The page declares image/png, so a file that is not one
+// is refused instead of being handed out under that type.
+const pngSignature = "\x89PNG\r\n\x1a\n"
+
 // errNotRegular and errTooBig are the read helper's two refusals.
 var (
 	errNotRegular = errors.New("not a regular file")
@@ -142,6 +147,13 @@ func (d *Dir) openIn(name string) (*os.File, os.FileInfo, error) {
 	}
 	if testHookAfterResolve != nil {
 		testHookAfterResolve(resolved)
+	}
+	pre, err := os.Lstat(resolved)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !pre.Mode().IsRegular() {
+		return nil, nil, errNotRegular
 	}
 	f, err := os.Open(resolved)
 	if err != nil {
@@ -472,6 +484,19 @@ func (d *Dir) HandleImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	if st.Size() > maxMapData {
+		mapArtMissing(w, fmt.Sprintf("No such map art picture: %s is over the %d byte cap", file, maxMapData))
+		return
+	}
+	var sig [len(pngSignature)]byte
+	if _, err := io.ReadFull(f, sig[:]); err != nil || string(sig[:]) != pngSignature {
+		mapArtMissing(w, "No such map art picture: its first bytes are not the PNG signature")
+		return
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		mapArtMissing(w, "No such map art picture: it cannot be read")
+		return
+	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, file, st.ModTime(), f)

@@ -12,6 +12,10 @@ import (
 	"testing"
 )
 
+// pngMagic is the eight-byte signature a served picture must start with; the fake bodies carry it so they pass
+// the signature check.
+const pngMagic = "\x89PNG\r\n\x1a\n"
+
 // writeFile writes one file of the map art folder, making its sub-folders.
 func writeFile(t *testing.T, dir, rel, body string) {
 	t.Helper()
@@ -28,7 +32,7 @@ func writeFile(t *testing.T, dir, rel, body string) {
 func writeManifest(t *testing.T, dir, name, manifest string, tiles ...string) {
 	t.Helper()
 	for _, f := range tiles {
-		writeFile(t, dir, f, "\x89PNG fake")
+		writeFile(t, dir, f, pngMagic+"fake")
 	}
 	writeFile(t, dir, name, manifest)
 }
@@ -103,7 +107,7 @@ func TestMapArtManifest(t *testing.T) {
 		t.Errorf("map 1 = %v, want the missing manifest reason", err)
 	}
 	// a layer's absent max_ypp draws it at every zoom
-	writeFile(t, dir, "always.png", "\x89PNG fake")
+	writeFile(t, dir, "always.png", pngMagic+"fake")
 	writeManifest(t, dir, "1.json", `{"map":1,"name":"x","layers":[{"id":"a","tiles":[{"file":"always.png","x":0,"y":0,"w":1,"h":1}]}]}`)
 	if art, err := newDir(t, dir).LoadMapArt(1); err != nil || art.Layers[0].MaxYPP != 0 {
 		t.Errorf("map 1 = %+v, %v, want max_ypp 0", art, err)
@@ -137,7 +141,7 @@ func TestMapArtRefused(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if tc.tile != "" {
-				writeFile(t, dir, tc.tile, "\x89PNG fake")
+				writeFile(t, dir, tc.tile, pngMagic+"fake")
 			}
 			writeFile(t, dir, "0.json", tc.manifest)
 			if art, err := newDir(t, dir).LoadMapArt(0); err == nil {
@@ -157,7 +161,7 @@ func TestMapArtRefused(t *testing.T) {
 
 	// a tile that is a symbolic link out of the folder is refused, one that resolves inside it is served
 	outside := t.TempDir()
-	writeFile(t, outside, "a.png", "\x89PNG fake")
+	writeFile(t, outside, "a.png", pngMagic+"fake")
 	link := t.TempDir()
 	if err := os.Symlink(filepath.Join(outside, "a.png"), filepath.Join(link, "a.png")); err != nil {
 		t.Log("no symbolic links here: the escape by link is not checked")
@@ -168,7 +172,7 @@ func TestMapArtRefused(t *testing.T) {
 		}
 	}
 	inside := t.TempDir()
-	writeFile(t, inside, "real.png", "\x89PNG fake")
+	writeFile(t, inside, "real.png", pngMagic+"fake")
 	if err := os.Symlink("real.png", filepath.Join(inside, "link.png")); err == nil {
 		writeFile(t, inside, "0.json", oneTile("link.png", 0, 0, 1, 1))
 		if _, err := newDir(t, inside).LoadMapArt(0); err != nil {
@@ -186,7 +190,7 @@ func TestMapArtRoutes(t *testing.T) {
 		{"id":"city","label":"Stormwind","max_ypp":2,"tiles":[{"file":"city/stormwind.png","x":-9000,"y":-1000,"w":800,"h":600}]}]}`
 	writeManifest(t, dir, "0.json", man, "atlas/23_8.png", "city/stormwind.png")
 	writeFile(t, dir, "stray.txt", "no")
-	writeFile(t, dir, "9/stray.png", "\x89PNG fake") // a picture of a map with no manifest is not art
+	writeFile(t, dir, "9/stray.png", pngMagic+"fake") // a picture of a map with no manifest is not art
 	srv := newServer(t, newDir(t, dir))
 
 	code, ct, _, body := get(t, srv, "/api/v1/mapart/0")
@@ -255,7 +259,7 @@ func TestMapArtRoutes(t *testing.T) {
 
 	// a tile that is a symbolic link out of the folder is never served
 	outside := t.TempDir()
-	writeFile(t, outside, "x.png", "\x89PNG out")
+	writeFile(t, outside, "x.png", pngMagic+"out")
 	if err := os.Symlink(filepath.Join(outside, "x.png"), filepath.Join(dir, "x.png")); err != nil {
 		t.Log("no symbolic links here")
 	} else {
@@ -514,13 +518,49 @@ func TestMapArtIndexCap(t *testing.T) {
 func TestMapArtImageUnlisted(t *testing.T) {
 	dir := t.TempDir()
 	writeManifest(t, dir, "0.json", oneTile("a.png", 0, 0, 1, 1), "a.png")
-	writeFile(t, dir, "b.png", "\x89PNG fake")
+	writeFile(t, dir, "b.png", pngMagic+"fake")
 	srv := newServer(t, newDir(t, dir))
 	if code, _, _, body := get(t, srv, "/mapart/0/a.png"); code != 200 {
 		t.Fatalf("the listed picture = %d %s, want 200", code, body)
 	}
 	if code, _, _, body := get(t, srv, "/mapart/0/b.png"); code != 404 {
 		t.Fatalf("an unlisted picture = %d %s, want 404", code, body)
+	}
+}
+
+// A listed picture over the map data cap is refused with the cap named, like the JSON files.
+func TestMapArtImageCap(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, "0.json", oneTile("big.png", 0, 0, 1, 1), "big.png")
+	if err := os.Truncate(filepath.Join(dir, "big.png"), maxMapData+1); err != nil {
+		t.Fatal(err)
+	}
+	code, ct, _, body := get(t, newServer(t, newDir(t, dir)), "/mapart/0/big.png")
+	if code != 404 || ct != "application/json" || !strings.Contains(body, "cap") {
+		t.Errorf("an oversized picture = %d %s %s, want 404 JSON naming the cap", code, ct, body)
+	}
+}
+
+// A listed .png that does not start with the eight-byte PNG signature is refused instead of being served as
+// image/png.
+func TestMapArtImageSignature(t *testing.T) {
+	dir := t.TempDir()
+	const man = `{"map":0,"name":"x","layers":[{"id":"a","tiles":[
+		{"file":"gif.png","x":0,"y":0,"w":1,"h":1},
+		{"file":"short.png","x":1,"y":0,"w":1,"h":1},
+		{"file":"good.png","x":2,"y":0,"w":1,"h":1}]}]}`
+	writeManifest(t, dir, "0.json", man, "gif.png", "short.png", "good.png")
+	writeFile(t, dir, "gif.png", "GIF89a")
+	writeFile(t, dir, "short.png", "PN")
+	srv := newServer(t, newDir(t, dir))
+	for _, name := range []string{"gif.png", "short.png"} {
+		code, ct, _, body := get(t, srv, "/mapart/0/"+name)
+		if code != 404 || ct != "application/json" || !strings.Contains(body, "PNG") {
+			t.Errorf("%s = %d %s %s, want 404 JSON naming the PNG signature", name, code, ct, body)
+		}
+	}
+	if code, ct, _, body := get(t, srv, "/mapart/0/good.png"); code != 200 || ct != "image/png" || !strings.HasPrefix(body, pngMagic) {
+		t.Errorf("a real PNG signature = %d %s %q, want 200 image/png", code, ct, body)
 	}
 }
 
@@ -534,10 +574,10 @@ func TestMapArtWorldPictures(t *testing.T) {
 		{"map":0,"name":"Eastern Kingdoms","terrain":"world_crop_0.png"},
 		{"map":1,"name":"Kalimdor","terrain":"world_crop_1.png"}]}`
 	writeFile(t, dir, "world.json", world)
-	writeFile(t, dir, "world_atlas.png", "\x89PNG atlas")
-	writeFile(t, dir, "world_crop_0.png", "\x89PNG crop")
-	writeFile(t, dir, "world_crop_1.png", "\x89PNG crop")
-	writeFile(t, dir, "stray.png", "\x89PNG stray")
+	writeFile(t, dir, "world_atlas.png", pngMagic+"atlas")
+	writeFile(t, dir, "world_crop_0.png", pngMagic+"crop")
+	writeFile(t, dir, "world_crop_1.png", pngMagic+"crop")
+	writeFile(t, dir, "stray.png", pngMagic+"stray")
 	srv := newServer(t, newDir(t, dir))
 
 	for _, path := range []string{
@@ -555,7 +595,7 @@ func TestMapArtWorldPictures(t *testing.T) {
 	// new file dropped stops being admitted.
 	writeFile(t, dir, "world.json", `{"atlas":"atlas_two.png","continents":[{"map":0,"terrain":"crop_two.png"}]}`)
 	for _, name := range []string{"atlas_two.png", "crop_two.png"} {
-		writeFile(t, dir, name, "\x89PNG again")
+		writeFile(t, dir, name, pngMagic+"again")
 	}
 	for _, path := range []string{"/mapart/0/atlas_two.png", "/mapart/0/crop_two.png"} {
 		if code, ct, _, body := get(t, srv, path); code != 200 || ct != "image/png" {
@@ -568,7 +608,7 @@ func TestMapArtWorldPictures(t *testing.T) {
 
 	// A world.json that names a path outside the folder shape, or a file that is not a .png, admits nothing.
 	writeFile(t, dir, "world.json", `{"atlas":"../secret.png","continents":[{"map":0,"terrain":"world_crop_0.jpg"}]}`)
-	writeFile(t, dir, "secret.png", "\x89PNG secret")
+	writeFile(t, dir, "secret.png", pngMagic+"secret")
 	for _, path := range []string{"/mapart/0/secret.png", "/mapart/0/world_crop_0.jpg"} {
 		if code, _, _, body := get(t, srv, path); code == 200 {
 			t.Errorf("%s was served through a refused world.json name: %s", path, body)
@@ -594,7 +634,7 @@ func TestMapArtPageImageURLs(t *testing.T) {
 		{"map":1,"name":"Kalimdor","terrain":"world_crop_1.png"}]}`
 	writeFile(t, dir, "world.json", world)
 	for _, name := range []string{"world_atlas.png", "world_crop_0.png", "world_crop_1.png"} {
-		writeFile(t, dir, name, "\x89PNG world")
+		writeFile(t, dir, name, pngMagic+"world")
 	}
 	srv := newServer(t, newDir(t, dir))
 
@@ -720,8 +760,8 @@ func TestMapArtNoDescriptorLeak(t *testing.T) {
 		{"id":"b","tiles":[{"file":"b.png","x":1,"y":0,"w":1,"h":1}]}]}`
 	writeManifest(t, dir, "0.json", man, "a.png", "b.png")
 	writeFile(t, dir, "world.json", `{"atlas":"world_atlas.png","continents":[{"map":0,"terrain":"crop_0.png"}]}`)
-	writeFile(t, dir, "world_atlas.png", "\x89PNG atlas")
-	writeFile(t, dir, "crop_0.png", "\x89PNG crop")
+	writeFile(t, dir, "world_atlas.png", pngMagic+"atlas")
+	writeFile(t, dir, "crop_0.png", pngMagic+"crop")
 	srv := newServer(t, newDir(t, dir))
 
 	http.DefaultClient.CloseIdleConnections()
@@ -749,7 +789,7 @@ func TestMapArtNoDescriptorLeak(t *testing.T) {
 // post-open check, so a concurrent asset update cannot hand out a file from outside.
 func TestMapArtSwappedOut(t *testing.T) {
 	outside := t.TempDir()
-	writeFile(t, outside, "secret.png", "\x89PNG secret")
+	writeFile(t, outside, "secret.png", pngMagic+"secret")
 	dir := t.TempDir()
 	writeManifest(t, dir, "0.json", oneTile("a.png", 0, 0, 1, 1), "a.png")
 
