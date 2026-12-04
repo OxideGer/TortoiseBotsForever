@@ -61,6 +61,20 @@ class TestGuildOrderFlight(unittest.TestCase):
         self.assertIn("ai::TravelRouteSampleCount(std::sqrt(sq))", taxi)
         self.assertIn("ai::TRAVEL_ROUTE_SAMPLE_RADIUS_YD, false)", taxi)
         self.assertIn("sPlayerbotAIConfig.avoidHostileTowns", taxi)
+        # A town-free landing is only taken while its detour over the
+        # nearest known node stays inside the cap: a Feralas spot flew past
+        # Thalanaar to Cenarion Hold (1,000 yd farther) and the long walk
+        # never finished. Past the cap the plain nearest node wins.
+        self.assertIn("ai::FlightLandingDetourAcceptable(std::sqrt(nearestSq), std::sqrt(bestSq))", taxi)
+
+        # A fight on the way does not end an order trip, and a death does
+        # not park it: the order leg owns when the trip ends, so the walk
+        # (or the next flight) resumes after a landing.
+        travel = read(ROOT / "ai/playerbot/TravelMgr.cpp")
+        self.assertIn("ai::OrderTripHoldsThroughCombat(IsGuildOrderTrip()", travel)
+        self.assertIn("bool TravelTarget::IsGuildOrderTrip() const", travel)
+        botai = read(ROOT / "ai/playerbot/PlayerbotAI.cpp")
+        self.assertIn("errandTarget->IsGuildOrderTrip()", botai)
 
 
 if __name__ == "__main__":
