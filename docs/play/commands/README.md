@@ -29,6 +29,8 @@ This page is the index of the command surfaces the Forever build actually has. E
 | **Addon (TBM channel)** | The TortoiseBotsForeverManager addon | Party-wide orders (`action`), roster, inventory, behaviour, blessing, choice, totem, service, loot history, guild orders and run status. See [Addon](addon.md). |
 | **`.tb` console** | A GameMaster in chat, or the server console | Host commands: bot login and group, pool, plans and runs, orders, gear, talents, traces and test helpers. |
 
+When enabled, `say it` in whisper or party chat has a separate 10-second cooldown per bot. Repeats during that cooldown are rejected before selecting a chat reaction. See [Whisper Commands](whispers.md).
+
 ### `.bot action` and the addon's `action` verb
 
 `action <intent>` is one executor with two surfaces: the addon channel (the Fight, Camp and Party panels send it) and a typed `.bot action <intent>` in chat. Both answer with the same `TBM:ACTION_ACK|...` / `TBM:ACTION_ERR|...` line, which is what TB prints in chat for the typed form.
@@ -122,7 +124,7 @@ A refused `.bot` line answers `TortoiseBots: <verb>: refused <code>: <text>`.
 | Commander bonds | `.tb commander status [<commander>]`, `.tb cmd ...`, `.tb master ...`, `.tb party ...` |
 | Orders, gear and talents | `.tb order`, `.tb craftorder`, `.tb guildorder`, `.tb gear`, `.tb equip`, `.tb spec`, `.tb talents` |
 | Diagnostics | `.tb perf`, `.tb state`, `.tb snapshot`, `.tb threat`, `.tb trace`, `.tb why`, `.tb los <a> <b>`, `.tb unported`, `.tb onyxia` |
-| Test helpers | `.tb level`, `.tb train`, `.tb mount`, `.tb cast`, `.tb additem`, `.tb gearup`, `.tb removeitem <bot> <item id> [count]`, `.tb removeitem <bot> guid <guid>`, `.tb unequip`, `.tb setskill`, `.tb knock`, `.tb speed` |
+| Test helpers | `.tb level`, `.tb train`, `.tb mount`, `.tb cast`, `.tb additem`, `.tb gearup`, `.tb removeitem <bot> <item id> [count]`, `.tb removeitem <bot> guid <guid>`, `.tb bags <bot>`, `.tb unequip`, `.tb setskill`, `.tb knock`, `.tb speed` |
 
 The full row-by-row list, with every argument and refusal, is `forever/docs/TB-COMMANDS.md`. `.tb plan` and `.tb run` are documented on the [Dungeon Run Leader](../dungeon-run-leader.md) page; `.tb los` (the server line-of-sight query) is on the [Line of Sight Query](los-query.md) page; `.tb snapshot` (talents, worn items, enchants and item source as data) is on the [Bot Snapshot](bot-snapshot.md) page.
 
