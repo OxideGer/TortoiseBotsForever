@@ -2000,14 +2000,17 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
         w.mobs.push_back(wave);
     };
 
-    // Out of the fight: the pull takes the unit on the NPC at once, though the one nearer the tank is engaged too.
+    // Out of the fight: the guard takes the unit on the NPC at once, though the one nearer the tank is engaged too, and
+    // no pull goes out while one is on him.
     {
         World w;
         Run at;
         ReadAt(plan, vipers, w, at);
         arm(w, true);
         std::string const order = Tick(at, readNow(w, at), 1000);
-        CHECK(order.rfind("pullback 7801", 0) == 0);
+        CHECK(order == "attack 7801 Mtank");
+        CHECK(at.step == vipers);
+        CHECK(at.guardUnitOrders.count(7801) == 1);
     }
 
     // In a fight: the tank is sent at the unit on the NPC before the guard's own pick-up of the party's pack.
@@ -2142,7 +2145,7 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
     }
 
     // A unit on the NPC outside the row's radius, and one of another entry (the rows list the wave's own units): both are the
-    // hold's while the party follows him, and the pull takes one at once.
+    // hold's while the party follows him, and the guard takes the one nearest him at once (no pull while one is on him).
     {
         World w;
         Run at;
@@ -2189,7 +2192,7 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
         }
         CHECK(viperRead && viperOnNpc);
         CHECK(roadRead && roadOnNpc);
-        CHECK(Tick(at, f, 1000) == "pullback 7811");
+        CHECK(Tick(at, f, 1000) == "attack 7811 Mtank");
     }
 }
 
@@ -3314,6 +3317,166 @@ void TestEscortGuardOutOfCombat()
     CHECK(at.step == 1);
 }
 
+// The escort guard runs on every phase of the event, not only on the walk legs and in a fight: a pull step's pull is
+// held while a unit is on the NPC (the tank's order first, then the damage line's focus on the spacing tick), and it
+// goes out once he is clear.
+void TestEscortGuardHoldsAPull()
+{
+    ai::DungeonPlan plan;
+    plan.name = "escort_guard_pull";
+    plan.map = 43;
+    plan.legs.push_back(ai::PlanLeg{ 0, "road" });
+    auto add = [&plan](PlanStepKind kind, float y, std::uint32_t entry, std::vector<std::uint32_t> entries,
+                 std::uint32_t flags = 0) {
+        PlanStep s;
+        s.leg = 0;
+        s.seq = std::uint16_t(plan.steps.size());
+        s.kind = kind;
+        s.entry = entry;
+        s.entries = entries;
+        s.x = 0.0f;
+        s.y = y;
+        s.z = 0.0f;
+        s.radius = kind == PlanStepKind::Pull ? 5.0f : 0.0f;
+        s.flags = flags;
+        s.timeoutS = 60;
+        plan.steps.push_back(s);
+    };
+    add(PlanStepKind::Gossip, 0.0f, 3678, {});
+    add(PlanStepKind::Move, 5.0f, 0, {});
+    add(PlanStepKind::Pull, 30.0f, 0, { 3636 });
+    add(PlanStepKind::Hold, 45.0f, 0, { 5755 }, ai::kPlanFlagEscortNpc);
+
+    World w;
+    Run at = Start(&plan, 2);
+    w.x = plan.steps[2].x;
+    w.y = plan.steps[2].y;
+    w.z = plan.steps[2].z;
+    Mob disciple;
+    disciple.handle = 8500;
+    disciple.entry = 3678;
+    disciple.y = 10.0f;                         // 20 yd from the lead: read, and the rest gate is not the case here
+    w.mobs.push_back(disciple);
+    Mob wave;
+    wave.handle = 8501;
+    wave.entry = 5755;
+    wave.y = 12.0f;                             // 2 yd from him, 18 from the lead: the tank's own order
+    wave.engaged = true;
+    wave.victim = disciple.handle;
+    w.mobs.push_back(wave);
+    Mob pack;
+    pack.handle = 8502;
+    pack.entry = 3636;                          // the pull step's own pack, ready to be pulled
+    pack.y = 32.0f;
+    w.mobs.push_back(pack);
+    auto readNow = [&]() {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    Facts f = readNow();
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    CHECK(!f.anyInCombat);
+
+    std::string const order = Tick(at, f, 1000);
+    CHECK(order == "attack 8501 Mtank");        // the guard, not the pull
+    CHECK(at.step == 2);
+    CHECK(at.note.find("pull") == std::string::npos);
+    std::string const focus = Tick(at, readNow(), 1000);
+    CHECK(focus == "focus 8501");               // the spacing tick: the damage line, still no pull
+    CHECK(at.focusGuid == 8501);
+    CHECK(at.step == 2);
+
+    // The mob off him: the pull step's own order goes out.
+    w.mobs[1].victim = 0;
+    w.mobs[1].engaged = false;
+    bool pulled = false;
+    for (int t = 0; t < 8 && !pulled; ++t)
+        pulled = Tick(at, readNow(), 1000).rfind("pull", 0) == 0;
+    CHECK(pulled);
+}
+
+// ... and a rest at his stand is interrupted the same way: the guard's order goes out instead of `rest`, the run stays
+// in its rest phase, and the rest goes on once the NPC is clear.
+void TestEscortGuardInterruptsRest()
+{
+    ai::DungeonPlan plan;
+    plan.name = "escort_guard_rest";
+    plan.map = 43;
+    plan.legs.push_back(ai::PlanLeg{ 0, "road" });
+    auto add = [&plan](PlanStepKind kind, float y, std::uint32_t entry, std::vector<std::uint32_t> entries,
+                 std::uint32_t flags = 0) {
+        PlanStep s;
+        s.leg = 0;
+        s.seq = std::uint16_t(plan.steps.size());
+        s.kind = kind;
+        s.entry = entry;
+        s.entries = entries;
+        s.x = 0.0f;
+        s.y = y;
+        s.z = 0.0f;
+        s.radius = kind == PlanStepKind::Pull ? 5.0f : 0.0f;
+        s.flags = flags;
+        s.timeoutS = 60;
+        plan.steps.push_back(s);
+    };
+    add(PlanStepKind::Gossip, 0.0f, 3678, {});
+    add(PlanStepKind::Move, 5.0f, 0, {});
+    add(PlanStepKind::Pull, 30.0f, 0, { 3636 });
+    add(PlanStepKind::Hold, 45.0f, 0, { 5755 }, ai::kPlanFlagEscortNpc);
+
+    World w;
+    Run at = Start(&plan, 1);
+    w.x = plan.steps[1].x;
+    w.y = plan.steps[1].y;
+    w.z = plan.steps[1].z;
+    Mob disciple;
+    disciple.handle = 8600;
+    disciple.entry = 3678;
+    disciple.y = 10.0f;                         // 5 yd from the lead: at his stand, inside kEscortRestYd
+    w.mobs.push_back(disciple);
+    Mob wave;
+    wave.handle = 8601;
+    wave.entry = 5755;
+    wave.y = 8.0f;                              // 2 yd from him, 3 from the lead: the tank's own order
+    wave.engaged = true;
+    wave.victim = disciple.handle;
+    w.mobs.push_back(wave);
+    auto readNow = [&]() {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        f.minHealthPct = 50;                    // the party is not rested: the rest goes on
+        return f;
+    };
+    Facts f = readNow();
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    CHECK(!f.anyInCombat);
+    at.phase = Phase::Rest;
+    at.restRepeatMs = kRestRepeatMs;            // the tick's own rest would go out now
+
+    std::string const order = Tick(at, f, 1000);
+    CHECK(order == "attack 8601 Mtank");        // the guard, not `rest`
+    CHECK(at.phase == Phase::Rest);
+
+    // Two more seconds with him on the NPC: the guard's cadence runs on, and the NPC's stand clock reaches
+    // kEscortNpcStillMs, so the rest may go on once he is clear.
+    CHECK(Tick(at, readNow(), 1000) == "focus 8601");
+    Tick(at, readNow(), 1000);
+    w.mobs[1].victim = 0;
+    w.mobs[1].engaged = false;
+    std::string const rest = Tick(at, readNow(), 1000);
+    CHECK(rest == "rest");                      // the rest goes on once the NPC is clear
+    CHECK(at.phase == Phase::Rest);
+}
+
 // Clear ahead: a plan pull step 30 yd from a walking escort is pulled before he arrives (the walk rows between are left
 // out); one 20 yd from him is not (he is already there), nor one 60 yd off his road.
 void TestEscortClearAhead()
@@ -3471,6 +3634,8 @@ int main(int argc, char** argv)
     TestEscortFollowsOnTheWalk(plan);
     TestEscortNpcAttackerOnTheWalk(plan);
     TestEscortGuardOutOfCombat();
+    TestEscortGuardHoldsAPull();
+    TestEscortGuardInterruptsRest();
     TestEscortClearAhead();
     TestEscortMembersWalkOnTheWalk(plan);
     TestEscortRestWaitsForTheWalk(plan);

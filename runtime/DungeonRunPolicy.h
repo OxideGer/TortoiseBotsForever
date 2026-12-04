@@ -17499,11 +17499,24 @@ inline bool EscortBeyondPoint(const Run& r, const Facts& f)
     return false;
 }
 
-// The escort guard's own tick (defined with the guard below): a walk leg runs it before the road ahead is cleared.
-inline bool EscortNpcGuardOn(const Run& r, const Facts& f);
-inline bool EscortNpcGuardOrder(Run& r, const Facts& f, bool frozen, std::string& order);
-inline const UnitFact* EscortNpcFocusPick(const Run& r, const Facts& f);
-inline std::string IssueEscortNpcFocus(Run& r, const UnitFact& u);
+// A living unit this tick has the escort's NPC as its victim: the guard's own target, and the reason no pull goes out
+// while the guard's spacing or budget keeps its order back. The hold's read lists his attackers in `units` and the
+// event's other steps in `escortAttackers`; a unit in both is no matter here. An evading unit is leaving and holds
+// nothing back (EscortClearAheadTick's rule).
+inline bool EscortNpcAttacked(const Facts& f)
+{
+    auto const onNpc = [](const UnitFact& u)
+    {
+        return u.victimNpc && u.hostile && u.attackable && !u.evading;
+    };
+    for (const UnitFact& u : f.units)
+        if (onNpc(u))
+            return true;
+    for (const UnitFact& u : f.escortAttackers)
+        if (onNpc(u))
+            return true;
+    return false;
+}
 
 // The escort's road, cleared ahead: while the event is on and the party walks its walk legs (no fight, no rest, no walk
 // in flight), the next plan pull step behind moves only (kEscortClearMoves) is pulled as soon as its point stands
@@ -17517,18 +17530,10 @@ inline bool EscortClearAheadTick(Run& r, const Facts& f)
         f.dead > 0 || r.regroup || r.walkBack || r.phase != Phase::Begin)
         return false;
     // A unit on the NPC is the event's first, and clearing the road takes the party at a pack 25-40 yd off instead:
-    // two fights with him alone. The guard's own tick runs before this one (MoveStep); this holds it off even on the
+    // two fights with him alone. The guard's own tick runs before this one (TickBody); this holds it off even on the
     // ticks its order spacing waits out.
-    auto const onNpc = [](const UnitFact& u)
-    {
-        return u.victimNpc && u.hostile && u.attackable && !u.evading;
-    };
-    for (const UnitFact& u : f.units)
-        if (onNpc(u))
-            return false;
-    for (const UnitFact& u : f.escortAttackers)
-        if (onNpc(u))
-            return false;
+    if (EscortNpcAttacked(f))
+        return false;
     const PlanStep* s = Current(r);
     if (!s || s->kind != PlanStepKind::Move)
         return false;
@@ -17607,24 +17612,8 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             return;
     }
     // An event's road is cleared ahead: the pack of a pull step just past these walk rows is pulled before the escort
-    // walks into it, not beside him (EscortClearAheadTick). The NPC's own attacker comes first: a walk leg has no
-    // fight block, so before this the guard (CheckGuard) only ran for a fight on it, and a mob on the NPC out of
-    // combat went unguarded while the clear-ahead pull took the party at the pack 25-40 yd off (two fights, the NPC
-    // alone). On the ticks the guard's spacing holds the tank's order the damage line's focus still goes out.
-    if (EscortNpcGuardOn(r, f))
-    {
-        r.guardSinceOrderMs += dt;
-        if (EscortNpcGuardOrder(r, f, FrozenMember(f, f.carrier), order))
-        {
-            if (order.empty())
-            {
-                if (const UnitFact* npcHit = EscortNpcFocusPick(r, f))
-                    if (npcHit->guid != r.focusGuid)
-                        order = IssueEscortNpcFocus(r, *npcHit);
-            }
-            return;
-        }
-    }
+    // walks into it, not beside him (EscortClearAheadTick), and never while a unit is on him (TickBody's guard runs
+    // first on every phase of the event).
     if (EscortClearAheadTick(r, f))
         return;
     if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
@@ -25886,6 +25875,31 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         r.note = "the lead bot hops off the navmesh island";
         return order;
+    }
+
+    // An escort's NPC under attack gets the guard ahead of every phase's own order: the rest at his stand, a pull
+    // step's pull and a walk leg's moves all walk the party away from the unit that ends the event by killing him.
+    // The fight block above runs it in a fight (CheckGuard); this is every tick outside one. A unit on him holds any
+    // pull even on the ticks the guard's spacing or per-unit budget keeps its order back, and the damage line's focus
+    // still goes out then; the step's idle ceiling bounds the wait.
+    if (EscortNpcGuardOn(r, f))
+    {
+        r.guardSinceOrderMs += dt;
+        bool const guardOwns = EscortNpcGuardOrder(r, f, FrozenMember(f, f.carrier), order);
+        if (guardOwns || EscortNpcAttacked(f))
+        {
+            if (order.empty())
+            {
+                if (const UnitFact* npcHit = EscortNpcFocusPick(r, f))
+                {
+                    if (npcHit->guid != r.focusGuid)
+                        order = IssueEscortNpcFocus(r, *npcHit);
+                }
+                else if (!guardOwns)
+                    r.note = "event: holding the pull, a unit is on the escort's NPC";
+            }
+            return order;
+        }
     }
 
     // A rest holds fight forward's ask (FightForwardTick): no navmesh read on a rest tick; it asks again after it.

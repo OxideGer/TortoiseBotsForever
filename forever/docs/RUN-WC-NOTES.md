@@ -1055,3 +1055,28 @@ adds the focus on the tick after the tank's order (5 yd, inside `kGuardYd`), the
 `tools/test_dungeon_event_policy.cpp` mark their directly-set unit lists as full reads (`Facts::holdUnitsRead`), as
 the glue's own holds do: the round-6 read gate was skipping `CountEvent` for them.
 `test_run_wc: 1012 checks, 0 failed`.
+
+## 19. The fix after live run 12-04, #4 (the escort's guard on every phase)
+
+The guard added in section 18 ran in `MoveStep` and in the fight block (`CheckGuard`). A pull step's pull (`FightStep`)
+and the rest at the NPC's stand are reached without either: the pull went out while a mob was on the Disciple, and the
+rest went on while he was being killed. The guard now runs once in `TickBody`, before the rest gate and the step switch
+(after the fight block, which still runs it in a fight):
+
+* **One call site out of combat.** `TickBody` asks `EscortNpcGuardOrder` after the fight block and before the rest
+  phase/step dispatch, so a rest at his stand, a pull step's pull and a walk leg's move all come after it. The
+  `MoveStep` copy is gone: the spacing clock (`guardSinceOrderMs`) advances once per tick, not twice.
+* **A unit on the NPC holds every pull.** `EscortNpcAttacked` (the same predicate `EscortClearAheadTick` uses) is
+  checked after the guard: while a hostile, attackable, non-evading unit has him as its victim, `TickBody` returns
+  even when the guard's spacing, per-unit budget or refusals keep its order back; the damage line's focus
+  (`EscortNpcFocusPick`) still goes out on those ticks. The step's idle ceiling (`kStepIdleCapMs`) bounds the wait.
+  A hold's out-of-combat pull of a unit already on him is now the guard's order (`attack <guid> <tank>`) instead of
+  `HoldStep`'s `pullback <guid>`; the pull stops until he is clear.
+* **No second focus path.** The walk leg's focus went out from `MoveStep`'s guard block; the tick block does it for
+  every phase, and `MoveStep` keeps only the clear-ahead.
+
+Tests: `TestEscortGuardHoldsAPull` (a pull step with a mob on the NPC: `attack <guid> Mtank`, then `focus <guid>`, the
+step stays; the pull goes out once he is clear) and `TestEscortGuardInterruptsRest` (a rest phase with the rest's own
+tick due: `attack <guid> Mtank`, the phase stays `Rest`, and `rest` goes out once he is clear), both new and both
+failing with the tick block disabled. `TestEscortNpcAttackerFirst`'s two out-of-combat hold cases now expect the guard
+order instead of the hold's pullback. `test_run_wc: 1030 checks, 0 failed`.
