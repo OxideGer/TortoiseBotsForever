@@ -8663,7 +8663,7 @@ static void TestFullPartyWipeReturnsByTheRescue()
     Facts back = regroupAtEntrance(r);
     CHECK(Tick(r, back).empty());
     CHECK(!r.regroup && r.walkBack && r.strandDue && !r.walkBackDirect && r.walkBackIdx == 2);
-    CHECK(r.strandApproach && r.strandWipe && r.wipeReturnRestDue && !r.wipeReturnDue && !r.walkBackDue);
+    CHECK(r.strandApproach && r.strandWipe && !r.wipeReturnDue && !r.walkBackDue);
     r.approachSkips = kMaxApproachSkips; // the run's skips are spent: a wipe return is no approach skip
     RescueReadClear(back, r);
     std::vector<std::string> sent;
@@ -8689,7 +8689,7 @@ static void TestFullPartyWipeReturnsByTheRescue()
         float const y = std::stof(sent[i].substr(sp + 1));
         CHECK(std::fabs(std::hypot(x - 90.0f, y) - kSkipSpreadYd) < 0.1f);
     }
-    CHECK(!r.wipeReturnRestDue && r.strandOn && !r.strandDue && r.approachSkips == kMaxApproachSkips);
+    CHECK(r.strandOn && !r.strandDue && r.approachSkips == kMaxApproachSkips);
     // It settles, then the lead bot stands on the point: the bots are beside it and nobody is summoned, even one the facts
     // read far (the host would refuse the summon): the walk back goes on from the point.
     Facts atPoint = back;
@@ -8703,21 +8703,17 @@ static void TestFullPartyWipeReturnsByTheRescue()
         CHECK(Tick(r, atPoint).compare(0, 7, "summon ") != 0);
     CHECK(r.state != State::Paused && r.approachSkips == kMaxApproachSkips); // on with the walk back, never paused
 
-    // Hurt: the party rests to the full lines at the entrance first, and the teleports wait for that rest.
+    // Hurt: no rest at the entrance (the return has 60 s; a rest to the full lines there spends them): the teleports go
+    // out at once, and the party rests at the point it lands on.
     Run hurt = Start(&plan, 3);
     Facts hurtBack = regroupAtEntrance(hurt);
     hurtBack.minHealthPct = 70;
     hurtBack.minHealerManaPct = 70;
     hurtBack.minManaPct = 70;
     CHECK(Tick(hurt, hurtBack).empty() && hurt.strandDue);
-    CHECK(Tick(hurt, hurtBack) == "rest" && hurt.phase == Phase::Rest);
-    CHECK(hurt.note == "resting to full before the return to the last reached point");
-    CHECK(Tick(hurt, hurtBack).empty() && hurt.strandDue); // rests on under the full lines: no order
-    hurtBack.minHealthPct = 100;
-    hurtBack.minHealerManaPct = 100;
-    hurtBack.minManaPct = 100;
     RescueReadClear(hurtBack, hurt);
     CHECK(Tick(hurt, hurtBack).find("rescue Ann from ") == 0);
+    CHECK(hurt.phase != Phase::Rest && hurt.note.find("resting") == std::string::npos);
 
     // A real player in the party: no teleport, the walk back from the entrance as before.
     Run withPlayer = Start(&plan, 3);
@@ -8727,7 +8723,7 @@ static void TestFullPartyWipeReturnsByTheRescue()
     playerBack.players.push_back(visitor);
     CHECK(Tick(withPlayer, playerBack).empty());
     CHECK(withPlayer.walkBack && withPlayer.walkBackDirect && withPlayer.walkBackIdx == 2);
-    CHECK(!withPlayer.strandDue && !withPlayer.wipeReturnRestDue);
+    CHECK(!withPlayer.strandDue);
 
     // A player who joins after the return is armed, before anybody moved: the rescue is given up, the party walks back.
     Run joined = Start(&plan, 3);
@@ -8807,6 +8803,151 @@ static void TestWipeReturnMemberRefusedPauses()
     CHECK(sentSecond.size() == 2 && sentSecond[1].find("rescue Bo from ") == 0);
     OrderRefused(second, sentSecond[1], "landing: Bo's landing is off its floor band or in liquid.");
     CHECK(second.state == State::Paused && second.note.find("the wipe return stopped with 1 member(s) moved") != std::string::npos);
+}
+
+// The shape of the two live wipes (Shadowfang Keep step 66 and step 274, 2026-12-03): the party is deep in at a pull
+// and every member dies there; the bots release and come up at the instance entrance. `plan` is a 66-point route out to
+// the pull at step 67 (670 yd from the entrance, like the keep's depth), `r` starts at that pull, and the returned facts
+// are the ones the glue reads at the entrance after the revive (with `members` as the caller places them).
+static Facts WipedDeepIn(DungeonPlan& plan, Run& r, std::vector<MemberFact> members)
+{
+    for (int i = 0; i < 66; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>((i + 1) * 10)));
+    plan.steps.push_back(PullStep(670, {1}));
+    r = Start(&plan, 66);
+    Facts dead = Party(660);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.state == State::Running && r.regroup && r.wipeReturnDue && r.walkBackDue && r.autoRegroups == 1);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead); // the release and the revive at the entrance
+    Facts back = Party(0);
+    // AiPlayerbot.DungeonRunReviveRouteReturn (the conf's default, on): a revived member's walk of the plan's cleared
+    // route. The wipe return must not wait for it.
+    back.reviveRouteReturn = true;
+    back.members = std::move(members);
+    back.pointLiquid = [](float, float, float) { return false; };
+    back.pointFloorZ = [](float, float, float z) { return z; };
+    return back;
+}
+
+// Issue #828 live replay (Shadowfang Keep step 66): after the full wipe the return took ~10 min because the revived
+// party walked the plan's cleared route back for 4-5 min (RouteReturnTick), rested at the entrance, then walked the
+// rest. The full wipe's return is one rescue teleport, armed as soon as the bots are up and together: the route never
+// starts, no rest runs at the entrance, and the first teleport goes out well inside 60 s. A party still not up and
+// together 60 s after the wipe pauses naming who blocks it (bounded), not after the old 4-minute revive clock.
+static void TestWipeReturnStartsWithinSixtySeconds()
+{
+    DungeonPlan plan;
+    Run r;
+    // Ann stands at the entrance 30 yd from the lead bot: inside the route return's entrance radius (kRouteReturnEntranceYd
+    // of the plan's first point), outside both gather range and her own follow. Without the fix the regroup waits on her
+    // route walk of all 65 cleared points.
+    Facts back = WipedDeepIn(plan, r, {Mem("Ann", 30), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)});
+    back.maxMemberYd = 30;
+    std::string const gather = Tick(r, back);
+    CHECK(gather == "move 0.0 0.0 0.0");
+    CHECK(r.routeReturn.empty());
+    CHECK(r.state == State::Running && r.note.find("walking the plan's way back") == std::string::npos);
+    // She comes in: the regroup ends with the whole-party rescue armed, and no rest at the entrance holds it.
+    back.members[0].yd = 5.0f;
+    back.maxMemberYd = 5;
+    CHECK(Tick(r, back).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.phase == Phase::Begin);
+    CHECK(r.note.find("resting") == std::string::npos);
+    RescueReadClear(back, r);
+    std::vector<std::string> sent;
+    int ticks = 0;
+    for (; ticks < static_cast<int>(kWipeReturnStartMs / kTickMs) && sent.size() < 5; ++ticks)
+    {
+        std::string const o = Tick(r, back);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5); // the four members, then the lead bot: inside the 60 s
+    CHECK(r.strandIdx < plan.steps.size());
+    float const tx = plan.steps[r.strandIdx].x, ty = plan.steps[r.strandIdx].y, tz = plan.steps[r.strandIdx].z;
+    CHECK(sent[0] == "rescue Ann from 30.0 0.0 0.0 to " + Num(tx + kSkipSpreadYd) + " " + Num(ty) + " " + Num(tz) + " skip");
+    CHECK(sent[4] == "rescue from 0.0 0.0 0.0 to " + Num(tx) + " " + Num(ty) + " " + Num(tz) + " skip");
+    CHECK(r.state == State::Running);
+
+    // Bounded: a bot still dead 60 s after the wipe pauses the return with the reason and the name, instead of the old
+    // walk-back wait (the live run lost 10 min to that wait).
+    DungeonPlan stuckPlan;
+    Run stuck;
+    Facts stuckBack = WipedDeepIn(stuckPlan, stuck, {});
+    stuckBack.dead = 1;
+    stuckBack.alive = 4;
+    stuckBack.deadNames = {"Ann"};
+    for (std::uint32_t ms = kTickMs; ms <= kWipeReturnStartMs + 2000 && stuck.state == State::Running; ms += kTickMs)
+        Tick(stuck, stuckBack, kTickMs);
+    CHECK(stuck.state == State::Paused);
+    CHECK(stuck.note.find("the full wipe's return did not start within 60 s") == 0);
+    CHECK(stuck.note.find("Ann (dead)") != std::string::npos);
+}
+
+// Issue #828 live replay (Shadowfang Keep step 274): the stranded lead bot's teleport waited ten times on "Wkpri is in
+// combat." and paused. The flag is the pack that killed the party's left-over one (the bot's and its pet's attacker
+// sets and victim are empty: the glue read them), not a fight: the run names the bot for the glue's drop (#856's
+// CombatStop) so the host's own in-combat refusal does not stop the teleports, and the return goes out with everyone.
+// A real engagement (units on the member) still holds it.
+static void TestWipeReturnDoesNotWaitOnLeftOverCombat()
+{
+    DungeonPlan plan;
+    Run r;
+    Facts back = WipedDeepIn(plan, r, {Mem("Wkpri", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)});
+    back.maxMemberYd = 5;
+    back.members[0].inCombat = true;
+    back.members[0].engagedRead = true; // read, and nothing on it
+    back.anyInCombat = true;
+    CHECK(Tick(r, back).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe);
+    CHECK(r.combatDrops == std::vector<std::string>{"Wkpri"});
+    CHECK(r.note.find("Wkpri dropped combat: nothing is engaged") != std::string::npos);
+    RescueReadClear(back, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 8 && sent.size() < 5; ++i)
+    {
+        std::string const o = Tick(r, back);
+        CHECK(r.state == State::Running);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5);
+    CHECK(sent[0].compare(0, 18, "rescue Wkpri from ") == 0);
+    CHECK(sent[4] == "rescue from 0.0 0.0 0.0 to " + Num(plan.steps[r.strandIdx].x) + " " +
+        Num(plan.steps[r.strandIdx].y) + " " + Num(plan.steps[r.strandIdx].z) + " skip");
+
+    // The lead bot's own left-over flag is named too ("The lead bot is in combat." on the host).
+    DungeonPlan leadPlan;
+    Run lead;
+    Facts leadBack = WipedDeepIn(leadPlan, lead, {Mem("Bo", 5)});
+    leadBack.maxMemberYd = 5;
+    leadBack.leadInCombat = true;
+    leadBack.engagedRead = true;
+    CHECK(Tick(lead, leadBack).empty());
+    CHECK(lead.strandDue && lead.combatDrops == std::vector<std::string>{"Tanky"});
+
+    // A real fight: the member's engaged read has a living unit on it, so it is no left-over flag; the rescue was
+    // armed out of combat and now waits for the fight to end (no drop, no teleport).
+    DungeonPlan fightPlan;
+    Run fight;
+    Facts fightBack = WipedDeepIn(fightPlan, fight, {Mem("Wkpri", 5), Mem("Bo", 5)});
+    fightBack.maxMemberYd = 5;
+    CHECK(Tick(fight, fightBack).empty());
+    CHECK(!fight.regroup && fight.strandDue && fight.strandWipe);
+    fightBack.members[0].inCombat = true;
+    fightBack.members[0].engagedRead = true;
+    fightBack.members[0].engaged = {Unit(9, 420, 10)};
+    fightBack.anyInCombat = true;
+    RescueReadClear(fightBack, fight);
+    CHECK(Tick(fight, fightBack).empty());
+    CHECK(fight.state == State::Running && fight.strandDue && fight.combatDrops.empty());
 }
 
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
@@ -41763,6 +41904,8 @@ int main()
     TestWipeRegroupsAndWalksBack();
     TestFullPartyWipeReturnsByTheRescue();
     TestWipeReturnMemberRefusedPauses();
+    TestWipeReturnStartsWithinSixtySeconds();
+    TestWipeReturnDoesNotWaitOnLeftOverCombat();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();
