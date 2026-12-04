@@ -2631,7 +2631,8 @@ struct Run
     // The pull/rest/fight-end loop (kFruitlessFights): the step the run's fight rounds belong to, how many non-wipe
     // rounds ended with none of the row's open units gone (whatever held them), the guids of those units, and whether
     // this fight engaged the pack's own units or hit a wipe / near-wipe. ResetStep and any wiping fight or kill clear
-    // the count, so a row is never paused for after wiping fights or a kill.
+    // the count, so a row is never paused for after wiping fights or a kill. A round whose fight-end grace still
+    // waits is not in it yet: FruitlessRoundCount adds it.
     std::size_t fightRoundStep = static_cast<std::size_t>(-1);
     std::set<std::uint64_t> fightOpen;
     // The fight's pack beyond the row's own read: engaged units of the row's entry list (a stray spawn of the same
@@ -3876,19 +3877,26 @@ inline std::string FightShapeText(const Run::FightShape& shape)
 // unit at 0-5 %, a runner) waits kFightKillGraceMs for their deaths before its round is settled. The death loop counts
 // them (Run::fightGraceGuids); a kill is progress and clears the #813 round count, and a runner that stayed alive past
 // the wait makes the round a fruitless one. countRound false: the kill's own settle, or a step that is done with it.
+// The watched units stay in Run::ownFightGuids: the opening tick re-adds them before this settles, and erasing them
+// here would drop own units the fight already read for a tick.
 inline void EndFightKillGrace(Run& r, bool countRound)
 {
     if (!r.fightGraceOn)
         return;
     if (countRound && !r.fightGraceKilled && r.fightGraceStep == r.step)
         ++r.fruitlessFights;
-    for (std::uint64_t guid : r.fightGraceGuids)
-        r.ownFightGuids.erase(guid);
     r.fightGraceGuids.clear();
     r.fightGraceOn = false;
     r.fightGraceStep = static_cast<std::size_t>(-1);
     r.fightGraceMs = 0;
     r.fightGraceKilled = false;
+}
+
+// The row's fruitless rounds: the settled ones plus a fight-end grace still waiting. The grace's round counts as one
+// from the fight-end, so the fourth round pauses the row before the next pull instead of after it.
+inline std::uint32_t FruitlessRoundCount(const Run& r)
+{
+    return r.fruitlessFights + ((r.fightGraceOn && !r.fightGraceKilled) ? 1u : 0u);
 }
 
 // One tick of the grace: the death loop's kill ends the wait at once (no round), and the wait's own end makes the
@@ -13602,7 +13610,8 @@ inline bool UnitStillRead(const Facts& f, std::uint64_t guid)
 // that went out) never saw them, and only the step's 300 s out-of-combat ceiling ended it, ten minutes into the loop.
 // Every non-wipe fight that killed nothing of the row's open set counts a round, whatever held it (the row's own pack,
 // an other-step, leashed or pet-target unit, an empty engaged list) and whether or not the party was hurt
-// (Run::fruitlessFights, counted where the fight ends). Only a fight that hit nothing at all is no round: that is the
+// (Run::fruitlessFights, counted where the fight ends; a round a fight-end grace still holds, Run::fightGrace*, counts
+// from the fight-end too, FruitlessRoundCount). Only a fight that hit nothing at all is no round: that is the
 // phantom a threat list holds (#830 lets it go), and the stall's idle count (kIdleFightEnds) takes it. kFruitlessFights
 // rounds spend the step's one re-pull (StalledPullRoundTick shares it); the next one pauses the run with the step, its
 // unit and what the fight engaged (FightShapeText), because a skip would leave a pack that may be out of reach out for
@@ -13705,7 +13714,7 @@ inline std::string RowPackText(const Run& r, const Facts& f, const PlanStep& s)
 
 inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 {
-    if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
+    if (r.fightRoundStep != r.step || FruitlessRoundCount(r) < kFruitlessFights)
         return false;
     if (BossDownEvidence(r, f))
         return false;
@@ -13719,7 +13728,7 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
         return false;
     // The third round spends the step's one re-pull on the row's first unit it can still pull (the body-pull retry
     // sends it). Nothing pullable now (the pack evades, or it leashed home) leaves the count to run to its pause.
-    if (r.fruitlessFights < kFruitlessFightPause)
+    if (FruitlessRoundCount(r) < kFruitlessFightPause)
     {
         if (!r.stallRepulled)
             for (const UnitFact& u : f.units)
@@ -13743,9 +13752,9 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
     if (!unit && !s.entries.empty())
         unit = s.entries.front();
     Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s.kind) +
-        (unit ? ", unit " + std::to_string(unit) : std::string()) + "): " + std::to_string(r.fruitlessFights) +
-        " fight ends kill nothing; " + FightShapeText(r.fightShape) + "; " + RowPackText(r, f, s) +
-        ": bring the party where it can kill them, then .bot run resume, or .bot run skip");
+        (unit ? ", unit " + std::to_string(unit) : std::string()) + "): " +
+        std::to_string(FruitlessRoundCount(r)) + " fight ends kill nothing; " + FightShapeText(r.fightShape) + "; " +
+        RowPackText(r, f, s) + ": bring the party where it can kill them, then .bot run resume, or .bot run skip");
     return true;
 }
 
@@ -18441,8 +18450,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     {
         AwaitPull(r);
         // The fourth fruitless round pauses the row now, not after the re-pull's no-fight wait: the count reads the
-        // pull counter and the fights, never the phase.
-        if (r.phase == Phase::AwaitPull && r.fruitlessFights < kFruitlessFightPause)
+        // pull counter and the fights (a grace-held round included), never the phase.
+        if (r.phase == Phase::AwaitPull && FruitlessRoundCount(r) < kFruitlessFightPause)
             return;
     }
     // The pull/rest/fight-end loop ended the row's patience: the pack is left (FruitlessFightsTick).
@@ -27024,7 +27033,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.fightEngagedGuids.clear();
             r.fightEngagedHpPct.clear();
             if (!fleeUp && (r.fightWipe || wipeNow || lost || r.fightShape.kills))
+            {
+                // A kill or a wipe of this fight ends any grace the fight carried in (a re-entered fight's): its
+                // clock must not add a fruitless round on top of that progress later.
+                EndFightKillGrace(r, false);
                 r.fruitlessFights = 0;
+            }
             else if (!fleeUp && r.fightFought && !r.fightGraceOn)
                 ++r.fruitlessFights;
         }

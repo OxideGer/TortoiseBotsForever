@@ -116,6 +116,10 @@ struct RunRec
     DungeonRun::Phase seenPhase = DungeonRun::Phase::Begin;
     size_t seenStep = 0;
     bool seenCombat = false;
+    // A fight-end event the kill grace still holds: its line goes out when the grace ends, so a kill that lands a
+    // second after the fight is in it (Run::fightGraceOn).
+    bool fightEndPending = false;
+    std::string fightEndWhy;
     bool seenWipe = false;
     std::set<std::string> seenDead;             // #809: the members whose current death is counted; an absent member keeps its mark
     std::set<std::string> seenAbsent;           // #809: the members really out of the world, the connected only between maps left out (a 'left' event is written once per absence)

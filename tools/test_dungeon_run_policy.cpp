@@ -42579,6 +42579,186 @@ static void TestFightEndDoesNotCallAWholeUnitFled()
     CHECK(FightShapeText(r.fightShape).find("fled") == std::string::npos);
 }
 
+// A fight the party re-enters before the grace's clock settles the held round at the opening (a fruitless one when
+// nothing died), and the row's own unit the opening tick re-read stays in the run's own-fight set.
+static void TestFightOpeningDuringTheGraceSettlesTheRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 20;
+    UnitFact other = Unit(0x101, 4511, 8);
+    other.hostile = true; other.attackable = true; other.maxHealth = 100; other.health = 100;
+    f.units = {own, other};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    // The party goes back in before the wait is over: the held round is settled at the opening, and the step's own
+    // unit (re-read by the same tick) is still its own.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.ownFightGuids.count(0x100) == 1);
+}
+
+// A death the glue proves for a unit the party never fought (no engaged read, no row unit, no pack, no grace) is no
+// kill of the fight: only watched units count.
+static void TestADyingUnitThePartyNeverFoughtIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    // The glue proves a guid dead that no read of this fight names (not engaged, no row unit, no pack, no grace).
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}, {0x900, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+}
+
+// The fourth round is held by the grace and still pauses the row before a fifth pull: the count reads a waiting
+// round as one, so the pull never goes out.
+static void TestHeldGraceRoundPausesBeforeTheNextPull()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    // Three rounds that count at once: their engaged unit lost health and ends the fight alive over the low line.
+    for (int round = 0; round < 3; ++round)
+    {
+        UnitFact add = Unit(0x200 + round, 4519, 10);
+        add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 60;
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {add};
+        f.ownFightRead = true;
+        f.ownFightUnits = {{add.guid, OwnUnitState::Alive}};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f);
+    }
+    CHECK(r.fruitlessFights == kFruitlessFights);
+    CHECK(!r.fightGraceOn);
+    // The fourth ends with its engaged unit at 20 %: the round waits for the kill, not counted yet.
+    UnitFact low = Unit(0x300, 4519, 10);
+    low.hostile = true; low.attackable = true; low.maxHealth = 100; low.health = 20;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {low};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fruitlessFights == kFruitlessFights);
+    // The next tick would pull: it pauses the row first, naming the held round.
+    std::string const order = Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(order.compare(0, 5, "pull ") != 0);
+    CHECK(r.note.find("4 fight ends kill nothing") != std::string::npos);
+}
+
+// The grace is for the low-health runner only: an engaged unit alive at 40 % at the fight-end (over
+// kFleeFinishHealthPct) holds nothing, and the round counts at once.
+static void TestAUnitOverTheLowLineHoldsNoGrace()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact add = Unit(0x300, 4519, 10);
+    add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 40;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 1);
+}
+
+// A kill in a re-entered fight ends the stale grace the opening carried over: the count reset must not be undone by
+// the grace's clock adding a fruitless round later.
+static void TestAKillAtTheFightEndEndsStaleGrace()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.fighting = true;
+    r.fightReentry = true; // the opening did not settle it
+    r.fightRoundStep = r.step;
+    r.fightOpen = {0x100};
+    r.fightGraceOn = true;
+    r.fightGraceStep = r.step;
+    r.fightGraceMs = 0;
+    r.fightGraceGuids = {0x777};
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}};
+    Tick(r, f); // the row's own unit dies in the fight: a kill
+    f.ownFightUnits.clear();
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f); // the fight ends: the kill clears the count and the stale grace
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    for (int i = 0; i < 15; ++i)
+        Tick(r, f, kTickMs); // past the grace's clock: it adds nothing
+    CHECK(r.fruitlessFights == 0);
+}
+
 // The fruitless-fight pause names the row's own pack and where it stands against the party, so a pack that was
 // never reached is told from a fight the party keeps losing.
 static void TestFruitlessPauseNamesTheRowsPackAndHeights()
@@ -46414,6 +46594,11 @@ int main()
     TestEngagedDeathsAfterTheFightEndCountAsKills();
     TestFightEndNamesAFledLowUnit();
     TestFightEndDoesNotCallAWholeUnitFled();
+    TestFightOpeningDuringTheGraceSettlesTheRound();
+    TestADyingUnitThePartyNeverFoughtIsNoKill();
+    TestHeldGraceRoundPausesBeforeTheNextPull();
+    TestAUnitOverTheLowLineHoldsNoGrace();
+    TestAKillAtTheFightEndEndsStaleGrace();
     TestFruitlessPauseNamesTheRowsPackAndHeights();
     TestFruitlessFightsBossPauses();
     TestFruitlessFightsLeaveMoveStepsAlone();
