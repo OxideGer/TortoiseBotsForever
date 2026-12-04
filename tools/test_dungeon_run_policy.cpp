@@ -9339,19 +9339,39 @@ static void TestWipeReturnSaysWhyItRefused()
 static void TestWipeReturnWaitsInsteadOfWalkingBack()
 {
     DungeonPlan plan;
-    Run r;
-    Facts back = WipedDeepIn(plan, r, {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)});
-    back.maxMemberYd = 5;
-    r.strandDue = true; // a rescue already due: a wait clears it
-    CHECK(Tick(r, back).empty());
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 20),
+        PullStep(30, {1}), Step(PlanStepKind::Move, 40)};
+    plan.steps[3].radius = 20.0f; // its reach holds every point the party reached (10 + 20 yd)
+    Run r = Start(&plan, 3);
+    Facts dead = Party(20);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.leadX = 0.0f;
+    up.leadY = 500.0f; // the entrance, off the plan's line
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    // A live pack stands by every reached point: no clear point yet, a wait, not the walk back.
+    CHECK(Tick(r, up).empty());
     CHECK(r.regroup && r.walkBackDue && r.wipeReturnDue && !r.walkBack);
-    CHECK(r.wipeReturnRefused == "a rescue is already due");
-    CHECK(r.note.find("the full wipe's return waits: a rescue is already due") == 0);
-    r.strandDue = false;
-    CHECK(Tick(r, back).empty());
+    CHECK(r.wipeReturnRefused == "no point before the wipe's step is clear of every live pack");
+    CHECK(r.note.find("the full wipe's return waits: no point before the wipe's step is clear") == 0);
+    // The pack is gone (the run's step moved past it): the point is clear and the return arms.
+    r.step = 4;
+    CHECK(Tick(r, up).empty());
     CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.walkBackDue);
 }
-
 
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
 // gather), then walks the plan's own move points back from the entrance to

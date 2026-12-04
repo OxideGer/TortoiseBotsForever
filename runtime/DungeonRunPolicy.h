@@ -15121,16 +15121,16 @@ inline WipeReturnCheck WipeReturnWhy(const Run& r, const Facts& f)
         out.waits = true;
         return out;
     }
+    // A rescue already due or on is no wait: holding the regroup would keep it from settling (StrandedTeleportTick
+    // runs from the walk back, which the hold does not reach). The walk back takes it and the run on.
     if (r.strandDue)
     {
         out.why = "a rescue is already due";
-        out.waits = true;
         return out;
     }
     if (r.strandOn)
     {
         out.why = "a rescue is on";
-        out.waits = true;
         return out;
     }
     if (r.strandStep == r.step)
