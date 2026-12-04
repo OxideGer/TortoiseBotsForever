@@ -181,6 +181,7 @@ eventNpcY	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Fa
 eventNpcZ	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcGuid	2041	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (an escort hold's NPC: the unit on him is UnitFact::victimNpc)
 eventNpcHealthPct	2134	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
+eventNpcName	2199	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (the escort NPC's own name, read from his gossip entry when he is not alive)
 escortAttackers	2137	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
 escortAttackersRead	2138	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
 clearUnits	1903	check	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands

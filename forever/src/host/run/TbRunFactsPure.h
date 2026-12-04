@@ -1035,9 +1035,11 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
     for (int i = 0; i < 8; ++i)
         f.raidIcons[i] = l.icons[i];
     f.raidIconsRead = l.iconsRead;
+    // The lead's role is a plain read, not the fight's: it is what the escort guard and follow key on while the party is
+    // out of combat. The guard block below is a fight read (its stay and its own mob).
+    f.leadIsTank = l.isTank;
     if (l.guardRead)
     {
-        f.leadIsTank = l.isTank;
         f.leadStaying = l.staying;
         f.leadStayKnown = l.stayKnown;
         f.leadStayX = l.stayX;
@@ -1511,6 +1513,8 @@ public:
     // wave rows list the wave's units, and any unit on him is his death). The default answers nothing: a world that does not
     // model it leaves only the rows' entries.
     virtual void CreatureAttackers(std::uint64_t /*handle*/, std::vector<CreatureObs>& /*out*/) {}
+    // A creature template's name by entry (the escort NPC's, for the notes): "" when the entry is not known. No scan.
+    virtual std::string EntryName(std::uint32_t /*entry*/) { return std::string(); }
     virtual bool TaskBags(ai::PlanStep const& /*step*/, TaskView& /*out*/) { NotKnown("carrier"); return false; }
     // WC: a hold step done by instance data (the row's `entry` is the data id: CWC_TYPE_DISCIPLE and the like).
     virtual bool InstanceData(std::uint32_t /*id*/, long long& /*out*/) { NotKnown("eventData"); return false; }
@@ -1549,6 +1553,10 @@ inline bool ReadEscortNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, Le
     }
     f.eventNpcRead = true;
     f.eventNpcAlive = alive;
+    // His name, from the gossip row's own entry: the death and gone notes name him, and a gone NPC has no creature to
+    // read it from. Read only when he is not alive, which is when those notes are built.
+    if (!alive)
+        f.eventNpcName = w.EntryName(run.plan->steps[start].entry);
     // Dead or gone: read wherever the party stands, so the run's own tick names him there (a corpse far from the point
     // must not send the party walking back before the stop).
     return f.eventNpcRead && (!alive || (f.eventNpcGuid != 0 &&

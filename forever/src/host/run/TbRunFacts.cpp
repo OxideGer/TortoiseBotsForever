@@ -1154,7 +1154,7 @@ void ReadGuard(Ctx& c, Facts& f)
     PlayerbotAI* leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
     if (!leadAi || !lead->IsInWorld())
     {
-        NotKnownField(c, "leadIsTank");
+        NotKnownField(c, "leadStaying");
         return;
     }
     if (lead->IsAlive())
@@ -1197,7 +1197,6 @@ void ReadGuard(Ctx& c, Facts& f)
             Unit* victim = target->GetVictim();
             c.lo.reaching = !(victim && c.partyGuids.count(victim->GetGUID()));
         }
-        c.lo.isTank = IsTankMember(lead);
     }
     c.lo.guardRead = true;
     if (DungeonRun::GuardReadMode(lead->IsAlive(), c.lo.isTank, false, false) != DungeonRun::GuardRead::Lead)
@@ -1323,6 +1322,9 @@ void ReadLead(Ctx& c, Facts& f)
     lo.moving = IsMovingCompat(lead);
     lo.casting = lead->IsNonMeleeSpellCast(true, false, true);
     lo.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+    // The lead's role, every tick: the escort guard and follow key on it while the party is out of combat, and a unit on
+    // the event's NPC alone does not put the party in a fight. The guard block below stays the fight read.
+    lo.isTank = IsTankMember(lead);
     bool meal = false;
     if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(lead))
     {
@@ -1503,6 +1505,12 @@ public:
             ++_c.R().creaturesSeen;
             out.push_back(ObserveCreature(_c, static_cast<Creature*>(attacker)));
         }
+    }
+
+    std::string EntryName(std::uint32_t entry) override
+    {
+        CreatureTemplate const* const tmpl = entry ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
+        return tmpl ? tmpl->Name : std::string();
     }
 
     bool OwnBoss(ai::PlanStep const& step, fx::OwnBossObs& out) override

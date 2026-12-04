@@ -2194,6 +2194,9 @@ struct Facts
     // ... and his health per cent (-1: not read). The run's events log it every kEscortHpEventMs, so a live run shows
     // the damage curve of the NPC nobody can heal.
     float eventNpcHealthPct = -1.0f;
+    // ... and his own name (the gossip row's NPC template), read when he is not alive: the notes that end the event on
+    // his death name him, not a plan fixed string. Empty when no entry could be named.
+    std::string eventNpcName;
     // The living units whose victim is the escort's NPC, read on every step of the event (its walk legs and the pulls
     // beside him too, not only a hold): the guard sends the party at them off the NPC, whatever their entry or distance.
     std::vector<UnitFact> escortAttackers;
@@ -2232,7 +2235,8 @@ struct Facts
     bool lootFfaOn = false;             // the key is on
     int lootMethod = -1;                // the group's loot method (RemoteCommander::kLoot*), -1: no group
     bool leadLeadsGroup = false;        // the lead bot leads the group (`cmd lootmethod` needs it)
-    // Guarding the party (GuardTarget), read in fights only:
+    // Guarding the party (GuardTarget), the block below read in fights only; the role every tick (an escort's guard and
+    // follow run out of combat too):
     bool leadIsTank = false;            // the lead bot is a tank
     bool leadStaying = false;           // the lead bot holds "stay" (the run's move to a stand or walk-back point)
     bool leadStayKnown = false;         // ... and its stay point (set by the pullback or the run's move) on this map
@@ -19927,7 +19931,14 @@ inline void EventFailed(Run& r, const std::string& why)
     EventFailedAt(r, EventStartStep(r), why);
 }
 
-// The escort event's NPC (the gossip row before its holds: the Disciple of Naralex) read dead or gone, on any tick of the
+// The escort event's NPC, named by what the world read of his gossip row's entry (Facts::eventNpcName): a plan fixed
+// name would be wrong on any other escort. "the event's NPC" when no entry could be named.
+inline std::string EscortNpcName(const Facts& f)
+{
+    return f.eventNpcName.empty() ? std::string("the event's NPC") : "the event's NPC (" + f.eventNpcName + ")";
+}
+
+// The escort event's NPC (the gossip row before its holds) read dead or gone, on any tick of the
 // event, its walk legs included. A corpse is proof of his death and stops the run on that tick; an absence (no living one
 // within kEscortNpcRangeYd of the lead bot, no corpse either) has to stand kEscortNpcGoneMs, so a scan that covered no
 // part of his road is not taken for it. Either way the event cannot finish: a named stop once per event (the run goes back
@@ -19947,7 +19958,7 @@ inline bool EscortNpcGoneTick(Run& r, const Facts& f, std::uint32_t dt)
     r.eventNpcGoneMs = f.eventNpcCorpse ? kEscortNpcGoneMs : r.eventNpcGoneMs + dt;
     if (r.eventNpcGoneMs < kEscortNpcGoneMs)
         return false;
-    std::string const why = "the event's NPC (the Disciple of Naralex) is dead or gone";
+    std::string const why = EscortNpcName(f) + " is dead or gone";
     std::size_t const start = EventGossipStartStep(r);
     if (start != static_cast<std::size_t>(-1) && !r.eventRearmed.count(start))
     {
@@ -25461,9 +25472,10 @@ inline bool RegroupPlayerWait(Run& r, const Facts& f, std::uint32_t dt)
 
 // The run's plan ended (or its until stop was reached) with the escort event still on (EscortWaitDue): the event's NPC
 // is still alive, so the run holds here in escort mode, the guard and follow of the event's steps, until it really
-// ends. His despawn is the event's own end (a gone NPC, kEscortNpcGoneMs of it) and finishes the run; his death names
-// him, and kEscortWaitMaxMs bounds an end that never comes. It stands in for TickBody's step machinery, the plan having
-// no step left to walk: the wait's facts are the event's (the NPC, the units on him).
+// ends. His despawn is the event's own end (a gone NPC, kEscortNpcGoneMs of it) and finishes the run; his death fails
+// the event as it does on any of its steps (EscortNpcGoneTick: a pause, never a done), and kEscortWaitMaxMs bounds an
+// end that never comes. It stands in for TickBody's step machinery, the plan having no step left to walk: the wait's
+// facts are the event's (the NPC, the units on him).
 inline std::string EscortWaitTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     std::string order;
@@ -25477,8 +25489,10 @@ inline std::string EscortWaitTick(Run& r, const Facts& f, std::uint32_t dt)
     {
         if (f.eventNpcCorpse)
         {
-            EndRunEarly(r, "the escort's NPC (the Disciple of Naralex) is dead: the event is over with him, the run ends");
-            r.escortWait = false;
+            // A corpse fails the event exactly as on its own steps (its gossip start, or a pause after the one re-arm):
+            // the NPC's death is a lost escort, never the event's own end. The wait ends with it.
+            if (EscortNpcGoneTick(r, f, dt))
+                r.escortWait = false;
             return order;
         }
         r.escortWaitGoneMs += dt;

@@ -156,6 +156,8 @@ public:
     bool walking = false;
     float tx = 0, ty = 0, tz = 0;                // the move order's target
     std::map<std::uint32_t, long long> data;    // instance data by id
+    // The creature templates the world knows by entry (the read's name lookup): the Disciple of Naralex's own there.
+    std::map<std::uint32_t, std::string> names{ { 3678, "Disciple of Naralex" } };
     int gossipTick = -1;                        // ticks since the gossip order
     int holdsDone = 0, holdsSeen = 0;
     int unitsHolds = 0, dataHolds = 0;
@@ -297,6 +299,11 @@ public:
             c.victim = m.victim;
             out.push_back(c);
         }
+    }
+    std::string EntryName(std::uint32_t entry) override
+    {
+        auto const it = names.find(entry);
+        return it == names.end() ? std::string() : it->second;
     }
     bool GroundUnder(fx::CreatureObs const&, float, float&) override { return false; }
     void HostilesNear(float, std::vector<fx::ForwardObs>&) override {}
@@ -657,8 +664,9 @@ void TestUnitsHoldFacts(ai::DungeonPlan const* plan)
 }
 
 
-// The party facts of the walk harness (the lead and four bots), the same shape Walk builds.
-void BuildPartyFacts(Facts& f, World const& w)
+// The party facts of the walk harness (the lead and four bots), the same shape Walk builds. `inCombat`: the glue's guard
+// block is a fight read; out of combat the lead's tank role still reaches the rules on its own.
+void BuildPartyFacts(Facts& f, World const& w, bool inCombat = false)
 {
     fx::Config cfg;
     fx::ApplyConfig(f, cfg);
@@ -687,9 +695,9 @@ void BuildPartyFacts(Facts& f, World const& w)
     lo.x = w.x; lo.y = w.y; lo.z = w.z;
     lo.name = "Mtank";
     lo.ground.mmapLoaded = true; lo.ground.mapFloorZ = w.z;
-    // The lead's own guard read, as the glue takes it every tick: the lead is the run's tank. Its stay is not read here,
-    // so the role alone reaches the rules (an out-of-combat escort follow names the lead).
-    lo.guardRead = true;
+    // The lead's guard block is the glue's fight read (ReadFacts: only with a party member in combat); the role is a
+    // plain read and reaches the rules either way, so an out-of-combat escort follow names the lead.
+    lo.guardRead = inCombat;
     lo.isTank = true; lo.staying = false; lo.iconsRead = true;
     f.pointLiquid = [](float, float, float) { return false; };
     fx::ReadLeadFacts(f, lo);
@@ -1580,7 +1588,8 @@ void TestEscortWaitPastThePlan(ai::DungeonPlan const* plan)
     CHECK(lastHold < plan->steps.size());
 
     // The plan's last step ends with the event still on: the run does not end, it holds in escort mode with the event's
-    // NPC, and an attacker on him is still the guard's order there.
+    // NPC, and an attacker on him is still the guard's order there. The party is out of combat (nothing of it attacked):
+    // the live hold at step 300, where a unit on the NPC alone left the party standing until it killed him.
     {
         World w;
         Run at = Start(plan, plan->steps.size() - 1);
@@ -1661,7 +1670,8 @@ void TestEscortWaitPastThePlan(ai::DungeonPlan const* plan)
         CHECK(at.note.find("gone") != std::string::npos);
     }
 
-    // His death in the wait names him and ends the run.
+    // His death in the wait fails the event as it does on its steps: a pause that names him (from his own entry, not a
+    // plan fixed string), never `done`; the run goes back to the gossip that starts it, as on any other step.
     {
         World w;
         Run at = Start(plan, plan->steps.size() - 1);
@@ -1671,6 +1681,7 @@ void TestEscortWaitPastThePlan(ai::DungeonPlan const* plan)
         w.y = hold.y;
         w.z = hold.z;
         w.mobs.clear();
+        w.names[3678] = "Elder Naralex";            // the note follows the world's entry name, not a fixed one
         Mob npc;
         npc.handle = 8221;
         npc.entry = 3678;
@@ -1681,8 +1692,13 @@ void TestEscortWaitPastThePlan(ai::DungeonPlan const* plan)
         w.mobs.push_back(npc);
         Tick(at, readNow(w, at), 1000);
         CHECK(!at.escortWait);
-        CHECK(at.state == State::Done);
-        CHECK(at.note.find("dead") != std::string::npos);
+        CHECK(at.state == State::Paused);
+        CHECK(at.state != State::Done);
+        CHECK(at.note.find("event failed") != std::string::npos);
+        CHECK(at.note.find("Elder Naralex") != std::string::npos);
+        CHECK(at.note.find("Disciple of Naralex") == std::string::npos);
+        CHECK(at.note.find("dead or gone") != std::string::npos);
+        CHECK(plan->steps[at.step].kind == PlanStepKind::Gossip);
     }
 
     // An end that never comes is bounded: the wait ends the run after kEscortWaitMaxMs.
