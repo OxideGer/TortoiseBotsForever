@@ -226,7 +226,7 @@ void DropPendingCc(std::string const& botName);
 
 struct StartOutcome
 {
-    std::string code;           // empty = started; else not-bot not-leader group-raid group-bg group-too-large raid-map mixed-faction player-in-group not-tank no-engine wrong-map already-running not-commanded bind-failed no-plan bags loot-method requirement
+    std::string code;           // empty = started; else not-bot not-leader group-raid group-bg group-too-large raid-map mixed-faction player-in-group not-tank no-engine wrong-map too-far already-running not-commanded bind-failed no-plan bags loot-method requirement
     std::string detail;
     std::string warn;           // item-leg skip: what the run needs and the party does not carry (empty: nothing)
     RunRec* rec = nullptr;
