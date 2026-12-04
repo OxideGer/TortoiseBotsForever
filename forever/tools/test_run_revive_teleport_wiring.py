@@ -49,6 +49,8 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertIn("!ai::revwater::MayFire(gate)", self.body)
 
     def test_the_gate_reads_every_condition(self):
+        # The swim mode the rescue exists for, switched off by default.
+        self.assertIn("gate.swimOn = sPlayerbotAIConfig.dungeonRunSwim", self.body)
         # (a) post-revive run-back, on the lead's map, still in the water.
         self.assertIn("gate.runningBack = BotMgr::Instance().RunningBack(slot.guid)", self.body)
         self.assertIn("gate.sameMap = member->GetMap() == lead->GetMap()", self.body)
@@ -84,9 +86,12 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertLess(self.run.index("else if (OutsideOrder(rec, who, verb))"), call)
 
     def test_a_pause_drops_every_watch(self):
-        # A pause freezes the run's ticks while the bots live on; a death and revival during it must not reuse an old clock.
-        body = function_body(self.run, r"void PauseWith\(RunRec& rec, char const\* code\)")
-        self.assertIn("rec.reviveStuck.clear();", body)
+        # A pause freezes the run's ticks while the bots live on; a death and revival during it must not reuse an old clock. Every
+        # pause cause (a policy pause included) lands in the paused branch of the tick.
+        paused = self.run.index("---- paused: only the pauses that end by themselves are watched ----")
+        clear = self.run.index("rec.reviveStuck.clear();")
+        self.assertGreater(clear, paused)
+        self.assertLess(clear, self.run.index("DungeonRun::CeilingFightOverWhilePaused"))
 
     def test_the_record_keeps_the_stall_window(self):
         hdr = text(SRC / "run" / "TbRun.h")

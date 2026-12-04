@@ -26,10 +26,21 @@ static int checks = 0;
 static Gate Eligible()
 {
     Gate gate;
+    gate.swimOn = true;
     gate.runningBack = true;
     gate.sameMap = true;
     gate.inWater = true;
     return gate;
+}
+
+// The swim feature is opt-in (AiPlayerbot.DungeonRunSwim): switched off, the run behaves as it always did and no water
+// teleport is armed.
+static void TestSwimOffIsNotTracked()
+{
+    Gate gate = Eligible();
+    gate.swimOn = false;
+    CHECK(!Tracked(gate));
+    CHECK(!MayFire(gate));
 }
 
 // (a) A member that rejoined (BotMgr's run-back flag is off) is not watched, whatever the water or the clock says.
@@ -159,6 +170,7 @@ static void TestDriftingAwayDoesNotRestart()
 
 int main()
 {
+    TestSwimOffIsNotTracked();
     TestRejoinedIsNotTracked();
     TestDryLandIsNotTracked();
     TestAnotherMapIsNotTracked();

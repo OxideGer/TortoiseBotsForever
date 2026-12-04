@@ -1124,9 +1124,6 @@ uint32 EndEarly(RunRec& rec, uint32 nowMs, std::string const& note)
 void PauseWith(RunRec& rec, char const* code)
 {
     rec.pauseCode = code;
-    // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
-    // would belong to an older run-back. A resume starts every watch over.
-    rec.reviveStuck.clear();
 }
 
 // ---- S9 (package C9): the keys and the step-end events of the object, wait and loot steps ----
@@ -1274,6 +1271,7 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         inParty.insert(slot.guid);
         PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
         ai::revwater::Gate gate;
+        gate.swimOn = sPlayerbotAIConfig.dungeonRunSwim;
         gate.runningBack = BotMgr::Instance().RunningBack(slot.guid);
         gate.sameMap = member->GetMap() == lead->GetMap();
         gate.inWater = member->IsInWater() || member->IsUnderWater();
@@ -1390,6 +1388,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // ---- paused: only the pauses that end by themselves are watched ----
     if (run.state == State::Paused)
     {
+        // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
+        // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
+        rec.reviveStuck.clear();
         if (run.leadOffMapPaused)
         {
             // #313: a dead lead bot on the plan's map counts as back (it is a corpse or a ghost there, the policy's death rules deal with it), so a
