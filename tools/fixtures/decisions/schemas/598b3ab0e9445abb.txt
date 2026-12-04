@@ -516,6 +516,10 @@ struct Run
   fightOwnEngaged: bool
   fightWipe: bool
   fruitlessFights: std::uint32_t
+  fightFought: bool
+  fightPartyHurt: bool
+  fightFullRead: bool
+  fightStartHealthPct: std::uint32_t
   stallStep: std::size_t
   stallPulls: std::uint32_t
   stallOpenGuids: std::set<std::uint64_t>
