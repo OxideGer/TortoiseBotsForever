@@ -543,7 +543,11 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !ai || !ai->RunHoldActive())
         return;
-    if (!run::RunHoldLifted(true, bot->IsInCombat(), MobsOnPartyMember(bot, ai)))
+    // The attackers read is a value, not a scan, but it is only needed in a fight: a run lead stands held out of combat
+    // for most of a run.
+    bool const inCombat = bot->IsInCombat();
+    bool const mobOnPartyMember = inCombat && MobsOnPartyMember(bot, ai);
+    if (!run::RunHoldLifted(true, inCombat, mobOnPartyMember))
         return;
     ai->LiftRunHold();
     sLog.outString("TortoiseBots: %s's run hold lifts (a mob is on a party member)", bot->GetName().c_str());

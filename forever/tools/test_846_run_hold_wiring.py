@@ -80,7 +80,7 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
         tick = block(orders, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)", "// #313 (b)")
         self.assertIn("LiftRunHoldInFight(bot, ai);", tick)
         lift = block(orders, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)", "// The provenance")
-        self.assertIn("run::RunHoldLifted(true, bot->IsInCombat(), MobsOnPartyMember(bot, ai))", lift)
+        self.assertIn("run::RunHoldLifted(true, inCombat, mobOnPartyMember)", lift)
         self.assertIn("ai->LiftRunHold();", lift)
         note = block(orders, "void NoteRunHold(", "std::string Run(")
         self.assertIn("ai->SetRunHoldActive(fromRun);", note)
