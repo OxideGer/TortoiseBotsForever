@@ -86,7 +86,7 @@ The legacy taxi and transport helpers remain unported (`forever/docs/UNPORTED.md
 | :--- | :--- |
 | Ghost rescue | A free bot's ghost that makes no 5-yard headway toward its corpse or the spirit healer for 5 minutes is repop'd once per death by the core. `GhostRescuePolicy.h`, `BotMgr::GhostRescue`. |
 | Graveyard peace | An open-world PvP seeker starts no fight while it or its target stands within 80 yd of a spirit healer of either faction; a fight already under way still answers attacks. |
-| Stuck rescue | The registered `unstuck`, `hearthstone` and `repop` actions and the `move stuck` / `move long stuck` / `combat stuck` triggers form the rescue chain; `nopath` walks feed it. |
+| Stuck rescue | The registered `unstuck`, `hearthstone` and `repop` actions and the `move stuck` / `move long stuck` / `combat stuck` triggers form the rescue chain; `nopath` walks feed it. The long-stuck chain and a living bot's `repop` are world repairs and do not run inside a dungeon or raid (the party's run or the instance entrance owns the way out); a dead bot keeps its repop recovery. `StuckRescueMayRelocate` in `LongStuckRescuePolicy.h`. |
 | Health and mana lines | `AiPlayerbot.LowHealth` (50), `AiPlayerbot.MediumHealth` (70) and `AiPlayerbot.MediumMana` (40) are the shipped defaults; many triggers read them instead of hard-coded numbers. |
 | Sight | `AiPlayerbot.SightDistance` (60 yd) bounds the party-help scan and several travel and loot checks. |
 | Chat gate | A bot whose activity is off ignores all chat; one that is not recording messages accepts orders only. The gate is published per bot for the packet hook and refreshed at most every 30 s. `PlayerbotAI::PublishChatGate`, `runtime/BotChatGate.h`. |

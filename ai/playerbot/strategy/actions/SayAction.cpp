@@ -54,7 +54,11 @@ bool SayItAction::Execute(Event& /*event*/)
 
 bool SayItAction::isUseful()
 {
-    return tbhost::botsay::Enabled() && bot->IsAlive();
+    if (!tbhost::botsay::Enabled() || !bot->IsAlive())
+        return false;
+    time_t const lastSaid = context->GetValue<time_t>("manual time", kSayItStamp)->Get();
+    return TortoiseBots::botsay::pure::MaySay(lastSaid ? lastSaid : -1, time(nullptr),
+        TortoiseBots::botsay::pure::kSayItCooldownSeconds);
 }
 
 bool SpeakAction::Execute(Event& event)
