@@ -31,6 +31,7 @@
 #include "Loot.h"
 #include "Map.h"
 #include "MapManager.h"
+#include "MotionMaster.h"
 #include "InstanceScript.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
