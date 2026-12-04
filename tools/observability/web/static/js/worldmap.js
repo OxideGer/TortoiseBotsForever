@@ -84,7 +84,7 @@
   const state = {
     dom: null, opts: null, shown: false,
     world: null, zones: null, shapes: null, asked: { world: 0, zones: 0, shapes: 0 },
-    arts: new Map(), artAsked: new Set(), artMiss: new Map(),
+    arts: new Map(), artAsked: new Set(), artPending: new Set(), artMiss: new Map(),
     style: MD.DEFAULT_STYLE,
     unit: null, unitKey: "", view: null, hover: null,
     drag: null, raf: 0
@@ -135,9 +135,11 @@
       const id = +c.map;
       if (!Number.isFinite(id)) continue;
       const have = state.arts.get(id);
-      if (state.artAsked.has(id) && (have || now - (state.artMiss.get(id) || 0) <= ART_ASK_AGAIN_MS)) continue;
+      if (state.artPending.has(id) || (state.artAsked.has(id) && (have || now - (state.artMiss.get(id) || 0) <= ART_ASK_AGAIN_MS))) continue;
       state.artAsked.add(id);
+      state.artPending.add(id);
       getJSON("/api/v1/mapart/" + encodeURIComponent(id)).then((d) => {
+        state.artPending.delete(id);
         if (d && Array.isArray(d.layers)) {
           state.arts.set(id, d);
           state.artMiss.delete(id);
@@ -566,9 +568,12 @@
 
   function hide() { state.shown = false; }
 
+  // render repaints on a live update and asks again for anything still missing, so an open tab recovers from a
+  // failed first request without being reopened.
   function render(opts) {
     if (opts) state.opts = opts;
     if (!state.shown) return;
+    ensureData();
     paint();
   }
 
