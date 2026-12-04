@@ -1130,6 +1130,7 @@
     });
     paintNavActive();
     renderTab(tab);
+    if (tab !== 'worldmap' && typeof WorldMap !== 'undefined') WorldMap.hide();
     if (tab === 'roster' && Date.now() - state.rosterAt > 15000) fetchRoster();
     if (tab === 'activity') fetchFeed();
     if (tab === 'auctions') fetchAuctions();

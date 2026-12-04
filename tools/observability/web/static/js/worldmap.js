@@ -84,7 +84,7 @@
   const state = {
     dom: null, opts: null, shown: false,
     world: null, zones: null, shapes: null, asked: { world: 0, zones: 0, shapes: 0 },
-    arts: new Map(), artAsked: new Set(),
+    arts: new Map(), artAsked: new Set(), artMiss: new Map(),
     style: MD.DEFAULT_STYLE,
     unit: null, unitKey: "", view: null, hover: null,
     drag: null, raf: 0
@@ -123,18 +123,28 @@
         if (d && d.maps) { state.shapes = d; schedule(); }
       });
     }
+    ensureArts();
   }
 
-  // ensureArts asks for each continent's manifest once. A 404 (no art for that map) is kept as null until the tab is
-  // opened again after ART_ASK_AGAIN_MS, so a dashboard that gains the folder needs no reload.
+  // ensureArts asks for each continent's manifest. A 404 (no art for that map) is kept as a miss and looked at
+  // again after ART_ASK_AGAIN_MS, so a dashboard that gains the folder needs no reload.
   function ensureArts() {
     if (!state.world) return;
+    const now = Date.now();
     for (const c of state.world.continents || []) {
       const id = +c.map;
-      if (!Number.isFinite(id) || state.artAsked.has(id)) continue;
+      if (!Number.isFinite(id)) continue;
+      const have = state.arts.get(id);
+      if (state.artAsked.has(id) && (have || now - (state.artMiss.get(id) || 0) <= ART_ASK_AGAIN_MS)) continue;
       state.artAsked.add(id);
       getJSON("/api/v1/mapart/" + encodeURIComponent(id)).then((d) => {
-        state.arts.set(id, d && Array.isArray(d.layers) ? d : null);
+        if (d && Array.isArray(d.layers)) {
+          state.arts.set(id, d);
+          state.artMiss.delete(id);
+        } else {
+          state.arts.delete(id);
+          state.artMiss.set(id, Date.now());
+        }
         schedule();
       });
     }
