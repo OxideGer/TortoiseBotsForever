@@ -1,4 +1,4 @@
-// #846: the run's own holds never root a bot in a fight. PURE: only plain values in, one answer out, so forever/tools/test_run_hold_policy.cpp
+// #846: the run's own holds never root a bot in a fight. PURE: only plain values in, one answer out, so tools/test_run_hold_policy.cpp
 // runs it without a server; the host reads the world (TbOrders.cpp MobsOnPartyMember) and lifts the hold.
 #pragma once
 

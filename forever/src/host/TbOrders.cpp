@@ -693,7 +693,12 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
         sLog.outString("TortoiseBots: %s's lifted run hold cannot go back (%s: %s)", bot->GetName().c_str(), code.c_str(), detail.c_str());
         if (!ai->HasActiveMovementStrategy())
             ai->EnsureDefaultMovementStrategy();
+        return;
     }
+    // The re-issue is the run's own order: its new seq must not read as an order from outside (the run pauses over one) or as
+    // the player's (a player-led run's order). The run takes the new baseline past it.
+    if (runRec)
+        runRec->orderSeen[bot->GetGUID()] = seq;
 }
 
 // The provenance of the hold the order just placed: the run's own (fromRun) or not. A run hold is remembered (so it can go back after

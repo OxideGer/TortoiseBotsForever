@@ -43,7 +43,7 @@ int main()
 
     // A strategy list that names a movement mode (an added one, a removed one, with or without the +/- or spaces) is a movement
     // decision: `.bot co +stay` must end a run's claim on the bot's stay (#846). Any other list is not.
-    for (char const* list : { "+stay", "-stay", "stay", "+follow,-stay", " +stay , -passive", "+wander", "+guard", "+free", "+passive" })
+    for (char const* list : { "+stay", "-stay", "~stay", "stay", "+follow,-stay", " +stay , -passive", "+wander", "+guard", "+free", "+passive" })
         CHECK(ai::StrategyListNamesMovementMode(list));
     for (char const* list : { "", "+grind", "+dps assist,+loot", "+follow jump", "+collision,-stay put", "tank assist" })
         CHECK(!ai::StrategyListNamesMovementMode(list));

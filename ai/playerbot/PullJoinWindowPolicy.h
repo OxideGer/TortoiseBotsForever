@@ -161,6 +161,7 @@ namespace ai
             minSeconds = 0;
             landed = false;
             fightStart = false;
+            pullerGuid = 0;
             engage = false;
             engageRequesterGuid = 0;
             engageCombatStart = 0;

@@ -128,6 +128,8 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
         self.assertIn("run::HoldFateNote(fate)", resume)
         self.assertIn("h3::QueueOrder(bot, hold.spec, code, detail, seq)", resume)
         self.assertIn("run::HoldFate::TakenOver", resume)
+        # The re-issue bumps the bot's order seq; the run must not read that as an outside (or the player's) order.
+        self.assertIn("runRec->orderSeen[bot->GetGUID()] = seq;", resume)
         # The record is one per bot and goes with the bot's order record at logout.
         self.assertIn("RunHolds().erase(guid);", block(orders, "void ForgetBotRecords(", "\n}\n"))
         pure = (ROOT / "forever" / "src" / "host" / "run" / "TbRunHoldPure.h").read_text()

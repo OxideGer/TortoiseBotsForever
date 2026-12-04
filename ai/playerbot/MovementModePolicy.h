@@ -36,7 +36,7 @@ namespace ai
         {
             std::size_t const comma = list.find(',', from);
             std::string token = list.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
-            std::size_t const begin = token.find_first_not_of(" \t+-");
+            std::size_t const begin = token.find_first_not_of(" \t+-~");
             std::size_t const end = token.find_last_not_of(" \t");
             if (begin != std::string::npos && IsMovementModeStrategy(token.substr(begin, end - begin + 1)))
                 return true;
