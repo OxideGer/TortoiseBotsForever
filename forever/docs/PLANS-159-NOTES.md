@@ -97,6 +97,8 @@ before a live run; every other root failure is a "detour" (a pull spot 28-44 yd 
 tank finds no firing spot within range), which the run leader's approach-stand search handles but which only a live
 walk proves. **No plan except Deadmines has had a live run** (section 5).
 
+Blackfathom Deeps was regenerated after a live run with an entry walk: leg 0 now opens at the instance entrance and the world mesh's own 401.5 yd route (26 move rows, every hop a complete path-check on map 48) ends at the pool edge, where the plan's original pool point follows as a 4 yd swim. That file is 348 steps, 205 unit rows; the 322 in the table above is the 2026-11-23 export.
+
 Not exported (the exporter refuses rows this module has no format for; nothing written):
 
 | plan | why |
