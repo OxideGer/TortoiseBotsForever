@@ -163,6 +163,17 @@ int main()
         ++passed;
     }
 
+    // 10. A missing-reagent request covers the whole remaining run: the
+    //     recipe's ask for every craft less the stock already in the bags.
+    {
+        assert(ReagentRunShortfall(1, 0, 3) == 3);
+        assert(ReagentRunShortfall(1, 0, 1) == 1);
+        assert(ReagentRunShortfall(2, 1, 4) == 7); // 4 crafts x 2, one in the bags
+        assert(ReagentRunShortfall(2, 6, 2) == 0); // the stock already covers the run
+        assert(ReagentRunShortfall(1, 0, 0) == 1); // a run never sizes to 0
+        ++passed;
+    }
+
     std::cout << "PASS: test_craft_order (" << passed << " checks, 0 failed)\n";
     return 0;
 }

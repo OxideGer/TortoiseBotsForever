@@ -83,6 +83,20 @@ inline CraftReagentDecision DecideCraftReagentStep(std::vector<ReagentRequiremen
     return { CraftReagentAction::CraftTarget, 0, 0 };
 }
 
+// How many of one reagent the whole remaining run of crafts still needs: the
+// recipe asks `needPerCraft` every craft and the bags already hold `inBags`.
+// Never below one craft's shortfall, so a single-order request stays 1 and a
+// request for a run is not answered round after round.
+inline uint32_t ReagentRunShortfall(uint32_t needPerCraft, uint32_t inBags, uint32_t remainingCrafts)
+{
+    uint32_t const crafts = remainingCrafts ? remainingCrafts : 1;
+    uint64_t const asked = uint64_t(needPerCraft) * crafts;
+    uint64_t const shortfall = asked > inBags ? asked - inBags : 0;
+    uint64_t const capped = shortfall > UINT32_MAX ? UINT32_MAX : shortfall;
+    uint32_t const perCraft = needPerCraft > inBags ? needPerCraft - inBags : 0;
+    return capped > perCraft ? uint32_t(capped) : perCraft;
+}
+
 struct CraftAhBudget
 {
     bool canBuy = false;

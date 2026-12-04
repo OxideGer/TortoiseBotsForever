@@ -33,7 +33,9 @@ bool HasFarmPlan(Player* bot, uint32_t itemId);
 // its own level, skills and team, whether or not it holds an order now. The
 // sub-order scan asks this of an idle candidate: HasFarmPlan also needs the
 // bot to be running the trip already, which an idle candidate never is.
-bool CanFarmItem(Player* bot, uint32_t itemId);
+// `outSources` receives the SourceFlag bits of the plan's zones, so the scan
+// can tell a skill gather from a mob-drop plan.
+bool CanFarmItem(Player* bot, uint32_t itemId, uint8_t* outSources = nullptr);
 
 // One tick of the leg: pick the zone (or the next spawn point of it), write
 // it on the order row and point the engine's travel target at it. Returns
