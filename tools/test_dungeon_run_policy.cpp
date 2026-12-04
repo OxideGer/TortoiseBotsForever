@@ -39574,9 +39574,20 @@ static void TestFruitlessFightsIgnoreUnrelatedPatrols()
         f.engagedRead = true;
         f.engagedUnits = {PackUnit(99, 7099, 8)};
         for (int i = 0; i < 5; ++i)
-            FightRound(r, f);
+        {
+            f.anyInCombat = true;
+            Tick(r, f);
+            // The patrol's combat flag lingers a tick with nothing engaged: still that fight, no idle cycle.
+            f.staleCombat = true;
+            f.engagedUnits.clear();
+            Tick(r, f);
+            f.anyInCombat = false;
+            f.staleCombat = false;
+            f.engagedUnits = {PackUnit(99, 7099, 8)};
+            Tick(r, f);
+        }
         CHECK(r.state == State::Running && r.step == 0);
-        CHECK(r.fruitlessFights == 0);
+        CHECK(r.fruitlessFights == 0 && r.stallIdleEnds == 0);
         CHECK(r.notCleared.empty());
         CHECK(r.unreachable.empty());
     }
@@ -40214,21 +40225,22 @@ static void TestStalledPullRoundRePullsThenLeavesTheRow()
 // hold `.tb run skip`.
 static void TestPullRoundStalledRules()
 {
-    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, true, false));
-    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, false, true));
-    CHECK(!PullRoundStalled(0, 0, kPullStallMs, false, false));
-    CHECK(!PullRoundStalled(kPullStallFightEnds - 1, 0, 0, false, false));
-    CHECK(PullRoundStalled(kPullStallFightEnds, 0, 0, false, false));
-    CHECK(PullRoundStalled(1, 0, kPullStallMs, false, false));
-    CHECK(!PullRoundStalled(1, 0, kPullStallMs - kTickMs, false, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, 0, true, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, 0, false, true));
+    CHECK(!PullRoundStalled(0, 0, 0, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds - 1, 0, 0, 0, false, false));
+    CHECK(PullRoundStalled(kPullStallFightEnds, 0, 0, 0, false, false));
+    CHECK(PullRoundStalled(1, 0, 0, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(1, 0, 0, kPullStallMs - kTickMs, false, false));
     CHECK(kPullStallFightEnds == kFruitlessFights + 2);
-    // A window that engaged nothing of the row takes the shorter count and time.
-    CHECK(!PullRoundStalled(0, kIdleFightEnds - 1, 0, false, false));
-    CHECK(PullRoundStalled(0, kIdleFightEnds, 0, false, false));
-    CHECK(PullRoundStalled(0, 1, kIdleStallMs, false, false));
-    CHECK(!PullRoundStalled(0, 1, kIdleStallMs - kTickMs, false, false));
-    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, true, false));
-    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, false, true));
+    // A window that engaged nothing of the row takes the shorter count, and its time runs from its first cycle.
+    CHECK(!PullRoundStalled(0, kIdleFightEnds - 1, 0, 0, false, false));
+    CHECK(PullRoundStalled(0, kIdleFightEnds, 0, 0, false, false));
+    CHECK(PullRoundStalled(0, 1, kIdleStallMs, 0, false, false));
+    CHECK(!PullRoundStalled(0, 1, kIdleStallMs - kTickMs, 0, false, false));
+    CHECK(!PullRoundStalled(0, 1, 0, kPullStallMs, false, false)); // the pack's own time is no idle stall
+    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, 0, true, false));
+    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, 0, false, true));
     CHECK(kIdleFightEnds < kPullStallFightEnds && kIdleStallMs < kPullStallMs);
 
     CHECK(SkipWaitsForFight({{true, true, false}}));
