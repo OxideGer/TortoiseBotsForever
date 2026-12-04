@@ -2220,6 +2220,186 @@ static void TestApproachHopCapSkipsNarrowLedgeWholeParty()
     CHECK(r.note.find("the step was already teleported to") != std::string::npos);
 }
 
+// A pull step's approach hop cap: the pack is out of sight after 8 hops that got no nearer (the live words: 5 bots
+// together, nearest 61.7 yd), and the stand search found none. The party is teleported to a stand beside the pack and
+// the pull goes on, where the run used to pause; a second cap at the same step pauses and names the refusing guard.
+static void TestApproachHopCapSkipsPullStepToAStand()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(1000, {11318})};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.members = {Mem("Priest", 3), Mem("Pally", 4), Mem("Mage", 5), Mem("Rogue", 6)};
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    auto dragBack = [](Run& r, Facts& f)
+    {
+        for (int i = 0; i < 40 && !r.strandDue && !r.approachStandWanted && r.state == State::Running; ++i)
+        {
+            f.approachX = 40;
+            Tick(r, f);   // a hop is ordered
+            f.leadX = 40; // walked to its end ...
+            Tick(r, f);
+            f.leadX = 0;  // ... and dragged back: no nearer to the pack
+        }
+    };
+    r.approachBestYd = 61.7f; // the live nearest
+    dragBack(r, f);
+    CHECK(r.state == State::Running && r.approachStandWanted);
+    CHECK(r.approachStandWhy.find("nearest it got: 61.7") != std::string::npos);
+    // The stand search found none: the party skip arms instead of the pause.
+    ApproachStandFound(r, f, false, 0.0f, 0.0f, 0.0f);
+    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && r.strandStand);
+    CHECK(r.approachSkips == 0); // charged at its first teleport, not when armed
+    // The stand lies on the party's side of the pack, on the stand-search ring (not onto the pack).
+    CHECK(r.strandStandX == 975.0f && r.strandStandY == 0.0f && r.strandStandZ == 0.0f);
+    CHECK(r.note.find("skipped by a teleport of the party to a stand 975.0 0.0 0.0 beside it") != std::string::npos);
+    // The stand is read (no live hostile there), and every member's teleport goes out first, then the lead bot's.
+    f.rescueRead = true;
+    f.rescueReadX = r.strandStandX;
+    f.rescueReadY = r.strandStandY;
+    f.rescueReadZ = r.strandStandZ;
+    f.rescueReach.clear();
+    std::vector<std::string> orders;
+    for (int i = 0; i < 20 && orders.size() < 5; ++i)
+    {
+        std::string order;
+        StrandedTeleportTick(r, f, kTickMs, order);
+        if (!order.empty())
+            orders.push_back(order);
+    }
+    CHECK(orders.size() == 5);
+    for (std::size_t i = 0; i < 4; ++i)
+        CHECK(orders[i].find("rescue ") == 0 && orders[i].find(" skip") != std::string::npos);
+    CHECK(orders[4] == "rescue from 0.0 0.0 0.0 to 975.0 0.0 0.0 skip");
+    CHECK(r.approachSkips == 1);
+    // The lead bot lands on the stand: the step's teleport is used, the walk back ends at the step, and the pull goes
+    // on from the stand (no pause).
+    f.leadX = r.strandStandX;
+    f.leadY = r.strandStandY;
+    f.leadZ = r.strandStandZ;
+    f.seen = true;
+    for (int i = 0; i < 8 && r.walkBack; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && !r.walkBack);
+    CHECK(r.strandStep == r.step);
+    CHECK(r.note.find("approach hops did not bring") == std::string::npos);
+    // A second cap at the same step after the skip pauses, and says which guard refused the skip.
+    f.seen = false;
+    f.leadX = 0.0f;
+    f.leadY = 0.0f;
+    f.leadZ = 0.0f;
+    dragBack(r, f);
+    CHECK(r.state == State::Paused && !r.strandDue);
+    CHECK(r.note.find("8 approach hops did not bring the party within 60.0 yd of the pack") == 0);
+    CHECK(r.note.find("the skip is not taken: the step was already teleported to") != std::string::npos);
+    std::vector<std::string> events = TakeSkipRefusals(r);
+    CHECK(events.size() == 1);
+    CHECK(events[0].find("skip refused: the step was already teleported to (") == 0);
+}
+
+// A refused skip is a run event ("skip refused: <guard> (<numbers>)"), also when the step is deferred and no pause
+// follows: a live run then shows which guard blocked the skip.
+static void TestRefusedSkipIsARunEvent()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(1000, {11318}), Step(PlanStepKind::Rest, 0, 0, 0)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.approachStandStep = r.step; // the stand search was tried
+    r.approachStand = 3;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 0; // the hop goes nowhere: ApproachNoWay
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    Tick(r, f);
+    // No dry stand: the skip is refused, the pull is deferred (no pause), and the event names the guard and numbers.
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.deferredPulls.size() == 1 && r.deferredPulls.front() == 0);
+    std::vector<std::string> events = TakeSkipRefusals(r);
+    CHECK(!events.empty());
+    CHECK(events.back().find("skip refused: no dry stand beside the pack on its floor (") == 0);
+    CHECK(events.back().find("the lead bot 1000.0 yd from 1000.0 0.0 0.0") != std::string::npos);
+    CHECK(events.back().find("0 of 3 skips used") != std::string::npos);
+    // A move step's refused skip names its guard too (the wet point of the live runs' bare pause).
+    DungeonPlan wet;
+    wet.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    Run w = Start(&wet);
+    w.restDue = false;
+    w.approachStandStep = w.step;
+    w.approachStand = 3;
+    Facts g = Party(0);
+    g.seen = false;
+    g.approachKnown = true;
+    g.pointLiquid = [](float, float, float) { return true; };
+    g.pointFloorZ = [](float, float, float z) { return z; };
+    for (int i = 0; i < 40 && !w.strandDue && w.state == State::Running; ++i)
+    {
+        g.approachX = 40;
+        Tick(w, g);
+        g.leadX = 40;
+        Tick(w, g);
+        g.leadX = 0;
+    }
+    CHECK(w.state == State::Paused);
+    CHECK(w.note.find("the skip is not taken: its point is wet or off its floor") != std::string::npos);
+    std::vector<std::string> wetEvents = TakeSkipRefusals(w);
+    CHECK(wetEvents.size() == 1);
+    CHECK(wetEvents[0].find("skip refused: its point is wet or off its floor (") == 0);
+}
+
+// The live t2-dungeons-fix4 spot (Razorfen Kraul run 3 step 152): the party at 2125 1456 66, the move point at
+// 1995.0 1801.5 77.8 (368 yd away), 8 hops without getting nearer. The whole party is skipped to the point.
+static void TestApproachHopCapSkipsMoveStepAtTheLiveSpot()
+{
+    constexpr float kPx = 1995.0f, kPy = 1801.5f, kPz = 77.8f;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, kPx, kPy, kPz)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(2125.0f);
+    f.leadY = 1456.0f;
+    f.leadZ = 66.0f;
+    f.seen = false;
+    f.approachKnown = true;
+    f.members = {Mem("Priest", 3), Mem("Pally", 4), Mem("Mage", 5), Mem("Rogue", 6)};
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+    {
+        f.approachX = 2165;
+        f.approachY = 1456;
+        f.approachZ = 66;
+        Tick(r, f);
+        f.leadX = 2165;
+        Tick(r, f);
+        f.leadX = 2125;
+    }
+    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && !r.strandStand);
+    CHECK(r.approachSkips == 0);
+    f.rescueRead = true;
+    f.rescueReadX = kPx;
+    f.rescueReadY = kPy;
+    f.rescueReadZ = kPz;
+    f.rescueReach.clear();
+    std::vector<std::string> orders;
+    for (int i = 0; i < 20 && orders.size() < 5; ++i)
+    {
+        std::string order;
+        StrandedTeleportTick(r, f, kTickMs, order);
+        if (!order.empty())
+            orders.push_back(order);
+    }
+    CHECK(orders.size() == 5);
+    CHECK(orders[4] == "rescue from 2125.0 1456.0 66.0 to 1995.0 1801.5 77.8 skip");
+    CHECK(r.approachSkips == 1);
+}
+
 // The party a skip was approved with is checked before every teleport, and a party that shrinks to the number already
 // sent does not slip past it: the lead bot's order never goes out while a member it was approved with is missing.
 static void TestApproachSkipRosterShrinkPauses()
@@ -3262,6 +3442,10 @@ static void TestApproachSkipHeldByLiveHostilesPauses()
     StrandedTeleportTick(r, f, 0, order);
     CHECK(order.empty() && r.state == State::Paused && !r.strandDue && !r.strandApproach && !r.strandOn);
     CHECK(r.note.find("the teleport to the point of step 1 is not taken") == 0);
+    // The refusal is a run event too, not only the pause text.
+    std::vector<std::string> events = TakeSkipRefusals(r);
+    CHECK(events.size() == 1);
+    CHECK(events[0].find("skip refused: the stand is held by live hostiles (") == 0);
 }
 
 // The approach skip goes to its own point only (the guard's destChosen): with an earlier point's clear read pending for a
@@ -41439,6 +41623,9 @@ int main()
     TestApproachHopCapCountsHopsWithoutProgress();
     TestApproachHopCapSkipsMoveStepByTeleport();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
+    TestApproachHopCapSkipsPullStepToAStand();
+    TestRefusedSkipIsARunEvent();
+    TestApproachHopCapSkipsMoveStepAtTheLiveSpot();
     TestApproachSkipRosterShrinkPauses();
     TestApproachSkipFreshReadBeforeEverySend();
     TestApproachSkipsStopAtThreePerRun();
