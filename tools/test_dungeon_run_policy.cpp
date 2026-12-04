@@ -2302,9 +2302,10 @@ static void TestApproachHopCapSkipsPullStepToAStand()
 }
 
 // A pull step's skip lands on a stand 25 yd from the pack it is about to pull, inside that pack's aggro reach, so the
-// landing read must not count the step's own target units (the pack is what the skip is for). Any other live pack
-// within reach of the stand still refuses it, with the guard's event, even when it has the same entry: the own pack
-// is told by the unit handles the pull already resolves (Facts::units), never by entry.
+// landing read must not count the step's own target units (the pack is what the skip is for). The lead bot is 300 yd
+// from the pack, farther than the 120 yd unit read reaches, so Facts::units is empty exactly as the glue produces it:
+// the own pack is told from the stand's own scan (its entry, within kPullSkipOwnYd of the step's point). Any other
+// live pack within reach of the stand still refuses it, with the guard's event, even when it has the same entry.
 static void TestPullSkipIgnoresItsOwnPackButNotAnother()
 {
     DungeonPlan plan;
@@ -2344,18 +2345,18 @@ static void TestPullSkipIgnoresItsOwnPackButNotAnother()
         f.rescueReadY = r.strandStandY;
         f.rescueReadZ = r.strandStandZ;
     };
-    // Its own pack (entry 11318) 25 yd from the stand, reach 28 yd: the whole party lands and the pull goes on.
+    // Its own pack (entry 11318) 25 yd from the stand, reach 28 yd, and the lead bot 300 yd from it: the whole party
+    // lands and the pull goes on.
     Facts ownF;
     Run own = arm(ownF);
+    ownF.leadX = 700.0f;
+    ownF.leadY = 0.0f;
+    ownF.leadZ = 0.0f;
     StandPackReach ownPack;
     ownPack.guid = 0x11;
     ownPack.entry = 11318;
     ownPack.x = 1000.0f;
     ownPack.reachYd = 28.0f;
-    UnitFact ownUnit;
-    ownUnit.guid = 0x11;
-    ownUnit.entry = 11318;
-    ownF.units = {ownUnit};
     readAt(ownF, own);
     ownF.rescueReach = {ownPack};
     std::vector<std::string> orders;
@@ -2369,20 +2370,22 @@ static void TestPullSkipIgnoresItsOwnPackButNotAnother()
     CHECK(orders.size() == 5);
     for (std::size_t i = 0; i < 4; ++i)
         CHECK(orders[i].find("rescue ") == 0 && orders[i].find(" skip") != std::string::npos);
-    CHECK(orders[4] == "rescue from 0.0 0.0 0.0 to 975.0 0.0 0.0 skip");
+    CHECK(orders[4] == "rescue from 700.0 0.0 0.0 to 975.0 0.0 0.0 skip");
     CHECK(own.state == State::Running && own.approachSkips == 1);
     CHECK(TakeSkipRefusals(own).empty());
-    // Another pack of the SAME entry 20 yd from the stand, reach 28 yd: only the own pack's handle is exempt, so the
-    // landing is held and the guard is named.
+    // Another pack of the SAME entry 40 yd from the step's point and 20 yd from the stand, reach 28 yd: it is no own
+    // unit, so the landing is held and the guard is named.
     Facts otherF;
     Run other = arm(otherF);
+    otherF.leadX = 700.0f;
+    otherF.leadY = 0.0f;
+    otherF.leadZ = 0.0f;
     StandPackReach otherPack;
     otherPack.guid = 0x22;
     otherPack.entry = 11318;
-    otherPack.x = 975.0f;
-    otherPack.y = 20.0f;
+    otherPack.x = 963.5f;
+    otherPack.y = 16.36f;
     otherPack.reachYd = 28.0f;
-    otherF.units = {ownUnit};
     readAt(otherF, other);
     otherF.rescueReach = {ownPack, otherPack};
     std::string order;
