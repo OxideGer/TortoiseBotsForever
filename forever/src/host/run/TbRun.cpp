@@ -543,7 +543,6 @@ void ApplyCombatDrops(DungeonRun::Run const& run)
             bot->CombatStopWithPets(false); // the flag only: an in-flight cast (a bandage) is not cut
     }
 }
-}
 
 // Issue #139: the live run of a party. A bot-led run is keyed by the party leader (the tank bot); a player-led run by its tank bot too, but the party
 // leader is the player, so it is found by the run's commander.
