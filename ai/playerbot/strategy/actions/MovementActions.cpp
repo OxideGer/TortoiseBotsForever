@@ -1494,7 +1494,19 @@ bool ai::SurfacingForBreath(PlayerbotAI* ai)
     if (!ai || !ai->GetAiObjectContext())
         return false;
     LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
-    return lastMove.breathSurfaceSinceMs != 0;
+    if (!lastMove.breathSurfaceSinceMs)
+        return false;
+    Player* const bot = ai->GetBot();
+    // The action that owns the flag does not run while the bot is dead or its move is refused, so a surfacing can outlive the bot
+    // or the water. Dropping it here lets the queued orders flow and the run's pending orders fail instead of waiting forever.
+    bool const alive = bot && bot->IsAlive();
+    bool const inWater = bot && bot->GetLiquidStatus() != LIQUID_MAP_NO_WATER;
+    if (BotSwimPolicy::BreathSurfaceStale(alive, inWater, WorldTimer::getMSTime(), lastMove.breathSurfaceSinceMs))
+    {
+        lastMove.breathSurfaceSinceMs = 0;
+        return false;
+    }
+    return true;
 }
 
 bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)

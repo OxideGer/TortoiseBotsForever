@@ -201,6 +201,18 @@ namespace ai::BotSwimPolicy
         return BreathWatch::Surface;
     }
 
+    // The surfacing flag freezes the bot's queued orders (the run waits while it is set), and the action that owns it does not run
+    // while the bot is dead (the dead engine has no dungeon strategy) or its move is refused (stunned, rooted, feared). The readers
+    // therefore drop a surfacing that can no longer end: the bot died, it left the water, or the minute is spent.
+    inline bool BreathSurfaceStale(bool alive, bool inWater, std::uint32_t nowMs, std::uint32_t surfaceSinceMs)
+    {
+        if (!surfaceSinceMs)
+            return false;
+        if (!alive || !inWater)
+            return true;
+        return nowMs - surfaceSinceMs >= kBreathSurfaceMaxMs;
+    }
+
     // Whether the watchdog wants the bot this tick without advancing its clock: surfacing already, or under water with a low (or
     // unknown) breath and no retry window running. The trigger reads this; the action owns BreathWatchStep.
     inline bool BreathWatchDue(bool underWater, std::int32_t breathLeftMs, std::uint32_t nowMs,

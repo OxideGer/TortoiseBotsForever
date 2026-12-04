@@ -267,6 +267,29 @@ static void TestBreathWatchdog()
     CHECK(BreathWatchDue(true, 1000, 5000 + kBreathRetryMs, 1000, 0, 5000));
 }
 
+// A surfacing that cannot end is dropped by the order queue's reader: the action that owns the flag does not run while the bot is
+// dead (the dead engine has no dungeon strategy) or its move is refused (stunned, rooted, feared), so the flag would freeze the
+// queued orders forever. Dead, out of the water, or the minute spent is stale; a surfacing still in the water keeps its hold.
+static void TestBreathSurfaceStale()
+{
+    // Not surfacing: nothing to drop, whatever the bot's state.
+    CHECK(!BreathSurfaceStale(false, false, 5000, 0));
+    CHECK(!BreathSurfaceStale(true, true, 5000, 0));
+    // A live bot still in the water is surfacing: the hold lasts until the timer is full (the action ends it) or the minute.
+    CHECK(!BreathSurfaceStale(true, true, 1000, 1000));
+    CHECK(!BreathSurfaceStale(true, true, 1000 + kBreathSurfaceMaxMs - 1, 1000));
+    // One ms short of the minute is not stale; the minute itself is (the action may not run to end it).
+    CHECK(BreathSurfaceStale(true, true, 1000 + kBreathSurfaceMaxMs, 1000));
+    // A dead bot is stale at once: its engine never runs the surfacing action again.
+    CHECK(BreathSurfaceStale(false, true, 1000, 1000));
+    CHECK(BreathSurfaceStale(false, false, 1000, 1000));
+    // Out of the water is stale too: the surfacing has no water left to surface from.
+    CHECK(BreathSurfaceStale(true, false, 1000, 1000));
+    // The elapsed read is wrap-safe like the watchdog's own clock.
+    CHECK(!BreathSurfaceStale(true, true, 999, 0xFFFFFF00u));
+    CHECK(BreathSurfaceStale(true, true, 0xFFFFFF00u + kBreathSurfaceMaxMs, 0xFFFFFF00u));
+}
+
 int main()
 {
     TestSwimDepthKeepsHeadOut();
@@ -281,6 +304,7 @@ int main()
     TestShouldSettle();
     TestCombatSettleNeedsLowBreath();
     TestBreathWatchdog();
+    TestBreathSurfaceStale();
     std::cout << "bot swim policy: all tests passed\n";
     return 0;
 }
