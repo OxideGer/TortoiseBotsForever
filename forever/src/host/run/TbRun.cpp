@@ -1467,7 +1467,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
             break;
         case SystemRun::JoinStep::Resume:
             rec.pausedForPlayer = false;
-            DungeonRun::Resume(run);
+            DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic);
             BaselineOrders(rec);
             break;
         case SystemRun::JoinStep::None:
@@ -1639,7 +1639,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     {
         gather::Decision const verdict = gather::Decide(rec.gatherExt, run.step, run.note, facts.maxMemberYd, facts.leadAlive);
         int32 const at = run.step < plan->steps.size() ? int32(run.step) : -1;
-        if (verdict.extend && DungeonRun::Resume(run))
+        if (verdict.extend && DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic))
             Note(rec, nowMs, "gather-wait", at, verdict.why);
         else if (!verdict.why.empty())
             Note(rec, nowMs, "gather-stop", at, verdict.why);
@@ -1672,7 +1672,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
                 Issue(rec, "revive party", nowMs);
                 BaselineOrders(rec);
             }
-            DungeonRun::Resume(run);
+            DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic); // the retry keeps the step's death rounds
             Note(rec, nowMs, "self-recover", at, verdict.why);
         }
         else if (!verdict.why.empty())
