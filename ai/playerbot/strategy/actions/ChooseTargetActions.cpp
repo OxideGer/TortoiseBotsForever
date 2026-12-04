@@ -60,6 +60,14 @@ bool AttackAnythingAction::isUseful()
     if (isRevenge)
         return true;
 
+    // A guild-order delivery is a courier trip: the carried stock goes to the
+    // guild bank or the mailbox, so the bot rides past the mobs instead of
+    // grinding the zone on the way. Revenge above still answers everything
+    // that attacks it; without this the live delivery walks stopped at every
+    // pack and the 8-minute fallback mailed the stock instead.
+    if (AI_VALUE(bool, "has guild order delivery"))
+        return false;
+
     // An order bot healing from a death (resurrection sickness or under half
     // health) starts no new fight: the camp that killed it is where it stands,
     // and each new pull there ended at the spirit healer with a fresh sickness.

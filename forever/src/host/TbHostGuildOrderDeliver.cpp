@@ -3,8 +3,6 @@
 #include "host/TbHostGuildOrderFarm.h"
 #include "host/TbHostTaxi.h"
 
-#include "host/travel/TbTravelCore.h"
-
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
@@ -15,12 +13,14 @@
 
 #include "Guild.h"
 #include "GuildMgr.h"
+#include "DB2Stores.h"
 #include "GameTime.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -49,6 +49,7 @@ constexpr float kDeliveryFlyTripYd = 1500.0f;
 struct Candidate
 {
     uint32_t mapId = 0;
+    uint32_t zoneId = 0;
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
@@ -101,10 +102,13 @@ struct Trip
     uint32_t itemId = 0;
     bool built = false;
     bool lentTravelOnce = false;
-    // The walk to one candidate started here, in server uptime ms: a walk
-    // that outlives the stall budget hands the stock over from where the bot
-    // stands instead of walking the same hostile ground again.
+    // The walk to one candidate started here, in server uptime ms. This is a
+    // no-progress clock: every tick that brings the bot at least
+    // kDeliveryProgressYd closer restarts it, and only a walk that stops
+    // closing the gap hands the stock over from where the bot stands.
     uint32_t armedAtMs = 0;
+    // Closest this walk has come to the current candidate (< 0: not measured).
+    float bestDistanceYd = -1.0f;
     std::vector<Candidate> candidates;
     size_t index = 0;
     std::unique_ptr<DeliveryDestination> destination;
@@ -122,24 +126,14 @@ std::unordered_map<uint32_t, std::unique_ptr<Trip>>& Trips()
     return trips;
 }
 
-// Every guild banker template the client knows: the fixed service ids plus
-// whatever gossip offers the guild bank. Built once; the entries only filter
-// the destination map lookup.
-std::vector<int32> const& GuildBankerEntries()
+
+// The zone a point sits in (its area's parent), 0 when the area row is
+// missing. A delivery leg prefers a point in the bot's own zone: a straight
+// line to a mailbox across a zone wall is not the walk a player means.
+uint32_t ZoneOf(ai::WorldPosition const& point)
 {
-    static std::vector<int32> const entries = []()
-    {
-        std::vector<int32> found = { 62008, 62009, 62010, 62011, 62012, 80917, 80918 };
-        for (auto const& [entry, info] : sObjectMgr->GetCreatureTemplates())
-        {
-            if (std::find(found.begin(), found.end(), int32(entry)) != found.end())
-                continue;
-            if (tbhost::travel::GuildBankerGossip(&info))
-                found.push_back(int32(entry));
-        }
-        return found;
-    }();
-    return entries;
+    AreaTableEntry const* area = point.GetArea();
+    return area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
 }
 
 // One spawn point per destination entry, nearest first, on the bot's own
@@ -170,6 +164,7 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
                 continue;
             bestDistance = distance;
             best.mapId = point->GetMapId();
+            best.zoneId = ZoneOf(*point);
             best.x = point->getX();
             best.y = point->getY();
             best.z = point->getZ();
@@ -209,16 +204,18 @@ void BuildCandidates(Player* bot, uint64_t guildId, std::vector<Candidate>& out)
 {
     // The cap applies after the reachable filter: a nearer point the bot
     // cannot fly to must not push a flyable one out of the list.
+    bool const bankUsable = HasUsableBankTab(bot, guildId);
     std::vector<Candidate> bankers;
     std::vector<Candidate> mail;
-    if (HasUsableBankTab(bot, guildId))
-        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GenericRpg), GuildBankerEntries(), true, 16, bankers);
+    if (bankUsable)
+        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GuildVault), {}, true, 16, bankers);
     CollectPoints(bot, uint32(ai::TravelDestinationPurpose::Mail), {}, false, 16, mail);
+    std::vector<Candidate> pool;
+    pool.reserve(bankers.size() + mail.size());
+    pool.insert(pool.end(), bankers.begin(), bankers.end());
+    pool.insert(pool.end(), mail.begin(), mail.end());
     out.clear();
-    out.reserve(bankers.size() + mail.size());
-    out.insert(out.end(), bankers.begin(), bankers.end());
-    out.insert(out.end(), mail.begin(), mail.end());
-    if (out.empty())
+    if (pool.empty())
         return;
 
     // A far point the bot cannot fly to is a walk across hostile ground. Keep
@@ -233,20 +230,55 @@ void BuildCandidates(Player* bot, uint64_t guildId, std::vector<Candidate>& out)
         return point.sqDistance < kDeliveryFlyTripYd * kDeliveryFlyTripYd ||
             FlyableTo(bot, botTaxiNode, point);
     };
-    if (std::any_of(out.begin(), out.end(), reachable))
-        out.erase(std::remove_if(out.begin(), out.end(), [&](Candidate const& point) { return !reachable(point); }),
-            out.end());
+    if (std::any_of(pool.begin(), pool.end(), reachable))
+        pool.erase(std::remove_if(pool.begin(), pool.end(), [&](Candidate const& point) { return !reachable(point); }),
+            pool.end());
 
-    // Banker points first (the guild tab is preferred), then mailboxes; each
-    // group stays nearest-first from CollectPoints.
-    std::vector<Candidate> kept;
-    kept.reserve(out.size());
-    size_t bankerCount = 0;
-    size_t mailbox = 0;
-    for (Candidate const& point : out)
-        if (point.banker ? bankerCount++ < 4 : mailbox++ < 6)
-            kept.push_back(point);
-    out.swap(kept);
+    std::vector<Candidate> keptBankers, keptMail;
+    for (Candidate const& point : pool)
+        (point.banker ? keptBankers : keptMail).push_back(point);
+
+    // The planned hand-off: the guild bank unless it is unusable, unnamed,
+    // or the mailbox is much closer. Each group stays nearest-first.
+    float const bankYd = keptBankers.empty() ? -1.0f : std::sqrt(keptBankers.front().sqDistance);
+    float const mailYd = keptMail.empty() ? -1.0f : std::sqrt(keptMail.front().sqDistance);
+    bool const preferMail = TortoiseBots::GuildOrders::DeliveryPrefersMail(bankUsable, bankYd, mailYd);
+
+    // A point in the bot's own zone is the walk a player means: the straight
+    // line to a mailbox in the next zone can cross a mountain wall (the live
+    // r6 deliveries walked into one and timed out on the way). Only the
+    // planned kind is narrowed; the other stays whole as the fallback.
+    uint32_t const botZone = ZoneOf(ai::WorldPosition(bot));
+    if (botZone)
+    {
+        std::vector<Candidate>& planned = preferMail ? keptMail : keptBankers;
+        bool const sameZone = std::any_of(planned.begin(), planned.end(),
+            [botZone](Candidate const& point) { return point.zoneId == botZone; });
+        if (sameZone)
+            planned.erase(std::remove_if(planned.begin(), planned.end(),
+                [botZone](Candidate const& point) { return point.zoneId != botZone; }), planned.end());
+    }
+
+    auto cap = [](std::vector<Candidate>& group, size_t limit)
+    {
+        if (group.size() > limit)
+            group.resize(limit);
+    };
+    cap(keptBankers, 4);
+    cap(keptMail, 6);
+
+    out.clear();
+    out.reserve(keptBankers.size() + keptMail.size());
+    if (preferMail)
+    {
+        out.insert(out.end(), keptMail.begin(), keptMail.end());
+        out.insert(out.end(), keptBankers.begin(), keptBankers.end());
+    }
+    else
+    {
+        out.insert(out.end(), keptBankers.begin(), keptBankers.end());
+        out.insert(out.end(), keptMail.begin(), keptMail.end());
+    }
 }
 
 ai::TravelTarget* TravelTargetFor(Player* bot)
@@ -377,18 +409,46 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
 
     ai::WorldPosition const botPos(bot);
 
-    // A walk that keeps fighting or dying at the same place never reaches the
-    // box. The budget runs from the first arming of the current point (not
-    // from the last tick: a bot that is only free of combat now and then
-    // still spends it); on expiry the caller mails from where the bot stands.
-    if (trip.armedAtMs)
+    // The bot changed continent (a death at a spirit healer, a teleport, an
+    // instance): the old map's points cannot be walked to any more. Rebuild
+    // for the new map instead of walking into the sea.
+    if (trip.index < trip.candidates.size() && trip.candidates[trip.index].mapId != bot->GetMapId())
     {
-        uint32_t const onPointSec = (GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000;
-        if (TortoiseBots::GuildOrders::DeliveryWalkStalled(onPointSec))
+        DropTarget(bot, trip);
+        trip.destination.reset();
+        trip.candidates.clear();
+        trip.built = false;
+        trip.index = 0;
+        trip.bestDistanceYd = -1.0f;
+        trip.armedAtMs = 0;
+        BuildCandidates(bot, guildId, trip.candidates);
+        trip.built = true;
+        if (trip.candidates.empty())
+        {
+            outReason = "cannot: travel";
+            return false;
+        }
+    }
+
+    // The no-progress clock: a tick that closes the gap restarts it, so a
+    // walk that is fighting its way across a zone (or reviving after a
+    // death) keeps going; only a bot that stops getting closer times out and
+    // hands the stock over from where it stands. The wall clock alone sent
+    // every live delivery to the fallback that way.
+    if (trip.index < trip.candidates.size() && trip.armedAtMs)
+    {
+        Candidate const& current = trip.candidates[trip.index];
+        ai::WorldPosition const point(current.mapId, current.x, current.y, current.z);
+        if (TortoiseBots::GuildOrders::DeliveryWalkProgressed(trip.bestDistanceYd,
+                std::sqrt(point.sqDistance2d(botPos))))
+            trip.armedAtMs = GameTime::GetGameTimeMS();
+        uint32_t const noProgressSec = (GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000;
+        if (TortoiseBots::GuildOrders::DeliveryWalkStalled(noProgressSec))
         {
             DropTarget(bot, trip);
             trip.destination.reset();
             trip.armedAtMs = 0;
+            trip.bestDistanceYd = -1.0f;
             outReason = "cannot: travel";
             return false;
         }
@@ -405,6 +465,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
             DropTarget(bot, trip);
             trip.destination.reset();
             trip.armedAtMs = 0;
+            trip.bestDistanceYd = -1.0f;
             ++trip.index;
         }
     }
@@ -421,10 +482,11 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         if (fresh)
         {
             trip.destination = std::make_unique<DeliveryDestination>(
-                candidate.banker ? uint32(ai::TravelDestinationPurpose::GenericRpg)
+                candidate.banker ? uint32(ai::TravelDestinationPurpose::GuildVault)
                                  : uint32(ai::TravelDestinationPurpose::Mail),
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z));
             trip.armedAtMs = GameTime::GetGameTimeMS();
+            trip.bestDistanceYd = std::sqrt(candidate.sqDistance2d(botPos));
         }
 
         ai::TravelTarget* target = TravelTargetFor(bot);
@@ -469,6 +531,31 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
     }
 
     outReason = "walking";
+    return true;
+}
+
+bool WalkState(Player* bot, DeliveryWalkState& out)
+{
+    out = DeliveryWalkState();
+    if (!bot)
+        return false;
+    uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    std::lock_guard<std::mutex> lock(TripMutex());
+    auto const it = Trips().find(botGuidLow);
+    if (it == Trips().end() || !it->second)
+        return false;
+    Trip const& trip = *it->second;
+    if (!trip.destination || trip.index >= trip.candidates.size())
+        return false;
+    Candidate const& candidate = trip.candidates[trip.index];
+    out.walking = true;
+    out.banker = candidate.banker;
+    out.itemId = trip.itemId;
+    out.pointIndex = trip.index;
+    out.pointCount = trip.candidates.size();
+    out.noProgressSec = trip.armedAtMs ? (GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000 : 0;
+    ai::WorldPosition const point(candidate.mapId, candidate.x, candidate.y, candidate.z);
+    out.distanceYd = std::sqrt(point.sqDistance2d(ai::WorldPosition(bot)));
     return true;
 }
 

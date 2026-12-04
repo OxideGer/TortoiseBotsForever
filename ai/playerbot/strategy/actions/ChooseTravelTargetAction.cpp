@@ -2871,7 +2871,6 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
     else if (travelName == "guild order" && AI_VALUE(bool, "has guild order delivery"))
     {
         Team team = bot->GetTeam();
-        uint32 botFaction = bot->GetFaction();
         bool mailLeg = TortoiseBots::GuildOrders::DeliveryMailsAfterNoBanker(
             uint32(AI_VALUE2(int32, "manual int", "guild order no banker")));
         // A guild with no bank tabs has nowhere to deposit: skip the banker
@@ -2897,34 +2896,24 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
         }
         else
         {
-            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team, botFaction, entries = GuildBankerEntries()]()
+            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team]()
                 {
-                    // Order legs search the whole continent (0 = no cap); the zone
-                    // pin and the route gate still scope safety.
-                    PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)TravelDestinationPurpose::GenericRpg, entries, true, 0.0f);
+                    // ForeverCore's guild bank is a vault gameobject, not
+                    // Turtle's banker NPCs: ask the destination map for that
+                    // purpose, then keep the vaults of this team's reach.
+                    PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo,
+                        (uint32)TravelDestinationPurpose::GuildVault, {}, true, 0.0f);
 
                     for (auto& [partition, travelPoints] : list)
                     {
-                        travelPoints.erase(std::remove_if(travelPoints.begin(), travelPoints.end(), [team, botFaction](TravelPoint point)
+                        travelPoints.erase(std::remove_if(travelPoints.begin(), travelPoints.end(), [team](TravelPoint point)
                             {
                                 EntryTravelDestination* dest = (EntryTravelDestination*)std::get<TravelDestination*>(point);
-                                if (!dest->GetCreatureTemplate())
-                                    return true;
-                                if (!IsGuildBankerDestination(dest))
+                                GameObjectTemplate const* go = dest ? dest->GetGoInfo() : nullptr;
+                                if (!go || go->type != GAMEOBJECT_TYPE_GUILD_BANK)
                                     return true;
                                 WorldPosition* position = std::get<WorldPosition*>(point);
-                                if (!position || !position->HasAreaFlag(AreaFlags::LinkedChat))
-                                    return true;
-                                if (position->IsEnemyHomeZoneFor(team))
-                                    return true;
-                                FactionTemplateEntry const* bankerFaction =
-                                    sFactionTemplateStore.LookupEntry(dest->GetCreatureTemplate()->faction);
-                                FactionTemplateEntry const* botTemplate =
-                                    sFactionTemplateStore.LookupEntry(botFaction);
-                                if (bankerFaction && botTemplate &&
-                                    PlayerbotAI::GetFactionReaction(botTemplate, bankerFaction) < REP_NEUTRAL)
-                                    return true;
-                                return false;
+                                return !position || position->IsEnemyHomeZoneFor(team);
                             }), travelPoints.end());
                     }
                     return list;
