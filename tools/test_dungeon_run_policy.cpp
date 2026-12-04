@@ -155,6 +155,7 @@ static void TestSwimWalkKeepsThePointAsItsIdentity()
     f.walkSwimX = 50;
     f.walkSwimY = 0;
     f.walkSwimZ = -1.2f;
+    f.walkSwimPointZ = -9.0f;
     CHECK(Tick(r, f) == "move 50.0 0.0 -1.2");
     CHECK(r.phase == Phase::Walk);
     CHECK(r.walkX == 50.0f && r.walkY == 0.0f && r.walkZ == -9.0f);
@@ -187,10 +188,27 @@ static void TestSwimReadOneTickLateRestartsTheWalk()
     f.walkSwimX = 50;
     f.walkSwimY = 0;
     f.walkSwimZ = -1.2f;
+    f.walkSwimPointZ = -9.0f;
     f.leadX = 20;
     f.leadZ = -1.2f;
     CHECK(Tick(r, f) == "move 50.0 0.0 -1.2");
     CHECK(r.walkZ == -9.0f && std::fabs(r.walkGoalZ + 1.2f) < 1e-4f && r.walkTries == 1);
+}
+
+// A swim read names its walk point, z included: a nearby point on another floor (a ledge over the pool, a deck) keeps its own z
+// instead of taking the sampled swim surface and reporting the walk arrived.
+static void TestSwimGoalDoesNotCrossFloors()
+{
+    Facts f = Party(0);
+    f.swim = true;
+    f.walkSwim = true;
+    f.walkSwimX = 50;
+    f.walkSwimY = 0;
+    f.walkSwimZ = -1.2f;
+    f.walkSwimPointZ = -9.0f;
+    CHECK(std::fabs(WalkGoalZ(f, 50.0f, 0.0f, -9.0f) + 1.2f) < 1e-4f); // the sampled walk point itself
+    CHECK(std::fabs(WalkGoalZ(f, 50.0f, 0.0f, -2.0f) + 2.0f) < 1e-4f);  // a ledge above the pool's floor
+    CHECK(std::fabs(WalkGoalZ(f, 50.0f, 0.0f, 2.0f) - 2.0f) < 1e-4f);   // a deck over the water
 }
 
 // ... and a walk back to a pool point finishes: the walk-back's own identity test reads true (ResendBound never counts while
@@ -207,6 +225,7 @@ static void TestSwimWalkBackFinishes()
     f.walkSwimX = 40;
     f.walkSwimY = 0;
     f.walkSwimZ = -1.2f;
+    f.walkSwimPointZ = -9.0f;
     CHECK(Tick(r, f) == "move 40.0 0.0 -1.2");
     CHECK(r.walkBackIdx == 0 && r.walkZ == -9.0f);
     std::uint32_t const resends = r.resends; // the tick before the walk started counted once
@@ -39973,6 +39992,7 @@ int main()
     TestSwimWalkKeepsThePointAsItsIdentity();
     TestSwimReadOneTickLateRestartsTheWalk();
     TestSwimWalkBackFinishes();
+    TestSwimGoalDoesNotCrossFloors();
     TestWalkStuckIsBounded();
     TestShortHopArrivesWithoutTheRetryWait();
     TestShortDirectHopKeepsTheLongWait();

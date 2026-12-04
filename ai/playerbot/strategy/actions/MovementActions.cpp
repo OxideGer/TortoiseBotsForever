@@ -37,7 +37,6 @@
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
-#include "playerbot/BossMovementOwnerPolicy.h"
 #include "SpellAuraDefines.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
@@ -67,11 +66,6 @@
 #include "Phasing/PhasingHandler.h"
 
 using namespace ai;
-
-#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-// The bot's one movement owner this tick (BossMovementOwnerPolicy.h; defined in forever/src/slice/SliceBossTactics.cpp).
-BossMover BossMovementOwnerOf(PlayerbotAI* ai, Player* bot);
-#endif
 
 namespace
 {
@@ -1459,7 +1453,7 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
     if (sServerFacade.isMoving(bot) || !bot->movespline->Finalized())
         return false;
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-    if (BossMovementOwnerOf(ai, bot) != BossMover::None)
+    if (BossMovementOwnedByTactics(ai, bot))
         return false;
 #endif
     float const swimZ = BotSwimPolicy::SwimZ(level, bot->GetCollisionHeight());

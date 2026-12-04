@@ -1742,6 +1742,7 @@ struct Facts
     bool swim = false;
     bool walkSwim = false;
     float walkSwimX = 0.0f, walkSwimY = 0.0f, walkSwimZ = 0.0f;
+    float walkSwimPointZ = 0.0f;  // the z of the walk point the read was made for (the walk's identity, Run::walkZ)
     // Its stay walk rests after failed walks (StayArrivalPolicy.h StayWalkBackingOff), and
     // how many failed in a row: the stuck note names that rather than an older fail reason.
     bool leadStayWalkResting = false;
@@ -9225,7 +9226,10 @@ inline float GroundDistance(float ax, float ay, float bx, float by);
 // point P" test compares the identity, the order and the arrival judge the goal.
 inline float WalkGoalZ(const Facts& f, float x, float y, float z)
 {
-    return f.swim && f.walkSwim && GroundDistance(f.walkSwimX, f.walkSwimY, x, y) <= kArriveYd ? f.walkSwimZ : z;
+    // The read names the walk point it was made for, z included: a nearby point on another floor (a ledge over the pool, the pool
+    // floor under it) keeps its own z instead of taking the sampled swim surface.
+    return f.swim && f.walkSwim && std::fabs(z - f.walkSwimPointZ) <= 0.05f &&
+        GroundDistance(f.walkSwimX, f.walkSwimY, x, y) <= kArriveYd ? f.walkSwimZ : z;
 }
 
 // Walks the party to a point. True once the lead bot is there; otherwise

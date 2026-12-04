@@ -1874,6 +1874,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             f.walkSwim = true;
             f.walkSwimX = rec.run.walkX;
             f.walkSwimY = rec.run.walkY;
+            f.walkSwimPointZ = rec.run.walkZ;
             f.walkSwimZ = ai::BotSwimPolicy::SwimGoalZ(rec.run.walkZ, probe.level, probe.depthLevel, collisionHeight,
                 c.lead->GetPositionZ(), false);
         }
