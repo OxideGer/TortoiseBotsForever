@@ -262,7 +262,12 @@ def check_boundaries():
                "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
                "ai/playerbot/strategy/actions/PullActions.cpp", "ai/playerbot/strategy/triggers/PullTriggers.cpp",
                "ai/playerbot/policy/combat/AttackerOfNonTankPolicy.h", "ai/playerbot/policy/combat/DpsTargetPolicy.h",
-               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp"}
+               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp",
+               # A live run's crew is its own engine case: the master-target value (the follow target a bound bot
+               # takes) and the navmesh rescue's landing choice read the run's lead, and the engine-side query
+               # header carries that one question.
+               "ai/playerbot/strategy/values/MasterTargetValue.h", "ai/playerbot/strategy/actions/MovementActions.cpp",
+               "runtime/CommandedGroupQuery.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
