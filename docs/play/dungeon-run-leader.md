@@ -399,7 +399,7 @@ Off: the run places no automatic mark and uses only the plan's own crowd-control
 
 The rest gate runs after every fight and before every step.
 It rests a living bot under 80% health, a healer under 50% mana, or other mana under 35% mana until 90% health, 80% healer mana, or 60% other mana, or for 60 s, and checks again every 20 s.
-A party held in combat only by units the group cannot attack (a scripted NPC such as Shadowfang Keep's courtyard Arugal) does not rest: the bots cannot sit, so the gate stands down after those units have held the party for 10 s and the step goes on; it rests again once the flags drop.
+A party held in combat only by units the group cannot attack (a scripted NPC such as Shadowfang Keep's courtyard Arugal) does not rest: the bots cannot sit, so after those units have held the party for 10 s the gate stands down and the step goes on without waiting out a rest it cannot take. A rest that was due or under way stays pending and runs as soon as the combat flags drop, before the step's pull.
 With `AiPlayerbot.DungeonRunLightRest = 1` (default `1`), before a plain pull or with no fight ahead it starts only under 60% health, 35% healer mana, or 25% other mana, and ends at 75% health, 60% healer mana, or 45% other mana.
 With `AiPlayerbot.DungeonRunFightForward = 1` (default `1`), the next pack within 30 yd is pulled from where the tank stands.
 - Walking to and pulling a waited-for unit that never comes (`AiPlayerbot.DungeonRunStragglerPull`) is **Not on ForeverCore yet**.

@@ -21572,10 +21572,18 @@ constexpr std::uint32_t kUnattackableGraceMs = 10000;
 // cannot attack, the same set for kUnattackableGraceMs (UnattackableGraceTick). Such a fight cannot be won, so it is
 // no fight to the run's own gates: a skip goes through it, a rest does not wait on it, a task's walk and a setup
 // teleport do not refuse it, and the queued combat drop ends the flags. A paused or ended record is no live read
-// (its flags may have changed since the last tick).
+// (its flags may have changed since the last tick). The flag is the last tick's read: a host gate outside the tick
+// reads it up to one tick old (and the flags it was read from may have dropped since).
 inline bool CombatLetGo(const Run& r)
 {
     return r.state == State::Running && r.unattackableFight;
+}
+
+// A skip waits only for a fight that can end: one the run let go (CombatLetGo) is no fight to it. The party-combat
+// read stays the caller's (the fight flag), so the skip's check keeps this rule when that read changes.
+inline bool CombatLetGoAllowsSkip(const Run& r, bool fighting)
+{
+    return !fighting || CombatLetGo(r);
 }
 
 // One tick of that grace (Codex adversarial review of b981daeb): any engaged unit attackable, a step that does
@@ -24126,7 +24134,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     RestLines const light = LightLines(lines);
     // A party whose whole fight is with units the group cannot attack has no rest to gain (CombatLetGo): the bots
     // cannot sit, so the rest would spend its cap without a point of health or mana. The rest gate stands down and a
-    // running rest ends; a later step rests once the flags drop.
+    // running rest ends; the rest stays due and the step waits for the queued combat drop, then rests before its pull.
     bool const combatLetGo = CombatLetGo(r);
     if (r.phase == Phase::Rest)
     {
@@ -24140,6 +24148,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.restForEating = false;
             r.restLight = false;
             r.restWalkDue = true;
+            r.restDue = true; // the rest is not over: it goes on once the flags drop
             EnterPhase(r, Phase::Begin);
             r.note = "rest skipped: the party is in combat with units it cannot attack only";
         }
@@ -24183,12 +24192,19 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.phase == Phase::Begin && (r.restDue || (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
+        bool const lightRest = !forced && lightAhead;
+        bool const restWanted = forced || NeedsRest(f, lightRest ? light : lines);
+        // A rest due while the run lets the fight go stays pending: the queued combat drop clears the flags a tick
+        // later, and the same step then rests before its pull instead of going out at the fight's health. The
+        // step's own idle ceiling bounds the wait if the drop never clears them.
+        if (combatLetGo && restWanted)
+        {
+            r.note = "rest skipped: the party is in combat with units it cannot attack only, the rest waits for the flags";
+            return order;
+        }
         r.restDue = false;
         r.stepRested = r.stepRested || s->kind == PlanStepKind::Rest;
-        bool const lightRest = !forced && lightAhead;
-        if (combatLetGo)
-            r.note = "rest skipped: the party is in combat with units it cannot attack only";
-        else if (forced || NeedsRest(f, lightRest ? light : lines))
+        if (restWanted)
         {
             EnterPhase(r, Phase::Rest);
             r.restForEating = false;

@@ -2369,7 +2369,8 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
         return out;
     }
     // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
-    if (PartyInCombat(rec))
+    // A fight the run let go is no fight to the skip (DungeonRun::CombatLetGoAllowsSkip).
+    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyInCombat(rec)))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";

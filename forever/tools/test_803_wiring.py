@@ -3,7 +3,9 @@
 The run leader already lets a fight go when every unit engaged with the party is one the group cannot attack
 (`DungeonRun::CombatLetGo`, the same set for 10 s). Three host gates still read the raw combat flag: `skip` refused
 `in-fight`, a run gossip/open task refused `in-combat` and paused the run, and `.tb tele` refused `in-combat`.
-The pins here prove each gate reads the policy's own answer.
+The pins here prove each gate reads the policy's own answer. The skip's check calls
+`DungeonRun::CombatLetGoAllowsSkip` beside its party-combat read, so a later merge that swaps that read
+(#856, #813) keeps the let-go rule or fails this pin.
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half: the grace elapses only for that shape, and a rest does not
 wait its cap while the party is held by such a unit.
@@ -51,6 +53,15 @@ class TheFightIsLetGoForTheHostGates(unittest.TestCase):
         self.assertIn("run::CombatLetGoFor(source->GetGUID())", pair)
         self.assertIn("run::CombatLetGoFor(dest->GetGUID())", pair)
         self.assertIn("bot->IsInCombat() && !run::CombatLetGoFor(bot->GetGUID())", h4)
+
+    def test_the_skip_keeps_the_let_go_beside_its_combat_read(self):
+        run = text("host/run/TbRun.cpp")
+        skip = block(run, "SkipOutcome SkipRun(RunRec& rec", "if (IsPlayerLed(rec) && rec.pl.picked == PlayerLed::kNone)")
+        self.assertIn("DungeonRun::CombatLetGoAllowsSkip(rec.run,", skip)
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        helper = block(policy, "inline bool CombatLetGoAllowsSkip(const Run& r, bool fighting)",
+                       "// One tick of that grace")
+        self.assertIn("CombatLetGo(r)", helper)
 
     def test_the_policy_reads_its_own_tick_and_the_rest_stands_down(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
