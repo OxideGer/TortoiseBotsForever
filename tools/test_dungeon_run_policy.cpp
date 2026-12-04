@@ -2252,16 +2252,16 @@ static void TestApproachHopCapSkipsPullStepToAStand()
     CHECK(r.approachStandWhy.find("nearest it got: 61.7") != std::string::npos);
     // The stand search found none: the party skip arms instead of the pause.
     ApproachStandFound(r, f, false, 0.0f, 0.0f, 0.0f);
-    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && r.strandSkip);
+    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && r.strandStand);
     CHECK(r.approachSkips == 0); // charged at its first teleport, not when armed
     // The stand lies on the party's side of the pack, on the stand-search ring (not onto the pack).
-    CHECK(r.strandSkipX == 975.0f && r.strandSkipY == 0.0f && r.strandSkipZ == 0.0f);
+    CHECK(r.strandStandX == 975.0f && r.strandStandY == 0.0f && r.strandStandZ == 0.0f);
     CHECK(r.note.find("skipped by a teleport of the party to a stand 975.0 0.0 0.0 beside it") != std::string::npos);
     // The stand is read (no live hostile there), and every member's teleport goes out first, then the lead bot's.
     f.rescueRead = true;
-    f.rescueReadX = r.strandSkipX;
-    f.rescueReadY = r.strandSkipY;
-    f.rescueReadZ = r.strandSkipZ;
+    f.rescueReadX = r.strandStandX;
+    f.rescueReadY = r.strandStandY;
+    f.rescueReadZ = r.strandStandZ;
     f.rescueReach.clear();
     std::vector<std::string> orders;
     for (int i = 0; i < 20 && orders.size() < 5; ++i)
@@ -2278,9 +2278,9 @@ static void TestApproachHopCapSkipsPullStepToAStand()
     CHECK(r.approachSkips == 1);
     // The lead bot lands on the stand: the step's teleport is used, the walk back ends at the step, and the pull goes
     // on from the stand (no pause).
-    f.leadX = r.strandSkipX;
-    f.leadY = r.strandSkipY;
-    f.leadZ = r.strandSkipZ;
+    f.leadX = r.strandStandX;
+    f.leadY = r.strandStandY;
+    f.leadZ = r.strandStandZ;
     f.seen = true;
     for (int i = 0; i < 8 && r.walkBack; ++i)
         Tick(r, f);
@@ -2380,7 +2380,7 @@ static void TestApproachHopCapSkipsMoveStepAtTheLiveSpot()
         Tick(r, f);
         f.leadX = 2125;
     }
-    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && !r.strandSkip);
+    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && !r.strandStand);
     CHECK(r.approachSkips == 0);
     f.rescueRead = true;
     f.rescueReadX = kPx;

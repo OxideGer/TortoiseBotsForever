@@ -3210,8 +3210,8 @@ struct Run
     float strandX = 0.0f, strandY = 0.0f, strandZ = 0.0f;
     // A pull step's skip goes to a stand beside the pack (TryPullSkip), not onto the pack's own point: the landing
     // StrandedTeleportTick sends to and judges. Set with strandApproach; cleared by RescueDue and ResetStep.
-    bool strandSkip = false;
-    float strandSkipX = 0.0f, strandSkipY = 0.0f, strandSkipZ = 0.0f;
+    bool strandStand = false;
+    float strandStandX = 0.0f, strandStandY = 0.0f, strandStandZ = 0.0f;
     std::size_t strandStep = static_cast<std::size_t>(-1);
     bool strandOn = false;
     std::uint32_t strandMs = 0;
@@ -4163,7 +4163,7 @@ inline void ResetStep(Run& r)
     r.islandRefusals = 0;
     r.strandDue = false;
     r.strandApproach = false; // a canceled pending rescue is no approach skip any more
-    r.strandSkip = false;
+    r.strandStand = false;
     r.skipApproved = false;
     r.skipMembersSent = 0;
     r.skipMemberOrder.clear();
@@ -8652,7 +8652,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 StrandCountsForStep(r);
                 r.strandDue = true;
                 r.strandApproach = false; // an older rescue, not an approach skip
-                r.strandSkip = false;     // ... nor a pull skip's own landing
+                r.strandStand = false;     // ... nor a pull skip's own landing
                 r.strandBotOnly = false; // an older rescue: never a bot-only kind
                 r.strandFromOtherPart = false; // ... nor an other-part rescue
                 r.strandIdx = r.walkBackIdx;
@@ -9146,10 +9146,10 @@ inline bool RequestRescueScan(Run& r, std::size_t idx)
         return false;
     r.rescueScanWanted = true;
     // A pull step's skip lands on a stand beside the pack, not on the plan point: its read is for that stand.
-    bool const skipPoint = r.strandApproach && r.strandSkip && idx == r.strandIdx;
-    r.rescueScanX = skipPoint ? r.strandSkipX : r.plan->steps[idx].x;
-    r.rescueScanY = skipPoint ? r.strandSkipY : r.plan->steps[idx].y;
-    r.rescueScanZ = skipPoint ? r.strandSkipZ : r.plan->steps[idx].z;
+    bool const skipPoint = r.strandApproach && r.strandStand && idx == r.strandIdx;
+    r.rescueScanX = skipPoint ? r.strandStandX : r.plan->steps[idx].x;
+    r.rescueScanY = skipPoint ? r.strandStandY : r.plan->steps[idx].y;
+    r.rescueScanZ = skipPoint ? r.strandStandZ : r.plan->steps[idx].z;
     return true;
 }
 
@@ -9158,7 +9158,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     StrandCountsForStep(r);
     r.strandDue = true;
     r.strandApproach = false; // ApproachHop's skip sets it again after this
-    r.strandSkip = false;     // ... and with it a pull skip's own landing (TryPullSkip)
+    r.strandStand = false;     // ... and with it a pull skip's own landing (TryPullSkip)
     r.skipApproved = false;
     r.skipMembersSent = 0;
     r.skipMemberOrder.clear();
@@ -12648,10 +12648,10 @@ inline bool TryPullSkip(Run& r, const Facts& f, const PlanStep& s, const std::st
         return false;
     }
     RescueDue(r, f, r.step);
-    r.strandSkip = true;
-    r.strandSkipX = x;
-    r.strandSkipY = y;
-    r.strandSkipZ = z;
+    r.strandStand = true;
+    r.strandStandX = x;
+    r.strandStandY = y;
+    r.strandStandZ = z;
     r.strandApproach = true;
     r.approachStand = 3; // the search is spent: a second cap at this step is no stand search
     r.approachStandWanted = false;
@@ -14873,10 +14873,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     const PlanStep& p = r.plan->steps[r.strandIdx];
     // A pull step's skip lands on a stand beside the pack, not on the plan point: the landing checks, the reads and
     // the send below all use this point (a move skip's is the plan point itself).
-    bool const skipPoint = r.strandSkip; // through the settle and the summons too: they name where the lead bot went
-    float const destX = skipPoint ? r.strandSkipX : p.x;
-    float const destY = skipPoint ? r.strandSkipY : p.y;
-    float const destZ = skipPoint ? r.strandSkipZ : p.z;
+    bool const skipPoint = r.strandStand; // through the settle and the summons too: they name where the lead bot went
+    float const destX = skipPoint ? r.strandStandX : p.x;
+    float const destY = skipPoint ? r.strandStandY : p.y;
+    float const destZ = skipPoint ? r.strandStandZ : p.z;
     std::string const target = skipPoint
         ? "the stand beside the pack of step " + std::to_string(r.strandIdx + 1)
         : "the last reached point (step " + std::to_string(r.strandIdx + 1) + ")";
