@@ -20123,9 +20123,11 @@ inline const PlanStep* EscortHoldStep(const Run& r, const Facts& f)
 // own dispatch mode is passed over: a refused or unreachable one does not take every order (the next NPC attacker or the
 // ordinary pick-up goes then). The reach is measured from the NPC: the party holds the plan's spot while he walks his
 // road, and a unit on him 60 yd from the lead bot is the one whose kill saves the event. A unit beyond the lead bot's
-// own kGuardYd is the damage line's (escortPartyOrders); one within it is the tank's (guardUnitOrders). The two counts
-// are separate: two distant orders must not leave the tank unable to go when the NPC then comes back within reach.
-inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
+// own kGuardYd is the damage line's (escortPartyOrders); one within it is the tank's (guardUnitOrders) unless the tank
+// is held still (`partyMode`: a rooted tank takes no order, so the unit is the damage line's whatever the reach). The
+// two counts are separate: two distant orders must not leave the tank unable to go when the NPC then comes back within
+// reach.
+inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f, bool partyMode = false)
 {
     if (!EscortHoldStep(r, f))
         return nullptr;
@@ -20146,7 +20148,7 @@ inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
         if (refusals != r.escortRefusalCounts.end() && refusals->second >= kEscortRefusalsPerUnit)
             continue;
         std::unordered_map<std::uint64_t, std::uint32_t> const& sent =
-            u.distLead > kGuardYd ? r.escortPartyOrders : r.guardUnitOrders;
+            (partyMode || u.distLead > kGuardYd) ? r.escortPartyOrders : r.guardUnitOrders;
         auto const it = sent.find(u.guid);
         if (it != sent.end() && it->second >= kGuardOrdersPerUnit)
             continue;
@@ -20161,19 +20163,20 @@ inline const UnitFact* HoldNpcAttackerPick(const Run& r, const Facts& f)
 
 // ... and the same unit once the guard's order spacing is over. The escort orders are kept out of guardOrders (the budget
 // the spacing check keys on), so holdEngageGuid stands in for "an order went out" within kGuardRepeatMs, both modes alike.
-inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f)
+inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f, bool partyMode = false)
 {
     if (r.holdEngageGuid != 0 && r.guardSinceOrderMs < kGuardRepeatMs)
         return nullptr;
-    return HoldNpcAttackerPick(r, f);
+    return HoldNpcAttackerPick(r, f, partyMode);
 }
 
 // A fight at an escort hold whose NPC walked away from the lead bot: the lead bot follows him with the same `move` the
-// retreat uses, the party follows the lead, and the tank drags its target along. A unit on the NPC within the lead's own
-// guard reach is CheckGuard's instead (the damage line breaks off to it, or the tank goes), so the follow yields the
-// tick to it. Bounded: a new move no sooner than kEscortWalkResendMs and only once the NPC has walked kEscortRetargetYd
-// from the point it walks to, the point stops kEscortStopYd short of him, and no follow at all after
-// kEscortWalkCapMs. True: this tick belongs to the follow (its order, or nothing); no other movement order goes out.
+// retreat uses, the party follows the lead, and the tank drags its target along. A unit on the NPC is CheckGuard's
+// first, in the lead's own guard reach (the tank goes) or beyond it (the party-wide order: ranged bots shoot from
+// range), so the follow yields the tick to it and walks on the next. Bounded: a new move no sooner than
+// kEscortWalkResendMs and only once the NPC has walked kEscortRetargetYd from the point it walks to, the point stops
+// kEscortStopYd short of him, and no follow at all after kEscortWalkCapMs. True only on a tick that issues a move (no
+// other movement order goes out then); a tick without one falls through to the guard, the healer guard and kill_first.
 inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     if (!EscortHoldStep(r, f) || FrozenMember(f, f.carrier))
@@ -20195,6 +20198,10 @@ inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
         r.escortWalkOn = false;
         return false;
     }
+    // A unit on him beyond the lead's reach waits for the damage line's order, not for the walk: the guard sends it
+    // now (no bot named, so the ranged bots engage at their own range) and the follow walks on the next tick.
+    if (HoldNpcAttacker(r, f))
+        return false;
     auto const walkPoint = [&r, &f, fromLead]()
     {
         float const k = (fromLead - kEscortStopYd) / fromLead;
@@ -20212,6 +20219,7 @@ inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
             r.escortWalkDone = r.escortWalkDone || r.escortWalkMs >= kEscortWalkCapMs;
             return false;
         }
+        bool issued = false;
         if (r.escortWalkResendMs >= kEscortWalkResendMs &&
             ai::PlanDistance(r.escortWalkX, r.escortWalkY, r.escortWalkZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ) >
                 kEscortRetargetYd)
@@ -20221,9 +20229,10 @@ inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
             order = MoveOrder(r.escortWalkX, r.escortWalkY, r.escortWalkZ, false);
             r.escortOrder = order;
             r.escortOrderParty = false;
+            issued = true;
         }
         r.note = "event: following the escort (" + Num(fromLead) + " yd on)";
-        return true;
+        return issued;
     }
     if (r.escortWalkDone || !f.leadAlive || fromLead <= kEscortFightOrderYd || r.escortWalkMs >= kEscortWalkCapMs)
         return false;
@@ -20558,8 +20567,11 @@ inline bool RaidSwarmJoin(Run& r, const Facts& f, std::string& order, std::uint3
 inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     // A frozen lead bot (the carrier) obeys no order: it stands still until its aura is gone, so the guard sends
-    // none (an off-tank's would still be fine, but the main tank's are the fight's usual pick-ups).
-    if (FrozenMember(f, f.carrier))
+    // none (an off-tank's would still be fine, but the main tank's are the fight's usual pick-ups). An escort hold's
+    // attacker still goes out: its party-wide order names no bot, and the damage line shoots from range while the
+    // rooted tank cannot walk to him (the tank's own order waits).
+    bool const frozen = FrozenMember(f, f.carrier);
+    if (frozen && !EscortHoldStep(r, f))
         return false;
     r.guardSinceOrderMs += dt;
     bool const hold = InHoldArea(r, f) != nullptr;
@@ -20573,10 +20585,10 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     if (EscortHoldStep(r, f))
     {
         float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
-        if (const UnitFact* npcHit = HoldNpcAttacker(r, f))
+        if (const UnitFact* npcHit = HoldNpcAttacker(r, f, frozen))
         {
             float const fromNpc = ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, npcHit->x, npcHit->y, npcHit->z);
-            bool const partyWide = npcHit->distLead > kGuardYd;
+            bool const partyWide = npcHit->distLead > kGuardYd || frozen;
             r.holdUnstayed = true;
             r.holdEngageGuid = npcHit->guid;
             r.guardMs = 0;
@@ -20584,9 +20596,9 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
             if (partyWide)
             {
                 ++r.escortPartyOrders[npcHit->guid];
-                // The unit is beyond the tank's own reach: the order names no bot, so the host sends every damage bot
-                // at it (DoAttack leaves a healer alone, and a tank on a living mob of its own on it) while the tank
-                // keeps its fight where it stands.
+                // The unit is beyond the tank's own reach (or the tank is rooted): the order names no bot, so the host
+                // sends every damage bot at it (DoAttack leaves a healer alone, and a tank on a living mob of its own
+                // on it) while the tank keeps its fight where it stands.
                 r.note = "event: the party goes at the escort's attacker " + std::to_string(npcHit->entry) + " (" +
                     Num(fromNpc) + " yd from him, the escort " + Num(fromLead) + " yd on)";
                 order = "attack " + std::to_string(npcHit->guid);
@@ -20602,7 +20614,7 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
             r.escortOrderParty = partyWide;
             return true;
         }
-        if (HoldNpcAttackerPick(r, f))
+        if (HoldNpcAttackerPick(r, f, frozen))
         {
             // A unit is on the escort NPC and its own order is between attempts (the guard's spacing, or its retries
             // are spent but another attacker is left): no other guard order this tick, and no engage either, so the
@@ -20613,6 +20625,9 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
             return false;
         }
     }
+    // The escort's order is the one a frozen carrier still gets: everything below names the tank.
+    if (frozen)
+        return false;
     if (!hold)
     {
         // The trash guard's latch (RaidHealerGuardOn), before the engage on arrival below: once the gate held, a tick

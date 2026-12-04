@@ -1169,6 +1169,80 @@ void TestEscortFollowsNpc(ai::DungeonPlan const* plan)
     }
 }
 
+// The follow owns only the ticks it issues a move on: a tick without one falls through to the guard, so a mob on the
+// healer is ordered while the lead walks after the NPC (the follow's note alone used to hold the tick, and with it the
+// guard, the healer guard and kill_first, for up to kEscortWalkCapMs).
+void TestEscortFollowYieldsUnorderedTicks(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    World w;
+    Run at;
+    ReadAt(plan, vipers, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 7701;
+    disciple.entry = 3678;
+    disciple.x = hold.x;
+    disciple.y = hold.y + 40.0f;
+    disciple.z = hold.z;
+    w.mobs.push_back(disciple);
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    auto inFight = [](Facts& f) {
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        f.leadIsTank = true;
+        f.leadStaying = true;
+        for (MemberFact& m : f.members)
+            m.inCombat = true;
+    };
+    // The Disciple walks on 40 yd ahead (the escort's anchor left the point), the party at its spot in a fight.
+    at.eventStarted = true;
+    w.x = hold.x;
+    w.y = hold.y - 15.0f;
+    w.z = hold.z;
+    Facts f = readNow(w, at);
+    inFight(f);
+    CHECK(Tick(at, f, 1000).rfind("move ", 0) == 0);
+    CHECK(at.escortWalkOn);
+    // 1 s on, the follow has no move of its own (a resend is kEscortWalkResendMs away): the mob on the healer gets the
+    // guard's order this tick.
+    Facts g = readNow(w, at);
+    inFight(g);
+    UnitFact pack;
+    pack.guid = 7702;
+    pack.entry = 5755;
+    pack.distLead = 5.0f;
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.engaged = true;
+    pack.partyHits = true;
+    pack.hitsParty = true;
+    pack.hitting = true;
+    pack.victimHealer = true;
+    g.engagedUnits.push_back(pack);
+    g.partyAttackers.push_back(pack);
+    CHECK(Tick(at, g, 1000) == "attack 7702 Mtank");
+    CHECK(at.escortWalkOn);                     // the follow is still on: another order's tick is not a stop
+}
+
 // A unit on the escort NPC goes before the party's own group: the hold's pull takes it first (the tank's pullback), and in
 // a fight the guard sends the tank at it before its own pick-up of the pack the party is fighting.
 void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
@@ -1298,6 +1372,40 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
             order = Tick(at, f, 1000);
         CHECK(order == "attack 7900 Mtank");
         CHECK(order.find("7801") == std::string::npos);
+    }
+
+    // A tank held still by a freeze_on_aura row cannot walk to the unit and takes no order that names it: the unit on
+    // the NPC goes to the damage line instead (no bot named), at once, even inside the tank's own reach.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        arm(w, true);
+        Facts f = readNow(w, at);
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        f.leadIsTank = true;
+        f.leadStaying = true;
+        for (MemberFact& m : f.members)
+            m.inCombat = true;
+        for (MemberFact& m : f.members)
+            if (m.name == "Mtank")
+                m.frozen = true;                // the tank is rooted
+        std::string const order = Tick(at, f, 1000);
+        CHECK(order == "attack 7801");          // no bot named: the damage line, not the rooted tank
+        CHECK(at.escortOrderParty);
+        CHECK(at.escortPartyOrders[7801] == 1);
+        CHECK(at.guardUnitOrders[7801] == 0);
+        // The aura gone, the tank's own order goes out on its next spacing, its budget untouched.
+        Facts g = f;
+        for (MemberFact& m : g.members)
+            m.frozen = false;
+        std::string tankOrder;
+        for (int t = 0; t < 3 && tankOrder.empty(); ++t)
+            tankOrder = Tick(at, g, 1000);
+        CHECK(tankOrder == "attack 7801 Mtank");
+        CHECK(at.guardUnitOrders[7801] == 1);
     }
 
     // The escort's own order is no pick-up: it leaves the guard's budget alone (the healer's attacker still gets it) and it
@@ -1440,17 +1548,23 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         inFight(f);
         std::string const first = Tick(at, f, 1000);
         CHECK(at.eventStarted);                     // the hostile beside him started the event on the partial read
-        CHECK(first.rfind("move ", 0) == 0);       // the party heads to him
+        CHECK(first == "attack 7902");              // the damage line goes at once: 60 yd is the ranged bots' own range
+        CHECK(at.escortPartyOrders[7902] == 1);
+        CHECK(!at.escortWalkOn);
+        // A tick on, the order's spacing leaves the guard off the Viper: the follow walks the lead toward him.
+        Facts g = readNow(w, at);
+        inFight(g);
+        CHECK(Tick(at, g, 1000).rfind("move ", 0) == 0);
         CHECK(at.escortWalkOn);
         // The walk took it to him: the lead now stands 25 yd short of him, the Viper in its own guard reach.
         w.x = hold.x;
         w.y = hold.y + 35.0f;
         w.z = hold.z;
-        Facts g = readNow(w, at);
-        inFight(g);
+        Facts h = readNow(w, at);
+        inFight(h);
         std::string order;
         for (int t = 0; t < 4 && order.empty(); ++t)
-            order = Tick(at, g, 1000);
+            order = Tick(at, h, 1000);
         CHECK(order == "attack 7902 Mtank");
         CHECK(!at.escortWalkOn);
         CHECK(at.guardUnitOrders[7902] == 1);
@@ -1555,7 +1669,9 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         CHECK(waveRead);
         CHECK(ai::PlanDistance(w2.x, w2.y, w2.z, hold.x, hold.y, hold.z) > hold.radius);
         inFight(g);
-        CHECK(Tick(at2, g, 1000).rfind("move ", 0) == 0);
+        CHECK(Tick(at2, g, 1000) == "attack 7922");  // the damage line goes at once, the party 115 yd off
+        CHECK(Tick(at2, g, 1000).rfind("move ", 0) == 0);   // ... and the follow takes the lead there
+        CHECK(at2.escortWalkOn);
     }
 }
 
@@ -1721,8 +1837,8 @@ void TestEscortAttackerBudgetsAndOffSight(ai::DungeonPlan const* plan)
             waveRead = waveRead || (u.guid == 7942 && u.victimNpc);
         CHECK(waveRead);
         inFight(f);
-        std::string const order = Tick(at, f, 1000);
-        CHECK(order.rfind("move ", 0) == 0);
+        CHECK(Tick(at, f, 1000) == "attack 7942");   // his attacker goes to the damage line at once, 140 yd off
+        CHECK(Tick(at, f, 1000).rfind("move ", 0) == 0);   // ... and the party follows the lead to him
     }
 }
 
@@ -2371,6 +2487,7 @@ int main(int argc, char** argv)
     TestDiscipleDiesMidFight(plan);
     TestEscortWavePulledAtOnce(plan);
     TestEscortFollowsNpc(plan);
+    TestEscortFollowYieldsUnorderedTicks(plan);
     TestEscortNpcAttackerFirst(plan);
     TestEscortAttackerAwayInFight(plan);
     TestEscortAttackerBudgetsAndOffSight(plan);

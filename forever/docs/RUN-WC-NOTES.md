@@ -882,9 +882,15 @@ Two rules changed:
   there first: `EscortFollowTick` sends the lead bot a `move` to a point `kEscortStopYd` short of the NPC, the party
   follows the lead, and the tank drags its target along; a new move goes out no sooner than `kEscortWalkResendMs` and
   only once the NPC walked `kEscortRetargetYd` from the point, with no follow after `kEscortWalkCapMs` (one movement
-  owner, #727: the follow holds the tick). Once a unit on him is within the tank's reach the tank goes at it; a unit
+  owner, #727: the follow holds the tick it moves on, and a tick without a move falls through to
+  `CheckGuard` -- the escort's order, the healer guard and `kill_first` -- instead of holding them off for the whole
+  walk). A unit on him beyond the tank's reach gets the damage line's order at once, even while the lead still walks to
+  him (`HoldNpcAttacker` is asked before the walk): the ranged bots engage from their own range, and the walk goes out
+  on a following tick. Once a unit on him is within the tank's reach the tank goes at it; a unit
   beyond that reach is the damage line's (the order names no bot: `DoAttack` leaves a healer alone and a tank on a
-  living mob of its own on it). Closer than `kEscortFightOrderYd` (20 yd) with no unit on him, the hold stands as
+  living mob of its own on it). A carrier held by a `freeze_on_aura` row (`FrozenMember`) takes no order at all, so its
+  escort attacker is the damage line's even inside the tank's reach: the guard's frozen gate runs after the escort's
+  branch, and only that branch's party-wide order goes out while the rest of the guard waits. Closer than `kEscortFightOrderYd` (20 yd) with no unit on him, the hold stands as
   before. The escort orders keep the guard's 2 s spacing and their own `kGuardOrdersPerUnit` tries; an order the host
   refuses (the unit unseen, no line) spends no try: only the mode's own count is given back, the unit is passed over
   `kEscortRefusedIgnoreMs` (5 s) and tried again, and after `kEscortRefusalsPerUnit` refusals it is left alone for the
@@ -923,14 +929,21 @@ and a refused escort target (its own `kGuardOrdersPerUnit` retries, then the hea
 These fail on the code before the three fixes (4 and 6 checks), and `TestEscortRetriesStopEngage` (a spent attacker is
 not re-sent through the ordinary engage, its count stays at the cap, `guardOrders` at 0) fails on the old fallback.
 `TestEscortAttackerAwayInFight` has the party fighting 3636 at the hold spot with the Disciple 60 yd on and a Viper
-on him: the first order is a `move` toward him (the list is partial, `holdUnitsRead` false), and with the party close
-the tank goes at the Viper; with the Disciple 18 yd on and the Viper 30 yd past him the damage line is ordered (no bot
+on him: the first order is the damage line's (`attack` with no bot named, the ranged bots' own range at 60 yd), the
+follow's `move` goes out on the next tick, and with the party close the tank goes at the Viper; with the Disciple 18 yd
+on and the Viper 30 yd past him the damage line is ordered (no bot
 named, `guardOrders` still 0), the next tick is the spacing, the second is the same again, and the party's own pack
 gets its pick-up only once the escort's tries are spent; the follow also goes out with the tank pinned 45 yd off the
 spot (outside its 40 yd radius) and the Disciple on the other side, 115 yd off (not gated on the hold's area).
 `TestEscortAttackerBudgetsAndOffSight` spends the far dispatch's two tries, brings the Disciple within reach and shows
 the tank's own tries (untouched) send it; shows a refused party-wide order (OrderRefused) spending no try, quiet for
 the 5 s window and tried again after it; and with the party pinned 70 yd off the spot and 140 yd off him (both out of
-sight) it shows his attacker still read off him (`holdUnitsRead` false) and the follow going out. The 60 yd case starts
-with `eventStarted` false: the hostile beside him latches it on the partial read, and the follow still goes out.
-`test_run_wc: 903 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+sight) it shows his attacker still read off him (`holdUnitsRead` false), ordered for the damage line at once, and the
+follow going out after it. The 60 yd case starts
+with `eventStarted` false: the hostile beside him latches it on the partial read, and the damage line's order goes out.
+`TestEscortFollowYieldsUnorderedTicks` shows a follow tick without a move (1 s into the walk) falling through to the
+guard: a mob on the healer is ordered (`attack` with the tank named) while the walk stays on -- it used to get an empty
+tick for up to `kEscortWalkCapMs`. `TestEscortNpcAttackerFirst` also covers a rooted (`MemberFact::frozen`) tank: the
+unit on the NPC goes to the damage line at once, `guardUnitOrders` stays at 0, and once the aura is gone the tank's own
+order goes out on the next spacing. The bug tests fail on the code before these fixes (12 checks).
+`test_run_wc: 920 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
