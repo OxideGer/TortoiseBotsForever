@@ -308,7 +308,7 @@ def check(path, map_id):
                 errs.append('gnomeregan: pull group 8 still holds the Mobile Alert System spawn in its radius')
             # That spawn walks a 177 yd loop past the stands of pull groups 8 and 9 (24.2 and 16.1 yd from it):
             # it is pulled alone before the first wall pull it can reach, at its own waypoint 5 (98.3 yd from the
-            # nearest wall pack), with a radius that keeps the whole loop inside the stand pull's read.
+            # nearest wall pack), with a radius that keeps the whole loop inside the patroller listing (radius + 30).
             patrol_pull = next((t for t in leg3 if t['kind'] == 'pull' and str(t['entries']) == '7849'), None)
             if patrol_pull is None:
                 errs.append('gnomeregan: no pull row for the Mobile Alert System 7849 (it joins pull group 8 at the wall)')
@@ -328,8 +328,8 @@ def check(path, map_id):
                     path = paths.get(800301440, [])
                     if not path:
                         errs.append('gnomeregan: the 7849 patrol path 800301440 is gone from the path list')
-                    elif max(math.dist(pos(patrol_pull), q) for q in path) > float(patrol_pull['radius']) + 60.0:
-                        errs.append('gnomeregan: the 7849 pull radius does not keep its whole loop in the step read')
+                    elif max(math.dist(pos(patrol_pull), q) for q in path) > float(patrol_pull['radius']) + 30.0:
+                        errs.append('gnomeregan: the 7849 pull radius does not keep its whole loop in the patroller listing')
                     others = paths.get(800301430, [])
                     if others and min(math.dist(pos(stand), q) for q in others) < 40.0:
                         errs.append('gnomeregan: the 7849 stand is within 40 yd of the other wall patrol (800301430)')
