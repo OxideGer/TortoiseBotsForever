@@ -58,6 +58,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
 #include <tuple>
 #include <vector>
 #include <atomic>
@@ -2830,8 +2831,22 @@ bool BreathWatchTrigger::IsActive()
     // is due after kBreathUnknownMs under water, not one more wait after the trigger first fired.
     if (!lastMove.breathUnderwaterSinceMs)
         lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;
-    return ai::BotSwimPolicy::BreathWatchDue(true, breathLeft, nowMs, lastMove.breathUnderwaterSinceMs,
+    bool const due = ai::BotSwimPolicy::BreathWatchDue(true, breathLeft, nowMs, lastMove.breathUnderwaterSinceMs,
         lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
+    if (due)
+    {
+        // The live round's one question -- was the watch ever needed? -- had no answer while the action's own line was detail-only
+        // and nothing here spoke. The count rides a bot event row (one per bot per 30 s), so it is there whether or not the action
+        // could start.
+        ++lastMove.breathDueCount;
+        if (!lastMove.breathDueLogMs || nowMs - lastMove.breathDueLogMs >= 30000)
+        {
+            lastMove.breathDueLogMs = nowMs ? nowMs : 1;
+            sPlayerbotAIConfig.logEvent(ai, "BreathWatchDue", "breath=" + std::to_string(breathLeft) + "ms",
+                "due=" + std::to_string(lastMove.breathDueCount));
+        }
+    }
+    return due;
 }
 
 void RaidDungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)

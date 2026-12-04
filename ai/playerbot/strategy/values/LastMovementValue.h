@@ -96,6 +96,8 @@ namespace ai
             breathUnderwaterSinceMs = other.breathUnderwaterSinceMs;
             breathSurfaceSinceMs = other.breathSurfaceSinceMs;
             breathRetrySinceMs = other.breathRetrySinceMs;
+            breathDueCount = other.breathDueCount;
+            breathDueLogMs = other.breathDueLogMs;
             routeReplayLogAt = other.routeReplayLogAt;
             magmaRefusal = other.magmaRefusal;
             placeUnstick = other.placeUnstick;
@@ -197,6 +199,10 @@ namespace ai
         uint32 breathUnderwaterSinceMs = 0;
         uint32 breathSurfaceSinceMs = 0;
         uint32 breathRetrySinceMs = 0;
+        // The debug count of the breath watch: how many ticks the trigger found a surfacing due (0 = never), and the ms of the
+        // last bot-event row that said so (one row per bot per 30 s). clear() leaves both alone, as it leaves the clock.
+        uint32 breathDueCount = 0;
+        uint32 breathDueLogMs = 0;
         // Wall-clock of the last "route replay kept the stored leg" line (one
         // per bot per kRouteReplayLogSeconds, MovementActions.cpp); clear()
         // leaves it alone.

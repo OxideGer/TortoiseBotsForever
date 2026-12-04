@@ -1553,8 +1553,13 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
     if (step == BotSwimPolicy::BreathWatch::None || step == BotSwimPolicy::BreathWatch::End)
         return false;
     if (step == BotSwimPolicy::BreathWatch::Surface)
+    {
         TB_LOG_DETAIL("TortoiseBots: surface for breath: %s breath %d s", bot->GetName().c_str(),
             breathLeft > 0 ? breathLeft / 1000 : 0);
+        // The detail line needs TB_LOG_DETAIL; the bot event row is the one a live run can always read.
+        sPlayerbotAIConfig.logEvent(ai, "BreathWatchSurface", "surface",
+            "breath=" + std::to_string(breathLeft) + "ms");
+    }
     bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), level + 1.0f, false);
     return true;
 }
