@@ -1926,6 +1926,9 @@ AiPlayerbot.ToggleAlwaysOnlineChars =
 # AiPlayerbot.TargetPosRecalcDistance  (float, PlayerbotAIConfig.cpp:1606)
 AiPlayerbot.TargetPosRecalcDistance = 0.1
 
+# AiPlayerbot.FarTeleportAcksPerPass  (int, PlayerbotAIConfig.cpp:1653)
+AiPlayerbot.FarTeleportAcksPerPass = 0
+
 # World buffs a bot gives itself out of combat when it lacks the aura.
 # AiPlayerbot.WorldBuff[.Faction[.Class[.Spec[.MinLevel[.MaxLevel[.EventId]]]]]] = spellId[,spellId...]
 # An absent field and 0 both mean "do not gate on this". Faction 1 is Alliance-side and 2 Horde-side;

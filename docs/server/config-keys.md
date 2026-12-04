@@ -338,7 +338,7 @@ relates_to:
 | `AiPlayerbot.ShootDistance` | `26.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistance` | `30.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistanceBg` | `25.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/strategy/triggers/GenericTriggers.cpp`, `ai/playerbot/strategy/values/PartyMemberToHeal.cpp` |
-| `AiPlayerbot.ReactDistance` | `150.0` | float | yes | `ai/playerbot/PlayerbotAI.h`, `ai/playerbot/PlayerbotAIActivity.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +36 more |
+| `AiPlayerbot.ReactDistance` | `150.0` | float | yes | `ai/playerbot/PlayerbotAI.h`, `ai/playerbot/PlayerbotAIActivity.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +37 more |
 | `AiPlayerbot.GrindDistance` | `75.0` | float | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.AggroDistance` | `22.0` | float | yes | `ai/playerbot/HunterSwitchPolicy.h`, `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.h` +3 more |
 | `AiPlayerbot.LootDistance` | `25.0` | float | yes | `ai/playerbot/LootObjectStack.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/AddLootAction.cpp` +5 more |
@@ -748,6 +748,7 @@ relates_to:
 | `AiPlayerbot.ToggleAlwaysOnlineAccounts` | *(empty)* | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.ToggleAlwaysOnlineChars` | *(empty)* | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.TargetPosRecalcDistance` | `0.1` | float | yes | `ai/playerbot/ServerFacade.cpp`, `ai/playerbot/TravelNode.cpp`, `ai/playerbot/WorldPosition.cpp` +2 more |
+| `AiPlayerbot.FarTeleportAcksPerPass` | `0` | int | yes | the config accessor (`PlayerbotAIConfig.cpp:1653`) |
 
 ## Wired keys with a server-data limit
 
