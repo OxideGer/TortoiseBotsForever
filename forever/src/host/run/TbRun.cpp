@@ -1268,21 +1268,22 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
         ai::revwater::Gate gate;
         gate.runningBack = BotMgr::Instance().RunningBack(slot.guid);
+        gate.sameMap = member->GetMap() == lead->GetMap();
         gate.inWater = member->IsInWater() || member->IsUnderWater();
         gate.inCombat = member->IsInCombat() || PartyInCombat(rec);
         gate.bossMovementOwner = ai && ai::BossMovementOwnedByTactics(ai, member);
         gate.surfacingForBreath = ai && ai::SurfacingForBreath(ai);
         auto const watching = rec.reviveStuck.find(slot.guid);
-        if (!ai || !ai::revwater::Allowed(gate))
+        if (!ai || !ai::revwater::Tracked(gate))
         {
             if (watching != rec.reviveStuck.end())
                 rec.reviveStuck.erase(watching);
             continue;
         }
-        // A distance across maps means nothing: a member on another map starts its window from the trip over.
-        float const leadYd = member->GetMap() == lead->GetMap() ? member->GetDistance(lead) : 1.0e9f;
         ai::revwater::Watch& watch = watching != rec.reviveStuck.end() ? watching->second : rec.reviveStuck[slot.guid];
-        if (ai::revwater::Tick(watch, leadYd, nowMs) != ai::revwater::Step::Fire)
+        // The clock runs through a fight, a boss claim or a surfacing; only MayFire keeps the teleport back this tick.
+        if (ai::revwater::Tick(watch, member->GetDistance(lead), nowMs) != ai::revwater::Step::Fire ||
+            !ai::revwater::MayFire(gate))
             continue;
         h3::Rec answer("tele");
         h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, answer, nullptr, true, true, true);
@@ -1417,8 +1418,6 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // What the dead-lead rule costs a tick: a release or a resurrection takes the lead out of the world (InWorldPlayer, TbRunFacts.cpp) and no facts can be
     // read. On the plan's map that is not a pause: the run waits for the next tick, when the ghost stands again and its death is what the policy sees. A
     // dead lead AWAY from the plan's map is an off-map pause (LeadCountsOffMap), so an unreadable tick of it pauses as it always has.
-    if (group && !playerLed)
-        TeleportStuckRevived(rec, lead, group, nowMs);
     bool const leadDeadOnPlan = lead && !lead->IsAlive() && lead->GetMapId() == plan->map;
     std::string who, verb;
     if (playerLed)
@@ -1431,6 +1430,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
         Observe(rec, nowMs, nullptr);
         return;
     }
+
+    // A member the player just ordered by hand is not moved by the run's own automation: the outside-order pause above runs first.
+    if (group && !playerLed)
+        TeleportStuckRevived(rec, lead, group, nowMs);
 
     // Player-led: where the player stands picks the step before its facts are read (PlayerLed::Pick); the anchor is what Tick reads too.
     PlayerLed::Anchor anchor;

@@ -44,12 +44,14 @@ class ReviveTeleportWiring(unittest.TestCase):
     def test_the_run_teleports_only_an_eligible_revived_bot(self):
         self.assertIn("BotMgr::Instance().RunningBack(slot.guid)", self.body)
         self.assertIn("BotMgr::Instance().IsBot(slot.guid)", self.body)
-        self.assertIn("ai::revwater::Allowed(gate)", self.body)
-        self.assertIn("ai::revwater::Tick(watch, leadYd, nowMs)", self.body)
+        self.assertIn("ai::revwater::Tracked(gate)", self.body)
+        self.assertIn("ai::revwater::Tick(watch, member->GetDistance(lead), nowMs)", self.body)
+        self.assertIn("!ai::revwater::MayFire(gate)", self.body)
 
     def test_the_gate_reads_every_condition(self):
-        # (a) post-revive run-back, still in the water.
+        # (a) post-revive run-back, on the lead's map, still in the water.
         self.assertIn("gate.runningBack = BotMgr::Instance().RunningBack(slot.guid)", self.body)
+        self.assertIn("gate.sameMap = member->GetMap() == lead->GetMap()", self.body)
         self.assertIn("gate.inWater = member->IsInWater() || member->IsUnderWater()", self.body)
         # (b) no fight, not its own and not the run's.
         self.assertIn("gate.inCombat = member->IsInCombat() || PartyInCombat(rec)", self.body)
@@ -70,9 +72,11 @@ class ReviveTeleportWiring(unittest.TestCase):
         # Fired or refused, the clock is dropped; a member out of the party stops being watched.
         self.assertIn("rec.reviveStuck.erase(", self.body)
 
-    def test_the_tick_runs_it_before_the_facts(self):
-        self.assertLess(self.run.index("TeleportStuckRevived(rec, lead, group, nowMs)"),
-                        self.run.index("if (!ReadFacts(rec, nowMs, facts))"))
+    def test_the_tick_runs_it_before_the_facts_but_after_a_hand_order_check(self):
+        call = self.run.index("TeleportStuckRevived(rec, lead, group, nowMs)")
+        self.assertLess(call, self.run.index("if (!ReadFacts(rec, nowMs, facts))"))
+        # A member the player just ordered must not be moved by the run's automation.
+        self.assertLess(self.run.index("else if (OutsideOrder(rec, who, verb))"), call)
 
     def test_the_record_keeps_the_stall_window(self):
         hdr = text(SRC / "run" / "TbRun.h")
