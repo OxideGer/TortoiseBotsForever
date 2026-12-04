@@ -338,6 +338,23 @@ static void TestUseItem()
     CHECK(tk::Advance(full, fo, RC::kTaskTickMs).what == tk::Do::Wait);
     fo.casting = false;
     CHECK(tk::Advance(full, fo, RC::kTaskTickMs).what == tk::Do::Succeed);
+    // A cast cut just before its cast time ran out leaves the clock looking like a completion; the core's
+    // failure (kept beside the engine's queue) still reports it, and the order is sent again.
+    tk::TaskRec late = tk::MakeRec(tk::Kind::Use, false, false, 7740, 0.0f);
+    late.castMs = 1500;
+    late.castSeen = true;
+    tk::Obs lo;
+    lo.botAvailable = true;
+    lo.inRange = true;
+    CHECK(tk::Advance(late, lo, RC::kTaskTickMs).what == tk::Do::BeginAct);
+    tk::NoteActStart(late, true, false, "", "");
+    lo.casting = true;
+    for (int i = 0; i < 4; ++i)
+        CHECK(tk::Advance(late, lo, RC::kTaskTickMs).what == tk::Do::Wait);
+    lo.casting = false;                                     // 1.25 s in: no bar, but the cast had 1.5 s
+    lo.castInterrupted = true;
+    s = tk::Advance(late, lo, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::Fail && s.message == std::string(tk::ItemCastInterruptedText()));
     // An item use runs on a module bot only: a player's character never starts the cast.
     tk::TaskRec player = tk::MakeRec(tk::Kind::Use, false, false, 7740, 0.0f);
     tk::Obs po;

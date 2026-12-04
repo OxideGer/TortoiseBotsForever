@@ -349,6 +349,7 @@ struct Obs
     std::string looted;             // RC::FormatLootedItems
     // the act (a use_item from the bags)
     bool casting = false;           // the bot has a spell under way (the item's cast; the act is over when it is)
+    bool castInterrupted = false;   // the core reported this cast broken (SMSG_SPELL_FAILURE / a late CAST_FAILED)
 };
 
 enum class Do : uint8_t { Wait, OrderWalk, BeginAct, Succeed, Fail };
@@ -433,14 +434,14 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
     if (r.actStarted)
         r.actMs += diffMs;
 
-    // The item's cast is the act: it is over when the bar is gone, and interrupted when the bar went before the
-    // cast's own time ran out (one look of slack, as the opening cast reads it: RC::ActCastBroken). An instant use
-    // (castMs 0) or one that never showed a bar is done on the next look.
+    // The item's cast is the act: it is over when the bar is gone, and interrupted when the core says so or when
+    // the bar went before the cast's own time ran out (one look of slack, as the opening cast reads it:
+    // RC::ActCastBroken). An instant use (castMs 0) or one that never showed a bar is done on the next look.
     if (r.kind == Kind::Use && r.state.stage == RC::TaskStage::Act)
     {
         if (o.casting)
             r.castSeen = true;
-        else if (r.actStarted && r.castSeen && r.castMs && r.actMs + RC::kTaskTickMs < r.castMs)
+        else if (r.actStarted && (o.castInterrupted || (r.castSeen && r.castMs && r.actMs + RC::kTaskTickMs < r.castMs)))
             return Failed(RC::kCodeFailed, ItemCastInterruptedText());
     }
 

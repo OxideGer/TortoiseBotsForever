@@ -75,6 +75,8 @@ struct Task
     TaskRec rec;
     uint32 entry = 0;               // the target's entry (for the events and the texts)
     uint32 spellId = 0;             // Use: the item's on-use spell, so only its own cast counts as the act
+    uint64 failureSerial = 0;       // Use: the bot's failed-cast serial when the cast started (an older failure is not this cast's)
+    bool castBroken = false;        // Use: the core reported this cast broken
     bool goTarget = false;          // a game object
     bool npcTarget = false;         // a living NPC (gossip)
     GossipOrder::Request gossip;    // Gossip: the entry, the bot and the menu line the order named (both empty: list the menu)
@@ -384,8 +386,17 @@ ActResult BeginItemUseAct(Task& task, Player* bot, PlayerbotAI* ai)
         return ActFailed(RC::kCodeNoItem, "Item " + std::to_string(task.entry) + " has no on-use effect.");
     if (bot->IsMounted())
         ai->Unmount();
-    tbhost::itemcast::ItemSpellUse const used =
-        tbhost::itemcast::CastItemSpell(ai, bot, spellId, task.entry, 0, item, nullptr, nullptr, nullptr, false);
+    auto* session = dynamic_cast<TortoiseBots::BotSession*>(bot->GetSession());
+    if (!session)
+        return ActFailed(RC::kCodeUnavailable, "The bot has no module session.");
+    // The cast is made the way the engine makes its own: a synchronous refusal is this call's answer (the in-tick
+    // refusal slot), never the engine's, so a refused use is not taken for a started one through an old cooldown.
+    task.failureSerial = session->CastFailureSerial();
+    tbhost::itemcast::ItemSpellUse used;
+    {
+        TortoiseBots::BotSession::EngineTickScope tick(session);
+        used = tbhost::itemcast::CastItemSpell(ai, bot, spellId, task.entry, 0, item, nullptr, nullptr, nullptr, false);
+    }
     if (!used.cast)
         return ActFailed(RC::kCodeFailed, ItemCastNotStartedText());
     task.spellId = spellId;
@@ -642,6 +653,18 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 (channeled && channeled->GetSpellInfo() && channeled->GetSpellInfo()->Id == task.spellId);
         else
             o.casting = generic != nullptr || channeled != nullptr;
+        // A cast the core broke (an interrupt, a failed check at its end): its failure is kept beside the engine's
+        // queue, so the act is a resendable failure and never read as a use that completed.
+        if (task.rec.kind == Kind::Use && task.rec.actStarted && task.spellId)
+        {
+            if (auto* session = dynamic_cast<TortoiseBots::BotSession*>(bot->GetSession()))
+            {
+                TortoiseBots::CastResult failure;
+                if (session->TakeSpellFailure(task.spellId, task.failureSerial, failure))
+                    task.castBroken = true;
+            }
+            o.castInterrupted = task.castBroken;
+        }
         if (task.walkSeq)
         {
             h3::OrderStatus const status = h3::LastOrder(task.bot);
