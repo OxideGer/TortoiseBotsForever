@@ -39,7 +39,7 @@ The command is a GameMaster command: in game, on the console, over remote access
 ### Controls while the run goes on
 
 - `until boss|step <N>|leg <leg>` (a bot-led start only) stops the run before that step: the party stays where it stands and the done note says `stopped before step N (until ...)`. The status line carries `until ... (step N)` while the stop has not come. A player-led run follows the player, so it takes no `until`.
-- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared, the step's queued orders, tasks and pull are dropped with it, and a fight already going on ends first (the skip answers `in-fight` until then). A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
+- `skip <leader>` leaves the current step out and goes on, from a pause too, with the resume's regroup; a skipped pull is noted not cleared, the step's queued orders, tasks and pull are dropped with it, and a fight already going on ends first (the skip answers `in-fight` until then). A party held in combat only by units it cannot attack (a scripted NPC) is not in a fight for the skip. A player-led run with no step picked leaves out the open pack or boss nearest the player; with a step picked it skips that step.
 - `status <leader>` prints the run line; while the run's boss steps include one waived (alive elsewhere or not found), it ends with `waived boss <entry> (step <N>)` for each, and the done note names them too (`waived: still alive` or `waived: not found`), so a skipped boss is never read as a kill.
 - `list [<leader>]` prints the loaded plans (map, legs, steps) and, with a leader, the legs of its run's plan.
 - `mode <leader>` prints `mode=bot|player` (or `no-run`) and the player-led sentence.
@@ -399,6 +399,7 @@ Off: the run places no automatic mark and uses only the plan's own crowd-control
 
 The rest gate runs after every fight and before every step.
 It rests a living bot under 80% health, a healer under 50% mana, or other mana under 35% mana until 90% health, 80% healer mana, or 60% other mana, or for 60 s, and checks again every 20 s.
+A party held in combat only by units the group cannot attack (a scripted NPC such as Shadowfang Keep's courtyard Arugal) does not rest: the bots cannot sit, so after those units have held the party for 10 s the gate stands down and the step goes on without waiting out a rest it cannot take. A rest that was due or under way stays pending and runs as soon as the combat flags drop, before the step's pull.
 With `AiPlayerbot.DungeonRunLightRest = 1` (default `1`), before a plain pull or with no fight ahead it starts only under 60% health, 35% healer mana, or 25% other mana, and ends at 75% health, 60% healer mana, or 45% other mana.
 With `AiPlayerbot.DungeonRunFightForward = 1` (default `1`), the next pack within 30 yd is pulled from where the tank stands.
 - Walking to and pulling a waited-for unit that never comes (`AiPlayerbot.DungeonRunStragglerPull`) is **Not on ForeverCore yet**.

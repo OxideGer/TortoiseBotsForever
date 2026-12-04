@@ -24025,6 +24025,10 @@ static void TestUnattackableOnlyFightIsNoFight()
     CHECK(r.note.find("lasted more than") == std::string::npos);
     CHECK(r.note.find("in combat with units the group cannot attack only (entry 7897 (0xF130001ED90075B6) "
         "cannot be attacked): not counted as a fight") != std::string::npos);
+    // A skip waits only for a fight that can end: the let-go is no fight to it, and any other fight is.
+    CHECK(CombatLetGoAllowsSkip(r, true) && CombatLetGoAllowsSkip(r, false));
+    Run quiet = Start(&plan);
+    CHECK(!CombatLetGoAllowsSkip(quiet, true) && CombatLetGoAllowsSkip(quiet, false));
     // The pull step (nothing to pull) is done and the run walks on with the bomb still on the party: the next
     // ticks run no fight timer.
     for (int i = 0; i < 20 && r.step == 0 && r.state == State::Running; ++i)
@@ -24134,6 +24138,60 @@ static void TestUnattackableOnlyFightIsNoFight()
     holdPlan.steps = {hold};
     Run ev = Start(&holdPlan);
     CHECK(InEvent(ev) && !UnattackableFightLetGo(ev, f) && FightOn(ev, f, kTickMs));
+}
+
+// Shadowfang Keep run 3 (2026-12-03, leg 3 step 68): the courtyard's scripted Arugal 10000, which nobody can attack,
+// held the party in combat while the run rested. The fight was let go (UnattackableOnlyFight) but the rest gate still
+// ran to its cap for health and mana the bots could not recover; a party held so has no rest to gain. A rest that
+// started before the grace ends when it elapses, a rest due after it waits for the flags, and once they drop the same
+// step rests before its pull.
+static void TestUnattackableCombatDoesNotHoldTheRest()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 9)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {Bomb()};
+    f.minHealthPct = 40; // under the light start lines: a rest is due
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    Run r = Start(&plan);
+    // The grace elapses with the unit holding the party: the step runs on a quiet view, and a rest due now is not
+    // started (the bots cannot sit until the flags drop).
+    for (std::uint32_t i = 0; i < graceTicks; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.unattackableFight && r.phase != Phase::Rest);
+    ResetStep(r);
+    CHECK(Tick(r, f) != "rest" && r.phase != Phase::Rest && r.restDue);
+    // A rest already running ends when the grace lets the fight go, not at kRestCapMs; the rest stays due.
+    r.phase = Phase::Rest;
+    r.note = "resting";
+    Tick(r, f);
+    CHECK(r.phase != Phase::Rest && r.restDue);
+    // The tick a fight ends on is the tick the grace lets it go: the fight's own rest is kept for the flags, and the
+    // next tick, out of the fight, the same step rests before its pull (no ResetStep).
+    Run q = Start(&plan);
+    q.fighting = true;
+    Facts open = f;
+    open.units = {Unit(2, 6206, 20)}; // an attackable unit of the step is still open: the step does not end
+    for (std::uint32_t i = 0; i + 1 < graceTicks; ++i)
+        Tick(q, open);
+    CHECK(!q.unattackableFight && q.restDue && q.phase != Phase::Rest);
+    Tick(q, open); // the grace elapses: the fight ends, and its rest waits for the flags
+    CHECK(q.unattackableFight && !q.fighting && q.restDue && q.phase != Phase::Rest);
+    Facts dropped = open;
+    dropped.anyInCombat = false;
+    dropped.leadInCombat = false;
+    dropped.engagedUnits.clear();
+    CHECK(Tick(q, dropped) == "rest" && q.phase == Phase::Rest);
+    // Out of the only-unattackable fight the gate works as before: a rest is due and starts.
+    Facts out = f;
+    out.anyInCombat = false;
+    out.leadInCombat = false;
+    out.engagedUnits.clear();
+    ResetStep(r);
+    CHECK(Tick(r, out) == "rest" && r.phase == Phase::Rest);
 }
 
 // A unit the group cannot attack is never pulled, picked up, engaged, focused or crowd-controlled by the run,
@@ -40507,6 +40565,7 @@ int main()
     TestRouteReturnIsNoRepeatedDeath();
     TestPlayerHoldPauseResumesByItself();
     TestUnattackableOnlyFightIsNoFight();
+    TestUnattackableCombatDoesNotHoldTheRest();
     TestUnattackableUnitIsNeverPulledOrPickedUp();
     TestBotHeldByUnattackableDropsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();

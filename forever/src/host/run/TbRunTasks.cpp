@@ -556,6 +556,10 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
     Player* bot = ObjectAccessor::FindPlayer(task.bot);
     Player* lead = ObjectAccessor::FindPlayer(owner);
     PlayerbotAI* ai = bot && bot->IsInWorld() ? AiOf(bot) : nullptr;
+    // A fight only with units the group cannot attack is no fight to the task either (DungeonRun::CombatLetGo): the
+    // walk and the act do not stop in it, as the policy's own step does.
+    RunRec* const runRec = task.ownerKind == OwnerKind::Run ? Find(owner) : nullptr;
+    bool const combatLetGo = runRec && DungeonRun::CombatLetGo(runRec->run);
     Obs o;
     o.botAvailable = ai && bot->FindMap() && bot->IsAlive() && !bot->IsBeingTeleported() && !bot->IsInFlight();
     o.teleporting = bot && bot->IsAlive() && (!bot->IsInWorld() || bot->IsBeingTeleported());
@@ -581,7 +585,7 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
     {
         target = TargetOf(bot, task.target, task.rec.corpse || task.rec.lootLike, task.npcTarget);
         o.targetPresent = target.object() != nullptr;
-        o.inCombat = bot->IsInCombat();
+        o.inCombat = bot->IsInCombat() && !combatLetGo;
         if (WorldObject* object = target.object())
         {
             o.distance = bot->GetDistance(object);
@@ -716,7 +720,11 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     RunTasks& rt = Table()[owner];
     if (rt.byBot.count(bot->GetGUID()))
         return Refuse(RC::kCodeBusy, NameOf(bot) + " is carrying out an earlier order.");
-    if (bot->IsInCombat())
+    // A run that let its whole fight go (a unit the party cannot attack holds it) is no fight: the task goes ahead,
+    // as the policy's own step does (DungeonRun::CombatLetGo).
+    RunRec* const runRec = ownerKind == OwnerKind::Run ? Find(owner) : nullptr;
+    bool const combatLetGo = runRec && DungeonRun::CombatLetGo(runRec->run);
+    if (bot->IsInCombat() && !combatLetGo)
         return Refuse(RC::kCodeInCombat, NameOf(bot) + " is in combat.");
     if (ownerKind == OwnerKind::Run && bot != lead && h3::CommanderGuid(bot->GetGUID()) != owner)
         return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`).");
