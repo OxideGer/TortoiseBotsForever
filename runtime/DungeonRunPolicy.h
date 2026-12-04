@@ -15084,6 +15084,60 @@ inline std::size_t WipeReturnTarget(const Run& r, const Facts& f)
     return static_cast<std::size_t>(-1);
 }
 
+// A full wipe's return may walk back through the points the party reached: the pack that wiped the party stands on
+// the last one (live Shadowfang Keep 2026-12-04: revived at +1 s, the landing guard refused the last reached point,
+// and the return never went). A held point steps back to the next earlier one the party reached, one live read a
+// tick, up to this many (the last ~10 reached points).
+constexpr std::uint32_t kWipeReturnBackReads = 10;
+
+// The earlier point a full wipe's return walks back to (newest first): the nearest run move point strictly before
+// `from` that lies in the wipe's leg or an earlier one, dry and on the near side of a direct step. npos when none.
+inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t from)
+{
+    if (!r.plan || from == 0 || from > r.plan->steps.size())
+        return static_cast<std::size_t>(-1);
+    std::uint8_t const leg = r.step < r.plan->steps.size() ? r.plan->steps[r.step].leg : std::uint8_t(0xff);
+    for (std::size_t j = from; j-- > r.startStep;)
+    {
+        const PlanStep& p = r.plan->steps[j];
+        if (p.kind == PlanStepKind::MoveDirect)
+            break; // never back over a hole
+        if (!IsRunMovePoint(r, j) || p.leg > leg)
+            continue;
+        if (PointInLiquid(&f, p.x, p.y, p.z))
+            continue;
+        return j;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+// The pack that holds the points of a full wipe's return: the pull or boss step of the party's team nearest the last
+// point the party reached, named in the pause (the plan's own word for the pack that wiped it).
+inline std::string WipeReturnHeldPack(const Run& r, std::uint32_t team)
+{
+    std::size_t const last = WipeReturnReached(r);
+    std::size_t best = static_cast<std::size_t>(-1);
+    float bestYd = 0.0f;
+    if (r.plan && last < r.plan->steps.size())
+    {
+        const PlanStep& p = r.plan->steps[last];
+        for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
+        {
+            const PlanStep& s = r.plan->steps[i];
+            if ((s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss) || !ai::StepForTeam(s, team))
+                continue;
+            float const d = ai::PlanDistance(p.x, p.y, p.z, s.x, s.y, s.z);
+            if (best == static_cast<std::size_t>(-1) || d < bestYd)
+            {
+                best = i;
+                bestYd = d;
+            }
+        }
+    }
+    return best == static_cast<std::size_t>(-1) ? "the live hostiles"
+                                                : "the pack of step " + std::to_string(best + 1);
+}
+
 // Why the full wipe's return cannot go now, and whether a wait can clear it: every early return of
 // WipeReturnRescue is one of these, so a live run names the cause in its events.
 inline WipeReturnCheck WipeReturnWhy(const Run& r, const Facts& f)
@@ -15342,8 +15396,12 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     float const destX = skipPoint ? r.strandStandX : p.x;
     float const destY = skipPoint ? r.strandStandY : p.y;
     float const destZ = skipPoint ? r.strandStandZ : p.z;
+    // A wipe return that walked back to an earlier point names it (its landing and the summons follow the point it
+    // went to, not the last one the party reached).
+    bool const wipeBackPoint = WipeSkip(r) && r.strandIdx != WipeReturnReached(r);
     std::string const target = skipPoint
         ? "the stand beside the pack of step " + std::to_string(r.strandIdx + 1)
+        : wipeBackPoint ? "the earlier point of the wipe's return (step " + std::to_string(r.strandIdx + 1) + ")"
         : "the last reached point (step " + std::to_string(r.strandIdx + 1) + ")";
     std::string const spot = Num(r.strandX) + " " + Num(r.strandY) + " " + Num(r.strandZ);
     if (r.strandOn)
@@ -15649,7 +15707,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     }
     // An approach skip's landings are judged before any read or move: the lead bot's point and every other member's landing beside it
     // must be dry on the lead bot's floor (SkipLandingDry, SkipMembersLanding). A dead member is waited for (bounded).
-    float const ordX = OrderedCoord(destX), ordY = OrderedCoord(destY), ordZ = OrderedCoord(destZ);
+    float ordX = OrderedCoord(destX), ordY = OrderedCoord(destY), ordZ = OrderedCoord(destZ);
     if (r.strandApproach && f.dead != 0)
     {
         SkipWaitsForDead(r, "before the first teleport");
@@ -15657,8 +15715,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     }
     if (r.strandApproach && (!SkipLandingDry(f, ordX, ordY, ordZ) || !SkipMembersLanding(f)))
     {
-        NoteSkipRefused(r, !SkipMembersLanding(f) ? "a member is on another map" : "the stand is wet or off its floor",
-            SkipRefusalNumbers(r, f, p));
+        char const* const landing = !SkipMembersLanding(f) ? "a member is on another map" : "the stand is wet or off its floor";
+        if (WipeSkip(r))
+            NoteWipeReturnRefused(r, landing);
+        else
+            NoteSkipRefused(r, landing, SkipRefusalNumbers(r, f, p));
         WholePartyStops(r, f, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
             " is not taken: the point or a member's landing is in liquid or off the lead bot's floor");
         return true;
@@ -15687,9 +15748,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         else if (const std::vector<StandPackReach>* const backRead = RescueLiveReach(f, back.x, back.y, back.z))
         {
-            if (!LiveHostileNearPoint(*backRead, back.x, back.y, back.z))
+            // A full wipe's return judges the earlier point's own landing too: a wet one is no answer either.
+            bool const dry = !WipeSkip(r) ||
+                SkipLandingDry(f, OrderedCoord(back.x), OrderedCoord(back.y), OrderedCoord(back.z));
+            if (dry && !LiveHostileNearPoint(*backRead, back.x, back.y, back.z))
             {
                 dest = r.rescueBackIdx;
+                r.rescueBackFrom = r.rescueBackIdx; // judged: a later held point reads below it
+                r.rescueBackIdx = static_cast<std::size_t>(-1);
                 tx = back.x;
                 ty = back.y;
                 tz = back.z;
@@ -15758,16 +15824,23 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // Never a party join or an earlier point (destChosen: the plan point is held, which the held check never sees then):
     // their landings are read for neither liquid nor hostiles at their own spot, and the walk back after one would redo
     // the capped approach.
-    if (r.strandApproach &&
+    // A full wipe's return is no skip: the pack that wiped the party stands on the last point it reached, so a held
+    // point walks back through the points it reached (below) and a chosen earlier point is its own landing (below)
+    // instead of refusing the return where it stands. A player, an unread slot or liquid still stops it here.
+    char const* const guard = held ? "the stand is held by live hostiles"
+            : destChosen ? "no safe point"
+            : !f.players.empty() ? "a real player is in the party"
+            : f.unreadMemberSlots != 0 ? "a member slot is unread"
+            : "the stand is wet or off its floor";
+    bool const wipeBack = WipeSkip(r) && (held || destChosen) && f.players.empty() && f.unreadMemberSlots == 0;
+    if (r.strandApproach && !wipeBack &&
         (held || destChosen || !f.players.empty() || f.unreadMemberSlots != 0 ||
             !SkipLandingDry(f, ordX, ordY, ordZ)))
     {
-        NoteSkipRefused(r, held ? "the stand is held by live hostiles"
-                : destChosen ? "no safe point"
-                : !f.players.empty() ? "a real player is in the party"
-                : f.unreadMemberSlots != 0 ? "a member slot is unread"
-                : "the stand is wet or off its floor",
-            SkipRefusalNumbers(r, f, p));
+        if (WipeSkip(r))
+            NoteWipeReturnRefused(r, guard);
+        else
+            NoteSkipRefused(r, guard, SkipRefusalNumbers(r, f, p));
         WholePartyStops(r, f, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
             " is not taken: the point is held, in liquid or off its floor, or a player is in the party");
         return true;
@@ -15777,7 +15850,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // together after a wipe stands on the lead bot's spot: there is no group, and the held point used to pause the
     // run after kRescueHoldMs.
     MemberGroup group;
-    bool groupFound = !destChosen && held && MemberGroupPoint(f, p.x, p.y, p.z, group);
+    bool groupFound = !destChosen && held && !WipeSkip(r) && MemberGroupPoint(f, p.x, p.y, p.z, group);
     // The join is bounded by the plan. A party that stands before the run's start step is never joined: the lead bot
     // would be put back behind the placed run (ZG walk 35: the rescue of step 204 joined a party clustered at step
     // 17, before the placed start step 37, and it walked back up for about 9 minutes). The group is classified
@@ -15826,6 +15899,34 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         joinParty();
     else if (!destChosen && held)
     {
+        // A full wipe's return lands on the points the party reached, the last first: the pack that wiped the party
+        // stands on most of them, so each held point asks for the next earlier one's live read (kLiveHostileMarginYd
+        // clear of every hostile's reach), up to kWipeReturnBackReads points. None clear: the run pauses, naming the
+        // pack that holds them.
+        if (WipeSkip(r))
+        {
+            if (r.rescueBackReads < kWipeReturnBackReads)
+            {
+                std::size_t const from = r.rescueBackFrom == static_cast<std::size_t>(-1) ? r.strandIdx : r.rescueBackFrom;
+                std::size_t const back = WipeReturnBackPoint(r, f, from);
+                if (back != static_cast<std::size_t>(-1))
+                {
+                    ++r.rescueBackReads;
+                    r.rescueBackIdx = back;
+                    r.rescueScanMs = 0;
+                    RequestRescueScan(r, back);
+                    std::size_t const refusedAt =
+                        r.rescueBackFrom == static_cast<std::size_t>(-1) ? r.strandIdx : r.rescueBackFrom;
+                    r.note = "wipe return: reading the earlier point of step " + std::to_string(back + 1) +
+                        " for live hostiles (the point of step " + std::to_string(refusedAt + 1) + " is held)";
+                    return true;
+                }
+            }
+            std::string const why = "every recent point is held by hostiles (" + WipeReturnHeldPack(r, f.team) + ")";
+            NoteWipeReturnRefused(r, why);
+            Pause(r, "wipe return refused: " + why);
+            return true;
+        }
         if (r.rescueBackReads < kRescueBackReads)
         {
             std::size_t const from = r.rescueBackFrom == static_cast<std::size_t>(-1) ? r.strandIdx + 1 : r.rescueBackFrom;
@@ -15871,11 +15972,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     if (dest != r.strandIdx)
     {
         // The earlier clear point replaces the held one: the walk back goes on from there, and a failed teleport's
-        // retry reads that point.
+        // retry reads that point. The landing and the members' ring move with it.
         r.strandIdx = dest;
         r.walkBackIdx = r.walkBackStart = dest;
         r.strandParty = false;
         r.rescueHoldMs = 0;
+        ordX = OrderedCoord(tx);
+        ordY = OrderedCoord(ty);
+        ordZ = OrderedCoord(tz);
     }
     // The approach skip's point passed its read and guards: the skip is approved, and the members' teleports go first (SkipApprovedStep).
     if (r.strandApproach)

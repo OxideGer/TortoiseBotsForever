@@ -9373,6 +9373,142 @@ static void TestWipeReturnWaitsInsteadOfWalkingBack()
     CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.walkBackDue);
 }
 
+// Issue #828 (live, round 4): the wipe return landed on the last reached point, where the pack that wiped the party
+// still stood, and the landing guard refused it: no teleport, no `wipe return refused` line, only a skip's refusal.
+// The return walks back through the points the party reached, newest first, and lands on the first one no live
+// hostile holds.
+static void TestWipeReturnStepsBackToAnEarlierClearPoint()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 20, 0, 0),
+        Step(PlanStepKind::Move, 40, 0, 0), Step(PlanStepKind::Move, 60, 0, 0),
+        Step(PlanStepKind::Move, 80, 0, 0), PullStep(100, {1})};
+    plan.steps[5].radius = 5.0f; // the pack's reach does not cover the last reached point
+    Run r = Start(&plan, 5);
+    Facts dead = Party(80);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.leadX = 0.0f;
+    up.leadY = 500.0f; // the entrance, off the plan's line
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 4);
+    // A live hostile stands on the last reached point.
+    auto readHeld = [&](float x)
+    {
+        up.rescueRead = true;
+        up.rescueReadX = x;
+        up.rescueReadY = 0.0f;
+        up.rescueReadZ = 0.0f;
+        StandPackReach pack;
+        pack.x = x;
+        pack.y = 0.0f;
+        pack.z = 0.0f;
+        pack.reachYd = 20.0f;
+        up.rescueReach = {pack};
+    };
+    auto readClear = [&](float x)
+    {
+        up.rescueRead = true;
+        up.rescueReadX = x;
+        up.rescueReadY = 0.0f;
+        up.rescueReadZ = 0.0f;
+        up.rescueReach.clear();
+    };
+    readHeld(80.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.note == "wipe return: reading the earlier point of step 4 for live hostiles (the point of step 5 is held)");
+    CHECK(r.rescueScanWanted && r.rescueScanX == 60.0f);
+    readHeld(60.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.note == "wipe return: reading the earlier point of step 3 for live hostiles (the point of step 4 is held)");
+    CHECK(r.rescueScanX == 40.0f);
+    readHeld(40.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.rescueScanX == 20.0f);
+    // Three points back is clear: the party lands there, the members first and the lead bot last.
+    readClear(20.0f);
+    std::string const first = Tick(r, up);
+    CHECK(first.compare(0, 7, "rescue ") == 0 && first.find(" skip") != std::string::npos);
+    CHECK(r.strandIdx == 1 && r.walkBackIdx == 1 && r.strandApproach && r.skipApproved);
+    CHECK(r.note.find("teleported beside the lead bot's landing") != std::string::npos);
+    std::string lead;
+    for (int i = 0; i < 8 && !r.strandOn; ++i)
+    {
+        readClear(20.0f); // the earlier point's own read before every teleport
+        lead = Tick(r, up);
+    }
+    CHECK(r.strandOn);
+    CHECK(lead.find(" to 20.0 0.0 0.0 skip") != std::string::npos);
+    CHECK(r.state == State::Running);
+}
+
+// Issue #828 (live, round 4): every recent point is held by the pack that wiped the party: the return says so, with
+// its own event kind and text, instead of the skip's, and pauses.
+static void TestWipeReturnPausesWhenEveryRecentPointIsHeld()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 20, 0, 0),
+        Step(PlanStepKind::Move, 40, 0, 0), Step(PlanStepKind::Move, 60, 0, 0),
+        Step(PlanStepKind::Move, 80, 0, 0), PullStep(100, {1})};
+    plan.steps[5].radius = 5.0f;
+    Run r = Start(&plan, 5);
+    Facts dead = Party(80);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.leadX = 0.0f;
+    up.leadY = 500.0f;
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 4);
+    for (int i = 0; i < 8 && r.state == State::Running; ++i)
+    {
+        float const at = r.rescueScanX;
+        up.rescueRead = true;
+        up.rescueReadX = at;
+        up.rescueReadY = 0.0f;
+        up.rescueReadZ = 0.0f;
+        StandPackReach pack;
+        pack.x = at;
+        pack.y = 0.0f;
+        pack.z = 0.0f;
+        pack.reachYd = 20.0f;
+        up.rescueReach = {pack};
+        Tick(r, up);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note == "wipe return refused: every recent point is held by hostiles (the pack of step 6)");
+    std::vector<std::string> const refused = TakeWipeReturnRefusals(r);
+    CHECK(refused.size() == 1 &&
+        refused[0] == "wipe return refused: every recent point is held by hostiles (the pack of step 6)");
+    CHECK(TakeSkipRefusals(r).empty()); // never the skip's text
+}
+
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
 // gather), then walks the plan's own move points back from the entrance to
 // the step; it counts the wipe; the third at one step pauses as before.
@@ -42382,6 +42518,8 @@ int main()
     TestWipeReturnFromAStepCountsItsOwnPoint();
     TestWipeReturnSaysWhyItRefused();
     TestWipeReturnWaitsInsteadOfWalkingBack();
+    TestWipeReturnStepsBackToAnEarlierClearPoint();
+    TestWipeReturnPausesWhenEveryRecentPointIsHeld();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();
