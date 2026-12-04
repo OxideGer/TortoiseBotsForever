@@ -12625,6 +12625,9 @@ inline bool TryPullSkip(Run& r, const Facts& f, const PlanStep& s, const std::st
 {
     if (s.kind != PlanStepKind::Pull)
         return false;
+    // No floor read: the facts are a stand-in's (a refused pullback's own spot), not the tick's, so no stand is judged.
+    if (!f.pointFloorZ)
+        return false;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     if (!PullSkipStand(f, s, x, y, z))
     {
