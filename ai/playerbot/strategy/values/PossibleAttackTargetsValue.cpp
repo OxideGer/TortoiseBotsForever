@@ -326,11 +326,19 @@ bool PossibleAttackTargetsValue::IgnoredMobAttacksParty(Unit* target, Player* pl
 
 bool PossibleAttackTargetsValue::IsValid(Unit* target, Player* player, float range, bool ignoreCC, bool checkAttackerValid)
 {
+    // Self-defence: a unit that holds this player as victim, or that damaged it
+    // inside the answer window, is answered even while the core has it flagged
+    // evading/unreachable. The damage memory outlives getAttackers(), which is
+    // where an evading attacker disappears before it stops mattering.
+    PlayerbotAI* viewerAi = player ? PlayerbotAIStorage::Instance().GetAI(player) : nullptr;
+    bool const selfDefence = target && player && (target->GetVictim() == player ||
+        (viewerAi && viewerAi->WasRecentlyDamagedBy(target)));
+
     // Nothing about an evading creature makes it attackable: the core absorbs every point
     // of damage aimed at it, so the early "it has a victim / a target guid / it is my
     // attack target" acceptances below must not vouch for one. Held as "attack target" it
     // would otherwise stay a possible target for as long as the creature is away from home.
-    if (target && target->IsCreature() && static_cast<Creature*>(target)->IsInEvadeMode())
+    if (target && target->IsCreature() && static_cast<Creature*>(target)->IsInEvadeMode() && !selfDefence)
         return false;
 
     // AiPlayerbot.DungeonRunCharmYield: a group member a creature is charming is no target for any pick that bypasses

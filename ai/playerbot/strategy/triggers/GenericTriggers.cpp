@@ -732,7 +732,12 @@ bool InvalidTargetTrigger::IsActive()
 
 bool NoTargetTrigger::IsActive()
 {
-	return !AI_VALUE(Unit*, "current target") || AI_VALUE2(bool, "invalid target", "current target");
+	// A unit that damaged the bot inside ai::AttackerAnswerWindowMs is a target of
+	// its own even while a live "current target" exists: without this the only
+	// non-combat attack row ("attack anything" under this trigger) never ran, and
+	// the bot kept its back turned to the mob hitting it.
+	return !AI_VALUE(Unit*, "current target") || AI_VALUE2(bool, "invalid target", "current target") ||
+		ai->RecentHostileDamager() != nullptr;
 }
 
 bool MasterTargetActiveTrigger::IsActive()
