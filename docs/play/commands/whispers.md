@@ -258,6 +258,7 @@ The item is a link, a name from the bags or bank, or a bag/bank search; a bare `
 | `logout` | none | Owner or GM | Logs the bot out cleanly. |
 | `logout cancel` | none | Owner or GM | Cancels a logout in progress. |
 | `speak` | `<text>[/channel text]` | Owner or GM | Makes the bot say the text in chat or a channel. |
+| `say it` | none | Owner or GM | The bot says "wth this is bs" in `/say`. Typed in party chat, every bot of yours in the party says it at once; whispered, only that bot. Needs `TortoiseBots.Chat.Say = 1` (default 0: the bots stay quiet). `.bot command <bot> say it` works too; `.bot cmd` has no `say it` order. |
 | `d` / `do` | `<action name>` | Owner or GM | Runs a registered AI action by name. |
 | `roll <need\|greed\|pass\|auto>` | `[item]` | Owner or GM | Votes on open loot rolls. |
 | `follow target` | `<name\|none>` | Group member | Makes the bot follow that party member; `none` clears the custom target. |
