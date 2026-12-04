@@ -2261,6 +2261,60 @@ static void TestApproachSkipRosterShrinkPauses()
     CHECK(r.note.find("the party changed before every teleport was sent (1 member(s) moved)") != std::string::npos);
 }
 
+// A patrol that walks into the landing after a member moved: the next member's teleport is judged on a fresh read of the
+// point (the live runs' skip could have teleported into it), and no order goes until that read answers.
+static void TestApproachSkipFreshReadBeforeEverySend()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 1000, 0, 0)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.members = {Mem("Priest", 3), Mem("Mage", 4)};
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    for (int i = 0; i < 40 && !r.strandDue && r.state == State::Running; ++i)
+    {
+        f.approachX = 40;
+        Tick(r, f);
+        f.leadX = 40;
+        Tick(r, f);
+        f.leadX = 0;
+    }
+    CHECK(r.strandDue && r.strandApproach);
+    f.rescueRead = true;
+    f.rescueReadX = 1000.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach.clear();
+    std::string first;
+    StrandedTeleportTick(r, f, kTickMs, first);
+    CHECK(first.find("rescue Priest from ") == 0);
+    CHECK(r.state == State::Running && r.skipMembersSent == 1);
+    // The next teleport's read is not in yet: the skip holds and asks for one, and no order goes out.
+    f.rescueRead = false;
+    std::string held;
+    StrandedTeleportTick(r, f, kTickMs, held);
+    CHECK(held.empty() && r.state == State::Running);
+    CHECK(r.note.find("reading the landing for live hostiles again") != std::string::npos);
+    // The read answers with a patrol on the landing: the next teleport would drop a member into it, so the skip stops
+    // with the member that already moved.
+    f.rescueRead = true;
+    StandPackReach patrol;
+    patrol.x = 1000.0f;
+    patrol.y = 0.0f;
+    patrol.z = 0.0f;
+    patrol.reachYd = 5.0f;
+    f.rescueReach = {patrol};
+    std::string unsafe;
+    StrandedTeleportTick(r, f, kTickMs, unsafe);
+    CHECK(unsafe.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("live hostiles hold the landing after 1 member(s) moved") != std::string::npos);
+}
+
 // The approach cap's teleport skips are counted per run (Run::approachSkips, kMaxApproachSkips): a skip counts when its
 // teleport is sent, a refused send gives it back, and a held one (never sent) spends none. The first three of a run go through, one a step; the cap after them
 // pauses with the count. The count runs on across the steps; a wet point at the cap is no skip (no count, the hops' pause as
@@ -41192,6 +41246,7 @@ int main()
     TestApproachHopCapSkipsMoveStepByTeleport();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachSkipRosterShrinkPauses();
+    TestApproachSkipFreshReadBeforeEverySend();
     TestApproachSkipsStopAtThreePerRun();
     TestApproachSkipCountIsSentNotLanded();
     TestApproachSkipRetryKeepsTheCap();

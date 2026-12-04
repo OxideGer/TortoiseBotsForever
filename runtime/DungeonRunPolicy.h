@@ -13013,6 +13013,7 @@ inline void SkipWaitsForDead(Run& r, const std::string& when)
 {
     StrandCountsForStep(r);
     ++r.strandWaits;
+    r.rescueScanWanted = false; // the read is taken again before the next teleport, never one a tick of the wait
     if (r.strandWaits < kStrandWaits)
     {
         r.note = "approach skip: waiting for a dead member to be revived (" + when + ")";
@@ -14853,6 +14854,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         if (f.anyInCombat || f.leadInCombat)
         {
             r.note = "approach skip: the party is in a fight, the next teleport waits for it to end";
+            r.rescueScanWanted = false; // a read taken before the fight says nothing its end will use
+            r.rescueScanMs = 0;
             return true;
         }
         if (SkipRosterKey(f) != r.skipRoster)
@@ -14869,7 +14872,46 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         if (r.skipMembersSent < SkipMemberList(f).size())
         {
-            SkipNextMember(r, f, OrderedCoord(p.x), OrderedCoord(p.y), OrderedCoord(p.z), order);
+            // Each teleport is judged on a read of the point from this tick: a patrol that walked onto the landing while
+            // the skip waited (a fight, a death) stops it here instead of being teleported onto. No read yet: ask for one
+            // and hold (bounded), never send on the approval's older one.
+            float const ox = OrderedCoord(p.x), oy = OrderedCoord(p.y), oz = OrderedCoord(p.z);
+            if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, p.x, p.y, p.z))
+            {
+                if (!f.pointFloorZ || LiveHostileNearPoint(*live, ox, oy, f.pointFloorZ(ox, oy, oz) + kSkipFloorAboveYd))
+                {
+                    r.strandDue = false;
+                    r.strandApproach = false;
+                    r.skipApproved = false;
+                    r.walkBack = false;
+                    r.rescueScanWanted = false;
+                    r.rescueHoldMs = 0;
+                    Pause(r, "approach skip: live hostiles hold the landing after " + std::to_string(r.skipMembersSent) +
+                        " member(s) moved");
+                    return true;
+                }
+                r.rescueScanMs = 0;
+                SkipNextMember(r, f, ox, oy, oz, order);
+                // The next teleport reads the point afresh: one grid scan a send, never one a tick of a long wait.
+                RequestRescueScan(r, r.strandIdx);
+                return true;
+            }
+            r.rescueScanMs += dt;
+            if (r.rescueScanMs >= kRescueScanWaitMs)
+            {
+                r.strandDue = false;
+                r.strandApproach = false;
+                r.skipApproved = false;
+                r.walkBack = false;
+                r.rescueScanWanted = false;
+                r.rescueHoldMs = 0;
+                Pause(r, "approach skip: the landing could not be read again before the next teleport (" +
+                    std::to_string(r.skipMembersSent) + " member(s) moved)");
+                return true;
+            }
+            RequestRescueScan(r, r.strandIdx);
+            r.note = "approach skip: reading the landing for live hostiles again before the next teleport (" +
+                std::to_string(r.skipMembersSent) + " of " + std::to_string(SkipMemberList(f).size()) + " moved)";
             return true;
         }
     }
