@@ -521,7 +521,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
                                  : uint32(ai::TravelDestinationPurpose::Mail),
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z));
             trip.armedAtMs = GameTime::GetGameTimeMS();
-            trip.bestDistanceYd = std::sqrt(candidate.sqDistance2d(botPos));
+            trip.bestDistanceYd = std::sqrt(
+                ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z).sqDistance2d(botPos));
         }
 
         ai::TravelTarget* target = TravelTargetFor(bot);
