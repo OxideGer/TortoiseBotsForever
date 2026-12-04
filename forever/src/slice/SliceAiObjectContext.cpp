@@ -805,7 +805,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (214 of its keys)
+    // the registry of TriggerContext (215 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -1479,7 +1479,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 110, kActions = 324, kTriggers = 349, kValues = 287;
+    constexpr unsigned kStrategies = 110, kActions = 324, kTriggers = 350, kValues = 287;
 }
 }
 
