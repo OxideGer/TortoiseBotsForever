@@ -39,9 +39,11 @@
 #include "Player.h"
 
 #include "TbBotMgr.h"
+#include "playerbot/BossTacticsStand.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/strategy/Event.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/BotManager.h"
 
@@ -1247,52 +1249,52 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
 
 // A revived member walks back the way the run walks: its follow uses the same swim route lowering (WorldPosition::getPathStepFrom). A follow
 // through water can still find no route (a follow never hands its move to the core's swim), and the party then waits for a bot that cannot come
-// back: the regroup's gather ceiling pauses the run. A bot that was revived (BotMgr::RunningBack) and has not moved a yard for kReviveStuckMs
-// while in the water is put beside the lead once. Bots only: never the commander, a real player, or the lead itself.
-constexpr uint32 kReviveStuckMs = 30000;
-constexpr float kReviveStuckMovedYd = 1.0f;
-
+// back: the regroup's gather ceiling pauses the run. The water teleport is a last resort (ReviveWaterPolicy.h): a bot that was revived
+// (BotMgr::RunningBack) and whose distance to the lead has not shrunk by 5 yd in 30 s while in the water is put beside the lead once, and
+// never while it is in a fight, holds a boss tactic's movement or is surfacing for breath. Bots only: never the commander, a real player,
+// or the lead itself.
 void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
 {
     if (!lead || !lead->IsAlive() || !group)
         return;
-    std::set<ObjectGuid> stuckNow;
+    std::set<ObjectGuid> inParty;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* const member = ObjectAccessor::FindPlayer(slot.guid);
         if (!member || member == lead || !member->IsInWorld() || member->IsBeingTeleported() ||
-            !BotMgr::Instance().IsBot(slot.guid) || !BotMgr::Instance().RunningBack(slot.guid))
+            !BotMgr::Instance().IsBot(slot.guid))
             continue;
-        if (!member->IsInWater() && !member->IsUnderWater())
-            continue;
-        stuckNow.insert(slot.guid);
-        RunRec::ReviveStuck& stuck = rec.reviveStuck[slot.guid];
-        float const moved = stuck.sinceMs
-            ? std::sqrt((member->GetPositionX() - stuck.x) * (member->GetPositionX() - stuck.x) +
-                (member->GetPositionY() - stuck.y) * (member->GetPositionY() - stuck.y) +
-                (member->GetPositionZ() - stuck.z) * (member->GetPositionZ() - stuck.z))
-            : 0.0f;
-        if (!stuck.sinceMs || moved > kReviveStuckMovedYd)
+        inParty.insert(slot.guid);
+        PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
+        ai::revwater::Gate gate;
+        gate.runningBack = BotMgr::Instance().RunningBack(slot.guid);
+        gate.inWater = member->IsInWater() || member->IsUnderWater();
+        gate.inCombat = member->IsInCombat() || PartyInCombat(rec);
+        gate.bossMovementOwner = ai && ai::BossMovementOwnedByTactics(ai, member);
+        gate.surfacingForBreath = ai && ai::SurfacingForBreath(ai);
+        auto const watching = rec.reviveStuck.find(slot.guid);
+        if (!ai || !ai::revwater::Allowed(gate))
         {
-            stuck.x = member->GetPositionX();
-            stuck.y = member->GetPositionY();
-            stuck.z = member->GetPositionZ();
-            stuck.sinceMs = nowMs ? nowMs : 1;
+            if (watching != rec.reviveStuck.end())
+                rec.reviveStuck.erase(watching);
             continue;
         }
-        if (nowMs - stuck.sinceMs < kReviveStuckMs)
+        // A distance across maps means nothing: a member on another map starts its window from the trip over.
+        float const leadYd = member->GetMap() == lead->GetMap() ? member->GetDistance(lead) : 1.0e9f;
+        ai::revwater::Watch& watch = watching != rec.reviveStuck.end() ? watching->second : rec.reviveStuck[slot.guid];
+        if (ai::revwater::Tick(watch, leadYd, nowMs) != ai::revwater::Step::Fire)
             continue;
         h3::Rec answer("tele");
         h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, answer, nullptr, true, true, true);
         int32 const at = rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1;
         Note(rec, nowMs, "revive-teleport", at, result.started
-            ? std::string("revived member in the water with no progress for 30 s: ") + member->GetName() + " is put beside the lead"
-            : std::string("revived member in the water with no progress for 30 s: teleport refused (") + result.code + ") " + result.text);
+            ? std::string("revived member in the water made no 5 yd of progress toward the lead in 30 s: ") + member->GetName() + " is put beside the lead"
+            : std::string("revived member in the water made no 5 yd of progress toward the lead in 30 s: teleport refused (") + result.code + ") " + result.text);
         rec.reviveStuck.erase(slot.guid);
     }
-    // A member that left the water, reached the lead or died starts fresh next time.
+    // A member that left the party stops being watched; an ineligible or teleported one was dropped above.
     for (auto it = rec.reviveStuck.begin(); it != rec.reviveStuck.end();)
-        if (stuckNow.count(it->first))
+        if (inParty.count(it->first))
             ++it;
         else
             it = rec.reviveStuck.erase(it);

@@ -2455,6 +2455,11 @@ BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)
     return ownerMemo.Get(ai,bot,scanScopeEpoch,[&]{ return BossMovementOwner(ReadBossMoverClaims(ai,bot)); });
 }
 
+bool BossMovementOwnedByTactics(PlayerbotAI* ai,Player* bot)
+{
+    return BossMovementOwnerOf(ai,bot)!=BossMover::None;
+}
+
 bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
 {
     if (!ai || !bot || !OwnershipOn()) return false;

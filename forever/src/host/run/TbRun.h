@@ -13,6 +13,7 @@
 #include "host/run/TbRunStopPure.h"
 #include "host/run/TbRunHooks.h"
 #include "ai/playerbot/policy/dungeon/TankStillPolicy.h"
+#include "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h"
 #include "runtime/DungeonRunPolicy.h"
 #include "runtime/PlayerLedPolicy.h"
 
@@ -131,10 +132,9 @@ struct RunRec
     // to explain bots leaving the instance.
     std::set<std::string> offPlanSeen;
     size_t wadeLoggedStep = size_t(-1);          // the step whose wet wade hop was logged (one line per wet hop, not per order)
-    // A revived member still walking back that has not moved for a while in the water: where it was last seen and since when, so the
-    // run can put it beside the lead instead of waiting for the regroup's gather pause (TbRun.cpp, kReviveStuckMs).
-    struct ReviveStuck { float x = 0.0f, y = 0.0f, z = 0.0f; uint32 sinceMs = 0; };
-    std::map<ObjectGuid, ReviveStuck> reviveStuck;
+    // A revived member still walking back that is stuck in the water: its distance to the lead when the stall window opened and
+    // since when (ReviveWaterPolicy.h), so the run can put it beside the lead instead of waiting for the regroup's gather pause.
+    std::map<ObjectGuid, ai::revwater::Watch> reviveStuck;
 
     // ---- S9 (package C9): what the run keys and the step-end events read. Plain data from the last tick's facts: the facts the policy decided on. ----
     std::string carrier;                         // the bot a loot / open / use_item step goes to (empty on any other step)

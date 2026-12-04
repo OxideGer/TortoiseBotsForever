@@ -3,8 +3,9 @@
 
 A revived member walks back after the lead, and its follow uses the same swim route lowering as the run's walks
 (WorldPosition::getPathStepFrom). A follow that finds no route through the water never hands its move to the core's swim, so the member
-stands in the pool while the party waits at the regroup's gather ceiling, and the run pauses. A bot that was revived and makes no
-progress in the water for 30 s is put beside the lead once: bots only, never the commander, a real player or the lead itself.
+stands in the pool while the party waits at the regroup's gather ceiling, and the run pauses. The rule and its 5 yd / 30 s clock are pure
+(ReviveWaterPolicy.h, tools/test_revive_water_policy.cpp); these checks pin that the run fills every gate from live state and that the
+teleport cannot fire in a fight, under a boss tactic or during a breath surfacing.
 """
 import re
 import unittest
@@ -12,10 +13,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SRC = ROOT / "forever" / "src" / "host"
+AI = ROOT / "ai" / "playerbot"
 
 
-def text(rel):
-    return (SRC / rel).read_text()
+def text(path):
+    return path.read_text()
 
 
 def function_body(source, signature_regex):
@@ -34,28 +36,55 @@ def function_body(source, signature_regex):
 
 
 class ReviveTeleportWiring(unittest.TestCase):
-    def test_the_run_teleports_a_stuck_revived_bot(self):
-        run = text("run/TbRun.cpp")
-        body = function_body(run, r"void TeleportStuckRevived\(RunRec& rec, Player\* lead, Group\* group, uint32 nowMs\)")
-        self.assertIn("BotMgr::Instance().RunningBack(slot.guid)", body)
-        self.assertIn("BotMgr::Instance().IsBot(slot.guid)", body)
-        self.assertIn("member->IsInWater()", body)
-        self.assertIn("member->IsUnderWater()", body)
-        self.assertIn("kReviveStuckMs = 30000", run)
-        self.assertIn("h4::TeleportBotNextTo(member, lead, false, answer, nullptr, true, true, true)", body)
-        self.assertIn('Note(rec, nowMs, "revive-teleport"', body)
-        # A member that reached the water's edge, was not revived, or left stops being watched.
-        self.assertIn("rec.reviveStuck.erase(", body)
+    def setUp(self):
+        self.run = text(SRC / "run" / "TbRun.cpp")
+        self.body = function_body(
+            self.run, r"void TeleportStuckRevived\(RunRec& rec, Player\* lead, Group\* group, uint32 nowMs\)")
+
+    def test_the_run_teleports_only_an_eligible_revived_bot(self):
+        self.assertIn("BotMgr::Instance().RunningBack(slot.guid)", self.body)
+        self.assertIn("BotMgr::Instance().IsBot(slot.guid)", self.body)
+        self.assertIn("ai::revwater::Allowed(gate)", self.body)
+        self.assertIn("ai::revwater::Tick(watch, leadYd, nowMs)", self.body)
+
+    def test_the_gate_reads_every_condition(self):
+        # (a) post-revive run-back, still in the water.
+        self.assertIn("gate.runningBack = BotMgr::Instance().RunningBack(slot.guid)", self.body)
+        self.assertIn("gate.inWater = member->IsInWater() || member->IsUnderWater()", self.body)
+        # (b) no fight, not its own and not the run's.
+        self.assertIn("gate.inCombat = member->IsInCombat() || PartyInCombat(rec)", self.body)
+        # (c) no boss tactic owns its movement.
+        self.assertIn("gate.bossMovementOwner = ai && ai::BossMovementOwnedByTactics(ai, member)", self.body)
+        # (d) no breath surfacing under way.
+        self.assertIn("gate.surfacingForBreath = ai && ai::SurfacingForBreath(ai)", self.body)
+
+    def test_progress_is_distance_to_the_lead_not_movement(self):
+        # The old rule restarted on any 1 yd of movement, which bobbed a surfacing bot's clock forever.
+        self.assertNotIn("kReviveStuckMovedYd", self.run)
+        self.assertNotIn("kReviveStuckMs", self.run)
+        self.assertIn("member->GetDistance(lead)", self.body)
+
+    def test_the_teleport_and_the_note(self):
+        self.assertIn("h4::TeleportBotNextTo(member, lead, false, answer, nullptr, true, true, true)", self.body)
+        self.assertIn('Note(rec, nowMs, "revive-teleport"', self.body)
+        # Fired or refused, the clock is dropped; a member out of the party stops being watched.
+        self.assertIn("rec.reviveStuck.erase(", self.body)
 
     def test_the_tick_runs_it_before_the_facts(self):
-        run = text("run/TbRun.cpp")
-        self.assertLess(run.index("TeleportStuckRevived(rec, lead, group, nowMs)"),
-                        run.index("if (!ReadFacts(rec, nowMs, facts))"))
+        self.assertLess(self.run.index("TeleportStuckRevived(rec, lead, group, nowMs)"),
+                        self.run.index("if (!ReadFacts(rec, nowMs, facts))"))
 
-    def test_the_record_keeps_the_stall(self):
-        hdr = text("run/TbRun.h")
-        self.assertIn("struct ReviveStuck { float x = 0.0f, y = 0.0f, z = 0.0f; uint32 sinceMs = 0; };", hdr)
-        self.assertIn("std::map<ObjectGuid, ReviveStuck> reviveStuck;", hdr)
+    def test_the_record_keeps_the_stall_window(self):
+        hdr = text(SRC / "run" / "TbRun.h")
+        self.assertIn("std::map<ObjectGuid, ai::revwater::Watch> reviveStuck;", hdr)
+        self.assertIn('#include "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h"', hdr)
+
+    def test_the_owner_query_is_declared_and_defined(self):
+        hdr = text(AI / "BossTacticsStand.h")
+        self.assertIn("bool BossMovementOwnedByTactics(PlayerbotAI* ai, Player* bot);", hdr)
+        slice = text(ROOT / "forever" / "src" / "slice" / "SliceBossTactics.cpp")
+        body = function_body(slice, r"bool BossMovementOwnedByTactics\(PlayerbotAI\* ai,Player\* bot\)")
+        self.assertIn("BossMovementOwnerOf(ai,bot)!=BossMover::None", body)
 
 
 if __name__ == "__main__":
