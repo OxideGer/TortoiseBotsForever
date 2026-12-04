@@ -1471,11 +1471,10 @@ void TestEscortMemberCatchUpAtWave(ai::DungeonPlan const* plan)
         fx::ReadStepFacts(f, at, lead, probe, w);
         return f;
     };
-    // The healer is already 40 yd behind when the row is covered: its catch-up goes out on the tick the row would be
-    // left, so the step advances only after it (the wave does not start with the healer lost).
-    bool walked = false;
-    for (int t = 0; t < 3 && !walked && at.step == dup; ++t)
-    {
+    // The healer is already 40 yd behind when the row is covered and stays there: its catch-up goes out, the row waits
+    // for it (bounded, so a member who cannot path does not hold the escort), and the wave does not start with it lost
+    // before the wait runs out.
+    auto readBehind = [&]() {
         Facts f = readNow(w, at);
         for (MemberFact& m : f.members)
             if (m.name == "Mpriest")
@@ -1484,12 +1483,19 @@ void TestEscortMemberCatchUpAtWave(ai::DungeonPlan const* plan)
                 m.y = w.y - 40.0f;
                 m.z = w.z;
             }
-        walked = Tick(at, f, 1000).rfind("walk Mpriest", 0) == 0;
-    }
+        return f;
+    };
+    bool walked = false;
+    for (int t = 0; t < 3 && !walked && at.step == dup; ++t)
+        walked = Tick(at, readBehind(), 1000).rfind("walk Mpriest", 0) == 0;
     CHECK(walked);
     CHECK(at.step == dup);                      // the order went out before the row was left
-    Tick(at, readNow(w, at), 1000);
-    CHECK(at.step == dup + 1);                  // ... and then the hold is entered
+    for (int t = 0; t < 3; ++t)
+        Tick(at, readBehind(), 1000);           // ordered, not arrived (the NPC stands still: no re-send)
+    CHECK(at.step == dup);                      // the row still waits: the healer is 40 yd out
+    for (int t = 0; t < 10 && at.step == dup; ++t)
+        Tick(at, readBehind(), 1000);
+    CHECK(at.step == dup + 1);                  // the wait is bounded; the hold begins
 }
 
 // Every member the escort NPC left behind walks to him by its own path (WalkOrder), one a tick, on the event's walk legs:
@@ -1644,6 +1650,56 @@ void TestEscortHoldReadsTheSpot(ai::DungeonPlan const* plan)
     for (UnitFact const& u : f.units)
         waveRead = waveRead || u.guid == 8062;
     CHECK(waveRead);
+}
+
+// A live attacker of the escort NPC is the event's wherever it stands, even outside the row's radius and the NPC's: it is
+// read (the event cannot be called dead while it still targets him) and the started hold does not end.
+void TestEscortAttackerOutsideRadii(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    World w;
+    Run at;
+    ReadAt(plan, vipers, w, at);
+    w.mobs.clear();
+    Mob npc;
+    npc.handle = 8071;
+    npc.entry = 3678;
+    npc.x = hold.x + 2.0f;
+    npc.y = hold.y;
+    npc.z = hold.z;
+    w.mobs.push_back(npc);
+    Mob attacker;
+    attacker.handle = 8072;
+    attacker.entry = 3636;                      // not a row unit: it is read only as the NPC's attacker
+    attacker.x = npc.x + 60.0f;
+    attacker.y = npc.y;
+    attacker.z = npc.z;
+    attacker.engaged = true;
+    attacker.victim = npc.handle;
+    w.mobs.push_back(attacker);
+    at.eventStarted = true;
+    Facts f;
+    BuildPartyFacts(f, w);
+    fx::LeadView lead;
+    lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+    DungeonRun::MoveProbeCache probe;
+    fx::ReadStepFacts(f, at, lead, probe, w);
+    CHECK(f.eventNpcRead && f.eventNpcAlive);
+    bool read = false;
+    for (UnitFact const& u : f.units)
+        read = read || (u.guid == 8072 && u.victimNpc);
+    CHECK(read);
+    Tick(at, f, 1000);
+    CHECK(at.step == vipers);                   // a live attacker keeps the hold open
 }
 
 // The escort NPC's death is seen on the event's walk legs, not only at its holds: a corpse stops the run on the tick it
@@ -2956,6 +3012,7 @@ int main(int argc, char** argv)
     TestEscortNpcDiesOnTheWalk(plan);
     TestEscortMemberCatchUpAtWave(plan);
     TestEscortHoldReadsTheSpot(plan);
+    TestEscortAttackerOutsideRadii(plan);
     TestEscortNpcAttackerFirst(plan);
     TestEscortAttackerAwayInFight(plan);
     TestEscortAttackerBudgetsAndOffSight(plan);

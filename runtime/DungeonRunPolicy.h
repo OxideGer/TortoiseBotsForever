@@ -757,6 +757,9 @@ constexpr float kEscortRetargetYd = 10.0f;
 // following the lead alone leaves a bot taken by its own fight behind (the tank and healer 100 yd back on the ritual walk
 // while the other three stood elsewhere). One member a tick, the farthest due first.
 constexpr float kEscortMemberYd = 30.0f;
+// The row before a wave hold waits this long for a member still farther than kEscortMemberYd from the NPC (its catch-up
+// is out; a member who cannot path must not hold the escort), then the hold begins with the member named as behind.
+constexpr std::uint32_t kEscortHoldWaitMs = 10000;
 // A fight at an escort hold with its NPC this far from the lead bot: the escort comes before the party's own fight. A
 // unit on the NPC within the lead bot's own guard reach is ordered first (the damage bots break off to it, or the tank
 // goes); farther than that the lead bot follows the NPC (EscortFollowTick), the party follows him, and the tank drags its
@@ -3520,6 +3523,8 @@ struct Run
     float escortWalkBestYd = 0.0f;
     std::uint32_t escortWalkStallMs = 0;
     std::uint32_t escortWalkStallTries = 0;
+    // The row before a wave hold: how long it has waited for a member still out of the escort's reach.
+    std::uint32_t escortHoldWaitMs = 0;
     // A member left behind the escort NPC, walked to him by its own path (EscortMemberWalkTick): the point its last walk
     // went to and the run clock it went out at, so a walking NPC costs a walk per kEscortRetargetYd of his road, not one
     // a tick. Kept across the event's walk legs (a new run starts empty).
@@ -4252,6 +4257,7 @@ inline void ResetStep(Run& r)
     r.escortWalkBestYd = 0.0f;
     r.escortWalkStallMs = 0;
     r.escortWalkStallTries = 0;
+    r.escortHoldWaitMs = 0;
     r.escortOrder.clear();
     r.escortOrderParty = false;
     r.escortRefused.clear();
@@ -16972,6 +16978,29 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             return;
         if (leadToNpc <= kEscortFollowYd && (npcAtPoint || EscortBeyondPoint(r, f)))
         {
+            // The row before a wave hold waits (bounded) for a member still out of the escort's reach: the catch-up
+            // order is out, but a healer who arrives after the wave started is little use (a member who cannot path
+            // must not hold the escort for ever).
+            float worstYd = 0.0f;
+            if (r.step + 1 < r.plan->steps.size() && r.plan->steps[r.step + 1].kind == PlanStepKind::Hold &&
+                (r.plan->steps[r.step + 1].flags & ai::kPlanFlagEscortNpc))
+                for (const MemberFact& m : f.members)
+                    if (!m.name.empty() && m.name != f.carrier && !m.frozen && !m.held && !m.offPlanMap)
+                        worstYd = std::max(worstYd,
+                            ai::PlanDistance(m.x, m.y, m.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ));
+            if (worstYd > kEscortMemberYd)
+            {
+                r.escortHoldWaitMs += dt;
+                if (r.escortHoldWaitMs < kEscortHoldWaitMs)
+                {
+                    note("event: walking to the wave with a member still " + Num(worstYd) + " yd behind");
+                    return;
+                }
+                NoteCheckpoint(r, r.step);
+                NextStep(r, "the escort walked past the point; a member " + Num(worstYd) +
+                    " yd behind after " + std::to_string(kEscortHoldWaitMs / 1000) + " s of catch-up");
+                return;
+            }
             NoteCheckpoint(r, r.step);
             NextStep(r, "the escort walked past the point");
             return;

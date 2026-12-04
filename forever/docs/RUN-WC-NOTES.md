@@ -970,7 +970,9 @@ Three rules changed:
 * **The whole party, not only the lead.** `EscortMemberWalkTick` walks every member more than `kEscortMemberYd` (30 yd)
   from the NPC to a point `kEscortStopYd` short of him by its own path (`walk <bot>`, `WalkOrder`), one member a tick,
   the farthest due first, on the event's walk legs (a hold's own stands place the party; the move row before it is
-  not left while a member's catch-up is due, so the healer is brought in before the wave). Bounded per member by
+  not left while a member is still out of reach: its catch-up goes out first, and the row then waits
+  `kEscortHoldWaitMs` (10 s) for it, naming the member if it advances anyway, so a member who cannot path does not
+  hold the escort). Bounded per member by
   `kEscortWalkResendMs` and `kEscortRetargetYd`, keyed in `Run::escortMemberWalk`; the follow's 20 s cap is gone (a
   pinned party walks on when the fight lets it; the refusals still end a step's follow, and `ResetStep` clears it). A
   catch-up whose accepted move makes no progress is not "following" forever: `kEscortWalkStallMs` (8 s) without
@@ -992,7 +994,9 @@ Two read/retry rules went with it:
   kPatrolSeeYd`, capped at `kEscortNpcRangeYd` (300 yd, the reach the NPC's own read already uses).
   `Facts::holdUnitsRead` now needs both the spot's area and the NPC's, so an empty list cannot end the hold as "every
   unit of it is dead" while a wave unit left at the spot (a pet pull) was never in the scan. Past the cap the list
-  stays unread and the hold waits, rather than clearing the wave falsely.
+  stays unread and the hold waits, rather than clearing the wave falsely. A live unit whose victim is the NPC
+  (`CreatureObs::victim`) is the hold's wherever it stands, both radii or neither: a ranged attacker holding its
+  ground far from him keeps the hold open.
 * **A refused catch-up is retried.** The member walk's point is written before the order is accepted, and its retry
   needed the NPC to move `kEscortRetargetYd`: a refused walk at a standstill was never tried again. `OrderRefused`
   drops that member's point and sets `Run::escortMemberRefused` (retry after `kEscortWalkResendMs`), so a member left
@@ -1002,12 +1006,14 @@ Tests: `TestEscortFollowsOnTheWalk` (a Disciple 60 yd ahead of a leg-29 move row
 combat; the lead stops within 15 yd; an accepted move that never moves the lead is re-sent twice and then the follow
 lets go instead of holding the step forever, with a moving escort too, and a Disciple past a repeated wave point still
 reads as past the row), `TestEscortMemberCatchUpAtWave` (the row before the hold is not left while the healer, 40 yd
-out, has its catch-up due), `TestEscortHoldReadsTheSpot` (a wave unit at the stop, the party with the Disciple 130 yd
-on: the widened read finds it and `holdUnitsRead` is true), `TestEscortMembersWalkOnTheWalk` (the lead 40 yd off and the four bots 60 yd off:
+out, has its catch-up due, and the row waits for it across reads before the bounded advance),
+`TestEscortHoldReadsTheSpot` (a wave unit at the stop, the party with the Disciple 130 yd on: the widened read finds it
+and `holdUnitsRead` is true), `TestEscortAttackerOutsideRadii` (a live attacker 60 yd from the NPC and outside the
+row's radius is read as his and keeps the started hold open), `TestEscortMembersWalkOnTheWalk` (the lead 40 yd off and the four bots 60 yd off:
 all four get their own `walk` within 8 ticks, the lead none -- it is the follow's `move`, and a refused member walk is
 tried again at a standstill) and `TestEscortNpcDiesOnTheWalk`
 (a corpse on the road pauses on the tick it is read, back at the gossip; an empty read stops after the 10 s grace,
 across the walk's steps). `TestDiscipleDiesMidFight` now expects the pause on the death tick instead of the old 10 s
 wait. `TestWalk`'s harness keeps the Disciple with the party through the walk legs and reads the lead's tank role out of
 combat (`guardRead` every tick, as the glue does), so the full plan still walks to Mutanus.
-`test_run_wc: 953 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+`test_run_wc: 958 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.

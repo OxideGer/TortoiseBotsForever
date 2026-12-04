@@ -1372,8 +1372,11 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
     bool const npc = f.eventNpcGuid != 0 && f.eventNpcAlive;
     for (CreatureObs const& c : creatures)
     {
-        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > step.radius &&
-            !(npc && Dist3(c.x, c.y, c.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= step.radius))
+        bool const onNpc = npc && Dist3(c.x, c.y, c.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= step.radius;
+        // A live attacker of the escort is the event's wherever it stands (a ranged one can hold its ground far from
+        // both centers): it keeps the hold open, not just the row's units around the spot or of the NPC.
+        bool const attacker = npc && c.victim == f.eventNpcGuid;
+        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > step.radius && !onNpc && !attacker)
             continue;
         if (!c.alive)
         {
