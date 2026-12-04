@@ -225,6 +225,35 @@ def check(path, map_id):
         if any(t['kind'] == 'move' and abs(t['x'] + 233.333) < 0.01 and abs(t['y'] - 2133.333) < 0.01 and abs(t['z'] - 83.402) < 0.05
                for t in steps.values()):
             errs.append('shadowfang_keep: a leg still walks to the gallery ledge -233.3 2133.3 83.4 (no navmesh route)')
+    if plan['plan'] == 'razorfen_kraul':
+        # live runs 2026-12-03 (#829): the leg 4 ledge moves at z 77.8 -> 73.1 have no floor in this world (the mesh floor under
+        # them is z 108 -> 90) and the pack's pocket has no link from there; the hop loop paused at the cap three times
+        if any(t['kind'] == 'move' and 1970 < t['x'] < 1990.5 and 1796 < t['y'] < 1802 and 73 < t['z'] < 78 for t in steps.values()):
+            errs.append('razorfen_kraul: leg 4 still walks the pull group 9 ledge moves (no floor under them in this world)')
+        # live runs 2026-12-03 round 2: the party ends leg 4 in the rotthorn pocket and the leg 5 'to' is the den entry
+        # 189 yd away; the straight row is no walk from there (the hop loop paused 195 yd out), so the tail of leg 4 walks
+        # the den corridor instead, every hop a sight line
+        order = [t for _k, t in sorted(steps.items()) if _k[0] in (4, 5)]
+        pull = max(i for i, t in enumerate(order) if t['leg'] == 4 and t['kind'] == 'pull')
+        den = next(i for i, t in enumerate(order) if t['leg'] == 5 and t['seq'] == 0)
+        chain = order[pull:den + 1]
+        hops = [math.dist((a['x'], a['y'], a['z']), (b['x'], b['y'], b['z'])) for a, b in zip(chain, chain[1:])]
+        if len(chain) < 2 or max(hops) > 60.0:
+            errs.append('razorfen_kraul: the leg 4 -> leg 5 walk hops %.0f yd (the pocket to the den entry is no walk from '
+                        'there: the tail of leg 4 must use the den corridor points)' % (max(hops) if hops else 0.0))
+        # round 3: the corridor waypoint 2110.1 1827.2 stands 5.2 and 6.6 yd from the leg 8 pull group 0 spawns and leg 8
+        # is not cleared yet, so the walk aggroed that pack mid-move. The corridor is the only way in: the pack is pulled
+        # on the way in, right before that waypoint, and leg 8's own pull row stays (its units gone, it clears at once).
+        pack = [(2105.500, 1822.470, 79.892), (2112.360, 1822.530, 80.536)]
+        on_the_way = sorted((t for t in steps.values() if t['leg'] in (4, 5)), key=lambda t: (t['leg'], t['seq']))
+        hit = next((i for i, t in enumerate(on_the_way)
+                    if any(math.dist((t['x'], t['y'], t['z']), p) <= 15.0 for p in pack)), None)
+        if hit is None or on_the_way[hit]['kind'] != 'pull' or str(on_the_way[hit]['entries']) != '4623':
+            errs.append('razorfen_kraul: the leg 4 -> leg 5 corridor comes within 15 yd of the leg 8 pull group 0 pack on a '
+                        '%s step, not a pull of 4623 (the walk would aggro the pack mid-move)'
+                        % ('?' if hit is None else on_the_way[hit]['kind']))
+        if not any(t['leg'] == 8 and t['kind'] == 'pull' and str(t['comment']) == 'pull group 0' for t in steps.values()):
+            errs.append("razorfen_kraul: leg 8's own pull group 0 row is gone (it stays: its pack is cleared on the way in)")
     return name, len(units), errs
 
 
