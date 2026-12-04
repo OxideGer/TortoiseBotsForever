@@ -401,6 +401,72 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
     return problems
 
 
+def test_blackfathom_entry_walk(shipped_files, work):
+    """The BFD plan starts at the instance entrance and walks in.
+
+    The exported plan opened on the pool's floor 203 yd from the entrance, so a start at the entrance was refused
+    (AiPlayerbot.ReactDistance) and a live run had to be teleported onto the pool. The per-plan fix writes the world's
+    mesh route (every hop a complete `path-check` on map 48) as leg-0 move rows, ending on the surface above the pool
+    point; the plan's own move to the pool point then follows.
+    """
+    problems = []
+    path = shipped_files.get('blackfathom_deeps')
+    if not path:
+        return ['blackfathom_deeps: no shipped file']
+    new = read_plan(path[0])
+    previous = os.path.join(ROOT, 'sql', 'world', '2026_11_23_11_tortoisebots_plan_blackfathom_deeps.sql')
+    if not os.path.exists(previous):
+        return ['blackfathom_deeps: the previous migration is gone (the fix needs it as its input)']
+    old = read_plan(previous)
+    steps = [dict(s) for s in old['ai_dungeon_step'][1]]
+    units = [dict(u) for u in old.get('ai_dungeon_step_unit', (None, []))[1]]
+    log = []
+    P.fix_blackfathom_deeps(steps, units, log)
+    if not any('26 entry walk moves' in l for l in log):
+        problems.append(f'blackfathom_deeps: the fix did not run: {log}')
+    key = lambda r: (int(r['leg']), int(r['seq']), r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3),
+                     round(float(r['z']), 3), str(r['comment']))
+    got = sorted(key(r) for r in steps)
+    want = sorted(key(r) for r in new['ai_dungeon_step'][1])
+    if got != want:
+        problems.append('blackfathom_deeps: the shipped steps are not the fix applied to the previous migration')
+    ukey = lambda r: (int(r['leg']), int(r['seq']), int(r['idx']), int(r['entry']), round(float(r['x']), 3),
+                      round(float(r['y']), 3), round(float(r['z']), 3), r['role'])
+    if sorted(ukey(u) for u in units) != sorted(ukey(u) for u in new.get('ai_dungeon_step_unit', (None, []))[1]):
+        problems.append('blackfathom_deeps: the unit rows of the fix differ from the shipped ones')
+
+    leg0 = sorted((s for s in new['ai_dungeon_step'][1] if int(s['leg']) == 0), key=lambda s: int(s['seq']))
+    first = leg0[0]
+    if not (first['kind'] == 'move' and abs(float(first['x']) + 150.234) < 0.01 and abs(float(first['y']) - 106.594) < 0.01):
+        problems.append(f'blackfathom_deeps: leg 0 seq 0 is not the instance entrance: {first}')
+    pool = next((i for i, s in enumerate(leg0) if s['kind'] == 'move' and abs(float(s['x']) + 323.85) < 0.01
+                 and abs(float(s['y']) - 193.84) < 0.01 and abs(float(s['z']) + 64.68) < 0.01), None)
+    if pool is None:
+        return problems + ['blackfathom_deeps: the pool point move is gone']
+    entry = leg0[:pool]
+    if any(s['kind'] != 'move' for s in entry):
+        problems.append('blackfathom_deeps: the entry walk is not all move rows')
+    if not (abs(float(entry[-1]['x']) - float(leg0[pool]['x'])) < 0.01 and abs(float(entry[-1]['y']) - float(leg0[pool]['y'])) < 0.01
+            and abs(float(entry[-1]['z']) - float(leg0[pool]['z'])) > 5.0):
+        problems.append('blackfathom_deeps: the entry walk does not end on the surface above the pool point')
+    hops = [math.dist((float(a['x']), float(a['y']), float(a['z'])), (float(b['x']), float(b['y']), float(b['z'])))
+            for a, b in zip(entry, entry[1:])]
+    if not hops or max(hops) > 32.0:
+        problems.append(f'blackfathom_deeps: an entry hop is {max(hops or [0.0]):.1f} yd (the mesh route is at most 31)')
+
+    # The fix is idempotent: a plan that already carries the walk is left alone.
+    steps2 = [dict(s) for s in new['ai_dungeon_step'][1]]
+    units2 = [dict(u) for u in new.get('ai_dungeon_step_unit', (None, []))[1]]
+    before_steps, before_units = sorted(key(r) for r in steps2), sorted(ukey(u) for u in units2)
+    log2 = []
+    P.fix_blackfathom_deeps(steps2, units2, log2)
+    if sorted(key(r) for r in steps2) != before_steps or sorted(ukey(u) for u in units2) != before_units:
+        problems.append('blackfathom_deeps: the fix runs twice and duplicates the walk')
+    if not any('already in the plan' in l for l in log2):
+        problems.append(f'blackfathom_deeps: the second run is silent: {log2}')
+    return problems
+
+
 def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     """The shipped Zul'Farrak plan's walk-in move names trigger 962 after every migration.
 
@@ -489,6 +555,11 @@ def main():
             bad += 1
         problems = test_unfightable_boss(files, work)
         print('unfightable boss:', 'PASS' if not problems else 'FAIL')
+        for problem in problems:
+            print('   ', problem)
+        bad += bool(problems)
+        problems = test_blackfathom_entry_walk(files, work)
+        print('blackfathom entry walk:', 'PASS' if not problems else 'FAIL')
         for problem in problems:
             print('   ', problem)
         bad += bool(problems)

@@ -2817,7 +2817,18 @@ bool BreathWatchTrigger::IsActive()
         return false;
     }
     float level = 0.0f, groundZ = 0.0f;
-    if (!ai::DeepWaterUnder(bot, level, groundZ))
+    bool const deep = ai::DeepWaterUnder(bot, level, groundZ);
+    uint32 const nowMs = WorldTimer::getMSTime();
+    // The live run's question -- is the watch evaluated for a run member at all? -- answers itself here: one bot event row per
+    // bot per 30 s whenever the trigger reaches it under water, whatever the breath and whether the water is deep enough for the
+    // surfacing rule. No row in a run's bot_events.csv means the trigger did not run, not that the bot had air.
+    if (ai::BotSwimPolicy::BreathSeenDue(true, nowMs, lastMove.breathSeenLogMs))
+    {
+        lastMove.breathSeenLogMs = nowMs ? nowMs : 1;
+        sPlayerbotAIConfig.logEvent(ai, "BreathWatchSeen",
+            "breath=" + std::to_string(bot->GetMirrorTimerLeft(BREATH_TIMER)) + "ms", deep ? "deep=1" : "deep=0");
+    }
+    if (!deep)
     {
         lastMove.breathUnderwaterSinceMs = 0;
         lastMove.breathRetrySinceMs = 0;
@@ -2831,7 +2842,6 @@ bool BreathWatchTrigger::IsActive()
         lastMove.breathRetrySinceMs = 0;
         return false;
     }
-    uint32 const nowMs = WorldTimer::getMSTime();
     // The action reads the same clock (a disabled breath timer has no other countdown); starting it here means the first surfacing
     // is due after kBreathUnknownMs under water, not one more wait after the trigger first fired.
     if (!lastMove.breathUnderwaterSinceMs)

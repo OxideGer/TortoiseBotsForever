@@ -38,6 +38,15 @@ inline bool IsRegroupGatherPause(std::string const& note)
     return note.compare(0, sizeof prefix - 1, prefix) == 0;
 }
 
+// Any gather-ceiling pause: the regroup's (above) and a step's own "the party did not gather within N s". The revive teleport
+// the run started holds both while it is in flight, so one member's teleport is not turned into a pause by the same tick's
+// gather ceiling.
+inline bool IsGatherCeilingPause(std::string const& note)
+{
+    static char const prefix[] = "the party did not gather within";
+    return IsRegroupGatherPause(note) || note.compare(0, sizeof prefix - 1, prefix) == 0;
+}
+
 struct Extension
 {
     uint64_t step = ~uint64_t(0);   // the plan step the count is for

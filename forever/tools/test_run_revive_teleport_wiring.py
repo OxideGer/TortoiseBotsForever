@@ -98,6 +98,56 @@ class ReviveTeleportWiring(unittest.TestCase):
         self.assertIn("std::map<ObjectGuid, ai::revwater::Watch> reviveStuck;", hdr)
         self.assertIn('#include "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h"', hdr)
 
+    def test_a_refused_runback_is_teleported_at_once(self):
+        # A revived member's walk back refused `unreachable` (no navmesh route) waits out the policy's stall budget and then
+        # still pauses the gather; the run now puts it beside the lead on the same tick.
+        body = function_body(
+            self.run, r"void TeleportRevivedRefused\(RunRec& rec, Player\* lead, std::string const& order, std::string const& answer, uint32 nowMs\)")
+        self.assertTrue(body)
+        self.assertIn('answer.compare(0, 11, "unreachable") != 0', body)
+        # The run-back orders that name the bot: its walk and the summon-turned-walk.
+        self.assertIn('order.compare(0, 5, "walk ") == 0', body)
+        self.assertIn('order.compare(0, 7, "summon ") == 0', body)
+        # The #860 r4 terms, unchanged for a teleport of a run's own member.
+        self.assertIn("BotMgr::Instance().RunningBack(member->GetGUID())", body)
+        self.assertIn("!rec.bound.count(member->GetGUID()) || BotMgr::Instance().MasterOf(member->GetGUID()) != rec.leader", body)
+        self.assertIn("member->GetMap() != lead->GetMap()", body)
+        self.assertIn("InCombatWithPet(member) || PartyInCombat(rec)", body)
+        self.assertIn("ai::BossMovementOwnedByTactics(ai, member) || ai::SurfacingForBreath(ai)", body)
+        self.assertIn("h4::TeleportBotNextTo(member, lead, false, needed, nullptr, false, true, true)", body)
+        self.assertIn('Note(rec, nowMs, "revive-teleport"', body)
+        self.assertIn("rec.revivePending[member->GetGUID()] = nowMs", body)
+
+    def test_both_refusal_paths_call_it(self):
+        # An order refused as it goes out, and one whose executor failed it later: both reach OrderRefused, so both need the hook.
+        self.assertEqual(self.run.count("TeleportRevivedRefused(rec, lead,"), 2)
+        late = self.run.index("for (LateFailure const& failure : late)")
+        self.assertGreater(self.run.index("TeleportRevivedRefused(rec, lead, failure.order"), late)
+        self.assertLess(self.run.index("TeleportRevivedRefused(rec, lead, failure.order"),
+                        self.run.index("DungeonRun::OrderRefused(run, failure.order"))
+        self.assertLess(self.run.index("TeleportRevivedRefused(rec, lead, order, answer.text"),
+                        self.run.index("DungeonRun::OrderRefused(run, order, answer.text)"))
+
+    def test_the_gather_waits_for_the_pending_teleport(self):
+        # The revive teleport's own pause note does not stand while a member it is bringing in is still in flight.
+        body = self.run
+        self.assertIn("gather::IsGatherCeilingPause(run.note)", body)
+        self.assertIn("!rec.revivePending.empty()", body)
+        self.assertIn("a revived member is being put beside the lead: the gather waits for the teleport", body)
+        # Bounded: the window, and a landed/left/dead member drops the pending entry.
+        prune = function_body(self.run, r"void PruneRevivePending\(RunRec& rec, uint32 nowMs\)")
+        self.assertIn("kReviveTeleportPendingMs", prune)
+        self.assertIn("!BotMgr::Instance().RunningBack(it->first)", prune)
+        self.assertIn("constexpr uint32 kReviveTeleportPendingMs = 15000;", self.run)
+        self.assertIn("PruneRevivePending(rec, nowMs)", self.run)
+        # A real pause starts every watch over, as the water rescue's clock does.
+        paused = self.run.index("---- paused: only the pauses that end by themselves are watched ----")
+        self.assertGreater(self.run.index("rec.revivePending.clear();"), paused)
+
+    def test_the_record_keeps_the_pending_map(self):
+        hdr = text(SRC / "run" / "TbRun.h")
+        self.assertIn("std::map<ObjectGuid, uint32> revivePending;", hdr)
+
     def test_the_owner_query_is_declared_and_defined(self):
         hdr = text(AI / "BossTacticsStand.h")
         self.assertIn("bool BossMovementOwnedByTactics(PlayerbotAI* ai, Player* bot);", hdr)

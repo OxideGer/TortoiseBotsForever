@@ -265,6 +265,12 @@ static void TestBreathWatchdog()
     CHECK(BreathWatchDue(true, 60000, 100, 0, 1, 0));
     CHECK(!BreathWatchDue(true, 1000, 5000, 1000, 0, 4000));
     CHECK(BreathWatchDue(true, 1000, 5000 + kBreathRetryMs, 1000, 0, 5000));
+
+    // The seen row: every bot the trigger reaches under water, whatever its breath, at most once per window.
+    CHECK(BreathSeenDue(true, 1000, 0));                     // the first sight writes at once
+    CHECK(!BreathSeenDue(true, 1000 + kBreathSeenMs - 1, 1000));
+    CHECK(BreathSeenDue(true, 1000 + kBreathSeenMs, 1000));  // the window is spent
+    CHECK(!BreathSeenDue(false, 600000, 1000));              // out of the water: no row (and no clock spent)
 }
 
 // A surfacing that cannot end is dropped by the order queue's reader: the action that owns the flag does not run while the bot is

@@ -23,6 +23,14 @@ static void TestGather()
     CHECK(!gt::IsRegroupGatherPause("regroup: 2 still dead after 240 s (cmd revive <bot>, then .bot run resume)"));
     CHECK(!gt::IsRegroupGatherPause(""));
 
+    // The revive teleport holds both gather ceilings: the regroup's and a step's own (the live BFD step-9 pause was the step's,
+    // "the party did not gather within 30 s"), and nothing else.
+    CHECK(gt::IsGatherCeilingPause(kGatherPause));
+    CHECK(gt::IsGatherCeilingPause("the party did not gather within 30 s (a bot is 227.2 yd from the lead bot)"));
+    CHECK(!gt::IsGatherCeilingPause("regroup: 2 still dead after 240 s (cmd revive <bot>, then .bot run resume)"));
+    CHECK(!gt::IsGatherCeilingPause("route return: Tkrog walks to the lead bot (227.2 yd from it)"));
+    CHECK(!gt::IsGatherCeilingPause(""));
+
     // The first pause of a step is extended whatever the distance did (a bot that drinks first has not moved yet) ...
     gt::Extension s;
     gt::Decision d = gt::Decide(s, 56, kGatherPause, 72.5f, true);

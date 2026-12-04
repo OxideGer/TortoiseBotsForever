@@ -136,6 +136,9 @@ struct RunRec
     // A revived member still walking back that is stuck in the water: its distance to the lead when the stall window opened and
     // since when (ReviveWaterPolicy.h), so the run can put it beside the lead instead of waiting for the regroup's gather pause.
     std::map<ObjectGuid, ai::revwater::Watch> reviveStuck;
+    // Revived members the run put beside the lead because their run-back walk was refused `unreachable`, and when: the gather
+    // does not pause on one while its teleport is in flight (bounded by kReviveTeleportPendingMs).
+    std::map<ObjectGuid, uint32> revivePending;
 
     // ---- S9 (package C9): what the run keys and the step-end events read. Plain data from the last tick's facts: the facts the policy decided on. ----
     std::string carrier;                         // the bot a loot / open / use_item step goes to (empty on any other step)

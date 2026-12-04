@@ -98,6 +98,7 @@ namespace ai
             breathRetrySinceMs = other.breathRetrySinceMs;
             breathDueCount = other.breathDueCount;
             breathDueLogMs = other.breathDueLogMs;
+            breathSeenLogMs = other.breathSeenLogMs;
             routeReplayLogAt = other.routeReplayLogAt;
             magmaRefusal = other.magmaRefusal;
             placeUnstick = other.placeUnstick;
@@ -203,6 +204,9 @@ namespace ai
         // last bot-event row that said so (one row per bot per 30 s). clear() leaves both alone, as it leaves the clock.
         uint32 breathDueCount = 0;
         uint32 breathDueLogMs = 0;
+        // The ms of the last BreathWatchSeen row (one per bot per 30 s while the trigger reaches it under water). clear() leaves
+        // it alone, as it leaves the clock.
+        uint32 breathSeenLogMs = 0;
         // Wall-clock of the last "route replay kept the stored leg" line (one
         // per bot per kRouteReplayLogSeconds, MovementActions.cpp); clear()
         // leaves it alone.

@@ -213,6 +213,17 @@ namespace ai::BotSwimPolicy
         return nowMs - surfaceSinceMs >= kBreathSurfaceMaxMs;
     }
 
+    // The proof row of the watch (a live bot event, one per bot per window): the trigger reaches a bot under water this tick,
+    // whatever its breath and whether the water is deep enough for the surfacing rule. A run with no row at all shows the
+    // trigger never ran for its bots, which is a different fault from a bot that had air.
+    inline constexpr std::uint32_t kBreathSeenMs = 30000;
+    inline bool BreathSeenDue(bool underWater, std::uint32_t nowMs, std::uint32_t lastSeenMs)
+    {
+        if (!underWater)
+            return false;
+        return !lastSeenMs || nowMs - lastSeenMs >= kBreathSeenMs;
+    }
+
     // Whether the watchdog wants the bot this tick without advancing its clock: surfacing already, or under water with a low (or
     // unknown) breath and no retry window running. The trigger reads this; the action owns BreathWatchStep.
     inline bool BreathWatchDue(bool underWater, std::int32_t breathLeftMs, std::uint32_t nowMs,
