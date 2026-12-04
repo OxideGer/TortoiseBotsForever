@@ -145,6 +145,7 @@ Set the variables for your server, then open `http://localhost:8095` and sign in
 | **Overview** | Is the server healthy? | Population, world tick rate, population graphs, state census. |
 | **Bots** | Who is online and what are they doing? | Roster with level, class, role, gold, gear and guild; real players are shown too. |
 | **Map** | Where is the fleet? | 2D world and zone map with player and bot markers and trails. |
+| **World map** | Where is everyone on Azeroth? | Both continents on one pan/zoom canvas from the optional `--map-art-dir` folder, with zone names, the zone under the cursor and the live markers; without the folder, zones and bots on a plain grid. |
 | **Commanders** | Who leads a bot party? | Bound commanders, party health, orders, live fight view and map layers. |
 | **Dungeon runs** | How did the traced runs go? | Run summaries from `-trace-dir`: success rate, clear times, boss kills, wipes, deaths. |
 | **Dungeons** | What is running now? | Instance copies with bots, member health, player badges. |
@@ -246,6 +247,31 @@ The module serves no scene geometry yet. The server has the navigation-mesh file
 Each Commanders card draws a live map of its party with a **Map layers** panel (map picture, party, enemies, route, threat, events, objects). The choice is kept in the browser.
 
 With a folder of client map pictures the maps draw the game's map under the party; without one the markers still work and the map says the picture is missing.
+
+### World map
+
+The **World map** tab draws both continents on one pan/zoom canvas. The view is the client's own drawing plane: `x = -worldY` and `y = -worldX`, so a point lands where the game's world map puts it. Drag to pan, wheel, double-click or the `+`/`−`/`Whole world` buttons to zoom, and hover a zone for its name. Bots and players on maps 0 and 1 are drawn where they stand, in their class colour, players as rings; instances, battlegrounds and every other map are not on this canvas, and the note under the map says how many were left out.
+
+The art is optional. Start the daemon with `--map-art-dir DIR` (or `TBDASH_MAP_ART_DIR=DIR`) pointing at a folder built from your own game client with forever-agent's exporter:
+
+```bash
+python tools/mapart/export_mapart.py --map-dir <extract> --out <folder>
+```
+
+The exporter writes one `<map id>.json` manifest per map with the PNGs it names, `world.json` with both continents' UiMap frames and their land crops, and copies the two zone files. The folder is never committed: it is client-derived data, it stays on your machine, and the daemon only reads it. A daemon the server starts itself inherits `TBDASH_MAP_ART_DIR` from the server's environment. `Terrain` draws each continent's terrain crop (and the detail tiles the zoom allows); `Atlas` draws the hand-drawn world map; the choice is kept in that browser.
+
+Without the folder every route answers 404 with a one-line `reason` and the tab explains how to make one. With the zone files but no pictures it still draws the zones and the bots on a plain grid.
+
+The routes are read-only and behind the same GM login as the rest of the API:
+
+| Route | Answers |
+| :--- | :--- |
+| `GET /api/v1/mapart` | The maps the folder has art for: `{"maps":[{"map","name"}]}`, lowest 64 valid ids. |
+| `GET /api/v1/mapart/<map id>` | One manifest: `{"map","name","layers":[{"id","label","style","max_ypp","tiles":[{"url","x","y","w","h"}]}]}`. |
+| `GET /api/v1/mapdata/zones`, `zone-shapes`, `world` | The zone list, the zone shapes and the world frame, passed through untouched. |
+| `GET /mapart/<map id>/<file>.png` | One picture the map's manifest or `world.json` names. |
+
+Every name a request can influence is checked before the file is opened: the path is relative, each segment starts with a letter or a digit and ends in `.png` for a picture, the file is regular (a symbolic link only when it resolves inside the folder), the request is GET or HEAD, and a manifest is capped at 1 MiB, a map data file at 8 MiB. A manifest is read on each request, so a re-export needs no restart.
 
 ### Dungeon runs tab
 
