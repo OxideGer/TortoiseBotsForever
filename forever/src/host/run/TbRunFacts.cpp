@@ -272,26 +272,46 @@ struct FleePackHostileNear
     }
 };
 
-void ReadFleeFacts(Player* lead, std::uint64_t skip, float x, float y, float z, DungeonRun::Facts& f)
+bool ReadRunnerPacksImpl(Player* lead, std::uint64_t skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
 {
+    out.clear();
     Map* const map = lead ? lead->FindMap() : nullptr;
     if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kFleeScanYd))
-        return;
+        return false;
     std::list<Creature*> found;
     FleePackHostileNear check{lead, skip, x, y, z, DungeonRun::kFleeScanYd};
     Trinity::CreatureListSearcher<FleePackHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kFleeScanYd);
     if (found.size() > 4 * fx::kMaxListed)
-        return; // a cut list could have dropped the near one: not read
+        return false; // a cut list could have dropped the near one: not read
     for (Creature* creature : found)
     {
+        RunnerPackFact pack;
+        pack.guid = GuidKeyCompat(creature->GetGUID());
+        pack.entry = creature->GetEntry();
+        pack.x = creature->GetPositionX();
+        pack.y = creature->GetPositionY();
+        pack.z = creature->GetPositionZ();
+        pack.reachYd = creature->GetAttackDistance(lead);
+        out.push_back(pack);
+    }
+    return true;
+}
+
+void ReadFleeFacts(Player* lead, std::uint64_t skip, float x, float y, float z, DungeonRun::Facts& f)
+{
+    std::vector<RunnerPackFact> packs;
+    if (!ReadRunnerPacksImpl(lead, skip, x, y, z, packs))
+        return;
+    for (RunnerPackFact const& p : packs)
+    {
         DungeonRun::StandPackReach reach;
-        reach.guid = GuidKeyCompat(creature->GetGUID());
-        reach.entry = creature->GetEntry();
-        reach.x = creature->GetPositionX();
-        reach.y = creature->GetPositionY();
-        reach.z = creature->GetPositionZ();
-        reach.reachYd = creature->GetAttackDistance(lead);
+        reach.guid = p.guid;
+        reach.entry = p.entry;
+        reach.x = p.x;
+        reach.y = p.y;
+        reach.z = p.z;
+        reach.reachYd = p.reachYd;
         f.fleeReach.push_back(reach);
     }
     f.fleeReadGuid = skip;
@@ -1863,6 +1883,11 @@ void ReadStep(Ctx& c, Facts& f)
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
 }
 }   // namespace
+
+bool ReadRunnerPacks(Player* lead, uint64 skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
+{
+    return ReadRunnerPacksImpl(lead, skip, x, y, z, out);
+}
 
 // One definition for every run read of a member's tank-ness (TbRunFacts.h): `PlayerbotAI::IsTank` reads the forced role bit before the kit, so a
 // bit left on a class whose kit cannot tank is not a tank (SliceHybridPolicy.h).

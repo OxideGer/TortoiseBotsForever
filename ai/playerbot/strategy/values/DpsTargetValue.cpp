@@ -1,4 +1,5 @@
 #include <cmath>
+#include <vector>
 
 #include "playerbot/playerbot.h"
 #include "DpsTargetValue.h"
@@ -444,16 +445,42 @@ namespace
         return target;
     }
 
-    // A run leader's chase order on a runner that has run past the runner leash from where this step's fight started:
-    // the run's own chase is bounded by the same step anchor (DungeonRun::FleeFinishTarget), so the order is let go
-    // there rather than walking the party into the pack the runner runs to. A player's order is always obeyed, and a
-    // bot with no running run is not bounded by it (the leash is the run's rule, not every group's).
-    bool RunChasePastTheLeash(Player* bot, Unit* target)
+    // Whether a live, unpulled pack stands by this runner's way (the run's own flee guard, ai::RunnerBesidePack): a
+    // run member does not chase it there, whatever its own leash says. The glue's read is the run's own flee scan
+    // (TbRunPlan.h RunnerPacksOfMember); the units of this bot's fight are not another pack's.
+    bool RunPackBlocksRunner(PlayerbotAI* ai, Player* bot, Unit* unit)
+    {
+        if (!ai || !bot || !unit)
+            return false;
+        std::vector<ai::RunnerPackReach> packs;
+        if (!TortoiseBots::run::RunnerPacksOfMember(bot, unit, packs))
+            return false;
+        std::list<ObjectGuid> const& attackers =
+            ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get();
+        auto const pulled = [&attackers](std::uint64_t guid)
+        {
+            for (ObjectGuid const& g : attackers)
+                if (TortoiseBots::guid::Key(g) == guid)
+                    return true;
+            return false;
+        };
+        return ai::RunnerBesidePack(TortoiseBots::guid::Key(unit->GetGUID()), unit->GetPositionX(),
+            unit->GetPositionY(), unit->GetPositionZ(), packs, pulled);
+    }
+
+    // A run leader's chase order on a runner that has run past the runner leash from where this step's fight started,
+    // or that has a live unpulled pack by its way: the run's own chase is bounded the same way (DungeonRun::
+    // FleeFinishTarget, FleeChaseIntoPack), so the order is let go there rather than walking the party into the pack
+    // the runner runs to. A player's order is always obeyed, and a bot with no running run is not bounded by it (the
+    // leash is the run's rule, not every group's).
+    bool RunChaseLetGo(PlayerbotAI* ai, Player* bot, Unit* target)
     {
         float ax = 0.0f, ay = 0.0f, az = 0.0f;
         if (!target || !AttackersValue::IsRunningMob(target) || target->GetHealthPct() >= ai::kRunnerFinishHealthPct ||
             !TortoiseBots::run::FightAnchorOfMember(bot, ax, ay, az))
             return false;
+        if (RunPackBlocksRunner(ai, bot, target))
+            return true;
         float const dx = target->GetPositionX() - ax;
         float const dy = target->GetPositionY() - ay;
         float const dz = target->GetPositionZ() - az;
@@ -512,6 +539,9 @@ namespace
             facts.ccTarget = unit == ccTarget || ccProbe.IsCcTarget(unit);
             if (!ai::IsFinishableRunner(facts))
                 continue;
+            // A live unpulled pack by its way: no chase (the run's own flee guard, the same rule and the same read).
+            if (runBound)
+                facts.besidePack = RunPackBlocksRunner(ai, bot, unit);
             if (!ai::ShouldFinishRunner(facts, chaser))
                 continue;
             if (IsWastedDpsTarget(ai, unit) || HeldDpsTarget(ai, bot, unit) ||
@@ -551,7 +581,7 @@ Unit* DpsTargetValue::Calculate()
     // (No recursion: the non-pick falls through to the picks below, which never read the explicit target.) A run
     // leader's chase of a runner past its leash falls through too, to the picks below.
     if (Unit* explicitTarget = GetExplicitAttackTarget())
-        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChasePastTheLeash(bot, explicitTarget))
+        if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChaseLetGo(ai, bot, explicitTarget))
             return explicitTarget;
 
     // A Four Horsemen mark carrier fights the horseman at its new corner

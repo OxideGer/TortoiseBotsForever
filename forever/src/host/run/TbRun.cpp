@@ -48,6 +48,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -2663,6 +2665,96 @@ bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
         return true;
     }
     return false;
+}
+
+namespace
+{
+// The bots of one party ask for the same runner on their own ticks: one scan answers them all for this long, and a
+// runner that moved off the scanned spot is read again (the pack relation is about where it runs).
+constexpr uint32 kRunnerPackCacheMs = 500;
+constexpr float kRunnerPackCacheMoveYd = 2.0f;
+constexpr std::size_t kRunnerPackCacheCap = 64;
+
+struct RunnerPackCacheEntry
+{
+    uint32 untilMs = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool read = false;
+    std::vector<ai::RunnerPackReach> packs;
+};
+
+std::mutex& RunnerPackCacheMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::map<std::uint64_t, RunnerPackCacheEntry>& RunnerPackCache()
+{
+    static std::map<std::uint64_t, RunnerPackCacheEntry> cache;
+    return cache;
+}
+}
+
+bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out)
+{
+    out.clear();
+    if (!member || !runner || !member->IsInWorld() || !runner->IsInWorld() ||
+        member->GetMapId() != runner->GetMapId())
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    RunRec* runRec = nullptr;
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        runRec = rec;
+        break;
+    }
+    if (!runRec)
+        return false; // no running run: the leash and its pack guard are the run's rules, not every group's
+    float const rx = runner->GetPositionX();
+    float const ry = runner->GetPositionY();
+    float const rz = runner->GetPositionZ();
+    std::uint64_t const key = GuidKeyCompat(runner->GetGUID());
+    uint32 const now = GameTime::GetGameTimeMS();
+    std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());
+    std::map<std::uint64_t, RunnerPackCacheEntry>& cache = RunnerPackCache();
+    auto const hit = cache.find(key);
+    if (hit != cache.end())
+    {
+        RunnerPackCacheEntry const& entry = hit->second;
+        float const dx = entry.x - rx;
+        float const dy = entry.y - ry;
+        float const dz = entry.z - rz;
+        if (entry.read && now < entry.untilMs &&
+            dx * dx + dy * dy + dz * dz <= kRunnerPackCacheMoveYd * kRunnerPackCacheMoveYd)
+        {
+            out = entry.packs;
+            return true;
+        }
+    }
+    std::vector<RunnerPackFact> packs;
+    bool const read = ReadRunnerPacks(member, key, rx, ry, rz, packs);
+    RunnerPackCacheEntry& entry = cache[key];
+    entry.untilMs = now + kRunnerPackCacheMs;
+    entry.x = rx;
+    entry.y = ry;
+    entry.z = rz;
+    entry.read = read;
+    entry.packs.clear();
+    if (read)
+        for (RunnerPackFact const& p : packs)
+            if (!runRec->run.joinerPack.count(p.guid))
+                entry.packs.push_back(ai::RunnerPackReach{p.guid, p.x, p.y, p.z, p.reachYd});
+    out = entry.packs;
+    if (cache.size() > kRunnerPackCacheCap)
+        for (auto it = cache.begin(); it != cache.end();)
+            it = (it->first != key && it->second.untilMs <= now) ? cache.erase(it) : std::next(it);
+    return read;
 }
 
 void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)

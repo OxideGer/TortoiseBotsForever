@@ -125,6 +125,30 @@ int main()
         std::cout << "  [PASS] fight-start leash\n";
     }
 
+    // (5c) A live unpulled pack by the runner's way: no chase, whatever the bot's leash. The rule is the one the run's
+    // own chase reads (DungeonRunPolicy.h FleeChaseIntoPack); a unit of this fight (already pulled) is not another
+    // pack's.
+    {
+        std::vector<RunnerPackReach> packs = {{900, 45.0f, 0.0f, 0.0f, 19.0f}};
+        auto const nonePulled = [](std::uint64_t) { return false; };
+        CHECK(RunnerBesidePack(77, 20.0f, 0.0f, 0.0f, packs, nonePulled));        // 25 yd: inside reach + 8
+        CHECK(!RunnerBesidePack(77, 20.0f, 0.0f, 0.0f, packs, nonePulled, 5.0f)); // 25 > 19 + 5
+        CHECK(!RunnerBesidePack(900, 20.0f, 0.0f, 0.0f, packs, nonePulled));      // the pack's own unit is no pack
+        auto const pulled = [](std::uint64_t guid) { return guid == 900; };
+        CHECK(!RunnerBesidePack(77, 20.0f, 0.0f, 0.0f, packs, pulled));           // this fight's pack: chased
+        CHECK(!RunnerBesidePack(77, 20.0f, 0.0f, 0.0f, std::vector<RunnerPackReach>{}, nonePulled));
+        CHECK(kRunnerPackMarginYd == 8.0f);
+
+        // A runner beside a pack is not finished, whoever chases it.
+        RunnerFacts beside = Runner(10.0f, 10.0f);
+        beside.besidePack = true;
+        CHECK(!ShouldFinishRunner(beside, Melee(false)));
+        CHECK(!ShouldFinishRunner(beside, Ranged(false)));
+        CHECK(!ShouldFinishRunner(beside, Melee(true)));
+        CHECK(ShouldFinishRunner(Runner(10.0f, 10.0f), Melee(false)));
+        std::cout << "  [PASS] runner beside a pack is left alone\n";
+    }
+
     // (6) The current runner is never dropped for a fresh one.
     {
         RunnerFacts current = Runner(25.0f, 20.0f);

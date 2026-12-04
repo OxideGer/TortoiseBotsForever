@@ -40081,7 +40081,8 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
     Tick(r, f);
     CHECK(r.fleeChaseGuid == 0 && r.fruitlessFights == 1); // and the settled chase sends nothing
 
-    // A chase already out stops when the read later puts a pack by its way.
+    // A chase already out is withdrawn when the read later puts a pack by its way: `follow` puts the lead on stay
+    // and brings the rest back (their attack order goes with it), and the unit is never ordered again.
     Run o = Start(&plan);
     o.restDue = false;
     Facts g = Party(0);
@@ -40093,13 +40094,92 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
     g.fleeReadGuid = 78;
     g.anyInCombat = true;
     CHECK(Tick(o, g) == "attack 78"); // its way was clear
+    CHECK(o.fleeOrderOut && o.fleeChaseGuid == 78);
     g.fleeReach = {pack};
     g.anyInCombat = false;
     g.engagedUnits.clear();
-    Tick(o, g); // the read now holds it: the round counts, no new order
+    CHECK(Tick(o, g) == "follow"); // the read now holds it: the chase is withdrawn, the party comes back
+    CHECK(!o.fleeOrderOut && o.fleeChaseGuid == 78);
+    CHECK(o.fruitlessFights == 1); // the round counts
+    std::string const next = Tick(o, g); // one withdrawal, never repeated (the step's own walk may go on)
+    CHECK(next != "follow" && next.compare(0, 7, "attack ") != 0);
     CHECK(o.fruitlessFights == 1);
-    Tick(o, g);
-    CHECK(o.fleeChaseGuid == 0 && o.fruitlessFights == 1); // the chase is over
+
+    // The same inside a fight: the bots come back to the lead (the tank keeps its mob) instead of walking into the
+    // pack, and the order is not sent again.
+    Run p = Start(&plan);
+    p.restDue = false;
+    Facts h = Party(0);
+    UnitFact fightRunner = runner;
+    fightRunner.guid = 79;
+    h.units = {fightRunner};
+    h.engagedRead = true;
+    h.engagedUnits = {fightRunner};
+    h.fleeReadGuid = 79;
+    h.anyInCombat = true;
+    CHECK(Tick(p, h) == "attack 79");
+    h.fleeReach = {pack};
+    CHECK(Tick(p, h) == "follow"); // the in-fight chase is withdrawn too
+    CHECK(!p.fleeOrderOut && p.fleeChaseGuid == 79);
+    CHECK(Tick(p, h).compare(0, 7, "attack ") != 0); // and not ordered again
+}
+
+// A pack read that never answers (the lead dead, an unloaded grid, a cut list) does not hold the fight on an empty
+// order every tick: after 2 s the normal fight path goes on (here the kill_first focus), and out of combat the chase's
+// pending round settles at its ceiling instead of never.
+static void TestFleeReadThatNeverAnswersFallsThrough()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    plan.killFirst = {4442};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.killFirst = {runner};
+    f.anyInCombat = true; // no fleeReadGuid: the read never answers
+    CHECK(Tick(r, f).empty()); // the first 2 s hold the tick (the guard first, then nothing)
+    CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "focus 77"); // the wait is over: the normal fight path (kill_first) goes on
+
+    // Out of combat, the same no-answer chase settles its pending round at its ceiling (kFleeRoundSettleMs), so the
+    // step's fight-round count is not held open forever.
+    DungeonPlan movePlan;
+    movePlan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run q = Start(&movePlan);
+    q.restDue = false;
+    Facts g = Party(0);
+    g.units = {runner};
+    q.fightAnchorKnown = true;
+    q.fightAnchorStep = q.step;
+    q.fleeRoundPending = true;
+    q.fleeRoundStep = q.step;
+    q.fleeRoundMs = 0;
+    std::string order;
+    for (std::uint32_t t = 0; t < kFleeRoundSettleMs; t += kTickMs)
+    {
+        q.runMs = t;
+        order.clear();
+        FleeChaseTick(q, g, order);
+        CHECK(order.empty()); // no chase starts on an unread way
+        CHECK(q.fleeRoundPending);
+    }
+    q.runMs = kFleeRoundSettleMs;
+    order.clear();
+    FleeChaseTick(q, g, order);
+    CHECK(!q.fleeRoundPending && q.fruitlessFights == 1); // the ceiling settles it
 }
 
 // The healer guard goes first while a unit flees: its pick-up is not held back by the runner, and the runner is the
@@ -42316,6 +42396,7 @@ int main()
     TestFleeingUnitPastTheLeashIsNoChase();
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();
+    TestFleeReadThatNeverAnswersFallsThrough();
     TestGuardGoesBeforeAFleeingTarget();
     TestFruitlessFightsReadAnyEngagedList();
     TestFruitlessFightsRePullThenPause();

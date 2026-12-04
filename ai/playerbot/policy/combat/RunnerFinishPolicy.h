@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace ai
@@ -69,6 +70,41 @@ namespace ai
     constexpr unsigned kRunnerLedgeReadMs = 1000;
     // The most runners one bot's book keeps (PurgeRunnerBook).
     constexpr std::size_t kRunnerBookCap = 32;
+
+    // A live pack by the runner's way, as the glue's flee read gives it (the run's own guard and the bots' chase read
+    // the same facts): its position and the aggro reach it holds the runner within.
+    struct RunnerPackReach
+    {
+        std::uint64_t guid = 0;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float reachYd = 0.0f;
+    };
+
+    // The slack over a pack's aggro reach that still counts as "its way": a runner this close to an unpulled pack is
+    // no chase, whatever the chasing bot's own leash says.
+    constexpr float kRunnerPackMarginYd = 8.0f;
+
+    // Whether a live, unpulled pack stands within its aggro reach plus `marginYd` of the runner: chasing it walks the
+    // party into that pack. `pulled(guid)` names a unit of this fight (the pack the row pulled, a unit already
+    // engaged): it is this fight's, not another pack's. The one rule both the run's chase (DungeonRunPolicy.h
+    // FleeChaseIntoPack) and the bots' own finish pick (DpsTargetValue.cpp) read.
+    template <typename PackRange, typename PulledFn>
+    inline bool RunnerBesidePack(std::uint64_t runnerGuid, float x, float y, float z, PackRange const& packs,
+        PulledFn pulled, float marginYd = kRunnerPackMarginYd)
+    {
+        for (auto const& g : packs)
+        {
+            if (!g.guid || g.guid == runnerGuid || pulled(g.guid))
+                continue;
+            float const reach = g.reachYd + marginYd;
+            float const dx = g.x - x;
+            float const dy = g.y - y;
+            float const dz = g.z - z;
+            if (dx * dx + dy * dy + dz * dz <= reach * reach)
+                return true;
+        }
+        return false;
+    }
 
     struct RunnerPathPoint
     {
@@ -146,6 +182,9 @@ namespace ai
         // The bot lets this runner go at a ledge (the glue's
         // LetRunnerGoAtLedge verdict, run bots only): not finished.
         bool letGo = false;
+        // A live unpulled pack stands by its way (RunnerBesidePack over the run's flee read, run bots only): chasing
+        // it would walk the party into that pack, so it is left alone like one past the leash.
+        bool besidePack = false;
     };
 
     struct RunnerChaser
@@ -212,11 +251,11 @@ namespace ai
         return kRunnerMeleeLeash;
     }
 
-    // This bot should go after this runner now: within its own leash, and the runner within the step's fight leash
-    // (kRunnerFightLeashYd of the run's step anchor, when it was read).
+    // This bot should go after this runner now: within its own leash, the runner within the step's fight leash
+    // (kRunnerFightLeashYd of the run's step anchor, when it was read), and no live unpulled pack by its way.
     inline bool ShouldFinishRunner(RunnerFacts const& mob, RunnerChaser const& bot)
     {
-        if (!IsFinishableRunner(mob) || mob.letGo)
+        if (!IsFinishableRunner(mob) || mob.letGo || mob.besidePack)
             return false;
         if (mob.anchorDistance >= 0.0f && mob.anchorDistance > kRunnerFightLeashYd)
             return false;
