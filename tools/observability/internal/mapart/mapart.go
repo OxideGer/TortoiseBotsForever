@@ -126,6 +126,10 @@ var mapArtPath = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9
 // name for a link out of the folder and prove the post-open check refuses it.
 var testHookAfterResolve func(string)
 
+// testHookAfterImageStat, set only by tests, runs between a picture's size check and its serve so a test can grow
+// the file and prove the response stays within the size the route accepted.
+var testHookAfterImageStat func(string)
+
 // openIn opens one file of the folder and returns it with its stat. The name and the file it resolves to must
 // both stay inside the folder: a symbolic link is followed only when its target does, like every other served
 // folder here. After the open the name is resolved once more and compared with the handle, so a path component
@@ -488,18 +492,24 @@ func (d *Dir) HandleImage(w http.ResponseWriter, r *http.Request) {
 		mapArtMissing(w, fmt.Sprintf("No such map art picture: %s is over the %d byte cap", file, maxMapData))
 		return
 	}
+	if testHookAfterImageStat != nil {
+		testHookAfterImageStat(file)
+	}
+	// ServeContent measures the reader again, so it gets one bounded to the size just accepted: a file that grows
+	// after the check cannot stream past the cap.
+	sec := io.NewSectionReader(f, 0, st.Size())
 	var sig [len(pngSignature)]byte
-	if _, err := io.ReadFull(f, sig[:]); err != nil || string(sig[:]) != pngSignature {
+	if _, err := io.ReadFull(sec, sig[:]); err != nil || string(sig[:]) != pngSignature {
 		mapArtMissing(w, "No such map art picture: its first bytes are not the PNG signature")
 		return
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	if _, err := sec.Seek(0, io.SeekStart); err != nil {
 		mapArtMissing(w, "No such map art picture: it cannot be read")
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeContent(w, r, file, st.ModTime(), f)
+	http.ServeContent(w, r, file, st.ModTime(), sec)
 }
 
 // upperFirst capitalises a lower-case error string for the page's one-line reason.

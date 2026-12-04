@@ -541,6 +541,29 @@ func TestMapArtImageCap(t *testing.T) {
 	}
 }
 
+// A picture that grows after its size is checked is still served no further than the size the route accepted, so
+// an in-place re-export cannot stream past the cap.
+func TestMapArtImageGrowthBounded(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, "0.json", oneTile("grow.png", 0, 0, 1, 1), "grow.png")
+	body := pngMagic + "small"
+	writeFile(t, dir, "grow.png", body)
+	testHookAfterImageStat = func(file string) {
+		testHookAfterImageStat = nil
+		if err := os.Truncate(filepath.Join(dir, file), maxMapData+1); err != nil {
+			t.Errorf("grow: %v", err)
+		}
+	}
+	t.Cleanup(func() { testHookAfterImageStat = nil })
+	code, ct, _, got := get(t, newServer(t, newDir(t, dir)), "/mapart/0/grow.png")
+	if code != 200 || ct != "image/png" {
+		t.Fatalf("grown picture = %d %s %q, want 200 image/png", code, ct, got)
+	}
+	if len(got) != len(body) {
+		t.Errorf("a picture grown after the check served %d bytes, want the %d bytes accepted", len(got), len(body))
+	}
+}
+
 // A listed .png that does not start with the eight-byte PNG signature is refused instead of being served as
 // image/png.
 func TestMapArtImageSignature(t *testing.T) {
