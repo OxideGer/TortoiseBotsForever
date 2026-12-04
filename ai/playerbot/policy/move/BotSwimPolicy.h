@@ -130,4 +130,76 @@ namespace ai::BotSwimPolicy
     // The settle is bounded: at most three orders in each 30 s window, so a bot that cannot surface is not ordered up every tick.
     inline constexpr std::uint32_t kSettleTriesPerWindow = 3;
     inline constexpr std::uint32_t kSettleWindowMs = 30000;
+
+    // The breath watchdog (AiPlayerbot.DungeonRunSwim): every bot, every AI tick, whatever state its engine is in. The settle above
+    // needs a follow/stay tick and is skipped in combat; an idle or fighting bot under water then drowns. This rule surfaces it
+    // whenever the core's breath timer runs low, holds it at the surface until the timer is full again, and gives it back after
+    // at most one minute so a bot that cannot reach air (a ceiling, a fight that pins it) returns to its normal behaviour.
+    inline constexpr std::int32_t kBreathLowMs = 20000;
+    // A bot whose core breath timer is disabled (-1: the timer has not started yet, water breathing, dead) is surfaced when it has
+    // been under water this long, so an unknown timer cannot hide a drowning bot.
+    inline constexpr std::uint32_t kBreathUnknownMs = 25000;
+    // One surfacing lasts at most this long; after it the watchdog stops ordering the bot up.
+    inline constexpr std::uint32_t kBreathSurfaceMaxMs = 60000;
+
+    enum class BreathWatch
+    {
+        None,       // nothing to do: let the bot act normally
+        Surface,    // the breath just ran low: start surfacing (log it)
+        Hold,       // still surfacing: keep the bot at the surface
+        End         // breath full again or the surfacing ran its minute: normal behaviour resumes
+    };
+
+    // One tick of the watchdog. `underwaterSinceMs` and `surfaceSinceMs` are the watchdog's clock on the bot (0 = not started);
+    // the caller keeps them and passes them back every tick. Under water and no surfacing: the breath below kBreathLowMs starts
+    // one (a disabled timer uses the underwater clock and kBreathUnknownMs). Surfacing: hold while under water, and end when the
+    // bot is out of the water and the timer is full again (the core stops it: -1) or the minute is spent.
+    inline BreathWatch BreathWatchStep(bool underWater, std::int32_t breathLeftMs, std::uint32_t nowMs,
+        std::uint32_t& underwaterSinceMs, std::uint32_t& surfaceSinceMs)
+    {
+        auto const elapsed = [nowMs](std::uint32_t sinceMs) { return sinceMs != 0 && nowMs >= sinceMs ? nowMs - sinceMs : 0; };
+        if (!underWater)
+        {
+            underwaterSinceMs = 0;
+            if (!surfaceSinceMs)
+                return BreathWatch::None;
+            if (breathLeftMs < 0 || elapsed(surfaceSinceMs) >= kBreathSurfaceMaxMs)
+            {
+                surfaceSinceMs = 0;
+                return BreathWatch::End;
+            }
+            return BreathWatch::Hold;
+        }
+        if (!underwaterSinceMs)
+            underwaterSinceMs = nowMs ? nowMs : 1;
+        if (surfaceSinceMs)
+        {
+            if (elapsed(surfaceSinceMs) >= kBreathSurfaceMaxMs)
+            {
+                surfaceSinceMs = 0;
+                return BreathWatch::End;
+            }
+            return BreathWatch::Hold;
+        }
+        bool const low = breathLeftMs >= 0 ? breathLeftMs < kBreathLowMs
+                                            : elapsed(underwaterSinceMs) >= kBreathUnknownMs;
+        if (!low)
+            return BreathWatch::None;
+        surfaceSinceMs = nowMs ? nowMs : 1;
+        return BreathWatch::Surface;
+    }
+
+    // Whether the watchdog wants the bot this tick without advancing its clock: surfacing already, or under water with a low (or
+    // unknown) breath. The trigger reads this; the action owns BreathWatchStep.
+    inline bool BreathWatchDue(bool underWater, std::int32_t breathLeftMs, std::uint32_t nowMs,
+        std::uint32_t underwaterSinceMs, std::uint32_t surfaceSinceMs)
+    {
+        if (surfaceSinceMs)
+            return true;
+        if (!underWater)
+            return false;
+        if (breathLeftMs >= 0)
+            return breathLeftMs < kBreathLowMs;
+        return underwaterSinceMs != 0 && nowMs >= underwaterSinceMs && nowMs - underwaterSinceMs >= kBreathUnknownMs;
+    }
 }

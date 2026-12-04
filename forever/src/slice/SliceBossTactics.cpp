@@ -4,6 +4,8 @@
 #include "playerbot/BossStandReaderPolicy.h"
 #include "playerbot/BossTacticsFiveManPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/RaidStrategyPolicy.h"
 #include "playerbot/strategy/generic/BossTacticsStrategy.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
@@ -2767,6 +2769,10 @@ void BossTacticsStrategy::InitReactionMultipliers(std::list<Multiplier*>& multip
 }
 void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
+    // The breath watchdog is in both engines: an idle party, a follower and a fighting bot all run the dungeon
+    // strategy, so whichever engine is ticking surfaces a bot whose breath runs low (#727: it owns the movement then).
+    triggers.push_back(new TriggerNode("breath low",
+        NextAction::array(0, new NextAction("surface for breath", ACTION_EMERGENCY + 5), nullptr)));
     triggers.push_back(new TriggerNode("enter boss tactics",NextAction::array(0,new NextAction("enable boss tactics strategy",100),nullptr)));
     // A bot summoned straight into a raid goes to combat without a non-combat tick, so the map switch lives here too.
     triggers.push_back(new TriggerNode("enter raid dungeon",NextAction::array(0,new NextAction("enable raid dungeon strategy",100),nullptr)));
@@ -2777,6 +2783,39 @@ void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode("leave raid dungeon",NextAction::array(0,new NextAction("disable raid dungeon strategy",100),nullptr)));
 }
 void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>&) { }
+
+bool BreathWatchTrigger::IsActive()
+{
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    // A surfacing already under way stays owned until the action ends it (breath full or the minute spent): the trigger must keep
+    // feeding it even on a tick where the timer has not started yet.
+    if (lastMove.breathSurfaceSinceMs)
+        return true;
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() ||
+        bot->IsFlying())
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        return false;
+    }
+    if (!bot->IsUnderWater())
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        return false;
+    }
+    float level = 0.0f, groundZ = 0.0f;
+    if (!ai::DeepWaterUnder(bot, level, groundZ))
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        return false;
+    }
+    uint32 const nowMs = WorldTimer::getMSTime();
+    // The action reads the same clock (a disabled breath timer has no other countdown); starting it here means the first surfacing
+    // is due after kBreathUnknownMs under water, not one more wait after the trigger first fired.
+    if (!lastMove.breathUnderwaterSinceMs)
+        lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;
+    return ai::BotSwimPolicy::BreathWatchDue(true, bot->GetMirrorTimerLeft(BREATH_TIMER), nowMs,
+        lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs);
+}
 
 void RaidDungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {

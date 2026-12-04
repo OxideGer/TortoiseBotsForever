@@ -240,6 +240,9 @@ def check_boundaries():
                "ai/playerbot/PlayerbotAIConfig.cpp", "ai/playerbot/PlayerbotAIConfig.h",
                "ai/playerbot/strategy/actions/MovementActions.cpp", "ai/playerbot/strategy/actions/MovementActions.h",
                "ai/playerbot/strategy/actions/PositionAction.cpp", "runtime/DungeonRunPolicy.h",
+               # The breath watchdog's keys: the trigger header and the action/trigger contexts that register them.
+               "ai/playerbot/strategy/triggers/DungeonTriggers.h", "ai/playerbot/strategy/triggers/TriggerContext.h",
+               "ai/playerbot/strategy/actions/ActionContext.h",
                "runtime/DecisionCaptureFields.gen.h"} # generated from the run policy structs
 
     def perf_guard_only(name, base_sha):

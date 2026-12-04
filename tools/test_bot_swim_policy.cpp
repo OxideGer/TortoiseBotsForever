@@ -200,6 +200,64 @@ static void TestCombatSettleNeedsLowBreath()
     CHECK(!CombatSettleAllowed(true, false, 0));       // under water only
 }
 
+// The breath watchdog: under water with the breath below the low line starts a surfacing; the timer full again (the core's -1) or
+// a minute spent ends it; a disabled timer is surfaced after the unknown-timer wait, never before.
+static void TestBreathWatchdog()
+{
+    using Watch = BreathWatch;
+    std::uint32_t underwater = 0, surface = 0;
+    // Under water with 30 s of breath: nothing to do.
+    CHECK(BreathWatchStep(true, 30000, 1000, underwater, surface) == Watch::None);
+    CHECK(underwater == 1000);
+    CHECK(surface == 0);
+    // Exactly the low line is not yet low; one ms under it starts the surfacing.
+    CHECK(BreathWatchStep(true, kBreathLowMs, 2000, underwater, surface) == Watch::None);
+    CHECK(BreathWatchStep(true, kBreathLowMs - 1, 3000, underwater, surface) == Watch::Surface);
+    CHECK(surface == 3000);
+    // Still under water on the way up: hold, never a second log.
+    CHECK(BreathWatchStep(true, 5000, 4000, underwater, surface) == Watch::Hold);
+    CHECK(surface == 3000);
+    // At the surface the timer refills: hold until the core stops it (full = -1), then resume.
+    CHECK(BreathWatchStep(false, 20000, 5000, underwater, surface) == Watch::Hold);
+    CHECK(underwater == 0);
+    CHECK(BreathWatchStep(false, -1, 6000, underwater, surface) == Watch::End);
+    CHECK(surface == 0);
+    // Normal ticks afterwards do nothing.
+    CHECK(BreathWatchStep(false, -1, 7000, underwater, surface) == Watch::None);
+
+    // A bot that cannot reach air is given back after one minute, then may surface again.
+    underwater = 0;
+    surface = 0;
+    CHECK(BreathWatchStep(true, 1000, 10000, underwater, surface) == Watch::Surface);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs - 1, underwater, surface) == Watch::Hold);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs, underwater, surface) == Watch::End);
+    CHECK(surface == 0);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs + 1, underwater, surface) == Watch::Surface);
+
+    // A disabled timer: surfaced only after the unknown-timer wait under water; a known timer uses the low line at once.
+    underwater = 0;
+    surface = 0;
+    CHECK(BreathWatchStep(true, -1, 100, underwater, surface) == Watch::None);
+    CHECK(BreathWatchStep(true, -1, 100 + kBreathUnknownMs - 1, underwater, surface) == Watch::None);
+    CHECK(BreathWatchStep(true, -1, 100 + kBreathUnknownMs, underwater, surface) == Watch::Surface);
+    // Leaving the water before the wait resets the clock.
+    underwater = 0;
+    surface = 0;
+    CHECK(BreathWatchStep(true, -1, 1000, underwater, surface) == Watch::None);
+    CHECK(BreathWatchStep(false, -1, 2000, underwater, surface) == Watch::None);
+    CHECK(underwater == 0);
+    CHECK(BreathWatchStep(true, -1, 3000, underwater, surface) == Watch::None);
+    CHECK(underwater == 3000);
+
+    // The trigger's read agrees with the rule, without advancing the clock.
+    CHECK(!BreathWatchDue(false, 30000, 1000, 0, 0));
+    CHECK(BreathWatchDue(true, 19999, 1000, 1000, 0));
+    CHECK(!BreathWatchDue(true, 20000, 1000, 1000, 0));
+    CHECK(BreathWatchDue(true, -1, 100 + kBreathUnknownMs, 100, 0));
+    CHECK(!BreathWatchDue(true, -1, 100 + kBreathUnknownMs - 1, 100, 0));
+    CHECK(BreathWatchDue(true, 60000, 100, 0, 1));
+}
+
 int main()
 {
     TestSwimDepthKeepsHeadOut();
@@ -213,6 +271,7 @@ int main()
     TestFollowSettleKeepsRange();
     TestShouldSettle();
     TestCombatSettleNeedsLowBreath();
+    TestBreathWatchdog();
     std::cout << "bot swim policy: all tests passed\n";
     return 0;
 }

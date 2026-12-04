@@ -4,7 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
-- Dungeon runs can swim: with `AiPlayerbot.DungeonRunSwim = 1` a bot-led run walks and pulls through deep water at the surface (Blackfathom Deeps' pools included), while lava, slime and dark water still stop it; a bot left standing in deep water floats up before it drowns. Off by default [#786](https://github.com/TortoiseBots/TortoiseBotsForever/issues/786)
+- Dungeon runs can swim: with `AiPlayerbot.DungeonRunSwim = 1` a bot-led run walks and pulls through deep water at the surface (Blackfathom Deeps' pools included), while lava, slime and dark water still stop it; a bot in deep water comes up for breath before it drowns, idle or fighting, and no run order sends it back down while it surfaces. Off by default [#786](https://github.com/TortoiseBots/TortoiseBotsForever/issues/786)
 
 - Bots can say it: type `say it` in party chat and every one of your bots in the party says "wth this is bs" in `/say` at once (whisper it to one bot for just that bot). It is the old TortoiseBots line and needs `TortoiseBots.Chat.Say = 1`, the battle-call switch (off by default).
 - Run leader: a walking-back member that meets a fight of its own gets the tank sent at the enemy instead of pausing the run; a pause waits until the fight ceiling has passed with the enemy losing no health, and names the enemy and whether the member is losing ([#784](https://github.com/TortoiseBots/TortoiseBotsForever/issues/784))

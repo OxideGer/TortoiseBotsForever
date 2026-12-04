@@ -1488,6 +1488,55 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
     return true;
 }
 
+bool ai::SurfacingForBreath(PlayerbotAI* ai)
+{
+    if (!ai || !ai->GetAiObjectContext())
+        return false;
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    return lastMove.breathSurfaceSinceMs != 0;
+}
+
+bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
+{
+    if (!ai || !ai->GetAiObjectContext())
+        return false;
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() ||
+        bot->IsFlying())
+    {
+        lastMove.breathSurfaceSinceMs = 0;
+        return false;
+    }
+    float level = 0.0f, groundZ = 0.0f;
+    bool const deep = DeepWaterUnder(bot, level, groundZ);
+    if (!deep && !lastMove.breathSurfaceSinceMs)
+        return false;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    if (!deep)
+    {
+        // Surfaced: the deep-water read no longer holds at the bot's own z (the water lies below it). While it is still over
+        // the pool (ABOVE_WATER), hold it there until the breath is full or the minute is spent; over dry land the surfacing ends.
+        if (bot->GetLiquidStatus() == LIQUID_MAP_NO_WATER)
+        {
+            lastMove.breathSurfaceSinceMs = 0;
+            return false;
+        }
+        BotSwimPolicy::BreathWatch const held = BotSwimPolicy::BreathWatchStep(false, breathLeft, nowMs,
+            lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs);
+        return held == BotSwimPolicy::BreathWatch::Hold;
+    }
+    BotSwimPolicy::BreathWatch const step = BotSwimPolicy::BreathWatchStep(bot->IsUnderWater(), breathLeft, nowMs,
+        lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs);
+    if (step == BotSwimPolicy::BreathWatch::None || step == BotSwimPolicy::BreathWatch::End)
+        return false;
+    if (step == BotSwimPolicy::BreathWatch::Surface)
+        TB_LOG_DETAIL("TortoiseBots: surface for breath: %s breath %d s", bot->GetName().c_str(),
+            breathLeft > 0 ? breathLeft / 1000 : 0);
+    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), level + 1.0f, false);
+    return true;
+}
+
 Unit* MovementAction::GetMover(Player* bot)
 {
     return bot;

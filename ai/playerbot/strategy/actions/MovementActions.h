@@ -36,6 +36,16 @@ namespace ai
     // the bot's own spot). Bounded to BotSwimPolicy::kSettleTriesPerWindow orders a window. True: the settle move went out.
     bool SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange);
 
+    // The breath watchdog's move (BotSwimPolicy.h BreathWatchStep): under water with the core's breath timer below the low line
+    // (or an unknown timer after kBreathUnknownMs under water), swim straight up to the liquid level + 1 and hold there until the
+    // timer is full again (the core stops it), at most kBreathSurfaceMaxMs per surfacing. Runs for every bot every AI tick, from
+    // the "breath low" trigger of the dungeon strategy in both engines, so an idle, following or fighting bot cannot drown. True:
+    // the surfacing move went out (or was held) this tick.
+    bool SurfaceForBreath(PlayerbotAI* ai, Player* bot);
+
+    // True while SurfaceForBreath owns the bot's movement (#727): other movement orders wait until the surfacing ends.
+    bool SurfacingForBreath(PlayerbotAI* ai);
+
     class MovementAction : public Action
     {
     public:
@@ -278,6 +288,14 @@ namespace ai
         // chase generator every tick.
         ObjectGuid magmaRingChaseTarget;
         float magmaRingChaseAngle = 0.0f;
+    };
+
+    // The breath watchdog's action row (BotSwimPolicy.h BreathWatchStep): the move itself is SurfaceForBreath.
+    class SurfaceForBreathAction : public MovementAction
+    {
+    public:
+        SurfaceForBreathAction(PlayerbotAI* ai) : MovementAction(ai, "surface for breath") {}
+        bool Execute(Event&) override { return SurfaceForBreath(ai, bot); }
     };
 
     class FleeAction : public MovementAction

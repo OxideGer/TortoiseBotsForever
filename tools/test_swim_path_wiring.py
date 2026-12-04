@@ -258,5 +258,69 @@ class SwimHandoffWiringTest(unittest.TestCase):
         self.assertIn("map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(), a.getX(), a.getY(), a.getZ() + 0.5f,\n                b.getX(), b.getY(), b.getZ() + 0.5f, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing)", why)
 
 
+# The breath watchdog (BotSwimPolicy.h BreathWatchStep): the trigger is in both engines through the dungeon strategy, the action
+# owns the movement while it surfaces, and the run's orders wait rather than sending the bot back down.
+BOSS = (ROOT / "forever/src/slice/SliceBossTactics.cpp").read_text()
+ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+FACTORY = (ROOT / "forever/src/slice/SliceAiFactory.cpp").read_text()
+ACTCTX = (ROOT / "ai/playerbot/strategy/actions/ActionContext.h").read_text()
+TRIGCTX = (ROOT / "ai/playerbot/strategy/triggers/TriggerContext.h").read_text()
+TRIGHDR = (ROOT / "ai/playerbot/strategy/triggers/DungeonTriggers.h").read_text()
+
+
+class BreathWatchWiringTest(unittest.TestCase):
+    def test_the_trigger_is_in_both_engines(self):
+        combat = body(BOSS, "void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)", "\n}\n")
+        self.assertIn('new TriggerNode("breath low"', combat)
+        self.assertIn('new NextAction("surface for breath", ACTION_EMERGENCY + 5)', combat)
+        # The non-combat engine adds the same rows: an idle party is surfaced too.
+        noncombat = body(BOSS, "void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)", "\n}\n")
+        self.assertIn("InitCombatTriggers(triggers);", noncombat)
+        # The dungeon strategy is in both factory kits for every bot, so both engines carry the trigger.
+        self.assertIn('nonCombatEngine->addStrategy("dungeon");', FACTORY)
+        self.assertIn('combatEngine->addStrategy("dungeon");', FACTORY)
+
+    def test_both_keys_are_registered(self):
+        self.assertIn('creators["breath low"] = [](PlayerbotAI* ai) { return new BreathWatchTrigger(ai); };', TRIGCTX)
+        self.assertIn('creators["surface for breath"] = [](PlayerbotAI* ai) { return new SurfaceForBreathAction(ai); };', ACTCTX)
+        self.assertIn("class BreathWatchTrigger : public Trigger", TRIGHDR)
+        # The slice build's generated context carries the same two creators.
+        SLICE = (ROOT / "forever/src/slice/SliceAiObjectContext.cpp").read_text()
+        self.assertIn('creators["breath low"] = [](PlayerbotAI* ai) { return new BreathWatchTrigger(ai); };', SLICE)
+        self.assertIn('creators["surface for breath"] = [](PlayerbotAI* ai) { return new SurfaceForBreathAction(ai); };', SLICE)
+
+    def test_the_action_is_the_watchdog(self):
+        surface = body(MOVES, "bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)", "\n}\n")
+        self.assertIn("BotSwimPolicy::BreathWatchStep(bot->IsUnderWater(), breathLeft,", surface)
+        self.assertIn("lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs", surface)
+        self.assertIn("getMSTime()", surface)
+        self.assertIn("level + 1.0f", surface)
+        self.assertIn('"TortoiseBots: surface for breath: %s breath %d s"', surface)
+        # The rule is gated on the swim knob like the settle (DeepWaterUnder checks it) and clears the state when it is off.
+        self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive()", surface)
+        self.assertIn("lastMove.breathSurfaceSinceMs = 0;", surface)
+        # The action row calls it, and the Run gate reads the same owner.
+        self.assertIn("bool Execute(Event&) override { return SurfaceForBreath(ai, bot); }", (ROOT / "ai/playerbot/strategy/actions/MovementActions.h").read_text())
+        self.assertIn("bool ai::SurfacingForBreath(PlayerbotAI* ai)", MOVES)
+        self.assertIn("return lastMove.breathSurfaceSinceMs != 0;", body(MOVES, "bool ai::SurfacingForBreath(PlayerbotAI* ai)", "\n}\n"))
+
+    def test_the_run_waits_while_surfacing(self):
+        self.assertIn("static bool MovementWaitsForBreath(PlayerbotAI* ai, std::string const& verb)", ORDERS)
+        wait = body(ORDERS, "static bool MovementWaitsForBreath(PlayerbotAI* ai, std::string const& verb)", "\n}\n")
+        self.assertIn("if (!ai::SurfacingForBreath(ai))", wait)
+        for verb in ('"move-direct"', '"come"', '"follow"', '"stay"', '"attack"'):
+            self.assertIn(verb, wait)
+        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)", "\n}\n")
+        self.assertIn("if (MovementWaitsForBreath(ai, o.verb))", run)
+        self.assertLess(run.index("MovementWaitsForBreath"), run.index("FindPlayer(o.owner)"))
+
+    def test_the_state_survives_a_move_clear(self):
+        self.assertIn("breathSurfaceSinceMs = other.breathSurfaceSinceMs;", LASTMOVE)
+        self.assertIn("breathUnderwaterSinceMs = other.breathUnderwaterSinceMs;", LASTMOVE)
+        clear = body(LASTMOVE, "void clear()", "\n        }\n")
+        self.assertNotIn("breathSurfaceSinceMs", clear)
+        self.assertNotIn("breathUnderwaterSinceMs", clear)
+
+
 if __name__ == "__main__":
     unittest.main()
