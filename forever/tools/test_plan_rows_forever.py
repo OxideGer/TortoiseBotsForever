@@ -225,6 +225,35 @@ def check(path, map_id):
         if any(t['kind'] == 'move' and abs(t['x'] + 233.333) < 0.01 and abs(t['y'] - 2133.333) < 0.01 and abs(t['z'] - 83.402) < 0.05
                for t in steps.values()):
             errs.append('shadowfang_keep: a leg still walks to the gallery ledge -233.3 2133.3 83.4 (no navmesh route)')
+    if plan['plan'] == 'razorfen_kraul':
+        # live runs 2026-12-03 (#829): the leg 4 ledge moves at z 77.8 -> 73.1 have no floor in this world (the mesh floor under
+        # them is z 108 -> 90) and the pack's pocket has no link from there; the hop loop paused at the cap three times
+        if any(t['kind'] == 'move' and 1970 < t['x'] < 1990.5 and 1796 < t['y'] < 1802 and 73 < t['z'] < 78 for t in steps.values()):
+            errs.append('razorfen_kraul: leg 4 still walks the pull group 9 ledge moves (no floor under them in this world)')
+        # live runs 2026-12-03 round 2: the party ends leg 4 in the rotthorn pocket and the leg 5 'to' is the den entry
+        # 189 yd away; the straight row is no walk from there (the hop loop paused 195 yd out), so the tail of leg 4 walks
+        # the den corridor instead, every hop a sight line
+        order = [t for _k, t in sorted(steps.items()) if _k[0] in (4, 5)]
+        pull = max(i for i, t in enumerate(order) if t['leg'] == 4 and t['kind'] == 'pull')
+        den = next(i for i, t in enumerate(order) if t['leg'] == 5 and t['seq'] == 0)
+        chain = order[pull:den + 1]
+        hops = [math.dist((a['x'], a['y'], a['z']), (b['x'], b['y'], b['z'])) for a, b in zip(chain, chain[1:])]
+        if len(chain) < 2 or max(hops) > 60.0:
+            errs.append('razorfen_kraul: the leg 4 -> leg 5 walk hops %.0f yd (the pocket to the den entry is no walk from '
+                        'there: the tail of leg 4 must use the den corridor points)' % (max(hops) if hops else 0.0))
+        # round 3: the corridor waypoint 2110.1 1827.2 stands 5.2 and 6.6 yd from the leg 8 pull group 0 spawns and leg 8
+        # is not cleared yet, so the walk aggroed that pack mid-move. The corridor is the only way in: the pack is pulled
+        # on the way in, right before that waypoint, and leg 8's own pull row stays (its units gone, it clears at once).
+        pack = [(2105.500, 1822.470, 79.892), (2112.360, 1822.530, 80.536)]
+        on_the_way = sorted((t for t in steps.values() if t['leg'] in (4, 5)), key=lambda t: (t['leg'], t['seq']))
+        hit = next((i for i, t in enumerate(on_the_way)
+                    if any(math.dist((t['x'], t['y'], t['z']), p) <= 15.0 for p in pack)), None)
+        if hit is None or on_the_way[hit]['kind'] != 'pull' or str(on_the_way[hit]['entries']) != '4623':
+            errs.append('razorfen_kraul: the leg 4 -> leg 5 corridor comes within 15 yd of the leg 8 pull group 0 pack on a '
+                        '%s step, not a pull of 4623 (the walk would aggro the pack mid-move)'
+                        % ('?' if hit is None else on_the_way[hit]['kind']))
+        if not any(t['leg'] == 8 and t['kind'] == 'pull' and str(t['comment']) == 'pull group 0' for t in steps.values()):
+            errs.append("razorfen_kraul: leg 8's own pull group 0 row is gone (it stays: its pack is cleared on the way in)")
     return name, len(units), errs
 
 
@@ -310,6 +339,63 @@ def test_from_steps_reproduces(shipped_files, work):
             continue
         if open(out, 'rb').read() != open(path[0], 'rb').read():
             problems.append(f'{plan}: {path[0]} is not the current output of plan_rows_forever.py --from-steps')
+    return problems
+
+
+def test_unfightable_boss(shipped_files, work):
+    """A boss this world spawns unattackable (4542, the Cathedral's Fairbanks) leaves no boss step and no unit row:
+    a synthetic plan on map 189 drops its 4542 step (with the step's `first` unit 4540) and renumbers the step after
+    it, and the shipped Cathedral plan has no such step while its leg-1 event hold stays."""
+    problems = []
+    source = os.path.join(work, 'unfightable.sql')
+    with open(source, 'w') as out:
+        out.write("""INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`) VALUES
+('unfightable_test', 189, '', '', '', 'test', '');
+INSERT INTO `ai_dungeon_leg` (`plan`, `leg`, `name`, `comment`) VALUES
+('unfightable_test', 0, 'boss_leg', ''),
+('unfightable_test', 1, 'next_leg', '');
+INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
+('unfightable_test', 0, 0, 'pull', 0, 876.701, 1322.550, 18.089, 10.000, 0, 0, 0, 0, '4295', 'pull group 0'),
+('unfightable_test', 0, 1, 'boss', 4542, 1158.860, 1354.270, 30.389, 0, 0, 0, 0, 0, '4540', 'boss'),
+('unfightable_test', 0, 2, 'move', 0, 900.000, 1300.000, 18.000, 0, 0, 0, 0, 0, '', 'out'),
+('unfightable_test', 1, 0, 'pull', 0, 889.970, 1376.130, 18.760, 11.900, 0, 0, 0, 0, '4295', 'pull group 0'),
+('unfightable_test', 1, 1, 'boss', 3975, 1965.090, -431.607, 6.261, 0, 0, 0, 0, 0, '', 'boss');
+""")
+    out = os.path.join(work, 'unfightable_out.sql')
+    run = subprocess.run([sys.executable, os.path.join(HERE, 'plan_rows_forever.py'), '--from-steps',
+                          '--plan', 'unfightable_test', '--sql', source, '--source', 'test', '--out', out],
+                         capture_output=True, text=True)
+    if run.returncode:
+        return [f'synthetic: the exporter failed: {run.stderr.strip()[:300]}']
+    if 'dropped boss step leg 0 seq 1: boss 4542 cannot be fought' not in run.stderr:
+        problems.append(f'synthetic: the drop is not logged: {run.stderr.strip()[:300]}')
+    T = read_plan(out)
+    steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
+    units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    if any(s['kind'] == 'boss' and int(s['entry']) == 4542 for s in steps.values()):
+        problems.append('synthetic: the 4542 boss step is still there')
+    if any(int(u['entry']) in (4542, 4540) for u in units):
+        problems.append('synthetic: a unit row of the dropped boss or its first unit stays')
+    if (0, 1) not in steps or steps[(0, 1)]['kind'] != 'move' or (1, 0) not in steps:
+        problems.append(f'synthetic: the steps after the drop are not renumbered: {sorted(steps)}')
+    # A fightable boss keeps its step and its unit row: the rule is the entry, not the step kind.
+    if (1, 1) not in steps or steps[(1, 1)]['kind'] != 'boss' or int(steps[(1, 1)]['entry']) != 3975:
+        problems.append('synthetic: the fightable boss step went too')
+    if not any(int(u['entry']) == 3975 and u['role'] == 'boss' for u in units):
+        problems.append('synthetic: the fightable boss kept no unit row')
+
+    path = shipped_files.get('scarlet_cathedral')
+    if not path:
+        return problems + ['scarlet_cathedral: no shipped file']
+    S = read_plan(path[0])
+    steps = {(int(s['leg']), int(s['seq'])): s for s in S['ai_dungeon_step'][1]}
+    if any(s['kind'] == 'boss' and int(s['entry']) == 4542 for s in steps.values()):
+        problems.append('scarlet_cathedral: the shipped plan still has the 4542 boss step')
+    if any(int(u['entry']) == 4542 for u in S.get('ai_dungeon_step_unit', (None, []))[1]):
+        problems.append('scarlet_cathedral: the shipped plan still has a 4542 unit row')
+    hold = [s for s in steps.values() if int(s['leg']) == 1 and s['kind'] == 'hold']
+    if not hold or hold[0]['entries'] != '3976,3977':
+        problems.append('scarlet_cathedral: the leg-1 event hold changed')
     return problems
 
 
@@ -399,6 +485,11 @@ def main():
         if problem:
             print('   ', problem)
             bad += 1
+        problems = test_unfightable_boss(files, work)
+        print('unfightable boss:', 'PASS' if not problems else 'FAIL')
+        for problem in problems:
+            print('   ', problem)
+        bad += bool(problems)
         for problem in test_from_steps_reproduces(files, work):
             print('reproduce:', problem)
             bad += 1
