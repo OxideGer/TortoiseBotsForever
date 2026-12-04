@@ -810,7 +810,13 @@ void LookRitual(ObjectGuid owner, RunTasks& rt, uint32 dt, uint32 nowMs)
         // The final use may despawn the altar or start combat in this same tick.
         if (o.eventStarted) continue;
         o.inCombat = o.inCombat || bot->IsInCombat();
-        bool const inRange = bot->GetGameObjectIfCanInteractWith(task.target) == go && bot->IsWithinLOSInMap(go);
+        // The core's own use rule and nothing more: CMSG_GAME_OBJ_USE (WorldSession::HandleGameObjectUseOpcode) asks
+        // only GetGameObjectIfCanInteractWith (the display's box grown by the interaction distance), and
+        // GameObject::Use(GAMEOBJECT_TYPE_RITUAL) checks no line of sight. A LOS test here can never pass: for a
+        // gameobject IsWithinLOSInMap aims at its hit-sphere point, which is its own origin (combat reach 0), inside
+        // the altar's collision model (display 2490: a 2.3 x 2.6 x 1.5 yd box), so the ray hits the altar itself
+        // (Uldaman keepers and Archaedas altars, Dec 4 2026: gathering timed out with the party 1.3-3.5 yd away).
+        bool const inRange = bot->GetGameObjectIfCanInteractWith(task.target) == go;
         bool const held = RC::RitualHolds().Holds(GuidKeyCompat(m.guid));
         if (!inRange)
         {

@@ -533,13 +533,13 @@ void TestRitualFacts()
         Read(done, w, r, 0, 0);
         CHECK(!done.carrierBusy && done.taskReply == 1 && done.eventData == 1);
         std::string order;
-        RitualStep(r, done, plan.steps[0], order);
+        RitualStep(r, done, plan.steps[0], kTickMs, order);
         CHECK(r.step == 1 && order.empty()); // next is the hold, not dungeon completion
         Run alreadyDone = Start(&plan, 0);
         w.event = 3;
         Facts skipped;
         Read(skipped, w, alreadyDone, 0, 0);
-        RitualStep(alreadyDone, skipped, plan.steps[0], order);
+        RitualStep(alreadyDone, skipped, plan.steps[0], kTickMs, order);
         CHECK(alreadyDone.step == 1 && order.empty());
     }
 }

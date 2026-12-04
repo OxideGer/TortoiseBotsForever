@@ -53,9 +53,30 @@ class RitualWiring(unittest.TestCase):
         for guard in ('rec->runId != task.runId', 'rec->run.step != task.step',
                       'DungeonRun::State::Running', 'GetInstanceId() != task.instance',
                       'RitualOwns(*rec, bot, lead)', 'ReservedBy(', 'LastCommandSeq(',
-                      'GetGameObjectIfCanInteractWith(', 'IsWithinLOSInMap(', 'ritual::Advance('):
+                      'GetGameObjectIfCanInteractWith(', 'ritual::Advance('):
             self.assertLess(body.index(guard), use, guard)
         self.assertLess(use, body.index('ritual::Used('))
+
+    def test_readiness_is_the_core_use_rule_without_line_of_sight(self):
+        # The core's CMSG_GAME_OBJ_USE asks only GetGameObjectIfCanInteractWith, and a ritual's Use checks no
+        # line of sight. A LOS test against the altar aims at its own origin, inside its collision model, so it
+        # never passes: Uldaman's keepers and Archaedas altars timed out gathering with the party 1.3-3.5 yd away.
+        body = function(read('TbRunTasks.cpp'), 'void LookRitual(')
+        code = re.sub(r'//[^\n]*', '', body)
+        ready = code[code.index('bool const inRange ='):]
+        ready = ready[:ready.index(';')]
+        self.assertIn('GetGameObjectIfCanInteractWith(task.target) == go', ready)
+        self.assertNotIn('LOS', ready)
+        self.assertNotIn('IsWithinLOSInMap(', code)
+
+    def test_ritual_step_approaches_the_altar_before_its_order(self):
+        # The task refuses `too-far` beyond AiPlayerbot.ReactDistance: the run's step must stand near the altar
+        # (Facts::seen, kSeeYd) before it sends `ritual ...`, as a far hold does.
+        policy = (ROOT / 'runtime/DungeonRunPolicy.h').read_text()
+        body = function(policy, 'inline void RitualStep(')
+        approach = body.index('ApproachHop(r, f, s, dt, order, "ritual altar")')
+        self.assertIn('!f.seen', body[:approach])
+        self.assertLess(approach, body.index('order = "ritual "'))
 
     def test_event_is_the_success_proof(self):
         pure = function(read('TbRunRitualPure.h'), 'inline Decision Advance(')
