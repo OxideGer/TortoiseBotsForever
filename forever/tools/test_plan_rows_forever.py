@@ -270,8 +270,26 @@ def check(path, map_id):
         elif len(stand) != 1 or platform[0][0] != 0 or platform[0][1] != stand[0][1] + 1:
             errs.append('razorfen_kraul: the z 80 platform pack is not pulled right after the platform stand move '
                         '(pull group 20 approach at 2110.0 1600.0 82.1)')
-        elif not any((u['leg'], u['seq']) == platform[0] for u in units):
-            errs.append('razorfen_kraul: the z 80 platform pull row carries no unit row')
+        else:
+            # Pull group 11's 4516 (2115.3 1580.9) is one pack with the platform pack (19.3 yd from its 4442, same
+            # floor): its unit row is the platform row's, and no pull row of its own stands there (live 12-04: pulled
+            # alone it woke the platform pack and wiped the party). The row's radius covers the merged spawn.
+            lg, ps = platform[0]
+            row = steps[platform[0]]
+            merged = [(u['leg'], u['seq']) for u in units if u['leg'] == lg and u['seq'] == ps
+                      and abs(float(u['x']) - 2115.27) < 0.01 and abs(float(u['y']) - 1580.91) < 0.01
+                      and int(u['entry']) == 4516]
+            if merged != [(lg, ps)]:
+                errs.append('razorfen_kraul: pull group 11\'s 4516 at 2115.3 1580.9 is not one unit row of the '
+                            'platform pull (the pack is pulled as one)')
+            if any(t['kind'] == 'pull' and abs(float(t['x']) - 2115.27) < 0.01 and abs(float(t['y']) - 1580.91) < 0.01
+                   for t in steps.values()):
+                errs.append('razorfen_kraul: pull group 11 still has a pull row of its own at 2115.3 1580.9')
+            if float(row['radius']) + 0.01 < 23.4:
+                errs.append(f"razorfen_kraul: the platform pull's radius {row['radius']} does not reach pull group "
+                            f"11's 4516 (23.4 yd from its point)")
+            if not any((u['leg'], u['seq']) == platform[0] for u in units):
+                errs.append('razorfen_kraul: the z 80 platform pull row carries no unit row')
         # Every move point between the row's old place (after pull group 9) and the stand keeps 15 yd from each pack a
         # later step owns: a walk that passes an unpulled pack aggroes it mid-move. The stand is the platform pack's
         # own pull's, so its distance is the exception.

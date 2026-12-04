@@ -40827,6 +40827,115 @@ static void TestStrayThatLeavesTheReadAliveIsNoKill()
     CHECK(r.fightShape.kills == 0);
 }
 
+// #877 live 12-04 (Razorfen Kraul steps 15-18): fight after fight ended "kills 0" while the engaged units stood at
+// 1-28 % and died a second or two later (the fight-end tick reads nothing engaged, and none of them was the row's own
+// pack), so #813 counted four rounds and paused the run. A death of ANY unit the fight engaged, whatever killed it,
+// counts for the step: the round waits up to 10 s for it instead of counting at the fight-end.
+static void TestEngagedDeathsAfterTheFightEndCountAsKills()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.units = {PackUnit(0x100, 4511, 5)}; // the row's pack, alive through every fight (never engaged)
+    for (int round = 0; round < 4; ++round)
+    {
+        std::vector<UnitFact> engaged;
+        for (int i = 0; i < 4; ++i)
+        {
+            UnitFact u = Unit(0x200 + round * 4 + i, (i == 3) ? 4436 : (i == 0 ? 4514 : i == 1 ? 4512 : 4541), 10);
+            u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 3 + i * 3; // 3-12 %
+            engaged.push_back(u);
+        }
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = engaged;
+        f.ownFightRead = true;
+        f.ownFightUnits.clear();
+        for (UnitFact const& u : engaged)
+            f.ownFightUnits.push_back({u.guid, OwnUnitState::Alive});
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f); // the fight ends with them alive at 3-12 %: the round is held for the kill, not counted yet
+        CHECK(r.state == State::Running);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+        f.ownFightUnits.clear();
+        for (UnitFact const& u : engaged)
+            f.ownFightUnits.push_back({u.guid, OwnUnitState::Dead});
+        Tick(r, f); // they die right after the fight-end: the step's kills, and no fruitless round
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(FightShapeText(r.fightShape).find("kills 4") != std::string::npos);
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// A unit that runs at low health and stays alive is no kill: its fight-end line says `fled` (not a last living hp
+// that reads like a still-standing enemy), the round waits the 10 s kill grace and then counts as a fruitless one.
+static void TestFightEndNamesAFledLowUnit()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact runner = Unit(0x300, 4519, 10);
+    runner.hostile = true; runner.attackable = true; runner.maxHealth = 100; runner.health = 11;
+    runner.fleeing = true;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(FightShapeText(r.fightShape).find("4519 11% fled") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+    CHECK(r.fruitlessFights == 0); // held for the kill grace
+    // It stays alive (out of reach) past the grace: only then is the round a fruitless one.
+    for (int i = 0; i < 45 && r.fruitlessFights == 0; ++i)
+        Tick(r, f, kTickMs);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.state == State::Running);
+}
+
+// A unit still alive at the fight-end with a whole-health last read is no fled one: the line keeps its plain hp.
+static void TestFightEndDoesNotCallAWholeUnitFled()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact add = Unit(0x301, 4519, 10);
+    add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 100;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x301, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(FightShapeText(r.fightShape).find("4519 100%") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("fled") == std::string::npos);
+}
+
 // The fruitless-fight pause names the row's own pack and where it stands against the party, so a pack that was
 // never reached is told from a fight the party keeps losing.
 static void TestFruitlessPauseNamesTheRowsPackAndHeights()
@@ -44632,6 +44741,9 @@ int main()
     TestPackMatchStaysOnTheRowsFloorAndRadius();
     TestEngagedUnitWithinTheRowsRadiusCountsAsKill();
     TestStrayThatLeavesTheReadAliveIsNoKill();
+    TestEngagedDeathsAfterTheFightEndCountAsKills();
+    TestFightEndNamesAFledLowUnit();
+    TestFightEndDoesNotCallAWholeUnitFled();
     TestFruitlessPauseNamesTheRowsPackAndHeights();
     TestFruitlessFightsBossPauses();
     TestFruitlessFightsLeaveMoveStepsAlone();

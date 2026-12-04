@@ -361,7 +361,7 @@ EVENT_BOSSES = {
 }
 
 def fix_razorfen_kraul(steps, units, log):
-    """Three fixes to the Turtle plan's route for this world's mesh.
+    """Route fixes to the Turtle plan for this world's mesh.
 
     Leg 4 pull group 9 approach (TBF #829). The Turtle route reaches the packs of pull groups 9 and 10 (z 56, 55) from a
     ledge: four `approach` moves at z 77.8 -> 73.1 along y 1801 -> 1797 (x 1989.7 -> 1970.9), then a drop to the pack. This
@@ -397,7 +397,10 @@ def fix_razorfen_kraul(steps, units, log):
     approach' move stands at 2110.0 1600.0 82.1, 6.2 yd from the row's point and 1.4 yd above the pack's own floor, and
     its 'pull group 23 approach' move returns to the same stand. The row (its point, radius, entries and unit rows)
     moves right after that stand, so the pack is pulled from where the route already stands; no detour is walked, and
-    no move point on the way stands within 15 yd of a pack a later step owns (the stand is the pack's own pull's)."""
+    no move point on the way stands within 15 yd of a pack a later step owns (the stand is the pack's own pull's).
+    Pull group 11's 4516 (2115.3 1580.9) is one pack with it (19.3 yd from the pack's 4442, same floor): its unit row
+    joins the row and the radius grows to cover it, so the whole camp is pulled once at the stand instead of that 4516
+    being pulled on its own 20 yd from the pack it would wake."""
     way = [
         (2113.330, 1709.870, 81.620), (2128.710, 1666.110, 82.650), (2161.900, 1631.510, 81.920),
         (2177.160, 1585.890, 78.640), (2170.300, 1538.160, 72.200), (2155.490, 1492.810, 68.030),
@@ -497,6 +500,33 @@ def fix_razorfen_kraul(steps, units, log):
                    f"platform stand move {stand['x']:.1f} {stand['y']:.1f} {stand['z']:.1f} ({stand_comment}, "
                    f"{math.dist((pack10['x'], pack10['y'], pack10['z']), (stand['x'], stand['y'], stand['z'])):.1f} yd): "
                    f"the route walks the stand after the lower floor's packs, so the pack is pulled from there")
+
+    # Pull group 11's 4516 (2115.3 1580.9) stands 19.3 yd from pull group 10's 4442 (2101.4 1594.2), on the same
+    # platform: one pack for aggro. Pulled on its own the party fought it 20 yd from the platform pack, which joined
+    # and wiped it (live 12-04: five deaths to the platform 4442s, anchored on the row at 2115.3 1580.9). Its unit
+    # row joins the platform row at the stand and the row's radius grows to cover it: one pull of the whole pack from
+    # the stand the route is already at, not two pulls in each other's aggro.
+    pack11 = next((s for s in steps if s['leg'] == 0 and s['kind'] == 'pull' and str(s['comment']) == 'pull group 11'),
+                  None)
+    if pack11 is not None:
+        platform = next(s for s in steps if s['leg'] == 0 and s['kind'] == 'pull' and str(s['comment']) == 'pull group 10')
+        assert platform['seq'] == stand['seq'] + 1, 'leg 0: pull group 10 is not on the platform stand'
+        moved = [u for u in units if (u['leg'], u['seq']) == (0, pack11['seq'])]
+        assert len(moved) == 1 and moved[0]['entry'] == 4516, 'leg 0 pull group 11 units'
+        apart = math.dist((moved[0]['x'], moved[0]['y'], moved[0]['z']),
+                          (platform['x'], platform['y'], platform['z']))
+        assert apart < 25.0, 'leg 0 pull group 11: its 4516 is not within the platform pull reach'
+        steps.remove(pack11)
+        units[:] = [u for u in units if (u['leg'], u['seq']) != (0, pack11['seq'])]
+        renumber_leg(steps, units, 0)
+        platform = next(s for s in steps if s['leg'] == 0 and s['kind'] == 'pull' and str(s['comment']) == 'pull group 10')
+        platform['radius'] = max(float(platform['radius']), math.ceil((apart + 0.5) * 10) / 10)
+        for u in moved:
+            units.append(dict(u, leg=0, seq=platform['seq']))
+        log.append(f"  fix: leg 0 pull group 11 (4516 at {moved[0]['x']:.1f} {moved[0]['y']:.1f} "
+                   f"{moved[0]['z']:.1f}) is one pack with pull group 10: {apart:.1f} yd from its point, on its "
+                   f"floor. Its unit row joins pull group 10's row at seq {platform['seq']}, which grows to radius "
+                   f"{platform['radius']:.1f}: the platform pack is pulled as one at the stand")
 
 
 PLAN_FIXES = {

@@ -1056,8 +1056,13 @@ void ReadEngaged(Ctx& c, Facts& f)
     // The fight's own units, one object lookup each (Commander.cpp:8992).
     if (c.map && plan && c.map->GetId() == plan->map)
     {
-        for (std::uint64_t handle : c.rec->run.ownFightGuids)
+        // The fight's own units and every unit it engaged (the kill count's watch: a death within the fight-end's
+        // grace counts for the step, whatever killed it), one object lookup each and each handle once.
+        std::unordered_set<std::uint64_t> seenOwn;
+        auto resolve = [&](std::uint64_t handle)
         {
+            if (!seenOwn.insert(handle).second)
+                return;
             DungeonRun::OwnUnitFact fact;
             fact.guid = handle;
             ObjectGuid guid;
@@ -1067,7 +1072,13 @@ void ReadEngaged(Ctx& c, Facts& f)
                 fact.state = !unit ? DungeonRun::OwnUnitState::Gone : !unit->IsAlive() ? DungeonRun::OwnUnitState::Dead : DungeonRun::OwnUnitState::Alive;
             }
             ownFight.push_back(fact);        // an unresolved handle stays Unknown: it never ends a step
-        }
+        };
+        for (std::uint64_t handle : c.rec->run.ownFightGuids)
+            resolve(handle);
+        for (std::uint64_t handle : c.rec->run.fightEngagedGuids)
+            resolve(handle);
+        for (std::uint64_t handle : c.rec->run.fightGraceGuids)
+            resolve(handle);
         ownFightRead = true;
     }
     size_t cut = 0;
