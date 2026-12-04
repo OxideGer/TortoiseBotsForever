@@ -21,7 +21,7 @@ Before you start:
 
 - A bot of yours in the guild. Invite a pool bot like any player (`/ginvite <name>`); it accepts when it may (see [Guild bots](getting-started.md#guild-bots)).
 - Your guild rank must be allowed to edit officer notes.
-- For bank delivery, an unlocked guild bank. Tab 1 opens to the bots' rank by itself from the next server restart; until then, or without an unlocked bank, finished items go by mail. See [Guild bank access](#guild-bank-access).
+- For bank delivery, an unlocked guild bank. A guild whose master is a bot opens tab 1 itself; in a player-owned guild the bots' rank is opened on every tab you unlock. Without an unlocked bank, finished items go by mail. See [Guild bank access](#guild-bank-access).
 
 Example: 20 Copper Ore from a bot:
 
@@ -180,8 +180,8 @@ The Meet request is not stored: press Meet again after a server restart or a rel
 Every bot that joins a guild with at least one real player is moved to the guild's **bot rank** (the lowest by default), so all bots share one rank.
 
 - **Your promotions stay:** promote or demote a bot in the normal guild window and it keeps that rank, also after a restart. A later rank change made in the addon moves every bot.
-- **Tab 1 is the bots' tab:** at every world start the server grants the bot rank tab 1 (view and deposit, and the largest daily withdrawal allowance the field holds), without lowering a right or a positive limit you already set on that rank. The guild bank keeps its tab settings in memory from startup, so this shows from the next server restart (after the first update: the second restart). Until then the order header can already show tab 1 open because it reads the stored settings, while the bank itself still mails the delivery. The server reopens it at every start, so do not keep valuables in tab 1.
-- **More tabs:** open any other tab to the bot rank in the guild bank window to let the bots use it too, for deposits and for an order's missing reagents.
+- **Tab 1 is the bots' tab:** the bot rank is granted view, deposit, withdrawal and the largest daily withdrawal allowance the field holds on every bought tab, without lowering a right or a positive limit you already set on that rank. The grant goes through the guild's own rank settings and applies while the server runs, as soon as the guild master is online: a guild whose master is a bot buys tab 1 itself (100 g from the guild bank, the master deposits the shortfall), and when a player opens a tab the bots' rank is opened on it the next time a guild bot passes. A player-owned guild is never bought a tab. The server keeps the grant on every start, so do not keep valuables in a tab you opened to the bots.
+- **More tabs:** the grant covers every bought tab, so open another tab and the bots' rank reaches it too, for deposits and for an order's missing reagents.
 - **Same rules as players:** the tab's permissions belong to the bot rank itself. The guild master always has full bank rights; other ranks keep whatever you set for them, so open the tab to those ranks too if their members should use it.
 - **Guild gold:** orders with a `gold=` cap draw gold from the guild bank when [`AiPlayerbot.GuildOrderBankGold`](../server/settings/guild-orders.md#aiplayerbotguildorderbankgold) is on, the bot rank has the withdraw-gold right, and the order's giver had that right when giving it and still holds it. Auction purchases spend it before the bot's own gold; unspent gold is repaid at the next banker visit.
 

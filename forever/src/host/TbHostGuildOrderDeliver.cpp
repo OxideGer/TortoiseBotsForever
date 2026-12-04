@@ -13,8 +13,6 @@
 
 #include "runtime/GuildOrderDeliveryPolicy.h"
 
-#include "Guild.h"
-#include "GuildMgr.h"
 #include "GameTime.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -319,13 +317,8 @@ bool SetTarget(Player* bot, Trip& trip)
 // so a tab that fills up mid-walk falls back to mail.
 bool HasUsableBankTab(Player* bot, uint64_t guildId)
 {
-    if (!bot || !guildId)
-        return false;
-    Guild const* guild = sGuildMgr->GetGuildById(guildId);
-    Guild::Member const* member = guild ? guild->GetMember(bot->GetGUID()) : nullptr;
-    if (!member)
-        return false;
-    return tbhost::guild_order_access::RankMayDepositItems(uint32_t(guildId), uint32_t(member->GetRankId()));
+    return tbhost::guild_order_access::HasUsableGuildBank(
+        bot, guildId, tbhost::guild_order_access::GuildBankOp::Deposit);
 }
 
 bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t itemId, std::string& outReason)

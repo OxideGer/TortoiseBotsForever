@@ -13,12 +13,16 @@
 #include "Guild.h"
 #include "GuildMgr.h"
 #include "Log.h"
+#include "ObjectAccessor.h"
 #include "ObjectGuid.h"
 #include "Player.h"
 #include "ScriptMgr.h"
+#include "SharedDefines.h"
 #include "WorldSession.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <ctime>
 #include <map>
 #include <mutex>
@@ -83,6 +87,7 @@ struct RankRow
     uint32_t order = 0;
     std::string name;
     uint32_t rights = 0;   // GuildBankRights mask from guild_rank.rights
+    uint32_t moneyPerDay = 0; // guild_rank.BankMoneyPerDay, in copper
 };
 
 // ForeverCore aborts the world on a statement naming a missing table or column
@@ -127,7 +132,7 @@ std::vector<RankRow> ReadRanks(uint32_t guildId)
     std::vector<RankRow> out;
     if (!guildId)
         return out;
-    std::string const sql = "SELECT `rid`, `RankOrder`, `rname`, `rights` FROM `guild_rank` WHERE `guildid` = "
+    std::string const sql = "SELECT `rid`, `RankOrder`, `rname`, `rights`, `BankMoneyPerDay` FROM `guild_rank` WHERE `guildid` = "
         + std::to_string(guildId) + " ORDER BY `RankOrder`";
     QueryResult result = QueryGuarded(sql, "guild_rank");
     if (!result)
@@ -140,17 +145,18 @@ std::vector<RankRow> ReadRanks(uint32_t guildId)
         row.order = fields[1].GetUInt32();
         row.name = fields[2].GetString();
         row.rights = fields[3].GetUInt32();
+        row.moneyPerDay = fields[4].GetUInt32();
         out.push_back(std::move(row));
     } while (result->NextRow());
     std::sort(out.begin(), out.end(), [](RankRow const& a, RankRow const& b) { return a.order < b.order; });
     return out;
 }
 
-// The bot rank's per-tab bank rights, one entry per purchased tab in TabId order
-// (0-based; -1 = every right). A tab without a rights row is denied.
-std::vector<uint8_t> ReadTabRights(uint32_t guildId, uint32_t rankId)
+// The bot rank's per-tab rights, one entry per purchased tab in TabId order.
+// A tab without a rights row is denied (0 rights, 0 slots).
+std::vector<BankTabState> ReadBankTabs(uint32_t guildId, uint32_t rankId)
 {
-    std::vector<uint8_t> out;
+    std::vector<BankTabState> out;
     if (!guildId)
         return out;
     std::vector<uint8_t> tabIds;
@@ -164,9 +170,9 @@ std::vector<uint8_t> ReadTabRights(uint32_t guildId, uint32_t rankId)
             tabIds.push_back(static_cast<uint8_t>(result->Fetch()[0].GetUInt32()));
         while (result->NextRow());
     }
-    std::unordered_map<uint8_t, uint8_t> rightsByTab;
+    std::unordered_map<uint8_t, BankTabState> rightsByTab;
     {
-        std::string const sql = "SELECT `TabId`, `gbright` FROM `guild_bank_right` WHERE `guildid` = "
+        std::string const sql = "SELECT `TabId`, `gbright`, `SlotPerDay` FROM `guild_bank_right` WHERE `guildid` = "
             + std::to_string(guildId) + " AND `rid` = " + std::to_string(rankId);
         QueryResult result = QueryGuarded(sql, "guild_bank_right");
         if (result)
@@ -175,8 +181,9 @@ std::vector<uint8_t> ReadTabRights(uint32_t guildId, uint32_t rankId)
             {
                 Field* fields = result->Fetch();
                 int8 const raw = fields[1].GetInt8();
-                rightsByTab[static_cast<uint8_t>(fields[0].GetUInt32())] =
-                    raw < 0 ? uint8_t(0xff) : static_cast<uint8_t>(raw);
+                uint8_t const tabId = static_cast<uint8_t>(fields[0].GetUInt32());
+                rightsByTab[tabId] = BankTabState{ tabId,
+                    raw < 0 ? uint8_t(0xff) : static_cast<uint8_t>(raw), fields[2].GetInt32() };
             } while (result->NextRow());
         }
     }
@@ -184,9 +191,88 @@ std::vector<uint8_t> ReadTabRights(uint32_t guildId, uint32_t rankId)
     for (uint8_t tabId : tabIds)
     {
         auto const it = rightsByTab.find(tabId);
-        out.push_back(it == rightsByTab.end() ? 0 : it->second);
+        out.push_back(it == rightsByTab.end() ? BankTabState{ tabId, 0, 0 } : it->second);
     }
     return out;
+}
+
+// One minute of tab rights per guild and rank, so an order tick does not read
+// them again; a grant forgets the guild's entry so the next ask sees it.
+struct BankTabCache
+{
+    std::mutex mutex;
+    struct Entry
+    {
+        std::vector<BankTabState> tabs;
+        std::time_t readAt = 0;
+    };
+    std::map<std::pair<uint32_t, uint32_t>, Entry> entries;
+};
+
+BankTabCache& BankTabs()
+{
+    static BankTabCache cache;
+    return cache;
+}
+
+void ForgetBankTabs(uint32_t guildId)
+{
+    std::lock_guard<std::mutex> lock(BankTabs().mutex);
+    for (auto it = BankTabs().entries.begin(); it != BankTabs().entries.end();)
+    {
+        if (it->first.first == guildId)
+            it = BankTabs().entries.erase(it);
+        else
+            ++it;
+    }
+}
+
+std::vector<BankTabState> CachedBankTabs(uint32_t guildId, uint32_t rankId)
+{
+    std::time_t const now = std::time(nullptr);
+    std::pair<uint32_t, uint32_t> const key{ guildId, rankId };
+    {
+        std::lock_guard<std::mutex> lock(BankTabs().mutex);
+        auto const it = BankTabs().entries.find(key);
+        if (it != BankTabs().entries.end() && now - it->second.readAt < 60)
+            return it->second.tabs;
+    }
+    std::vector<BankTabState> tabs = ReadBankTabs(guildId, rankId);
+    std::lock_guard<std::mutex> lock(BankTabs().mutex);
+    BankTabs().entries[key] = BankTabCache::Entry{ tabs, now };
+    return tabs;
+}
+
+// Guilds whose grant is stored but not yet loaded into the running core (the
+// leader was offline). The shared check must not trust the stored rows for
+// them: the core's in-memory rank still refuses the move.
+struct RankApplyPendingState
+{
+    std::mutex mutex;
+    std::unordered_set<uint32_t> guilds;
+};
+
+RankApplyPendingState& PendingRankApply()
+{
+    static RankApplyPendingState pending;
+    return pending;
+}
+
+void SetRankApplyPending(uint32_t guildId, bool pending)
+{
+    if (!guildId)
+        return;
+    std::lock_guard<std::mutex> lock(PendingRankApply().mutex);
+    if (pending)
+        PendingRankApply().guilds.insert(guildId);
+    else
+        PendingRankApply().guilds.erase(guildId);
+}
+
+bool RankApplyPending(uint32_t guildId)
+{
+    std::lock_guard<std::mutex> lock(PendingRankApply().mutex);
+    return PendingRankApply().guilds.count(guildId) != 0;
 }
 
 std::vector<uint32_t> RankIdsByOrder(std::vector<RankRow> const& ranks)
@@ -288,31 +374,24 @@ void Refuse(std::string* outCode, std::string* outDetail, char const* code, char
 
 } // namespace
 
-bool RankMayDepositItems(uint32_t guildId, uint32_t rankId)
+bool HasUsableGuildBank(Player const* bot, uint64_t guildId, GuildBankOp op)
 {
-    struct Entry
-    {
-        bool may = false;
-        std::time_t readAt = 0;
-    };
-    static std::mutex mutex;
-    static std::map<std::pair<uint32_t, uint32_t>, Entry> cache;
-    if (!guildId)
+    if (!bot || !guildId || bot->GetGuildId() != guildId)
         return false;
-    std::time_t const now = std::time(nullptr);
-    std::pair<uint32_t, uint32_t> const key{ guildId, rankId };
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        auto const it = cache.find(key);
-        if (it != cache.end() && now - it->second.readAt < 60)
-            return it->second.may;
-    }
-    std::vector<uint32_t> tabsOk, tabsDenied;
-    SplitBankTabs(ReadTabRights(guildId, rankId), kBankRightDepositItem, tabsOk, tabsDenied);
-    bool const may = !tabsOk.empty();
-    std::lock_guard<std::mutex> lock(mutex);
-    cache[key] = Entry{ may, now };
-    return may;
+    Guild const* guild = sGuildMgr->GetGuildById(guildId);
+    if (!guild)
+        return false;
+    Guild::Member const* member = guild->GetMember(bot->GetGUID());
+    if (!member)
+        return false;
+    // The leader GUID test covers a member the core still holds at the master
+    // rank after a leadership hand-off.
+    bool const guildMaster = member->GetRankId() == GuildRankId::GuildMaster ||
+        guild->GetLeaderGUID() == bot->GetGUID();
+    if (!guildMaster && RankApplyPending(uint32_t(guildId)))
+        return false;
+    return AnyTabServesGuildBankOp(
+        CachedBankTabs(uint32_t(guildId), static_cast<uint8_t>(member->GetRankId())), op, guildMaster);
 }
 
 bool BotRankEnabled()
@@ -414,7 +493,11 @@ bool BuildAccessReport(uint32_t guildId, Player* asker, AccessReport& out)
         }
 
     std::vector<uint32_t> tabsOk, tabsDenied;
-    std::vector<uint8_t> const tabRights = ReadTabRights(guildId, rankId);
+    std::vector<BankTabState> const tabs = ReadBankTabs(guildId, rankId);
+    std::vector<uint8_t> tabRights;
+    tabRights.reserve(tabs.size());
+    for (BankTabState const& tab : tabs)
+        tabRights.push_back(tab.rights);
     SplitBankTabs(tabRights, kBankRightDepositItem, tabsOk, tabsDenied);
     out.enabled = true;
     out.botRank = botRank;
@@ -423,7 +506,7 @@ bool BuildAccessReport(uint32_t guildId, Player* asker, AccessReport& out)
     // The access line's gold bit: a bank exists and the bot rank itself may
     // withdraw guild money (Forever keeps that as a rank right, not a rule
     // tied to the rank order).
-    out.bankGold = !tabRights.empty() && (rankRights & GR_RIGHT_WITHDRAW_GOLD) != 0;
+    out.bankGold = !tabs.empty() && (rankRights & GR_RIGHT_WITHDRAW_GOLD) != 0;
     out.canSetRank = CanSetRank(guildId, asker);
     return true;
 }
@@ -471,6 +554,7 @@ bool SetBotRank(uint32_t guildId, uint32_t wanted, std::string* outCode, std::st
     if (!applies)
     {
         TC_LOG_INFO("tortoisebots", "[W9] botrank guild={} rank={} applies=no (no real player member)", guildId, wanted);
+        EnsureGuildBankAccess(guildId);
         return true;
     }
     uint32_t count = 0;
@@ -478,6 +562,7 @@ bool SetBotRank(uint32_t guildId, uint32_t wanted, std::string* outCode, std::st
     if (moved)
         *moved = count;
     TC_LOG_INFO("tortoisebots", "[W9] botrank guild={} rank={} bots={}", guildId, wanted, count);
+    EnsureGuildBankAccess(guildId);
     return true;
 }
 
@@ -501,6 +586,7 @@ void ApplyBotRankOnJoin(Player* joiner, uint32_t guildId)
     guild->ChangeMemberRank(trans, joiner->GetGUID(), GuildRankId(static_cast<uint8_t>(rankId)));
     CharacterDatabase.CommitTransaction(trans);
     TC_LOG_INFO("tortoisebots", "[W9] botrank guild={} join={} rank={}", guildId, joiner->GetName(), wanted);
+    EnsureGuildBankAccess(guildId);
 }
 
 bool MayGiveOrders(uint32_t guildId, Player* asker, std::string& outCode, std::string& outDetail)
@@ -657,6 +743,47 @@ void ForgetBotRankManagement(uint32_t guildId)
 
 namespace
 {
+
+// A guild whose tab was just bought. The core logs the purchase before it
+// commits the tab row, so the grant runs on the next world tick.
+std::unordered_set<uint32_t>& PendingBankAccess()
+{
+    static std::unordered_set<uint32_t> pending;
+    return pending;
+}
+
+std::atomic<bool>& PendingBankAccessAny()
+{
+    static std::atomic<bool> any{ false };
+    return any;
+}
+
+std::mutex& PendingBankAccessMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+void QueueBankAccess(uint32_t guildId)
+{
+    if (!guildId)
+        return;
+    std::lock_guard<std::mutex> lock(PendingBankAccessMutex());
+    PendingBankAccess().insert(guildId);
+    PendingBankAccessAny().store(true);
+}
+
+std::unordered_set<uint32_t> TakePendingBankAccess()
+{
+    if (!PendingBankAccessAny().load())
+        return {};
+    std::unordered_set<uint32_t> pending;
+    std::lock_guard<std::mutex> lock(PendingBankAccessMutex());
+    pending.swap(PendingBankAccess());
+    PendingBankAccessAny().store(false);
+    return pending;
+}
+
 class tortoisebots_guild_management : public GuildScript
 {
 public:
@@ -685,6 +812,13 @@ public:
         if (guild)
             ForgetBotRankManagement(static_cast<uint32_t>(guild->GetId()));
     }
+
+    void OnBankEvent(Guild* guild, uint8 eventType, uint8 /*tabId*/, ObjectGuid::LowType,
+        uint64 /*itemOrMoney*/, uint16 /*itemStackCount*/, uint8 /*destTabId*/) override
+    {
+        if (guild && eventType == GUILD_BANK_LOG_BUY_TAB)
+            QueueBankAccess(static_cast<uint32_t>(guild->GetId()));
+    }
 };
 } // namespace
 
@@ -701,82 +835,218 @@ std::string RankName(uint32_t guildId, uint32_t rankId)
     return std::string();
 }
 
-void OpenBotBankTabForNextStart()
+namespace
 {
-    if (!BotRankEnabled())
-        return;
-    std::string const tabSql =
-        "SELECT `guildid`, `TabId` FROM `guild_bank_tab` WHERE `TabId` = 0 ORDER BY `guildid`";
-    QueryResult tabs = QueryGuarded(tabSql, "guild_bank_tab");
-    if (!tabs)
+
+bool PoolHas(std::unordered_set<uint32_t> const& pool, ObjectGuid const& guid)
+{
+    return pool.count(guid.GetCounter()) != 0;
+}
+
+bool GuildHasRealPlayerMemberIn(Guild const& guild, std::unordered_set<uint32_t> const& pool)
+{
+    for (auto const& [guid, member] : guild.GetMembers())
     {
-        TC_LOG_INFO("tortoisebots", "[W9] bank-tab-1: no guild_bank_tab rows; nothing to open");
-        return;
+        (void)member;
+        if (!pool.count(guid.GetCounter()))
+            return true;
     }
+    return false;
+}
+
+RankRow const* RankRowOf(std::vector<RankRow> const& ranks, uint32_t rid)
+{
+    for (RankRow const& rank : ranks)
+        if (rank.rid == rid)
+            return &rank;
+    return nullptr;
+}
+
+// Loads a grant into the core's in-memory Guild through the public rank
+// handler. The core reads guild_bank_right only in GuildMgr::LoadGuilds, so a
+// stored grant alone would wait for the next restart; the handler is the write
+// path that updates the loaded rank as well. Only the guild master may call it,
+// and only a leader who is online can.
+bool ApplyRankRightsToCore(Guild& guild, RankRow const& rank, std::vector<BankTabState> const& tabs)
+{
+    Player* leader = ObjectAccessor::FindConnectedPlayer(guild.GetLeaderGUID());
+    if (!leader || !leader->GetSession() || leader->GetGuildId() != guild.GetId())
+        return false;
+    std::array<GuildBankRightsAndSlots, GUILD_BANK_MAX_TABS> rightsAndSlots;
+    for (uint8_t tabId = 0; tabId < GUILD_BANK_MAX_TABS; ++tabId)
+    {
+        int8_t rights = 0;
+        int32_t slots = 0;
+        for (BankTabState const& tab : tabs)
+            if (tab.tabId == tabId)
+            {
+                rights = tab.rights > 127 ? int8_t(-1) : int8_t(tab.rights);
+                slots = tab.slots;
+                break;
+            }
+        rightsAndSlots[tabId] = GuildBankRightsAndSlots(tabId, rights, slots);
+    }
+    // The rank handler takes gold units; round up so the stored copper limit is
+    // never lowered (the core's own editor writes whole gold).
+    uint32_t const goldPerDay = rank.moneyPerDay / GOLD + (rank.moneyPerDay % GOLD ? 1u : 0u);
+    guild.HandleSetRankInfo(leader->GetSession(), GuildRankId(static_cast<uint8_t>(rank.rid)),
+        rank.name, rank.rights, goldPerDay, rightsAndSlots);
+    return true;
+}
+
+// One guild's setup: buy tab 1 for a bot-led guild whose master is online, then
+// grant the bot rank every bought tab through the core. Returns whether the
+// guild now has a bought tab the bot rank may use.
+bool EnsureGuildBankAccessIn(Guild& guild, std::unordered_set<uint32_t> const& pool)
+{
+    uint32_t const guildId = static_cast<uint32_t>(guild.GetId());
+    std::vector<RankRow> const ranks = ReadRanks(guildId);
+    if (ranks.empty())
+        return false;
+    uint32_t const botRank = WantedBotRank(guildId, static_cast<uint32_t>(ranks.size()));
+    bool const botLed = PoolHas(pool, guild.GetLeaderGUID());
+    if (!botLed && !BotRankAppliesInGuild(GuildHasRealPlayerMemberIn(guild, pool), botRank))
+        return false;
+    uint32_t rankId = 0;
+    if (!RankIdOfOrder(ranks, botRank, rankId))
+        return false;
+
+    ForgetBankTabs(guildId);
+    std::vector<BankTabState> tabs = ReadBankTabs(guildId, rankId);
+    if (tabs.empty())
+    {
+        BotGuildBankSetup const plan = PlanBotGuildBankSetup(botLed, false, guild.GetBankMoney());
+        if (!plan.buyFirstTab)
+            return false;
+        Player* master = ObjectAccessor::FindConnectedPlayer(guild.GetLeaderGUID());
+        if (!master || !master->GetSession() || master->GetGuildId() != guildId)
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] bank-tab-1 guild={} waits for the bot master's login", guildId);
+            return false;
+        }
+        if (plan.depositCopper)
+        {
+            uint64_t const need = plan.depositCopper;
+            if (master->GetMoney() < need)
+            {
+                uint64_t const minted = need - master->GetMoney();
+                master->SetMoney(need);
+                TC_LOG_INFO("tortoisebots", "[W9] bank-tab-1 guild={} master={} minted={}",
+                    guildId, master->GetName(), minted);
+            }
+            guild.HandleMemberDepositMoney(master->GetSession(), need);
+            TC_LOG_INFO("tortoisebots", "[W9] bank-tab-1 guild={} master={} deposit={}",
+                guildId, master->GetName(), need);
+        }
+        guild.HandleBuyBankTab(master->GetSession(), 0);
+        ForgetBankTabs(guildId);
+        tabs = ReadBankTabs(guildId, rankId);
+        if (tabs.empty())
+        {
+            TC_LOG_WARN("tortoisebots", "[W9] bank-tab-1 guild={} not bought (bank={} master={})",
+                guildId, guild.GetBankMoney(), master->GetName());
+            return false;
+        }
+    }
+    // The guild master already has full rights on every tab (the core forces
+    // them); a write would only downgrade the stored row.
+    if (rankId == 0)
+        return !tabs.empty();
+
+    std::vector<BankTabGrantWrite> const writes = PlanBotRankTabGrants(tabs, true);
+    for (BankTabGrantWrite const& write : writes)
+    {
+        TbCharStore::Execute("REPLACE INTO `guild_bank_right` (`guildid`, `TabId`, `rid`, `gbright`, `SlotPerDay`) VALUES ("
+            + std::to_string(guildId) + ", " + std::to_string(uint32_t(write.tabId)) + ", " + std::to_string(rankId) + ", "
+            + std::to_string(int32_t(write.rights)) + ", " + std::to_string(write.slots) + ")");
+        for (BankTabState& tab : tabs)
+            if (tab.tabId == write.tabId)
+            {
+                tab.rights = write.rights < 0 ? uint8_t(0xff) : static_cast<uint8_t>(write.rights);
+                tab.slots = write.slots;
+            }
+    }
+    RankRow const* rank = RankRowOf(ranks, rankId);
+    bool const applied = rank && ApplyRankRightsToCore(guild, *rank, tabs);
+    if (applied)
+        SetRankApplyPending(guildId, false);
+    else if (!writes.empty())
+        SetRankApplyPending(guildId, true);
+    TC_LOG_INFO("tortoisebots", "[W9] bank-access guild={} rank={} tabs={} writes={} {}",
+        guildId, botRank, uint32_t(tabs.size()), uint32_t(writes.size()),
+        applied ? "applied=now" : "stored=next-leader-login");
+    return AnyTabServesGuildBankOp(tabs, GuildBankOp::Deposit, rankId == 0);
+}
+
+std::unordered_set<uint32_t> PoolCharacters()
+{
+    std::unordered_set<uint32_t> pool;
+    for (TortoiseBots::pool::Character const& character : TortoiseBots::pool::Characters())
+        pool.insert(character.guid);
+    return pool;
+}
+
+} // namespace
+
+bool EnsureGuildBankAccess(uint32_t guildId)
+{
+    if (!guildId || !BotRankEnabled())
+        return false;
+    Guild* guild = sGuildMgr->GetGuildById(guildId);
+    if (!guild)
+        return false;
     // The write names a core table: on a database without it the statement
-    // would abort the world, so the pass stops before its first REPLACE.
+    // would abort the world, so nothing runs before this guard.
     if (!TbCharStore::HasColumns("guild_bank_right",
             { "guildid", "TabId", "rid", "gbright", "SlotPerDay" }))
     {
-        TC_LOG_WARN("tortoisebots", "[W9] bank-tab-1: guild_bank_right is missing; the bot rank's tab stays as it is");
+        TC_LOG_WARN("tortoisebots", "[W9] bank-access: guild_bank_right is missing; the bot rank's tabs stay as they are");
+        return false;
+    }
+    return EnsureGuildBankAccessIn(*guild, PoolCharacters());
+}
+
+void FlushPendingGuildBankAccess()
+{
+    for (uint32_t guildId : TakePendingBankAccess())
+        EnsureGuildBankAccess(guildId);
+}
+
+void EnsureGuildBankAccessOnLogin(Player* player)
+{
+    if (!player || !player->GetGuildId() || !BotRankEnabled())
+        return;
+    uint32_t const guildId = static_cast<uint32_t>(player->GetGuildId());
+    Guild* guild = sGuildMgr->GetGuildById(guildId);
+    if (!guild || guild->GetLeaderGUID() != player->GetGUID())
+        return;
+    EnsureGuildBankAccess(guildId);
+}
+
+void ApplyGuildBankAccessAtStartup()
+{
+    if (!BotRankEnabled())
+    {
+        TC_LOG_INFO("tortoisebots", "[W9] guild bank access is off (TortoiseBots.World.GuildOrderBotRank = 0)");
         return;
     }
-
-    // One pass over the pool rows instead of IsOrderBot per member: the
-    // startup pass asks every guild's roster, and a linear scan of the pool
-    // per member is quadratic on a full server.
-    std::unordered_set<uint32_t> poolCharacters;
-    for (TortoiseBots::pool::Character const& character : TortoiseBots::pool::Characters())
-        poolCharacters.insert(character.guid);
-    auto hasRealPlayerMember = [&poolCharacters](Guild const& guild)
+    if (!TbCharStore::HasColumns("guild_bank_right",
+            { "guildid", "TabId", "rid", "gbright", "SlotPerDay" }))
     {
-        for (auto const& [guid, member] : guild.GetMembers())
-        {
-            (void)member;
-            if (!poolCharacters.count(guid.GetCounter()))
-                return true;
-        }
-        return false;
-    };
-
-    uint32_t opened = 0;
-    do
+        TC_LOG_WARN("tortoisebots", "[W9] bank-access: guild_bank_right is missing; the bot rank's tabs stay as they are");
+        return;
+    }
+    // One pool read for the whole sweep: asking every guild's roster with
+    // IsOrderBot is quadratic on a full server.
+    std::unordered_set<uint32_t> const pool = PoolCharacters();
+    uint32_t ready = 0;
+    for (auto const& entry : sGuildMgr->GetGuildStore())
     {
-        Field* fields = tabs->Fetch();
-        uint32_t const guildId = fields[0].GetUInt32();
-        Guild* guild = guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
-        if (!guild)
-            continue;
-        std::vector<RankRow> const ranks = ReadRanks(guildId);
-        uint32_t const botRank = WantedBotRank(guildId, static_cast<uint32_t>(ranks.size()));
-        if (!BotRankAppliesInGuild(hasRealPlayerMember(*guild), botRank))
-            continue;
-        uint32_t rankId = 0;
-        if (!RankIdOfOrder(ranks, botRank, rankId))
-            continue;
-
-        uint8_t currentRights = 0;
-        int32_t currentSlots = 0;
-        std::string const rightSql = "SELECT `gbright`, `SlotPerDay` FROM `guild_bank_right` WHERE `guildid` = "
-            + std::to_string(guildId) + " AND `TabId` = 0 AND `rid` = " + std::to_string(rankId);
-        if (QueryResult result = QueryGuarded(rightSql, "guild_bank_right"))
-        {
-            Field* rightFields = result->Fetch();
-            currentRights = static_cast<uint8_t>(rightFields[0].GetInt8());
-            currentSlots = rightFields[1].GetInt32();
-        }
-
-        BankTabGrant const grant = PlanBotRankTabGrant(true, true, currentRights, currentSlots);
-        if (!grant.write)
-            continue;
-        TbCharStore::Execute("REPLACE INTO `guild_bank_right` (`guildid`, `TabId`, `rid`, `gbright`, `SlotPerDay`) VALUES ("
-            + std::to_string(guildId) + ", 0, " + std::to_string(rankId) + ", "
-            + std::to_string(int32_t(grant.rights)) + ", " + std::to_string(grant.slots) + ")");
-        ++opened;
-        TC_LOG_INFO("tortoisebots", "[W9] bank-tab-1 guild={} rank={} rights={} slots={} (next start)",
-            guildId, botRank, int32_t(grant.rights), grant.slots);
-    } while (tabs->NextRow());
-    TC_LOG_INFO("tortoisebots", "[W9] bank-tab-1 opened {} guild tab(s) for the bot rank (next start)", opened);
+        Guild* guild = entry.second.get();
+        if (guild && EnsureGuildBankAccessIn(*guild, pool))
+            ++ready;
+    }
+    TC_LOG_INFO("tortoisebots", "[W9] bank-access: {} guild(s) ready for the bot rank", ready);
 }
 
 } // namespace guild_order_access

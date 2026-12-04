@@ -33,6 +33,8 @@ Whether bots in a guild with a real player share one rank for guild bank access.
 
 When on, a bot joining such a guild takes the guild's bot rank (the lowest by default), so all bots share one rank the master can open bank tabs to. A rank you give a bot by hand stays. Guilds made only of bots keep their own ranks. With the switch off the server applies no ranks and the access report shows no rank.
 
+The bot rank is also granted view, deposit and withdrawal on every bought bank tab. A guild whose master is a bot buys tab 1 itself (100 g from the guild bank, the master deposits the shortfall); a player-owned guild never has a tab bought for it. The grant uses the core's own guild-rank path, so it applies without a restart once the guild master is online, and it is stored for the next start.
+
 ### `AiPlayerbot.CraftToolsAlways`
 Keeps the tools a crafting recipe needs in the bot's bags.
 **Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed

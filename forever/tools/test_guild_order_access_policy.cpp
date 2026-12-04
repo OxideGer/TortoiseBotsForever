@@ -89,5 +89,48 @@ int main()
     assert(!OrderKeepsBotBusy(true, true, false, false));   // parked refund stub
     assert(!OrderKeepsBotBusy(false, false, false, false)); // no row
 
+    // A bought tab serves deposits with VIEW|PUT, withdrawals with VIEW and a
+    // positive daily budget; the master passes as long as a tab exists.
+    assert(TabServesGuildBankOp({ 0, kBankRightDepositItem, 0 }, GuildBankOp::Deposit));
+    assert(!TabServesGuildBankOp({ 0, kBankRightViewTab, 10 }, GuildBankOp::Deposit));
+    assert(TabServesGuildBankOp({ 0, kBankRightViewTab, 1 }, GuildBankOp::Withdraw));
+    assert(!TabServesGuildBankOp({ 0, kBankRightViewTab, 0 }, GuildBankOp::Withdraw));
+    assert(!TabServesGuildBankOp({ 0, kBankRightPutItem, 10 }, GuildBankOp::Withdraw));
+    assert(AnyTabServesGuildBankOp({ { 0, kBankRightDepositItem, 0 } }, GuildBankOp::Deposit, false));
+    assert(!AnyTabServesGuildBankOp({ { 0, kBankRightDepositItem, 0 } }, GuildBankOp::Withdraw, false));
+    assert(!AnyTabServesGuildBankOp({}, GuildBankOp::Deposit, true));   // no tab at all
+    assert(AnyTabServesGuildBankOp({ { 0, 0, 0 } }, GuildBankOp::Withdraw, true)); // master bypass
+
+    // A bot-led guild with no tab buys tab 1 and deposits the shortfall; a
+    // player-led guild and a guild that already has a tab are never bought for.
+    {
+        BotGuildBankSetup const plan = PlanBotGuildBankSetup(true, false, 0);
+        assert(plan.buyFirstTab);
+        assert(plan.depositCopper == kFirstGuildBankTabCopper);
+    }
+    {
+        BotGuildBankSetup const plan = PlanBotGuildBankSetup(true, false, 600000);
+        assert(plan.buyFirstTab);
+        assert(plan.depositCopper == 400000);
+    }
+    {
+        BotGuildBankSetup const plan = PlanBotGuildBankSetup(true, false, kFirstGuildBankTabCopper);
+        assert(plan.buyFirstTab);
+        assert(plan.depositCopper == 0);
+    }
+    assert(!PlanBotGuildBankSetup(false, false, 0).buyFirstTab);
+    assert(!PlanBotGuildBankSetup(true, true, 0).buyFirstTab);
+
+    // Every bought tab is granted the same raise-only deposit/withdraw rows.
+    {
+        std::vector<BankTabGrantWrite> const writes = PlanBotRankTabGrants(
+            { { 0, kBankRightDepositItem, 10 }, { 1, kBankRightViewTab, 0 }, { 2, 0, 0 } }, true);
+        assert(writes.size() == 2);
+        assert(writes[0].tabId == 1 && writes[0].rights == kBankRightDepositItem && writes[0].slots == kBotRankTabSlots);
+        assert(writes[1].tabId == 2 && writes[1].rights == kBankRightDepositItem && writes[1].slots == kBotRankTabSlots);
+    }
+    assert(PlanBotRankTabGrants({ { 0, kBankRightDepositItem, 10 } }, false).empty());
+    assert(PlanBotRankTabGrants({ { 0, kBankRightDepositItem, 10 } }, true).empty());
+
     return 0;
 }

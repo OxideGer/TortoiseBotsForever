@@ -5,6 +5,7 @@
 #include "host/TbHostGuildOrderQueues.h"
 
 #include "host/TbHostGuild.h"
+#include "host/TbHostGuildOrderAccess.h"
 #include "host/TbHostGuildOrders.h"
 #include "host/TbHostGuildOrderSupplyPure.h"
 
@@ -145,6 +146,7 @@ void TickGuildOrderQueues(Player* bot)
     uint32_t const guildId = bot->GetGuildId();
     if (!guildId)
         return;
+    tbhost::guild_order_access::FlushPendingGuildBankAccess();
     uint64_t const nowSec = static_cast<uint64_t>(std::time(nullptr));
 
     std::optional<OrderRecord> order = FindOrder(botGuidLow);

@@ -870,6 +870,11 @@ public:
             tbhost::cosmetic::ApplyOnLogin(player);
 #endif
         }
+        // The guild master's login is when a bot-led guild's tab can be bought
+        // and a stored rank grant can reach the core's loaded guild.
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        tbhost::guild_order_access::EnsureGuildBankAccessOnLogin(player);
+#endif
         TortoiseBots::cmd::NoteLogin(player);     // P2: a commander back inside the grace, or the last member of a stored binding
         // A GM can open the dashboard that this server runs; the port is the one it actually picked (the next free one
         // when another program holds the configured port).

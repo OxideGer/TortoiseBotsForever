@@ -199,6 +199,41 @@ static void TestBankLaneTiming()
     CHECK(!BankCountFresh(400 + kBankCountCacheMs, 400));
 }
 
+static void TestBankSetupAndSharedGate()
+{
+    // A bot-led guild with no tab buys tab 1; the master deposits the shortfall.
+    {
+        access::BotGuildBankSetup const plan = access::PlanBotGuildBankSetup(true, false, 0);
+        CHECK(plan.buyFirstTab);
+        CHECK(plan.depositCopper == access::kFirstGuildBankTabCopper);
+    }
+    {
+        access::BotGuildBankSetup const plan = access::PlanBotGuildBankSetup(true, false, 750000);
+        CHECK(plan.buyFirstTab);
+        CHECK(plan.depositCopper == 250000);
+    }
+    CHECK(!access::PlanBotGuildBankSetup(false, false, 0).buyFirstTab);
+    CHECK(!access::PlanBotGuildBankSetup(true, true, 0).buyFirstTab);
+
+    // The shared delivery/craft gate: deposit needs VIEW|PUT, withdrawal VIEW
+    // and a positive budget, and the master passes on a bought tab alone.
+    CHECK(access::TabServesGuildBankOp({ 0, access::kBankRightDepositItem, 0 }, access::GuildBankOp::Deposit));
+    CHECK(!access::TabServesGuildBankOp({ 0, access::kBankRightViewTab, 5 }, access::GuildBankOp::Deposit));
+    CHECK(access::TabServesGuildBankOp({ 0, access::kBankRightViewTab, 5 }, access::GuildBankOp::Withdraw));
+    CHECK(!access::TabServesGuildBankOp({ 0, access::kBankRightViewTab, 0 }, access::GuildBankOp::Withdraw));
+    CHECK(!access::AnyTabServesGuildBankOp({}, access::GuildBankOp::Deposit, true));
+    CHECK(access::AnyTabServesGuildBankOp({ { 0, 0, 0 } }, access::GuildBankOp::Withdraw, true));
+
+    // Every bought tab gets the grant; already sufficient rows stay untouched.
+    std::vector<access::BankTabGrantWrite> const writes = access::PlanBotRankTabGrants(
+        { { 0, access::kBankRightDepositItem, 10 }, { 1, access::kBankRightViewTab, 0 } }, true);
+    CHECK(writes.size() == 1);
+    CHECK(writes[0].tabId == 1);
+    CHECK(writes[0].rights == access::kBankRightDepositItem);
+    CHECK(writes[0].slots == access::kBotRankTabSlots);
+    CHECK(access::PlanBotRankTabGrants({ { 0, 0, 0 } }, false).empty());
+}
+
 int main()
 {
     TestBankBeforeTheOtherLegs();
@@ -206,6 +241,7 @@ int main()
     TestOrderTravelBlockedByMaster();
     TestTabGrant();
     TestBankLaneTiming();
+    TestBankSetupAndSharedGate();
     std::printf("PASS: test_guild_order_bank_source (%d checks, 0 failed)\n", checks);
     return 0;
 }
