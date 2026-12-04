@@ -226,6 +226,11 @@ def check_boundaries():
         names.update(line.strip() for line in out.stdout.splitlines() if line.strip())
     # A port deletes its row from the closed table (UnportedFeatures.h), so that one shared file is meant to change.
     # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
+    # The formation slot walk is the formation feature's own engine code: its
+    # policy, shapes, trigger and action change with it. The pull-hold feature
+    # owns its bot-side edits the same way: the run-hold flag and the movement
+    # setter, the pull window's puller, the two pull files, and the tank/skull
+    # target policies it gave their add ranking.
     # The paladin pull is the paladin kit's own strategy: its context registration and the strategy file change with it.
     # The run leader's step machine is the run feature's own engine code: a run
     # fix changes it with its policy test and its documentation; a rule of its
@@ -241,7 +246,12 @@ def check_boundaries():
                # The pull's healer gate is the run leader's own policy and its keys are read by the run glue: the shared
                # run policy, the shared config registry and the decision schema generated from their fields are that
                # feature's engine code.
-               "ai/playerbot/PlayerbotAIConfig.h", "ai/playerbot/PlayerbotAIConfig.cpp"}
+               "ai/playerbot/PlayerbotAIConfig.h", "ai/playerbot/PlayerbotAIConfig.cpp",
+               "ai/playerbot/MovementModePolicy.h", "ai/playerbot/PullJoinWindowPolicy.h",
+               "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
+               "ai/playerbot/strategy/actions/PullActions.cpp", "ai/playerbot/strategy/triggers/PullTriggers.cpp",
+               "ai/playerbot/policy/combat/AttackerOfNonTankPolicy.h", "ai/playerbot/policy/combat/DpsTargetPolicy.h",
+               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""

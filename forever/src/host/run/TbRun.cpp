@@ -525,7 +525,11 @@ uint32 StayParty(RunRec const& rec)
         if (!ai || !ai->GetAiObjectContext())
             continue;
         if (ai->DoSpecificAction(action, Event("tb order", std::string(), owner ? owner : bot), true))
+        {
+            // #846: a bot-led run's last stay is the run's hold; the player-led follow is not.
+            ai->SetRunHoldActive(!playerLed);
             ++stayed;
+        }
     }
     return stayed;
 }

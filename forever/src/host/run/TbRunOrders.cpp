@@ -769,6 +769,8 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     ai->DropQueuedMovementOrders();
     ai->Reset();
     ai->SetMovementStrategy("stay");
+    // #846: the run's own hold, so a fight lifts it (TbOrders.cpp LiftRunHoldInFight).
+    ai->SetRunHoldActive(true);
     lead->GetMotionMaster()->Clear();
     OrderAnswer answer;
     Commit(ctx, order, nowMs, batch, answer);

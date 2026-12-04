@@ -303,6 +303,13 @@ The run protects itself with these rules:
   left farther away cannot heal from there. `AiPlayerbot.DungeonRunPullHoldHealer` (default `1`) turns this off: `0` is the old free healer that follows the
   tank in.
 - A reaching pull ends once any creature has a party victim.
+- An add that lands on a party member who is not the tank ends the careful pull at once, before or after the pull lands: the held damage bots join the
+  fight instead of waiting out their clock, the tank takes the add (a mob on the healer before one on a damage dealer, then the nearest), and the party
+  assists the tank's target. The damage bots' skull mark gives way to the tank's fight: they assist the tank's target and only pick the skull while the
+  tank is on it or has no target of its own.
+- The run's own holds (the lead bot's stand between pulls, the run's `stay`, `come` and direct steps) never root a bot in a fight: the moment it fights
+  a mob that is on a party member the hold lifts, so the tank can move and taunt, and the run puts the hold back once the fight is over, as long as the
+  run is still on the step that placed it (a hold whose step has passed is dropped). A `stay` a player gives a bot is kept as it is.
 - A big pack (8+ joiners) stand walk is watched every tick.
 - It regroups by itself after 3 dead or a wipe, within the fight ceiling of 180 s (420 s on a boss), by reviving the party, gathering it, and walking back.
 - It waits for every fallen member until that bot is back alive within 20 yd of the lead bot. A member the core revived far from the party (60 yd or more,

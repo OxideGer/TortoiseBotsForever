@@ -4,6 +4,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- Run leader: an add that lands on a party member who is neither the tank nor the bot that pulled ends the careful pull at once (the tank takes it, a healer's mob first, and the party assists the tank's target); the run's own holds no longer root a bot in a fight while a mob is on a party member (the run puts the hold back after the fight while it is on the same step), and the damage bots assist the tank's target over a skull left on a pull target ([#846](https://github.com/TortoiseBots/TortoiseBotsForever/issues/846))
 - Dungeon runs: a protection paladin can lead a run as its tank, and its pull opens under Seal of Fury so the pull Judgement taunts ([#775](https://github.com/TortoiseBots/TortoiseBotsForever/issues/775))
 - Bots can say it: type `say it` in party chat and every one of your bots in the party says "wth this is bs" in `/say` at once (whisper it to one bot for just that bot). It is the old TortoiseBots line and needs `TortoiseBots.Chat.Say = 1`, the battle-call switch (off by default).
 - Run leader: a walking-back member that meets a fight of its own gets the tank sent at the enemy instead of pausing the run; a pause waits until the fight ceiling has passed with the enemy losing no health, and names the enemy and whether the member is losing ([#784](https://github.com/TortoiseBots/TortoiseBotsForever/issues/784))
