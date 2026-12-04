@@ -6,6 +6,7 @@
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
+#include "playerbot/policy/move/BotSwimPolicy.h"
 #include "SpellAuraDefines.h"
 #include "playerbot/RaidStrategyPolicy.h"
 #include "playerbot/strategy/generic/BossTacticsStrategy.h"
