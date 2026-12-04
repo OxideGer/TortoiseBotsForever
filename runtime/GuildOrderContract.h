@@ -49,6 +49,12 @@ enum class OrderReason : uint8_t
     Cooldown,
     // Every place the item comes from has creatures too strong for the bot.
     Dangerous,
+    // A working farm order changed its farm zone: the row carries why, so the
+    // order window can explain a zone change the player did not plan.
+    ZoneSearch,     // three searches in the zone came up empty
+    ZoneDeaths,     // three deaths at one place on the leg
+    ZoneNoProgress, // an hour worked in the zone without a new item
+    ZonePlan,       // the plan no longer lists the zone
 };
 
 struct NeedItem
@@ -218,13 +224,17 @@ inline char const* ReasonToken(OrderReason reason)
         case OrderReason::NeedsProfession: return "needsprofession";
         case OrderReason::Cooldown: return "cooldown";
         case OrderReason::Dangerous: return "dangerous";
+        case OrderReason::ZoneSearch: return "search";
+        case OrderReason::ZoneDeaths: return "deaths";
+        case OrderReason::ZoneNoProgress: return "dry-zone";
+        case OrderReason::ZonePlan: return "plan";
     }
     return "-";
 }
 
 inline bool ParseReason(std::string const& token, OrderReason& out)
 {
-    for (uint8_t i = 0; i <= uint8_t(OrderReason::Dangerous); ++i)
+    for (uint8_t i = 0; i <= uint8_t(OrderReason::ZonePlan); ++i)
         if (token == ReasonToken(OrderReason(i))) { out = OrderReason(i); return true; }
     return false;
 }
@@ -240,6 +250,10 @@ inline OrderState StateForReason(OrderReason reason)
         case OrderReason::NoBanker:return OrderState::Working;
         case OrderReason::NoAuctioneer:return OrderState::Working;
         case OrderReason::NoListing:return OrderState::Working;
+        case OrderReason::ZoneSearch:return OrderState::Working;
+        case OrderReason::ZoneDeaths:return OrderState::Working;
+        case OrderReason::ZoneNoProgress:return OrderState::Working;
+        case OrderReason::ZonePlan:return OrderState::Working;
         case OrderReason::NoSkill:
         case OrderReason::LowSkill: return OrderState::NoSkill;
         case OrderReason::LowLevel:
@@ -356,6 +370,7 @@ struct OrderRecord
     OrderState state = OrderState::Working;
     OrderReason reason = OrderReason::None;
     uint32_t farmZoneId = 0;   // 0 = not planned yet
+    uint32_t farmZoneLeftId = 0; // memory-only: the zone a failed-search clear left, for the move log
     uint8_t farmChance = 0;    // percent at the best source in farmZoneId
     uint32_t zoneIndex = 0;    // position in the current farm plan
     uint32_t farmItemId = 0;   // item actually farmed: order item, or the reagent of the current craft leg (0 = order item)

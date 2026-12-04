@@ -115,6 +115,38 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertEqual(travel.count("GiveUpFarmLeg("), travel.count("lock.unlock();\n            GiveUpFarmLeg("))
         self.assertNotIn("std::lock_guard<std::mutex> lock(TripMutex());\n    std::unique_ptr<Trip>& tripPtr", FARM)
 
+    def test_a_local_node_is_the_planned_zones_work(self):
+        # A node in sight only pulls the bot while it stands in the order's
+        # zone; otherwise the trip to the zone owns the walk, so a local node
+        # cannot chain the bot across the continent or freeze the leg at one
+        # it cannot reach.
+        self.assertIn("inline bool FarmZoneOwnsLocalGather(uint32_t farmZoneId, uint32_t botZoneId)", GIVEUP)
+        start = ORDERS.index("bool StepFarmItem(")
+        body = ORDERS[start:ORDERS.index("// No node in reach: walk to the planned farm zone", start)]
+        self.assertIn("FarmZoneOwnsLocalGather(zoneRow->farmZoneId,", body)
+        self.assertLess(body.index("FarmZoneOwnsLocalGather("), body.index("StartGatherNearest("))
+
+    def test_a_point_the_walker_drops_is_retired(self):
+        # The travel layer spends its failed-move budget and drops the target;
+        # re-arming the same point forever left a bot on an unreachable shelf.
+        # A few drops retire the point as a failed search (which moves the
+        # zone), instead of a fresh retry budget every tick.
+        self.assertIn("kFarmPointDropsBeforeRetire", FARM)
+        start = FARM.index("bool StepTravel(")
+        body = FARM[start:FARM.index("\n}\n", start)]
+        self.assertIn("if (trip.armed)", body)
+        self.assertIn("NoteSearchFailed(botGuidLow, zoneId);", body)
+        self.assertLess(body.index("if (trip.armed)"), body.index("SetTarget(bot, trip)"))
+
+    def test_every_zone_move_names_its_reason(self):
+        # The store logs the move and writes the reason on the working row, so
+        # a zone the player did not plan is explained in the order window.
+        self.assertIn("void FarmStoreSetZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t zoneIndex,",
+                      ORDERS)
+        self.assertIn("[W9] zone-move bot={} item={} from={} to={} deaths={} reason={}", ORDERS)
+        self.assertIn("record.reason = moveReason;", ORDERS)
+        self.assertIn("record.farmZoneLeftId = record.farmZoneId;", ORDERS)
+
 
 if __name__ == "__main__":
     unittest.main()

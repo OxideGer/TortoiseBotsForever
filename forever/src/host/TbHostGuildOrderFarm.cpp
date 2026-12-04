@@ -1088,6 +1088,11 @@ constexpr float kArriveYd = 30.0f;
 // three empty spots in a row move the order to the next planned zone. A skin
 // spot has no node to look for: it is checked for a living source instead.
 constexpr uint32_t kSpotDwellMs = 15 * 1000;
+// Travel-target drops of one farm point before the leg retires it. The travel
+// layer spends its whole failed-move budget (six failed moves) before it
+// drops a target, so three drops are far past a transient miss and mean this
+// point cannot be walked to from here.
+constexpr uint32_t kFarmPointDropsBeforeRetire = 3;
 // The skin spot's creatures are fought from this reach; the grind target's
 // own scan is shorter, so a spot with none of them left is given up.
 constexpr float kSkinSpotScanYd = 60.0f;
@@ -1206,6 +1211,12 @@ struct Trip
     uint32_t gatherMissItemId = 0;
     uint32_t gatherMisses = 0;
     uint32_t gatherMissMs = 0;
+    // Set while the travel target points at `destination`. The travel layer
+    // drops a target after its failed-move budget runs out; a drop of ours is
+    // a point this trip cannot walk to from here. A few drops retire the
+    // point like an empty search instead of re-arming the same wall forever.
+    bool armed = false;
+    uint32_t pointDrops = 0;
     std::unique_ptr<FarmZoneDestination> destination;
 };
 
@@ -1615,6 +1626,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.zoneSinceMs = 0;
         trip.lastCount = 0;
         trip.destination.reset();
+        trip.armed = false;
+        trip.pointDrops = 0;
         trip.itemId = itemId;
         if (trip.gatherMissItemId != itemId)
         {
@@ -1700,7 +1713,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         }
         uint32_t const nextZone = plan.zones[pick].zoneId;
         TortoiseBots::GuildOrders::SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance,
-            uint32_t(pick), itemId);
+            uint32_t(pick), itemId, zoneId, FarmZoneMoveReason(zoneId, listed, acrossSea, trigger));
         if (nextZone != zoneId)
         {
             DropTarget(bot, trip);
@@ -1709,6 +1722,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             trip.points.clear();
             trip.tried.clear();
             trip.destination.reset();
+            trip.armed = false;
+            trip.pointDrops = 0;
             trip.zoneSinceMs = 0;
             zoneId = nextZone;
         }
@@ -1728,6 +1743,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.points.clear();
         trip.tried.clear();
         trip.destination.reset();
+        trip.armed = false;
+        trip.pointDrops = 0;
     }
     for (FarmZone const& zone : plan.zones)
         if (zone.zoneId == zoneId)
@@ -1777,6 +1794,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                     TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
                     DropTarget(bot, trip);
                     ClearSpot(trip);
+                    trip.destination.reset();
+                    trip.armed = false;
+                    trip.pointDrops = 0;
                     outReason = "walking";
                     return true;
                 }
@@ -1880,6 +1900,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
             DropTarget(bot, trip);
             ClearSpot(trip);
+            trip.destination.reset();
+            trip.armed = false;
+            trip.pointDrops = 0;
             outReason = "walking";
             return true;
         }
@@ -1891,6 +1914,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             ai::WorldPosition(point.mapId, point.x, point.y, point.z), trip.skin, trip.drop);
         trip.pointIndex = best;
         trip.pointSinceMs = 0;
+        // A fresh point starts a fresh drop budget.
+        trip.pointDrops = 0;
+        trip.armed = false;
     }
 
     if (!trip.destination)
@@ -1909,8 +1935,35 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.lentTravelOnce = true;
 
     ai::TravelTarget* target = TravelTargetFor(bot);
-    if (!target || target->GetDestination() != trip.destination.get() || !target->IsActive())
-        SetTarget(bot, trip);
+    if (target && target->GetDestination() == trip.destination.get() && target->IsActive())
+    {
+        trip.armed = true;
+    }
+    else
+    {
+        if (trip.armed)
+        {
+            // The travel layer let our target go without an arrival: its
+            // failed-move budget ran out on this point. Retiring the point
+            // after a few drops turns a mesh hole on the way in into the
+            // failed search that moves the zone, instead of re-arming the
+            // same wall with a fresh budget every tick.
+            if (++trip.pointDrops >= kFarmPointDropsBeforeRetire)
+            {
+                trip.tried.insert(trip.pointIndex);
+                TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
+                DropTarget(bot, trip);
+                ClearSpot(trip);
+                trip.destination.reset();
+                trip.armed = false;
+                trip.pointDrops = 0;
+                outReason = "walking";
+                return true;
+            }
+        }
+        if (SetTarget(bot, trip))
+            trip.armed = true;
+    }
     outReason = "walking";
     return true;
 }
@@ -1994,11 +2047,12 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
             bot->GetName(), itemId, zoneId, row->deathsInZone);
         return true;
     }
-    SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId);
+    // The move and its reason go to the store in one write: the row carries
+    // why the zone changed and the [W9] line names it.
+    SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId, zoneId,
+        OrderReason::ZoneDeaths);
     ClearTrip(bot);
     NoteGatherMiss(botGuidLow, itemId);
-    TC_LOG_INFO("tortoisebots", "[W9] zone-move bot={} item={} from={} to={} deaths={} reason=deaths",
-        bot->GetName(), itemId, zoneId, nextZone, row->deathsInZone);
     return true;
 }
 

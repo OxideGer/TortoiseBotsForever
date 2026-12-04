@@ -3112,7 +3112,10 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
                 farmZoneId = plan.zones[pick].zoneId;
                 TB_LOG_DETAIL("TortoiseBots: order %s farm item %u: zone %u picked (%u of %u, bot map %u)",
                     (bot->GetName().c_str()), itemId, farmZoneId, uint32_t(pick + 1), uint32_t(plan.zones.size()), bot->GetMapId());
-                SetFarmZone(bot->GetGUID().GetCounter(), farmZoneId, plan.zones[pick].chance, uint32_t(pick), itemId);
+                TortoiseBots::GuildOrders::SetFarmZone(bot->GetGUID().GetCounter(), farmZoneId,
+                    plan.zones[pick].chance, uint32_t(pick), itemId, record->farmZoneId,
+                    TortoiseBots::GuildOrders::FarmZoneMoveReason(record->farmZoneId, listed, acrossSea,
+                        TortoiseBots::GuildOrders::ZoneMoveTrigger::None));
             }
 
             if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId))
