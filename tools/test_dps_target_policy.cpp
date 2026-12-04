@@ -44,6 +44,21 @@ int main()
         std::cout << "  [PASS] in-range beats out-of-range\n";
     }
 
+    // -------------------------------------------------------------
+    // (3) The skull yields to the group tank's fight (#846).
+    // -------------------------------------------------------------
+    {
+        // The tank fights another mob: the skull does not decide the pick.
+        CHECK(ai::SkullYieldsToTank(true, true, false));
+        // The tank's target IS the skull: the skull pick is the tank's pick.
+        CHECK(!ai::SkullYieldsToTank(true, true, true));
+        // No tank target: the skull stands as before.
+        CHECK(!ai::SkullYieldsToTank(true, false, false));
+        // No skull: nothing to yield.
+        CHECK(!ai::SkullYieldsToTank(false, true, false));
+        std::cout << "  [PASS] skull yields to the tank's target\n";
+    }
+
     std::cout << "All dps-target bucket checks PASSED!\n";
     return 0;
 }

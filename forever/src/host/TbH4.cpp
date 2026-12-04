@@ -14,6 +14,8 @@
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
+#include "host/run/TbRun.h"
+
 #include "AreaTriggerDataStore.h"
 #include "AreaTriggerTemplate.h"
 #include "ConditionMgr.h"
@@ -883,8 +885,15 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
     // Player::TeleportTo does not end a taxi flight: a character in flight would keep its flight state at the new place.
     if (source->IsInFlight() || dest->IsInFlight())
         return refuse("in-flight", "one of the two is on a taxi");
-    if (!allowCombat && (source->IsInCombat() || dest->IsInCombat()))
-        return refuse("in-combat", "one of the two is in combat");
+    // A run that let its whole fight go (a unit the party cannot attack holds it) is no fight: the setup teleport
+    // goes ahead and is a way out of the stall (Run::CombatLetGo).
+    if (!allowCombat)
+    {
+        bool const sourceQuiet = run::CombatLetGoFor(source->GetGUID());
+        bool const destQuiet = run::CombatLetGoFor(dest->GetGUID());
+        if ((source->IsInCombat() && !sourceQuiet) || (dest->IsInCombat() && !destQuiet))
+            return refuse("in-combat", "one of the two is in combat");
+    }
     if (!allowDeadDestination && !dest->IsAlive())
         return refuse("dead", dest->GetName() + " is dead");
     if (!source->IsAlive() && !revive)
@@ -1029,7 +1038,7 @@ bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         std::string code, text;
         if (bot->IsBeingTeleported())
             code = "teleporting", text = "the bot is being teleported";
-        else if (bot->IsInCombat())
+        else if (bot->IsInCombat() && !run::CombatLetGoFor(bot->GetGUID()))
             code = "in-combat", text = "the bot is in combat";
         else if (!bot->IsAlive() && !revive)
             code = "dead", text = "the bot is dead (add `revive`)";
