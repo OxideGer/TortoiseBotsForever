@@ -9545,6 +9545,119 @@ static void TestWipeReturnPausesWhenEveryRecentPointIsHeld()
     CHECK(TakeSkipRefusals(r).empty()); // never the skip's text
 }
 
+// Issue #828 (live, round 5): the wipe's return is the wipe's decision, never the revive's order. The run regroups
+// after three dead, its `revive party` goes out, and the last two die before the revive lands: the wipe event (every
+// member dead) comes after the revive, and the regrouping run still ends with the return.
+static void TestWipeReturnDecidesOnTheWipeNotTheRevive()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    Run r = Start(&plan, 3);
+    Facts hurt = Party(130);
+    hurt.dead = 3;
+    hurt.alive = 2;
+    CHECK(Tick(r, hurt).empty());
+    CHECK(r.regroup && r.autoRegroups == 1 && !r.wipeReturnDue && !r.wipeReturnOwed);
+    CHECK(Tick(r, hurt) == "revive party"); // the revive goes out first
+    // The last two die before it lands, with the bots still in the pack's fight (no regroup cancellation): the wipe.
+    Facts wiped = hurt;
+    wiped.dead = 5;
+    wiped.alive = 0;
+    wiped.leadAlive = false;
+    wiped.anyInCombat = true;
+    CHECK(Tick(r, wiped).empty());
+    CHECK(r.wipes == 1 && r.wipeReturnOwed && r.regroup);
+    // The revive lands and the party gathers at the entrance: the regroup ends with the return, not the walk back.
+    Facts up = Party(0);
+    up.leadY = 500.0f; // the entrance, off the plan's line
+    up.seen = false;
+    up.dead = 0;
+    up.alive = 5;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.wipeReturnOwed && !r.walkBackDue);
+    CHECK(r.strandIdx == 2); // the last reached point (90)
+}
+
+// Issue #828 (live, round 5): a run placed inside a leg reaches two points, both by the pack that wiped the party. The
+// return's candidates are then the leg's start point and the plan's own entrance (step 0), before the run's start
+// step: the first dry one out of every live pack's reach, read live by the landing guard when it goes out.
+static void TestWipeReturnFallsBackToTheLegStartAndEntrance()
+{
+    DungeonPlan plan;
+    for (int i = 0; i < 8; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>((i + 1) * 10))); // leg 0
+    for (int i = 0; i < 4; ++i)
+    {
+        PlanStep s = Step(PlanStepKind::Move, 90.0f + static_cast<float>(i * 10));
+        s.leg = 1;
+        plan.steps.push_back(s); // leg 1: steps 8-11 (90..120)
+    }
+    PlanStep pack = PullStep(150, {1});
+    pack.leg = 1;
+    pack.radius = 45.0f; // its reach (55 yd) holds the two reached points, not the leg's start (90)
+    plan.steps.push_back(pack); // step 12
+    Facts f = Party(0);
+    f.seen = false;
+    Run r = Start(&plan, 12);
+    r.startStep = 10; // placed at step 11: the reached points are the two inside the pack's reach
+    CHECK(WipeReturnReached(r) == 11);
+    CHECK(WipeReturnTarget(r, f) == 8); // the leg's start point
+    // The landing guard's chain: the leg's start point held too, then the plan's entrance (step 0).
+    CHECK(WipeReturnBackPoint(r, f, 8) == 0);
+    // A pack reaching over the whole route leaves no candidate: the refusal names it and a retry may clear it.
+    plan.steps[12].radius = 200.0f;
+    CHECK(WipeReturnTarget(r, f) == std::size_t(-1));
+    bool waits = false;
+    CHECK(!WipeReturnRescue(r, f, &waits));
+    CHECK(waits && r.wipeReturnRefused == "no point before the wipe's step is clear of every live pack");
+    CHECK(TakeWipeReturnRefusals(r).size() == 1);
+}
+
+// Issue #828 (live, round 5): the return's 60 s window runs out with the pack that wiped the party still holding every
+// reached point: the run pauses with the reason instead of falling back to the old walk back into the pack (live
+// Shadowfang Keep: the walk back at +84 s died at the same pack within 15 s).
+static void TestWipeReturnPausesInsteadOfWalkingBack()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 20),
+        PullStep(30, {1}), Step(PlanStepKind::Move, 40)};
+    plan.steps[3].radius = 20.0f; // its reach holds every point the party reached
+    Run r = Start(&plan, 3);
+    Facts dead = Party(20);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.leadX = 0.0f;
+    up.leadY = 500.0f; // the entrance, off the plan's line
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, up).empty());
+    CHECK(r.regroup && r.walkBackDue && r.wipeReturnDue && !r.walkBack);
+    // The pack is still there when the window ends: the run pauses with the reason, never the walk back.
+    for (int i = 0; i < static_cast<int>(kWipeReturnStartMs / kTickMs) + 2 && r.state == State::Running; ++i)
+        Tick(r, up);
+    CHECK(r.state == State::Paused);
+    CHECK(!r.walkBack && !r.wipeReturnDue && !r.wipeReturnOwed);
+    CHECK(r.note == "wipe return refused: no point before the wipe's step is clear of every live pack (the party does "
+                     "not walk back into it)");
+}
+
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
 // gather), then walks the plan's own move points back from the entrance to
 // the step; it counts the wipe; the third at one step pauses as before.
@@ -44110,6 +44223,9 @@ int main()
     TestWipeReturnWaitsInsteadOfWalkingBack();
     TestWipeReturnStepsBackToAnEarlierClearPoint();
     TestWipeReturnPausesWhenEveryRecentPointIsHeld();
+    TestWipeReturnDecidesOnTheWipeNotTheRevive();
+    TestWipeReturnFallsBackToTheLegStartAndEntrance();
+    TestWipeReturnPausesInsteadOfWalkingBack();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();

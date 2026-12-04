@@ -3162,6 +3162,10 @@ struct Run
     // back from the entrance (WipeReturnRescue): wipeReturnDue keeps the return's teleports off a revived member's
     // route walk and the rest gate, so the party is teleported as soon as it is up and together.
     bool wipeReturnDue = false;
+    // The wipe's return is the wipe's decision, never the revive's order (live Shadowfang Keep: the `revive party` at
+    // t=215 came before the last two deaths and the wipe event): a full wipe seen at any tick owes the return, and a
+    // regroup already running ends with it, the party up again by then or not.
+    bool wipeReturnOwed = false;
     // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
     // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
     std::uint32_t wipeUpMs = 0;
@@ -6260,7 +6264,7 @@ inline void BeginRegroup(Run& r)
     r.summonRouteDue.clear();
     r.regroupGatherCapMs = kRegroupGatherMs;
     r.leadDied = false; // the regroup revives and gathers whoever died
-    r.wipeReturnDue = false; // set again only by the full party's wipe (the autoRegroup branch)
+    r.wipeReturnDue = false; // set again by the full party's wipe (wipeReturnOwed); a wipe already seen keeps it owed
     r.wipeUpMs = 0;
     r.wipeFightAfterUp = false;
     r.wipeFightBeforeUp = false;
@@ -15514,10 +15518,16 @@ inline std::vector<std::string> TakeWipeReturnRefusals(Run& r)
     return out;
 }
 
-// Whether the full wipe's return is still waiting to send (armed, or its regroup not over).
+// Whether a full wipe's return is owed (the wipe was seen) or already armed for the regroup in progress.
+inline bool WipeReturnDecided(const Run& r)
+{
+    return r.wipeReturnDue || r.wipeReturnOwed;
+}
+
+// Whether the full wipe's return is still waiting to send (decided, or its regroup not over).
 inline bool WipeReturnInFlight(const Run& r)
 {
-    return r.wipeReturnDue || WipeSkip(r);
+    return WipeReturnDecided(r) || WipeSkip(r);
 }
 
 // A unit of the current step's own read (its pack, its boss, a patroller): a fight with one is the run's, not the
@@ -15565,20 +15575,68 @@ inline std::size_t WipeReturnReached(const Run& r)
     return last;
 }
 
+// The point the run entered the wipe's leg at: its first run move point, else the last move point before the leg (a
+// leg that opens with a pack). The fallback of a run placed inside a leg whose own reached points are too few (live
+// Shadowfang Keep: placed at step 270, two reached points, both by the pack that wiped the party). npos for none.
+inline std::size_t WipeReturnLegStart(const Run& r)
+{
+    if (!r.plan || r.step >= r.plan->steps.size())
+        return static_cast<std::size_t>(-1);
+    std::uint8_t const leg = r.plan->steps[r.step].leg;
+    std::size_t first = static_cast<std::size_t>(-1);
+    for (std::size_t i = 0; i < r.step && i < r.plan->steps.size(); ++i)
+        if (r.plan->steps[i].leg == leg)
+        {
+            first = i;
+            break;
+        }
+    if (first == static_cast<std::size_t>(-1))
+        return static_cast<std::size_t>(-1);
+    for (std::size_t i = first; i < r.step; ++i)
+        if (IsRunMovePoint(r, i))
+            return i;
+    std::size_t before = static_cast<std::size_t>(-1);
+    for (std::size_t i = 0; i < first; ++i)
+        if (IsRunMovePoint(r, i))
+            before = i;
+    return before;
+}
+
+// A fallback point of the wipe's return (the leg's start, the plan's entrance) as the plan's own read judges it: dry
+// and out of every live pack's authored reach. The landing guard reads it live again before any teleport.
+inline bool WipeReturnFallbackClear(const Run& r, const Facts& f, std::size_t idx)
+{
+    if (!r.plan || idx >= r.plan->steps.size())
+        return false;
+    const PlanStep& p = r.plan->steps[idx];
+    return !PointInLiquid(&f, p.x, p.y, p.z) && !PointNearLivePack(r, f.team, p.x, p.y, p.z, &f);
+}
+
 // The point the wipe's return teleports to: the safe point at or before WipeReturnReached (SafePointAtOrBefore).
 // A run placed at step N goes back to step N's own point when no point after it is clear: it stood there when the run
-// started, and the send's own live read still refuses hostiles at it. npos when there is none.
+// started, and the send's own live read still refuses hostiles at it. With none of the reached points clear (a run
+// placed inside a leg reaches two points, both by the pack that wiped it) the leg's start point and then the plan's
+// own entrance (step 0) are the candidates, before the run's start step; each dry and out of a live pack's reach. npos
+// when none is.
 inline std::size_t WipeReturnTarget(const Run& r, const Facts& f)
 {
     std::size_t const last = WipeReturnReached(r);
     if (!r.plan || last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
     std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
-    if (target != static_cast<std::size_t>(-1) || last != r.startStep)
+    if (target != static_cast<std::size_t>(-1))
         return target;
-    const PlanStep& p = r.plan->steps[last];
-    if (p.kind == PlanStepKind::Move && !PointInLiquid(&f, p.x, p.y, p.z))
-        return last;
+    if (last == r.startStep)
+    {
+        const PlanStep& p = r.plan->steps[last];
+        if (p.kind == PlanStepKind::Move && !PointInLiquid(&f, p.x, p.y, p.z))
+            return last;
+    }
+    std::size_t const legStart = WipeReturnLegStart(r);
+    if (legStart != static_cast<std::size_t>(-1) && legStart < r.startStep && WipeReturnFallbackClear(r, f, legStart))
+        return legStart;
+    if (r.startStep > 0 && last != 0 && WipeReturnFallbackClear(r, f, 0))
+        return 0;
     return static_cast<std::size_t>(-1);
 }
 
@@ -15589,7 +15647,9 @@ inline std::size_t WipeReturnTarget(const Run& r, const Facts& f)
 constexpr std::uint32_t kWipeReturnBackReads = 10;
 
 // The earlier point a full wipe's return walks back to (newest first): the nearest run move point strictly before
-// `from` that lies in the wipe's leg or an earlier one, dry and on the near side of a direct step. npos when none.
+// `from` that lies in the wipe's leg or an earlier one, dry and on the near side of a direct step. With no reached
+// point left, a run placed past them falls back to the leg's start point and then the plan's own entrance (step 0);
+// the return is a teleport, so the leg boundary between them is no objection. npos when none.
 inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t from)
 {
     if (!r.plan || from == 0 || from > r.plan->steps.size())
@@ -15606,6 +15666,14 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
             continue;
         return j;
     }
+    // Every reached point down to the run's start step was tried: the run placed past them (WipeReturnTarget's
+    // fallbacks) goes to the leg's start point, then to the plan's entrance.
+    std::size_t const legStart = WipeReturnLegStart(r);
+    if (legStart != static_cast<std::size_t>(-1) && legStart < from && legStart < r.startStep &&
+        !PointInLiquid(&f, r.plan->steps[legStart].x, r.plan->steps[legStart].y, r.plan->steps[legStart].z))
+        return legStart;
+    if (r.startStep > 0 && from > 0 && !PointInLiquid(&f, r.plan->steps[0].x, r.plan->steps[0].y, r.plan->steps[0].z))
+        return 0;
     return static_cast<std::size_t>(-1);
 }
 
@@ -24162,7 +24230,7 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
     // A rescue is due (the wipe return's regroup is ending, or a stranded lead bot's teleport is armed): a bot's
     // left-over flag would refuse it on the host (DoRescue: "<name> is in combat.") and stall the return on the
     // teleport's own wait. Bots only, as every drop here.
-    bool const rescueComing = r.state == State::Running && f.players.empty() && (r.wipeReturnDue || r.strandDue);
+    bool const rescueComing = r.state == State::Running && f.players.empty() && (WipeReturnDecided(r) || r.strandDue);
     if (!letGo && !farOff && !wedgedOn && !rescueComing)
     {
         r.combatDrop.clear();
@@ -24716,7 +24784,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // two above; the run also names those bots for the glue's drop (CombatDropTick), so the host's own in-combat
     // refusal does not stop the teleports. Bot-only parties only: a rescue is never armed with a player in it.
     bool const returnComing = !unattackable && !nestOnly && in.players.empty() && CombatLeftOver(in) &&
-        (r.wipeReturnDue || r.strandDue);
+        (WipeReturnDecided(r) || r.strandDue);
     if (unattackable || nestOnly || returnComing)
     {
         quiet = in;
@@ -25353,6 +25421,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     NoteWipes(r, f);
     // A wipe also ends the run's own fight below (the bots' all-dead: a dead player cannot be revived by the run).
     bool const allDead = f.total > 0 && f.alive == 0;
+    // The return is the wipe's decision, never the revive's order (live Shadowfang Keep: the revive at t=215, the
+    // last two deaths and the wipe event after it): a party brought up before the regroup runs out still owes it.
+    if (PartyAllDead(f))
+    {
+        r.wipeReturnOwed = true;
+        r.wipeReturnDue = true; // a regroup already running ends with the return
+    }
     std::uint32_t const partyDead = PartyDead(f);
     // The full wipe's return and the fight the revived party walks into at the entrance (WipeGraveyardFight): a fight
     // first seen with every member up started after the revive and is not the wipe's; one seen with a member still
@@ -25414,7 +25489,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // naming who blocks it, instead of walking the plan's way back for minutes under a "regroup" note. A released
         // member running back as a ghost is no blocker: it is waited for and, only past its own bound, fetched
         // (WipeGhostReturn), and the 60 s starts once every member is alive.
-        if (r.wipeReturnDue && f.players.empty() && !f.raid.on && f.walkBackRescue && !LeadInOtherPart(r, f))
+        if (WipeReturnDecided(r) && f.players.empty() && !f.raid.on && f.walkBackRescue && !LeadInOtherPart(r, f))
         {
             if (f.dead > 0 || !f.leadAlive)
             {
@@ -25677,7 +25752,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.gatherWaived = false;
         r.gatherRefusals = 0;
         r.waitFor.clear(); // everyone alive and gathered: the fallen are back
-        bool const wipeReturn = r.wipeReturnDue; // a full party's wipe: the return is the rescue (below)
+        bool const wipeReturn = WipeReturnDecided(r); // a full party's wipe: the return is the rescue (below)
         r.leadDied = false;
         r.holdDue = false;
         r.note = "regrouped";
@@ -25706,6 +25781,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         {
             r.walkBackDue = false;
             r.wipeReturnDue = false;
+            r.wipeReturnOwed = false;
             return order; // the rest gate, then the teleports (WalkBack's StrandedTeleportTick)
         }
         if (r.walkBackDue && wipeReturn && wipeReturnWaits && r.wipeUpMs < kWipeReturnStartMs)
@@ -25716,13 +25792,24 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 std::to_string(kWipeReturnStartMs / 1000) + " s of the party being up)";
             return order;
         }
+        // The window of a return a wait could clear is over and it still cannot go: the run pauses with its reason.
+        // The party never walks back into the pack that wiped it (live Shadowfang Keep: the walk back at +84 s died at
+        // the same pack within 15 s).
+        if (r.walkBackDue && wipeReturn && wipeReturnWaits)
+        {
+            r.wipeReturnDue = false;
+            r.wipeReturnOwed = false;
+            Pause(r, "wipe return refused: " + r.wipeReturnRefused + " (the party does not walk back into it)");
+            return order;
+        }
         if (r.walkBackDue)
         {
             StartWalkBack(r, f, abandoned);
             if (r.walkBack)
                 return order; // the next tick reads the facts for the first point
         }
-        r.wipeReturnDue = false; // the return is settled: armed, held, or given up to the walk back
+        r.wipeReturnDue = false; // the return is settled: armed, paused with its reason, or given up to the walk back
+        r.wipeReturnOwed = false;
         // The pause's walk back is settled here even when none was needed (an in-place resume): a later
         // wipe's walk back must not read the pause's restore or its hole replay.
         if (!r.walkBack)
@@ -25755,7 +25842,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         RearmRescueAfterDeath(r);
         BeginRegroup(r);
         r.walkBackDue = true;
-        r.wipeReturnDue = allDead; // every member dead: the walk back is the rescue teleport (WipeReturnRescue)
+        // Every member dead is the walk back by the rescue teleport (WipeReturnRescue); a wipe seen earlier owes it
+        // too, the party up again by the time the regroup starts.
+        r.wipeReturnDue = allDead || r.wipeReturnOwed;
         // The lead bot among the dead: as WaitForFallen, the living party holds
         // at the fight spot once it is up away from there (r20-19z39 slot 7:
         // the hunter left the Library after the lead bot's corpse run).
