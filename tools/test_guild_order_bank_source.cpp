@@ -215,6 +215,39 @@ static void TestBankSetupAndSharedGate()
     CHECK(!access::PlanBotGuildBankSetup(false, false, 0).buyFirstTab);
     CHECK(!access::PlanBotGuildBankSetup(true, true, 0).buyFirstTab);
 
+    // A purchase the characters read cannot see yet (the core commits the row
+    // asynchronously) counts as a tab: no second deposit, and tab 0 is planned
+    // for the grant from the core's in-memory list.
+    CHECK(access::GuildBankTabExists(0, true));
+    CHECK(access::GuildBankTabExists(1, false));
+    CHECK(!access::GuildBankTabExists(0, false));
+    // A readable read with no rows is the normal no-tab case and still buys;
+    // only the column guard refusing the query is unreadable (the pool's null
+    // QueryResult means zero rows, not a failure).
+    CHECK(access::ClassifyBankTabRead(true, 0) == access::BankTabRead::NoTab);
+    CHECK(access::ClassifyBankTabRead(true, 1) == access::BankTabRead::Tabs);
+    CHECK(access::ClassifyBankTabRead(false, 0) == access::BankTabRead::Unreadable);
+    {
+        CHECK(access::ClassifyBankTabRead(true, 0) == access::BankTabRead::NoTab);
+        access::BotGuildBankSetup const plan =
+            access::PlanBotGuildBankSetup(true, access::GuildBankTabExists(0, false), 0);
+        CHECK(plan.buyFirstTab);
+        CHECK(plan.depositCopper == access::kFirstGuildBankTabCopper);
+    }
+    CHECK(!access::PlanBotGuildBankSetup(true, access::GuildBankTabExists(0, true), 0).buyFirstTab);
+    CHECK(access::PlanBotGuildBankSetup(true, access::GuildBankTabExists(0, true), 0).depositCopper == 0);
+    {
+        std::vector<access::BankTabState> const tabs = access::BankTabsToGrant({}, true);
+        CHECK(tabs.size() == 1);
+        CHECK(tabs[0].tabId == 0 && tabs[0].rights == 0 && tabs[0].slots == 0);
+    }
+    CHECK(access::BankTabsToGrant({}, false).empty());
+    {
+        std::vector<access::BankTabState> const tabs =
+            access::BankTabsToGrant({ { 0, access::kBankRightDepositItem, 5 } }, true);
+        CHECK(tabs.size() == 1 && tabs[0].rights == access::kBankRightDepositItem && tabs[0].slots == 5);
+    }
+
     // The shared delivery/craft gate: deposit needs VIEW|PUT, withdrawal VIEW
     // and a positive budget, and the master passes on a bought tab alone.
     CHECK(access::TabServesGuildBankOp({ 0, access::kBankRightDepositItem, 0 }, access::GuildBankOp::Deposit));
