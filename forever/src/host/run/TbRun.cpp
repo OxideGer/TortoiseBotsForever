@@ -12,6 +12,7 @@
 #include "host/TbCcPure.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRunBindingPure.h"
+#include "host/run/TbRunCombatPure.h"
 #include "host/run/TbRunDeathCause.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunFactsPure.h"
@@ -54,6 +55,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -495,6 +498,64 @@ bool PartyInCombat(RunRec const& rec)
             if (bot->IsAlive() && InCombatWithPet(bot))
                 return true;
     return false;
+}
+
+// One bot, its pet and the combat flags as the skip's fight read takes them (TbRunCombatPure.h). A pet left out of
+// the skip's hold (a pet in combat alone is no fight that refuses it, #806): only its own victim or attackers keep it.
+combat::FightRead FightReadOf(Player* unit)
+{
+    combat::FightRead read;
+    if (!unit || !unit->IsInWorld())
+        return read;
+    read.alive = unit->IsAlive();
+    if (!read.alive)
+        return read;
+    read.hasVictim = unit->GetVictim() != nullptr;
+    read.hasAttackers = !unit->getAttackers().empty();
+    Pet* pet = unit->GetPet();
+    read.petAlive = pet && pet->IsAlive() && pet->IsInWorld();
+    if (read.petAlive)
+    {
+        read.petHasVictim = pet->GetVictim() != nullptr;
+        read.petHasAttackers = !pet->getAttackers().empty();
+    }
+    return read;
+}
+
+// A member or its pet in a fight: it has a victim, or something is attacking it. A combat flag with neither is a
+// unit holding the bot on a threat list (the party fights nothing), and it must not refuse a skip: such a flag can
+// stand for minutes after the pull that drew it failed. A fight the run still counts (rec.run.fighting) keeps the
+// skip however quiet its links read: a boss or event phase holds the flag with no victim (Scarlet Cathedral
+// Mograine's fake death), and the step is not cut in it. A player-led run's player is read too: the skip follows
+// the player, so his fight holds it even while every bot carries such a flag only (combat::PartyFighting).
+bool PartyFighting(RunRec const& rec)
+{
+    std::vector<combat::FightRead> members;
+    for (ObjectGuid guid : PartyGuids(rec))
+        if (Player* bot = InWorld(guid))
+            members.push_back(FightReadOf(bot));
+    bool const playerLed = IsPlayerLed(rec);
+    return combat::PartyFighting(members, playerLed, playerLed ? FightReadOf(InWorld(rec.commander)) : combat::FightRead(),
+        rec.run.fighting);
+}
+
+// Run::combatDrops (CombatDropTick): the bots the policy named, held in combat by units that fight nobody. Bots only:
+// a run never clears a real player's flag. Re-read right before the stop, so a bot that engaged since the policy's
+// read keeps its fight.
+void ApplyCombatDrops(DungeonRun::Run const& run)
+{
+    for (std::string const& name : run.combatDrops)
+    {
+        Player* bot = ObjectAccessor::FindPlayerByName(name);
+        if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()) || !bot->IsAlive())
+            continue;
+        Pet* pet = bot->GetPet();
+        bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+        if (bot->GetVictim() || !bot->getAttackers().empty() || (petLive && (pet->GetVictim() || !pet->getAttackers().empty())))
+            continue;
+        if (bot->IsInCombat() || (petLive && pet->IsInCombat()))
+            bot->CombatStopWithPets(false); // the flag only: an in-flight cast (a bandage) is not cut
+    }
 }
 
 // Issue #139: the live run of a party. A bot-led run is keyed by the party leader (the tank bot); a player-led run by its tank bot too, but the party
@@ -1036,7 +1097,24 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         Note(rec, nowMs, "rest", current);
     rec.seenPhase = run.phase;
     if (rec.seenCombat && !f->anyInCombat)
-        Note(rec, nowMs, "fight-end", current);
+    {
+        // The fight's shape: what it engaged, the party's lowest hp and its kills, so a run's events prove the
+        // shape the fight had. The policy latched it over the fight's ticks (the fight-end tick reads nothing
+        // engaged); a fight it did not see end (a paused or a player-led run) takes this tick's reads instead.
+        std::string why;
+        if (rec.run.fightShapeReady)
+        {
+            why = DungeonRun::FightShapeText(rec.run.fightShape);
+            rec.run.fightShapeReady = false;
+        }
+        else
+        {
+            DungeonRun::Run::FightShape shape;
+            DungeonRun::NoteFightShapeFacts(shape, *f);
+            why = DungeonRun::FightShapeText(shape);
+        }
+        Note(rec, nowMs, "fight-end", current, why);
+    }
     rec.seenCombat = f->anyInCombat;
     // #809: a member out of the world is not dead (the facts list it among the dead so the run waits for it): it is written once as left,
     // and it is no death. A member the core still has connected is between maps (a zone-in, a teleport), not gone: only one whose player
@@ -1533,7 +1611,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
         DecisionCaptureService::Instance().BeforeTick(captureKey, run, facts, dt);
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
+    {
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+        ApplyCombatDrops(run);
+    }
     // G8 (item 5): the regroup's gather ceiling ended in a pause. A revived member that is still walking back (or drinking first) is waited for a bounded time more
     // by the policy's own resume (a fresh regroup, its gather ceiling sized by the farthest bot), instead of a pause nobody asked for; the host has no `summon`
     // (decision D3), this is the choice that does less.
@@ -2746,8 +2827,9 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
         return out;
     }
     // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
-    // A fight the run let go is no fight to the skip (DungeonRun::CombatLetGoAllowsSkip).
-    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyInCombat(rec)))
+    // A bare combat flag holds no skip (a pet's alone included, #806); the run's counted fight and a fighting member
+    // or pet do (PartyFighting). A fight the run let go is no fight to the skip (DungeonRun::CombatLetGoAllowsSkip).
+    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";
@@ -2931,6 +3013,119 @@ ai::DungeonPlan const* PlanOfMember(Player* member)
             return rec->run.plan;
     }
     return nullptr;
+}
+
+bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        // A step's anchor is the step's own: an earlier step's is no answer (the bots walk to a new pack).
+        if (!rec->run.fightAnchorKnown || rec->run.fightAnchorStep != rec->run.step)
+            continue;
+        x = rec->run.fightAnchorX;
+        y = rec->run.fightAnchorY;
+        z = rec->run.fightAnchorZ;
+        return true;
+    }
+    return false;
+}
+
+namespace
+{
+// The bots of one party ask for the same runner on their own ticks: one scan answers them all for this long, and a
+// runner that moved off the scanned spot is read again (the pack relation is about where it runs).
+constexpr uint32 kRunnerPackCacheMs = 500;
+constexpr float kRunnerPackCacheMoveYd = 2.0f;
+constexpr std::size_t kRunnerPackCacheCap = 64;
+
+struct RunnerPackCacheEntry
+{
+    uint32 untilMs = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool read = false;
+    std::vector<ai::RunnerPackReach> packs;
+};
+
+std::mutex& RunnerPackCacheMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::map<std::uint64_t, RunnerPackCacheEntry>& RunnerPackCache()
+{
+    static std::map<std::uint64_t, RunnerPackCacheEntry> cache;
+    return cache;
+}
+}
+
+bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out)
+{
+    out.clear();
+    if (!member || !runner || !member->IsInWorld() || !runner->IsInWorld() ||
+        member->GetMapId() != runner->GetMapId())
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    RunRec* runRec = nullptr;
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        runRec = rec;
+        break;
+    }
+    if (!runRec)
+        return false; // no running run: the leash and its pack guard are the run's rules, not every group's
+    float const rx = runner->GetPositionX();
+    float const ry = runner->GetPositionY();
+    float const rz = runner->GetPositionZ();
+    std::uint64_t const key = GuidKeyCompat(runner->GetGUID());
+    uint32 const now = GameTime::GetGameTimeMS();
+    std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());
+    std::map<std::uint64_t, RunnerPackCacheEntry>& cache = RunnerPackCache();
+    auto const hit = cache.find(key);
+    if (hit != cache.end())
+    {
+        RunnerPackCacheEntry const& entry = hit->second;
+        float const dx = entry.x - rx;
+        float const dy = entry.y - ry;
+        float const dz = entry.z - rz;
+        if (entry.read && now < entry.untilMs &&
+            dx * dx + dy * dy + dz * dz <= kRunnerPackCacheMoveYd * kRunnerPackCacheMoveYd)
+        {
+            out = entry.packs;
+            return true;
+        }
+    }
+    std::vector<RunnerPackFact> packs;
+    bool const read = ReadRunnerPacks(member, runner->GetGUID(), rx, ry, rz, packs);
+    RunnerPackCacheEntry& entry = cache[key];
+    entry.untilMs = now + kRunnerPackCacheMs;
+    entry.x = rx;
+    entry.y = ry;
+    entry.z = rz;
+    entry.read = read;
+    entry.packs.clear();
+    if (read)
+        for (RunnerPackFact const& p : packs)
+            if (!runRec->run.joinerPack.count(p.guid))
+                entry.packs.push_back(ai::RunnerPackReach{p.guid, p.x, p.y, p.z, p.reachYd});
+    out = entry.packs;
+    if (cache.size() > kRunnerPackCacheCap)
+        for (auto it = cache.begin(); it != cache.end();)
+            it = (it->first != key && it->second.untilMs <= now) ? cache.erase(it) : std::next(it);
+    return read;
 }
 
 void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)

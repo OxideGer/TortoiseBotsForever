@@ -24907,6 +24907,166 @@ static void TestUnattackableOnlyFightIsNoFight()
     CHECK(InEvent(ev) && !UnattackableFightLetGo(ev, f) && FightOn(ev, f, kTickMs));
 }
 
+// A pull that drew no fight can leave the party flagged in combat by a unit nobody fights: it only holds a bot on
+// its threat list, so it is read as engaged, attackable, at full health, no member's victim and hitting nobody.
+// Past the pull's own no-fight retry that unit is no fight: no fight timer, no ceiling pause, and the step goes on.
+static constexpr std::uint64_t kUnfoughtGuid = 0xF130002C39000001ull;
+
+static UnitFact UnfoughtUnit()
+{
+    UnitFact u = Engaged(Unit(kUnfoughtGuid, 11321, 4));
+    u.health = 100;
+    u.maxHealth = 100;
+    return u;
+}
+
+static void TestUnengagedOnlyFightIsNoFight()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {11321}), Step(PlanStepKind::Move, 9)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {UnfoughtUnit()};
+    CHECK(UnengagedOnlyFight(Start(&plan), f));
+    // Before the pull's no-fight retry the fight stands; the retry's last tick keeps it, the next lets it go.
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kPullNoFightMs - kTickMs;
+    CHECK(!UnengagedFightTick(r, f));
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.fighting && r.step == 0 && r.fightMs == kPullNoFightMs);
+    Tick(r, f);
+    CHECK(r.state == State::Running && !r.fighting);
+    CHECK(r.note.find("a fight lasted more than") == std::string::npos);
+    CHECK(r.note.find("in combat with units no member is engaged with (" + EngagedUnitsNote(f) +
+        "): not counted as a fight") != std::string::npos);
+    CHECK(r.unengagedFight);
+    // The latch: the same flag on the next ticks neither opens a fight again nor waits the retry out a second time.
+    for (int i = 0; i < 20 && r.step == 0 && r.state == State::Running; ++i)
+    {
+        Tick(r, f);
+        CHECK(!r.fighting && r.unengagedFight);
+    }
+    CHECK(r.state == State::Running && r.step == 1);
+    // The latch goes with the combat: the flags drop and a later fight reads fresh.
+    Facts out = f;
+    out.anyInCombat = false;
+    Tick(r, out);
+    CHECK(!r.unengagedFight);
+    // A unit a member fights (its victim, a member's victim, or one the run holds) is a real fight: the ceiling pauses.
+    for (int side = 0; side < 3; ++side)
+    {
+        Facts fought = f;
+        fought.engagedUnits[0].health = 0; // the hp watch's first window would hold the ceiling a tick
+        fought.engagedUnits[0].maxHealth = 0;
+        if (side == 0)
+            fought.engagedUnits[0].partyHits = true;
+        else if (side == 1)
+            fought.engagedUnits[0].hitsParty = true;
+        else
+            fought.engagedUnits[0].polymorphed = true;
+        CHECK(!UnengagedOnlyFight(Start(&plan), fought));
+        Run q = Start(&plan);
+        q.fighting = true;
+        q.fightMs = kFightCapMs + 5000;
+        CHECK(!UnengagedFightTick(q, fought) && FightOn(q, fought, kTickMs));
+        Tick(q, fought);
+        CHECK(q.state == State::Paused && q.ceilingPaused);
+        if (side < 2)
+            CHECK(q.note == "a fight lasted more than 180 s (kept on by " + EngagedUnitsNote(fought, true) + ")");
+    }
+    // A real player in a fight keeps it; so does an unread list or no engaged unit at all (the stale flag's rules).
+    Facts withPlayer = f;
+    PlayerFact p;
+    p.alive = true;
+    p.inCombat = true;
+    withPlayer.players = {p};
+    CHECK(!UnengagedOnlyFight(Start(&plan), withPlayer));
+    Facts unread = f;
+    unread.engagedRead = false;
+    CHECK(!UnengagedOnlyFight(Start(&plan), unread));
+    Facts empty = f;
+    empty.engagedUnits.clear();
+    empty.staleCombat = true;
+    CHECK(!UnengagedOnlyFight(Start(&plan), empty));
+    Facts calm = f;
+    calm.anyInCombat = false;
+    Run quietRun = Start(&plan);
+    CHECK(!UnengagedOnlyFight(quietRun, calm) && !FightOn(quietRun, calm, kTickMs));
+    // A ceiling pause's own resume sees the same quiet fight (FightOn ticks the latch).
+    Run fo = Start(&plan);
+    fo.fighting = true;
+    fo.fightMs = kPullNoFightMs;
+    CHECK(!FightOn(fo, f, kTickMs) && fo.unengagedFight);
+    // A unit that engages ends the latch and the fight is handled as before.
+    Run l = Start(&plan);
+    l.fighting = true;
+    l.fightMs = kFightCapMs + 5000;
+    Tick(l, f);
+    CHECK(!l.fighting && l.unengagedFight);
+    Facts engagedNow = f;
+    engagedNow.engagedUnits[0].partyHits = true;
+    Tick(l, engagedNow);
+    CHECK(!l.unengagedFight && l.fighting);
+    // A boss step and an event keep the fight (a phase or a scripted unit may stand unfought for a while).
+    DungeonPlan bossPlan;
+    PlanStep boss = Step(PlanStepKind::Boss);
+    boss.entry = 11321;
+    boss.entries = {11321};
+    bossPlan.steps = {boss};
+    Facts bossFacts = f;
+    bossFacts.engagedUnits[0].health = 0; // the hp watch's first window would hold the ceiling a tick
+    bossFacts.engagedUnits[0].maxHealth = 0;
+    Run b = Start(&bossPlan);
+    b.fighting = true;
+    b.fightMs = kBossFightCapMs + 5000;
+    CHECK(!UnengagedOnlyFight(b, bossFacts) && !UnengagedFightTick(b, bossFacts) && FightOn(b, bossFacts, kTickMs));
+    Tick(b, bossFacts);
+    CHECK(b.state == State::Paused && b.note == "a fight lasted more than 420 s (kept on by " +
+        EngagedUnitsNote(bossFacts, true) + ")");
+    DungeonPlan holdPlan;
+    PlanStep hold = Step(PlanStepKind::Hold);
+    hold.radius = 30;
+    holdPlan.steps = {hold};
+    Run ev = Start(&holdPlan);
+    CHECK(InEvent(ev) && !UnengagedOnlyFight(ev, f) && FightOn(ev, f, kTickMs));
+    // A plan boss (or a hold step's unit) at full health with no victim on a PULL step is still a fight: the same
+    // guard as UnattackableFightLetGo, so the run does not take the flag for a stale one and walk into the room.
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        PlanStep later = kind == 0 ? Step(PlanStepKind::Boss) : Step(PlanStepKind::Hold, 60);
+        if (kind == 0)
+        {
+            later.entry = 5001;
+            later.entries = {5001};
+        }
+        else
+        {
+            later.radius = 30;
+            later.entries = {5002};
+        }
+        DungeonPlan pullPlan;
+        pullPlan.steps = {PullStep(0, {11321}), Step(PlanStepKind::Move, 9), later};
+        UnitFact holdUnit = UnfoughtUnit();
+        holdUnit.entry = kind == 0 ? 5001 : 5002;
+        Facts pullFacts = f;
+        pullFacts.engagedUnits = {holdUnit};
+        Run pr = Start(&pullPlan);
+        CHECK(Current(pr) && Current(pr)->kind == PlanStepKind::Pull);
+        CHECK(!UnengagedOnlyFight(pr, pullFacts));
+        pr.fighting = true;
+        pr.fightMs = kPullNoFightMs;
+        CHECK(!UnengagedFightTick(pr, pullFacts) && !pr.unengagedFight && pr.fighting);
+        // The control: the same unit on no step of the plan is the stale flag this rule is for.
+        holdUnit.entry = 5003;
+        Facts staleFacts = f;
+        staleFacts.engagedUnits = {holdUnit};
+        CHECK(UnengagedOnlyFight(pr, staleFacts));
+    }
+}
+
 // Shadowfang Keep run 3 (2026-12-03, leg 3 step 68): the courtyard's scripted Arugal 10000, which nobody can attack,
 // held the party in combat while the run rested. The fight was let go (UnattackableOnlyFight) but the rest gate still
 // ran to its cap for health and mana the bots could not recover; a party held so has no rest to gain. A rest that
@@ -24959,6 +25119,7 @@ static void TestUnattackableCombatDoesNotHoldTheRest()
     out.engagedUnits.clear();
     ResetStep(r);
     CHECK(Tick(r, out) == "rest" && r.phase == Phase::Rest);
+}
 }
 
 // A unit the group cannot attack is never pulled, picked up, engaged, focused or crowd-controlled by the run,
@@ -25352,6 +25513,51 @@ static void TickTimes(Run& r, const Facts& f, std::uint32_t n, std::string& note
         Tick(r, f);
         notes += r.note;
     }
+}
+
+// A fight every engaged unit was let go of (UnengagedOnlyFight's latch) is dropped off the bots too: their combat
+// flag has neither a victim nor an attacker, and nothing in the run clears it for them (CombatDropTick), so it would
+// stay on into the next step's rest. The drop comes with the latch, at the pull's no-fight retry, once.
+static void TestUnengagedFightDropsTheBotsCombat()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 9)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    UnitFact unfought = Engaged(Unit(kBombGuid, 7897, 20));
+    unfought.health = 100;
+    unfought.maxHealth = 100;
+    f.engagedUnits = {unfought};
+    MemberFact lead = Mem("Tanky", 0);
+    MemberFact priest = Mem("Varcus", 20);
+    for (MemberFact* m : {&lead, &priest})
+    {
+        m->inCombat = true;
+        m->engagedRead = true;
+    }
+    f.members = {lead, priest, Mem("Dinna", 3)};
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kPullNoFightMs - kTickMs;
+    Tick(r, f);
+    CHECK(r.fighting && r.combatDrops.empty()); // before the retry the fight stands, flags and all
+    Tick(r, f);
+    CHECK(r.unengagedFight && !r.fighting);
+    std::vector<std::string> const dropped{"Tanky", "Varcus"};
+    CHECK(r.combatDrops == dropped);
+    CHECK(r.note.find("Tanky dropped combat with entry 7897 (no member fights it)") != std::string::npos);
+    // A real player in the fight keeps it: no let-go, so no drop.
+    Facts withPlayer = f;
+    PlayerFact p;
+    p.alive = true;
+    p.inCombat = true;
+    withPlayer.players = {p};
+    Run q = Start(&plan);
+    q.fighting = true;
+    q.fightMs = kPullNoFightMs + 5 * kTickMs;
+    Tick(q, withPlayer);
+    CHECK(q.fighting && !q.unengagedFight && q.combatDrops.empty());
 }
 
 // The guard of CombatDropTick: a bot held only by units the group cannot attack keeps its combat while one of
@@ -40242,6 +40448,1092 @@ static void TestHopUnitReachable()
     CHECK(HopUnitReachable(true, false, false, false, false, 45, 0, 0, 45, 0, 0, 55, 45));
 }
 
+// #806: a pull row whose pack keeps the party in fight after fight without losing a unit. Gnomeregan step 50 (a
+// sentry pack that woke the party again and again while the tank stood split from it) and Razorfen Kraul 4442 (13
+// fight-end/rest cycles) sat in that loop until the 300 s out-of-combat ceiling, ten minutes in. The units are read
+// evading, so the run sends no pull of its own (the pack wakes the party by itself): kMaxPullsPerTarget and
+// kFruitlessPulls never see these fights, and the round count is the only bound.
+static UnitFact PackUnit(std::uint64_t guid, std::uint32_t entry, float dist)
+{
+    UnitFact u = Unit(guid, entry, dist);
+    u.hostile = true;
+    u.attackable = true;
+    u.evading = true; // never pulled: the pack's own wakes are the cycle
+    return u;
+}
+
+// One pull/rest/fight-end round: two ticks of combat, one out of it. Returns the tick that ended the fight.
+static void FightRound(Run& r, Facts& f)
+{
+    f.anyInCombat = true;
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    Tick(r, f);
+}
+
+static void TestFruitlessFightsEndTheRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    f.units = {PackUnit(42, 7078, 10)};
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(42, 7078, 10)};
+    // The pack evades and cannot be re-pulled: three rounds count and the fourth pauses the row, naming the step, its
+    // unit and what the fights engaged; never a skip.
+    int rounds = 0;
+    for (; rounds < 20 && r.step == 0 && r.state == State::Running; ++rounds)
+        FightRound(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(rounds == static_cast<int>(kFruitlessFightPause));
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("step 1 (pull, unit 7078)") != std::string::npos);
+    CHECK(r.note.find("7078") != std::string::npos);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
+
+    // Threat/combat read via a member's engaged list also counts the pack as engaged, and a prior pullback that saw
+    // no kill does not reset fruitlessFights before the 3rd round.
+    {
+        Run pa = Start(&plan);
+        pa.restDue = false;
+        Facts pf = Party(0);
+        pf.seen = true;
+        pf.units = {PackUnit(42, 7078, 10)};
+        pf.members = {Mem("Tanky", 0)};
+        pf.members[0].engaged = {PackUnit(42, 7078, 10)};
+        for (int i = 0; i < 6 && pa.state == State::Running; ++i)
+        {
+            if (i == 2)
+                pa.pulls = 1;
+            FightRound(pa, pf);
+        }
+        CHECK(pa.state == State::Paused && pa.step == 0);
+        CHECK(pa.fruitlessFights == kFruitlessFightPause);
+        CHECK(pa.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(pa.notCleared.empty() && pa.unreachable.empty());
+    }
+
+    // A unit attacking the party counts like any other no-kill round (the hurt is no gate): the fourth cycle pauses
+    // the row with the unit named, never a skip.
+    {
+        Run pa = Start(&plan);
+        pa.restDue = false;
+        Facts pf = Party(0);
+        pf.seen = true;
+        pf.units = {PackUnit(42, 7078, 10)};
+        for (int i = 0; i < 6 && pa.state == State::Running; ++i)
+        {
+            pf.anyInCombat = true;
+            pf.partyAttackers = {PackUnit(42, 7078, 10)};
+            Tick(pa, pf);
+            Tick(pa, pf);
+            pf.anyInCombat = false;
+            pf.partyAttackers.clear(); // the fight ended: the unit that attacked the party is gone from the read
+            Tick(pa, pf);
+        }
+        CHECK(pa.state == State::Paused && pa.step == 0);
+        CHECK(pa.fruitlessFights == kFruitlessFightPause);
+        CHECK(pa.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(pa.note.find("7078") != std::string::npos);
+        CHECK(pa.notCleared.empty() && pa.unreachable.empty());
+    }
+
+    // A row that lost a unit is still making progress: the glue's own read of the row's units proves the death (a
+    // unit that only leaves the read while it runs is alive, never a kill), and one such round starts the count over.
+    Run g = Start(&plan);
+    g.restDue = false;
+    Facts h = Party(0);
+    h.seen = true;
+    h.units = {PackUnit(42, 7078, 10), PackUnit(43, 7078, 10)};
+    h.engagedRead = true;
+    h.engagedUnits = {PackUnit(42, 7078, 10)};
+    h.ownFightRead = true;
+    h.ownFightUnits = {OwnUnitFact{42, OwnUnitState::Alive}, OwnUnitFact{43, OwnUnitState::Alive}};
+    FightRound(g, h); // nothing lost: round 1
+    h.anyInCombat = true;
+    Tick(g, h);
+    h.ownFightUnits = {OwnUnitFact{42, OwnUnitState::Alive}, OwnUnitFact{43, OwnUnitState::Dead}}; // 43 died
+    h.anyInCombat = false;
+    Tick(g, h); // progress: the count starts over
+    h.ownFightUnits = {OwnUnitFact{42, OwnUnitState::Alive}};
+    CHECK(g.step == 0);
+    FightRound(g, h);
+    FightRound(g, h);
+    CHECK(g.step == 0 && g.state == State::Running); // two rounds: not yet the third
+    FightRound(g, h); // the third: the pack evades, so its one re-pull stays unspent
+    CHECK(g.step == 0 && g.state == State::Running && g.fruitlessFights == 3);
+    FightRound(g, h); // the fourth: the row pauses, never skipped
+    CHECK(g.state == State::Paused && g.step == 0);
+    CHECK(g.note.find("fight ends kill nothing") != std::string::npos);
+
+    // A unit that moves out of the row's open list to the residue or patroller read is alive, not a kill: its move
+    // does not start the count over (a newcomer keeping the count level is no mask either).
+    Run m = Start(&plan);
+    m.restDue = false;
+    Facts n = Party(0);
+    n.seen = true;
+    n.units = {PackUnit(42, 7078, 10), PackUnit(43, 7078, 10)};
+    n.engagedRead = true;
+    n.engagedUnits = {PackUnit(43, 7078, 10)};
+    int kept = 0;
+    for (; kept < 6 && m.step == 0 && m.state == State::Running; ++kept)
+    {
+        n.anyInCombat = true;
+        Tick(m, n);
+        UnitFact moved = n.units[0]; // 42 leaves the open list and is read as a patroller
+        n.units = {n.units[1], PackUnit(50, 7078, 12)};
+        n.patrollers = {moved};
+        n.anyInCombat = false;
+        Tick(m, n);
+        m.patrolGaveUp.clear(); // the wait rule is not the point of this case
+    }
+    CHECK(m.state == State::Paused && m.step == 0);
+    CHECK(kept == static_cast<int>(kFruitlessFightPause));
+
+    // A row cleared while the run rested after the third round is the row's own end, not a skip: the check reads
+    // the current facts before it applies the count.
+    Run c = Start(&plan);
+    c.restDue = false;
+    Facts k = Party(0);
+    k.seen = true;
+    k.units = {PackUnit(42, 7078, 10)};
+    k.engagedRead = true;
+    k.engagedUnits = {PackUnit(42, 7078, 10)};
+    k.minHealthPct = 50; // the party rests after each fight: the third round's end returns before the row's check
+    for (int i = 0; i < 3; ++i)
+        FightRound(c, k);
+    CHECK(c.step == 0 && c.phase == Phase::Rest);
+    k.units.clear(); // the last unit died as the fight broke off
+    k.engagedUnits.clear();
+    k.minHealthPct = 100;
+    for (int i = 0; i < 10 && c.step == 0; ++i)
+        Tick(c, k);
+    CHECK(c.state == State::Running && c.step == 1);
+    CHECK(c.note.find("skipped") == std::string::npos); // the row ended by its own rule, not by the rounds
+    CHECK(c.notCleared.count(0) == 0);
+    CHECK(c.unreachable.count(42) == 0);
+}
+
+// A boss row pauses for the party at the fourth fruitless round, whatever its flags: a boss the run cannot kill is a
+// pause's, never a skip's (leaving him out for good is worse than stopping).
+static void TestFruitlessFightsBossPauses()
+{
+    PlanStep boss = Step(PlanStepKind::Boss, 10);
+    boss.entry = 63131;
+    DungeonPlan plan;
+    plan.steps = {boss, Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    f.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(1, 63131, 10)};
+    for (int i = 0; i < 10 && r.state == State::Running && r.step == 0; ++i)
+        FightRound(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("step 1 (boss, unit 63131)") != std::string::npos);
+    CHECK(r.note.find(".bot run resume") != std::string::npos);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
+    // The pause's advice is a resume after the party was moved: the resume starts the count over, or the tick after
+    // it would pause the run again before the party could try.
+    CHECK(Resume(r));
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0); // the banked rounds do not pause it again
+
+    // A boss whose death is confirmed while his adds are still open is down, whatever the rounds: no pause.
+    Run down = Start(&plan);
+    down.restDue = false;
+    Facts d = Party(0);
+    d.seen = true;
+    d.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    d.engagedRead = true;
+    d.engagedUnits = {PackUnit(1, 63131, 10)};
+    d.minHealthPct = 50; // the third round's end rests before the row's check
+    for (int i = 0; i < 3; ++i)
+        FightRound(down, d);
+    CHECK(down.step == 0 && down.phase == Phase::Rest);
+    d.bossDeadNearSpot = true; // his corpse at his spot, the add still up
+    d.minHealthPct = 100;
+    Tick(down, d);
+    CHECK(down.state == State::Running && down.step == 0);
+    CHECK(down.note.find("out of reach") == std::string::npos);
+    d.units.clear();
+    d.engagedUnits.clear();
+    for (int i = 0; i < 5 && down.step == 0; ++i)
+        Tick(down, d);
+    CHECK(down.state == State::Running && down.step == 1); // the boss's own end
+    CHECK(down.note.find("boss down") != std::string::npos);
+
+    PlanStep skipBoss = boss;
+    skipBoss.flags = ai::kPlanFlagSkipUnreachable;
+    DungeonPlan skipPlan;
+    skipPlan.steps = {skipBoss, Step(PlanStepKind::Move, 30)};
+    Run s = Start(&skipPlan);
+    s.restDue = false;
+    Facts g = Party(0);
+    g.seen = true;
+    g.units = {PackUnit(1, 63131, 10), PackUnit(2, 63138, 12)};
+    g.engagedRead = true;
+    g.engagedUnits = {PackUnit(1, 63131, 10)};
+    for (int i = 0; i < 10 && s.state == State::Running && s.step == 0; ++i)
+        FightRound(s, g);
+    CHECK(s.state == State::Paused && s.step == 0);
+    CHECK(s.note.find("boss skipped") == std::string::npos);
+    CHECK(s.note.find("fight ends kill nothing") != std::string::npos);
+}
+
+// The live step-17 sequence (Razorfen Kraul): nine fight ends in a row with no kill, seven of them with units engaged
+// (4514, 4442, 4516, 4523, 4532, 4534), rests between, and the 4-round pause never fired. The party had been dragged away
+// from the step's point, so the glue read no creature of the row there (Facts::seen false, an empty unit list): the
+// old check took that for "the row's own end" and never paused. The count's own rounds are the bound.
+static void TestFruitlessFightsPauseAwayFromTheStepPoint()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442, 4519, 4516}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false; // the party chased adds away from the point: the step's creatures are not read at all
+    f.units.clear();
+    f.engagedRead = true;
+    auto engagedUnit = [](std::uint64_t guid, std::uint32_t entry, std::uint32_t hpPct)
+    {
+        UnitFact u = Unit(guid, entry, 8);
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.maxHealth = 100;
+        u.health = hpPct;
+        return u;
+    };
+    auto fight = [&](std::vector<UnitFact> engaged, std::uint32_t partyMin)
+    {
+        f.anyInCombat = true;
+        f.engagedUnits = engaged;
+        f.minHealthPct = partyMin;
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f);
+        // The party rests after a hurt fight; back at full health the rest ends on the next tick.
+        for (int i = 0; i < 2 && r.phase == Phase::Rest; ++i)
+        {
+            f.minHealthPct = 100;
+            Tick(r, f);
+        }
+    };
+    fight({engagedUnit(10, 4514, 1)}, 73);   // seq 7: engaged 4514 1% victim; kills 0
+    fight({}, 25);                           // seq 10: engaged none
+    fight({}, 74);                           // seq 15: engaged none
+    fight({engagedUnit(1, 4442, 4), engagedUnit(11, 4520, 0), engagedUnit(12, 4528, 81)}, 2); // seq 18
+    fight({engagedUnit(3, 4516, 1)}, 88);    // seq 20
+    CHECK(r.state == State::Running);        // three rounds: no pause yet
+    fight({engagedUnit(14, 4523, 13)}, 85);  // seq 21: the fourth fought round
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.note.find("4 fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("step 1 (pull, unit 4442)") != std::string::npos);
+    CHECK(r.note.find("engaged 4523 13%") != std::string::npos);
+    CHECK(r.note.find("kills 0") != std::string::npos);
+    CHECK(r.notCleared.empty() && r.unreachable.empty()); // a pause, never a skip: the pack is not left out
+    // The rest of the live sequence changes nothing: the run stays paused with its step named.
+    for (int i = 0; i < 3; ++i)
+        fight({engagedUnit(16, 4516, 2), engagedUnit(1, 4442, 1)}, 65);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+}
+
+// A unit of the step that runs at low health is finished, not left: it is the party's first target (a party-wide
+// `attack`, so the healers keep healing) and the fight is not counted as over while it runs within kFleeFinishLeashYd
+// of where the fight started. The round it kept open is settled, never lost: a proven kill clears the count, a chase
+// that ends without one counts it.
+static void TestFleeingUnitIsFinishedWithinTheLeash()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0); // the lead bot at 0 0 0: the fight starts there
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.minHealthPct = 70;
+    f.anyInCombat = true;
+    // The chase asks the glue for the live packs around the runner first; no order goes out on an unread one.
+    CHECK(Tick(r, f).empty());
+    f.fleeReadGuid = 77; // the glue's answer: nothing but the fight stands by its way
+    f.fleeReach.clear();
+    CHECK(Tick(r, f) == "attack 77"); // the running unit is this fight's first target
+    CHECK(r.note.find("finish 4442 first, it is running at 3%") != std::string::npos);
+    CHECK(Tick(r, f) != "attack 77"); // one order per unit, never repeated
+    // The fight ends with the runner alive at 20 yd: the fight is not over, its round is pending, and no rest starts.
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fleeRoundPending);
+    CHECK(!r.restDue);
+    CHECK(r.fleeChaseGuid == 77);
+    // The chase still holds; the order is not sent again.
+    CHECK(Tick(r, f) != "attack 77");
+    // It leaves the leash (here 40 yd out, toward another pack): the chase is over and its round counts as fruitless.
+    runner.x = 40.0f;
+    f.units = {runner};
+    CHECK(Tick(r, f) != "attack 77");
+    CHECK(!r.fleeRoundPending && r.fruitlessFights == 1);
+
+    // The chase order goes out of the fight too, when the runner only turns to run as the fight breaks off.
+    Run o = Start(&plan);
+    o.restDue = false;
+    Facts g = Party(0);
+    UnitFact late = runner;
+    late.guid = 78;
+    late.x = 20.0f;
+    late.health = 55; // fought at half health: no finish while it stands
+    g.units = {late};
+    g.engagedRead = true;
+    g.engagedUnits = {late};
+    g.anyInCombat = true;
+    Tick(o, g);
+    late.health = 4; // it runs at the last hit
+    late.fleeing = true;
+    g.units = {late};
+    g.anyInCombat = false;
+    g.engagedUnits.clear();
+    Tick(o, g); // the fight ends: the pack read is asked for and the round stays open
+    CHECK(o.fleeRoundPending && o.fruitlessFights == 0);
+    g.fleeReadGuid = 78;
+    g.fleeReach.clear();
+    CHECK(Tick(o, g) == "attack 78"); // the chase goes out once the read answers
+    CHECK(o.fleeRoundPending && o.fruitlessFights == 0);
+    // Its death is proven by the glue's own read: the round it kept open is a killed one, not a fruitless one.
+    g.ownFightRead = true;
+    g.ownFightUnits = {OwnUnitFact{78, OwnUnitState::Dead}};
+    g.units.clear();
+    Tick(o, g);
+    CHECK(!o.fleeRoundPending && o.fruitlessFights == 0);
+}
+
+// A unit that runs past the leash (here 60 yd from where the fight started, toward another pack) is left alone: no
+// order goes after it and the fight round counts as fruitless, so the row's count reaches its bound.
+static void TestFleeingUnitPastTheLeashIsNoChase()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact runner = Unit(78, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 60.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    for (int round = 0; round < 4; ++round)
+    {
+        f.anyInCombat = true;
+        f.engagedUnits = {runner}; // it keeps waking the party from 60 yd off
+        std::string const inFight = Tick(r, f);
+        CHECK(inFight.compare(0, 7, "attack ") != 0);
+        CHECK(r.fleeChaseGuid == 0 && r.note.find("finish 4442") == std::string::npos);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        f.minHealthPct = 100;
+        std::string const out = Tick(r, f);
+        CHECK(out.compare(0, 7, "attack ") != 0);
+        CHECK(r.fruitlessFights == static_cast<std::uint32_t>(round + 1));
+    }
+    CHECK(r.fruitlessFights == 4); // the run counted the fight as fruitless
+}
+
+// The leash centre is the step's, not the latest fight's: a chase that re-enters combat 29 yd on must not re-anchor
+// there, or each flee/chase cycle walks the party that far closer to the helper pack the runner runs to.
+static void TestFleeLeashStaysAtTheStepPoint()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 500), Step(PlanStepKind::Move, 700)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0); // the lead bot at 0 0 0: the step's first fight starts there
+    f.seen = true;
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    f.anyInCombat = true;
+    CHECK(Tick(r, f) == "attack 77");
+    CHECK(r.fightAnchorKnown && r.fightAnchorX == 0.0f && r.fightAnchorY == 0.0f && r.fightAnchorZ == 0.0f);
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        // The fight ends and the party re-enters it 29 yd on (the runner's way): the leash stays at the step's start.
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f);
+        f.leadX = static_cast<float>(29 * (cycle + 1));
+        f.anyInCombat = true;
+        f.engagedUnits = {runner};
+        Tick(r, f);
+        CHECK(r.fightAnchorKnown);
+        CHECK(r.fightAnchorX == 0.0f && r.fightAnchorY == 0.0f && r.fightAnchorZ == 0.0f);
+    }
+    // 29 yd from the step's own first fight start is still the leash; 31 yd is past it (the latest re-entry would have
+    // called either one in).
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    UnitFact near = runner;
+    near.guid = 79;
+    near.x = 29.0f;
+    near.engaged = true;
+    f.units = {near};
+    f.engagedUnits = {near};
+    f.fleeReadGuid = 79;
+    f.fleeReach.clear();
+    f.anyInCombat = true;
+    CHECK(Tick(r, f) == "attack 79");
+    // 31 yd from it is past the leash: left alone and its round counts (the latest re-entry would have called it in).
+    DungeonPlan farPlan;
+    farPlan.steps = {Step(PlanStepKind::Move, 500), Step(PlanStepKind::Move, 700)};
+    Run far = Start(&farPlan);
+    far.restDue = false;
+    Facts g = Party(0);
+    g.seen = true;
+    UnitFact out = runner;
+    out.guid = 80;
+    out.x = 31.0f;
+    g.units = {out};
+    g.engagedRead = true;
+    g.engagedUnits = {out};
+    g.fleeReadGuid = 80;
+    g.anyInCombat = true;
+    CHECK(Tick(far, g).compare(0, 7, "attack ") != 0);
+    g.anyInCombat = false;
+    g.engagedUnits.clear();
+    Tick(far, g);
+    CHECK(far.fruitlessFights == 1);
+}
+
+// A runner whose way leads by a live unpulled pack is no chase: it is left alone and the fight counts as fruitless,
+// and a chase already out stops on the same read.
+static void TestFleeTowardAnUnpulledPackIsNoChase()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    // A pack 25 yd from the runner, its aggro reach 19 yd: reach + 8 holds the runner.
+    StandPackReach pack;
+    pack.guid = 900;
+    pack.entry = 4519;
+    pack.x = 45.0f;
+    pack.reachYd = 19.0f;
+    f.fleeReach = {pack};
+    f.anyInCombat = true;
+    CHECK(Tick(r, f).compare(0, 7, "attack ") != 0); // no chase starts toward the pack
+    CHECK(r.fleeChaseGuid == 0 && r.note.find("finish 4442") == std::string::npos);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1); // the round counts
+    Tick(r, f);
+    CHECK(r.fleeChaseGuid == 0 && r.fruitlessFights == 1); // and the settled chase sends nothing
+
+    // A chase already out is withdrawn when the read later puts a pack by its way: `follow` puts the lead on stay
+    // and brings the rest back (their attack order goes with it), and the unit is never ordered again.
+    Run o = Start(&plan);
+    o.restDue = false;
+    Facts g = Party(0);
+    UnitFact chase = runner;
+    chase.guid = 78;
+    g.units = {chase};
+    g.engagedRead = true;
+    g.engagedUnits = {chase};
+    g.fleeReadGuid = 78;
+    g.anyInCombat = true;
+    CHECK(Tick(o, g) == "attack 78"); // its way was clear
+    CHECK(o.fleeOrderOut && o.fleeChaseGuid == 78);
+    g.fleeReach = {pack};
+    g.anyInCombat = false;
+    g.engagedUnits.clear();
+    CHECK(Tick(o, g) == "follow"); // the read now holds it: the chase is withdrawn, the party comes back
+    CHECK(!o.fleeOrderOut && o.fleeChaseGuid == 78);
+    CHECK(o.fruitlessFights == 1); // the round counts
+    std::string const next = Tick(o, g); // one withdrawal, never repeated (the step's own walk may go on)
+    CHECK(next != "follow" && next.compare(0, 7, "attack ") != 0);
+    CHECK(o.fruitlessFights == 1);
+
+    // The same inside a fight: the bots come back to the lead (the tank keeps its mob) instead of walking into the
+    // pack, and the order is not sent again.
+    Run p = Start(&plan);
+    p.restDue = false;
+    Facts h = Party(0);
+    UnitFact fightRunner = runner;
+    fightRunner.guid = 79;
+    h.units = {fightRunner};
+    h.engagedRead = true;
+    h.engagedUnits = {fightRunner};
+    h.fleeReadGuid = 79;
+    h.anyInCombat = true;
+    CHECK(Tick(p, h) == "attack 79");
+    h.fleeReach = {pack};
+    CHECK(Tick(p, h) == "follow"); // the in-fight chase is withdrawn too
+    CHECK(!p.fleeOrderOut && p.fleeChaseGuid == 79);
+    CHECK(Tick(p, h).compare(0, 7, "attack ") != 0); // and not ordered again
+}
+
+// A pack read that never answers (the lead dead, an unloaded grid, a cut list) does not hold the fight on an empty
+// order every tick: after 2 s the normal fight path goes on (here the kill_first focus), and out of combat the chase's
+// pending round settles at its ceiling instead of never.
+static void TestFleeReadThatNeverAnswersFallsThrough()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    plan.killFirst = {4442};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.killFirst = {runner};
+    f.anyInCombat = true; // no fleeReadGuid: the read never answers
+    CHECK(Tick(r, f).empty()); // the first 2 s hold the tick (the guard first, then nothing)
+    CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "focus 77"); // the wait is over: the normal fight path (kill_first) goes on
+
+    // Out of combat, the same no-answer chase settles its pending round at its ceiling (kFleeRoundSettleMs), so the
+    // step's fight-round count is not held open forever.
+    DungeonPlan movePlan;
+    movePlan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run q = Start(&movePlan);
+    q.restDue = false;
+    Facts g = Party(0);
+    g.units = {runner};
+    q.fightAnchorKnown = true;
+    q.fightAnchorStep = q.step;
+    q.fleeRoundPending = true;
+    q.fleeRoundStep = q.step;
+    q.fleeRoundMs = 0;
+    std::string order;
+    for (std::uint32_t t = 0; t < kFleeRoundSettleMs; t += kTickMs)
+    {
+        q.runMs = t;
+        order.clear();
+        FleeChaseTick(q, g, order);
+        CHECK(order.empty()); // no chase starts on an unread way
+        CHECK(q.fleeRoundPending);
+    }
+    q.runMs = kFleeRoundSettleMs;
+    order.clear();
+    FleeChaseTick(q, g, order);
+    CHECK(!q.fleeRoundPending && q.fruitlessFights == 1); // the ceiling settles it
+}
+
+// The healer guard goes first while a unit flees: its pick-up is not held back by the runner, and the runner is the
+// party's next order.
+static void TestGuardGoesBeforeAFleeingTarget()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.anyInCombat = true;
+    OnLead(f, 60, 11517, 2.0f);
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    CHECK(Tick(r, f) == "attack 60 Tanky"); // the guard's engage on arrival, ahead of the runner
+    CHECK(r.note.find("finish 4442") == std::string::npos);
+    f.leadHasAttacker = false;
+    f.leadAttackers.clear();
+    f.partyAttackers.clear();
+    CHECK(Tick(r, f) == "attack 77"); // the guard has nothing left to pick: the runner goes now
+}
+
+// A move step's fights on the way are no row's loop: the count never ends a move step.
+static void TestFruitlessFightsLeaveMoveStepsAlone()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 70)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.units = {PackUnit(42, 7078, 10)};
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(42, 7078, 10)};
+    for (int i = 0; i < 6; ++i)
+        FightRound(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// The engaged list is no gate for the frozen-loop count (#806, fix4/fix3 step 17): a fought cycle counts whatever it
+// held (the row's own pack, an other-step or leashed unit, a pet's target), and a cycle nobody fought (a phantom a
+// threat list holds, an empty full read) is no round at all: it takes the stall's idle count, never a skip.
+static UnitFact FullUnit(std::uint64_t guid, std::uint32_t entry, float dist, std::uint32_t health = 100)
+{
+    UnitFact u = PackUnit(guid, entry, dist);
+    u.maxHealth = 100;
+    u.health = health;
+    return u;
+}
+
+static void TestFruitlessFightsReadAnyEngagedList()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+    auto pack = [](Facts& f)
+    {
+        f.units = {FullUnit(42, 7078, 110)};
+        f.units[0].evading = true;
+    };
+
+    // 1. A phantom holds the flag (a non-row unit at full hp, no victim, nobody hurt): five cycles count no round and
+    // never skip the pack. The idle count takes them: the third pauses the step with its unit, after the one re-pull
+    // the pack could not use (it stands evading).
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        pack(f);
+        f.engagedRead = true;
+        f.engagedUnits = {FullUnit(99, 7099, 8)};
+        f.anyInCombat = true;
+        f.staleCombat = false;
+        for (int i = 0; i < 5 && r.state == State::Running; ++i)
+            FightRound(r, f);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(r.notCleared.empty() && r.unreachable.empty());
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("stayed idle") != std::string::npos);
+        CHECK(r.note.find("7078") != std::string::npos);
+    }
+
+    // 2. A full read with nothing engaged at all is the same cycle: no round, no skip.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        pack(f);
+        f.engagedRead = true;
+        for (int i = 0; i < 5 && r.state == State::Running; ++i)
+            FightRound(r, f);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(r.notCleared.empty());
+        CHECK(r.state == State::Paused && r.step == 0);
+    }
+
+    // 3. An unrelated unit that was fought (a pet's target, its hp down) counts like the row's own pack: the fourth
+    // round pauses the row, naming the unit, never a skip.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        pack(f);
+        f.engagedRead = true;
+        f.engagedUnits = {FullUnit(99, 7099, 8, 40)};
+        for (int i = 0; i < 6 && r.state == State::Running; ++i)
+            FightRound(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
+        CHECK(r.notCleared.empty() && r.unreachable.empty());
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("7099") != std::string::npos);
+    }
+
+    // 4. A cycle where the party was hit counts like any other no-kill round (the hurt is no gate): the fourth pauses
+    // the row, and the shape names the hitter as the party's victim.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        pack(f);
+        f.engagedRead = true;
+        UnitFact hitter = FullUnit(99, 7099, 8, 60);
+        hitter.hitsParty = true;
+        f.engagedUnits = {hitter};
+        for (int i = 0; i < 6 && r.state == State::Running; ++i)
+            FightRound(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
+        CHECK(r.notCleared.empty() && r.unreachable.empty());
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("7099") != std::string::npos);
+        CHECK(r.note.find("victim") != std::string::npos);
+    }
+
+    // 5. The count is the row's one count: a fought patrol cycle and the pack's own round fill it together (the
+    // engaged list is no gate), so two patrol cycles, a third and a fourth end in the pause, not a skip.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        pack(f);
+        f.engagedRead = true;
+        f.engagedUnits = {FullUnit(99, 7099, 8, 40)};
+        FightRound(r, f);
+        CHECK(r.step == 0 && r.fruitlessFights == 1);
+        f.engagedUnits = {FullUnit(42, 7078, 110, 40)};
+        FightRound(r, f);
+        CHECK(r.step == 0 && r.fruitlessFights == 2);
+        f.engagedUnits = {FullUnit(99, 7099, 8, 40)};
+        FightRound(r, f);
+        CHECK(r.state == State::Running && r.fruitlessFights == 3);
+        FightRound(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.notCleared.empty() && r.unreachable.empty());
+    }
+}
+
+// The third fruitless round spends the step's one re-pull (the body-pull retry sends it at the row's first
+// pullable unit); the fourth pauses the row with the step, its unit and the shape of what the fights engaged, never a
+// skip. A pack that is not pullable at the third (it evades) leaves the re-pull unspent for the stall's own count.
+static void TestFruitlessFightsRePullThenPause()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact pack = PackUnit(42, 7078, 10);
+    pack.evading = false; // pullable: the third round's re-pull can go out
+    f.units = {pack};
+    f.engagedRead = true;
+    f.engagedUnits = {pack};
+    auto round = [&]()
+    {
+        f.anyInCombat = true;
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        return Tick(r, f);
+    };
+    CHECK(round() == "pullback 42" && r.fruitlessFights == 1 && r.pulls == 1);
+    CHECK(round() == "pullback 42" && r.fruitlessFights == 2 && r.pulls == 2);
+    CHECK(round() == "pull 42 body"); // the third: the step's one re-pull, no pull of the step's count
+    CHECK(r.fruitlessFights == 3 && r.stallRepulled && r.pulls == 2);
+    pack.evading = true; // the re-pull drew nothing: the fourth round pauses the row
+    f.units = {pack};
+    CHECK(round().empty());
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("step 1 (pull, unit 7078)") != std::string::npos);
+    CHECK(r.note.find("7078") != std::string::npos);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
+}
+
+// The fight-end event's shape: the engaged entries, their hp and victim flag, the party's lowest hp and the
+// kill count, kept under the event text's 400-byte cap.
+static void TestFightShapeText()
+{
+    Run::FightShape empty;
+    CHECK(FightShapeText(empty) == "engaged none; party min 100%; kills 0");
+
+    Run::FightShape s;
+    NoteFightShapeUnit(s, 0x10, 7078, 60, false);
+    NoteFightShapeUnit(s, 0x11, 7099, 100, true);
+    CHECK(FightShapeText(s) == "engaged 7078 60%, 7099 100% victim; party min 100%; kills 0");
+    // A later read updates hp and latches the victim flag; the first read keeps its place.
+    NoteFightShapeUnit(s, 0x10, 7078, 12, true);
+    CHECK(FightShapeText(s) == "engaged 7078 12% victim, 7099 100% victim; party min 100%; kills 0");
+    // An unread hp is said so, and a guid that is not read again keeps what it had.
+    NoteFightShapeUnit(s, 0x10, 7078, -1, false);
+    NoteFightShapeUnit(s, 0x12, 7080, -1, false);
+    CHECK(FightShapeText(s) == "engaged 7078 12% victim, 7099 100% victim, 7080 hp?; party min 100%; kills 0");
+    // No guid joins twice; the cap holds at four.
+    NoteFightShapeUnit(s, 0x10, 7078, 90, false);
+    NoteFightShapeUnit(s, 0x13, 7081, 50, false);
+    NoteFightShapeUnit(s, 0x14, 7082, 50, false);
+    CHECK(s.units.size() == kFightShapeUnits);
+    CHECK(FightShapeText(s).find("7082") == std::string::npos);
+
+    // The ticks' reads: the engaged list, the party attackers, a member's engaged list and the lowest party hp.
+    Facts f = Party(0);
+    f.engagedUnits = {Unit(1, 7078, 5.0f)};
+    f.engagedUnits[0].maxHealth = 200;
+    f.engagedUnits[0].health = 100;
+    f.partyAttackers = {Unit(2, 7099, 6.0f)};
+    f.members = {Mem("Tanky", 0)};
+    f.members[0].engaged = {Unit(3, 7080, 7.0f)};
+    f.minHealthPct = 42;
+    Run::FightShape t;
+    NoteFightShapeFacts(t, f);
+    CHECK(FightShapeText(t) == "engaged 7078 50%, 7099 hp?, 7080 hp?; party min 42%; kills 0");
+
+    // Four ten-digit entries at full hp with victims, the lowest hp at 0 and the largest kill count: still under the
+    // event text's 400-byte cap.
+    Run::FightShape big;
+    for (std::uint64_t i = 0; i < kFightShapeUnits; ++i)
+        NoteFightShapeUnit(big, i + 1, 4294967295u, 100, true);
+    big.minHpPct = 0;
+    big.kills = 4294967295u;
+    CHECK(FightShapeText(big).size() < 400);
+}
+
+// Wiping fights (wiped or near-wiped) belong to wipe escalation, never to the fruitless-fight skip:
+// wiping fights clear the round count and never skip a pack, while non-wipe frozen fights still take #813's path.
+static void TestFruitlessFightsExcludeWipingFights()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {7078}), Step(PlanStepKind::Move, 30)};
+
+    auto reviveAndRegroup = [](Run& r, Facts& f)
+    {
+        CHECK(r.state == State::Running && r.regroup);
+        CHECK(Tick(r, f) == "revive party");
+        f.leadAlive = true;
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        Tick(r, f); // finishes regroup
+        CHECK(!r.regroup);
+    };
+
+    // 1. Wipe loop (full wipes with the pack engaged): wipes 1-2 regroup, wipe 3 pauses on the wipe path, never skips.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+
+        for (int w = 0; w < 2; ++w)
+        {
+            f.anyInCombat = true;
+            Tick(r, f);
+            f.anyInCombat = false;
+            f.leadAlive = false;
+            f.dead = 5;
+            f.alive = 0;
+            f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+            Tick(r, f);
+            CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+            reviveAndRegroup(r, f);
+        }
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fruitlessFights == 0 && r.notCleared.empty());
+    }
+
+    // 2. Near-wipe during the fight (3 dead = WipeLevel), even if 1 bot is battle-rezzed before combat ends
+    // (so autoRegroup does not fire at combat end): still a wiping fight, never counted and never skips.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        for (int i = 0; i < 4; ++i)
+        {
+            f.anyInCombat = true;
+            Tick(r, f);
+            f.dead = 3;
+            f.alive = 2;
+            f.deadNames = {"Mage", "Healer", "Rogue"};
+            Tick(r, f); // hits WipeLevel mid-fight
+            f.dead = 2;
+            f.alive = 3;
+            f.deadNames = {"Healer", "Rogue"};
+            f.anyInCombat = false;
+            Tick(r, f); // fight ends below WipeLevel
+            CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+            f.dead = 0;
+            f.alive = 5;
+            f.deadNames.clear();
+            for (int t = 0; t < 4 && r.regroup; ++t)
+                Tick(r, f);
+        }
+        // A wipe guard may pause the run by its own count; what this rules out is a skip of the pack.
+        CHECK(r.step == 0 && r.notCleared.empty());
+    }
+
+    // 3. Rolling WindowWipe (every member died within 90 s and revived mid-fight): excluded and clears fruitlessFights.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        r.fruitlessFights = 2;
+        r.fightRoundStep = 0;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        f.members = {Mem("Tanky", 0), Mem("Mage", 0), Mem("Healer", 0), Mem("Rogue", 0), Mem("Paladin", 0)};
+        r.runMs = 10000;
+        r.diedAtMs = {{"Tanky", 5000}, {"Mage", 6000}, {"Healer", 7000}, {"Rogue", 8000}};
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.dead = 1;
+        f.alive = 4;
+        f.deadNames = {"Paladin"};
+        f.members = {Mem("Tanky", 0), Mem("Mage", 0), Mem("Healer", 0), Mem("Rogue", 0)};
+        f.anyInCombat = false;
+        Tick(r, f); // WindowWipe fires on combat end with only 1 currently dead
+        CHECK(r.wipes == 1);
+        CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+    }
+
+    // 4. Never skip a pack after wiping fights: 2 non-wipe frozen fights followed by a wipe reset the count to 0,
+    // so the next non-wipe frozen fight starts back at 1 instead of skipping.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(42, 7078, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(42, 7078, 10)};
+        FightRound(r, f);
+        FightRound(r, f);
+        CHECK(r.fruitlessFights == 2 && r.step == 0);
+
+        // Wipe 3rd fight: resets fruitlessFights to 0 and enters regroup instead of skipping.
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.fruitlessFights == 0 && r.step == 0 && r.notCleared.empty());
+        reviveAndRegroup(r, f);
+
+        // One more non-wipe frozen fight after the wipe: only round 1, pack stays open.
+        FightRound(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.fruitlessFights == 1 && r.notCleared.empty());
+    }
+
+    // 5. Boss step with kPlanFlagSkipUnreachable: 3 wiping fights go to wipe escalation, never "boss skipped".
+    {
+        PlanStep boss = Step(PlanStepKind::Boss, 10);
+        boss.entry = 63131;
+        boss.flags = ai::kPlanFlagSkipUnreachable;
+        DungeonPlan bossPlan;
+        bossPlan.steps = {boss, Step(PlanStepKind::Move, 30)};
+        Run r = Start(&bossPlan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = true;
+        f.units = {PackUnit(1, 63131, 10)};
+        f.engagedRead = true;
+        f.engagedUnits = {PackUnit(1, 63131, 10)};
+        for (int w = 0; w < 2; ++w)
+        {
+            f.anyInCombat = true;
+            Tick(r, f);
+            f.anyInCombat = false;
+            f.leadAlive = false;
+            f.dead = 5;
+            f.alive = 0;
+            f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+            Tick(r, f);
+            reviveAndRegroup(r, f);
+        }
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("boss skipped") == std::string::npos);
+        CHECK(r.notCleared.empty());
+    }
+}
+
 static void TestBossStepDoesNotSkipOnFruitlessPullsOrOutOfReach()
 {
     // A boss step without kPlanFlagSkipUnreachable pauses instead of skipping after fruitless pulls.
@@ -40585,6 +41877,287 @@ static void TestPartialPathReplaysTheAssumedCrossedHole()
     CHECK(r.walkBackIdx == 1);
 }
 
+// #806 (Razorfen Kraul 4442): a pull row whose unit 42 wakes and fights the party, leashes home (out of every read
+// when the fight ends) and wakes again, with the pull counter frozen. 42 is read running home during the fights, so the
+// round count does not take its leaving for a kill: the third round spends the re-pull and the fourth pauses the row,
+// never a skip.
+static void StallCycle(Run& r, Facts& f, const UnitFact& leasher, const UnitFact& other, bool leashedAtEnd)
+{
+    f.units = {leasher, other};
+    f.engagedRead = true;
+    f.engagedUnits = {leasher};
+    f.anyInCombat = true;
+    Tick(r, f);
+    Tick(r, f);
+    f.engagedUnits.clear();
+    f.anyInCombat = false;
+    f.units = leashedAtEnd ? std::vector<UnitFact>{other} : std::vector<UnitFact>{leasher, other};
+    Tick(r, f);
+}
+
+static void TestStalledPullRoundRePullsThenLeavesTheRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.pulls = 10;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact leasher = Unit(42, 4442, 10);
+    leasher.hostile = true;
+    leasher.attackable = true;
+    leasher.evading = true; // never pulled: its own wakes are the cycle
+    UnitFact other = Unit(43, 4442, 12);
+    other.hostile = true;
+    other.attackable = true;
+    other.evading = true;
+    for (int i = 0; i < 3; ++i)
+        StallCycle(r, f, leasher, other, true);
+    CHECK(r.step == 0 && r.state == State::Running && !r.fighting);
+    CHECK(r.fruitlessFights == 3); // the leashing unit's leaving the read no longer clears the count
+    StallCycle(r, f, leasher, other, true);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("4 fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("stalled") == std::string::npos); // never the stall's skip: the pack is not left out
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
+}
+
+// The rules of the stall itself: a fight on, a pack unit engaged, or no fight-end yet never stalls; the cycle counts
+// (the pack's, the idle ones' shorter) or the out-of-combat time after one cycle does. A pet in combat alone does not
+// hold `.tb run skip`.
+static void TestPullRoundStalledRules()
+{
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, 0, true, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds, 0, 0, 0, false, true));
+    CHECK(!PullRoundStalled(0, 0, 0, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(kPullStallFightEnds - 1, 0, 0, 0, false, false));
+    CHECK(PullRoundStalled(kPullStallFightEnds, 0, 0, 0, false, false));
+    CHECK(PullRoundStalled(1, 0, 0, kPullStallMs, false, false));
+    CHECK(!PullRoundStalled(1, 0, 0, kPullStallMs - kTickMs, false, false));
+    CHECK(kPullStallFightEnds == kFruitlessFights + 2);
+    // A window that engaged nothing of the row takes the shorter count, and its time runs from its first cycle.
+    CHECK(!PullRoundStalled(0, kIdleFightEnds - 1, 0, 0, false, false));
+    CHECK(PullRoundStalled(0, kIdleFightEnds, 0, 0, false, false));
+    CHECK(PullRoundStalled(0, 1, kIdleStallMs, 0, false, false));
+    CHECK(!PullRoundStalled(0, 1, kIdleStallMs - kTickMs, 0, false, false));
+    CHECK(!PullRoundStalled(0, 1, 0, kPullStallMs, false, false)); // the pack's own time is no idle stall
+    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, 0, true, false));
+    CHECK(!PullRoundStalled(0, kIdleFightEnds, 0, 0, false, true));
+    CHECK(kIdleFightEnds < kPullStallFightEnds && kIdleStallMs < kPullStallMs);
+}
+
+// A run with one fight-end and then only out-of-combat time (a rest, a walk) stalls after kPullStallMs, not before.
+static void TestStalledPullRoundTimeRule()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact pack = Unit(42, 4442, 10);
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.evading = true;
+    f.units = {pack};
+    UnitFact other = Unit(43, 4442, 12);
+    other.hostile = true;
+    other.attackable = true;
+    other.evading = true;
+    StallCycle(r, f, pack, other, true); // one cycle: the window counts it, no stall yet
+    CHECK(r.stallFightEnds == 1 && !r.stallRepulled);
+    // The pack stays evading (the run never pulls it while it waits): nothing pullable, so the stall leaves the row.
+    int ticks = 0;
+    for (; ticks < 240 && r.step == 0; ++ticks)
+        Tick(r, f);
+    CHECK(r.step == 1);
+    CHECK(r.note.find("stalled") != std::string::npos);
+    CHECK(ticks >= static_cast<int>(kPullStallMs / kTickMs) - 10); // not before the time
+    CHECK(ticks < static_cast<int>(kPullStallMs / kTickMs) + 10);
+}
+
+// The live loop this rule exists for (Razorfen Kraul step at unit 4442): the party's combat flag wakes and ends every
+// ~25 s beside a pack the run never touches, the pack's units stay open and the pull counter does not move, so the
+// pack counts (both of which need a fight that engaged the row) stay at zero and only the step's 300 s ceiling ended
+// it. The idle count spends the one re-pull at 3 fight-ends, and the round after it pauses with the step and unit.
+static void TestIdleFightEndsRePullThenPause()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.pulls = 10;
+    Facts f = Party(0);
+    UnitFact pack = Unit(4442, 4442, 25);
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.evading = true; // never pulled: the party's own combat is what wakes and ends
+    f.units = {pack};
+    f.engagedRead = true;
+    // One cycle: two ticks of a combat flag with no engaged unit read, then out of combat (the fight-end). The
+    // stale flag is the glue's own fold (ReadFightFacts: a full read with nothing engaged), never set by hand.
+    auto cycle = [&]()
+    {
+        f.anyInCombat = true;
+        f.staleCombat = f.engagedRead && f.engagedUnits.empty();
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.staleCombat = f.engagedRead && f.engagedUnits.empty();
+        return Tick(r, f);
+    };
+    cycle();
+    cycle();
+    CHECK(r.step == 0 && r.stallFightEnds == 0 && r.stallIdleEnds == 2 && !r.stallRepulled);
+    CHECK(r.fruitlessFights == 0);
+    pack.evading = false; // pullable again at this fight-end: the third idle cycle's stall spends the re-pull
+    f.units = {pack};
+    CHECK(cycle() == "pull 4442 body");
+    CHECK(r.stallRepulled && r.step == 0 && r.state == State::Running);
+    CHECK(r.pulls == 10); // the re-pull is no pull of the row's count
+    pack.evading = true;
+    f.units = {pack};
+    cycle();
+    cycle();
+    CHECK(r.state == State::Running && r.stallIdleEnds == 2);
+    int ticks = 0;
+    for (; ticks < 90 && r.state == State::Running; ++ticks)
+        cycle();
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("step 1") != std::string::npos);
+    CHECK(r.note.find("unit 4442") != std::string::npos);
+    CHECK(r.note.find("the re-pull killed nothing") != std::string::npos);
+    CHECK(ticks <= static_cast<int>(kIdleFightEnds) * 3 + 3); // three cycles, not the step's 300 s ceiling
+    CHECK(r.notCleared.empty() && r.unreachable.empty()); // no skip: the pack was never fought
+}
+
+// #806, the captured live loop replayed (fix4/fix3, Razorfen Kraul step 17 unit 4442). The events: 12 fight-end rows in
+// five minutes at one step, the pull counter frozen at 10, no death and no wipe, and 15-80 s between them (around
+// kPullNoFightMs). Status at the time: all 5 bots at 100 % hp, out of combat, no victim. The facts the events do not
+// carry are that shape: the flag was held by a unit no member fought (#830's phantom), the row's pack stood whole 110
+// yd out, and no pull of the run's went out after the first. The loop must not end in a "not cleared" skip: a cycle
+// that hit nothing is no fruitless round, #830 lets it go, and the stall's idle count re-pulls once and then pauses
+// the step with its unit. The same rhythm with a fought holder counts (#813), and one where the party is hit does not.
+static void TestRfkStep17PhantomReplay()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442, 4519, 4516}), Step(PlanStepKind::Move, 30)};
+    auto setup = [&](Run& r, Facts& f, UnitFact& holder)
+    {
+        r = Start(&plan);
+        r.restDue = false;
+        r.pulls = 10; // the counter the capture froze at
+        f = Party(0);
+        f.seen = true;
+        f.engagedRead = true;
+        // The row's pack, whole and at full hp, 110 yd out (the party stood at 2155 1497, the pack at 2104 1602).
+        for (std::uint32_t entry : {4442u, 4519u, 4516u})
+        {
+            UnitFact u = FullUnit(entry, entry, 110.0f);
+            u.evading = true; // never pulled again: the run stood where it was
+            f.units.push_back(u);
+        }
+        MemberFact lead = Mem("Etank", 0);
+        lead.engagedRead = true; // the glue's full engaged read for a bot in combat
+        f.members = {lead};
+        holder = FullUnit(9001, 4519, 40);
+    };
+    // The glue's fold of a tick (ReadFightFacts, RollUpParty): anyInCombat follows the party's flags, staleCombat is a
+    // full read with nothing engaged. Neither is set by hand.
+    auto read = [](Facts& f)
+    {
+        f.anyInCombat = false;
+        for (const MemberFact& m : f.members)
+            f.anyInCombat = f.anyInCombat || m.inCombat;
+        f.staleCombat = f.engagedRead && f.engagedUnits.empty();
+    };
+    // One cycle: the flag stands until #830 lets the phantom go (kPullNoFightMs), then it drops and the party is out
+    // of combat for a tick. Returns the tick that ended the fight.
+    auto cycle = [&](Run& r, Facts& f, UnitFact const& held, bool* dropped = nullptr)
+    {
+        f.members[0].inCombat = true;
+        f.engagedUnits = {held};
+        read(f);
+        bool letGo = false;
+        for (int ms = 0; ms < 40000 && !letGo; ms += kTickMs)
+        {
+            Tick(r, f);
+            if (!r.unengagedFight)
+                continue;
+            letGo = true;
+            if (dropped)
+                for (std::string const& name : r.combatDrops)
+                    *dropped = *dropped || name == "Etank";
+        }
+        f.members[0].inCombat = false;
+        f.engagedUnits.clear();
+        read(f);
+        Tick(r, f);
+        return letGo;
+    };
+
+    // 1. The live shape: a phantom that nobody fought. Three cycles take the idle path, no skip.
+    {
+        Run r;
+        Facts f;
+        UnitFact holder;
+        setup(r, f, holder);
+        bool dropped = false;
+        for (int i = 0; i < 3 && r.state == State::Running; ++i)
+        {
+            CHECK(cycle(r, f, holder, i == 0 ? &dropped : nullptr)); // #830 let the phantom go, not carried on
+            CHECK(r.fruitlessFights == 0);
+        }
+        CHECK(dropped); // ... and its drop reached the bot the flag held
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.notCleared.empty() && r.unreachable.empty());
+        CHECK(r.note.find("skipped") == std::string::npos);
+        CHECK(r.note.find("stayed idle") != std::string::npos);
+        CHECK(r.note.find("unit 4442") != std::string::npos);
+        CHECK(r.pulls == 10); // no pull of the run's went out in the loop
+    }
+
+    // 2. The same rhythm with a holder the party fought (a pet's target, its hp down): every cycle counts whatever
+    // held it, and the fourth pauses the row with the engaged unit named, never a skip (#813's count).
+    {
+        Run r;
+        Facts f;
+        UnitFact holder;
+        setup(r, f, holder);
+        holder.health = 40;
+        int cycles = 0;
+        for (; cycles < 6 && r.state == State::Running; ++cycles)
+            CHECK(!cycle(r, f, holder)); // a fought unit is no phantom: #830 keeps the fight
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(cycles == static_cast<int>(kFruitlessFightPause));
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
+        CHECK(r.notCleared.empty() && r.unreachable.empty()); // never a skip
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("unit 4442") != std::string::npos);
+        CHECK(r.note.find("4519") != std::string::npos); // the engaged holder, by entry
+        CHECK(r.note.find("skipped") == std::string::npos);
+    }
+
+    // 3. A holder that hits the party counts too (the hurt is no gate): the fourth pauses the row, and the shape says
+    // its victim was the party.
+    {
+        Run r;
+        Facts f;
+        UnitFact holder;
+        setup(r, f, holder);
+        holder.hitsParty = true;
+        int cycles = 0;
+        for (; cycles < 6 && r.state == State::Running; ++cycles)
+            CHECK(!cycle(r, f, holder));
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fruitlessFights == kFruitlessFightPause);
+        CHECK(r.notCleared.empty());
+        CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+        CHECK(r.note.find("4519") != std::string::npos);
+        CHECK(r.note.find("victim") != std::string::npos);
+    }
+}
 // #832: a pull waits while the party's lowest living healer is under the mana line, and the party rests to the line.
 // A tick with a dead member raises the line for the next pull; a raid and a body-pull retry are not the gate's.
 static Facts ManaParty(std::uint32_t healerMana, bool sight = true)
@@ -40944,7 +42517,6 @@ static void TestPullManaGatePassesARestedParty()
     CHECK(FirstOrder(r, f) == "pullback 7");
     CHECK(r.note.find("pull held") == std::string::npos);
 }
-
 // A boss step whose only open unit is the boss and cannot be attacked (his spawn's flags or an event hold him): the
 // standing note and the idle-cap pause name the state and the way out (.bot run skip). The step is never skipped by
 // itself, so an event-gated boss still waits for his gate. An attackable boss is unchanged.
@@ -42435,9 +44007,11 @@ int main()
     TestRouteReturnIsNoRepeatedDeath();
     TestPlayerHoldPauseResumesByItself();
     TestUnattackableOnlyFightIsNoFight();
+    TestUnengagedOnlyFightIsNoFight();
     TestUnattackableCombatDoesNotHoldTheRest();
     TestUnattackableUnitIsNeverPulledOrPickedUp();
     TestBotHeldByUnattackableDropsCombat();
+    TestUnengagedFightDropsTheBotsCombat();
     TestEngageOnArrivalLeavesCcMarkToItsCcBot();
     TestEngageTakesCcMarkOfAGoneCcBot();
     TestCheckCcDropsAFearHoldThatLostItsRoom();
@@ -42592,6 +44166,11 @@ int main()
     TestRaidHealerGuardPicksByDistanceToTheAdd();
     TestRaidHealerGuardSkipsAFrozenDps();
     TestFrozenMembersTakeNoMovingOrder();
+    TestStalledPullRoundRePullsThenLeavesTheRow();
+    TestPullRoundStalledRules();
+    TestStalledPullRoundTimeRule();
+    TestIdleFightEndsRePullThenPause();
+    TestRfkStep17PhantomReplay();
     TestRaidHealerGuardIgnoresRangedDpsOutOfReachOfTheAdd();
     TestRaidHealerGuardRecordsOnlyAnAcceptedOrder();
     TestRaidHealerGuardExpiresAnAssignmentTheBotNeverTakes();
@@ -42806,6 +44385,20 @@ int main()
     TestRaidTrashSwarmLatchedOnceTheTankMoves();
     TestRaidTrashSwarmLatchedAfterThreeTries();
     TestHopUnitReachable();
+    TestFruitlessFightsEndTheRow();
+    TestFruitlessFightsBossPauses();
+    TestFruitlessFightsLeaveMoveStepsAlone();
+    TestFruitlessFightsPauseAwayFromTheStepPoint();
+    TestFleeingUnitIsFinishedWithinTheLeash();
+    TestFleeingUnitPastTheLeashIsNoChase();
+    TestFleeLeashStaysAtTheStepPoint();
+    TestFleeTowardAnUnpulledPackIsNoChase();
+    TestFleeReadThatNeverAnswersFallsThrough();
+    TestGuardGoesBeforeAFleeingTarget();
+    TestFruitlessFightsReadAnyEngagedList();
+    TestFruitlessFightsRePullThenPause();
+    TestFightShapeText();
+    TestFruitlessFightsExcludeWipingFights();
     TestBossStepDoesNotSkipOnFruitlessPullsOrOutOfReach();
     TestPlayerPauseResumeKeepsNearestRoutePoint();
     TestInPlaceResumeSpendsThePauseRecovery();
