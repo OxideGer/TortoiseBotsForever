@@ -106,9 +106,16 @@ class RunObserveWiring(unittest.TestCase):
         self.assertIn("RunOfGroupLeader(group->GetLeaderGUID())", body)
         self.assertIn("if (!rec || Ended(*rec))", body)
         self.assertIn("if (!LeftOnce(rec->seenAbsent, name))", body)
-        self.assertIn('Note(*rec, GameTime::GetGameTimeMS(), "left", current, LeftWorldText(name));', body)
-        # An absent member is no death: the hook never touches the seen-dead marks.
-        self.assertNotIn("seenDead", body)
+        self.assertIn('Note(*rec, nowMs, "left", current, LeftWorldText(name));', body)
+
+    def test_a_death_before_the_logout_is_counted_not_lost(self):
+        run = read("forever/src/host/run/TbRun.cpp")
+        body = body_of(run, "void NoteMemberLeft(Player* member)")
+        # The tick never reads this member again; its death is counted from the cause the kill hook recorded.
+        self.assertIn("if (!member->IsAlive() && !rec->seenDead.count(name))", body)
+        self.assertIn("rec->seenDead.insert(name);", body)
+        self.assertIn("++rec->deaths;", body)
+        self.assertIn("NoteDeath(*rec, nowMs, current, name);", body)
 
     def test_no_other_path_writes_a_left_event_for_a_world_leave(self):
         # The tick reads a really absent member and the logout hook writes its own leave; a zone-in or a teleport goes through neither

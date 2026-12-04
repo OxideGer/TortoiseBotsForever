@@ -1682,8 +1682,8 @@ void ReleasePendingOver(std::vector<std::uint64_t> const& party, uint32 nowMs)
 // #809: a member of a live run that logs out. The run tick cannot see it: BotMgr::OnPlayerLogout takes the bot out of the group right
 // after this call, so the next tick's party no longer has it and never reads it as absent (and a paused run reads no facts at all). The
 // hook writes the `left` event here, while the group still has the member, once per absence. A logout is a member really out of the
-// world (a zone-in or a teleport never logs out), so the connected test the tick makes does not apply. The member is no death: only
-// the seen-absent mark changes, never the seen-dead one.
+// world (a zone-in or a teleport never logs out), so the connected test the tick makes does not apply. A member that is already dead
+// is the death the tick never read: it is counted here, still no death of the absent member.
 void NoteMemberLeft(Player* member)
 {
     if (!member)
@@ -1694,13 +1694,24 @@ void NoteMemberLeft(Player* member)
     RunRec* rec = RunOfGroupLeader(group->GetLeaderGUID());
     if (!rec || Ended(*rec))
         return;
-    std::string const name = member->GetName();
-    if (!LeftOnce(rec->seenAbsent, name))
-        return;
+    uint32 const nowMs = GameTime::GetGameTimeMS();
     ai::DungeonPlan const* plan = rec->run.plan;
     size_t const steps = plan ? plan->steps.size() : 0;
     int32 const current = rec->run.step < steps ? int32(rec->run.step) : -1;
-    Note(*rec, GameTime::GetGameTimeMS(), "left", current, LeftWorldText(name));
+    std::string const name = member->GetName();
+    // A member that died before the tick read it dead (it died and logged out between two reads, or while the run was paused, which reads no
+    // facts) would be lost with its cause: the death is counted here, while the member is still in the party. The seen-dead mark keeps the
+    // tick from counting it twice, and a member back in the world alive drops it as usual.
+    if (!member->IsAlive() && !rec->seenDead.count(name))
+    {
+        rec->seenDead.insert(name);
+        ++rec->deaths;
+        NoteDeath(*rec, nowMs, current, name);
+        NoteSpot(rec->deathSpots, *rec, nowMs, member->GetPositionX(), member->GetPositionY(), member->GetPositionZ(), SpotRole(member));
+    }
+    if (!LeftOnce(rec->seenAbsent, name))
+        return;
+    Note(*rec, nowMs, "left", current, LeftWorldText(name));
 }
 
 // ---- #815: a bot that relogs between two runs rejoins its run party ----
