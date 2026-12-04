@@ -10,6 +10,7 @@
 
 
 #include "host/TbH3.h"
+#include "host/TbH4.h"
 #include "host/TbCc.h"
 #include "host/TbCcPure.h"
 #include "host/TbOrdersApi.h"
@@ -798,6 +799,44 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     return Accept(answer, "bot:" + NameOf(lead), 1);
 }
 
+// The route return's teleport (DungeonRun::RouteReturnTick): one member that made no way to the lead bot for the stall
+// budget is brought to it (a bot left to walk back pulls every pack on the way). The run's own order, never a `.tb cmd`;
+// a host bot only, never a real player. The glue refuses the teleport while either side is in combat or teleporting: the
+// member keeps walking and the next stall budget tries again. It takes `stay` at the lead bot once it lands; the run's
+// next tick orders it on. A refused stay never teleports it.
+OrderAnswer DoBring(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs)
+{
+    if (!ctx.fromRun)
+        return Refuse("unsupported", "bring is the run leader's own order: a commander's `.tb cmd` does not teleport a party member.");
+    Player* lead = party.lead;
+    if (!LeadAvailable(lead))
+        return Refuse("lead-unavailable", "The lead bot is dead, on a taxi or teleporting.");
+    Player* bot = FindBotNamed(party, p.bot);
+    if (!bot)
+        return Refuse("no-bot", "That bot is not in your commanded group.");
+    if (bot == lead)
+        return Refuse("invalid", "bring names a party member, not the lead bot.");
+    if (!IsHostBot(bot))
+        return Refuse("not-bot", "bring teleports a host bot only, never a real player.");
+    if (!bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInFlight())
+        return Refuse("unavailable", NameOf(bot) + " is dead, on a taxi or teleporting.");
+    Batch batch(ctx.fromRun);
+    batch.Add(bot, "stay", true, true);
+    OrderAnswer refusal;
+    if (!PreflightBatch(batch, refusal))
+        return refusal;
+    h3::Rec rec("bring");
+    rec.S("bot", NameOf(bot)).S("to", NameOf(lead));
+    h4::TeleportResult const tele = h4::TeleportBotNextTo(bot, lead, false, rec);
+    if (!tele)
+        return Refuse(tele.code.empty() ? "failed" : tele.code, tele.text);
+    if (PlayerbotAI* ai = AiOf(bot))
+        ai->DropQueuedMovementOrders();
+    OrderAnswer answer;
+    Commit(ctx, order, nowMs, batch, answer);
+    return Accept(answer, "bot:" + NameOf(bot), 1);
+}
+
 OrderAnswer DoPull(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs)
 {
     Player* lead = party.lead;
@@ -1111,6 +1150,8 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
             return DoWalk(ctx, party, p, order, nowMs);
         case od::Verb::Rescue:
             return DoRescue(ctx, party, p, order, nowMs);
+        case od::Verb::Bring:
+            return DoBring(ctx, party, p, order, nowMs);
         case od::Verb::Pull:
         case od::Verb::Pullback:
             return DoPull(ctx, party, p, order, nowMs);

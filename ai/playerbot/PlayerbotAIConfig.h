@@ -1283,10 +1283,10 @@ public:
     // run pauses naming the healer when it is below.
     uint32 dungeonRunPullHealerWaitSec;
     uint32 dungeonRunPullHealerFloor;
-    // A member revived away from the party walks the plan's cleared points back instead of following the lead through the
+    // A member revived away from the party walks to the lead bot instead of the plan's earlier points or a follow through the
     // packs the party never cleared (DungeonRunPolicy.h RouteReturnTick); 0: the old follow.
     bool dungeonRunReviveRouteReturn;
-    // ... and no progress to its next point for this long stops the member where it stands and pauses the run naming it.
+    // ... and no progress toward the lead bot for this long brings it there by teleport (bots only).
     uint32 dungeonRunRouteReturnStallSec;
     // ... and starts only for a member this far from the lead bot (or at the instance entrance): a resurrection near the party just follows.
     float dungeonRunRouteReturnFarYd;

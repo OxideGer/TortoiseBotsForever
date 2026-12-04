@@ -54,10 +54,10 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunPullHealerWaitSec`](#aiplayerbotdungeonrunpullhealerwaitsec) | `90` | How long that hold may rest the party before it decides. |
 | [`AiPlayerbot.DungeonRunPullHoldHealer`](#aiplayerbotdungeonrunpullholdhealer) | `1` | At a pull the run keeps each healer where it stands instead of letting it follow the tank in. |
 | [`AiPlayerbot.DungeonRunRetreatAt2Dead`](#aiplayerbotdungeonrunretreatat2dead) | `0` | `1`: with two dead in a losing fight the living pull back once. |
-| [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) | `1` | A member revived away from the party walks the plan's cleared points back instead of following the lead through unpulled packs. |
-| [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `30` | A walking-back member with no progress for this long passes that point and walks the next one; after three passed points the gather takes it. |
+| [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) | `1` | A member revived away from the party walks to the lead bot instead of following through unpulled packs. |
+| [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `60` | A walking-back member with no progress toward the lead bot for this long is brought to it by teleport (bots only). |
 | [`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec) | `120` | A walking-back member in a fight of its own gets the tank instead of a pause; the run waits this long with the enemy losing no health. |
-| [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `60` | A revived member starts the walk back only this far from the lead bot (or at the entrance). |
+| [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `30` | A revived member starts the walk to the lead bot only this far from it (or at the entrance). |
 | [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorKeepsAway`](#aiplayerbotdungeonrunthreatsuccessorkeepsaway) | `0` | A cursed tank still counts as on the boss for the threat line. |
@@ -486,33 +486,37 @@ at the floor the pull goes out with a "gate spent" note; under it the run pauses
 </details>
 
 ### `AiPlayerbot.DungeonRunReviveRouteReturn`
-A member revived away from the party walks the plan's cleared points back.
+A member revived away from the party walks to the lead bot.
 **Default:** `1` · **Values:** `0` the old follow, `1` on · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-A bot the core revives at the instance entrance is not told to follow the lead: a follow walks the navmesh's shortest path, straight through every pack the
-party never pulled. Instead the run sends it one walk per plan point the party already walked, in order, starting at the point nearest the bot (never an
-earlier one) up to the step before the current one. It starts only for a member that is far from the lead bot or at the entrance
-([`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd)); a member resurrected near its party just follows. A point its walk
-cannot reach (the mover's path ends a few yards short of it, or it is farther than one walk's own reach) counts as reached or is passed at once, so it
-keeps walking the plan. When it arrives within 20 yd of the lead bot, or has walked the last of those points, the ordinary regroup takes over. A
-player-led run never uses it (the bots follow the player). With `0` the revived bot follows the lead again.
+A bot revived away from the party is sent a walk to the lead bot's own spot, re-sent while it is not there (the lead bot may step on), not the plan's
+cleared points: those can stand on another floor and turn a 100 yd return into minutes of walking. It starts only for a member farther than
+[`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) from the lead bot, or at the instance entrance; a member resurrected
+near its party just follows. When it is back within 20 yd the ordinary regroup takes over. The walk is held while the party fights. A member that makes no
+way toward the lead bot is brought to it by teleport
+([`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec)); a real player in the party is never teleported and the
+regroup walks the member in by its own follow. A member farther from the lead bot than one walk reaches (`AiPlayerbot.ReactDistance`) is never
+walked to it: the teleport brings it instead. A summon walk the run had converted for a straggler, refused as beyond that reach while the member lies
+behind the lead bot on the plan's route, falls back to the plan's cleared points, one walk per point, up to the lead bot's own point; there a point
+beyond one walk's reach is passed, and three points without a way on end the route at the ordinary gather. A player-led run never uses it (the bots
+follow the player). With `0` the revived bot follows the lead again.
 
 </details>
 
 ### `AiPlayerbot.DungeonRunRouteReturnStallSec`
-How long a route-returning member may make no progress to its point before the point is passed.
-**Default:** `30` · **Values:** `5`-`600` seconds · **Restart:** needed
+How long a route-returning member may make no progress toward the lead bot before the run brings it there by teleport.
+**Default:** `60` · **Values:** `5`-`600` seconds · **Restart:** needed
 
-Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member that made no progress to its next
-point for this long passes that point and walks the next one the plan cleared; after three passed points the plan walk is dropped and the ordinary
-regroup gather brings the member in by its own follow. The run never pauses over a walk back that cannot move, and still waits for the member. A point
-it cannot walk to in one order at all (farther across the floor than `AiPlayerbot.ReactDistance`, the walk's own limit) is passed at once, without waiting
-this budget. A fight of its own is no stall: the
-walk is held while it fights and the time does not count ([`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec)).
-The time the walk is held back while the party fights does not count either.
+Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member that did not get 5 yd closer to the
+lead bot for this long is teleported to it, and the run notes it (the teleport is refused while either side is in combat: the walk keeps going and the next
+budget tries again). A lead bot off the floor is no landing for the teleport: the budget is spent and the walk goes on. Two teleports, each with
+its own budget, then the route is dropped and the ordinary regroup gather walks the member in by its own follow: the route itself never pauses the
+run, and still waits for the member (the gather keeps its own ceiling). A real player in the party is never teleported. A fight of its own is no stall: the walk is held while it fights and the time does not
+count ([`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec)). The time the walk is held back while the
+party fights does not count either.
 
 ### `AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`
 How long a route-returning member may fight on its own before the run pauses.
@@ -525,12 +529,11 @@ lasted this long and the enemy lost no health in it, that is the member is not w
 losing. A drop in the enemy's health starts the ceiling over, so a fight the member is winning is never paused.
 
 ### `AiPlayerbot.DungeonRunRouteReturnFarYd`
-How far from the lead bot a revived member must be, or at the instance entrance, for the walk back to start.
-**Default:** `60` · **Values:** `25`-`500` yards · **Restart:** needed
+How far from the lead bot a revived member must be, or at the instance entrance, for the walk to the lead bot to start.
+**Default:** `30` · **Values:** `25`-`500` yards · **Restart:** needed
 
-Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A resurrection in place leaves a member within about
-30 yd of its party (the spell's reach), so it is no walk back: the member just follows. A member at least this far away, or within 40 yd of the plan's first
-point (the entrance a release comes back at), walks the route.
+Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member closer than this just follows. A member
+at least this far away, or within 40 yd of the plan's first point (the entrance a release comes back at), is walked to the lead bot.
 
 ### `AiPlayerbot.DungeonRunStallGuards`
 A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed.

@@ -6,7 +6,9 @@ Real story (observer run 2026-11-25, runA1): one pull at leg 8 step 76; the heal
 was killed at the pack, revived at the entrance, and died five more times walking back ALONE on the navmesh's shortest path through packs
 the party never cleared. The tank's pause `lead-off-map` was correct; the tank left the instance alive and died on map 1.
 
-(a) A member revived at the entrance walks the plan's own cleared points back, one `walk` per point, never a `follow`.
+(a) A member revived away from the party walks to the lead bot's own spot, never a plan point and never a `follow`; a member that
+    makes no way there is brought to it by the run's own teleport (`bring`, bots only). A summon walk refused beyond
+    AiPlayerbot.ReactDistance falls back to the party's cleared points, one `walk` per point, to the lead bot's own point.
 (b) The run's own `pull` / `pullback` keeps each healer where it stands, under the pull window's own release, and lets it go when the tank
     leaves the pull healer's reach or its sight.
 (c) A live run's member holds the Dungeon lease the abandoned-instance sweep exempts, and a member seen alive off the plan's map writes an
@@ -99,15 +101,26 @@ class Run313WiringTest(unittest.TestCase):
         self.assertIn("bool const routeReturn = sPlayerbotAIConfig.dungeonRunReviveRouteReturn && ctx.commander.IsEmpty();", revive)
         self.assertIn("if (!routeReturn &&", revive)
         self.assertIn('batch.Add(bot, "follow", false, false);', revive)
-        # The policy drives it: started from the run's fallen wait, one `walk` per cleared point, before the fight and regroup rules.
+        # The policy drives it: started from the run's fallen wait, one `walk` to the lead bot's own spot (never a plan
+        # point), before the fight and regroup rules.
         self.assertIn("std::map<std::string, RouteReturn> routeReturn;", POLICY)
         tick = body(POLICY, "inline bool RouteReturnTick(", "\n}\n")
         self.assertIn("if (!f.reviveRouteReturn || r.state != State::Running || !r.plan)", tick)
         self.assertIn("r.waitFor", tick)
-        self.assertIn("WalkOrder(it->first, point.x, point.y, point.z)", tick)
+        self.assertIn("WalkOrder(it->first, f.leadX, f.leadY, f.leadZ)", tick)
         self.assertIn("route return: ", tick)
         self.assertIn('order = "stay " + who;', tick)
         self.assertIn("f.routeReturnStallMs", tick)
+        # No way to the lead bot for the stall budget: the member is brought to it by the run's own teleport, hosts bots only.
+        self.assertIn('order = "bring " + who;', tick)
+        self.assertIn("kRouteReturnBringTries", tick)
+        self.assertIn("!f.players.empty()", tick)
+        bring = body(RUN_ORDERS, "OrderAnswer DoBring(", "\n}\n")
+        self.assertIn('if (!ctx.fromRun)', bring)
+        self.assertIn("if (!IsHostBot(bot))", bring)
+        self.assertIn("h4::TeleportBotNextTo(bot, lead, false, rec)", bring)
+        self.assertIn("case od::Verb::Bring:", RUN_ORDERS)
+        self.assertIn('if (verb == "bring")', ORDERS_PURE)
         tick_at = POLICY.index("inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines)\n{")
         body_of_tick = POLICY[tick_at:]
         self.assertIn("if (RouteReturnTick(r, f, dt, order))", body_of_tick)
@@ -130,17 +143,19 @@ class Run313WiringTest(unittest.TestCase):
         # The facts carry the key's values, read from the config.
         self.assertIn("bool reviveRouteReturn = false;", POLICY)  # the do-less default for a bare Facts
         self.assertIn('config.GetBoolDefault("AiPlayerbot.DungeonRunReviveRouteReturn", true)', CONFIG)
-        self.assertIn('config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnStallSec", 30)', CONFIG)
-        self.assertIn('config.GetFloatDefault("AiPlayerbot.DungeonRunRouteReturnFarYd", 60.0f)', CONFIG)
+        self.assertIn('config.GetIntDefault("AiPlayerbot.DungeonRunRouteReturnStallSec", 60)', CONFIG)
+        self.assertIn('config.GetFloatDefault("AiPlayerbot.DungeonRunRouteReturnFarYd", 30.0f)', CONFIG)
         self.assertIn("c.routeReturnFarYd = sPlayerbotAIConfig.dungeonRunRouteReturnFarYd;", FACTS)
         self.assertIn("f.routeReturnFarYd = c.routeReturnFarYd;", FACTS_PURE)
-        # One `walk`'s reach is the move judge's own limit: a route point beyond it is passed, not held for the stall clock.
+        # A summon walk refused beyond ReactDistance walks the party's cleared points under the same tick, one `walk` per
+        # point (the plan-point machinery stays for that fallback), and one `walk`'s reach skips a point it cannot walk.
+        self.assertIn("NearestRoutePoint", POLICY)
+        self.assertIn("WalkOrder(it->first, point.x, point.y, point.z)", tick)
         self.assertIn("float moveReachYd = 0.0f;", POLICY)
         self.assertIn("c.moveReachYd = sPlayerbotAIConfig.reactDistance;", FACTS)
         self.assertIn("f.moveReachYd = c.moveReachYd;", FACTS_PURE)
-        # Start only far from the party or at the entrance, at the nearest cleared point; the stall clock stays still while the walk is held for a fight.
+        # Start only far from the party or at the entrance; the stall clock stays still while the walk is held for a fight.
         self.assertIn("m->yd >= f.routeReturnFarYd", tick)
-        self.assertIn("NearestRoutePoint(r, m->x, m->y, m->z)", tick)
         self.assertIn("if (f.anyInCombat)\n            it->second.ms = r.runMs;", tick)
         # The player-led driver switches the route return off (one place): its walk would be dropped and its points passed.
         self.assertIn("f.reviveRouteReturn = false;", body(PLAYER_LED, "    DungeonRun::Facts f = in;", "    if (a.read)"))

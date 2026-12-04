@@ -257,10 +257,10 @@ AiPlayerbot.DungeonRunPullHealerFloor = 20
 AiPlayerbot.DungeonRunReviveRouteReturn = 1
 
 # AiPlayerbot.DungeonRunRouteReturnStallSec  (int, PlayerbotAIConfig.cpp:275)
-AiPlayerbot.DungeonRunRouteReturnStallSec = 30
+AiPlayerbot.DungeonRunRouteReturnStallSec = 60
 
 # AiPlayerbot.DungeonRunRouteReturnFarYd  (float, PlayerbotAIConfig.cpp:276)
-AiPlayerbot.DungeonRunRouteReturnFarYd = 60.0
+AiPlayerbot.DungeonRunRouteReturnFarYd = 30.0
 
 # AiPlayerbot.DungeonRunRouteReturnFightCeilingSec  (int, PlayerbotAIConfig.cpp:278)
 AiPlayerbot.DungeonRunRouteReturnFightCeilingSec = 120

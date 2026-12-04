@@ -312,17 +312,22 @@ The run protects itself with these rules:
   run is still on the step that placed it (a hold whose step has passed is dropped). A `stay` a player gives a bot is kept as it is.
 - A big pack (8+ joiners) stand walk is watched every tick.
 - It regroups by itself after 3 dead or a wipe, within the fight ceiling of 180 s (420 s on a boss), by reviving the party, gathering it, and walking back.
-- It waits for every fallen member until that bot is back alive within 20 yd of the lead bot. A member the core revived far from the party (60 yd or more,
-  `AiPlayerbot.DungeonRunRouteReturnFarYd`) or at the instance entrance is not told to follow: it walks the plan's own points the party already cleared,
-  in order, one walk per point, starting at the point nearest it and never an earlier one, so it never takes the navmesh's shortest path through packs the
-  party has not pulled (`AiPlayerbot.DungeonRunReviveRouteReturn`, default `1`; `0` is the old follow). A member resurrected near its party just follows,
-  and a player-led run always keeps the follow (the bots follow the player). A point its walk cannot reach (the mover's path ends a few yards short, or the
-  point is farther across the floor than one walk's own reach) is passed, and a point it makes no progress to for 30 s
-  (`AiPlayerbot.DungeonRunRouteReturnStallSec`; the time the walk is held back by a party fight does not count) is passed too: after three passed points
-  the walk is dropped and the ordinary gather brings the member in by its own follow, so the run never pauses over a walk back that cannot move. A fight
-  of its own (the party not in it) is no pause: the tank goes to the enemy the member fights, the walk waits, and the route
-  goes on when that fight ends; only a fight that lasts 120 s with the enemy losing no health pauses the run, naming the enemy and whether the member
-  is losing (`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`). A pause drops the walk: after a resume the member starts the route again with a fresh clock, even if a revive or a summon holds it for a moment after the resume. A member still dead is revived meanwhile.
+- It waits for every fallen member until that bot is back alive within 20 yd of the lead bot. A member the core revived far from the party (30 yd or more,
+  `AiPlayerbot.DungeonRunRouteReturnFarYd`) or at the instance entrance is not told to follow: it walks to the lead bot's own spot, re-sent while it is
+  not there, so a return never walks the plan's earlier points (which can stand on another floor and cost minutes) or the navmesh's shortest path through
+  packs the party has not pulled (`AiPlayerbot.DungeonRunReviveRouteReturn`, default `1`; `0` is the old follow). A member resurrected near its party just
+  follows, and a player-led run always keeps the follow (the bots follow the player). A member that did not get closer to the lead bot by 5 yd for 60 s
+  (`AiPlayerbot.DungeonRunRouteReturnStallSec`; the time the walk is held back by a party fight does not count) is brought to it by teleport (bot-only
+  parties: a real player in the party would see it, and the ordinary gather walks the member in there); two teleports, each with its own budget, then the
+  ordinary gather takes the member; the route itself never pauses the run (the gather keeps its own ceiling). A member farther from
+  the lead bot than one `walk` reaches (`AiPlayerbot.ReactDistance`) is never walked to it: the stall budget's teleport brings it in
+  instead. A summon walk the run had converted for a straggler, refused as beyond that reach while the member lies behind the lead
+  bot on the plan's route, falls back to the plan's own cleared points, one `walk` per point, to the lead bot's own point; there a
+  point beyond one `walk`'s reach is passed, and three points without a way on end the route at the ordinary gather. A fight of its own (the party not in it) is no pause: the tank goes to the
+  enemy the member fights, the walk waits, and the route goes on when that fight ends; only a fight that lasts 120 s with the enemy losing no health
+  pauses the run, naming the enemy and whether the member is losing (`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`). A pause drops the walk: after a
+  resume the member starts the walk again with a fresh clock, even if a revive or a summon holds it for a moment after the resume. A member still dead is
+  revived meanwhile.
 - It pauses when the same member dies 3 times at one step, naming it: a bot revived at the entrance that walks back alone through the same pack would otherwise die and revive without end. Deaths while the lead bot is down or the party is at the wipe level are not counted, a bot that is only teleporting or loading is not dead, and the pause waits for the fight to end. A resume or the next step starts the count over; the lead bot's own deaths and wipes keep their own limits.
 - It recovers a lead bot that is back at the entrance alone by regrouping on it and walking back over the plan's own points.
 - It always holds for a party resurrection when a living resurrector is available (`AiPlayerbot.DungeonRunRezHold` is hard-coded on in ForeverCore; the setting has no effect).
@@ -330,7 +335,6 @@ The run protects itself with these rules:
 - It regroups on resume by reviving, gathering over 60-180 s, and walking back.
 - When a player pause moves the lead bot off its last spot, a resume starts the walk back from the nearest route point the party had already reached rather than from the entrance, and from the point before a direct-step hole when the pause moved it behind one; if the way to the restored point is cut by such a hole (a route that folds back near it), or only partly walkable, it replays the plan's own points from before that hole. The whole way is still walked from the first move point when the lead bot was brought back there. That restore belongs to that resume's walk back: a resume that needs no walk back spends it, so a later wipe's walk back is read on its own.
 - It gathers back on the run's anchor when a fight left the lead bot off it and the way back is no way back: no navmesh path at all, a path more than three times the straight-line distance (a chase up a ridge that has to go round), or, with a floor or more of height between the lead bot and the anchor, more than 60 yards of path back. A staircase or ramp is short and nearly straight, so a fight that leaves the lead bot partway up one is still on the way. A party that already stands together is not paused at the 30 s gather ceiling, and instead waits up to 90 s (intended ceiling so the run never loops forever) before pausing and naming the lead bot if it never gets back.
-2
 - It passes hop pulls that draw no fight for the rest of the run.
 - It walks back over the plan's own points across a navmesh hole.
 - It sends no step while a member is dead and regroups first.
@@ -338,7 +342,6 @@ The run protects itself with these rules:
 - It stops waiting for a straggler at the gather ceiling (30 s, 60 s on regroup); a straggler in a fight is waited for inside the same 90 s budget, and one still out then walks back (a summon by the run is a walk order, never a teleport).
 - It first walks a straggler by path; the run's summon of it is the same walk to the lead bot (no teleport).
 - It never sends a member to a lead bot that stands off the floor: more than 5 yards of air under it (a staircase or ramp reads a few yards above the floor under it, so the margin covers them; a hovering bot is a storey down), read the way the teleport landing reads the floor, so a lead bot left hovering in mid-air is no summon point and its own landing or rescue comes first. A wedged member's teleport return is no summon and still runs. A lead bot on a game-object platform or an elevator counts as on the floor. A lead bot left hanging that way for 30 seconds pauses the run with both heights.
-2
 - It runs a member with attackers back to the party as a passive follower within 120 yd.
 - It pauses once on a missing item and then skips the dependent steps.
 - It still treats a boss that changed entry mid-fight as the boss.

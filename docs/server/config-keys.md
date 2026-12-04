@@ -150,8 +150,8 @@ relates_to:
 | `AiPlayerbot.DungeonRunPullHealerWaitSec` | `90` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunPullHealerFloor` | `20` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunReviveRouteReturn` | `1` | bool | yes | `forever/src/host/run/TbRunFacts.cpp`, `forever/src/host/run/TbRunOrders.cpp` |
-| `AiPlayerbot.DungeonRunRouteReturnStallSec` | `30` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
-| `AiPlayerbot.DungeonRunRouteReturnFarYd` | `60.0` | float | yes | `forever/src/host/run/TbRunFacts.cpp` |
+| `AiPlayerbot.DungeonRunRouteReturnStallSec` | `60` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
+| `AiPlayerbot.DungeonRunRouteReturnFarYd` | `30.0` | float | yes | `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunRouteReturnFightCeilingSec` | `120` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunLootFfa` | `0` | bool | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.DungeonRunPlayerLed` | `1` | bool | yes | `forever/src/host/run/TbRunPlayerLed.cpp` |

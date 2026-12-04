@@ -1804,26 +1804,25 @@ struct Facts
     // AiPlayerbot.DungeonRunStallGuards (default 0): the walk to the next step abandons a goal re-sent without motion (and a partial route
     // re-driven without closing in) with a `stall:` pause note. Off: the walk keeps its own retry rule and nothing else changes.
     bool stallGuards = false;
-    // AiPlayerbot.DungeonRunReviveRouteReturn (default 1): a member revived away from the party walks the plan's own
-    // cleared points back (RouteReturnTick), one `walk` per point, instead of following the lead on the navmesh's
-    // shortest path through packs the party never cleared. Off: the old follow.
+    // AiPlayerbot.DungeonRunReviveRouteReturn (default 1): a member revived away from the party walks to the lead bot
+    // (RouteReturnTick), one `walk` to its spot re-sent while the lead moves, instead of walking the plan's cleared
+    // points or following through packs the party never cleared. Off: the old follow.
     bool reviveRouteReturn = false;
-    // AiPlayerbot.DungeonRunRouteReturnStallSec (default 30): no progress to the next point for this long stops the
-    // route-returning member (`stay`) and pauses the run naming it. Only read with the key above.
-    std::uint32_t routeReturnStallMs = 30000;
+    // AiPlayerbot.DungeonRunRouteReturnStallSec (default 60): no progress toward the lead bot for this long brings the
+    // route-returning member to it by the `bring` teleport (bot-only parties). Only read with the key above.
+    std::uint32_t routeReturnStallMs = 60000;
     // AiPlayerbot.DungeonRunRouteReturnFightCeilingSec (default 120): a route-returning member in a fight the party is
     // not in is never paused for until it has been in that fight this long with its enemy losing no health; the tank
     // goes to it meanwhile (RouteReturnTick). Only read with the key above.
     std::uint32_t routeReturnFightCeilingMs = 120000;
-    // AiPlayerbot.DungeonRunRouteReturnFarYd (default 60): the route return starts for a revived member only when it is
+    // AiPlayerbot.DungeonRunRouteReturnFarYd (default 30): the route return starts for a revived member only when it is
     // at least this far from the lead bot (or at the instance entrance, kRouteReturnEntranceYd from the plan's first point).
-    // A normal resurrection leaves the member within about 30 yd of its party (the resurrect spell's reach), and a member
-    // that near just follows as before. Only read with the key above.
-    float routeReturnFarYd = 60.0f;
+    // A member closer than this just follows as before. Only read with the key above.
+    float routeReturnFarYd = 30.0f;
     // The farthest one `walk` order moves a bot on this host (AiPlayerbot.ReactDistance: the move judge refuses a point
     // farther than this `too-far` before it reads a path), measured across the floor since the judge snaps the point to its
-    // floor first. A route-return point beyond it cannot be walked at all, so the route passes it instead of waiting out
-    // the stall clock on a walk that never went out. 0: not read, no pass.
+    // floor first. A summon walk's fallback route passes a plan point beyond it instead of waiting out the stall clock on a
+    // walk that never went out. 0: not read, no pass.
     float moveReachYd = 0.0f;
     // The pull's healer gate (HealerOutOfReach, kPullHealerMaxYd): the host reads each healer's MemberFact::healerSight this tick
     // (its sight line to the lead bot) and asks for the gate. Off (default): no gate, as before.
@@ -2863,18 +2862,20 @@ struct Run
     std::unordered_map<std::string, std::uint32_t> stepDeaths;
     std::size_t stepDeathsStep = static_cast<std::size_t>(-1);
     std::unordered_set<std::string> deadLastTick;
-    // A member revived away from the party walks the plan's own cleared points back (AiPlayerbot.DungeonRunReviveRouteReturn):
-    // name -> where it is on that route. Started from Run::waitFor (the member was seen dead and is alive again, farther than
-    // kGatherYd from the lead bot, on the plan's map); it drives the tick with one `walk` per point, never a `follow`.
+    // A member revived away from the party walks to the lead bot (AiPlayerbot.DungeonRunReviveRouteReturn):
+    // name -> how far it got. Started from Run::waitFor (the member was seen dead and is alive again, farther than
+    // kGatherYd from the lead bot, on the plan's map); it drives the tick with one `walk` to the lead bot's spot at a
+    // time, never a `follow`, and a `bring` teleport when it makes no way there.
     struct RouteReturn
     {
-        std::size_t idx = 0;          // the plan step whose point walks now
-        std::uint32_t ms = 0;         // the run's clock of the last progress to that point
-        std::uint32_t sentMs = 0;     // ... of the last `walk` sent for it
+        std::size_t idx = 0;          // the plan step whose point a summon fallback walks now (unused by the lead walk)
+        std::uint32_t ms = 0;         // the run's clock of the last progress toward the point or the lead bot
+        std::uint32_t sentMs = 0;     // ... of the last `walk` sent
         float bestYd = 0.0f;          // the closest the member came to it
         bool fromSummon = false;      // true when fallback from a summon walk refused beyond ReactDistance
         std::size_t stopIdx = 0;      // for fromSummon: stop once past the lead bot's route point
-        std::uint32_t passes = 0;     // plan points passed over without a way to them (kRouteReturnPasses, then the gather)
+        std::uint32_t passes = 0;     // for fromSummon: points passed over without a way to them (kRouteReturnPasses, then the gather)
+        std::uint32_t brings = 0;     // `bring` teleports sent (kRouteReturnBringTries, then the regroup's gather)
         // A fight of its own while the party is not in one: the walk is held and the tank sent to the member
         // instead of pausing. fightMs is the run's clock of the fight's start (0: no fight watched), assistMs of
         // the last `attack` sent; the enemy the tank is sent to, the least health it had (a drop is progress
@@ -2889,14 +2890,14 @@ struct Run
         std::uint32_t memberHpStart = 0;
     };
     std::map<std::string, RouteReturn> routeReturn;
-    // Members that were walking the cleared route back when the run paused: revalidated on resume even if they
+    // Members that were walking to the lead bot when the run paused: revalidated on resume even if they
     // passed the entrance radius and are inside routeReturnFarYd.
     std::unordered_set<std::string> routeReturnResume;
     std::map<std::string, RouteReturn> routeReturnResumeFromSummon;
     // Members whose summon walk was refused beyond ReactDistance: checked on the next tick in RouteReturnTick.
     std::unordered_set<std::string> summonRouteDue;
-    // A member whose plan walk failed (a point out of one `walk`'s reach, or kRouteReturnPasses points passed with no
-    // way to them): the regroup's gather brings it in by its own follow, and no new route is started for it until it is
+    // A member whose route failed (a summon fallback's plan walk with no way on, or a lead walk whose teleport tries
+    // are spent): the regroup's gather brings it in by its own follow, and no new route is started for it until it is
     // back (or the run pauses: a resume retries the walk with a fresh clock).
     std::unordered_set<std::string> routeReturnFailed;
     // The living party held where it won the fight while the lead bot (and
@@ -8731,6 +8732,13 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     if (order.compare(0, 6, "fetch ") == 0)
     {
         r.note = order + " refused: " + answer + ": tried again in " + std::to_string(kFetchRetryMs / 1000) + " s";
+        return;
+    }
+    // The route return's teleport (RouteReturnTick): never a pause. The member goes on walking the lead bot's spot, and
+    // the next stall budget tries it again (kRouteReturnBringTries, then the regroup's gather).
+    if (order.compare(0, 6, "bring ") == 0)
+    {
+        r.note = order + " refused: " + answer + ": the member keeps walking, and the next stall budget tries it again";
         return;
     }
     // The return of a bot outside the instance (OffMapReturnTick): never a pause; the next one after its 30 s.
@@ -21513,7 +21521,8 @@ inline bool LeadRevivedAway(Run& r, const Facts& f)
     return true;
 }
 
-// RoutePoint, NextRoutePoint and NearestRoutePoint are defined above (used by MemberQualifiesForRouteReturn).
+// RoutePoint, NextRoutePoint, NearestRoutePoint and HorizontalYd are defined above (used by MemberQualifiesForRouteReturn
+// and by the summon walk's cleared-point fallback).
 
 // kRouteReturnResendMs, kRouteReturnProgressYd and kRouteReturnEntranceYd are defined above.
 // The distance across the floor between two spots. A plan point's z is not the ground the walk will use (the move judge snaps it to the
@@ -21533,6 +21542,12 @@ constexpr float kRouteReturnArriveYd = 6.0f;
 // Plan points passed over on a stall before the route is dropped (the regroup's gather takes the member from there). A point the
 // member cannot walk to does not stop the run for a human; a route whose next three points all fail is no plan to walk at all.
 constexpr std::uint32_t kRouteReturnPasses = 3;
+// Progress of a member walking to the lead bot is measured against the closest it came: it must better it by this much to
+// restart the stall clock (a bot that shuffles a yard back and forth is not coming).
+constexpr float kRouteReturnLeadProgressYd = 5.0f;
+// `bring` teleports of one route-returning member before the regroup's gather takes it: a teleport the glue refuses (a
+// fight, a teleport already under way) gets another stall budget to clear, never an endless retry.
+constexpr std::uint32_t kRouteReturnBringTries = 2;
 // A route-returning member in a fight of its own gets the tank's attack again this often while the enemy stands.
 constexpr std::uint32_t kRouteReturnAssistResendMs = 5000;
 // The member is named as losing its fight when its health is this many points below the fight's start.
@@ -21561,20 +21576,26 @@ inline UnitFact const* RouteReturnFightEnemy(const MemberFact& m, Run::RouteRetu
     return best;
 }
 
-// A member revived away from the party walks the plan's own cleared points back (AiPlayerbot.DungeonRunReviveRouteReturn,
-// issue #313): the move points the party walked, from the run's start step to the one before its current step, in order,
-// one `walk` per point. The member is a fallen one the run waits for (Run::waitFor: seen dead since the party was last
-// together) that is alive again, on the plan's map, and either at least Facts::routeReturnFarYd from the lead bot or at the
-// instance entrance (kRouteReturnEntranceYd from the plan's first cleared point): a member resurrected near the party just
-// follows. It starts at the cleared point nearest the member (never an earlier one) and goes forward. It is held out of the
-// gather while it walks: the tick returns here before the regroup's gather, so no `follow` takes the route over.
-// A point it cannot reach does not stop the run for a human: nearer than kRouteReturnArriveYd counts as reached; a point
-// beyond Facts::moveReachYd across the floor (out of one `walk`'s reach) is passed at once; one it makes no way to for
-// Facts::routeReturnStallMs is passed too, up to kRouteReturnPasses. After that the route is dropped and the regroup's
-// gather brings the member in by its own follow. A fight of its own (this member in one, the lead bot out of it) is no
-// reason to pause: the walk is held and the tank is sent at the enemy the member fights (an `attack` order), and the
-// route goes on when that fight ends. Only a fight that lasts Facts::routeReturnFightCeilingMs with the enemy losing no
-// health stops the member and pauses the run, the message naming the enemy and saying whether the member is losing it.
+// A member revived away from the party walks to the lead bot (AiPlayerbot.DungeonRunReviveRouteReturn, issue #313): one
+// `walk` to the lead bot's own spot, re-sent while the member is not there, never the plan's earlier points and never a
+// `follow` through packs the party never cleared. The member is a fallen one the run waits for (Run::waitFor: seen dead
+// since the party was last together) that is alive again, on the plan's map, and either at least
+// Facts::routeReturnFarYd from the lead bot or at the instance entrance (kRouteReturnEntranceYd from the plan's first
+// cleared point): a member resurrected near the party just follows. It is held out of the gather while it walks: the
+// tick returns here before the regroup's gather, so no `follow` takes the route over. It is back at kGatherYd from the
+// lead bot: the regroup's gather takes over.
+// No progress toward the lead bot (it did not better its closest distance by kRouteReturnLeadProgressYd) for
+// Facts::routeReturnStallMs brings it there by a `bring` teleport, kRouteReturnBringTries times; a party with a real
+// player in it is never teleported (the player would see it), and the lead bot off the floor is no landing either, so
+// the walk goes on and the budget is spent. After the tries the route is dropped and the gather takes the member.
+// A summon walk refused beyond AiPlayerbot.ReactDistance for a member behind the lead bot falls back to the same tick
+// with fromSummon (RouteReturn): it walks the plan's cleared points to the lead bot's own, one `walk` per point, under
+// the same stall budget and fight rule; a point out of one `walk`'s reach is passed, and kRouteReturnPasses points
+// passed without a way on end at the gather.
+// A fight of its own (this member in one, the lead bot out of it) is no reason to pause: the walk is held and the tank is
+// sent at the enemy the member fights (an `attack` order), and the route goes on when that fight ends. Only a fight that
+// lasts Facts::routeReturnFightCeilingMs with the enemy losing no health stops the member and pauses the run, the message
+// naming the enemy and saying whether the member is losing it.
 // True when this tick is the route's (an order, or none).
 inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
@@ -21690,19 +21711,9 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
         bool const atEntrance = ai::PlanDistance(m->x, m->y, m->z, first.x, first.y, first.z) <= kRouteReturnEntranceYd;
         if (!wasReturning && !distant && !atEntrance)
             continue;
-        RoutePoint const start = NearestRoutePoint(r, m->x, m->y, m->z);
-        // Even the nearest cleared point is beyond one `walk`'s reach across the floor: the route cannot start, and the
-        // regroup's gather brings the member in by its own follow.
-        if (f.moveReachYd > 0.0f && HorizontalYd(m->x, m->y, start.x, start.y) > f.moveReachYd)
-        {
-            r.routeReturnFailed.insert(name);
-            r.routeReturnResume.erase(name);
-            continue;
-        }
         Run::RouteReturn st;
-        st.idx = start.idx;
         st.ms = r.runMs;
-        st.bestYd = ai::PlanDistance(m->x, m->y, m->z, start.x, start.y, start.z);
+        st.bestYd = m->yd;
         r.routeReturn.emplace(name, st);
         r.routeReturnResume.erase(name);
     }
@@ -21724,14 +21735,18 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             it = r.routeReturn.erase(it);
             continue;
         }
-        RoutePoint const point = NextRoutePoint(r, it->second.idx);
-        if (!point.found)
-        {
-            it = r.routeReturn.erase(it); // it walked every point the party did: the gather takes it from here
-            continue;
-        }
+        RoutePoint point;                              // the plan point a summon walk's fallback walks now
+        RoutePoint next;
+        float nextYd = -1.0f;
+        float yd = m->yd;                              // to the lead bot; a summon fallback measures to its point
         if (it->second.fromSummon)
         {
+            point = NextRoutePoint(r, it->second.idx);
+            if (!point.found)
+            {
+                it = r.routeReturn.erase(it); // it walked every point the party did: the gather takes it from here
+                continue;
+            }
             RoutePoint const stopPt = NextRoutePoint(r, it->second.stopIdx);
             if (!stopPt.found || point.idx > stopPt.idx ||
                 (m->yd <= kGatherYd &&
@@ -21740,26 +21755,25 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 it = r.routeReturn.erase(it);
                 continue;
             }
-        }
-        float const yd = ai::PlanDistance(m->x, m->y, m->z, point.x, point.y, point.z);
-        RoutePoint const next = NextRoutePoint(r, point.idx + 1);
-        float const nextYd = next.found ? ai::PlanDistance(m->x, m->y, m->z, next.x, next.y, next.z) : -1.0f;
-        // Arrived (a summoned bot's walk-in to the exact kArriveYd; a dead bot's walk back to kRouteReturnArriveYd, a waypoint is
-        // a direction marker), or (for standard waitFor returns) already past it: on to the next point.
-        if (yd <= (it->second.fromSummon ? kArriveYd : kRouteReturnArriveYd) ||
-            (!it->second.fromSummon && next.found && nextYd < yd))
-        {
-            bool const pastSummonStop = it->second.fromSummon && (!next.found || next.idx > it->second.stopIdx);
-            if (!next.found || pastSummonStop)
+            yd = ai::PlanDistance(m->x, m->y, m->z, point.x, point.y, point.z);
+            next = NextRoutePoint(r, point.idx + 1);
+            nextYd = next.found ? ai::PlanDistance(m->x, m->y, m->z, next.x, next.y, next.z) : -1.0f;
+            // A summoned bot's walk-in ends at the exact kArriveYd (it was sent to that point): on to the next one, or the
+            // gather takes it once past the lead bot's point.
+            if (yd <= kArriveYd)
             {
-                it = r.routeReturn.erase(it);
+                bool const pastSummonStop = !next.found || next.idx > it->second.stopIdx;
+                if (pastSummonStop)
+                {
+                    it = r.routeReturn.erase(it);
+                    continue;
+                }
+                it->second.idx = next.idx;
+                it->second.ms = r.runMs;
+                it->second.bestYd = nextYd;
+                it->second.sentMs = 0;
                 continue;
             }
-            it->second.idx = next.idx;
-            it->second.ms = r.runMs;
-            it->second.bestYd = nextYd;
-            it->second.sentMs = 0;
-            continue;
         }
         // A fight of its own: the walk is held and the tank goes to the member instead of the run pausing for a human.
         // Once that fight is watched it stays this route's even when the lead tank joins it (the member is still in
@@ -21781,7 +21795,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
         }
         else
         {
-            it->second.ms = r.runMs; // the fight is no lack of progress to the next point
+            it->second.ms = r.runMs; // the fight is no lack of progress on the route
             UnitFact const* const enemy = RouteReturnFightEnemy(*m, it->second);
             if (!it->second.fightMs)
             {
@@ -21868,13 +21882,81 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 return true;
             continue;
         }
-        // Farther across the floor than one `walk` moves a bot on this host: the order is refused `too-far` before any path
-        // is read, so the member stands. Pass the point now instead of holding the run for the stall clock on a walk that
-        // never went out.
+        if (!it->second.fromSummon)
+        {
+            // The distance to the lead bot, and the closest the member came to it: one that bettered its own best is on
+            // its way. The walk is held while the party fights (below): that time is no lack of progress.
+            if (yd + kRouteReturnLeadProgressYd < it->second.bestYd)
+            {
+                it->second.bestYd = yd;
+                it->second.ms = r.runMs;
+            }
+            if (f.anyInCombat)
+                it->second.ms = r.runMs;
+            if (r.runMs - it->second.ms >= f.routeReturnStallMs)
+            {
+                // No way to the lead bot for the stall budget: bring the member to it (`bring`, the glue's teleport, refused
+                // while either side is in combat or teleporting). kRouteReturnBringTries teleports, each with its own budget
+                // to land or to be refused again; then the regroup's gather walks it in.
+                std::string const who = it->first;
+                std::string const reason = who + " made no way to the lead bot for " +
+                    std::to_string(f.routeReturnStallMs / 1000) + " s (" + Num(yd) + " yd from it)";
+                // The lead bot hangs off the floor (a ledge, mid-air: the glue's feet probe): no teleport lands a bot there,
+                // and the walk goes on. The budget is spent, so a lead bot that stays off the floor ends at the gather.
+                if (f.leadOffFloor)
+                {
+                    ++it->second.brings;
+                    it->second.ms = r.runMs;
+                    it->second.sentMs = 0;
+                    r.note = "route return: " + reason + ": the lead bot is off the floor, no teleport lands on it";
+                    return true;
+                }
+                // A real player in the party would see the teleport: the gather's own follow walks the member in instead.
+                if (!f.players.empty() || it->second.brings >= kRouteReturnBringTries)
+                {
+                    r.note = "route return: " + reason + (f.players.empty() ?
+                        ": the regroup gathers it" : " (a real player is in the party: no teleport): the regroup gathers it");
+                    r.routeReturnFailed.insert(who);
+                    it = r.routeReturn.erase(it);
+                    continue;
+                }
+                ++it->second.brings;
+                it->second.ms = r.runMs;
+                it->second.sentMs = 0;
+                r.note = "route return: " + reason + ": bringing it to the lead bot";
+                order = "bring " + who;
+                return true;
+            }
+            // Farther from the lead bot across the floor than one `walk` moves a bot on this host: the order is refused
+            // `too-far` before any path is read, and the refused order would pause the run for a human. No walk is sent;
+            // the stall budget brings the member in instead.
+            if (f.moveReachYd > 0.0f && HorizontalYd(m->x, m->y, f.leadX, f.leadY) > f.moveReachYd)
+            {
+                r.note = "route return: " + it->first + " is beyond one walk's " + Num(f.moveReachYd) +
+                    " yd reach of the lead bot (" + Num(yd) + " yd): the teleport brings it";
+                ++it;
+                continue;
+            }
+            // Its own walk to the lead bot's spot, not a follow: re-sent while it is not there, so the walk follows the
+            // lead bot if it steps on.
+            bool const sendDue = !it->second.sentMs || r.runMs - it->second.sentMs >= kRouteReturnResendMs;
+            if (sendDue && !f.anyInCombat)
+            {
+                r.note = "route return: " + it->first + " walks to the lead bot (" + Num(yd) + " yd from it)";
+                it->second.sentMs = r.runMs;
+                order = WalkOrder(it->first, f.leadX, f.leadY, f.leadZ);
+                return true;
+            }
+            ++it;
+            continue;
+        }
+        // A summon walk's fallback walks the plan's cleared points to the lead bot's own: farther across the floor than
+        // one `walk` moves a bot on this host, the order is refused `too-far` before any path is read, so the member
+        // stands. Pass the point now instead of holding the run for the stall clock on a walk that never went out.
         if (f.moveReachYd > 0.0f && HorizontalYd(m->x, m->y, point.x, point.y) > f.moveReachYd)
         {
             std::string const who = it->first;
-            if (!next.found)
+            if (!next.found || next.idx > it->second.stopIdx)
             {
                 r.note = "route return: " + who + " cannot walk to the last cleared point (step " +
                     std::to_string(point.idx + 1) + ", " + Num(yd) + " yd from it, beyond the walk's " +
@@ -21897,7 +21979,6 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             it->second.bestYd = yd;
             it->second.ms = r.runMs;
         }
-        // The walk is held while the party fights (below): that time is no lack of progress, the clock counts only while the member is free to move.
         if (f.anyInCombat)
             it->second.ms = r.runMs;
         if (r.runMs - it->second.ms >= f.routeReturnStallMs)
@@ -21908,7 +21989,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             std::string const who = it->first;
             std::string const reason = who + " made no way to the point of step " + std::to_string(point.idx + 1) +
                 " for " + std::to_string(f.routeReturnStallMs / 1000) + " s (" + Num(yd) + " yd from it)";
-            if (next.found && it->second.passes < kRouteReturnPasses)
+            if (next.found && next.idx <= it->second.stopIdx && it->second.passes < kRouteReturnPasses)
             {
                 ++it->second.passes;
                 it->second.idx = next.idx;
@@ -23848,9 +23929,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (MemberDeathLoopTick(r, f))
         return order;
     NoteLeadDeath(r, f);
-    // A member revived away from the party walks the plan's cleared route back (#313): before the fight, regroup and step
-    // rules, so no `follow` or gather takes its walk over. It sends the walk on the ticks it needs one; the ticks between
-    // go on, and the regroup's own gate below keeps the gather off it.
+    // A member revived away from the party walks to the lead bot (#313, #801): before the fight, regroup and step rules,
+    // so no `follow` or gather takes its walk over. It sends the walk (or the teleport's `bring`) on the ticks it needs
+    // one; the ticks between go on, and the regroup's own gate below keeps the gather off it.
     if (RouteReturnTick(r, f, dt, order))
         return order;
     NoteLeadPath(r, f);
@@ -23960,7 +24041,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             std::string names;
             for (auto const& entry : r.routeReturn)
                 names += (names.empty() ? "" : ", ") + entry.first;
-            r.note = "regroup: waiting for " + names + " (walking the plan's way back)";
+            r.note = "regroup: waiting for " + names + " (walking back to the lead bot)";
             // The walk is no reason to leave a member still dead where it lies: the revive goes out as the regroup's own would (first, then each minute).
             if ((f.dead > 0 || !f.leadAlive) && (!r.reviveSent || r.regroupMs % 60000 < dt))
             {
