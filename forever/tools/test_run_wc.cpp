@@ -380,11 +380,28 @@ Result Walk(ai::DungeonPlan const* plan, int maxTicks)
                 Mob d;
                 d.handle = w.nextHandle++;
                 d.entry = 3678;
+                d.x = w.x + 2.0f;
+                d.y = w.y;
+                d.z = w.z;
                 w.mobs.push_back(d);
                 at = w.mobs.size() - 1;
             }
             Mob& d = w.mobs[at];
-            if (w.step->kind == PlanStepKind::Hold)
+            if (w.step->kind == PlanStepKind::Move || w.step->kind == PlanStepKind::MoveDirect)
+            {
+                // The scripted escort walks his road: on a walk leg he steps toward the row's point, and the party
+                // follows him there (the run's anchor beats the row's point, so the party never walks ahead of him).
+                float const dx = w.step->x - d.x, dy = w.step->y - d.y;
+                float const dist = std::sqrt(dx * dx + dy * dy);
+                if (dist > 1.0f)
+                {
+                    float const st = std::min(10.0f, dist);
+                    d.x += dx / dist * st;
+                    d.y += dy / dist * st;
+                    d.z = w.z;
+                }
+            }
+            else if (w.step->kind == PlanStepKind::Hold)
             {
                 d.x = w.step->x + 2.0f; d.y = w.step->y; d.z = w.step->z;
             }
@@ -1430,6 +1447,302 @@ void TestEscortFollowsOnTheWalk(ai::DungeonPlan const* plan)
         }
         CHECK(t < 40 && !at2.escortWalkOn);
         CHECK(at2.state == State::Running);
+    }
+}
+
+// The escort anchor beats the plan's move points while the event is on: a row that stands beyond the NPC is not walked
+// before he comes to it, the follow takes the lead after him instead, and a row beside him is walked as before.
+void TestEscortAnchorBeatsTheRow(ai::DungeonPlan const* plan)
+{
+    std::size_t const row = plan->steps.size() - 4;      // the leg-29 walk to the ritual point
+    CHECK(row > 5);
+    PlanStep const& point = plan->steps[row];
+    PlanStep const& behind = plan->steps[row - 5];       // a road point the escort may stand at
+    float const apart = ai::PlanDistance(point.x, point.y, point.z, behind.x, behind.y, behind.z);
+    CHECK(apart > 40.0f);
+    auto readNow = [](World& w, Run& at)
+    {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    auto takeMove = [](std::string const& order, float& x, float& y, float& z)
+    {
+        std::istringstream os(order);
+        std::string verb;
+        return (os >> verb >> x >> y >> z) && verb == "move";
+    };
+
+    // The party beside the NPC, the row's point 70+ yd beyond him: the row is not walked (the lead waits with him).
+    {
+        World w;
+        Run at = Start(plan, row);
+        w.Prepare(at);
+        w.x = behind.x + 3.0f;
+        w.y = behind.y;
+        w.z = behind.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8101;
+        npc.entry = 3678;
+        npc.x = behind.x;
+        npc.y = behind.y;
+        npc.z = behind.z;
+        w.mobs.push_back(npc);
+        Facts f = readNow(w, at);
+        CHECK(f.eventNpcRead && f.eventNpcAlive);
+        std::string const order = Tick(at, f, 1000);
+        CHECK(order.empty());
+        CHECK(at.note.find("yd from the escort") != std::string::npos);
+        CHECK(at.step == row);
+    }
+
+    // The lead at the row's point with the NPC 70+ yd behind: the follow walks back to him, never on to the row's walk.
+    {
+        World w;
+        Run at = Start(plan, row);
+        w.Prepare(at);
+        w.x = point.x;
+        w.y = point.y;
+        w.z = point.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8102;
+        npc.entry = 3678;
+        npc.x = behind.x;
+        npc.y = behind.y;
+        npc.z = behind.z;
+        w.mobs.push_back(npc);
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+        CHECK(takeMove(order, tx, ty, tz));
+        CHECK(ai::PlanDistance(tx, ty, tz, npc.x, npc.y, npc.z) <= DungeonRun::kEscortStopYd + 0.5f);
+        CHECK(ai::PlanDistance(tx, ty, tz, point.x, point.y, point.z) > 40.0f);
+        CHECK(at.step == row);
+    }
+
+    // The row's point beside the NPC: it is walked, as before (the anchor does not hold the party at his side).
+    {
+        World w;
+        Run at = Start(plan, row);
+        w.Prepare(at);
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8103;
+        npc.entry = 3678;
+        npc.x = point.x + 10.0f;
+        npc.y = point.y;
+        npc.z = point.z;
+        w.mobs.push_back(npc);
+        w.x = npc.x - 3.0f;
+        w.y = npc.y;
+        w.z = npc.z;
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+        CHECK(takeMove(order, tx, ty, tz));
+        CHECK(ai::PlanDistance(tx, ty, tz, point.x, point.y, point.z) <= 1.0f);
+    }
+}
+
+// The escort event outlives the plan: a run that reached its last step or its until stop with the NPC alive holds in
+// escort mode (guard and follow) until the event ends (his despawn, his death or kEscortWaitMaxMs), and only then is done.
+void TestEscortWaitPastThePlan(ai::DungeonPlan const* plan)
+{
+    auto readNow = [](World& w, Run& at)
+    {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    std::size_t firstHold = plan->steps.size();
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && (plan->steps[i].flags & ai::kPlanFlagEscortNpc))
+        {
+            firstHold = i;
+            break;
+        }
+    CHECK(firstHold < plan->steps.size());
+    std::size_t lastHold = plan->steps.size();
+    for (std::size_t i = plan->steps.size(); i-- > 0;)
+        if (plan->steps[i].kind == PlanStepKind::Hold && (plan->steps[i].flags & ai::kPlanFlagEscortNpc))
+        {
+            lastHold = i;
+            break;
+        }
+    CHECK(lastHold < plan->steps.size());
+
+    // The plan's last step ends with the event still on: the run does not end, it holds in escort mode with the event's
+    // NPC, and an attacker on him is still the guard's order there.
+    {
+        World w;
+        Run at = Start(plan, plan->steps.size() - 1);
+        DungeonRun::NextStep(at, "the plan's last step is done");
+        CHECK(at.state == State::Running);
+        CHECK(at.escortWait);
+        CHECK(at.step >= plan->steps.size());
+        PlanStep const& hold = plan->steps[lastHold];
+        w.x = hold.x;
+        w.y = hold.y;
+        w.z = hold.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8201;
+        npc.entry = 3678;
+        npc.x = w.x + 30.0f;
+        npc.y = w.y;
+        npc.z = w.z;
+        w.mobs.push_back(npc);
+        Mob attacker;
+        attacker.handle = 8202;
+        attacker.entry = 5763;
+        attacker.x = npc.x + 1.0f;
+        attacker.y = npc.y;
+        attacker.z = npc.z;
+        attacker.engaged = true;
+        attacker.victim = npc.handle;
+        w.mobs.push_back(attacker);
+        Facts f = readNow(w, at);
+        CHECK(f.eventNpcRead && f.eventNpcAlive);
+        std::string const order = Tick(at, f, 1000);
+        CHECK(order.rfind("attack ", 0) == 0);
+        CHECK(order.find(std::to_string(attacker.handle)) != std::string::npos);
+        CHECK(at.state == State::Running && at.escortWait);
+    }
+
+    // The follow in the wait: the NPC 40 yd ahead takes the lead after him.
+    {
+        World w;
+        Run at = Start(plan, plan->steps.size() - 1);
+        DungeonRun::NextStep(at, "the plan's last step is done");
+        PlanStep const& hold = plan->steps[lastHold];
+        w.x = hold.x;
+        w.y = hold.y;
+        w.z = hold.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8211;
+        npc.entry = 3678;
+        npc.x = w.x + 40.0f;
+        npc.y = w.y;
+        npc.z = w.z;
+        w.mobs.push_back(npc);
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        CHECK(order.rfind("move ", 0) == 0);
+        CHECK(at.escortWalkOn);
+    }
+
+    // His despawn (the event's own end: gone, no corpse, for kEscortNpcGoneMs) finishes the run.
+    {
+        World w;
+        Run at = Start(plan, plan->steps.size() - 1);
+        DungeonRun::NextStep(at, "the plan's last step is done");
+        PlanStep const& hold = plan->steps[lastHold];
+        w.x = hold.x;
+        w.y = hold.y;
+        w.z = hold.z;
+        w.mobs.clear();
+        for (std::uint32_t t = 0; t + 1 < DungeonRun::kEscortNpcGoneMs / 1000u; ++t)
+        {
+            CHECK(at.state == State::Running);
+            CHECK(at.escortWait);
+            Tick(at, readNow(w, at), 1000);
+        }
+        Tick(at, readNow(w, at), 1000);          // the read that reaches kEscortNpcGoneMs
+        CHECK(!at.escortWait);
+        CHECK(at.state == State::Done);
+        CHECK(at.note.find("gone") != std::string::npos);
+    }
+
+    // His death in the wait names him and ends the run.
+    {
+        World w;
+        Run at = Start(plan, plan->steps.size() - 1);
+        DungeonRun::NextStep(at, "the plan's last step is done");
+        PlanStep const& hold = plan->steps[lastHold];
+        w.x = hold.x;
+        w.y = hold.y;
+        w.z = hold.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8221;
+        npc.entry = 3678;
+        npc.x = w.x + 20.0f;
+        npc.y = w.y;
+        npc.z = w.z;
+        npc.alive = false;
+        w.mobs.push_back(npc);
+        Tick(at, readNow(w, at), 1000);
+        CHECK(!at.escortWait);
+        CHECK(at.state == State::Done);
+        CHECK(at.note.find("dead") != std::string::npos);
+    }
+
+    // An end that never comes is bounded: the wait ends the run after kEscortWaitMaxMs.
+    {
+        World w;
+        Run at = Start(plan, plan->steps.size() - 1);
+        DungeonRun::NextStep(at, "the plan's last step is done");
+        PlanStep const& hold = plan->steps[lastHold];
+        w.x = hold.x;
+        w.y = hold.y;
+        w.z = hold.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8231;
+        npc.entry = 3678;
+        npc.x = w.x + 5.0f;
+        npc.y = w.y;
+        npc.z = w.z;
+        w.mobs.push_back(npc);
+        at.escortWaitMs = DungeonRun::kEscortWaitMaxMs - 1000u;
+        Tick(at, readNow(w, at), 1000);
+        CHECK(!at.escortWait);
+        CHECK(at.state == State::Done);
+    }
+
+    // The until stop is the wait's, not a done: the run holds where it stopped with the event still on.
+    {
+        World w;
+        Run at = Start(plan, firstHold);
+        at.untilStep = firstHold;
+        at.untilText = "step " + std::to_string(firstHold + 1);
+        PlanStep const& hold = plan->steps[firstHold];
+        w.x = hold.x;
+        w.y = hold.y;
+        w.z = hold.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8241;
+        npc.entry = 3678;
+        npc.x = w.x + 30.0f;
+        npc.y = w.y;
+        npc.z = w.z;
+        w.mobs.push_back(npc);
+        Mob attacker;
+        attacker.handle = 8242;
+        attacker.entry = 3636;
+        attacker.x = npc.x + 1.0f;
+        attacker.y = npc.y;
+        attacker.z = npc.z;
+        attacker.engaged = true;
+        attacker.victim = npc.handle;
+        w.mobs.push_back(attacker);
+        Tick(at, readNow(w, at), 1000);          // reaches the until stop: the wait begins
+        CHECK(at.state == State::Running);
+        CHECK(at.escortWait);
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        CHECK(order.rfind("attack ", 0) == 0);
+        CHECK(order.find(std::to_string(attacker.handle)) != std::string::npos);
+        CHECK(at.state == State::Running && at.escortWait);
+        CHECK(at.step == firstHold);
     }
 }
 
@@ -3632,6 +3945,8 @@ int main(int argc, char** argv)
     TestEscortFollowsNpc(plan);
     TestEscortFollowYieldsUnorderedTicks(plan);
     TestEscortFollowsOnTheWalk(plan);
+    TestEscortAnchorBeatsTheRow(plan);
+    TestEscortWaitPastThePlan(plan);
     TestEscortNpcAttackerOnTheWalk(plan);
     TestEscortGuardOutOfCombat();
     TestEscortGuardHoldsAPull();

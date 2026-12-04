@@ -1080,3 +1080,36 @@ step stays; the pull goes out once he is clear) and `TestEscortGuardInterruptsRe
 tick due: `attack <guid> Mtank`, the phase stays `Rest`, and `rest` goes out once he is clear), both new and both
 failing with the tick block disabled. `TestEscortNpcAttackerFirst`'s two out-of-combat hold cases now expect the guard
 order instead of the hold's pullback. `test_run_wc: 1030 checks, 0 failed`.
+
+## 20. The fix after live run 12-04, #5 (the event outlives the plan, the ritual walk ahead)
+
+The live check 1 (try 2 PASS through steps 264-300, 0 deaths until `done`) had the Disciple killed ~25 s AFTER the
+run's span ended: the `until step 301` stop set the run `done`, and a run that is done no longer guards him. Try 1
+failed at the ritual (step 299): with him pinned in a fight at (41.9 212.4), the lead bot ran 55-76 yd ahead to the
+plan's ritual point and the party followed; he died to the step-299 attackers.
+
+Two rules changed:
+
+* **The escort event does not end with the plan.** When the plan's last step ends (or the run's `until` stop is
+  reached) with the event still on, `NextStep`/`StopAtUntil` call `BeginEscortWait` instead of `EndRunEarly`/`done`:
+  the run stays `Running` in escort mode (`Run::escortWait`), and `EscortWaitTick` runs the event's own guard and
+  follow in place of the step machinery (the plan has no step left). The facts read of a waiting run is the NPC and
+  the units on him alone (`ReadStepFacts`' escort branch), because there is no row to read. The wait ends when the
+  NPC is gone (his despawn: the event's end, the same `kEscortNpcGoneMs` grace as a lost NPC), when a corpse names
+  his death, or after `kEscortWaitMaxMs` (5 min); a `.tb run skip` ends it at once. `EscortWaitDue` needs the run to
+  have begun at or before the event's start gossip and to have ended past it, so a run placed after the event or
+  stopped before it is not held.
+* **The escort anchor beats the row's point.** `MoveStep`'s escort branch no longer falls through to the row's walk
+  when the follow has nothing to say: a row whose point stands more than `kEscortFollowYd` (15 yd) from the NPC is
+  held (with its own note) until he walks on to it, and the follow takes the lead after him. A follow that stalls or
+  whose move the host refused is no longer over for the step (`escortWalkDone` staying): it waits `kEscortWalkRetryMs`
+  (10 s) and is tried again (`Run::escortWalkRetryMs`), since the plan's walk would only take the party past him.
+
+Tests: `TestEscortAnchorBeatsTheRow` (the party beside the NPC with the row 70+ yd beyond him: no walk at all; the
+lead on the row's point with the NPC 70 yd back: the follow's `move` goes to within `kEscortStopYd` of him, never the
+row; a row point beside the NPC: walked as before) and `TestEscortWaitPastThePlan` (the plan's last step done: the
+run stays `Running` with `escortWait`, its step past the last row; an attacker on the NPC gets the guard's `attack`
+there; the NPC 40 yd ahead gets the follow's `move`; a gone NPC ends the run after the grace, a corpse at once, and
+`kEscortWaitMaxMs` bounds an end that never comes; an `until` stop with an attacker on the NPC becomes the same wait,
+not a `done`). The walk harness's Disciple now walks the row's road on walk legs (he used to stand glued 2 yd beside
+the lead), which is what the anchor's rule describes. `test_run_wc: 1085 checks, 0 failed`.

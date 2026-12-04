@@ -1531,7 +1531,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
         anchor = PlayerLedPick(rec, lead);
 
     // A pull step none of whose members the unit rows matched to a spawn of this map is skipped as not cleared, never guessed (spec 5.3 "Pack lookup").
-    if (ai::PlanStep const* step = DungeonRun::Current(run); step && step->kind == ai::PlanStepKind::Pull &&
+    // A run holding in escort mode past its plan (DungeonRun::EscortWaitDue) has no step left to skip: its step is the
+    // stop it ended at, shown only so the facts have a row to read.
+    if (ai::PlanStep const* step = DungeonRun::Current(run); !run.escortWait && step && step->kind == ai::PlanStepKind::Pull &&
         (rec.pullChecked != run.step || rec.pullCheckedPass != run.stepPass))
     {
         rec.pullChecked = run.step;

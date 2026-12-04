@@ -1617,6 +1617,14 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         // RemoteCommander::kMaxMoveEndOffset is 3 yd; a path that could not be read is "not reachable".
         f.anchorReachable = path.valid && !path.noPath && (path.incomplete || offset <= 3.0f);
     }
+    // A run holding in escort mode past its plan (DungeonRun::EscortWaitDue) has no step left to read: the event's NPC
+    // and the units on him are its whole read (no step row to match, no approach to walk, no pack to find).
+    if (run.escortWait)
+    {
+        ReadEscortNpc(f, run, w, lead);
+        ReadEscortAttackers(f, w);
+        return;
+    }
     ai::PlanStep const* const step = FactStep(run);
     if (!step)
         return;
