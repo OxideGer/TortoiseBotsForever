@@ -4919,6 +4919,42 @@ static void TestTaskResendAfterInterruptedCast()
     }
 }
 
+// A use_item's cast is its act: a refused cast and one cut before its cast time ran out are sent again
+// (TaskResendable), and a third failure pauses like any other task failure.
+static void TestUseItemResendAfterAFailedCast()
+{
+    char const* const texts[] = {"failed: The item's cast did not start.",
+        "failed: The item's cast was interrupted before it finished."};
+    for (char const* text : texts)
+    {
+        DungeonPlan plan;
+        PlanStep use = Step(PlanStepKind::UseItem);
+        use.entry = 7740;
+        use.item = 7733;
+        plan.steps = {use, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.carrierHasEntryItem = true;
+        std::string const first = Tick(r, f);
+        CHECK(first == "use 7740 Tanky");
+        CHECK(r.orderSent && r.phase == Phase::AwaitTask);
+
+        AnswerErr(r, f, text);
+        CHECK(r.state == State::Running && r.step == 0 && r.phase == Phase::Begin && !r.orderSent);
+        CHECK(r.note.find("sending it again (1 of 2)") != std::string::npos);
+        CHECK(Tick(r, f) == first);
+
+        AnswerErr(r, f, text);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent);
+        CHECK(r.note.find("sending it again (2 of 2)") != std::string::npos);
+        CHECK(Tick(r, f) == first);
+
+        AnswerErr(r, f, text);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find(std::string("failed: ") + text) != std::string::npos);
+    }
+}
+
 static void TestTaskResendInCombatAndBusy()
 {
     for (const char* text : {"in-combat: The bot is in combat and stopped.", "busy: The chest is in use."})
@@ -39980,6 +40016,7 @@ int main()
     TestPlainOpenStillPausesWithoutChange();
     TestTaskResendNotForOtherFailures();
     TestTaskResendAfterInterruptedCast();
+    TestUseItemResendAfterAFailedCast();
     TestTaskResendInCombatAndBusy();
     TestTaskResendCounterResetsPerStep();
     TestTaskResendKeepsTheLootBot();

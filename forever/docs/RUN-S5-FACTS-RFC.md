@@ -336,7 +336,7 @@ Verdict of the 158 not-traced fields by the feature of the function that reads t
 | shotStandBlockYd | 2028 | 2; runtime/DungeonRunPolicy.h:11311 | HoldForShot | no: firing stand / stand-pull (config keys off; 0 authored stand-pull rows) |
 | shotStandBlockNowClear | 2029 | 1; runtime/DungeonRunPolicy.h:11303 | HoldForShot | no: firing stand / stand-pull (config keys off; 0 authored stand-pull rows) |
 | eventDown | 1901 | 2; runtime/DungeonRunPolicy.h:17199 | CountEvent | no: row kinds the RFC plan does not have (loot, open, use, gossip, ritual, hold, wait_object: 0 rows) |
-| clearUnits | 1903 | 2; runtime/DungeonRunPolicy.h:8440 | WaitClearCount, WaitClearOffFloorOnly | check: unclassified |
+| clearUnits | 1903 | 2; runtime/DungeonRunPolicy.h:8440 | WaitClearCount, WaitClearUnfoughtOnly | check: unclassified |
 | charmedFighting | 1628 | 2; runtime/DungeonRunPolicy.h:21031 | 6; | check: unclassified |
 | leadMoveFailReason | 1654 | 5; runtime/DungeonRunPolicy.h:8382 | StallFallback, StuckNote | check: stall / stuck / island rules (a walk that fails) |
 | leadStayWalkFails | 1658 | 1; runtime/DungeonRunPolicy.h:8381 | StuckNote | check: stall / stuck / island rules (a walk that fails) |

@@ -39,10 +39,10 @@
 #include "PartyPackets.h"
 #include "Player.h"
 #include "Spell.h"
-#include "SpellMgr.h"
 #include "WorldSession.h"
 
 #include "TbBotMgr.h"
+#include "host/TbItemCast.h"
 #include "host/TbLootActionHelpers.h"
 #include "host/TbLootRollHelpers.h"
 #include "host/TbUnitHelpers.h"
@@ -74,6 +74,7 @@ struct Task
     ObjectGuid target;
     TaskRec rec;
     uint32 entry = 0;               // the target's entry (for the events and the texts)
+    uint32 spellId = 0;             // Use: the item's on-use spell, so only its own cast counts as the act
     bool goTarget = false;          // a game object
     bool npcTarget = false;         // a living NPC (gossip)
     GossipOrder::Request gossip;    // Gossip: the entry, the bot and the menu line the order named (both empty: list the menu)
@@ -363,6 +364,8 @@ ActResult BeginObjectAct(Task& task, Player* bot, PlayerbotAI* ai, GameObject* g
 
 // A use_item step: the item's own on-use spell through the core's cast (Player::CastItemUseSpell, the call a client's use-item
 // packet ends in). No walk: the bot uses the item where it stands, and the step's made item is read by the run after the cast.
+// The cast returns nothing, so what it did is read from the world (tbhost::itemcast::CastItemSpell): the item spent, a bar up,
+// its aura or its cooldown. Not one of them: the core refused the cast, and the order is sent again (TaskResendable).
 ActResult BeginItemUseAct(Task& task, Player* bot, PlayerbotAI* ai)
 {
     Item* item = bot->GetItemByEntry(task.entry, ItemSearchLocation::Inventory);
@@ -381,11 +384,16 @@ ActResult BeginItemUseAct(Task& task, Player* bot, PlayerbotAI* ai)
         return ActFailed(RC::kCodeNoItem, "Item " + std::to_string(task.entry) + " has no on-use effect.");
     if (bot->IsMounted())
         ai->Unmount();
-    SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
-    if (info && (info->CalcCastTime() > 0 || info->IsChanneled()))
-        ai->StopMoving();
-    SpellCastTargets targets;
-    bot->CastItemUseSpell(item, spellId, targets, ObjectGuid::Empty, { 0, 0, 0 });
+    tbhost::itemcast::ItemSpellUse const used =
+        tbhost::itemcast::CastItemSpell(ai, bot, spellId, task.entry, 0, item, nullptr, nullptr, nullptr, false);
+    if (!used.cast)
+        return ActFailed(RC::kCodeFailed, ItemCastNotStartedText());
+    task.spellId = spellId;
+    task.rec.castMs = used.castDuration;
+    Spell* generic = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+    Spell* channeled = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+    task.rec.castSeen = (generic && generic->GetSpellInfo() && generic->GetSpellInfo()->Id == spellId) ||
+        (channeled && channeled->GetSpellInfo() && channeled->GetSpellInfo()->Id == spellId);
     return Started();
 }
 
@@ -625,7 +633,15 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 o.inRange = o.distance <= kCorpseRangeYd;
         }
         o.moving = sServerFacade.isMoving(bot) || !bot->movespline->Finalized();
-        o.casting = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL) != nullptr || bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
+        o.hostBot = h3::IsHostBot(bot);
+        // An item use watches its own spell's bar only: another spell of the bot's is not the act.
+        Spell* generic = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        Spell* channeled = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+        if (task.rec.kind == Kind::Use && task.spellId)
+            o.casting = (generic && generic->GetSpellInfo() && generic->GetSpellInfo()->Id == task.spellId) ||
+                (channeled && channeled->GetSpellInfo() && channeled->GetSpellInfo()->Id == task.spellId);
+        else
+            o.casting = generic != nullptr || channeled != nullptr;
         if (task.walkSeq)
         {
             h3::OrderStatus const status = h3::LastOrder(task.bot);

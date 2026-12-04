@@ -289,8 +289,14 @@ struct TaskRec
     uint32_t totalMs = 0;
     bool scriptUse = false;         // a goober: its script handles the use (GameObject::Use, GOOBER case: `OnGossipHello` / the linked event), so the object's own state may never change
     uint32_t actMs = 0;             // since the use was delivered
+    uint32_t castMs = 0;            // Use: the item's own cast time (0: an instant use); a bar gone before it ran out was interrupted
+    bool castSeen = false;          // Use: the item's cast was under way at a look (or stood at the start)
     std::string lastCode, lastMessage;
 };
+
+// The two item-use failures the policy sends the order again after (runtime/DungeonRunPolicy.h TaskResendable), and the texts both halves use.
+inline char const* ItemCastNotStartedText() { return "The item's cast did not start."; }
+inline char const* ItemCastInterruptedText() { return "The item's cast was interrupted before it finished."; }
 
 inline RC::TaskKind ToRcKind(Kind kind)
 {
@@ -323,6 +329,7 @@ inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, f
 struct Obs
 {
     bool botAvailable = true;       // in the world, alive, not teleporting, not on a taxi, still the commander's
+    bool hostBot = true;            // a module bot (h3::IsHostBot): an item use never runs on a player's character
     bool teleporting = false;
     bool inCombat = false;
     bool targetPresent = true;
@@ -418,7 +425,25 @@ inline Step Finished(TaskRec const& r, Obs const& o)
 // `NoteActStart`; the next look tries again while the bot may still act, up to RC::kActTries.
 inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
 {
+    // An item use runs on a module bot only, never on a player's character a commander named.
+    if (r.kind == Kind::Use && !o.hostBot)
+        return Failed(RC::kCodeUnavailable, "An item use runs on a bot, never on a player's character.");
+
     r.totalMs += diffMs;
+    if (r.actStarted)
+        r.actMs += diffMs;
+
+    // The item's cast is the act: it is over when the bar is gone, and interrupted when the bar went before the
+    // cast's own time ran out (one look of slack, as the opening cast reads it: RC::ActCastBroken). An instant use
+    // (castMs 0) or one that never showed a bar is done on the next look.
+    if (r.kind == Kind::Use && r.state.stage == RC::TaskStage::Act)
+    {
+        if (o.casting)
+            r.castSeen = true;
+        else if (r.actStarted && r.castSeen && r.castMs && r.actMs + RC::kTaskTickMs < r.castMs)
+            return Failed(RC::kCodeFailed, ItemCastInterruptedText());
+    }
+
     RC::TaskFacts facts;
     facts.botAvailable = o.botAvailable;
     facts.teleporting = o.teleporting;
@@ -449,7 +474,6 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
 
     // A goober whose use was delivered and whose own state did not change: the core's handler gives no answer, and the script's effect is on another object
     // (the cannon sets the Iron Clad Door). The use is reported as delivered, in those words (never "opened"); the plan's wait_object step reads the effect.
-    if (r.actStarted) r.actMs += diffMs;
     if (r.scriptUse && r.actStarted && !facts.actDone && o.botAvailable && o.objectPresent && r.state.stage == RC::TaskStage::Act && r.actMs >= kScriptSettleMs)
     {
         Step s;
