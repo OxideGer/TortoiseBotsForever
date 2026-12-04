@@ -3,6 +3,7 @@
 // forever/tools/test_run_wipe_note.cpp. One line, cut at a candidate boundary when it outgrows its cap.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
