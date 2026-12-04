@@ -441,7 +441,8 @@ public:
     // lead bot's stand between pulls) is marked on the bot it holds, so a
     // fight can lift it without touching a `stay` a player gave the bot. The
     // flag follows the last order that placed a hold: a run order sets it, any
-    // other movement order clears it.
+    // other movement order clears it (a `co`/`nc` naming a movement mode
+    // included, chat or `.tb order`).
     bool RunHoldActive() const { return runHoldActive_; }
     void SetRunHoldActive(bool on) { runHoldActive_ = on; }
     // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves

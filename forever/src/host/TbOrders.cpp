@@ -550,11 +550,10 @@ run::RunRec* RunOf(Player* bot)
 }
 
 // A run hold a fight lifted, kept until the bot leaves the fight: the order that placed it (re-issued on the same run step), and
-// the run and step it belonged to. One per bot, bounded with the bot's order record.
+// the run id and step it belonged to. One per bot, bounded with the bot's order record.
 struct LiftedRunHold
 {
     h3::OrderSpec spec;                 // stay | come | move-direct, as the run issued it; placeMaintenance for the re-issue
-    ObjectGuid leader;                  // the run that placed it; empty when no run record was read
     uint32 runId = 0;
     size_t step = size_t(-1);           // the run's step when the hold was placed
     bool lifted = false;                // a fight lifted it; ResumeLiftedRunHold puts it back or drops it
@@ -590,7 +589,6 @@ void RememberRunHold(Player* bot, Order const& o)
     hold.spec.placeMaintenance = true;
     if (run::RunRec* runRec = RunOf(bot))
     {
-        hold.leader = runRec->leader;
         hold.runId = runRec->runId;
         hold.step = runRec->run.step;
     }
@@ -640,7 +638,6 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         none.lifted = true;
         if (runRec)
         {
-            none.leader = runRec->leader;
             none.runId = runRec->runId;
             none.step = runRec->run.step;
         }
