@@ -444,6 +444,17 @@ While the lead bot (the main tank) is charmed, a Brain Wash Totem is judged frie
 
 ### Events
 
+On ForeverCore, a run's `ritual` step gathers the named owned bots at an unused,
+unsummoned ritual altar and makes them use it in turn. The requested count must
+match the altar, and the next event hold must read encounter data. The task only
+succeeds when that instance event starts; the hold still waits for completion.
+Gathering is bounded to 60 seconds and event confirmation to 15 seconds (75 total).
+Changed ownership, a missing member, combat before event confirmation, a refused
+use or an ambiguous/partly used altar pauses the run. It does not clear altar users
+or skip the event. Inspect/reset the encounter before resuming a partial failure.
+This supports run orders, not the standalone `.tb cmd ritual` command or summoned
+portals. Item-use support is a separate task path.
+
 A scripted event is a start (`ritual`, `open`, `use_item`, `gossip`, or `use_on`) plus a `hold`.
 The hold walks the party to the spot, stands there, sends no pulls of its own, and fights what comes, with ranged and healer stands kept and the party walked back when the lead bot drifts over 8 yd off the spot.
 It finishes by flag `8` when the instance data reads `param` (with flag `32` reading encounter states 0/1/2/3, failing on 2 or reset, and on 30 s with no start), by flag `16` when the object within 30 yd reads `param`, and otherwise when all its units are dead after one was seen awake (ending 10 s after an all-dead hold whose units died before it).

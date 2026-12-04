@@ -4,6 +4,7 @@
 #include "forever/src/host/run/TbRunOrdersPure.h"
 #include "forever/src/host/run/TbRunTasksPure.h"
 #include "runtime/DungeonRunPolicy.h"
+#include "forever/src/host/run/TbRunRitualPure.h"
 
 #include <cstdio>
 
@@ -683,8 +684,77 @@ static void TestGossipAndCommanderP6()
     CHECK(std::string(tk::VerbName(tk::Verb::Use)) == "use");
 }
 
+static void TestRunRitual()
+{
+    namespace R = tk::ritual;
+    R::State s;
+    R::Observation o;
+    CHECK(R::Advance(s, o, 3, 250).action == R::Action::Gather);
+    CHECK(s.used == 0);
+    o.allReady = true;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        o.uniqueUsers = i;
+        CHECK(R::Advance(s, o, 3, 250).action == R::Action::Use);
+        R::Used(s, 3);
+    }
+    // A persistent altar clears its users before the next observation.
+    o.uniqueUsers = 0;
+    CHECK(R::Advance(s, o, 3, 250).action == R::Action::Wait);
+    o.eventStarted = true;
+    o.eventReset = false;
+    o.inCombat = true;
+    CHECK(R::Advance(s, o, 3, 250).action == R::Action::Done);
+    o.valid = false;
+    CHECK(R::Advance(s, o, 3, 250).action == R::Action::Fail);
+    for (unsigned bad = 0; bad < 6; ++bad)
+    {
+        R::State fresh;
+        R::Observation obs;
+        obs.allReady = true;
+        if (bad == 0) obs.valid = false;
+        if (bad == 1) obs.inCombat = true;
+        if (bad == 2) obs.eventReset = false;
+        if (bad == 3) obs.eventStarted = true; // not our final use
+        if (bad == 4) obs.uniqueUsers = 1;    // foreign or stale participant
+        CHECK(R::Advance(fresh, obs, 3, bad == 5 ? R::kGatherMs : 250).action == R::Action::Fail);
+    }
+    R::State interrupted;
+    R::Observation joined;
+    joined.allReady = true;
+    CHECK(R::Advance(interrupted, joined, 3, 250).action == R::Action::Use);
+    R::Used(interrupted, 3);
+    // The core refused the use: count did not advance.
+    CHECK(R::Advance(interrupted, joined, 3, 250).action == R::Action::Fail);
+    joined.uniqueUsers = 1;
+    joined.allReady = false;
+    CHECK(R::Advance(interrupted, joined, 3, 250).action == R::Action::Fail);
+    R::State noEvent;
+    for (int i = 0; i < 3; ++i) R::Used(noEvent, 3);
+    R::Observation silent;
+    CHECK(R::Advance(noEvent, silent, 3, R::kConfirmMs).action == R::Action::Fail);
+
+    RC::RitualHoldSet holds;
+    CHECK(holds.Reserve(11, 1));
+    CHECK(holds.Claimed(11) && !holds.Holds(11)); // gathering can still move
+    CHECK(!holds.Reserve(11, 2));
+    holds.Hold(11); // a legacy holder cannot take a reservation
+    CHECK(!holds.Holds(11));
+    CHECK(holds.HoldReserved(11, 1));
+    holds.ReleaseReserved(11, 2);
+    CHECK(holds.Holds(11));
+    holds.Release(11); // explicit replacement cancels the reservation
+    CHECK(!holds.ReservedBy(11, 1));
+    holds.Hold(11);
+    holds.ReleaseReserved(11, 1); // old task cleanup cannot clear a new holder
+    CHECK(holds.Holds(11));
+    holds.Clear();
+    CHECK(holds.Empty() && !holds.Claimed(11));
+}
+
 int main()
 {
+    TestRunRitual();
     TestGrammar();
     TestGossip();
     TestMethod();
