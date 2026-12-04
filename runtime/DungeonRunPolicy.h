@@ -777,6 +777,15 @@ constexpr std::uint32_t kEscortWalkResendMs = 2000;
 // goes on.
 constexpr std::uint32_t kEscortWalkStallMs = 8000;
 constexpr std::uint32_t kEscortWalkStallTries = 2;
+// A rest waits while the escort walks on: the party follows him (a meal on the move is not possible, and the healers heal
+// on the move), so the rest gate holds while the NPC stands less than kEscortNpcStillMs at his spot or is farther than
+// kEscortRestYd from the lead bot, and the rest happens at his next stand (his scripted pauses and holds).
+constexpr float kEscortRestYd = 15.0f;
+constexpr float kEscortNpcStandYd = 0.5f;
+constexpr std::uint32_t kEscortNpcStillMs = 2000;
+// A member's catch-up walk the host refused is retried this many times a step, then the member is left behind with a
+// note: a refusal that keeps happening must not walk the party every 2 s for the rest of the event.
+constexpr std::uint32_t kEscortMemberWalkTries = 5;
 // An escort unit whose order the host refused (unseen, no line) is passed over this long: the refusal spends no try,
 // and the party is not re-ordered at it every tick.
 constexpr std::uint64_t kEscortRefusedIgnoreMs = 5000;
@@ -3525,6 +3534,11 @@ struct Run
     std::uint32_t escortWalkStallTries = 0;
     // The row before a wave hold: how long it has waited for a member still out of the escort's reach.
     std::uint32_t escortHoldWaitMs = 0;
+    // The escort NPC's own stand (EscortNpcStandTick): the spot he was last seen standing at and how long he has stood
+    // there. A rest waits while he walks on (EscortRestHolds), so the party sits at his pauses and holds, not on his road.
+    bool escortNpcStandKnown = false;
+    float escortNpcStandX = 0.0f, escortNpcStandY = 0.0f, escortNpcStandZ = 0.0f;
+    std::uint32_t escortNpcStandMs = 0;
     // A member left behind the escort NPC, walked to him by its own path (EscortMemberWalkTick): the point its last walk
     // went to and the run clock it went out at, so a walking NPC costs a walk per kEscortRetargetYd of his road, not one
     // a tick. Kept across the event's walk legs (a new run starts empty).
@@ -3538,6 +3552,8 @@ struct Run
     // retried at runMs (the point's own bound would hold them until the NPC moved again, which a standstill never does).
     std::string escortMemberOrder;
     std::unordered_map<std::string, std::uint64_t> escortMemberRefused;
+    // A member's refused catch-up walks this step: at kEscortMemberWalkTries the member is left behind (per step).
+    std::unordered_map<std::string, std::uint32_t> escortMemberRefusals;
     std::uint32_t fightOrders = 0;
     bool guardRefilled = false; // a refill since the last order: that order's note says so
     std::uint32_t guardRefills = 0; // refills this fight: the per-unit cap applies only once there was one
@@ -4264,6 +4280,7 @@ inline void ResetStep(Run& r)
     r.escortRefusalCounts.clear();
     r.escortMemberOrder.clear();
     r.escortMemberRefused.clear();
+    r.escortMemberRefusals.clear();
     // escortMemberWalk stays: a member's walk bound runs across the event's walk legs (a step change is no new walk).
     r.guardRefilled = false;
     r.guardRefills = 0;
@@ -8295,7 +8312,12 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         {
             r.escortMemberWalk.erase(bot);
             r.escortMemberRefused[bot] = r.runMs + kEscortWalkResendMs;
-            r.note = "event: " + bot + " was not walked to the escort (" + answer + "): tried again";
+            std::uint32_t const tries = ++r.escortMemberRefusals[bot];
+            if (tries >= kEscortMemberWalkTries)
+                r.note = "event: " + bot + " was not walked to the escort (" + answer + ") " +
+                    std::to_string(tries) + " times this step: left behind";
+            else
+                r.note = "event: " + bot + " was not walked to the escort (" + answer + "): tried again";
         }
         return;
     }
@@ -18418,6 +18440,42 @@ inline bool EscortNpcGoneTick(Run& r, const Facts& f, std::uint32_t dt)
     return true;
 }
 
+// The escort NPC's own stand, ticked with the event: whether he still stands where he was last read and for how long
+// (escortNpcStandMs). A rest waits for it (EscortRestHolds): the party rests where the NPC stops (a scripted pause, a
+// hold), never beside him on his road.
+inline void EscortNpcStandTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    if (!EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive)
+    {
+        r.escortNpcStandKnown = false;
+        r.escortNpcStandMs = 0;
+        return;
+    }
+    if (!r.escortNpcStandKnown ||
+        ai::PlanDistance(r.escortNpcStandX, r.escortNpcStandY, r.escortNpcStandZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ) >
+            kEscortNpcStandYd)
+    {
+        r.escortNpcStandKnown = true;
+        r.escortNpcStandX = f.eventNpcX;
+        r.escortNpcStandY = f.eventNpcY;
+        r.escortNpcStandZ = f.eventNpcZ;
+        r.escortNpcStandMs = 0;
+        return;
+    }
+    r.escortNpcStandMs += dt;
+}
+
+// No rest while the escort walks on: a walking NPC cannot be rested beside (the party follows him, and the healers heal
+// on the move), so the rest waits for his next stand (his scripted pauses and holds) or the event's end.
+inline bool EscortRestHolds(const Run& r, const Facts& f)
+{
+    if (!EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive)
+        return false;
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ) > kEscortRestYd)
+        return true;
+    return r.escortNpcStandMs < kEscortNpcStillMs;
+}
+
 // A wipe regroup inside a hold whose encounter has reset: the encounter is not
 // done, so waiting on the spot would wait for an event nobody restarted
 // (events-5: the wipe at 01:38:23 was followed by a regroup and a walk back to
@@ -20355,7 +20413,8 @@ inline bool EscortFollowWanted(const Run& r, const Facts& f)
 // stays where it is (the ritual walk: the tank and healer 100 yd back while the other three stood elsewhere). One member
 // a tick, the farthest due first, on the event's walk legs (a hold's own stands place the party; the row before it
 // is not left while a member's catch-up is due, MoveStep's own order). Bounded per member: the next walk waits
-// kEscortWalkResendMs and the NPC has to have walked kEscortRetargetYd from the point its last walk went to.
+// kEscortWalkResendMs and the NPC has to have walked kEscortRetargetYd from the point its last walk went to; a member
+// whose walk the host refused kEscortMemberWalkTries times this step is left behind (OrderRefused's note).
 inline bool EscortMemberWalkTick(Run& r, const Facts& f, std::string& order)
 {
     if (!order.empty() || !EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive || f.carrier.empty())
@@ -20374,6 +20433,9 @@ inline bool EscortMemberWalkTick(Run& r, const Facts& f, std::string& order)
             continue;
         auto const refused = r.escortMemberRefused.find(m.name);
         if (refused != r.escortMemberRefused.end() && r.runMs < refused->second)
+            continue;
+        auto const refusals = r.escortMemberRefusals.find(m.name);
+        if (refusals != r.escortMemberRefusals.end() && refusals->second >= kEscortMemberWalkTries)
             continue;
         auto const it = r.escortMemberWalk.find(m.name);
         if (it != r.escortMemberWalk.end())
@@ -23849,6 +23911,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // walk legs between them, and a fight on either (not only the hold's own read).
     if (EscortNpcGoneTick(r, f, dt))
         return order;
+    EscortNpcStandTick(r, f, dt);
     JoinersTick(r, f, dt);
     ForgetUnitsThatCame(r, f);
     if (r.eventOn)
@@ -24866,12 +24929,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
-        if (Rested(f, lines) || lightDone || r.phaseMs >= kRestCapMs ||
+        // The escort walks on: the rest is cut short and owed again at his next stand.
+        bool const escortHolds = EscortRestHolds(r, f);
+        if (escortHolds || Rested(f, lines) || lightDone || r.phaseMs >= kRestCapMs ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
             r.restForEating = false;
             r.restLight = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
+            if (escortHolds)
+                r.restDue = true;
             EnterPhase(r, Phase::Begin);
         }
         else
@@ -24906,19 +24973,32 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.phase == Phase::Begin && (r.restDue || (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
-        r.restDue = false;
-        r.stepRested = r.stepRested || s->kind == PlanStepKind::Rest;
-        bool const lightRest = !forced && lightAhead;
-        if (forced || NeedsRest(f, lightRest ? light : lines))
+        // The escort walks on: the rest waits for his next stand (restDue stays owed), and a plan rest row is not
+        // finished on the move.
+        if (EscortRestHolds(r, f))
         {
-            EnterPhase(r, Phase::Rest);
-            r.restForEating = false;
-            r.restLight = lightRest;
-            r.restForJoiners = false;
-            r.restRepeatMs = 0;
-            r.note = "resting";
-            order = "rest";
-            return order;
+            if (forced)
+            {
+                r.note = "resting: waiting for the escort to stand still";
+                return order;
+            }
+        }
+        else
+        {
+            r.restDue = false;
+            r.stepRested = r.stepRested || s->kind == PlanStepKind::Rest;
+            bool const lightRest = !forced && lightAhead;
+            if (forced || NeedsRest(f, lightRest ? light : lines))
+            {
+                EnterPhase(r, Phase::Rest);
+                r.restForEating = false;
+                r.restLight = lightRest;
+                r.restForJoiners = false;
+                r.restRepeatMs = 0;
+                r.note = "resting";
+                order = "rest";
+                return order;
+            }
         }
     }
     // A bot that sat down to eat or drink after the fight is resting even

@@ -1603,6 +1603,191 @@ void TestEscortMembersWalkOnTheWalk(ai::DungeonPlan const* plan)
     }
 }
 
+// The rest waits while the escort walks on: a fight ends at 40 % health and the NPC walks 40 yd ahead, so no rest
+// starts (the party follows him); when he stands still beside the party at a hold, the rest owed from the fight runs.
+void TestEscortRestWaitsForTheWalk(ai::DungeonPlan const* plan)
+{
+    std::size_t road = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].leg == 29 && plan->steps[i].kind == PlanStepKind::Move)
+        {
+            road = i;
+            break;
+        }
+    CHECK(road != 0);
+    World w;
+    Run at;
+    ReadAt(plan, road, w, at);
+    w.mobs.clear();
+    Mob npc;
+    npc.handle = 8101;
+    npc.entry = 3678;
+    npc.x = w.x;
+    npc.y = w.y + 40.0f;
+    npc.z = w.z;
+    w.mobs.push_back(npc);
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        f.minHealthPct = 40;                        // the fight just ended at 40 %: the rest lines are due
+        return f;
+    };
+    // The fight ended: the run owes a rest, but the NPC walked 40 yd on, so the party follows him instead.
+    at.fighting = true;
+    std::string const first = Tick(at, readNow(w, at), 1000);
+    CHECK(at.restDue);
+    CHECK(at.phase != Phase::Rest);
+    CHECK(first.rfind("move ", 0) == 0);
+    // He keeps walking: the rest stays owed and never starts beside him.
+    for (int t = 0; t < 5; ++t)
+    {
+        w.mobs[0].y += 3.0f;
+        Tick(at, readNow(w, at), 1000);
+        CHECK(at.phase != Phase::Rest);
+        CHECK(at.restDue);
+    }
+    // A hold: he stands still beside the party, and the rest owed from the fight runs there.
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    World hw;
+    Run hat;
+    ReadAt(plan, vipers, hw, hat);
+    hw.mobs.clear();
+    Mob still;
+    still.handle = 8103;
+    still.entry = 3678;
+    still.x = hw.x + 2.0f;
+    still.y = hw.y;
+    still.z = hw.z;
+    hw.mobs.push_back(still);
+    // The hold hands the run back to Begin (its wave died): the next row is walked, and the rest runs when the walk
+    // arrives with the NPC standing still beside the party.
+    DungeonRun::NextStep(hat, "the wave died");
+    auto applyMove = [](World& w, std::string const& order) {
+        std::istringstream os(order);
+        std::string verb;
+        float tx = 0, ty = 0, tz = 0;
+        if (!(os >> verb >> tx >> ty >> tz) || verb != "move")
+            return;
+        float const dx = tx - w.x, dy = ty - w.y, dz = tz - w.z;
+        float const d = std::sqrt(dx * dx + dy * dy);
+        if (d > 0.5f)
+        {
+            float const st = std::min(14.0f, d);
+            w.x += dx / d * st;
+            w.y += dy / d * st;
+            w.z += dz / std::max(1.0f, d) * st;
+        }
+    };
+    int restOrders = 0;
+    for (int t = 0; t < 10 && hat.phase != Phase::Rest; ++t)
+    {
+        std::string const order = Tick(hat, readNow(hw, hat), 1000);
+        restOrders += order.rfind("rest", 0) == 0 ? 1 : 0;
+        if (order.rfind("move ", 0) == 0)
+            applyMove(hw, order);
+        else if (hat.phase == Phase::Walk)
+        {
+            char point[64];
+            std::snprintf(point, sizeof point, "move %.1f %.1f %.1f", hat.walkX, hat.walkY, hat.walkZ);
+            applyMove(hw, point);
+        }
+    }
+    CHECK(hat.phase == Phase::Rest);
+    CHECK(restOrders >= 1);
+    CHECK(!hat.restDue);
+}
+
+// A catch-up walk the host keeps refusing is capped per member per step: after five tries the member is left behind
+// with a note, not walked every 2 s for the rest of the leg; the next step gives it its tries again.
+void TestEscortMemberWalkCap(ai::DungeonPlan const* plan)
+{
+    std::size_t road = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].leg == 29 && plan->steps[i].kind == PlanStepKind::Move)
+        {
+            road = i;
+            break;
+        }
+    CHECK(road != 0);
+    World w;
+    Run at;
+    ReadAt(plan, road, w, at);
+    w.mobs.clear();
+    Mob npc;
+    npc.handle = 8102;
+    npc.entry = 3678;
+    npc.x = w.x;
+    npc.y = w.y + 40.0f;
+    npc.z = w.z;
+    w.mobs.push_back(npc);
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        // Only Mpriest is out of the escort's reach: the other bots stand beside the NPC.
+        for (std::size_t i = 1; i < f.members.size(); ++i)
+        {
+            MemberFact& m = f.members[i];
+            if (m.name == "Mpriest")
+            {
+                m.x = w.x;
+                m.y = w.y - 10.0f;
+                m.z = w.z;
+                m.yd = 10.0f;
+            }
+            else
+            {
+                m.x = w.mobs[0].x + float(i);
+                m.y = w.mobs[0].y - 5.0f;
+                m.z = w.z;
+                m.yd = 40.0f;
+            }
+        }
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    int tries = 0;
+    std::string lastNote;
+    for (int t = 0; t < 60 && tries < int(DungeonRun::kEscortMemberWalkTries); ++t)
+    {
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        if (order.rfind("walk Mpriest", 0) != 0)
+            continue;
+        ++tries;
+        DungeonRun::OrderRefused(at, order, "refused:unreachable");
+        lastNote = at.note;
+    }
+    CHECK(tries == int(DungeonRun::kEscortMemberWalkTries));
+    CHECK(lastNote.find("left behind") != std::string::npos);
+    auto const capped = at.escortMemberRefusals.find("Mpriest");
+    CHECK(capped != at.escortMemberRefusals.end() && capped->second == DungeonRun::kEscortMemberWalkTries);
+    // The rest of the step: no walk at the member any more.
+    int again = 0;
+    for (int t = 0; t < 15; ++t)
+        again += Tick(at, readNow(w, at), 1000).rfind("walk Mpriest", 0) == 0 ? 1 : 0;
+    CHECK(again == 0);
+    // A new step gives it its tries again.
+    DungeonRun::ResetStep(at);
+    int retried = 0;
+    for (int t = 0; t < 6 && retried == 0; ++t)
+        retried += Tick(at, readNow(w, at), 1000).rfind("walk Mpriest", 0) == 0 ? 1 : 0;
+    CHECK(retried == 1);
+}
+
 // An escort hold's read covers the spot as well as the NPC: a wave unit left at the spot (a pet pull) is read while
 // the party stands with the Disciple 130 yd on, so an empty list cannot call the wave dead.
 void TestEscortHoldReadsTheSpot(ai::DungeonPlan const* plan)
@@ -3009,6 +3194,8 @@ int main(int argc, char** argv)
     TestEscortFollowYieldsUnorderedTicks(plan);
     TestEscortFollowsOnTheWalk(plan);
     TestEscortMembersWalkOnTheWalk(plan);
+    TestEscortRestWaitsForTheWalk(plan);
+    TestEscortMemberWalkCap(plan);
     TestEscortNpcDiesOnTheWalk(plan);
     TestEscortMemberCatchUpAtWave(plan);
     TestEscortHoldReadsTheSpot(plan);
