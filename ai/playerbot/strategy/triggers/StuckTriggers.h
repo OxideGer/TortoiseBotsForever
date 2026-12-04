@@ -1,6 +1,8 @@
 #pragma once
 #include "playerbot/strategy/Trigger.h"
+#include "playerbot/policy/travel/LongStuckRescuePolicy.h"
 #include "../../runtime/PlayerbotAIStorage.h" // Headless storage shim
+#include "Map.h"
 #include "MMapManager.h"
 
 namespace ai
@@ -100,6 +102,12 @@ namespace ai
                     if (masterAi->HasActivePlayerMaster())
                         return false;
             }
+
+            // The rescue this trigger starts leaves the map: inside a dungeon or raid the party's
+            // run owns a LIVING bot's place, so a still bot there is not "long stuck". Dead bots
+            // keep the trigger: DeadStrategy routes it to the repop that recovers them.
+            if (bot && bot->IsAlive() && !StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
+                return false;
 
             if (!ai->AllowActivity(ALL_ACTIVITY))
             {
@@ -254,6 +262,11 @@ namespace ai
             }
 
             if (!ai->AllowActivity(ALL_ACTIVITY))
+                return false;
+
+            // The rescue this trigger starts leaves the map: inside a dungeon or raid the party's
+            // run owns the way out, so a long fight there is not "combat long stuck".
+            if (bot && bot->IsAlive() && !StuckRescueMayRelocate(bot->GetMap() && bot->GetMap()->Instanceable()))
                 return false;
 
             WorldPosition botPos(bot);
