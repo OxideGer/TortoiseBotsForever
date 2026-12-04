@@ -865,15 +865,27 @@ Two rules changed:
   `kEscortFollowYd` (15 yd); the walk's own point stands until the NPC has walked `kEscortRetargetYd` (10 yd) away from
   it, so a follow costs a move per stretch of his road, not one per tick. The party's places on the old point are let go
   and the bots follow the lead bot. While he stands on or near the point the hold is the old one.
-* **His attackers come first.** A hold unit whose victim is the NPC (`UnitFact::victimNpc`, read from
+* **His attackers come first.** A unit whose victim is the NPC (`UnitFact::victimNpc`, read from
   `Facts::eventNpcGuid` through `CreatureObs::victim`) is pulled at once in the hold (`HoldStep`) and, in a fight, the
-  guard sends the tank at it before its own pick-up (`HoldNpcAttacker` in `CheckGuard`, which outranks both the guard's
-  pick and its order budget, keeping only the 2 s spacing); the hold's engage ranking (`HoldEngageTarget`) puts it first
-  too. Healers cannot heal the NPC: `PartyMemberToHeal` picks group players, their pets and the healer's own selected
-  target, and nothing targets the Disciple.
+  guard sends the tank at it before its own pick-up (`HoldNpcAttacker` in `CheckGuard`); the hold's engage ranking
+  (`HoldEngageTarget`) puts it first too. Its orders are no pick-up: they leave `guardOrders` (the pick-ups' budget)
+  alone and take only their own unit's retries in `guardUnitOrders` (kGuardOrdersPerUnit), so a persistent attacker
+  cannot starve a healer's pick-up; `holdEngageGuid` keeps the guard's 2 s spacing in both directions.
+* **The escort is read where he walks.** The NPC is read before the spot's `kSeeYd` visibility gate
+  (`ReadEscortNpc`): a follow may take the party past the point's window, and there the hold goes on with him instead of
+  walking back to the point (past the window, `HoldStep`'s approach hop is skipped for him). The hold's units are read
+  within the row's radius of the point **or of him** (`ReadHoldUnits`), and anything attacking him is read whatever its
+  entry (`StepWorld::CreatureAttackers`), so a wave chasing him past the radius and a road mob the rows never name are
+  both the hold's while they are on him. A dead one is read too, and the hold then stands where it is while its own 10 s
+  gone timer names him (no walk back to the point first).
+* Healers cannot heal the NPC: `PartyMemberToHeal` picks group players, their pets and the healer's own selected target,
+  and nothing targets the Disciple.
 
 Tests: `TestEscortFollowsNpc` (a Disciple 40 yd ahead takes the anchor, the lead stops within 15 yd, no move goes out
-while he stands there, and a 60 yd walk costs a handful of moves, the anchor staying on him) and
-`TestEscortNpcAttackerFirst` (the pull takes the unit on the NPC before a nearer engaged one, and a fight sends the tank
-at it before the party's own pack, with the pack's pick-up as the contrast). `test_run_wc: 812 checks, 0 failed (plan:
-302 steps, 31 legs, 193 unit rows)`.
+while he stands there, a walk of 60 yd costs a handful of moves the anchor follows, and past the point's window the hold
+still reads and holds him) and `TestEscortNpcAttackerFirst` (the pull takes the unit on the NPC before a nearer engaged
+one; a fight sends the tank at it before the party's own pack, with the pack's pick-up as the contrast; the escort order
+leaves `guardOrders` at 0 and nothing follows it in the next tick; at 80 yd from the point a Viper of the row and a
+3636 road mob on the NPC are both read and the pull goes out). The read tests fail on the code before the window and the
+radius fixes (41 and 3 checks), and `TestEscortNpcDiesFarFromPoint` holds the party where he fell (no move order) and
+pauses on the gossip with his name. `test_run_wc: 838 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.

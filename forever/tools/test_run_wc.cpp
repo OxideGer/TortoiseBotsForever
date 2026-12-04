@@ -274,6 +274,30 @@ public:
         return !out.empty();
     }
     void HopCandidates(float, float, float, float, std::vector<fx::HopObs>&) override {}
+    void CreatureAttackers(std::uint64_t handle, std::vector<fx::CreatureObs>& out) override
+    {
+        for (Mob const& m : mobs)
+        {
+            if (!m.alive || m.victim != handle)
+                continue;
+            bool have = false;
+            for (fx::CreatureObs const& seen : out)
+                have = have || seen.handle == m.handle;
+            if (have)
+                continue;
+            fx::CreatureObs c;
+            c.handle = m.handle;
+            c.entry = m.entry;
+            c.alive = true;
+            c.x = m.x; c.y = m.y; c.z = m.z;
+            c.distLead = Dist2(x, y, m.x, m.y);
+            c.hasSpawn = true; c.spawnX = m.x; c.spawnY = m.y; c.spawnZ = m.z;
+            c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 20; c.healthPct = 100.0f;
+            c.engaged = m.engaged;
+            c.victim = m.victim;
+            out.push_back(c);
+        }
+    }
     bool GroundUnder(fx::CreatureObs const&, float, float&) override { return false; }
     void HostilesNear(float, std::vector<fx::ForwardObs>&) override {}
     fx::ObjectObs ObjectAt(ai::PlanStep const&) override { return fx::ObjectObs(); }
@@ -1131,8 +1155,18 @@ void TestEscortFollowsNpc(ai::DungeonPlan const* plan)
         followMoves += walkToNpc();
     CHECK(followMoves >= 1 && followMoves <= 8);        // 60 yd walked: a handful of moves, never one per tick
     CHECK(toNpc() <= DungeonRun::kEscortFollowYd + 0.01f);
-    CHECK(ai::PlanDistance(at.anchorX, at.anchorY, at.anchorZ, w.mobs[0].x, w.mobs[0].y, w.mobs[0].z) <=
-        DungeonRun::kEscortFollowYd);
+    // The anchor is with him, not on the plan's point (it is set on the arrival of each catch-up walk; between them it stands
+    // on the last one).
+    CHECK(ai::PlanDistance(at.anchorX, at.anchorY, at.anchorZ, hold.x, hold.y, hold.z) > DungeonRun::kEscortFollowYd);
+    // The follow took the party past the point's own window: the hold is still read and held on the NPC there (its facts are
+    // read before that gate), not sent back to the point.
+    {
+        Facts far = readNow(w, at);
+        CHECK(!far.seen);
+        CHECK(far.eventNpcRead && far.eventNpcAlive);
+        std::string const order = Tick(at, far, 1000);
+        CHECK(order.rfind("move ", 0) != 0);            // no walk back to the point: it stands in reach of the NPC
+    }
 }
 
 // A unit on the escort NPC goes before the party's own group: the hold's pull takes it first (the tank's pullback), and in
@@ -1265,6 +1299,124 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
         CHECK(order == "attack 7900 Mtank");
         CHECK(order.find("7801") == std::string::npos);
     }
+
+    // The escort's own order is no pick-up: it leaves the guard's budget alone (the healer's attacker still gets it) and it
+    // is paced like any other order.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        arm(w, true);
+        Facts f = readNow(w, at);
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        f.leadIsTank = true;
+        f.leadStaying = true;
+        for (MemberFact& m : f.members)
+            m.inCombat = true;
+        CHECK(Tick(at, f, 1000) == "attack 7801 Mtank");
+        CHECK(at.guardOrders == 0);
+        CHECK(at.guardUnitOrders[7801] == 1);
+        CHECK(Tick(at, f, 1000).empty());       // the guard's spacing: nothing in the next tick
+    }
+
+    // A unit on the NPC outside the row's radius, and one of another entry (the rows list the wave's own units): both are the
+    // hold's while the party follows him, and the pull takes one at once.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7810;
+        disciple.entry = 3678;
+        disciple.x = hold.x;
+        disciple.y = hold.y + 80.0f;            // 80 yd past the point: outside its 40 yd radius and the spot's window
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        Mob viper;
+        viper.handle = 7811;
+        viper.entry = 5755;
+        viper.x = disciple.x + 1.0f;
+        viper.y = disciple.y;
+        viper.z = disciple.z;
+        viper.engaged = true;
+        viper.victim = disciple.handle;
+        w.mobs.push_back(viper);
+        Mob road;                               // a road mob, no row of this hold names it
+        road.handle = 7812;
+        road.entry = 3636;
+        road.x = disciple.x + 2.0f;
+        road.y = disciple.y;
+        road.z = disciple.z;
+        road.engaged = true;
+        road.victim = disciple.handle;
+        w.mobs.push_back(road);
+        w.x = disciple.x; w.y = disciple.y; w.z = disciple.z;
+        Facts f = readNow(w, at);
+        CHECK(!f.seen);
+        CHECK(f.eventNpcRead && f.eventNpcAlive);
+        bool viperRead = false, roadRead = false, viperOnNpc = false, roadOnNpc = false;
+        for (UnitFact const& u : f.units)
+        {
+            viperRead = viperRead || u.guid == 7811;
+            roadRead = roadRead || u.guid == 7812;
+            viperOnNpc = viperOnNpc || (u.guid == 7811 && u.victimNpc);
+            roadOnNpc = roadOnNpc || (u.guid == 7812 && u.victimNpc);
+        }
+        CHECK(viperRead && viperOnNpc);
+        CHECK(roadRead && roadOnNpc);
+        CHECK(Tick(at, f, 1000) == "pullback 7811");
+    }
+}
+
+// A Disciple who dies far from the hold point (the party followed him there): the hold is still read on him, and his own 10 s
+// timer names him where he fell and goes back to the gossip, without walking the party back to the point first.
+void TestEscortNpcDiesFarFromPoint(ai::DungeonPlan const* plan)
+{
+    std::size_t vipers = 0;
+    for (std::size_t i = 0; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Hold && plan->steps[i].entries.size() == 1 &&
+            plan->steps[i].entries[0] == 5755)
+        {
+            vipers = i;
+            break;
+        }
+    CHECK(vipers != 0);
+    PlanStep const& hold = plan->steps[vipers];
+    World w;
+    Run at;
+    ReadAt(plan, vipers, w, at);
+    w.mobs.clear();
+    Mob disciple;
+    disciple.handle = 7820;
+    disciple.entry = 3678;
+    disciple.alive = false;
+    disciple.x = hold.x;
+    disciple.y = hold.y + 80.0f;
+    disciple.z = hold.z;
+    w.mobs.push_back(disciple);
+    w.x = disciple.x; w.y = disciple.y; w.z = disciple.z;
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    std::string order;
+    for (int t = 0; t < 13 && at.state == State::Running; ++t)
+    {
+        order = Tick(at, readNow(w, at), 1000);
+        // Never a walk back to the point while he lies there.
+        CHECK(order.rfind("move ", 0) != 0);
+    }
+    CHECK(at.state == State::Paused);
+    CHECK(at.note.find("Disciple of Naralex") != std::string::npos);
+    CHECK(plan->steps[at.step].kind == PlanStepKind::Gossip);
 }
 
 // An old corpse of the entry (a Ravager pack killed on the way in) does not end a hold early; a corpse this hold saw die does.
@@ -1645,6 +1797,7 @@ int main(int argc, char** argv)
     TestEscortWavePulledAtOnce(plan);
     TestEscortFollowsNpc(plan);
     TestEscortNpcAttackerFirst(plan);
+    TestEscortNpcDiesFarFromPoint(plan);
     TestOldCorpseHold(plan);
     std::printf("test_run_wc: %d checks, %d failed (plan: %zu steps, %zu legs, %d unit rows)\n", g_checks, g_fail,
         plan->steps.size(), plan->legs.size(), unitRows);

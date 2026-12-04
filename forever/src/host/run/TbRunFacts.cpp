@@ -1371,6 +1371,29 @@ public:
         return out;
     }
 
+    void CreatureAttackers(std::uint64_t handle, std::vector<fx::CreatureObs>& out) override
+    {
+        ObjectGuid guid;
+        if (!handle || !_c.state || !_c.state->handles.Resolve(handle, guid))
+            return;
+        Unit* unit = ObjectAccessor::GetUnit(*_c.lead, guid);
+        if (!unit || !unit->IsCreature() || !unit->IsAlive())
+            return;
+        Creature* npc = static_cast<Creature*>(unit);
+        for (Unit* attacker : npc->getAttackers())
+        {
+            if (out.size() >= 4 * fx::kMaxListed)
+            {
+                ++_c.R().listsCut;
+                break;
+            }
+            if (!attacker || !attacker->IsAlive() || !attacker->IsCreature() || attacker->GetVictim() != npc)
+                continue;
+            ++_c.R().creaturesSeen;
+            out.push_back(ObserveCreature(_c, static_cast<Creature*>(attacker)));
+        }
+    }
+
     bool OwnBoss(ai::PlanStep const& step, fx::OwnBossObs& out) override
     {
         StepSpawns const spawns = SpawnsOfStep(_c, step);
