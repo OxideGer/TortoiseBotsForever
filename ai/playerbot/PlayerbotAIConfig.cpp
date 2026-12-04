@@ -41,7 +41,7 @@
 #include "../../runtime/StartZoneBalance.h"
 #include "../../runtime/policy/ah/AhBotItemPoolPolicy.h"
 #include "../../runtime/policy/ah/AhBotPricingPolicy.h"
-
+#include "host/TbPerfGuard.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/GuildOrderSources.h"
 #include "playerbot/GuildOrderEnchants.h"
@@ -1645,6 +1645,12 @@ bool PlayerbotAIConfig::Initialize()
     sCampMgr.Load();
     sRandomBotFacade.LoadBattleMastersCache();
     sRandomBotFacade.LoadAuctionPrices();
+
+    // AiPlayerbot.FarTeleportAcksPerPass: the live A/B lever for the map-entry tick. 0 = every bot acks at
+    // once (today's behaviour); 1..20 = at most that many bot far-teleport acks per module pass. Read here
+    // because aiplayerbot.conf is this loader's file, not worldserver's.
+    TortoiseBots::perfguard::SetFarTeleportAcksPerPass(static_cast<uint32>(std::clamp<int32>(
+        config.GetIntDefault("AiPlayerbot.FarTeleportAcksPerPass", 0), 0, 20)));
 
     sLog.outString("---------------------------------------");
     sLog.outString("        AI Playerbot initialized       ");
