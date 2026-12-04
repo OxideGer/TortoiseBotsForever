@@ -122,9 +122,13 @@ func safeRel(name string) bool {
 // are refused before any open.
 var mapArtPath = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*\.png$`)
 
-// testHookAfterResolve, set only by tests, runs between the containment check and the open so a test can swap the
-// name for a link out of the folder and prove the post-open check refuses it.
+// testHookAfterResolve, set only by tests, runs between the containment check and the pre-open Lstat so a test can
+// swap the name for a link out of the folder and prove the post-open checks refuse it.
 var testHookAfterResolve func(string)
+
+// testHookBeforeOpen, set only by tests, runs after the pre-open Lstat so a test can replace the checked file with
+// a FIFO and prove the open neither follows it nor waits on it.
+var testHookBeforeOpen func(string)
 
 // testHookAfterImageStat, set only by tests, runs between a picture's size check and its serve so a test can grow
 // the file and prove the response stays within the size the route accepted.
@@ -132,8 +136,10 @@ var testHookAfterImageStat func(string)
 
 // openIn opens one file of the folder and returns it with its stat. The name and the file it resolves to must
 // both stay inside the folder: a symbolic link is followed only when its target does, like every other served
-// folder here. After the open the name is resolved once more and compared with the handle, so a path component
-// swapped for a link between the check and the open is refused instead of read.
+// folder here. A non-regular file is refused before the open, the open does not follow a final link and does not
+// wait on a FIFO, and the opened descriptor must be the regular file the Lstat measured. After the open the name
+// is resolved once more and compared with the handle, so a path component swapped for a link between the check
+// and the open is refused instead of read.
 func (d *Dir) openIn(name string) (*os.File, os.FileInfo, error) {
 	if d == nil || d.root == "" {
 		return nil, nil, errors.New(mapArtNoFolder)
@@ -159,7 +165,10 @@ func (d *Dir) openIn(name string) (*os.File, os.FileInfo, error) {
 	if !pre.Mode().IsRegular() {
 		return nil, nil, errNotRegular
 	}
-	f, err := os.Open(resolved)
+	if testHookBeforeOpen != nil {
+		testHookBeforeOpen(resolved)
+	}
+	f, err := openNoFollow(resolved)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,6 +176,10 @@ func (d *Dir) openIn(name string) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		f.Close()
 		return nil, nil, err
+	}
+	if !os.SameFile(pre, st) || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, fs.ErrNotExist
 	}
 	again, err := filepath.EvalSymlinks(full)
 	if err != nil || again != resolved || !insideRoot(d.root, again) {

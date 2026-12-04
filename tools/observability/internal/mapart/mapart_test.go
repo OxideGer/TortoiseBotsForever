@@ -541,26 +541,69 @@ func TestMapArtImageCap(t *testing.T) {
 	}
 }
 
-// A picture that grows after its size is checked is still served no further than the size the route accepted, so
-// an in-place re-export cannot stream past the cap.
+// A picture that grows after its size is checked is still served no further than the size the route accepted, for
+// GET, HEAD and a range alike, so an in-place re-export cannot stream past the cap.
 func TestMapArtImageGrowthBounded(t *testing.T) {
 	dir := t.TempDir()
 	writeManifest(t, dir, "0.json", oneTile("grow.png", 0, 0, 1, 1), "grow.png")
 	body := pngMagic + "small"
+	path := filepath.Join(dir, "grow.png")
 	writeFile(t, dir, "grow.png", body)
-	testHookAfterImageStat = func(file string) {
-		testHookAfterImageStat = nil
-		if err := os.Truncate(filepath.Join(dir, file), maxMapData+1); err != nil {
+	shrink := func() {
+		if err := os.Truncate(path, int64(len(body))); err != nil {
+			t.Fatalf("shrink: %v", err)
+		}
+	}
+	testHookAfterImageStat = func(string) {
+		if err := os.Truncate(path, maxMapData+1); err != nil {
 			t.Errorf("grow: %v", err)
 		}
 	}
 	t.Cleanup(func() { testHookAfterImageStat = nil })
-	code, ct, _, got := get(t, newServer(t, newDir(t, dir)), "/mapart/0/grow.png")
-	if code != 200 || ct != "image/png" {
-		t.Fatalf("grown picture = %d %s %q, want 200 image/png", code, ct, got)
-	}
-	if len(got) != len(body) {
-		t.Errorf("a picture grown after the check served %d bytes, want the %d bytes accepted", len(got), len(body))
+	srv := newServer(t, newDir(t, dir))
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		rangeH string
+		want   int
+	}{
+		{"GET", http.MethodGet, "", http.StatusOK},
+		{"HEAD", http.MethodHead, "", http.StatusOK},
+		{"range", http.MethodGet, "bytes=0-3", http.StatusPartialContent},
+	} {
+		shrink()
+		req, err := http.NewRequest(tc.method, srv.URL+"/mapart/0/grow.png", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.rangeH != "" {
+			req.Header.Set("Range", tc.rangeH)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s on a grown picture = %d, want %d", tc.name, resp.StatusCode, tc.want)
+			continue
+		}
+		switch tc.name {
+		case "GET":
+			if len(got) != len(body) {
+				t.Errorf("GET served %d bytes after the file grew, want the %d accepted", len(got), len(body))
+			}
+		case "HEAD":
+			if len(got) != 0 {
+				t.Errorf("HEAD returned %d body bytes, want none", len(got))
+			}
+		case "range":
+			if len(got) != 4 {
+				t.Errorf("range served %d bytes after the file grew, want 4", len(got))
+			}
+		}
 	}
 }
 
