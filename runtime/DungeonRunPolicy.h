@@ -21240,9 +21240,9 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             it->second.ms = r.runMs;
         if (r.runMs - it->second.ms >= f.routeReturnStallMs)
         {
-            // No way to the lead bot for the stall budget: bring the member to it (`bring`, the glue's teleport, which
-            // drops its combat first). kRouteReturnBringTries teleports, each with its own budget to land or to be
-            // refused again (a fight the glue will not teleport through); then the regroup's gather walks it in.
+            // No way to the lead bot for the stall budget: bring the member to it (`bring`, the glue's teleport, refused
+            // while either side is in combat or teleporting). kRouteReturnBringTries teleports, each with its own budget
+            // to land or to be refused again; then the regroup's gather walks it in.
             std::string const who = it->first;
             std::string const reason = who + " made no way to the lead bot for " +
                 std::to_string(f.routeReturnStallMs / 1000) + " s (" + Num(yd) + " yd from it)";
