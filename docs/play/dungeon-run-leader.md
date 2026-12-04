@@ -107,7 +107,7 @@ Defaults by kind: pull radius `0` means 15, boss radius `0` means 30, hold radiu
 `open_proof` needs a proof radius over 0 and at most 20.
 `use_on` reads only the team flags.
 
-The loader skips rows it cannot use and names them in the server log: an unknown kind, a `pull` without entries, a `boss`, `loot`, `open`, `use_item`, `wait_object`, `ritual`, `gossip` or `use_on` without `entry`, a `gossip` with `param` outside 1-15 or a flag but 2/4/512/4096, a `door` on a kind other than `gossip`, a `use_on` with a flag but 2/4 or a param, a `use_on` without `item` or without a point, a negative or over-100 radius, a `wait_clear` without a radius, a timeout over the cap, a `wait_object` state above 2, a stand pull with `param` over 60, a pull with `item` over 80, an `open_proof` with proof equal to entry, with `param` or timeout set, or with 2048 misused, the exact flag on a non-`move` step, the never-skip flag on a step that is not a `boss` or together with the old skip flag, or a wade flag on a kind other than `move`, `pull` or `boss`.
+The loader skips rows it cannot use and names them in the server log: an unknown kind, a `pull` without entries, a `boss`, `loot`, `open`, `use_item`, `wait_object`, `ritual`, `gossip` or `use_on` without `entry`, a `gossip` with `param` outside 1-15 or a flag but 2/4/512/4096, a `door` on a kind other than `gossip`, a `use_on` with a flag but 2/4 or a param, a `use_on` without `item` or without a point, a negative or over-100 radius, a `wait_clear` without a radius, a timeout over the cap, a `wait_object` state above 2, a stand pull with `param` over 60, a pull with `item` over 80, an `open_proof` with proof equal to entry, with `param` or timeout set, or with 2048 misused, the exact flag on a non-`move` step, the never-skip flag on a step that is not a `boss` or together with the old skip flag, or a wade flag on a kind other than `move`, `pull` or `boss`. A `rest` row with a flag other than 524288, or 524288 on any other kind, is refused the same way.
 
 ### Step flags
 
@@ -129,6 +129,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `16384` | `hold` | Reset to gossip. |
 | `32768` | `hold` | Dead gossip is OK. |
 | `131072` | `move`, `pull`, `boss` | Plan data: the map probe found this hop wet. The run's own moves may still wade shallow water; the first wet sub-hop logs its depth and liquid status. |
+| `524288` | `rest` | Rests to 95 % health and 95 % mana for every member (the healer's mana and the other mana users' too), bounded by the 60 s rest cap, instead of the ordinary end lines. A rest row takes no other flag and no other kind takes this one. |
 | `262144` | `boss` | Never waive this boss: he pauses the run when still alive or not found, as before (his death gates a door or an event). The loader sets it by itself on a boss whose own leg reaches an `open`, `open_proof`, `wait_object` or `use_on` step before the leg's next `pull` or `boss` (the plan's order says the door opens on his death). A gate in a later leg is kept by the loader's required-boss list, keyed by plan and boss entry so a plan re-export cannot drop it: Molten Core's Baron Geddon (his rune stands after Golemagg) and Wailing Caverns' Mutanus (a summoned final boss). |
 
 ### Step kinds
@@ -147,7 +148,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `use_on` | Object, near point (required), item | The carrier's item is used ON the object. |
 | `wait_object` | Entry, near point, state, timeout | Waits until the object reads the wanted state, with flag 256 counting gone as done. |
 | `wait_clear` | Point, radius, timeout | Waits until no living hostile stands in the radius. Past the timeout the remaining hostiles finish it with a note when none of them fights the party (a bystander on any floor, a patrol that walked in); a hostile that targets the party still pauses the step. |
-| `rest` | None | Rests even when nobody is low. |
+| `rest` | Flags (524288) | Rests even when nobody is low; with flag 524288 it holds to 95 % health and mana for every member (the 60 s cap still ends it). |
 | `ritual` | Entry, near point, bot count | Several bots use the object together, and its answer starts the event or pauses. |
 | `hold` | Spot, radius, units, done condition, timeout | Stands on the spot and fights what comes until the done condition reads true (see Events). |
 | `gossip` | NPC entry, near point, option 1-15, door | Talks to the NPC and picks one menu option, searched within 40 yd after the lead bot walks within 30 yd first. With `door`, ends at once when that object already reads open, and a gone/dead NPC with the door shut pauses naming the door (flag 4096 skips it instead). |
@@ -417,6 +418,7 @@ Off: the run places no automatic mark and uses only the plan's own crowd-control
 
 The rest gate runs after every fight and before every step.
 It rests a living bot under 80% health, a healer under 50% mana, or other mana under 35% mana until 90% health, 80% healer mana, or 60% other mana, or for 60 s, and checks again every 20 s.
+A plan `rest` row with flag `524288` starts the gate even when nobody is low and ends it only at 95% health and 95% mana for every member (the healer's mana and the other mana users' too), still for at most 60 s.
 A party held in combat only by units the group cannot attack (a scripted NPC such as Shadowfang Keep's courtyard Arugal) does not rest: the bots cannot sit, so after those units have held the party for 10 s the gate stands down and the step goes on without waiting out a rest it cannot take. A rest that was due or under way stays pending and runs as soon as the combat flags drop, before the step's pull.
 With `AiPlayerbot.DungeonRunLightRest = 1` (default `1`), before a plain pull or with no fight ahead it starts only under 60% health, 35% healer mana, or 25% other mana, and ends at 75% health, 60% healer mana, or 45% other mana.
 With `AiPlayerbot.DungeonRunFightForward = 1` (default `1`), the next pack within 30 yd is pulled from where the tank stands.

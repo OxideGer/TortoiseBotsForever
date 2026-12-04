@@ -269,6 +269,8 @@ def check(path, map_id):
             at = leg3.index(wall[0])
             if at < 2 or leg3[at - 1]['kind'] != 'move' or leg3[at - 2]['kind'] != 'rest':
                 errs.append('gnomeregan: the wall does not open with the rest-to-full row, then the stand row of its first pull')
+            elif not (int(leg3[at - 2]['flags']) & 524288):
+                errs.append('gnomeregan: the rest row before the wall is not a rest to 95 % (flag 524288)')
             pos = lambda t: (float(t['x']), float(t['y']), float(t['z']))
             pack = {i: [pos(u) for u in units if (u['leg'], u['seq']) == (p['leg'], p['seq']) and u['role'] == 'pack']
                     for i, p in enumerate(wall)}
@@ -292,6 +294,29 @@ def check(path, map_id):
                 others = [q for k in range(len(wall)) if k != i for q in pack[k]]
                 if any(math.dist(pos(p), q) <= float(p['radius']) for q in others):
                     errs.append('gnomeregan: %s pulls a pack outside its own (radius %s)' % (p['comment'], p['radius']))
+            # pull group 8's 10 yd still covers its own two units (within 4.2 yd) and not the patrol above.
+            if max(math.dist(pos(wall[1]), q) for q in pack[1]) > float(wall[1]['radius']):
+                errs.append('gnomeregan: pull group 8 leaves its own pack outside its radius')
+            # live run 2026-12-04: the Mobile Alert System 7849 that spawns 10.7 yd from pull group 8's centre
+            # (guid 20030144) was inside the 14.3 yd radius and joined the fight as a pack member. The row holds
+            # 10 yd now: the patrol is outside it and the stand pull's gate waits for its lane instead.
+            patrol = [s for s in by_entry.get(7849, [])
+                      if abs(s['x'] + 772.734) < 0.01 and abs(s['y'] - 555.942) < 0.01]
+            if not patrol:
+                errs.append('gnomeregan: the Mobile Alert System spawn at -772.734 555.942 is gone from the spawn list')
+            elif math.dist(pos(wall[1]), pos(patrol[0])) <= float(wall[1]['radius']):
+                errs.append('gnomeregan: pull group 8 still holds the Mobile Alert System spawn in its radius')
+            # live run 2026-12-04: a 6232 of pull group 10's pack (16.5 yd from pull group 11's centre, 10.9 yd
+            # from its stand) was left alive and joined pull group 11 as a second pack. The wait_clear row right
+            # after pull group 10 holds the party until it is dead; pull group 11's own pack stays outside 12 yd.
+            j10 = leg3.index(wall[3])
+            row = leg3[j10 + 1] if j10 + 1 < len(leg3) else None
+            if row is None or row['kind'] != 'wait_clear':
+                errs.append('gnomeregan: no wait_clear row right after pull group 10')
+            elif pos(row) != pos(wall[3]) or float(row['radius']) != 12.0:
+                errs.append('gnomeregan: the wait_clear after pull group 10 is not at its pack centre with 12 yd')
+            elif min(math.dist(pos(row), q) for q in pack[4]) <= 12.0:
+                errs.append('gnomeregan: the wait_clear after pull group 10 reaches pull group 11\'s own pack')
     return name, len(units), errs
 
 

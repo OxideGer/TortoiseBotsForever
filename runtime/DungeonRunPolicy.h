@@ -9258,6 +9258,10 @@ inline bool Rested(const Facts& f, const RestLines& l)
 // Uldaman pulls 17 and 61) or the party is under the light end lines.
 constexpr std::size_t kRestLookaheadSteps = 8;
 constexpr RestLines kLightRestLines{60, 35, 25, 75, 60, 45};
+// A `rest` row with ai::kPlanFlagRestFull: the gate runs to 95 % health and 95 % mana for every member (the healer's
+// mana and the other mana users' too), never the ordinary lines. It starts at once (the row is forced) and the phase
+// cap kRestCapMs bounds it like any rest.
+constexpr RestLines kFullRestLines{95, 95, 95, 95, 95, 95};
 
 inline RestLines LightLines(const RestLines& full)
 {
@@ -25962,7 +25966,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // lines (BigPackHere), and a rest to them before its pull once a step.
     bool const bigHere = BigPackHere(r, f, *s, stepOver);
     bool const lightAhead = f.lightRest && !bigHere && LightRestAhead(r, stepOver ? r.step + 1 : r.step);
-    RestLines const light = LightLines(lines);
+    // A `rest` row with the full flag runs to the full-rest lines (95 % health and mana), never the ordinary ones.
+    RestLines const gate = s->kind == PlanStepKind::Rest && (s->flags & ai::kPlanFlagRestFull) ? kFullRestLines : lines;
+    RestLines const light = LightLines(gate);
     // A party whose whole fight is with units the group cannot attack has no rest to gain (CombatLetGo): the bots
     // cannot sit, so the rest would spend its cap without a point of health or mana. The rest gate stands down and a
     // running rest ends; the rest stays due and the step waits for the queued combat drop, then rests before its pull.
@@ -25980,7 +25986,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const pullManaWaitDone = r.restForPullMana && r.pullManaHoldMs >= f.pullHealerWaitMs;
         // The hold's rest ends on its own line (or its clock), never on the ordinary rest lines: a pull line set above
         // them would end and restart the rest every tick, sending `rest` at every tick instead of the resend cadence.
-        bool const rested = Rested(f, lines) && !r.restForPullMana;
+        bool const rested = Rested(f, gate) && !r.restForPullMana;
         if (combatLetGo)
         {
             r.restForEating = false;
@@ -26035,7 +26041,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
         bool const lightRest = !forced && lightAhead;
-        bool const restWanted = forced || NeedsRest(f, lightRest ? light : lines);
+        bool const restWanted = forced || NeedsRest(f, lightRest ? light : gate);
         // A rest due while the run lets the fight go stays pending: the queued combat drop clears the flags a tick
         // later, and the same step then rests before its pull instead of going out at the fight's health. The
         // step's own idle ceiling bounds the wait if the drop never clears them.
@@ -26068,7 +26074,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if ((r.phase == Phase::Begin || r.phase == Phase::Gather) && r.eatWaitMs < kRestCapMs)
     {
         // Under the light lines only while the lead bot itself is seated or the party is under them.
-        bool const mealHolds = lightAhead ? (f.leadResting && !Rested(f, lines)) || !Rested(f, light) : !Rested(f, lines);
+        bool const mealHolds = lightAhead ? (f.leadResting && !Rested(f, gate)) || !Rested(f, light) : !Rested(f, gate);
         if (f.eating > 0 && mealHolds && !InEvent(r) && !combatLetGo)
         {
             EnterPhase(r, Phase::Rest);
@@ -26084,7 +26090,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A big pack in sight with the light rest lines on and the estimate off: rested to the full lines first, once a
     // step (not idle time, as the aggro estimate's rest).
     if (f.lightRest && bigHere && r.bigPackStep != r.step && (r.phase == Phase::Begin || r.phase == Phase::Gather) &&
-        NeedsRest(f, lines) && !InEvent(r) && !combatLetGo)
+        NeedsRest(f, gate) && !InEvent(r) && !combatLetGo)
     {
         r.bigPackStep = r.step;
         EnterPhase(r, Phase::Rest);

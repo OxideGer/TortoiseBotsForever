@@ -455,7 +455,7 @@ def fix_razorfen_kraul(steps, units, log):
 
 
 def fix_gnomeregan(steps, units, log):
-    """The leg 3 wall (pull groups 7-13) gets a rest-to-full and one back-off stand per pull.
+    """The leg 3 wall (pull groups 7-13): a rest to 95 %, one back-off stand per pull, and the patrol and neighbour joins.
 
     The seven pulls are the descent from the z -291 tier to the z -318 tier: pull groups 10, 11 and 12 stand 16.7 and
     17.4 yd apart and the rest 22-35 yd. Live runs (2026-12-03 and 2026-12-04) reach the ramp bottom with the healer at
@@ -464,20 +464,31 @@ def fix_gnomeregan(steps, units, log):
     (Creature::CallAssistance, CreatureFamilyAssistanceRadius), and a death or two per pull in that mana state turns into
     a full wipe (deaths 1 -> 6 in 9 min at the run's steps 151-157, the party back at the instance start).
 
-    Two rows fix the pattern without changing a pack:
-      * a `rest` row before the first pull: the plan's rest gate holds the party to the full lines (health 90 %, healer
-        mana 80 %, other mana 60 %) before the ramp's first pack, so the wall starts with the healer's mana full;
+    The rows fix the pattern without changing a pack:
+      * a `rest` row before the first pull carrying kPlanFlagRestFull (524288): the run's rest gate then holds until
+        every member is at 95 % health and 95 % mana (its 60 s cap bounds it), not the ordinary 90/80/60 end lines.
+        The 2026-12-04 run rested one second on the row without the flag: the party stood above the ordinary lines.
       * a `move` row right before each pull row, on the cleared ground above its pack, and kPlanFlagStandPull (8192) on
         the pull: the party holds that point; the tank shoots from it, and the pack walks up to the party instead of the
         party standing in the next pack's assistance reach. Each stand is 18-27 yd from its pack's nearest spawn (in the
         tank's shot) and at least 37 yd from every pack of the wall not cleared yet. The stands use the ramp each pull
         sits on, were read on map 90's own mmaps (floor z at every point, the straight line from the stand to the pack on
         walkable polygons, and a complete walk between consecutive stands); their z is the mesh floor under the point.
+      * pull group 8's radius is 10 yd instead of the 14.3 yd the re-anchor grew to cover its two units: the Mobile
+        Alert System 7849 spawned 10.7 yd from the row's centre (TDB guid 20030144, -772.734 555.942 -291.118), so the
+        patrol counted as a pack member and joined pull group 8 in the live run. Outside the radius it is another
+        patrol at the stand-pull gate, which holds the pull until its lane is 30-40 yd clear; the lane's next points
+        stand 45-70 yd from that stand.
+      * a `wait_clear` row right after pull group 10, at that pack's own centre with a 12 yd radius: pull group 11's
+        stand stands 10.9 yd from the 6232's spawn (TDB guid 20030255, -762.838 625.098 -299.977) and the 6232 joined
+        pull group 11 as a second pack in the live run. The wait holds the party on the cleared ground until the 6232
+        is dead; pull group 11's own pack is 16.5 yd from the point, outside the radius.
 
-    The rows already hold one pack each (radius 10-17.1 yd; the next pack's nearest spawn is 22+ yd outside it), so no
-    pull is split. The wall's units are 6212 Dark Iron Agent, 6234 Mechanized Guardian and 6232 Arcane Nullifier X-21;
-    the plan's crowd-control lists cannot mark the two mechanical ones, and the live runs show the automatic crowd
-    control on with no mark on the wall, so no cc row is added: the stands are the fix."""
+    The rows already hold one pack each (radius 10-17.1 yd). Dark Iron Land Mine 8035 has no spawn row on map 90 in the
+    pinned TDB, so no row can pull or wait for it; a live run met it in the wall fight. The wall's
+    units are 6212 Dark Iron Agent, 6234 Mechanized Guardian and 6232 Arcane Nullifier X-21; the plan's crowd-control
+    lists cannot mark the two mechanical ones, and the live runs show the automatic crowd control on with no mark on
+    the wall, so no cc row is added."""
     # (pull group, the stand x/y/z on the ramp above its pack, the unit entries of the pack in the export)
     wall = [
         ('pull group 7', (-711.0, 529.0, -281.977), [6212, 6234]),
@@ -489,6 +500,7 @@ def fix_gnomeregan(steps, units, log):
         ('pull group 13', (-748.0, 697.0, -317.468), [6212, 6232]),
     ]
     rest_comment = 'rest to the full lines before the wall'
+    patrol_7849 = (-772.734, 555.942, -291.118)  # its spawn on map 90, guid 20030144 (paths-map90 path 800301440)
     first_seq = None
     for group, (x, y, z), want in wall:
         pull = next((s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
@@ -509,12 +521,46 @@ def fix_gnomeregan(steps, units, log):
             pull['flags'] = int(pull['flags']) | 8192
         if not str(pull['comment']).endswith('; stand pull'):
             pull['comment'] = str(pull['comment']) + '; stand pull'
+        own = [u for u in units if (u['leg'], u['seq']) == (3, pull['seq'])]
+        assert own, group
+        if group == 'pull group 8':
+            centre = (pull['x'], pull['y'], pull['z'])
+            cover = max(math.dist((u['x'], u['y'], u['z']), centre) for u in own)
+            patrol_yd = math.dist(patrol_7849, centre)
+            assert cover <= 10.0, (group, cover)
+            assert patrol_yd > 10.0, (group, patrol_yd)
+            if pull['radius'] > 10.0:
+                log.append(f"  fix: leg 3 {group}: radius {float(pull['radius']):.1f} -> 10.0 (its units within "
+                           f"{cover:.1f} yd; the Mobile Alert System 7849 spawn {patrol_yd:.1f} yd out is a patrol, "
+                           f"not a pack member: the stand pull's gate waits for it)")
+                pull['radius'] = 10.0
     # The rest goes before the first stand row, on the ramp top the party reaches from pull group 6: the rest row does not
-    # walk anywhere, so its point is the row before it.
-    if not any(s['leg'] == 3 and s['kind'] == 'rest' and s['comment'] == rest_comment for s in steps):
-        insert_step(steps, units, 3, first_seq, dict(kind='rest', x=-690.0, y=526.0, z=-276.400, comment=rest_comment))
+    # walk anywhere, so its point is the row before it. The flag makes it a rest to 95 %, not the ordinary lines.
+    rest = next((s for s in steps if s['leg'] == 3 and s['kind'] == 'rest' and s['comment'] == rest_comment), None)
+    if rest is None:
+        insert_step(steps, units, 3, first_seq,
+                    dict(kind='rest', x=-690.0, y=526.0, z=-276.400, flags=524288, comment=rest_comment))
         log.append("  fix: leg 3: a rest-to-full row before the wall (the party rests at -690.0 526.0 -276.4, the ramp "
                    "top, then walks the wall's stands)")
+    elif not int(rest['flags']) & 524288:
+        rest['flags'] = int(rest['flags']) | 524288
+        log.append("  fix: leg 3: the rest row before the wall carries the rest-to-full flag (524288)")
+    # The 6232 of pull group 10's pack is 10.9 yd from pull group 11's stand: a live run left it alive and it joined
+    # pull group 11 as a second pack. The wait_clear row holds the party on the cleared ground until it is dead.
+    g10 = next(s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
+               and str(s['comment']).startswith('pull group 10'))
+    g11 = next(s for s in steps if s['leg'] == 3 and s['kind'] == 'pull'
+               and str(s['comment']).startswith('pull group 11'))
+    clear_comment = 'previous pack clear before the next stand (a 6232 left behind joined pull group 11)'
+    if not any(s['leg'] == 3 and s['kind'] == 'wait_clear' and s['comment'] == clear_comment for s in steps):
+        g11_own = [u for u in units if (u['leg'], u['seq']) == (3, g11['seq'])]
+        assert g11_own, 'pull group 11 units'
+        gap = min(math.dist((u['x'], u['y'], u['z']), (g10['x'], g10['y'], g10['z'])) for u in g11_own)
+        assert gap > 12.0, gap
+        insert_step(steps, units, 3, g10['seq'] + 1, dict(kind='wait_clear', x=g10['x'], y=g10['y'], z=g10['z'],
+                    radius=12.0, comment=clear_comment))
+        log.append(f"  fix: leg 3: a wait_clear row after pull group 10 at its pack centre (12 yd, pull group 11's "
+                   f"own pack {gap:.1f} yd out) so a left-behind 6232 dies before the next stand")
 
 
 PLAN_FIXES = {

@@ -1622,6 +1622,66 @@ static void TestRestFightLeavesTheLeadOffStay()
     CHECK(!LeadStayDueWhileResting(back, false, false, false, false, false));
 }
 
+// The plan's rest row with kPlanFlagRestFull (524288): the gate holds to 95 % health and 95 % mana, never the
+// ordinary 90/80/60 end lines, and kRestCapMs still bounds it. Gnomeregan's leg 3 wall (2026-12-04 live run) rested
+// one second on the row without the flag because the party stood above the ordinary lines.
+static void TestRestFullGate()
+{
+    DungeonPlan plan;
+    PlanStep rest;
+    rest.kind = PlanStepKind::Rest;
+    rest.flags = ai::kPlanFlagRestFull;
+    CHECK(ai::NormalizePlanStep(rest) == ai::PlanStepRefusal::None);
+    plan.steps = {rest};
+
+    // Above the ordinary end lines but under 95 %: the full rest holds.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 92;
+        f.minHealerManaPct = 82;
+        f.minManaPct = 62;
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+        Tick(r, f);
+        CHECK(r.phase == Phase::Rest);
+        // Every member at 95 %: the rest ends and the row is done.
+        f.minHealthPct = 95;
+        f.minHealerManaPct = 95;
+        f.minManaPct = 95;
+        Tick(r, f);
+        CHECK(r.phase != Phase::Rest);
+        Tick(r, f);
+        CHECK(r.state == State::Done);
+    }
+    // The same party on a plain rest row ends the rest at the ordinary lines at once (the live run's one second).
+    {
+        DungeonPlan plain;
+        plain.steps = {Step(PlanStepKind::Rest)};
+        Run r = Start(&plain);
+        Facts f = Party(0);
+        f.minHealthPct = 92;
+        f.minHealerManaPct = 82;
+        f.minManaPct = 62;
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+        Tick(r, f);
+        CHECK(r.phase != Phase::Rest);
+    }
+    // A party under the full lines is let go at the rest cap, not held forever.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+        Tick(r, f, kRestCapMs);
+        CHECK(r.phase != Phase::Rest);
+    }
+}
+
 // T1 through the tick: a rest fight whose tank leaves stay without a guard
 // pick-up, so no guard return is pending: a kill_first focus (CommanderFocus
 // takes every bot off "stay", RelaxTacticalMovement). Only Run::fighting
@@ -43078,6 +43138,7 @@ int main()
     TestUnreachableMoveDetours();
     TestPullGatherAndFight();
     TestLeadHoldsStayWhileResting();
+    TestRestFullGate();
     TestRestFightLeavesTheLeadOffStay();
     TestRestFightFocusLeavesTheLeadOffStay();
     TestRestStaleCombatStillHoldsTheLead();
