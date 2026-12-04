@@ -529,6 +529,9 @@ constexpr std::uint32_t kRegroupGatherMs = 60000;  // ... and the party gathered
 constexpr std::uint32_t kWipeReturnStartMs = 60000; // a full wipe's return: the party must be up and together and the
                                                     // return armed within this, else the run pauses naming who blocks it
                                                     // (issue #828's 60 s acceptance: one rescue teleport, not a walk)
+constexpr std::uint32_t kWipeGhostRunBackMs = 300000; // a released member of a full wipe runs back to its corpse on its
+                                                    // own for this long after the wipe (its own resurrection, no pause);
+                                                    // still down then, the run raises and teleports it (bots only)
 constexpr std::uint32_t kFightCapMs = 180000;
 constexpr std::uint32_t kBossFightCapMs = 420000;
 // The two ceilings above were progress-aware from Dragonmaw Retreat r25 slot 7 (2026-10-23) on: step 260 paused
@@ -1769,6 +1772,10 @@ struct Facts
     // legacy caller, keep the ground rule alone when it is not read).
     bool directJoinSupported = false;
     std::vector<std::string> deadNames; // the dead bots (ghosts too), the lead bot too
+    // Those of deadNames that released and run back to their corpse as ghosts (PartyEntry::ghost): their own
+    // resurrection, not the run's revive, brings them back, and a full wipe's return waits for it (WipeGhostReturn).
+    std::uint32_t ghosts = 0;
+    std::vector<std::string> ghostNames;
     // The members in deadNames only because they are not in the world on a map (logging in or out, teleporting,
     // loading): MemberDeathLoopTick does not count them as deaths.
     std::vector<std::string> absentNames;
@@ -3088,6 +3095,14 @@ struct Run
     // back from the entrance (WipeReturnRescue): wipeReturnDue keeps the return's teleports off a revived member's
     // route walk and the rest gate, so the party is teleported as soon as it is up and together.
     bool wipeReturnDue = false;
+    // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
+    // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
+    std::uint32_t wipeUpMs = 0;
+    // WipeGhostReturn: a released member still down after kWipeGhostRunBackMs, which the glue raises where it stands
+    // and teleports to the lead bot (bots only, the revive+tele path), the run time of its last try and the tries.
+    std::vector<std::string> ghostRescues;
+    std::unordered_map<std::string, std::uint64_t> ghostRescuedAt;
+    std::unordered_map<std::string, std::uint32_t> ghostRescueTries;
     bool walkBack = false;
     bool walkBackDirect = false; // straight to the last point in hops (before a replay of every point)
     std::size_t walkBackStart = 0; // the plan step the walk back began at (the straight target, or the replay's start)
@@ -3360,6 +3375,12 @@ struct Run
     std::unordered_map<std::string, CombatDropState> combatDrop;
     std::unordered_map<std::string, std::uint64_t> combatDroppedAt;
     std::vector<std::string> combatDrops;
+    // ... and per bot, the times a drop for a left-over flag (nothing engaged, a rescue coming) left it in combat
+    // anyway: kStrandTries drops then pause the run naming it. Other kinds (unattackable, far, wedged) keep retrying
+    // as before, their unit still holds the bot on its threat list and that is no failed clear.
+    std::unordered_map<std::string, std::uint32_t> combatDropFails;
+    // The names dropped for a left-over flag after the last tick (the re-read in CombatDropTick reads them).
+    std::unordered_set<std::string> combatDropLeftOver;
     // ... and of `combatDrops`, the bots the run named wedged on another floor: the glue's drop re-checks only these
     // for the wedged shape (the others for the units they are held by), so a bot named for an unattackable unit is
     // never dropped for looking wedged on the re-read.
@@ -4079,6 +4100,8 @@ inline void ResetStep(Run& r)
     r.standPullStatic.clear();
     r.hpWatch.clear();
     ClearFightProgress(r);
+    r.combatDropFails.clear(); // a new step (or a resume) judges its drops afresh
+    r.combatDropLeftOver.clear();
     r.patrolWaitMs = 0;
     ResetStragglerPull(r);
     r.packRepulls = 0;
@@ -5862,6 +5885,9 @@ inline void BeginRegroup(Run& r)
     r.regroupGatherCapMs = kRegroupGatherMs;
     r.leadDied = false; // the regroup revives and gathers whoever died
     r.wipeReturnDue = false; // set again only by the full party's wipe (the autoRegroup branch)
+    r.wipeUpMs = 0;
+    r.ghostRescueTries.clear(); // a new regroup judges its own ghosts
+    r.ghostRescuedAt.clear();
 }
 
 // The approach stand of a step (ApproachStand) is forgotten once the step is done.
@@ -14856,6 +14882,82 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     EnterPhase(r, Phase::Begin);
 }
 
+// Issue #828 (live wipes of Shadowfang Keep, steps 66 and 274): the bots of a full wipe release and run back to
+// their corpse as ghosts. That is no failure of the return and no reason to pause it for help: `revive party`
+// leaves a released bot alone (it is its own corpse run), and the live step-66 wipe came back that way after about
+// five minutes. So the return's 60 s (kWipeReturnStartMs) runs on the time the whole party is up (Run::wipeUpMs,
+// the caller's clock), never on the wipe; a ghost is left to its run back for kWipeGhostRunBackMs from the wipe; a
+// ghost still down then is fetched by the run itself, bots only, by the glue's revive+tele port (Run::ghostRescues:
+// raised where it stands and teleported to the lead bot), kStrandTries tries a bot, and only then does the return
+// pause naming it. True: the return waits for a member this tick (the caller returns its order).
+inline bool WipeGhostReturn(Run& r, const Facts& f)
+{
+    // The ghosts read now and the ones a try raised (a worldport takes a tick or two, and an absent member reads
+    // dead): all of them are waited for here, never by the regroup's revive pause.
+    std::vector<std::string> names = f.ghostNames;
+    std::vector<std::string> back;
+    for (auto const& entry : r.ghostRescueTries)
+    {
+        bool alive = false;
+        for (const MemberFact& m : f.members)
+            if (m.name == entry.first)
+            {
+                alive = true;
+                break;
+            }
+        if (alive)
+            back.push_back(entry.first);
+        else if (std::find(f.ghostNames.begin(), f.ghostNames.end(), entry.first) == f.ghostNames.end())
+            names.push_back(entry.first);
+    }
+    for (std::string const& name : back)
+    {
+        r.ghostRescueTries.erase(name);
+        r.ghostRescuedAt.erase(name);
+    }
+    if (names.empty())
+        return false;
+    std::string listed;
+    for (std::string const& name : names)
+        listed += (listed.empty() ? "" : ", ") + name;
+    if (f.ghosts > 0 && r.regroupMs < kWipeGhostRunBackMs)
+    {
+        r.note = "the full wipe's return: waiting for " + listed + " (running back as ghosts)";
+        return true;
+    }
+    // Past the run back (or a raise still landing): the run raises what is down where it stands and teleports it
+    // to the lead bot, one try a kReviveSummonWaitMs, kStrandTries tries a bot (the host's own wait for a
+    // teleport), then the pause names it.
+    bool waiting = false;
+    for (std::string const& name : names)
+    {
+        auto const last = r.ghostRescuedAt.find(name);
+        if (last != r.ghostRescuedAt.end() && r.runMs < last->second + kReviveSummonWaitMs)
+        {
+            waiting = true;
+            continue;
+        }
+        std::uint32_t& tries = r.ghostRescueTries[name];
+        if (tries >= kStrandTries)
+        {
+            Pause(r, "the full wipe's return: " + name + " was still down " + std::to_string(kWipeGhostRunBackMs / 1000) +
+                " s after the wipe and " + std::to_string(kStrandTries) + " revive+teleports did not bring it back (cmd revive " +
+                name + ", then .bot run resume)");
+            return true;
+        }
+        ++tries;
+        r.ghostRescuedAt[name] = r.runMs;
+        r.ghostRescues.push_back(name);
+        waiting = true;
+    }
+    if (waiting)
+        r.note = f.ghosts > 0
+            ? "the full wipe's return: " + listed + " still a ghost after " + std::to_string(kWipeGhostRunBackMs / 1000) +
+                " s: revived where it stands and teleported to the lead bot"
+            : "the full wipe's return: waiting for " + listed + " (revived, teleporting to the lead bot)";
+    return waiting;
+}
+
 // A full party's wipe (every member dead, the autoRegroup branch) regroups at the entrance while the dead release, and
 // goes back to the last point it reached by the stranded lead bot's rescue as soon as they are up and together, not by
 // walking 250-540 yd from the entrance (Scarlet Monastery Library 4-6 min each walk back, Gnomeregan 540 yd, issue
@@ -22934,8 +23036,41 @@ constexpr std::uint32_t kCombatDropRepeatMs = 10000;
 // teleport that names a member in combat, and that flag is the post-wipe state, not a fight.
 inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
 {
-    r.combatDrops.clear();
+    // The names the glue's CombatStopWithPets was told to drop after the last tick, re-read now: a bot still in
+    // combat was not cleared (the live step-274 wipe return left Wkpri and Wkmag flagged, and the host then refused
+    // their teleports for it), which is one failed try. kStrandTries of them pause the run naming the bot, so the
+    // return never sits out its own teleport waits on a flag that does not go away.
+    std::vector<std::string> prev;
+    prev.swap(r.combatDrops);
+    std::unordered_set<std::string> prevLeftOver;
+    prevLeftOver.swap(r.combatDropLeftOver);
     r.combatDropWedged.clear();
+    for (std::string const& name : prev)
+    {
+        if (!prevLeftOver.count(name))
+            continue;
+        bool flagged = false;
+        for (const MemberFact& m : f.members)
+            if (m.name == name)
+            {
+                flagged = m.inCombat;
+                break;
+            }
+        if (!flagged)
+        {
+            r.combatDropFails.erase(name);
+            continue;
+        }
+        if (r.state != State::Running)
+            continue;
+        std::uint32_t& fails = r.combatDropFails[name];
+        if (++fails >= kStrandTries)
+        {
+            Pause(r, "combat would not clear on " + name + ": " + std::to_string(kStrandTries) +
+                " drops this step left it in combat with nothing engaged (bring it out, then .bot run resume)");
+            return std::string();
+        }
+    }
     bool const letGo = r.state == State::Running && UnattackableLetGoStep(r);
     bool const farOff = r.state == State::Running && LeadFarFromPlan(r, f);
     // A raid member wedged on another floor (WedgedOnOtherFloor): raids only (a party run keeps its straggler
@@ -22999,6 +23134,8 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         if (due && spaced)
         {
             r.combatDrops.push_back(m.name);
+            if (leftOver)
+                r.combatDropLeftOver.insert(m.name);
             if (wedged)
                 r.combatDropWedged.insert(m.name);
             r.combatDroppedAt[m.name] = r.runMs;
@@ -23029,6 +23166,7 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         if (spaced)
         {
             r.combatDrops.push_back(f.carrier);
+            r.combatDropLeftOver.insert(f.carrier);
             r.combatDroppedAt[f.carrier] = r.runMs;
             note += (note.empty() ? "" : "; ") + f.carrier + " dropped combat: nothing is engaged with it or its pet";
         }
@@ -23510,6 +23648,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     }
     // The bots held by such units only: their combat is dropped after the same grace (CombatDropTick), and a
     // gather's ceiling waits for them meanwhile (HeldStragglerWait).
+    r.ghostRescues.clear(); // this tick's revive+teleports only (the glue carries them out after Tick)
     std::string const dropNote = CombatDropTick(r, in, dt);
     const Facts& f = (unattackable || nestOnly || returnComing) ? quiet : in;
     // The boss's patrol round, read once by the glue for the current boss step: latched here so a paused tick does
@@ -24169,18 +24308,34 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         r.regroupMs += dt;
         // Issue #828: a full party's wipe returns by one rescue teleport from the entrance (WipeReturnRescue), so the
-        // bots must be up and gathered within kWipeReturnStartMs of the wipe, not after the old 4-5 min corpse-walk
-        // wait: the revive is seconds (the core brings a released bot back at the entrance), the route return does
-        // not walk them and no rest runs at the entrance. A party still not up or not together in that time pauses
-        // naming who blocks it, instead of walking the plan's way back for minutes under a "regroup" note.
-        if (r.wipeReturnDue && f.players.empty() && !f.raid.on && f.walkBackRescue && !LeadInOtherPart(r, f) &&
-            r.regroupMs >= kWipeReturnStartMs && (f.dead > 0 || !f.leadAlive || !PartyGathered(f)))
+        // bots must be up and gathered within kWipeReturnStartMs of the last member being up, not after the old 4-5 min
+        // corpse-walk wait: the revive is seconds (the core brings a released bot back at the entrance), the route
+        // return does not walk them and no rest runs at the entrance. A party still not together in that time pauses
+        // naming who blocks it, instead of walking the plan's way back for minutes under a "regroup" note. A released
+        // member running back as a ghost is no blocker: it is waited for and, only past its own bound, fetched
+        // (WipeGhostReturn), and the 60 s starts once every member is alive.
+        if (r.wipeReturnDue && f.players.empty() && !f.raid.on && f.walkBackRescue && !LeadInOtherPart(r, f))
         {
-            bool const fallen = f.dead > 0 || !f.leadAlive;
-            Pause(r, "the full wipe's return did not start within " + std::to_string(kWipeReturnStartMs / 1000) + " s: " +
-                WaitNote(r, f) + (fallen ? " (cmd revive <bot>, then .bot run resume)"
-                                          : " (bring it to the lead bot, then .bot run resume)"));
-            return order;
+            if (f.dead > 0 || !f.leadAlive)
+            {
+                r.wipeUpMs = 0;
+                if (WipeGhostReturn(r, f))
+                {
+                    // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
+                    if (f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
+                    {
+                        r.reviveSent = true;
+                        order = "revive party";
+                    }
+                    return order;
+                }
+            }
+            else if ((r.wipeUpMs += dt) >= kWipeReturnStartMs && !PartyGathered(f))
+            {
+                Pause(r, "the full wipe's return did not start within " + std::to_string(kWipeReturnStartMs / 1000) +
+                    " s of the party being up: " + WaitNote(r, f) + " (bring it to the lead bot, then .bot run resume)");
+                return order;
+            }
         }
         // A member walking the plan's cleared route back (#313) is the regroup's work now: no summon, no gather and no
         // find-the-party order goes out while it walks (each of them is a `follow`, the very order that sent it into the

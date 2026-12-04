@@ -288,6 +288,7 @@ struct PartyEntry
     std::string name;
     bool present = false;
     bool alive = false;
+    bool ghost = false;             // released, running back to its corpse (PLAYER_FLAGS_GHOST; dead rows only)
     bool isLead = false;
     bool inCombat = false;          // the bot or its living pet
     bool usesMana = false;
@@ -311,6 +312,11 @@ inline void RollUpParty(Facts& f, std::vector<PartyEntry> const& party)
         {
             ++f.dead;
             f.deadNames.push_back(e.name);
+            if (e.present && e.ghost)
+            {
+                ++f.ghosts;
+                f.ghostNames.push_back(e.name);
+            }
             if (!e.present)
             {
                 f.absentNames.push_back(e.name);

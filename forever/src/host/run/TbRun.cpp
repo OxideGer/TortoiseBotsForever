@@ -9,6 +9,7 @@
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/TbCc.h"
 #include "host/TbCcPure.h"
+#include "host/TbH4.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRunBindingPure.h"
 #include "host/run/TbRunFacts.h"
@@ -489,7 +490,7 @@ bool PartyInCombat(RunRec const& rec)
 // after a wipe's return, a unit the group cannot attack, a unit far off). Bots only: a run never clears a real
 // player's flag. The bot is read again right before the stop, so one that engaged since the policy's read keeps its
 // fight; the stop takes the flag only (an in-flight cast, a bandage, is not cut).
-void ApplyCombatDrops(DungeonRun::Run const& run)
+void ApplyRunCombatDrops(DungeonRun::Run const& run)
 {
     for (std::string const& name : run.combatDrops)
     {
@@ -502,6 +503,41 @@ void ApplyCombatDrops(DungeonRun::Run const& run)
             continue;
         if (bot->IsInCombat() || (petLive && pet->IsInCombat()))
             bot->CombatStopWithPets(false);
+    }
+}
+
+// Run::ghostRescues (the policy's WipeGhostReturn): the released members of a full wipe's return that did not run
+// back on their own within the bound. Each is raised where its ghost stands and put beside the lead bot by the one
+// teleport path (`h4::TeleportBotNextTo`, the same rules as `.tb tele <bot> to <lead>`), bots only: a run never
+// raises a real player. The lead bot itself is only raised, it is the teleport's own destination. The run's event
+// ring says what was done with each.
+void Note(RunRec& rec, uint32 nowMs, char const* kind, int32 step, std::string why); // defined below (the ring and the log)
+void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
+{
+    if (rec.run.ghostRescues.empty())
+        return;
+    Player* const lead = InWorld(rec.leader);
+    std::size_t const at = rec.run.step;
+    for (std::string const& name : rec.run.ghostRescues)
+    {
+        Player* bot = ObjectAccessor::FindPlayerByName(name.c_str());
+        if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()) || bot->IsAlive() || bot->IsBeingTeleported())
+            continue;
+        bot->ResurrectPlayer(1.0f, false);
+        bot->SpawnCorpseBones();
+        if (!bot->IsAlive())
+        {
+            Note(rec, nowMs, "revive", int32(at), name + ": the raise of the full wipe's return left it dead");
+            continue;
+        }
+        if (bot == lead || !lead || !lead->IsAlive())
+        {
+            Note(rec, nowMs, "revive", int32(at), name + ": raised where its ghost stood (the full wipe's return)");
+            continue;
+        }
+        h3::Rec line("teleport");
+        h4::TeleportBotNextTo(bot, lead, false, line, nullptr, false, false, true);
+        Note(rec, nowMs, "revive", int32(at), name + ": raised and teleported to the lead bot (the full wipe's return)");
     }
 }
 
@@ -1498,7 +1534,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
         // The policy's combat drops land before this tick's order goes out: a bot freed from a left-over flag (the
         // wipe's return) must not refuse the rescue teleport the same tick sends.
-        ApplyCombatDrops(run);
+        ApplyRunCombatDrops(run);
+        // A ghost of the full wipe's return that its own run back did not bring back (the policy's kWipeGhostRunBackMs
+        // bound): raised and teleported before the same tick's orders, as a live party would not be.
+        ApplyGhostRescues(rec, nowMs);
     }
     // G8 (item 5): the regroup's gather ceiling ended in a pause. A revived member that is still walking back (or drinking first) is waited for a bounded time more
     // by the policy's own resume (a fresh regroup, its gather ceiling sized by the farthest bot), instead of a pause nobody asked for; the host has no `summon`

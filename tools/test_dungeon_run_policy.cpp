@@ -8969,19 +8969,90 @@ static void TestWipeReturnStartsWithinSixtySeconds()
     CHECK(sent[4] == "rescue from 0.0 0.0 0.0 to " + Num(tx) + " " + Num(ty) + " " + Num(tz) + " skip");
     CHECK(r.state == State::Running);
 
-    // Bounded: a bot still dead 60 s after the wipe pauses the return with the reason and the name, instead of the old
-    // walk-back wait (the live run lost 10 min to that wait).
+    // Bounded, counted from the last member being up (issue #828 live: a ghost's own run back is no blocker, a
+    // party that is up but not together is). Ann is up 30 yd away: 60 s of that pauses the return with the reason
+    // and her name, instead of the old walk-back wait (the live run lost 10 min to it).
     DungeonPlan stuckPlan;
     Run stuck;
-    Facts stuckBack = WipedDeepIn(stuckPlan, stuck, {});
-    stuckBack.dead = 1;
-    stuckBack.alive = 4;
-    stuckBack.deadNames = {"Ann"};
+    Facts stuckBack = WipedDeepIn(stuckPlan, stuck, {Mem("Ann", 30)});
+    stuckBack.maxMemberYd = 30;
+    CHECK(stuckBack.dead == 0 && stuckBack.leadAlive);
     for (std::uint32_t ms = kTickMs; ms <= kWipeReturnStartMs + 2000 && stuck.state == State::Running; ms += kTickMs)
         Tick(stuck, stuckBack, kTickMs);
     CHECK(stuck.state == State::Paused);
-    CHECK(stuck.note.find("the full wipe's return did not start within 60 s") == 0);
-    CHECK(stuck.note.find("Ann (dead)") != std::string::npos);
+    CHECK(stuck.note.find("the full wipe's return did not start within 60 s of the party being up") == 0);
+    CHECK(stuck.note.find("Ann (running back)") != std::string::npos);
+}
+
+// Issue #828 live replay (Shadowfang Keep step 66, last death 22:20:47): after the full wipe the bots released and
+// ran back to their corpse as ghosts; the party was pulling again about 10 min later, by itself, with no pause. The
+// old 60 s pause counted those ghosts as blockers (f.dead > 0) and would have paused the return for help. Now the
+// 60 s starts with the last member up: a ghost gets kWipeGhostRunBackMs of its own run back, then the run raises it
+// where it stands and teleports it to the lead bot (Run::ghostRescues, the glue's revive+tele), kStrandTries tries,
+// and only a ghost still down after both pauses the return, named.
+static void TestWipeReturnWaitsForGhosts()
+{
+    DungeonPlan plan;
+    Run r;
+    Facts ghosts = WipedDeepIn(plan, r, {});
+    ghosts.dead = 5;
+    ghosts.alive = 0;
+    ghosts.leadAlive = false;
+    ghosts.deadNames = { "Tanky", "Ann", "Bo", "Cy", "Di" };
+    ghosts.ghosts = 5;
+    ghosts.ghostNames = { "Tanky", "Ann", "Bo", "Cy", "Di" };
+    // The whole run back: no pause, no revive order, and the note says what it waits for.
+    for (int i = 0; i < 5; ++i)
+        CHECK(Tick(r, ghosts, kTickMs).empty());
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "the full wipe's return: waiting for Tanky, Ann, Bo, Cy, Di (running back as ghosts)");
+    std::string last;
+    for (std::uint32_t ms = 0; ms < kWipeGhostRunBackMs && r.ghostRescues.empty() && r.state == State::Running; ms += kTickMs)
+        last = Tick(r, ghosts, kTickMs);
+    CHECK(r.state == State::Running);
+    CHECK(last.empty()); // no order while they run back
+    // Past the bound: the run stops waiting and has every ghost raised and teleported, one try a bot.
+    CHECK(r.ghostRescues == std::vector<std::string>({ "Tanky", "Ann", "Bo", "Cy", "Di" }));
+    CHECK(r.note.find("still a ghost after 300 s: revived where it stands and teleported to the lead bot") != std::string::npos);
+    // A raise that is landing (the bots out of the world for the teleport) is not tried again at once: the run waits
+    // for it, and it is never handed to the regroup's revive pause.
+    Facts landing = ghosts;
+    landing.ghosts = 0;
+    landing.ghostNames.clear();
+    landing.absentNames = { "Tanky", "Ann", "Bo", "Cy", "Di" };
+    CHECK(Tick(r, landing, kTickMs).empty());
+    CHECK(r.state == State::Running);
+    CHECK(r.ghostRescues.empty());
+    CHECK(r.note.find("(revived, teleporting to the lead bot)") != std::string::npos);
+    // A raise that never brings one back is a failed try: kStrandTries, spaced kReviveSummonWaitMs, then the pause
+    // names it (the party is never left under a "regroup" note without a reason).
+    for (std::uint32_t ms = 0; ms <= 3 * kReviveSummonWaitMs + 2000 && r.state == State::Running; ms += kTickMs)
+        Tick(r, ghosts, kTickMs);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the full wipe's return: Tanky was still down 300 s after the wipe and 3 revive+teleports did not bring it back") == 0);
+
+    // A raise that works: the ghosts are members again, the party is up, and the 60 s return then runs from there.
+    DungeonPlan plan2;
+    Run r2;
+    Facts back = WipedDeepIn(plan2, r2, {});
+    back.dead = 5;
+    back.alive = 0;
+    back.leadAlive = false;
+    back.deadNames = { "Tanky", "Ann", "Bo", "Cy", "Di" };
+    back.ghosts = 5;
+    back.ghostNames = { "Tanky", "Ann", "Bo", "Cy", "Di" };
+    for (std::uint32_t ms = 0; ms < kWipeGhostRunBackMs && r2.ghostRescues.empty() && r2.state == State::Running; ms += kTickMs)
+        Tick(r2, back, kTickMs);
+    CHECK(r2.state == State::Running);
+    CHECK(r2.ghostRescues.size() == 5);
+    Facts up = Party(0);
+    up.members = { Mem("Tanky", 0), Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5) };
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r2, up).empty()); // back: the regroup goes on, no second raise
+    CHECK(!r2.regroup && r2.strandDue && r2.strandWipe);
+    CHECK(r2.ghostRescues.empty());
 }
 
 // Issue #828 live replay (Shadowfang Keep step 274): the stranded lead bot's teleport waited ten times on "Wkpri is in
@@ -9041,6 +9112,32 @@ static void TestWipeReturnDoesNotWaitOnLeftOverCombat()
     RescueReadClear(fightBack, fight);
     CHECK(Tick(fight, fightBack).empty());
     CHECK(fight.state == State::Running && fight.strandDue && fight.combatDrops.empty());
+}
+
+// Issue #828 live replay (Shadowfang Keep step 274): the glue's CombatStopWithPets did not clear Wkpri and Wkmag (the
+// pack that killed the party still on their threat lists), and the return then sat out its ten teleport waits on
+// "Wkpri is in combat." before pausing for help. The drop is re-read on the next tick now: a bot still in combat is
+// one failed try, and kStrandTries of them pause the run naming it instead of letting the return wait.
+static void TestCombatDropThatDoesNotClearPauses()
+{
+    DungeonPlan plan;
+    Run r;
+    // The party is up and the return is still gathering (Ann 30 yd out), so it stays armed and the drop goes out again
+    // every kCombatDropRepeatMs; Wkpri reads in combat after each one.
+    Facts back = WipedDeepIn(plan, r, {Mem("Wkpri", 5), Mem("Ann", 30), Mem("Cy", 5), Mem("Di", 5)});
+    back.maxMemberYd = 30;
+    back.members[0].inCombat = true;
+    back.members[0].engagedRead = true; // read, and nothing on it: a left-over flag
+    back.anyInCombat = true;
+    Tick(r, back); // the gather of the return's regroup; the drop is named with it
+    CHECK(r.combatDrops == std::vector<std::string>{"Wkpri"});
+    CHECK(r.state == State::Running);
+    // The flag comes back after every drop: three tries, then the pause names the bot (inside the 60 s return bound).
+    for (std::uint32_t ms = 0; ms <= 3 * kCombatDropRepeatMs + 2000 && r.state == State::Running; ms += kTickMs)
+        Tick(r, back, kTickMs);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("combat would not clear on Wkpri: 3 drops this step left it in combat") == 0);
+    CHECK(r.combatDrops.empty());
 }
 
 // Issue #999: a wipe regroups by itself once the fight is over (revive,
@@ -41999,7 +42096,9 @@ int main()
     TestFullPartyWipeReturnsByTheRescue();
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
+    TestWipeReturnWaitsForGhosts();
     TestWipeReturnDoesNotWaitOnLeftOverCombat();
+    TestCombatDropThatDoesNotClearPauses();
     TestThreeDeadRegroupAfterTheFight();
     TestGatherSummonsAStalledStraggler();
     TestStillBotInsideSummonRangeIsSummoned();
