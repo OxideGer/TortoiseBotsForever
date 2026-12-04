@@ -1481,6 +1481,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
     {
         PathObs const path = w.PathFromLead(run.anchorX, run.anchorY, run.anchorZ);
         f.anchorPathRead = true;
+        f.anchorPathYd = path.lengthYd;
         float const offset = Dist3(path.endX, path.endY, path.endZ, run.anchorX, run.anchorY, run.anchorZ);
         // RemoteCommander::kMaxMoveEndOffset is 3 yd; a path that could not be read is "not reachable".
         f.anchorReachable = path.valid && !path.noPath && (path.incomplete || offset <= 3.0f);

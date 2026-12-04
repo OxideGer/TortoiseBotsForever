@@ -1768,6 +1768,9 @@ struct Facts
     // (Run::anchorPathWanted, set when a gather needs the answer).
     bool anchorPathRead = false;
     bool anchorReachable = true;
+    // The path's own length (PathObs::lengthYd), read with anchorPathRead: a way back that is far longer than the
+    // straight line is a way round, not the stairs the lead bot climbed.
+    float anchorPathYd = 0.0f;
     // A walk back straight to its last point: the navmesh path the glue read
     // for the next hop passes an uncleared pull or boss group
     // (PathCrossesUnclearedPack); the shortcut is dropped for the replay.
@@ -4701,10 +4704,13 @@ inline void PauseOtherPart(Run& r, const Facts& f, OtherPartBlock why)
 // down, the landing's own feet probe (centred kFeetProbeDepth below the feet and kFeetProbeRange wide, so only ground
 // at or under it is found). The higher walkable floor wins: the probe can answer with a lower storey under the deck
 // the lead bot stands on. More than kOffFloorYd of air between the feet and that floor, and the lead bot stands off
-// it. A lead bot in water is not hovering: the probe excludes water polygons, so the water's own depth would read as a
-// floor gap, and a summon into water is survivable (the run's water rules handle it). The caller leaves the flag clear
-// for a map whose mesh is not loaded: nothing there can judge.
-constexpr float kOffFloorYd = 3.0f;
+// it. The margin is tuned on one measured sample: Shadowfang Keep's Fenrus tower, where a bot on the spiral stairs
+// read the floor 3.2 yd under it (stairs and ramps are not in the height read, so the floor under the flight answers);
+// it still has to stay well under the hover a Banish leaves (Jin'do's 12.3 yd), which the margin catches. A lead bot
+// in water is not hovering: the probe excludes water polygons, so the water's own depth would read as a floor gap, and
+// a summon into water is survivable (the run's water rules handle it). The caller leaves the flag clear for a map
+// whose mesh is not loaded: nothing there can judge.
+constexpr float kOffFloorYd = 5.0f;
 inline float LeadFloorZ(float mapFloorZ, bool probeFound, float probeZ)
 {
     return probeFound ? std::max(mapFloorZ, probeZ) : mapFloorZ;
@@ -5601,27 +5607,36 @@ inline bool SummonRevived(Run& r, const Facts& f, std::string& order)
 }
 
 
-// Where the lead bot stands against the run's anchor: on it (or no anchor),
-// off it (more than kStragglerDzYd above or below: a fight chased it up a
-// ridge; or no navmesh path back), or not known yet (away on the anchor's
-// floor and the path back not read: asked for, the glue reads it next tick).
+// Where the lead bot stands against the run's anchor: on it (or no anchor), off it (no navmesh path back, or a path
+// that leads the long way round), or not known yet (away from the anchor and the path back not read: asked for, the
+// glue reads it next tick). The height alone is no test: a staircase or a ramp climbs more than kStragglerDzYd and is
+// still on the way when a path leads back down (Shadowfang Keep's Fenrus tower: a fight left the lead bot 10-13 yd up
+// the stairs and the run gathered the whole party back down before every pull). A way back that is far longer than
+// the straight line is a detour, not those stairs: a chase up a ridge needs a path round it, and a storey drop with
+// a long climb back is no place to pull from.
+constexpr float kAnchorPathRatio = 3.0f;    // a way back longer than this many straight lines is a way round
+constexpr float kAnchorLongPathYd = 60.0f;  // ... and with a storey or more between, this long is off the way too
 enum class AnchorState : std::uint8_t { On, Off, Unknown };
 
 inline AnchorState CheckAnchor(Run& r, const Facts& f)
 {
     if (!r.anchorKnown)
         return AnchorState::On;
-    float const dz = f.leadZ > r.anchorZ ? f.leadZ - r.anchorZ : r.anchorZ - f.leadZ;
-    if (dz > kStragglerDzYd)
-        return AnchorState::Off;
-    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.anchorX, r.anchorY, r.anchorZ) <= kArriveYd)
+    float const straightYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.anchorX, r.anchorY, r.anchorZ);
+    if (straightYd <= kArriveYd)
         return AnchorState::On;
     if (!f.anchorPathRead)
     {
         r.anchorPathWanted = true;
         return AnchorState::Unknown;
     }
-    return f.anchorReachable ? AnchorState::On : AnchorState::Off;
+    if (!f.anchorReachable)
+        return AnchorState::Off;
+    float const dz = f.leadZ > r.anchorZ ? f.leadZ - r.anchorZ : r.anchorZ - f.leadZ;
+    if (f.anchorPathYd > kAnchorPathRatio * straightYd ||
+        (dz > kStragglerDzYd && f.anchorPathYd > kAnchorLongPathYd))
+        return AnchorState::Off;
+    return AnchorState::On;
 }
 
 inline bool LeadOffAnchor(Run& r, const Facts& f)

@@ -318,14 +318,14 @@ The run protects itself with these rules:
 - A revived bot over 40 yd away or 8 yd of height walks back; the run leader does not summon bots on ForeverCore (summon orders are refused as `unsupported`).
 - It regroups on resume by reviving, gathering over 60-180 s, and walking back.
 - When a player pause moves the lead bot off its last spot, a resume starts the walk back from the nearest route point the party had already reached rather than from the entrance, and from the point before a direct-step hole when the pause moved it behind one; if the way to the restored point is cut by such a hole (a route that folds back near it), or only partly walkable, it replays the plan's own points from before that hole. The whole way is still walked from the first move point when the lead bot was brought back there. That restore belongs to that resume's walk back: a resume that needs no walk back spends it, so a later wipe's walk back is read on its own.
-- It gathers back on the run's anchor when a fight left the lead bot off it.
+- It gathers back on the run's anchor when a fight left the lead bot off it and the way back is no way back: no navmesh path at all, a path more than three times the straight-line distance (a chase up a ridge that has to go round), or, with a floor or more of height between the lead bot and the anchor, more than 60 yards of path back. A staircase or ramp is short and nearly straight, so a fight that leaves the lead bot partway up one is still on the way.
 - It passes hop pulls that draw no fight for the rest of the run.
 - It walks back over the plan's own points across a navmesh hole.
 - It sends no step while a member is dead and regroups first.
 - It retries a refused gather once and then skips it.
 - It stops waiting for a straggler at the gather ceiling (30 s, 60 s on regroup); the straggler walks back (no summon on ForeverCore).
 - It first walks a straggler by path; there is no summon to fall back on (summon orders are refused as `unsupported`).
-- It never summons a member onto a lead bot that stands off the floor: more than 3 yards of air under it, read the way the teleport landing reads the floor, so a lead bot left hovering in mid-air is no summon point and its own landing or rescue comes first. A wedged member's teleport return is no summon and still runs. A lead bot on a game-object platform or an elevator counts as on the floor. A lead bot left hanging that way for 30 seconds pauses the run with both heights.
+- It never summons a member onto a lead bot that stands off the floor: more than 5 yards of air under it (a staircase or ramp reads a few yards above the floor under it, so the margin covers them; a hovering bot is a storey down), read the way the teleport landing reads the floor, so a lead bot left hovering in mid-air is no summon point and its own landing or rescue comes first. A wedged member's teleport return is no summon and still runs. A lead bot on a game-object platform or an elevator counts as on the floor. A lead bot left hanging that way for 30 seconds pauses the run with both heights.
 - It runs a member with attackers back to the party as a passive follower within 120 yd.
 - It pauses once on a missing item and then skips the dependent steps.
 - It still treats a boss that changed entry mid-fight as the boss.
