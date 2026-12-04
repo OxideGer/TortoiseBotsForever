@@ -636,7 +636,7 @@ void DropFocusMark(RunRec const& rec, uint64 handle)
 void ClearRunTargets(Player* bot)
 {
     PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
-    AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    ai::AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
     if (!context)
         return;
     for (char const* name : { "attack target", "explicit attack target", "automated attack target" })
