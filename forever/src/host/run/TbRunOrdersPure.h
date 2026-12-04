@@ -37,7 +37,7 @@ enum class Verb : uint8_t
     Stay,           // stay          (not emitted by the policy: the run's stop and the glue use it)
     Follow,         // follow        (same)
     Hold,           // hold          (+passive in combat and non-combat)
-    Summon,         // summon <bot>: refused by decision D3
+    Summon,         // summon <bot>: the run walks it to the lead bot (no teleport, D3); a commander's is refused
     Cc,             // cc <mark> <handle> [<bot>|<family>] [family] (G8: h8::ApplyCcOrder; no bot: M4's pick)
     CcClear,        // cc clear [<bot> [<mark> <handle>]]           (G8: h8::ClearCcOrder; no bot: every bound bot)
     Open,           // S9 (O9): open <object> <bot>: a door, a lever, a chest (TbRunTasks)
@@ -46,6 +46,7 @@ enum class Verb : uint8_t
     Use,            // S9 (O9): use <item> <bot>: parsed, refused `unsupported` by the executor (the item-use path is not ported)
     Gossip,         // WC: gossip <npc entry> <bot> <option>: the plan's own gossip step (TbRunTasks, GossipOrder)
     Rescue,         // rescue from <x> <y> <z> to <x> <y> <z>: the stranded lead bot's own teleport (the run's, never a `cmd`)
+    Bring,          // bring <bot>: the run's own teleport of one member to the lead bot (the route return, never a `cmd`)
     Unsupported,    // a verb of the grammar the module does not carry out on ForeverCore
 };
 
@@ -243,6 +244,16 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         out.z = to.z;
         return true;
     }
+    if (verb == "bring")
+    {
+        // bring <bot>: the run's own teleport of one member to the lead bot (DungeonRun::RouteReturnTick): a member that
+        // made no way to the lead bot for the route's stall budget. Bot-only, and never a `.tb cmd`.
+        if (args.size() != 1)
+            return invalid("bring <bot>");
+        out.verb = Verb::Bring;
+        out.bot = args[0];
+        return true;
+    }
     if (verb == "stay")
     {
         // The run's own stop of ONE member (RouteReturnTick: a route-returning bot that stalls stops where it stands); `.tb cmd stay`
@@ -347,7 +358,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             return false;
         }
     code = "invalid";
-    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
+    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / bring <bot> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
     return false;
 }
 
