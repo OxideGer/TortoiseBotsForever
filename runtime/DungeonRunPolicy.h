@@ -3986,7 +3986,6 @@ inline void Pause(Run& r, const std::string& why)
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.note = why;
-    r.wipeReturnOwed = false; // a paused run owes no return: a resume regroups and reads the wipe afresh
     r.restWalkDue = false; // a resume regroups and walks afresh
     r.pausedByPlayer = false; // PausePlayer sets it after
     r.ceilingPaused = false; // the fight ceiling sets it after
@@ -15570,12 +15569,13 @@ inline bool WipeGraveyardFight(const Run& r, const Facts& f)
 
 // The last point of the run the party reached before `r.step` for the wipe's return: the checkpoint or the last move
 // point (LastReachedBefore), and, for a run started at a step N, step N's own point when nothing after it was reached
-// (the party was placed there). A checkpoint before the run's start step names a point this run never walked, so it
-// does not count. npos when there is none.
+// (the party was placed there), also when the wipe is at that very step (live Shadowfang Keep, run placed at step 270,
+// wiped at step 270: `no point was reached`). A checkpoint before the run's start step names a point this run never
+// walked, so it does not count. npos when there is none.
 inline std::size_t WipeReturnReached(const Run& r)
 {
     std::size_t last = LastReachedBefore(r, r.step);
-    if (r.startStep > 0 && r.startStep < r.step && (last == static_cast<std::size_t>(-1) || last < r.startStep))
+    if (r.startStep > 0 && r.startStep <= r.step && (last == static_cast<std::size_t>(-1) || last < r.startStep))
         last = r.startStep;
     return last;
 }
@@ -15941,7 +15941,9 @@ inline bool FallenFirst(Run& r, const Facts& f)
 // party is split and a walk back from the entrance would be wrong.
 inline void WholePartyStops(Run& r, const Facts& f, const std::string& why)
 {
-    bool const fallBack = WipeSkip(r) && r.skipMembersSent == 0;
+    // Only with a real player in the party (the return is not his): a bot-only party pauses, never the old walk back.
+    bool const wipeReturn = WipeSkip(r);
+    bool const fallBack = wipeReturn && r.skipMembersSent == 0 && !f.players.empty();
     r.strandDue = false;
     r.strandApproach = false;
     r.strandWipe = false;
@@ -15956,7 +15958,7 @@ inline void WholePartyStops(Run& r, const Facts& f, const std::string& why)
         return;
     }
     r.walkBack = false;
-    Pause(r, why);
+    Pause(r, wipeReturn ? "wipe return refused: " + why : why);
 }
 
 // The stranded lead bot's teleport (StrandedLead): sent on the first walk-back tick
@@ -16546,6 +16548,13 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             }
             std::string const why = "every recent point is held by hostiles (" + WipeReturnHeldPack(r, f.team) + ")";
             NoteWipeReturnRefused(r, why);
+            r.strandDue = false; // the return is over: a resume must not find it armed (and walk back past it)
+            r.strandApproach = false;
+            r.strandWipe = false;
+            r.skipApproved = false;
+            r.rescueScanWanted = false;
+            r.rescueHoldMs = 0;
+            r.walkBack = false;
             Pause(r, "wipe return refused: " + why);
             return true;
         }
@@ -24791,6 +24800,11 @@ inline std::string JoinerReport(const Run& r);
 
 inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, const RestLines& lines = RestLines())
 {
+    // The full wipe is latched on any tick that reads the whole party dead, whatever the run is doing (paused for its
+    // regroups that did not hold, in a death loop, in a route return): the party the host revives a second later must
+    // still owe the return when the regroup ends (live Shadowfang Keep: wipe, revive at +1 s, no decision, the walk back).
+    if (r.state != State::Done && PartyAllDead(raw))
+        r.wipeReturnOwed = true;
     // A bot outside the instance is no part of the party's fight (PlanMapFightView: Dire Maul West r38 slot B).
     Facts view;
     bool const offMap = PlanMapFightView(raw, view);
@@ -25816,10 +25830,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 std::to_string(kWipeReturnStartMs / 1000) + " s of the party being up)";
             return order;
         }
-        // The window of a return a wait could clear is over and it still cannot go: the run pauses with its reason.
-        // The party never walks back into the pack that wiped it (live Shadowfang Keep: the walk back at +84 s died at
-        // the same pack within 15 s).
-        if (r.walkBackDue && wipeReturn && wipeReturnWaits)
+        // The window of a return a wait could clear is over and it still cannot go, or no wait could clear it: the run
+        // pauses with its reason. The party never walks back into the pack that wiped it (live Shadowfang Keep: the walk
+        // back at +84 s died at the same pack within 15 s; a refusal no wait clears, `no point was reached`, fell to it
+        // too). Only a return that does not apply (a real player, a raid, the rescue off), a rescue already due or on, and
+        // a run that never reached a point at all (a wipe at the plan's first step: nothing to go back to, the walk back
+        // has no point to walk to) keep the walk back.
+        bool const returnApplies = f.players.empty() && !f.raid.on && f.walkBackRescue &&
+            WipeReturnReached(r) != static_cast<std::size_t>(-1);
+        if (r.walkBackDue && wipeReturn && (wipeReturnWaits || (returnApplies && !r.strandDue && !r.strandOn)))
         {
             r.wipeReturnDue = false;
             r.wipeReturnOwed = false;
