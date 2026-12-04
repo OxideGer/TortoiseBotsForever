@@ -382,6 +382,8 @@ struct Obs
     bool objectPresent = true;
     uint32_t objectState = 0;       // PackState now
     // the act (a loot window)
+    bool lootViewPresent = false;
+    bool openingCastActive = false;
     bool watchFound = false;        // the ledger still holds this bot's watch
     bool windowFinished = false;
     bool windowRefused = false;
@@ -555,6 +557,16 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
                 {
                     code = r.lastCode;
                     message = r.lastMessage;
+                }
+                else if (r.lootLike && r.state.stage == RC::TaskStage::Act)
+                {
+                    message = std::string("Loot timed out: act-started=") + (r.actStarted ? "yes" : "no") +
+                        ", watch=" + (o.watchFound ? "yes" : "no") +
+                        ", loot-view=" + (o.lootViewPresent ? "yes" : "no") +
+                        ", cast-active=" + (o.openingCastActive ? "yes" : "no") +
+                        ", window-finished=" + (o.windowFinished ? "yes" : "no") +
+                        ", in-range=" + (o.inRange ? "yes" : "no") +
+                        ", items-taken=" + std::to_string(o.itemsTaken) + ".";
                 }
                 else if (r.kind == Kind::Open && !r.lootLike && r.state.stage == RC::TaskStage::Act)
                 {

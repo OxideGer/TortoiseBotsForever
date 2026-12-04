@@ -508,6 +508,24 @@ static void TestChestCastBudget()
     CHECK(door.state.actBudgetMs == before);
 }
 
+static void TestLootTimeoutEvidence()
+{
+    for (bool view : {false, true})
+    {
+        tk::TaskRec r = tk::MakeRec(tk::Kind::Loot, true, false, 7740, 3.0f);
+        r.state.stage = RC::TaskStage::Act;
+        r.actStarted = true;
+        tk::Obs o;
+        o.inRange = true;
+        o.watchFound = true;
+        o.lootViewPresent = view;
+        tk::Step s = Run(r, o, 80);
+        CHECK(s.what == tk::Do::Fail && s.code == RC::kCodeTimeout);
+        CHECK(s.message.find(view ? "loot-view=yes" : "loot-view=no") != std::string::npos);
+        CHECK(s.message.find("items-taken=0") != std::string::npos);
+    }
+}
+
 static void TestTargets()
 {
     uint64_t key = 0;
@@ -678,6 +696,7 @@ int main()
     TestUseItem();
     TestLoot();
     TestChestCastBudget();
+    TestLootTimeoutEvidence();
     TestTargets();
     TestExecutorTexts();
     TestGossip();

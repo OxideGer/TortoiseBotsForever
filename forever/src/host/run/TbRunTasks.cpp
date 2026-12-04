@@ -690,6 +690,8 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
         o.objectState = PackedState(target.go);
         if (task.rec.lootLike)
         {
+            o.lootViewPresent = bot->GetLootByWorldObjectGUID(task.target) != nullptr;
+            o.openingCastActive = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL) != nullptr;
             RC::LootWatch const* watch = RC::LootOrders().Find(GuidKeyCompat(task.bot));
             o.watchFound = watch != nullptr;
             if (watch)
