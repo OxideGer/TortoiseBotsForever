@@ -2571,6 +2571,11 @@ struct Run
     // the count, so a row is never paused for after wiping fights or a kill.
     std::size_t fightRoundStep = static_cast<std::size_t>(-1);
     std::set<std::uint64_t> fightOpen;
+    // The fight's pack beyond the row's own read: engaged units of the row's entry list (a stray spawn of the same
+    // entry on the same floor) or within the row's pack radius of its point, joined while the fight goes on. Their
+    // proven death is a kill (the glue resolves them through ownFightGuids); they stay out of fightOpen, whose
+    // no-read fallback treats a vanished guid as gone, which for a stray that leashes home would be wrong.
+    std::set<std::uint64_t> fightPackGuids;
     // The fight's open units last read running (fleeing at low health, or evading home): a unit that leaves the read
     // while it runs is alive at its last sight, so its leaving is no kill and clears no round count. Cleared with the
     // fight.
@@ -4272,6 +4277,7 @@ inline void ResetStep(Run& r)
     r.fruitlessPulls = 0;
     r.fightRoundStep = static_cast<std::size_t>(-1);
     r.fightOpen.clear();
+    r.fightPackGuids.clear();
     r.fightFled.clear();
     r.fightOwnEngaged = false;
     r.fightWipe = false;
@@ -13186,6 +13192,53 @@ inline bool FightEngagedOwnPack(const Run& r, const Facts& f)
     return false;
 }
 
+inline bool IsStepTarget(const PlanStep& s, std::uint32_t entry);
+
+// The row's own pack for the fruitless-fight pause: its entries (the units the row read, with their health) and
+// where it stands against the party, so a pack that was never reached is told from a fight the party keeps losing.
+// At the pause the row's units are often out of the party's read; the plan's own point then says where they stand.
+inline std::string RowPackText(const Run& r, const Facts& f, const PlanStep& s)
+{
+    std::string list;
+    float z = s.z;
+    std::size_t read = 0;
+    for (const UnitFact& u : f.units)
+    {
+        if (!u.hostile || r.passed.count(u.guid) || r.unreachable.count(u.guid))
+            continue;
+        if (read)
+            list += ", ";
+        list += std::to_string(u.entry);
+        if (u.maxHealth)
+            list += " " + std::to_string(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) + "%";
+        ++read;
+        z = u.z;
+    }
+    if (!read)
+    {
+        if (s.entry)
+            list = std::to_string(s.entry);
+        for (std::uint32_t e : s.entries)
+        {
+            if (e == s.entry)
+                continue;
+            if (!list.empty())
+                list += ",";
+            list += std::to_string(e);
+        }
+    }
+    if (list.empty())
+        list = "none";
+    std::string text = "row pack " + list + " at z " + Num(z) + ", party at z " + Num(f.leadZ);
+    // The last fight's shape names what it engaged: none of the row's units there means the last fight never reached it.
+    bool engaged = false;
+    for (const Run::FightShape::Unit& u : r.fightShape.units)
+        engaged = engaged || IsStepTarget(s, u.entry);
+    if (!engaged)
+        text += " (not engaged in the last fight)";
+    return text;
+}
+
 inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 {
     if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
@@ -13227,7 +13280,7 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
         unit = s.entries.front();
     Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s.kind) +
         (unit ? ", unit " + std::to_string(unit) : std::string()) + "): " + std::to_string(r.fruitlessFights) +
-        " fight ends kill nothing; " + FightShapeText(r.fightShape) +
+        " fight ends kill nothing; " + FightShapeText(r.fightShape) + "; " + RowPackText(r, f, s) +
         ": bring the party where it can kill them, then .bot run resume, or .bot run skip");
     return true;
 }
@@ -25333,6 +25386,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 r.fightOpen.clear();
                 OpenGuids(r, f.units, r.fightOpen);
+                r.fightPackGuids.clear();
                 r.fightFled.clear();
                 // The step's leash centre: the step's first fight start, kept for the whole step. A chase that
                 // re-enters combat re-anchors at every fight start otherwise, and each flee/chase cycle walks the
@@ -25405,14 +25459,52 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         if (f.minHealthPct < r.fightStartHealthPct)
             r.fightFought = true;
+        // The fight's pack for the kill count: a unit of the row's entry list, or any engaged unit within the row's
+        // pack radius of its point, is the row's even when it stands off the row's own read (a stray spawn of the
+        // same entry on the same floor). It joins the glue's own-unit lookup, so its death is proven (ownFightUnits)
+        // and counted once; the row's own open set (fightOpen) stays what the row read, so its "leaving the read"
+        // fallback never takes a stray that leashes home for gone.
+        if (s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss)
+        {
+            auto notePack = [&](const UnitFact& u)
+            {
+                if (!u.guid || r.passed.count(u.guid) || r.unreachable.count(u.guid))
+                    return;
+                bool const near = s->radius > 0.0f && (u.x != 0.0f || u.y != 0.0f || u.z != 0.0f) &&
+                    ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= s->radius;
+                if (!IsStepTarget(*s, u.entry) && !near)
+                    return;
+                r.fightPackGuids.insert(u.guid);
+                r.ownFightGuids.insert(u.guid);
+                r.ownFightStep = r.step;
+            };
+            for (const UnitFact& u : f.engagedUnits)
+                notePack(u);
+            for (const UnitFact& u : f.partyAttackers)
+                notePack(u);
+            for (const MemberFact& m : f.members)
+                for (const UnitFact& u : m.engaged)
+                    notePack(u);
+            for (const std::vector<UnitFact>* own : {&f.units, &f.packResidue, &f.patrollers})
+                for (const UnitFact& u : *own)
+                    notePack(u);
+        }
         // The fight-end event's shape (FightShapeText): the units the fight engaged, the party's lowest hp and the
         // row's open units proven dead or gone. The fight-end tick reads nothing engaged, so it is latched here while
         // the fight goes on. The erase above took a dead or gone own unit out of ownFightGuids, so it counts once.
+        // A dead or gone unit reads 0 %: the shape keeps its last living read, and a 3 % line would read as an enemy
+        // still standing.
         NoteFightShapeFacts(r.fightShape, f);
         if (f.ownFightRead)
             for (const OwnUnitFact& u : f.ownFightUnits)
-                if ((u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone) && r.fightOpen.count(u.guid))
-                    ++r.fightShape.kills;
+                if (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone)
+                {
+                    if (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid))
+                        ++r.fightShape.kills;
+                    for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
+                        if (shapeUnit.guid == u.guid)
+                            shapeUnit.hpPct = 0;
+                }
         // A row's unit read running (fleeing at low health, or evading home) is alive at that sight: its leaving the
         // read afterwards is no kill (the fight-end count below). Standing still again clears it.
         auto noteFled = [&r](const UnitFact& u)

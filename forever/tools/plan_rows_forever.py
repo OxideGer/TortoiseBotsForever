@@ -361,7 +361,7 @@ EVENT_BOSSES = {
 }
 
 def fix_razorfen_kraul(steps, units, log):
-    """Two routes of the Turtle plan this world's mesh cannot walk.
+    """Three routes of the Turtle plan this world's mesh cannot walk.
 
     Leg 4 pull group 9 approach (TBF #829). The Turtle route reaches the packs of pull groups 9 and 10 (z 56, 55) from a
     ledge: four `approach` moves at z 77.8 -> 73.1 along y 1801 -> 1797 (x 1989.7 -> 1970.9), then a drop to the pack. This
@@ -388,7 +388,14 @@ def fix_razorfen_kraul(steps, units, log):
     way into the den, so the pack is cleared on the way: the leg 8 pull row itself (same stand 2108.93 1822.5, same
     radius 13.5, same entry) is inserted right before that waypoint, and the pack's two unit rows move to it (`.tb plan
     check` matches a spawn to one row of the plan). Leg 8's own pull of group 0 stays: it finds the units gone and clears
-    at once (DungeonRunPolicy.h, WaitForPatroller: a pull step with no unit in reach is cleared as before)."""
+    at once (DungeonRunPolicy.h, WaitForPatroller: a pull step with no unit in reach is cleared as before).
+
+    Leg 0 pull group 10 (z 80 platform). The Turtle route walks straight from pull group 9's pocket to the pack; this
+    world's mesh reaches the platform only over a ledge north-east of it (the walk is 536 yd and partial, ending 20.9 yd
+    short), and the party fought the lower floor's strays until the fruitless-fight pause. The approach walks the mesh's
+    own way round (the pocket's corridor south, round the east side, up to the ledge at 2122.7 1610.4, z 84.8), then one
+    direct step down the 2.3 yd ledge onto the platform: the two floors touch, but Detour has no edge across the step, so
+    a plain move cannot cross it. The pull row's own point and radius stay. Every hop is a complete server path."""
     way = [
         (2113.330, 1709.870, 81.620), (2128.710, 1666.110, 82.650), (2161.900, 1631.510, 81.920),
         (2177.160, 1585.890, 78.640), (2170.300, 1538.160, 72.200), (2155.490, 1492.810, 68.030),
@@ -452,6 +459,31 @@ def fix_razorfen_kraul(steps, units, log):
         log.append(f"  fix: leg 4: the leg 8 pull group 0 row (4623 at {pack['x']:.1f} {pack['y']:.1f}, radius "
                    f"{pack['radius']:.1f}) goes before the corridor waypoint 2110.1 1827.2, with its {len(moved)} unit rows: "
                    f"the walk passes 5.2 and 6.6 yd from the spawns, so the pack is cleared on the way in, not aggroed mid-move")
+
+    # Leg 0 pull group 10 (4442/4519/4516 on the z 80 platform). Turtle's route walks straight from pull group 9's pocket
+    # to the pack; this world's mesh reaches the platform only over a ledge north-east of it, and the straight row's walk
+    # is 536 yd, partial, ending 20.9 yd short (the party fought the lower floor's strays until the fruitless-fight pause).
+    # The approach walks the mesh's own way round: the pocket's corridor south round the east side, up to the ledge at
+    # 2122.7 1610.4 (z 84.8, 20.9 yd from the row's point), then one direct step down the 2.3 yd ledge onto the platform
+    # (the two floors touch there; Detour has no edge across the step, so a plain move cannot cross it), and the row's
+    # own point and radius as before. Every hop is a complete server path.
+    pack10 = next(s for s in steps if s['leg'] == 0 and s['kind'] == 'pull' and s['comment'] == 'pull group 10')
+    approach10 = "pull group 10 approach (the walkable way round: this world has no walk up to the platform)"
+    drop10 = "pull group 10 approach: down the ledge onto the pack's platform (a direct step: the mesh has no edge there)"
+    if not any(s['leg'] == 0 and s['kind'] == 'move_direct' and s['comment'] == drop10 for s in steps):
+        way = [
+            (2067.970, 1653.620, 61.710), (2061.730, 1606.030, 62.750), (2055.200, 1559.730, 68.520),
+            (2028.440, 1522.570, 79.720), (2043.200, 1479.300, 68.530), (2078.640, 1446.510, 66.940),
+            (2125.300, 1456.180, 66.660), (2155.490, 1492.810, 68.030), (2170.300, 1538.160, 72.200),
+            (2177.160, 1585.890, 78.640), (2122.700, 1610.400, 84.800),
+        ]
+        seq = pack10['seq']
+        for i, (x, y, z) in enumerate(way):
+            insert_step(steps, units, 0, seq + i, dict(kind='move', x=x, y=y, z=z, comment=approach10))
+        insert_step(steps, units, 0, seq + len(way), dict(kind='move_direct', x=2117.500, y=1611.500, z=82.300,
+                    comment=drop10))
+        log.append(f"  fix: leg 0 pull group 10: {len(way)} approach moves (the mesh's way round, 9.9-98.5 yd hops) and one "
+                   f"direct step down the ledge onto the pack's platform go before the row")
 
 
 PLAN_FIXES = {
