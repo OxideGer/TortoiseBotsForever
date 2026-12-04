@@ -1814,7 +1814,7 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
             else if (ai && plan.clearStored)
                 ApplyKit(ai, ai->GetForcedRole(), false);   // the kit was built from the stored bit just cleared
             code = "no-tank-kit";
-            detail = bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection, recorded only)";
+            detail = bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection)";
             return false;
         }
     }
@@ -2431,7 +2431,7 @@ bool HandleRole(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             rec.S("status", "refused").S("code", "no-tank-kit");
             if (cleared)
                 rec.S("cleared", "yes");
-            rec.T("msg", bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection, recorded only)");
+            rec.T("msg", bot->GetName() + " has no tank kit in this slice: the tank role needs a warrior, a druid (bear) or a paladin (protection)");
             emit(rec);
             continue;
         }
