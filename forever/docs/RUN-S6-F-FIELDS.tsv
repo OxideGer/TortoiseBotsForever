@@ -56,6 +56,7 @@ directJoinSupported	1676	no	skipped	1	not read by an RFC run (config copy (aipla
 deadNames	1677	A	filled	11	the lead's group slots: a slot with no player in the world counts dead and 1000 yd away
 anchorPathRead	1681	A	filled	2	one PathGenerator query (PathGenerator.h:86), only on the tick after a gather asked
 anchorReachable	1682	yes	filled	1	one PathGenerator query (PathGenerator.h:86), only on the tick after a gather asked
+anchorPathYd	1773	yes	filled	1	the same query's own length (PathGenerator.h:100), read with anchorPathRead; a way back over 3x the straight line, or over 60 yd with a storey between, is a detour
 directPathCrossesPack	1686	A	notknown	1	false: the test needs the live list of uncleared packs along the path
 approachIncomplete	1692	A	filled	1	one PathGenerator query toward the step point (PathGenerator.h:86/100/102); a path that cannot be read: leadPathGood=false, approachKnown=false
 walkBackRescue	1695	A	forced	3	forced off: the rescue and return teleports are GM powers (spec 5.2), the revive stand-still hold and the dry walk have no reader
@@ -261,3 +262,4 @@ reviveRouteReturn	1762	no	config	0	not read by an RFC run (rescue, fetch, return
 routeReturnStallMs	1765	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 routeReturnFightCeilingMs	1797	no	skipped	3	conf DungeonRunRouteReturnFightCeilingSec (default 120, TbRunFacts.cpp:262, TbRunFactsPure.h:121): RouteReturnTick (DungeonRunPolicy.h:21199-21222) stops and pauses a route-returning member once its own fight has lasted this long with the enemy losing no health; not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 routeReturnFarYd	1770	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
+moveReachYd	1807	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read
