@@ -60,6 +60,10 @@ static void TestStopFights()
     CHECK(!sp::DropsStopFight(dead));
     CHECK(!sp::DropsStopFight(sp::StopFight{}));
 
+    // A run's end ends the pull it started only where nothing fights the bot: a pull units have engaged is a fight in progress (#805).
+    CHECK(sp::EndsRunPull(false));
+    CHECK(!sp::EndsRunPull(true));
+
     // The drops are bounded: the pass at the stop and one re-check 5 s on, never a third.
     CHECK(sp::kStopDropPasses == 2);
     CHECK(sp::kStopDropRecheckMs == 5000);

@@ -4,9 +4,12 @@
 The host tick needs a live server, so the glue is pinned in the source; the rules themselves (which fight a stop drops, how many passes)
 are behaviour-tested by forever/tools/test_run_stop_policy.cpp, compiled and run here too.
 
-  1 a run that stops or ends takes its own skull and the attack targets its orders committed off every member at once
-  2 the stop's combat drop is bots-only and only for a member no unit attacks; a member something attacks keeps its fight
-  3 the drops are bounded (the stop's pass and one re-check) and driven before the release reads the party's combat
+  1 a run that stops or ends takes its own skull and the attack targets its orders committed off every bot in the party at once, never
+    touching a real player's targets
+  2 the stop's combat drop is bots-only and only for a member no unit attacks; a member something attacks keeps its fight, and every run
+    end (a stop, the time limit, a dead lead, the plan done, a skip past the last step) goes through it
+  3 the drops are bounded (the stop's pass and one re-check) and driven before the release reads the party's combat; an end takes back
+    the run's orders without ending a pull units are fighting
   4 `.tb tele` refused in combat names the unit the bot is fighting (entry and guid)
 """
 import re
@@ -63,10 +66,44 @@ class TheRunTakesItsMarksWithIt(unittest.TestCase):
         self.assertIn("ClearRunMarks(rec)", body)
         # a stop ends the run's own pull, not only its queued orders
         self.assertIn("CancelRunWork(rec, true)", body)
-        # the combat drop belongs to the deferred branch: a quiet stop is released in the same call
-        deferred = body.index("if (deferRelease)")
-        self.assertGreater(body.index("ApplyStopCombatDrops(rec, nowMs)"), deferred)
-        self.assertLess(body.index("ApplyStopCombatDrops(rec, nowMs)"), body.index("else\n        stayed = ReleaseParty"))
+
+    def test_the_marks_leave_bots_targets_alone(self):
+        run = text("host/run/TbRun.cpp")
+        clear = function_body(run, r"void ClearRunMarks\(RunRec& rec\)\s*\{")
+        # a real player of the party keeps whatever he has targeted
+        self.assertIn("BotMgr::Instance().IsBot(guid)", clear)
+        self.assertLess(clear.index("BotMgr::Instance().IsBot(guid)"), clear.index("ClearRunTargets(InWorld(guid))"))
+
+    def test_every_run_end_drops_the_unattacked_fights(self):
+        run = text("host/run/TbRun.cpp")
+        body = function_body(
+            run, r"uint32 Finish\(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false\)\s*\{")
+        # one drop for every end, run while the record still has its party (before the release gives the bindings back) and outside both
+        # branches; the natural ends (the run's time limit, the lead dead, the plan done, a skip past the last step) all end through Finish
+        self.assertEqual(body.count("ApplyStopCombatDrops(rec, nowMs)"), 1)
+        drop = next(line for line in body.splitlines() if "ApplyStopCombatDrops(rec, nowMs)" in line)
+        self.assertEqual(len(drop) - len(drop.lstrip()), 4)
+        self.assertGreater(body.index("ApplyStopCombatDrops(rec, nowMs)"), body.index("ClearRunMarks(rec)"))
+        self.assertLess(body.index("ApplyStopCombatDrops(rec, nowMs)"), body.index("if (deferRelease)"))
+        tick = function_body(run, r"void TickRun\(RunRec& rec, uint32 nowMs\)\s*\{")
+        self.assertIn("Finish(rec, nowMs, false, run.note)", tick)
+        skip = function_body(run, r"SkipOutcome SkipRun\(RunRec& rec, uint32 nowMs, Player\* commander\)\s*\{")
+        self.assertIn("Finish(rec, nowMs, false, rec.run.note)", skip)
+        early = function_body(run, r"uint32 EndEarly\(RunRec& rec, uint32 nowMs, std::string const& note\)\s*\{")
+        self.assertIn("Finish(rec, nowMs, true, note)", early)
+        stop = function_body(run, r"StopOutcome StopRun\(RunRec& rec, uint32 nowMs, std::string const& reason\)\s*\{")
+        self.assertIn("Finish(rec, nowMs, true, note, plan.releaseDeferred)", stop)
+
+    def test_an_engaged_pull_is_not_ended(self):
+        run = text("host/run/TbRun.cpp")
+        body = function_body(run, r"void CancelRunWork\(RunRec const& rec, bool endPulls\)\s*\{")
+        # the run's orders always end; a pull only where nothing fights the bot (#805: a fight is never interrupted)
+        self.assertIn("h3::CancelRunOrders(guid)", body)
+        self.assertLess(body.index("h3::CancelRunOrders(guid)"), body.index("stoppolicy::EndsRunPull(UnderAttack(bot))"))
+        self.assertIn("h3::EndRunPull(bot)", body)
+        under = function_body(run, r"bool UnderAttack\(Player\* bot\)\s*\{")
+        self.assertIn("bot->getAttackers()", under)
+        self.assertIn("pet->getAttackers()", under)
 
 
 class TheStopDropsOnlyUnattackedFights(unittest.TestCase):
@@ -74,11 +111,13 @@ class TheStopDropsOnlyUnattackedFights(unittest.TestCase):
         run = text("host/run/TbRun.cpp")
         body = function_body(run, r"void ApplyStopCombatDrops\(RunRec& rec, uint32 nowMs\)\s*\{")
         self.assertIn("BotMgr::Instance().IsBot(guid)", body)
-        self.assertIn("!bot->getAttackers().empty()", body)
-        self.assertIn("!pet->getAttackers().empty()", body)
+        self.assertIn("fight.anyAttackers = UnderAttack(bot)", body)
         self.assertIn("stoppolicy::DropsStopFight(fight)", body)
         self.assertIn("bot->CombatStopWithPets(false)", body)
         self.assertIn("ClearRunTargets(bot)", body)
+        under = function_body(run, r"bool UnderAttack\(Player\* bot\)\s*\{")
+        self.assertIn("!bot->getAttackers().empty()", under)
+        self.assertIn("!pet->getAttackers().empty()", under)
 
     def test_the_recheck_is_bounded_and_driven_before_the_release(self):
         run = text("host/run/TbRun.cpp")

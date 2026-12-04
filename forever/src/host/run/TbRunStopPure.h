@@ -179,6 +179,14 @@ inline bool DropsStopFight(StopFight const& fight)
     return fight.anyVictim || fight.anyFlag;
 }
 
+// What an end does to the pull a run started. The run's queued orders are taken back whatever the bots are doing; a pull is ended only where nothing is
+// fighting the bot (its live pet's attackers count): a pull units have already engaged is a fight in progress, and #805's rule is that nothing a run's end
+// does cuts it. The bot finishes that fight and the pull's own triggers end the hold.
+inline bool EndsRunPull(bool underAttack)
+{
+    return !underAttack;
+}
+
 // The stop's combat drops are bounded: one pass at the stop or the end, and one re-check (a bot the AI re-engages on its own next tick is let go
 // once more), then the party is left to itself.
 constexpr uint32_t kStopDropRecheckMs = 5000;

@@ -597,10 +597,20 @@ uint32 StayParty(RunRec const& rec)
     return stayed;
 }
 
+// A unit attacking the bot, or its live pet: a fight that is being had. A run's end never cuts it (#805), so it is what keeps a pull going and what the
+// stop's combat drop leaves alone.
+bool UnderAttack(Player* bot)
+{
+    Pet* pet = bot->GetPet();
+    bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+    return !bot->getAttackers().empty() || (petLive && !pet->getAttackers().empty());
+}
+
 // R6 (review item 1): everything the run still has in flight dies with it. The run's orders are queued (the executor's call) and run by the bots' engines at
 // their next tick, up to 15 s later; a stop or a pause that came between the call and that tick must not be followed by a pull, a move, a focus attack or a
 // rest. For the leader and every bound member: the queued orders of the run (fromRun) are removed (a hand-typed order stays), and a pull the run started (the
-// tank's pull strategy, every member's join window and hold) is ended. Called BEFORE the final stay of a stop, on a pause and when a stop is pending.
+// tank's pull strategy, every member's join window and hold) is ended where nothing fights the bot: a pull units are already attacking is a fight in
+// progress, which a run's end never cuts (#805). Called BEFORE the final stay of a stop, on a pause and when a stop is pending.
 void CancelRunWork(RunRec const& rec, bool endPulls)
 {
     // Review fix 2: the executor's list of orders still waiting for their result goes with the queued orders. CancelRunOrders leaves the bot's result at
@@ -613,7 +623,8 @@ void CancelRunWork(RunRec const& rec, bool endPulls)
         h3::CancelRunOrders(guid);
         if (endPulls)
             if (Player* bot = InWorld(guid))
-                h3::EndRunPull(bot);
+                if (stoppolicy::EndsRunPull(UnderAttack(bot)))
+                    h3::EndRunPull(bot);
     }
 }
 
@@ -663,7 +674,8 @@ void ClearRunMarks(RunRec& rec)
     rec.run.focusIconGuid = 0;
     rec.run.prevFocusIconGuid = 0;
     for (ObjectGuid guid : PartyGuids(rec))
-        ClearRunTargets(InWorld(guid));
+        if (BotMgr::Instance().IsBot(guid))
+            ClearRunTargets(InWorld(guid));
 }
 
 // #879: the combat drop of a stop or an end (stoppolicy::DropsStopFight): bots only, and only those no unit attacks. A bot no one is fighting
@@ -681,7 +693,7 @@ void ApplyStopCombatDrops(RunRec& rec, uint32 nowMs)
         stoppolicy::StopFight fight;
         fight.alive = bot->IsAlive();
         fight.anyVictim = bot->GetVictim() != nullptr || (petLive && pet->GetVictim() != nullptr);
-        fight.anyAttackers = !bot->getAttackers().empty() || (petLive && !pet->getAttackers().empty());
+        fight.anyAttackers = UnderAttack(bot);
         fight.anyFlag = bot->IsInCombat() || (petLive && pet->IsInCombat());
         if (!stoppolicy::DropsStopFight(fight))
             continue;
@@ -1134,7 +1146,7 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         if (run.state == State::Paused)
         {
             ++rec.pauses;
-            CancelRunWork(rec, true);       // R6: a paused run has no order in flight and no pull hold (the order of this very tick included)
+            CancelRunWork(rec, true);       // R6: a paused run has no order in flight and no pull hold nobody is fighting (the order of this very tick included)
             Note(rec, nowMs, "pause", current, rec.pauseCode.empty() ? run.note : rec.pauseCode);
         }
         else if (run.state == State::Running)
@@ -1287,11 +1299,16 @@ uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)
 // on the first second without combat, or kReleasePendingMaxMs after the stop at the latest.
 // #879: whatever the release does, the run's own marks, targets and fights go at once: the skull its focus put up, the attack targets its orders
 // committed, and (one pass now, one after kStopDropRecheckMs) every member's fight with units that are not attacking it. A fight something is having
-// with the bots goes on; the record's release still waits for it as before.
+// with the bots goes on; the record's release still waits for it as before. Every end passes here (Finish is the only writer of endedMs), so a natural
+// end (the time limit, a dead lead, the plan done, a skip past its last step) lets go of those fights exactly as a stop does.
 uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)
 {
     Observe(rec, nowMs, nullptr);
     ClearRunMarks(rec);
+    // #879: the drop runs while the record still has its party: ReleaseParty gives every binding back (`rec.bound` empties), and a late end pass
+    // would then only see the leader.
+    rec.stopDropPasses = 0;
+    ApplyStopCombatDrops(rec, nowMs);       // one pass now; Update runs the re-check kStopDropRecheckMs on
     uint32 stayed = 0;
     if (deferRelease)
     {
@@ -1299,8 +1316,6 @@ uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, b
         BaselineOrders(rec);                // a hand order typed after the stop is the newer decision (Update: DecideRelease)
         rec.releasePending = true;
         rec.releasePendingSinceMs = nowMs ? nowMs : 1;
-        rec.stopDropPasses = 0;
-        ApplyStopCombatDrops(rec, nowMs);   // one pass now; Update runs the re-check kStopDropRecheckMs on
     }
     else
         stayed = ReleaseParty(rec, nowMs);
