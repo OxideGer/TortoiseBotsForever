@@ -1599,6 +1599,17 @@ void TravelTarget::CheckStatus()
         bool destinationInactive = !IsDestinationActive() && !IsForced();
         bool conditionsInactive = !destinationInactive && !IsConditionsActive(); // Only check conditions if destination is still active
 
+        // A fight on the way is not a dead destination for an explicit
+        // order: the node spot deliberately reads inactive while the bot is
+        // in combat, and cooling the trip down there lost it between fights
+        // (a farm bot that landed in hostile ground then walked off under
+        // free travel instead of reaching its zone). The order leg still
+        // ends the trip itself when the order stops working.
+        if (destinationInactive && !conditionsInactive &&
+            ai::OrderTripHoldsThroughCombat(IsGuildOrderTrip(),
+                GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL, bot->IsInCombat(), true))
+            return;
+
         if (destinationInactive || conditionsInactive)
         {
             // A grind spot the bot has simply outgrown is not a temporary failure:
@@ -1767,6 +1778,15 @@ bool TravelTarget::IsActive() {
 
     return true;
 };
+
+bool TravelTarget::IsGuildOrderTrip() const
+{
+    for (std::string const& condition : travelConditions)
+        if (condition == "has guild travel order" || condition == "has guild order delivery" ||
+            condition.rfind("should travel named::order ", 0) == 0)
+            return true;
+    return false;
+}
 
 TravelState TravelTarget::GetTravelState() {
     if (!tDestination || typeid(*tDestination) == typeid(NullTravelDestination))

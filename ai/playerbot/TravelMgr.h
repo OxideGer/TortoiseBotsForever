@@ -429,6 +429,11 @@ namespace ai
 		bool IsConditionsActive(bool clear = false);
 		bool IsDestinationActive();
 
+		// True for a leg of a guild order (farm, delivery, focus, vendor):
+		// an explicit order owns when its trip ends, so the travel layer
+		// does not cool it down for a fight on the way.
+		bool IsGuildOrderTrip() const;
+
 		void CheckStatus();
 
 		bool IsActive();

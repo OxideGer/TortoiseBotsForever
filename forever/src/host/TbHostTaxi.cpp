@@ -12,6 +12,7 @@
 #include "TaxiPathGraph.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
+#include "playerbot/policy/travel/FlightErrandPolicy.h"
 #include "playerbot/policy/travel/TaxiChoicePolicy.h"
 #include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
@@ -220,6 +221,7 @@ uint32_t NearestKnownNodeAvoidingTowns(Player const* bot, uint32_t mapId, float 
         return 0;
 
     uint32_t const teamIdx = bot->GetTeam() == ALLIANCE ? 1 : 0;
+    float nearestSq = FLT_MAX;
     uint32_t best = 0;
     float bestSq = FLT_MAX;
     for (TaxiNodesEntry const* node : sTaxiNodesStore)
@@ -232,6 +234,11 @@ uint32_t NearestKnownNodeAvoidingTowns(Player const* bot, uint32_t mapId, float 
         float const dy = node->Pos.Y - y;
         float const dz = node->Pos.Z - z;
         float const sq = dx * dx + dy * dy + dz * dz;
+        // The plain nearest node is the landing the town rule has to beat:
+        // the detour cap is measured against it, not against the town-free
+        // search that shares this loop.
+        if (sq < nearestSq)
+            nearestSq = sq;
         if (sq >= bestSq)
             continue;
         // The walk the bot faces after landing, sampled exactly the way the
@@ -250,6 +257,11 @@ uint32_t NearestKnownNodeAvoidingTowns(Player const* bot, uint32_t mapId, float 
         bestSq = sq;
         best = node->ID;
     }
+    // A town-free node across the next zone is not a landing: past the
+    // detour cap the plain nearest known node wins (0 tells the caller to
+    // use it).
+    if (!best || !ai::FlightLandingDetourAcceptable(std::sqrt(nearestSq), std::sqrt(bestSq)))
+        return 0;
     return best;
 }
 

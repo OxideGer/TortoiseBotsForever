@@ -33,6 +33,26 @@ namespace ai
     // the bot paid a fare to stand where it started.
     constexpr float FLIGHT_TRANSPORT_MIN_SAVED_YD = 500.0f;
 
+    // The town-avoiding landing may cost this much extra walking over the
+    // nearest known node. The rule exists to keep a bot out of a guarded
+    // town, not to send it across the next zone: past this detour the plain
+    // nearest node is the better landing (a Feralas spot was flown to
+    // Cenarion Hold, Silithus - a town-free node 1,000 yd farther - and the
+    // long hostile walk never finished). One saved-walk unit is the cap: the
+    // town rule may undo at most what the flight itself has to save.
+    constexpr float FLIGHT_LANDING_TOWN_DETOUR_MAX_YD = FLIGHT_TRANSPORT_MIN_SAVED_YD;
+
+    // Whether a town-free landing beats the nearest known node: the caller
+    // passes both walking distances and keeps the town-free one only while
+    // its detour stays inside the cap. A missing/zero distance is no
+    // candidate, so the nearest node is kept.
+    inline bool FlightLandingDetourAcceptable(float nearestYd, float avoidingYd)
+    {
+        if (!(avoidingYd > 0.0f) || !(nearestYd > 0.0f))
+            return false;
+        return avoidingYd <= nearestYd + FLIGHT_LANDING_TOWN_DETOUR_MAX_YD;
+    }
+
     // Highest destination area level a bot may fly to: its own level plus the
     // margin the RPG walk gate allows (RpgTravelDestination::IsPossible).
     // Unknown levels FAIL CLOSED (<= 0 refuses): an unresolvable destination

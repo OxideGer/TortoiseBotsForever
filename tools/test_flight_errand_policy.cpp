@@ -12,11 +12,13 @@
     } \
 } while (0)
 
+using ai::FLIGHT_LANDING_TOWN_DETOUR_MAX_YD;
 using ai::FLIGHT_TRANSPORT_LEVEL_CEILING_OVER_BOT;
 using ai::FLIGHT_TRANSPORT_MIN_SAVED_YD;
 using ai::FLIGHT_TRANSPORT_MIN_TRIP_YD;
 using ai::FLIGHT_TRANSPORT_OUTGROWN_MARGIN;
 using ai::DecideFlightTransportPlan;
+using ai::FlightLandingDetourAcceptable;
 using ai::FlightPlanFacts;
 using ai::FlightTransportAffordable;
 using ai::FlightTransportDestinationUsable;
@@ -153,6 +155,21 @@ int main()
         CHECK(cache.ZoneOf(9) == 0);
         CHECK(cache.ZoneOf(0) == 0);
         std::cout << "  [PASS] taxi node zone cache lookup fails closed\n";
+    }
+
+    // 11. The town-free landing only beats the nearest known node while its
+    //     detour stays inside the cap. The Feralas -> Cenarion Hold case:
+    //     nearest 1,316 yd, town-free 2,320 yd -> the nearer node wins.
+    {
+        CHECK(FLIGHT_LANDING_TOWN_DETOUR_MAX_YD == FLIGHT_TRANSPORT_MIN_SAVED_YD);
+        CHECK(FlightLandingDetourAcceptable(1000.0f, 1000.0f));
+        CHECK(FlightLandingDetourAcceptable(1000.0f, 1000.0f + FLIGHT_LANDING_TOWN_DETOUR_MAX_YD));
+        CHECK(!FlightLandingDetourAcceptable(1000.0f, 1000.0f + FLIGHT_LANDING_TOWN_DETOUR_MAX_YD + 1.0f));
+        CHECK(!FlightLandingDetourAcceptable(1316.0f, 2320.0f));
+        // No town-free node, or a zero/negative reading: keep the nearest.
+        CHECK(!FlightLandingDetourAcceptable(1000.0f, 0.0f));
+        CHECK(!FlightLandingDetourAcceptable(0.0f, 1000.0f));
+        std::cout << "  [PASS] a town-free landing must not detour past the cap\n";
     }
 
     std::cout << "TortoiseBots flight transport policy tests passed.\n";

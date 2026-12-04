@@ -2130,7 +2130,12 @@ void PlayerbotAI::OnDeath()
                 TravelDestination* errandDest = errandTarget ? errandTarget->GetDestination() : nullptr;
                 uint32 const errandPurpose = errandDest ? (uint32)errandDest->GetPurpose() : 0;
                 int32 const errandEntry = errandDest ? errandDest->GetEntry() : 0;
-                if (errandDest && !errandTarget->IsForced() && errandEntry != 0 &&
+                // An explicit guild order owns its own trip: its leg counts
+                // its own zone deaths and moves on, so a death on the way
+                // must not park the destination for half an hour and leave
+                // the order without the walk it re-armed.
+                bool const orderErrand = errandTarget && errandTarget->IsGuildOrderTrip();
+                if (errandDest && !orderErrand && !errandTarget->IsForced() && errandEntry != 0 &&
                     errandPurpose != (uint32)TravelDestinationPurpose::None &&
                     errandPurpose != (uint32)TravelDestinationPurpose::Grind &&
                     typeid(*errandDest) != typeid(NullTravelDestination))
