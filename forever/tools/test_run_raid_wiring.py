@@ -226,8 +226,7 @@ def check_boundaries():
         names.update(line.strip() for line in out.stdout.splitlines() if line.strip())
     # A port deletes its row from the closed table (UnportedFeatures.h), so that one shared file is meant to change.
     # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
-    # The formation slot walk is the formation feature's own engine code: its
-    # policy, shapes, trigger and action change with it.
+    # The paladin pull is the paladin kit's own strategy: its context registration and the strategy file change with it.
     # The run leader's step machine is the run feature's own engine code: a run
     # fix changes it with its policy test and its documentation; a rule of its
     # gates changes inside it. The decision capture header is generated from
@@ -236,7 +235,9 @@ def check_boundaries():
                "runtime/DungeonRunPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
-               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h"}
+               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
+               "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
+               "ai/playerbot/strategy/paladin/PaladinPullStrategy.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""

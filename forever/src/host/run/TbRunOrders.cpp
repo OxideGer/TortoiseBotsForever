@@ -1212,12 +1212,12 @@ bool StartCheck(ObjectGuid leader, std::string& code, std::string& message)
         return false;
     }
     // Slice 10: the role bit alone is not a tank kit. `PlayerbotAI::IsTank` reads the forced role first, so a shaman ordered tank answered true while its
-    // kit was the restoration one; only the warrior tank and the bear druid lead a run (D1: the protection paladin is recorded only). The kit itself must
+    // kit was the restoration one; only a class with a run tank kit leads a run (warrior protection, bear druid, protection paladin). The kit itself must
     // carry "pull", which the run's first tank order needs (TbOrders.cpp:844); a class with a tank order but no tank kit is refused here, not started.
     if (!TortoiseBots::slice::hybrid::CanLeadRun(unsigned(lead->GetClass())))
     {
         code = "no-tank";
-        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank and a bear druid can.";
+        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank, a bear druid or a protection paladin can.";
         return false;
     }
     if (!AiOf(lead)->HasStrategy("pull", BotState::BOT_STATE_COMBAT))
@@ -1281,7 +1281,7 @@ bool PlayerLedStartCheck(ObjectGuid tank, std::string& code, std::string& messag
     if (!TortoiseBots::slice::hybrid::CanLeadRun(unsigned(lead->GetClass())))
     {
         code = "no-tank";
-        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank and a bear druid can.";
+        message = NameOf(lead) + " cannot lead a run as its tank: only a warrior tank, a bear druid or a protection paladin can.";
         return false;
     }
     if (!AiOf(lead)->HasStrategy("pull", BotState::BOT_STATE_COMBAT))

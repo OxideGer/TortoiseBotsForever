@@ -116,10 +116,10 @@ void CountPulls(RunRec const& rec, uint32& pulls, uint32& done)
 }
 
 // `.tb run start <tank>` names the run's tank, so the order carries the role too: every admission test and every read of the run's
-// tank answers from it, and the kit (Defensive Stance for a warrior, bear form for a druid) is rebuilt from it. Without it the
-// automatic pick could give the role to another warrior in the party and refuse the named one. A class that cannot lead a run is
-// left alone: StartCheck names that refusal. The rest of the party carries one tank (#331): a member whose role is automatic and whom
-// the AI counts as a tank is dps for the run. Returns the changes the start made, named tank first.
+// tank answers from it, and the kit (Defensive Stance for a warrior, bear form for a druid, Seal of Fury for a protection paladin) is
+// rebuilt from it. Without it the automatic pick could give the role to another warrior in the party and refuse the named one. A
+// class that cannot lead a run is left alone: StartCheck names that refusal. The rest of the party carries one tank (#331): a member
+// whose role is automatic and whom the AI counts as a tank is dps for the run. Returns the changes the start made, named tank first.
 std::vector<RunRec::RoleChange> CommitStartRoles(Player* tank, std::vector<Player*> const& members)
 {
     static_assert(roles::kNone == BOT_ROLE_NONE && roles::kTank == BOT_ROLE_TANK && roles::kDps == BOT_ROLE_DPS,
