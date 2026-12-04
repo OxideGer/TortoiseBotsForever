@@ -227,20 +227,42 @@ def check_boundaries():
     # A port deletes its row from the closed table (UnportedFeatures.h), so that one shared file is meant to change.
     # The boss-tactics rules are the ported five-man mechanics themselves, so their policy file changes with a row kind.
     # The formation slot walk is the formation feature's own engine code: its
-    # policy, shapes, trigger and action change with it.
+    # policy, shapes, trigger and action change with it. The pull-hold feature
+    # owns its bot-side edits the same way: the run-hold flag and the movement
+    # setter, the pull window's puller, the two pull files, and the tank/skull
+    # target policies it gave their add ranking.
+    # The paladin pull is the paladin kit's own strategy: its context registration and the strategy file change with it.
     # The run leader's step machine is the run feature's own engine code: a run
-    # fix changes it with its policy test and its documentation. The runner finish
-    # is the bot AI's own policy: a runner's chase is bounded where its movement is
-    # decided, so it changes with its policy, its value glue and the fight anchor.
+    # fix changes it with its policy test and its documentation; a rule of its
+    # gates changes inside it. Its decision capture header is generated from that
+    # struct: it changes with it. The runner finish is the bot AI's own policy: a
+    # runner's chase is bounded where its movement is decided, so it changes with
+    # its policy, its value glue and the fight anchor.
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
-               "runtime/DungeonRunPolicy.h",
-               "runtime/DecisionCaptureFields.gen.h",
-               "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
+               "runtime/DungeonRunPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
-               "ai/playerbot/strategy/values/DpsTargetValue.cpp",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
-               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h"}
+               "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
+               "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
+               "ai/playerbot/strategy/paladin/PaladinPullStrategy.h",
+               # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the sell and
+               # loot-roll actions, the maintenance strategy and the triggers it registers change with it.
+               "ai/playerbot/policy/gear/BetweenRunsVendorPolicy.h", "ai/playerbot/policy/loot/LootRollPolicy.h",
+               "ai/playerbot/strategy/actions/LootRollAction.cpp", "ai/playerbot/strategy/actions/LootRollAction.h",
+               "ai/playerbot/strategy/actions/SellAction.cpp", "ai/playerbot/strategy/actions/SellAction.h",
+               "ai/playerbot/strategy/generic/MaintenanceStrategy.cpp",
+               "ai/playerbot/strategy/triggers/GenericTriggers.cpp", "ai/playerbot/strategy/triggers/GenericTriggers.h",
+               "ai/playerbot/strategy/triggers/TriggerContext.h",
+               # The pull's healer gate is the run leader's own policy and its keys are read by the run glue: the shared
+               # run policy, the shared config registry and the decision schema generated from their fields are that
+               # feature's engine code.
+               "ai/playerbot/PlayerbotAIConfig.h", "ai/playerbot/PlayerbotAIConfig.cpp",
+               "ai/playerbot/MovementModePolicy.h", "ai/playerbot/PullJoinWindowPolicy.h",
+               "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
+               "ai/playerbot/strategy/actions/PullActions.cpp", "ai/playerbot/strategy/triggers/PullTriggers.cpp",
+               "ai/playerbot/policy/combat/AttackerOfNonTankPolicy.h", "ai/playerbot/policy/combat/DpsTargetPolicy.h",
+               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
@@ -281,12 +303,15 @@ def check_boundaries():
             continue
         text = read(ROOT / name)
         # A host file reaches the world only through the module's schema guard: TbSqlNames::Query for a read and
-        # TbWorldWrite's ExecuteIfSchema for the one guarded write. tools/test_forever_no_direct_queries.py counts every
-        # raw pool call repo-wide; these tokens keep the other host files off the database entirely.
-        for token in ("WorldDatabase", "CharacterDatabase"):
-            if token in text:
-                raise AssertionError("%s reads the database directly (%s)" % (name, token))
-        if "QueryResult" in text and "host/TbSqlNames.h" not in text:
+        # TbWorldWrite's ExecuteIfSchema for the one guarded write. The characters DB goes through its own guard
+        # (TbCharStore), whose stores are the only host code that also commits a direct CharacterDatabase transaction:
+        # the async item-durability commit. tools/test_forever_no_direct_queries.py counts every raw pool call
+        # repo-wide; these tokens keep the other host files off the database entirely.
+        if "WorldDatabase" in text:
+            raise AssertionError("%s reads the database directly (WorldDatabase)" % name)
+        if "CharacterDatabase" in text and "host/TbCharStore.h" not in text:
+            raise AssertionError("%s reads the database directly (CharacterDatabase)" % name)
+        if "QueryResult" in text and "host/TbSqlNames.h" not in text and "host/TbCharStore.h" not in text:
             raise AssertionError("%s reads a query result without the schema guard" % name)
     return None
 

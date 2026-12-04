@@ -193,8 +193,8 @@ namespace
     class DpsTournamentStrategy : public FindNonCcTargetStrategy
     {
     public:
-        explicit DpsTournamentStrategy(PlayerbotAI* ai, float groupDps)
-            : FindNonCcTargetStrategy(ai), groupDps(groupDps), foundHighPriority(false) {}
+        explicit DpsTournamentStrategy(PlayerbotAI* ai, float groupDps, bool skullAllowed = true)
+            : FindNonCcTargetStrategy(ai), groupDps(groupDps), foundHighPriority(false), skullAllowed(skullAllowed) {}
         using FindNonCcTargetStrategy::IsCcTarget;
 
     protected:
@@ -202,7 +202,8 @@ namespace
         // TargetValue.cpp:124-133): a skull marked mid-fight pulls DPS off
         // the current mob at once; the sticky flag holds it for the rest of
         // the tournament. The `prioritized targets` half has no equivalent
-        // here — skull only.
+        // here — skull only. While the group tank fights another mob the
+        // snap stands down (SkullYieldsToTank): the tank's target is the pick.
         bool IsHighPriority(Unit* attacker)
         {
             Group* group = ai->GetBot()->GetGroup();
@@ -214,6 +215,8 @@ namespace
 
         bool CheckSkull(Unit* attacker)
         {
+            if (!skullAllowed)
+                return false;
             if (foundHighPriority)
                 return true;
             if (IsHighPriority(attacker))
@@ -245,6 +248,7 @@ namespace
 
         float groupDps;
         bool foundHighPriority;
+        bool skullAllowed;
     };
 
     // Caster: skip CC-moon, prefer 5-30 s in range (sub-5 s ranks second,
@@ -252,7 +256,8 @@ namespace
     class CasterDpsStrategy : public DpsTournamentStrategy
     {
     public:
-        CasterDpsStrategy(PlayerbotAI* ai, float groupDps) : DpsTournamentStrategy(ai, groupDps) {}
+        CasterDpsStrategy(PlayerbotAI* ai, float groupDps, bool skullAllowed = true)
+            : DpsTournamentStrategy(ai, groupDps, skullAllowed) {}
 
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
@@ -290,7 +295,8 @@ namespace
     class GeneralDpsStrategy : public DpsTournamentStrategy
     {
     public:
-        GeneralDpsStrategy(PlayerbotAI* ai, float groupDps) : DpsTournamentStrategy(ai, groupDps) {}
+        GeneralDpsStrategy(PlayerbotAI* ai, float groupDps, bool skullAllowed = true)
+            : DpsTournamentStrategy(ai, groupDps, skullAllowed) {}
 
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
@@ -320,7 +326,8 @@ namespace
     class ComboDpsStrategy : public DpsTournamentStrategy
     {
     public:
-        ComboDpsStrategy(PlayerbotAI* ai, float groupDps) : DpsTournamentStrategy(ai, groupDps) {}
+        ComboDpsStrategy(PlayerbotAI* ai, float groupDps, bool skullAllowed = true)
+            : DpsTournamentStrategy(ai, groupDps, skullAllowed) {}
 
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
@@ -615,7 +622,21 @@ Unit* DpsTargetValue::Calculate()
         return add;
 
     Unit* rti = RtiTargetValue::CalculateFocus();
-    if (rti && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti) &&
+
+    // #846: the tank's fight comes before the mark. With the group tank on a mob that is not the skull (or with the
+    // skull on a pull target no tank holds), DPS assists the tank's target instead of the skull - the kill that keeps
+    // the healer alive. The skull decides only when the tank's target is the skull itself or the tank has none. The
+    // tournament's own skull snap reads the same answer (skullDefers), so it cannot pick the skull up again.
+    // The tank's target is read here only when a skull could outrank it; the pick below reads it as before when not.
+    Group* const dpsGroup = bot->GetGroup();
+    ObjectGuid const skullGuid = dpsGroup ? dpsGroup->GetTargetIcon(7) : ObjectGuid();
+    bool tankTargetRead = !skullGuid.IsEmpty();
+    Unit* tankTarget = tankTargetRead ? GetGroupTankTarget(ai) : nullptr;
+    bool const skullDefers = tankTargetRead && ai::SkullYieldsToTank(true, tankTarget != nullptr,
+        tankTarget && tankTarget->GetGUID() == skullGuid);
+    bool const rtiIsSkull = rti && !skullGuid.IsEmpty() && rti->GetGUID() == skullGuid;
+
+    if (rti && !(rtiIsSkull && skullDefers) && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti) &&
         !(linked && LinkedDeathHoldsMember(linkedScan.param, linkedScan.members, TortoiseBots::guid::Key(rti->GetGUID()))))
         return rti;
 
@@ -648,7 +669,9 @@ Unit* DpsTargetValue::Calculate()
             return nullptr; // a held group with no member above param % in reach: wait for the equalise
     }
 
-    if (Unit* tankTarget = GetGroupTankTarget(ai))
+    if (!tankTargetRead)
+        tankTarget = GetGroupTankTarget(ai);
+    if (tankTarget)
     {
         if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
@@ -664,19 +687,20 @@ Unit* DpsTargetValue::Calculate()
     // Every tournament skips the CC marks; when they are all that is left,
     // the marked mob is killed last instead of never (FindLastCcTarget).
     Unit* target = nullptr;
+    bool const skullAllowed = !skullDefers;
     if (nearCount > 3 && IsCasterBot(ai, bot))
     {
-        CasterDpsStrategy strategy(ai, groupDps);
+        CasterDpsStrategy strategy(ai, groupDps, skullAllowed);
         target = TargetValue::FindTarget(&strategy);
     }
     else if (nearCount > 3 && IsComboBot(ai, bot))
     {
-        ComboDpsStrategy strategy(ai, groupDps);
+        ComboDpsStrategy strategy(ai, groupDps, skullAllowed);
         target = TargetValue::FindTarget(&strategy);
     }
     else
     {
-        GeneralDpsStrategy strategy(ai, groupDps);
+        GeneralDpsStrategy strategy(ai, groupDps, skullAllowed);
         target = TargetValue::FindTarget(&strategy);
     }
     if (!target)
