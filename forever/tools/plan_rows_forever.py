@@ -369,11 +369,18 @@ def fix_razorfen_kraul(steps, units, log):
     entry 2090.7 1922.9 66.3, 189 yd away. The walker's route from the pocket to the den entry is the 1158-yd one that
     stops 26.5 yd short, so a live run's party could not get nearer than 195 yd and paused at the leg's first move after
     8 approach hops. The den's floor is reached by the corridor the plan walks the other way in legs 7 and 8: the route
-    from the leg's own pull group 1 stand (2092.61 1774.1, the corridor's south mouth) up past the leg 7 via point
-    2110.1 1827.2 (4.9 yd off the leg 8 pack's own spawns, not on them) to the leg 8 corner over the den (2112 1877.3),
-    then down to the den. The pocket stands 26.6 yd from that leg's pull group 0 stand, so the tail of leg 4 gets four move
-    rows on points the plan already carries: 26.6, 24.0, 55.9, 50.7 and 50.8 yd to the leg 5 point (each a complete walk
-    on map 47, at most 1.5 yd of drop)."""
+    from the leg's own pull group 0 and 1 stands (2089.82 1750.24, 2092.61 1774.1, the corridor's south mouth) up past the
+    leg 7 via point 2110.1 1827.2 to the leg 8 corner over the den (2112 1877.3), then down to the den. The pocket stands
+    26.6 yd from that leg's pull group 0 stand, so the tail of leg 4 gets four move rows on points the plan already
+    carries: 26.6, 24.0, 51.1, 50.7 and 50.7 yd to the leg 5 point (each a complete walk on map 47; the drops are 7.6 yd
+    over 51 yd and 6.5 yd over 51 yd, a slope rather than a ledge).
+
+    That corridor passes the leg 8 pull group 0 pack: its two 4623 spawns (2105.5 and 2112.4 1822.5) stand 5.2 and 6.6 yd
+    from the 2110.1 1827.2 waypoint, and leg 8 is not cleared yet, so the walk aggroed the pack mid-move. It is the only
+    way into the den, so the pack is cleared on the way: the leg 8 pull row itself (same stand 2108.93 1822.5, same
+    radius 13.5, same entry) is inserted right before that waypoint, and the pack's two unit rows move to it (`.tb plan
+    check` matches a spawn to one row of the plan). Leg 8's own pull of group 0 stays: it finds the units gone and clears
+    at once (DungeonRunPolicy.h, WaitForPatroller: a pull step with no unit in reach is cleared as before)."""
     way = [
         (2113.330, 1709.870, 81.620), (2128.710, 1666.110, 82.650), (2161.900, 1631.510, 81.920),
         (2177.160, 1585.890, 78.640), (2170.300, 1538.160, 72.200), (2155.490, 1492.810, 68.030),
@@ -402,21 +409,41 @@ def fix_razorfen_kraul(steps, units, log):
         log.append(f"  fix: leg 4 pull group 9 approach: {len(old)} ledge moves (no floor, z 77.8-73.1) replaced by {len(way)} mesh waypoints")
 
     den_comment = 'leg 5 approach (the walkable way round: the den corridor)'
-    if any(s['leg'] == 4 and s['comment'] == den_comment for s in steps):
-        return
-    leg4 = sorted((s for s in steps if s['leg'] == 4), key=lambda s: s['seq'])
     to5 = step_at(steps, 5, 0)
-    assert leg4[-1]['kind'] == 'pull' and str(leg4[-1]['comment']).startswith('pull group ') \
-        and to5['kind'] == 'move' and abs(to5['x'] - 2090.7) < 0.01 and abs(to5['y'] - 1922.9) < 0.01, 'leg 4 -> leg 5'
-    # Points the plan already walks: this leg's pull group 0 and 1 stands, then the corridor's leg 7 via point (beside
-    # the leg 8 pack, not on its spawns) and the leg 8 corner over the den.
-    den = [(2089.820, 1750.240, 77.730), (2092.610, 1774.100, 78.280),
-           (2110.100, 1827.200, 80.400), (2112.000, 1877.333, 72.820)]
-    for i, (x, y, z) in enumerate(den):
-        insert_step(steps, units, 4, leg4[-1]['seq'] + 1 + i, dict(kind='move', x=x, y=y, z=z, comment=den_comment))
-    log.append(f"  fix: leg 4 -> leg 5: the {leg4[-1]['x']:.1f} {leg4[-1]['y']:.1f} -> {to5['x']:.1f} {to5['y']:.1f} walk "
-               f"(a {math.dist((leg4[-1]['x'], leg4[-1]['y'], leg4[-1]['z']), (to5['x'], to5['y'], to5['z'])):.0f} yd "
-               f"no-walk row) gets {len(den)} waypoints of the den corridor the plan already walks, at most 60 yd apart")
+    leg4 = sorted((s for s in steps if s['leg'] == 4), key=lambda s: s['seq'])
+    if not any(s['leg'] == 4 and s['comment'] == den_comment for s in steps):
+        assert leg4[-1]['kind'] == 'pull' and str(leg4[-1]['comment']).startswith('pull group ') \
+            and to5['kind'] == 'move' and abs(to5['x'] - 2090.7) < 0.01 and abs(to5['y'] - 1922.9) < 0.01, 'leg 4 -> leg 5'
+        # Points the plan already walks: this leg's pull group 0 and 1 stands, then the corridor's leg 7 via point and the
+        # leg 8 corner over the den.
+        den = [(2089.820, 1750.240, 77.730), (2092.610, 1774.100, 78.280),
+               (2110.100, 1827.200, 80.400), (2112.000, 1877.333, 72.820)]
+        for i, (x, y, z) in enumerate(den):
+            insert_step(steps, units, 4, leg4[-1]['seq'] + 1 + i, dict(kind='move', x=x, y=y, z=z, comment=den_comment))
+        log.append(f"  fix: leg 4 -> leg 5: the {leg4[-1]['x']:.1f} {leg4[-1]['y']:.1f} -> {to5['x']:.1f} {to5['y']:.1f} "
+                   f"walk (a {math.dist((leg4[-1]['x'], leg4[-1]['y'], leg4[-1]['z']), (to5['x'], to5['y'], to5['z'])):.0f} "
+                   f"yd no-walk row) gets {len(den)} waypoints of the den corridor the plan already walks, at most 60 yd apart")
+    # The 2110.1 1827.2 waypoint stands 5.2 and 6.6 yd from the leg 8 pull group 0 spawns and leg 8 is not cleared yet, so
+    # the walk would aggro that pack mid-move. The corridor is the only way in, so the pack is cleared on the way: leg 8's
+    # own pull row (same stand, radius and entry) goes right before the waypoint, and its unit rows move with it (.tb plan
+    # check matches a spawn to one row of the plan, and a step whose members are gone needs none). Leg 8's row stays: it
+    # finds its units gone and clears at once.
+    on_the_way = "pull group 0 (leg 8's pack, cleared on the way in: the corridor walks through it)"
+    if not any(s['leg'] == 4 and s['kind'] == 'pull' and s['comment'] == on_the_way for s in steps):
+        pack = next(s for s in steps if s['leg'] == 8 and s['kind'] == 'pull' and s['comment'] == 'pull group 0')
+        moved = [u for u in units if (u['leg'], u['seq']) == (8, pack['seq'])]
+        assert len(moved) == 2 and {u['entry'] for u in moved} == {4623}, 'leg 8 pull group 0 units'
+        units[:] = [u for u in units if (u['leg'], u['seq']) != (8, pack['seq'])]
+        seq = next(s['seq'] for s in steps if s['leg'] == 4 and s['comment'] == den_comment
+                   and abs(s['x'] - 2110.1) < 0.01 and abs(s['y'] - 1827.2) < 0.01)
+        row = {c: v for c, v in pack.items() if c not in ('plan', 'leg', 'seq')}
+        row['comment'] = on_the_way
+        insert_step(steps, units, 4, seq, row)
+        for u in moved:
+            units.append(dict(u, leg=4, seq=seq))
+        log.append(f"  fix: leg 4: the leg 8 pull group 0 row (4623 at {pack['x']:.1f} {pack['y']:.1f}, radius "
+                   f"{pack['radius']:.1f}) goes before the corridor waypoint 2110.1 1827.2, with its {len(moved)} unit rows: "
+                   f"the walk passes 5.2 and 6.6 yd from the spawns, so the pack is cleared on the way in, not aggroed mid-move")
 
 
 PLAN_FIXES = {
@@ -865,7 +892,17 @@ def main():
             plan[k] = ','.join(es)
     # pull steps with no unit row left
     have = {(u['leg'], u['seq']) for u in units}
-    gone = [s for s in steps if s['kind'] == 'pull' and (s['leg'], s['seq']) not in have]
+    claimed = {u['_spawn']: (u['leg'], u['seq']) for u in units if u.get('_spawn')}
+
+    def repull(s):
+        """Its pack is in this world and every member of it is a unit row of an earlier step: a re-pull, kept."""
+        ents = [int(e) for e in str(s['entries']).split(',') if e.strip()]
+        reach = max(float(s['radius']), 10.0)
+        mine = [sp for e in ents for sp in spawns if sp['entry'] == e
+                and math.dist((sp['x'], sp['y'], sp['z']), (s['x'], s['y'], s['z'])) <= reach]
+        return bool(mine) and all(claimed.get(sp['guid'], (s['leg'], s['seq'])) < (s['leg'], s['seq']) for sp in mine)
+
+    gone = [s for s in steps if s['kind'] == 'pull' and (s['leg'], s['seq']) not in have and not repull(s)]
     for s in gone:
         log.append(f"  dropped pull step leg {s['leg']} seq {s['seq']} at {s['x']:.1f} {s['y']:.1f} {s['z']:.1f} ({s['entries']}): none of its pack is in this world")
         steps.remove(s)

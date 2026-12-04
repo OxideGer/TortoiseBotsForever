@@ -12,7 +12,7 @@
 --
 -- Tables: ai_dungeon_plan, ai_dungeon_leg, ai_dungeon_step, ai_dungeon_step_unit, ai_dungeon_boss.
 
--- razorfen_kraul: map 47, 9 legs, 451 steps, 114 pull groups, 177 unit rows
+-- razorfen_kraul: map 47, 9 legs, 452 steps, 115 pull groups, 177 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'razorfen_kraul';
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'razorfen_kraul';
@@ -290,8 +290,9 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('razorfen_kraul', 4, 118, 'pull', 0, 2067.980, 1735.150, 76.790, 18.100, 0, 0, 0, 0, '6035,4525,4518', 'pull group 11'),
 ('razorfen_kraul', 4, 119, 'move', 0, 2089.820, 1750.240, 77.730, 0, 0, 0, 0, 0, '', 'leg 5 approach (the walkable way round: the den corridor)'),
 ('razorfen_kraul', 4, 120, 'move', 0, 2092.610, 1774.100, 78.280, 0, 0, 0, 0, 0, '', 'leg 5 approach (the walkable way round: the den corridor)'),
-('razorfen_kraul', 4, 121, 'move', 0, 2110.100, 1827.200, 80.400, 0, 0, 0, 0, 0, '', 'leg 5 approach (the walkable way round: the den corridor)'),
-('razorfen_kraul', 4, 122, 'move', 0, 2112.000, 1877.333, 72.820, 0, 0, 0, 0, 0, '', 'leg 5 approach (the walkable way round: the den corridor)'),
+('razorfen_kraul', 4, 121, 'pull', 0, 2108.930, 1822.500, 80.210, 13.500, 0, 0, 0, 0, '4623', 'pull group 0 (leg 8''s pack, cleared on the way in: the corridor walks through it)'),
+('razorfen_kraul', 4, 122, 'move', 0, 2110.100, 1827.200, 80.400, 0, 0, 0, 0, 0, '', 'leg 5 approach (the walkable way round: the den corridor)'),
+('razorfen_kraul', 4, 123, 'move', 0, 2112.000, 1877.333, 72.820, 0, 0, 0, 0, 0, '', 'leg 5 approach (the walkable way round: the den corridor)'),
 ('razorfen_kraul', 5, 0, 'move', 0, 2090.700, 1922.900, 66.300, 0.000, 0, 0, 0, 0, '', 'to'),
 ('razorfen_kraul', 5, 1, 'move', 0, 2074.000, 1921.000, 68.240, 0.000, 0, 0, 0, 0, '', 'pull group 0 approach'),
 ('razorfen_kraul', 5, 2, 'pull', 0, 2056.440, 1920.130, 69.470, 10.000, 0, 0, 0, 0, '4538', 'pull group 0'),
@@ -593,6 +594,8 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('razorfen_kraul', 4, 118, 0, 6035, 2066.020, 1742.890, 76.720, 'pack', ''),
 ('razorfen_kraul', 4, 118, 1, 4525, 2065.170, 1733.950, 76.626, 'pack', ''),
 ('razorfen_kraul', 4, 118, 2, 4518, 2072.740, 1728.610, 77.021, 'pack', ''),
+('razorfen_kraul', 4, 121, 0, 4623, 2105.500, 1822.470, 79.892, 'pack', ''),
+('razorfen_kraul', 4, 121, 1, 4623, 2112.360, 1822.530, 80.536, 'pack', ''),
 ('razorfen_kraul', 5, 2, 0, 4538, 2056.440, 1920.130, 69.471, 'pack', ''),
 ('razorfen_kraul', 5, 4, 0, 4538, 2062.590, 1938.860, 64.753, 'pack', ''),
 ('razorfen_kraul', 5, 5, 0, 4538, 2081.880, 1939.520, 65.503, 'pack', ''),
@@ -651,8 +654,6 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('razorfen_kraul', 7, 71, 0, 4511, 2149.510, 1685.730, 58.408, 'pack', ''),
 ('razorfen_kraul', 7, 71, 1, 4514, 2155.750, 1680.390, 58.596, 'pack', ''),
 ('razorfen_kraul', 7, 73, 0, 4511, 2166.000, 1686.350, 58.737, 'pack', ''),
-('razorfen_kraul', 8, 46, 0, 4623, 2105.500, 1822.470, 79.892, 'pack', ''),
-('razorfen_kraul', 8, 46, 1, 4623, 2112.360, 1822.530, 80.536, 'pack', ''),
 ('razorfen_kraul', 8, 63, 0, 4538, 2188.910, 1974.780, 55.772, 'pack', ''),
 ('razorfen_kraul', 8, 64, 0, 4539, 2200.760, 1978.190, 56.723, 'pack', ''),
 ('razorfen_kraul', 8, 64, 1, 4425, 2200.760, 1978.190, 56.723, 'pack', ''),
