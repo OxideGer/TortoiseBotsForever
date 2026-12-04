@@ -1373,11 +1373,9 @@ void TestEscortNpcAttackerFirst(ai::DungeonPlan const* plan)
     }
 }
 
-// A party fighting at the hold spot with the escort NPC 60 yd on, and a wave unit on him: the escort comes before the
-// party's own fight. The order names no bot, so the host sends every damage bot at his attacker (a healer and a tank on
-// a living mob of its own stay where they are) while the tank keeps its fight where it stands. The old pick measured
-// from the lead bot (kGuardYd) never saw a unit 60 yd away; the reach is the NPC's now (kEscortAttackerYd). The orders
-// keep the escort's own pacing and per-unit retries, and the party's own pack gets its pick-up only once they are spent.
+// A party fighting at the hold spot with the escort NPC 60 yd on, a wave unit on him: the party heads to him (the
+// fight block's move order), and once it is close the tank goes at the unit. The entry scan around the lead bot does
+// not cover the NPC's radius there, so the list is no full one (no "every unit dead" on it).
 void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
 {
     std::size_t vipers = 0;
@@ -1390,105 +1388,152 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         }
     CHECK(vipers != 0);
     PlanStep const& hold = plan->steps[vipers];
-    World w;
-    Run at;
-    ReadAt(plan, vipers, w, at);
-    w.mobs.clear();
-    Mob disciple;
-    disciple.handle = 7901;
-    disciple.entry = 3678;
-    disciple.x = hold.x;
-    disciple.y = hold.y + 60.0f;
-    disciple.z = hold.z;
-    w.mobs.push_back(disciple);
-    Mob viper;
-    viper.handle = 7902;
-    viper.entry = 5755;
-    viper.x = disciple.x + 1.0f;
-    viper.y = disciple.y;
-    viper.z = disciple.z;
-    viper.engaged = true;
-    viper.victim = disciple.handle;         // the wave is on him, 60 yd from the party at the hold spot
-    w.mobs.push_back(viper);
-    at.eventStarted = true;
-    Facts f;
-    BuildPartyFacts(f, w);
-    {
+    auto readNow = [](World& w, Run& at) {
+        Facts f;
+        BuildPartyFacts(f, w);
         fx::LeadView lead;
         lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
         DungeonRun::MoveProbeCache probe;
         fx::ReadStepFacts(f, at, lead, probe, w);
-    }
-    CHECK(f.holdUnitsRead);
-    CHECK(f.eventNpcRead && f.eventNpcAlive);
-    bool waveRead = false;
-    float waveFromLead = 0.0f;
-    for (UnitFact const& u : f.units)
-        if (u.guid == 7902)
-        {
-            waveRead = u.victimNpc;
-            waveFromLead = u.distLead;
-        }
-    CHECK(waveRead);
-    CHECK(waveFromLead > DungeonRun::kGuardYd);    // out of the old pick's reach from the lead bot
-    f.anyInCombat = true;
-    f.leadInCombat = true;
-    f.engagedRead = true;
-    f.leadIsTank = true;
-    f.leadStaying = true;
-    UnitFact pack;
-    pack.guid = 7900;
-    pack.entry = 3636;
-    pack.distLead = 4.0f;
-    pack.distSpot = 4.0f;
-    pack.hostile = true;
-    pack.attackable = true;
-    pack.engaged = true;
-    pack.partyHits = true;
-    pack.hitsParty = true;
-    pack.hitting = true;
-    pack.victimHealer = true;               // the party's own fight at the spot
-    f.engagedUnits.push_back(pack);
-    f.partyAttackers.push_back(pack);
-    for (MemberFact& m : f.members)
-        m.inCombat = true;
-    std::vector<std::string> orders;
-    orders.push_back(Tick(at, f, 1000));
-    CHECK(orders[0] == "attack 7902");             // no bot named: every damage bot, the busy tank left on its mob
-    CHECK(at.guardOrders == 0);                    // the escort's order is no pick-up
-    for (int t = 1; t < 8; ++t)
-        orders.push_back(Tick(at, f, 1000));
-    CHECK(orders[1].empty());                      // the guard's spacing
-    CHECK(orders[2] == "attack 7902");
-    CHECK(at.escortPartyOrders[7902] == DungeonRun::kGuardOrdersPerUnit);
-    CHECK(at.guardUnitOrders[7902] == 0);          // the far dispatch did not spend the tank's own tries
-    CHECK(at.holdEngageGuid == 7902);
-    int toNpc = 0;
-    bool picked = false;
-    for (std::string const& order : orders)
+        return f;
+    };
+    auto inFight = [](Facts& f) {
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        f.leadIsTank = true;
+        f.leadStaying = true;
+        for (MemberFact& m : f.members)
+            m.inCombat = true;
+    };
+
+    // 60 yd on: the follow heads the party there, the tank goes at the Viper once it is in its reach.
     {
-        toNpc += order == "attack 7902" ? 1 : 0;
-        picked = picked || order == "attack 7900 Mtank";
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7901;
+        disciple.entry = 3678;
+        disciple.x = hold.x;
+        disciple.y = hold.y + 60.0f;
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        Mob viper;
+        viper.handle = 7902;
+        viper.entry = 5755;
+        viper.x = disciple.x + 1.0f;
+        viper.y = disciple.y;
+        viper.z = disciple.z;
+        viper.engaged = true;
+        viper.victim = disciple.handle;
+        w.mobs.push_back(viper);
+        at.eventStarted = true;
+        Facts f = readNow(w, at);
+        CHECK(!f.holdUnitsRead);                    // the scan around the lead never covered the NPC's radius
+        CHECK(f.eventNpcRead && f.eventNpcAlive);
+        bool waveRead = false;
+        for (UnitFact const& u : f.units)
+            waveRead = waveRead || (u.guid == 7902 && u.victimNpc);
+        CHECK(waveRead);                            // read off him, though 60 yd from the party
+        inFight(f);
+        std::string const first = Tick(at, f, 1000);
+        CHECK(first.rfind("move ", 0) == 0);       // the party heads to him
+        CHECK(at.escortWalkOn);
+        // The walk took it to him: the lead now stands 25 yd short of him, the Viper in its own guard reach.
+        w.x = hold.x;
+        w.y = hold.y + 35.0f;
+        w.z = hold.z;
+        Facts g = readNow(w, at);
+        inFight(g);
+        std::string order;
+        for (int t = 0; t < 4 && order.empty(); ++t)
+            order = Tick(at, g, 1000);
+        CHECK(order == "attack 7902 Mtank");
+        CHECK(!at.escortWalkOn);
+        CHECK(at.guardUnitOrders[7902] == 1);
     }
-    CHECK(toNpc == DungeonRun::kGuardOrdersPerUnit);
-    CHECK(picked);                                 // the party's own pack waits for the escort's retries
+
+    // The party at the hold spot, the Disciple 18 yd on and the Viper 30 yd past him (48 yd from the lead, inside the
+    // escort's 30 yd): the damage line breaks off (no bot named) while the tank keeps its own fight.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7911;
+        disciple.entry = 3678;
+        disciple.x = hold.x;
+        disciple.y = hold.y + 18.0f;
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        Mob viper;
+        viper.handle = 7912;
+        viper.entry = 5755;
+        viper.x = disciple.x;
+        viper.y = disciple.y + 30.0f;               // 30 yd from him, 48 from the lead
+        viper.z = disciple.z;
+        viper.engaged = true;
+        viper.victim = disciple.handle;
+        w.mobs.push_back(viper);
+        at.eventStarted = true;
+        Facts f = readNow(w, at);
+        inFight(f);
+        UnitFact pack;
+        pack.guid = 7900;
+        pack.entry = 3636;
+        pack.distLead = 4.0f;
+        pack.distSpot = 4.0f;
+        pack.hostile = true;
+        pack.attackable = true;
+        pack.engaged = true;
+        pack.partyHits = true;
+        pack.hitsParty = true;
+        pack.hitting = true;
+        pack.victimHealer = true;
+        f.engagedUnits.push_back(pack);
+        f.partyAttackers.push_back(pack);
+        std::vector<std::string> orders;
+        orders.push_back(Tick(at, f, 1000));
+        CHECK(orders[0] == "attack 7912");          // no bot named: every damage bot, the busy tank left on its mob
+        CHECK(at.guardOrders == 0);                 // the escort's order is no pick-up
+        CHECK(at.escortPartyOrders[7912] == 1);
+        CHECK(at.guardUnitOrders[7912] == 0);
+        for (int t = 1; t < 8; ++t)
+            orders.push_back(Tick(at, f, 1000));
+        CHECK(orders[1].empty());                   // the guard's spacing
+        CHECK(orders[2] == "attack 7912");
+        CHECK(at.escortPartyOrders[7912] == DungeonRun::kGuardOrdersPerUnit);
+        CHECK(at.holdEngageGuid == 7912);
+        int toNpc = 0;
+        bool picked = false;
+        for (std::string const& order : orders)
+        {
+            toNpc += order == "attack 7912" ? 1 : 0;
+            picked = picked || order == "attack 7900 Mtank";
+        }
+        CHECK(toNpc == DungeonRun::kGuardOrdersPerUnit);
+        CHECK(picked);                              // the party's own pack waits for the escort's retries
+    }
 
     // The fight pinned the tank 45 yd off the spot (outside its 40 yd radius), the Disciple 70 yd on in the other
-    // direction: the rescue is not the hold area's, and the party-wide order still goes out.
+    // direction: the follow is not the hold area's, and the party heads to him.
     {
         World w2;
         Run at2;
         ReadAt(plan, vipers, w2, at2);
         w2.mobs.clear();
         Mob disciple2;
-        disciple2.handle = 7911;
+        disciple2.handle = 7921;
         disciple2.entry = 3678;
         disciple2.x = hold.x;
         disciple2.y = hold.y + 70.0f;
         disciple2.z = hold.z;
         w2.mobs.push_back(disciple2);
         Mob viper2;
-        viper2.handle = 7912;
+        viper2.handle = 7922;
         viper2.entry = 5755;
         viper2.x = disciple2.x + 1.0f;
         viper2.y = disciple2.y;
@@ -1500,35 +1545,22 @@ void TestEscortAttackerAwayInFight(ai::DungeonPlan const* plan)
         w2.y = hold.y - 45.0f;
         w2.z = hold.z;
         at2.eventStarted = true;
-        Facts g;
-        BuildPartyFacts(g, w2);
-        {
-            fx::LeadView lead;
-            lead.x = w2.x; lead.y = w2.y; lead.z = w2.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
-            DungeonRun::MoveProbeCache probe;
-            fx::ReadStepFacts(g, at2, lead, probe, w2);
-        }
-        CHECK(g.holdUnitsRead);
+        Facts g = readNow(w2, at2);
+        CHECK(!g.holdUnitsRead);                    // the NPC's radius is out of the scan's reach
         CHECK(g.eventNpcRead && g.eventNpcAlive);
         bool waveRead = false;
         for (UnitFact const& u : g.units)
-            waveRead = waveRead || (u.guid == 7912 && u.victimNpc);
+            waveRead = waveRead || (u.guid == 7922 && u.victimNpc);
         CHECK(waveRead);
         CHECK(ai::PlanDistance(w2.x, w2.y, w2.z, hold.x, hold.y, hold.z) > hold.radius);
-        g.anyInCombat = true;
-        g.leadInCombat = true;
-        g.engagedRead = true;
-        g.leadIsTank = true;
-        g.leadStaying = true;
-        for (MemberFact& m : g.members)
-            m.inCombat = true;
-        CHECK(Tick(at2, g, 1000) == "attack 7912");
+        inFight(g);
+        CHECK(Tick(at2, g, 1000).rfind("move ", 0) == 0);
     }
 }
 
-// The far dispatch's tries and the tank's own are separate budgets: two party-wide orders spent, the Disciple walks
-// back within 20 yd, and the tank's fresh tries still send it. And when a fight pins the party off both the Disciple
-// and the spot, his attackers are still read and the damage line is sent at them.
+// The far dispatch's tries and the tank's own are separate budgets: two party-wide orders spent, the Disciple comes
+// within reach and the tank's fresh tries still send it. And when a fight pins the party off both the Disciple and the
+// spot, his attackers are still read off him and the party heads there.
 void TestEscortAttackerBudgetsAndOffSight(ai::DungeonPlan const* plan)
 {
     std::size_t vipers = 0;
@@ -1560,25 +1592,25 @@ void TestEscortAttackerBudgetsAndOffSight(ai::DungeonPlan const* plan)
             m.inCombat = true;
     };
 
-    // Two distant orders (the party-wide mode's budget), then the Disciple comes back within 20 yd: the tank's own
-    // budget is untouched, so it goes at the same unit.
+    // Two party-wide orders (the far mode's budget), then the Disciple comes within reach: the tank's own budget is
+    // untouched, so it goes at the same unit.
     {
         World w;
         Run at;
         ReadAt(plan, vipers, w, at);
         w.mobs.clear();
         Mob disciple;
-        disciple.handle = 7921;
+        disciple.handle = 7931;
         disciple.entry = 3678;
         disciple.x = hold.x;
-        disciple.y = hold.y + 60.0f;
+        disciple.y = hold.y + 18.0f;
         disciple.z = hold.z;
         w.mobs.push_back(disciple);
         Mob viper;
-        viper.handle = 7922;
+        viper.handle = 7932;
         viper.entry = 5755;
-        viper.x = disciple.x + 1.0f;
-        viper.y = disciple.y;
+        viper.x = disciple.x;
+        viper.y = disciple.y + 30.0f;
         viper.z = disciple.z;
         viper.engaged = true;
         viper.victim = disciple.handle;
@@ -1589,12 +1621,12 @@ void TestEscortAttackerBudgetsAndOffSight(ai::DungeonPlan const* plan)
         std::vector<std::string> far;
         for (int t = 0; t < 3; ++t)                 // order, spacing, order
             far.push_back(Tick(at, f, 1000));
-        CHECK(far[0] == "attack 7922");
+        CHECK(far[0] == "attack 7932");
         CHECK(far[1].empty());
-        CHECK(far[2] == "attack 7922");
-        CHECK(at.escortPartyOrders[7922] == DungeonRun::kGuardOrdersPerUnit);
-        CHECK(at.guardUnitOrders[7922] == 0);
-        // He walks back to the party: the close order has its own tries.
+        CHECK(far[2] == "attack 7932");
+        CHECK(at.escortPartyOrders[7932] == DungeonRun::kGuardOrdersPerUnit);
+        CHECK(at.guardUnitOrders[7932] == 0);
+        // He walks back to the party: the tank's own tries are fresh.
         w.mobs[0].x = w.x + 3.0f;
         w.mobs[0].y = w.y;
         w.mobs[0].z = w.z;
@@ -1606,27 +1638,68 @@ void TestEscortAttackerBudgetsAndOffSight(ai::DungeonPlan const* plan)
         std::string order;
         for (int t = 0; t < 4 && order.empty(); ++t)
             order = Tick(at, g, 1000);
-        CHECK(order == "attack 7922 Mtank");
-        CHECK(at.guardUnitOrders[7922] == 1);
-        CHECK(at.escortPartyOrders[7922] == DungeonRun::kGuardOrdersPerUnit);
+        CHECK(order == "attack 7932 Mtank");
+        CHECK(at.guardUnitOrders[7932] == 1);
+        CHECK(at.escortPartyOrders[7932] == DungeonRun::kGuardOrdersPerUnit);
     }
 
-    // The fight pinned the party 70 yd off the spot and 140 yd off the Disciple (both out of sight): his attackers are
-    // still read off him, and the damage line goes at the one on him.
+    // A refused party-wide order (the unit is unseen) spends no try and is tried again once the window is over: the
+    // party may come into sight in the same fight.
     {
         World w;
         Run at;
         ReadAt(plan, vipers, w, at);
         w.mobs.clear();
         Mob disciple;
-        disciple.handle = 7931;
+        disciple.handle = 7951;
+        disciple.entry = 3678;
+        disciple.x = hold.x;
+        disciple.y = hold.y + 18.0f;
+        disciple.z = hold.z;
+        w.mobs.push_back(disciple);
+        Mob viper;
+        viper.handle = 7952;
+        viper.entry = 5755;
+        viper.x = disciple.x;
+        viper.y = disciple.y + 30.0f;
+        viper.z = disciple.z;
+        viper.engaged = true;
+        viper.victim = disciple.handle;
+        w.mobs.push_back(viper);
+        at.eventStarted = true;
+        Facts f = readNow(w, at);
+        inFight(f);
+        std::string const order = Tick(at, f, 1000);
+        CHECK(order == "attack 7952");
+        CHECK(at.escortPartyOrders[7952] == 1);
+        DungeonRun::OrderRefused(at, order, "refused:not-visible");
+        CHECK(at.escortPartyOrders[7952] == 0);     // the refusal spent no try
+        int again = 0;
+        for (int t = 0; t < 4; ++t)                 // inside kEscortRefusedIgnoreMs
+            again += Tick(at, f, 1000) == order ? 1 : 0;
+        CHECK(again == 0);
+        std::string retry;
+        for (int t = 0; t < 3 && retry.empty(); ++t)
+            retry = Tick(at, f, 1000);
+        CHECK(retry == order);                      // the same unit, once the window is over
+    }
+
+    // The fight pinned the party 70 yd off the spot and 140 yd off the Disciple (both out of sight): his attacker is
+    // still read off him, and the party heads there.
+    {
+        World w;
+        Run at;
+        ReadAt(plan, vipers, w, at);
+        w.mobs.clear();
+        Mob disciple;
+        disciple.handle = 7941;
         disciple.entry = 3678;
         disciple.x = hold.x;
         disciple.y = hold.y + 70.0f;
         disciple.z = hold.z;
         w.mobs.push_back(disciple);
         Mob viper;
-        viper.handle = 7932;
+        viper.handle = 7942;
         viper.entry = 5755;
         viper.x = disciple.x + 1.0f;
         viper.y = disciple.y;
@@ -1644,10 +1717,11 @@ void TestEscortAttackerBudgetsAndOffSight(ai::DungeonPlan const* plan)
         CHECK(!f.holdUnitsRead);                    // only his attackers are read: the list is no full one
         bool waveRead = false;
         for (UnitFact const& u : f.units)
-            waveRead = waveRead || (u.guid == 7932 && u.victimNpc);
+            waveRead = waveRead || (u.guid == 7942 && u.victimNpc);
         CHECK(waveRead);
         inFight(f);
-        CHECK(Tick(at, f, 1000) == "attack 7932");
+        std::string const order = Tick(at, f, 1000);
+        CHECK(order.rfind("move ", 0) == 0);
     }
 }
 

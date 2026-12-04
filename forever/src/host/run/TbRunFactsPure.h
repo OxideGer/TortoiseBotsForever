@@ -1773,7 +1773,14 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             if (f.eventNpcGuid && run.eventStarted)
                 w.CreatureAttackers(f.eventNpcGuid, creatures);
             ReadHoldUnits(f, *step, creatures);
-            f.holdUnitsRead = true;
+            // An escort's units are the row's around his road, and the entry scan is centered on the lead bot: with the
+            // NPC far he may be outside it (a fight keeps the party at the spot while he walks on), so units near him
+            // were never looked for. The list is no full one then: an empty one must not end the hold (a wave unit that
+            // switched to a pet and stayed there is alive and out of the scan).
+            float const npcReach = (step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcGuid && f.eventNpcAlive
+                ? Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) + step->radius
+                : 0.0f;
+            f.holdUnitsRead = range + 0.01f >= npcReach;
             break;
         }
         default:

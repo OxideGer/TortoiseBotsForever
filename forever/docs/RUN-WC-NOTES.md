@@ -876,15 +876,18 @@ Two rules changed:
   even after they are spent. The tank's own orders count in `guardUnitOrders` and the distant party-wide ones in
   `escortPartyOrders`: two spent distant tries must not leave the tank unable to go when the NPC comes back within
   reach (the send spacing is shared, the counters are not).
-* **The escort comes before the fight on his road.** When the NPC is more than `kEscortFightOrderYd` (20 yd) from the
-  lead bot in a fight, the order names no bot: a party-wide `attack <guid>` sends every damage bot at the unit on him
-  (`DoAttack` leaves a healer alone and a tank on a living mob of its own on it), so the tank keeps its fight where it
-  stands while the others break off and walk with the NPC. Closer than 20 yd the tank itself goes, as before. The pick's
-  reach is the NPC's (`kEscortAttackerYd`, 30 yd); a unit only within the lead bot's own `kGuardYd` is the tank's (a
-  unit near the tank, not the whole damage line's). The party holds the plan's spot while he walks, so a unit on him
-  60+ yd from the lead bot is still the one whose kill saves the event (live 12-04: the Vipers killed him while the
-  party fought 3636 at the spot). No movement order is added: the fight block keeps its one movement owner, and the
-  escort orders keep the same spacing and retries.
+* **The escort comes before the fight on his road.** A unit on the NPC is the fight's first order, measured from the
+  NPC (`kEscortAttackerYd`, 30 yd), so a unit on him 60+ yd from the lead bot still counts (live 12-04: the Vipers
+  killed him while the party fought 3636 at the spot). While it is beyond the tank's own `kGuardYd` the party heads
+  there first: `EscortFollowTick` sends the lead bot a `move` to a point `kEscortStopYd` short of the NPC, the party
+  follows the lead, and the tank drags its target along; a new move goes out no sooner than `kEscortWalkResendMs` and
+  only once the NPC walked `kEscortRetargetYd` from the point, with no follow after `kEscortWalkCapMs` (one movement
+  owner, #727: the follow holds the tick). Once a unit on him is within the tank's reach the tank goes at it; a unit
+  beyond that reach is the damage line's (the order names no bot: `DoAttack` leaves a healer alone and a tank on a
+  living mob of its own on it). Closer than `kEscortFightOrderYd` (20 yd) with no unit on him, the hold stands as
+  before. The escort orders keep the guard's 2 s spacing and their own `kGuardOrdersPerUnit` tries; an order the host
+  refuses (the unit unseen, no line) spends no try: the unit is passed over `kEscortRefusedIgnoreMs` (5 s) and tried
+  again, and a refused follow move ends the follow for that fight.
 * **The escort is read where he walks.** The NPC is read before the spot's `kSeeYd` visibility gate
   (`ReadEscortNpc`): a follow may take the party past the point's window, and there the hold goes on with him instead of
   walking back to the point (past the window, `HoldStep`'s approach hop is skipped for him). The hold's units are read
@@ -892,7 +895,10 @@ Two rules changed:
   entry (`StepWorld::CreatureAttackers`), so a wave chasing him past the radius and a road mob the rows never name are
   both the hold's while they are on him. A fight that pins the party off both him and the spot still reads the units
   on him (the attackers only; `holdUnitsRead` stays false so no unit rule takes that partial list for a full one), and
-  an escort whose NPC is read alive with its event on opens the hold's `eventOn` in the fight block without it. A dead
+  an escort whose NPC is read alive with its event on opens the hold's `eventOn` in the fight block without it. The
+  full list needs the entry scan (centered on the lead bot, `range`) to cover the NPC's own radius (`holdUnitsRead` is
+  false when `range < distance(lead, NPC) + radius`): a wave unit that switched to a pet and stayed out there is alive
+  and unseen by the scan, so the empty list must not end the hold. A dead
   one is read too, and the hold then stands where it is while its own 10 s gone timer names him (no walk back to the
   point first). Two limits keep the wide read honest: the extra attackers are
   read only once `Run::eventStarted` (a stray before the wave must not pass for the event's start, and its leaving must
@@ -912,13 +918,14 @@ on the gossip with his name; `TestEscortReadRules` covers the stray before the w
 and a refused escort target (its own `kGuardOrdersPerUnit` retries, then the healer's pick-up with `guardOrders` at 1).
 These fail on the code before the three fixes (4 and 6 checks), and `TestEscortRetriesStopEngage` (a spent attacker is
 not re-sent through the ordinary engage, its count stays at the cap, `guardOrders` at 0) fails on the old fallback.
-`TestEscortAttackerAwayInFight` has the party fighting 3636 at the hold spot with the Disciple 60 yd on and a Viper on
-him: the first order is the party-wide `attack <viper>` (no bot named, `guardOrders` still 0), the next tick is the
-spacing, the second is the same again, and the party's own pack gets its pick-up only once the escort's tries are spent.
-The same order goes out with the tank pinned 45 yd off the spot (outside its 40 yd radius) and the Disciple on the
-other side, 115 yd off: the rescue is not gated on the hold's area.
-`TestEscortAttackerBudgetsAndOffSight` spends the far dispatch's two tries on the party-wide order, walks the Disciple
-back within 20 yd and shows the tank's own tries (untouched) send it; and with the party pinned 70 yd off the spot and
-140 yd off him (both out of sight) it shows his attacker still read off him (`holdUnitsRead` false) and the party-wide
-order going out.
-`test_run_wc: 891 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
+`TestEscortAttackerAwayInFight` has the party fighting 3636 at the hold spot with the Disciple 60 yd on and a Viper
+on him: the first order is a `move` toward him (the list is partial, `holdUnitsRead` false), and with the party close
+the tank goes at the Viper; with the Disciple 18 yd on and the Viper 30 yd past him the damage line is ordered (no bot
+named, `guardOrders` still 0), the next tick is the spacing, the second is the same again, and the party's own pack
+gets its pick-up only once the escort's tries are spent; the follow also goes out with the tank pinned 45 yd off the
+spot (outside its 40 yd radius) and the Disciple on the other side, 115 yd off (not gated on the hold's area).
+`TestEscortAttackerBudgetsAndOffSight` spends the far dispatch's two tries, brings the Disciple within reach and shows
+the tank's own tries (untouched) send it; shows a refused party-wide order (OrderRefused) spending no try, quiet for
+the 5 s window and tried again after it; and with the party pinned 70 yd off the spot and 140 yd off him (both out of
+sight) it shows his attacker still read off him (`holdUnitsRead` false) and the follow going out.
+`test_run_wc: 901 checks, 0 failed (plan: 302 steps, 31 legs, 193 unit rows)`.
