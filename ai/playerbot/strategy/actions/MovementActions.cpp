@@ -38,6 +38,7 @@
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
 #include "playerbot/BossMovementOwnerPolicy.h"
+#include "SpellAuraDefines.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h" // the isolation probe's nearest-poly ceiling
@@ -1513,6 +1514,14 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
         return false;
     uint32 const nowMs = WorldTimer::getMSTime();
     int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    // A disabled timer from water breathing is not a countdown: the bot cannot drown and keeps its fight or follow (the dead are
+    // refused above). Only a disabled timer with no breathing aura is the unknown case the rule waits out.
+    if (breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING))
+    {
+        lastMove.breathSurfaceSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
     if (!deep)
     {
         // Surfaced: the deep-water read no longer holds at the bot's own z (the water lies below it). While it is still over
@@ -1523,11 +1532,11 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
             return false;
         }
         BotSwimPolicy::BreathWatch const held = BotSwimPolicy::BreathWatchStep(false, breathLeft, nowMs,
-            lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs);
+            lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
         return held == BotSwimPolicy::BreathWatch::Hold;
     }
     BotSwimPolicy::BreathWatch const step = BotSwimPolicy::BreathWatchStep(bot->IsUnderWater(), breathLeft, nowMs,
-        lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs);
+        lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
     if (step == BotSwimPolicy::BreathWatch::None || step == BotSwimPolicy::BreathWatch::End)
         return false;
     if (step == BotSwimPolicy::BreathWatch::Surface)

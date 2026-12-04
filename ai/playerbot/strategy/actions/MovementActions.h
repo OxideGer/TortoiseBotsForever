@@ -290,12 +290,15 @@ namespace ai
         float magmaRingChaseAngle = 0.0f;
     };
 
-    // The breath watchdog's action row (BotSwimPolicy.h BreathWatchStep): the move itself is SurfaceForBreath.
+    // The breath watchdog's action row (BotSwimPolicy.h BreathWatchStep): the move itself is SurfaceForBreath. It is useful in any
+    // movement mode, a stay included: an idle party holding a run point is exactly the case that drowned, and the trigger already
+    // gates on the deep water and the breath.
     class SurfaceForBreathAction : public MovementAction
     {
     public:
         SurfaceForBreathAction(PlayerbotAI* ai) : MovementAction(ai, "surface for breath") {}
         bool Execute(Event&) override { return SurfaceForBreath(ai, bot); }
+        bool isUseful() override { return true; }
     };
 
     class FleeAction : public MovementAction

@@ -291,28 +291,38 @@ class BreathWatchWiringTest(unittest.TestCase):
 
     def test_the_action_is_the_watchdog(self):
         surface = body(MOVES, "bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)", "\n}\n")
-        self.assertIn("BotSwimPolicy::BreathWatchStep(bot->IsUnderWater(), breathLeft,", surface)
-        self.assertIn("lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs", surface)
+        self.assertIn("BotSwimPolicy::BreathWatchStep(bot->IsUnderWater(), breathLeft, nowMs,", surface)
+        self.assertIn("lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs", surface)
         self.assertIn("getMSTime()", surface)
         self.assertIn("level + 1.0f", surface)
         self.assertIn('"TortoiseBots: surface for breath: %s breath %d s"', surface)
         # The rule is gated on the swim knob like the settle (DeepWaterUnder checks it) and clears the state when it is off.
         self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive()", surface)
         self.assertIn("lastMove.breathSurfaceSinceMs = 0;", surface)
-        # The action row calls it, and the Run gate reads the same owner.
-        self.assertIn("bool Execute(Event&) override { return SurfaceForBreath(ai, bot); }", (ROOT / "ai/playerbot/strategy/actions/MovementActions.h").read_text())
+        # A water-breathing bot cannot drown: a disabled timer from the aura is not the unknown countdown.
+        self.assertIn("breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING)", surface)
+        self.assertIn("breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING)", BOSS)
+        # The action row calls it, is useful in a stay, and the trigger/action share the clock in "last movement".
+        header = (ROOT / "ai/playerbot/strategy/actions/MovementActions.h").read_text()
+        self.assertIn("bool Execute(Event&) override { return SurfaceForBreath(ai, bot); }", header)
+        self.assertIn("bool isUseful() override { return true; }", header)
         self.assertIn("bool ai::SurfacingForBreath(PlayerbotAI* ai)", MOVES)
         self.assertIn("return lastMove.breathSurfaceSinceMs != 0;", body(MOVES, "bool ai::SurfacingForBreath(PlayerbotAI* ai)", "\n}\n"))
+        # The trigger starts the same underwater clock the action reads, so the unknown-timer wait is not doubled.
+        self.assertIn("lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;", BOSS)
+        self.assertIn("lastMove.breathRetrySinceMs", BOSS)
 
     def test_the_run_waits_while_surfacing(self):
-        self.assertIn("static bool MovementWaitsForBreath(PlayerbotAI* ai, std::string const& verb)", ORDERS)
-        wait = body(ORDERS, "static bool MovementWaitsForBreath(PlayerbotAI* ai, std::string const& verb)", "\n}\n")
-        self.assertIn("if (!ai::SurfacingForBreath(ai))", wait)
-        for verb in ('"move-direct"', '"come"', '"follow"', '"stay"', '"attack"'):
-            self.assertIn(verb, wait)
-        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)", "\n}\n")
-        self.assertIn("if (MovementWaitsForBreath(ai, o.verb))", run)
-        self.assertLess(run.index("MovementWaitsForBreath"), run.index("FindPlayer(o.owner)"))
+        # The queue is held, not popped-with-ok: the order stays pending and is executed after the surfacing ends.
+        empty = ORDERS.index("if (rec->second.queue.empty())\n        return;")
+        hold = ORDERS.index("if (ai::SurfacingForBreath(ai))")
+        run = ORDERS.index("while (!rec->second.queue.empty())")
+        self.assertLess(empty, hold)
+        self.assertLess(hold, run)
+        block = ORDERS[hold:run]
+        self.assertIn("for (Order& pending : rec->second.queue)", block)
+        self.assertIn("pending.queuedAt = now;", block)
+        self.assertNotIn("MovementWaitsForBreath", ORDERS)
 
     def test_the_state_survives_a_move_clear(self):
         self.assertIn("breathSurfaceSinceMs = other.breathSurfaceSinceMs;", LASTMOVE)

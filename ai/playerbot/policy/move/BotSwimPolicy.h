@@ -136,11 +136,14 @@ namespace ai::BotSwimPolicy
     // whenever the core's breath timer runs low, holds it at the surface until the timer is full again, and gives it back after
     // at most one minute so a bot that cannot reach air (a ceiling, a fight that pins it) returns to its normal behaviour.
     inline constexpr std::int32_t kBreathLowMs = 20000;
-    // A bot whose core breath timer is disabled (-1: the timer has not started yet, water breathing, dead) is surfaced when it has
-    // been under water this long, so an unknown timer cannot hide a drowning bot.
+    // A bot whose core breath timer is disabled (-1: the timer has not started yet) is surfaced when it has been under water this
+    // long, so an unknown timer cannot hide a drowning bot. A bot that cannot drown (water breathing) is never surfaced on this rule.
     inline constexpr std::uint32_t kBreathUnknownMs = 25000;
     // One surfacing lasts at most this long; after it the watchdog stops ordering the bot up.
     inline constexpr std::uint32_t kBreathSurfaceMaxMs = 60000;
+    // After a surfacing that ran its minute still under water (a ceiling, a pinned fight) the bot gets this long of its normal
+    // behaviour before the watchdog may try again: an immediate re-arm would take the movement back every tick.
+    inline constexpr std::uint32_t kBreathRetryMs = 30000;
 
     enum class BreathWatch
     {
@@ -150,17 +153,19 @@ namespace ai::BotSwimPolicy
         End         // breath full again or the surfacing ran its minute: normal behaviour resumes
     };
 
-    // One tick of the watchdog. `underwaterSinceMs` and `surfaceSinceMs` are the watchdog's clock on the bot (0 = not started);
-    // the caller keeps them and passes them back every tick. Under water and no surfacing: the breath below kBreathLowMs starts
-    // one (a disabled timer uses the underwater clock and kBreathUnknownMs). Surfacing: hold while under water, and end when the
-    // bot is out of the water and the timer is full again (the core stops it: -1) or the minute is spent.
+    // One tick of the watchdog. `underwaterSinceMs`, `surfaceSinceMs` and `retrySinceMs` are the watchdog's clock on the bot
+    // (0 = not started); the caller keeps them and passes them back every tick. Under water and no surfacing: the breath below
+    // kBreathLowMs starts one (a disabled timer uses the underwater clock and kBreathUnknownMs). Surfacing: hold while under
+    // water, and end when the bot is out of the water and the timer is full again (the core stops it: -1) or the minute is spent;
+    // a timed-out surfacing leaves a kBreathRetryMs window of normal behaviour. All elapsed times are wrap-safe.
     inline BreathWatch BreathWatchStep(bool underWater, std::int32_t breathLeftMs, std::uint32_t nowMs,
-        std::uint32_t& underwaterSinceMs, std::uint32_t& surfaceSinceMs)
+        std::uint32_t& underwaterSinceMs, std::uint32_t& surfaceSinceMs, std::uint32_t& retrySinceMs)
     {
-        auto const elapsed = [nowMs](std::uint32_t sinceMs) { return sinceMs != 0 && nowMs >= sinceMs ? nowMs - sinceMs : 0; };
+        auto const elapsed = [nowMs](std::uint32_t sinceMs) { return sinceMs != 0 ? nowMs - sinceMs : 0u; };
         if (!underWater)
         {
             underwaterSinceMs = 0;
+            retrySinceMs = 0;
             if (!surfaceSinceMs)
                 return BreathWatch::None;
             if (breathLeftMs < 0 || elapsed(surfaceSinceMs) >= kBreathSurfaceMaxMs)
@@ -177,9 +182,16 @@ namespace ai::BotSwimPolicy
             if (elapsed(surfaceSinceMs) >= kBreathSurfaceMaxMs)
             {
                 surfaceSinceMs = 0;
+                retrySinceMs = nowMs ? nowMs : 1;
                 return BreathWatch::End;
             }
             return BreathWatch::Hold;
+        }
+        if (retrySinceMs)
+        {
+            if (elapsed(retrySinceMs) < kBreathRetryMs)
+                return BreathWatch::None;
+            retrySinceMs = 0;
         }
         bool const low = breathLeftMs >= 0 ? breathLeftMs < kBreathLowMs
                                             : elapsed(underwaterSinceMs) >= kBreathUnknownMs;
@@ -190,16 +202,19 @@ namespace ai::BotSwimPolicy
     }
 
     // Whether the watchdog wants the bot this tick without advancing its clock: surfacing already, or under water with a low (or
-    // unknown) breath. The trigger reads this; the action owns BreathWatchStep.
+    // unknown) breath and no retry window running. The trigger reads this; the action owns BreathWatchStep.
     inline bool BreathWatchDue(bool underWater, std::int32_t breathLeftMs, std::uint32_t nowMs,
-        std::uint32_t underwaterSinceMs, std::uint32_t surfaceSinceMs)
+        std::uint32_t underwaterSinceMs, std::uint32_t surfaceSinceMs, std::uint32_t retrySinceMs)
     {
+        auto const elapsed = [nowMs](std::uint32_t sinceMs) { return sinceMs != 0 ? nowMs - sinceMs : 0u; };
         if (surfaceSinceMs)
             return true;
         if (!underWater)
             return false;
+        if (retrySinceMs && elapsed(retrySinceMs) < kBreathRetryMs)
+            return false;
         if (breathLeftMs >= 0)
             return breathLeftMs < kBreathLowMs;
-        return underwaterSinceMs != 0 && nowMs >= underwaterSinceMs && nowMs - underwaterSinceMs >= kBreathUnknownMs;
+        return elapsed(underwaterSinceMs) >= kBreathUnknownMs;
     }
 }

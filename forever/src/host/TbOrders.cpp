@@ -512,21 +512,8 @@ void ApplyKit(PlayerbotAI* ai, uint8 role, bool setRole)
     ai->SetMovementStrategy(freeMove ? "free" : (stay ? "stay" : (guard ? "guard" : "follow")));
 }
 
-// #727: the breath watchdog owns a bot's movement while it surfaces (SurfaceForBreath). A movement order that would send it back
-// down waits until the bot is up again; it answers ok without moving, so the run re-reads its step on the next tick instead of
-// pausing on a failure.
-static bool MovementWaitsForBreath(PlayerbotAI* ai, std::string const& verb)
-{
-    if (!ai::SurfacingForBreath(ai))
-        return false;
-    return verb == "move-direct" || verb == "come" || verb == "follow" || verb == "stay" || verb == "attack" ||
-        verb == "focus" || verb == "assist" || verb == "pull" || verb == "pullback";
-}
-
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
-    if (MovementWaitsForBreath(ai, o.verb))
-        return "ok";
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
     if (!owner || !owner->IsInWorld())
         owner = bot;
@@ -1350,6 +1337,15 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     if (rec->second.queue.empty())
         return;
     uint32 const now = NowMs();
+    // #727: the breath watchdog owns the bot's movement while it surfaces (SurfaceForBreath). Every queued order waits here
+    // instead of pulling the bot back down; refreshing queuedAt stops the order age timer from expiring an order the watchdog
+    // made wait, and the queue (the bot's engine is ticking) is the same one the run reads as pending.
+    if (ai::SurfacingForBreath(ai))
+    {
+        for (Order& pending : rec->second.queue)
+            pending.queuedAt = now;
+        return;
+    }
     while (!rec->second.queue.empty())
     {
         Order order = std::move(rec->second.queue.front());

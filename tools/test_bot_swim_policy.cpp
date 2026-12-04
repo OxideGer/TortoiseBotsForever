@@ -201,61 +201,70 @@ static void TestCombatSettleNeedsLowBreath()
 }
 
 // The breath watchdog: under water with the breath below the low line starts a surfacing; the timer full again (the core's -1) or
-// a minute spent ends it; a disabled timer is surfaced after the unknown-timer wait, never before.
+// a minute spent ends it; a timed-out ascent leaves a retry window of normal movement; a disabled timer is surfaced after the
+// unknown-timer wait, never before.
 static void TestBreathWatchdog()
 {
     using Watch = BreathWatch;
-    std::uint32_t underwater = 0, surface = 0;
+    std::uint32_t underwater = 0, surface = 0, retry = 0;
     // Under water with 30 s of breath: nothing to do.
-    CHECK(BreathWatchStep(true, 30000, 1000, underwater, surface) == Watch::None);
+    CHECK(BreathWatchStep(true, 30000, 1000, underwater, surface, retry) == Watch::None);
     CHECK(underwater == 1000);
     CHECK(surface == 0);
     // Exactly the low line is not yet low; one ms under it starts the surfacing.
-    CHECK(BreathWatchStep(true, kBreathLowMs, 2000, underwater, surface) == Watch::None);
-    CHECK(BreathWatchStep(true, kBreathLowMs - 1, 3000, underwater, surface) == Watch::Surface);
+    CHECK(BreathWatchStep(true, kBreathLowMs, 2000, underwater, surface, retry) == Watch::None);
+    CHECK(BreathWatchStep(true, kBreathLowMs - 1, 3000, underwater, surface, retry) == Watch::Surface);
     CHECK(surface == 3000);
     // Still under water on the way up: hold, never a second log.
-    CHECK(BreathWatchStep(true, 5000, 4000, underwater, surface) == Watch::Hold);
+    CHECK(BreathWatchStep(true, 5000, 4000, underwater, surface, retry) == Watch::Hold);
     CHECK(surface == 3000);
     // At the surface the timer refills: hold until the core stops it (full = -1), then resume.
-    CHECK(BreathWatchStep(false, 20000, 5000, underwater, surface) == Watch::Hold);
+    CHECK(BreathWatchStep(false, 20000, 5000, underwater, surface, retry) == Watch::Hold);
     CHECK(underwater == 0);
-    CHECK(BreathWatchStep(false, -1, 6000, underwater, surface) == Watch::End);
+    CHECK(BreathWatchStep(false, -1, 6000, underwater, surface, retry) == Watch::End);
     CHECK(surface == 0);
     // Normal ticks afterwards do nothing.
-    CHECK(BreathWatchStep(false, -1, 7000, underwater, surface) == Watch::None);
+    CHECK(BreathWatchStep(false, -1, 7000, underwater, surface, retry) == Watch::None);
 
-    // A bot that cannot reach air is given back after one minute, then may surface again.
+    // A bot that cannot reach air is given back after one minute, then gets a retry window before the watchdog may take it again.
     underwater = 0;
     surface = 0;
-    CHECK(BreathWatchStep(true, 1000, 10000, underwater, surface) == Watch::Surface);
-    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs - 1, underwater, surface) == Watch::Hold);
-    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs, underwater, surface) == Watch::End);
+    retry = 0;
+    CHECK(BreathWatchStep(true, 1000, 10000, underwater, surface, retry) == Watch::Surface);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs - 1, underwater, surface, retry) == Watch::Hold);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs, underwater, surface, retry) == Watch::End);
     CHECK(surface == 0);
-    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs + 1, underwater, surface) == Watch::Surface);
+    CHECK(retry == 10000 + kBreathSurfaceMaxMs);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs + 1, underwater, surface, retry) == Watch::None);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs + kBreathRetryMs - 1, underwater, surface, retry) == Watch::None);
+    CHECK(BreathWatchStep(true, 0, 10000 + kBreathSurfaceMaxMs + kBreathRetryMs, underwater, surface, retry) == Watch::Surface);
 
     // A disabled timer: surfaced only after the unknown-timer wait under water; a known timer uses the low line at once.
     underwater = 0;
     surface = 0;
-    CHECK(BreathWatchStep(true, -1, 100, underwater, surface) == Watch::None);
-    CHECK(BreathWatchStep(true, -1, 100 + kBreathUnknownMs - 1, underwater, surface) == Watch::None);
-    CHECK(BreathWatchStep(true, -1, 100 + kBreathUnknownMs, underwater, surface) == Watch::Surface);
+    retry = 0;
+    CHECK(BreathWatchStep(true, -1, 100, underwater, surface, retry) == Watch::None);
+    CHECK(BreathWatchStep(true, -1, 100 + kBreathUnknownMs - 1, underwater, surface, retry) == Watch::None);
+    CHECK(BreathWatchStep(true, -1, 100 + kBreathUnknownMs, underwater, surface, retry) == Watch::Surface);
     // Leaving the water before the wait resets the clock.
     underwater = 0;
     surface = 0;
-    CHECK(BreathWatchStep(true, -1, 1000, underwater, surface) == Watch::None);
-    CHECK(BreathWatchStep(false, -1, 2000, underwater, surface) == Watch::None);
+    retry = 0;
+    CHECK(BreathWatchStep(true, -1, 1000, underwater, surface, retry) == Watch::None);
+    CHECK(BreathWatchStep(false, -1, 2000, underwater, surface, retry) == Watch::None);
     CHECK(underwater == 0);
-    CHECK(BreathWatchStep(true, -1, 3000, underwater, surface) == Watch::None);
+    CHECK(BreathWatchStep(true, -1, 3000, underwater, surface, retry) == Watch::None);
     CHECK(underwater == 3000);
 
-    // The trigger's read agrees with the rule, without advancing the clock.
-    CHECK(!BreathWatchDue(false, 30000, 1000, 0, 0));
-    CHECK(BreathWatchDue(true, 19999, 1000, 1000, 0));
-    CHECK(!BreathWatchDue(true, 20000, 1000, 1000, 0));
-    CHECK(BreathWatchDue(true, -1, 100 + kBreathUnknownMs, 100, 0));
-    CHECK(!BreathWatchDue(true, -1, 100 + kBreathUnknownMs - 1, 100, 0));
-    CHECK(BreathWatchDue(true, 60000, 100, 0, 1));
+    // The trigger's read agrees with the rule, without advancing the clock, and honours the retry window.
+    CHECK(!BreathWatchDue(false, 30000, 1000, 0, 0, 0));
+    CHECK(BreathWatchDue(true, 19999, 1000, 1000, 0, 0));
+    CHECK(!BreathWatchDue(true, 20000, 1000, 1000, 0, 0));
+    CHECK(BreathWatchDue(true, -1, 100 + kBreathUnknownMs, 100, 0, 0));
+    CHECK(!BreathWatchDue(true, -1, 100 + kBreathUnknownMs - 1, 100, 0, 0));
+    CHECK(BreathWatchDue(true, 60000, 100, 0, 1, 0));
+    CHECK(!BreathWatchDue(true, 1000, 5000, 1000, 0, 4000));
+    CHECK(BreathWatchDue(true, 1000, 5000 + kBreathRetryMs, 1000, 0, 5000));
 }
 
 int main()

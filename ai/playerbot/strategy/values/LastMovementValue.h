@@ -95,6 +95,7 @@ namespace ai
             swimSettleTries = other.swimSettleTries;
             breathUnderwaterSinceMs = other.breathUnderwaterSinceMs;
             breathSurfaceSinceMs = other.breathSurfaceSinceMs;
+            breathRetrySinceMs = other.breathRetrySinceMs;
             routeReplayLogAt = other.routeReplayLogAt;
             magmaRefusal = other.magmaRefusal;
             placeUnstick = other.placeUnstick;
@@ -191,10 +192,11 @@ namespace ai
         uint32 swimSettleWindowMs = 0;
         uint32 swimSettleTries = 0;
         // The breath watchdog's clock (BotSwimPolicy.h BreathWatchStep): ms it has been under water continuously (0 = not under),
-        // and the ms the current surfacing started (0 = not surfacing). clear() leaves them alone: a move's clear must not end a
-        // surfacing or restart the unknown-timer clock.
+        // the ms the current surfacing started (0 = not surfacing), and the ms a timed-out surfacing gave movement back (0 = no
+        // retry window). clear() leaves them alone: a move's clear must not end a surfacing or restart the unknown-timer clock.
         uint32 breathUnderwaterSinceMs = 0;
         uint32 breathSurfaceSinceMs = 0;
+        uint32 breathRetrySinceMs = 0;
         // Wall-clock of the last "route replay kept the stored leg" line (one
         // per bot per kRouteReplayLogSeconds, MovementActions.cpp); clear()
         // leaves it alone.

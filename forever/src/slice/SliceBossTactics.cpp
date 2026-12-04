@@ -6,6 +6,7 @@
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
+#include "SpellAuraDefines.h"
 #include "playerbot/RaidStrategyPolicy.h"
 #include "playerbot/strategy/generic/BossTacticsStrategy.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
@@ -2795,17 +2796,28 @@ bool BreathWatchTrigger::IsActive()
         bot->IsFlying())
     {
         lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
         return false;
     }
     if (!bot->IsUnderWater())
     {
         lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
         return false;
     }
     float level = 0.0f, groundZ = 0.0f;
     if (!ai::DeepWaterUnder(bot, level, groundZ))
     {
         lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    // Water breathing disables the core timer: the bot cannot drown, so the unknown-timer fallback must not surface it.
+    if (breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING))
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
         return false;
     }
     uint32 const nowMs = WorldTimer::getMSTime();
@@ -2813,8 +2825,8 @@ bool BreathWatchTrigger::IsActive()
     // is due after kBreathUnknownMs under water, not one more wait after the trigger first fired.
     if (!lastMove.breathUnderwaterSinceMs)
         lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;
-    return ai::BotSwimPolicy::BreathWatchDue(true, bot->GetMirrorTimerLeft(BREATH_TIMER), nowMs,
-        lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs);
+    return ai::BotSwimPolicy::BreathWatchDue(true, breathLeft, nowMs, lastMove.breathUnderwaterSinceMs,
+        lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
 }
 
 void RaidDungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
