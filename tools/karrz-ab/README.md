@@ -21,7 +21,7 @@ Run the sampler first so the start time is captured, then the dungeon run:
 Stop the sampler when the run ends (Ctrl-C), then score the CSV. Each run needs
 its own `--out` file: the sampler refuses an existing file. Only `https://`
 endpoints, or `http://` on loopback, are accepted. Exit codes for the sampler: 0 finished, 2 bad arguments, config or an
-existing `--out` file, 3 poll failure limit reached.
+existing `--out` file, 3 required-poll failure limit reached.
 
 Credentials are never printed, written or taken from the command line. They come only from:
 
@@ -54,7 +54,11 @@ Tests (standard library only):
 `dungeon_catalog.py` adds 13 keys. The sampler polls required bosses in plan order,
 then the optional observations. Both sides send the **explicit** encounter index to
 `.instance getbossstate`; using the position in a reordered list would poll the wrong
-boss. Optional observations get normal `<label>_alive` CSV fields.
+boss. Optional observations get normal `<label>_alive` CSV fields. An unavailable or failed
+optional poll records `-1` and emits an optional-observation warning; it does not
+increment the consecutive-failed-sample counter. Member and required-boss failures
+still count toward `--max-errors`. A sample with only optional failures resets that
+counter, so unscored observations cannot terminate an otherwise healthy capture.
 
 | Key | Map | Final label (metadata) |
 |---|---:|---|

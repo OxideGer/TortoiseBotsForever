@@ -283,7 +283,9 @@ def make_header(members: list[str], bosses: list[str]) -> list[str]:
     return head
 
 
-def sample(args, transport: Transport, started_monotonic: float) -> tuple[dict, list[str]]:
+def sample(args, transport: Transport, started_monotonic: float,
+           optional_warnings: list[str] | None = None) -> tuple[dict, list[str]]:
+    """Return row and required-poll errors; optional failures remain unknown observations."""
     dungeon = DUNGEONS[args.dungeon]
     members = [m.strip() for m in args.members.split(",") if m.strip()]
     row: dict[str, object] = {}
@@ -309,15 +311,18 @@ def sample(args, transport: Transport, started_monotonic: float) -> tuple[dict, 
     row["map"] = map_seen if map_seen > 0 else -1
 
     encounters = polled_encounters(dungeon)
+    optional_names = {boss[0] for boss in dungeon.get("optional", [])}
+    warnings = optional_warnings if optional_warnings is not None else []
     for name, encounter_id in encounters:
+        diagnostics = warnings if name in optional_names else errors
         try:
             text = transport.command(f".instance getbossstate {encounter_id} {args.tank}")
         except (OSError, http.client.HTTPException, TimeoutError) as exc:
-            errors.append(f"{name} (encounter {encounter_id}): {type(exc).__name__}")
+            diagnostics.append(f"{name} (encounter {encounter_id}): {type(exc).__name__}")
             text = ""
         state = parse_boss_state(text)
         if state == -1:
-            errors.append(f"{name} (encounter {encounter_id}): no usable reply")
+            diagnostics.append(f"{name} (encounter {encounter_id}): no usable reply")
         row[f"{name}_alive"] = state
 
     row["elapsed_s"] = round(time.monotonic() - started_monotonic, 1)
@@ -373,7 +378,11 @@ def main(argv=None) -> int:
         try:
             while time.monotonic() < t_end:
                 tick = time.monotonic()
-                row, errors = sample(args, transport, started)
+                optional_warnings: list[str] = []
+                row, errors = sample(args, transport, started, optional_warnings)
+                if optional_warnings:
+                    print(f"sample {int(row['elapsed_s'])}s: optional observation warning(s): "
+                          f"{', '.join(optional_warnings[:3])}", file=sys.stderr)
                 if errors:
                     failed += 1
                     print(f"sample {int(row['elapsed_s'])}s: {len(errors)} problem(s): {', '.join(errors[:3])}",

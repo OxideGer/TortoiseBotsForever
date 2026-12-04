@@ -1,10 +1,13 @@
 """Offline transport fixtures: no SOAP connection, game process, or compiler."""
 import argparse
 import csv
+import contextlib
+import io
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sampler
@@ -71,6 +74,66 @@ class DungeonCatalog(unittest.TestCase):
                 header = sampler.make_header(['Tank'], [name for name, _ in polls])
                 self.assertEqual(set(row), set(header))
                 self.assertEqual(header[-len(polls):], [name+'_alive' for name, _ in polls])
+
+
+    def run_main_fixture(self, transport):
+        class Clock:
+            now = 0.0
+            def monotonic(self):
+                return self.now
+            def sleep(self, seconds):
+                self.now += seconds
+        clock = Clock()
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'capture.csv')
+            with mock.patch.object(sampler, 'load_credentials', return_value=('http://127.0.0.1:1/', 'fixture', 'fixture')), \
+                 mock.patch.object(sampler, 'Transport', return_value=transport), \
+                 mock.patch.object(sampler.time, 'monotonic', side_effect=clock.monotonic), \
+                 mock.patch.object(sampler.time, 'sleep', side_effect=clock.sleep), \
+                 contextlib.redirect_stderr(stderr):
+                rc = sampler.main(['--side', 'a', '--dungeon', 'dm_north', '--out', path,
+                                   '--members', 'Tank', '--tank', 'Tank', '--interval', '1',
+                                   '--max-minutes', '0.11'])
+            with open(path, newline='') as f:
+                rows = list(csv.DictReader(f))
+        return rc, rows, stderr.getvalue()
+
+    def test_optional_failure_does_not_abort_after_five_samples(self):
+        rc, rows, diagnostic = self.run_main_fixture(FakeTransport(429, unknown=11))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(row['Kreeg_alive'] == '-1' for row in rows))
+        self.assertIn('optional observation warning(s): Kreeg (encounter 11)', diagnostic)
+        self.assertNotIn('consecutive failed samples', diagnostic)
+
+    def test_optional_transport_exception_is_warning_not_fatal(self):
+        class OptionalTimeout(FakeTransport):
+            def command(self, command):
+                if command == '.instance getbossstate 11 Tank':
+                    raise TimeoutError('fixture')
+                return super().command(command)
+        rc, rows, diagnostic = self.run_main_fixture(OptionalTimeout(429))
+        self.assertEqual((rc, len(rows)), (0, 7))
+        self.assertTrue(all(row['Kreeg_alive'] == '-1' for row in rows))
+        self.assertIn('optional observation warning(s): Kreeg (encounter 11): TimeoutError', diagnostic)
+
+    def test_required_failure_still_aborts_after_five_samples(self):
+        rc, rows, diagnostic = self.run_main_fixture(FakeTransport(429, unknown=12))
+        self.assertEqual((rc, len(rows)), (3, 5))
+        self.assertTrue(all(row['Fengus_alive'] == '-1' for row in rows))
+        self.assertIn('5 consecutive failed samples; stopping', diagnostic)
+
+    def test_member_failure_still_aborts_after_five_samples(self):
+        class MissingMember(FakeTransport):
+            def command(self, command):
+                if command == '.tb where Tank':
+                    return 'unavailable'
+                return super().command(command)
+        rc, rows, diagnostic = self.run_main_fixture(MissingMember(429))
+        self.assertEqual((rc, len(rows)), (3, 5))
+        self.assertTrue(all(row['Tank_alive'] == '-1' for row in rows))
+        self.assertIn('5 consecutive failed samples; stopping', diagnostic)
 
     def test_existing_dungeon_polling_unchanged(self):
         for key, count in [('rfc',4),('wc',8),('sfk',8)]:
