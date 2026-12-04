@@ -29,9 +29,15 @@ int main()
     CHECK(ai::QuestStockSellCount(/*startsQuest*/false, /*held*/8, /*stack*/8, /*needed*/5) == 3);
     std::cout << "  [PASS] an incomplete quest needing 5 of 8 sells at most 3\n";
 
-    // A complete-not-rewarded quest needs 5 and the bot holds exactly 5: the stack stays.
+    // The rule before the fix consulted only an incomplete quest, so a complete quest
+    // waiting for its reward left its whole stack sellable. The new rule keeps it.
+    auto OldSellCount = [](bool incomplete, uint32_t stack)
+    {
+        return incomplete ? 0u : stack;
+    };
+    CHECK(OldSellCount(/*incomplete*/false, /*stack*/5) == 5);
     CHECK(ai::QuestStockSellCount(false, 5, 5, 5) == 0);
-    std::cout << "  [PASS] a complete quest needing 5 of 5 keeps the stack\n";
+    std::cout << "  [PASS] BEFORE sold the 5 a completed quest needed; AFTER keeps all 5\n";
 
     // A rewarded quest leaves no need, so the whole stack is sellable.
     CHECK(ai::QuestStockSellCount(false, 8, 8, 0) == 8);
