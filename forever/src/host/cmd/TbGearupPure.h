@@ -466,6 +466,18 @@ inline bool Replaces(Candidate const& candidate, Candidate const& worn)
     return candidate.itemLevel > worn.itemLevel;
 }
 
+// The pieces a slot may still grant, in the order the handler walks them. With a worn piece only the candidates that beat it stay,
+// whatever the mode: `replace` ranks the whole pool, so the worn piece (usually the best or second best) and every weaker piece are
+// in the list, and granting one of those would equip a downgrade and destroy the better piece the swap displaced. An empty slot
+// keeps the whole list.
+inline std::vector<Candidate> GrantableAttempts(std::vector<Candidate> attempts, Candidate const* worn)
+{
+    if (worn)
+        attempts.erase(std::remove_if(attempts.begin(), attempts.end(),
+            [worn](Candidate const& candidate) { return !Replaces(candidate, *worn); }), attempts.end());
+    return attempts;
+}
+
 // Whether granting a two-hander onto the main hand improves the worn weapon setup: it also takes the off hand, so without `replace`
 // it must beat the worn main hand and the worn off hand together (no worn main hand scores 0). The two scores add because they are the
 // same role value per slot.

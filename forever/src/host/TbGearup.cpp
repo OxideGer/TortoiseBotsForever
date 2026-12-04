@@ -30,6 +30,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -401,12 +402,22 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             // for no gain (two slots holding one entry is not an upgrade).
             if (gearup::DuplicatesPairedSlot(candidate.itemId, wornEntry, pairedEntry))
                 continue;
-            // A unique piece the character already owns cannot be granted again - except the one it is wearing in the slot under test.
-            // Dropping that one would rank a worse fallback first and a `replace` run would swap the unique piece out for it.
-            if (candidate.unique && candidate.itemId != wornEntry && target->HasItemCount(candidate.itemId, 1, true))
+            // A unique piece the character already owns cannot be granted again. The one it is already wearing counts as owned, and
+            // the attempt filter never grants a worn piece anyway (it cannot beat itself).
+            if (candidate.unique && target->HasItemCount(candidate.itemId, 1, true))
                 continue;
             if (std::find(picked.begin(), picked.end(), candidate.itemId) != picked.end())
                 continue;
+            // The class, level and armour rules above are head knowledge; the core also checks the live character (weapon skill,
+            // unique-equip and level, the two-hand and off-hand state). A candidate it would refuse is not a candidate: dropping it
+            // here means the slot does not spend one of its attempts on a piece the character can never wear (four untrained weapon
+            // skills must not hide a usable fifth piece).
+            if (candidate.itemId != wornEntry)
+            {
+                uint16 probe = 0;
+                if (target->CanEquipNewItem(slot, probe, candidate.itemId, true) != EQUIP_ERR_OK)
+                    continue;
+            }
 
             gearup::Candidate entry;
             entry.itemId = candidate.itemId;
@@ -431,11 +442,11 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         context.canDualWield = canDualWield;
         context.mainHandIsTwoHanded = mainHandIsTwoHanded;
 
-        // Without `replace` a worn piece restricts the pool to real improvements, so the best rare cannot hide an uncommon that would
-        // improve the slot; an empty slot or `replace` ranks the whole pool.
+        // A worn piece restricts the attempts to real improvements, in both modes: with `replace` the pool is ranked whole, so the
+        // worn piece and every weaker piece are in the list, and a lesser fallback must not be equipped over a better worn one.
         gearup::Candidate worn;
-        bool const replacing = current && currentProto && !replace;
-        if (replacing)
+        bool const hasWorn = current && currentProto;
+        if (hasWorn)
         {
             worn.itemId = wornEntry;
             worn.itemLevel = static_cast<uint16>(currentProto->GetBaseItemLevel());
@@ -464,7 +475,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
 
         // Every wearable piece for the slot in the order the command picks by, the spec's own armour type first and the lower armour
         // type the class can still wear after it. A slot is attempted down this list: one piece the core refuses (a full backpack, a
-        // missing weapon skill, a unique already owned) must not leave the slot empty while the next piece would fit.
+        // busy character, an item its unique count rejects) must not leave the slot empty while the next piece would fit.
         std::vector<gearup::Candidate> attempts;
         for (bool armorFallback : { false, true })
         {
@@ -476,17 +487,9 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             std::sort(part.begin(), part.end(), gearup::Preferred);
             attempts.insert(attempts.end(), part.begin(), part.end());
         }
-        if (replacing)
-            attempts.erase(std::remove_if(attempts.begin(), attempts.end(),
-                [&worn](gearup::Candidate const& candidate) { return !gearup::Replaces(candidate, worn); }), attempts.end());
+        if (hasWorn)
+            attempts = gearup::GrantableAttempts(std::move(attempts), &worn);
 
-        if (!attempts.empty() && current && attempts.front().itemId == current->GetEntry())
-        {
-            ++tally.kept;
-            gearup::ReserveSlot(current->GetEntry(), picked);
-            say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role) : 0, {}, 0, 0);
-            continue;
-        }
         if (attempts.empty())
         {
             if (current)
@@ -504,7 +507,8 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         }
 
         // Four pieces are enough to tell "the core refuses this slot" from "the best pick was unlucky": a slot with more than four
-        // refusals ends the same way, and every refused grant is created and undone again.
+        // refusals ends the same way, and every refused grant is created and undone again. The probe above already dropped the pieces
+        // the character can never wear, so only a grant or a swap can spend a try here.
         constexpr size_t kMaxAttempts = 4;
         uint32 const firstCandidate = attempts.front().itemId;
         int32 const firstScore = ScoreItem(firstCandidate, role);
@@ -541,8 +545,19 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         }
         if (!chosen)
         {
-            ++tally.refused;
-            say("refused", firstCandidate, firstScore, firstWhy);
+            // Nothing the core accepted beat the worn piece: it stays, and `replace` has nothing to destroy. An empty slot that
+            // refused every piece keeps the `refused` answer.
+            if (hasWorn)
+            {
+                ++tally.kept;
+                gearup::ReserveSlot(wornEntry, picked);
+                say("kept", wornEntry, ScoreItem(wornEntry, role));
+            }
+            else
+            {
+                ++tally.refused;
+                say("refused", firstCandidate, firstScore, firstWhy);
+            }
         }
     }
 }
