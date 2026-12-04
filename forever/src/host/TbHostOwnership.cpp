@@ -7,11 +7,11 @@
 // "not on this host" ones also count under a feature of the unported list, so `.tb unported` shows how often the engine asked.
 // Every answer is listed in forever/docs/SLICE1-R6B-NOTES.md (section 3, choice c). The real owners of these names
 // (BotActivityLease.cpp, AhBotSellerAccount.cpp, RandomBotAccountRegistry.cpp,
-// GuildOrderStore.cpp, commands/Commander.cpp, behavior/PlayerConvenience.cpp) are not part of the slice: if one is ported, its
-// function must leave this file (a duplicate symbol at link says so).
+// GuildOrderStore.cpp, commands/Commander.cpp) are not part of the slice: if one is ported, its
+// function must leave this file (a duplicate symbol at link says so). The summon service
+// (behavior/PlayerConvenience.h) left this file for host/TbHostSummon.cpp.
 
 #include "host/TbCoreGlue.h"
-#include "behavior/PlayerConvenience.h"
 #include "runtime/AhBotSellerAccount.h"
 #include "runtime/BotActivityLease.h"
 #include "runtime/BotGearService.h"
@@ -21,6 +21,7 @@
 #include "runtime/RunReleaseHold.h"
 #include "host/TbH3.h"
 #include "host/TbHostGuildOrderDisenchant.h"
+#include "host/gear/TbGearMode.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRunHooks.h"
 #include "host/run/TbRun.h"                 // #313 (c): a live run's member or leader holds the Dungeon lease
@@ -30,17 +31,26 @@
 
 namespace TortoiseBots
 {
-// ---- BotGearService (runtime/BotGearService.cpp): no pinned gear cap. ----
+// ---- BotGearService (runtime/BotGearService.cpp): the pin is the remembered gear mode (host/gear/TbGearMode.cpp). ----
 BotGearService& BotGearService::Instance()
 {
     static BotGearService instance;
     return instance;
 }
 
-uint32_t BotGearService::PinnedCap(uint32_t /*guidLow*/) const
+bool BotGearService::IsPinned(uint32_t guidLow) const
 {
-    tbcompat::Unported(tbcompat::Feature::PoolServices);
-    return 0;
+    return gear::HasGearMode(guidLow);
+}
+
+uint32_t BotGearService::PinnedCap(uint32_t guidLow) const
+{
+    return gear::GearModeOf(guidLow).ilvlCap;
+}
+
+void BotGearService::UnpinBot(uint32_t guidLow)
+{
+    gear::ForgetGearMode(guidLow);
 }
 
 // ---- BotActivityLeaseManager (runtime/BotActivityLease.cpp): no bot holds a lease, every bot is Idle, except a COMMANDED bot (H4). ----
@@ -98,19 +108,8 @@ BotActivity BotActivityLeaseManager::GetActivity(uint32_t guidLow) const
 #endif
 }
 
-// ---- PlayerConvenience (behavior/PlayerConvenience.cpp) ----
-PlayerConvenience& PlayerConvenience::Instance()
-{
-    static PlayerConvenience instance;
-    return instance;
-}
-
-// The summon of a bot to its master: false = "not accepted", the callers then do nothing (they test the result). The host's own
-// BotMgr::Think already teleports a bot that is on another map or more than 100 yd from its master.
-bool PlayerConvenience::RequestSummon(Player* /*requester*/, Player* /*bot*/, Player* /*anchor*/)
-{
-    return false;
-}
+// ---- PlayerConvenience ----
+// The real service is host/TbHostSummon.cpp (the summon service); its stand-in here is gone.
 
 // ---- AhBotSellerAccount (runtime/AhBotSellerAccount.cpp): no auction bot sellers. ----
 AhBotSellerAccount& AhBotSellerAccount::Instance()
@@ -249,6 +248,12 @@ bool IsRunKillFirst(Player* bot, uint32_t entry)
 std::vector<uint32_t> const* RunArmedAreaTriggers(Player* bot)
 {
     return run::BotRunArmedTriggers(bot);
+}
+
+// A run-armed trigger's script ran: the run disarms it for good.
+void NoteRunAreaTriggerFired(Player* bot, uint32_t id)
+{
+    run::BotRunNoteTriggerFired(bot, id);
 }
 
 // 0 = "no bound run plan".

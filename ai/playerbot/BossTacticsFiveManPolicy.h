@@ -27,9 +27,11 @@ inline bool BossTacticsMap(uint32_t map) { return FiveManMap(map) || RaidTactics
 inline bool FiveManKind(BossTacticKind kind)
 {
     return kind==BossTacticKind::Interrupt || kind==BossTacticKind::KillFirst ||
-        kind==BossTacticKind::Behind || kind==BossTacticKind::AvoidCast;
+        kind==BossTacticKind::Behind || kind==BossTacticKind::AvoidCast ||
+        // The Blackfathom Deeps Sleep cleanse needs it; its own gate is the aura tactics switch.
+        kind==BossTacticKind::DispelPriority;
 }
-// Kinds that run on a raid map: the five-man four plus every raid kind whose action and trigger are in the slice. Pull
+// Kinds that run on a raid map: the five-man kinds plus every raid kind whose action and trigger are in the slice. Pull
 // gates, seek pulls and add crews stay out until the raids that use them bring their own actions.
 inline bool RaidKind(BossTacticKind kind)
 {
@@ -55,6 +57,57 @@ inline bool FiveManSafetyAction(std::string const& name)
 {
     return name=="boss tactics stand" || name=="boss tactics step behind" || name=="boss tactics avoid cast";
 }
+// Nobody is sent after a kill-first add further away than this.
+constexpr float kFiveManKillFirstRangeYd = 40.0f;
+
+// One live unit the kill-first pick may consider.
+struct FiveManKillFirstCandidate
+{
+    int priority = 256;          // the lowest priority of the kill_first rows naming the unit; 256 = no row names it
+    float distanceYd = 0.0f;     // distance from the bot
+    bool victimIsHealer = false; // its current victim is one of the party's healers
+};
+
+// The running kill-first pick: `index` is the caller's slot for the chosen candidate, -1 before one is chosen.
+struct FiveManKillFirstPick
+{
+    int index = -1;
+    int priority = 256;
+    float distanceYd = 0.0f;
+    bool victimIsHealer = false;
+};
+
+// Fold one candidate into the pick: the lowest priority wins, then a candidate whose victim is one of the party's
+// healers, then the nearer one; nothing beyond kFiveManKillFirstRangeYd is ever chosen. Folding (rather than building
+// a list) keeps the per-tick picker allocation-free. Returns whether the candidate became the pick.
+inline bool ConsiderFiveManKillFirst(FiveManKillFirstPick& pick, int index, FiveManKillFirstCandidate const& candidate)
+{
+    if (candidate.priority >= 256 || !(candidate.distanceYd <= kFiveManKillFirstRangeYd))
+        return false;
+    if (pick.index >= 0)
+    {
+        if (candidate.priority > pick.priority)
+            return false;
+        if (candidate.priority == pick.priority)
+        {
+            if (candidate.victimIsHealer != pick.victimIsHealer)
+            {
+                if (!candidate.victimIsHealer)
+                    return false;
+            }
+            else if (!(candidate.distanceYd < pick.distanceYd))
+            {
+                return false;
+            }
+        }
+    }
+    pick.index = index;
+    pick.priority = candidate.priority;
+    pick.distanceYd = candidate.distanceYd;
+    pick.victimIsHealer = candidate.victimIsHealer;
+    return true;
+}
+
 // What a temporary pull wait (WaitForAttackMultiplier) still lets through on a five-man map: the safety movements, and the
 // interrupt of a listed cast. An interrupt only ever targets a unit that is already engaged with the group (ScanBossTactics),
 // so it pulls nothing new; holding it back during the wait is what let a sleep or a heal land (job lesson: a generic pull or

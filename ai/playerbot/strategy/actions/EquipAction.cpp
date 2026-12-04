@@ -2,6 +2,7 @@
 #include "playerbot/strategy/ItemVisitors.h"
 #include "playerbot/playerbot.h"
 #include "EquipAction.h"
+#include "ForceItemUsageStore.h"
 
 #include <set>
 
@@ -21,10 +22,13 @@
 #include "../../../runtime/policy/hire/HireSourceGuardPolicy.h"
 #include "../../../runtime/policy/hire/HireGearPolicy.h"
 #include "host/TbCommandedEquipHost.h"
+#include "host/TbHostMoved.h"
 #include "host/TbPoolBags.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbPoolGearHost.h"
+#include "host/TbUnitHelpers.h"
 #include "host/TbGuidKey.h"
+#include "../../../../runtime/policy/gear/GearProgressionPolicy.h"
 
 using namespace ai;
 
@@ -41,24 +45,6 @@ bool IsItemCurrentlyEquipped(Player* bot, Item* item)
         return item->GetBagSlot() == INVENTORY_SLOT_BAG_0 &&
             item->GetSlot() >= INVENTORY_SLOT_BAG_START && item->GetSlot() < INVENTORY_SLOT_BAG_END;
     return item->GetBagSlot() == INVENTORY_SLOT_BAG_0 && item->GetSlot() < INVENTORY_SLOT_ITEM_START;
-}
-
-bool SetForceItemUsageIfChanged(PlayerbotAI* ai, Item* item, ForceItemUsage usage, bool onlyIfNone)
-{
-    if (!ai || !item || !item->GetTemplate())
-        return false;
-    AiObjectContext* context = ai->GetAiObjectContext();
-    if (!context)
-        return false;
-    uint32 const itemId = item->GetEntry();
-    ForceItemUsage const current = AI_VALUE2_EXISTS(ForceItemUsage, "force item usage", itemId, ForceItemUsage::FORCE_USAGE_NONE);
-    if (onlyIfNone && current != ForceItemUsage::FORCE_USAGE_NONE)
-        return false;
-    if (current == usage)
-        return false;
-    SET_AI_VALUE2(ForceItemUsage, "force item usage", itemId, usage);
-    RESET_AI_VALUE2(ItemUsage, "item usage", ItemQualifier(item).GetQualifier());
-    return true;
 }
 }
 
@@ -547,6 +533,20 @@ bool EquipUpgradesAction::Execute(Event& event)
             TortoiseBots::EffectiveHireGearTier(
                 sPlayerbotAIConfig.hireGearTiersEnabled, sPlayerbotAIConfig.hireGearStartTier)))
         return false;
+    // The milestone table (AiPlayerbot.GearProgressionSystem.Enable) dresses a
+    // level-60 pool bot that plays with a real player; a bag upgrade that scores
+    // higher must not swap pieces straight back out of the curated set. An
+    // explicit gear order runs with its own flag and is not held back.
+    if (!tbs_w6::ExplicitEquipOrderFlag())
+    {
+        Player* milestoneMaster = ai->GetMaster();
+        if (TortoiseBots::gear::GearProgressionEligible(
+                sPlayerbotAIConfig.gearProgressionSystemEnabled, sPlayerbotAIConfig.randomGearProgression,
+                tbs_poolgear::IsPoolBot(bot), tbs_poolgear::IsHired(bot), isClaimed,
+                milestoneMaster && isRealPlayer_Helper(milestoneMaster),
+                milestoneMaster && IsInGroup_Helper(bot, milestoneMaster), bot->GetLevel()))
+            return false;
+    }
     // Worn gear is never touched in combat. This action is reachable from the
     // combat engine - WorldPacketHandlerStrategy::InitCombatTriggers installs
     // the same node list as the non-combat one, and bots ding on the killing
@@ -685,6 +685,11 @@ bool EquipUpgradesAction::Execute(Event& event)
 
     for (auto& item : items)
     {
+        // A piece the test kit moved by hand is not the audit's to take back: `.tb unequip` and a `.tb equip` displacement leave the instance
+        // where the caller put it, and this pass (the 5-minute node or a real pickup) scans the whole bag, not only that instance.
+        // `.tb equip` is an explicit order and still wears it.
+        if (tbhost::hostmoved::Is(bot->GetGUID(), item->GetGUID()))
+            continue;
         // Re-score against the equipment as it stands now: the visitor scored
         // every candidate before the loop ran, so after equipping one item a
         // later candidate would still carry the usage it got for the slot it

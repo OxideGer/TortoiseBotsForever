@@ -19,7 +19,7 @@ TortoiseBots fills a **ForeverCore** realm with bots and lets you take some of t
 ## What you need
 
 - A character to play, and one to four more characters on your own account that you want as bots.
-- A server that runs TortoiseBots **with the bot engine** and has the module switched on (`TortoiseBots.Enable = 1`, off by default).
+- A server that runs TortoiseBots **with the bot engine** and the module switched on (`TortoiseBots.Enable = 1`, on by default).
 - The [TortoiseBotsForeverManager](commands/addon.md) addon (`/tbfm`, also `/tb`, `/tbot` and `/tortoise`) in your client's `Interface/AddOns/` folder. Optional, but easier than typing commands. A server that enables the add-on hint sends one system line with the download link about 45 seconds after you log in without it; you are told once per character.
 
 The `.bot` command is for players only while `TortoiseBots.Player.Commands = 1` (the default). A server admin can turn it off; then only GameMasters may use `.bot`.
@@ -48,7 +48,8 @@ A pool bot you invite into your guild becomes a **guild bot**: you and your guil
 - Up to four of your own characters can be online as bots at once by default (`TortoiseBots.Player.MaxBots`; a server may raise it to 39). An account can hold only one session, so a character already logged in by a person cannot become a bot.
 - Want to play the alt yourself? Log into it from the character screen; the bot session ends by itself.
 - `.bot stats` shows the fleet in one line; `.bot stats <Name>` shows one bot's level, class, health, mana, money, zone and whether it follows, stays or is free.
-- A summoned bot arrives next to you only when neither of you is in combat, the bot is alive, neither of you is on a taxi or being teleported, and neither of you is in a battleground; the same bot has a short wait between summons (`AiPlayerbot.OwnedBotSummonCooldown`, 300 seconds by default).
+- A summoned bot arrives beside you (on the ground the core finds in your sight) only when the summons allow it: by default the bot must be alive and neither of you in combat, on a taxi or being teleported, and neither of you in a battleground; the same bot has a short wait between summons (`AiPlayerbot.OwnedBotSummonCooldown`, 300 seconds by default). The five `AiPlayerbot.OwnedBotSummon*` switches (combat, dead master, dead bot, revive, repair) open the refusals; all are off by default.
+- Invite a bot in your party from the game client: it accepts and follows you. With `AiPlayerbot.OwnedBotSummonWhenGroup = 1` it is summoned to you on the accept when it stands farther than sight range on your map. A warlock's Ritual of Summoning, or a meeting stone or innkeeper used with a bot of yours selected, also brings the bot to you (or you to a bot standing at a stone); see [Summon](commands/roster-and-hiring.md#being-invited-and-summoned-by-the-game).
 - A dead bot is raised where it fell with `.bot revive <Name>` (or `.bot revive all`); with the word `here` it is raised and brought to you. You must be alive and out of combat, both of you, and the same short wait applies.
 - To travel the other way, `.bot goto <Name>` takes you to one of your own bots when the server enables `AiPlayerbot.PlayerGotoOwnBot` (off by default), with its own wait and fee and the same instance rules. See [Go to](commands/roster-and-hiring.md#go-to).
 
@@ -79,11 +80,11 @@ Other actions of the Turtle build — `cc <mark>`, `aoe`, `auto cc`, `sap`, `loo
 
 ## Free bots and the pool
 
-A fresh install has no bots in the world. The server admin enables the pool and starts it:
+A fresh install is populated: the module (`TortoiseBots.Enable = 1`), the pool (`TortoiseBots.Pool.Enable = 1`, `TargetOnline = 20`), the dungeon-finder fill (`AiPlayerbot.RandomBotLftEnabled = 1`) and the battleground fill (`TortoiseBots.Bg.Enable = 1`) ship on, so pool bots are created and logged in on the first start. To tune or quiet it:
 
-1. `TortoiseBots.Pool.Enable = 1` in `tortoisebots.conf` (`worldserver.conf.d/tortoisebots.conf`).
-2. `.tb pool create <n>` makes pool characters (up to `TortoiseBots.Pool.MaxCharacters`, 50 by default).
-3. `.tb pool start` keeps `TortoiseBots.Pool.TargetOnline` bots online (0 by default; `.tb pool population low|high` uses the 10/50 presets).
+1. `.tb pool create <n>` makes pool characters ahead of time (the pool also fills itself to `TargetOnline` at startup, up to `TortoiseBots.Pool.MaxCharacters`, 50 by default).
+2. `.tb pool start` keeps `TortoiseBots.Pool.TargetOnline` bots online (20 by default; `.tb pool population low|high` uses the 10/50 presets).
+3. Turn any service off: `TortoiseBots.Pool.Enable = 0` stops the pool, `TortoiseBots.Bg.Enable = 0` stops the battleground fill, and `TortoiseBots.Enable = 0` stops the module.
 
 Free bots quest, grind, loot, vendor, repair, train, run capital errands, fish, disenchant and may take a guild invite. The full list is in [What bots can do](features.md) and [Bot pool](../server/bot-pool.md).
 

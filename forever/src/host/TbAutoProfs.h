@@ -23,5 +23,10 @@ bool Enabled();
 // Returns count of skills/recipes updated or taught.
 std::uint32_t Sync(Player* bot, char const* why);
 
+// May a trainer teach this row to the bot (TbAutoProfsPure.h TrainerPrimaryFitsPlan): false only for a pool bot, with
+// AutoProfessions on, when the row starts a primary profession outside its pair. Read by the shared trainer check
+// (tbhost::town::CanTeachTrainerSpellFor), so the trip, the probe and the visit agree.
+bool TrainerRowFitsPlan(Player const* bot, std::uint32_t trainerSpellId);
+
 } // namespace autoprofs
 } // namespace TortoiseBots

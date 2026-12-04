@@ -3,6 +3,7 @@
 #include "playerbot/TravelMgr.h"
 #include "host/TbTravelHelpers.h"
 #include "host/TbHostTravelPurposes.h"
+#include <cstdlib>
 
 // The value bodies live in the both-core pair (TbCompatWL4.h + ai/cmangos-compat-wl4.h): their Turtle answers read the
 // guild-order, alt/hire and trainer services of the full build, their ForeverCore answers the reduced data this core
@@ -21,13 +22,18 @@ EntryTravelPurposeMap EntryTravelPurposeMapValue::Calculate()
 
 bool NeedTravelPurposeValue::Calculate()
 {
+    // #302: the herb and ore node trips are answered by the native host (tbhost::travel::PurposeNeeded); every other
+    // purpose keeps its answer below.
+    uint32 const purpose = uint32(std::strtoul(getQualifier().c_str(), nullptr, 10));
+    if (tbhost::travel::PurposeNeeded(ai, bot, purpose))
+        return true;
     return TravelPurposeNeedCompat(ai, getQualifier(), activeNodeProbe);
 }
 
 bool ShouldTravelNamedValue::Calculate()
 {
-    // #302: the trainer trip is answered by the native host (tbhost::travel); the compat pair still answers every other
-    // named purpose (none is served on this core yet).
+    // #302/#583: the named trips this core serves (city, guild meeting, mount, trainer class/mount/trade/pet) are answered
+    // by the native host (tbhost::travel); the compat pair still answers the purposes it does not serve.
     if (tbhost::travel::NamedPurposeNeeded(ai, bot, getQualifier(), activeTrainerProbe))
         return true;
     return TravelNamedPurposeCompat(ai, bot, chat, getQualifier(), activeTrainerProbe);

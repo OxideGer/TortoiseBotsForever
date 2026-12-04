@@ -28,7 +28,7 @@ engagedUnits	1617	A	filled	33	Unit::getAttackers Unit.h:741, GetVictim :743, IsI
 engagedRead	1618	A	filled	13	Unit::getAttackers Unit.h:741, GetVictim :743, IsInCombat :1075 of the bots and their pets
 nestUnits	1622	no	skipped	1	not read by an RFC run (fight reads (engaged units, attackers, lead hit)): the Facts() default stands
 nestUnitsRead	1623	D	never	0	no read site in DungeonRunPolicy.h
-respawnNest	1625	no	forced	2	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
+respawnNest	1625	no	forced	2	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
 charmedFighting	1628	check	skipped	2	not read by an RFC run (other): the Facts() default stands
 ownFightUnits	1635	check	filled	1	one ObjectAccessor::GetUnit per remembered guid handle (Alive/Dead/Gone; a dropped handle stays Unknown)
 ownFightRead	1636	A	filled	2	one ObjectAccessor::GetUnit per remembered guid handle (Alive/Dead/Gone; a dropped handle stays Unknown)
@@ -56,9 +56,11 @@ directJoinSupported	1676	no	skipped	1	not read by an RFC run (config copy (aipla
 deadNames	1677	A	filled	11	the lead's group slots: a slot with no player in the world counts dead and 1000 yd away
 anchorPathRead	1681	A	filled	2	one PathGenerator query (PathGenerator.h:86), only on the tick after a gather asked
 anchorReachable	1682	yes	filled	1	one PathGenerator query (PathGenerator.h:86), only on the tick after a gather asked
+anchorPathYd	1773	yes	filled	1	the same query's own length (PathGenerator.h:100), read with anchorPathRead; a way back over 3x the straight line, or over 60 yd with a storey between, is a detour
 directPathCrossesPack	1686	A	notknown	1	false: the test needs the live list of uncleared packs along the path
 approachIncomplete	1692	A	filled	1	one PathGenerator query toward the step point (PathGenerator.h:86/100/102); a path that cannot be read: leadPathGood=false, approachKnown=false
 walkBackRescue	1695	A	forced	3	forced off: the rescue and return teleports are GM powers (spec 5.2), the revive stand-still hold and the dry walk have no reader
+stallGuards	1786	check	config	5	PlayerbotAIConfig DungeonRunStallGuards (default 0), copied once per read (TbRunFacts.cpp:280, TbRunFactsPure.h:139): the WalkTo no-motion guard drops a goal that gets no motion (DungeonRunPolicy.h:8720); the partial-route guards re-send a partial route with budget left and pause one whose budget is spent (8736, 9358-9373)
 healerPullGate	1717	A	forced	1	forced ON: the pull's healer gate (WC run 9, TbRunFactsPure.h ApplyConfig); the host reads each healer's sight line to the lead bot (MemberFact::healerSight, TbRunFacts.cpp)
 walkBackPullCap	1721	A	forced	1	forced to kWalkBackPullCap (WC run 9, TbRunFactsPure.h ApplyConfig): ForeverCore respawns the dungeon's packs, so a walk back pulls the respawned packs on its way
 dryWalk	1698	no	forced	1	forced off: the rescue and return teleports are GM powers (spec 5.2), the revive stand-still hold and the dry walk have no reader
@@ -84,7 +86,7 @@ shortcutRead	1736	yes	filled	1	PathGenerator query and a hostile scan on the tic
 shortcutFor	1737	yes	filled	1	PathGenerator query and a hostile scan on the tick after the policy asked (Run::fightForwardWanted, shortcutWanted)
 shortcutOk	1738	yes	filled	1	PathGenerator query and a hostile scan on the tick after the policy asked (Run::fightForwardWanted, shortcutWanted)
 killFirst	1741	A	filled	5	the engaged units whose entry the plan lists in kill_first (the grid read of a totem key is not ported)
-bossTacticNoCc	1744	no	skipped	2	not read by an RFC run (config copy (aiplayerbot.conf key read once per tick)): the Facts() default stands
+bossTacticNoCc	1744	no	config	2	the map's kill_first and linked_death entries (ai::GetBossTactics().NoCcEntries), read when the automatic crowd control is on
 minHealthPct	1745	A	filled	3	Unit::GetHealth/GetPower of the living bots; priest, paladin or shaman out of combat
 minHealerManaPct	1746	A	filled	2	Unit::GetHealth/GetPower of the living bots; priest, paladin or shaman out of combat
 minManaPct	1747	A	filled	2	Unit::GetHealth/GetPower of the living bots; priest, paladin or shaman out of combat
@@ -111,7 +113,7 @@ standPullOwnAlive	1799	no	skipped	1	not read by an RFC run (firing stand, shot, 
 packResidue	1802	A	filled	13	grid search of the step's entries, classified by the policy's own ClassifyPullRead; Creature::GetCreatureData spawnPoint, GetDefaultMovementType, GetFormation
 packClearMarginYd	1805	A	config	12	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
 packClearRepulls	1806	yes	config	4	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
-stragglerPull	1809	no	forced	1	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
+stragglerPull	1809	no	forced	1	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
 stragglerPathRead	1814	no	skipped	1	not read by an RFC run (other): the Facts() default stands
 stragglerPathFor	1815	no	skipped	1	not read by an RFC run (other): the Facts() default stands
 stragglerPathTank	1816	no	skipped	1	not read by an RFC run (other): the Facts() default stands
@@ -140,7 +142,7 @@ bossAliveZ	1853	yes	filled	4	the matched spawns of the boss entry (S5 unit rows)
 bossSearchDead	1854	yes	filled	1	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchUnloaded	1856	yes	filled	1	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchOwnDead	1860	yes	filled	1	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
-bossSearchNoSpawn	1862	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
+bossSearchNoSpawn	1862	yes	filled	1	the host knows no spawn row of the boss entry on this map (a script summons him): BossSpawns false, and the run's note says the instance was not searched
 bossSearchEventOff	1868	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
 bossSearchEventId	1869	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
 bossSearchEventName	1870	yes	notknown	1	false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)
@@ -148,6 +150,8 @@ bossSearchCorpseGuid	1871	yes	filled	2	the matched spawns of the boss entry (S5 
 bossSearchCorpseX	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseY	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseZ	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
+bossPatrolRead	1959	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon.PathId): one full round at the path speed
+bossPatrolCycleMs	1960	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon or creature_template_addon PathId): one full round at the path speed, its node delays and a script's waypoint pause included
 bossGateStacks	1878	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
 bossGateSpell	1879	yes	forced	1	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
 bossGateMax	1880	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
@@ -161,6 +165,7 @@ seekSiphonDosed	1891	check	notknown	1	false/0: Hakkar's enrage and siphon are ma
 seekSiphonUndosed	1892	check	notknown	1	false/0: Hakkar's enrage and siphon are map 309 only
 objectState	1893	check	skipped	12	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 objectReadable	1898	no	skipped	2	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
+objectIsDoor	2022	no	skipped	2	set by ReadWaitObject (TbRunFactsPure.h:1191, o.found && o.door), called at TbRunFactsPure.h:1637-1702; read only by DoorReadsOpen and DoorReadsClosed (DungeonRunPolicy.h:7957, 7961; used at 17468, 17764, 17802); not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 eventDown	1901	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventData	1902	check	skipped	15	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcRead	1912	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
@@ -203,17 +208,17 @@ leadHeldEntries	1955	check	skipped	1	not read by an RFC run (other): the Facts()
 partyAttackers	1959	A	filled	28	getAttackers of the lead and of the party bots within kGuardYd, Unit::CanReachWithMeleeAutoAttack, PlayerbotAI::IsTank, the 'stay' strategy and 'position' value, PullStrategy
 leadReaching	1964	A	filled	1	getAttackers of the lead and of the party bots within kGuardYd, Unit::CanReachWithMeleeAutoAttack, PlayerbotAI::IsTank, the 'stay' strategy and 'position' value, PullStrategy
 reachAggro	1965	check	filled	3	getAttackers of the lead and of the party bots within kGuardYd, Unit::CanReachWithMeleeAutoAttack, PlayerbotAI::IsTank, the 'stay' strategy and 'position' value, PullStrategy
-joinerCeiling	1969	A	forced	5	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
-aggroWalkRing	1973	A	forced	3	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
+joinerCeiling	1969	A	forced	5	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
+aggroWalkRing	1973	A	forced	3	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
 aheadBodies	1976	no	skipped	2	not read by an RFC run (other): the Facts() default stands
 aheadCeiling	1977	no	skipped	3	not read by an RFC run (other): the Facts() default stands
 aheadStep	1978	no	skipped	4	not read by an RFC run (other): the Facts() default stands
 aheadGuids	1979	no	skipped	4	not read by an RFC run (other): the Facts() default stands
 aheadLosBudget	1980	no	skipped	1	not read by an RFC run (other): the Facts() default stands
 aheadUnavailable	1981	no	skipped	1	not read by an RFC run (other): the Facts() default stands
-pullStand	1984	A	forced	5	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
-standClearance	1988	A	forced	2	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
-standDiscipline	1993	A	forced	4	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
+pullStand	1984	A	forced	5	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
+standClearance	1988	A	forced	2	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
+standDiscipline	1993	A	forced	4	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
 walkBackAfterWonFight	1999	A	config	2	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
 retreatAt2Dead	2002	A	config	1	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
 leadShotYd	2007	A	notknown	10	0: the tank's ranged shot range is not read (pull stand is forced off)
@@ -234,21 +239,27 @@ shotStandBlockPatrols	2027	no	skipped	2	not read by an RFC run (firing stand, sh
 shotStandBlockYd	2028	no	skipped	2	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
 shotStandBlockNowClear	2029	no	skipped	1	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
 standPackReach	2032	D	never	0	no read site in DungeonRunPolicy.h
-standPullPreCc	2037	A	forced	4	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
+standPullPreCc	2037	A	forced	4	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
 holdAheadReach	2038	D	never	0	no read site in DungeonRunPolicy.h
 holdAheadRead	2039	no	skipped	2	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
 holdAheadKnown	2040	no	skipped	3	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
 holdAheadX	2041	no	skipped	2	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
 holdAheadY	2041	no	skipped	2	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
 holdAheadZ	2041	no	skipped	2	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
-autoCc	2045	A	forced	13	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
-autoCcRisky	2046	no	forced	1	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
-autoCcAbove	2047	no	skipped	2	not read by an RFC run (config copy (aiplayerbot.conf key read once per tick)): the Facts() default stands
-leadTargetGuid	2048	no	skipped	3	not read by an RFC run (party roster and lead state): the Facts() default stands
-totemFocus	2052	A	forced	6	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
-auraGatedTargets	2053	yes	forced	1	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
-packFocusSparesTacticUnits	2056	A	forced	1	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, crowd control, totems, nests, straggler pull) are not ported
+autoCc	2045	A	config	13	PlayerbotAIConfig (DungeonRunAutoCc/Above/Risky), copied once per read; the risky families only with DungeonRunAutoCc on
+autoCcRisky	2046	no	config	1	PlayerbotAIConfig (DungeonRunAutoCc/Above/Risky), copied once per read; the risky families only with DungeonRunAutoCc on
+autoCcAbove	2047	no	config	2	PlayerbotAIConfig (DungeonRunAutoCc/Above/Risky), copied once per read; the risky families only with DungeonRunAutoCc on
+leadTargetGuid	2048	no	filled	3	the lead bot's selected target as a guid handle, read when the automatic crowd control is on
+totemFocus	2052	A	forced	6	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
+auraGatedTargets	2053	yes	forced	1	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
+packFocusSparesTacticUnits	2056	A	forced	1	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
 dpsAlive	2060	check	filled	1	living bots that are neither tank nor healer
 ccHeld	2064	check	skipped	6	not read by an RFC run (fight reads (engaged units, attackers, lead hit)): the Facts() default stands
 ccHeldRead	2065	check	skipped	2	not read by an RFC run (fight reads (engaged units, attackers, lead hit)): the Facts() default stands
 pointLiquid	2070	A	filled	0	terrain liquid status at the point (TbCompat LiquidStatusCompat over TerrainInfo::GetLiquidStatus); an unreadable terrain refuses the point
+absentNames	1740	no	skipped	0	not read by an RFC run (a member out of the world): the Facts() default stands
+reviveRouteReturn	1762	no	config	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
+routeReturnStallMs	1765	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
+routeReturnFightCeilingMs	1797	no	skipped	3	conf DungeonRunRouteReturnFightCeilingSec (default 120, TbRunFacts.cpp:262, TbRunFactsPure.h:121): RouteReturnTick (DungeonRunPolicy.h:21199-21222) stops and pauses a route-returning member once its own fight has lasted this long with the enemy losing no health; not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
+routeReturnFarYd	1770	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
+moveReachYd	1807	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read

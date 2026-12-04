@@ -23,15 +23,18 @@ import gen_decision_capture as gen  # noqa: E402
 #   passSpotKnown/...  the island pass spot (a position on the navmesh)
 #   passed             the units a pull already passed
 #   stepPass/aheadNotedPass  run counters (how many times a step was entered)
+#   goalKey            the no-motion guard's goal (StallGoalKey: a hash of a spot, not a credential)
 PRIVACY_ALLOW = {
     "botKeysForPlayers": "doorKeys",
     "stepPass": "runPass",
+    "passes": "routePass",
     "aheadNotedPass": "runPass",
     "passSpotKnown": "islandPass",
     "passX": "islandPass",
     "passY": "islandPass",
     "passZ": "islandPass",
     "passed": "pullPassed",
+    "goalKey": "goalSpot",
 }
 
 PRIVACY = re.compile(r"pass|secret|token|cred|auth|key|account|ip(addr)?\b|email|pwd|pw\b|session|salt",

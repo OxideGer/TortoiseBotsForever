@@ -11,6 +11,7 @@
 #include "host/TbHostProfession.h"
 #include "host/TbHostTown.h"
 #include "host/TbMountShop.h"
+#include "host/run/TbRunHooks.h"
 
 #include "Bag.h"
 #include "CellImpl.h"
@@ -21,6 +22,7 @@
 #include "GameTime.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
+#include "Group.h"
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Log.h"
@@ -196,23 +198,6 @@ uint32_t CountBankableItems(Player* bot)
         {
             ++count;
         }
-    });
-    return count;
-}
-
-uint32_t CountAhSellableItems(Player* bot)
-{
-    uint32_t count = 0;
-    ForEachBagItem(bot, [&](Item* item)
-    {
-        ItemTemplate const* proto = item->GetTemplate();
-        if (!proto)
-            return;
-        if (item->IsSoulBound() || proto->GetClass() == ITEM_CLASS_QUEST || proto->GetQuality() < ITEM_QUALITY_UNCOMMON)
-            return;
-        if (ai::IsAhProfessionTool(proto->GetId(), false) || IsFoodOrWaterOrAmmo(proto))
-            return;
-        ++count;
     });
     return count;
 }
@@ -398,8 +383,40 @@ uint8_t DuelMinLevel()
     return static_cast<uint8_t>(std::clamp<uint32_t>(TortoiseBots::engine::DuelMinimumLevel(), 1, 255));
 }
 
-// Answers whatever duel the core has put this bot in. A challenger the bot knows as its real player master is
-// accepted at any health, anyone else only at 90% or more; both rules are TB's (AcceptDuelAction.h:16-38).
+// A live real player in the bot's party: a bot-only party is nobody's setup.
+bool GroupHasRealPlayer(Player* bot)
+{
+    Group* const group = bot->GetGroup();
+    if (!group)
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        Player* const member = ObjectAccessor::FindPlayer(slot.guid);
+        if (member && member != bot && member->IsInWorld() && member->GetSession() && !member->GetSession()->IsBot())
+            return true;
+    }
+    return false;
+}
+
+// A master with a network session: a bot master does not make the bot part of a player's setup.
+bool HasRealPlayerMaster(Player* bot)
+{
+    ObjectGuid const masterGuid = TortoiseBots::BotMgr::Instance().MasterOf(bot->GetGUID());
+    Player* const master = masterGuid.IsEmpty() ? nullptr : ObjectAccessor::FindPlayer(masterGuid);
+    return master && master->IsInWorld() && master->GetSession() && !master->GetSession()->IsBot();
+}
+
+// A bot that belongs to a player's setup (grouped with or commanded by a real player, or in a `.tb run`) neither challenges another
+// bot nor accepts a bot's challenge: the setup's equips and positions must not be interrupted. A real player may still challenge it.
+bool BotMayDuel(Player* bot)
+{
+    return TortoiseBots::world::BotsMayDuel(GroupHasRealPlayer(bot), HasRealPlayerMaster(bot),
+        TortoiseBots::run::BotInRunningRun(bot));
+}
+
+// Answers whatever duel the core has put this bot in. A challenger the bot knows as its real player master is accepted at any health, anyone
+// else only at 90% or more (TB's, AcceptDuelAction.h:16-38); a bot challenge to a bot in a player's setup is declined. A real player's
+// challenge still follows the same rules.
 void RespondToDuel(Player* bot, BotErrandState& st, uint64_t nowMs)
 {
     if (!bot->duel)
@@ -418,8 +435,12 @@ void RespondToDuel(Player* bot, BotErrandState& st, uint64_t nowMs)
         // TB's HasRealPlayerMaster: a master with a network session; a bot master does not earn the exemption.
         bool const masterIsRealPlayer = master && master->GetSession() && !master->GetSession()->IsBot();
         bool const challengerIsMaster = masterIsRealPlayer && master == initiator;
+        bool const challengerIsBot = initiator && initiator->GetSession() && initiator->GetSession()->IsBot();
+        // A bot challenge is refused while this bot belongs to a player's setup (grouped with or commanded by a real player, or in a run).
+        bool const botsMayDuel = TortoiseBots::world::BotsMayDuel(GroupHasRealPlayer(bot), masterIsRealPlayer,
+            TortoiseBots::run::BotInRunningRun(bot));
         uint8_t const myHpPct = static_cast<uint8_t>(std::clamp<float>(bot->GetHealthPct(), 0.0f, 100.0f));
-        bool const accept = ShouldAcceptBotDuel(
+        bool const accept = (!challengerIsBot || botsMayDuel) && ShouldAcceptBotDuel(
             bot->IsAlive(),
             bot->IsInCombat(),
             challengerIsMaster,
@@ -455,6 +476,9 @@ void ScanForBotDuel(Player* bot, BotErrandState& st, uint64_t nowMs)
 {
     if (!bot->IsAlive() || bot->IsInCombat() || bot->isMoving() || bot->GetCurrentSpell(CURRENT_GENERIC_SPELL))
         return;
+    // A bot that belongs to a player's setup (grouped with or commanded by a real player, or in a run) does not challenge other bots.
+    if (!BotMayDuel(bot))
+        return;
     if (nowMs < st.nextDuelScanMs || nowMs < st.duelCooldownUntilMs || !IsInDuelingArea(bot))
         return;
     st.nextDuelScanMs = nowMs + kDuelScanIntervalMs;
@@ -473,6 +497,9 @@ void ScanForBotDuel(Player* bot, BotErrandState& st, uint64_t nowMs)
         if (!target || target == bot || !target->IsInWorld() || target->FindMap() != bot->FindMap())
             continue;
         if (!mgr.IsFreeBot(target->GetGUID()))
+            continue;
+        // A bot in a player's setup is not a duel partner, even while it is still flagged free.
+        if (!BotMayDuel(target))
             continue;
 
         auto const targetItr = States().find(target->GetGUID());
@@ -517,6 +544,25 @@ void ScanForBotDuel(Player* bot, BotErrandState& st, uint64_t nowMs)
 
 } // namespace
 
+uint32_t AhSellableItemCount(Player* bot)
+{
+    if (!bot)
+        return 0;
+    uint32_t count = 0;
+    ForEachBagItem(bot, [&](Item* item)
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        if (!proto)
+            return;
+        if (item->IsSoulBound() || proto->GetClass() == ITEM_CLASS_QUEST || proto->GetQuality() < ITEM_QUALITY_UNCOMMON)
+            return;
+        if (ai::IsAhProfessionTool(proto->GetId(), false) || IsFoodOrWaterOrAmmo(proto))
+            return;
+        ++count;
+    });
+    return count;
+}
+
 void TickCapitalErrands(Player* bot, uint32_t /*diffMs*/)
 {
     if (!bot || !bot->IsInWorld() || !bot->FindMap() || bot->IsBeingTeleported())
@@ -525,11 +571,23 @@ void TickCapitalErrands(Player* bot, uint32_t /*diffMs*/)
     uint64_t const nowMs = GameTime::GetGameTimeMS();
     BotErrandState& st = States()[bot->GetGUID()];
 
+    // The travel chooser owns the bot's movement while it walks to a destination (issue #583). A walk already under
+    // way is dropped with the chooser's, so the two never drive the bot at once; the service itself is done on arrival,
+    // once the travel target ends and this scheduler runs again.
+    bool const travelOwnsTrip = TortoiseBots::engine::HasActiveTravelTarget(bot);
+
     if (!bot->duel)
         ScanForBotDuel(bot, st, nowMs);
 
     if (st.current.active)
     {
+        if (travelOwnsTrip)
+        {
+            st.current = ActiveErrand{};
+            st.nextGlobalTryMs = nowMs + kErrandFailBackoffMs;
+            return;
+        }
+
         if (!bot->IsAlive() || bot->IsInCombat() || bot->duel != nullptr ||
             (nowMs - st.current.startedAtMs) >= kErrandWalkTimeoutMs)
         {
@@ -639,6 +697,7 @@ void TickCapitalErrands(Player* bot, uint32_t /*diffMs*/)
     in.isMoving = false;
     in.isCasting = false;
     in.inDuel = false;
+    in.travelTargetActive = travelOwnsTrip;
     in.inCapital = inCapital;
     in.auctionEnabled = inCapital && tbhost::ah::IsWorldAuctionEnabled();
     in.unreadMailCount = inCapital ? tbhost::town::GetUnreadMailCount(bot) : 0;
@@ -646,7 +705,7 @@ void TickCapitalErrands(Player* bot, uint32_t /*diffMs*/)
     in.needsMountPurchase = needsMount;
     in.freeBagSlots = inCapital ? CountFreeBagSlots(bot) : 0;
     in.bankableItemCount = (inCapital && in.freeBagSlots <= kBankFreeSlotsThreshold) ? CountBankableItems(bot) : 0;
-    in.ahSellableItemCount = in.auctionEnabled ? CountAhSellableItems(bot) : 0;
+    in.ahSellableItemCount = in.auctionEnabled ? AhSellableItemCount(bot) : 0;
     in.nowMs = nowMs;
     in.nextGlobalTryMs = st.nextGlobalTryMs;
     in.mailboxCooldownUntilMs = st.mailboxCooldownUntilMs;

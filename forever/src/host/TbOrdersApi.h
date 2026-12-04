@@ -16,12 +16,25 @@ namespace h3
 {
 // One queued order. Verbs: follow stay come attack pull endpull release (the `.tb order` verbs) and the run verbs
 //   move-direct   x y z map [instance]: a straight MovePoint(generatePath=false) to the point, the stay position written there (the lead of a direct step);
-//                 the executor refuses it when the bot is no longer in that Map instance
+//                 the executor refuses it when the bot is no longer in that Map instance. A direct step's follower (directJoin != DirectJoinNone) walks
+//                 the lead bot's line instead: to the lead bot's spot first (Path on the navmesh, Straight straight there), then the straight line on to
+//                 the point, or its own straight line (Own); it follows the lead bot again after the crossing
 //   pullback      unit: `pullback my target`, the party hold, the tank's stay position written at its own spot (the pull anchor)
 //   focus         unit: the skull on the unit for the whole fight, every bot attacks its skull target
 //   rest          (none): drink / eat until full, out of combat
 // `come` takes x y z map (an explicit spot). `fromRun`: the order is the run leader's, so its owner is the bot itself and the anchors of a pull hold are the
 // tank's own spot, never the bound commander's (the commander may stand outside the instance).
+
+// How a direct step's follower takes the lead bot's line (RemoteCommander::DirectJoin, kept as plain numbers here: this header stays light). Path and
+// Straight walk to the launch (the lead bot's spot) first, then the straight line to the point; Own walks its own straight line to the point.
+enum DirectFollowerJoin : uint8
+{
+    DirectJoinNone = 0,
+    DirectJoinPath = 1,
+    DirectJoinStraight = 2,
+    DirectJoinOwn = 3,
+};
+
 struct OrderSpec
 {
     std::string verb;
@@ -31,6 +44,9 @@ struct OrderSpec
     float x = 0, y = 0, z = 0;
     uint32 map = 0;
     uint32 instance = 0;        // move-direct: the Map instance the point was made in (0 = not recorded); two copies of a dungeon share the map id
+    // move-direct: a direct step's follower crossing (see DirectFollowerJoin), and the launch it walks to first: the lead bot's spot on the navmesh.
+    uint8 directJoin = DirectJoinNone;
+    float launchX = 0, launchY = 0, launchZ = 0;
     bool placeMaintenance = false; // automatic walk-back or release, not a new player command
     bool fromRun = false;
     bool disengage = false;     // come: a fall back. Stops the swing, the cast and the pet's attack, and holds the bot passive on the way.
@@ -88,6 +104,21 @@ bool QueueRekit(Player* bot, std::string& code, uint32* seq = nullptr);
 // refused (empty string = done, else the refusal code and detail, as `.tb role`). World thread only.
 uint8 BotNaturalRoles(Player* bot);
 bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail);
+
+// One role and/or spec write, the same one `.tb role` and `.tb spec` make. `roleSet` false leaves the stored role and the role map
+// alone (a spec-only change); `specTab` -2 leaves the forced spec tab alone, -1 clears it, 0..2 forces that tab. A tank role is
+// refused (`no-tank-kit`) for a class this slice gives no tank kit, and a tank bit already on the bot is cleared, as `.tb role` does.
+// A bot with a running engine takes the change now: the strategy snapshots are invalidated, the kit is rebuilt from the new role and
+// tab (the movement mode kept), and a changed forced tab refits the gear mode the bot was last geared in. A bot without an engine
+// keeps the stored values for its first engine tick. A real player's character only stores the values (there is no bot kit to rebuild).
+// Empty code = done, else the refusal code and detail. World thread only.
+struct RoleSpecWrite
+{
+    bool roleSet = false;
+    uint8 role = 0;
+    int8 specTab = -2;
+};
+bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std::string& code, std::string& detail);
 
 // Issue #331: puts a role a run start set back, also when the bot is offline or has no engine. A bot in the world with an engine takes
 // the role now (SetBotRole: the stored role, the role map, the kit, `follow`), `how` = "engine"; without one the stored role and the role

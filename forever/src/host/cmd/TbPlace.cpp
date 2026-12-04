@@ -1319,7 +1319,7 @@ void Update()
                 std::string result;
                 if (!h3::OrderOutcome(row.resumeSeq, result))
                     result = "fail:evicted";
-                ResumeStep const step = ResumeProgress(row.resumeSeq, row.resumeSeq, result);
+                ResumeStep const step = ResumeProgress(row.resumeSeq, h3::LastCommandSeq(bot->GetGUID()), result);
                 if (step == ResumeStep::Wait)
                     continue;
                 if (step == ResumeStep::Done)

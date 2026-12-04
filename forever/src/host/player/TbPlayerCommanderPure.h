@@ -475,7 +475,7 @@ inline OrderRefusal DecideOrder(OrderFacts const& facts)
 // typed here; `decisions` is the GameMaster's read path, and `system`, `lfg`, `for` and `reloadplans` are GameMaster only.
 inline std::vector<std::string> const& PlayerRunVerbs()
 {
-    static std::vector<std::string> const kVerbs = { "start", "stop", "pause", "resume", "status", "events" };
+    static std::vector<std::string> const kVerbs = { "start", "stop", "pause", "resume", "skip", "status", "events", "list", "mode", "here" };
     return kVerbs;
 }
 
@@ -491,14 +491,14 @@ inline bool IsPlayerRunVerb(std::string const& verb)
 // `unsupported` rather than `unknown-verb`.
 inline bool IsNonPlayerRunWord(std::string const& verb)
 {
-    static char const* const kWords[] = { "decisions", "system", "lfg", "for", "reloadplans", "list", "mode", "here", "skip" };
+    static char const* const kWords[] = { "decisions", "system", "lfg", "for", "reloadplans" };
     for (char const* known : kWords)
         if (verb == known)
             return true;
     return false;
 }
 
-// "start, stop, pause, resume, status, events" for one help line.
+// Every `.bot run` verb, "start, stop, pause, resume, skip, status, events, list, mode, here", for one help line.
 inline std::string PlayerRunVerbList()
 {
     std::string list;
@@ -704,6 +704,7 @@ struct CmdOutcome
     std::uint32_t refused = 0;        // the bots the end record says refused, 0 when it says none
     std::string result;               // the accepted record's decoded `result`, "" when it has none
     std::vector<std::string> lines;   // the human row lines
+    std::vector<std::string> wire;    // TBM lines the handler emitted (ACTION_TARGET/PENDING), verbatim
 };
 
 inline CmdOutcome ReadCmdReply(std::vector<std::string> const& lines)
@@ -720,6 +721,13 @@ inline CmdOutcome ReadCmdReply(std::vector<std::string> const& lines)
     std::string firstRefusalMsg;
     for (std::string const& line : lines)
     {
+        // The task handler's live lines (TBM:ACTION_TARGET/PENDING) are not
+        // grammar records: keep them verbatim for the addon.
+        if (line.rfind("TBM:", 0) == 0)
+        {
+            out.wire.push_back(line);
+            continue;
+        }
         CmdReplyRecord rec;
         if (!ParseCmdReplyLine(line, rec))
             continue;

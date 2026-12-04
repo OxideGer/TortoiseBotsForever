@@ -30,7 +30,7 @@ class PlacementFollowups(unittest.TestCase):
         place = read('forever/src/host/cmd/TbPlace.cpp')
         body = place.split('else if (row.resumeSeq != 0)', 1)[1].split('\n            else\n', 1)[0]
         self.assertIn('h3::OrderOutcome(row.resumeSeq, result)', body)
-        self.assertIn('ResumeProgress(row.resumeSeq, row.resumeSeq, result)', body)
+        self.assertIn('ResumeProgress(row.resumeSeq, h3::LastCommandSeq(bot->GetGUID()), result)', body)
         self.assertNotIn('h3::LastOrder', body)
         self.assertIn('result = "fail:evicted"', body)
         self.assertIn('commander->GetSession()', body)
@@ -71,6 +71,7 @@ int main() {
     using namespace place;
     assert(ResumeProgress(50,51,"queued") == ResumeStep::Wait);
     assert(ResumeProgress(50,51,"ok") == ResumeStep::Wait);
+    assert(ResumeProgress(50,51,"fail:evicted") == ResumeStep::Wait);
     assert(ResumeProgress(50,50,"fail:busy") == ResumeStep::Failed);
     assert(ResumeProgress(50,50,"queued") == ResumeStep::Wait);
     assert(ResumeProgress(50,50,"ok") == ResumeStep::Done);

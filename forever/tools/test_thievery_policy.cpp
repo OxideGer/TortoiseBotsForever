@@ -259,6 +259,46 @@ int main()
         CHECK(prof::kLockpickingSkillId == 633, "Lockpicking skill line is 633");
     }
 
+    // 11. Trade window: a real player's locked box is picked, nothing else.
+    {
+        CHECK(prof::TradeLockboxUseful(true, true, true, prof::LockboxGate::Ok),
+              "a player's locked box is picked");
+        CHECK(!prof::TradeLockboxUseful(false, true, true, prof::LockboxGate::Ok),
+              "a non-rogue leaves the box alone");
+        CHECK(!prof::TradeLockboxUseful(true, false, true, prof::LockboxGate::Ok),
+              "another bot's box is left alone");
+        CHECK(!prof::TradeLockboxUseful(true, true, false, prof::LockboxGate::Ok),
+              "an empty Do Not Trade slot is left alone");
+        CHECK(!prof::TradeLockboxUseful(true, true, true, prof::LockboxGate::Unlocked),
+              "an already open box is left alone");
+        CHECK(!prof::TradeLockboxUseful(true, true, true, prof::LockboxGate::LowSkill),
+              "a box below the rogue's skill is left alone");
+        CHECK(!prof::TradeLockboxUseful(true, true, true, prof::LockboxGate::NoPickLockSpell),
+              "a rogue without Pick Lock leaves it");
+        CHECK(!prof::TradeLockboxUseful(true, true, true, prof::LockboxGate::NotLockpicking),
+              "a lock the core does not open with Lockpicking is left");
+        CHECK(!prof::TradeLockboxUseful(true, true, true, prof::LockboxGate::NoLock),
+              "an item without a lock is left");
+        CHECK(!prof::TradeLockboxUseful(true, true, true, prof::LockboxGate::NotAContainer),
+              "a locked item with no loot is left");
+    }
+
+    // 12. The recorded pick's arms: the tool is a cast requirement, and the
+    //     window's hold is bounded so a dropped pick cannot mute the accept.
+    {
+        CHECK(prof::kThievesToolsItemId == 5060, "Pick Lock needs Thieves' Tools 5060");
+        CHECK(prof::DecideTradePickArm(true, 0) == prof::TradePickArm::Arm, "tools and a fresh window arm the pick");
+        CHECK(prof::DecideTradePickArm(true, prof::kTradePickMaxArms - 1) == prof::TradePickArm::Arm,
+              "the last arm under the cap still arms");
+        CHECK(prof::DecideTradePickArm(true, prof::kTradePickMaxArms) == prof::TradePickArm::Spent,
+              "the cap stops arming");
+        CHECK(prof::DecideTradePickArm(false, 0) == prof::TradePickArm::NoTools,
+              "no Thieves' Tools means no pick");
+        CHECK(prof::DecideTradePickArm(false, prof::kTradePickMaxArms) == prof::TradePickArm::Spent,
+              "a spent window stays spent without the tool");
+        CHECK(prof::kTradePickMaxArms >= 2, "one dropped pick may be retried");
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

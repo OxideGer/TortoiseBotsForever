@@ -14,6 +14,7 @@
 #include <vector>
 
 class Player;
+class WorldPacket;
 
 namespace TortoiseBots
 {
@@ -60,6 +61,14 @@ void SetQuestGroupMember(Brain* brain, bool inGroup);
 // W1 (review): a master was bound to a live brain (the host ends free mode first). The engine takes the master pointer, then the full
 // reset the adoption path does (travel and grind targets purged, the current path stopped) and the commanded kit. No-op without a brain.
 void BindMaster(Brain* brain, Player* master);
+
+// The summon's follow restore on arrival: the bot follows `master` again, the way the `follow chat shortcut` order does (with `master`
+// as the order's owner, so the engine reads it as its master's order). No-op without a brain or a master. World thread.
+void FollowMaster(Player* bot, Player* master);
+
+// A bot told to stay/guard/hold while its summon was pending must hold where it lands: its stay, guard and return anchors move to the
+// landing and any move toward the old spot is dropped. The stop runs with or without a brain. World thread.
+void AnchorBotAt(Player* bot, uint32 mapId, float x, float y, float z);
 
 // One tick of the engine. `diff` is the world tick's elapsed milliseconds. Before the engine's UpdateAI the bot's queued cast
 // results (BotSession, TbBotSession.h) are handed to the engine: SPELL_FAILURE and an asynchronous CAST_FAILED -> PlayerbotAI::SpellInterrupted
@@ -134,6 +143,15 @@ std::string ServerDiagnosticsJson();
 // The engine's XP multiplier for bots (rates.bot_xp_mult). 1.0 before the engine config is loaded.
 float BotXpRate();
 
+// AiPlayerbot.BotLootRateUncommon / BotLootRateRare as the engine config holds them: the host loot path's extra
+// green/blue roll for a masterless pool bot's own kill. 1.0 (off) before that file is read.
+struct LootBoostRates
+{
+    float uncommon = 1.0f;
+    float rare = 1.0f;
+};
+LootBoostRates BotLootBoostRates();
+
 // A kill the living bot's own blow made: clear the engine's "death count" (the relocation work reads it), so exploration
 // and quest experience cannot make a bot look like a repeated-dying one. No-op without a brain.
 void NoteBotSelfKill(Player* bot);
@@ -146,6 +164,23 @@ void ApplyBotXpRate(Player* bot, uint32& amount);
 // The bot gained a level: expire its travel target, because the new spells make trainer travel relevant. The level-tiered
 // kit top-ups run from the player script's syncs and the engine's own level-up packet handler. No-op without a brain.
 void NoteBotLevelChanged(Player* bot);
+
+// True while the engine holds a travel target the bot is walking or working (the travel chooser owns the capital
+// services then). False without a brain, or when the target is null, expired or cooling down.
+bool HasActiveTravelTarget(Player* bot);
+
+// The bot's active auction-house trip and the house it is heading for. `active` is false without a brain, an
+// inactive travel target, a non-auction-house purpose, or a destination without a valid map position.
+struct AuctionHouseTrip
+{
+    bool active = false;
+    uint32 mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float orientation = 0.0f;
+};
+AuctionHouseTrip ReadAuctionHouseTrip(Player* bot);
 
 // AiPlayerbot.BotAcceptDuelMinimumLevel as the engine config holds it, and 10 (the key's default) before that file is read.
 uint32 DuelMinimumLevel();
@@ -163,6 +198,11 @@ bool IsGuardedHostileTownFor(Player const* bot, uint32 mapId, float x, float y, 
 
 // Executes a legacy action by key for `bot` (used by host world-life errands).
 bool RunAction(Player* bot, char const* action, char const* param);
+
+// Raises one engine trigger with a packet the host built (the text-emote hook). The packet is copied into the trigger,
+// the same way a received packet would be; the event's owner is null, so the action whispers the bot's master. False
+// when the bot has no engine or the trigger is not registered in it. World thread.
+bool RaiseTrigger(Player* bot, char const* trigger, WorldPacket const& packet);
 
 // The periodic action-count snapshot (AiPlayerbot.ActionCountsLog): the engine counts every executed action and
 // this writes the cumulative action_counts.csv rows. No-op without the engine or with the key off.

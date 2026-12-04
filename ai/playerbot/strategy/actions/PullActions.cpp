@@ -86,9 +86,15 @@ void RestampPullParty(Player* tank, uint32 waitSeconds, bool narrowWindow, bool 
                 memberAi->PullWindowLeadKeyed()
                     ? static_cast<uint8>(std::min<uint32>(std::max<uint32>(waitSeconds, ai::kPullLeadCapSeconds), 255))
                     : static_cast<uint8>(waitSeconds));
-        else if (landedNow && memberAi->PullWindowLeadKeyed() &&
-            memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Get() < ai::kPullLeadCapSeconds)
-            memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Set(ai::kPullLeadCapSeconds);
+        else if (landedNow && memberAi->PullWindowLeadKeyed())
+        {
+            // The landed window's ceiling is the lead cap, but never shorter
+            // than the configured join delay: a raised setting must still be
+            // waited out.
+            uint32 const floor = std::min<uint32>(std::max<uint32>(ai::kPullLeadCapSeconds, memberAi->PullWindowMinSeconds()), 255);
+            if (memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Get() < floor)
+                memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Set(static_cast<uint8>(floor));
+        }
         memberAi->GetAiObjectContext()->GetValue<time_t>("combat start time")->Set(time(0));
         // The window's own clock ("pull hold expired").
         memberAi->RestampPullWindow(landedNow);
@@ -131,6 +137,9 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
         if (!healer)
         {
             memberAi->SetMovementStrategy("stay");
+            // The pull's anchor hold now owns this bot's stay: it must not be
+            // lifted as if it were the run's own hold (#846).
+            memberAi->SetRunHoldActive(false);
             ai::PositionMap& posMap = memberAi->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
             ai::PositionEntry stayPos = posMap["stay"];
             stayPos.Set(anchor.getX(), anchor.getY(), anchor.getZ(), anchor.GetMapId());
@@ -139,7 +148,8 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
             holdPos.Set(anchor.getX(), anchor.getY(), anchor.getZ(), anchor.GetMapId());
             posMap["pull hold"] = holdPos;
         }
-        memberAi->StartPullWindow(static_cast<uint8>(windowSeconds), leadKeyed, leadKeyed ? static_cast<uint8>(std::min<uint32>(joinDelaySeconds, 255)) : 0);
+        memberAi->StartPullWindow(static_cast<uint8>(windowSeconds), leadKeyed, leadKeyed ? static_cast<uint8>(std::min<uint32>(joinDelaySeconds, 255)) : 0,
+            false, GuidKeyCompat(tank->GetGUID()));
         memberAi->GetAiObjectContext()->GetValue<time_t>("combat start time")->Set(time(0));
         // Member-owned stance (PlayerbotAI::ParkPetForPullHold): saved on the
         // member's own AI and restored by its own EndPullWindow, so a member
@@ -327,7 +337,11 @@ bool PullbackMyTargetAction::Execute(Event& event)
     // "pullback my target" resolves to no action there). A plain
     // "pull my target" here would walk the whole party at the mob.
     if (!ai->IsTank(bot, true))
+    {
+        if (Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster())
+            ai->TellPlayerNoFacing(requester, "Only a tank can pull");
         return false;
+    }
 
     int seconds = ParsePullbackJoinDelay(event.GetParam());
     uint32 joinDelay = seconds >= 0 ? static_cast<uint32>(seconds)

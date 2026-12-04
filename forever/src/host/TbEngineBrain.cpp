@@ -41,6 +41,7 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "Unit.h"
+#include "WorldPacket.h"
 
 #include "playerbot/BotActionLog.h"
 #include "playerbot/BotDiagnostics.h"
@@ -55,8 +56,10 @@
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 #include "playerbot/strategy/values/LastSpellCastValue.h"
+#include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/TargetValue.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/BotManager.h"
 #include "runtime/HireLifecycle.h"
 #include "runtime/PoolBotIdentityPolicy.h"
 #include "TbBotMgr.h"
@@ -273,7 +276,11 @@ void Dispose(Brain* brain)
     onyxia::Forget(brain->guid);
     // The session's queue is only filled while the brain lives (no consumer afterwards).
     if (brain->session)
+    {
         brain->session->SetCastResultSink(false);
+        brain->session->SetSummonSink(false);
+        brain->session->SetFeedbackSink(false);
+    }
     // PlayerbotAIAdapter::Shutdown (:149-158): RemoveAI first (hooks resolve the AI through the registry, so none can
     // reach it afterwards), then the action log, then the AI itself.
     // Piece c-store: the saved values go to characters.ai_playerbot_db_store before the AI is gone (by guidLow: the
@@ -353,6 +360,17 @@ float BotXpRate()
     return g_configReady ? sPlayerbotAIConfig.playerbotsXPrate : 1.0f;
 }
 
+LootBoostRates BotLootBoostRates()
+{
+    LootBoostRates rates;
+    if (g_configReady)
+    {
+        rates.uncommon = sPlayerbotAIConfig.botLootRateUncommon;
+        rates.rare = sPlayerbotAIConfig.botLootRateRare;
+    }
+    return rates;
+}
+
 void NoteBotSelfKill(Player* bot)
 {
     PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
@@ -378,6 +396,23 @@ void ApplyBotXpRate(Player* bot, uint32& amount)
         amount = BoostedKillXp(amount, rate);
 }
 
+bool HasActiveTravelTarget(Player* bot)
+{
+    if (!bot)
+        return false;
+    PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!pai || !pai->GetAiObjectContext())
+        return false;
+    ai::Value<ai::TravelTarget*>* value = pai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target");
+    ai::TravelTarget* target = value ? value->Get() : nullptr;
+    if (!target)
+        return false;
+    ai::TravelStatus const status = target->GetStatus();
+    return status != ai::TravelStatus::TRAVEL_STATUS_NONE &&
+        status != ai::TravelStatus::TRAVEL_STATUS_EXPIRED &&
+        status != ai::TravelStatus::TRAVEL_STATUS_COOLDOWN;
+}
+
 void NoteBotLevelChanged(Player* bot)
 {
     PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
@@ -389,6 +424,30 @@ void NoteBotLevelChanged(Player* bot)
     sTravelMgr.SetNullTravelTarget(travelTarget);
     travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
     travelTarget->SetExpireIn(1000);
+}
+
+AuctionHouseTrip ReadAuctionHouseTrip(Player* bot)
+{
+    AuctionHouseTrip trip;
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!ai || !ai->GetAiObjectContext())
+        return trip;
+    TravelTarget* travelTarget = ai->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+    if (!travelTarget || !travelTarget->IsActive())
+        return trip;
+    TravelDestination* destination = travelTarget->GetDestination();
+    if (!destination || destination->GetPurpose() != TravelDestinationPurpose::AH)
+        return trip;
+    WorldPosition* position = travelTarget->getPosition();
+    if (!position || !position->isValid())
+        return trip;
+    trip.active = true;
+    trip.mapId = position->getMapId();
+    trip.x = position->getX();
+    trip.y = position->getY();
+    trip.z = position->getZ();
+    trip.orientation = position->getO();
+    return trip;
 }
 
 uint32 DuelMinimumLevel()
@@ -501,6 +560,7 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
     PlayerbotAI* pai = nullptr;
     try
     {
+        TortoiseBots::perfguard::ScopedStep perfBuild("brain-build");
         auto const started = std::chrono::steady_clock::now();
         auto const lap = [&started]() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(); };
         pai = new PlayerbotAI(bot);
@@ -562,9 +622,15 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
         return nullptr;
     }
 
-    // From here on the core's cast failures for this bot are queued (TbBotSession.cpp SendPacket) and drained by Tick.
+    // From here on the core's cast failures and buy/equip failures for this bot are queued (TbBotSession.cpp SendPacket)
+    // and drained by Tick or the tell triggers.
     if (brain->session)
+    {
         brain->session->SetCastResultSink(true);
+        brain->session->SetFeedbackSink(true);
+        // The summon requests and party invites the core sends this bot are kept for the summon flow (host/TbHostSummonFlow.cpp).
+        brain->session->SetSummonSink(true);
+    }
 
     sLog.outString("TortoiseBots engine: PlayerbotAI attached for %s (%s) master %s", bot->GetName().c_str(),
         bot->GetGUID().ToString().c_str(), master ? master->GetName().c_str() : "none (free)");
@@ -585,6 +651,9 @@ void Tick(Brain* brain, uint32 diff)
     // World thread, from BotMgr::Update (WorldScript::OnBeforeMapsUpdate): the maps are not updating at this moment.
     if (!Usable(brain))
         return;
+    // On every world pass, not only on a full engine step: a summon or Call Pet cast finished inside the last maps update, and
+    // the pet's own update in this pass would act on a spawn the bot cannot use. The step below is throttled; this is not.
+    BotManager::CheckNewPetSpawn(brain->bot, brain->ai);
     brain->pendingMs += diff;
     if (brain->pendingMs < kMinEngineStepMs)
         return;
@@ -679,6 +748,39 @@ void BindMaster(Brain* brain, Player* master)
     if (!brain->ai->IsJumping())     // a flight in the air is not cut by a rebind: it lands where it was thrown
         brain->ai->StopMoving();
     ReapplyStrategies(brain, false);
+}
+
+void FollowMaster(Player* bot, Player* master)
+{
+    PlayerbotAI* pai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!pai || !master || !master->IsInWorld())
+        return;
+    ai::Event event("host summon", std::string(), master);
+    pai->DoSpecificAction("follow chat shortcut", event, true);
+}
+
+void AnchorBotAt(Player* bot, uint32 mapId, float x, float y, float z)
+{
+    if (!bot)
+        return;
+    if (PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot))
+    {
+        if (AiObjectContext* context = pai->GetAiObjectContext())
+        {
+            ai::PositionMap& posMap = context->GetValue<ai::PositionMap&>("position")->Get();
+            ai::WorldPosition const landing(mapId, x, y, z, bot->GetOrientation());
+            for (char const* name : { "return", "stay", "guard" })
+            {
+                ai::PositionEntry pos = posMap[name];
+                if (!pos.isSet())
+                    continue;
+                pos.Set(landing);
+                posMap[name] = pos;
+            }
+        }
+    }
+    bot->GetMotionMaster()->Clear();
+    bot->StopMoving();
 }
 
 void HandleTeleportAck(Brain* brain)
@@ -836,6 +938,21 @@ bool RunAction(Player* bot, char const* action, char const* param)
     return pai->DoSpecificAction(action, ai::Event("host", param ? std::string(param) : std::string(), bot), true);
 }
 
+bool RaiseTrigger(Player* bot, char const* trigger, WorldPacket const& packet)
+{
+    if (!bot || !trigger)
+        return false;
+    PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot->GetGUID());
+    if (!pai || pai->GetBot() != bot || !pai->GetAiObjectContext())
+        return false;
+    ai::Trigger* target = pai->GetAiObjectContext()->GetTrigger(trigger);
+    if (!target)
+        return false;
+    WorldPacket copy(packet);
+    target->ExternalEvent(copy, nullptr);
+    return true;
+}
+
 bool ReadTelemetry(Player* bot, Telemetry& out, bool withStrategies)
 {
     out = Telemetry{};
@@ -919,6 +1036,8 @@ Brain* Create(Player*, Player*, std::string& error, bool /*free*/)
 void ReapplyStrategies(Brain*, bool) {}
 void SetQuestGroupMember(Brain*, bool) {}
 void BindMaster(Brain*, Player*) {}
+void FollowMaster(Player*, Player*) {}
+void AnchorBotAt(Player*, uint32, float, float, float) {}
 void Tick(Brain*, uint32) {}
 void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
@@ -932,14 +1051,18 @@ bool ConfigReady() { return false; }
 std::string ServerBotsJson() { return {}; }
 std::string ServerDiagnosticsJson() { return {}; }
 float BotXpRate() { return 1.0f; }
+LootBoostRates BotLootBoostRates() { return LootBoostRates(); }
 void NoteBotSelfKill(Player*) {}
 void ApplyBotXpRate(Player*, uint32&) {}
 void NoteBotLevelChanged(Player*) {}
+bool HasActiveTravelTarget(Player*) { return false; }
+AuctionHouseTrip ReadAuctionHouseTrip(Player*) { return {}; }
 uint32 DuelMinimumLevel() { return 10; }
 bool TryGetValidatedAreaLevel(uint32, int32&) { return false; }
 bool AvoidHostileTowns() { return true; }
 bool IsGuardedHostileTownFor(Player const*, uint32, float, float, float, float) { return false; }
 bool RunAction(Player*, char const*, char const*) { return false; }
+bool RaiseTrigger(Player*, char const*, WorldPacket const&) { return false; }
 void DumpActionCounts() {}
 }
 }

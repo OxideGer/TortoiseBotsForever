@@ -123,11 +123,26 @@ bool ClaimLifecycle::Unclaim(uint32_t botGuidLow)
 {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_claimedByBotGuid.erase(botGuidLow))
+        if (!m_claimedByBotGuid.count(botGuidLow))
             return false;
     }
     if (s_storeReady)
+    {
         TbCharStore::Execute(Trinity::StringFormat("DELETE FROM `tortoise_bots_claimed` WHERE `bot_guid` = {}", botGuidLow));
+        // A one-way DELETE reports no result, so only the count read confirms the row is gone; a null answer did not confirm it either.
+        QueryResult const confirm = TbCharStore::Query(Trinity::StringFormat(
+            "SELECT COUNT(*) FROM `tortoise_bots_claimed` WHERE `bot_guid` = {}", botGuidLow));
+        if (!confirm || confirm->Fetch()[0].GetUInt64() != 0)
+        {
+            TC_LOG_ERROR("tortoisebots", "TortoiseBots: guild bot {} was not released: the stored claim {}",
+                botGuidLow, confirm ? "is still there" : "could not be confirmed deleted");
+            return false;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_claimedByBotGuid.erase(botGuidLow);
+    }
     TC_LOG_INFO("tortoisebots", "TortoiseBots: guild bot {} left its guild and is a pool bot again", botGuidLow);
     return true;
 }

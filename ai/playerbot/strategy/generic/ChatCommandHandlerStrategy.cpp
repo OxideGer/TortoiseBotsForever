@@ -28,6 +28,7 @@ ChatCommandHandlerStrategy::ChatCommandHandlerStrategy(PlayerbotAI* ai) : PassTr
 
     supported.push_back("quests");
     supported.push_back("quest reward");
+    supported.push_back("reward");
     supported.push_back("stats");
     supported.push_back("leave");
     supported.push_back("reputation");
@@ -37,6 +38,7 @@ ChatCommandHandlerStrategy::ChatCommandHandlerStrategy(PlayerbotAI* ai) : PassTr
     supported.push_back("roll");
     supported.push_back("share");
     supported.push_back("ll");
+    supported.push_back("say it");
     supported.push_back("ss");
     supported.push_back("release");
     supported.push_back("corpse run");

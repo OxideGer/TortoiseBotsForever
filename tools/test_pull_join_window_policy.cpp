@@ -188,6 +188,17 @@ int main()
     }
     std::cout << "  [PASS] plain pull: window ends join delay after the landing\n";
 
+    // #846: the window remembers the bot whose pull opened it, so a live mob on that bot is the pull landing and not a party
+    // add. An engage window is a player's hold, not a pull: it carries no puller.
+    {
+        ai::PullJoinWindow window;
+        window.Start(100, 0xF, 10, false, 0, false, 42);
+        CHECK(window.pullerGuid == 42);
+        window.StartEngage(200, 0xF, 10, 7, 2, 10);
+        CHECK(window.pullerGuid == 0);
+    }
+    std::cout << "  [PASS] the pull window carries its puller; an engage window does not\n";
+
     // The leak (headless repro L1b): the mob dies inside the window. Combat
     // end releases the anchor; the window must still end on its own clock.
     {
@@ -386,6 +397,21 @@ int main()
     }
     std::cout << "  [PASS] lead_keyed_cap_releases\n";
 
+    // lead_keyed_cap_never_beats_the_join_delay: a server that raises the
+    // configured delay past the 10 s cap still gets the longer wait.
+    {
+        ai::PullLeadFacts f;
+        f.landed = true; f.minSeconds = 15; f.tankAlive = true;
+        f.packUnits = 3; f.packOnTank = 0;
+        f.elapsedSeconds = 10;
+        CHECK(!ai::PullLeadReleases(f));
+        f.elapsedSeconds = 14;
+        CHECK(!ai::PullLeadReleases(f));
+        f.elapsedSeconds = 15;
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "cap");
+    }
+    std::cout << "  [PASS] lead_keyed_cap_never_beats_the_join_delay\n";
+
     // lead_keyed_waits_the_join_delay
     {
         ai::PullLeadFacts f;
@@ -404,6 +430,21 @@ int main()
         CHECK(ai::PullLeadReleases(f));
     }
     std::cout << "  [PASS] held_bot_hit_releases_at_once\n";
+
+    // party_member_add_releases_at_once: a mob on the healer or a damage bot
+    // ends the careful pull before it has even landed and before the join
+    // delay; a mob on the tank is the pull working and releases nothing.
+    {
+        ai::PullLeadFacts f;
+        f.landed = false; f.elapsedSeconds = 1; f.minSeconds = 5;
+        f.tankAlive = true; f.partyMemberHit = true;
+        f.packUnits = 3; f.packOnTank = 0;
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "party-add");
+        CHECK(ai::PullLeadReleases(f));
+        f.partyMemberHit = false;
+        CHECK(!ai::PullLeadReleases(f));
+    }
+    std::cout << "  [PASS] party_member_add_releases_at_once\n";
 
     // tank_low_or_dead_releases
     {

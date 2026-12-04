@@ -385,10 +385,13 @@ public:
     // StartPullWindow writes the pull's delay into "wait for attack time" and
     // adds "wait for attack" to the engines that lack it; the window owns only
     // those copies and puts the old delay back when it ends.
-    void StartPullWindow(uint8 windowSeconds, bool leadKeyed = false, uint8 minSeconds = 0, bool fightStart = false);
+    // pullerGuid: the bot whose pull opened the window (StartPullWindow). A live mob on that bot is the pull landing, not a party
+    // add, so a hunter's or rogue's own pull is not ended at once by PullHoldExpiredTrigger.
+    void StartPullWindow(uint8 windowSeconds, bool leadKeyed = false, uint8 minSeconds = 0, bool fightStart = false, uint64_t pullerGuid = 0);
     void StartEngageWindow(uint64_t requesterGuid, uint32 delaySeconds = ai::kEngageDefaultDelaySeconds, uint32 timeoutSeconds = ai::kEngageTimeoutSeconds);
     bool HasEngagePullWindow() const { return pullWindow_.Running() && pullWindow_.engage; }
     uint64_t EngageRequesterGuid() const { return pullWindow_.engageRequesterGuid; }
+    uint64_t PullWindowPullerGuid() const { return pullWindow_.pullerGuid; }
     void MarkEngageCombatStarted() { pullWindow_.MarkEngageCombatStarted(time(0)); }
     bool EngageCombatStarted() const { return pullWindow_.engageCombatStart != 0; }
     uint32 EngageCombatElapsed() const { return pullWindow_.engageCombatStart ? uint32(time(0) - pullWindow_.engageCombatStart) : 0; }
@@ -434,6 +437,20 @@ public:
     // rejoins after the fight. Used by the .bot tactical orders and the
     // whispered attack.
     void EndStayForOrder();
+    // The run's own hold (`.tb run`'s stay, come and direct steps, and the
+    // lead bot's stand between pulls) is marked on the bot it holds, so a
+    // fight can lift it without touching a `stay` a player gave the bot. The
+    // flag follows the last order that placed a hold: a run order sets it, any
+    // other movement order clears it (a `co`/`nc` naming a movement mode
+    // included, chat or `.tb order`).
+    bool RunHoldActive() const { return runHoldActive_; }
+    void SetRunHoldActive(bool on) { runHoldActive_ = on; }
+    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves
+    // none; a lift in a fight of a run that is still going passes false, because the default (`follow` of a real player master)
+    // runs in the reaction engine in combat and would walk the lead toward its commander mid-pull. The hold's position entry
+    // stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
+    // ("pull hold") is not the run's and is left to its own release.
+    void LiftRunHold(bool restoreDefault);
     // An explicit `.bot` movement order supersedes the movement orders still
     // waiting from chat ("stay", "follow", ...): drops them from the queued
     // chat commands and clears their triggers, so an older `/p stay` cannot
@@ -616,7 +633,7 @@ public:
     // default to owner-or-GM so new debug/economy surface fails closed.
     enum class BotCommandAuthTier : uint8 { Tactical = 0, OwnerOrGm = 1, GmOnly = 2 };
     BotCommandAuthTier AuthTierForCommand(std::string const& command) const;
-    bool IsBotOwnerOrGm(Player const& fromPlayer) const;
+    bool IsBotOwnerOrGm(Player& fromPlayer) const;
     bool CheckBotCommandAuth(Player& fromPlayer, std::string const& command, bool silentDeny);
     float GetRange(std::string type);
 
@@ -725,10 +742,11 @@ public:
     // turned off stays off. 0 = nothing held.
     uint8 instanceGuardWithheld = 0;
 
-    // Issue #1043: raw guid of the last pet BotManager::CheckNewPetSpawn
-    // checked (0 = none). Each summon makes a new pet object with a new guid,
-    // so a pet is checked once. World thread and map-thread player hook only,
-    // which never run at the same time for one bot.
+    // GuidKeyCompat key of the last pet BotManager::CheckNewPetSpawn checked
+    // (0 = none). Each summon makes a new pet object with a new guid, so a pet
+    // is checked once. World thread only: the check runs at the start of every
+    // engine pass, before the maps update, so a pet a cast finished creating in
+    // the previous maps update has not acted yet.
     uint64 lastSpawnCheckedPetGuid = 0;
 
     // BotActionLog: track last combat state so we only log STATE snapshots
@@ -944,8 +962,8 @@ public:
     bool IsDeathSpotAvoided(uint32 mapId, float x, float y, uint32 nowMs) const;
     // Hostile-town death loop (see OnDeath): deaths within 120 yd of the guards
     // of a town hostile to the bot, the last one less than half an hour ago.
-    // The post-rez rescue (BotManager::RelocateHopelessBot) moves the bot away
-    // at kHostileTownLoopDeaths; a relocation clears the count.
+    // The post-rez rescue (the host's relocation) moves the bot away at
+    // kHostileTownLoopDeaths; a relocation clears the count.
     static constexpr uint32 kHostileTownLoopDeaths = 2;
     static constexpr uint32 kHostileTownDeathWindowMs = 30 * 60 * 1000;
     uint32 GetRecentHostileTownDeaths() const
@@ -1157,13 +1175,17 @@ protected:
 	bool m_petAbandoned = false;
 	time_t m_dungeonCatchUpAt = 0;
 	// Mage-portal follow: the party portal the master just stepped through
-	// (map it stands on), the tick the episode started, and the last tick a
-	// portal use packet went out. Empty guid: no episode.
+	// (map it stands on), the tick the episode started, the last tick a
+	// portal use packet went out or the walk to it was re-issued, and the
+	// tick the other followers last stopped being in the way (the caster's
+	// delay starts there). Empty guid: no episode.
 	ObjectGuid m_portalFollowGuid;
 	uint32 m_portalFollowMap = 0;
 	uint32 m_portalFollowStartMs = 0;
 	uint32 m_portalFollowUsedMs = 0;
 	uint32 m_portalFollowScanMs = 0;
+	uint32 m_portalFollowMoveMs = 0;
+	uint32 m_portalFollowMageClearMs = 0;
 	uint32 m_partyFlightStartMs = 0;
 	uint32 m_partyFlightMoveMs = 0;
 	// GUID-shadow of `master` so we can verify the pointer is still
@@ -1255,6 +1277,7 @@ protected:
     bool deathHandled_ = false; // this death was logged and counted; cleared when the bot is seen alive again
     ai::PullJoinWindow pullWindow_; // see StartPullWindow
     bool runHealOnly_ = false;      // see RunHealOnly
+    bool runHoldActive_ = false;    // see RunHoldActive/LiftRunHold
     std::string pullReleaseReason_; // PullHoldExpiredTrigger's reason, logged by EndPullWindow
     // Pet stance the pull hold parked passive (PausePartyPullHold): the
     // stance from before the hold, restored by EndPullWindow on this same

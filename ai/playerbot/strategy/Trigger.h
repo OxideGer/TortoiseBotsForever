@@ -104,6 +104,9 @@ namespace ai
     public:
         NextAction** getHandlers();
         NextAction** GetHandlers() { return getHandlers(); }
+        // The node's own handlers, NULL-terminated and without the trigger
+        // object's extra ones: the engine's row index reads these.
+        NextAction* const* OwnActions() const { return handlers; }
         float getFirstRelevance();
         float GetFirstRelevance() { return getFirstRelevance(); }
     private:

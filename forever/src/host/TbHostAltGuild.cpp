@@ -189,23 +189,13 @@ void OnPacket(WorldSession* session, WorldPacket const& packet)
             session->GetBattlenetAccountId() == ownerBnet
         : petition != nullptr;
 
-    detail::OfferProof proof;
-    proof.item = item;
-    proof.sender = offerer->GetGUID();
-    proof.atMs = NowMs();
-    proof.valid = authorized;
-
     // A request that cannot authorize a signature must not erase the authorization already stored: the core refuses
     // an offer across factions, or to a bot that is already guilded or invited, before it sends any signature list,
     // so overwriting would leave the bot pairing an earlier list with a proof that cannot sign. A new offer the
-    // sender could authorize still replaces the stored one.
+    // sender could authorize still replaces the stored one for the same charter.
     detail::OfferSlots& slots = detail::Slots();
     std::lock_guard<std::mutex> lock(slots.lock);
-    std::uint32_t const key = target.GetCounter();
-    auto const stored = slots.proofs.find(key);
-    bool const storedAuthorized = stored != slots.proofs.end() && stored->second.valid;
-    if (ReplacesProof(authorized, storedAuthorized))
-        slots.proofs[key] = proof;
+    detail::RecordProof(slots.charters[target.GetCounter()], item, offerer->GetGUID(), authorized, NowMs());
 }
 
 void LoadConfig()
@@ -219,8 +209,7 @@ void LoadConfig()
         detail::OfferSlots& slots = detail::Slots();
         std::lock_guard<std::mutex> lock(slots.lock);
         slots.invites.clear();
-        slots.petitions.clear();
-        slots.proofs.clear();
+        slots.charters.clear();
     }
 }
 
@@ -253,8 +242,7 @@ void Forget(ObjectGuid bot)
     detail::OfferSlots& slots = detail::Slots();
     std::lock_guard<std::mutex> lock(slots.lock);
     slots.invites.erase(key);
-    slots.petitions.erase(key);
-    slots.proofs.erase(key);
+    slots.charters.erase(key);
 }
 
 } // namespace altguild

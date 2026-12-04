@@ -19,7 +19,6 @@
 #include "RepairAllAction.h"
 #include "UseItemAction.h"
 #include "TellItemCountAction.h"
-#include "RewardAction.h"
 #include "BuyAction.h"
 #include "SellAction.h"
 #include "UnequipAction.h"
@@ -71,7 +70,7 @@
 #include "GuildCraftOrderAction.h"
 #include "GuildEnchantOrderAction.h"
 #include "WtsAction.h"
-#include "PassLeadershipToMasterAction.h"
+#include "GiveLeaderAction.h"
 #include "CheatAction.h"
 #include "GuildManagementActions.h"
 #include "BattleGroundJoinAction.h"
@@ -128,7 +127,7 @@ namespace ai
             creators["sell"] = [](PlayerbotAI* ai) { return new SellAction(ai); };
             creators["buy"] = [](PlayerbotAI* ai) { return new BuyAction(ai); };
             creators["buy back"] = [](PlayerbotAI* ai) { return new BuyBackAction(ai); };
-            creators["reward"] = [](PlayerbotAI* ai) { return new RewardAction(ai); };
+            creators["reward"] = [](PlayerbotAI* ai) { return new QuestRewardAction(ai, "reward"); };
             creators["trade"] = [](PlayerbotAI* ai) { return new TradeAction(ai); };
             creators["talents"] = [](PlayerbotAI* ai) { return new ChangeTalentsAction(ai); };
             creators["spells"] = [](PlayerbotAI* ai) { return new ListSpellsAction(ai); };
@@ -211,6 +210,7 @@ namespace ai
             creators["unlock traded item"] = [](PlayerbotAI* ai) { return new UnlockTradedItemAction(ai); };
 
             creators["follow target"] = [](PlayerbotAI* ai) { return new SetFollowTargetAction(ai); };
+            creators["focus heal targets"] = [](PlayerbotAI* ai) { return new SetFocusHealTargetsAction(ai); };
             creators["boost targets"] = [](PlayerbotAI* ai) { return new SetBoostTargetsAction(ai); };
             creators["revive targets"] = [](PlayerbotAI* ai) { return new SetReviveTargetsAction(ai); };
             creators["buff targets"] = [](PlayerbotAI* ai) { return new SetBuffTargetsAction(ai); };
@@ -232,6 +232,7 @@ namespace ai
             creators["faction"] = [](PlayerbotAI* ai) { return new FactionAction(ai); };
             creators["set value"] = [](PlayerbotAI* ai) { return new SetValueAction(ai); };
             creators["speak"] = [](PlayerbotAI* ai) { return new SpeakAction(ai); };
+            creators["say it"] = [](PlayerbotAI* ai) { return new SayItAction(ai); };
        }
     };
 };

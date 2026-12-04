@@ -73,6 +73,7 @@ public:
     bool GroundUnder(fx::CreatureObs const&, float, float&) override { return false; }
     void HostilesNear(float, std::vector<fx::ForwardObs>&) override {}
     fx::ObjectObs ObjectAt(ai::PlanStep const&) override { return object; }
+    fx::ObjectObs ObjectNear(std::uint32_t, float, float, float, float) override { return object; }
     void ClearHostiles(float, std::vector<fx::ClearObs>& out) override { out = hostiles; }
     bool TaskBags(ai::PlanStep const& step, fx::TaskView& out) override
     {
@@ -422,6 +423,67 @@ void TestUnreadSteps(ai::DungeonPlan const* plan)
 }
 }
 
+// The door of a gossip row (its `door` object beside the NPC) and an open row's own object are read every tick, so the
+// policy can end the step on a door that already reads open; neither was read before.
+void TestDoorFacts()
+{
+    auto table = std::make_shared<ai::DungeonPlanTable>();
+    CHECK(table->AddPlan("doors", 33));
+    PlanStep talk;
+    talk.leg = 0;
+    talk.seq = 0;
+    talk.kind = ai::PlanStepKind::Gossip;
+    talk.entry = 3849;
+    talk.param = 1;
+    talk.door = 18895;
+    talk.x = 10;
+    CHECK(table->AddStep("doors", talk) == ai::PlanStepRefusal::None);
+    PlanStep open;
+    open.leg = 0;
+    open.seq = 1;
+    open.kind = ai::PlanStepKind::Open;
+    open.entry = 18895;
+    open.x = 10;
+    CHECK(table->AddStep("doors", open) == ai::PlanStepRefusal::None);
+    table->Seal();
+    ai::DungeonPlan const* plan = table->Find("doors");
+    CHECK(plan != nullptr);
+
+    World w;
+    w.object.found = true;
+    w.object.door = true;
+    w.object.coreState = 0; // GO_STATE_ACTIVE: an open door is the plan's state 1
+    w.object.readable = true;
+    {
+        Run r = Start(plan, 0);
+        Facts f;
+        Read(f, w, r, 10, 0);
+        CHECK(f.objectState == 1 && f.objectReadable && f.objectIsDoor);
+    }
+    {
+        Run r = Start(plan, 1);
+        Facts f;
+        Read(f, w, r, 10, 0);
+        CHECK(f.objectState == 1 && f.objectReadable && f.objectIsDoor);
+    }
+    w.object.coreState = 1; // GO_STATE_READY: a closed door
+    {
+        Run r = Start(plan, 0);
+        Facts f;
+        Read(f, w, r, 10, 0);
+        CHECK(f.objectState == 0 && f.objectReadable && f.objectIsDoor);
+    }
+    // A lever, goober or chest reads active for its own reasons: the same state 1 is not a door standing open.
+    w.object.coreState = 0;
+    w.object.door = false;
+    {
+        Run r = Start(plan, 0);
+        Facts f;
+        Read(f, w, r, 10, 0);
+        CHECK(f.objectState == 1 && f.objectReadable && !f.objectIsDoor);
+    }
+}
+
 int main()
 {
     auto table = MakePlan();
@@ -439,6 +501,7 @@ int main()
     TestItemCarrier(plan);
     TestLoot(plan);
     TestUnreadSteps(plan);
+    TestDoorFacts();
     std::printf("test_run_facts_s9: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -10,6 +10,7 @@
 #include "Group.h"
 #include "Log.h"
 #include "LoginQueryHolder.h"
+#include "MapManager.h"
 #include "MovementPackets.h"
 #include "Opcodes.h"
 #include "Player.h"
@@ -18,10 +19,19 @@
 #include "SpellPackets.h"
 #include "WorldSocket.h"
 
+#include <chrono>
+
 namespace TortoiseBots
 {
 namespace
 {
+// The milliseconds one half of a far-teleport ack took (timing starts only when the slow-step key is on).
+std::uint32_t ElapsedMs(std::chrono::steady_clock::time_point started)
+{
+    auto const ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    return ms > 0 ? static_cast<std::uint32_t>(ms) : 0;
+}
+
 // The bot session whose engine is being ticked on this thread (BotSession::EngineTickScope), or null.
 thread_local BotSession const* t_tickingSession = nullptr;
 // True while InjectCastResult sends its packet, so the queued entry is marked as injected.
@@ -105,8 +115,8 @@ void BotSession::SendPacket(WorldPacket const* packet, bool /*forced*/)
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     // Everything is dropped except the packets that tell the bot about its own cast bar, the ready check its party was
-    // sent, and the core ending its group membership. The opcode test comes first and costs a few compares for every
-    // other packet; only a matching packet is copied and read.
+    // sent, the core ending its group membership, and (while an engine brain lives) its failed buys and equips. The
+    // opcode test comes first and costs a few compares for every other packet; only a matching packet is copied and read.
     if (packet)
     {
         uint32 const opcode = packet->GetOpcode();
@@ -121,6 +131,19 @@ void BotSession::SendPacket(WorldPacket const* packet, bool /*forced*/)
             CaptureReadyCheckStart(*packet);
         else if (opcode == SMSG_PARTY_UPDATE)
             CapturePartyUpdate(*packet);
+        else if (_feedbackSink.load(std::memory_order_relaxed) &&
+                 (opcode == SMSG_BUY_FAILED || opcode == SMSG_INVENTORY_CHANGE_FAILURE))
+            CaptureFailure(*packet);
+        if (_summonSink.load(std::memory_order_relaxed))
+        {
+            if (opcode == SMSG_SUMMON_REQUEST)
+                CaptureSummonRequest(*packet);
+            else if (opcode == SMSG_PARTY_INVITE)
+            {
+                std::lock_guard<std::mutex> lock(_summonLock);
+                _hasGroupInvite = true;
+            }
+        }
     }
 #else
     (void)packet;
@@ -176,7 +199,47 @@ void BotSession::CapturePartyUpdate(WorldPacket const& packet)
         return;
     std::lock_guard<std::mutex> lock(_readyCheckLock);
     if (_readyCheckStarts.DropWhere([&party](ReadyCheckStart const& start) { return start.party == party; }))
-        _hasReadyCheckStart.store(!_readyCheckStarts.Empty(), std::memory_order_relaxed);
+        _hasReadyCheckStart.store(_readyCheckStarts.HasUnraised(), std::memory_order_relaxed);
+}
+
+// SMSG_SUMMON_REQUEST (WorldPackets::Movement::SummonRequest::Write, MovementPackets.cpp:1100): ObjectGuid SummonerGUID, then the
+// realm address, area and reason, which the host does not read. The answer is Player::SummonIfPossible (host/TbHostSummonFlow.cpp),
+// the same call the client's CMSG_SUMMON_RESPONSE reaches.
+void BotSession::CaptureSummonRequest(WorldPacket const& packet)
+{
+    ObjectGuid summoner;
+    try
+    {
+        WorldPacket in(packet);
+        in.rpos(0);
+        in >> summoner;
+    }
+    catch (ByteBufferException const&)
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(_summonLock);
+    _summoner = summoner;
+    _hasSummonRequest = true;
+}
+
+bool BotSession::TakeSummonRequest(ObjectGuid& summoner)
+{
+    std::lock_guard<std::mutex> lock(_summonLock);
+    if (!_hasSummonRequest)
+        return false;
+    summoner = _summoner;
+    _summoner.Clear();
+    _hasSummonRequest = false;
+    return true;
+}
+
+bool BotSession::TakeGroupInvite()
+{
+    std::lock_guard<std::mutex> lock(_summonLock);
+    bool const had = _hasGroupInvite;
+    _hasGroupInvite = false;
+    return had;
 }
 
 bool BotSession::PeekReadyCheckStart(ReadyCheckStart& out, uint64_t& serial) const
@@ -185,12 +248,27 @@ bool BotSession::PeekReadyCheckStart(ReadyCheckStart& out, uint64_t& serial) con
     return _readyCheckStarts.Peek(out, serial);
 }
 
+bool BotSession::PeekDeferredReadyCheckStart(ReadyCheckStart& out, uint64_t& serial) const
+{
+    std::lock_guard<std::mutex> lock(_readyCheckLock);
+    return _readyCheckStarts.PeekDeferred(out, serial);
+}
+
+bool BotSession::DeferReadyCheckStart(uint64_t serial)
+{
+    std::lock_guard<std::mutex> lock(_readyCheckLock);
+    bool const raised = _readyCheckStarts.MarkRaised(serial);
+    if (raised)
+        _hasReadyCheckStart.store(_readyCheckStarts.HasUnraised(), std::memory_order_relaxed);
+    return raised;
+}
+
 bool BotSession::ConsumeReadyCheckStart(uint64_t serial)
 {
     std::lock_guard<std::mutex> lock(_readyCheckLock);
     bool const dropped = _readyCheckStarts.Drop(serial);
     if (dropped)
-        _hasReadyCheckStart.store(!_readyCheckStarts.Empty(), std::memory_order_relaxed);
+        _hasReadyCheckStart.store(_readyCheckStarts.HasUnraised(), std::memory_order_relaxed);
     return dropped;
 }
 
@@ -199,7 +277,7 @@ bool BotSession::ConsumeReadyCheckCategory(uint8_t category)
     std::lock_guard<std::mutex> lock(_readyCheckLock);
     bool const dropped = _readyCheckStarts.DropCategory(int8_t(category));
     if (dropped)
-        _hasReadyCheckStart.store(!_readyCheckStarts.Empty(), std::memory_order_relaxed);
+        _hasReadyCheckStart.store(_readyCheckStarts.HasUnraised(), std::memory_order_relaxed);
     return dropped;
 }
 
@@ -335,6 +413,33 @@ void BotSession::PushCastResult(CastResult const& result)
     }
     _castResults.push_back(result);
     ++_castResultCounts.queued;
+    // A failed cast of the bot's own spell is kept beside the queue too (TakeSpellFailure): the engine's drain
+    // empties the queue, and the run task still has to see the failure that ended its item's cast.
+    if (!result.injected && (result.kind == CastResult::Kind::SpellFailure || result.kind == CastResult::Kind::CastFailed))
+    {
+        if (_spellFailures.size() >= CastResultCapacity)
+            _spellFailures.pop_front();
+        _spellFailures.push_back(SpellFailure{ result, ++_spellFailureSerial });
+    }
+}
+
+uint64_t BotSession::CastFailureSerial() const
+{
+    std::lock_guard<std::mutex> lock(_castResultLock);
+    return _spellFailureSerial;
+}
+
+bool BotSession::TakeSpellFailure(uint32 spellId, uint64 afterSerial, CastResult& out)
+{
+    std::lock_guard<std::mutex> lock(_castResultLock);
+    for (auto it = _spellFailures.begin(); it != _spellFailures.end(); ++it)
+        if (it->result.spellId == spellId && it->serial > afterSerial)
+        {
+            out = it->result;
+            _spellFailures.erase(it);
+            return true;
+        }
+    return false;
 }
 
 std::string BotSession::InjectCastResult(uint32 spellId, uint32 reason, bool interrupted)
@@ -442,6 +547,86 @@ CastResultCounts BotSession::GetCastResultCounts() const
     return counts;
 }
 
+void BotSession::CaptureFailure(WorldPacket const& packet)
+{
+    FailureNotice notice;
+    notice.opcode = packet.GetOpcode();
+    if (notice.opcode != SMSG_BUY_FAILED && notice.opcode != SMSG_INVENTORY_CHANGE_FAILURE)
+        return;
+
+    // The core's writers: BuyFailed::Write (ItemPackets.cpp) is VendorGUID, Muid, int32 Reason;
+    // InventoryChangeFailure::Write is int32 BagResult first (ItemPackets.cpp). Only the result is kept.
+    try
+    {
+        WorldPacket in(packet);
+        in.rpos(0);
+        if (notice.opcode == SMSG_BUY_FAILED)
+        {
+            ObjectGuid vendor;
+            uint32 muid = 0;
+            in >> vendor >> muid >> notice.result;
+        }
+        else
+        {
+            in >> notice.result;
+        }
+    }
+    catch (ByteBufferException const&)
+    {
+        return;
+    }
+    PushFailure(notice);
+}
+
+void BotSession::PushFailure(FailureNotice const& notice)
+{
+    std::lock_guard<std::mutex> lock(_failureLock);
+    if (_failures.size() >= FailureCapacity)
+        _failures.pop_front();
+    _failures.push_back(notice);
+    _hasFailure.store(true, std::memory_order_relaxed);
+}
+
+bool BotSession::TakeFailure(uint32_t opcode, FailureNotice& out)
+{
+    std::lock_guard<std::mutex> lock(_failureLock);
+    for (auto it = _failures.begin(); it != _failures.end(); ++it)
+    {
+        if (it->opcode != opcode)
+            continue;
+        out = *it;
+        _failures.erase(it);
+        _hasFailure.store(!_failures.empty(), std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
+bool BotSession::TakeFailure(uint32_t opcode, int32_t result, FailureNotice& out)
+{
+    std::lock_guard<std::mutex> lock(_failureLock);
+    for (auto it = _failures.begin(); it != _failures.end(); ++it)
+    {
+        if (it->opcode != opcode || it->result != result)
+            continue;
+        out = *it;
+        _failures.erase(it);
+        _hasFailure.store(!_failures.empty(), std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
+void BotSession::NoteFailure(uint32_t opcode, int32_t result)
+{
+    if (!FeedbackSink())
+        return;
+    FailureNotice notice;
+    notice.opcode = opcode;
+    notice.result = result;
+    PushFailure(notice);
+}
+
 void BotSession::RequestLogout(std::string_view reason)
 {
     TC_LOG_INFO("tortoisebots", "BotSession: logout asked for {} ({})", _characterGuid.ToString(), reason);
@@ -454,10 +639,12 @@ void BotSession::AcknowledgeTeleports()
     if (!player)
         return;
 
+    std::uint32_t const botGuidLow = player->GetGUID().GetCounter();
     switch (player->GetTeleportState())
     {
         case TeleportState::WaitingForTeleportAck:
         {
+            perfguard::ScopedStep nearStep("teleport-near");
             // R10 (S3): the engine sees a same-map teleport BEFORE it is acknowledged (see SetTeleportAckHook): PlayerbotAI::HandleTeleportAck
             // acknowledges it itself, as on Turtle (AckNearTeleportCompat), and its landing logic reads IsBeingTeleportedNear(). Only a teleport still
             // pending afterwards (no engine, or the engine did not ack) is acknowledged here.
@@ -479,14 +666,54 @@ void BotSession::AcknowledgeTeleports()
             // Teleport to another map: the client would answer the suspend token and then the new-world packet.
             if (!player->IsInWorld())
             {
-                HandleMoveWorldportAck();
+                // AiPlayerbot.FarTeleportAcksPerPass: a bot left waiting is still `IsBeingTeleported`, so its engine stays idle
+                // until a later pass acknowledges it.
+                if (!perfguard::MayAckFarTeleport(botGuidLow))
+                    break;
+
+                // The core creates the map (its grids, vmaps and mmaps) on the first arrival in it; the destination is
+                // read before the ack, while the Player still holds it, and only when the slow-step key needs it.
+                bool const timed = perfguard::SlowStepMs() > 0;
+                std::uint32_t destMapId = 0;
+                std::uint32_t destInstanceId = 0;
+                bool created = false;
+                if (timed)
+                {
+                    TeleportLocation const& dest = player->GetTeleportDest();
+                    destMapId = dest.Location.GetMapId();
+                    // Most dungeon entries name no instance: the core routes them on arrival, in CreateMap, through
+                    // FindInstanceIdForPlayer (group instance, lock, BG, garrison). Probing instance 0 instead would call every
+                    // such arrival a first one, including the 2nd-5th bot into an instance that already exists.
+                    destInstanceId = dest.InstanceId ? *dest.InstanceId : sMapMgr->FindInstanceIdForPlayer(destMapId, player);
+                    created = !sMapMgr->FindMap(destMapId, destInstanceId);
+                }
+
+                auto const worldportStart = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+                {
+                    perfguard::ScopedStep worldportStep("worldport");
+                    HandleMoveWorldportAck();
+                    // Written before the scope ends: the dedicated line carries created=/instance= and the bot's
+                    // rate limit; the scope's own line (if any) is then rate-limited.
+                    if (timed)
+                        perfguard::TeleportStep("worldport", destMapId, destInstanceId, created, ElapsedMs(worldportStart));
+                }
                 // R10 (S3): the engine hears of it once the Player is in the new world again (its bookkeeping and Reset() need a Player that is in the world;
                 // the engine's own far-teleport branch, the ack itself, is already done above).
                 if (_teleportAckHook)
-                    _teleportAckHook();
+                {
+                    auto const hookStart = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+                    {
+                        perfguard::ScopedStep hookStep("teleport-hook");
+                        _teleportAckHook();
+                    }
+                    if (timed)
+                        perfguard::TeleportStep("teleport-hook", destMapId, destInstanceId, created, ElapsedMs(hookStart));
+                }
             }
             break;
         default:
+            // Not waiting any more (the ack ran elsewhere, or the teleport ended): it must not hold an ack slot.
+            perfguard::ForgetFarTeleportAck(botGuidLow);
             break;
     }
 }

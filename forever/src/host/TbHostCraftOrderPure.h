@@ -13,10 +13,11 @@ namespace craft_order
 enum class CraftReagentAction : uint8_t
 {
     CraftTarget = 0,
-    CraftSub = 1,
-    Gather = 2,
-    BuyAh = 3,
-    MissingReagents = 4,
+    WithdrawBank = 1,
+    CraftSub = 2,
+    Gather = 3,
+    BuyAh = 4,
+    MissingReagents = 5,
 };
 
 struct ReagentRequirement
@@ -27,6 +28,10 @@ struct ReagentRequirement
     bool canCraftSub = false;
     bool canGather = false;
     bool canBuyAh = false;
+    // The guild bank holds some of the missing amount and the order's bank
+    // lane is open (setting on, not denied; a banker in reach is checked
+    // when the withdraw runs).
+    bool canBank = false;
 };
 
 struct CraftReagentDecision
@@ -38,8 +43,9 @@ struct CraftReagentDecision
 
 // Decide the next step for a craft order given the target recipe's reagents:
 // craft target if all reagents are in bags, else acquire the first missing
-// reagent via sub-craft -> auction house -> local gather. A craft's own farm
-// is its last resort: buying is one trip against a node search.
+// reagent from the guild bank, a sub-craft, the auction house or a local node.
+// A craft's own farm is its last resort: buying is one trip against a node
+// search.
 inline CraftReagentDecision DecideCraftReagentStep(std::vector<ReagentRequirement> const& reagents)
 {
     for (ReagentRequirement const& r : reagents)
@@ -47,6 +53,8 @@ inline CraftReagentDecision DecideCraftReagentStep(std::vector<ReagentRequiremen
         if (r.needPerCraft == 0 || r.inBags >= r.needPerCraft)
             continue;
         uint32_t const missing = r.needPerCraft - r.inBags;
+        if (r.canBank)
+            return { CraftReagentAction::WithdrawBank, r.itemId, missing };
         if (r.canCraftSub)
             return { CraftReagentAction::CraftSub, r.itemId, missing };
         if (r.canBuyAh)

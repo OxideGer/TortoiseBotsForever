@@ -35,9 +35,9 @@ enum class Verb : uint8_t
     Rest,           // rest
     ReviveParty,     // revive party
     Stay,           // stay          (not emitted by the policy: the run's stop and the glue use it)
-    Follow,         // follow        (same)
+    Follow,         // follow        (the run's own: the flee chase's withdrawal. `stay` for the lead, `follow` for the rest)
     Hold,           // hold          (+passive in combat and non-combat)
-    Summon,         // summon <bot>: refused by decision D3
+    Summon,         // summon <bot>: the run walks it to the lead bot (no teleport, D3); a commander's is refused
     Cc,             // cc <mark> <handle> [<bot>|<family>] [family] (G8: h8::ApplyCcOrder; no bot: M4's pick)
     CcClear,        // cc clear [<bot> [<mark> <handle>]]           (G8: h8::ClearCcOrder; no bot: every bound bot)
     Open,           // S9 (O9): open <object> <bot>: a door, a lever, a chest (TbRunTasks)
@@ -45,6 +45,8 @@ enum class Verb : uint8_t
     LootMethod,     // S9 (O9): lootmethod <ffa|group|rr|master|nbg> [threshold]
     Use,            // S9 (O9): use <item> <bot>: parsed, refused `unsupported` by the executor (the item-use path is not ported)
     Gossip,         // WC: gossip <npc entry> <bot> <option>: the plan's own gossip step (TbRunTasks, GossipOrder)
+    Rescue,         // rescue from <x> <y> <z> to <x> <y> <z>: the stranded lead bot's own teleport (the run's, never a `cmd`)
+    Bring,          // bring <bot>: the run's own teleport of one member to the lead bot (the route return, never a `cmd`)
     Unsupported,    // a verb of the grammar the module does not carry out on ForeverCore
 };
 
@@ -53,6 +55,8 @@ struct Parsed
     Verb verb = Verb::Invalid;
     std::string word;           // the verb word, lower case
     float x = 0, y = 0, z = 0;  // move, walk
+    float fromX = 0, fromY = 0, fromZ = 0;  // rescue: where the lead bot was read stranded
+    bool skip = false;          // rescue ... skip: the approach cap's teleport (its landing is judged by the executor)
     bool direct = false;        // move ... direct
     std::string bot;            // walk, attack, summon
     uint64_t handle = 0;        // pull, pullback, attack, focus: the handle of ReadFacts' unit guid (0 when a 32-hex guid)
@@ -216,6 +220,40 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         out.verb = Verb::Focus;
         return true;
     }
+    if (verb == "rescue")
+    {
+        // rescue [<bot>] from <x> <y> <z> to <x> <y> <z> [skip] (DungeonRun::StrandedTeleportTick): the run's own teleport of the lead
+        // bot, or of a member of an approach skip (<bot>), to a point it already walked, never a `.tb cmd` order. `skip`: the approach
+        // cap's teleport, whose landing the executor judges (DoRescue).
+        std::size_t const at = (!args.empty() && args[0] != "from") ? 1 : 0;
+        bool const skip = args.size() == at + 9 && args[at + 8] == "skip";
+        if ((args.size() != at + 8 && !skip) || args[at] != "from" || args[at + 4] != "to")
+            return invalid("rescue [<bot>] from <x> <y> <z> to <x> <y> <z> [skip]");
+        RemoteCommander::MovePoint from, to;
+        if (!RemoteCommander::ParseMovePoint(args[at + 1] + " " + args[at + 2] + " " + args[at + 3], from) ||
+            !RemoteCommander::ParseMovePoint(args[at + 5] + " " + args[at + 6] + " " + args[at + 7], to))
+            return invalid("rescue [<bot>] from <x> <y> <z> to <x> <y> <z> [skip]");
+        out.verb = Verb::Rescue;
+        out.bot = at ? args[0] : std::string();
+        out.skip = skip;
+        out.fromX = from.x;
+        out.fromY = from.y;
+        out.fromZ = from.z;
+        out.x = to.x;
+        out.y = to.y;
+        out.z = to.z;
+        return true;
+    }
+    if (verb == "bring")
+    {
+        // bring <bot>: the run's own teleport of one member to the lead bot (DungeonRun::RouteReturnTick): a member that
+        // made no way to the lead bot for the route's stall budget. Bot-only, and never a `.tb cmd`.
+        if (args.size() != 1)
+            return invalid("bring <bot>");
+        out.verb = Verb::Bring;
+        out.bot = args[0];
+        return true;
+    }
     if (verb == "stay")
     {
         // The run's own stop of ONE member (RouteReturnTick: a route-returning bot that stalls stops where it stands); `.tb cmd stay`
@@ -311,7 +349,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         out.bot = out.task.bot;
         return true;
     }
-    for (char const* known : { "escape", "rescue", "fetch", "return", "rejoin", "ritual", "state", "enter" })
+    for (char const* known : { "escape", "fetch", "return", "rejoin", "ritual", "state", "enter" })
         if (verb == known)
         {
             out.verb = Verb::Unsupported;
@@ -320,7 +358,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             return false;
         }
     code = "invalid";
-    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
+    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / bring <bot> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
     return false;
 }
 
@@ -397,20 +435,49 @@ inline Judged DirectStepPrecheck(float horizontal, float vertical, bool leadQueu
     return Judged();
 }
 
-// One follower of a direct step as the core half measured it.
+// One follower of a direct step as the core half measured it, in TortoiseBots' terms: a follower walks to the lead bot's spot first, then on along the lead
+// bot's line. The join itself is chosen here, from these raw reads, so the facts glue and the executor ask one question.
 struct DirectFollower
 {
     std::string name;
     bool alive = true;
     float horizontalToLead = 0.0f;      // 2D, the follower to the lead's spot
     float verticalToLead = 0.0f;
-    bool seesLead = false;
-    bool pathComplete = false;          // a complete navmesh path from the follower to the point's floor
-    float pathLength = -1.0f;
+    bool seesLead = false;              // line of sight to the lead bot (both ends raised kDirectLosHeight)
+    bool pathComplete = false;          // a complete navmesh path from the follower to the lead bot's spot
+    float pathLength = -1.0f;           // its length, yd
+    bool ownLine = false;               // OwnDirectLineFits: its own straight line to the point is safe
 };
 
-// CommanderMoveDirect's checks for the LEAD (Commander.cpp:3810-3865) and the followers' reach (see the notes: the followers only `follow`, they are not
-// walked along the lead's line, so each must have a complete navmesh path to the floor under the point). `groundValid` false = no floor read.
+// How the follower of a direct step is walked, as TortoiseBots walks it: to the lead bot's spot first (Path: on the navmesh; Straight: straight there when it
+// stands beside it), then along the lead bot's line to the point; Own walks its own straight line to the point, never the lead bot's.
+struct DirectWalk
+{
+    bool ok = false;                    // a real join (never None)
+    bool launch = false;                // walk to the launch (the lead bot's spot) before the landing
+    float launchX = 0.0f, launchY = 0.0f, launchZ = 0.0f;
+    float x = 0.0f, y = 0.0f, z = 0.0f; // the landing (the point's floor)
+};
+
+inline DirectWalk FollowerWalk(RemoteCommander::DirectJoin join, float leadX, float leadY, float leadZ, float x, float y, float z)
+{
+    DirectWalk walk;
+    walk.x = x;
+    walk.y = y;
+    walk.z = z;
+    walk.ok = join != RemoteCommander::DirectJoin::None;
+    if (join == RemoteCommander::DirectJoin::Path || join == RemoteCommander::DirectJoin::Straight)
+    {
+        walk.launch = true;
+        walk.launchX = leadX;
+        walk.launchY = leadY;
+        walk.launchZ = leadZ;
+    }
+    return walk;
+}
+
+// CommanderMoveDirect's checks for the LEAD (Commander.cpp:3810-3865) and the followers' joins (the lead bot's spot, then its line; TortoiseBots commit
+// 562459f15). `groundValid` false = no floor read.
 inline Judged JudgeDirect(std::string const& leadName, float horizontal, float vertical, bool groundValid, float groundZ, float pointZ, bool leadSees,
     std::vector<DirectFollower> const& followers)
 {
@@ -434,6 +501,8 @@ inline Judged JudgeDirect(std::string const& leadName, float horizontal, float v
     {
         if (!f.alive)
         {
+            // A dead follower cannot walk, but it alone does not stop the step (the living party crosses; the run's rez rules take the body on). It is
+            // named first when the step is refused anyway, as T names it.
             if (!refusedDead)
             {
                 refusedName = f.name;
@@ -441,7 +510,9 @@ inline Judged JudgeDirect(std::string const& leadName, float horizontal, float v
             }
             continue;
         }
-        if (f.pathComplete)
+        RemoteCommander::DirectJoin const join = RemoteCommander::ChooseDirectJoin(f.horizontalToLead, f.verticalToLead, f.seesLead,
+            f.pathComplete, f.pathLength, f.ownLine);
+        if (join != RemoteCommander::DirectJoin::None)
             continue;
         refused = true;
         if (!refusedDead && f.horizontalToLead > refusedYd)
@@ -452,9 +523,10 @@ inline Judged JudgeDirect(std::string const& leadName, float horizontal, float v
     }
     if (refused)
         return Refused(RemoteCommander::DirectVerdictCode(RemoteCommander::DirectVerdict::TooFar),
-            refusedName + " is not with " + leadName + (refusedDead ? " (dead)" : "") +
-            " (no complete navmesh path to the point: a follower of a direct step is not walked along the lead bot's line on this core). "
-            "A direct step needs the whole party able to walk to its end: gather the party on the far side first.");
+            refusedName + " is not with " + leadName + (refusedDead ? " (dead)" : "") + " (no navmesh path of at most " +
+            std::to_string(static_cast<uint32_t>(RemoteCommander::kDirectMaxGatherPath)) + " yd to its spot, and not within " +
+            std::to_string(static_cast<uint32_t>(RemoteCommander::kDirectNearLead)) +
+            " yd of it on its floor in its sight). A direct step takes the lead bot's line: gather the party on it first.");
     return Judged();
 }
 
@@ -471,7 +543,8 @@ inline Judged JudgeTarget(RemoteCommander::TargetFacts const& facts)
 // An order is accepted when every bot it needs passed the host's pre-flight and was queued. The result of each queued order is known when the bot's
 // engine ticks (h3::LastOrder: `queued` until then, `ok` or `fail:<code>` after). The core half records one slot per queued bot; `decisive` marks the
 // bots whose result decides the order (the lead for a move or a pull, the named bot for a walk or an attack; every bot of a party-wide order, where one
-// success is enough, as T's "No bot of the group accepted the order").
+// success is enough, as T's "No bot of the group accepted the order"), and `required` marks the slots of an order every bot must carry out (a direct
+// step's crossing: the whole living party must arrive, so one failure fails the order).
 constexpr uint32_t kPendingExpiryMs = 20000;     // a queued order the bot's engine did not run within this long counts as failed (the host expires at 15 s on the next tick)
 constexpr size_t kMaxPending = 32;
 
@@ -481,6 +554,7 @@ struct Slot
     Key bot{};
     uint32_t seq = 0;
     bool decisive = true;
+    bool required = false;      // every required slot must succeed; mixing with `decisive` is not used
 };
 
 template <class Key>
@@ -500,8 +574,9 @@ struct SlotResult
 };
 
 // One look at a pending order. Returns true when it is settled (drop it); `failure` is then non-empty exactly when the order failed: no decisive bot
-// carried it out and at least one reported a failure (or never ran it). A decisive success settles it as done at once. A superseded slot (a later order of
-// the same bot replaced its result) says nothing.
+// carried it out and at least one reported a failure (or never ran it), or one required bot failed. A decisive success settles it as done at once; every
+// required slot must succeed (all are waited for, any failure settles it as failed at once). A superseded slot (a later order of the same bot replaced its
+// result) says nothing.
 template <class Key, class Lookup>
 inline bool Settle(PendingOrder<Key> const& pending, uint32_t nowMs, Lookup lookup, std::string& failure)
 {
@@ -510,13 +585,24 @@ inline bool Settle(PendingOrder<Key> const& pending, uint32_t nowMs, Lookup look
     std::string firstFailure;
     for (Slot<Key> const& slot : pending.slots)
     {
-        if (!slot.decisive)
+        if (!slot.decisive && !slot.required)
             continue;
         SlotResult r = lookup(slot.bot, slot.seq);
         if (r.state == SlotState::Queued && nowMs - pending.queuedMs > kPendingExpiryMs)
         {
             r.state = SlotState::Failed;
             r.result = "fail:expired";
+        }
+        if (slot.required)
+        {
+            if (r.state == SlotState::Failed)
+            {
+                failure = RefusalText("failed", "the bot's engine could not carry the order out (" + r.result + ")");
+                return true;
+            }
+            if (r.state == SlotState::Queued)
+                ++waiting;
+            continue;
         }
         switch (r.state)
         {

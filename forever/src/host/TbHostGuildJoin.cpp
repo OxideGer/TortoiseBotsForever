@@ -3,11 +3,15 @@
 // the core and calls the guild host seams (host/TbHostGuild.h).
 #include "host/TbHostGuildJoin.h"
 #include "host/TbHostGuild.h"
+#include "host/TbHostGuildOrderAccess.h"
 #include "host/claim/TbClaim.h"
 #include "host/TbHostGuildJoinPure.h"
 #include "host/TbHostGuildRequestPure.h"
 #include "host/TbText.h"
 #include "TbBotMgr.h"
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+#include "playerbot/PlayerbotAIConfig.h"
+#endif
 
 #include "CharacterCache.h"
 #include "CellImpl.h"
@@ -51,6 +55,10 @@ constexpr float kSignerRangeYd = 30.0f;
 constexpr uint32_t kAcceptRetryMs = 30000;
 constexpr uint32_t kFoundingIntervalMs = 5000;
 constexpr uint32_t kCharterRefusedRetryMs = 600000;
+
+// The refusal reason of a roster word in a guild whose bots share one rank; the
+// handler answers it with its own whisper line.
+char const* const kMixedGuildReason = "mixed-guild";
 
 struct BotTimers
 {
@@ -172,7 +180,11 @@ void LeaveOversizedGuild(Player* bot)
     if (!guildId)
         return;
     Guild const* guild = sGuildMgr->GetGuildById(guildId);
-    if (!guild || !ShouldLeaveOversized(guild->GetMembersCount()))
+    uint32_t memberLimit = GuildMemberLimit;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    memberLimit = sPlayerbotAIConfig.guildMaxBotLimit;
+#endif
+    if (!guild || !ShouldLeaveOversized(guild->GetMembersCount(), memberLimit))
         return;
 
     std::string why;
@@ -278,6 +290,13 @@ void WhisperDone(Player* bot, Player* sender, Command command, std::string const
 bool RunWhisperCommand(Player* bot, Whisper const& whisper, std::string& reason, std::string& targetName)
 {
     targetName = whisper.argument;
+    if (RefuseManagementWord(
+            tbhost::guild_order_access::BotRankBlocksManagement(static_cast<uint32_t>(bot->GetGuildId())),
+            whisper.command))
+    {
+        reason = kMixedGuildReason;
+        return false;
+    }
     switch (whisper.command)
     {
         case Command::Invite:
@@ -541,6 +560,8 @@ bool HandleWhisper(Player* bot, Player* sender, std::string const& text)
         ok ? std::string("ok") : ("fail:" + reason));
     if (ok)
         WhisperDone(bot, sender, whisper.command, targetName);
+    else if (reason == kMixedGuildReason)
+        tbtext::Whisper(bot, sender, "tb_guild_mixed_guild");
     else
         tbtext::Whisper(bot, sender, "tb_guild_cannot_do", { reason });
     return true;

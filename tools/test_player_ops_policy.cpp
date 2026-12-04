@@ -30,9 +30,18 @@ static void TestFormation()
     for (char const* word : { "default", "melee", "queue", "chaos", "circle", "line", "shield", "arrow", "near", "far" })
         CHECK(po::ParseFormation(word).ok);
 
-    // Two words: that bot only; the bot name keeps its case.
+    // Two words: that bot only; the bot name keeps its case. The formation
+    // word may come first, the order players read.
     po::FormationRequest named = po::ParseFormation("Shadow line");
     CHECK(named.ok && named.hasBot && named.bot == "Shadow" && named.formation == "line");
+    po::FormationRequest wordFirst = po::ParseFormation("near Daric");
+    CHECK(wordFirst.ok && wordFirst.hasBot && wordFirst.bot == "Daric" && wordFirst.formation == "near");
+    po::FormationRequest wordFirstCase = po::ParseFormation("  QUEUE   Daric ");
+    CHECK(wordFirstCase.ok && wordFirstCase.hasBot && wordFirstCase.bot == "Daric" && wordFirstCase.formation == "queue");
+
+    // Two formation words: the documented name-first order wins.
+    po::FormationRequest bothWords = po::ParseFormation("near line");
+    CHECK(bothWords.ok && bothWords.bot == "near" && bothWords.formation == "line");
 
     // The engine's own extra words (`reset`, `?`, `show`, a custom name) are not player words (TB's IsPublicFormation).
     CHECK(!po::ParseFormation("reset").ok);

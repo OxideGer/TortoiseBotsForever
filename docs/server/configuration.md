@@ -38,9 +38,19 @@ Most settings load once at startup and need a full server restart. `.reload conf
 
 `.reload config` never starts a pool reset; `TortoiseBots.Pool.Reset` is read at startup only.
 
-## Starting preset
+## First start
 
-The Forever build is off until `TortoiseBots.Enable` is on.
+A fresh install of the engine build (`TORTOISEBOTS_SLICE1=ON`) is populated: the module, the pool and the battleground fill ship on, so pool bots are created and logged in on the first start and the dungeon finder can fill. The three population services stay behind their switches, so an admin can turn any of them off; the engine's `aiplayerbot.conf` keys need a restart.
+
+| Switch | File | Default | What it turns on |
+| :--- | :--- | :---: | :--- |
+| `TortoiseBots.Enable` | `tortoisebots.conf` | `1` | The module itself. With it off nothing below runs and `.tb` commands refuse. |
+| `TortoiseBots.Pool.Enable` | `tortoisebots.conf` | `1` | The bot pool: it creates its own characters and logs them in and out. |
+| `TortoiseBots.Pool.TargetOnline` | `tortoisebots.conf` | `20` | How many pool bots stay online; `0` keeps the schedule idle even with the pool on. |
+| `TortoiseBots.Bg.Enable` | `tortoisebots.conf` | `1` | Battleground fill and bot matches. |
+| `AiPlayerbot.RandomBotLftEnabled` | `aiplayerbot.conf` | `1` | Dungeon-finder fill. It fills with free bots, so it needs the pool. |
+
+The first start creates the pool's characters: the module makes the tables, the account and the character, at `TortoiseBots.Pool.CreatePerMinute` (30) and up to `TortoiseBots.Pool.MaxCharacters` (50), then logs them in toward `TargetOnline`. The startup reset keys stay off.
 
 ```ini
 # worldserver.conf.d/tortoisebots.conf
@@ -56,7 +66,7 @@ AiPlayerbot.AhMarketEnabled = 1
 AiPlayerbot.AhMarketBuyer = 1
 ```
 
-A small pool is the lightest way to a living world: create the characters once with `.tb pool create 50`, then `.tb pool start` keeps the online target. Bots level from play.
+The shipped defaults already give this preset: the first start creates the characters toward `TargetOnline = 20` and `.tb pool start` (or the automatic start) keeps them online. Bots level from play; raise `TargetOnline` or use `.tb pool population high` for a busier world.
 
 ## Settings index
 
@@ -65,14 +75,14 @@ Every setting is documented in a settings page:
 | Settings Category | Configuration File | What It Covers |
 | :--- | :--- | :--- |
 | [Party & quality-of-life](settings/party.md) | `aiplayerbot.conf` | Owned bot management, follow catching up, pack holds, and party loot. |
-| [Mercenary hiring & recruiters](settings/hiring.md) | `aiplayerbot.conf` | Not on ForeverCore yet: no bot can be hired, so these settings change nothing. |
+| [Mercenary hiring & recruiters](settings/hiring.md) | `aiplayerbot.conf` | Recruiters, hiring fees, level and gear tiers, single and raid hiring, and world-buff purchases. |
 | [Class behaviour](settings/class-behaviour.md) | `aiplayerbot.conf` | Class-specific AI rules for hunters, paladins, rogues, warlocks, and warriors. |
 | [Dungeons & raids](settings/dungeons-raids.md) | `aiplayerbot.conf` | Creature aura hazards, crowd control, bomb runout, raid reactions, and the fight monitor. |
 | [Combat & reaction thresholds](settings/combat.md) | `aiplayerbot.conf` | Health and mana lines, follow distances, casting pacing, and commanded pulls. |
-| [World population & immersion](settings/world-population.md) | `aiplayerbot.conf` + `tortoisebots.conf` | Pool sizing, wander limits, greetings, guilds, and gear upkeep. |
+| [World population & immersion](settings/world-population.md) | `aiplayerbot.conf` + `tortoisebots.conf` | Pool sizing, wander limits, greetings, guilds, trading and gear upkeep. |
 | [Economy & auction house](settings/economy.md) | `aiplayerbot.conf` | The bot-run Auction House market, vendor trips, mounts and gear upkeep. |
 | [Guild orders](settings/guild-orders.md) | `tortoisebots.conf` | The shared bot rank and guild bank access. |
-| [Dungeon finder & battlegrounds](settings/queues.md) | `aiplayerbot.conf` + `tortoisebots.conf` | Dungeon-party fill (`.bot lfg`) and battleground queues. |
+| [Group Finder & battlegrounds](settings/queues.md) | `aiplayerbot.conf` + `tortoisebots.conf` | Group Finder fill, bot-led listings and battleground queues. |
 | [Performance & tick budget](settings/performance.md) | `aiplayerbot.conf` + `worldserver.conf` | Per-tick AI turn limits and self-tuning tick controllers. |
 | [Diagnostic logging](settings/logging.md) | `aiplayerbot.conf` + `tortoisebots.conf` | Module log levels, telemetry streams, CSV logs, and per-bot action log rotation. |
 
@@ -133,14 +143,14 @@ Raid diagnostics stay opt-in through
 | :--- | :--- | :--- |
 | `TortoiseBots.Enable` | `0` | Master switch. With it off the module loads and answers nothing; free bots and host services stay dormant. |
 | `TortoiseBots.AutoLearnOnLevel` | `1` | Bots learn class trainer and skill-line spells for free on login and level-up. |
-| `TortoiseBots.AutoTalentsOnLevel` | `1` | Bots spend free talent points on login and level-up along a spec build (`.tb spec` wins); spent points are never reset. `.tb talents <bot>` shows and applies. The builds (`forever/data/waterys/talent-builds.csv`, 51 points per spec) follow the class trait trees the server validates and the level-60 picks of Forever players; `python3 forever/tools/talent_builds.py --check` checks them. |
-| `TortoiseBots.AutoProfessions` | `1` | Pool bots reaching level 5 learn two primary professions that fit together, plus First Aid and Cooking, for free. |
+| `TortoiseBots.AutoTalentsOnLevel` | `1` | Bots spend free talent points on login and level-up along a spec build (`.tb spec` wins); an automatic pass never resets spent points. `.tb talents <bot>` shows and applies, and `.bot talents <bot> reset` is the explicit respec. The builds (`forever/data/waterys/talent-builds.csv`, 51 points per spec) follow the class trait trees the server validates and the level-60 picks of Forever players; `python3 forever/tools/talent_builds.py --check` checks them. |
+| `TortoiseBots.AutoProfessions` | `1` | Pool bots reaching level 5 learn two primary professions that fit together, plus First Aid and Cooking, for free. A trainer such a bot passes starts only one of that pair, never a third primary or another one; a free bot may learn whatever the trainer offers. |
 | `AiPlayerbot.BotProfessionSpecializations` | `2` | Pool bots whose profession skill reaches the specialization gate learn the branch spells for free and the recipes those branches gate: Engineering Goblin/Gnomish at 200, Blacksmithing Armorsmith/Weaponsmith and the weapon masters at 200, Leatherworking Dragonscale/Elemental/Tribal at 225. `0` off, `1` one branch per bot (even/odd guid, never flips), `2` every branch. The key keeps its `AiPlayerbot.` name although it lives in `tortoisebots.conf` with the other host-run keys. |
 | `TortoiseBots.AutoTools` | `1` | Pool and free bots get the missing tool of a profession they know (pick, knife, hammer, rod, spanner, fishing pole) into their bags. |
 | `TortoiseBots.AutoHunterPet` | `1` | Hunter bots at level 10 without a pet get their race's starter pet and the pet-control spells; an existing pet is never replaced. |
 | `TortoiseBots.AutoFood` | `1` | Pool bots, free bots and hired companions carry level-fitting food (and water for mana users), topped up when they run low. |
 | `TortoiseBots.World.Professions` | `1` | Every bot's automatic gathering: a herb or ore node it passes (for a bot under a player, one near that player) goes onto its loot list and is harvested with its own gathering skill and tool. A node beyond the gathering distance is left alone, as is one with a hostile pack on it, and a bot without the skill or the tool never picks it up. Off, no bot gathers on its own; an ordered gather still works. |
-| `TortoiseBots.World.Auction` | `0` | Lets bots use the Auction House: posting, buying and the bot-run market. Off, the market sweep and the buyer do nothing. |
+| `TortoiseBots.World.Auction` | `1` | Lets bots use the Auction House: posting, buying and the bot-run market. Off, the market sweep and the buyer do nothing. |
 | `TortoiseBots.World.PoolShareMobs` | `0` | Pool bots leave real players' camps and quest mobs alone while the player is actually working them (the mob tagged, fighting there for a few seconds, or holding the quest): no new fight within `NearYd` of such a player, no quest mob he needs within `FarYd`, no grind spot he works, and a cap on bots at one quest spot. Never for owned bots, hires or a bot grouped with a player, and never in a dungeon, raid, battleground or arena. A mob already fighting the bot is still answered. See [World population](settings/world-population.md#pool-bots-and-the-real-players-camps). |
 | `TortoiseBots.World.PoolShareMobs.NearYd` | `30` | The ring a working real player stands in, in yards (5-100): inside it a pool bot opens no new fight and leaves a grind spot it holds (once per cooldown, and only with another free spawn point). |
 | `TortoiseBots.World.PoolShareMobs.FarYd` | `60` | The wider ring in yards (never tighter than `NearYd`, at most 150): inside it a pool bot leaves a mob the player's open quests still need, and picks no grind spot he works. |
@@ -166,7 +176,7 @@ Raid diagnostics stay opt-in through
 | `AiPlayerbot.WorldDayRhythm` | `0` | The pool's population follows the server-local clock: `TargetOnline` is the day's peak, `WorldDayRhythm.Curve` (24 hourly percentages) a ceiling under it, and the effective target ramps at `WorldDayRhythm.RampPerMinute` bots a minute. A departing bot walks into an inn or out of sight before logging out, and a returning bot waits while a real player stands at its old spot. Off = today's schedule exactly. See [The scheduler](bot-pool.md#day-rhythm). |
 | `AiPlayerbot.WorldDayRhythm.Curve` / `.MinOnline` / `.RampPerMinute` / `.WalkSeconds` / `.MaxWalking` / `.WatchYards` / `.InnYards` | `"55,45,35,30,30,30,35,45,55,60,65,70,75,75,75,80,85,90,95,100,100,100,90,70"` / `5` / `3` / `90` / `10` / `100` / `200` | The rhythm's knobs: the hourly percentages, the floor, the target ramp, the walk timeout, how many walks at once, the watcher distance and the inn search distance. Each clamps to its documented range; a curve that is not 24 values in 0..100 keeps the default and logs one line. See [World population](settings/world-population.md#day-rhythm). |
 | `TortoiseBots.World.Pickpocket` | `1` | Free and pool rogue bots that know Stealth and Pick Pocket pick the pockets of a nearby humanoid that still has pickpocket loot, then take the coins and items. A creature is not retried before its own refill timer; bots without the two spells are skipped. |
-| `TortoiseBots.World.Lockboxes` | `1` | Free and pool rogue bots with enough Lockpicking open the lockboxes in their own bags and take the loot. |
+| `TortoiseBots.World.Lockboxes` | `1` | Free and pool rogue bots with enough Lockpicking open the lockboxes in their own bags and take the loot. A rogue bot also picks a locked box a player parks in an open trade window's Do Not Trade slot; accepting the trade finishes the pick and the box stays with the player, unlocked. A bot about to pick keeps a set of Thieves' Tools in its bags (the classic requirement of Pick Lock) and fetches one when it has none; a window that still cannot be picked stops holding the bot's accept instead of leaving the trade open. |
 | `TortoiseBots.World.LockboxMail` | `1` | A bot holding a lockbox it cannot open mails it to the best rogue bot in its own guild (online or offline), which opens it and mails the contents, coins minus the return postage, back to the sender. Only bots are served; a real player's mail is never taken. |
 | `TortoiseBots.World.Disenchant` | `1` | Free bots with Enchanting break down disenchantable armor and weapons they carry (uncommon and above; rare and better only when no real player shares their guild) and keep the materials. |
 | `TortoiseBots.World.EnchantGear` | `1` | Free bots with Enchanting apply the best permanent enchant they know and can pay for to their worn gear, when it scores higher than the enchant already there. At level 60 they leave alone the slots the level-60 per-spec table covers (the common Forever player choice, or no enchant where players leave the slot empty). |
@@ -187,7 +197,7 @@ Raid diagnostics stay opt-in through
 | `TortoiseBots.RaidChat.BotCooldownSeconds` | `8` | How long one bot waits between two lines of any kind, in seconds (2-120, clamped). |
 | `TortoiseBots.RaidChat.GroupGapSeconds` | `3` | The shortest gap between two lines in one group, in seconds (1-30, clamped); bomb and charmed calls skip it. |
 | `TortoiseBots.RaidChat.GroupPerMinute` | `6` | The most lines one group hears in any 60 seconds (1-30, clamped). |
-| `TortoiseBots.Chat.Say` | `0` | Bots call out a combat condition in `/say` to the players around them: critically low health, low health, low mana, three or more attackers on them, and a hunter's carried ammo under 100 rounds. One line per bot per 30 s, one of three English lines per row; the line is a normal `/say`, so it reaches the players around the bot. Off by default: with it at `0` a bot gets neither the rows nor the lines, and an order that adds the rows by hand still says nothing. See [Social interaction](../world/social.md#battle-calls). |
+| `TortoiseBots.Chat.Say` | `0` | Bots call out a combat condition in `/say` to the players around them: critically low health, low health, low mana, three or more attackers on them, and a hunter's carried ammo under 100 rounds. The `say it` chat command uses the same switch (at most one line per bot every 10 s, outside the 30 s window; a dead bot stays silent). One line per bot per 30 s, one of three English lines per row; the line is a normal `/say`, so it reaches the players around the bot. Off by default: with it at `0` a bot gets neither the rows nor the lines, and an order that adds the rows by hand still says nothing. See [Social interaction](../world/social.md#battle-calls). |
 | `TortoiseBots.Chat.Suggest` | `0` | Free pool bots that are not grouped and not inside an instance say a suggestion in `/say` when a real player is within say range: a level-appropriate dungeon, an unfinished quest, a general offer of help, or a trade-goods stack with a price. One line per bot per 5 minutes across both suggestion rows. Off by default: with it at `0` a bot gets neither row and an order that adds them by hand still says nothing. Read at load and on `.reload config`. See [Social interaction](../world/social.md#idle-suggestions). |
 | `TortoiseBots.Chat.Rpg` | `0` | A free bot standing at its rpg target says one short role-play line in `/say` when a real player is within say range, at most once per 5 minutes. The Turtle build held a language-model conversation; this build uses checked-in English lines and makes no network call. Off by default: with it at `0` the row and the lines refuse. Read at load and on `.reload config`. See [Social interaction](../world/social.md#role-play-chatter). |
 | `TortoiseBots.RaidResistGear.Enable` | `0` | The resistance-gear swap for a bot grouped with a real player on a raid map: the bag pieces carrying the nearest listed boss's damage school go on in place, stay on through the fight, and the bot's own pieces come back when a release is asked for. Each hold is stored in the characters table `tortoise_bots_resist_hold` (the state and the boss entry included), so a crash or a restart puts the bot's pieces back; the swap is refused when that row cannot be written, and it waits while the bot casts or channels. Off: nothing swaps. Turning it off while a set is held releases the set (a bot that cannot take its pieces back yet keeps them on and the world tick finishes the release). See [Resist gear](../play/resist-gear.md). |

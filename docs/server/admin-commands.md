@@ -98,7 +98,7 @@ The switch `AiPlayerbot.AhBot.Enabled = 0` stops new work: existing listings sta
 | `.tb bg status` | Show the battleground bots: queues, brackets, instances and holds. |
 | `.tb bg events [since=<seq>]` | Show the battleground event ring. |
 
-The player-side form is `.bot lfg join|status|leave`; it follows the same rules. Battleground fill itself is off until `TortoiseBots.Bg.Enable = 1`, and only WSG and AB are wired by default; add `av` to `TortoiseBots.Bg.Maps` for Alterac Valley.
+The player-side form is `.bot lfg join|status|leave`; it follows the same rules. Battleground fill ships on (`TortoiseBots.Bg.Enable = 1`); set it to `0` to turn the round off. Only WSG and AB are wired by default; add `av` to `TortoiseBots.Bg.Maps` for Alterac Valley, and `random` for the core's random battleground queue (which also needs every map of the core's list to be listed).
 
 ## Guild orders
 
@@ -138,9 +138,10 @@ Decision capture is not a command: it starts with a run when `AiPlayerbot.Decisi
 | `.tb status` | Module enabled state and the number of bot sessions. |
 | `.tb addonhint status <character>` / `.tb addonhint reset <character>` | Whether the character was already told where to get the add-on (`told`, `not-told pending` while the login waits out the delay, or `not-told -`), or clear that flag so the line can be shown again. Refuses while `TortoiseBots.Player.AddonHint = 0`. |
 | `.tb unported` | Every `not ported yet` feature and how many times the engine reached it. |
-| `.tb perf` | Reset and print the module's per-tick timings. |
+| `.tb perf` | Reset and print the module's per-tick timings, the pathing calls per pass and the slowest pass. |
 | `.tb spells <bot>`, `.tb spell <id>`, `.tb spellscan`, `.tb castlog <bot>`, `.tb castfail <bot>` | Spell book, spell data, cast log and cast failures. |
-| `.tb item <item id>`, `.tb itemscan`, `.tb gear <bot>`, `.tb equip <bot> <item id> [replace]`, `.tb equip <bot> guid <guid>`, `.tb additem <bot> <item id>`, `.tb removeitem <bot> <item id>`, `.tb unequip <bot> guid <guid>` | Item templates, bot gear and bags. |
+| `.tb item <item id>`, `.tb itemscan`, `.tb gear <bot>`, `.tb equip <bot> <item id> [replace]`, `.tb equip <bot> guid <guid>`, `.tb additem <bot> <item id>`, `.tb removeitem <bot> <item id>`, `.tb removeitem <bot> guid <guid>`, `.tb bags <bot>`, `.tb unequip <bot> guid <guid>` | Item templates, bot gear and bags. |
+| `.tb gearup <character> [level] [role] [replace]`, `.tb gearup party` | Fill the character's equipment slots (or every host bot of a party) with the best rare, else uncommon, item it can wear at the level. The role may be `tank`, `healer`, `melee` or `caster`; without it the character's class (and its `.tb role` order) decides. A slot whose best piece cannot be equipped is filled from the next piece in preference order, and a slot the class's top armour type has no blue or green piece for takes the lower armour type the class can still wear. Only empty or worse slots change, `replace` or not (a worse fallback never displaces a better worn piece); with `replace` (only on a bot whose account is a pool or configured test account; any other account keeps the piece, `why=account-not-allowed`) the piece the swap displaces is destroyed on a test or run bot (a real player's bot keeps it). A dead character is refused before anything changes (`code=dead`: revive it first). |
 | `.tb level <bot> <level>`, `.tb train <bot>`, `.tb mount <bot>`, `.tb hurt <bot> <damage>`, `.tb power <bot> <type> <amount>` | Test-kit state changes. |
 | `.tb onyxia <bot> observe <boss-guid>\|ground <boss-guid> <tank>\|status\|off` | The Onyxia ground/observer test kit. |
 | `.tb los <a> <b> [map=<id>]` | The server's own line of sight between two units, a unit and a position, or two positions, with the distance. Read-only; see [Line of Sight Query](../play/commands/los-query.md). |
@@ -155,4 +156,4 @@ See [Configuration](configuration.md) for the files and their install rules.
 
 ## Commands from the Turtle build that do not exist here
 
-`.bot pool ...`, `.bot ah ...`, `.ahbot ...`, `.bot camp ...`, `.bot command ...`, `.bot hire ...` and `.bot trace ...` are not registered on ForeverCore. Use the `.tb` commands above; player commands are `.bot` and are listed by `.bot help`.
+`.bot pool ...`, `.bot camp ...`, `.bot trace ...` and the bare `.ahbot ...` are not registered on ForeverCore. Use the `.tb` commands above; player commands are `.bot` and are listed by `.bot help`, including `.bot ah ...` for the auction house.

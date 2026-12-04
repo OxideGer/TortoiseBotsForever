@@ -1,9 +1,11 @@
 #include "host/TbCoreGlue.h"
 #include "TbBotMgr.h"
+#include "host/TbHostTravelPurposes.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbTickBudgetPure.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbAutoFood.h"
+#include "host/TbFieldKit.h"
 #include "host/TbHostGroupQuestPure.h"
 #include "host/TbRaidGroupsPure.h"
 #include "host/TbRaidLayout.h"
@@ -25,8 +27,11 @@
 #include "host/TbHostProfessionUpkeep.h"
 #include "host/TbHostWorldPvp.h"
 #include "host/TbHostRitualFill.h"
+#include "host/TbHostSummonFlow.h"
 #include "host/TbHostShareMobs.h"
 #include "host/TbHostQuestOffer.h"
+#include "host/TbHostRelocate.h"
+#include "host/TbHostSocial.h"
 #include "TbBotSession.h"
 #include "AccountMgr.h"
 #include "AreaTriggerDataStore.h"
@@ -48,6 +53,8 @@
 #include "Log.h"
 #include "StringFormat.h"
 #include "DB2Stores.h"
+#include "Random.h"
+#include "host/TbBotAppearancePure.h"
 #include "host/TbEngineMapPure.h"
 #include "host/TbLuaBotsPure.h"   // TBF-B1 finding 1: KeepInSnapshot, the provider's retention rule, also read here (game-free)
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -75,6 +82,9 @@
 #include "WorldSession.h"
 #include "WorldPacket.h"
 #include "BattlenetAccountMgr.h"
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+#include "playerbot/strategy/actions/ReviveFromCorpseAction.h"   // PickRepopEntrance: the door of a release inside a dungeon
+#endif
 #include <algorithm>
 #include <chrono>
 #include <future>
@@ -280,7 +290,7 @@ BotMgr& BotMgr::Instance()
 
 void BotMgr::LoadConfig()
 {
-    _enabled = sConfigMgr->GetBoolDefault("TortoiseBots.Enable", false);
+    _enabled = sConfigMgr->GetBoolDefault("TortoiseBots.Enable", true);
     _followDistance = sConfigMgr->GetFloatDefault("TortoiseBots.Spike.FollowDistance", 3.0f);
     _engineByDefault = sConfigMgr->GetBoolDefault("TortoiseBots.Slice.EngineByDefault", false);
     _raidsEnabled = sConfigMgr->GetBoolDefault("TortoiseBots.Raid.Enable", false);
@@ -534,6 +544,18 @@ bool BotMgr::Logout(ObjectGuid characterGuid, char const* reason)
         return false;
     itr->second.session->RequestLogout(reason);
     return true;
+}
+
+bool BotMgr::LoginPending(ObjectGuid characterGuid) const
+{
+    auto itr = _bots.find(characterGuid);
+    return itr != _bots.end() && itr->second.session && itr->second.session->LoginPending();
+}
+
+bool BotMgr::LogoutRequested(ObjectGuid characterGuid) const
+{
+    auto itr = _bots.find(characterGuid);
+    return itr != _bots.end() && itr->second.session && itr->second.session->LogoutRequested();
 }
 
 void BotMgr::LogoutAll(char const* reason)
@@ -939,16 +961,25 @@ void BotMgr::OnPlayerLogout(Player* player)
     // still owed ends `fail:logged-out` here, while the errand state it names still exists.
     h3::ForgetBotRecords(player);
     tbhost::prof::ClearBotErrands(leaving);
+    tbhost::travel::ForgetGatherProbes(leaving.GetCounter());   // #302: its gather probe results go with it
     tbhost::errands::ClearBotCapitalErrands(leaving);
     tbhost::downtime::OnBotLogout(leaving);
     tbhost::ah_market::ClearBotAhMarket(leaving);
     tbhost::guild_mail::ClearBotGuildMail(leaving);
     tbhost::guildjoin::ForgetBot(leaving);
+    tbhost::social::ForgetBot(leaving);
     tbhost::altguild::Forget(leaving);
     tbhost::thievery::ForgetBot(leaving.GetCounter());
     tbhost::sharemobs::ForgetBot(leaving.GetCounter());
 #endif
     DropBrain(itr->second);
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // #809: the logout is the member's leave, and the run tick never reads it (the removal below takes the bot out of the party): the event
+    // is written here, while the run can still see it as its member.
+    run::NoteMemberLeft(player);
+    // #815: a bot of a bot-led run's party is remembered with its leader, so its next login puts it back into that party (before the removal below).
+    run::NoteRelogLeave(player);
+#endif
     // A bot that leaves the world leaves its party too (a dismissed hire): the core keeps a logged-out member in the saved group, which
     // would count against the party's five seats at the next login and re-form a party nobody asked for.
     if (player->GetGroup())
@@ -960,6 +991,79 @@ void BotMgr::OnPlayerLogout(Player* player)
     run::OnBotLogout(leaving);
 #endif
 }
+
+namespace
+{
+// A new character's look, rolled inside the race's own customisation data
+// (ChrCustomizationOption/Choice, the same tables the client draws from) and put
+// in the set the core's own appearance check accepts. A group is skipped when
+// the race/gender does not have it or when every choice is ruled out for the
+// race and class; one choice is rolled per remaining group. The core's create
+// handler fixes a choice another choice rules out (Feather Color with
+// Feathers: None) and then checks the set, so this does the same before the
+// character is made. A set the check refuses is dropped: no appearance is the
+// core's own default look and what creation used before, never a failed
+// character or one the client cannot render.
+void RollAppearance(WorldSession& session, uint8 race, uint8 playerClass, uint8 gender,
+    WorldPackets::Character::CharacterCreateInfo& info)
+{
+    std::vector<ChrCustomizationOptionEntry const*> const* optionGroups = sDB2Manager.GetCustomiztionOptions(race, gender);
+    if (!optionGroups)
+        return;
+
+    Races const raceId = Races(race);
+    Classes const classId = Classes(playerClass);
+    std::vector<UF::ChrCustomizationChoice> const selectedSoFar;
+    auto meetsRequirement = [&](int32 reqId)
+    {
+        ChrCustomizationReqEntry const* req = sChrCustomizationReqStore.LookupEntry(reqId);
+        return !req || session.MeetsChrCustomizationReq(req, raceId, classId, false,
+            MakeChrCustomizationChoiceRange(selectedSoFar));
+    };
+
+    std::vector<tbhost::appearance::OptionChoices> groups;
+    groups.reserve(optionGroups->size());
+    for (ChrCustomizationOptionEntry const* option : *optionGroups)
+    {
+        if (!option || (option->Flags & static_cast<int32>(ChrCustomizationOptionFlag::Disabled)))
+            continue;
+        // An option's requirement can name a choice of another group (checked with dependencies off, since no set exists yet).
+        if (!meetsRequirement(option->ChrCustomizationReqID))
+            continue;
+
+        std::vector<ChrCustomizationChoiceEntry const*> const* choices = sDB2Manager.GetCustomiztionChoices(option->ID);
+        if (!choices)
+            continue;
+
+        tbhost::appearance::OptionChoices group;
+        group.optionId = option->ID;
+        for (ChrCustomizationChoiceEntry const* choice : *choices)
+            if (choice && meetsRequirement(choice->ChrCustomizationReqID))
+                group.choiceIds.push_back(choice->ID);
+        groups.push_back(std::move(group));
+    }
+
+    std::vector<tbhost::appearance::Choice> picked = tbhost::appearance::PickOnePerGroup(std::move(groups),
+        [](std::size_t count) { return std::size_t(urand(0, uint32(count - 1))); });
+    if (picked.empty() || picked.size() > decltype(info.Customizations)::max_capacity::value)
+        return;
+
+    for (tbhost::appearance::Choice const& choice : picked)
+    {
+        UF::ChrCustomizationChoice& entry = info.Customizations.emplace_back();
+        entry.ChrCustomizationOptionID = choice.optionId;
+        entry.ChrCustomizationChoiceID = choice.choiceId;
+    }
+
+    session.NormalizeDependentChoices(raceId, classId, info.Customizations);
+    if (session.ValidateAppearance(raceId, classId, Gender(gender), MakeChrCustomizationChoiceRange(info.Customizations)))
+        return;
+
+    info.Customizations.clear();
+    TC_LOG_DEBUG("tortoisebots", "BotMgr: race {} gender {}: the appearance roll was refused by the core, using the default look",
+        uint32(race), uint32(gender));
+}
+} // namespace
 
 std::string BotMgr::CreateCharacter(uint32 accountId, std::string const& name, uint8 race, uint8 playerClass, uint8 gender,
     std::string const& surname)
@@ -1006,6 +1110,8 @@ std::string BotMgr::CreateCharacter(uint32 accountId, std::string const& name, u
     // W0: a pool character is made in its race's own start position. The core's default is already false (CharacterPackets.h:67);
     // written out because the pool's gate depends on the normal (not the NPE) create position.
     info.UseNPE = false;
+    // A newly made bot looks unlike the last one of its race and gender; nothing reads or writes the look again after creation.
+    RollAppearance(*pending->session, race, playerClass, gender, info);
 
     // Made and destroyed the way the core's own character creation does it.
     pending->player = std::shared_ptr<Player>(new Player(pending->session.get()), [](Player* p)
@@ -1858,7 +1964,24 @@ void BotMgr::DeadBackstop(Bot& bot, Player* me)
     TC_LOG_INFO("tortoisebots", "BotMgr: {} has lain dead for {} s in map {} (instance {}) with nothing raising it: it releases (the bounded wait); it comes back at the entrance",
         me->GetName(), bot.deadMs / 1000, map->GetId(), me->GetInstanceId());
     WorldPackets::Misc::RepopRequest packet{ WorldPacket(CMSG_REPOP_REQUEST) };
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // Scarlet Monastery and Uldaman have a door per wing: revive at the one nearest the body for this release, then put the
+    // instance's own entrance back (the script's entrance is shared with every player in the instance).
+    InstanceScript* const script = me->GetInstanceScript();
+    Corpse* const corpse = me->GetCorpse();
+    float const bodyX = corpse ? corpse->GetPositionX() : me->GetPositionX();
+    float const bodyY = corpse ? corpse->GetPositionY() : me->GetPositionY();
+    float const bodyZ = corpse ? corpse->GetPositionZ() : me->GetPositionZ();
+    uint32 const door = script
+        ? ai::PickRepopEntrance(me, map->GetId(), bodyX, bodyY, bodyZ) : 0;
+    if (door)
+        script->SetTemporaryEntranceLocation(door);
+#endif
     me->GetSession()->HandleRepopRequest(packet);
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (door)
+        script->SetTemporaryEntranceLocation(0);
+#endif
     bot.deadMs = 0;     // one try per bound
 }
 
@@ -1922,6 +2045,9 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
             bot.ghostRescue.Reset();
             bot.ghostYd = -1.0f;
         }
+        // The one place every revive ends (corpse reclaim, spirit healer, ghost rescue): a masterless bot that keeps
+        // dying where its level cannot survive is moved once, and a stranded lowbie goes home.
+        relocate::PostRevive(me);
     }
     if (bot.runBack && (!follow || (follow->GetMap() == me->GetMap() && me->IsWithinDist(follow, 20.0f))))
         bot.runBack = false;
@@ -2087,6 +2213,8 @@ void BotMgr::Update(uint32 diff)
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     // #14: the ritual fill's own once-a-second pass (the objects real players use, the summons that are channeled, the held bots).
     tbhost::ritualfill::Tick(diff);
+    // The summon service's arrivals and the meeting-stone/innkeeper clicks a real player made since the last pass.
+    tbhost::summon::Tick(diff);
 #endif
 
     ConfirmCreations();
@@ -2204,6 +2332,9 @@ void BotMgr::Update(uint32 diff)
         // and the brain is gone by then.
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         perfguard::Work("errands", "tick", "");
+        // A party invite or a summon request the core sent this bot: answered before the engine's own tick, so the engine follows
+        // the new master in the same tick (host/TbHostSummonFlow.h).
+        tbhost::summon::TickBot(me);
         // Every bot answers a duel, not only a free one: TB gives the duel strategy to any bot outside a battleground
         // (AiFactory.cpp:1489-1495), and the core's Player::duel is the only signal a socketless session gets.
         tbhost::errands::TickDuelResponse(me);
@@ -2247,6 +2378,10 @@ void BotMgr::Update(uint32 diff)
         // founding key is on) founds its own guild. Cheap while no invite stands and forming is off.
         if (_guildsEnabled && freePool)
             tbhost::guildjoin::TickFreeBotGuild(me, _guildFormingEnabled);
+        // A bot whose own master left its party leaves with him (the engine's `party command` row has no packet on
+        // this host; the rule is FreeSocialPolicy.h, the cleanup is LeaveGroupAction's).
+        if (!bot.master.IsEmpty())
+            tbhost::social::Tick(me);
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             tbhost::guild_orders::TickBotOrder(me);
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
@@ -2332,11 +2467,13 @@ void BotMgr::Update(uint32 diff)
         // Normally gone already (OnPlayerLogout, or the pending-logout check above); never leave one behind.
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         tbhost::prof::ClearBotErrands(guid);
+        tbhost::travel::ForgetGatherProbes(guid.GetCounter());
         tbhost::errands::ClearBotCapitalErrands(guid);
         tbhost::downtime::OnBotLogout(guid);
         tbhost::ah_market::ClearBotAhMarket(guid);
         tbhost::guild_mail::ClearBotGuildMail(guid);
         tbhost::guildjoin::ForgetBot(guid);
+        tbhost::social::ForgetBot(guid);
         tbhost::altguild::Forget(guid);
         tbhost::thievery::ForgetBot(guid.GetCounter());
         tbhost::sharemobs::ForgetBot(guid.GetCounter());
@@ -2542,6 +2679,9 @@ void BotMgr::Think(Bot& bot, Player* me)
     // Every bot that eats on its own: pool bots, free bots and hired companions (TbAutoFood's gate). A hire has a
     // master and no pool record, so the free-bot path below never reached it.
     autofood::TickTopUp(me);
+    // A pool or free bot never sees `.bot maintenance` or a hire's sweep: keep the named combat item its class kit fires
+    // in its bags on the same hourly cadence (TbFieldKit gates and throttles).
+    fieldkit::TickTopUp(me);
     // W1: a free bot has no master and no host steering: its engine plays the world (grind, food, loot, roll, buff) and the
     // dead kit (release, corpse run, spirit healer). Think only builds the brain once and otherwise stays out of the way.
     if (bot.free)
