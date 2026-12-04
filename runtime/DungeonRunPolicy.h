@@ -26213,6 +26213,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // cannot sit, so the rest would spend its cap without a point of health or mana. The rest gate stands down and a
     // running rest ends; the rest stays due and the step waits for the queued combat drop, then rests before its pull.
     bool const combatLetGo = CombatLetGo(r);
+    // Why a rest ends, with the party's own readings, for the rest row's note (the live log then says whether the lines
+    // were met or the cap ended a rest the party was still short of).
+    std::string restEndNote;
+    auto const partyReadings = [&f]()
+    {
+        return "party at " + std::to_string(f.minHealthPct) + " % health, " + std::to_string(f.minHealerManaPct) +
+            " % healer mana, " + std::to_string(f.minManaPct) + " % mana";
+    };
     if (r.phase == Phase::Rest)
     {
         if (r.restForEating)
@@ -26240,6 +26248,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         else if (rested || lightDone || pullManaDone || pullManaWaitDone || r.phaseMs >= kRestCapMs ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
+            if (rested)
+                restEndNote = "rested (" + partyReadings() + ")";
+            else if (lightDone || (r.restForEating && f.eating == 0))
+                restEndNote = "rested on the light lines (" + partyReadings() + ")";
+            else if (pullManaDone || pullManaWaitDone)
+                restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
+            else
+                restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
             r.restForEating = false;
             r.restForPullMana = false;
             r.restLight = false;
@@ -26532,11 +26548,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             break;
         }
         case PlanStepKind::Rest:
-            // Why the row ended, with the party's own readings: the live log then says whether the lines were met or
-            // the 60 s cap ended a rest the party was still short of (the Gnomeregan wall row's 2-3 s endings).
-            NextStep(r, (Rested(f, gate) ? std::string("rested") : std::string("rest cap, the party still short")) +
-                " (party at " + std::to_string(f.minHealthPct) + " % health, " +
-                std::to_string(f.minHealerManaPct) + " % healer mana, " + std::to_string(f.minManaPct) + " % mana)");
+            NextStep(r, restEndNote.empty() ? "rested" : restEndNote);
             break;
         case PlanStepKind::Ritual:
             RitualStep(r, f, *s, order);

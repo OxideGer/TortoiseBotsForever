@@ -1741,6 +1741,69 @@ static void TestRestFullHoldsAfterAFight()
     }
 }
 
+// The note a rest row leaves when it ends: it says why, with the party's readings. A live run's rest is diagnosed from
+// that line (the 2026-12-04 wall rest ended in 2-3 s and the log did not say whether the lines were met).
+static void TestRestEndNote()
+{
+    // The ordinary lines met.
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Rest), Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 92;
+        f.minHealerManaPct = 82;
+        f.minManaPct = 62;
+        CHECK(Tick(r, f) == "rest");
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1);
+        CHECK(r.note == "rested (party at 92 % health, 82 % healer mana, 62 % mana)");
+    }
+    // A plain row a fight interrupted: the gate decides again and takes the light lines (78/65/50 is over them).
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Rest), Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 55;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        CHECK(Tick(r, f) == "rest");
+        UnitFact u = Unit(0x9001, 6234, 12.0f);
+        u.hostile = true;
+        u.attackable = true;
+        f.anyInCombat = true;
+        f.engagedUnits = {u};
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        CHECK(Tick(r, f) == "rest"); // the light rest
+        f.minHealthPct = 78;
+        f.minHealerManaPct = 65;
+        f.minManaPct = 50;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 1);
+        CHECK(r.note == "rested on the light lines (party at 78 % health, 65 % healer mana, 50 % mana)");
+    }
+    // The full row at its cap with the party still short.
+    {
+        DungeonPlan plan;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = ai::kPlanFlagRestFull;
+        plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        CHECK(Tick(r, f) == "rest");
+        Tick(r, f, kRestCapMs);
+        CHECK(r.step == 1);
+        CHECK(r.note == "rest cap, the party still short (party at 50 % health, 40 % healer mana, 30 % mana)");
+    }
+}
+
 // T1 through the tick: a rest fight whose tank leaves stay without a guard
 // pick-up, so no guard return is pending: a kill_first focus (CommanderFocus
 // takes every bot off "stay", RelaxTacticalMovement). Only Run::fighting
@@ -43656,6 +43719,7 @@ int main()
     TestLeadHoldsStayWhileResting();
     TestRestFullGate();
     TestRestFullHoldsAfterAFight();
+    TestRestEndNote();
     TestRestFightLeavesTheLeadOffStay();
     TestRestFightFocusLeavesTheLeadOffStay();
     TestRestStaleCombatStillHoldsTheLead();
