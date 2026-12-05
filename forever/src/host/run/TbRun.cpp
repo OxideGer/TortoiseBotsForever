@@ -2013,6 +2013,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
         Observe(rec, nowMs, &facts);
         return;
     }
+    // The drops are this tick's outputs: the drivers set them (CombatDropTick, HeldCombatDropTick). A player-led
+    // driver that returns before the policy (no step picked, the player away) must not replay an older tick's drop on
+    // bots that have engaged since; the watch's own map (Run::combatDrop) stays for its grace and spacing.
+    run.combatDrops.clear();
+    run.combatDropWedged.clear();
+    run.heldCombatDue = false;
     // Decision capture wraps the bot-led policy tick only: a player-led run is a different driver (TB's hook sites).
     uint64_t const captureKey = CaptureKey(rec.leader);
     if (!playerLed)

@@ -36,6 +36,10 @@ class CombatDropsReachTheHost(unittest.TestCase):
         self.assertLess(tick.index("DungeonRun::Tick(run, facts, dt)"), tick.index("ApplyCombatDrops(rec, facts, nowMs);"))
         # Both drivers: a player-led run's bots drop too (only the real player is never touched).
         self.assertGreater(tick.index("ApplyCombatDrops(rec, facts, nowMs);"), tick.index("DecisionCaptureService::Instance().AfterTick"))
+        # The outputs are this tick's: a driver that returns before the policy does not replay an older drop.
+        self.assertIn("run.combatDrops.clear();", run)
+        self.assertIn("run.heldCombatDue = false;", run)
+        self.assertLess(run.index("run.heldCombatDue = false;"), run.index("std::string const order = playerLed"))
 
     def test_the_drop_rechecks_the_read_and_stops_a_bot_only(self):
         run = text("host/run/TbRun.cpp")

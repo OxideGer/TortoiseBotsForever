@@ -30921,6 +30921,16 @@ static void TestHeldUnitClearsTheStepWithinThirtySeconds()
         m.engaged[0].health = 500;
     Tick(r, open);
     CHECK(!CannotDieNow(r, vincent().guid));
+    // The unit turns unattackable for a phase and comes back attackable at the same low hp: the hold is gone when the
+    // attackable flag goes (CannotDieTick skips it), and the return is a fresh fight, not the old hold.
+    Facts untouchable = f;
+    untouchable.engagedUnits[0].attackable = false;
+    for (MemberFact& m : untouchable.members)
+        m.engaged[0].attackable = false;
+    Tick(r, untouchable);
+    CHECK(!CannotDieNow(r, vincent().guid));
+    Tick(r, f);
+    CHECK(!CannotDieNow(r, vincent().guid));
 }
 
 // The "rest waits for the flags" path must be bounded (live 2026-12-05: the leader's flag was held on a threat list
