@@ -3539,11 +3539,16 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         else if (aiInternalUpdateDelay < 1000 && m_campState.phase != CampPhase::Camping)
             bot->SetStandState(UNIT_STAND_STATE_STAND);
 
+        // A live bot-led run's lead never follows its master: no summon into the dungeon with it, no mage-portal walk and
+        // no party flight. The binding's commander only gives the run's orders; the run's plan map is where the lead belongs.
+        ObjectGuid const runLead = TortoiseBots::BotCommands::BotLedRunLead(bot);
+        bool const runLeadHeld = !runLead.IsEmpty() && runLead == bot->GetGUID();
+
         // Issue #644: following bots often miss the dungeon entrance, and a
         // bot cannot path to a master on another map, so it would wait outside
         // forever (first entry, or after reviving outside from a wipe).
         // Bring it in like the summon on leaving a dungeon brings it out.
-        if (group && group == master->GetGroup() && master->GetMap()->IsDungeon() &&
+        if (!runLeadHeld && group && group == master->GetGroup() && master->GetMap()->IsDungeon() &&
             bot->GetMapId() != master->GetMapId() && HasActivePlayerMaster() &&
             HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) &&
             time(nullptr) >= m_dungeonCatchUpAt)
@@ -3554,8 +3559,11 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
                     bot->GetName().c_str(), master->GetName().c_str());
         }
 
-        UpdatePortalFollow(master, group);
-        UpdatePartyFlight(master, group);
+        if (!runLeadHeld)
+        {
+            UpdatePortalFollow(master, group);
+            UpdatePartyFlight(master, group);
+        }
 
         if (!group && sRandomBotFacade.IsFreeBot(bot) && !IsRealPlayer())
         {

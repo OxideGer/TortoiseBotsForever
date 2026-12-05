@@ -83,6 +83,7 @@ static Facts Party()
     f.alive = 5;
     f.carrier = "Tanky";
     f.seen = true;
+    f.holdUnitsRead = true; // a test's unit list is a full read (the glue's own read)
     const char* names[] = {"Tanky", "Rogue", "Heals", "Mage", "Lock"};
     const float yds[] = {0.0f, 12.0f, 5.0f, 3.0f, 30.0f};
     for (int i = 0; i < 5; ++i)
