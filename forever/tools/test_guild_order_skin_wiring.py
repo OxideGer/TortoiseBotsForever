@@ -85,6 +85,15 @@ class TestGuildOrderSkin(unittest.TestCase):
         self.assertIn("GuildOrderSkinMobFor(bot, creatureEntry)", stack)
         self.assertIn("OrderState::Working", stack)
         self.assertIn("OrderType::Farm", stack)
+        # The gate reads the row through the engine's store query, which in the
+        # slice build must answer from the host's store. A "no order" stand-in
+        # made this gate and every other engine order gate dead weight (live: a
+        # herb order skinned bears for its whole hour).
+        ownership = read(ROOT / "forever/src/host/TbHostOwnership.cpp")
+        start = ownership.index("std::optional<OrderRecord> Find(uint32_t botGuidLow)")
+        find = ownership[start:ownership.index("\n}\n", start)]
+        self.assertIn("tbhost::guild_orders::FindOrder(botGuidLow)", find)
+        self.assertNotIn("Unported", find)
         grind = read(GRIND_VALUE)
         self.assertIn("ai::GuildOrderSkinMobFor(bot, creature->GetEntry())", grind)
         farm_header = read(ROOT / "forever/src/host/TbHostGuildOrderFarm.h")

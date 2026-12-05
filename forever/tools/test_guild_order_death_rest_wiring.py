@@ -43,8 +43,9 @@ class OrderDeathRestWiring(unittest.TestCase):
         self.assertLess(revenge, body.index("ai::GuildOrderRecovering(bot)"))
         grind = read("ai/playerbot/strategy/values/GrindTargetValue.cpp")
         self.assertIn("ai::GuildOrderRecovering(bot)", grind)
-        self.assertIn("if (!target && !ai::GuildOrderCraftWaiting(bot) && !ai::GuildOrderRecovering(bot))",
-                      grind)
+        # The idle fallback refuses a new pull for any live order leg; a
+        # recovering bot is one (Working order), so the gate covers it too.
+        self.assertIn("if (!target && !ai::GuildOrderLegOwnsBot(bot))", grind)
 
     def test_order_bot_corpse_runs_instead_of_taking_the_healer_sickness(self):
         dead = read("ai/playerbot/strategy/values/DeadValues.cpp")
