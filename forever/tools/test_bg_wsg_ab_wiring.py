@@ -193,7 +193,8 @@ def check_both_sides_in_host(src):
         "entry.guarded[index] = AbGuardedNodes(entry.roles[index], bots, points, now);" in ab, \
         "the nodes a live defender guards are passed to the policy"
     assert "facts.answersCall = AbAnswersCall(instance.responders[SideIndex(side)], guid);" in ab and \
-        "entry.responders[index] = AbCallResponders(entry.roles[index], bots, now);" in ab, \
+        "entry.responders[index] = AbCallResponders(entry.roles[index], bots, now," in ab and \
+        "&entry.preempted[index]);" in ab and "facts.dropCall = instance.preempted[SideIndex(side)] == guid;" in ab, \
         "whether the bot is one of the side's call responders is passed to the policy"
     assert "AbStampDeath(lastDeadMs, counter, player == nullptr || bot.alive, now)" in ab and \
         "AbPruneDeaths(entry.lastDeadMs, now);" in ab, \
@@ -311,6 +312,11 @@ class BgWsgAbWiringTest(unittest.TestCase):
         mutated = sources()
         mutated[AB] = mutated[AB].replace(
             "AbSampleCall(bot, holder->second.memory.call, nodes, nodePoints, side);", "", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_home_preempt_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace("facts.dropCall = instance.preempted[SideIndex(side)] == guid;", "", 1)
         self.assertFails(check_both_sides_in_host, mutated)
 
     def test_ab_guard_mutation(self):

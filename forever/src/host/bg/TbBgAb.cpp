@@ -47,6 +47,7 @@ struct InstanceNodes
     std::array<std::vector<AbRoleEntry>, 2> roles;          // each side's roles, kept for the bots' stay (AbStickyRoles)
     std::array<std::array<bool, kAbNodeBannerCount>, 2> guarded{};   // per side and node: AbGuardedNodes
     std::array<std::vector<std::uint64_t>, 2> responders;   // per side: the attackers that answer an unguarded call
+    std::array<std::uint64_t, 2> preempted{};               // per side: the responder a home call pulls off its other call (0 = none)
     std::map<std::uint64_t, std::uint32_t> lastDeadMs;      // per bot: the last sample it was dead (its graveyard clock)
     std::map<std::uint64_t, std::uint32_t> lastSeenMs;      // per bot: the last sample it was seen in the match (AbCarryRoster)
     std::array<std::uint32_t, 2> shortSinceMs{};            // per side: since when it lacks a defender (AbRefillDefender)
@@ -234,7 +235,15 @@ InstanceNodes const& NodesOf(Player* sample, Battleground const* battleground, B
             AbRefillDefender(entry.roles[index], entry.shortSinceMs[index], callHolders, now);
             SideBots(sample, entry.rosters[index], entry.lastDeadMs, now, side, entry.nodes, points, bots);
             entry.guarded[index] = AbGuardedNodes(entry.roles[index], bots, points, now);
-            entry.responders[index] = AbCallResponders(entry.roles[index], bots, now);
+            std::array<bool, kAbNodeBannerCount> wasOurs{};
+            std::array<bool, kAbNodeBannerCount> holdExpired{};
+            for (std::size_t node = 0; node < kAbNodeBannerCount; ++node)
+            {
+                wasOurs[node] = AbOursHeld(entry.tracks[node].owner, side);
+                holdExpired[node] = AbContestGivenUp(entry.tracks[node].contestedSinceMs, now);
+            }
+            entry.responders[index] = AbCallResponders(entry.roles[index], bots, now,
+                AbHomeCallNode(side, entry.nodes, wasOurs, entry.guarded[index], holdExpired), &entry.preempted[index]);
         }
     }
     return entry;
@@ -328,6 +337,7 @@ void TickAbTactics(Player* player, std::uint32_t now)
     facts.attacker = !role.defender;
     facts.attackerRank = role.attackerRank;
     facts.answersCall = AbAnswersCall(instance.responders[SideIndex(side)], guid);
+    facts.dropCall = instance.preempted[SideIndex(side)] == guid;
     facts.guarded = instance.guarded[SideIndex(side)];
     facts.position = { player->GetPositionX(), player->GetPositionY(), player->GetPositionZ() };
     facts.start = PointOf(map->start[side == BgSide::Alliance ? 0 : 1]);

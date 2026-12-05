@@ -458,6 +458,7 @@ struct AbObjectiveFacts
     bool attacker = true;                           // AbRoleInRoster: not a defender
     std::uint32_t attackerRank = 0;                 // AbRoleInRoster: odd ranks take the second open node of the order
     bool answersCall = false;                       // AbCallResponders: one of the (at most two) answerers of the side
+    bool dropCall = false;                          // AbCallResponders: a home call preempts this bot's call on another node
     AbPoint position;
     AbPoint start;                                  // the bot's side's start location
     std::array<AbNodeState, kAbNodeBannerCount> nodes{};
@@ -731,19 +732,33 @@ inline std::array<bool, kAbNodeBannerCount> AbGuardedNodes(std::vector<AbRoleEnt
     return guarded;
 }
 
-// The side's attackers that answer an unguarded node of ours being taken: at most kAbCallResponders live answerers in all. The
-// bots that already hold a live call (AbSideBot::callNode, not standing on it) come first, lowest rank first, and only the places
-// they leave are filled with the lowest-ranked live attackers that hold none. A bot standing on its call node defends its own node
-// and is no answerer: it neither takes a place nor is added to the set. A bot dead, or risen at its graveyard within kAbRisenMs
-// (AbAtGraveyard), is left out: it is not near the node, and counting it swapped the responders on every death. A risen bot with
-// no call does not re-enter while the places are held, so two responders dying together and rising never grow the answerers past
-// the cap (the old rank-only set added the two risen low ranks next to the two stand-ins). The rest keep their targets, so one
-// enemy click no longer pulls the whole side home.
+// Our home node when the enemy is taking it, nobody guards it and it is still open (not given up): the node a home call preempts
+// a non-home call for (AbCallResponders). -1 when there is no such node.
+inline std::int32_t AbHomeCallNode(BgSide side, std::array<AbNodeState, kAbNodeBannerCount> const& nodes,
+    std::array<bool, kAbNodeBannerCount> const& wasOurs, std::array<bool, kAbNodeBannerCount> const& guarded,
+    std::array<bool, kAbNodeBannerCount> const& holdExpired)
+{
+    std::size_t const home = std::size_t(AbHomeNode(side));
+    return wasOurs[home] && AbEnemyContested(nodes[home], side) && !guarded[home] && !holdExpired[home] ? std::int32_t(home) : -1;
+}
+
+// The side's attackers that answer an unguarded node of ours being taken: at most kAbCallResponders live answerers in all, one
+// node at a time except for home (below). A bot already standing on its call node (AbSideBot::onCall) takes one of the places
+// but is not added to the set (it defends its own node, and an arriving responder must not free a place for the next one). The
+// other bots that hold a live call (callNode) come next, lowest rank first, and only the places left are filled with the
+// lowest-ranked live attackers that hold none. A bot dead, or risen at its graveyard within kAbRisenMs (AbAtGraveyard), is left
+// out: it is not near the node. A risen bot with no call therefore does not re-enter while the places are held, so responders
+// dying together and rising, or arriving at the node, never grow the answerers past the cap.
+// Home preempts: when our home node (`homeCall`, AbHomeCallNode) is taken while unguarded, nobody holds a call on it and the
+// places are all held on other nodes, the lowest-ranked holder that is not standing on its node switches to home (`preempted`:
+// the host tells that bot to drop its call). The rest of the side keeps its answers: one other node is answered at a time.
 inline std::vector<std::uint64_t> AbCallResponders(std::vector<AbRoleEntry> const& roles, std::vector<AbSideBot> const& bots,
-    std::uint32_t nowMs)
+    std::uint32_t nowMs, std::int32_t homeCall = -1, std::uint64_t* preempted = nullptr)
 {
     std::vector<std::pair<std::uint32_t, std::uint64_t>> holders;
     std::vector<std::pair<std::uint32_t, std::uint64_t>> free;
+    std::size_t onCall = 0;
+    bool homeHeld = false;
     for (AbSideBot const& bot : bots)
     {
         if (!bot.alive || AbAtGraveyard(bot, nowMs))
@@ -753,18 +768,26 @@ inline std::vector<std::uint64_t> AbCallResponders(std::vector<AbRoleEntry> cons
         if (own == roles.end() || own->defender)
             continue;
         std::pair<std::uint32_t, std::uint64_t> const ranked(AbRoleOf(roles, bot.guid).attackerRank, bot.guid);
+        homeHeld = homeHeld || (homeCall >= 0 && bot.callNode == homeCall);
         if (bot.callNode < 0)
             free.push_back(ranked);
-        else if (!bot.onCall)
+        else if (bot.onCall)
+            ++onCall;
+        else
             holders.push_back(ranked);
     }
     std::sort(holders.begin(), holders.end());
     std::sort(free.begin(), free.end());
+    std::size_t const places = onCall < kAbCallResponders ? kAbCallResponders - onCall : 0;
     std::vector<std::uint64_t> responders;
-    for (std::size_t i = 0; i < holders.size() && responders.size() < kAbCallResponders; ++i)
+    for (std::size_t i = 0; i < holders.size() && responders.size() < places; ++i)
         responders.push_back(holders[i].second);
-    for (std::size_t i = 0; i < free.size() && responders.size() < kAbCallResponders; ++i)
+    for (std::size_t i = 0; i < free.size() && responders.size() < places; ++i)
         responders.push_back(free[i].second);
+    if (preempted)
+        *preempted = 0;
+    if (preempted && homeCall >= 0 && !homeHeld && places > 0 && !holders.empty() && onCall + holders.size() >= kAbCallResponders)
+        *preempted = holders.front().second;
     return responders;
 }
 
@@ -1025,6 +1048,11 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& me
         // chosen node's own memory is touched.
         auto const& order = facts.side == BgSide::Alliance ? kAbAllianceOrder : kAbHordeOrder;
         std::int32_t chosen = -1;
+        // A home call preempts: the side's places are held on another node while our home node is taken, so this bot (the
+        // lowest-ranked holder not standing on its node) drops its call and takes home.
+        if (facts.dropCall && memory.call >= 0 && memory.call != AbHomeNode(facts.side) &&
+            AbTakenCall(facts, AbHomeNode(facts.side)) && AbAttackOpen(facts, AbHomeNode(facts.side)))
+            memory.call = -1;
         // The call is kept while the fight there lasts, and for kAbDefendHoldMs after the enemy's last attempt while the node
         // reads ours again: our own re-click returns a node we held to occupied at once, so a node both teams keep clicking
         // reads ours-held and enemy-contested on alternate seconds, and an attacker that dropped the call on the held second

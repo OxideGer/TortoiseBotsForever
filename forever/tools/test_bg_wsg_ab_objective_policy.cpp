@@ -1975,7 +1975,7 @@ int main()
         run(76000, 100000);
         CHECK(most <= bg::kAbCallResponders);
         CHECK(last == 2);
-        // The cap is on the side: a bot standing on the call node is its own node's defender, not an answerer, and a call whose
+        // The cap is on the side: a bot standing on the call node takes a place but is not added to the set, and a call whose
         // node is ours again frees its place for the next one.
         std::vector<bg::AbSideBot> held = bots;
         for (bg::AbSideBot& bot : held)
@@ -1989,7 +1989,7 @@ int main()
         held[1].onCall = true;
         held[2].callNode = 0;                                        // 13 walks to it
         std::vector<std::uint64_t> const set = bg::AbCallResponders(roles, held, 500000);
-        CHECK(set.size() == 2 && bg::AbAnswersCall(set, 13) && bg::AbAnswersCall(set, 14) && !bg::AbAnswersCall(set, 12));
+        CHECK(set.size() == 1 && bg::AbAnswersCall(set, 13) && !bg::AbAnswersCall(set, 12));   // 12 on the node still holds a place
         bg::AbSampleCall(held[2], 0, f.nodes, f.nodePoints, f.side);
         CHECK(held[2].callNode == 0 && !held[2].onCall);
         std::array<bg::AbNodeState, bg::kAbNodeBannerCount> settled = f.nodes;
@@ -2002,6 +2002,112 @@ int main()
         held[3].position = { 0.0f, 0.0f, 0.0f };
         bg::AbSampleCall(held[3], 0, f.nodes, f.nodePoints, f.side);
         CHECK(held[3].callNode == 0 && held[3].onCall);              // within kAbOwnNodeYd of the node
+    }
+
+    // ---- AB (r16 M1, L1): arriving responders keep their places; a home call preempts a non-home call ----
+    {
+        std::vector<std::uint64_t> const roster = { 11, 12, 13, 14, 15, 16, 17 };
+        std::vector<bg::AbRoleEntry> const roles = bg::AbStickyRoles(roster, {});
+        std::vector<bg::AbSideBot> bots;
+        for (std::uint64_t guid : roster)
+        {
+            bg::AbSideBot bot;
+            bot.guid = guid;
+            bot.alive = true;
+            bot.position = { 300.0f, 0.0f, 0.0f };
+            bots.push_back(bot);
+        }
+        std::array<bg::AbMemory, 7> memories{};
+        for (bg::AbMemory& memory : memories)
+            memory.target = 4;
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        std::size_t most = 0;
+        std::size_t last = 0;
+        std::uint64_t preempted = 0;
+        // One host second, as TbBgAb does it: the call each bot holds and where it stands are sampled, the responders and the
+        // home preempt are picked, then every live attacker steps and walks 20 yd toward its step's point.
+        auto second = [&](std::uint32_t now) {
+            bg::AbObjectiveFacts base = f;
+            std::array<bool, bg::kAbNodeBannerCount> noGuard{}, noExpiry{};
+            for (std::size_t i = 0; i < bots.size(); ++i)
+                bg::AbSampleCall(bots[i], bots[i].alive ? memories[i].call : -1, f.nodes, f.nodePoints, f.side);
+            std::vector<std::uint64_t> const responders = bg::AbCallResponders(roles, bots, now,
+                bg::AbHomeCallNode(f.side, f.nodes, f.wasOurs, noGuard, noExpiry), &preempted);
+            std::size_t answering = 0;
+            for (std::size_t i = 1; i < bots.size(); ++i)             // guid 11 defends
+            {
+                base.position = bots[i].position;
+                base.attackerRank = bg::AbRoleOf(roles, bots[i].guid).attackerRank;
+                base.answersCall = bg::AbAnswersCall(responders, bots[i].guid);
+                base.dropCall = preempted == bots[i].guid;
+                bg::AbObjective const step = bg::AbChooseObjective(base, memories[i], now);
+                answering += memories[i].call >= 0 ? 1 : 0;      // holds a call: answers
+                if (step.node >= 0)
+                {
+                    float const dx = step.point.x - bots[i].position.x;
+                    bots[i].position.x += std::fabs(dx) <= 20.0f ? dx : (dx > 0 ? 20.0f : -20.0f);
+                }
+            }
+            last = answering;
+            most = std::max(most, answering);
+        };
+
+        // M1: the Horde keeps taking Stables (node 0, the home node, with a defender far off) for 80 s. Two responders walk to it
+        // and stay within 12 yd; no third bot may ever answer.
+        f.nodes[0] = bg::AbNodeState::HordeContested;
+        f.wasOurs[0] = true;
+        for (std::uint32_t now = 1000; now <= 80000; now += 1000)
+            second(now);
+        CHECK(bots[1].position.x < 12.0f && bots[2].position.x < 12.0f);   // 12 and 13 stand on it
+        CHECK(memories[1].call == 0 && memories[2].call == 0);
+        CHECK(most <= bg::kAbCallResponders);
+        CHECK(last == 2);
+        for (std::size_t i = 3; i < bots.size(); ++i)
+            CHECK(memories[i].call == -1 && bots[i].position.x > 12.0f);   // nobody else was pulled in
+
+        // L1: two responders walk to a non-home node (3, Gold Mine) while it is taken; then home is taken too.
+        for (bg::AbMemory& memory : memories)
+            memory = bg::AbMemory{}, memory.target = 4;
+        for (bg::AbSideBot& bot : bots)
+            bot.position = { 1000.0f, 0.0f, 0.0f };
+        f.nodes[0] = bg::AbNodeState::AllianceOccupied;
+        f.nodes[3] = bg::AbNodeState::HordeContested;
+        f.wasOurs[3] = true;
+        second(100000);
+        CHECK(memories[1].call == 3 && memories[2].call == 3 && last == 2);
+        f.nodes[0] = bg::AbNodeState::HordeContested;                // home taken, unguarded
+        second(101000);
+        CHECK(preempted == 12);                                      // the lowest-ranked holder is pulled off node 3
+        CHECK(memories[1].call == 0 && memories[2].call == 3);       // 12 answers home, 13 keeps node 3
+        second(102000);
+        CHECK(preempted == 0 && memories[1].call == 0 && memories[2].call == 3);   // no cascade: home is held
+        for (std::uint32_t now = 103000; now <= 110000; now += 1000)
+            second(now);
+        CHECK(most <= bg::kAbCallResponders && last == 2);
+        CHECK(memories[3].call == -1 && memories[4].call == -1);
+        // A holder standing on its node is not the one pulled off: 13 stands on node 3 (call 3), 12 walks (call 3) -> 12 goes home.
+        // With 12 on its node and 13 walking, 13 is the one pulled.
+        std::vector<bg::AbSideBot> two = bots;
+        for (bg::AbSideBot& bot : two)
+        {
+            bot.alive = true;
+            bot.lastDeadMs = 0;
+            bot.callNode = -1;
+            bot.onCall = false;
+        }
+        two[1].callNode = 3;
+        two[1].onCall = true;
+        two[2].callNode = 3;
+        std::uint64_t pulled = 0;
+        std::vector<std::uint64_t> const set = bg::AbCallResponders(roles, two, 500000, 0, &pulled);
+        CHECK(pulled == 13 && set.size() == 1 && bg::AbAnswersCall(set, 13));
+        two[2].onCall = true;                                        // both stand on node 3: nobody can be pulled
+        CHECK(bg::AbCallResponders(roles, two, 500000, 0, &pulled).empty() && pulled == 0);
+        two[2].onCall = false;
+        two[2].callNode = 0;                                         // someone already holds home: no preempt
+        bg::AbCallResponders(roles, two, 500000, 0, &pulled);
+        CHECK(pulled == 0);
     }
 
     // ---- AB (r13 M2): a responder's death does not flip the responders back and forth ----
