@@ -13,6 +13,7 @@
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunLiquid.h"
+#include "playerbot/policy/move/BotSwimPolicy.h"
 #include "slice/SliceHybridPolicy.h"
 #include "host/run/TbRunTasks.h"
 
@@ -367,6 +368,7 @@ fx::Config ReadConfig()
     c.autoCc = sPlayerbotAIConfig.dungeonRunAutoCc;
     c.autoCcAbove = sPlayerbotAIConfig.dungeonRunAutoCcAbove;
     c.autoCcRisky = sPlayerbotAIConfig.dungeonRunAutoCcRisky;
+    c.swim = sPlayerbotAIConfig.dungeonRunSwim;
     c.pullHealerMana = sPlayerbotAIConfig.dungeonRunPullHealerMana;
     c.pullHealerManaAfterDeath = sPlayerbotAIConfig.dungeonRunPullHealerManaAfterDeath;
     c.pullHealerWaitSec = sPlayerbotAIConfig.dungeonRunPullHealerWaitSec;
@@ -2009,6 +2011,22 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ReadGuard(c, f);
     }
     fx::ReadLeadFacts(f, c.lo);
+    // A walk point over deep water swims at the surface (AiPlayerbot.DungeonRunSwim, Facts::walkSwim): the plan points in a pool
+    // stand on its floor, and WalkTo must judge the walk at the height the bot floats at, not at the floor.
+    if (f.swim && rec.run.phase == DungeonRun::Phase::Walk)
+    {
+        liquid::LiquidProbe const probe = liquid::ProbeOnMap(c.map, rec.run.walkX, rec.run.walkY, rec.run.walkZ);
+        float const collisionHeight = c.lead->GetCollisionHeight();
+        if (probe.known && liquid::SwimDeepPointOf(probe.status, probe.level, probe.depthLevel, probe.typeFlags, collisionHeight))
+        {
+            f.walkSwim = true;
+            f.walkSwimX = rec.run.walkX;
+            f.walkSwimY = rec.run.walkY;
+            f.walkSwimPointZ = rec.run.walkZ;
+            f.walkSwimZ = ai::BotSwimPolicy::SwimGoalZ(rec.run.walkZ, probe.level, probe.depthLevel, collisionHeight,
+                c.lead->GetPositionZ(), false);
+        }
+    }
     // S9 (F9): the group's loot method (the five 1.12 methods keep their numbers; the core's personal loot reads as -1) and whether the lead leads the group
     // (Commander.cpp:11756), and the instance's doors (a lead revived in another part of the instance, Commander.cpp:11766).
     if (Group* leadGroup = c.lead->GetGroup())

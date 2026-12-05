@@ -244,6 +244,22 @@ def check_boundaries():
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
+               # The swim rules are a shared movement feature: its policy, the core movement/path glue, the
+               # run policy and the plan flags change with it.
+               "ai/playerbot/DungeonPlanPolicy.h", "ai/playerbot/SwimPathPolicy.h",
+               "ai/playerbot/policy/move/BotSwimPolicy.h", "ai/playerbot/WorldPosition.cpp",
+               "ai/playerbot/WorldPosition.h", # the lowered-point mark the move dispatch reads
+               "ai/playerbot/strategy/actions/MovementActions.cpp", "ai/playerbot/strategy/actions/MovementActions.h",
+               "ai/playerbot/strategy/actions/PositionAction.cpp",
+               "ai/playerbot/strategy/PassiveMultiplier.cpp",   # the watchdog runs for a passive bot too
+               # The breath watchdog's keys: the trigger header and the action/trigger contexts that register them.
+               "ai/playerbot/strategy/triggers/DungeonTriggers.h", "ai/playerbot/strategy/triggers/TriggerContext.h",
+               "ai/playerbot/strategy/actions/ActionContext.h",
+               # A revived member's rescue asks the boss tactics whether they own the bot's movement before it moves it:
+               # that query lives beside the owner state, so the stand header changes with it.
+               "ai/playerbot/BossTacticsStand.h",
+               # The water rescue's own rule (the 5 yd / 30 s clock and its gates): its policy changes with that feature.
+               "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h",
                "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinPullStrategy.h",
                # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the sell and
@@ -253,7 +269,6 @@ def check_boundaries():
                "ai/playerbot/strategy/actions/SellAction.cpp", "ai/playerbot/strategy/actions/SellAction.h",
                "ai/playerbot/strategy/generic/MaintenanceStrategy.cpp",
                "ai/playerbot/strategy/triggers/GenericTriggers.cpp", "ai/playerbot/strategy/triggers/GenericTriggers.h",
-               "ai/playerbot/strategy/triggers/TriggerContext.h",
                # The pull's healer gate is the run leader's own policy and its keys are read by the run glue: the shared
                # run policy, the shared config registry and the decision schema generated from their fields are that
                # feature's engine code.
@@ -286,7 +301,6 @@ def check_boundaries():
             if not any(token in text for token in allowed):
                 return False
         return True
-
     for name in sorted(names):
         if name.startswith("forever/src/compat/"):
             raise AssertionError("a compat file changed: " + name)
