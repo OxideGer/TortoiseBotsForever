@@ -1714,20 +1714,26 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
 
     // A real player in the group pauses a system run until the group is bots only again (T: L6; the binding stands meanwhile). A player-led run has one by design.
+    // A bot-led run of a player's own binding carries that player while he is in the world and waits for him while he is not (TbRunPartyPlayersPure.h).
     bool realPlayer = false;
     if (group && !playerLed)
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
             if (!BotMgr::Instance().IsBot(slot.guid))
                 realPlayer = true;
-    bool const pauseForPlayer = realPlayer && !RealPlayersMayJoin(rec.leader);   // a player-bound run carries its players
+    partyplayers::PartyVerdict const party = realPlayer ? JudgeRunParty(rec.leader, group) : partyplayers::PartyVerdict();
+    bool const pauseForPlayer = partyplayers::Waits(party);
     rec.pausedForPlayer = SystemRun::JoinFlagAfterScan(run.state == State::Running, pauseForPlayer, rec.pausedForPlayer);
     TickGiven(rec, lead, realPlayer);       // item-leg skip: a bot that left, a joined player, a give again
+    // A server-owned run keeps its old note; a player-bound one names who it waits for and why, kept current while the pause lasts.
+    partyplayers::LeadCommander const commander = pauseForPlayer ? ReadLeadCommander(rec.leader) : partyplayers::LeadCommander();
+    std::string const waitNote = !pauseForPlayer ? std::string()
+        : partyplayers::PlayerBound(commander) ? partyplayers::WaitNote(commander, party) : std::string(SystemRun::kPlayerJoinedNote);
     switch (SystemRun::DecideJoinStep(run.state == State::Running, run.state == State::Paused, rec.pausedForPlayer, pauseForPlayer))
     {
         case SystemRun::JoinStep::Pause:
-            DungeonRun::PausePlayer(run, SystemRun::kPlayerJoinedNote);
+            DungeonRun::PausePlayer(run, waitNote);
             rec.pausedForPlayer = true;
-            PauseWith(rec, "player-in-group");
+            PauseWith(rec, partyplayers::Code(party.verdict));
             break;
         case SystemRun::JoinStep::Resume:
             rec.pausedForPlayer = false;
@@ -1735,6 +1741,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
             BaselineOrders(rec);
             break;
         case SystemRun::JoinStep::None:
+            if (run.state == State::Paused && rec.pausedForPlayer && pauseForPlayer)
+                run.note = waitNote;        // the cause can change under the pause: the binding player back while a stranger joined, or the other way round
             break;
     }
 
@@ -2699,13 +2707,21 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     std::vector<std::vector<ai::RunBagPick>> bagPicks;    // the exact stacks each member's cleanup may throw out, selected before the roles move
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
+        bool const realPlayer = !BotMgr::Instance().IsBot(slot.guid);
+        if (realPlayer)
+        {
+            partyplayers::LeadCommander const commander = ReadLeadCommander(leader->GetGUID());
+            partyplayers::RealMember const real = ReadRealMember(leader->GetGUID(), slot.guid, slot.name);
+            partyplayers::Verdict const judged = partyplayers::Judge(commander, real);
+            if (judged == partyplayers::Verdict::Stranger)
+                return refuse("player-in-group", partyplayers::StartRefusal(commander, real));
+            if (judged == partyplayers::Verdict::Away)
+                return refuse("player-away", partyplayers::StartRefusal(commander, real));
+        }
         Player* member = InWorld(slot.guid);
         if (!member)
             return refuse("not-bot", slot.name + " is not in the world (an offline member left by an old group keeps the run from starting: `.tb ungroup " + slot.name +
                 "` it once it is online, then form the party again)");
-        bool const realPlayer = !BotMgr::Instance().IsBot(slot.guid);
-        if (realPlayer && !RealPlayersMayJoin(leader->GetGUID()))
-            return refuse("player-in-group", slot.name + " is not a host bot: a server-owned run is for bots only");
         if (member->GetMapId() != plan->map || member->GetInstanceId() != leader->GetInstanceId())
             return refuse("wrong-map", slot.name + " is not in the leader's instance of map " + std::to_string(plan->map));
         if (realPlayer)
@@ -3096,9 +3112,14 @@ StateOutcome ResumeRun(RunRec& rec, uint32 nowMs)
     Group* group = lead ? lead->GetGroup() : nullptr;
     if (group)
     {
-        for (Group::MemberSlot const& slot : group->GetMemberSlots())
-            if (!IsPlayerLed(rec) && !BotMgr::Instance().IsBot(slot.guid) && !RealPlayersMayJoin(rec.leader))
-                return refuse("player-in-group", slot.name + " is in the group: the run waits until the group is bots only again");
+        if (!IsPlayerLed(rec))
+        {
+            partyplayers::PartyVerdict const party = JudgeRunParty(rec.leader, group);
+            if (party.verdict == partyplayers::Verdict::Stranger)
+                return refuse("player-in-group", partyplayers::WaitNote(ReadLeadCommander(rec.leader), party));
+            if (party.verdict == partyplayers::Verdict::Away)
+                return refuse("player-away", partyplayers::WaitNote(ReadLeadCommander(rec.leader), party));
+        }
         // The pause reason of a method changed under the run ends only on group loot or need-before-greed: a resume with the method still wrong would pause again at once.
         std::string methodWhy;
         if (!tasks::RunLootMethodOk(tasks::PolicyLootMethod(uint32(group->GetLootMethod())), methodWhy))
