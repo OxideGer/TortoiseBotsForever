@@ -187,7 +187,7 @@ At the limit the bot leaves without the Deserter debuff. A bot that entered with
 Whether the module seeds bot-only matches when nobody is waiting.
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config` re-reads it)
 
-At `1`, once no real player waits in a battleground queue, the module seeds bot-only matches on its own. For each map in [`TortoiseBots.Bg.Maps`](#tortoisebotsbgmaps) it picks one level bracket (the one already holding the module's bots, otherwise the most populated one that can field the map's per-side minimum on **both** teams) and queues free, ungrouped pool bots on both teams up to the same per-side target the human fill uses (the module minimum plus one; five a side per five-second check).
+At `1`, once no real player waits in a battleground queue, the module seeds bot-only matches on its own. For each battleground map in [`TortoiseBots.Bg.Maps`](#tortoisebotsbgmaps) (Warsong Gulch, Arathi Basin, and Alterac Valley when `av` is added; the random queue is not seeded) it picks one level bracket (the one already holding the module's bots, otherwise the most populated one that can field the map's per-side minimum on **both** teams) and queues free, ungrouped pool bots on both teams up to the same per-side target the human fill uses (the module minimum plus one; five a side per five-second check).
 
 A match that is running is topped up when a bot leaves, and the seeder stops at [`TortoiseBots.Bg.MaxInstancesWithBots`](#tortoisebotsbgmaxinstanceswithbots) and [`TortoiseBots.Bg.MaxBots`](#tortoisebotsbgmaxbots). A bot this seeder queued accepts its invitation without a human in the instance; it is not dropped as an orphan.
 
