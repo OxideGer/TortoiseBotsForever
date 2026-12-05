@@ -126,10 +126,10 @@ namespace
         std::list<ObjectGuid> units;
         if (WorldPosition(bot).fDist(point) <= sPlayerbotAIConfig.sightDistance)
         {
-            Value<std::list<ObjectGuid>>* near = context->GetValue<std::list<ObjectGuid>>("possible targets no los");
-            if (!near)
+            Value<std::list<ObjectGuid>>* possible = context->GetValue<std::list<ObjectGuid>>("possible targets no los");
+            if (!possible)
                 return 0;
-            units = near->Get();
+            units = possible->Get();
         }
         else
         {
