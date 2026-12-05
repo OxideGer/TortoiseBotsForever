@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <unordered_set>
@@ -377,6 +378,11 @@ struct OrderRecord
     bool farmRest = false;     // buy order whose AH attempt is over: farm what is missing
     uint32_t deathsInZone = 0; // deaths at the last place on the leg (road or zone; the store groups by place)
     bool farmZoneGathered = false; // memory-only: the current farm zone already yielded the order item
+    // Memory-only: farm zones a death move already took the leg out of. A
+    // death verdict never returns to one of them, so a short plan cannot
+    // ping-pong through the same deadly zones until the order clock runs out.
+    std::array<uint32_t, 12> deathLeftZones{};
+    uint8_t deathLeftZoneCount = 0;
     uint32_t searchFailsInZone = 0; // consecutive rejected/empty order-leg searches in farmZoneId
     uint32_t searchZoneMoves = 0; // farm-zone moves forced by failed searches since the last landed pick
     uint32_t workedSinceNewItemSec = 0;
@@ -465,9 +471,10 @@ struct FarmZone
     float distanceSq = -1.0f; // squared distance to the nearest sample spawn on the bot's map; < 0 = none there
     uint8_t sources = 0;  // SourceFlag bits that contribute spawns here
     int32_t zoneLevel = 0; // the zone's level, 0 = unknown
-    // A solo bot farms safely here: the zone is not above its level. Order
-    // bots died again and again in zones a few levels up, so a safe zone ranks
-    // before a nearer one that is not.
+    // A solo bot farms safely here: the zone's own ground is not above its
+    // level and at least one spot on it is not guarded beyond what the bot
+    // can fight. Unsafe zones are not planned at all: the farm leg must never
+    // be sent through them on a later death move.
     bool safe = false;
     // Expected items per minute at the zone's best safe spot for this bot,
     // walk included; 0 = no safe spot known (or not on the bot's map).

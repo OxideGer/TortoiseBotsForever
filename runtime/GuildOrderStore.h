@@ -324,6 +324,13 @@ void NoteFarmRest(uint32_t botGuidLow);
 // The bot died while the order ran. Only deaths in Working count.
 void NoteDeath(uint32_t botGuidLow);
 
+// A death verdict moved the farm leg out of `zoneId` while it farmed `itemId`:
+// a later death move never returns there for the same item, so a short plan
+// cannot cycle through the same deadly zones. Memory only (a restart forgets
+// it). False when the history is full: the leg then ends noprogress instead
+// of cycling.
+bool NoteFarmDeathZone(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId);
+
 // Where the last counted farm-order death happened and whether the bot stood
 // in the order's farm zone there. Three deaths at one place off the zone are
 // approach verdicts: the leg changes the way it travels, not just a spot.

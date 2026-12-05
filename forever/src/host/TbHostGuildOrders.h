@@ -22,6 +22,9 @@ void LoadOrders();
 uint32_t BotBagItemCount(Player* bot, uint32_t itemId);
 bool IsOrderStoreAvailable();
 std::optional<TortoiseBots::GuildOrders::OrderRecord> FindOrder(uint32_t botGuidLow);
+// Records a farm zone the death rule moved the leg out of (memory only).
+// False when the remembered history is full.
+bool FarmStoreNoteDeathZone(uint32_t botGuidLow, uint32_t farmItemId, uint32_t zoneId);
 // A finished or cancelled order stays in the store until the giver collects it; only an open one keeps the bot busy.
 bool HasOpenOrder(uint32_t botGuidLow);
 // An order leg currently drives the bot: the work (farm/buy/craft) or the

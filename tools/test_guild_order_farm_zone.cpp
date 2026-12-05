@@ -35,6 +35,53 @@ int main()
     CHECK(NextZonePick(true, 0, 0, 1) == 0);
     CHECK(NextZonePick(false, 0, 0, 0) == 0);
 
+    // ---- the death move ----
+    // A death move prefers lower ground and never returns to a zone it
+    // already left for deaths; with every other zone left, it has no pick.
+    {
+        auto deathZone = [](uint32_t zoneId, int32_t level, bool safe = true, bool reachable = true)
+        {
+            FarmZone zone = Zone(zoneId, true);
+            zone.zoneLevel = level;
+            zone.safe = safe;
+            zone.reachable = reachable;
+            return zone;
+        };
+        std::vector<FarmZone> plan{
+            deathZone(1, 10),
+            deathZone(2, 20),
+            deathZone(3, 15, false),
+        };
+        uint32_t none[1] = { 0 };
+        // The lowest safe ground, whichever order the plan listed it in.
+        CHECK(DeathMoveZonePick(plan, 99, none, 0) == 0);
+        // The zone the deaths left is never offered again.
+        uint32_t leftOne[1] = { 1 };
+        CHECK(DeathMoveZonePick(plan, 1, leftOne, 1) == 1);
+        // An unsafe zone never beats a safe one, whatever its level.
+        uint32_t leftTwo[2] = { 1, 2 };
+        CHECK(DeathMoveZonePick(plan, 2, leftTwo, 2) == 2);
+        // Every other zone left for deaths: no pick, the leg ends.
+        uint32_t leftAll[3] = { 1, 2, 3 };
+        CHECK(DeathMoveZonePick(plan, 3, leftAll, 3) == plan.size());
+        // The current zone is skipped even when it is unknown to the history.
+        CHECK(DeathMoveZonePick(plan, 1, none, 0) == 1);
+        // An unknown-level zone never wins the safer-ground key.
+        std::vector<FarmZone> mixed{ deathZone(4, 0), deathZone(5, 30) };
+        CHECK(DeathMoveZonePick(mixed, 99, none, 0) == 1);
+        // A zone the travel layer cannot serve now ranks behind one it can.
+        std::vector<FarmZone> far{ deathZone(6, 10, true, false), deathZone(7, 30, true, true) };
+        CHECK(DeathMoveZonePick(far, 99, none, 0) == 1);
+        // FarmZoneSafe grades the zone's own ground: a level 19 bot must not
+        // be planned into Wetlands (24), Riverglades (39) or the Plaguelands
+        // (53), while Stonetalon (19) is ground it can stand on.
+        CHECK(!FarmZoneSafe(24, 19));
+        CHECK(!FarmZoneSafe(39, 19));
+        CHECK(!FarmZoneSafe(53, 19));
+        CHECK(FarmZoneSafe(19, 19));
+        CHECK(FarmZoneSafe(12, 19));
+    }
+
     // ---- move-on rules ----
     // A zone is left after three consecutive failed searches there.
     CHECK(!SearchFailsMoveZone(2));

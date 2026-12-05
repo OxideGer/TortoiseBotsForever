@@ -5200,6 +5200,8 @@ void StartKeepWatch(OrderRecord& record, uint32_t nowMs)
     record.workedSinceNewItemSec = 0;
     record.workedTotalSec = 0;
     record.workedNoGainSec = 0;
+    record.deathLeftZones.fill(0);
+    record.deathLeftZoneCount = 0;
 }
 
 // The bank dropped below the keep target: re-arm one round for the gap, with
@@ -5239,6 +5241,8 @@ void RearmKeepRound(OrderRecord& record, uint32_t amount, uint32_t nowMs)
     record.workedSinceNewItemSec = 0;
     record.workedTotalSec = 0;
     record.workedNoGainSec = 0;
+    record.deathLeftZones.fill(0);
+    record.deathLeftZoneCount = 0;
 }
 
 // Queue a sub-order for the reagent the craft leg just failed to source. The
@@ -6270,6 +6274,35 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     // order tick writes the row.
 }
 
+bool FarmStoreNoteDeathZone(uint32_t botGuidLow, uint32_t farmItemId, uint32_t zoneId)
+{
+    if (!botGuidLow || !farmItemId || !zoneId)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return false;
+    OrderRecord& record = it->second;
+    if (record.state != OrderState::Working || record.type != OrderType::Farm)
+        return false;
+    uint32_t const farmedItemId = record.farmItemId ? record.farmItemId : record.itemId;
+    if (farmedItemId != farmItemId)
+    {
+        // The row farms another item now: the old leg's death verdicts say
+        // nothing about this one.
+        record.deathLeftZones.fill(0);
+        record.deathLeftZoneCount = 0;
+    }
+    for (uint8_t i = 0; i < record.deathLeftZoneCount; ++i)
+        if (record.deathLeftZones[i] == zoneId)
+            return true;
+    if (record.deathLeftZoneCount >= record.deathLeftZones.size())
+        return false;
+    record.deathLeftZones[record.deathLeftZoneCount++] = zoneId;
+    return true;
+}
+
 bool FarmStoreLastDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone)
 {
     if (!botGuidLow)
@@ -6340,6 +6373,11 @@ std::vector<FarmZoneTargetFailure> FarmZoneFailures(uint32_t botGuidLow, uint32_
 void NoteDeath(uint32_t botGuidLow)
 {
     tbhost::guild_orders::FarmStoreNoteDeath(botGuidLow);
+}
+
+bool NoteFarmDeathZone(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId)
+{
+    return tbhost::guild_orders::FarmStoreNoteDeathZone(botGuidLow, itemId, zoneId);
 }
 
 bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone)
