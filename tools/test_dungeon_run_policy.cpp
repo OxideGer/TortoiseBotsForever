@@ -24272,6 +24272,26 @@ static void TestClassifyPullRead()
     above.fromPoint2d = 35.0f;
     above.dz = 15.0f;
     CHECK(ClassifyPullRead(above, 20.5f, 10.0f) == PullRead::Left);
+    // The row bound to its authored spawn (the plan's unit rows): a live 7849 patrol of ANOTHER spawn whose loop
+    // passes 71 yd from a 70 yd stand is not this step's unit, band or waypoint rule notwithstanding; the step's
+    // own spawn (20030144, its unit row) stays a patroller. No unit rows read: today's entry rule stands.
+    PullReadIn stranger = PullReadIn();
+    stranger.fromPoint = 71.0f;
+    stranger.fromPoint2d = 71.0f;
+    stranger.hasSpawn = true;
+    stranger.spawnYd = 71.0f;
+    stranger.ownWaypoint = true;
+    stranger.stepAuthoredSpawn = true;
+    CHECK(ClassifyPullRead(stranger, 70.0f, 10.0f) == PullRead::Left);
+    CHECK(ClassifyPullRead(stranger, 70.0f, 0.0f) == PullRead::Left);
+    stranger.authoredSpawn = true;
+    CHECK(ClassifyPullRead(stranger, 70.0f, 10.0f) == PullRead::Residue);
+    CHECK(ClassifyPullRead(stranger, 70.0f, 0.0f) == PullRead::Patroller);
+    PullReadIn unbound = PullReadIn();
+    unbound.fromPoint = 71.0f;
+    unbound.fromPoint2d = 71.0f;
+    unbound.ownWaypoint = true;
+    CHECK(ClassifyPullRead(unbound, 70.0f, 0.0f) == PullRead::Patroller);
 }
 
 // --- Zul'Gurub walk 3 (2026-10-30, run.log 252-253, 400-401): two Bloodseeker Bats (11368) flew 12-20 yd above a

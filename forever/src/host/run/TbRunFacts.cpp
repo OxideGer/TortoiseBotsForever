@@ -1469,7 +1469,24 @@ std::vector<DungeonRun::DoorFact> const& InstanceDoors(uint32 mapId)
 class CoreStepWorld : public fx::StepWorld
 {
 public:
-    CoreStepWorld(Ctx& c, Facts const& f) : _c(c), _f(f) {}
+    CoreStepWorld(Ctx& c, Facts const& f) : _c(c), _f(f)
+    {
+        // The current step's authored spawn identity (PullReadIn::stepAuthoredSpawn/authoredSpawn): the step's unit
+        // rows, matched to this map's spawns. A patroller of another spawn of the entry is none of the step's.
+        ai::DungeonPlan const* plan = c.rec->run.plan;
+        ai::PlanStep const* const step = DungeonRun::FactStep(c.rec->run);
+        if (!plan || !c.map || c.map->GetId() != plan->map || !step)
+            return;
+        std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(plan->name, c.map, false);
+        if (!held)
+            return;
+        for (UnitCheck const& u : held->units)
+        {
+            if (u.leg != step->leg || u.seq != step->seq || u.result == UnitResult::Missing || !u.spawnId)
+                continue;
+            _authored[u.entry].insert(u.spawnId);
+        }
+    }
 
     fx::PathObs PathFromLead(float x, float y, float z) override { return QueryPath(_c, _c.lead, x, y, z); }
 
@@ -1493,7 +1510,14 @@ public:
                 break;
             }
             ++_c.R().creaturesSeen;
-            out.push_back(ObserveCreature(_c, creature));
+            fx::CreatureObs o = ObserveCreature(_c, creature);
+            auto const authored = _authored.find(o.entry);
+            if (authored != _authored.end())
+            {
+                o.stepAuthoredSpawn = true;
+                o.authoredSpawn = authored->second.count(creature->GetSpawnId()) != 0;
+            }
+            out.push_back(o);
         }
         return out;
     }
@@ -1903,6 +1927,8 @@ public:
 private:
     Ctx& _c;
     Facts const& _f;
+    // The current step's authored unit rows by entry: entry -> its spawn ids (see the constructor).
+    std::map<std::uint32_t, std::unordered_set<std::uint32_t>> _authored;
 };
 
 void ReadStep(Ctx& c, Facts& f)

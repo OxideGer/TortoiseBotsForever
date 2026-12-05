@@ -1693,6 +1693,12 @@ struct PullReadIn
     // A full-health unit the step never fought and does not spawn is a pack the run chose to skip, not residue.
     bool engagedFight = false;
     float healthPct = 100.0f;
+    // The step's authored spawn identity (the plan's unit rows, matched to the map's spawns): `stepAuthoredSpawn`
+    // the step has a resolved unit row of this creature's entry, `authoredSpawn` this creature's spawn row is one
+    // of the step's rows. A patroller of another spawn of the same entry (its loop passes inside the scan range)
+    // is no unit of this step's; without the rows (not read), the old rule stands.
+    bool stepAuthoredSpawn = false;
+    bool authoredSpawn = false;
     // ... and the floor under it (the map height at its x,y from its z down) is within kPackResidueZYd of the
     // centre's z: no other floor between it and the pull. Read only where AirborneFloorAsked says (one height query).
     bool airborneSameFloor = false;
@@ -17201,6 +17207,10 @@ inline PullRead ClassifyPullRead(const PullReadIn& in, float radius, float margi
 {
     if (in.fromPoint <= radius)
         return PullRead::Unit;
+    // The step's unit rows bind its patrollers (and its residue band) to the spawns they name: a creature of the
+    // entry spawned elsewhere (another patrol's loop inside the scan range) is no unit of this step's.
+    if (in.stepAuthoredSpawn && !in.authoredSpawn)
+        return PullRead::Left;
     if (marginYd <= 0.0f) // the gate off: today's patroller rule exactly (a stand-pull row: its spawn and followers too)
     {
         if ((in.ownWaypoint || (patrolSeeYd > kPatrolSeeYd && (in.followsWaypointLeader || SpawnOwned(in, radius)))) &&

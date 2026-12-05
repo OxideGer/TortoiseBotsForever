@@ -430,6 +430,10 @@ struct CreatureObs
     float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
     bool ownWaypoint = false;       // its default movement type is WAYPOINT
     bool followsWaypointLeader = false;
+    // The step's authored spawn identity: the step has a resolved unit row of this creature's entry, and this
+    // creature's own spawn row is one of the step's rows (PullReadIn::stepAuthoredSpawn/authoredSpawn).
+    bool stepAuthoredSpawn = false;
+    bool authoredSpawn = false;
     bool airborne = false;
     bool hostile = true;
     bool stealthed = false;
@@ -669,6 +673,8 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
             }
             read.ownWaypoint = c.ownWaypoint;
             read.followsWaypointLeader = c.followsWaypointLeader;
+            read.stepAuthoredSpawn = c.stepAuthoredSpawn;
+            read.authoredSpawn = c.authoredSpawn;
             read.airborne = c.airborne;
             read.fleeing = c.fleeing;
             read.engagedFight = c.engaged;
