@@ -28,6 +28,7 @@
 #include "Log.h"
 #include "Map.h"
 #include "MapManager.h"
+#include "host/TbPetHelpers.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Pet.h"
@@ -913,6 +914,11 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
     TeleportToOptions const options = revive && !source->IsAlive() ? TELE_REVIVE_AT_TELEPORT : TELE_TO_NONE;
     WorldLocation const destination = landing ? *landing : dest->GetWorldLocation();
     uint32 const destMapId = destination.GetMapId();
+
+    // A pet load is still running: the guid is set, the Pet object not yet. The hand-over below cannot see it, and a map
+    // change cancels the load and loses the pet, so wait for it to finish (host/TbPetHelpers.h).
+    if (source->GetMapId() != destMapId && tbhost::pet::PetLoadPending(source))
+        return refuse("pet-loading", source->GetName() + "'s pet is still loading: try again in a moment");
 
     // The pet hand-over sits immediately before the teleport, and is given back on a refusal, so a leftover temporary unsummon never
     // outlives a summon that did not happen (ai/playerbot/SummonPetFollowPolicy.h).

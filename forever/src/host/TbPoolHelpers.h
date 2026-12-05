@@ -270,6 +270,9 @@ inline bool RepopAtGraveyardCompat(Player* bot)
 {
     if (!bot || !bot->FindMap())
         return false;
+    // The core's graveyard teleport can cross maps and would cancel a pet load that is still running: wait.
+    if (tbhost::pet::PetLoadPending(bot))
+        return false;
     if (!RepopZoneSafe(bot))
         return RepopAtHomebind(bot);
     bot->RepopAtGraveyard();

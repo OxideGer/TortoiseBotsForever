@@ -92,7 +92,7 @@ namespace ai
             // The core's repop asks the zone's closest graveyard when the map has no battlefield or instance entrance, and that
             // lookup asserts the zone's AreaTable row: below the map with no zone it is row 0 and takes the worldserver down.
             bool released = false;
-            if (RepopZoneSafe(bot))
+            if (!tbhost::pet::PetLoadPending(bot) && RepopZoneSafe(bot))
             {
                 WorldPackets::Misc::RepopRequest packet{ WorldPacket(CMSG_REPOP_REQUEST) };
                 session->HandleRepopRequest(packet);

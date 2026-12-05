@@ -15,6 +15,8 @@
 #include "Player.h"
 #include "TerrainMgr.h"
 
+#include "TbPetHelpers.h"
+
 // Would ObjectMgr::GetClosestGraveyard assert on this zone? ObjectMgr.cpp:7340-7346: a zero zone at or below
 // -500 is not replaced by the default graveyard, and any zone id without an AreaTableEntry is asserted.
 inline bool GraveyardLookupWouldAssert(uint32 zoneId, float z)
@@ -72,6 +74,10 @@ inline bool RepopAtHomebind(Player* bot)
         return false;
     if (bot->IsAlive())
         return true;
+    // The pet guid is set when its load starts, the Pet object only when it finishes. RemovePet and the homebind
+    // teleport would act on the empty slot and the map change would cancel the load: wait for it.
+    if (tbhost::pet::PetLoadPending(bot))
+        return false;
     if (!bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
     {
         bot->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT, true);
