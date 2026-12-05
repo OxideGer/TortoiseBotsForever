@@ -139,7 +139,13 @@ class DashboardAutostartWiring(unittest.TestCase):
         icon_cache = main_go.index("iconCache := iconCacheDir()")
         self.assertLess(armed, icon_cache, "the stop signal must be armed before the blocking startup work")
         self.assertLess(stdin_armed, icon_cache, "the stdin stop must be armed before the blocking startup work")
-        start = main_go.index("udpListener.Start()")
+        self.assertLess(main_go.index("flag.Parse()"), stdin_armed,
+                        "the stdin reader must follow the flag, or -stop-on-stdin-eof would be ignored")
+        after_first_stop = main_go[armed:stdin_armed]
+        self.assertIn("<-ctx.Done()", after_first_stop)
+        restore = after_first_stop[after_first_stop.index("<-ctx.Done()"):]
+        self.assertIn("stop()", restore, "a second stop signal must end a stalled startup")
+        start = main_go.index("udpListener.StartContext(ctx)")
         gate = main_go.index("stopDuringStartup(")
         self.assertLess(main_go.index("httpListener, port, err := listenHTTP("), start,
                         "the web port is settled before ingestion can accept a fight")
@@ -149,6 +155,10 @@ class DashboardAutostartWiring(unittest.TestCase):
         self.assertIn("fights.Close(deadline)", helper)
         shutdown = text(ROOT / "tools/observability/cmd/server/startupstop_test.go")
         self.assertIn("TestStopDuringStartupFlushesQueuedHistory", shutdown)
+        listener_go = text(ROOT / "tools/observability/internal/udp/listener.go")
+        self.assertIn("func (l *Listener) StartContext(ctx context.Context) error", listener_go)
+        startcontext = text(ROOT / "tools/observability/internal/udp/startcontext_test.go")
+        self.assertIn("TestStartContextDoesNotOpenIngestionWhenCancelled", startcontext)
 
     def test_stop_aborts_the_port_scan(self):
         # Stop() joins the worker, which may sit in the ten-port probe loop; the flag check keeps the join short.
