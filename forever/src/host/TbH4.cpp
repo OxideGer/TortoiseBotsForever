@@ -864,6 +864,48 @@ bool HandleInstance(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     return true;
 }
 
+// #842: the live facts of h4::PlanSummonParty for `bot` summoned next to `caller` (TbH4.h). Reads only; changes nothing.
+SummonPartyFacts SummonPartyFactsOf(Player* bot, Player* caller)
+{
+    SummonPartyFacts f;
+    Map* const map = caller ? caller->GetMap() : nullptr;
+    if (!bot || !map || !map->Instanceable())
+        return f;
+    InstanceMap* const copy = map->ToInstanceMap();
+    Group* const callerGroup = caller->GetGroup();
+    Group* const botGroup = bot->GetGroup();
+    f.destInstanceable = true;
+    f.botIsGameMaster = bot->IsGameMaster();
+    f.callerHasGroup = callerGroup != nullptr;
+    f.botHasGroup = botGroup != nullptr;
+    f.botInCallersGroup = callerGroup && botGroup == callerGroup;
+    f.instanceOwned = !copy || copy->GetOwningGroup() != nullptr;   // no InstanceMap: nothing to claim
+    f.instanceOwnedByCallersGroup = copy && callerGroup && copy->GetOwningGroup() == callerGroup;
+    if (callerGroup)
+    {
+        f.callerLeadsGroup = callerGroup->IsLeader(caller->GetGUID());
+        f.callerGroupIsRaid = callerGroup->isRaidGroup();
+        f.callerGroupMembers = callerGroup->GetMembersCount();
+    }
+    f.raidsEnabled = BotMgr::Instance().RaidsEnabled();
+    f.invitePending = bot->GetGroupInvite() != nullptr || caller->GetGroupInvite() != nullptr;
+    f.botFree = BotMgr::Instance().IsFreeBot(bot->GetGUID());
+    f.changesMap = bot->GetMapId() != caller->GetMapId();
+    if (f.changesMap && !f.botIsGameMaster)
+    {
+        BotMgr::CopyEntryFacts const entry = BotMgr::ReadCopyEntry(bot, map);
+        f.accessCode = entry.accessCode;
+        f.accessText = entry.accessText;
+        f.mapNeedsRaidGroup = entry.needsRaidGroup;
+        f.copyFull = entry.full;
+        f.lockCode = entry.lockCode;
+        f.lockText = entry.lockText;
+        f.freeCapReached = entry.freeCapReached;
+        f.freeCapText = entry.freeCapText;
+    }
+    return f;
+}
+
 // ---- `.tb tele` ----
 // One teleport of `source` next to `dest` (the destination's map; into an instance: the destination's instance). Fills the record and the
 // caller's answer. Exported (TbH4.h): `.bot summon` and the summon service call the same function, so no second copy of these rules exists.
@@ -901,30 +943,32 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
         return refuse("dead", source->GetName() + " is dead (add `revive` to raise it at the teleport)");
     Map* destMap = dest->GetMap();
     uint32 instanceId = dest->GetInstanceId();
-    // #842 (`joinDestParty`): the party change this teleport needs, decided here and made only after every check below has passed.
+    // #842 (`joinDestParty`): the party change this teleport needs and the bot's entry into the copy, decided on the state the join
+    // would make (h4::PlanSummonParty); the join is made only after every check, and nothing after it but Player::TeleportTo can refuse.
     SummonPartyPlan partyPlan;
-    BotMgr::StagedJoin staged;
+    bool joined = false;
     if (destMap && destMap->Instanceable())
     {
         if (source->GetMapId() == dest->GetMapId() && source->GetInstanceId() != instanceId)
             return refuse("already-on-map", source->GetName() + " stands in another instance of that map: it must leave it first (the core aborts an entry check for a player on that map)");
-        InstanceMap* const destInstance = destMap->ToInstanceMap();
         if (joinDestParty)
         {
-            SummonPartyFacts facts;
-            facts.destInstanceable = true;
-            facts.botIsGameMaster = source->IsGameMaster();
-            facts.callerHasGroup = dest->GetGroup() != nullptr;
-            facts.botHasGroup = source->GetGroup() != nullptr;
-            facts.botInCallersGroup = facts.callerHasGroup && source->GetGroup() == dest->GetGroup();
-            facts.instanceOwned = !destInstance || destInstance->GetOwningGroup() != nullptr;   // no InstanceMap: nothing to claim
-            facts.instanceOwnedByCallersGroup = destInstance && facts.callerHasGroup && destInstance->GetOwningGroup() == dest->GetGroup();
-            partyPlan = PlanSummonParty(facts);
+            partyPlan = PlanSummonParty(SummonPartyFactsOf(source, dest));
             if (partyPlan.Refused())
-                return refuse(partyPlan.code, partyPlan.text);
+                return refuse(partyPlan.code.c_str(), partyPlan.text);
+            // The join is the last change before the teleport, and it is never taken back (TbSummonPartyPure.h). GroupWith refuses only
+            // with nothing changed (JoinParty takes down a party it made).
+            if (partyPlan.join)
+            {
+                std::string const error = BotMgr::Instance().GroupWith(source->GetGUID(), dest->GetGUID(), partyPlan.intoRaid);
+                if (!error.empty())
+                    return refuse("not-in-group", source->GetName() + " could not join the party of " + dest->GetName() + ": " + error);
+                joined = true;
+            }
         }
         else
         {
+            InstanceMap* const destInstance = destMap->ToInstanceMap();
             // The core's group bind rule: a GM may join any instance (InstanceMap::CannotEnter, Map.cpp:3145-3146); anyone else only the instance its own group owns.
             if (!source->IsGameMaster() && (!source->GetGroup() || source->GetGroup() != dest->GetGroup()))
                 return refuse("not-in-group", source->GetName() + " is neither a GM nor in the party of " + dest->GetName() + ": the core would refuse it the instance");
@@ -935,21 +979,10 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
                 if (!destInstance || destInstance->GetOwningGroup() != source->GetGroup())
                     return refuse("not-in-group", "the instance " + dest->GetName() + " stands in is not owned by " + source->GetName() + "'s party: the core would refuse it and send it home");
             }
+            if (source->GetMapId() != dest->GetMapId())
+                if (BotMgr::EntryCheck const check = BotMgr::CheckEntry(source, dest->GetMapId()); !check.code.empty())
+                    return refuse(check.code.c_str(), check.text);
         }
-        // The join is the last change before the teleport: every check above has passed. It comes before the entry check, which reads
-        // the party (Map::PlayerCannotEnter), and is taken back if that check refuses.
-        if (partyPlan.join)
-        {
-            std::string const error = BotMgr::Instance().JoinPartyStaged(source->GetGUID(), dest->GetGUID(), BotMgr::Instance().RaidsEnabled(), staged);
-            if (!error.empty())
-                return refuse("not-in-group", source->GetName() + " could not join the party of " + dest->GetName() + ": " + error);
-        }
-        if (source->GetMapId() != dest->GetMapId())
-            if (BotMgr::EntryCheck const check = BotMgr::CheckEntry(source, dest->GetMapId()); !check.code.empty())
-            {
-                BotMgr::Instance().UndoStagedJoin(staged);
-                return refuse(check.code.c_str(), check.text);
-            }
     }
     TeleportToOptions const options = revive && !source->IsAlive() ? TELE_REVIVE_AT_TELEPORT : TELE_TO_NONE;
     WorldLocation const destination = landing ? *landing : dest->GetWorldLocation();
@@ -972,12 +1005,13 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
     {
         if (petFollows)
             source->ResummonPetTemporaryUnSummonedIfAny();
-        BotMgr::Instance().UndoStagedJoin(staged);
-        return refuse("teleport-refused", "Player::TeleportTo refused the teleport (see the server log)");
+        // #842: a join made for this summon stays (never taken back: TbSummonPartyPure.h); the bot is in the party as `.bot invite` leaves it.
+        return refuse("teleport-refused", joined
+            ? "Player::TeleportTo refused the teleport (see the server log); " + source->GetName() + " stays in your party, as `.bot invite` would have left it"
+            : std::string("Player::TeleportTo refused the teleport (see the server log)"));
     }
-    // #842: the teleport started, so the party change stands: the binding GroupWith would have made, and the claim of a copy no party
-    // owns (the core reads the owner at the worldport ack and at the 60 s validity check, both after this).
-    BotMgr::Instance().CommitStagedJoin(staged);
+    // #842: the teleport started: claim a copy no party owns for the caller's party (the core reads the owner at the worldport ack and at
+    // the 60 s validity check, both after this). The copy was read unowned in this same world-thread call, so the claim takes.
     if (partyPlan.claim)
         if (InstanceMap* const destInstance = destMap ? destMap->ToInstanceMap() : nullptr; destInstance && dest->GetGroup())
             destInstance->TrySetOwningGroup(dest->GetGroup());

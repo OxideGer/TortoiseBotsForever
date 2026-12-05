@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+class Map;
 class Player;
 
 namespace TortoiseBots
@@ -92,22 +93,6 @@ public:
     std::string GroupWith(ObjectGuid botGuid, ObjectGuid masterGuid, bool allowRaid = false);
     // `.tb ungroup <bot>`: the bot leaves its party and has no master afterwards. Empty string = done, else the reason.
     std::string Ungroup(ObjectGuid botGuid);
-    // `.bot summon` into an instance (host/TbSummonPartyPure.h, h4::TeleportBotNextTo): GroupWith in two halves, so a teleport the core
-    // refuses after the join can take it back exactly. JoinPartyStaged puts a bot that is in no party into the master's party (a party
-    // is made for a master who has none) and binds nothing; empty string = joined, else the reason and nothing changed. UndoStagedJoin
-    // takes the bot out again: a party made for it is disbanded (the leader flag Group::Create set is cleared), a party the join turned
-    // into a raid is a party again. CommitStagedJoin is GroupWith's binding half (the master, wantParty), for a teleport that started.
-    struct StagedJoin
-    {
-        ObjectGuid bot;
-        ObjectGuid master;
-        bool joined = false;
-        bool createdGroup = false;   // the master had no party: the join made one
-        bool wasRaid = false;        // the master's party was a raid before the join
-    };
-    std::string JoinPartyStaged(ObjectGuid botGuid, ObjectGuid masterGuid, bool allowRaid, StagedJoin& staged);
-    void UndoStagedJoin(StagedJoin& staged);
-    void CommitStagedJoin(StagedJoin& staged);
 
     // W1: a free bot has no master and plays the grind/live kit. `.tb free <bot> on|off`; empty string = done, else the reason.
     std::string SetFree(ObjectGuid characterGuid, bool on);
@@ -233,6 +218,19 @@ public:
     // calls Map::PlayerCannotEnter is still CanEnterMap).
     struct EntryCheck { std::string code; std::string text; };
     static EntryCheck CheckEntry(Player* who, uint32 mapId);
+    // #842 (`.bot summon` into an instance, host/TbSummonPartyPure.h): the core's entry rules for `who` entering the copy `copy`, each
+    // read on its own for that copy and changing nothing, so the summon decides on the state its party join would make before it makes
+    // it. Empty codes = no objection. A GM, or a map that is no instance copy, reads as no objection.
+    struct CopyEntryFacts
+    {
+        std::string accessCode, accessText;   // Player::Satisfy at the copy's difficulty (EntryRefusalCode's words: level, other, difficulty)
+        bool needsRaidGroup = false;          // a current-expansion raid without Instance.IgnoreRaid
+        bool full = false;                    // the copy holds its maximum of players
+        std::string lockCode, lockText;       // the instance lock refuses this copy (locked)
+        bool freeCapReached = false;          // TortoiseBots.Free.MaxPerMap.* reached on the map (applies only to a bot that stays free)
+        std::string freeCapText;
+    };
+    static CopyEntryFacts ReadCopyEntry(Player* who, Map* copy);
 
     // F-population: the per-map free-bot cap. How many free bots stand in the world on that map now (the entering bot is never
     // on it yet), and the configured caps by kind (TortoiseBots.Free.MaxPerMap.*). CheckEntry refuses a free bot past the cap.

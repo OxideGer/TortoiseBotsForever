@@ -89,6 +89,7 @@ struct BotFacts
     bool runOrders = false;    // AiPlayerbot.DungeonRunBotKeysForPlayers: a tactical order may reach a bot in a running run (the run pauses itself)
     std::uint64_t hirer = 0;   // the recorded hirer of a hired companion (HireLifecycle::GetMaster), 0 = not a hire
     bool guildControl = false; // a guild bot the caller claimed, or one of the caller's guild when the caller's rank may edit officer notes
+    bool poolUnowned = false;  // #842: a world pool bot nobody owns: not an alt (`.bot add`), not a hire, not a claimed guild bot
 };
 
 enum class Verdict
@@ -154,15 +155,39 @@ inline Verdict DecideOwnerOrHirer(Caller const& caller, BotFacts const& bot)
     return Decide(caller, bot, Tier::Owner);
 }
 
-// `.bot summon` only: the owner-or-hirer rule, plus any bot in the caller's own party (a world bot that joined it included), so a
-// party member left behind can be brought along. Only a `not-yours` answer is widened: a running dungeon run still refuses everyone.
-// `inCallersParty` is the handler's: the caller has a group and the bot is in that same group.
-inline Verdict DecideSummon(Caller const& caller, BotFacts const& bot, bool inCallersParty)
+// `.bot summon` only (#842): who is "in your own party". Outside a raid, your party; in a raid, your own subgroup of it (the five the
+// game shows as your party), never the whole raid: a raider in another subgroup is not in your party.
+inline bool InCallersOwnParty(bool sameGroup, bool groupIsRaid, bool sameSubgroup)
 {
-    Verdict const verdict = DecideOwnerOrHirer(caller, bot);
-    if (verdict == Verdict::NotYours && inCallersParty)
-        return Verdict::Allowed;
-    return verdict;
+    return sameGroup && (!groupIsRaid || sameSubgroup);
+}
+
+// `.bot summon` only (#842): the owner-or-hirer rule (owner, hirer, guild bot controller, GM; a running run refuses everyone), plus a
+// world pool bot nobody owns (BotFacts::poolUnowned, and no hirer) in the caller's own party (InCallersOwnParty). Another player's alt or
+// hire is never reached through the party. `ownRights` is the owner-or-hirer answer alone: only it opens the summon's owner dials
+// (raise a dead bot, summon in combat, repair: SummonDialsFor), the rights `.bot revive` asks for too.
+struct SummonRight
+{
+    Verdict verdict = Verdict::NotYours;
+    bool ownRights = false;
+};
+
+inline SummonRight DecideSummon(Caller const& caller, BotFacts const& bot, bool inCallersParty)
+{
+    SummonRight right;
+    right.verdict = DecideOwnerOrHirer(caller, bot);
+    right.ownRights = right.verdict == Verdict::Allowed;
+    if (right.verdict == Verdict::NotYours && inCallersParty && bot.poolUnowned && bot.hirer == 0)
+        right.verdict = Verdict::Allowed;
+    return right;
+}
+
+// `.bot summon`'s wait (#842): one stamp per caller and bot, so one player's summon never spends another's wait. The caller is its
+// Battle.net account (every character of one account shares the wait), or its character guid when the account is unknown (0); the two
+// never collide (the top bit marks an account).
+inline std::uint64_t SummonStampCaller(Caller const& caller)
+{
+    return caller.account != 0 ? ((std::uint64_t(1) << 63) | caller.account) : caller.guid;
 }
 
 // The owner tier of the chat words (R5 fix, ADR 0005: ownership is the Battle.net account). The legacy whisper gate
