@@ -1,8 +1,9 @@
 // Standalone check for runtime/DungeonRunPolicy.h (the run leader's step machine):
-//   g++ -std=c++17 -Wall -Wextra tools/test_dungeon_run_policy.cpp -o /tmp/test_dungeon_run_policy && /tmp/test_dungeon_run_policy
+//   g++ -std=c++17 -I. -Iruntime -Wall -Wextra tools/test_dungeon_run_policy.cpp -o /tmp/test_dungeon_run_policy && /tmp/test_dungeon_run_policy
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
+#include "../forever/src/host/run/TbRunFactsPure.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -64,6 +65,7 @@ static Facts Party(float x = 0)
     f.leadX = x;
     f.carrier = "Tanky";
     f.seen = true;  // the step's point within kSeeYd; tests of far steps clear it
+    f.holdUnitsRead = true; // a test's unit list is a full read (the glue's own read)
     return f;
 }
 
@@ -6650,8 +6652,419 @@ static void TestDeathRoundBackOff()
         Pause(p, "test pause");
         CHECK(Resume(p));
         CHECK(p.stepDeathRounds == 0);
+        Tick(p, g); // the first tick takes the dead it finds as the baseline: no death yet
         MemberDies(p, g, "Rogue");
         CHECK(p.state == State::Running && p.stepDeathRounds == 1);
+    }
+}
+
+// A party that loses a member at a time while the rest keep the fight going holds that fight open: no round closes,
+// so kDeathRoundsPerStep's back-off never sees the deaths (SM Library steps 52-54, 58 and 77, 2026-12-05: 15 deaths
+// in a 16-minute loop, the pause only after the 4th round). Every member death in the run is counted as it happens:
+// kRunDeaths (8) in kRunDeathWindowMs (5 min) pause the run even in that fight, whichever pack or area killed them,
+// and `skip` is taken there though the party still fights. A walk back, a re-pull of the same pack and moving to
+// another pack keep the count; a skip from that pause and a resume start it over.
+static void TestPackDeathBackOff()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 55), Step(PlanStepKind::Move, 100),
+        Step(PlanStepKind::Move, 130)};
+    // Four members dying in turn, the fight never ending: one round is never closed (the run stays in it), and no
+    // fifth name (a rolling window wipe needs every name) is added.
+    auto diesInFight = [](Run& r, Facts& f, const std::string& name)
+    {
+        f.anyInCombat = true;
+        f.deadNames = {name};
+        f.dead = 1;
+        f.alive = 4;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 5;
+        Tick(r, f);
+    };
+    char const* const names[] = {"Mage", "Healer", "Rogue", "Paladin"};
+    {
+        // Eight deaths on one pack, the fight never over: the back-off pauses on the eighth, in the fight.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 7; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Running && r.stepDeathRounds == 0);
+        CHECK(r.runDeathMs.size() == 7);
+        CHECK(!BackOffSkipAllowed(r)); // a running step takes no skip for the back-off
+        diesInFight(r, f, names[7 % 4]);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("a back-off: 8 member deaths in the last 5 min at leg ") == 0);
+        CHECK(r.note.find(".bot run skip") != std::string::npos);
+        CHECK(BackOffSkipAllowed(r));
+        // `skip` leaves the pack out from that pause (the glue takes it in the fight through the same check).
+        CHECK(Skip(r));
+        CHECK(r.state != State::Paused && r.step == 1);
+        CHECK(!BackOffSkipAllowed(r));
+        CHECK(r.runDeathMs.empty() && r.stepDeathRounds == 0);
+        // The step skipped to is 15 yd on, inside the same area: the first tick after the skip goes on instead of
+        // pausing again on the same eight deaths.
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.runDeathMs.empty());
+        // Eight NEW deaths on the spot pause it again.
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // A resume from that pause, a player's or the run's own, goes on the same way: the deaths it already
+        // answered do not pause the first tick again; eight new ones do.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && BackOffSkipAllowed(r));
+        CHECK(Resume(r));
+        CHECK(r.runDeathMs.empty() && r.stepDeathRounds == 0);
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+
+        Run a = Start(&plan);
+        Facts g = Party(0);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(a, g, names[i % 4]);
+        CHECK(a.state == State::Paused);
+        CHECK(Resume(a, ResumeKind::Automatic));
+        CHECK(a.runDeathMs.empty() && a.stepDeathRounds == 0);
+        Tick(a, g);
+        CHECK(a.state == State::Running);
+    }
+    {
+        // A walk back and a re-pull of the same pack do not start the count over.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 7; ++i)
+            diesInFight(r, f, names[i % 4]);
+        r.step = 1; // the pull step after the point walked through: the same area (15 yd)
+        r.walkBack = true;
+        r.walkBackIdx = 0;
+        Tick(r, f);
+        CHECK(r.runDeathMs.size() == 7);
+        r.walkBack = false;
+        // The run's own retry of the pack is no fresh attempt either.
+        Pause(r, "test pause");
+        CHECK(Resume(r, ResumeKind::Automatic));
+        CHECK(r.runDeathMs.size() == 7);
+        diesInFight(r, f, names[3]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // The deaths older than the window are gone: eight deaths spread over more than 5 minutes do not pause.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 4; ++i)
+            diesInFight(r, f, names[i]);
+        CHECK(r.runDeathMs.size() == 4);
+        r.runMs += kRunDeathWindowMs + 1000; // past the window: the next tick prunes them
+        Tick(r, f);
+        CHECK(r.runDeathMs.empty());
+        for (int i = 0; i < 4; ++i)
+            diesInFight(r, f, names[i]);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 4);
+    }
+    {
+        // Members that died while the run was paused are not new deaths of the tick that resumes: the back-off
+        // pause cleared the window, and the next tick takes the dead it finds as its baseline. Pause at eight with
+        // two corpses on the last tick, two more fall while the pause holds the run (one member left alive).
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 6; ++i)
+            diesInFight(r, f, names[i % 4]);
+        f.anyInCombat = true;
+        f.dead = 1;
+        f.alive = 4;
+        f.deadNames = {"Paladin"};
+        Tick(r, f); // the seventh
+        f.dead = 2;
+        f.alive = 3;
+        f.deadNames = {"Paladin", "Mage"};
+        Tick(r, f); // the eighth: paused, and both corpses are the baseline of what follows
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+        // The fight went on while the pause held the run: two more members fell.
+        f.dead = 4;
+        f.alive = 1;
+        f.deadNames = {"Paladin", "Mage", "Healer", "Rogue"};
+        CHECK(Resume(r));
+        CHECK(r.runDeathMs.empty());
+        Tick(r, f); // the baseline: the two that fell during the pause are no new deaths
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        Tick(r, f);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // SM Library, 2026-12-05: member deaths over three packs, uneven, the lead bot first in pack 1, the party
+        // revived by each pack's own regroup (the corpses stay down while a pack's fight goes on). The area's
+        // rounds start over at every pack; the rate must not: it pauses on the eighth death inside the 5-minute
+        // window, while the party is still in the fight, after the deaths of all three packs.
+        DungeonPlan packs;
+        packs.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 150), Step(PlanStepKind::Move, 300),
+            Step(PlanStepKind::Move, 450), Step(PlanStepKind::Move, 600), Step(PlanStepKind::Move, 750),
+            Step(PlanStepKind::Move, 900), Step(PlanStepKind::Move, 1050)};
+        Run r = Start(&packs);
+        Facts f = Party(40);
+        char const* const live[] = {"Tanky", "Healer", "Rogue", "Mage", "Paladin"};
+        struct Death
+        {
+            std::uint8_t step;
+            std::uint32_t gapMs;
+            const char* name;
+            bool lead;
+        } const deaths[] = {
+            {0, 0, live[0], true}, {0, 6000, live[1], false}, {0, 7000, live[2], false},
+            {1, 150000, live[1], false}, {1, 4000, live[0], true}, {1, 7000, live[3], false},
+            {1, 7000, live[2], false},
+            {2, 90000, live[4], false},
+        };
+        int seen = 0;
+        std::uint8_t pack = 0;
+        std::vector<std::string> corpses;
+        for (Death const& d : deaths)
+        {
+            if (d.step != pack)
+            {
+                // The pack's fight ended and its regroup rest to full: the corpses are up before the next pack.
+                pack = d.step;
+                corpses.clear();
+                f.anyInCombat = false;
+                f.leadAlive = true;
+                f.deadNames.clear();
+                f.dead = 0;
+                f.alive = 5;
+                Tick(r, f);
+                CHECK(r.state == State::Running);
+            }
+            r.runMs += d.gapMs;
+            r.step = d.step;
+            f.anyInCombat = true;
+            f.leadAlive = !d.lead;
+            corpses.push_back(d.name); // a corpse stays down until that pack's regroup revives it
+            f.deadNames = corpses;
+            f.dead = corpses.size();
+            f.alive = 5 - corpses.size();
+            Tick(r, f);
+            ++seen;
+            if (seen < 8)
+                CHECK(r.state == State::Running);
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(r.runDeathMs.size() == 8);
+        CHECK(r.stepDeathRounds == 0); // no round closed: the rate is what paused it
+        CHECK(r.note.find("a back-off: 8 member deaths in the last 5 min at leg ") == 0);
+        // The skip leaves those deaths behind: the next steps go on, and only eight NEW deaths pause.
+        CHECK(Skip(r));
+        CHECK(r.runDeathMs.empty());
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        for (int i = 0; i < 7; ++i)
+            diesInFight(r, f, live[i % 5]);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        diesInFight(r, f, live[2]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // Seven deaths in 5 min, even across two packs, are under the rate: no pause.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 4; ++i)
+            diesInFight(r, f, names[i]);
+        r.step = 2; // 60 yd from the anchor: a new area
+        for (int i = 0; i < 3; ++i)
+            diesInFight(r, f, names[i]);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+    }
+    {
+        // The last death of a staggered collapse is the eighth: three members fell one at a time and were revived,
+        // then four more fell one at a time and stayed down, and the last member dies on a tick with every member
+        // dead. Each tick carries one new death, so none is a burst; the last one counts and pauses.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 3; ++i)
+            diesInFight(r, f, names[i]);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 3);
+        f.anyInCombat = true;
+        char const* const down[] = {"Healer", "Rogue", "Paladin", "Mage"};
+        std::vector<std::string> corpses;
+        for (char const* name : down)
+        {
+            corpses.push_back(name);
+            f.deadNames = corpses;
+            f.dead = corpses.size();
+            f.alive = 5 - corpses.size();
+            Tick(r, f);
+            CHECK(r.state == State::Running);
+        }
+        CHECK(r.runDeathMs.size() == 7);
+        corpses.push_back("Tanky");
+        f.dead = 5;
+        f.alive = 0;
+        f.leadAlive = false;
+        f.deadNames = corpses;
+        Tick(r, f); // the last one, all dead: counted, the eighth
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+        CHECK(r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // A member out of the world (teleporting, loading) rides in deadNames but is no corpse: a death seen with such
+        // a slot down counts, and the absent slot is no proof the party wiped.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 2; ++i)
+            diesInFight(r, f, names[i]);
+        f.anyInCombat = true;
+        // A party's burst counts: three members on one tick with two alive are deaths the rate saw (only the tick
+        // that leaves every member dead is the wipe rules').
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 5);
+        f.total = 6;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Mage", "Healer", "Rogue", "Paladin", "Tanky"};
+        f.absentNames = {"Loader"};
+        Tick(r, f); // two member deaths beside a living teammate out of the world: both count
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+    }
+    {
+        // A 5-man loses 3 on one tick and the 2 left regroup; then 3 fall on one tick again and the last 2 one at a
+        // time (both on the tick that leaves the party all dead would be the wipe rules' event): the eighth death of
+        // the window pauses.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.anyInCombat = true;
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 3);
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        Tick(r, f);
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 6);
+        f.dead = 4;
+        f.alive = 1;
+        f.deadNames = {"Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        f.dead = 5;
+        f.alive = 0;
+        f.leadAlive = false;
+        f.deadNames = {"Mage", "Healer", "Rogue", "Paladin", "Tanky"};
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+        CHECK(r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // Five members dead in one tick is a wipe event: its deaths stay the wipe rules' and do not feed the rate.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.anyInCombat = true;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.runDeathMs.empty());
+    }
+    {
+        // A living player in the party means it has not wiped and the player decides: a burst of bot deaths counts.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        PlayerFact p;
+        p.name = "Player";
+        p.alive = true;
+        f.players.push_back(p);
+        f.anyInCombat = true;
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
+        CHECK(r.runDeathMs.size() == 3);
+    }
+}
+
+// The glue's own party roll-up (TbRunFactsPure, the pure half of TbRunFacts) builds the dead list the rate counts:
+// the tick reads Facts::deadNames/absentNames, never the group, so a member out of the world (present=false) is a
+// corpse in that list but no new death.
+static void TestRunFactsDeadListFeedsTheRate()
+{
+    namespace fx = TortoiseBots::run::facts;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40)};
+    char const* const live[] = {"Tanky", "Healer", "Rogue", "Mage", "Paladin"};
+    auto roster = [&](std::uint32_t dead)
+    {
+        std::vector<fx::PartyEntry> party;
+        for (std::uint32_t i = 0; i < 5; ++i)
+        {
+            fx::PartyEntry e;
+            e.name = live[i];
+            e.present = true;
+            e.alive = i >= dead;
+            e.isLead = i == 0;
+            party.push_back(e);
+        }
+        Facts f;
+        fx::RollUpParty(f, party);
+        f.leadAlive = dead == 0; // the lead is the first entry
+        f.carrier = "Tanky";
+        f.seen = true;
+        f.anyInCombat = true;
+        return f;
+    };
+    {
+        Run r = Start(&plan);
+        Tick(r, roster(0));
+        for (int i = 0; i < 8; ++i)
+        {
+            Tick(r, roster(1)); // Tanky's corpse is the new death edge
+            if (i < 7)
+            {
+                Tick(r, roster(0));
+                CHECK(r.state == State::Running && r.runDeathMs.size() == static_cast<std::size_t>(i + 1));
+            }
+        }
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+    }
+    {
+        // A member out of the world is a corpse in the roll-up's lists, not a death: the rate stays empty.
+        std::vector<fx::PartyEntry> party;
+        for (std::uint32_t i = 0; i < 5; ++i)
+        {
+            fx::PartyEntry e;
+            e.name = live[i];
+            e.present = i != 4; // Paladin is out of the world, not dead
+            e.alive = true;
+            e.isLead = i == 0;
+            party.push_back(e);
+        }
+        Facts f;
+        fx::RollUpParty(f, party);
+        CHECK(f.deadNames.size() == 1 && f.absentNames.size() == 1);
+        Run r = Start(&plan);
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
     }
 }
 
@@ -6793,12 +7206,14 @@ static void TestCathedralWipeLoop()
     reviveAndRest(kill, kf);
     setPos(kf, 1087.1f, 1382.6f, 30.5f);
     CHECK(kill.phase == Phase::AwaitPull); // the rest tick already sent the pull order; the pack is being pulled
+    kill.runDeathMs.assign(kRunDeaths - 1, kill.runMs); // member deaths on the pack, under the back-off's count
     kf.anyInCombat = true;
     Tick(kill, kf);
     kf.anyInCombat = false;
     kf.units.clear();
     Tick(kill, kf);
     CHECK(kill.step == 4 && kill.stepWipeRounds == 0 && kill.stepDeathRounds == 0 && !kill.deathRoundAreaOn);
+    CHECK(kill.runDeathMs.size() == kRunDeaths - 1); // the pack's rounds go; the run's death rate does not
 
     // Skipping to a nearby step keeps the count; moving >40 yd away or to a new leg resets it.
     Run sk = Start(&plan, 1);
@@ -22350,7 +22765,7 @@ static void TestCeilingPauseResumesByItself()
     // Any other pause after the ceiling's clears it.
     Run o = Start(&plan);
     ceilingPause(o);
-    Pause(o, "the lead bot is not on the plan's map (70)");
+    Pause(o, "lead off the plan map: the lead bot is not on the plan's map (70)");
     CHECK(!o.ceilingPaused);
     CHECK(!CeilingFightOverWhilePaused(o, false, kCeilingQuietMs * 2) && o.state == State::Paused);
     // A manual resume and a skip clear it as well.
@@ -22366,9 +22781,9 @@ static void TestCeilingPauseResumesByItself()
     CHECK(!CeilingFightOverWhilePaused(u, false, kCeilingQuietMs * 2) && u.state == State::Running);
 }
 
-// pip S2 Deadmines 2026-10-26: the lead bot left map 36, the run paused on "the
-// lead bot is not on the plan's map", and nothing resumed it (> 2 min with the
-// lead back beside the player). The pause goes on by itself once the lead bot
+// pip S2 Deadmines 2026-10-26: the lead bot left map 36, the run paused on "lead off
+// the plan map", and nothing resumed it (> 2 min with the lead back beside the
+// player). The pause goes on by itself once the lead bot
 // is alive, in world, not teleporting and on the plan's map for
 // kLeadBackSettleMs, once per step; a player's pause never resumes by itself.
 static void TestLeadOffMapPauseResumesByItself()
@@ -22381,7 +22796,13 @@ static void TestLeadOffMapPauseResumesByItself()
     Run r = Start(&plan);
     PauseLeadOffMap(r, 36);
     CHECK(r.state == State::Paused && r.leadOffMapPaused &&
-        r.note == "the lead bot is not on the plan's map (36)");
+        r.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    // The paused tick's watch: a readable lead on another map renames any pause at once, while a lead that is
+    // out of the world or mid-teleport (a release, a resurrection) keeps the pause it caused.
+    CHECK(LeadStandsOffPlanMap(true, true, false, 0, 36));
+    CHECK(!LeadStandsOffPlanMap(true, true, false, 36, 36));
+    CHECK(!LeadStandsOffPlanMap(false, false, false, 0, 36));
+    CHECK(!LeadStandsOffPlanMap(true, true, true, 0, 36));
     // Off the map (or not back long enough): still paused.
     CHECK(!LeadBackWhilePaused(r, false, 10000) && r.state == State::Paused);
     CHECK(!LeadBackWhilePaused(r, true, 3000) && r.state == State::Paused);
@@ -22408,7 +22829,7 @@ static void TestLeadOffMapPauseResumesByItself()
     // Any other pause after the lead-back one clears it.
     Run o = Start(&plan);
     PauseLeadOffMap(o, 36);
-    Pause(o, "the lead bot is not on the plan's map (70)");
+    Pause(o, "lead off the plan map: the lead bot is not on the plan's map (70)");
     CHECK(!o.leadOffMapPaused);
     CHECK(!LeadBackWhilePaused(o, true, 10000) && o.state == State::Paused);
     // A manual resume and a skip clear it as well.
@@ -22422,6 +22843,97 @@ static void TestLeadOffMapPauseResumesByItself()
     // A running run is untouched.
     Run u = Start(&plan);
     CHECK(!LeadBackWhilePaused(u, true, 10000) && u.state == State::Running);
+}
+
+// A closed-door hold that the lead's own trip off the plan map renames keeps its resume condition: the door read
+// open is still what ends it. The lead coming back does not resume a run that stands at a closed door.
+static void TestDoorHoldSurvivesLeadOffMap()
+{
+    DungeonPlan plan = DoorPlan();
+    plan.map = 36;
+    Run r = Start(&plan);
+    Facts closed = DoorFacts("Hypeer", true);
+    CHECK(GlueDoorTick(r, closed).empty());
+    CHECK(r.state == State::Paused && r.doorPaused);
+    std::string const doorNote = r.note;
+    CHECK(RenamePauseToLeadOffMap(r, true, true, false, 0, plan.map));
+    CHECK(r.state == State::Paused && r.leadOffMapPaused && r.doorPaused);
+    CHECK(r.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    // Back on the plan's map, the door still closed: the off-map name goes on, the door's reason is what stands.
+    CHECK(!LeadBackWhilePaused(r, true, kLeadBackSettleMs * 2) && r.state == State::Paused);
+    CHECK(r.doorPaused && r.leadOffMapPaused);
+    CHECK(r.note == doorNote);
+    // The door reads open: the hold ends, and the off-map name with it.
+    Facts open = DoorFacts("Hypeer", false);
+    CHECK(DoorOpenWhilePaused(r, open));
+    CHECK(r.state == State::Running && !r.doorPaused && !r.leadOffMapPaused);
+}
+
+// The paused tick renames a pause to `lead-off-map` only when that pause goes on by itself: the name brings the
+// automatic resume with it (LeadBackWhilePaused). A pause that needs a human (a wipe loop, a death loop, a back-off,
+// a step's ceiling, a player's order) keeps its note and its stop.
+static void TestLeadOffMapRenameOnlyForSelfResumingPauses()
+{
+    DungeonPlan plan;
+    PlanStep wait = Step(PlanStepKind::WaitObject, 1, 2, 3);
+    wait.entry = 124369;
+    wait.param = 1;
+    plan.steps = {wait, Step(PlanStepKind::Move, 9)};
+    std::uint32_t const planMap = 36;
+    // The lead stands on another map and can be read.
+    auto const leadOffMap = [](Run& r)
+    {
+        return RenamePauseToLeadOffMap(r, true, true, false, 0, 36);
+    };
+    // The fight ceiling's own pause (an automatic one).
+    auto const ceilingPause = [&](Run& r)
+    {
+        r.fighting = true;
+        r.fightMs = kFightCapMs + 1000;
+        Facts g = Party(0);
+        g.anyInCombat = true;
+        Tick(r, g);
+    };
+    // The pauses that need a human keep their own note and are never resumed by the lead coming back.
+    char const* const human[] = {
+        "wipe loop at the gate: 2 wipes (4 death rounds) in this area (the party is not clearing it)",
+        "a death loop: a healer died 3 times at this step (revived away from the party, it dies again on its way back)",
+        "a back-off: 4 death rounds at the gate",
+        "step 2 (pull) took more than 300 s out of combat",
+        "the teleport to the point of step 2 failed (no path)",
+    };
+    for (char const* note : human)
+    {
+        Run r = Start(&plan);
+        Pause(r, note);
+        std::string const kept = r.note;
+        CHECK(!r.resumesByItself && !leadOffMap(r));
+        CHECK(r.state == State::Paused && r.note == kept && !r.leadOffMapPaused);
+        CHECK(!LeadBackWhilePaused(r, true, 60000) && r.state == State::Paused);
+    }
+    // A player's pause stays as well.
+    Run p = Start(&plan);
+    PausePlayer(p, "paused by .bot run pause");
+    std::string const playerNote = p.note;
+    CHECK(!p.resumesByItself && !leadOffMap(p) && p.state == State::Paused && p.note == playerNote && !p.leadOffMapPaused);
+    CHECK(!LeadBackWhilePaused(p, true, 60000) && p.state == State::Paused);
+    // A fight-ceiling pause goes on by itself: the rename names the lead at once, and the lead coming back resumes it.
+    Run c = Start(&plan);
+    ceilingPause(c);
+    CHECK(c.state == State::Paused && c.ceilingPaused && c.resumesByItself);
+    CHECK(leadOffMap(c));
+    CHECK(c.state == State::Paused && c.leadOffMapPaused && !c.ceilingPaused && c.resumesByItself &&
+        c.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    CHECK(!LeadBackWhilePaused(c, true, 3000) && c.state == State::Paused);
+    CHECK(LeadBackWhilePaused(c, true, 6000) && c.state == State::Running && !c.resumesByItself);
+    // A lead that cannot be read (out of the world, mid-teleport) or that is back on the plan's map is never renamed.
+    Run u = Start(&plan);
+    ceilingPause(u);
+    CHECK(!RenamePauseToLeadOffMap(u, false, false, false, 0, planMap));
+    CHECK(!RenamePauseToLeadOffMap(u, true, false, false, 0, planMap));
+    CHECK(!RenamePauseToLeadOffMap(u, true, true, true, 0, planMap));
+    CHECK(!RenamePauseToLeadOffMap(u, true, true, false, planMap, planMap));
+    CHECK(u.state == State::Paused && u.ceilingPaused && !u.leadOffMapPaused);
 }
 
 // #313 point 2, as reworked: which lead-bot states are the off-map pause (LeadCountsOffMap). The first #313 rule counted a dead lead bot as back
@@ -36175,6 +36687,96 @@ static Facts RaidDead(std::uint32_t dead)
     return f;
 }
 
+// The raid's death rate scales with its size (RunDeaths): a 40-bot raid pauses at 16 deaths in 5 min, not at the
+// eight a 5-man party is stopped by, and a 20-bot raid's one-tick burst of eight (its wipe level) is the wipe rules'
+// event, so it regroups instead of pausing on the rate.
+static void TestRaidDeathRateScales()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40)};
+    CHECK(RunDeaths(Party(0)) == kRunDeaths);
+    CHECK(RunDeaths(Raid(0.0f, 20)) == 8);
+    CHECK(RunDeaths(Raid(0.0f, 40)) == 16);
+
+    auto raidDies = [](Run& r, Facts& f, const std::string& name)
+    {
+        f.anyInCombat = true;
+        f.deadNames = {name};
+        f.dead = 1;
+        f.alive = f.total - 1;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = f.total;
+        Tick(r, f);
+    };
+    {
+        // A 40-bot raid: eight deaths in one tick are below its wipe level of 16, so they count and the rate does
+        // not pause where a party's would; the sixteenth death of the window pauses it.
+        Run r = Start(&plan);
+        Facts f = Raid(0.0f, 40);
+        f.anyInCombat = true;
+        for (int i = 0; i < 8; ++i)
+            f.deadNames.push_back("Bot" + std::to_string(i));
+        f.dead = 8;
+        f.alive = 32;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 8);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 40;
+        Tick(r, f);
+        for (int i = 8; i < 15; ++i)
+            raidDies(r, f, "Bot" + std::to_string(i));
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 15);
+        raidDies(r, f, "Bot15");
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 16);
+        CHECK(r.note.find("a back-off: 16 member deaths") == 0);
+    }
+    {
+        // A 20-bot raid's burst of its wipe level (8) is no rate pause: the wipe rules own it and the window stays
+        // empty; the same eight deaths one at a time pause it.
+        Run r = Start(&plan);
+        Facts f = Raid(0.0f, 20);
+        f.anyInCombat = true;
+        f.leadAlive = false;
+        for (int i = 0; i < 8; ++i)
+            f.deadNames.push_back("Bot" + std::to_string(i));
+        f.dead = 8;
+        f.alive = 12;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
+
+        Run q = Start(&plan);
+        Facts g = Raid(0.0f, 20);
+        for (int i = 0; i < 8; ++i)
+            raidDies(q, g, "Bot" + std::to_string(i));
+        CHECK(q.state == State::Paused && q.runDeathMs.size() == 8);
+        CHECK(q.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // A raid with a living real player has not wiped: its burst counts even at the wipe level. The 21 members
+        // scale the rate to 9, so the nine bots down on one tick pause the run, and the player's resume goes on.
+        Run r = Start(&plan);
+        Facts f = Raid(0.0f, 20);
+        PlayerFact p;
+        p.name = "Player";
+        p.alive = true;
+        f.players.push_back(p);
+        CHECK(RunDeaths(f) == 9);
+        f.anyInCombat = true;
+        for (int i = 0; i < 9; ++i)
+            f.deadNames.push_back("Bot" + std::to_string(i));
+        f.dead = 9;
+        f.alive = 11;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 9);
+        CHECK(r.note.find("a back-off: 9 member deaths") == 0);
+        CHECK(Resume(r));
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
+    }
+}
+
 static void TestRaidRegroupWaitsForWipeLevel()
 {
     DungeonPlan plan;
@@ -36637,6 +37239,8 @@ static void TestRaidHoldRegroupGathers()
     f.anyInCombat = true;
     Tick(r, f);
     f.leadAlive = false;
+    // Eight deaths in one tick are the 20-bot raid's wipe level: the burst is a wipe event (the wipe rules regroup
+    // and rest to full), not the run's death-rate back-off (TestPackDeathBackOff). This test checks the regroup.
     f.dead = 8;
     f.alive = 12;
     f.deadNames = {"Bot0", "Bot1", "Bot2", "Bot3", "Bot4", "Bot5", "Bot6", "Bot7"};
@@ -36649,6 +37253,7 @@ static void TestRaidHoldRegroupGathers()
         f.members.push_back(m);
     }
     Tick(r, f);
+    CHECK(r.runDeathMs.empty()); // the burst stays the wipe rules', not the rate's
     f.anyInCombat = false;
     Tick(r, f);
     CHECK(r.regroup && r.holdDue);
@@ -42375,6 +42980,628 @@ static void TestFruitlessFightsEndTheRow()
     CHECK(c.unreachable.count(42) == 0);
 }
 
+// #877 (Razorfen Kraul step 17): the row's own pack (the z 80 platform) never engaged, while the party fought
+// strays of the same entries on the lower floor; the kills counted only the row's own open read, so every fight
+// ended "kills 0" and #813 paused the run. A unit of the row's entry list on the row's floor inside its pack
+// radius, or any engaged unit within that radius, is the row's now: its proven death is a kill, and a dead unit
+// reads 0 % in the shape (the last living read is not a still-standing enemy).
+static void TestStrayOfTheRowsPackCountsAsKill()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    UnitFact p2 = Unit(0x102, 4519, 10);
+    p2.x = 2103.36f; p2.y = 1601.37f; p2.z = 80.88f; p2.maxHealth = 100; p2.health = 100;
+    f.units = {p1, p2};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // The party fights a stray spawn of the row's own entry in its pack area: the row's pack itself never engages.
+    UnitFact stray = Unit(0x200, 4516, 40);
+    stray.x = 2110.00f; stray.y = 1590.00f; stray.z = 80.50f;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {stray};
+    Tick(r, f);
+    CHECK(r.fightPackGuids.count(0x200) == 1);  // the row's entry joins the fight
+    CHECK(r.ownFightGuids.count(0x200) == 1);  // ... and the glue's own-unit lookup proves its death
+    // It dies; an unrelated unit keeps the party in combat.
+    f.engagedUnits = {Unit(0x900, 11373, 10)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x200, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    // The fight ends: the kill starts the #813 count over, and the dead unit reads 0 %, not its last living hp.
+    r.fruitlessFights = kFruitlessFights;
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.ownFightUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(FightShapeText(r.fightShape).find("4516 0%") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("kills 1") != std::string::npos);
+}
+
+// The stray as the fight's LAST unit: combat drops on the tick it dies, so no in-combat tick reads the death and
+// nothing else keeps the party fighting. The kill is still the row's: it counts, the #813 rounds start over, and
+// the row is not paused for a fight that killed something.
+static void TestStrayKilledLastCountsAtFightEnd()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    p1.hostile = true; p1.attackable = true;
+    f.units = {p1};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // Three fruitless rounds with the stray engaged, then it is the fight's last unit and dies on the tick combat
+    // drops: the fight-end tick itself reads it dead.
+    UnitFact stray = Unit(0x200, 4516, 40);
+    stray.x = 2110.00f; stray.y = 1590.00f; stray.z = 80.50f;
+    for (int i = 0; i < 3; ++i)
+    {
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {stray};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        if (i == 0)
+        {
+            Tick(r, f);
+            continue;
+        }
+        if (i == 1)
+        {
+            Tick(r, f);
+            CHECK(r.fruitlessFights == 2);
+            continue;
+        }
+        // The third fight ends on the stray's death, with nothing else engaged. The row's own pack unit stays in
+        // the read (alive), so the step itself goes on: only the stray's kill is at stake here.
+        r.fruitlessPulls = 0;
+        r.openAtLastPull = 1;
+        f.ownFightRead = true;
+        f.ownFightUnits = {{0x200, OwnUnitState::Dead}};
+        Tick(r, f);
+    }
+    CHECK(r.state == State::Running);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(FightShapeText(r.fightShape).find("4516 0%") != std::string::npos);
+}
+
+// A unit of the row's entry list, or an engaged unit, outside the row's pack area is another spawn: overhead or
+// under the row's floor, or past its pack radius, it is no kill of this fight even if it dies in it.
+static void TestPackMatchStaysOnTheRowsFloorAndRadius()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    f.units = {p1};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // Same entry, same floor, 40 yd from the point: outside the 18.3 yd pack radius.
+    UnitFact far = Unit(0x201, 4516, 10);
+    far.x = 2144.14f; far.y = 1601.53f; far.z = 80.71f;
+    // Same entry, within the radius on the ground plane, but a floor below.
+    UnitFact below = Unit(0x202, 4516, 10);
+    below.x = 2104.14f; below.y = 1601.53f; below.z = 68.71f;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {far, below};
+    Tick(r, f);
+    CHECK(r.fightPackGuids.empty());
+    CHECK(r.ownFightGuids.count(0x201) == 0);
+    CHECK(r.ownFightGuids.count(0x202) == 0);
+}
+
+// Any engaged unit within the row's pack radius of its point is the row's too, whatever its entry (a linked add
+// standing in the pack): its death is a kill.
+static void TestEngagedUnitWithinTheRowsRadiusCountsAsKill()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(100, {14825});
+    pull.radius = 12.0f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 200)};
+    Run r = Start(&plan);
+    Facts f = Party(100);
+    UnitFact own = Unit(0x101, 14825, 5);
+    own.x = 102.0f; own.y = 0.0f; own.z = 0.0f;
+    f.units = {own};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    UnitFact add = Unit(0x200, 14900, 5);
+    add.x = 105.0f; add.y = 0.0f; add.z = 0.0f; // 5 yd from the step's point, inside its 12 yd radius
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    Tick(r, f);
+    CHECK(r.fightPackGuids.count(0x200) == 1);
+    f.engagedUnits = {Unit(0x900, 11373, 10)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x200, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+}
+
+// A unit of the row's entry that only leaves the read while it runs (the glue reads it alive) is no kill: joining
+// the fight's own units is not the same as dying.
+static void TestStrayThatLeavesTheReadAliveIsNoKill()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(100, {4516});
+    pull.radius = 18.0f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 200)};
+    Run r = Start(&plan);
+    Facts f = Party(100);
+    UnitFact own = Unit(0x101, 4516, 5);
+    own.x = 101.0f;
+    f.units = {own};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    UnitFact stray = Unit(0x200, 4516, 40);
+    stray.x = 108.0f; stray.fleeing = true; // inside the row's pack radius, alive at every read
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {stray};
+    Tick(r, f);
+    CHECK(r.ownFightGuids.count(0x200) == 1);
+    f.engagedUnits = {Unit(0x900, 11373, 10)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x200, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+}
+
+// #877 live 12-04 (Razorfen Kraul steps 15-18): fight after fight ended "kills 0" while the engaged units stood at
+// 1-28 % and died a second or two later (the fight-end tick reads nothing engaged, and none of them was the row's own
+// pack), so #813 counted four rounds and paused the run. A death of ANY unit the fight engaged, whatever killed it,
+// counts for the step: the round waits up to 10 s for it instead of counting at the fight-end.
+static void TestEngagedDeathsAfterTheFightEndCountAsKills()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.units = {PackUnit(0x100, 4511, 5)}; // the row's pack, alive through every fight (never engaged)
+    for (int round = 0; round < 4; ++round)
+    {
+        std::vector<UnitFact> engaged;
+        for (int i = 0; i < 4; ++i)
+        {
+            UnitFact u = Unit(0x200 + round * 4 + i, (i == 3) ? 4436 : (i == 0 ? 4514 : i == 1 ? 4512 : 4541), 10);
+            u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 3 + i * 3; // 3-12 %
+            engaged.push_back(u);
+        }
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = engaged;
+        f.ownFightRead = true;
+        f.ownFightUnits.clear();
+        for (UnitFact const& u : engaged)
+            f.ownFightUnits.push_back({u.guid, OwnUnitState::Alive});
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f); // the fight ends with them alive at 3-12 %: the round is held for the kill, not counted yet
+        CHECK(r.state == State::Running);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+        f.ownFightUnits.clear();
+        for (UnitFact const& u : engaged)
+            f.ownFightUnits.push_back({u.guid, OwnUnitState::Dead});
+        Tick(r, f); // they die right after the fight-end: the step's kills, and no fruitless round
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(FightShapeText(r.fightShape).find("kills 4") != std::string::npos);
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// A unit that runs at low health and stays alive is no kill: its fight-end line says `fled` (not a last living hp
+// that reads like a still-standing enemy), the round waits the 10 s kill grace and then counts as a fruitless one.
+static void TestFightEndNamesAFledLowUnit()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact runner = Unit(0x300, 4519, 10);
+    runner.hostile = true; runner.attackable = true; runner.maxHealth = 100; runner.health = 11;
+    runner.fleeing = true;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(FightShapeText(r.fightShape).find("4519 11% fled") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+    CHECK(r.fruitlessFights == 0); // held for the kill grace
+    // It stays alive (out of reach) past the grace: only then is the round a fruitless one.
+    for (int i = 0; i < 45 && r.fruitlessFights == 0; ++i)
+        Tick(r, f, kTickMs);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.state == State::Running);
+}
+
+// A unit still alive at the fight-end with a whole-health last read is no fled one: the line keeps its plain hp.
+static void TestFightEndDoesNotCallAWholeUnitFled()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact add = Unit(0x301, 4519, 10);
+    add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 100;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x301, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(FightShapeText(r.fightShape).find("4519 100%") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("fled") == std::string::npos);
+}
+
+// A fight the party re-enters before the grace's clock settles the held round at the opening (a fruitless one when
+// nothing died), and the row's own unit the opening tick re-read stays in the run's own-fight set.
+static void TestFightOpeningDuringTheGraceSettlesTheRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 20;
+    UnitFact other = Unit(0x101, 4511, 8);
+    other.hostile = true; other.attackable = true; other.maxHealth = 100; other.health = 100;
+    f.units = {own, other};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    // The party goes back in before the wait is over: the held round is settled at the opening, and the step's own
+    // unit (re-read by the same tick) is still its own.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.ownFightGuids.count(0x100) == 1);
+}
+
+// A death the glue proves for a unit the party never fought (no engaged read, no row unit, no pack, no grace) is no
+// kill of the fight: only watched units count.
+static void TestADyingUnitThePartyNeverFoughtIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    // The glue proves a guid dead that no read of this fight names (not engaged, no row unit, no pack, no grace).
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}, {0x900, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+}
+
+// Three fight-end rounds that count at once: their engaged unit lost health and ends the fight alive over the low
+// line, so the next fight is the fourth.
+static void ThreeFruitlessRounds(Run& r, Facts& f)
+{
+    for (int round = 0; round < 3; ++round)
+    {
+        UnitFact add = Unit(0x200 + round, 4519, 10);
+        add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 60;
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {add};
+        f.ownFightRead = true;
+        f.ownFightUnits = {{add.guid, OwnUnitState::Alive}};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f);
+    }
+    CHECK(r.fruitlessFights == kFruitlessFights);
+    CHECK(!r.fightGraceOn);
+}
+
+// The fourth fight ends with its engaged unit at 20 %: the round waits for the kill and is not counted yet.
+static void FourthRoundWaitsForItsKill(Run& r, Facts& f)
+{
+    UnitFact low = Unit(0x300, 4519, 10);
+    low.hostile = true; low.attackable = true; low.maxHealth = 100; low.health = 20;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {low};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fruitlessFights == kFruitlessFights);
+}
+
+// The fourth fight ends with a low-health enemy still alive: its round stays pending for the kill grace, so no new
+// pull goes out and the row is not paused before it settles. A death inside the window is the round's kill: no
+// fruitless round, and the streak resets.
+static void TestAGraceRoundKillHoldsThePullAndResetsTheStreak()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    ThreeFruitlessRounds(r, f);
+    FourthRoundWaitsForItsKill(r, f);
+    // The next tick would pull for the row's own unit: it holds, the pending round not counted yet.
+    std::string const order = Tick(r, f);
+    CHECK(r.state == State::Running);
+    CHECK(order.compare(0, 5, "pull ") != 0);
+    CHECK(r.fruitlessFights == kFruitlessFights);
+    // The delayed kill lands inside the grace: the round is a kill, no fruitless round, and the streak is reset.
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(r.state == State::Running);
+}
+
+// A runner that outlives the whole grace: the fourth round is confirmed only when the window ends, and the row
+// pauses then, naming it. Before that the run neither pulls nor pauses.
+static void TestAGraceRoundPausesOnlyAfterTheGraceExpires()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    ThreeFruitlessRounds(r, f);
+    FourthRoundWaitsForItsKill(r, f);
+    // The runner stays alive: while the grace waits, the run neither pulls nor pauses.
+    for (std::uint32_t waited = 0; waited + kTickMs < kFightKillGraceMs; waited += kTickMs)
+    {
+        std::string const order = Tick(r, f, kTickMs);
+        CHECK(r.state == State::Running);
+        CHECK(order.compare(0, 5, "pull ") != 0);
+        CHECK(r.fruitlessFights == kFruitlessFights);
+    }
+    // The window is over: the fourth fight end is confirmed fruitless and the row pauses before a fifth pull.
+    std::string const order = Tick(r, f, kTickMs);
+    CHECK(order.compare(0, 5, "pull ") != 0);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("4 fight ends kill nothing") != std::string::npos);
+}
+
+// A watched unit that despawns alive (an encounter reset) is no kill: the kill total needs positive death evidence
+// (a corpse on the map), and the missing object resets no fruitless round.
+static void TestADespawnedAliveRowUnitIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 60;
+    f.units = {own};
+    // One round ends with the row's unit alive: a fruitless round.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.fightShape.kills == 0);
+    // The next fight's same unit leaves the map alive (the encounter reset): no kill, and the streak goes on.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    f.ownFightUnits = {{0x100, OwnUnitState::Gone}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(r.fruitlessFights == 2);
+}
+
+// The grace is for the low-health runner only: an engaged unit alive at 40 % at the fight-end (over
+// kFleeFinishHealthPct) holds nothing, and the round counts at once.
+static void TestAUnitOverTheLowLineHoldsNoGrace()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact add = Unit(0x300, 4519, 10);
+    add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 40;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 1);
+}
+
+// A kill in a re-entered fight ends the stale grace the opening carried over: the count reset must not be undone by
+// the grace's clock adding a fruitless round later.
+static void TestAKillAtTheFightEndEndsStaleGrace()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.fighting = true;
+    r.fightReentry = true; // the opening did not settle it
+    r.fightRoundStep = r.step;
+    r.fightOpen = {0x100};
+    r.fightGraceOn = true;
+    r.fightGraceStep = r.step;
+    r.fightGraceMs = 0;
+    r.fightGraceGuids = {0x777};
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}};
+    Tick(r, f); // the row's own unit dies in the fight: a kill
+    f.ownFightUnits.clear();
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f); // the fight ends: the kill clears the count and the stale grace
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    for (int i = 0; i < 15; ++i)
+        Tick(r, f, kTickMs); // past the grace's clock: it adds nothing
+    CHECK(r.fruitlessFights == 0);
+}
+
+// The fruitless-fight pause names the row's own pack and where it stands against the party, so a pack that was
+// never reached is told from a fight the party keeps losing.
+static void TestFruitlessPauseNamesTheRowsPackAndHeights()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    UnitFact p2 = Unit(0x102, 4519, 10);
+    p2.x = 2103.36f; p2.y = 1601.37f; p2.z = 80.88f; p2.maxHealth = 100; p2.health = 100;
+    UnitFact p3 = Unit(0x103, 4516, 10);
+    p3.x = 2107.68f; p3.y = 1609.01f; p3.z = 80.77f; p3.maxHealth = 100; p3.health = 100;
+    f.units = {p1, p2, p3};
+    f.seen = true;
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(0x900, 11373, 10)}; // the lower floor's strays, none of the row's
+    for (int i = 0; i < 10 && r.state == State::Running && r.step == 0; ++i)
+        FightRound(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("row pack 4442 100%, 4519 100%, 4516 100%") != std::string::npos);
+    CHECK(r.note.find("party at z 68") != std::string::npos);
+    CHECK(r.note.find("not engaged in the last fight") != std::string::npos);
+}
+
 // A boss row pauses for the party at the fourth fruitless round, whatever its flags: a boss the run cannot kill is a
 // pause's, never a skip's (leaving him out for good is worse than stopping).
 static void TestFruitlessFightsBossPauses()
@@ -42841,6 +44068,33 @@ static void TestFleeReadThatNeverAnswersFallsThrough()
     order.clear();
     FleeChaseTick(q, g, order);
     CHECK(!q.fleeRoundPending && q.fruitlessFights == 1); // the ceiling settles it
+}
+
+// A chased runner that despawned alive on a reset is no kill: the chase's round counts as a fruitless one, and only
+// a corpse clears the streak.
+static void TestAChasedRunnerDespawnedAliveCountsTheRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x500, OwnUnitState::Gone}};
+    r.fleeRoundPending = true;
+    r.fleeRoundStep = r.step;
+    r.fleeRoundGuid = 0x500;
+    r.fruitlessFights = 1;
+    SettleFleeRound(r, f);
+    CHECK(!r.fleeRoundPending);
+    CHECK(r.fruitlessFights == 2);
+    // A corpse on the same read is the kill that clears it.
+    f.ownFightUnits = {{0x500, OwnUnitState::Dead}};
+    r.fleeRoundPending = true;
+    r.fleeRoundStep = r.step;
+    r.fleeRoundGuid = 0x500;
+    r.fruitlessFights = 2;
+    SettleFleeRound(r, f);
+    CHECK(r.fruitlessFights == 0);
 }
 
 // The healer guard goes first while a unit flees: its pick-up is not held back by the runner, and the runner is the
@@ -45340,6 +46594,9 @@ int main()
     TestWipeAndLeadDeathPause();
     TestMemberDeathLoopPauses();
     TestDeathRoundBackOff();
+    TestPackDeathBackOff();
+    TestRaidDeathRateScales();
+    TestRunFactsDeadListFeedsTheRate();
     TestCathedralWipeLoop();
     TestMemberDeathLoopEdges();
     TestDeadLeadPausesOnTheRegroupsRevive();
@@ -45768,6 +47025,8 @@ int main()
     TestWalkBackResendBound();
     TestCeilingPauseResumesByItself();
     TestLeadOffMapPauseResumesByItself();
+    TestDoorHoldSurvivesLeadOffMap();
+    TestLeadOffMapRenameOnlyForSelfResumingPauses();
     TestLeadCountsOffMapStates();
     TestDeadLeadOffPlanMapStaysPaused();
     TestPullHoldsHealerInPlace();
@@ -46173,6 +47432,22 @@ int main()
     TestRaidTrashSwarmLatchedAfterThreeTries();
     TestHopUnitReachable();
     TestFruitlessFightsEndTheRow();
+    TestStrayOfTheRowsPackCountsAsKill();
+    TestStrayKilledLastCountsAtFightEnd();
+    TestPackMatchStaysOnTheRowsFloorAndRadius();
+    TestEngagedUnitWithinTheRowsRadiusCountsAsKill();
+    TestStrayThatLeavesTheReadAliveIsNoKill();
+    TestEngagedDeathsAfterTheFightEndCountAsKills();
+    TestFightEndNamesAFledLowUnit();
+    TestFightEndDoesNotCallAWholeUnitFled();
+    TestFightOpeningDuringTheGraceSettlesTheRound();
+    TestADyingUnitThePartyNeverFoughtIsNoKill();
+    TestAGraceRoundKillHoldsThePullAndResetsTheStreak();
+    TestAGraceRoundPausesOnlyAfterTheGraceExpires();
+    TestADespawnedAliveRowUnitIsNoKill();
+    TestAUnitOverTheLowLineHoldsNoGrace();
+    TestAKillAtTheFightEndEndsStaleGrace();
+    TestFruitlessPauseNamesTheRowsPackAndHeights();
     TestFruitlessFightsBossPauses();
     TestFruitlessFightsLeaveMoveStepsAlone();
     TestFruitlessFightsPauseAwayFromTheStepPoint();
@@ -46181,6 +47456,7 @@ int main()
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();
     TestFleeReadThatNeverAnswersFallsThrough();
+    TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();
     TestFruitlessFightsReadAnyEngagedList();
     TestFruitlessFightsRePullThenPause();
