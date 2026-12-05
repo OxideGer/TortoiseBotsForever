@@ -50,6 +50,7 @@ uint32_t BotRunPlanMap(Player* bot);                            // BotCommands::
 // party's tank takes its attackers off (BotCommands::RunEscortNpc; the tank's own taunt value reads it). Empty: no run,
 // no escort event, or a dead or gone NPC. World thread only.
 ObjectGuid BotRunEscortNpc(Player* bot);
+ObjectGuid BotLedRunLead(Player* bot);                          // BotCommands::BotLedRunLead (empty: no bot-led run)
 
 // TBF-B1 review finding 7: a bot that leaves the world (BotMgr::OnPlayerLogout) takes its ENDED run record with it: the record otherwise
 // stays in the table until the same leader starts a new run, so a pool character's churn grew the table and the provider's cursors for
