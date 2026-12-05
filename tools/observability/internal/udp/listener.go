@@ -3,6 +3,7 @@
 package udp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -91,15 +92,30 @@ func NewListener(host string, port int, store *state.Store, mr *metrics.Registry
 	}
 }
 
+// Start opens the UDP socket and the read and janitor loops.
 func (l *Listener) Start() error {
+	return l.StartContext(context.Background())
+}
+
+// StartContext is Start for a caller that may be told to stop while the address resolves or the socket binds. A
+// cancellation seen at either point closes the socket and returns ctx.Err() without opening ingestion, so a daemon that is
+// already leaving accepts no telemetry at all.
+func (l *Listener) StartContext(ctx context.Context) error {
 	udpAddr, err := net.ResolveUDPAddr("udp", l.addr)
 	if err != nil {
 		return fmt.Errorf("failed to resolve UDP address %s: %w", l.addr, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	conn, err := net.ListenUDP("udp", udpAddr)
 	if err != nil {
 		return fmt.Errorf("failed to listen on UDP %s: %w", l.addr, err)
+	}
+	if err := ctx.Err(); err != nil {
+		_ = conn.Close()
+		return err
 	}
 	l.conn = conn
 
