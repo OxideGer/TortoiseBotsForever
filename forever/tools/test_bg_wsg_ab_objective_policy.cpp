@@ -544,6 +544,89 @@ int main()
         bg::AbObjective const late = bg::AbChooseObjective(f, quiet, bg::kAbDefendHoldMs);
         CHECK(late.why == bg::AbWhy::Defend);
         CHECK(late.node == 1);
+
+        // The garrison dwell is per choice: the picker picking the same node again arms it again.
+        f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        bg::AbDefendMemory rearmed;
+        CHECK(bg::AbChooseObjective(f, rearmed, 0).why == bg::AbWhy::Garrison);
+        CHECK(bg::AbChooseObjective(f, rearmed, bg::kAbDefendHoldMs).why == bg::AbWhy::Garrison);
+        f.nodes[1] = bg::AbNodeState::AllianceContested;
+        CHECK(bg::AbChooseObjective(f, rearmed, bg::kAbDefendHoldMs + 1).why == bg::AbWhy::Garrison);
+        bg::AbObjective const afterRearm = bg::AbChooseObjective(f, rearmed, 2 * bg::kAbDefendHoldMs);
+        CHECK(afterRearm.why == bg::AbWhy::Defend);
+        CHECK(afterRearm.node == 1);
+    }
+
+    // ---- AB: a defence outlives the enemy's last contest by the dwell, not the whole capture window ----
+    {
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        f.nodes[1] = bg::AbNodeState::AllianceContested;
+        bg::AbDefendMemory memory;
+        CHECK(bg::AbChooseObjective(f, memory, 0).node == 1);
+
+        // The enemy leaves and our attackers take node 1; meanwhile the enemy assaults node 3.
+        f.nodes[1] = bg::AbNodeState::HordeContested;
+        f.nodes[3] = bg::AbNodeState::AllianceContested;
+        bg::AbObjective const held = bg::AbChooseObjective(f, memory, bg::kAbDefendHoldMs - 1);
+        CHECK(held.why == bg::AbWhy::Defend);
+        CHECK(held.node == 1);
+        bg::AbObjective const newer = bg::AbChooseObjective(f, memory, bg::kAbDefendHoldMs);
+        CHECK(newer.why == bg::AbWhy::Defend);
+        CHECK(newer.node == 3);
+
+        // A banner six clicks could not change is given up at once, not held for the capture window.
+        f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        f.nodes[1] = bg::AbNodeState::AllianceContested;
+        bg::AbDefendMemory blocked;
+        CHECK(bg::AbChooseObjective(f, blocked, 0).node == 1);
+        f.clickBlocked[1] = true;
+        bg::AbObjective const elsewhere = bg::AbChooseObjective(f, blocked, 1000);
+        CHECK(elsewhere.node != 1);
+        CHECK(elsewhere.why == bg::AbWhy::Garrison);
+        CHECK(elsewhere.node == 2);
+    }
+
+    // ---- AB: the reclaim cycle logs at most one event per dwell, not one per click ----
+    {
+        // Our defender's click puts a node we held straight back to occupied, the enemy clicks it again: the state alternates
+        // OursHeld <-> EnemyContested. With the enemy-recency the answer stays "defend" throughout.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        bg::AbDefendMemory memory;
+        std::uint32_t changes = 0;
+        bg::AbObjective previous;
+        for (std::uint32_t tick = 0; tick <= 20; ++tick)
+        {
+            f.nodes[1] = tick % 2 == 0 ? bg::AbNodeState::AllianceContested : bg::AbNodeState::HordeOccupied;
+            bg::AbObjective const step = bg::AbChooseObjective(f, memory, tick * 1000);
+            if (tick > 0 && (step.why != previous.why || step.node != previous.node))
+                ++changes;
+            previous = step;
+        }
+        CHECK(changes <= 2);                            // one event per 10 s at most
+        CHECK(previous.why == bg::AbWhy::Defend);
+        CHECK(previous.node == 1);
+    }
+
+    // ---- AB: a node our own attackers are taking is not a defence while no enemy is there ----
+    {
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        f.nodes[1] = bg::AbNodeState::HordeContested;   // ours, uncontested by the enemy
+        bg::AbDefendMemory memory;
+        bg::AbObjective const step = bg::AbChooseObjective(f, memory, 0);
+        CHECK(step.why == bg::AbWhy::Garrison);
+        CHECK(step.node == 2);
+
+        // The same, with nothing of ours held: it takes the home node back instead of defending our own assault.
+        f.nodes[2] = bg::AbNodeState::Neutral;
+        bg::AbDefendMemory none;
+        bg::AbObjective const home = bg::AbChooseObjective(f, none, 0);
+        CHECK(home.why == bg::AbWhy::Assault);
+        CHECK(home.node == 2);
     }
 
     // ---- AB: bounded click retries confirm on a state change and expire on the cooldown ----
