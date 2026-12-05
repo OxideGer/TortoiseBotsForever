@@ -13,6 +13,7 @@
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunLiquid.h"
+#include "playerbot/policy/move/BotSwimPolicy.h"
 #include "slice/SliceHybridPolicy.h"
 #include "host/run/TbRunTasks.h"
 
@@ -367,6 +368,7 @@ fx::Config ReadConfig()
     c.autoCc = sPlayerbotAIConfig.dungeonRunAutoCc;
     c.autoCcAbove = sPlayerbotAIConfig.dungeonRunAutoCcAbove;
     c.autoCcRisky = sPlayerbotAIConfig.dungeonRunAutoCcRisky;
+    c.swim = sPlayerbotAIConfig.dungeonRunSwim;
     c.pullHealerMana = sPlayerbotAIConfig.dungeonRunPullHealerMana;
     c.pullHealerManaAfterDeath = sPlayerbotAIConfig.dungeonRunPullHealerManaAfterDeath;
     c.pullHealerWaitSec = sPlayerbotAIConfig.dungeonRunPullHealerWaitSec;
@@ -583,6 +585,7 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
     Unit* const victim = creature->GetVictim();
     o.engaged = o.hostile && creature->IsInCombat() && victim;
     o.victimLead = victim == c.lead;
+    o.victim = victim ? c.H(victim->GetGUID()) : 0;
     o.victimHealer = victim && victim->IsPlayer() && PlayerbotAI::IsHeal(static_cast<Player*>(victim));
     return o;
 }
@@ -1162,7 +1165,7 @@ void ReadGuard(Ctx& c, Facts& f)
     PlayerbotAI* leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
     if (!leadAi || !lead->IsInWorld())
     {
-        NotKnownField(c, "leadIsTank");
+        NotKnownField(c, "leadStaying");
         return;
     }
     if (lead->IsAlive())
@@ -1205,7 +1208,6 @@ void ReadGuard(Ctx& c, Facts& f)
             Unit* victim = target->GetVictim();
             c.lo.reaching = !(victim && c.partyGuids.count(victim->GetGUID()));
         }
-        c.lo.isTank = IsTankMember(lead);
     }
     c.lo.guardRead = true;
     if (DungeonRun::GuardReadMode(lead->IsAlive(), c.lo.isTank, false, false) != DungeonRun::GuardRead::Lead)
@@ -1331,6 +1333,9 @@ void ReadLead(Ctx& c, Facts& f)
     lo.moving = IsMovingCompat(lead);
     lo.casting = lead->IsNonMeleeSpellCast(true, false, true);
     lo.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+    // The lead's role, every tick: the escort guard and follow key on it while the party is out of combat, and a unit on
+    // the event's NPC alone does not put the party in a fight. The guard block below stays the fight read.
+    lo.isTank = IsTankMember(lead);
     bool meal = false;
     if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(lead))
     {
@@ -1497,6 +1502,35 @@ public:
             out.push_back(ObserveCreature(_c, creature));
         }
         return out;
+    }
+
+    void CreatureAttackers(std::uint64_t handle, std::vector<fx::CreatureObs>& out) override
+    {
+        ObjectGuid guid;
+        if (!handle || !_c.state || !_c.state->handles.Resolve(handle, guid))
+            return;
+        Unit* unit = ObjectAccessor::GetUnit(*_c.lead, guid);
+        if (!unit || !unit->IsCreature() || !unit->IsAlive())
+            return;
+        Creature* npc = static_cast<Creature*>(unit);
+        for (Unit* attacker : npc->getAttackers())
+        {
+            if (out.size() >= 4 * fx::kMaxListed)
+            {
+                ++_c.R().listsCut;
+                break;
+            }
+            if (!attacker || !attacker->IsAlive() || !attacker->IsCreature() || attacker->GetVictim() != npc)
+                continue;
+            ++_c.R().creaturesSeen;
+            out.push_back(ObserveCreature(_c, static_cast<Creature*>(attacker)));
+        }
+    }
+
+    std::string EntryName(std::uint32_t entry) override
+    {
+        CreatureTemplate const* const tmpl = entry ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
+        return tmpl ? tmpl->Name : std::string();
     }
 
     bool OwnBoss(ai::PlanStep const& step, fx::OwnBossObs& out) override
@@ -2065,6 +2099,22 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ReadGuard(c, f);
     }
     fx::ReadLeadFacts(f, c.lo);
+    // A walk point over deep water swims at the surface (AiPlayerbot.DungeonRunSwim, Facts::walkSwim): the plan points in a pool
+    // stand on its floor, and WalkTo must judge the walk at the height the bot floats at, not at the floor.
+    if (f.swim && rec.run.phase == DungeonRun::Phase::Walk)
+    {
+        liquid::LiquidProbe const probe = liquid::ProbeOnMap(c.map, rec.run.walkX, rec.run.walkY, rec.run.walkZ);
+        float const collisionHeight = c.lead->GetCollisionHeight();
+        if (probe.known && liquid::SwimDeepPointOf(probe.status, probe.level, probe.depthLevel, probe.typeFlags, collisionHeight))
+        {
+            f.walkSwim = true;
+            f.walkSwimX = rec.run.walkX;
+            f.walkSwimY = rec.run.walkY;
+            f.walkSwimPointZ = rec.run.walkZ;
+            f.walkSwimZ = ai::BotSwimPolicy::SwimGoalZ(rec.run.walkZ, probe.level, probe.depthLevel, collisionHeight,
+                c.lead->GetPositionZ(), false);
+        }
+    }
     // S9 (F9): the group's loot method (the five 1.12 methods keep their numbers; the core's personal loot reads as -1) and whether the lead leads the group
     // (Commander.cpp:11756), and the instance's doors (a lead revived in another part of the instance, Commander.cpp:11766).
     if (Group* leadGroup = c.lead->GetGroup())

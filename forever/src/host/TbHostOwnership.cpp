@@ -262,6 +262,12 @@ uint32_t BoundRunPlanMap(Player* bot)
     return run::BotRunPlanMap(bot);
 }
 
+// Empty = "no run, no escort event, or its NPC is dead or gone".
+ObjectGuid RunEscortNpc(Player* bot)
+{
+    return run::BotRunEscortNpc(bot);
+}
+
 // "Always true while no run exists" (runtime/CommandedGroupQuery.h): a chat order is never held back.
 bool NoteHumanChatOrder(Player* /*bot*/, Player& /*from*/, std::string const& /*text*/, bool /*whisper*/)
 {

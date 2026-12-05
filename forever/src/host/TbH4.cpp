@@ -953,6 +953,24 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
     return result;
 }
 
+// #879: what a refused in-combat test teleport is standing in. The bot's own victim, else the first unit attacking it (its pet's when the bot has
+// neither), named with the entry and guid a tester looks up in the world: "in-combat" alone left the tester to guess which mob held the party.
+std::string CombatWithText(Player* bot)
+{
+    Unit* unit = bot->GetVictim();
+    Pet* pet = bot->GetPet();
+    bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+    if (!unit && petLive)
+        unit = pet->GetVictim();
+    if (!unit && !bot->getAttackers().empty())
+        unit = *bot->getAttackers().begin();
+    if (!unit && petLive && !pet->getAttackers().empty())
+        unit = *pet->getAttackers().begin();
+    if (!unit)
+        return "the bot is in combat with no unit it can name (the flag is held without a fight)";
+    return "the bot is in combat with " + unit->GetName() + " (entry " + std::to_string(unit->GetEntry()) + ", guid " + unit->GetGUID().ToString() + ")";
+}
+
 bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
     Words const args = Split(tail);
@@ -1039,7 +1057,7 @@ bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (bot->IsBeingTeleported())
             code = "teleporting", text = "the bot is being teleported";
         else if (bot->IsInCombat() && !run::CombatLetGoFor(bot->GetGUID()))
-            code = "in-combat", text = "the bot is in combat";
+            code = "in-combat", text = CombatWithText(bot);
         else if (!bot->IsAlive() && !revive)
             code = "dead", text = "the bot is dead (add `revive`)";
         else if (bot->GetMapId() != mapId)
