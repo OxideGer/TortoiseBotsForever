@@ -1861,6 +1861,16 @@ void TickRun(RunRec& rec, uint32 nowMs)
             if (DungeonRun::CeilingFightOverWhilePaused(run, PartyInCombat(rec), dt))
                 BaselineOrders(rec);
         }
+        else if (DungeonRun::RenamePauseToLeadOffMap(run, lead != nullptr, lead && lead->IsInWorld(),
+                     lead && lead->IsBeingTeleported(), lead ? lead->GetMapId() : 0u, plan->map))
+        {
+            // A pause that goes on by itself must not hide the lead leaving the plan's map for the rest of it: the real
+            // cause is named at once instead of after the next resume. A pause that needs a human keeps its own note and
+            // stop, and is never resumed by the lead coming back.
+            PauseWith(rec, "lead-off-map");
+            Observe(rec, nowMs, nullptr);
+            return;
+        }
         Observe(rec, nowMs, nullptr);
         return;
     }
@@ -3354,6 +3364,14 @@ ObjectGuid BotRunEscortNpc(Player* bot)
         return ObjectGuid::Empty;
     Unit* npc = ObjectAccessor::GetUnit(*bot, guid);
     return npc && npc->IsAlive() && npc->IsInWorld() ? guid : ObjectGuid::Empty;
+}
+
+ObjectGuid BotLedRunLead(Player* bot)
+{
+    // A bot-led run is keyed by its leader, which is the party's group leader: one table find, no scan of the runs.
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    RunRec* rec = group ? Find(group->GetLeaderGUID()) : nullptr;
+    return rec && !Ended(*rec) && !IsPlayerLed(*rec) ? rec->leader : ObjectGuid::Empty;
 }
 
 std::string LootMethodWord(Group const* group)
