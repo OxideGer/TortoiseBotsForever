@@ -10860,6 +10860,33 @@ static void TestHealerLeashHoldWalksOutOfCombat()
     CHECK(r.state == State::Running && r.step == 0);
 }
 
+// #904 (review r5): a healer in a fight takes no leash walk: a run walk is a hold the fight lifts
+// (TbOrders LiftRunHoldInFight), so an order would move it nowhere and reset its engine every stall period instead.
+// The hold still waits for it, and it is walked as soon as it is out of the fight.
+static void TestHealerLeashLeavesAFightingHealerAlone()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1}), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    MemberFact healer = Mem("Healy", 60);
+    healer.healer = true;
+    healer.manaPct = 5;
+    healer.inCombat = true;
+    f.members = {healer};
+    for (int s = 0; s < 30; ++s)
+    {
+        CHECK(Tick(r, f).empty());
+        CHECK(r.healerLeashHold);
+        CHECK(r.healerLeashOrder.empty());
+    }
+    // Out of the fight: the walk goes out at once, aimed at the lead bot's spot.
+    f.members[0].inCombat = false;
+    CHECK(Tick(r, f) == "walk Healy 10.0 0.0 0.0");
+    CHECK(r.note.find("Healy walks back to it") != std::string::npos);
+}
+
 // #904 (cause C): the dead lead's recovery. The lead bot dead 30 s into a fight, no plan boss engaged and its body
 // reachable: the living walk to the body (a `move` is refused with a dead lead). Out of combat the regroup's rez hold
 // takes it: a resurrector with the spell's mana raises the lead before any drink (no `rest`, no `revive party`), and
@@ -10939,8 +10966,9 @@ static void TestDeadLeadRegroupsOnTheCorpse()
 
 // #904 (cause B, live #911 try 2): the lead bot died on a ledge 18 yd above the party. The corpse regroup must
 // still start with no member standing on the body's own floor band, and every out-of-combat member farther than the
-// resurrection spell's range is walked to the body on every tick (one a tick, the longest-waiting first), while a
-// member in a fight is left to finish it.
+// resurrection spell's range is walked to the body (one a tick, the longest-waiting first), while a member in a fight
+// is left to finish it. A walk carrying its member is left alone, like the leash's: it is re-sent only once it makes
+// no way for five seconds.
 static void TestDeadLeadWalksOutOfCombatMembersEveryTick()
 {
     DungeonPlan plan;
@@ -10967,13 +10995,17 @@ static void TestDeadLeadWalksOutOfCombatMembersEveryTick()
         CHECK(events.size() == 1 && events[0].name == "lead-corpse");
         CHECK(events[0].why.find("Rogue") != std::string::npos);
     }
-    // Every tick walks: the other member, then the first again. The hunter is never named.
-    for (int s = 0; s < 6; ++s)
-    {
-        std::string const order = Tick(r, f);
-        CHECK(!order.empty());
-        CHECK(order.find("Hunter") == std::string::npos);
-    }
+    // The next tick walks the other member: Rogue's walk is still under way.
+    CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
+    CHECK(r.leadCorpseWalk.find("Hunter") == r.leadCorpseWalk.end());
+    // Mage closes on the body: its walk is left alone.
+    f.members[0].x = 41; // Mage from 49 to 41 yd
+    for (int s = 0; s < 3; ++s)
+        CHECK(Tick(r, f).empty());
+    // Five seconds without a way from Rogue: its walk is re-sent; Mage's is still carrying it, the hunter never named.
+    CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
+    CHECK(Tick(r, f).empty());
+    // Mage made no way for five seconds too: the other one's walk is due.
     CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
 }
 
@@ -11003,7 +11035,8 @@ static void TestDeadLeadDoesNotDragMembersOutOfAFight()
 }
 
 // #904 (review): a corpse walk the host refused rests that member, so a body no path reaches from it does not take
-// every tick from the rest of the regroup; the other out-of-combat member keeps the ticks meanwhile.
+// every tick from the rest of the regroup; the other out-of-combat member does the walking meanwhile under the leash's
+// progress rule (its walk is not replaced while it makes way, and it is re-sent after five seconds without one).
 static void TestDeadLeadCorpseWalkRefusalRests()
 {
     DungeonPlan plan;
@@ -11020,9 +11053,14 @@ static void TestDeadLeadCorpseWalkRefusalRests()
         CHECK(Tick(r, f).empty());
     CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
     OrderRefused(r, "walk Rogue 10.0 0.0 0.0", "unreachable: no path to the lead bot");
-    // The refused member rests: the other takes the ticks until the rest is over, then the refused one is due.
-    for (int s = 0; s < 9; ++s)
-        CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
+    // The refused member rests: the other one takes the walk, is left alone while it makes no way for five seconds,
+    // takes it again, and the refused one is due once its ten seconds are over.
+    CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
+    for (int s = 0; s < 4; ++s)
+        CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
+    for (int s = 0; s < 3; ++s)
+        CHECK(Tick(r, f).empty());
     CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
 }
 
@@ -11097,7 +11135,7 @@ static void TestDeadLeadRegroupLeavesRouteWalkersAlone()
     {
         r.routeReturn["Routey"].sentMs = r.runMs; // the route's own walk, not the corpse regroup's
         Tick(r, f);
-        CHECK(r.leadCorpseWalks.empty());
+        CHECK(r.leadCorpseWalk.empty());
     }
     CHECK(!r.leadCorpseEvent);
 }
@@ -11119,7 +11157,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     f.corpseRead = true;
     for (int s = 0; s < 35; ++s)
         Tick(w, f);
-    CHECK(w.leadCorpseWalks.empty());
+    CHECK(w.leadCorpseWalk.empty());
     CHECK(!w.leadCorpseEvent);
 
     // A live pack by the body: no walk.
@@ -11139,7 +11177,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     g.corpseReach = {byBody};
     for (int s = 0; s < 35; ++s)
         Tick(r, g);
-    CHECK(r.leadCorpseWalks.empty());
+    CHECK(r.leadCorpseWalk.empty());
     CHECK(!r.leadCorpseEvent);
 
     // A pack only by the way to the body: still no walk.
@@ -11150,7 +11188,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     g.corpseReach = {byWay};
     for (int s = 0; s < 35; ++s)
         Tick(r, g);
-    CHECK(r.leadCorpseWalks.empty());
+    CHECK(r.leadCorpseWalk.empty());
     // The read clean: the walk goes out.
     g.corpseReach.clear();
     CHECK(Tick(r, g) == "walk Healy 10.0 0.0 0.0");
@@ -11169,7 +11207,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     h.ccHolds[90] = Run::CcHold{"Ccer", "moon", CcFamily::Polymorph};
     for (int s = 0; s < 35; ++s)
         Tick(h, k);
-    CHECK(h.leadCorpseWalks.empty());
+    CHECK(h.leadCorpseWalk.empty());
     CHECK(!h.leadCorpseEvent);
 }
 
@@ -11193,14 +11231,14 @@ static void TestDeadLeadRegroupWaitsForItsOwnPackRead()
         CHECK(r.corpseScanWanted);
         CHECK(r.corpseScanX == 10.0f && r.corpseScanY == 0.0f && r.corpseScanZ == 0.0f);
     }
-    CHECK(r.leadCorpseWalks.empty());
+    CHECK(r.leadCorpseWalk.empty());
     CHECK(!r.leadCorpseEvent);
     // The cap: the run pauses by hand, no walk went out first.
     for (std::uint32_t s = 0; s < kLeadCorpseCapMs / kTickMs && r.state == State::Running; ++s)
         Tick(r, f);
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("revive it by hand") != std::string::npos);
-    CHECK(r.leadCorpseWalks.empty());
+    CHECK(r.leadCorpseWalk.empty());
 
     // The read answers on the tick after it was asked: the walk goes out.
     Run q = Start(&plan);
@@ -11234,7 +11272,7 @@ static void TestDeadLeadRegroupLeavesSummonWalkersAlone()
     for (int s = 0; s < 35; ++s)
     {
         Tick(r, f);
-        CHECK(r.leadCorpseWalks.empty());
+        CHECK(r.leadCorpseWalk.empty());
     }
     CHECK(!r.leadCorpseEvent);
     // Its summon walk over: the corpse walk takes the member.
@@ -11259,7 +11297,7 @@ static void TestDeadLeadRegroupWalksOnlyTheScannedReach()
     f.corpseRead = true;
     for (int s = 0; s < 35; ++s)
         Tick(r, f);
-    CHECK(r.leadCorpseWalks.empty());
+    CHECK(r.leadCorpseWalk.empty());
     CHECK(!r.leadCorpseEvent);
     // The cap still bounds the wait: no walk ever goes out.
     for (std::uint32_t s = 0; s < kLeadCorpseCapMs / kTickMs && r.state == State::Running; ++s)
@@ -47839,6 +47877,7 @@ int main()
     TestHealerLeashHoldsTheStep();
     TestHealerLeashReaimsWithoutResetting();
     TestHealerLeashHoldWalksOutOfCombat();
+    TestHealerLeashLeavesAFightingHealerAlone();
     TestHealerLeashLeavesRouteReturnsAlone();
     TestHealerLeashClockIsOutOfCombatOnly();
     TestDeadLeadRegroupsOnTheCorpse();

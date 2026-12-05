@@ -313,7 +313,8 @@ The run protects itself with these rules:
 - In a fight, a healer that runs low keeps a leash to the lead bot: one below the run's own drink threshold (`AiPlayerbot.DungeonRunPullHealerMana`, 40
   percent, 70 after a death) and more than 40 yd from the lead bot is walked back to it by its own path, aimed at the lead bot's spot of the moment
   (never at where it stood 10 s ago): the walk is re-aimed whenever the one under way stops making way, and a walk the game refuses rests ten seconds
-  before the next try (a walk still carrying the healer is left alone, since every fresh order restarts its AI). A fight that ends while the healer
+  before the next try (a walk still carrying the healer is left alone, since every fresh order restarts its AI; a healer still in a fight is not walked
+  at all, because a fight drops the run's walk, and is walked once it is out of it). A fight that ends while the healer
   is still short keeps the walk going while the step waits. The run does not go on to
   the next step (nor pull the next pack) while that healer is still below the line and more than 40 yd away. The wait is bounded: 120 s out of combat
   (the fight's own time does not count), then the run pauses naming the healer. A run with a real player keeps the bots' own healer rules.
@@ -385,7 +386,8 @@ The run protects itself with these rules:
   read keeps the run fighting on with the others; the run says so once, as a `lead-dead` event, after 30 s of it.
 - A lead bot dead 30 s into a fight is not left lying while the party fights on: with no plan boss engaged and its body reachable from the living (a member
   within 60 yd of it, on any floor), the living members within 52 yd of it (the pack scan's reach), out of a fight and farther than the resurrection spell's
-  range (30 yd), are walked to its body by their own paths, one order a tick, the member walked longest ago first and the walk re-issued on every tick, so the healers stop
+  range (30 yd), are walked to its body by their own paths, one order a tick, the member walked longest ago first; a walk still carrying its member
+  is left alone and one that stops making way for five seconds is re-issued, so the healers stop
   chasing heal targets away from it and the resurrector stands by the corpse when the fight ends. Members still in a fight finish it: the run's walk is a
   hold the fight lifts, and the out-of-combat gather and the regroup take their return afterwards. A member another walk or a crowd-control hold already
   owns is left out, and no walk goes out while a live unpulled pack stands within its aggro reach of the body or of the way to it (the walk's real
