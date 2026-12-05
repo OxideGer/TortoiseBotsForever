@@ -189,23 +189,55 @@ class ThePullNeverClearsAMark(unittest.TestCase):
             self.assertNotIn('"explicit attack target")->Set(', source, rel)
 
 
-class ThePullEndLandsAnOrdinaryPull(unittest.TestCase):
-    # An instant pull (a paladin's Judgement) is seen landing only at the pull end; the end tells the held party
-    # (ai::PullEndRestampsParty, proven in tools/test_pull_join_window_policy.cpp), and a landing already seen keeps
-    # its first clock (ai::RestampKeepsFirstLanding).
-    def test_the_pull_end_asks_the_rule_and_restamps_both_cases(self):
-        actions = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
-        end = block(actions, "bool PullEndAction::Execute(", "// Remove the saved pull position")
-        self.assertIn("ai::PullEndRestampsParty(landed, wasCommand, wasPullback,", end)
-        self.assertIn("TortoiseBots::BotCommands::IsInCommandedGroup(bot)", end)
-        self.assertIn("RestampPullParty(bot, strategy->GetCommandJoinDelay(), true, true);", end)
-        self.assertIn("RestampPullParty(bot, 0, false, true);", end)
+class APullReportsOnlyToItsOwnHold(unittest.TestCase):
+    # #847: a held window takes reports only from the pull that placed it (ai::ApplyPullReport, proven in
+    # tools/test_pull_join_window_policy.cpp). The pins: every hold carries the pull's serial, the restamp asks the rule
+    # per window, the pull end and the shot poll ask their report rules, no report waits on a commander binding, and a
+    # released party stays released.
+    def actions(self):
+        return (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
 
-    def test_the_restamp_keeps_the_first_landing(self):
-        actions = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
-        restamp = block(actions, "void RestampPullParty(", "} // namespace")
-        self.assertIn("ai::RestampKeepsFirstLanding(landedNow, narrowWindow, memberAi->PullWindowLanded())", restamp)
-        self.assertLess(restamp.index("HasPullWindow()"), restamp.index("RestampKeepsFirstLanding"))
+    def test_the_hold_carries_the_pull_serial(self):
+        hold = block(self.actions(), "void ai::PausePartyPullHold(", "memberAi->ParkPetForPullHold();")
+        self.assertIn("tankStrategy->GetPullSerial()", hold)
+        self.assertIn("GuidKeyCompat(tank->GetGUID()), pullSerial);", hold)
+        strategy = (ROOT / "ai" / "playerbot" / "strategy" / "generic" / "PullStrategy.cpp").read_text()
+        request = block(strategy, "void PullStrategy::RequestPull(", "approachHeadwayTime = pullStartTime;")
+        self.assertIn("pullSerial = ++nextPullSerial;", request)
+        self.assertIn("if(resetTime)", request)
+        self.assertLess(request.index("if(resetTime)"), request.index("pullSerial = ++nextPullSerial;"))
+
+    def test_the_restamp_asks_the_rule_per_window(self):
+        restamp = block(self.actions(), "void RestampPullParty(", "} // namespace")
+        self.assertIn("memberAi->ApplyPullReport(puller, serial, report, engagedAt)", restamp)
+        self.assertIn("strategy->GetPullSerial()", restamp)
+        self.assertNotIn("HasPullWindow()", restamp)
+        # A landing first seen at the pull end moves no clock.
+        self.assertIn("if (report != ai::PullPartyReport::LandedAtPullEnd)", restamp)
+
+    def test_the_pull_end_and_the_shot_poll_ask_their_rules(self):
+        actions = self.actions()
+        end = block(actions, "bool PullEndAction::Execute(", "// Remove the saved pull position")
+        self.assertIn("PullTargetEngagedByParty(pullTarget, bot)", end)
+        self.assertIn("ai::PullEndReport(partyEngaged, wasCommand, wasPullback, endReport)", end)
+        self.assertIn("strategy->GetPullActionCastTime()", end)
+        self.assertNotIn("IsInCommandedGroup", end)
+        poll = block(actions, "bool const engaged = PullTargetEngagedByParty(target, bot);", "else if (ai->DoSpecificAction(")
+        self.assertIn("ai::ShotPollReport(engaged, shotWaitOver, strategy->IsCommandPullback(), report)", poll)
+        # A shot that engaged nobody is not the landing time of whatever lands later.
+        self.assertIn("if (!engaged)\n                        strategy->ForgetPullActionCastTime();", poll)
+        engaged = block(actions, "bool PullTargetEngagedByParty(", "bool PullTargetEngaged(Unit* target, Player* bot)")
+        self.assertNotIn("IsInCombat()", engaged)
+
+    def test_a_released_party_stays_released(self):
+        strategy = (ROOT / "ai" / "playerbot" / "strategy" / "generic" / "PullStrategy.cpp").read_text()
+        release = block(strategy, "void ai::ReleaseHeldPartyNow(", "class PullStrategyActionNodeFactory")
+        self.assertIn("memberAi->MarkPullWindowReleased();", release)
+
+    def test_the_lead_rule_reads_the_lead_clock(self):
+        triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
+        lead = block(triggers, "ai::PullLeadFacts facts;", "const char* reason = ai::PullLeadReleaseReason(facts);")
+        self.assertIn("facts.elapsedSeconds = ai->PullWindowLeadElapsed();", lead)
 
 
 if __name__ == "__main__":

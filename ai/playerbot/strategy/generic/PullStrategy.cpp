@@ -8,6 +8,7 @@
 #include "playerbot/policy/pull/PullReachPolicy.h"
 #include "playerbot/policy/pull/PullReturnPolicy.h"
 #include "playerbot/strategy/generic/PullStrategy.h"
+#include <atomic>
 
 using namespace ai;
 
@@ -29,6 +30,8 @@ void ai::ReleaseHeldPartyNow(Player* tank)
             continue;
         memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Set(0);
         memberAi->GetAiObjectContext()->GetValue<time_t>("combat start time")->Set(time(0));
+        // Let go for good: a later report of the pull (a landing at its end) must not put the delay back.
+        memberAi->MarkPullWindowReleased();
     }
 }
 
@@ -408,6 +411,9 @@ void PullStrategy::NotePullActionCast()
     pullActionCastMs = WorldTimer::getMSTime();
     if (!pullActionCastMs)
         pullActionCastMs = 1; // 0 is "no cast yet"
+    // The first cast of this pull: an instant pull (Judgement) engages the target here.
+    if (!pullActionCastAt)
+        pullActionCastAt = time(0);
     // The pull time cap is for the approach; the wait for the arrow gets its own
     // window, so a long walk to the mob must not eat it.
     pullStartTime = time(0);
@@ -450,6 +456,7 @@ void PullStrategy::OnPullEnded()
     approachHeadwayTime = 0;
     approachDistance = -1.0f;
     pullActionCastMs = 0;
+    pullActionCastAt = 0;
     commandActive = false;
     commandPullback = false;
     commandRangedOrder = false;
@@ -506,9 +513,15 @@ void PullStrategy::RequestPull(Unit* target, bool resetTime)
 
     if(resetTime)
     {
+        // A new pull: the holds placed for it (PausePartyPullHold) carry this serial, and only its reports reach them.
+        static std::atomic<uint32> nextPullSerial{0};
+        pullSerial = ++nextPullSerial;
+        if (!pullSerial)
+            pullSerial = ++nextPullSerial;
         pullActionCompleted = false;
         pullStartTime = time(0);
         pullActionCastMs = 0;
+        pullActionCastAt = 0;
         // Anchor the approach-headway clock with the order: the first
         // approach sample always counts (PullReachPolicy.h), so a pull whose
         // walk starts late still gets its full first window.

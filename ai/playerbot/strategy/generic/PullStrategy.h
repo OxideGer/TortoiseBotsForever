@@ -47,6 +47,12 @@ namespace ai
         // other cast or movement cancels it. The pull action records the cast
         // here and waits for the target to show the shot before it completes.
         bool HasPullActionCast() const { return pullActionCastMs != 0; }
+        // When this pull's action was first cast (0: not yet): the moment an instant pull engaged its target.
+        time_t GetPullActionCastTime() const { return pullActionCastAt; }
+        // The shot's wait ran out with nothing engaged: whatever lands later did not land at the cast.
+        void ForgetPullActionCastTime() { pullActionCastAt = 0; }
+        // This pull's serial, new on every fresh RequestPull: the holds placed for it carry it (PausePartyPullHold).
+        uint32 GetPullSerial() const { return pullSerial; }
         uint32 GetPullActionCastAgeMs() const;
         void NotePullActionCast();
         void OnPullStarted();
@@ -143,6 +149,8 @@ namespace ai
         float approachDistance;
         // WorldTimer ms of the ranged pull cast this pull is waiting on, or 0.
         uint32 pullActionCastMs;
+        time_t pullActionCastAt = 0;
+        uint32 pullSerial = 0;
         ReactStates petReactState;
         // Per-command return mode: set by the pull/pullback command, restored
         // to the tank's default when the pull ends. Never sticky.

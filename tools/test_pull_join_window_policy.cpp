@@ -1,5 +1,6 @@
 #include "../ai/playerbot/PullJoinWindowPolicy.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -772,96 +773,202 @@ int main()
     }
     std::cout << "  [PASS] chain_run_leader_onto_fight_start_takes_the_latest_kind\n";
 
-    // instant_pull_lands_at_pull_end: a paladin's Judgement pull puts the mob
-    // on the tank at once and the shot poll never runs again; the pull end is
-    // the only place that sees the landing. Before, it told the party only for
-    // a command pullback: the lead-keyed window never counted as landed and
-    // the lead rule held the DPS for the whole window with every mob on the
-    // tank (live, Ragefire, 2026-12-05).
+    // ---- #847: a held window takes reports only from the pull that placed it ----
+    constexpr std::uint64_t kTank = 42, kOtherTank = 43;
+    constexpr std::uint32_t kPull = 7, kLaterPull = 8;
+    // The first second a lead-keyed held bot is let go (PullHoldExpiredTrigger: the window's clock against "wait for
+    // attack time", then the lead rule on the lead clock), with every mob near the tank on it.
+    auto releaseAt = [](ai::PullJoinWindow w, unsigned waitSeconds, std::time_t reportAt, ai::PullPartyReport report,
+        std::time_t engagedAt, bool doReport) -> long
+    {
+        for (std::time_t now = w.start; now < w.start + 120; ++now)
+        {
+            if (doReport && now == reportAt)
+                ai::ApplyPullReport(w, kTank, kPull, report, now, engagedAt);
+            if (w.Expired(now, waitSeconds))
+                return static_cast<long>(now - 1000);
+            ai::PullLeadFacts f;
+            f.landed = w.landed; f.elapsedSeconds = w.LeadElapsed(now); f.minSeconds = w.minSeconds;
+            f.tankAlive = true; f.packUnits = 1; f.packOnTank = 1;
+            if (ai::PullLeadReleases(f))
+                return static_cast<long>(now - 1000);
+        }
+        return -1;
+    };
+
+    // instant_pull_lands_at_pull_end_never_later: `.tb order pull` holds the party (join delay 10, approach window
+    // 15). A paladin's Judgement engages at L; the shot poll never runs again and the pull end sees it at L+1. The
+    // landing counts from the cast, and the window's own end stays where it was: the DPS go at L+10, or at 15 when
+    // that comes first, never later than with no pull-end report at all.
+    {
+        for (long landing : {2L, 5L, 6L, 8L, 12L})
+        {
+            ai::PullJoinWindow w;
+            w.Start(1000, 1, 10, true, 10, false, kTank, kPull);
+            long const before = releaseAt(w, 15, 0, ai::PullPartyReport::LandedAtPullEnd, 0, false);
+            long const after = releaseAt(w, 15, 1000 + landing + 1, ai::PullPartyReport::LandedAtPullEnd, 1000 + landing, true);
+            std::cout << "    landing " << landing << " s: no report " << before << " s, pull-end landing " << after << " s\n";
+            CHECK(before == 15);
+            CHECK(after <= before);
+            CHECK(after == std::min(landing + 10, 15L));
+        }
+        // A shorter join delay: the whole pack on the tank releases at the join delay after the cast.
+        ai::PullJoinWindow w;
+        w.Start(1000, 1, 10, true, 3, false, kTank, kPull);
+        CHECK(releaseAt(w, 15, 1002, ai::PullPartyReport::LandedAtPullEnd, 1001, true) == 4);
+    }
+    std::cout << "  [PASS] instant_pull_lands_at_pull_end_never_later\n";
+
+    // a_landing_counts_once: the shot poll lands at 101; the pull end at 104 (or a second poll) changes nothing.
     {
         ai::PullJoinWindow w;
-        w.Start(100, 1, 10, true, 5);
+        w.Start(100, 1, 15, true, 5, false, kTank, kPull);
+        CHECK(ai::ApplyPullReport(w, kTank, kPull, ai::PullPartyReport::LandedLive, 101));
+        CHECK(w.landed && w.start == 101 && w.landedAt == 101);
+        CHECK(!ai::ApplyPullReport(w, kTank, kPull, ai::PullPartyReport::LandedAtPullEnd, 104, 103));
+        CHECK(!ai::ApplyPullReport(w, kTank, kPull, ai::PullPartyReport::LandedLive, 104));
+        CHECK(w.start == 101 && w.landedAt == 101 && w.LeadElapsed(106) == 5);
+    }
+    std::cout << "  [PASS] a_landing_counts_once\n";
+
+    // another_pull_never_reaches_the_window: pull A's hold is landed (or not); a later pull of the same tank that placed
+    // no hold of its own (party-chat "pull", an automatic dungeon pull) lands, and A's window keeps A's clock: the
+    // lead rule still waits for every mob near the tank, B's included.
+    {
+        ai::PullJoinWindow w;
+        w.Start(100, 1, 15, true, 5, false, kTank, kPull);
+        CHECK(ai::ApplyPullReport(w, kTank, kPull, ai::PullPartyReport::LandedLive, 101));
+        CHECK(!ai::ApplyPullReport(w, kTank, kLaterPull, ai::PullPartyReport::LandedLive, 109));
+        CHECK(!ai::ApplyPullReport(w, kTank, kLaterPull, ai::PullPartyReport::LandedAtPullEnd, 109, 108));
+        CHECK(w.start == 101 && w.landedAt == 101);
+        ai::PullJoinWindow u;
+        u.Start(100, 1, 15, true, 5, false, kTank, kPull);
+        CHECK(!ai::ApplyPullReport(u, kTank, kLaterPull, ai::PullPartyReport::LandedAtPullEnd, 109, 108));
+        CHECK(!u.landed && u.start == 100);
+    }
+    std::cout << "  [PASS] another_pull_never_reaches_the_window\n";
+
+    // another_tank_never_lands_the_window: tank 1's pull holds the DPS; tank 2's landed pull leaves it unlanded, so
+    // the DPS are not let into a pull that never landed.
+    {
+        ai::PullJoinWindow w;
+        w.Start(100, 1, 15, true, 3, false, kTank, kPull);
+        CHECK(!ai::ApplyPullReport(w, kOtherTank, kPull, ai::PullPartyReport::LandedLive, 101));
+        CHECK(!ai::ApplyPullReport(w, kOtherTank, kPull, ai::PullPartyReport::LandedAtPullEnd, 101, 101));
+        CHECK(!w.landed && w.start == 100);
         ai::PullLeadFacts f;
-        f.tankAlive = true; f.minSeconds = 5;
-        f.packUnits = 1; f.packOnTank = 1;
-        // Not landed: nothing but a party add or the window's own clock ends it.
-        f.landed = w.landed; f.elapsedSeconds = 30;
+        f.landed = w.landed; f.elapsedSeconds = w.LeadElapsed(104); f.minSeconds = 3;
+        f.tankAlive = true; f.packUnits = 0; f.packOnTank = 0;
         CHECK(ai::PullLeadReleaseReason(f) == nullptr);
-        // The pull end of a landed ordinary pull in a commanded party lands it.
-        CHECK(ai::PullEndRestampsParty(true, true, false, true) == ai::PullEndPartyRestamp::Landed);
-        CHECK(!ai::RestampKeepsFirstLanding(true, false, w.landed));
-        w.Restamp(101, true);
-        f.landed = w.landed;
-        f.elapsedSeconds = static_cast<unsigned>(104 - w.start);
-        CHECK(ai::PullLeadReleaseReason(f) == nullptr); // the join delay still runs
-        f.elapsedSeconds = static_cast<unsigned>(106 - w.start);
-        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "tank-first");
-        // An automatic (non-command) ordinary pull lands the same way.
-        CHECK(ai::PullEndRestampsParty(true, false, false, true) == ai::PullEndPartyRestamp::Landed);
     }
-    std::cout << "  [PASS] instant_pull_lands_at_pull_end\n";
+    std::cout << "  [PASS] another_tank_never_lands_the_window\n";
 
-    // pull_end_restamp_table: a pull that never landed tells nobody; a
-    // command pullback narrows (the tank is back); a pullback that was not a
-    // command keeps its old behaviour (none); outside a commanded party an
-    // ordinary pull's end changes nothing (N3, as the body pull).
+    // engage_and_fight_start_windows_take_no_report: a player's `engage` order keeps its own 60 s clock whatever a
+    // tank's pull does; a fight-start hold keeps its own rules.
     {
-        CHECK(ai::PullEndRestampsParty(false, true, false, true) == ai::PullEndPartyRestamp::None);
-        CHECK(ai::PullEndRestampsParty(false, true, true, true) == ai::PullEndPartyRestamp::None);
-        CHECK(ai::PullEndRestampsParty(true, true, true, true) == ai::PullEndPartyRestamp::PullbackBack);
-        CHECK(ai::PullEndRestampsParty(true, true, true, false) == ai::PullEndPartyRestamp::PullbackBack);
-        CHECK(ai::PullEndRestampsParty(true, false, true, true) == ai::PullEndPartyRestamp::None);
-        CHECK(ai::PullEndRestampsParty(true, true, false, false) == ai::PullEndPartyRestamp::None);
-    }
-    std::cout << "  [PASS] pull_end_restamp_table\n";
+        ai::PullJoinWindow e;
+        e.StartEngage(1000, 1, 10, 7, 4, 60);
+        for (auto r : {ai::PullPartyReport::ClockOnly, ai::PullPartyReport::LandedLive, ai::PullPartyReport::LandedAtPullEnd,
+                 ai::PullPartyReport::PullbackBack})
+        {
+            CHECK(!ai::ApplyPullReport(e, kTank, kPull, r, 1050, 1049));
+            CHECK(!ai::ApplyPullReport(e, 0, 0, r, 1050, 1049));
+        }
+        CHECK(e.start == 1000);
+        ai::EngageReleaseFacts f;
+        f.requesterAlive = true; f.timeoutSeconds = 60; f.delaySeconds = 4;
+        f.elapsedSinceOrder = static_cast<unsigned>(1060 - e.start);
+        CHECK(ai::EngageReleases(f));
 
-    // landing_seen_twice_keeps_the_first_clock: the shot poll landed the pull
-    // at 101; the pull end at 104 must not restart the join delay (the DPS
-    // would wait 3 s longer). A pullback's narrowing always restamps.
+        ai::PullJoinWindow h;
+        h.Start(200, 1, 4, true, 3, true);
+        h.Restamp(200, true);
+        CHECK(!ai::ApplyPullReport(h, kTank, kPull, ai::PullPartyReport::LandedLive, 202));
+        CHECK(!ai::ApplyPullReport(h, 0, 0, ai::PullPartyReport::LandedLive, 202));
+        CHECK(h.start == 200);
+    }
+    std::cout << "  [PASS] engage_and_fight_start_windows_take_no_report\n";
+
+    // a_released_window_stays_released (#847 review high; an automatic pullback's return cap): once the puller let the
+    // party go (ReleaseHeldPartyNow: wait 0, released), no later report of its pull, a pullback's tank back included,
+    // puts a delay or a clock back.
     {
         ai::PullJoinWindow w;
-        w.Start(100, 1, 10, true, 5);
-        CHECK(!ai::RestampKeepsFirstLanding(true, false, w.landed));
-        w.Restamp(101, true);
-        CHECK(ai::RestampKeepsFirstLanding(true, false, w.landed));
-        // RestampPullParty skips this bot: its clock stays at the first landing.
-        ai::PullLeadFacts f;
-        f.tankAlive = true; f.minSeconds = 5; f.landed = w.landed;
-        f.packUnits = 2; f.packOnTank = 2;
-        f.elapsedSeconds = static_cast<unsigned>(106 - w.start);
-        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "tank-first");
-        CHECK(!ai::RestampKeepsFirstLanding(true, true, true));   // pullback narrowing
-        CHECK(!ai::RestampKeepsFirstLanding(false, false, true)); // a command pullback's poll (not a landing)
+        w.Start(100, 1, 15, true, 5, false, kTank, kPull);
+        CHECK(ai::ApplyPullReport(w, kTank, kPull, ai::PullPartyReport::ClockOnly, 101));
+        w.released = true;
+        for (auto r : {ai::PullPartyReport::ClockOnly, ai::PullPartyReport::LandedLive, ai::PullPartyReport::LandedAtPullEnd,
+                 ai::PullPartyReport::PullbackBack})
+            CHECK(!ai::ApplyPullReport(w, kTank, kPull, r, 110, 109));
+        CHECK(w.start == 101 && !w.landed);
+        CHECK(w.Expired(110, 0)); // ReleaseHeldPartyNow's wait 0 ends it on the next tick
     }
-    std::cout << "  [PASS] landing_seen_twice_keeps_the_first_clock\n";
+    std::cout << "  [PASS] a_released_window_stays_released\n";
 
-    // party_add_release_survives_a_later_restamp (#847 review, high): an add
-    // after a landed pullback, then the pull end narrows and restamps the
-    // windows still open. A bot that already released has no window to
-    // restamp; a bot whose release has not run yet still reads the add on
-    // its next tick, whatever its clock says, so no delay comes back.
+    // party_add_release_survives_a_later_report (#847 review, high): a held bot that released on an add has no window
+    // left to report to; one whose release has not run yet still reads the add whatever its clock says.
     {
         Bot released;
         released.Hold(100, 13, true, 5);
-        released.Land(102);
+        released.window.pullerGuid = kTank; released.window.pullSerial = kPull;
         ai::PullLeadFacts f;
         f.landed = true; f.tankAlive = true; f.minSeconds = 5;
         f.partyMemberHit = true; f.packUnits = 2; f.packOnTank = 1;
-        f.elapsedSeconds = 0;
         CHECK(std::string(ai::PullLeadReleaseReason(f)) == "party-add");
         released.End(); // ReleasePullHoldAction -> EndPullWindow("party-add")
+        CHECK(!ai::ApplyPullReport(released.window, kTank, kPull, ai::PullPartyReport::PullbackBack, 104));
         CHECK(!released.window.Running());
-        released.Land(104); // RestampPullParty: HasPullWindow() is false, nothing restarts
-        CHECK(!released.window.Running() && released.window.start == 0);
 
         ai::PullJoinWindow pending;
-        pending.Start(100, 1, 13, true, 5);
-        pending.Restamp(102, true);
-        pending.Restamp(104, true); // the pull end's narrowing restamp, after the add
-        f.elapsedSeconds = 0;       // a fresh clock
+        pending.Start(100, 1, 13, true, 5, false, kTank, kPull);
+        CHECK(ai::ApplyPullReport(pending, kTank, kPull, ai::PullPartyReport::PullbackBack, 104));
+        f.elapsedSeconds = pending.LeadElapsed(104);
         CHECK(std::string(ai::PullLeadReleaseReason(f)) == "party-add");
     }
-    std::cout << "  [PASS] party_add_release_survives_a_later_restamp\n";
+    std::cout << "  [PASS] party_add_release_survives_a_later_report\n";
+
+    // shot_poll_report: the shot's wait running out is never a landing; a command pullback restarts its
+    // return-covering clock on the engagement or the wait running out, as before.
+    {
+        ai::PullPartyReport r = ai::PullPartyReport::PullbackBack;
+        CHECK(!ai::ShotPollReport(false, true, false, r));
+        CHECK(!ai::ShotPollReport(false, false, false, r));
+        CHECK(ai::ShotPollReport(true, false, false, r) && r == ai::PullPartyReport::LandedLive);
+        CHECK(ai::ShotPollReport(true, true, false, r) && r == ai::PullPartyReport::LandedLive);
+        CHECK(ai::ShotPollReport(false, true, true, r) && r == ai::PullPartyReport::ClockOnly);
+        CHECK(ai::ShotPollReport(true, false, true, r) && r == ai::PullPartyReport::ClockOnly);
+        CHECK(!ai::ShotPollReport(false, false, true, r));
+        // A timed-out shot leaves the window unlanded and on its own clock; the pull end can still land it.
+        ai::PullJoinWindow w;
+        w.Start(100, 1, 15, true, 5, false, kTank, kPull);
+        CHECK(!w.landed && w.start == 100);
+        CHECK(ai::ApplyPullReport(w, kTank, kPull, ai::PullPartyReport::LandedAtPullEnd, 106, 105));
+        CHECK(w.landed && w.landedAt == 105 && w.start == 100);
+    }
+    std::cout << "  [PASS] shot_poll_report\n";
+
+    // pull_end_report: nothing when the target never came for the party (a target in combat with somebody else is no
+    // landing); a command pullback's tank is back; every other pull lands, whoever ordered it (no commander needed).
+    {
+        ai::PullPartyReport r = ai::PullPartyReport::ClockOnly;
+        CHECK(!ai::PullEndReport(false, true, true, r));
+        CHECK(!ai::PullEndReport(false, false, false, r));
+        CHECK(ai::PullEndReport(true, true, true, r) && r == ai::PullPartyReport::PullbackBack);
+        CHECK(ai::PullEndReport(true, false, true, r) && r == ai::PullPartyReport::LandedAtPullEnd);
+        CHECK(ai::PullEndReport(true, true, false, r) && r == ai::PullPartyReport::LandedAtPullEnd);
+        CHECK(ai::PullEndReport(true, false, false, r) && r == ai::PullPartyReport::LandedAtPullEnd);
+    }
+    std::cout << "  [PASS] pull_end_report\n";
+
+    // a_window_with_no_pull_takes_nothing: a hold placed with no pull serial (no puller known) is nobody's.
+    {
+        ai::PullJoinWindow w;
+        w.Start(100, 1, 15, true, 5);
+        CHECK(!ai::ApplyPullReport(w, 0, 0, ai::PullPartyReport::LandedLive, 101));
+        CHECK(!ai::ApplyPullReport(w, kTank, 0, ai::PullPartyReport::LandedLive, 101));
+        CHECK(!w.landed);
+    }
+    std::cout << "  [PASS] a_window_with_no_pull_takes_nothing\n";
 
     std::cout << "All TortoiseBots pull join window policy tests passed.\n";
     return 0;

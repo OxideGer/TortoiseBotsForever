@@ -50,6 +50,9 @@ namespace ai
         bool fightStart = false;       // a fight-start hold (no pull), not a run-leader pull
         bool engage = false;           // player-pull engage hold: waiting for requester combat + delay or melee
         std::uint64_t pullerGuid = 0;  // the bot whose pull opened the window (a hunter's or rogue's own pull is not a party add)
+        std::uint32_t pullSerial = 0;  // which of the puller's pulls placed the hold (PullStrategy::GetPullSerial); 0 = none
+        std::time_t landedAt = 0;      // when the pull first engaged the party; the lead rule counts its join delay from here
+        bool released = false;         // the puller let the party go (ReleaseHeldPartyNow): no report of the pull holds it again
         std::uint64_t engageRequesterGuid = 0;
         std::time_t engageCombatStart = 0;
         unsigned engageDelaySeconds = kEngageDefaultDelaySeconds;
@@ -63,7 +66,7 @@ namespace ai
         // ordered while an earlier one still runs (a chain pull) keeps that
         // pull's engines and the value from before the first one.
         void Start(std::time_t now, unsigned addedMask, unsigned previousWaitSeconds, bool leadKeyedIn = false, unsigned minSecondsIn = 0,
-            bool fightStartIn = false, std::uint64_t pullerGuidIn = 0)
+            bool fightStartIn = false, std::uint64_t pullerGuidIn = 0, std::uint32_t pullSerialIn = 0)
         {
             if (start)
                 addedEngines |= addedMask;
@@ -77,6 +80,9 @@ namespace ai
             minSeconds = minSecondsIn;
             fightStart = fightStartIn;
             pullerGuid = pullerGuidIn;
+            pullSerial = pullSerialIn;
+            landedAt = 0;
+            released = false;
             landed = false;
             engage = false;
             engageRequesterGuid = 0;
@@ -100,6 +106,9 @@ namespace ai
             minSeconds = 0;
             fightStart = false;
             pullerGuid = 0;
+            pullSerial = 0;
+            landedAt = 0;
+            released = false;
             landed = false;
             engage = true;
             engageRequesterGuid = requesterGuid;
@@ -122,8 +131,21 @@ namespace ai
             {
                 start = now;
                 if (landedNow)
+                {
                     landed = true;
+                    landedAt = now;
+                }
             }
+        }
+
+        // Seconds the lead rule counts: from the landing once landed (a landing first seen at the pull end is back-dated,
+        // LandedAtPullEnd), else from the window's clock.
+        unsigned LeadElapsed(std::time_t now) const
+        {
+            if (!start)
+                return 0;
+            std::time_t const from = landed && landedAt ? landedAt : start;
+            return now > from ? static_cast<unsigned>(now - from) : 0;
         }
 
         bool Running() const { return start != 0; }
@@ -162,6 +184,9 @@ namespace ai
             landed = false;
             fightStart = false;
             pullerGuid = 0;
+            pullSerial = 0;
+            landedAt = 0;
+            released = false;
             engage = false;
             engageRequesterGuid = 0;
             engageCombatStart = 0;
@@ -221,32 +246,88 @@ namespace ai
     }
     inline bool PullLeadReleases(PullLeadFacts const& f) { return PullLeadReleaseReason(f) != nullptr; }
 
-    // What the pull end (PullEndAction) tells the held party. A landed command
-    // pullback: the tank is back, the window narrows to the join delay and
-    // counts from now. A landed ordinary pull in a commanded party: the
-    // landing itself, for the bots the shot poll or the body pull did not
-    // already tell. An instant pull (a paladin's Judgement) puts the mob on
-    // the tank at once; the tank's own fight takes the next tick and the shot
-    // poll never runs again, so the pull end is the only place that sees the
-    // landing. Without it a lead-keyed window never counted as landed, the
-    // lead rule (every mob near the tank on it) could not release, and the
-    // held DPS stood out the whole window while the tank fought.
-    enum class PullEndPartyRestamp { None, PullbackBack, Landed };
-    inline PullEndPartyRestamp PullEndRestampsParty(bool landed, bool wasCommand, bool wasPullback, bool commandedGroup)
+    // What one report of a pull does to a held bot's window (RestampPullParty). A window takes reports only from the
+    // pull that placed it: the same puller and the same pull (PullStrategy::GetPullSerial). An engage window, a
+    // fight-start hold, another puller's window, a window of an earlier or a later pull of the same tank, and a window
+    // the puller already let go (ReleaseHeldPartyNow) are left alone.
+    enum class PullPartyReport
     {
-        if (!landed)
-            return PullEndPartyRestamp::None;
-        if (wasPullback)
-            return wasCommand ? PullEndPartyRestamp::PullbackBack : PullEndPartyRestamp::None;
-        return commandedGroup ? PullEndPartyRestamp::Landed : PullEndPartyRestamp::None;
+        ClockOnly,        // a command pullback's shot or body pull: its return-covering window counts from now; no landing
+        LandedLive,       // the shot poll or the body pull saw the pull engage the party now: the join delay runs from now
+        LandedAtPullEnd,  // the pull end is the first to see it (an instant pull: a paladin's Judgement): back-dated, no new clock
+        PullbackBack,     // a command pullback's tank is back at the anchor: the window narrows to the join delay from now
+    };
+
+    inline bool PullOwnsWindow(PullJoinWindow const& w, std::uint64_t puller, std::uint32_t serial)
+    {
+        return w.Running() && !w.engage && !w.fightStart && !w.released && puller != 0 && serial != 0 &&
+            w.pullerGuid == puller && w.pullSerial == serial;
     }
 
-    // RestampPullParty: a landing reported twice (the shot poll, then the
-    // pull end) keeps the first landing's clock; restarting it would hold the
-    // DPS longer. A pullback's narrowing is its own restamp and always runs.
-    inline bool RestampKeepsFirstLanding(bool landedNow, bool narrowWindow, bool windowLanded)
+    // Applies the report; false when the window does not take it (then the caller leaves its delay and clock alone).
+    // Only the first landing counts: the shot poll and the pull end both seeing one landing keep the first one's time.
+    // LandedAtPullEnd never moves the window's clock, so the window ends no later than it would have without it:
+    // `engagedAt` is when the pull engaged the party (the pull action's cast; the pull end's own time when no cast is
+    // known), clamped to the window's life.
+    inline bool ApplyPullReport(PullJoinWindow& w, std::uint64_t puller, std::uint32_t serial, PullPartyReport report,
+        std::time_t now, std::time_t engagedAt = 0)
     {
-        return landedNow && !narrowWindow && windowLanded;
+        if (!PullOwnsWindow(w, puller, serial))
+            return false;
+        switch (report)
+        {
+            case PullPartyReport::ClockOnly:
+                if (w.landed)
+                    return false;
+                w.Restamp(now, false);
+                return true;
+            case PullPartyReport::LandedLive:
+                if (w.landed)
+                    return false;
+                w.Restamp(now, true);
+                return true;
+            case PullPartyReport::LandedAtPullEnd:
+                if (w.landed)
+                    return false;
+                w.landed = true;
+                w.landedAt = engagedAt && engagedAt < now ? engagedAt : now;
+                if (w.landedAt < w.start)
+                    w.landedAt = w.start;
+                return true;
+            case PullPartyReport::PullbackBack:
+                w.Restamp(now, true);
+                return true;
+        }
+        return false;
+    }
+
+    // What the pull end tells the held party, or false for nothing. `partyEngaged`: the pull's target is alive and came
+    // for the puller or a party member (a target in combat with somebody else is no landing). A command pullback's tank
+    // is back; any other pull that engaged the party has landed, whatever kind of pull and whoever ordered it.
+    inline bool PullEndReport(bool partyEngaged, bool wasCommand, bool wasPullback, PullPartyReport& report)
+    {
+        if (!partyEngaged)
+            return false;
+        report = wasCommand && wasPullback ? PullPartyReport::PullbackBack : PullPartyReport::LandedAtPullEnd;
+        return true;
+    }
+
+    // The shot poll's report, or false for nothing: a landing only when the shot engaged the party; a command
+    // pullback restarts its return-covering clock on the engagement or the shot's wait running out, as it always did.
+    // The wait running out is never a landing: the window keeps its clock and the pull end may still see one.
+    inline bool ShotPollReport(bool partyEngaged, bool shotWaitOver, bool commandPullback, PullPartyReport& report)
+    {
+        if (commandPullback)
+        {
+            if (!partyEngaged && !shotWaitOver)
+                return false;
+            report = PullPartyReport::ClockOnly;
+            return true;
+        }
+        if (!partyEngaged)
+            return false;
+        report = PullPartyReport::LandedLive;
+        return true;
     }
 
     struct FightStartHoldFacts
