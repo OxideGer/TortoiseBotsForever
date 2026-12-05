@@ -230,6 +230,17 @@ class Run313WiringTest(unittest.TestCase):
         self.assertLess(watcher.index("if (rec.run.reviveBring.count(member->GetName()))"),
                         watcher.index("ai::revwater::Tick(watch"))
 
+    def test_the_runs_own_fight_orders_leave_the_held_member_alone(self):
+        # The party-wide fight orders go out in exactly the lead bot's fight: `attack` (the flee chase included), `focus`
+        # and the flee withdrawal's `follow` must skip a member held where it stands for its graveyard bring, route
+        # return or summon walk, or it is walked off the `stay` through the packs the way out of the entrance crosses.
+        self.assertIn("IsRouteOrWalkOwned(ctx, bot)", body(RUN_ORDERS, "OrderAnswer DoAttack(", "\n}\n"))
+        self.assertIn("IsRouteOrWalkOwned(ctx, bot)", body(RUN_ORDERS, "OrderAnswer DoFocus(", "\n}\n"))
+        party_wide = body(RUN_ORDERS, "OrderAnswer DoPartyWide(", "\n}\n")
+        self.assertIn('if (verb == "follow" && IsRouteOrWalkOwned(ctx, bot))', party_wide)
+        # The hold itself is a `stay`: a gated stay would leave the member free to walk.
+        self.assertNotIn('verb == "stay" && IsRouteOrWalkOwned(ctx, bot)', party_wide)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -343,8 +343,10 @@ The run protects itself with these rules:
 - A member the run's own `revive party` raises outside the lead bot's area (more than 40 yd from it, or more than 15 yd above or below it) is not walked back at
   all: it waits where it stands for the drink it took up (the run holds it still; a drink is never cut) and the run then brings it beside the lead bot with the
   same `bring` teleport the route return uses — at most 60 s after the revive if it stays seated — so a release at the entrance cannot send it through the packs
-  its way back crosses. While the lead bot fights, the member waits where it stands and no teleport goes out, for as long as that fight lasts (the fight keeps its own
-  limits and the run is not paused for it); the bring goes out once it is over. When the member itself is attacked there, the run pauses after 120 s
+  its way back crosses. While the lead bot fights the member waits where it stands and no teleport goes out, for as long as that fight lasts (the fight keeps its own
+  limits and the run is not paused for it); the bring goes out once it is over. A fight the lead bot shares is still its own while the member has no attacker of its
+  own: a boss that puts the whole instance in combat, or a mob that only has the member on its threat list, is no pause. When the member is in a fight of its own
+  there (it is attacked, or it is in combat while the lead bot is not), the run pauses after 120 s
   naming it and saying `cannot be brought back: <member> is in combat`, and a resume starts that wait over. Two brings a revive, 10 s apart (the last gets its budget to land), then the run pauses naming
   the member instead of a third; these brings are not the far bring's (no 3-steps-in-a-row / 5-a-run cap, no step budget) and a new death starts the two over.
   Each accepted bring is a `bring` run event saying the member was `revived at the graveyard`, with its distance. A real player in the party keeps the old walk

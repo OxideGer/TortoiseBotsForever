@@ -24771,9 +24771,11 @@ constexpr char const* kReviveBringWhy = "revived at the graveyard";
 // kReviveBringOutDzYd above or below it).
 // - The drink: the bring goes out on the tick it stands up (MemberFact::resting), or kReviveBringStandMs after the revive.
 // - The lead bot in a fight: no teleport lands, and the member never walks through packs. It waits where it stands for
-//   as long as that fight lasts (the fight has its own ceilings), and the bring goes out once it is over.
-// - The member's own fight: the same wait, kReviveBringMemberCombatMs at most, then the run pauses naming it. A resume
-//   starts that clock over.
+//   as long as that fight lasts (the fight has its own ceilings), and the bring goes out once it is over. Combat the
+//   lead bot shares is the lead's while the member has no attacker of its own (a boss that puts the whole instance in
+//   combat, a threat-list entry): no 120 s pause.
+// - The member's own fight (attacked, or in combat while the lead bot is not): the same wait, kReviveBringMemberCombatMs
+//   at most, then the run pauses naming it. A resume starts that clock over.
 // - kReviveBringTries brings a revive, kRouteReturnResendMs apart, the last with its budget to land (or its refusal to be
 //   read); a third pauses naming the member. These are not the far bring's: no step cap, no step budget. A new death
 //   starts over.
@@ -24893,9 +24895,12 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             ++it;
             continue;
         }
-        // The member's own fight: no teleport lands, and the member never walks through packs. It waits where it
-        // stands, kReviveBringMemberCombatMs at most, then the run pauses naming it.
-        bool const memberCombat = m->inCombat || m->attackers > 0;
+        // The member's own fight, the rule the route return's own fight uses: attackers on it, or combat while the lead
+        // bot is not in one. Combat the lead bot shares (a boss that puts the whole instance in combat, a mob that only
+        // has the member on its threat list) is the lead's fight: no 120 s pause for it. In its own fight no teleport
+        // lands, and the member never walks through packs; it waits where it stands, kReviveBringMemberCombatMs at most,
+        // then the run pauses naming it.
+        bool const memberCombat = m->attackers > 0 || (m->inCombat && !f.leadInCombat);
         if (memberCombat)
         {
             if (!st.waiting)

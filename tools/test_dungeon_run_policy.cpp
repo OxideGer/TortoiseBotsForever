@@ -24266,6 +24266,63 @@ static void TestReviveBringWaitsOutTheLeadBotsFight()
     CHECK(r.state == State::Running);
 }
 
+// #898 r5: a boss that puts the whole instance in combat is the lead bot's fight, not the member's. Both are in combat
+// with no attacker read on the member: 200 s of that is still the lead's fight and pauses nothing, and when it ends the
+// bring goes out. The member's own fight keeps its 120 s pause (the next test).
+static void TestReviveBringWaitsOutSharedCombat()
+{
+    DungeonPlan p;
+    PlanStep boss = Step(PlanStepKind::Boss, -180.0f, 2186.9f, 123.4f);
+    boss.entry = 11322;
+    ai::NormalizePlanStep(boss);
+    p.steps = {boss};
+    Run r = Start(&p);
+    Facts dead = Party(-180.0f);
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    BeginRegroup(r);
+    CHECK(Tick(r, dead) == "revive party");
+    // The instance-wide fight: the lead bot and the member are both in combat, the member has no attacker on it.
+    Facts fight = GraveyardParty();
+    fight.anyInCombat = true;
+    fight.leadInCombat = true;
+    fight.members[1].inCombat = true;
+    fight.members[1].attackers = 0;
+    fight.engagedRead = true;
+    std::uint32_t const maxHp = 1000000;
+    std::string order;
+    bool waited = false;
+    for (int i = 0; i < 200; ++i)
+    {
+        UnitFact u = Engaged(Unit(0xF1300011220001ull, 11322, 12));
+        u.health = maxHp - static_cast<std::uint32_t>(i / 20) * (maxHp / 100);
+        u.maxHealth = maxHp;
+        u.partyHits = true;
+        fight.engagedUnits = {u};
+        order = Tick(r, fight);
+        CHECK(r.state == State::Running);
+        CHECK(order.rfind("bring", 0) != 0);
+        waited = waited || r.note.find("waits where it stands while the lead bot fights") != std::string::npos;
+    }
+    CHECK(waited);
+    CHECK(r.reviveBring.count("Rqpri") == 1);
+    // The fight ends: the bring goes out, the member never walked anywhere on its own.
+    Facts over = GraveyardParty();
+    over.engagedRead = true;
+    order = Tick(r, over);
+    CHECK(order == "bring Rqpri");
+    CHECK(r.state == State::Running);
+}
+
 // #898 r4: the member's own fight keeps its 120 s pause, naming the member, and a resume starts that clock over: the
 // pause already answered the time the member spent fighting.
 static void TestReviveBringPausesOnTheMemberOwnFight()
@@ -48183,6 +48240,7 @@ int main()
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();
     TestReviveBringWaitsOutTheLeadBotsFight();
+    TestReviveBringWaitsOutSharedCombat();
     TestReviveBringPausesOnTheMemberOwnFight();
     TestRevivePartyRepeatLeavesTheDrinkingMemberHeld();
     TestReviveBringPausesAfterTwoBrings();
