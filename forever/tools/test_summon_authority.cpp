@@ -26,7 +26,8 @@ constexpr p::Caller Gm{true, 44, 300};
 
 p::BotFacts BobsAlt()        { p::BotFacts f; f.isBot = true; f.account = 0; f.master = 100; return f; }   // as Alice reads it
 p::BotFacts BobsHire()       { p::BotFacts f; f.isBot = true; f.master = 100; f.hirer = 100; return f; }
-p::BotFacts PoolBot()        { p::BotFacts f; f.isBot = true; f.master = 100; f.poolUnowned = true; return f; }
+p::BotFacts PoolBot()        { p::BotFacts f; f.isBot = true; f.master = 0; f.poolUnowned = true; return f; }   // no master
+p::BotFacts BobsPoolBot()    { p::BotFacts f = PoolBot(); f.master = 100; return f; }                         // a pool bot Bob invited
 
 // HandleSummon's wait: one stamp per caller and bot (SummonStamps, TbPlayerCmd.cpp).
 std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> g_stamps;
@@ -53,6 +54,14 @@ int main()
     {
         CHECK(p::DecideSummon(Alice, BobsAlt(), true).verdict == p::Verdict::NotYours);
         CHECK(p::DecideSummon(Alice, BobsHire(), true).verdict == p::Verdict::NotYours);
+        // The same bots with no master recorded: the party still never reaches them.
+        p::BotFacts altNoMaster = BobsAlt();
+        altNoMaster.master = 0;
+        CHECK(p::DecideSummon(Alice, altNoMaster, true).verdict == p::Verdict::NotYours);
+        p::BotFacts hireNoMaster = BobsHire();
+        hireNoMaster.master = 0;
+        hireNoMaster.poolUnowned = true;
+        CHECK(p::DecideSummon(Alice, hireNoMaster, true).verdict == p::Verdict::NotYours);
         // A hire flagged unowned by mistake still has a hirer: the party never reaches it.
         p::BotFacts hire = BobsHire();
         hire.poolUnowned = true;
@@ -71,6 +80,12 @@ int main()
         CHECK(right.verdict == p::Verdict::Allowed);
         CHECK(!right.ownRights);
         CHECK(p::DecideSummon(Alice, PoolBot(), false).verdict == p::Verdict::NotYours);   // outside her party: no
+        // A pool bot another player invited (bound to Bob) is Bob's companion: Alice's party membership never reaches it; Bob still does.
+        CHECK(p::DecideSummon(Alice, BobsPoolBot(), true).verdict == p::Verdict::NotYours);
+        CHECK(p::DecideSummon(Bob, BobsPoolBot(), true).verdict == p::Verdict::Allowed);
+        p::BotFacts alices = PoolBot();
+        alices.master = 200;
+        CHECK(p::DecideSummon(Alice, alices, true).verdict == p::Verdict::Allowed);
         p::BotFacts inRun = PoolBot();
         inRun.inRun = true;
         CHECK(p::DecideSummon(Alice, inRun, true).verdict == p::Verdict::InRun);            // a running run refuses everyone

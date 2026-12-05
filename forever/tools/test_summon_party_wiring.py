@@ -99,8 +99,9 @@ MUTANTS = [
 ]
 
 AUTH_MUTANTS = [
-    ("party-reaches-owned", "inCallersParty && bot.poolUnowned && bot.hirer == 0", "inCallersParty"),
-    ("party-reaches-hire", "inCallersParty && bot.poolUnowned && bot.hirer == 0", "inCallersParty && bot.poolUnowned"),
+    ("party-reaches-owned", "inCallersParty && bot.poolUnowned && bot.hirer == 0 &&", "inCallersParty &&"),
+    ("party-reaches-hire", "inCallersParty && bot.poolUnowned && bot.hirer == 0 &&", "inCallersParty && bot.poolUnowned &&"),
+    ("party-reaches-invited-pool-bot", "(bot.master == 0 || bot.master == caller.guid))", "true)"),
     ("raid-is-your-party", "return sameGroup && (!groupIsRaid || sameSubgroup);", "return sameGroup;"),
     ("party-gets-owner-dials", "right.ownRights = right.verdict == Verdict::Allowed;\n    if", "right.ownRights = true;\n    if"),
     ("stamp-per-bot", "return caller.account != 0 ? ((std::uint64_t(1) << 63) | caller.account) : caller.guid;", "return 0;"),

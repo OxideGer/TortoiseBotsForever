@@ -163,9 +163,10 @@ inline bool InCallersOwnParty(bool sameGroup, bool groupIsRaid, bool sameSubgrou
 }
 
 // `.bot summon` only (#842): the owner-or-hirer rule (owner, hirer, guild bot controller, GM; a running run refuses everyone), plus a
-// world pool bot nobody owns (BotFacts::poolUnowned, and no hirer) in the caller's own party (InCallersOwnParty). Another player's alt or
-// hire is never reached through the party. `ownRights` is the owner-or-hirer answer alone: only it opens the summon's owner dials
-// (raise a dead bot, summon in combat, repair: SummonDialsFor), the rights `.bot revive` asks for too.
+// world pool bot nobody owns (BotFacts::poolUnowned, and no hirer) in the caller's own party (InCallersOwnParty) that has no master or
+// is bound to the caller: a pool bot another player invited (bound as its master) is that player's companion. Another player's alt, hire
+// or invited bot is never reached through the party. `ownRights` is the owner-or-hirer answer alone: only it opens the summon's owner
+// dials (raise a dead bot, summon in combat, repair: SummonDialsFor), the rights `.bot revive` asks for too.
 struct SummonRight
 {
     Verdict verdict = Verdict::NotYours;
@@ -177,7 +178,8 @@ inline SummonRight DecideSummon(Caller const& caller, BotFacts const& bot, bool 
     SummonRight right;
     right.verdict = DecideOwnerOrHirer(caller, bot);
     right.ownRights = right.verdict == Verdict::Allowed;
-    if (right.verdict == Verdict::NotYours && inCallersParty && bot.poolUnowned && bot.hirer == 0)
+    if (right.verdict == Verdict::NotYours && inCallersParty && bot.poolUnowned && bot.hirer == 0 &&
+        (bot.master == 0 || bot.master == caller.guid))
         right.verdict = Verdict::Allowed;
     return right;
 }

@@ -207,7 +207,7 @@ int main()
         p::BotFacts worldBot;
         worldBot.isBot = true;
         worldBot.account = 0;             // a pool bot: not the caller's Battle.net account, no hirer
-        worldBot.master = 100;
+        worldBot.master = 0;
         worldBot.poolUnowned = true;
         CHECK(p::DecideOwnerOrHirer(player, worldBot) == p::Verdict::NotYours);
         CHECK(p::DecideSummon(player, worldBot, true).verdict == p::Verdict::Allowed);
@@ -218,6 +218,9 @@ int main()
         CHECK(p::DecideSummon(player, inRun, true).verdict == p::Verdict::InRun);
         p::BotFacts notBot;
         CHECK(p::DecideSummon(player, notBot, true).verdict == p::Verdict::NotABot);
+        p::BotFacts othersPoolBot = worldBot;
+        othersPoolBot.master = 999;         // a pool bot another player invited
+        CHECK(p::DecideSummon(player, othersPoolBot, true).verdict == p::Verdict::NotYours);
         p::BotFacts strangersAlt = worldBot;
         strangersAlt.poolUnowned = false;   // another player's alt in the caller's party
         CHECK(p::DecideSummon(player, strangersAlt, true).verdict == p::Verdict::NotYours);

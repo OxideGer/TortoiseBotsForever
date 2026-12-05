@@ -398,7 +398,7 @@ class Wiring(unittest.TestCase):
         decide = auth[auth.index("inline SummonRight DecideSummon("):]
         decide = decide[:decide.index("\n}\n")]
         self.assertIn("DecideOwnerOrHirer(caller, bot)", decide)            # owner, hirer, GM and the run refusal first ...
-        self.assertIn("right.verdict == Verdict::NotYours && inCallersParty && bot.poolUnowned && bot.hirer == 0", decide)   # ... and only not-yours is widened, for a bot nobody owns
+        self.assertIn("right.verdict == Verdict::NotYours && inCallersParty && bot.poolUnowned && bot.hirer == 0 &&", decide)   # ... and only not-yours is widened, for a bot nobody owns
         self.assertNotIn('"not-master"', summon)                            # ownership is the whole permission: no master binding
         self.assertIn('"on-cooldown"', summon)
         self.assertIn("IsInFlight()", summon)                               # D-8: never from a taxi
