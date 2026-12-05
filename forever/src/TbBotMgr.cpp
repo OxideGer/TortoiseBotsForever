@@ -973,6 +973,13 @@ void BotMgr::OnPlayerLogout(Player* player)
     tbhost::sharemobs::ForgetBot(leaving.GetCounter());
 #endif
     DropBrain(itr->second);
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // #809: the logout is the member's leave, and the run tick never reads it (the removal below takes the bot out of the party): the event
+    // is written here, while the run can still see it as its member.
+    run::NoteMemberLeft(player);
+    // #815: a bot of a bot-led run's party is remembered with its leader, so its next login puts it back into that party (before the removal below).
+    run::NoteRelogLeave(player);
+#endif
     // A bot that leaves the world leaves its party too (a dismissed hire): the core keeps a logged-out member in the saved group, which
     // would count against the party's five seats at the next login and re-form a party nobody asked for.
     if (player->GetGroup())

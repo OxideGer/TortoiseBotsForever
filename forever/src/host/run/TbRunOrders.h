@@ -2,8 +2,8 @@
 // synchronously with a judged verdict (forever/docs/RUN-S6-O-NOTES.md; spec FOREVER-RUN-S5S6-SPEC.md 5.2).
 //
 // It is the ForeverCore counterpart of `IssueRunOrder` + `HandleCommanderOrder` (commands/Commander.cpp:7043, 6498): the Turtle run leader sends one
-// string per tick (`move x y z [direct]`, `walk <bot> x y z`, `pull|pullback <handle>`, `attack <handle> <bot>`, `focus <handle>`, `rest`, `revive party`,
-// `summon <bot>` ...) and reads the answer to see whether the module took it. `Issue` is that call: ONE path for every order the policy emits.
+// string per tick (`move x y z [direct]`, `walk <bot> x y z`, `bring <bot>`, `pull|pullback <handle>`, `attack <handle> <bot>`, `focus <handle>`,
+// `rest`, `revive party`, `summon <bot>` ...) and reads the answer to see whether the module took it. `Issue` is that call: ONE path for every order the policy emits.
 //
 // The answer is TRUE: `accepted` only when the judge found the order carriable AND every order it queued passed the host's pre-flight (engine present,
 // legacy action registered, queue not full, target still valid). An order the module cannot carry out is refused with a code and a reason, never "ok".
@@ -67,8 +67,10 @@ OrderAnswer Issue(Party const& party, std::string const& order, uint32 nowMs, bo
 // `order` is exactly the string the policy returned (`DungeonRun::MoveOrder`, `WalkOrder`, "pull 12 body", "pullback 12", "attack 12 Mdps", "focus 12",
 // "rest", "revive party", "summon Mdps", ...). `nowMs` is the run tick's clock (GameTime::GetGameTimeMS). `gather`: DungeonRun::IsGatherOrder(run, order):
 // a move onto the lead bot's own spot is "hold here" within 3 yd (T s_runGather). Unit guids in the order are handles from ReadFacts: they are resolved
-// with run::ResolveHandle and a handle that no longer resolves is refused invalid-target, never guessed. Unsupported verbs (escape rescue fetch return
-// rejoin cc loot lootmethod open use ritual gossip, and `summon` by decision D3) are refused `unsupported`.
+// with run::ResolveHandle and a handle that no longer resolves is refused invalid-target, never guessed. Unsupported verbs (escape fetch return
+// rejoin cc loot lootmethod open use ritual gossip) are refused `unsupported`; `summon` of a run's bot is carried out as a walk to
+// the lead bot (no teleport, decision D3), and a commander's `summon` is refused. `rescue` and `bring` are the run's own
+// teleports and only from a run.
 OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather = false);
 
 // Orders accepted earlier whose queued work FAILED when the bot's engine ran it (or never ran within 20 s). Each is reported once, with the order text the

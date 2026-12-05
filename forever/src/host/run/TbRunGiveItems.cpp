@@ -177,6 +177,7 @@ NeedStart CheckStartNeeds(Player* leader, ai::DungeonPlan const& plan, size_t fr
     if (!leader)
         return out;
     std::vector<uint32> const items = RunItemNeed::PlanNeedItems(plan, fromStep);
+    out.items = items;
     std::vector<RunItemNeed::Member> const party = ReadNeedParty(leader, items);
     RunItemNeed::StartPlan const start = RunItemNeed::PlanStart(plan, fromStep, party,
         sPlayerbotAIConfig.dungeonRunGiveItems, sPlayerbotAIConfig.dungeonRunBotKeysForPlayers);
