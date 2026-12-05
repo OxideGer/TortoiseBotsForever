@@ -34,6 +34,12 @@ int main()
     // A one-zone plan keeps the zone; an empty one has nothing to pick.
     CHECK(NextZonePick(true, 0, 0, 1) == 0);
     CHECK(NextZonePick(false, 0, 0, 0) == 0);
+    // A close plan cannot ping-pong: the move counter ends the leg once every
+    // zone has had its dry pass, so a two-zone A/B never cycles A->B->A.
+    // (Wave B, Alendoor: Stonetalon 406 ran dry, the leg moved to Ashenvale
+    // 331, then the plan was left instead of walking back.)
+    CHECK(!SearchZoneMovesExhaustPlan(1, 2));
+    CHECK(SearchZoneMovesExhaustPlan(2, 2));
 
     // ---- the death move ----
     // A death move prefers lower ground and never returns to a zone it

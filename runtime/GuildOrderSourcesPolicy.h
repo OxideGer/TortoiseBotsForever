@@ -410,6 +410,12 @@ inline bool FarmZoneTravelReachable(FarmZoneTravelInputs const& in)
     return in.walkYd - (in.toMasterYd + in.fromLandingYd) >= kFarmFlightSavedYd;
 }
 
+// Zones are ranked for the leg that has to walk to one now: survival first,
+// then the nearest spawn on the bot's map. The zone level is a property of the
+// ground, not of the walk: ranking it before the distance sent a level 30 bot
+// from Thousand Needles to Darkshore (level 15) for Briarthorn while a spawn
+// stood 6,600 yd away, and a level 24 bot from Ashenvale to Darkshore to mine
+// copper standing 37 yd from it.
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)
@@ -424,20 +430,28 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
         // is workable; one it cannot serve waits behind.
         if (a.reachable != b.reachable)
             return a.reachable;
-        // The lowest-level zone: the item pays the same there while the mobs
-        // beside it are weaker. An unknown level never wins this key.
+        // The spawn nearest the bot decides first: the leg's clock runs while
+        // it walks, so a nearer safe zone is usable where a lower-level one
+        // across the continent is not. No spawn on the map (unknown distance)
+        // never wins this key.
+        if (a.distanceSq != b.distanceSq)
+        {
+            if (a.distanceSq < 0.0f || b.distanceSq < 0.0f)
+                return a.distanceSq >= 0.0f;
+            return a.distanceSq < b.distanceSq;
+        }
+        // Two zones equally close: the best spot's expected items per minute,
+        // its own walk included, takes the richer one to the nearer spawn.
+        if (a.spotScore != b.spotScore)
+            return a.spotScore > b.spotScore;
+        // Same distance and yield: the lower-level ground keeps the bot alive.
+        // An unknown level never wins this key.
         if (a.zoneLevel != b.zoneLevel)
         {
             if (a.zoneLevel == 0 || b.zoneLevel == 0)
                 return a.zoneLevel != 0;
             return a.zoneLevel < b.zoneLevel;
         }
-        // The best spot's expected items per minute, travel included, decides
-        // between two equally safe zones; the bare distance only breaks a tie.
-        if (a.spotScore != b.spotScore)
-            return a.spotScore > b.spotScore;
-        if (a.distanceSq != b.distanceSq)
-            return a.distanceSq < b.distanceSq;
     }
     if (a.score != b.score)
         return a.score > b.score;
