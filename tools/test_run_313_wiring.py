@@ -125,9 +125,17 @@ class Run313WiringTest(unittest.TestCase):
         body_of_tick = POLICY[tick_at:]
         self.assertIn("if (RouteReturnTick(r, f, dt, order))", body_of_tick)
         self.assertLess(body_of_tick.index("if (RouteReturnTick(r, f, dt, order))"), body_of_tick.index("if (r.regroup && !runBackWait && !f.anyInCombat)"))
-        # ... and the regroup holds instead of gathering the walker in.
+        # ... and the regroup holds instead of gathering the walker in (a member the revive raised at the graveyard is the
+        # revive bring's and holds it the same way, #898).
         regroup = body(POLICY, "    if (r.regroup && !runBackWait && !f.anyInCombat)\n    {\n        r.regroupMs += dt;", "r.fightMs = 0;")
-        self.assertIn("if (!r.routeReturn.empty())", regroup)
+        self.assertIn("if (!r.routeReturn.empty() || !r.reviveBring.empty())", regroup)
+        # #898: the run's own revive raises a member at the graveyard; it drinks there and is brought to the lead bot by
+        # the same `bring`, before the route return could start a walk. The facts carry whether it is still seated, and
+        # the glue names the bring as the revive's in the run event.
+        self.assertIn("if (ReviveBringTick(r, f, dt, order))", body_of_tick)
+        self.assertLess(body_of_tick.index("if (ReviveBringTick(r, f, dt, order))"), body_of_tick.index("if (RouteReturnTick(r, f, dt, order))"))
+        self.assertIn("m.resting = e.eating || bot->GetStandState() != UNIT_STAND_STATE_STAND;", FACTS)
+        self.assertIn("run.bringWhy", RUN)
         # A walk that cannot move does not pause the run: the point is passed, then the gather takes the member.
         self.assertNotIn("Pause(r, \"route return: \" + who + \" made no", tick)
         # A fight of its own (the party not in it) is no pause: the tank is sent at the enemy (#790); only the fight ceiling stops the member.
@@ -135,7 +143,7 @@ class Run313WiringTest(unittest.TestCase):
         self.assertIn('order = "stay " + who;', tick)   # reached only when the fight lasts routeReturnFightCeilingMs with the enemy losing no health
         self.assertIn("f.routeReturnFightCeilingMs", tick)
         self.assertIn("r.routeReturnFailed.insert(who)", tick)
-        self.assertIn("r.routeReturnFailed.count(name))", tick)  # ... and a failed walk is not started again (with the summon-route resume check before it)
+        self.assertIn("r.routeReturnFailed.count(name) || r.reviveBring.count(name))", tick)  # ... and a failed walk is not started again (with the summon-route resume check before it)
         # The single-member stop the fight rule sends.
         self.assertIn('if (verb == "stay")', ORDERS_PURE)
         self.assertIn("out.bot = args[0];", body(ORDERS_PURE, 'if (verb == "stay")', "if (verb == \"rest\""))

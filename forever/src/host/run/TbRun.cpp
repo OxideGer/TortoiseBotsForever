@@ -2081,6 +2081,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
                         why = name + " at " + std::to_string(int(m.yd + 0.5f)) + " yd from the lead bot";
                         break;
                     }
+                // A bring the run's revive decided says so (the teleport from the graveyard is no route-return stall).
+                if (!run.bringWhy.empty())
+                {
+                    why += ", " + run.bringWhy;
+                    run.bringWhy.clear();
+                }
                 Note(rec, nowMs, "bring", at, why);
             }
         }

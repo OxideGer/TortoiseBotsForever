@@ -1058,6 +1058,19 @@ constexpr float kRouteReturnProgressYd = 1.0f;
 // "At the instance entrance": this close to the plan's first cleared point. A release comes back at the entrance, which the plan's own first point
 // stands at, so a member revived there starts the route even when the party is not yet far (Facts::routeReturnFarYd).
 constexpr float kRouteReturnEntranceYd = 40.0f;
+// A member the run's own `revive party` raised outside the lead bot's area is brought to the lead bot by the existing
+// `bring` teleport instead of walking the plan's way back (Shadowfang Keep: the entrance graveyard stands 101 yd from the
+// Fenrus pull spot and 44 yd below it, and the way back crosses the courtyard packs its way back then dies there). An
+// area test of the member's distance and height to the lead bot.
+constexpr float kReviveBringOutYd = 40.0f;
+constexpr float kReviveBringOutDzYd = 15.0f;
+// Its drink has this long at most before the bring goes out anyway (the bring usually fires on the tick it stands up).
+constexpr std::uint32_t kReviveBringStandMs = 60000;
+// A lead bot in a fight: the revived member waits where it stands this long, then the run pauses naming it.
+constexpr std::uint32_t kReviveBringLeadCombatMs = 120000;
+// `bring` teleports of one member for one revive: the third time pauses naming it (kReviveBringLeadCombatMs bounds the
+// other waits). These are not the far bring's, so they count neither toward its step cap nor a step's budget.
+constexpr std::uint32_t kReviveBringTries = 2;
 constexpr float kRegroupWalkYdPerS = 3.0f;        // the regroup's gather ceiling allows this pace (fights on the way)
 constexpr std::uint32_t kRegroupGatherMaxMs = 180000; // ... from the farthest walker, up to this long
 
@@ -1584,6 +1597,9 @@ struct MemberFact
     // says whether the member is losing the fight it is in. Unread: 100.
     std::uint32_t healthPct = 100;
     float dz = 0.0f;        // signed height difference to the lead bot (below is negative; another floor)
+    // It is seated (a meal or drink aura up, or its stand state is not stand): a member revived at the graveyard waits
+    // for its drink to end before the bring (ReviveBringTick, kReviveBringStandMs at most). Unread: false (standing).
+    bool resting = false;
     // The run's return hold or the glue's revive hold (PlayerbotAI::ReturnHeld): the bot stands still for a summon or
     // a teleport return, so it takes no crowd control mark (RunCcBotFor).
     bool held = false;
@@ -3265,6 +3281,28 @@ struct Run
     std::unordered_map<std::string, std::unordered_set<std::size_t>> farBringSteps;
     std::unordered_map<std::string, std::size_t> farBringStepLast;
     std::unordered_map<std::string, std::uint32_t> farBringStreak;
+    // A member the run's own `revive party` raised outside the lead bot's area (more than kReviveBringOutYd from it, or
+    // kReviveBringOutDzYd above or below it): it waits where it stands for its drink (a `stay` keeps it there), then the
+    // `bring` teleport takes it to the lead bot instead of a walk back through the packs (ReviveBringTick). Two brings a
+    // revive, kRouteReturnResendMs apart, then the run pauses naming it; a new death starts over. A pause keeps the
+    // entry, so a resume carries the bring on. These brings are not the far bring's (no step cap, no step budget).
+    struct ReviveBring
+    {
+        std::uint32_t revivedMs = 0; // the run's clock when it was first seen alive again (the drink's 60 s run from here)
+        std::uint32_t stayMs = 0;    // ... of the last `stay` holding it where it stands
+        bool stayed = false;         // a `stay` went out (its clock reads 0 on the run's first tick otherwise)
+        std::uint32_t triedMs = 0;   // ... of the last `bring` sent
+        std::uint32_t tries = 0;     // `bring` teleports sent this revive
+        std::uint32_t waitMs = 0;    // a fight of the lead bot's or its own: the wait's start
+        bool waiting = false;        // ... its clock runs (the run's own clock may read 0 on its first tick)
+    };
+    std::map<std::string, ReviveBring> reviveBring;
+    // The members dead when the run's own `revive party` went out: one seen alive again from this set was raised by
+    // that revive, and ReviveBringTick decides whether it walks or is brought.
+    std::unordered_set<std::string> reviveCovered;
+    // Why the `bring` order this tick goes out (the revive bring's "revived at the graveyard"): the glue's `bring` run
+    // event names it. Cleared at the start of every tick, so no other bring ever carries it.
+    std::string bringWhy;
     // The living party held where it won the fight while the lead bot (and
     // the bots revived with it at the entrance) walk the plan's way back to
     // it (LeadRevivedAway): the glue keeps each named bot on stay at its spot,
@@ -5853,6 +5891,10 @@ inline bool MemberQualifiesForRouteReturn(const Run& r, const Facts& f, const Me
     // (a failed route counted as pending here left nothing to summon it, and the strand's wait ran out into a pause).
     if (r.routeReturnFailed.count(m.name))
         return false;
+    // The revive bring owns the member it waits for: no walk, summon or gather of the run moves it meanwhile (it waits
+    // where it stands for the drink and the teleport).
+    if (r.reviveBring.count(m.name))
+        return true;
     if (r.routeReturn.count(m.name) || r.summonRouteDue.count(m.name) ||
         r.routeReturnResumeFromSummon.count(m.name))
         return true;
@@ -6147,6 +6189,15 @@ inline bool EngagedPlanBoss(const Run& r, const Facts& f); // declared here (use
 // A member the far bring (FarBringTick) may still teleport to the lead bot this step (declared here: the gather's and the
 // strand's ceilings read it before pausing).
 inline bool FarBringPending(const Run& r, const Facts& f);
+
+// A member the run's revive bring (ReviveBringTick) may still teleport to the lead bot (declared here: the gather's
+// ceiling reads it before pausing, as it does the far bring's).
+inline bool ReviveBringPending(const Run& r, const Facts& f);
+
+// A route return's `bring`, at the steps the far bring caps (defined with FarBringTick).
+inline bool FarBringStepLimit(Run& r, const std::string& name);
+// The pause a member that keeps needing a bring gets (the far bring's and the route return's own teleports).
+inline void PauseKeepsFallingBehind(Run& r, const std::string& name, float yd);
 
 // The teleport return (AiPlayerbot.RunTeleportReturnYd): a member the run brings back from far away comes by a
 // teleport that drops its combat first (the glue's RunFetchReturn), since the summon portal is cancelled by any
@@ -6483,6 +6534,12 @@ inline bool StragglerLadderPending(Run& r, const Facts& f)
     if (FarBringPending(r, f))
     {
         r.note = "gathering: a member out of one walk's reach is being brought to the lead bot";
+        return true;
+    }
+    // A member revived at the graveyard is the revive bring's until it is beside the lead bot or its pause comes.
+    if (ReviveBringPending(r, f))
+    {
+        r.note = "gathering: a member revived at the graveyard is being brought to the lead bot";
         return true;
     }
     for (const MemberFact& m : f.members)
@@ -9910,6 +9967,13 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     if (order.compare(0, 6, "bring ") == 0)
     {
         r.note = order + " refused: " + answer + ": the member keeps walking, and the next stall budget tries it again";
+        return;
+    }
+    // The stop of ONE member (a route-returning bot that stalls, a member revived at the graveyard): help, never a pause;
+    // it is asked again after its spacing (kRouteReturnResendMs).
+    if (order.compare(0, 5, "stay ") == 0)
+    {
+        r.note = order + " refused: " + answer + ": it is asked to stay again shortly";
         return;
     }
     // The return of a bot outside the instance (OffMapReturnTick): never a pause; the next one after its 30 s.
@@ -16905,6 +16969,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 r.strandSummonYd.erase(m.name);
             }
             if (std::fabs(m.dz) <= kStragglerDzYd && m.yd <= kGatherYd)
+                continue;
+            // The revive bring owns it (its own teleport and its own pause): the strand neither summons nor hands it to
+            // the far bring behind the revive bring's back.
+            if (r.reviveBring.count(m.name))
                 continue;
             if (MemberQualifiesForRouteReturn(r, f, m))
             {
@@ -24222,7 +24290,7 @@ inline bool FarReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::string&
             for (const MemberFact& m : f.members)
             {
                 if (m.name.empty() || m.name == f.carrier || r.routeReturn.count(m.name) ||
-                    r.summonRouteDue.count(m.name))
+                    r.summonRouteDue.count(m.name) || r.reviveBring.count(m.name))
                     continue;
                 // A bot the party holds where the lead bot fell has its own summons (Run::hold, heldSummons).
                 bool const revivedFar = r.waitFor.count(m.name) && FetchFar(r, f, m) &&
@@ -24508,6 +24576,254 @@ inline UnitFact const* RouteReturnFightEnemy(const MemberFact& m, Run::RouteRetu
     return best;
 }
 
+// The pause of a member that needed a bring on step after step (FarBringStepLimit): the teleports would hide why it lags.
+inline void PauseKeepsFallingBehind(Run& r, const std::string& name, float yd)
+{
+    Pause(r, name + " is " + Num(yd) + " yd from the lead bot and keeps falling behind (" +
+        std::to_string(r.farBringStreak[name]) + " steps in a row, " +
+        std::to_string(r.farBringSteps[name].size()) + " of this run needed a bring): find why it lags, then " +
+        ".bot run resume");
+}
+
+// The run's own `revive party` went out: the members dead now are the ones that revive may raise (a release puts a
+// member at the instance entrance, the graveyard). ReviveBringTick reads them when they are alive again.
+inline void RevivePartySent(Run& r, const Facts& f)
+{
+    for (const std::string& name : f.deadNames)
+        if (!name.empty())
+            r.reviveCovered.insert(name);
+}
+
+// A member the revive bring (ReviveBringTick) may still teleport to the lead bot: alive, beside neither side's fight,
+// with a bring left, under the teleport's own gates (bot-only party, a living lead bot on its floor, no plan boss
+// engaged). True: the gather's ceiling waits for the bring instead of pausing.
+inline bool ReviveBringPending(const Run& r, const Facts& f)
+{
+    if (r.reviveBring.empty() || r.state != State::Running || !r.plan || !f.reviveRouteReturn)
+        return false;
+    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+        return false;
+    for (auto const& entry : r.reviveBring)
+    {
+        const MemberFact* m = MemberNamed(f, entry.first);
+        if (!m || m->offPlanMap || m->otherCopy || m->frozen || m->held)
+            continue;
+        if (entry.second.tries < kReviveBringTries)
+            return true;
+    }
+    return false;
+}
+
+// The reason a revive bring's `bring` order carries into the glue's run event (Run::bringWhy, TbRun.cpp).
+constexpr char const* kReviveBringWhy = "revived at the graveyard";
+
+// A member the run's own `revive party` raised at the graveyard: it waits where it stands for its drink (a `stay` keeps
+// it there; a stay does not stop a drink), then the `bring` teleport takes it to the lead bot instead of a walk back
+// through packs the party never cleared (Shadowfang Keep: the entrance 101 yd from the Fenrus pull spot, 44 yd below it,
+// the way back crossing the courtyard's worgs and Razorclaw). The member is one the run waits for (Run::waitFor, and
+// only the run's revive arms it: Run::reviveCovered), alive again and outside the lead bot's area (kReviveBringOutYd, or
+// kReviveBringOutDzYd above or below it).
+// - The drink: the bring goes out on the tick it stands up (MemberFact::resting), or kReviveBringStandMs after the revive.
+// - The lead bot (or the member) in a fight: no teleport lands, and the member never walks through packs. It waits where
+//   it stands, kReviveBringLeadCombatMs at most, then the run pauses naming it.
+// - kReviveBringTries brings a revive, kRouteReturnResendMs apart, the last with its budget to land (or its refusal to be
+//   read); a third pauses naming the member. These are not the far bring's: no step cap, no step budget. A new death
+//   starts over.
+// - A pause keeps the entry (the run's other holds and gathers stay off it meanwhile): a resume carries the bring on.
+// Facts::reviveRouteReturn gates it with the route return (off: the old follow and summon).
+// True when this tick is the bring's (an order, or none).
+inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    (void)dt;
+    if (r.state == State::Done)
+    {
+        r.reviveBring.clear();
+        r.reviveCovered.clear();
+        return false;
+    }
+    if (!f.reviveRouteReturn)
+    {
+        // The revive return off: the old follow, summon and route (RouteReturnTick's own key gates the walk) as before.
+        r.reviveBring.clear();
+        r.reviveCovered.clear();
+        return false;
+    }
+    auto listed = [](const std::vector<std::string>& names, const std::string& name)
+    {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    // A member of the run's revive seen alive again: outside the lead bot's area the revive bring owns it (the walk and
+    // the follow stay off it); beside it, or with a real player in the party (who would see a teleport), the old walk does.
+    for (auto it = r.reviveCovered.begin(); it != r.reviveCovered.end();)
+    {
+        std::string const name = *it;
+        if (listed(f.deadNames, name))
+        {
+            ++it; // still down: the revive's own minute sends it again
+            continue;
+        }
+        const MemberFact* m = MemberNamed(f, name);
+        if (!m)
+        {
+            if (listed(f.absentNames, name))
+            {
+                ++it; // loading or teleporting after the release: read it again next tick
+                continue;
+            }
+            it = r.reviveCovered.erase(it);
+            continue;
+        }
+        bool const outside = m->yd > kReviveBringOutYd || std::fabs(m->dz) > kReviveBringOutDzYd;
+        if (name == f.carrier || !f.players.empty() || !outside || m->offPlanMap || m->otherCopy)
+        {
+            it = r.reviveCovered.erase(it);
+            continue;
+        }
+        Run::ReviveBring st;
+        st.revivedMs = r.runMs;
+        r.reviveBring[name] = st;
+        // One movement owner: the revive bring (its own teleport, cap and pause) takes the member over from any summon,
+        // teleport return or walk the death left behind.
+        r.farBringDue.erase(name);
+        r.reviveSummons.erase(name);
+        r.reviveSummonYd.erase(name);
+        r.summonWalks.erase(name);
+        r.fetch.erase(name);
+        r.returnHold.erase(name);
+        r.waitFor.insert(name); // the run waits for it where it stands
+        r.note = "revived at the graveyard: " + name + " is " + Num(m->yd) + " yd from the lead bot";
+        it = r.reviveCovered.erase(it);
+    }
+    if (r.reviveBring.empty())
+        return false;
+    // A `stay` is the fallback order of the pass: a member another entry's `bring` is ready for still gets it first.
+    std::string stayName;
+    for (auto it = r.reviveBring.begin(); it != r.reviveBring.end();)
+    {
+        std::string const name = it->first;
+        Run::ReviveBring& st = it->second;
+        const MemberFact* m = MemberNamed(f, name);
+        if (!m)
+        {
+            if (listed(f.deadNames, name))
+            {
+                it = r.reviveBring.erase(it); // a new death: its next revive starts the two brings over
+                continue;
+            }
+            if (listed(f.absentNames, name))
+            {
+                ++it;
+                continue;
+            }
+            it = r.reviveBring.erase(it); // left the party or the world
+            continue;
+        }
+        // Back beside the lead bot, or the old walk owns it now (a real player joined, another map or copy).
+        if (!f.players.empty() || m->offPlanMap || m->otherCopy ||
+            (m->yd <= kReviveBringOutYd && std::fabs(m->dz) <= kReviveBringOutDzYd))
+        {
+            it = r.reviveBring.erase(it);
+            continue;
+        }
+        // The waiting order: hold it where it stands, spaced (a stay does not stop a drink). It goes out after the pass
+        // only when no entry has a `bring` ready, so a second revived member is not held behind the first's clock.
+        auto stay = [&]() -> bool
+        {
+            if (st.stayed && r.runMs - st.stayMs < kRouteReturnResendMs)
+                return false;
+            st.stayMs = r.runMs;
+            st.stayed = true;
+            stayName = name;
+            return true;
+        };
+        // Its drink first: the bring goes out when it stands up, or at the 60 s cap.
+        if (m->resting && r.runMs - st.revivedMs < kReviveBringStandMs)
+        {
+            r.note = "revived at the graveyard: " + name + " is drinking where it stands (" + Num(m->yd) +
+                " yd from the lead bot): it is brought once it stands up";
+            stay();
+            ++it;
+            continue;
+        }
+        // The lead bot's fight (or the member's own): no teleport lands, and the member never walks through packs.
+        // It waits where it stands, kReviveBringLeadCombatMs at most, then the run pauses naming it.
+        bool const leadCombat = f.leadInCombat;
+        bool const memberCombat = m->inCombat || m->attackers > 0;
+        if (leadCombat || memberCombat)
+        {
+            if (!st.waiting)
+            {
+                st.waiting = true;
+                st.waitMs = r.runMs;
+            }
+            if (r.runMs - st.waitMs >= kReviveBringLeadCombatMs)
+            {
+                Pause(r, name + " was revived at the graveyard and cannot be brought back: " +
+                    (leadCombat ? "the lead bot is in combat" : name + " is in combat"));
+                return true;
+            }
+            r.note = "revived at the graveyard: " + name + " waits where it stands while " +
+                (leadCombat ? std::string("the lead bot fights") : name + " fights") + " (" + Num(m->yd) +
+                " yd from the lead bot)";
+            if (!m->held)
+                stay();
+            ++it;
+            continue;
+        }
+        st.waiting = false;
+        st.waitMs = 0;
+        // The teleport's own gates (DoBring and the glue's teleport refuse the rest). The lead bot's own rules deal
+        // with a dead or off-the-floor lead bot meanwhile.
+        if (!f.leadAlive || f.leadOffFloor || EngagedPlanBoss(r, f) || m->frozen || m->held)
+        {
+            r.note = "revived at the graveyard: " + name + " waits where it stands (" + Num(m->yd) +
+                " yd from the lead bot)";
+            if (!m->held)
+                stay();
+            ++it;
+            continue;
+        }
+        // Two brings a revive, kRouteReturnResendMs apart: the last gets its budget to land (or its refusal to be
+        // read); after it the run pauses naming the member instead of a third teleport.
+        bool const spaced = st.tries == 0 || r.runMs - st.triedMs >= kRouteReturnResendMs;
+        if (st.tries >= kReviveBringTries)
+        {
+            if (!spaced)
+            {
+                stay();
+                ++it;
+                continue;
+            }
+            Pause(r, name + " was revived at the graveyard and is still " + Num(m->yd) + " yd from the lead bot after " +
+                std::to_string(kReviveBringTries) + " brings: bring it to the lead bot, then .bot run resume");
+            return true;
+        }
+        if (!spaced)
+        {
+            stay();
+            ++it;
+            continue;
+        }
+        ++st.tries;
+        st.triedMs = r.runMs;
+        st.stayMs = 0;
+        st.stayed = false; // the next wait holds it again at once
+        r.bringWhy = kReviveBringWhy;
+        r.note = "revived at the graveyard: " + name + " stands " + Num(m->yd) + " yd from the lead bot" +
+            (std::fabs(m->dz) >= kReviveBringOutDzYd ? " and " + Num(std::fabs(m->dz)) + " yd " +
+                (m->dz < 0.0f ? "below" : "above") : std::string()) +
+            ": bringing it to the lead bot";
+        order = "bring " + name;
+        return true;
+    }
+    if (!stayName.empty() && order.empty())
+    {
+        order = "stay " + stayName;
+        return true;
+    }
+    return false;
+}
+
 // A member revived away from the party walks to the lead bot (AiPlayerbot.DungeonRunReviveRouteReturn, issue #313): one
 // `walk` to the lead bot's own spot, re-sent while the member is not there, never the plan's earlier points and never a
 // `follow` through packs the party never cleared. The member is a fallen one the run waits for (Run::waitFor: seen dead
@@ -24625,8 +24941,8 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
     for (const std::string& name : r.waitFor)
     {
         if (name.empty() || r.routeReturn.count(name) || r.routeReturnResumeFromSummon.count(name) ||
-            r.routeReturnFailed.count(name))
-            continue;
+            r.routeReturnFailed.count(name) || r.reviveBring.count(name))
+            continue; // a member the revive bring waits for never gets a route walk
         bool const wasReturning = r.routeReturnResume.count(name) > 0;
         const MemberFact* m = MemberNamed(f, name);
         // Back with the party, dead, gone or out of the run's copy: the route is over for it, and the walk a
@@ -24866,6 +25182,13 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                     it = r.routeReturn.erase(it);
                     continue;
                 }
+                // The route's own teleports are capped as the far bring's are: a member brought on step after step
+                // pauses the run naming it instead of being carried by a teleport on every step.
+                if (FarBringStepLimit(r, who))
+                {
+                    PauseKeepsFallingBehind(r, who, m->yd);
+                    return true;
+                }
                 ++it->second.brings;
                 it->second.ms = r.runMs;
                 it->second.sentMs = 0;
@@ -24960,6 +25283,11 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             if (f.players.empty() && !f.leadOffFloor && it->second.brings < kRouteReturnBringTries &&
                 f.moveReachYd > 0.0f && m->yd > f.moveReachYd)
             {
+                if (FarBringStepLimit(r, who))
+                {
+                    PauseKeepsFallingBehind(r, who, m->yd);
+                    return true;
+                }
                 ++it->second.brings;
                 it->second.ms = r.runMs;
                 it->second.sentMs = 0;
@@ -25004,6 +25332,8 @@ inline bool FarBringPending(const Run& r, const Facts& f)
         return false;
     for (const std::string& name : r.farBringDue)
     {
+        if (r.reviveBring.count(name))
+            continue; // the revive bring owns it (with its own cap)
         auto const tries = r.farBringTries.find(name);
         if (tries != r.farBringTries.end() && tries->second >= kRouteReturnBringTries)
             continue;
@@ -25016,12 +25346,15 @@ inline bool FarBringPending(const Run& r, const Facts& f)
 }
 
 // Counts the step as one that needed a far bring for the member (once each), and says whether the run pauses instead of
-// teleporting it again: kFarBringStepsInARow steps in a row or kFarBringStepsInRun steps of the run.
+// teleporting it again: kFarBringStepsInARow steps in a row or kFarBringStepsInRun steps of the run. The route return's
+// own teleport counts here too (a member brought by the route on step after step keeps falling behind as well). The cap
+// is per step: a second try, a retreat to a step already counted, or a pause resume on the same step still teleports
+// (only a new step can pause), which is the retry the owner asked for, never a hidden loop.
 inline bool FarBringStepLimit(Run& r, const std::string& name)
 {
     auto& steps = r.farBringSteps[name];
     if (!steps.insert(r.step).second)
-        return false; // this step already counted (a second try is the same step)
+        return false; // this step already counted (a second try or a resume is the same step)
     auto const prev = r.farBringStepLast.find(name);
     bool const inRow = prev != r.farBringStepLast.end() && prev->second + 1 == r.step;
     r.farBringStepLast[name] = r.step;
@@ -25062,9 +25395,9 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         return false;
     for (const MemberFact& m : f.members)
     {
-        if (m.name.empty() || !r.farBringDue.count(m.name))
-            continue;
-        // The revive path owns the dead; a fight, a freeze, a hold, another map or copy holds the rest.
+        if (m.name.empty() || !r.farBringDue.count(m.name) || r.reviveBring.count(m.name))
+            continue; // the revive path owns the dead, and its bring owns the member it waits for
+        // A fight, a freeze, a hold, another map or copy holds the rest.
         if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
             continue;
         std::uint32_t& tries = r.farBringTries[m.name];
@@ -25085,10 +25418,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         // says so, so the cause is looked at (teleporting it each step would hide it).
         if (FarBringStepLimit(r, m.name))
         {
-            Pause(r, m.name + " is " + Num(m.yd) + " yd from the lead bot and keeps falling behind (" +
-                std::to_string(r.farBringStreak[m.name]) + " steps in a row, " +
-                std::to_string(r.farBringSteps[m.name].size()) + " of this run needed a bring): find why it lags, then " +
-                ".bot run resume");
+            PauseKeepsFallingBehind(r, m.name, m.yd);
             return true;
         }
         ++tries;
@@ -26795,6 +27125,9 @@ inline std::string JoinerReport(const Run& r);
 
 inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, const RestLines& lines = RestLines())
 {
+    // The reason a `bring` order goes out belongs to that order only (the revive bring's; the glue names it): every tick
+    // starts without one, so a refused or superseded bring never labels another.
+    r.bringWhy.clear();
     // A bot outside the instance is no part of the party's fight (PlanMapFightView: Dire Maul West r38 slot B).
     Facts view;
     bool const offMap = PlanMapFightView(raw, view);
@@ -27401,6 +27734,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (MemberDeathLoopTick(r, f, combatForRounds))
         return order;
     NoteLeadDeath(r, f);
+    // A member the run's own revive raised at the graveyard is brought to the lead bot instead of walking back (#898):
+    // it waits where it stands for its drink and the teleport's gates, before the route return would start a walk for
+    // it (ReviveBringTick, and Run::reviveBring keeps the route return, the summons and the gathers off it).
+    if (ReviveBringTick(r, f, dt, order))
+        return order;
     // A member revived away from the party walks to the lead bot (#313, #801): before the fight, regroup and step rules,
     // so no `follow` or gather takes its walk over. It sends the walk (or the teleport's `bring`) on the ticks it needs
     // one; the ticks between go on, and the regroup's own gate below keeps the gather off it.
@@ -27516,18 +27854,22 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.regroupMs += dt;
         // A member walking the plan's cleared route back (#313) is the regroup's work now: no summon, no gather and no
         // find-the-party order goes out while it walks (each of them is a `follow`, the very order that sent it into the
-        // packs). RouteReturnTick sends its next point; this tick waits.
-        if (!r.routeReturn.empty())
+        // packs). RouteReturnTick sends its next point; this tick waits. A member the run's revive raised at the
+        // graveyard is the revive bring's the same way (#898): it waits where it stands until the teleport takes it.
+        if (!r.routeReturn.empty() || !r.reviveBring.empty())
         {
             std::string names;
             for (auto const& entry : r.routeReturn)
-                names += (names.empty() ? "" : ", ") + entry.first;
-            r.note = "regroup: waiting for " + names + " (walking back to the lead bot)";
+                names += (names.empty() ? "" : ", ") + entry.first + " (walking back to the lead bot)";
+            for (auto const& entry : r.reviveBring)
+                names += (names.empty() ? "" : ", ") + entry.first + " (revived at the graveyard, brought to the lead bot)";
+            r.note = "regroup: waiting for " + names;
             // The walk is no reason to leave a member still dead where it lies: the revive goes out as the regroup's own would (first, then each minute).
             if ((f.dead > 0 || !f.leadAlive) && (!r.reviveSent || r.regroupMs % 60000 < dt))
             {
                 r.reviveSent = true;
                 order = "revive party";
+                RevivePartySent(r, f);
             }
             return order;
         }
@@ -27571,6 +27913,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 {
                     r.reviveSent = true;
                     order = "revive party";
+                    RevivePartySent(r, f);
                 }
                 return order;
             }
@@ -27684,6 +28027,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.rezNudgeOrder.clear();
                 r.rezBodyUnreachable = false;
                 order = "revive party";
+                RevivePartySent(r, f);
             }
             else
                 SummonRevived(r, f, order); // one already up far away: before its corpse run
