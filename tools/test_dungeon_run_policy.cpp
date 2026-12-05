@@ -40962,6 +40962,10 @@ static void TestDeadLeadRegroupKeepsItsReadAcrossAnotherRulesTick()
     // The gap over, the crowd control takes the tick again: the pending request stands for the glue.
     CHECK(Tick(r, f).compare(0, 3, "cc ") == 0);
     CHECK(r.corpseScanWanted);
+    // The fight ends: the regroup is no fight rule, and its read is retired with the combat.
+    f.anyInCombat = false;
+    Tick(r, f);
+    CHECK(!r.corpseScanWanted);
 }
 
 

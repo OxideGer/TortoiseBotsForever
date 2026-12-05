@@ -27532,6 +27532,10 @@ inline void JoinersTick(Run& r, const Facts& f, std::uint32_t dt)
 inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds)
 {
     std::string order;
+    // The corpse regroup is a fight rule (LeadCorpseTick): out of combat its read is not asked for any more, and no
+    // request may outlive the fight that armed it.
+    if (!f.anyInCombat)
+        r.corpseScanWanted = false;
     if (r.state != State::Running)
         return order;
     const PlanStep* s = Current(r);
