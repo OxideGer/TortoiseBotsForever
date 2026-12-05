@@ -340,6 +340,12 @@ int AiFactory::GetPlayerSpecTab(const Player* player)
         tabs.at(2));
 }
 
+bool AiFactory::BuildsBearKit(const Player* player, PlayerbotAI* const facade)
+{
+    return player && player->GetClass() == CLASS_DRUID && player->GetLevel() >= 10 && KitSpecTab(player, facade) == 1 &&
+        DruidFightsAsBear(player, facade);
+}
+
 int AiFactory::GetKitSpecTab(const Player* player, PlayerbotAI* const facade)
 {
     if (!player)

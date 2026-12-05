@@ -1277,7 +1277,9 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
             if (!last || nowMs - last >= 1000)
             {
                 last = nowMs;
-                bool const shouldTank = (AiFactory::GetPlayerRoles(bot) & BOT_ROLE_TANK) != 0;
+                // The factory's own bear kit counts as tanking: without it a feral druid below Cat Form had its kit rebuilt every second
+                // and fought with white swings only (arena 2026-12-05).
+                bool const shouldTank = (AiFactory::GetPlayerRoles(bot) & BOT_ROLE_TANK) != 0 || AiFactory::BuildsBearKit(bot, ai);
                 if (shouldTank != hasTankKit)
                     ApplyKit(ai, 0, false);
             }
