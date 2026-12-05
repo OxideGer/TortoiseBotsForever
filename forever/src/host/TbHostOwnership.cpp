@@ -268,6 +268,12 @@ ObjectGuid RunEscortNpc(Player* bot)
     return run::BotRunEscortNpc(bot);
 }
 
+// Empty = "no bot-led run" (none, an ended one, or a player-led one the player drives).
+ObjectGuid BotLedRunLead(Player* bot)
+{
+    return run::BotLedRunLead(bot);
+}
+
 // "Always true while no run exists" (runtime/CommandedGroupQuery.h): a chat order is never held back.
 bool NoteHumanChatOrder(Player* /*bot*/, Player& /*from*/, std::string const& /*text*/, bool /*whisper*/)
 {
