@@ -194,13 +194,6 @@ void Resolve(Arrival const& line)
             && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
             && botlfg::HandleWhisper(receiver, sender, line.text))
             return;
-        // #796: the owner's `guild allow <name>` (a hire's hirer, a bound pool bot's master, or a GM) is claimed here,
-        // before the inbox's admission rule and the engine, so it reaches a hirer who is not the hire's master or in its
-        // group, and a bot without an engine brain. HandleAllowWhisper checks the owner itself.
-        if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
-            && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
-            && tbhost::guildjoin::HandleAllowWhisper(receiver, sender, line.text))
-            return;
 #endif
         Consider(receiver, sender, line.kind, line.lang, line.text, false);
         return;

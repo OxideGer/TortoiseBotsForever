@@ -34,7 +34,6 @@
 #include "World.h"
 #include "WorldSession.h"
 
-#include <algorithm>
 #include <list>
 #include <string>
 #include <unordered_map>
@@ -68,9 +67,6 @@ struct BotTimers
 {
     uint32_t acceptRetryMs = 0;
     uint32_t nextFoundingMs = 0;
-    InviteAllow allow;         // the owner's last `guild allow <name>` for this party bot or hire (one-shot)
-    // When the owner last heard about each declined player (guid counter, ms); at most kMaxOwnerNotices.
-    std::vector<std::pair<uint64_t, uint32_t>> notices;
 };
 
 std::unordered_map<uint32_t, BotTimers>& Timers()
@@ -95,13 +91,6 @@ bool AcceptableFor(Player* bot, uint32_t guildId)
     bool const sameTeam = static_cast<uint32_t>(leaderTeam) == bot->GetTeam();
     bool const twoSideGuilds = sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GUILD);
     return InviteAcceptable(bot->GetGuildId() != 0, true, sameTeam, twoSideGuilds, guild->GetMembersCount());
-}
-
-// A bot whose invites the party leg answers: neither free nor a player's own alt (a bound pool bot or a hire).
-bool IsPartyBot(Player* bot)
-{
-    auto const& mgr = TortoiseBots::BotMgr::Instance();
-    return !mgr.IsOwnedBot(bot->GetGUID()) && !mgr.IsFreeBot(bot->GetGUID());
 }
 
 // The player a party bot acts for: a hire's recorded hirer (the hire ledger, never the current master), else its
@@ -319,7 +308,6 @@ void WhisperDone(Player* bot, Player* sender, Command command, std::string const
         case Command::Demote: tbtext::Whisper(bot, sender, "tb_guild_done_demote", { name }); break;
         case Command::Remove: tbtext::Whisper(bot, sender, "tb_guild_done_remove", { name }); break;
         case Command::Leader: tbtext::Whisper(bot, sender, "tb_guild_done_leader", { name }); break;
-        case Command::Allow: // answered by AnswerAllow
         case Command::None: break;
     }
 }
@@ -367,14 +355,11 @@ bool RunWhisperCommand(Player* bot, Whisper const& whisper, std::string& reason,
         }
         case Command::Join:
         {
-            // A bound pool bot or a hire has nothing standing (the party leg answers every invite at once): the word
-            // points to `guild allow`. A free bot and an owned alt accept a standing invite the core would take.
+            // A standing invite the core would take (a bound pool bot or a hire never has one: the party leg answers
+            // every invite on its next visit).
             uint32_t const invited = static_cast<uint32_t>(bot->GetGuildIdInvited());
-            switch (DecideJoin(IsPartyBot(bot), invited != 0, invited != 0 && AcceptableFor(bot, invited)))
+            switch (DecideJoin(invited != 0, invited != 0 && AcceptableFor(bot, invited)))
             {
-                case JoinVerdict::UseAllow:
-                    reason = "use-allow";
-                    return false;
                 case JoinVerdict::NoInvite:
                     reason = "no-invite";
                     return false;
@@ -424,7 +409,6 @@ bool RunWhisperCommand(Player* bot, Whisper const& whisper, std::string& reason,
             }
             return tbhost::guild::SetLeader(bot, targetName, &reason);
         }
-        case Command::Allow: // answered by AnswerAllow before this switch
         case Command::None:
             break;
     }
@@ -443,7 +427,6 @@ char const* CommandName(Command command)
         case Command::Demote: return "demote";
         case Command::Remove: return "remove";
         case Command::Leader: return "leader";
-        case Command::Allow: return "allow";
         case Command::None: break;
     }
     return "none";
@@ -591,38 +574,13 @@ static Group const* RealParty(Player const* player)
     return PickRealParty<Group const>(group, group && group->isBGGroup(), player->GetOriginalGroup());
 }
 
-namespace
-{
-
-// Tell the owner, at most once per declined player per window, that this player's invite was declined and how to let
-// it through. Only the player's name: nothing the inviter chose.
-void NoticeOwner(Player* bot, BotTimers& timers, Player* owner, Player* inviter, uint32_t nowMs)
-{
-    uint64_t const key = inviter->GetGUID().GetCounter();
-    auto& notices = timers.notices;
-    auto it = std::find_if(notices.begin(), notices.end(), [key](auto const& n) { return n.first == key; });
-    if (!OwnerNoticeDue(it != notices.end(), it != notices.end() ? it->second : 0, nowMs))
-        return;
-    if (it != notices.end())
-        it->second = nowMs;
-    else
-    {
-        if (notices.size() >= kMaxOwnerNotices)
-            notices.erase(std::min_element(notices.begin(), notices.end(),
-                [nowMs](auto const& a, auto const& b) { return uint32_t(nowMs - a.second) > uint32_t(nowMs - b.second); }));
-        notices.emplace_back(key, nowMs);
-    }
-    tbtext::Whisper(bot, owner, "tb_guild_invite_declined", { inviter->GetName() });
-}
-
-} // namespace
-
 void TickPartyBotGuild(Player* bot)
 {
     if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported())
         return;
-    // Every invite is answered on this visit (accepted or declined), so none is ever left standing on the bot: the core
-    // keeps one standing invite and refuses every other, the owner's own included. The capture is consumed first; it
+    // Every invite is answered on this visit (accepted, or declined silently with a log line), so none is ever left
+    // standing on the bot: the core keeps one standing invite and refuses every other, the owner's own included. The
+    // capture is consumed first; it
     // is read only for the guild it named (CaptureMatchesInvite). While the bot is out of the world or teleporting the
     // capture waits for the invite it came with: the next invite the bot receives replaces it.
     std::string inviterName;
@@ -632,8 +590,6 @@ void TickPartyBotGuild(Player* bot)
     if (!invited)
         return;
 
-    BotTimers& timers = TimersOf(bot);
-    uint32_t const nowMs = GameTime::GetGameTimeMS();
     bool const captureMatches = CaptureMatchesInvite(captured, capturedGuild, invited);
     Player* inviter = captureMatches ? ObjectAccessor::FindConnectedPlayerByName(inviterName) : nullptr;
     Guild const* guild = sGuildMgr->GetGuildById(invited);
@@ -652,14 +608,10 @@ void TickPartyBotGuild(Player* bot)
     facts.botIsHire = isHire;
     facts.inviterIsHirer = isHire && inviter && !ownerGuid.IsEmpty() && ownerGuid == inviter->GetGUID();
     facts.inviterIsMaster = !isHire && inviter && !ownerGuid.IsEmpty() && ownerGuid == inviter->GetGUID();
-    facts.allowed = inviter && AllowMatches(timers.allow, inviter->GetGUID().GetCounter(), invited, nowMs);
     facts.hirersGuild = isHire && !ownerGuid.IsEmpty() &&
         HireMayJoinGuild(invited, sCharacterCache->GetCharacterGuildIdByGuid(ownerGuid));
     facts.inviterInGuild = inviter && inviter->GetGuildId() == invited;
     facts.acceptable = AcceptableFor(bot, invited);
-    // The allow is one-shot: the invite it matched uses it up, whatever the answer.
-    if (facts.allowed)
-        timers.allow = InviteAllow{};
 
     PartyInviteVerdict const verdict = DecidePartyBotInvite(facts);
     std::string why;
@@ -667,8 +619,8 @@ void TickPartyBotGuild(Player* bot)
     {
         if (tbhost::guild::AcceptInvite(bot, invited, &why))
         {
-            TC_LOG_INFO("tortoisebots", "[W9] party-guild-accept bot={} from={} guild={} name={}{}", bot->GetName(),
-                inviter->GetName(), invited, guild ? guild->GetName() : std::string(), facts.allowed ? " allowed" : "");
+            TC_LOG_INFO("tortoisebots", "[W9] party-guild-accept bot={} from={} guild={} name={}", bot->GetName(),
+                inviter->GetName(), invited, guild ? guild->GetName() : std::string());
             TortoiseBots::claim::NoteGuildJoined(bot, invited);
             return;
         }
@@ -680,73 +632,6 @@ void TickPartyBotGuild(Player* bot)
         captureMatches ? inviterName : std::string("-"), invited,
         verdict == PartyInviteVerdict::Accept ? (why.empty() ? "core-refused" : why.c_str()) : PartyInviteCode(verdict),
         declined ? std::string() : " decline-failed:" + declineWhy);
-
-    if (inviter && OwnerCanAllow(verdict))
-    {
-        Player* owner = ownerGuid.IsEmpty() ? nullptr : ObjectAccessor::FindConnectedPlayer(ownerGuid);
-        if (owner && !mgr.IsBot(owner->GetGUID()))
-            NoticeOwner(bot, timers, owner, inviter, nowMs);
-    }
-}
-
-namespace
-{
-
-// `guild allow <name>` from the owner (or a GM): record a one-shot pre-approval of that player's next invite into
-// their current guild, valid kInviteAllowWindowMs. Answers the sender with one whisper.
-void AnswerAllow(Player* bot, Player* sender, std::string const& name)
-{
-    bool isHire = false;
-    ObjectGuid const ownerGuid = OwnerOf(bot, isHire);
-    WorldSession* const senderSession = sender->GetSession();
-    Player* target = name.empty() ? nullptr : ObjectAccessor::FindConnectedPlayerByName(name);
-
-    AllowFacts facts;
-    facts.partyBot = IsPartyBot(bot);
-    facts.owner = !ownerGuid.IsEmpty() && ownerGuid == sender->GetGUID();
-    facts.gm = senderSession && senderSession->GetSecurity() >= SEC_GAMEMASTER;
-    facts.hasName = !name.empty();
-    facts.targetOnline = target != nullptr;
-    facts.targetIsBot = target && TortoiseBots::BotMgr::Instance().IsBot(target->GetGUID());
-    facts.targetGuild = target ? target->GetGuildId() : 0;
-    facts.botIsHire = isHire;
-    facts.hirersGuild = isHire && !ownerGuid.IsEmpty() ? sCharacterCache->GetCharacterGuildIdByGuid(ownerGuid) : 0;
-
-    AllowVerdict const verdict = DecideAllow(facts);
-    TC_LOG_INFO("tortoisebots", "[W9] guild-allow bot={} from={} target={} guild={} result={}", bot->GetName(),
-        sender->GetName(), name, facts.targetGuild, AllowCode(verdict));
-    if (verdict == AllowVerdict::NotOwner)
-    {
-        tbtext::Whisper(bot, sender, "tb_guild_owner_only");
-        return;
-    }
-    if (verdict != AllowVerdict::Ok)
-    {
-        tbtext::Whisper(bot, sender, "tb_guild_cannot_do", { AllowCode(verdict) });
-        return;
-    }
-    BotTimers& timers = TimersOf(bot);
-    timers.allow.set = true;
-    timers.allow.inviter = target->GetGUID().GetCounter();
-    timers.allow.guild = facts.targetGuild;
-    timers.allow.atMs = GameTime::GetGameTimeMS();
-    tbtext::Whisper(bot, sender, "tb_guild_allow_done",
-        { target->GetName(), std::to_string(kInviteAllowWindowMs / 1000) });
-}
-
-} // namespace
-
-bool HandleAllowWhisper(Player* bot, Player* sender, std::string const& text)
-{
-    if (!bot || !sender || bot == sender)
-        return false;
-    if (!TortoiseBots::BotMgr::Instance().GuildsEnabled())
-        return false;
-    Whisper const whisper = ParseGuildWhisper(text);
-    if (whisper.command != Command::Allow)
-        return false;
-    AnswerAllow(bot, sender, whisper.argument);
-    return true;
 }
 
 void ForgetBot(ObjectGuid const& botGuid)
@@ -763,20 +648,9 @@ bool HandleWhisper(Player* bot, Player* sender, std::string const& text)
     Whisper const whisper = ParseGuildWhisper(text);
     if (whisper.command == Command::None)
         return false;
-    // `guild allow` is normally claimed before the inbox (HandleAllowWhisper from the chat ingress, so the hirer and a
-    // brainless bot are reached too); a line that still comes this way gets the same answer.
-    if (whisper.command == Command::Allow)
-    {
-        AnswerAllow(bot, sender, whisper.argument);
-        return true;
-    }
 
     ObjectGuid const master = TortoiseBots::BotMgr::Instance().MasterOf(bot->GetGUID());
-    // A hire's owner is its recorded hirer, never whoever is its master now (GuildWhisperOwner).
-    bool const isHire = TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
-    ObjectGuid const hirer = isHire ? TortoiseBots::HireLifecycle::Instance().GetMaster(bot->GetGUID()) : ObjectGuid::Empty;
-    bool const owner = GuildWhisperOwner(isHire, !hirer.IsEmpty() && hirer == sender->GetGUID(),
-        !master.IsEmpty() && master == sender->GetGUID());
+    bool const owner = !master.IsEmpty() && master == sender->GetGUID();
     WorldSession* const senderSession = sender->GetSession();
     bool const gm = senderSession && senderSession->GetSecurity() >= SEC_GAMEMASTER;
     if (!WhisperAuthorized(owner, gm))
@@ -797,8 +671,6 @@ bool HandleWhisper(Player* bot, Player* sender, std::string const& text)
         WhisperDone(bot, sender, whisper.command, targetName);
     else if (reason == kMixedGuildReason)
         tbtext::Whisper(bot, sender, "tb_guild_mixed_guild");
-    else if (reason == "use-allow")
-        tbtext::Whisper(bot, sender, "tb_guild_join_use_allow");
     else
         tbtext::Whisper(bot, sender, "tb_guild_cannot_do", { reason });
     return true;
