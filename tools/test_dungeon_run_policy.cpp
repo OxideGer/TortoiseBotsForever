@@ -1,8 +1,9 @@
 // Standalone check for runtime/DungeonRunPolicy.h (the run leader's step machine):
-//   g++ -std=c++17 -Wall -Wextra tools/test_dungeon_run_policy.cpp -o /tmp/test_dungeon_run_policy && /tmp/test_dungeon_run_policy
+//   g++ -std=c++17 -I. -Iruntime -Wall -Wextra tools/test_dungeon_run_policy.cpp -o /tmp/test_dungeon_run_policy && /tmp/test_dungeon_run_policy
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
+#include "../forever/src/host/run/TbRunFactsPure.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -6651,6 +6652,7 @@ static void TestDeathRoundBackOff()
         Pause(p, "test pause");
         CHECK(Resume(p));
         CHECK(p.stepDeathRounds == 0);
+        Tick(p, g); // the first tick takes the dead it finds as the baseline: no death yet
         MemberDies(p, g, "Rogue");
         CHECK(p.state == State::Running && p.stepDeathRounds == 1);
     }
@@ -6771,9 +6773,44 @@ static void TestPackDeathBackOff()
         CHECK(r.state == State::Running && r.runDeathMs.size() == 4);
     }
     {
-        // SM Library, 2026-12-05: 13 member deaths over three packs in 11.5 min, uneven, the lead bot first in each
-        // pack. The area's rounds start over at every pack (each a new area); the rate must not: it pauses on the
-        // eighth death inside the 5-minute window, while the party is still in the fight.
+        // Members that died while the run was paused are not new deaths of the tick that resumes: the back-off
+        // pause cleared the window, and the next tick takes the dead it finds as its baseline. Pause at eight with
+        // two corpses on the last tick, two more fall while the pause holds the run (one member left alive).
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 6; ++i)
+            diesInFight(r, f, names[i % 4]);
+        f.anyInCombat = true;
+        f.dead = 1;
+        f.alive = 4;
+        f.deadNames = {"Paladin"};
+        Tick(r, f); // the seventh
+        f.dead = 2;
+        f.alive = 3;
+        f.deadNames = {"Paladin", "Mage"};
+        Tick(r, f); // the eighth: paused, and both corpses are the baseline of what follows
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+        // The fight went on while the pause held the run: two more members fell.
+        f.dead = 4;
+        f.alive = 1;
+        f.deadNames = {"Paladin", "Mage", "Healer", "Rogue"};
+        CHECK(Resume(r));
+        CHECK(r.runDeathMs.empty());
+        Tick(r, f); // the baseline: the two that fell during the pause are no new deaths
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        Tick(r, f);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // SM Library, 2026-12-05: member deaths over three packs, uneven, the lead bot first in pack 1, the party
+        // revived by each pack's own regroup (the corpses stay down while a pack's fight goes on). The area's
+        // rounds start over at every pack; the rate must not: it pauses on the eighth death inside the 5-minute
+        // window, while the party is still in the fight, after the deaths of all three packs.
         DungeonPlan packs;
         packs.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 150), Step(PlanStepKind::Move, 300),
             Step(PlanStepKind::Move, 450), Step(PlanStepKind::Move, 600), Step(PlanStepKind::Move, 750),
@@ -6789,31 +6826,40 @@ static void TestPackDeathBackOff()
             bool lead;
         } const deaths[] = {
             {0, 0, live[0], true}, {0, 6000, live[1], false}, {0, 7000, live[2], false},
-            {0, 6000, live[3], false}, {0, 15000, live[4], false},
-            {1, 221000, live[1], false}, {1, 4000, live[0], true}, {1, 7000, live[3], false},
-            {1, 7000, live[2], false}, {1, 14000, live[4], false},
-            {2, 271000, live[0], true}, {2, 20000, live[1], false}, {2, 10000, live[4], false},
+            {1, 150000, live[1], false}, {1, 4000, live[0], true}, {1, 7000, live[3], false},
+            {1, 7000, live[2], false},
+            {2, 90000, live[4], false},
         };
         int seen = 0;
+        std::uint8_t pack = 0;
+        std::vector<std::string> corpses;
         for (Death const& d : deaths)
         {
+            if (d.step != pack)
+            {
+                // The pack's fight ended and its regroup rest to full: the corpses are up before the next pack.
+                pack = d.step;
+                corpses.clear();
+                f.anyInCombat = false;
+                f.leadAlive = true;
+                f.deadNames.clear();
+                f.dead = 0;
+                f.alive = 5;
+                Tick(r, f);
+                CHECK(r.state == State::Running);
+            }
             r.runMs += d.gapMs;
             r.step = d.step;
             f.anyInCombat = true;
             f.leadAlive = !d.lead;
-            f.deadNames = {d.name};
-            f.dead = 1;
-            f.alive = 4;
+            corpses.push_back(d.name); // a corpse stays down until that pack's regroup revives it
+            f.deadNames = corpses;
+            f.dead = corpses.size();
+            f.alive = 5 - corpses.size();
             Tick(r, f);
             ++seen;
             if (seen < 8)
                 CHECK(r.state == State::Running);
-            f.deadNames.clear();
-            f.dead = 0;
-            f.alive = 5;
-            f.leadAlive = true;
-            if (r.state == State::Running)
-                Tick(r, f);
         }
         CHECK(r.state == State::Paused);
         CHECK(r.runDeathMs.size() == 8);
@@ -6842,22 +6888,32 @@ static void TestPackDeathBackOff()
         CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
     }
     {
-        // The last death of a staggered collapse is the eighth: four members are already down and the fifth dies on
-        // a tick with every member dead. It is one member death, not the wipe rules' event, so it counts and pauses.
+        // The last death of a staggered collapse is the eighth: three members fell one at a time and were revived,
+        // then four more fell one at a time and stayed down, and the last member dies on a tick with every member
+        // dead. Each tick carries one new death, so none is a burst; the last one counts and pauses.
         Run r = Start(&plan);
         Facts f = Party(0);
         for (int i = 0; i < 3; ++i)
             diesInFight(r, f, names[i]);
         CHECK(r.state == State::Running && r.runDeathMs.size() == 3);
         f.anyInCombat = true;
-        f.dead = 4;
-        f.alive = 1;
-        f.deadNames = {"Healer", "Rogue", "Paladin", "Mage"};
-        Tick(r, f); // four deaths with a member still alive: they count
-        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        char const* const down[] = {"Healer", "Rogue", "Paladin", "Mage"};
+        std::vector<std::string> corpses;
+        for (char const* name : down)
+        {
+            corpses.push_back(name);
+            f.deadNames = corpses;
+            f.dead = corpses.size();
+            f.alive = 5 - corpses.size();
+            Tick(r, f);
+            CHECK(r.state == State::Running);
+        }
+        CHECK(r.runDeathMs.size() == 7);
+        corpses.push_back("Tanky");
         f.dead = 5;
         f.alive = 0;
-        f.deadNames = {"Healer", "Rogue", "Paladin", "Mage", "Tanky"};
+        f.leadAlive = false;
+        f.deadNames = corpses;
         Tick(r, f); // the last one, all dead: counted, the eighth
         CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
         CHECK(r.note.find("a back-off: 8 member deaths") == 0);
@@ -6870,19 +6926,19 @@ static void TestPackDeathBackOff()
         for (int i = 0; i < 4; ++i)
             diesInFight(r, f, names[i]);
         f.anyInCombat = true;
+        // Three deaths on one tick are a burst at the party's wipe level: the wipe rules own them, the rate keeps 4.
         f.dead = 3;
         f.alive = 2;
         f.deadNames = {"Mage", "Healer", "Rogue"};
         Tick(r, f);
-        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 4);
         f.total = 6;
         f.dead = 5;
         f.alive = 0;
         f.deadNames = {"Mage", "Healer", "Rogue", "Paladin", "Tanky"};
         f.absentNames = {"Loader"};
-        Tick(r, f); // two member deaths, a living teammate absent: both count (the ninth reaches the rate)
-        CHECK(r.state == State::Paused && r.runDeathMs.size() == 9);
-        CHECK(r.note.find("a back-off: 9 member deaths") == 0);
+        Tick(r, f); // two member deaths beside a living teammate out of the world: under the burst level, both count
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 6);
     }
     {
         // Five members dead in one tick is a wipe event: its deaths stay the wipe rules' and do not feed the rate.
@@ -6895,6 +6951,85 @@ static void TestPackDeathBackOff()
         f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
         Tick(r, f);
         CHECK(r.runDeathMs.empty());
+    }
+    {
+        // A living player in the party means it has not wiped and the player decides: a burst of bot deaths counts.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        PlayerFact p;
+        p.name = "Player";
+        p.alive = true;
+        f.players.push_back(p);
+        f.anyInCombat = true;
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
+        CHECK(r.runDeathMs.size() == 3);
+    }
+}
+
+// The glue's own party roll-up (TbRunFactsPure, the pure half of TbRunFacts) builds the dead list the rate counts:
+// the tick reads Facts::deadNames/absentNames, never the group, so a member out of the world (present=false) is a
+// corpse in that list but no new death.
+static void TestRunFactsDeadListFeedsTheRate()
+{
+    namespace fx = TortoiseBots::run::facts;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40)};
+    char const* const live[] = {"Tanky", "Healer", "Rogue", "Mage", "Paladin"};
+    auto roster = [&](std::uint32_t dead)
+    {
+        std::vector<fx::PartyEntry> party;
+        for (std::uint32_t i = 0; i < 5; ++i)
+        {
+            fx::PartyEntry e;
+            e.name = live[i];
+            e.present = true;
+            e.alive = i >= dead;
+            e.isLead = i == 0;
+            party.push_back(e);
+        }
+        Facts f;
+        fx::RollUpParty(f, party);
+        f.leadAlive = dead == 0; // the lead is the first entry
+        f.carrier = "Tanky";
+        f.seen = true;
+        f.anyInCombat = true;
+        return f;
+    };
+    {
+        Run r = Start(&plan);
+        Tick(r, roster(0));
+        for (int i = 0; i < 8; ++i)
+        {
+            Tick(r, roster(1)); // Tanky's corpse is the new death edge
+            if (i < 7)
+            {
+                Tick(r, roster(0));
+                CHECK(r.state == State::Running && r.runDeathMs.size() == static_cast<std::size_t>(i + 1));
+            }
+        }
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+    }
+    {
+        // A member out of the world is a corpse in the roll-up's lists, not a death: the rate stays empty.
+        std::vector<fx::PartyEntry> party;
+        for (std::uint32_t i = 0; i < 5; ++i)
+        {
+            fx::PartyEntry e;
+            e.name = live[i];
+            e.present = i != 4; // Paladin is out of the world, not dead
+            e.alive = true;
+            e.isLead = i == 0;
+            party.push_back(e);
+        }
+        Facts f;
+        fx::RollUpParty(f, party);
+        CHECK(f.deadNames.size() == 1 && f.absentNames.size() == 1);
+        Run r = Start(&plan);
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
     }
 }
 
@@ -36420,6 +36555,75 @@ static Facts RaidDead(std::uint32_t dead)
     return f;
 }
 
+// The raid's death rate scales with its size (RunDeaths): a 40-bot raid pauses at 16 deaths in 5 min, not at the
+// eight a 5-man party is stopped by, and a 20-bot raid's one-tick burst of eight (its wipe level) is the wipe rules'
+// event, so it regroups instead of pausing on the rate.
+static void TestRaidDeathRateScales()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40)};
+    CHECK(RunDeaths(Party(0)) == kRunDeaths);
+    CHECK(RunDeaths(Raid(0.0f, 20)) == 8);
+    CHECK(RunDeaths(Raid(0.0f, 40)) == 16);
+
+    auto raidDies = [](Run& r, Facts& f, const std::string& name)
+    {
+        f.anyInCombat = true;
+        f.deadNames = {name};
+        f.dead = 1;
+        f.alive = f.total - 1;
+        Tick(r, f);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = f.total;
+        Tick(r, f);
+    };
+    {
+        // A 40-bot raid: eight deaths in one tick are below its wipe level of 16, so they count and the rate does
+        // not pause where a party's would; the sixteenth death of the window pauses it.
+        Run r = Start(&plan);
+        Facts f = Raid(0.0f, 40);
+        f.anyInCombat = true;
+        for (int i = 0; i < 8; ++i)
+            f.deadNames.push_back("Bot" + std::to_string(i));
+        f.dead = 8;
+        f.alive = 32;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 8);
+        f.deadNames.clear();
+        f.dead = 0;
+        f.alive = 40;
+        Tick(r, f);
+        for (int i = 8; i < 15; ++i)
+            raidDies(r, f, "Bot" + std::to_string(i));
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 15);
+        raidDies(r, f, "Bot15");
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 16);
+        CHECK(r.note.find("a back-off: 16 member deaths") == 0);
+    }
+    {
+        // A 20-bot raid's burst of its wipe level (8) is no rate pause: the wipe rules own it and the window stays
+        // empty; the same eight deaths one at a time pause it.
+        Run r = Start(&plan);
+        Facts f = Raid(0.0f, 20);
+        f.anyInCombat = true;
+        f.leadAlive = false;
+        for (int i = 0; i < 8; ++i)
+            f.deadNames.push_back("Bot" + std::to_string(i));
+        f.dead = 8;
+        f.alive = 12;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
+
+        Run q = Start(&plan);
+        Facts g = Raid(0.0f, 20);
+        for (int i = 0; i < 8; ++i)
+            raidDies(q, g, "Bot" + std::to_string(i));
+        CHECK(q.state == State::Paused && q.runDeathMs.size() == 8);
+        CHECK(q.note.find("a back-off: 8 member deaths") == 0);
+    }
+}
+
 static void TestRaidRegroupWaitsForWipeLevel()
 {
     DungeonPlan plan;
@@ -36882,10 +37086,11 @@ static void TestRaidHoldRegroupGathers()
     f.anyInCombat = true;
     Tick(r, f);
     f.leadAlive = false;
-    // Seven deaths stay under the run's death-rate back-off (TestPackDeathBackOff): this test checks the regroup.
-    f.dead = 7;
-    f.alive = 13;
-    f.deadNames = {"Bot0", "Bot1", "Bot2", "Bot3", "Bot4", "Bot5", "Bot6"};
+    // Eight deaths in one tick are the 20-bot raid's wipe level: the burst is a wipe event (the wipe rules regroup
+    // and rest to full), not the run's death-rate back-off (TestPackDeathBackOff). This test checks the regroup.
+    f.dead = 8;
+    f.alive = 12;
+    f.deadNames = {"Bot0", "Bot1", "Bot2", "Bot3", "Bot4", "Bot5", "Bot6", "Bot7"};
     f.members.clear();
     for (int i = 8; i < 20; ++i)
     {
@@ -36895,6 +37100,7 @@ static void TestRaidHoldRegroupGathers()
         f.members.push_back(m);
     }
     Tick(r, f);
+    CHECK(r.runDeathMs.empty()); // the burst stays the wipe rules', not the rate's
     f.anyInCombat = false;
     Tick(r, f);
     CHECK(r.regroup && r.holdDue);
@@ -45587,6 +45793,8 @@ int main()
     TestMemberDeathLoopPauses();
     TestDeathRoundBackOff();
     TestPackDeathBackOff();
+    TestRaidDeathRateScales();
+    TestRunFactsDeadListFeedsTheRate();
     TestCathedralWipeLoop();
     TestMemberDeathLoopEdges();
     TestDeadLeadPausesOnTheRegroupsRevive();

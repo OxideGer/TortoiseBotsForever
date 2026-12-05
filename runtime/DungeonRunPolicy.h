@@ -108,7 +108,7 @@ constexpr std::uint32_t kAutoRegroupsPerStep = 2; // regroups the run does by it
 constexpr std::uint32_t kMemberDeathsPerStep = 3; // one member dead this often at one step: a death loop, the run pauses
 constexpr std::uint32_t kDeathRoundsPerStep = 3;  // death or wipe rounds in one area: the run backs off or pauses
 constexpr float kDeathRoundAreaYd = 40.0f;        // rounds within this distance on the same leg share an area
-constexpr std::uint32_t kRunDeaths = 8;           // member deaths in the run: the back-off, even while the fight goes on
+constexpr std::uint32_t kRunDeaths = 8;           // member deaths in the run: the back-off, even while the fight goes on (a raid: one wipe level of its members)
 constexpr std::uint32_t kRunDeathWindowMs = 300000; // the deaths the back-off counts, in the last 5 min of running
 constexpr std::uint32_t kGatherTries = 2;         // a gather refused this often: the run goes on without it
 constexpr std::uint32_t kHeldSummonTries = 3;     // a held bot's summon refused this often: it stays held, the party walks back without it
@@ -2437,9 +2437,11 @@ inline bool FrozenMember(const Facts& f, const std::string& name)
 
 // Task A5: declared here (used from the first gate), defined next to PartyDead.
 inline std::uint32_t WipeDead(const Facts& f);
+inline std::uint32_t RunDeaths(const Facts& f);
 inline bool WipeLevel(const Facts& f, std::uint32_t dead);
 inline std::uint32_t PartyDead(const Facts& f);
 inline bool PartyAllDead(const Facts& f);
+inline bool LivingPlayer(const Facts& f);
 struct Run;
 inline bool WindowWipe(const Run& r, const Facts& f);
 inline bool PartyGathered(const Facts& f);
@@ -3168,8 +3170,12 @@ struct Run
     // Every member death in the run within kRunDeathWindowMs (MemberDeathLoopTick): the run clock of each, oldest
     // first. It counts as the death is seen, not when a fight ends, so a pack that kills a member at a time while the
     // rest keep fighting still reaches the back-off, and it spans packs and areas: the deaths of a run that moves on
-    // still count against its rate. A skip from that back-off and a resume start it over, as they do the area.
-    std::vector<std::uint32_t> runDeathMs;
+    // still count against its rate. A skip from that back-off and a resume start it over, as they do the area, and
+    // the next tick takes the dead it finds as the new baseline (deathBaselineDue).
+    std::vector<std::uint64_t> runDeathMs;
+    // A skip or resume cleared the window: the next tick takes the dead list it finds as its baseline without
+    // counting them, so members that died during the pause are not new deaths of the tick that resumes.
+    bool deathBaselineDue = false;
     // The run paused on the death or wipe back-off: `skip` is taken even while the party is still in the fight the
     // pause found it in. Another pause clears it.
     bool backOffPaused = false;
@@ -5119,13 +5125,16 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // 2026-12-05: 15 deaths in a 16-minute loop, the pause only on the 4th round). Every new member death in the run is
 // kept with its run clock, pruned to the last kRunDeathWindowMs (5 min), whichever pack or area killed it: kRunDeaths
 // (8) of them pause the run even while that fight still goes on (SM Library, 2026-12-05: 13 deaths over three packs
-// in 11.5 min, an area-scoped window reset at every pack, so no pause until the wipe rule). The lead bot's death and
-// the deaths of a staggered collapse count: they are member deaths, and the rate is the party's. A party that drops
-// all at once (several new deaths on one tick with every member down) is a wipe event, which the wipe rules own
-// (wipes 1-2 rest to full; 3 in the area pause), so those deaths are not counted here; the last death of a stagger
-// is. A member out of the world is not dead, as above, and its slot is no proof of a wipe. A skip taken at this
-// pause and a resume clear the window, so the deaths that pause already answered do not pause the next tick again.
-// True: the run paused.
+// in 11.5 min, an area-scoped window reset at every pack, so no pause until the wipe rule). A raid scales the
+// threshold with its size (RunDeaths: one wipe level of its members, 16 for 40 bots), a party stays at 8. The lead
+// bot's death and the deaths of a staggered collapse count: they are member deaths, and the rate is the party's. A
+// party that drops all at once (several new deaths on one tick with every member down), or loses a wipe level of its
+// members on one tick (a 20-bot raid losing 8 with the rest alive), is a wipe event, which the wipe rules own (wipes
+// 1-2 rest to full; 3 in the area pause), so those deaths are not counted here; the last death of a stagger is. A
+// living real player in the party means it has not wiped: a burst counts. A member out of the world is not dead, as
+// above, and its slot is no proof of a wipe. A skip taken at this pause and a resume clear the window, so the deaths
+// that pause already answered do not pause the next tick again, and the next tick takes the dead list it finds as
+// its baseline (members who died during the pause are no new deaths). True: the run paused.
 inline std::string LegText(const Run& r, std::uint8_t leg);
 inline void RearmRescueAfterDeath(Run& r);
 inline void NoteLeadDeath(Run& r, const Facts& f);
@@ -5224,15 +5233,24 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
     bool const newWipe = partyWipe && !r.deathRoundWipeSeen;
     r.deathRoundWipeSeen = partyWipe;
     // A whole party dead at once is the wipe rules' event (3 wipes in the area pause, wipes 1-2 rest to full): its
-    // deaths are not the rate's. Every other member death counts, the lead bot's and a staggered collapse's too. A
-    // member out of the world after a late tick rides in deadNames but is no corpse (absentNames): it is skipped
-    // below and no proof of a wipe, and the last death of a stagger (one new death on an all-dead tick) counts as
-    // the member death it is, or a wipe that would have paused the run just under the threshold would slip through.
+    // deaths are not the rate's. So is a one-tick burst at the wipe level (a 20-bot raid losing 8 at once with the
+    // rest alive is a collapse the raid rules regroup, not a rate pause). Every other member death counts, the lead
+    // bot's and a staggered collapse's too. A member out of the world after a late tick rides in deadNames but is no
+    // corpse (absentNames): it is skipped below and no proof of a wipe, and the last death of a stagger (one new
+    // death on an all-dead tick) counts as the member death it is, or a wipe that would have paused the run just
+    // under the threshold would slip through. A living player in the party means it has not wiped: bursts count.
+    // A skip or a resume that cleared the window takes the dead it finds as its baseline: members that died during
+    // the pause are not new deaths of the tick that resumes (deadLastTick is from before the pause).
+    bool const adoptDead = r.deathBaselineDue;
+    r.deathBaselineDue = false;
     std::uint32_t newDeaths = 0;
-    for (const std::string& name : f.deadNames)
-        if (!absent.count(name) && !r.deadLastTick.count(name))
-            ++newDeaths;
+    if (!adoptDead)
+        for (const std::string& name : f.deadNames)
+            if (!absent.count(name) && !r.deadLastTick.count(name))
+                ++newDeaths;
     bool const simultaneousWipe = newDeaths > 1 && f.absentNames.empty() && PartyAllDead(f);
+    bool const burstWipe = newDeaths >= WipeDead(f) && !LivingPlayer(f);
+    bool const wipeDeaths = simultaneousWipe || burstWipe;
     bool newRealDead = false;
     for (const std::string& name : f.deadNames)
     {
@@ -5240,8 +5258,10 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
             continue;
         if (r.deadLastTick.count(name))
             continue;
+        if (adoptDead)
+            continue;
         newRealDead = true;
-        if (!simultaneousWipe)
+        if (!wipeDeaths)
             r.runDeathMs.push_back(r.runMs);
         NoteDeathRoundAreaAnchor(r);
         if (!wipeForMember)
@@ -5317,7 +5337,7 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
     }
     // Deaths one at a time hold the same fight open for minutes: the round they are in never closes, so this pause
     // does not wait for that fight to end (the two below still do).
-    if (r.runDeathMs.size() >= kRunDeaths)
+    if (r.runDeathMs.size() >= RunDeaths(f))
     {
         // The tick's deaths still land on the run's own counters (the lead bot's spot, the wipe the pause found the
         // party in) before the pause stops the tick: a resume that comes back to a lead bot still down needs them.
@@ -7991,6 +8011,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     {
         ClearDeathRoundArea(r);
         r.runDeathMs.clear(); // the pause already answered those deaths
+        r.deathBaselineDue = true; // ... and the dead found on the next tick are its baseline, not new deaths
     }
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
@@ -8174,6 +8195,7 @@ inline bool Skip(Run& r)
     {
         ClearDeathRoundArea(r);
         r.runDeathMs.clear(); // the pause already answered those deaths
+        r.deathBaselineDue = true; // ... and the dead found on the next tick are its baseline, not new deaths
     }
     NextStep(r, "skipped step " + std::to_string(skipped));
     if (wasPaused && r.state == State::Running)
@@ -26214,6 +26236,12 @@ inline std::uint32_t WipeDead(const Facts& f)
 {
     return RaidLayout::WipeDeadThreshold(f.total + static_cast<std::uint32_t>(f.players.size()), f.raid.on, kWipeDead);
 }
+// The death rate's own threshold (MemberDeathLoopTick): kRunDeaths for a party; a raid pauses at one wipe level of its
+// members inside the window, so a 40-bot raid is not stopped by the same eight deaths a 5-man party is.
+inline std::uint32_t RunDeaths(const Facts& f)
+{
+    return RaidLayout::WipeDeadThreshold(f.total + static_cast<std::uint32_t>(f.players.size()), f.raid.on, kRunDeaths);
+}
 inline bool WipeLevel(const Facts& f, std::uint32_t dead)
 {
     return dead >= WipeDead(f) ||
@@ -26246,6 +26274,16 @@ inline bool PartyAllDead(const Facts& f)
         if (p.alive)
             return false;
     return true;
+}
+
+// A living real player in the bound party: the party has not wiped and the player decides, so a one-tick burst of bot
+// deaths always counts for the death rate (MemberDeathLoopTick).
+inline bool LivingPlayer(const Facts& f)
+{
+    for (const PlayerFact& p : f.players)
+        if (p.alive)
+            return true;
+    return false;
 }
 
 // pip S5 (2026-10-26): every bot dead and a GameMaster commander still fighting at the hp clamp (his hp stays at 1,
