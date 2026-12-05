@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "ObjectGuid.h"
+
 class Player;
 class Group;
 
@@ -44,6 +46,10 @@ bool BotRunKillFirst(Player* bot, uint32_t entry);              // BotCommands::
 std::vector<uint32_t> const* BotRunArmedTriggers(Player* bot);  // BotCommands::RunArmedAreaTriggers (null: none armed)
 void BotRunNoteTriggerFired(Player* bot, uint32_t id);          // BotCommands::NoteRunAreaTriggerFired (the run disarms it for good)
 uint32_t BotRunPlanMap(Player* bot);                            // BotCommands::BoundRunPlanMap (0: no bound run)
+// The NPC an escort event (kPlanFlagEscortNpc) of the bot's running run protects, alive and in the world: the unit the
+// party's tank takes its attackers off (BotCommands::RunEscortNpc; the tank's own taunt value reads it). Empty: no run,
+// no escort event, or a dead or gone NPC. World thread only.
+ObjectGuid BotRunEscortNpc(Player* bot);
 
 // TBF-B1 review finding 7: a bot that leaves the world (BotMgr::OnPlayerLogout) takes its ENDED run record with it: the record otherwise
 // stays in the table until the same leader starts a new run, so a pool character's churn grew the table and the provider's cursors for

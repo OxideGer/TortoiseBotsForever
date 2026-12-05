@@ -234,10 +234,11 @@ def check_boundaries():
     # The paladin pull is the paladin kit's own strategy: its context registration and the strategy file change with it.
     # The run leader's step machine is the run feature's own engine code: a run
     # fix changes it with its policy test and its documentation; a rule of its
-    # gates changes inside it. Its decision capture header is generated from that
-    # struct: it changes with it. The runner finish is the bot AI's own policy: a
-    # runner's chase is bounded where its movement is decided, so it changes with
-    # its policy, its value glue and the fight anchor.
+    # gates changes inside it. Its decision capture header is generated from those
+    # structs (tools/gen_decision_capture.py), so a policy field changes it too. The
+    # runner finish is the bot AI's own policy: a runner's chase is bounded where its
+    # movement is decided, so it changes with its policy, its value glue and the fight
+    # anchor.
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
@@ -277,7 +278,10 @@ def check_boundaries():
                "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
                "ai/playerbot/strategy/actions/PullActions.cpp", "ai/playerbot/strategy/triggers/PullTriggers.cpp",
                "ai/playerbot/policy/combat/AttackerOfNonTankPolicy.h", "ai/playerbot/policy/combat/DpsTargetPolicy.h",
-               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp"}
+               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp",
+               # The escort guard is the run leader's own code in the tank kit: its taunt value reads the run's NPC
+               # (BotCommands::RunEscortNpc), and the question the AI asks the host lives beside the other run questions.
+               "ai/playerbot/strategy/values/AttackerOfNonTankTargetValue.cpp", "runtime/CommandedGroupQuery.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
