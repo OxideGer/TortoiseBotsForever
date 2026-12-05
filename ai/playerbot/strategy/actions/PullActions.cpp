@@ -137,6 +137,9 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
         if (!healer)
         {
             memberAi->SetMovementStrategy("stay");
+            // The pull's anchor hold now owns this bot's stay: it must not be
+            // lifted as if it were the run's own hold (#846).
+            memberAi->SetRunHoldActive(false);
             ai::PositionMap& posMap = memberAi->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
             ai::PositionEntry stayPos = posMap["stay"];
             stayPos.Set(anchor.getX(), anchor.getY(), anchor.getZ(), anchor.GetMapId());
@@ -145,7 +148,8 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
             holdPos.Set(anchor.getX(), anchor.getY(), anchor.getZ(), anchor.GetMapId());
             posMap["pull hold"] = holdPos;
         }
-        memberAi->StartPullWindow(static_cast<uint8>(windowSeconds), leadKeyed, leadKeyed ? static_cast<uint8>(std::min<uint32>(joinDelaySeconds, 255)) : 0);
+        memberAi->StartPullWindow(static_cast<uint8>(windowSeconds), leadKeyed, leadKeyed ? static_cast<uint8>(std::min<uint32>(joinDelaySeconds, 255)) : 0,
+            false, GuidKeyCompat(tank->GetGUID()));
         memberAi->GetAiObjectContext()->GetValue<time_t>("combat start time")->Set(time(0));
         // Member-owned stance (PlayerbotAI::ParkPetForPullHold): saved on the
         // member's own AI and restored by its own EndPullWindow, so a member

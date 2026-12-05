@@ -27,6 +27,7 @@ import gen_decision_capture as gen  # noqa: E402
 PRIVACY_ALLOW = {
     "botKeysForPlayers": "doorKeys",
     "stepPass": "runPass",
+    "passes": "routePass",
     "aheadNotedPass": "runPass",
     "passSpotKnown": "islandPass",
     "passX": "islandPass",
