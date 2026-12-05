@@ -24452,6 +24452,14 @@ static void TestUnresolvedOwnUnitIsGoneForTheHold()
     f.stepFightUnits = {Held(0x101, 6212, 20, OwnUnitState::Unknown)};
     Tick(r, f);
     CHECK(r.step == 1 && r.note == "pack cleared" && r.state == State::Running);
+    // A record with no read at all (the lead off the map) holds nothing either: the note never reads "its own
+    // spawns stand alive" at 0.
+    Run r2 = Start(&plan);
+    r2.stepOwnFought.insert(0x101);
+    Facts g = Party(0);
+    g.packClearRepulls = 3;
+    Tick(r2, g);
+    CHECK(r2.step == 1 && r2.note == "pack cleared" && r2.state == State::Running);
 }
 
 // The hold acts on a survivor out of every read (a leashed-home unit): it is pulled from its own place, and once the
