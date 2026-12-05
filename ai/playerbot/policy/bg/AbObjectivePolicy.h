@@ -11,12 +11,14 @@
 // up to one dwell after the enemy's last contest there, and it gives the node up at once when its banner is blocked or the
 // enemy holds it; the node's own point is the step's point both while it clicks the enemy's contested banner and while it
 // stands by. An attacker walks its side's order and uses the banner of the first node its side neither holds nor is already
-// taking; a node it took stays held beside until it flips or the core's one-minute capture window passes. With every node of
-// the order ours, it garrisons the nearest one. Whether an attacker's step clicks or waits at a node both teams contest is
-// held the same way a defender's fallback to its home node is (AbContestClick): the column flickers once a second, so the
-// answer changes only when the other has been the live one for kAbContestHoldMs, in either direction; the step keeps the
-// answer's objective word and only stands by (AbClickAction) while the node reads as ours, because that banner refuses the
-// click. A node captured still moves the order on, and a node the enemy holds answers at once.
+// taking; a node it took stays held beside until it flips, and a node that has read contested in either column for
+// kAbContestGiveUpMs (both teams clicking it keep the core's capture timer from ever running out) is left for the next node of
+// the order until it settles. With every node of the order ours, it garrisons the nearest one. Whether an attacker's step
+// clicks or waits at a node both teams contest is held the same way a defender's fallback to its home node is
+// (AbContestClick): the column flickers once a second, so the answer changes only when the other has been the live one for
+// kAbContestHoldMs, in either direction; the attacker's step keeps the answer's objective word and only stands by
+// (AbClickAction) while the node reads as ours, because that banner refuses the click (a defender's stand-by shows the hold
+// word). A node captured still moves the order on, and a node the enemy holds answers at once.
 //
 // The node state is the one state world state that reads 1 (BgIds.h kAbNodeStateWorldStates: +0 alliance held, +1 horde held,
 // +2 alliance contested, +3 horde contested). Neutral is all four at 0. A node the host could not walk to (routeBlocked) and a
@@ -93,6 +95,25 @@ inline constexpr bool AbEnemyContested(AbNodeState state, BgSide side)
     return state == (side == BgSide::Alliance ? AbNodeState::HordeContested : AbNodeState::AllianceContested);
 }
 
+// A node either team is taking; the column names one team, then the other, every second while both fight there.
+inline constexpr bool AbNodeContested(AbNodeState state)
+{
+    return state == AbNodeState::AllianceContested || state == AbNodeState::HordeContested;
+}
+
+// One node's contest clock. It starts on the first tick the node reads contested in either column and keeps running while the
+// column still names either team, so a node whose column changes every second still reaches the give-up window. It clears only
+// when the node settles: occupied by either side, or neutral.
+inline constexpr std::uint32_t AbNextContestedSinceMs(AbNodeState previous, AbNodeState state, std::uint32_t sinceMs,
+    std::uint32_t nowMs)
+{
+    if (!AbNodeContested(state))
+        return 0;
+    if (sinceMs == 0 || !AbNodeContested(previous))
+        return nowMs != 0 ? nowMs : 1;   // 0 means "not contested"
+    return sinceMs;
+}
+
 // A node our side reads as its own, whether it is still contested or already taken: the core refuses a click on that banner.
 inline constexpr bool AbOurs(AbNodeState state, BgSide side)
 {
@@ -111,9 +132,16 @@ inline constexpr std::int32_t AbHomeNode(BgSide side)
 inline constexpr std::array<std::int32_t, kAbNodeBannerCount> kAbAllianceOrder = { 0, 1, 3, 4, 2 };
 inline constexpr std::array<std::int32_t, kAbNodeBannerCount> kAbHordeOrder = { 2, 1, 4, 0, 3 };
 
-// The core's CaptureTime for a node (battleground_arathi_basin.cpp): an attacker that assaulted a node holds it for one window
-// before it gives up and walks on. The node itself flips at the end of this window when uncontested.
-inline constexpr std::uint32_t kAbAssaultHoldMs = 60000;
+// The core's CaptureTime for a node (battleground_arathi_basin.cpp) is one minute, and every click restarts it. A node that has
+// read contested in either column for this long, counted from its first contested tick, is one both teams keep re-clicking:
+// the attacker gives it up and walks on to the next node of its order. A node that settles (occupied, or neutral) ends it.
+inline constexpr std::uint32_t kAbContestGiveUpMs = 90000;
+
+// The give-up test on one node's contest clock (AbNextContestedSinceMs; 0 = the node is not contested).
+inline constexpr bool AbContestGivenUp(std::uint32_t contestedSinceMs, std::uint32_t nowMs)
+{
+    return contestedSinceMs != 0 && nowMs - contestedSinceMs >= kAbContestGiveUpMs;
+}
 
 struct AbPoint
 {
@@ -189,7 +217,7 @@ struct AbObjectiveFacts
     AbPoint start;                                  // the bot's side's start location
     std::array<AbNodeState, kAbNodeBannerCount> nodes{};
     std::array<AbPoint, kAbNodeBannerCount> nodePoints{};
-    std::array<bool, kAbNodeBannerCount> holdExpired{};   // our contested node has been contested for the whole capture window
+    std::array<bool, kAbNodeBannerCount> holdExpired{};   // the node has read contested in either column for kAbContestGiveUpMs
     std::array<bool, kAbNodeBannerCount> clickBlocked{};  // bounded click retries exhausted without a state change
     std::array<bool, kAbNodeBannerCount> routeBlocked{};  // no walkable route to this node's objective for now
 };
@@ -456,7 +484,7 @@ inline AbObjective AbChooseDefenderStep(AbObjectiveFacts const& facts, AbMemory&
             AbAction const action = AbClickAction(click, state, facts.side, false);
             return action == AbAction::Click
                 ? detail::AbMake(AbAction::Click, AbWhy::Assault, home, facts.nodePoints[homeIndex])
-                : detail::AbMake(AbAction::Hold, AbWhy::Assault, home,
+                : detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, home,
                     detail::AbHoldPoint(facts.nodePoints[homeIndex], facts.position, kAbHoldYd));
         }
     }
@@ -498,7 +526,7 @@ inline AbObjective AbChooseDefenderStep(AbObjectiveFacts const& facts, AbMemory&
         AbAction const action = AbClickAction(click, facts.nodes[index], facts.side, facts.clickBlocked[index]);
         return action == AbAction::Click
             ? AbMake(AbAction::Click, AbWhy::Assault, best, facts.nodePoints[index])
-            : detail::AbMake(AbAction::Hold, click ? AbWhy::Assault : AbWhy::AssaultHold, best,
+            : detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, best,
                 detail::AbHoldPoint(facts.nodePoints[index], facts.position, kAbHoldYd));
     }
     return AbMake(AbAction::Hold, AbWhy::Start, -1, facts.start);
@@ -558,6 +586,10 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& me
                 chosen = node;
                 break;
             }
+            // A node both teams have kept contesting past the give-up window is no longer worth the fight, whichever column
+            // is live this second: the order walks on to the next node.
+            if (AbEnemyContested(state, facts.side) && facts.holdExpired[index])
+                continue;
             if (facts.clickBlocked[index])
                 continue;
             chosen = node;

@@ -39,7 +39,7 @@ struct InstanceNodes
 {
     std::uint32_t atMs = 0;
     std::array<AbNodeState, kAbNodeBannerCount> nodes{};
-    std::array<std::uint32_t, kAbNodeBannerCount> stateSinceMs{};   // the first tick the node read as its current state
+    std::array<std::uint32_t, kAbNodeBannerCount> contestedSinceMs{};  // the first tick this node read contested (either side)
 };
 
 // The `.tb bg events` kind of a step: a node under assault or defence, or a plain objective (start, garrison).
@@ -109,8 +109,8 @@ bool AbNodeWorldStatesScoped()
 }
 
 // The instance's five node states, decoded from the twenty node world states; one read per instance per second, shared by every
-// bot of the match. A node's state clock starts on the first tick it read as that state, so the attacker's hold window measures
-// the same capture time the map does.
+// bot of the match. A node's contest clock starts on the first tick it read contested in either column and ends only when the
+// node settles (occupied by either side or neutral), so the give-up window measures the fight, not the last column change.
 InstanceNodes const& NodesOf(Battleground const* battleground, Map const* map, std::uint32_t now)
 {
     InstanceNodes& entry = InstanceCache()[battleground->GetInstanceID()];
@@ -123,14 +123,13 @@ InstanceNodes const& NodesOf(Battleground const* battleground, Map const* map, s
                 values[std::size_t(node) * 4 + std::size_t(column)] =
                     WorldStateMgr::GetValue(kAbNodeStateWorldStates[node] + column, map);
 
-        std::array<AbNodeState, kAbNodeBannerCount> const decoded = AbDecodeNodes(values);
+        std::array<AbNodeState, kAbNodeBannerCount> const previous = entry.nodes;
+        entry.nodes = AbDecodeNodes(values);
         for (std::int32_t node = 0; node < std::int32_t(kAbNodeBannerCount); ++node)
         {
             std::size_t const index = std::size_t(node);
-            if (decoded[index] == entry.nodes[index])
-                continue;
-            entry.nodes[index] = decoded[index];
-            entry.stateSinceMs[index] = now;
+            entry.contestedSinceMs[index] =
+                AbNextContestedSinceMs(previous[index], entry.nodes[index], entry.contestedSinceMs[index], now);
         }
     }
     return entry;
@@ -225,9 +224,9 @@ void TickAbTactics(Player* player, std::uint32_t now)
     {
         std::size_t const index = std::size_t(node);
         facts.nodePoints[index] = PointOf(map->nodes[index]);
-        // Our contested node has been contested for the core's whole capture window: holding it no longer helps, walk on.
-        facts.holdExpired[index] = AbOursContested(instance.nodes[index], side) &&
-            instance.stateSinceMs[index] != 0 && now - instance.stateSinceMs[index] >= kAbAssaultHoldMs;
+        // The node has read contested in either column for the give-up window: the fight has not settled, so standing beside it
+        // no longer takes it and the order walks on.
+        facts.holdExpired[index] = AbContestGivenUp(instance.contestedSinceMs[index], now);
         // The layer could not walk this bot to the node: the step takes another node for a while instead of standing off this
         // one until its state changes.
         facts.routeBlocked[index] = lane.routeRefusedAtMs[index] != 0 &&

@@ -11,6 +11,7 @@ What it pins:
   4 no float literal lives outside BgLimits.h: positions come from the core's spawn data and distances from the named constants
   5 the pure policies' cases (both maps, both sides, a flipped node, a dropped flag) pass in a standalone C++ test
   6 the dropped-flag locator follows the live game object, not the carrier's last point, in a standalone C++ test
+  7 the AB attacker's contest clock runs across the flickering column and gives the node up at the give-up window
 """
 import pathlib
 import re
@@ -131,11 +132,24 @@ def check_policies(src):
     assert "if (facts.bound)" in ab and "return AbObjective();" in ab, "a bound bot has no AB objective"
     assert "enum class AbRole" in ab and "AbDefends(" in ab, "the AB role split is pure"
     assert "kAbAllianceOrder" in ab and "kAbHordeOrder" in ab, "both sides have their own node order"
-    assert "kAbAssaultHoldMs" in ab and "holdExpired" in ab, "an attacker holds a node it assaulted"
+    assert "kAbContestGiveUpMs" in ab and "holdExpired" in ab, "an attacker gives up a node contested too long"
     assert "AbPrepareClickFacts(" in ab and "AbRecordClickAttempt(" in ab, "bounded click retries are tracked"
     move = src[PMOVE]
     assert "BgStepWantsMove(" in move and "movesInCombat" in move, "the combat gate is a pure rule"
     assert "BgStepEndsOtherWalk(" in move, "a walk to the step's own point is never ended"
+
+
+def check_ab_hold_window(src):
+    ab = src[AB]
+    assert "contestedSinceMs" in ab, "the AB node contest clock is kept per instance and node"
+    assert "AbNextContestedSinceMs(previous[index], entry.nodes[index], entry.contestedSinceMs[index], now)" in ab, \
+        "the contest clock runs across column changes and clears only when the node settles"
+    assert "facts.holdExpired[index] = AbContestGivenUp(instance.contestedSinceMs[index], now);" in ab, \
+        "the attacker gives up a node contested for the give-up window"
+    policy = src[PAB]
+    assert "kAbContestGiveUpMs = 90000" in policy, "the give-up window is 90 s in milliseconds"
+    assert "AbEnemyContested(state, facts.side) && facts.holdExpired[index]" in policy, \
+        "the expiry also leaves a node the enemy's contested column names"
 
 
 def check_both_sides_in_host(src):
@@ -186,6 +200,14 @@ class BgWsgAbWiringTest(unittest.TestCase):
 
     def test_policies(self):
         check_policies(sources())
+        check_ab_hold_window(sources())
+
+    def test_ab_hold_window_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "AbNextContestedSinceMs(previous[index], entry.nodes[index], entry.contestedSinceMs[index], now)",
+            "entry.contestedSinceMs[index]", 1)
+        self.assertFails(check_ab_hold_window, mutated)
 
     def test_both_sides_in_host(self):
         check_both_sides_in_host(sources())
