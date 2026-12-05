@@ -154,6 +154,7 @@ struct State
     bool mapOn[4] = { true, true, false, false };   // index 0 = WSG, 1 = AB, 2 = AV, 3 = random (BgMapKind - 1); off unless listed
     bool fillHumanQueues = true;
     bool autonomous = false;
+    std::uint32_t autonomousMaxInstances = 1;   // Bg.AutonomousMaxInstances, clamped below maxInstances
     std::uint32_t minPerTeam = 5;
     std::uint32_t avMinPerTeam = 10;
     bool avTactics = false;                  // R2: TortoiseBots.Bg.Av.Tactics, the Alterac Valley objective layer
@@ -993,7 +994,7 @@ void TickQueued(Player* player, Track& track, std::uint32_t now, bool humanWaiti
         bool const humanInside = free ? HumanInInstance(track.listId, track.instance)
                                       : MasterEnteredInstance(botGuid, track);
         BgInviteReply const answer =
-            BgHumanEntryInviteAnswer(usable, humanInside, acceptDue, deadlinePassed, track.autonomous && free);
+            BgHumanEntryInviteAnswer(usable, humanInside, acceptDue, deadlinePassed, track.autonomous && S().autonomous && free);
         if (answer == BgInviteReply::Wait)
             return;
         bool const accept = answer == BgInviteReply::Accept;
@@ -1180,10 +1181,22 @@ void TickBots(std::uint32_t now)
                 humanBuckets = HumanBuckets();
                 haveBuckets = true;
             }
+            // A seeded entry still waiting for its invitation gives the slot back as soon as a real player queues anywhere: the
+            // seeder has already stopped for the human fill, and the entry would otherwise reserve an instance for the queue
+            // timeout. An invited or inside bot stays: the match already counts its slot.
+            if (BgSeededQueueYields(track.autonomous, s.autonomous, track.invited, track.inside, !humanBuckets.empty()))
+            {
+                RemoveFromQueue(player, track);
+                LogEvent("leave", track, "human-waiting", TeamWord(player->GetTeam()));
+                TC_LOG_INFO("tortoisebots", "TortoiseBots bg: {} gives up its {} bot-only queue entry (a human is waiting)",
+                    player->GetName(), BgMapName(track.listId));
+                ++itr;
+                continue;
+            }
             // A bot the autonomous seeder queued waits for a bot-only match, not for a human's bucket: its seeded bracket is its
             // demand, so the orphan rule must not take it out after the humanless grace.
             TickQueued(player, track, now,
-                humanBuckets.count(BucketKey{ track.listId, track.bracket }) != 0 || track.autonomous);
+                humanBuckets.count(BucketKey{ track.listId, track.bracket }) != 0 || (track.autonomous && s.autonomous));
             ++itr;
             continue;
         }
@@ -1594,11 +1607,12 @@ void FillHumanQueues(std::uint32_t now)
     ScheduleQueues(demands);
 }
 
-// The caps of one bucket the autonomous seeder reads: the world's tracks, with the bucket's running match allowed to take a
-// top-up through the core's free-slot fill (it creates no instance).
+// The caps of one bucket the autonomous seeder reads: the world's tracks, with the seeder's own instance budget and the bucket's
+// running match allowed to take a top-up even at that budget.
 BgQueueCaps SeedCaps(std::vector<BgTrackFact> const& tracks, std::uint32_t listId, std::uint32_t bracket, bool running)
 {
-    BgQueueCaps caps = BgCapsOfTracks(tracks, S().maxInstances, S().maxBots, listId, bracket);
+    BgQueueCaps caps = BgCapsOfTracks(tracks, BgSeedInstances(S().maxInstances, S().autonomousMaxInstances), S().maxBots,
+        listId, bracket);
     caps.ownBucketRunning = running;
     return caps;
 }
@@ -1619,7 +1633,7 @@ struct SeedBucket
 void SeedAutonomousQueues(std::uint32_t now)
 {
     State& s = S();
-    if (!s.autonomous || !s.maxInstances || !s.maxBots)
+    if (!s.autonomous || !s.maxInstances || !s.autonomousMaxInstances || !s.maxBots)
         return;
     if (!HumanBuckets().empty())
         return;                                     // a human waits: the human fill owns queueing then
@@ -1828,6 +1842,12 @@ void LoadConfig()
     s.avMinPerTeam = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.Av.MinPlayersPerTeam", 10), 0, 40));
     s.avTactics = sConfigMgr->GetIntDefault("TortoiseBots.Bg.Av.Tactics", 0) != 0;
     s.maxInstances = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.MaxInstancesWithBots", 2), 0, 50));
+    std::int32_t const autonomousMax = std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.AutonomousMaxInstances", 1), 0, 50);
+    s.autonomousMaxInstances = BgSeedInstances(s.maxInstances, std::uint32_t(autonomousMax));
+    if (s.autonomousMaxInstances != std::uint32_t(autonomousMax))
+        TC_LOG_WARN("tortoisebots",
+            "TortoiseBots bg: TortoiseBots.Bg.AutonomousMaxInstances {} must stay below TortoiseBots.Bg.MaxInstancesWithBots {}; using {}",
+            autonomousMax, s.maxInstances, s.autonomousMaxInstances);
     s.maxBots = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.MaxBots", 50), 0, 2000));
     s.maxMinutes = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.MaxMinutes", 45), 1, 240));
 

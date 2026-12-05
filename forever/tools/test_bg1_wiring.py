@@ -765,7 +765,7 @@ def check_accept_recheck(src):
         "an invited human is not presence: his invite can lapse and leave the bots alone"
     assert "bool const deadlinePassed = BgInviteDeadlinePassed(now, track.inviteDeadlineMs);" in queued, \
         "a human who never enters gets the invitation declined at the core's window"
-    assert "BgHumanEntryInviteAnswer(usable, humanInside, acceptDue, deadlinePassed, track.autonomous && free)" in queued, \
+    assert "BgHumanEntryInviteAnswer(usable, humanInside, acceptDue, deadlinePassed, track.autonomous && S().autonomous && free)" in queued, \
         "one presence rule answers a free and a bound bot's invitation, and the seeder's bot-only match needs no human"
     human = text[text.index("bool HumanInInstance("):]
     human = human[:human.index("\n}")]

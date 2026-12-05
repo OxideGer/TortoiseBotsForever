@@ -139,6 +139,39 @@ int main()
     facts.minimum = 0;
     CHECK(!bg::BgPlanAutonomousSeed(facts).seed);
 
+    // The seeder has an instance budget of its own (Bg.AutonomousMaxInstances), never the fill's last slot. With the shipped
+    // MaxInstancesWithBots 2 the seeder runs one match, so a second map cannot take the slot a human's queue needs.
+    CHECK(bg::BgSeedInstances(2, 1) == 1);
+    CHECK(bg::BgSeedInstances(5, 2) == 2);
+    CHECK(bg::BgSeedInstances(2, 5) == 1);              // clamped below the fill's cap
+    CHECK(bg::BgSeedInstances(1, 1) == 0);              // the last slot is never the seeder's
+    CHECK(bg::BgSeedInstances(0, 1) == 0);
+    CHECK(bg::BgSeedInstances(5, 0) == 0);              // the operator turned the seeder's matches off
+
+    // One WSG seed (a queued reservation) spends the seeder's only instance: an AB bracket finds every candidate refused. The
+    // human fill still sees a free second slot on the same tracks.
+    std::vector<bg::BgTrackFact> reserved;
+    bg::BgTrackFact wsgReservation;
+    wsgReservation.listId = 2;
+    wsgReservation.bracket = 0;
+    wsgReservation.state = bg::BgTrackState::Queued;
+    reserved.push_back(wsgReservation);
+    bg::BgQueueFacts secondMap = FreeBot();
+    secondMap.caps = bg::BgCapsOfTracks(reserved, bg::BgSeedInstances(2, 1), 50, 3, 0);
+    CHECK(bg::BgQueueRefusalOf(secondMap) == bg::BgRefusal::MaxInstances);
+    bg::BgQueueFacts humanFillBot = FreeBot();
+    humanFillBot.caps = bg::BgCapsOfTracks(reserved, 2, 50, 3, 0);
+    CHECK(bg::BgQueueEligible(humanFillBot));
+
+    // A seeded queue entry with no invitation yet gives its slot back the moment a real player waits anywhere; an invited or
+    // inside bot stays, and with no human the entry keeps waiting for its bot-only match.
+    CHECK(bg::BgSeededQueueYields(true, true, false, false, true));
+    CHECK(!bg::BgSeededQueueYields(true, true, true, false, true));     // invited: the match counts it
+    CHECK(!bg::BgSeededQueueYields(true, true, false, true, true));     // inside: the match counts it
+    CHECK(!bg::BgSeededQueueYields(true, true, false, false, false));   // nobody waits: keep the seed
+    CHECK(!bg::BgSeededQueueYields(true, false, false, false, true));   // switch off: the orphan rule takes it
+    CHECK(!bg::BgSeededQueueYields(false, true, false, false, true));   // a human-fill bot follows its human
+
     // A commanded bot is never picked: its facts refuse it (Bound), and a queued, inside, run-bound, out-of-bracket or capped bot
     // is refused the same way before the seeder's available count sees it.
     bg::BgQueueFacts bot = FreeBot();

@@ -1133,15 +1133,28 @@ TortoiseBots.Bg.FillHumanQueues = 1
 #        Description: Bot-only battleground seeding: bots queue and play with no human in the match. With 1 and no real player
 #                     waiting in a battleground queue, the module seeds one bracket per map in Bg.Maps on its own: free, ungrouped
 #                     pool bots of the bracket queue on both teams up to the per-side target (the map's minimum plus one; five a
-#                     side per 5 s check), and the bracket is topped up while its match runs, under Bg.MaxInstancesWithBots and
-#                     Bg.MaxBots. Only a bracket that can field the map's per-side minimum on both teams is seeded. A bot this
-#                     switch queued accepts its invitation without a human and is not dropped as an orphan. With 0 only a human's
-#                     waiting queue is filled and a bracket holding only bots never starts an instance. Off by default: a
-#                     bot-only match costs pool bots that could be in the world.
+#                     side per 5 s check), and the bracket is topped up while its match runs, under Bg.AutonomousMaxInstances,
+#                     Bg.MaxInstancesWithBots and Bg.MaxBots. Only a bracket that can field the map's per-side minimum on both
+#                     teams is seeded. A bot this switch queued accepts its invitation without a human and is not dropped as an
+#                     orphan; a seeded queue entry with no invitation yet gives its slot back as soon as a real player waits in
+#                     a queue. With 0 only a human's waiting queue is filled and a bracket holding only bots never starts an
+#                     instance. Off by default: a bot-only match costs pool bots that could be in the world.
 #        Default:     0
 #
 
 TortoiseBots.Bg.Autonomous = 0
+
+#
+#    TortoiseBots.Bg.AutonomousMaxInstances
+#        Description: At most this many battleground instances the bot-only seeder runs at once. Always kept strictly below
+#                     Bg.MaxInstancesWithBots, so the last instance slot stays free for a real player's queue: with the default
+#                     instance cap of 2 the seeder runs one bot-only match, and a human who queues meanwhile still gets a
+#                     filled second match. A value at or above Bg.MaxInstancesWithBots is clamped to one below it and one
+#                     warning line says so. 0 turns the seeder's matches off (an instance cap below 2 does the same).
+#        Default:     1
+#
+
+TortoiseBots.Bg.AutonomousMaxInstances = 1
 
 #
 #    TortoiseBots.Bg.MinPlayersPerTeam

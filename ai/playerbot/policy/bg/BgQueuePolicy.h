@@ -130,6 +130,15 @@ inline BgQueueCaps BgCapsOfTracks(std::vector<BgTrackFact> const& tracks, std::u
     return caps;
 }
 
+// The bot-only seeder's own instance budget: Bg.AutonomousMaxInstances matches, and never the last slot the human fill may need
+// (Bg.MaxInstancesWithBots). With fewer than two slots there is no spare one, so the seeder seeds nothing.
+inline std::uint32_t BgSeedInstances(std::uint32_t maxInstancesWithBots, std::uint32_t autonomousMaxInstances)
+{
+    if (maxInstancesWithBots < 2)
+        return 0;
+    return std::min(autonomousMaxInstances, maxInstancesWithBots - 1);
+}
+
 struct BgQueueFacts
 {
     bool pool = false;          // BotMgr::IsPoolBot
@@ -422,6 +431,14 @@ inline BgAutonomousSeedPlan BgPlanAutonomousSeed(BgAutonomousSeedFacts const& fa
     }
     plan.seed = plan.side[0] != 0 || plan.side[1] != 0;
     return plan;
+}
+
+// A seeded queue entry with no invitation yet gives its instance slot back the moment a real player waits in any queue: the
+// seeder has stopped, and the entry would otherwise reserve a slot the human fill needs until the queue timeout. An invited or
+// inside bot stays, because the match already counts its slot.
+inline bool BgSeededQueueYields(bool autonomous, bool autonomousOn, bool invited, bool inside, bool humanWaiting)
+{
+    return autonomous && autonomousOn && humanWaiting && !invited && !inside;
 }
 
 // Refusals that still matter when an invitation comes due. A dead accepter is revived by the core and combat does not block

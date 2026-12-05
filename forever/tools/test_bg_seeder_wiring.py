@@ -6,9 +6,11 @@ The pure decision is `BgPlanAutonomousSeed` (tools/test_autonomous_bg_seed_polic
   2 it reads the same per-side target the human fill uses and queues through JoinBattlegroundQueue on both teams
   3 every candidate goes through BgQueueRefusalOf, so a commanded, grouped, queued, inside, run-bound or capped bot is never
     picked, and the caps are re-read after each bot queued (the pass cannot overspend Bg.MaxBots)
-  4 a seeded bot is marked autonomous: its invitation does not wait for a human and its queue entry is not an orphan
+  4 a seeded bot is marked autonomous: its invitation does not wait for a human and its queue entry is not an orphan while
+    the seeder is on; an entry with no invitation yet gives its slot back as soon as a real player queues
   5 the human fill and the group/bound tracking reset the flag, so a reused track is never mistaken for a seed
-  6 Bg.Autonomous's code fallback is the template's 0
+  6 Bg.Autonomous's code fallback is the template's 0, and the seeder's own instance budget (Bg.AutonomousMaxInstances,
+    default 1) always stays below Bg.MaxInstancesWithBots so a human's fill keeps the last slot
   7 the pure decision test (tools/test_autonomous_bg_seed_policy.cpp) builds and passes
 """
 import pathlib
@@ -22,6 +24,7 @@ HOST = ROOT / "forever/src/host/bg/TbBgQueue.cpp"
 POLICY = ROOT / "ai/playerbot/policy/bg/BgQueuePolicy.h"
 JOIN = ROOT / "ai/playerbot/policy/bg/BgJoinLeavePolicy.h"
 CONF = ROOT / "forever/conf/tortoisebots.conf.dist"
+DOCS = ROOT / "docs/server/settings/queues.md"
 
 
 def read(path):
@@ -35,6 +38,7 @@ class AutonomousSeederWiring(unittest.TestCase):
         cls.policy = read(POLICY)
         cls.join = read(JOIN)
         cls.conf = read(CONF)
+        cls.docs = read(DOCS)
 
     def seeder(self):
         text = self.host[self.host.index("void SeedAutonomousQueues("):]
@@ -42,7 +46,7 @@ class AutonomousSeederWiring(unittest.TestCase):
 
     def test_seeder_gate(self):
         seeder = self.seeder()
-        self.assertIn("if (!s.autonomous || !s.maxInstances || !s.maxBots)", seeder)
+        self.assertIn("if (!s.autonomous || !s.maxInstances || !s.autonomousMaxInstances || !s.maxBots)", seeder)
         self.assertIn("if (!HumanBuckets().empty())", seeder)
         update = self.host[self.host.index("bool Update(std::uint32_t diff)"):]
         update = update[:update.index("\n}")]
@@ -76,11 +80,26 @@ class AutonomousSeederWiring(unittest.TestCase):
         self.assertIn('LogEventImpl("queue", track, "autonomous"', seeder)
 
     def test_no_human_accept_and_no_orphan(self):
-        self.assertIn("track.autonomous && free", self.host,
-                      "a seeded free bot accepts its own bot-only match; a bot that got a master does not")
-        self.assertIn("|| track.autonomous", self.host,
-                      "a seeded queue entry is its bracket's demand, not an orphan")
+        self.assertIn("track.autonomous && S().autonomous && free", self.host,
+                      "a seeded free bot accepts its own bot-only match while the seeder is on; a bot that got a master does not")
+        self.assertIn("|| (track.autonomous && s.autonomous)", self.host,
+                      "a seeded queue entry is its bracket's demand, not an orphan, only while the seeder is on")
         self.assertIn("bool botOnlySeeded = false", self.join)
+
+    def test_own_instance_budget(self):
+        self.assertIn('GetIntDefault("TortoiseBots.Bg.AutonomousMaxInstances", 1)', self.host)
+        self.assertIn("BgSeedInstances(S().maxInstances, S().autonomousMaxInstances)", self.host)
+        self.assertIn("TortoiseBots.Bg.AutonomousMaxInstances = 1", self.conf)
+        self.assertIn("must stay below TortoiseBots.Bg.MaxInstancesWithBots", self.host,
+                      "a seeder cap at or above the fill's cap is clamped and logged")
+        self.assertIn("BgSeedInstances(s.maxInstances, std::uint32_t(autonomousMax))", self.host)
+        self.assertIn("`TortoiseBots.Bg.AutonomousMaxInstances`", self.docs)
+
+    def test_seeded_entry_yields_to_a_human(self):
+        self.assertIn(
+            "BgSeededQueueYields(track.autonomous, s.autonomous, track.invited, track.inside, !humanBuckets.empty())",
+            self.host, "an uninvited seeded entry gives its slot back as soon as a human waits")
+        self.assertIn('LogEvent("leave", track, "human-waiting"', self.host)
 
     def test_flags_reset(self):
         for marker in (

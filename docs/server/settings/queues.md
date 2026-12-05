@@ -41,6 +41,7 @@ For what the bots do, see [Dungeon & battleground queues](../../world/queues.md)
 | [`TortoiseBots.Bg.MaxBots`](#tortoisebotsbgmaxbots) | `tortoisebots.conf` | `50` | Bots held for battlegrounds server-wide. |
 | [`TortoiseBots.Bg.MaxMinutes`](#tortoisebotsbgmaxminutes) | `tortoisebots.conf` | `45` | Longest stay of one bot in one instance. |
 | [`TortoiseBots.Bg.Autonomous`](#tortoisebotsbgautonomous) | `tortoisebots.conf` | `0` | Seeds bot-only matches when nobody is waiting. |
+| [`TortoiseBots.Bg.AutonomousMaxInstances`](#tortoisebotsbgautonomousmaxinstances) | `tortoisebots.conf` | `1` | Bot-only instances the seeder runs at once. |
 
 ## Group Finder fill
 
@@ -189,11 +190,17 @@ Whether the module seeds bot-only matches when nobody is waiting.
 
 At `1`, once no real player waits in a battleground queue, the module seeds bot-only matches on its own. For each battleground map in [`TortoiseBots.Bg.Maps`](#tortoisebotsbgmaps) (Warsong Gulch, Arathi Basin, and Alterac Valley when `av` is added; the random queue is not seeded) it picks one level bracket (the one already holding the module's bots, otherwise the most populated one that can field the map's per-side minimum on **both** teams) and queues free, ungrouped pool bots on both teams up to the same per-side target the human fill uses (the module minimum plus one; five a side per five-second check).
 
-A match that is running is topped up when a bot leaves, and the seeder stops at [`TortoiseBots.Bg.MaxInstancesWithBots`](#tortoisebotsbgmaxinstanceswithbots) and [`TortoiseBots.Bg.MaxBots`](#tortoisebotsbgmaxbots). A bot this seeder queued accepts its invitation without a human in the instance; it is not dropped as an orphan.
+A match that is running is topped up when a bot leaves. The seeder runs at most [`TortoiseBots.Bg.AutonomousMaxInstances`](#tortoisebotsbgautonomousmaxinstances) bot-only matches at once, always one below [`TortoiseBots.Bg.MaxInstancesWithBots`](#tortoisebotsbgmaxinstanceswithbots), and stops at [`TortoiseBots.Bg.MaxBots`](#tortoisebotsbgmaxbots). A bot this seeder queued accepts its invitation without a human in the instance; it is not dropped as an orphan. The moment a real player waits in any battleground queue, seeded entries that have no invitation yet leave the queue and return to the pool, so the seeder cannot hold an instance slot a human's fill needs; a seeded bot already invited or inside keeps its place.
 
 At `0`, only a real player's waiting queue is filled, and a bracket holding nothing but the module's bots never starts an instance.
 
-This costs pool bots that would otherwise be out in the world: one WSG match at the default minimum is twelve bots, one AB match another twelve, and AV is twenty-two. Leave it `0` unless you want the server to have a match running with nobody online.
+This costs pool bots that would otherwise be out in the world: one WSG match at the default minimum is twelve bots, and with the default single bot-only instance that is the whole cost (AV is twenty-two for its one match). Leave it `0` unless you want the server to have a match running with nobody online.
+
+### `TortoiseBots.Bg.AutonomousMaxInstances`
+How many bot-only battleground instances the seeder keeps at once.
+**Default:** `1` · **Values:** 0 to 50 · **Restart:** not needed (`.reload config` re-reads it)
+
+Always kept strictly below [`TortoiseBots.Bg.MaxInstancesWithBots`](#tortoisebotsbgmaxinstanceswithbots): the last instance slot belongs to a real player's queue, so with the default caps the seeder runs one bot-only match and a human who queues in another bracket still gets a filled second match. A value at or above the instance cap is clamped to one below it, and one warning line says so. `0` turns the seeder's matches off; an instance cap below two does the same, because no slot is spare.
 
 ## Keys that do nothing on the Forever build
 
