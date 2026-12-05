@@ -25630,6 +25630,116 @@ static void TestLandMineNeverHoldsTheRowAndTheAgentStillDoes()
     CHECK(r2.step == 0);
 }
 
+// Round 9, Gnomeregan row 148 (live 2026-12-06, gnome-881d): `fight-end step=148 engaged 6234 0% victim, 6212 8% victim fled`
+// then `step=149 pack cleared` with no survivor named. The Dark Iron Agent 6212, the row's own pulled unit, ran for help at
+// 8 % and the record's lookup did not find it (Gone) or could not read it (Unknown) on a tick: the record dropped it for good
+// and the row cleared. Leaving the lookup is no death: the run holds the row on the unit's last alive read, does not chase it
+// past the flee finish, and pauses naming it when it does not come back. A unit that did not run and left the map does not
+// hold, but the clear names it; a death clears.
+static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r, std::uint32_t health, bool fleeing)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = health;
+        agent.maxHealth = 100;
+        agent.fleeing = fleeing;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {agent};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101));
+    };
+    for (OwnUnitState lost : {OwnUnitState::Gone, OwnUnitState::Unknown})
+    {
+        Run r = Start(&plan);
+        fought(r, 8, true);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact unread;
+        unread.guid = 0x101;
+        unread.state = lost;
+        after.stepFightUnits = {unread};
+        std::string const order = Tick(r, after);
+        CHECK(r.step == 0 && r.state == State::Running); // the 12-06 run cleared here
+        CHECK(order.compare(0, 9, "pullback ") != 0);   // nothing to pull: the map does not find it
+        CHECK(r.stepOwnFought.count(0x101));
+        CHECK(Has(r.note, "6212") && Has(r.note, "8%") && Has(r.note, "0x0000000000000101"));
+        CHECK(Has(r.fightShape.record, "6212 0x0000000000000101") && Has(r.fightShape.record, "holds"));
+        CHECK(Has(FightShapeText(r.fightShape), "; record 6212"));
+        CHECK(Has(StepHoldText(r, after), "fight-units 6212 0x0000000000000101"));
+        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            Tick(r, after);
+        CHECK(r.step == 0);
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "pack left alive: 6212 8% 0x0000000000000101"));
+        // It comes back into the lookup alive within the flee finish's reach: the hold pulls it as before.
+        Run back = Start(&plan);
+        fought(back, 8, true);
+        Tick(back, after);
+        Facts seen = after;
+        seen.stepFightUnits = {Held(0x101, 6212, 8)};
+        seen.stepFightUnits[0].x = 10.0f;
+        CHECK(Tick(back, seen).compare(0, 9, "pullback ") == 0);
+        CHECK(back.step == 0 && back.packRepulls == 1);
+    }
+    // Read alive but fled 80 yd to another pack: not chased, held, then a pause naming it.
+    {
+        Run r = Start(&plan);
+        fought(r, 8, true);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        after.stepFightUnits = {Held(0x101, 6212, 8)};
+        after.stepFightUnits[0].x = 120.0f;
+        after.stepFightUnits[0].fleeing = true;
+        for (std::uint32_t ms = 0; ms + kTickMs < kFledHoldWaitMs; ms += kTickMs)
+            CHECK(Tick(r, after).compare(0, 9, "pullback ") != 0);
+        CHECK(r.step == 0 && r.state == State::Running && Has(r.note, "does not chase"));
+        Tick(r, after);
+        CHECK(r.state == State::Paused && Has(r.note, "6212 8% 0x0000000000000101") && Has(r.note, "yd from the fight"));
+    }
+    // A fear on a whole unit is no runner: read alive 80 yd out at 90 %, it is pulled again as before.
+    {
+        Run r = Start(&plan);
+        fought(r, 90, true);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        after.stepFightUnits = {Held(0x101, 6212, 90)};
+        after.stepFightUnits[0].x = 120.0f;
+        CHECK(Tick(r, after).compare(0, 9, "pullback ") == 0);
+    }
+    // A unit that did not run (an add despawned whole) does not hold; the clear names it. A death clears.
+    {
+        Run r = Start(&plan);
+        fought(r, 100, false);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        after.stepFightUnits = {Held(0x101, 6212, 0, OwnUnitState::Gone)};
+        Tick(r, after);
+        CHECK(r.step == 1);
+        CHECK(Has(r.note, "6212 0x0000000000000101 last 100% (not found by the map)"));
+        Run d = Start(&plan);
+        fought(d, 8, true);
+        after.stepFightUnits = {Held(0x101, 6212, 0, OwnUnitState::Dead)};
+        Tick(d, after);
+        CHECK(d.step == 1 && d.state == State::Running);
+    }
+}
+
 // Round 8: a row that clears while a unit of its fight record stands alive and unheld says so in its note (the unit and the
 // rule that dropped it), and so does a unit judged not the row's. The 12-06 events said only "pack cleared".
 static void TestClearNoteNamesWhatTheFightRecordLeftAlive()
@@ -48616,6 +48726,7 @@ int main()
     TestHoldTextOnlyWhenTheReadListsNothingOpen();
     TestPackMemberFirstSeenAtTheStandIsTheRowsAndHoldsWhenItFlees();
     TestLandMineNeverHoldsTheRowAndTheAgentStillDoes();
+    TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();
     TestWalkFloorRestsBeforeAMoveStep();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();

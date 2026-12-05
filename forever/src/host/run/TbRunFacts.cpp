@@ -2140,6 +2140,7 @@ void ReadStep(Ctx& c, Facts& f)
                         fact.health = std::uint32_t(unit->GetHealthPct());
                         fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
                         fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
+                        fact.fleeing = IsFleeingMob(unit);
                     }
                 }
             }
