@@ -24608,6 +24608,33 @@ static void TestUnengagedSpawnHoldIsBounded()
     CHECK(Has(r.note, "6212 spawn 513") && Has(r.note, "never engaged"));
 }
 
+// An unfought spawn must not keep the party in a fight against unrelated enemies: the own-fight exit reads the row's
+// end without the spawn hold, so the fight ends and the bounded spawn hold then runs in the pull path.
+static void TestUnfoughtSpawnDoesNotBlockTheFightExit()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.fighting = true;
+    r.ownFightSeen = true;
+    r.ownFightStep = r.step;
+    r.fightMs = kFightCapMs + 1;
+    Facts f = Party(0);
+    UnitFact unrelated = Unit(0x900, 11373, 15.0f);
+    unrelated.x = 20.0f;
+    unrelated.y = 0.0f;
+    unrelated.z = 0.0f;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {unrelated};
+    f.ownFightRead = true;
+    f.stepPackSpawns = {Spawn(0x201, 6212)};
+    Tick(r, f);
+    CHECK(r.ownFightCleared && r.fightReentry);
+    CHECK(r.step == 0 && r.spawnHoldMs == kTickMs); // the row holds on its spawn in the pull path now
+}
+
 // A patrol-role matched spawn the patroller read never lists (its loop runs beyond kPatrolSeeYd) and a spawn the pull
 // read classifies as Left never hold the row: dev clears both at once.
 static void TestPatrolAndLeftSpawnsNeverHold()
@@ -46870,6 +46897,7 @@ int main()
     TestResidueOutOfReachUnitNeverHolds();
     TestHoldPullRefusedUnreachableLeavesItForTheStep();
     TestUnengagedSpawnHoldIsBounded();
+    TestUnfoughtSpawnDoesNotBlockTheFightExit();
     TestPatrolAndLeftSpawnsNeverHold();
     TestFoughtSurvivorKeepsThePauseWithItsSpawnNamed();
     TestIdleCeilingPauseNamesTheHold();

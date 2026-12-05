@@ -4053,7 +4053,7 @@ struct Run
 // fight engaged and left alive, wherever it stands (ClassifyPullRead's fought rule), so a survivor of the fight past
 // the read's bands still holds the step.
 enum class FightEnd : std::uint8_t { NotYet, OutOfReach, Friendly, Cleared, BossDown };
-inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s);
+inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s, bool spawnHold = true);
 
 // The fight-end event's shape (Run::FightShape): one engaged unit joins once and keeps the place it was first read at; a
 // later read updates its hp and latches its victim flag. Only the engaged read carries hit points, so a unit from
@@ -18978,18 +18978,27 @@ inline std::size_t StepPackSpawnsOpen(Run const& r, Facts const& f)
     return n;
 }
 
+// Whether one of the row's own engaged units (its fight record) still holds it: alive and still the row's to kill.
+inline bool StepFightUnitsHold(Run const& r, Facts const& f)
+{
+    for (OwnUnitFact const& u : f.stepFightUnits)
+        if (StepFightUnitHolds(r, u))
+            return true;
+    return false;
+}
+
 // Whether the row's own fight still holds it: one of its own engaged units is alive and still the row's to kill, or one
 // of its own unfought spawns stands alive within the spawn bound (kSpawnHoldMs). Positive evidence only; a mine is
 // neither recorded nor an own spawn.
 inline bool StepFightHolds(Run const& r, Facts const& f)
 {
-    for (OwnUnitFact const& u : f.stepFightUnits)
-        if (StepFightUnitHolds(r, u))
-            return true;
-    return !r.spawnHoldSpent && StepPackSpawnsOpen(r, f) > 0;
+    return StepFightUnitsHold(r, f) || (!r.spawnHoldSpent && StepPackSpawnsOpen(r, f) > 0);
 }
 
-inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s)
+// `spawnHold` false: the end rule without the unfought-spawn hold. The own-fight exit reads it that way: an unrelated
+// enemy that keeps the party in combat must not keep the row's fight open on a body the party never engaged (the spawn
+// bound would then never run), and out of combat the pull path holds the row for its spawn as usual.
+inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s, bool spawnHold)
 {
     if (!f.seen || OpenUnits(r, f.units) > 0)
         return FightEnd::NotYet;
@@ -19016,7 +19025,7 @@ inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s)
         // an empty row. A unit or spawn the run gave up on (passed, unreachable, left for the step, a patroller that
         // did not come, a patrol-role spawn or one the read lists as Left) never holds it, and a spawn the fight never
         // engaged holds only within kSpawnHoldMs: a row the earlier rules clear still clears.
-        if (StepFightHolds(r, f))
+        if (spawnHold ? StepFightHolds(r, f) : StepFightUnitsHold(r, f))
             return FightEnd::NotYet;
         return FightEnd::Cleared;
     }
@@ -28160,7 +28169,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         (bossRowDown ||
             (f.engagedRead && !f.staleCombat && !f.engagedUnits.empty() && f.ownFightRead && r.ownFightSeen &&
                 r.ownFightGuids.empty() && overForStep && (r.ownFightCleared || r.fightMs > kFightCapMs) &&
-                (!ownFightRow || FightStepEnd(r, f, *s) != FightEnd::NotYet)));
+                // Without the unfought-spawn hold: a body this row never engaged is no reason to keep a fight
+                // against unrelated enemies open (and the spawn bound only runs out of combat, in the pull path).
+                (!ownFightRow || FightStepEnd(r, f, *s, false) != FightEnd::NotYet)));
     if (ownFightOver)
     {
         r.ownFightCleared = true;

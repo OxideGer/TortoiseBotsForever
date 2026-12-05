@@ -493,7 +493,7 @@ A plan whose map, creature, object or item this world's database does not have, 
 
 ### Cost
 
-A running run ticks once per second with at most one local grid search near the lead bot within 60 yd.
+A running run ticks once per second with at most one local grid search near the lead bot, within 60 yd (a `wait_clear` row's own scan reaches past its radius, up to 120 yd, so a guarded spawn that walked off is still found by its spawn point).
 A hold done by data reads one value a tick, attacker sets come from the core, and nothing touches the database after startup.
 The item check reads the party's bags once at a start, then once a tick only while the current leg has door or optional item rows (and while the run still gives items). The rescue's own read is one grid scan at the point the policy asks about, never per tick.
 Not supported:

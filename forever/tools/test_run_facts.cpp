@@ -143,6 +143,9 @@ struct Mob
     bool packSpawn = false; // one of the step's own unit rows matched to a spawn: the pack-clear hold reads it
     bool spawnLoaded = true; // false: no creature stands on the spawn (its body is gone)
     bool respawnPending = false; // ... and the map says it is waiting to respawn
+    // a wait_clear guard: the creature's own DB spawn (the row guards that spawn wherever the creature has walked)
+    bool clearGuard = false;
+    float clearSpawnX = 0, clearSpawnY = 0, clearSpawnZ = 0;
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -301,6 +304,22 @@ public:
             out.push_back(s);
         }
         return !out.empty();
+    }
+    float clearRange = -1.0f;
+    void ClearHostiles(float range, std::vector<fx::ClearObs>& out) override
+    {
+        clearRange = range;
+        for (Mob const& m : mobs)
+        {
+            if (!m.clearGuard || !m.alive || Dist2(x, y, m.x, m.y) > range)
+                continue;
+            fx::ClearObs o;
+            o.x = m.x; o.y = m.y; o.z = m.z;
+            o.entry = m.entry;
+            o.hasSpawn = true;
+            o.spawnX = m.clearSpawnX; o.spawnY = m.clearSpawnY; o.spawnZ = m.clearSpawnZ;
+            out.push_back(o);
+        }
     }
     void HopCandidates(float range, float cx, float cy, float, std::vector<fx::HopObs>& out) override
     {
@@ -822,6 +841,35 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
             failures.push_back("pack spawns: a spawn the read lists as Left is flagged, a patrol-role spawn keeps its role");
         else
             std::printf("pack spawns: Left flag and patrol role read: ok\n");
+    }
+    // a wait_clear row guards the spawns its radius holds: a guard that walked 20 yd off its spawn (the row's
+    // radius is 12) is still read, so the scan reaches past the radius and the row does not advance on a living pack
+    {
+        ai::DungeonPlan clearPlan;
+        PlanStep wait;
+        wait.kind = PlanStepKind::WaitClear;
+        wait.x = 0.0f; wait.y = 0.0f; wait.z = 0.0f;
+        wait.radius = 12.0f;
+        wait.timeoutS = 30;
+        clearPlan.steps = { wait };
+        Run r = Start(&clearPlan);
+        ScriptWorld w;
+        w.Prepare(r);
+        w.x = 0.0f; w.y = 0.0f; w.z = 0.0f;
+        Mob guard;
+        guard.handle = 6001; guard.entry = 6232;
+        guard.x = 20.0f; guard.y = 0.0f; guard.z = 0.0f;
+        guard.clearGuard = true; // its spawn is the row's own point; the creature walked 20 yd off it
+        w.mobs = { guard };
+        Facts f;
+        fx::LeadView lead; lead.x = 0.0f; lead.y = 0.0f; lead.z = 0.0f; lead.alive = true; lead.mapId = clearPlan.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        NoteChanged(f);
+        if (f.clearUnits.size() != 1 || f.clearUnits[0].entry != 6232 || w.clearRange <= 20.0f)
+            failures.push_back("wait_clear: a guard that walked past the row's radius is still read by its spawn");
+        else
+            std::printf("wait_clear: an off-spawn guard is read past the radius: ok\n");
     }
     // the lead floor and the lead's facts
     {

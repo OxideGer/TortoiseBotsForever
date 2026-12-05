@@ -1845,7 +1845,10 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                 break;
             }
             std::vector<ClearObs> hostiles;
-            w.ClearHostiles(std::min(toPoint + step->radius, 2.0f * kSeeYd), hostiles);
+            // A row that guards a spawn keeps holding while that creature lives wherever it walked (ReadWaitClear's
+            // spawn binding), so the scan reaches past the radius: a guard that walked out of a radius-sized scan was
+            // lost and the row advanced on a living pack (the Gnomeregan wall's 6232).
+            w.ClearHostiles(std::min(toPoint + step->radius + kSpawnPatrolSeeYd, 2.0f * kSeeYd), hostiles);
             ReadWaitClear(f, *step, hostiles);
             break;
         }
