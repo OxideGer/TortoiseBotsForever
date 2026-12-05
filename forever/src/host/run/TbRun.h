@@ -31,7 +31,7 @@ namespace run
 {
 constexpr size_t kEventRing = 1024;   // a 63-minute run overflowed 200 events; `events since=` names the oldest seq kept
 
-// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt | skip-refused | bag-clear, and since
+// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt | skip-refused | bag-clear | event-hp, and since
 // slice 9 (package C9) open | object | loot | item | clear (a task or a wait step of the plan ended: `unit` = the object's or boss's entry, `why` = what it saw).
 // `step`, `leg` and `unit` are -1 when the event has none (the record then omits the key: an unknown number is never written as a number).
 struct RunEvent
@@ -107,6 +107,8 @@ struct RunRec
     uint32 ticks = 0;
     bool releasePending = false;                 // #805: the run has ended in a fight, its party release (stay, hold, roles, bindings, cleanup) waits for the fight to end
     uint32 releasePendingSinceMs = 0;            // the clock of that stop; kReleasePendingMaxMs later the release runs whatever the fight does
+    uint8 stopDropPasses = stoppolicy::kStopDropPasses;   // #879: the combat-drop passes since the run ended (kStopDropPasses: none pending); a deferred stop starts it at 0
+    uint32 stopDropNextMs = 0;                   // #879: the clock of that next pass (the stop's own runs at once, then kStopDropRecheckMs on)
     stoppolicy::LeadWatch leadWatch;             // #805: how long the lead bot could not be read / has been dead (TbRunStopPure.h)
     uint32 instanceId = 0;                       // R6 (review item 4): the leader's instance of the plan's map at the start; the lead in another instance ends the run
     std::string pauseCode;                       // the machine word of the next pause event's `why=` (outside-order, player-in-group, lead-off-map, command, bags-full, loot-method); empty: the run's own note
@@ -117,6 +119,10 @@ struct RunRec
     DungeonRun::Phase seenPhase = DungeonRun::Phase::Begin;
     size_t seenStep = 0;
     bool seenCombat = false;
+    // A fight-end event the kill grace still holds: its line goes out when the grace ends, so a kill that lands a
+    // second after the fight is in it (Run::fightGraceOn).
+    bool fightEndPending = false;
+    std::string fightEndWhy;
     bool seenWipe = false;
     std::set<std::string> seenDead;             // #809: the members whose current death is counted; an absent member keeps its mark
     std::set<std::string> seenAbsent;           // #809: the members really out of the world, the connected only between maps left out (a 'left' event is written once per absence)
@@ -144,6 +150,9 @@ struct RunRec
     std::map<ObjectGuid, uint32> reviveRefusedNoteMs;
     // The last hold note a pending revive teleport wrote (gather::kHoldNoteMs): the gather's hold is a record, not a per-tick line.
     uint32 reviveHoldNoteMs = 0;
+    // The run clock (Run::runMs) of the last `event-hp` event: an escort event's NPC health is logged every
+    // kEscortHpEventMs, so a live run shows its damage curve. 0 = none logged yet.
+    uint32 escortHpNoteMs = 0;
 
     // ---- S9 (package C9): what the run keys and the step-end events read. Plain data from the last tick's facts: the facts the policy decided on. ----
     std::string carrier;                         // the bot a loot / open / use_item step goes to (empty on any other step)

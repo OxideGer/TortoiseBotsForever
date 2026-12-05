@@ -600,10 +600,20 @@ uint32 StayParty(RunRec const& rec)
     return stayed;
 }
 
+// A unit attacking the bot, or its live pet: a fight that is being had. A run's end never cuts it (#805), so it is what keeps a pull going and what the
+// stop's combat drop leaves alone.
+bool UnderAttack(Player* bot)
+{
+    Pet* pet = bot->GetPet();
+    bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+    return !bot->getAttackers().empty() || (petLive && !pet->getAttackers().empty());
+}
+
 // R6 (review item 1): everything the run still has in flight dies with it. The run's orders are queued (the executor's call) and run by the bots' engines at
 // their next tick, up to 15 s later; a stop or a pause that came between the call and that tick must not be followed by a pull, a move, a focus attack or a
 // rest. For the leader and every bound member: the queued orders of the run (fromRun) are removed (a hand-typed order stays), and a pull the run started (the
-// tank's pull strategy, every member's join window and hold) is ended. Called BEFORE the final stay of a stop, on a pause and when a stop is pending.
+// tank's pull strategy, every member's join window and hold) is ended where nothing fights the bot: a pull units are already attacking is a fight in
+// progress, which a run's end never cuts (#805). Called BEFORE the final stay of a stop, on a pause and when a stop is pending.
 void CancelRunWork(RunRec const& rec, bool endPulls)
 {
     // Review fix 2: the executor's list of orders still waiting for their result goes with the queued orders. CancelRunOrders leaves the bot's result at
@@ -616,7 +626,8 @@ void CancelRunWork(RunRec const& rec, bool endPulls)
         h3::CancelRunOrders(guid);
         if (endPulls)
             if (Player* bot = InWorld(guid))
-                h3::EndRunPull(bot);
+                if (stoppolicy::EndsRunPull(UnderAttack(bot)))
+                    h3::EndRunPull(bot);
     }
 }
 
@@ -631,6 +642,70 @@ void DropFocusMark(RunRec const& rec, uint64 handle)
     uint8 const icon = DungeonRun::kFocusIcon;
     if (group->GetTargetIcon(icon) == unit)
         group->SetTargetIcon(icon, ObjectGuid::Empty, rec.leader);
+}
+
+// #879: the target a run's attack or focus order leaves on a bot. `attack rti target` commits the marked unit as the bot's "attack target",
+// "explicit attack target" and "current target" (AttackAction::CommitExplicitAttackTarget), and those are what keep it swinging at a mob after the
+// skull is gone. Clearing them (and the cached marks the picks read) is what lets a stopped party go back to defending itself.
+void ClearRunTargets(Player* bot)
+{
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    ai::AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context)
+        return;
+    for (char const* name : { "attack target", "explicit attack target", "automated attack target" })
+        if (ai::Value<ObjectGuid>* target = context->GetValue<ObjectGuid>(name))
+            target->Set(ObjectGuid());
+    if (ai::Value<Unit*>* target = context->GetValue<Unit*>("current target"))
+        target->Set(nullptr);
+    for (char const* name : { "rti target", "dps target", "tank target" })
+        if (ai::Value<Unit*>* target = context->GetValue<Unit*>(name))
+            target->Reset();
+}
+
+// #879: a run that stops or finishes takes its own marks off at once. A focus order leaves the skull on a unit for the whole fight, and every
+// damage bot's target pick reads the group's skull (RtiTargetValue, DpsTargetValue), so a skull that outlives the run draws the party at a mob
+// nobody ordered them to fight. The recorded marks come off where they still are (a player who moved one keeps it), and no member keeps the
+// target the run's orders committed.
+void ClearRunMarks(RunRec& rec)
+{
+    uint64 const marks[] = { rec.run.focusIconClear, rec.run.focusIconGuid, rec.run.prevFocusIconGuid };
+    for (uint64 handle : marks)
+        if (handle)
+            DropFocusMark(rec, handle);
+    rec.run.focusIconClear = 0;
+    rec.run.focusIconGuid = 0;
+    rec.run.prevFocusIconGuid = 0;
+    for (ObjectGuid guid : PartyGuids(rec))
+        if (BotMgr::Instance().IsBot(guid))
+            ClearRunTargets(InWorld(guid));
+}
+
+// #879: the combat drop of a stop or an end (stoppolicy::DropsStopFight): bots only, and only those no unit attacks. A bot no one is fighting
+// drops its own victim and its combat flag through CombatStopWithPets, the drop path the policy's CombatDropTick uses, while a bot something is
+// attacking keeps its fight. Bounded to kStopDropPasses per record: the pass at the stop/end, one re-check kStopDropRecheckMs later.
+void ApplyStopCombatDrops(RunRec& rec, uint32 nowMs)
+{
+    for (ObjectGuid guid : PartyGuids(rec))
+    {
+        Player* bot = InWorld(guid);
+        if (!bot || !BotMgr::Instance().IsBot(guid))
+            continue;
+        Pet* pet = bot->GetPet();
+        bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+        stoppolicy::StopFight fight;
+        fight.alive = bot->IsAlive();
+        fight.anyVictim = bot->GetVictim() != nullptr || (petLive && pet->GetVictim() != nullptr);
+        fight.anyAttackers = UnderAttack(bot);
+        fight.anyFlag = bot->IsInCombat() || (petLive && pet->IsInCombat());
+        if (!stoppolicy::DropsStopFight(fight))
+            continue;
+        bot->CombatStopWithPets(false);     // the victim and the flag: an in-flight cast (a bandage) is not cut
+        ClearRunTargets(bot);
+    }
+    if (rec.stopDropPasses < stoppolicy::kStopDropPasses)
+        ++rec.stopDropPasses;
+    rec.stopDropNextMs = nowMs + stoppolicy::kStopDropRecheckMs;
 }
 
 // G8 (review): the marks the run could not take off at its end. A finished run is not ticked any more and its record is replaced by the leader's next run, so
@@ -1074,7 +1149,7 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         if (run.state == State::Paused)
         {
             ++rec.pauses;
-            CancelRunWork(rec, true);       // R6: a paused run has no order in flight and no pull hold (the order of this very tick included)
+            CancelRunWork(rec, true);       // R6: a paused run has no order in flight and no pull hold nobody is fighting (the order of this very tick included)
             Note(rec, nowMs, "pause", current, rec.pauseCode.empty() ? run.note : rec.pauseCode);
         }
         else if (run.state == State::Running)
@@ -1104,19 +1179,46 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         // The fight's shape: what it engaged, the party's lowest hp and its kills, so a run's events prove the
         // shape the fight had. The policy latched it over the fight's ticks (the fight-end tick reads nothing
         // engaged); a fight it did not see end (a paused or a player-led run) takes this tick's reads instead.
-        std::string why;
-        if (rec.run.fightShapeReady)
+        auto fightEndLine = [&]()
         {
-            why = DungeonRun::FightShapeText(rec.run.fightShape);
-            rec.run.fightShapeReady = false;
+            if (rec.run.fightShapeReady)
+            {
+                rec.run.fightShapeReady = false;
+                return DungeonRun::FightShapeText(rec.run.fightShape);
+            }
+            if (rec.fightEndPending)
+                return rec.fightEndWhy;
+            DungeonRun::Run::FightShape shape;
+            DungeonRun::NoteFightShapeFacts(shape, *f);
+            return DungeonRun::FightShapeText(shape);
+        };
+        // A fight whose round the kill grace still holds has not ended in the run's eyes: an enemy at 3 % dies a
+        // second later, so the line waits for the grace and names the kill. One line per fight, unchanged format.
+        bool const graceHoldsFightEnd = rec.run.fightGraceOn && rec.run.state == DungeonRun::State::Running;
+        if (graceHoldsFightEnd)
+        {
+            rec.fightEndPending = true;
+            rec.fightEndWhy = DungeonRun::FightShapeText(rec.run.fightShape);
         }
         else
         {
-            DungeonRun::Run::FightShape shape;
-            DungeonRun::NoteFightShapeFacts(shape, *f);
-            why = DungeonRun::FightShapeText(shape);
+            Note(rec, nowMs, "fight-end", current, fightEndLine());
+            rec.fightEndPending = false;
+            rec.fightEndWhy.clear();
         }
-        Note(rec, nowMs, "fight-end", current, why);
+    }
+    else if (rec.fightEndPending)
+    {
+        // The held line's fight had its grace; the deaths it waited for are in the shape now.
+        if (rec.run.fightShapeReady)
+            rec.fightEndWhy = DungeonRun::FightShapeText(rec.run.fightShape);
+        if (!rec.run.fightGraceOn || rec.run.state != DungeonRun::State::Running)
+        {
+            Note(rec, nowMs, "fight-end", current, rec.fightEndWhy);
+            rec.fightEndPending = false;
+            rec.fightEndWhy.clear();
+            rec.run.fightShapeReady = false;
+        }
     }
     rec.seenCombat = f->anyInCombat;
     // #809: a member out of the world is not dead (the facts list it among the dead so the run waits for it): it is written once as left,
@@ -1173,6 +1275,21 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
             NoteSpot(rec.wipeSpots, rec, nowMs, x / fallen, y / fallen, z / fallen, firstRole);
     }
     rec.seenWipe = wipe;
+    // An escort event's NPC health, every kEscortHpEventMs: the run's own fights are what protect him (a healer cannot
+    // heal him), so a live run's events show the damage curve. The event's first read logs at once.
+    if (f->eventNpcRead && f->eventNpcAlive && f->eventNpcHealthPct >= 0.0f && plan)
+    {
+        if (rec.escortHpNoteMs == 0 || run.runMs - rec.escortHpNoteMs >= DungeonRun::kEscortHpEventMs)
+        {
+            rec.escortHpNoteMs = run.runMs ? run.runMs : 1;
+            std::size_t const start = DungeonRun::EventGossipStartStep(run);
+            std::string why = "the escort's NPC";
+            if (start != static_cast<std::size_t>(-1) && start < plan->steps.size() && plan->steps[start].entry)
+                why += " (" + std::to_string(plan->steps[start].entry) + ")";
+            why += " " + std::to_string(int(f->eventNpcHealthPct + 0.5f)) + " %";
+            Note(rec, nowMs, "event-hp", current, why);
+        }
+    }
     // The boss the run stands at: read dead or alive only from what the facts really read (a boss never read is not listed).
     if (current >= 0 && plan->steps[current].kind == ai::PlanStepKind::Boss && plan->steps[current].entry)
     {
@@ -1223,15 +1340,24 @@ uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)
 
 // The run ends (stopped or done): the party stays, the binding goes back, the facts glue forgets the run. The record stays for `status` and `events`.
 // `deferRelease` (#805, a stop that came in a fight): the run ends at once (state stopped, no new order, the end line and the dashboard feed) but the
-// party release waits for the fight: nothing the bots do is interrupted, the queued orders of the run are removed (a pull that is fighting stays) and
-// Update runs ReleaseParty on the first second without combat, or kReleasePendingMaxMs after the stop at the latest.
+// party release waits for the fight: nothing the bots do is interrupted, the queued orders and the run's pull are ended, and Update runs ReleaseParty
+// on the first second without combat, or kReleasePendingMaxMs after the stop at the latest.
+// #879: whatever the release does, the run's own marks, targets and fights go at once: the skull its focus put up, the attack targets its orders
+// committed, and (one pass now, one after kStopDropRecheckMs) every member's fight with units that are not attacking it. A fight something is having
+// with the bots goes on; the record's release still waits for it as before. Every end passes here (Finish is the only writer of endedMs), so a natural
+// end (the time limit, a dead lead, the plan done, a skip past its last step) lets go of those fights exactly as a stop does.
 uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)
 {
     Observe(rec, nowMs, nullptr);
+    ClearRunMarks(rec);
+    // #879: the drop runs while the record still has its party: ReleaseParty gives every binding back (`rec.bound` empties), and a late end pass
+    // would then only see the leader.
+    rec.stopDropPasses = 0;
+    ApplyStopCombatDrops(rec, nowMs);       // one pass now; Update runs the re-check kStopDropRecheckMs on
     uint32 stayed = 0;
     if (deferRelease)
     {
-        CancelRunWork(rec, false);          // the run gives no order from here on; the fight that is going on is not cut
+        CancelRunWork(rec, true);           // the run gives no order from here on, and no pull it started pulls another pack
         BaselineOrders(rec);                // a hand order typed after the stop is the newer decision (Update: DecideRelease)
         rec.releasePending = true;
         rec.releasePendingSinceMs = nowMs ? nowMs : 1;
@@ -1675,6 +1801,16 @@ void TickRun(RunRec& rec, uint32 nowMs)
             if (DungeonRun::CeilingFightOverWhilePaused(run, PartyInCombat(rec), dt))
                 BaselineOrders(rec);
         }
+        else if (DungeonRun::RenamePauseToLeadOffMap(run, lead != nullptr, lead && lead->IsInWorld(),
+                     lead && lead->IsBeingTeleported(), lead ? lead->GetMapId() : 0u, plan->map))
+        {
+            // A pause that goes on by itself must not hide the lead leaving the plan's map for the rest of it: the real
+            // cause is named at once instead of after the next resume. A pause that needs a human keeps its own note and
+            // stop, and is never resumed by the lead coming back.
+            PauseWith(rec, "lead-off-map");
+            Observe(rec, nowMs, nullptr);
+            return;
+        }
         Observe(rec, nowMs, nullptr);
         return;
     }
@@ -1720,7 +1856,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
         anchor = PlayerLedPick(rec, lead);
 
     // A pull step none of whose members the unit rows matched to a spawn of this map is skipped as not cleared, never guessed (spec 5.3 "Pack lookup").
-    if (ai::PlanStep const* step = DungeonRun::Current(run); step && step->kind == ai::PlanStepKind::Pull &&
+    // A run holding in escort mode past its plan (DungeonRun::EscortWaitDue) has no step left to skip: its step is the
+    // stop it ended at, shown only so the facts have a row to read.
+    if (ai::PlanStep const* step = DungeonRun::Current(run); !run.escortWait && step && step->kind == ai::PlanStepKind::Pull &&
         (rec.pullChecked != run.step || rec.pullCheckedPass != run.stepPass))
     {
         rec.pullChecked = run.step;
@@ -2343,13 +2481,20 @@ void Update(uint32 diffMs)
     uint32 const nowMs = GameTime::GetGameTimeMS();
     std::vector<RunRec*> live;
     std::vector<RunRec*> releases;
+    std::vector<RunRec*> drops;
     for (auto const& entry : Table())
     {
         if (!Ended(*entry.second))
             live.push_back(entry.second.get());
         else if (entry.second->releasePending)
             releases.push_back(entry.second.get());
+        if (Ended(*entry.second) && stoppolicy::StopDropDue(entry.second->stopDropPasses, entry.second->stopDropNextMs, nowMs))
+            drops.push_back(entry.second.get());
     }
+    // #879: the stop's one re-check of the bots' fights with units that are not attacking them (the stop's own pass ran at the stop). It runs before
+    // the release reads the party's combat, so a party the drop just quieted is released in this same tick.
+    for (RunRec* rec : drops)
+        ApplyStopCombatDrops(*rec, nowMs);
     // #805: a stop that came in a fight ended its run at once; its party release runs on the first second without combat, or kReleasePendingMaxMs after the
     // stop. A hand order typed to a bot of the party since the stop is the newer decision: the release runs at once, without the `stay` that would override it.
     for (RunRec* rec : releases)
@@ -3047,7 +3192,9 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
     // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
     // A bare combat flag holds no skip (a pet's alone included, #806); the run's counted fight and a fighting member
     // or pet do (PartyFighting). A fight the run let go is no fight to the skip (DungeonRun::CombatLetGoAllowsSkip).
-    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)))
+    // A run paused on a death or wipe back-off skips its pack out even while that fight goes on: the pause is there
+    // because the pack is not clearing, so the fight must not hold the skip.
+    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)) && !DungeonRun::BackOffSkipAllowed(rec.run))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";
@@ -3138,6 +3285,26 @@ uint32_t BotRunPlanMap(Player* bot)
 {
     RunRec* rec = RunOfBot(bot);
     return rec && rec->run.plan ? rec->run.plan->map : 0;
+}
+
+ObjectGuid BotRunEscortNpc(Player* bot)
+{
+    RunRec* rec = RunOfBot(bot);
+    if (!rec || rec->run.state != State::Running || !rec->run.escortNpcGuid)
+        return ObjectGuid::Empty;
+    ObjectGuid guid;
+    if (!ResolveHandle(rec->leader, rec->run.escortNpcGuid, guid) || !bot)
+        return ObjectGuid::Empty;
+    Unit* npc = ObjectAccessor::GetUnit(*bot, guid);
+    return npc && npc->IsAlive() && npc->IsInWorld() ? guid : ObjectGuid::Empty;
+}
+
+ObjectGuid BotLedRunLead(Player* bot)
+{
+    // A bot-led run is keyed by its leader, which is the party's group leader: one table find, no scan of the runs.
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    RunRec* rec = group ? Find(group->GetLeaderGUID()) : nullptr;
+    return rec && !Ended(*rec) && !IsPlayerLed(*rec) ? rec->leader : ObjectGuid::Empty;
 }
 
 std::string LootMethodWord(Group const* group)

@@ -59,7 +59,8 @@ class Review(unittest.TestCase):
         observe = function_body(self.run, r"void Observe\(RunRec& rec, uint32 nowMs, DungeonRun::Facts const\* f\)\s*\{")
         self.assertRegex(observe, r"State::Paused\)\s*\{[^}]*CancelRunWork\(rec, true\)")
         finish = function_body(self.run, r"uint32 Finish\(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false\)\s*\{")
-        self.assertIn("CancelRunWork(rec, false)", finish)
+        # A deferred stop ends the run's own pull as well (no pull window or pullback return outlives the run); only the party release waits.
+        self.assertIn("CancelRunWork(rec, true)", finish)
 
     def test_cancel_in_the_order_layer(self):
         self.assertIn("CancelFromRun(rec->second.queue", self.orders)

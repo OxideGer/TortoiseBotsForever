@@ -56,6 +56,7 @@
 #include "Random.h"
 #include "host/TbBotAppearancePure.h"
 #include "host/TbEngineMapPure.h"
+#include "host/run/TbRunFollowPure.h"
 #include "host/TbLuaBotsPure.h"   // TBF-B1 finding 1: KeepInSnapshot, the provider's retention rule, also read here (game-free)
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 #include "host/TbOrdersApi.h"     // TBF-B1 finding 7: ForgetBotRecords (the per-bot order record and ring)
@@ -2786,6 +2787,16 @@ void BotMgr::Think(Bot& bot, Player* me)
                 bot.followBlockedWhy = reason;
             }
         }
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        else if (ObjectGuid const runLead = TortoiseBots::run::BotLedRunLead(me); !TortoiseBots::run::MasterMoveAllowed(!runLead.IsEmpty()))
+        {
+            // A live bot-led run's party is never put next to its master, and the brake comes before the instanceExit
+            // lift above: the `.tb master` commander may stand outside the instance, and the run regroups its own
+            // party (the lead on the plan map, a member beside the lead) instead.
+            wanted = false;
+            bot.followBlocked = false;
+        }
+#endif
         else if (me->IsInCombat() || master->IsInCombat())
             reason = "in combat";
         else if (!me->IsAlive() || !master->IsAlive())
