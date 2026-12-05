@@ -136,6 +136,7 @@ InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, M
         entry.flagState[0] = WsgDecodeFlagState(WorldStateMgr::GetValue(kWsgFlagTakenAlliance, map));
         entry.flagState[1] = WsgDecodeFlagState(WorldStateMgr::GetValue(kWsgFlagTakenHorde, map));
         entry.carrierKnown = {};
+        entry.carrierGuid = {};
 
         for (auto const& [guid, data] : battleground->GetPlayers())
         {
