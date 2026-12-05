@@ -15,6 +15,33 @@ namespace run
 {
 namespace wipenote
 {
+// One unit of a point's live read, on the point's own floor: its distance to the point and the radius it holds within
+// (its aggro reach plus the check's margin, LiveHostileHoldsPoint).
+struct LiveUnit
+{
+    float distanceYd = 0.0f;
+    float clearYd = 0.0f;
+};
+
+// The unit the return's search held the point by: the nearest one whose own radius covers it, as the search's live
+// check judges; the nearest one otherwise (the note still names what stands near). A nearer unit with a shorter reach
+// must not hide the farther one that really held the landing. npos when the read found none.
+constexpr std::size_t kNoUnit = static_cast<std::size_t>(-1);
+inline std::size_t NearestHoldingUnit(std::vector<LiveUnit> const& units)
+{
+    std::size_t nearest = kNoUnit;
+    std::size_t holding = kNoUnit;
+    for (std::size_t i = 0; i < units.size(); ++i)
+    {
+        bool const holds = units[i].distanceYd <= units[i].clearYd;
+        if (nearest == kNoUnit || units[i].distanceYd < units[nearest].distanceYd)
+            nearest = i;
+        if (holds && (holding == kNoUnit || units[i].distanceYd < units[holding].distanceYd))
+            holding = i;
+    }
+    return holding != kNoUnit ? holding : nearest;
+}
+
 // One candidate the target search tried, as the glue read it: the plan's own hold (PointNearLivePack with no live
 // read) and the live read of that point (the nearest living, not evading, hostile creature on its floor).
 struct Candidate

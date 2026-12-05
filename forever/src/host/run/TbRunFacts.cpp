@@ -13,6 +13,7 @@
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunLiquid.h"
+#include "host/run/TbRunWipeNotePure.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
 #include "slice/SliceHybridPolicy.h"
 #include "host/run/TbRunTasks.h"
@@ -1997,11 +1998,13 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
     if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kRescueScanYd))
         return false;
     uint32 lowest = lead->GetLevel();
+    // The same party the rescue read's reach is computed from (ReadRescueFacts: the living bots on the lead's map), not
+    // every group slot: a real player's lower level would give the unit a wider radius here than the search used.
     if (Group* const group = lead->GetGroup())
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
             if (Player* const member = ObjectAccessor::FindPlayer(slot.guid))
                 if (member->IsInWorld() && member->IsAlive() && member->FindMap() == map &&
-                    member->GetLevel() < lowest)
+                    BotMgr::Instance().IsBot(member->GetGUID()) && member->GetLevel() < lowest)
                     lowest = member->GetLevel();
     float const rate = sWorld->getRate(RATE_CREATURE_AGGRO);
     std::list<Creature*> found;
@@ -2010,8 +2013,8 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueScanYd);
     if (read)
         *read = true;
-    bool any = false;
-    float best = 0.0f;
+    std::vector<wipenote::LiveUnit> units;
+    std::vector<PointHostileFact> rows;
     for (Creature* creature : found)
     {
         ai::AggroMob mob;
@@ -2023,20 +2026,27 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
         if (std::fabs(creature->GetPositionZ() - z) > ai::kAggroFloorDz)
             continue;
         float const d = DistanceTo(creature, x, y, z);
-        if (any && d >= best)
-            continue;
-        any = true;
-        best = d;
-        out.entry = creature->GetEntry();
-        out.guidLow = creature->GetGUID().GetCounter();
-        out.hpPct = uint32(creature->GetHealthPct());
-        out.x = creature->GetPositionX();
-        out.y = creature->GetPositionY();
-        out.z = creature->GetPositionZ();
-        out.distanceYd = d;
-        out.reachYd = ownReach;
+        PointHostileFact fact;
+        fact.entry = creature->GetEntry();
+        fact.guidLow = creature->GetGUID().GetCounter();
+        fact.hpPct = uint32(creature->GetHealthPct());
+        fact.x = creature->GetPositionX();
+        fact.y = creature->GetPositionY();
+        fact.z = creature->GetPositionZ();
+        fact.distanceYd = d;
+        fact.reachYd = ownReach;
+        rows.push_back(fact);
+        wipenote::LiveUnit unit;
+        unit.distanceYd = d;
+        unit.clearYd = ownReach + DungeonRun::kLiveHostileMarginYd;
+        units.push_back(unit);
     }
-    return any;
+    // The unit the search held the point by, never a nearer short-reach one that hides it from the note.
+    std::size_t const pick = wipenote::NearestHoldingUnit(units);
+    if (pick == wipenote::kNoUnit)
+        return false;
+    out = rows[pick];
+    return true;
 }
 
 // One definition for every run read of a member's tank-ness (TbRunFacts.h): `PlayerbotAI::IsTank` reads the forced role bit before the kit, so a

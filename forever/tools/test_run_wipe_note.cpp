@@ -121,6 +121,18 @@ int main()
     // Nothing tried: no appendix at all.
     Check(wipenote::Detail({}).empty(), "empty list, empty appendix");
 
+    // The live read's unit, as the search judged the point: the nearer unit with a short reach does not hide the
+    // farther one that really held the landing.
+    {
+        std::vector<wipenote::LiveUnit> units = {{16.0f, 6.0f}, {25.0f, 30.0f}};
+        Check(wipenote::NearestHoldingUnit(units) == 1, "the holder over the nearer short reach");
+        units = {{10.0f, 30.0f}, {25.0f, 6.0f}};
+        Check(wipenote::NearestHoldingUnit(units) == 0, "the nearest holder when several hold");
+        units = {{10.0f, 6.0f}, {25.0f, 6.0f}};
+        Check(wipenote::NearestHoldingUnit(units) == 0, "no holder: the nearest unit is still named");
+        Check(wipenote::NearestHoldingUnit({}) == wipenote::kNoUnit, "no unit read");
+    }
+
     if (failures == 0)
     {
         std::printf("wipe note: %d checks passed\n", checks);

@@ -593,7 +593,15 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
             continue;
         }
         h3::Rec line("teleport");
-        h4::TeleportBotNextTo(bot, lead, false, line, nullptr, false, false, true);
+        h4::TeleportResult const moved = h4::TeleportBotNextTo(bot, lead, false, line, nullptr, false, false, true);
+        if (!moved)
+        {
+            // The raise stands where the ghost stood; the event must not say it reached the lead when the host refused
+            // the teleport (in combat, another instance, a failed core teleport). The party's own return carries it on.
+            Note(rec, nowMs, "revive", int32(at), name + ": raised where its ghost stood (the teleport to the lead bot was refused: " +
+                (moved.code.empty() ? std::string("no answer") : moved.code) + ")");
+            continue;
+        }
         Note(rec, nowMs, "revive", int32(at), name + ": raised and teleported to the lead bot (the full wipe's return)");
     }
 }

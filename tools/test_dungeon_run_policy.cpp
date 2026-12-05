@@ -10947,6 +10947,18 @@ static void TestSkipDropsAWipeReturnOwed()
     CHECK(Tick(r, hurt).empty()); // the hold sends nothing
     CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
     CHECK(Tick(r, hurt) != "revive party");
+    // The same still-dead party one tick after the skip re-arms nothing: three dead with the lead bot up is neither a
+    // full wipe nor a collapsed one, so the new step's regroup is the ordinary one and never the skipped step's return.
+    {
+        Run q = Start(&plan, 2);
+        q.autoRegroups = kAutoRegroupsPerStep;
+        q.wipeReturnOwed = true;
+        CHECK(Tick(q, dead).empty());
+        CHECK(q.state == State::Paused && q.wipeReturnOwed);
+        CHECK(Skip(q));
+        Tick(q, dead); // the ordinary regroup's revive, not a return
+        CHECK(q.regroup && !q.wipeReturnOwed && !q.wipeReturnDue);
+    }
 }
 
 // Issue #828 review (round 5): a real player's party, a raid, and a party with the walk-back rescue off never owe
