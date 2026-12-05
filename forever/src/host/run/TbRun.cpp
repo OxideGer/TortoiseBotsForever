@@ -1908,7 +1908,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     {
         // A revived member's run-back refused `unreachable`: beside the lead now, not after the policy's stall budget.
         TeleportRevivedRefused(rec, lead, failure.order, failure.text, nowMs);
-        DungeonRun::OrderRefused(run, failure.order, failure.text);
+        DungeonRun::OrderRefused(run, failure.order, failure.text, &facts);
     }
     // A revived member a teleport is still bringing in is no straggler for this tick's gather (and a water rescue's teleport
     // started above counts too): the policy decides on facts that do not count it, and no resume is needed to undo a pause.
@@ -2047,7 +2047,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
         else if (!DungeonRun::StallDirectRefused(run, order, answer.text))
         {
             TeleportRevivedRefused(rec, lead, order, answer.text, nowMs);
-            DungeonRun::OrderRefused(run, order, answer.text);
+            DungeonRun::OrderRefused(run, order, answer.text, &facts);
         }
         // Everything the executor queued above is the run's own: the baseline of the outside-order check moves past it.
         BaselineOrders(rec);

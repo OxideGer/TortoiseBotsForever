@@ -15833,15 +15833,28 @@ static void TestStrandedLeadIsTeleportedToTheLastReachedPoint()
     std::string attOrder;
     CHECK(StrandedTeleportTick(att, hit, kTickMs, attOrder) && attOrder.empty() && att.strandSummon);
     CHECK(att.note.find("waiting for Bowjangles") != std::string::npos);
-    // Still in its fight after 120 s: the pause names the bot and its spot.
+    // The free members the summons never brought (the facts stand still) are teleported at half the wait by the far
+    // bring, so the run pauses on the first of them once its two tries are spent; Bowjangles, in its fight, is never
+    // teleported.
     atPoint.members[4].x = -446.3f;
     atPoint.members[4].y = 92.4f;
     atPoint.members[4].z = -188.7f;
     for (std::uint32_t ms = 0; ms <= kStrandSummonWaitMs + 8 * kTickMs && fightLeft.state == State::Running; ms += kTickMs)
         Tick(fightLeft, atPoint);
     CHECK(fightLeft.state == State::Paused && fightLeft.summoned.count("Wendrick") && !fightLeft.summoned.count("Bowjangles"));
-    CHECK(fightLeft.note == "the lead bot was teleported to the last reached point (step 2), but Bowjangles stayed in a "
-        "fight 30.0 yd from it at -446.3 92.4 -188.7 for 120 s: bring it to the lead bot, then .bot run resume");
+    CHECK(fightLeft.note == "Yssia is 30.0 yd from the lead bot and 2 teleports did not bring it there: bring it to the "
+        "lead bot, then .bot run resume");
+    // Only a member in its fight left: the strand's own 120 s ceiling still names it.
+    Run onlyFight = fightLeft;
+    onlyFight.state = State::Running;
+    onlyFight.farBringDue.clear();
+    Facts justBow = atPoint;
+    justBow.members = {atPoint.members[0], atPoint.members[4]};
+    std::string fightOrder;
+    for (std::uint32_t ms = 0; ms <= kStrandSummonWaitMs && onlyFight.state == State::Running; ms += kTickMs)
+        StrandedTeleportTick(onlyFight, justBow, kTickMs, fightOrder);
+    CHECK(onlyFight.state == State::Paused);
+    CHECK(onlyFight.note.find("Bowjangles stayed in a fight") != std::string::npos);
     CHECK(kStrandSummonWaitMs == 120000);
 
     // At most once a step: the same strand again on that step passes the point as before.
@@ -22682,12 +22695,14 @@ static void TestRouteReturnTeleportsToTheLeadAfterTheStall()
         order = Tick(r, f, 10000);
     CHECK(order == "bring Healer");
     CHECK(r.routeReturn["Healer"].brings == 2);
-    // The tries are spent: the route is dropped and the regroup's gather walks the member in; the run still runs.
+    // The tries are spent and the member is still far: the run pauses naming it (the far bring's own budget is spent,
+    // #898), never the silent gather.
     for (int i = 0; i < 6; ++i)
         (void)Tick(r, f, 10000);
-    CHECK(r.state == State::Running);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("Healer") != std::string::npos);
+    CHECK(r.note.find("teleports did not bring") != std::string::npos);
     CHECK(r.routeReturn.count("Healer") == 0);
-    CHECK(r.routeReturnFailed.count("Healer") == 1);
 }
 
 // #801 review: a lead bot hanging off the floor is no landing for a teleport (the glue's own rule for the summon and the
@@ -23514,6 +23529,306 @@ static void TestRouteReturnIsNoRepeatedDeath()
     (void)Tick(r, f, 1000);
     CHECK(r.stepDeaths["Healer"] == 2);
     CHECK(r.state == State::Running);
+}
+
+// #898 SFK: a priest left at the entrance after a death, still in waitFor and with its route return failed, is summoned by
+// the strand's own tick (the failed route used to count as pending, so nothing moved it) and, when the summon does not
+// bring it at half the strand wait, the far bring teleports it; the strand's 120 s pause does not fire while that bring
+// has tries left.
+static void TestFailedRouteStrandSummonsThenBrings()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 50, 0, 0),
+        Step(PlanStepKind::Move, 100, 0, 0), PullStep(120, {11322})};
+    Run r = Start(&p);
+    r.step = 3;
+    r.strandIdx = 2;
+    r.strandSummon = true;
+    r.waitFor.insert("Rhpri");
+    r.routeReturnFailed.insert("Rhpri");
+    Facts f = Party(120);
+    f.reviveRouteReturn = true;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 120.0f;
+    MemberFact priest = Mem("Rhpri", 100.8f);
+    priest.x = -248.6f;
+    priest.z = 81.2f;
+    f.members = {tanky, priest};
+    f.maxMemberYd = 100.8f;
+    CHECK(!MemberQualifiesForRouteReturn(r, f, priest)); // the failed route owns nobody
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, kTickMs, order) && order == "summon Rhpri");
+    // The summon does not bring it: at half the strand wait the far bring owns it, and no "did not arrive" pause comes
+    // while that bring has its tries left.
+    for (std::uint32_t ms = kTickMs; ms <= kStrandSummonWaitMs && r.state == State::Running; ms += kTickMs)
+        (void)StrandedTeleportTick(r, f, kTickMs, order);
+    CHECK(r.state == State::Running);
+    CHECK(r.note.find("did not arrive") == std::string::npos);
+    CHECK(r.farBringDue.count("Rhpri") == 1);
+    CHECK(FarBringPending(r, f));
+    std::string bring;
+    CHECK(FarBringTick(r, f, kTickMs, bring) && bring == "bring Rhpri");
+    CHECK(r.state == State::Running);
+}
+
+// #898 SFK: the route-return reach guard measures the straight 3D line, as the walk judge does: 140 yd across and 60 yd up
+// is beyond one walk's reach, so no walk goes out that the judge would refuse; and a walk refused `too-far` is no pause
+// while the route's teleport tries are left: the route stalls, and the next tick brings the member.
+static void TestRouteReturnReachIsThreeDimensionalAndTooFarIsNoPause()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0),
+        Step(PlanStepKind::Move, 200, 0, 0), PullStep(300, {11322})};
+    // 140 yd across the floor and 60 yd up: 152.3 yd in 3D, past the 150 yd reach the judge measures.
+    {
+        Run r = Start(&p);
+        r.step = 3;
+        r.waitFor.insert("Rhpri");
+        Facts f = Party(200);
+        f.reviveRouteReturn = true;
+        f.moveReachYd = 150.0f;
+        f.routeReturnFarYd = 30.0f;
+        MemberFact tanky = Mem("Tanky", 0);
+        tanky.x = 200.0f;
+        MemberFact priest = Mem("Rhpri", 152.32f, 60.0f);
+        priest.x = 60.0f;
+        priest.z = 60.0f;
+        f.members = {tanky, priest};
+        f.maxMemberYd = 152.32f;
+        std::string order;
+        (void)RouteReturnTick(r, f, kTickMs, order);
+        CHECK(order.empty()); // no walk: the 3D line is past the reach, the judge would refuse it
+        CHECK(r.note.find("beyond one walk's 150.0 yd reach") != std::string::npos);
+        CHECK(r.routeReturn.count("Rhpri") == 1);
+    }
+    // The walk goes out anyway (the reach not read) and is refused: no pause while the teleport tries are left.
+    {
+        Run r = Start(&p);
+        r.step = 3;
+        r.waitFor.insert("Rhpri");
+        Facts f = Party(200);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 30.0f;
+        f.routeReturnStallMs = 5000;
+        MemberFact tanky = Mem("Tanky", 0);
+        tanky.x = 200.0f;
+        MemberFact priest = Mem("Rhpri", 152.32f, 60.0f);
+        priest.x = 60.0f;
+        priest.z = 60.0f;
+        f.members = {tanky, priest};
+        f.maxMemberYd = 152.32f;
+        std::string order;
+        (void)RouteReturnTick(r, f, kTickMs, order);
+        CHECK(order.rfind("walk Rhpri ", 0) == 0);
+        OrderRefused(r, order, "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. "
+            "Move in shorter legs.", &f);
+        CHECK(r.state == State::Running);
+        CHECK(r.note.find("the teleport brings it") != std::string::npos);
+        r.runMs += f.routeReturnStallMs; // the stalled route's budget is due
+        order.clear();
+        (void)RouteReturnTick(r, f, kTickMs, order);
+        CHECK(order == "bring Rhpri");
+        CHECK(r.state == State::Running);
+    }
+}
+
+// #898 WC: a gather's summon refused beyond ReactDistance with no cleared route behind the member to walk starts no route:
+// the far bring owns the member and teleports it on the next tick; once it lands the gather completes, no pause.
+static void TestSummonRefusedOutOfReachIsBrought()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0),
+        Step(PlanStepKind::Move, 200, 0, 0), PullStep(300, {11322}), Step(PlanStepKind::Move, 400, 0, 0)};
+    Run r = Start(&p);
+    r.step = 3;
+    Facts f = Party(0); // the lead bot at the first cleared point; the priest is nearest to it too
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    MemberFact priest = Mem("Rhpri", 234.4f);
+    priest.x = -246.8f;
+    priest.z = -60.9f;
+    f.members = {tanky, priest};
+    f.maxMemberYd = 234.4f;
+    std::string order;
+    GatherCeiling(r, f, order, "the party did not gather within 30 s (a bot is 234.4 yd from the lead bot)");
+    CHECK(order == "summon Rhpri");
+    OrderRefused(r, order, "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. "
+        "Move in shorter legs.", &f);
+    CHECK(r.summonRouteDue.count("Rhpri") == 1);
+    order = Tick(r, f);
+    CHECK(order == "bring Rhpri");
+    CHECK(r.farBringDue.count("Rhpri") == 1);
+    // It lands beside the lead bot: the gather completes and nothing pauses.
+    priest.yd = 3.0f;
+    priest.x = 3.0f;
+    priest.z = 0.0f;
+    f.members[1] = priest;
+    f.maxMemberYd = 3.0f;
+    (void)Tick(r, f);
+    CHECK(r.state != State::Paused);
+    CHECK(r.note.find("did not gather") == std::string::npos);
+    CHECK(r.farBringDue.count("Rhpri") == 0);
+}
+
+// #898: with a real player in the party the teleport is never used (he would see it): today's pause stays.
+static void TestFarBringNeverWithAPlayerInTheParty()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0),
+        Step(PlanStepKind::Move, 200, 0, 0), PullStep(300, {11322})};
+    Run r = Start(&p);
+    r.step = 3;
+    r.waitFor.insert("Rhpri");
+    Facts f = Party(200);
+    f.reviveRouteReturn = true;
+    f.routeReturnStallMs = 5000;
+    f.players.push_back(PlayerFact());
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 200.0f;
+    MemberFact priest = Mem("Rhpri", 234.0f);
+    priest.x = -34.0f;
+    f.members = {tanky, priest};
+    f.maxMemberYd = 234.0f;
+    r.farBringDue.insert("Rhpri");
+    std::string order;
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(!FarBringPending(r, f));
+    // The route return's own teleport is refused by the same gate: the pause stays.
+    (void)RouteReturnTick(r, f, kTickMs, order);
+    CHECK(order.rfind("walk Rhpri ", 0) == 0);
+    OrderRefused(r, order, "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. "
+        "Move in shorter legs.", &f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("bring it closer") != std::string::npos);
+}
+
+// #898: a member in a fight (or with attackers) is waited for, never teleported; the far bring takes it once its fight
+// ends.
+static void TestFarBringWaitsForAMemberInAFight()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0), PullStep(200, {11322})};
+    Run r = Start(&p);
+    r.step = 2;
+    Facts f = Party(100);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 100.0f;
+    MemberFact priest = Mem("Rhpri", 234.0f);
+    priest.x = -134.0f;
+    priest.inCombat = true;
+    priest.attackers = 1;
+    f.members = {tanky, priest};
+    f.maxMemberYd = 234.0f;
+    r.farBringDue.insert("Rhpri");
+    std::string order;
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(!FarBringPending(r, f));
+    CHECK(r.state == State::Running);
+    priest.inCombat = false;
+    priest.attackers = 0;
+    f.members[1] = priest;
+    CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rhpri");
+}
+
+// #898: the dead are the revive path's, never the far bring's; a member revived far behind is brought.
+static void TestFarBringNeverTakesTheDead()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0), PullStep(200, {11322})};
+    Run r = Start(&p);
+    r.step = 2;
+    Facts f = Party(100);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    f.dead = 1;
+    f.deadNames = {"Rhpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 100.0f;
+    MemberFact priest = Mem("Rhpri", 234.0f);
+    priest.x = -134.0f;
+    f.members = {tanky}; // the dead are absent from the read
+    f.maxMemberYd = 234.0f;
+    r.farBringDue.insert("Rhpri");
+    std::string order;
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(!FarBringPending(r, f));
+    CHECK(r.state == State::Running);
+    // Revived, alive and still behind: brought.
+    f.dead = 0;
+    f.deadNames.clear();
+    f.members = {tanky, priest};
+    CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rhpri");
+}
+
+// #898: a lead bot off the floor is no teleport landing (the glue's own rule for the summon and the teleport return): no
+// bring while it hangs there, and the bring goes out once it stands on its floor again.
+static void TestFarBringNeverOntoALeadOffTheFloor()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0), PullStep(200, {11322})};
+    Run r = Start(&p);
+    r.step = 2;
+    Facts f = Party(100);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 100.0f;
+    MemberFact priest = Mem("Rhpri", 234.0f);
+    priest.x = -134.0f;
+    f.members = {tanky, priest};
+    f.maxMemberYd = 234.0f;
+    f.leadOffFloor = true;
+    r.farBringDue.insert("Rhpri");
+    std::string order;
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(!FarBringPending(r, f));
+    CHECK(r.state == State::Running);
+    f.leadOffFloor = false;
+    CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rhpri");
+}
+
+// #898: two teleports refused (or not landed) end the far bring: the run pauses naming the member, and the gather waits
+// while tries are left.
+static void TestFarBringPausesAfterTwoRefusals()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0), PullStep(200, {11322})};
+    Run r = Start(&p);
+    r.step = 2;
+    Facts f = Party(100);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 100.0f;
+    MemberFact priest = Mem("Rhpri", 234.0f);
+    priest.x = -134.0f;
+    f.members = {tanky, priest};
+    f.maxMemberYd = 234.0f;
+    r.farBringDue.insert("Rhpri");
+    r.summoned.insert("Rhpri"); // the gather's ladder has no summon of its own to send
+    std::string order;
+    CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rhpri");
+    OrderRefused(r, order, "in-combat: one of the two is in combat", &f);
+    CHECK(r.state == State::Running);
+    CHECK(FarBringPending(r, f));
+    // The gather waits for the bring instead of pausing at its ceiling.
+    GatherCeiling(r, f, order, "the party did not gather within 30 s (a bot is 234.0 yd from the lead bot)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note.find("being brought") != std::string::npos);
+    r.runMs += kRouteReturnResendMs;
+    order.clear();
+    CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rhpri");
+    OrderRefused(r, order, "in-combat: one of the two is in combat", &f);
+    CHECK(r.state == State::Running);
+    r.runMs += kRouteReturnResendMs;
+    order.clear();
+    CHECK(FarBringTick(r, f, kTickMs, order));
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("Rhpri") != std::string::npos);
+    CHECK(r.note.find("teleports did not bring") != std::string::npos);
 }
 
 // #313 route return, follow-up: the regroup waits on a walking member without skipping a member that is still dead (the revive goes out).
@@ -44767,13 +45082,27 @@ static void TestStrandedSummonRefusalsStopAtRetryLimitAndPause()
     }
     CHECK(summons == 1 && r.strandSummonTries["Yssia"] == 1); // one summon, then the route fallback instead of a retry
     CHECK(r.summonRouteDue.count("Yssia") == 1);
-    while (r.state == State::Running && r.strandSummonMs < kStrandSummonWaitMs + kTickMs)
+    // #898: at half the wait the far bring owns it, so the strand's ceiling does not pause while its tries are left.
+    while (r.state == State::Running && r.strandSummonMs < kStrandSummonWaitMs / 2 + kTickMs)
     {
         std::string o;
         StrandedTeleportTick(r, f, kTickMs, o);
         CHECK(o.empty());
     }
+    CHECK(r.state == State::Running);
+    CHECK(r.farBringDue.count("Yssia") == 1);
+    CHECK(FarBringPending(r, f));
+    // A real player in the party is never teleported: today's ceiling pauses, naming the member.
+    Facts withPlayer = f;
+    withPlayer.players.push_back(PlayerFact());
+    while (r.state == State::Running && r.strandSummonMs < kStrandSummonWaitMs + kTickMs)
+    {
+        std::string o;
+        StrandedTeleportTick(r, withPlayer, kTickMs, o);
+        CHECK(o.empty());
+    }
     CHECK(r.state == State::Paused);
+    CHECK(r.note.find("Yssia") != std::string::npos);
 }
 
 // Stacked #810 + #811: the arrival radius follows the route's kind. A dead bot walking back (waitFor) has reached a
@@ -45892,6 +46221,14 @@ int main()
     TestRouteReturnFightCeilingWithoutAnEnemy();
     TestRegroupRevivesWhileAMemberWalks();
     TestRouteReturnIsNoRepeatedDeath();
+    TestFailedRouteStrandSummonsThenBrings();
+    TestRouteReturnReachIsThreeDimensionalAndTooFarIsNoPause();
+    TestSummonRefusedOutOfReachIsBrought();
+    TestFarBringNeverWithAPlayerInTheParty();
+    TestFarBringWaitsForAMemberInAFight();
+    TestFarBringNeverTakesTheDead();
+    TestFarBringNeverOntoALeadOffTheFloor();
+    TestFarBringPausesAfterTwoRefusals();
     TestPlayerHoldPauseResumesByItself();
     TestUnattackableOnlyFightIsNoFight();
     TestUnengagedOnlyFightIsNoFight();

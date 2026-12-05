@@ -1035,6 +1035,9 @@ constexpr std::uint32_t kSummonWalkMarginMs = 10000; // extra margin for reactio
 // A `walk` for a point sent again every this long while it is not reached: a walk an interruption (its own fight, a
 // stuck move) lost goes out again before the stall budget runs out.
 constexpr std::uint32_t kRouteReturnResendMs = 10000;
+// `bring` teleports of one member a step (the route return's, the far bring's) before the run pauses naming it: a
+// teleport the glue refuses (a fight, a teleport already under way) gets another budget to clear, never an endless retry.
+constexpr std::uint32_t kRouteReturnBringTries = 2;
 // Progress is measured against the closest the member came: it must better it by this much to restart the stall clock.
 constexpr float kRouteReturnProgressYd = 1.0f;
 // "At the instance entrance": this close to the plan's first cleared point. A release comes back at the entrance, which the plan's own first point
@@ -3204,6 +3207,14 @@ struct Run
     // are spent): the regroup's gather brings it in by its own follow, and no new route is started for it until it is
     // back (or the run pauses: a resume retries the walk with a fresh clock).
     std::unordered_set<std::string> routeReturnFailed;
+    // Members the run brings by the `bring` teleport because no walk can reach the lead bot for them (FarBringTick): a
+    // summon refused beyond ReactDistance with no route to start, a route return that failed while the member was still
+    // out of one walk's reach, and a stranded summon still pending at half kStrandSummonWaitMs. A name stays until the
+    // member is back or gone; farBringTries and farBringMs are the step's (ResetStep clears them): kRouteReturnBringTries
+    // teleports a member a step, kRouteReturnResendMs apart, then the run pauses naming it.
+    std::unordered_set<std::string> farBringDue;
+    std::unordered_map<std::string, std::uint32_t> farBringTries;
+    std::unordered_map<std::string, std::uint32_t> farBringMs;
     // The living party held where it won the fight while the lead bot (and
     // the bots revived with it at the entrance) walk the plan's way back to
     // it (LeadRevivedAway): the glue keeps each named bot on stay at its spot,
@@ -4423,6 +4434,7 @@ inline void Pause(Run& r, const std::string& why)
     r.summonRouteDue.clear();
     r.summonWalks.clear();
     r.routeReturnFailed.clear(); // a resume walks the route again with a fresh clock
+    r.farBringDue.clear();       // ... and the far bring starts over with it
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.note = why;
@@ -4553,6 +4565,9 @@ inline void ResetStragglerPull(Run& r); // defined below (the straggler pull)
 inline void ResetStep(Run& r)
 {
     ++r.stepPass;
+    // The far bring's budget is the step's: a fresh step (or a resume) gets the teleports again.
+    r.farBringTries.clear();
+    r.farBringMs.clear();
     r.aheadNotedStep = static_cast<std::size_t>(-1); // a step entered again notes its walk again
     EnterPhase(r, Phase::Begin);
     r.stepIdleMs = 0;
@@ -5729,6 +5744,10 @@ inline bool MemberQualifiesForRouteReturn(const Run& r, const Facts& f, const Me
 {
     if (m.name.empty() || !f.reviveRouteReturn || r.state != State::Running || !r.plan)
         return false;
+    // A route that already failed owns nobody: the strand summon, the gather ladder and the far bring move the member
+    // (a failed route counted as pending here left nothing to summon it, and the strand's wait ran out into a pause).
+    if (r.routeReturnFailed.count(m.name))
+        return false;
     if (r.routeReturn.count(m.name) || r.summonRouteDue.count(m.name) ||
         r.routeReturnResumeFromSummon.count(m.name))
         return true;
@@ -6019,6 +6038,10 @@ inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
 }
 
 inline bool EngagedPlanBoss(const Run& r, const Facts& f); // declared here (used from RunawaySummon), defined by the fight progress
+
+// A member the far bring (FarBringTick) may still teleport to the lead bot this step (declared here: the gather's and the
+// strand's ceilings read it before pausing).
+inline bool FarBringPending(const Run& r, const Facts& f);
 
 // The teleport return (AiPlayerbot.RunTeleportReturnYd): a member the run brings back from far away comes by a
 // teleport that drops its combat first (the glue's RunFetchReturn), since the summon portal is cancelled by any
@@ -6351,6 +6374,12 @@ inline bool StragglerLadderPending(Run& r, const Facts& f)
 {
     if (!f.leadAlive || LeadInOtherPart(r, f))
         return false;
+    // A member out of reach whose teleport is still due: no pause before its tries are spent.
+    if (FarBringPending(r, f))
+    {
+        r.note = "gathering: a member out of one walk's reach is being brought to the lead bot";
+        return true;
+    }
     for (const MemberFact& m : f.members)
     {
         auto const it = r.straggle.find(m.name);
@@ -6370,17 +6399,31 @@ inline bool StragglerLadderPending(Run& r, const Facts& f)
 }
 
 // The ladder's walk refused (no path for the bot, a bot gone or busy): its summon goes out on the next tick
-// instead of kStragglerSummonMs later.
-inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::string& answer)
+// instead of kStragglerSummonMs later. A route return's walk refused beyond ReactDistance is no pause: no walk reaches
+// that point, so the route's own stall budget sends its `bring` teleport next (kRouteReturnBringTries), and the run
+// pauses only once those tries are spent, or at once with a real player in the party (who would see a teleport) and
+// when the facts are not at hand to tell.
+inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::string& answer,
+    const Facts* facts = nullptr)
 {
     if (order.compare(0, 5, "walk ") != 0)
         return false;
     std::string const rest = order.substr(5);
     std::string const name = rest.substr(0, rest.find(' '));
-    if (r.routeReturn.count(name) && ReactTooFarAnswer(answer))
+    auto const route = r.routeReturn.find(name);
+    if (route != r.routeReturn.end() && ReactTooFarAnswer(answer))
     {
-        Pause(r, "route return: " + name + "'s next point is beyond AiPlayerbot.ReactDistance (" + answer +
-            "): bring it closer, then .bot run resume");
+        std::string const pause = "route return: " + name + "'s next point is beyond AiPlayerbot.ReactDistance (" +
+            answer + "): bring it closer, then .bot run resume";
+        if (!facts || !facts->players.empty() || route->second.brings >= kRouteReturnBringTries)
+        {
+            Pause(r, pause);
+            return true;
+        }
+        std::uint32_t const stallMs = facts->routeReturnStallMs;
+        route->second.ms = r.runMs > stallMs ? r.runMs - stallMs : 0; // the stall budget is due now: the next tick brings it
+        r.note = "route return: " + name + "'s next point is beyond AiPlayerbot.ReactDistance (" + answer +
+            "): the teleport brings it";
         return true;
     }
     if (ReactTooFarAnswer(answer) && r.plan && NextRoutePoint(r, 0).found)
@@ -6535,6 +6578,13 @@ inline void GatherCeiling(Run& r, const Facts& f, std::string& order, const std:
             (r.anchorKnown ? " at " + Num(r.anchorX) + " " + Num(r.anchorY) + " " + Num(r.anchorZ) : std::string()) +
             " in " + std::to_string(kGatherComingMaxMs / 1000) +
             " s: bring it back, then .bot run resume");
+        return;
+    }
+    // A member out of one walk's reach whose teleport is still due: the gather waits for it, no pause yet.
+    if (FarBringPending(r, f))
+    {
+        EnterPhase(r, Phase::Gather);
+        r.note = "gathering: a member out of one walk's reach is being brought to the lead bot";
         return;
     }
     Pause(r, pauseText);
@@ -9460,7 +9510,10 @@ inline bool SkipIsMemberOrder(const std::string& order)
     return order.compare(0, 7, "rescue ") == 0 && order.compare(7, 5, "from ") != 0;
 }
 
-inline void OrderRefused(Run& r, const std::string& order, const std::string& answer)
+// facts: the tick's read, for the refusals whose outcome depends on the party (a route walk refused beyond the walk's
+// reach: the far bring's gates and the stall clock). The glue passes the read it sent the order with; a caller without
+// one keeps the old answer (a pause).
+inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
     // A member's catch-up walk the host refused (no path to the escort): its stored point is dropped and it is tried
     // again after the order spacing, whatever the NPC does (a standstill would otherwise hold the retry off for good).
@@ -9781,7 +9834,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         }
     }
     // The run leader's walk of one bot (the straggler ladder, a rogue back from a failed Sap): help, never a pause.
-    if (StragglerWalkRefused(r, order, answer))
+    if (StragglerWalkRefused(r, order, answer, facts))
         return;
     if (order == "rest" || order == "revive party" || order.compare(0, 7, "summon ") == 0 ||
         order.compare(0, 3, "cc ") == 0 || order.compare(0, 7, "attack ") == 0)
@@ -16750,8 +16803,12 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             r.strandSummonMs = 0;
             return false;
         }
+        // A member the summon still has not brought at half the wait: the far bring owns it from here (its own tries,
+        // kRouteReturnBringTries), so the rest of the wait is not spent on a summon that is not landing.
+        if (pending && r.strandSummonMs >= kStrandSummonWaitMs / 2)
+            r.farBringDue.insert(pending->name);
         const MemberFact* const late = busy ? busy : pending;
-        if (r.strandSummonMs >= kStrandSummonWaitMs)
+        if (r.strandSummonMs >= kStrandSummonWaitMs && !FarBringPending(r, f))
         {
             std::string const why = busy ? " stayed in a fight "
                 : leadNoFloor ? " could not be summoned (the lead bot has no floor under it), "
@@ -24265,9 +24322,6 @@ constexpr std::uint32_t kRouteReturnPasses = 3;
 // Progress of a member walking to the lead bot is measured against the closest it came: it must better it by this much to
 // restart the stall clock (a bot that shuffles a yard back and forth is not coming).
 constexpr float kRouteReturnLeadProgressYd = 5.0f;
-// `bring` teleports of one route-returning member before the regroup's gather takes it: a teleport the glue refuses (a
-// fight, a teleport already under way) gets another stall budget to clear, never an endless retry.
-constexpr std::uint32_t kRouteReturnBringTries = 2;
 // A route-returning member in a fight of its own gets the tank's attack again this often while the enemy stands.
 constexpr std::uint32_t kRouteReturnAssistResendMs = 5000;
 // The member is named as losing its fight when its health is this many points below the fight's start.
@@ -24399,7 +24453,13 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 ? r.routeReturnResumeFromSummon.erase(it)
                 : std::next(it);
         for (const std::string& name : r.summonRouteDue)
+        {
             (void)activateSummonRoute(name, false, 0, 0);
+            // The summon was refused beyond ReactDistance and no route started (the member is ahead of the lead bot on
+            // the plan's route, or none of it reaches it): the far bring owns it from here.
+            if (!r.routeReturn.count(name) && !r.routeReturnResumeFromSummon.count(name))
+                r.farBringDue.insert(name);
+        }
         r.summonRouteDue.clear();
     }
     // Start for every member the run waits for that is alive again, on the plan's map, and far from the lead bot or at the entrance
@@ -24637,6 +24697,13 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                     r.note = "route return: " + reason + (f.players.empty() ?
                         ": the regroup gathers it" : " (a real player is in the party: no teleport): the regroup gathers it");
                     r.routeReturnFailed.insert(who);
+                    // The route's teleport tries are the step's: a member still out of one walk's reach keeps its count
+                    // and its far bring pauses for it, instead of starting the tries over.
+                    if (f.players.empty() && (f.moveReachYd <= 0.0f || yd > f.moveReachYd))
+                    {
+                        r.farBringTries[who] = it->second.brings;
+                        r.farBringDue.insert(who);
+                    }
                     it = r.routeReturn.erase(it);
                     continue;
                 }
@@ -24647,10 +24714,12 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 order = "bring " + who;
                 return true;
             }
-            // Farther from the lead bot across the floor than one `walk` moves a bot on this host: the order is refused
-            // `too-far` before any path is read, and the refused order would pause the run for a human. No walk is sent;
-            // the stall budget brings the member in instead.
-            if (f.moveReachYd > 0.0f && HorizontalYd(m->x, m->y, f.leadX, f.leadY) > f.moveReachYd)
+            // Farther from the lead bot than one `walk` moves a bot on this host, on the judge's straight 3D measure: the
+            // order is refused `too-far` before any path is read, and the refused order would pause the run for a human.
+            // No walk is sent; the stall budget brings the member in instead. A climb counts too (Shadowfang Keep: 140 yd
+            // across and 60 up passes a horizontal test and is refused all the same).
+            if (f.moveReachYd > 0.0f &&
+                ai::PlanDistance(m->x, m->y, m->z, f.leadX, f.leadY, f.leadZ) > f.moveReachYd)
             {
                 r.note = "route return: " + it->first + " is beyond one walk's " + Num(f.moveReachYd) +
                     " yd reach of the lead bot (" + Num(yd) + " yd): the teleport brings it";
@@ -24670,10 +24739,12 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             ++it;
             continue;
         }
-        // A summon walk's fallback walks the plan's cleared points to the lead bot's own: farther across the floor than
-        // one `walk` moves a bot on this host, the order is refused `too-far` before any path is read, so the member
-        // stands. Pass the point now instead of holding the run for the stall clock on a walk that never went out.
-        if (f.moveReachYd > 0.0f && HorizontalYd(m->x, m->y, point.x, point.y) > f.moveReachYd)
+        // A summon walk's fallback walks the plan's cleared points to the lead bot's own: farther from a point than one
+        // `walk` moves a bot on this host (the judge's 3D measure), the order is refused `too-far` before any path is
+        // read, so the member stands. Pass the point now instead of holding the run for the stall clock on a walk that
+        // never went out.
+        if (f.moveReachYd > 0.0f &&
+            ai::PlanDistance(m->x, m->y, m->z, point.x, point.y, point.z) > f.moveReachYd)
         {
             std::string const who = it->first;
             if (!next.found || next.idx > it->second.stopIdx)
@@ -24682,6 +24753,11 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                     std::to_string(point.idx + 1) + ", " + Num(yd) + " yd from it, beyond the walk's " +
                     Num(f.moveReachYd) + " yd reach): the regroup gathers it";
                 r.routeReturnFailed.insert(who);
+                if (m->yd > f.moveReachYd)
+                {
+                    r.farBringTries[who] = it->second.brings;
+                    r.farBringDue.insert(who);
+                }
                 it = r.routeReturn.erase(it);
                 continue;
             }
@@ -24719,8 +24795,24 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 r.note = "route return: " + reason + ": on to the point of step " + std::to_string(next.idx + 1);
                 continue;
             }
+            // No point of the cleared route leads it back: the teleport brings it, as the lead walk's stall does
+            // (kRouteReturnBringTries), when a bot-only party may be teleported at all.
+            if (f.players.empty() && !f.leadOffFloor && it->second.brings < kRouteReturnBringTries)
+            {
+                ++it->second.brings;
+                it->second.ms = r.runMs;
+                it->second.sentMs = 0;
+                r.note = "route return: " + reason + ": bringing it to the lead bot";
+                order = "bring " + who;
+                return true;
+            }
             r.note = "route return: " + reason + ": the regroup gathers it";
             r.routeReturnFailed.insert(who);
+            if (f.players.empty() && (f.moveReachYd <= 0.0f || m->yd > f.moveReachYd))
+            {
+                r.farBringTries[who] = it->second.brings;
+                r.farBringDue.insert(who);
+            }
             it = r.routeReturn.erase(it);
             continue;
         }
@@ -24735,6 +24827,89 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             return true;
         }
         ++it;
+    }
+    return false;
+}
+
+// A member the far bring may still teleport to the lead bot this step: alive, out of a fight, not frozen or held, on the
+// plan's map in this copy and out of the gather, with a try left, under the teleport's own gates (a bot-only party, a
+// living lead bot on its floor and out of combat, no plan boss engaged). True: the gather's, the ladder's and the
+// strand's ceilings wait for the bring instead of pausing.
+inline bool FarBringPending(const Run& r, const Facts& f)
+{
+    if (r.farBringDue.empty() || r.state != State::Running || !r.plan)
+        return false;
+    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+        return false;
+    for (const std::string& name : r.farBringDue)
+    {
+        auto const tries = r.farBringTries.find(name);
+        if (tries != r.farBringTries.end() && tries->second >= kRouteReturnBringTries)
+            continue;
+        const MemberFact* m = MemberNamed(f, name);
+        if (!m || m->offPlanMap || m->otherCopy || m->frozen || m->held || m->inCombat || m->attackers > 0)
+            continue;
+        return true;
+    }
+    return false;
+}
+
+// The far bring: a member no walk reaches (a summon refused beyond ReactDistance with no route to start, a route return
+// that failed while the member was still out of one walk's reach, or a stranded summon still pending at half its wait) is
+// teleported to the lead bot (`bring`, the glue's teleport, as the route return's own teleport). A bot-only party only
+// (a real player would see it), never a member in a fight or with attackers, dead, frozen or held, off the plan's map or
+// in another copy, onto a lead bot off the floor or in a fight, or with a plan boss engaged. kRouteReturnBringTries
+// teleports a member a step, kRouteReturnResendMs apart; a refused teleport stays a note (OrderRefused), and the tries
+// are spent, the run pauses naming the member. True when this tick is the bring's (an order, or none).
+inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    (void)dt;
+    if (r.farBringDue.empty())
+        return false;
+    if (r.state != State::Running || !r.plan)
+    {
+        r.farBringDue.clear();
+        return false;
+    }
+    // Back with the party (alive, within the gather and on its floor): no teleport for it.
+    for (auto it = r.farBringDue.begin(); it != r.farBringDue.end();)
+    {
+        const MemberFact* m = MemberNamed(f, *it);
+        bool const back = m && m->yd <= kGatherYd && std::fabs(m->dz) <= kStragglerDzYd;
+        it = back ? r.farBringDue.erase(it) : std::next(it);
+    }
+    if (r.farBringDue.empty())
+        return false;
+    // The teleport's own gates: a real player in the party would see it, and a lead bot off the floor or in a fight is no
+    // landing (as the route return's teleport and the summon read them).
+    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+        return false;
+    for (const MemberFact& m : f.members)
+    {
+        if (m.name.empty() || !r.farBringDue.count(m.name))
+            continue;
+        // The revive path owns the dead; a fight, a freeze, a hold, another map or copy holds the rest.
+        if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
+            continue;
+        std::uint32_t& tries = r.farBringTries[m.name];
+        auto const sent = r.farBringMs.find(m.name);
+        // The last teleport gets its own budget to land (or its refusal to be read) before the tries are called spent.
+        bool const spaced = sent == r.farBringMs.end() || r.runMs - sent->second >= kRouteReturnResendMs;
+        if (tries >= kRouteReturnBringTries)
+        {
+            if (!spaced)
+                continue;
+            Pause(r, m.name + " is " + Num(m.yd) + " yd from the lead bot and " + std::to_string(tries) +
+                " teleports did not bring it there: bring it to the lead bot, then .bot run resume");
+            return true;
+        }
+        if (!spaced)
+            continue;
+        ++tries;
+        r.farBringMs[m.name] = r.runMs;
+        r.note = m.name + " is " + Num(m.yd) + " yd from the lead bot, out of one walk's reach: bringing it to the lead bot";
+        order = "bring " + m.name;
+        return true;
     }
     return false;
 }
@@ -27043,6 +27218,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // so no `follow` or gather takes its walk over. It sends the walk (or the teleport's `bring`) on the ticks it needs
     // one; the ticks between go on, and the regroup's own gate below keeps the gather off it.
     if (RouteReturnTick(r, f, dt, order))
+        return order;
+    if (FarBringTick(r, f, dt, order))
         return order;
     NoteLeadPath(r, f);
     if (FactStep(r) == s)
