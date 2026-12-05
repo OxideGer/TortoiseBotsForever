@@ -48,6 +48,29 @@ inline std::vector<Change> PlanStartRoles(std::vector<Member> const& members)
 
 // The restore of one change: true = put `previous` back; false = the stored role is no longer what the run set (someone changed it).
 inline bool ShouldRestore(Change const& c, uint8_t storedNow) { return storedNow == c.set; }
+
+// The role a temporary writer puts back when its hold ends (a run's end, a dungeon finder, group fill or bot LFG release:
+// h3::RestoreBotRole and h3::SetBotRole): the role it names, and in place of "none" the bot's own lasting role (a hire's, `.bot role`,
+// `.tb role`; PlayerbotAIStorage lasting role). A release never takes the owner's role away, and the role the bot plays is again
+// the one its talents follow.
+inline uint8_t RoleAfterTemporary(uint8_t requested, uint8_t lasting) { return requested != kNone ? requested : lasting; }
+
+// A run's end for one change. `lastingAtStart` and `lastingNow` are the bot's own lasting role when the run set the change and now.
+// The owner's role order during the run is their newest decision, even one that gives the very role the run set: the end writes it
+// (true, `out` = lastingNow). Otherwise the old rule: a stored role someone changed during the run is left (false), and the run's
+// own change goes back to the role it replaced, "none" read as the lasting role (RoleAfterTemporary).
+inline bool RunEndRole(Change const& c, uint8_t storedNow, uint8_t lastingAtStart, uint8_t lastingNow, uint8_t& out)
+{
+    if (lastingNow != lastingAtStart)
+    {
+        out = lastingNow;
+        return true;
+    }
+    if (!ShouldRestore(c, storedNow))
+        return false;
+    out = RoleAfterTemporary(c.previous, lastingNow);
+    return true;
+}
 }
 }
 }

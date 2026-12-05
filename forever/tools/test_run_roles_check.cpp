@@ -85,8 +85,30 @@ static void TestRestoreSkipsChangedRole()
     CHECK(!rr::ShouldRestore(promoted, rr::kNone));
 }
 
+// #825: a temporary role's end puts the bot's own (lasting) role back, so the role it plays is the one its talents follow.
+static void TestTemporaryEndKeepsOwnRole()
+{
+    CHECK(rr::RoleAfterTemporary(rr::kNone, rr::kTank) == rr::kTank);   // a finder/fill/bot-LFG release of an owner's tank
+    CHECK(rr::RoleAfterTemporary(rr::kNone, rr::kNone) == rr::kNone);   // a pool bot with no own role goes back to automatic
+    CHECK(rr::RoleAfterTemporary(rr::kDps, rr::kTank) == rr::kDps);     // a named role is written as named
+    uint8_t out = 99;
+    rr::Change const named{ 0, rr::kNone, rr::kTank };
+    // The owner gives `.bot role <bot> tank` during the run (the role the run set): the end keeps tank in the store too.
+    CHECK(rr::RunEndRole(named, rr::kTank, rr::kNone, rr::kTank, out) && out == rr::kTank);
+    // The owner gives another role during the run: the end writes it (the store already holds it).
+    CHECK(rr::RunEndRole(named, rr::kDps, rr::kNone, rr::kDps, out) && out == rr::kDps);
+    // The owner clears its own role during the run: back to automatic.
+    CHECK(rr::RunEndRole(rr::Change{ 0, rr::kTank, rr::kDps }, rr::kDps, rr::kTank, rr::kNone, out) && out == rr::kNone);
+    // Nobody changed the bot's own role: the run's change goes back to what it replaced, "none" read as the own role.
+    CHECK(rr::RunEndRole(named, rr::kTank, rr::kNone, rr::kNone, out) && out == rr::kNone);
+    CHECK(rr::RunEndRole(rr::Change{ 1, rr::kNone, rr::kDps }, rr::kDps, rr::kTank, rr::kTank, out) && out == rr::kTank);
+    // Somebody else (an officer's `.bot role`, a finder) changed the stored role during the run and the own role did not change: left.
+    CHECK(!rr::RunEndRole(named, rr::kDps, rr::kNone, rr::kNone, out));
+}
+
 int main()
 {
+    TestTemporaryEndKeepsOwnRole();
     TestOtherAutoTankDemoted();
     TestExplicitRoleLeftAlone();
     TestNamedAlreadyTank();

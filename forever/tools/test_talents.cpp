@@ -191,11 +191,18 @@ int main()
                 sync(d);
             }
         };
-        auto reset = [&](Druid& d)
+        auto reset = [&](Druid& d)   // `.bot talents reset`: the respec picks from the lasting role, else the old points
         {
+            uint8_t const variant = PickBuildVariantForRespec(11, 1, d.lasting, d.ranks);
             d.ranks.clear();
             d.spent = 0;
-            sync(d);
+            for (uint32_t id : PlanNextSteps(11, 1, d.ranks, variant))
+            {
+                if (d.spent >= d.level - 9)
+                    break;
+                ++d.ranks[id];
+                ++d.spent;
+            }
         };
         auto ranksOf = [](std::vector<uint32_t> const& build)
         {
@@ -282,6 +289,26 @@ int main()
             check(d.ranks == bearRanks, "a cat ordered tank at 14 (only shared talents spent) levels as a whole bear");
         }
 
+        // A respec after a restart (the role store empty): the old points pick, so a bear stays a bear and a cat a cat.
+        {
+            Druid d = hire(1);
+            levelTo(d, 40);
+            d.stored = d.lasting = 0;
+            reset(d);
+            check(d.ranks.count(794) == 1 && d.ranks.count(104951) == 0, "a bear's `.bot talents reset` after a restart re-spends the bear build");
+            Druid c;
+            levelTo(c, 40);
+            reset(c);
+            check(c.ranks.count(794) == 0, "a cat's reset with no own role re-spends the cat build");
+        }
+        {   // A bear whose owner orders it dps (`.bot role <bot> cat`) and resets: the own role picks, a whole cat.
+            Druid d = hire(1);
+            levelTo(d, 60);
+            d.stored = d.lasting = 4;
+            reset(d);
+            check(d.ranks == catRanks, "a bear ordered cat and reset is a whole cat");
+        }
+
         // The rule itself: build-only ranks decide, shared ranks do not, a tie falls back to the lasting role.
         check(PickBuildVariant(11, 1, false, {}) == 0 && PickBuildVariant(11, 1, true, {}) == kBuildVariantTank,
             "no points: the lasting role picks");
@@ -293,10 +320,47 @@ int main()
             "shared ranks (Ferocity, Feral Instinct, Feral Swiftness) leave it to the lasting role");
         check(PickBuildVariant(11, 1, false, { { 794, 3 }, { 104951, 1 } }) == kBuildVariantTank,
             "a mixed bot follows the side with more build-only ranks");
+        check(PickBuildVariant(11, 1, true, { { 794, 1 }, { 104951, 1 }, { 113563, 1 } }) == 0,
+            "Thick Hide 1 against Predatory Discipline and Shifting Power: the cat side has more, whatever the role");
         check(PickBuildVariant(11, 1, true, { { 794, 1 }, { 104951, 1 } }) == kBuildVariantTank &&
             PickBuildVariant(11, 1, false, { { 794, 1 }, { 104951, 1 } }) == 0, "a tie falls back to the lasting role");
         check(PickBuildVariant(11, 2, true, {}) == 0 && PickBuildVariant(1, 2, true, {}) == 0 && PickBuildVariant(2, 1, true, {}) == 0,
             "a tab with one build ignores the role");
+    }
+
+    // 5g. A bot's own role picks its tree when its points do not (none spent, or a respec): every fresh druid ordered `.bot role
+    //     <bot> tank` (the bare role word drops the forced tab) spends the bear build on Feral, whatever its guid rolls; a warrior
+    //     tank Protection, a healer its healing tree. A role with no one tree of its own (damage) keeps the roll.
+    {
+        unsigned bear = 0, protection = 0;
+        for (uint32_t guid = 1; guid <= 1000; ++guid)
+        {
+            int const tab = PickSpecTabForBot(11, guid, -1, 0, 0, 0, false, RoleTreeTab(11, 1));
+            bear += PickBuildVariant(11, tab, true, {}) == kBuildVariantTank;
+            protection += PickSpecTabForBot(1, guid, -1, 0, 0, 0, true, RoleTreeTab(1, 1)) == 2;
+        }
+        check(bear == 1000, "every fresh druid with its own tank role spends the bear build");
+        check(protection == 1000, "every fresh warrior with its own tank role spends Protection");
+        check(RoleTreeTab(2, 1) == 1 && RoleTreeTab(2, 2) == 0 && RoleTreeTab(11, 2) == 2 && RoleTreeTab(5, 2) == 1 && RoleTreeTab(7, 2) == 2,
+            "paladin tank Protection, paladin healer Holy, druid healer Restoration, priest healer Holy, shaman healer Restoration");
+        check(RoleTreeTab(11, 4) == -1 && RoleTreeTab(11, 0) == -1 && RoleTreeTab(7, 1) == -1 && RoleTreeTab(8, 2) == -1,
+            "damage, none, a shaman tank and a mage healer have no tree of their own");
+        check(PickSpecTabForBot(11, 7, -1, 0, 0, 20, false, 1) == 2, "a druid's points keep its tree at a level-up whatever its role");
+        check(PickSpecTabForBot(11, 7, -1, 0, 0, 20, false, 1, true) == 1, "a respec takes its own role's tree over the old points");
+        check(PickSpecTabForBot(11, 7, 2, 0, 20, 0, false, 1, true) == 2, "a forced tab (a spec word) wins over the role's tree");
+        check(PickSpecTabForBot(11, 7, -1, 0, 20, 0, false, -1, true) == 1, "a respec with no role tree keeps the old points' tree");
+    }
+
+    // 5h. The fallback pass (points the build could not place) never puts the other build's own talents on a bot.
+    {
+        check(FallbackRankCap(11, 1, 0, 794) == 0, "a cat's fallback takes no Thick Hide");
+        check(FallbackRankCap(11, 1, kBuildVariantTank, 104951) == 0 && FallbackRankCap(11, 1, kBuildVariantTank, 113563) == 0,
+            "a bear's fallback takes no Predatory Discipline or Shifting Power");
+        check(FallbackRankCap(11, 1, kBuildVariantTank, 801) == 1, "a bear's fallback stops Blood Frenzy at 1");
+        check(FallbackRankCap(11, 1, 0, 801) == 255 && FallbackRankCap(11, 1, 0, 799) == 255 && FallbackRankCap(11, 1, kBuildVariantTank, 794) == 255,
+            "the build's own and shared talents are not capped");
+        check(FallbackRankCap(11, 1, 0, 822) == 255 && FallbackRankCap(1, 2, 0, 794) == 255 && FallbackRankCap(11, 2, 0, 794) == 255,
+            "a talent neither build names, another class and a one-build tab are not capped");
     }
 
     // 5f. The startup self-check's totals: every class's three tab builds come to 3 x 51 ranks, the druid's bear counted apart.

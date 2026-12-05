@@ -607,11 +607,29 @@ inline constexpr ClassWeights kCensusSpecWeights[] = {
     { 11, 160, 630, 220 }, // Druid: Balance, Feral, Restoration
 };
 
+// The tree a bot's own lasting role spends in (PlayerbotAIStorage lasting role: 1 tank, 2 healer), -1 for a role with no one tree
+// of its own (damage, none, a shaman tank): a warrior tank Protection, a paladin tank Protection and healer Holy, a druid tank
+// Feral (the bear build) and healer Restoration, a priest healer Holy, a shaman healer Restoration.
+inline int RoleTreeTab(uint8_t classId, uint8_t lastingRole)
+{
+    if (lastingRole == 1)
+        return classId == 1 ? 2 : (classId == 2 ? 1 : (classId == 11 ? 1 : -1));
+    if (lastingRole == 2)
+        return classId == 2 ? 0 : (classId == 5 ? 1 : (classId == 7 ? 2 : (classId == 11 ? 2 : -1)));
+    return -1;
+}
+
+// The tab a bot spends in: its forced tab (a spec word, a hire's spec) first; then the tab its points are in, so a bot keeps the spec
+// it plays; then its own role's tree (`roleTab`, RoleTreeTab); then a roll from its guid. A respec (`respec`) has no points to
+// keep, so there the role's tree comes before the points it had: a role order followed by `.bot talents reset` takes the role's tree.
 inline int PickSpecTabForBot(uint8_t classId, uint32_t guidLow, int forcedSpecTab, int tab0Spent, int tab1Spent, int tab2Spent,
-    bool censusWeights = false)
+    bool censusWeights = false, int roleTab = -1, bool respec = false)
 {
     if (forcedSpecTab >= 0 && forcedSpecTab <= 2)
         return forcedSpecTab;
+    bool const hasRoleTab = roleTab >= 0 && roleTab <= 2;
+    if (respec && hasRoleTab)
+        return roleTab;
 
     if (tab0Spent + tab1Spent + tab2Spent > 0)
     {
@@ -622,6 +640,8 @@ inline int PickSpecTabForBot(uint8_t classId, uint32_t guidLow, int forcedSpecTa
                 best = i;
         return best;
     }
+    if (hasRoleTab)
+        return roleTab;
 
     uint32_t h = guidLow * 0x9E3779B1u;
     h ^= h >> 16;
@@ -746,6 +766,38 @@ inline uint8_t PickBuildVariant(uint8_t classId, int tab, bool lastingTankRole,
     if (tankOnly != ownOnly)
         return tankOnly > ownOnly ? kBuildVariantTank : 0;
     return BuildVariantFor(classId, tab, lastingTankRole);
+}
+
+// The build a respec (`.bot talents reset`) re-spends: the bot's own lasting role picks when it has one (a role order followed by a
+// reset is how a cat becomes a bear, or a bear a cat); without one (a restart empties the role store) the points it had before the
+// reset pick, so a respec never turns a bear into a cat or a cat into a bear on its own.
+inline uint8_t PickBuildVariantForRespec(uint8_t classId, int tab, uint8_t lastingRole,
+    std::unordered_map<uint32_t, uint8_t> const& ranksBeforeReset)
+{
+    if (lastingRole)
+        return PickBuildVariant(classId, tab, lastingRole == 1, {});
+    return PickBuildVariant(classId, tab, false, ranksBeforeReset);
+}
+
+// The most ranks the spend's fallback pass (points the build could not place) may put in a talent: a talent the tab's other build
+// takes more of stops at this build's own count (a cat never gets Thick Hide, a bear never Predatory Discipline, Shifting Power or a
+// second Blood Frenzy rank), so even the fallback keeps the two builds apart. 255 = no cap.
+inline uint8_t FallbackRankCap(uint8_t classId, int tab, uint8_t variant, uint32_t talentOrNodeId)
+{
+    if (tab < 0 || tab > 2 || !BuildStepCount(classId, tab, kBuildVariantTank))
+        return 255;
+    uint8_t const other = variant == kBuildVariantTank ? 0 : kBuildVariantTank;
+    uint32_t own = 0, theirs = 0;
+    for (TalentStep const& step : kBuildSteps)
+    {
+        if (step.classId != classId || int(step.tab) != tab || step.talentId != talentOrNodeId)
+            continue;
+        if (step.variant == variant)
+            own += step.ranks;
+        else if (step.variant == other)
+            theirs += step.ranks;
+    }
+    return theirs > own ? uint8_t(own) : uint8_t(255);
 }
 
 // A respec keeps only the class-granted ranks. A spent entry has to leave the config list, not stay at rank 0:

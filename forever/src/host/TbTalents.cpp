@@ -192,14 +192,14 @@ int8 ForcedSpecTab(ObjectGuid guid)
 }
 
 // The bot's own role (a hire's, `.bot role`/`.tb role`), never one a run, the dungeon finder or a group fill holds for a while:
-// a level-up during a run must not spend on the run's role. 1 = tank (PlayerbotAI::SetForcedRole).
-bool LastingTankRole(ObjectGuid guid)
+// a level-up during a run must not spend on the run's role. 1 = tank, 2 = healer (PlayerbotAI::SetForcedRole), 0 = none.
+uint8 LastingRole(ObjectGuid guid)
 {
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-    return PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid) == 1;
+    return PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid);
 #else
     (void)guid;
-    return false;
+    return 0;
 #endif
 }
 
@@ -240,8 +240,11 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
     int8 const forced = ForcedSpecTab(bot->GetGUID());
     bool const censusSpec = g_censusSpec.load(std::memory_order_relaxed) && BotMgr::Instance().IsPoolBot(bot->GetGUID());
 
+    uint8 const lastingRole = LastingRole(bot->GetGUID());
+
     // A respec re-spends the spec the bot already plays: the tab is picked from the points as they stand, before the
-    // spent entries go, so a bot without a forced tab does not roll into another tree.
+    // spent entries go, so a bot without a forced tab does not roll into another tree. The bot's own role's tree (a druid tank's
+    // Feral) comes before the roll for a bot with no points, and before the old points for a respec.
     countTabs(working);
     report.tab = PickSpecTabForBot(
         bot->GetClass(),
@@ -250,7 +253,28 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
         report.tabCounts[0],
         report.tabCounts[1],
         report.tabCounts[2],
-        censusSpec);
+        censusSpec,
+        RoleTreeTab(bot->GetClass(), lastingRole),
+        reset);
+
+    // The ranks as the bot holds them (a rank keyed by its Talent.db2 id and its node id): before a respec they pick its build
+    // when it has no own role (PickBuildVariantForRespec), after it they are what the plan builds on.
+    auto readRanks = [&](WorldPackets::Traits::TraitConfig const& cfg)
+    {
+        std::unordered_map<uint32, uint8> ranks;
+        for (WorldPackets::Traits::TraitEntry const& e : cfg.Entries)
+        {
+            if (e.Rank <= 0)
+                continue;
+            uint8 const rank = uint8(std::min<int32>(255, e.Rank));
+            auto nit = cache.nodeToTalent.find(e.TraitNodeID);
+            if (nit != cache.nodeToTalent.end())
+                ranks[nit->second] = rank;
+            ranks[uint32(e.TraitNodeID)] = rank;
+        }
+        return ranks;
+    };
+    std::unordered_map<uint32, uint8> const ranksBeforeReset = readRanks(working);
 
     // A respec removes the points the player spent, never the granted ranks a class entry carries on its own.
     if (reset)
@@ -266,21 +290,14 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
     countTabs(working);
     report.free = std::max<int32>(0, expectedTotal - report.spent);
 
-    std::unordered_map<uint32, uint8> currentRanks;
-    for (WorldPackets::Traits::TraitEntry const& e : working.Entries)
-    {
-        if (e.Rank <= 0)
-            continue;
-        uint8 const rank = uint8(std::min<int32>(255, e.Rank));
-        auto nit = cache.nodeToTalent.find(e.TraitNodeID);
-        if (nit != cache.nodeToTalent.end())
-            currentRanks[nit->second] = rank;
-        currentRanks[uint32(e.TraitNodeID)] = rank;
-    }
+    std::unordered_map<uint32, uint8> const currentRanks = reset ? readRanks(working) : ranksBeforeReset;
 
     // A feral druid tank spends on the bear build (Thick Hide), not the cat's: the points already spent pick the build, the bot's
-    // lasting role only when they do not tell (TbTalentsPure.h PickBuildVariant), so the two builds never mix.
-    report.variant = PickBuildVariant(bot->GetClass(), report.tab, LastingTankRole(bot->GetGUID()), currentRanks);
+    // lasting role only when they do not tell (TbTalentsPure.h PickBuildVariant), so the two builds never mix. A respec takes the
+    // bot's own role, or without one the build its old points were (PickBuildVariantForRespec).
+    report.variant = reset
+        ? PickBuildVariantForRespec(bot->GetClass(), report.tab, lastingRole, ranksBeforeReset)
+        : PickBuildVariant(bot->GetClass(), report.tab, lastingRole == 1, currentRanks);
     // Picked before a fully spent bot returns, so `.bot talents` on it still names the build it is on.
     if (report.free <= 0)
         return report;
@@ -359,8 +376,16 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
                 {
                     if ((fn.tab == report.tab) != mainTabOnly)
                         continue;
+                    // A talent the tab's other build takes more of stops at this build's own count (FallbackRankCap).
+                    uint8 cap = FallbackRankCap(bot->GetClass(), report.tab, report.variant, uint32(fn.traitNodeId));
+                    if (auto tit = cache.nodeToTalent.find(fn.traitNodeId); tit != cache.nodeToTalent.end())
+                        cap = std::min(cap, FallbackRankCap(bot->GetClass(), report.tab, report.variant, tit->second));
                     while (report.spent < expectedTotal)
                     {
+                        auto const held = std::find_if(working.Entries.begin(), working.Entries.end(),
+                            [&](WorldPackets::Traits::TraitEntry const& e) { return e.TraitNodeID == fn.traitNodeId; });
+                        if (held != working.Entries.end() && held->Rank >= int32(cap))
+                            break;
                         bool outOfPoints = false;
                         if (!tryAddPoint(fn.traitNodeId, fn.traitNodeEntryId, fn.maxRanks, 0, outOfPoints))
                             break;
@@ -585,9 +610,9 @@ bool HandleTalentsCommand(ChatHandler* handler, Trinity::ChatCommands::Tail args
     }
     else
     {
-        handler->PSendSysMessage("TortoiseBots: %s (level %u): spec=%s (tab %d) spent=%d (%d/%d/%d) free=%d applied=%u.",
+        handler->PSendSysMessage("TortoiseBots: %s (level %u): spec=%s%s (tab %d) spent=%d (%d/%d/%d) free=%d applied=%u.",
             bot->GetName().c_str(), uint32(bot->GetLevel()),
-            SpecName(bot->GetClass(), r.tab), r.tab,
+            SpecName(bot->GetClass(), r.tab), r.variant ? " (tank build)" : "", r.tab,
             r.spent, r.tabCounts[0], r.tabCounts[1], r.tabCounts[2],
             r.free, r.applied);
     }

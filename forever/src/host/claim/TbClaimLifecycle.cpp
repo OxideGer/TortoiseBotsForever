@@ -8,6 +8,10 @@
 #include "runtime/policy/hire/ClaimedBotPolicy.h"
 
 #include "TbBotMgr.h"
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+#include "host/TbOrdersApi.h"
+#include "runtime/PlayerbotAIStorage.h"
+#endif
 
 #include "host/TbCharStore.h"
 #include "DatabaseEnv.h"
@@ -143,8 +147,22 @@ bool ClaimLifecycle::Unclaim(uint32_t botGuidLow)
         std::lock_guard<std::mutex> lock(m_mutex);
         m_claimedByBotGuid.erase(botGuidLow);
     }
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // The claimer's role order was theirs: a pool bot again has no own role, and the role it plays and its talents go back to automatic.
+    ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(botGuidLow);
+    PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, 0);
+    std::string how;
+    h3::RestoreBotRole(guid, 0, how);
+#endif
     TC_LOG_INFO("tortoisebots", "TortoiseBots: guild bot {} left its guild and is a pool bot again", botGuidLow);
     return true;
+}
+
+uint32_t ClaimLifecycle::GetClaimer(uint32_t botGuidLow) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto const it = m_claimedByBotGuid.find(botGuidLow);
+    return it == m_claimedByBotGuid.end() ? 0 : it->second.ownerPlayerGuidLow;
 }
 
 bool ClaimLifecycle::IsClaimed(uint32_t botGuidLow) const
