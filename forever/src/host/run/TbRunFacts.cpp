@@ -2018,13 +2018,9 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
         mob.level = creature->GetLevel();
         mob.detectionYd = ai::kAggroDetectionYd;
         float const ownReach = ai::AggroRadius(mob, lowest, rate);
-        float const reach = ownReach + DungeonRun::kLiveHostileMarginYd;
-        float const dx = creature->GetPositionX() - x;
-        float const dy = creature->GetPositionY() - y;
-        // The hold's own storey rule (LiveHostileHoldsPoint): another floor's unit is kept when it is inside its
-        // reach in 2D, so the note never leaves out a unit that holds the point.
-        if (std::fabs(creature->GetPositionZ() - z) > ai::kAggroFloorDz &&
-            dx * dx + dy * dy > reach * reach)
+        // The hold's own storey rule (LiveHostileHoldsPoint): a floor between the unit and the point is no aggro,
+        // however close it stands in 2D, so the note never names a unit that cannot wake on the point.
+        if (std::fabs(creature->GetPositionZ() - z) > ai::kAggroFloorDz)
             continue;
         float const d = DistanceTo(creature, x, y, z);
         if (any && d >= best)

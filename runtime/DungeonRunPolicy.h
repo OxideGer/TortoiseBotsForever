@@ -16203,19 +16203,15 @@ inline bool RescueHostileHolds(float dz, float distance2d, float range, bool noA
         distance2d <= range;
 }
 
-// One unit of the glue's rescue read holds (x, y, z): within its own aggro reach plus kLiveHostileMarginYd of it.
-// Height alone is no drop: a unit 9 yd up a ramp 5 yd away wakes on the point (the aggro model reads aggro across
-// dz 11). Another storey (|dz| past the aggro model's floor limit) has its floor between the two, so its horizontal
-// reach decides: it holds inside the 2D reach even when the 3D distance is longer, and holds nothing beyond it.
+// One unit of the glue's rescue read holds (x, y, z): on the point's storey and within its own aggro reach plus
+// kLiveHostileMarginYd of it. The reach is an aggro sphere and the model's floor limit is its horizon: a unit 9 yd up
+// a ramp 5 yd away wakes on the point, while one past kAggroFloorDz has a floor between the two and cannot, however
+// close it stands in 2D (live Shadowfang Keep: a lower-courtyard unit 13 yd under the upper courtyard held every
+// landing of the wipe's return, 3.5 yd away in 2D).
 inline bool LiveHostileHoldsPoint(const StandPackReach& u, float x, float y, float z)
 {
-    float const reach = u.reachYd + kLiveHostileMarginYd;
-    float const dx = u.x - x;
-    float const dy = u.y - y;
-    bool const sameStorey = std::fabs(u.z - z) <= ai::kAggroFloorDz;
-    if (!sameStorey)
-        return dx * dx + dy * dy <= reach * reach;
-    return ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= reach;
+    return std::fabs(u.z - z) <= ai::kAggroFloorDz &&
+        ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= u.reachYd + kLiveHostileMarginYd;
 }
 
 // A live hostile stands within its own aggro reach plus kLiveHostileMarginYd of (x, y, z) (LiveHostileHoldsPoint):
@@ -16325,6 +16321,38 @@ struct PackHold
     std::size_t step = static_cast<std::size_t>(-1); // the plan pack's step (a unit hold leaves it npos)
 };
 
+// The plan pack whose authored footprint covers (x, y, z): the nearest pull or boss step of the party's team that
+// WalkBackPackLive counts, its radius plus kPackClearanceYd around its own point. The footprint is a floor's outline,
+// not a sphere: a pack more than kAggroFloorDz above or below holds nothing (Shadowfang Keep's lower-courtyard pack
+// lay 13 yd under the upper courtyard's landing points and held them all). A pack is named by where it stands, never
+// by the entry of a unit elsewhere. `clearYd` (optional): the radius the hold used.
+inline const PlanStep* PackFootprintAt(const Run& r, std::uint32_t team, float x, float y, float z, float* clearYd = nullptr)
+{
+    if (!r.plan)
+        return nullptr;
+    const PlanStep* nearest = nullptr;
+    float best = 0.0f;
+    float bestClear = 0.0f;
+    for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
+    {
+        const PlanStep& g = r.plan->steps[i];
+        if ((g.kind != PlanStepKind::Pull && g.kind != PlanStepKind::Boss) || !ai::StepForTeam(g, team) ||
+            !WalkBackPackLive(r, i) || std::fabs(g.z - z) > ai::kAggroFloorDz)
+            continue;
+        float const clear = g.radius + kPackClearanceYd;
+        float const d = ai::PlanDistance(x, y, z, g.x, g.y, g.z);
+        if (d <= clear && (!nearest || d < best))
+        {
+            nearest = &g;
+            best = d;
+            bestClear = clear;
+        }
+    }
+    if (nearest && clearYd)
+        *clearYd = bestClear;
+    return nearest;
+}
+
 // Whether (x, y, z) lies within a live pull or boss group's radius plus kPackClearanceYd (PathCrossesUnclearedPack's
 // reach), for the party's team. `live` (the facts, whose rescue read is for this point): a live hostile within its
 // aggro reach of the point holds it too — the plan's radius says where the pack was authored to stand, not where its
@@ -16359,33 +16387,14 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
                 return true;
             }
         }
-    if (!r.plan)
-        return false;
-    const PlanStep* nearest = nullptr;
-    float best = 0.0f;
-    float bestClear = 0.0f;
-    for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
-    {
-        const PlanStep& g = r.plan->steps[i];
-        if ((g.kind != PlanStepKind::Pull && g.kind != PlanStepKind::Boss) || !ai::StepForTeam(g, team) ||
-            !WalkBackPackLive(r, i))
-            continue;
-        float const clear = g.radius + kPackClearanceYd;
-        float const d = ai::PlanDistance(x, y, z, g.x, g.y, g.z);
-        if (d <= clear && (!nearest || d < best))
-        {
-            nearest = &g;
-            best = d;
-            bestClear = clear;
-        }
-    }
-    if (nearest)
+    float packClear = 0.0f;
+    if (const PlanStep* const pack = PackFootprintAt(r, team, x, y, z, hold ? &packClear : nullptr))
     {
         if (hold)
         {
             hold->unit = false;
-            hold->clearYd = bestClear;
-            hold->step = static_cast<std::size_t>(nearest - r.plan->steps.data());
+            hold->clearYd = packClear;
+            hold->step = static_cast<std::size_t>(pack - r.plan->steps.data());
         }
         return true;
     }
@@ -17144,31 +17153,65 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
     return static_cast<std::size_t>(-1);
 }
 
-// The pack that holds the points of a full wipe's return: the pull or boss step of the party's team nearest the last
-// point the party reached, named in the pause (the plan's own word for the pack that wiped it).
-inline std::string WipeReturnHeldPack(const Run& r, std::uint32_t team)
+// The nearest holder of a full wipe's return, named in the pause: the live unit of the last rescue read that holds
+// the point it was made for (entry, guid, distance, and the plan pack it stands in by position), else the plan pack
+// whose footprint holds that point, else the nearest pack on the last reached point's storey, else the live hostiles.
+// A pack is named by where its units stand, never by a step's entry: the same entry stands in most packs, and the
+// step whose pack is nearest in 3D can be a floor below the point (live Shadowfang Keep named step 3 for a pack two
+// storeys under the landing).
+inline std::string WipeReturnHeldBy(const Run& r, const Facts& f, std::uint32_t team)
 {
+    if (f.rescueRead)
+    {
+        const StandPackReach* nearest = nullptr;
+        float best = 0.0f;
+        for (const StandPackReach& u : f.rescueReach)
+            if (LiveHostileHoldsPoint(u, f.rescueReadX, f.rescueReadY, f.rescueReadZ))
+            {
+                float const d = ai::PlanDistance(f.rescueReadX, f.rescueReadY, f.rescueReadZ, u.x, u.y, u.z);
+                if (!nearest || d < best)
+                {
+                    nearest = &u;
+                    best = d;
+                }
+            }
+        if (nearest)
+        {
+            std::string out = nearest->entry
+                ? "entry " + std::to_string(nearest->entry) + " guid " + std::to_string(nearest->guid) + " at " +
+                    Num(best) + " yd"
+                : "a live unit at " + Num(best) + " yd";
+            if (const PlanStep* const pack = PackFootprintAt(r, team, nearest->x, nearest->y, nearest->z))
+                out += " in the pack of step " + std::to_string(pack - r.plan->steps.data() + 1);
+            return out;
+        }
+        if (const PlanStep* const pack = PackFootprintAt(r, team, f.rescueReadX, f.rescueReadY, f.rescueReadZ))
+            return "the pack of step " + std::to_string(pack - r.plan->steps.data() + 1);
+    }
+    // No read to name: the nearest pack on the last reached point's own storey.
     std::size_t const last = WipeReturnReached(r);
-    std::size_t best = static_cast<std::size_t>(-1);
-    float bestYd = 0.0f;
     if (r.plan && last < r.plan->steps.size())
     {
         const PlanStep& p = r.plan->steps[last];
+        const PlanStep* bestPack = nullptr;
+        float bestYd = 0.0f;
         for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
         {
             const PlanStep& s = r.plan->steps[i];
-            if ((s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss) || !ai::StepForTeam(s, team))
+            if ((s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss) || !ai::StepForTeam(s, team) ||
+                std::fabs(s.z - p.z) > ai::kAggroFloorDz)
                 continue;
             float const d = ai::PlanDistance(p.x, p.y, p.z, s.x, s.y, s.z);
-            if (best == static_cast<std::size_t>(-1) || d < bestYd)
+            if (!bestPack || d < bestYd)
             {
-                best = i;
+                bestPack = &s;
                 bestYd = d;
             }
         }
+        if (bestPack)
+            return "the pack of step " + std::to_string(bestPack - r.plan->steps.data() + 1);
     }
-    return best == static_cast<std::size_t>(-1) ? "the live hostiles"
-                                                : "the pack of step " + std::to_string(best + 1);
+    return "the live hostiles";
 }
 
 // Why the full wipe's return cannot go now, and whether a wait can clear it: every early return of
@@ -18060,7 +18103,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                     return true;
                 }
             }
-            std::string const why = "every recent point is held by hostiles (" + WipeReturnHeldPack(r, f.team) + ")";
+            std::string const why = "every recent point is held by hostiles (" + WipeReturnHeldBy(r, f, f.team) + ")";
             NoteWipeReturnRefused(r, why);
             r.strandDue = false; // the return is over: a resume must not find it armed (and walk back past it)
             r.strandApproach = false;

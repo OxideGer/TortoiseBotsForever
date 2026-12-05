@@ -57,6 +57,17 @@ int main()
                         "clear 33.9 yd)",
             "live unit text");
     }
+    // A live unit that stands in a live pack's footprint: the pack is named by the unit's own position, never by
+    // the entry it shares with a far-away step.
+    {
+        wipenote::Candidate c = Live(236, 2112.0f, 3851, 5, 100, 8.0f, 22.0f);
+        c.unitPacked = true;
+        c.unitStep = 243;
+        std::string const detail = wipenote::Detail({c});
+        Check(detail == " (tried, newest first: step 237 at 10.0 2112.0 -5.0: entry 3851 guid 5 hp 100% at 8.0 yd, "
+                        "clear 22.0 yd, in the pack of step 244 by its position)",
+            "unit's pack by position");
+    }
     // No live unit in the read, the plan's own pack holds it: both are said.
     {
         wipenote::Candidate c;

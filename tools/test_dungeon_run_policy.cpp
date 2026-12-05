@@ -10149,10 +10149,9 @@ static void TestWipeReturnPausesWhenEveryRecentPointIsHeld()
         Tick(r, up);
     }
     CHECK(r.state == State::Paused);
-    CHECK(r.note == "wipe return refused: every recent point is held by hostiles (the pack of step 6)");
+    CHECK(r.note == "wipe return refused: every recent point is held by hostiles (a live unit at 0.0 yd)");
     std::vector<std::string> const refused = TakeWipeReturnRefusals(r);
-    CHECK(refused.size() == 1 &&
-        refused[0] == "wipe return refused: every recent point is held by hostiles (the pack of step 6)");
+    CHECK(refused.size() == 1 && refused[0] == r.note);
     CHECK(TakeSkipRefusals(r).empty()); // never the skip's text
 }
 
@@ -10284,6 +10283,161 @@ static void TestWipeReturnRefusalNamesItsCandidates()
     for (std::size_t i = 1; i < r.wipeReturnTried.size(); ++i)
         descending = descending && r.wipeReturnTried[i] < r.wipeReturnTried[i - 1];
     CHECK(descending);
+}
+
+// Issue #828 (live, round 7): the return read the upper courtyard's points as held by the lower courtyard. Shadowfang
+// Keep's two courtyards share a footprint 13 yd apart: the plan pack of a lower-courtyard step covered a point above
+// it (its authored radius is 3D, 14.6 yd) and a live lower-courtyard unit 13 yd under the point was inside its 2D
+// reach, so every landing was refused and the pause named a pack two storeys down. A floor between the point and a
+// unit or a pack is no aggro: the return lands at the newest reached point.
+static void TestWipeReturnIgnoresAHoldOnAnotherStorey()
+{
+    DungeonPlan plan;
+    PlanStep below = PullStep(74, {3851}); // the lower courtyard's pack
+    below.y = 3.0f;
+    below.z = -13.0f;
+    below.radius = 14.0f;
+    plan.steps = {below, Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 60),
+        Step(PlanStepKind::Move, 80), PullStep(120, {1})};
+    plan.steps[4].radius = 5.0f;
+    Run r = Start(&plan, 4);
+    r.startStep = 1; // a placed run: the lower pack counts as never fought
+    // Its radius covers the point above in 3D but it stands a floor down, and so does the live unit in it.
+    CHECK(!PointNearLivePack(r, 0, 80.0f, 0.0f, 0.0f));
+    StandPackReach unit;
+    unit.entry = 3851;
+    unit.guid = 5;
+    unit.x = 78.0f;
+    unit.y = 3.0f;
+    unit.z = -13.1f;
+    unit.reachYd = 14.0f;
+    CHECK(!LiveHostileHoldsPoint(unit, 80.0f, 0.0f, 0.0f));
+    CHECK(!LiveHostileHoldsPoint(unit, 60.0f, 0.0f, 0.0f));
+    Facts dead = Party(80);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.leadX = 0.0f;
+    up.leadY = 500.0f; // the entrance, off the plan's line
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 3); // the newest reached point
+    // The read of that point carries only the lower courtyard's unit: it holds nothing, so the party lands.
+    up.rescueRead = true;
+    up.rescueReadX = 80.0f;
+    up.rescueReadY = 0.0f;
+    up.rescueReadZ = 0.0f;
+    up.rescueReach = {unit};
+    std::string const first = Tick(r, up);
+    CHECK(first.compare(0, 7, "rescue ") == 0);
+    CHECK(r.strandIdx == 3 && r.strandApproach);
+    CHECK(TakeWipeReturnRefusals(r).empty());
+}
+
+// Issue #828 (live, round 7): a point is refused only for a unit really within its clear radius, and the pause names
+// that unit — entry, guid and distance — instead of a pack it is not standing in.
+static void TestWipeReturnRefusalNamesTheHoldingUnit()
+{
+    DungeonPlan plan;
+    PlanStep pack = PullStep(72, {1});
+    pack.radius = 5.0f; // clear 15 yd: the pack holds the landing points it stands between
+    plan.steps = {pack, Step(PlanStepKind::Move, 20), Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 60),
+        Step(PlanStepKind::Move, 80), PullStep(120, {1})};
+    plan.steps[5].radius = 5.0f;
+    Run r = Start(&plan, 5);
+    r.startStep = 1; // a placed run: the pack of step 1 counts as never fought
+    Facts dead = Party(80);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.leadX = 0.0f;
+    up.leadY = 500.0f;
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe);
+    // A live unit 8 yd from every point the return reads, on the point's own floor: each candidate is held, and the
+    // pause says by which unit, not by a pack.
+    for (int i = 0; i < 12 && r.state == State::Running; ++i)
+    {
+        float const at = r.rescueScanX;
+        up.rescueRead = true;
+        up.rescueReadX = at;
+        up.rescueReadY = 0.0f;
+        up.rescueReadZ = 0.0f;
+        StandPackReach unit;
+        unit.entry = 3851;
+        unit.guid = 7;
+        unit.x = at - 8.0f;
+        unit.y = 0.0f;
+        unit.z = 0.0f;
+        unit.reachYd = 14.0f;
+        up.rescueReach = {unit};
+        Tick(r, up);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note == "wipe return refused: every recent point is held by hostiles (entry 3851 guid 7 at 8.0 yd)");
+    std::vector<std::string> const refused = TakeWipeReturnRefusals(r);
+    CHECK(refused.size() == 1 && refused[0] == r.note);
+}
+
+// Issue #828 (live, round 7): the refusal names the pack a unit stands in by the unit's own position — never by its
+// entry, which stands in packs all over a dungeon — and a unit on another floor changes nothing.
+static void TestWipeReturnHeldByNamesTheUnitAndItsPack()
+{
+    DungeonPlan plan;
+    PlanStep pack = PullStep(72, {1});
+    pack.radius = 5.0f; // clear 15 yd: its footprint holds the unit's spot, not the landing point
+    plan.steps = {pack, Step(PlanStepKind::Move, 20), Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 60),
+        Step(PlanStepKind::Move, 80), PullStep(120, {1})};
+    Run r = Start(&plan, 5);
+    r.startStep = 1; // a placed run: the pack of step 1 counts as never fought
+    Facts f = Party(0);
+    f.seen = false;
+    f.rescueRead = true;
+    f.rescueReadX = 80.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    StandPackReach unit;
+    unit.entry = 3851;
+    unit.guid = 7;
+    unit.x = 72.0f; // 8 yd from the point, in the pack of step 1
+    unit.y = 0.0f;
+    unit.z = 0.0f;
+    unit.reachYd = 14.0f;
+    f.rescueReach = {unit};
+    PackHold hold;
+    CHECK(PointNearLivePack(r, 0, 80.0f, 0.0f, 0.0f, &f, &hold));
+    CHECK(hold.unit && hold.clearYd == 14.0f + kLiveHostileMarginYd);
+    CHECK(WipeReturnHeldBy(r, f, 0) == "entry 3851 guid 7 at 8.0 yd in the pack of step 1");
+    // The same unit on another floor holds nothing, and the pause names the pack instead of it.
+    StandPackReach below = unit;
+    below.z = ai::kAggroFloorDz + 1.0f;
+    f.rescueReach = {below};
+    CHECK(!LiveHostileHoldsPoint(below, 80.0f, 0.0f, 0.0f));
+    CHECK(WipeReturnHeldBy(r, f, 0) == "the pack of step 1"); // the read's own point: only the pack holds it
 }
 
 // Issue #828 (live, round 5): the return's 60 s window runs out with the pack that wiped the party still holding every
@@ -17284,27 +17438,19 @@ static void TestTheRescueNeverTeleportsAloneOntoLiveHostiles()
         below[0].z = -172.9f - 10.0f;
         CHECK(LiveHostileNearPoint(below, -422.4f, 82.4f, -172.9f));
     }
-    // Another storey is decided by the 2D reach alone: 30 yd away in 2D (of 28) holds nothing, 3 yd away holds.
+    // A floor between the two is no aggro, however close the unit stands in 2D or 3D (live Shadowfang Keep: a unit
+    // 13 yd under the landing point, 3.5 yd away in 2D, held every point of the wipe's return).
     {
-        std::vector<StandPackReach> far = {mob};
-        far[0].z = -172.9f + 15.0f;
-        far[0].y = 82.4f + 30.0f;
-        CHECK(!LiveHostileNearPoint(far, -422.4f, 82.4f, -172.9f));
         std::vector<StandPackReach> close = {mob};
         close[0].z = -172.9f - 15.0f;
         close[0].y = 82.4f + 3.0f;
-        CHECK(LiveHostileNearPoint(close, -422.4f, 82.4f, -172.9f));
-    }
-    // A cross-storey unit inside its 2D reach holds even when the 3D distance is longer: reach 25 yd (17 + the live
-    // margin), 2D 20 yd, dz 20 (28.3 yd in 3D). Past the 2D reach it holds nothing, however close in 3D it were.
-    {
-        std::vector<StandPackReach> cross = {mob};
-        cross[0].reachYd = 17.0f;
-        cross[0].z = -172.9f + 20.0f;
-        cross[0].y = 82.4f + 20.0f;
-        CHECK(LiveHostileNearPoint(cross, -422.4f, 82.4f, -172.9f));
-        cross[0].y = 82.4f + 26.0f;
-        CHECK(!LiveHostileNearPoint(cross, -422.4f, 82.4f, -172.9f));
+        CHECK(!LiveHostileNearPoint(close, -422.4f, 82.4f, -172.9f));
+        std::vector<StandPackReach> overhead = {mob};
+        overhead[0].z = -172.9f + ai::kAggroFloorDz + 0.1f;
+        CHECK(!LiveHostileNearPoint(overhead, -422.4f, 82.4f, -172.9f));
+        std::vector<StandPackReach> rim = {mob};
+        rim[0].z = -172.9f + ai::kAggroFloorDz;
+        CHECK(LiveHostileNearPoint(rim, -422.4f, 82.4f, -172.9f)); // at the floor limit the reach still decides
     }
 
     // The plan alone calls the point clear; the live read does not.
@@ -47497,6 +47643,9 @@ int main()
     TestWipeReturnStepsBackToAnEarlierClearPoint();
     TestWipeReturnSkipsABadLandingForAnEarlierPoint();
     TestWipeReturnPausesWhenEveryRecentPointIsHeld();
+    TestWipeReturnIgnoresAHoldOnAnotherStorey();
+    TestWipeReturnRefusalNamesTheHoldingUnit();
+    TestWipeReturnHeldByNamesTheUnitAndItsPack();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnFallsBackToTheLegStart();
     TestWipeReturnRefusalNamesItsCandidates();

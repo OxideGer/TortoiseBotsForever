@@ -31,6 +31,8 @@ struct Candidate
     std::uint32_t hpPct = 0;
     float liveDistanceYd = 0.0f;
     float liveClearYd = 0.0f;          // that unit's reach plus the margin the check used
+    bool unitPacked = false;           // the unit stands in a live plan pack's footprint (by its position)
+    std::size_t unitStep = 0;          // that pack's step (0-based; never matched by the unit's entry)
     float readRangeYd = 0.0f;          // the scan's radius
 };
 
@@ -48,8 +50,12 @@ inline std::string CandidateText(Candidate const& c)
     if (!c.liveRead)
         out += "live read none";
     else if (c.hasUnit)
+    {
         out += "entry " + std::to_string(c.entry) + " guid " + std::to_string(c.guidLow) + " hp " +
             std::to_string(c.hpPct) + "% at " + Yd(c.liveDistanceYd) + " yd, clear " + Yd(c.liveClearYd) + " yd";
+        if (c.unitPacked)
+            out += ", in the pack of step " + std::to_string(c.unitStep + 1) + " by its position";
+    }
     else
         out += "no live unit within " + Yd(c.readRangeYd) + " yd";
     if (c.planHeld)

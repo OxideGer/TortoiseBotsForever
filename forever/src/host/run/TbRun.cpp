@@ -1589,6 +1589,13 @@ std::string WipeRefusalNote(Player* lead, RunRec& rec, std::uint32_t team, std::
                 c.hpPct = unit.hpPct;
                 c.liveDistanceYd = unit.distanceYd;
                 c.liveClearYd = unit.reachYd + DungeonRun::kLiveHostileMarginYd;
+                // The pack the unit stands in, by its own position: a unit of an entry that also stands in a far-away
+                // step (a respawn, a patrol of a cleared pack) belongs to no step by its entry.
+                if (ai::PlanStep const* const pack = DungeonRun::PackFootprintAt(run, team, unit.x, unit.y, unit.z))
+                {
+                    c.unitPacked = true;
+                    c.unitStep = static_cast<std::size_t>(pack - run.plan->steps.data());
+                }
             }
         }
         rows.push_back(c);
