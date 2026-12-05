@@ -332,7 +332,7 @@ relates_to:
 | `AiPlayerbot.ReturnDelay` | `7000` | int | yes | `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/generic/FleeStrategy.cpp`, `ai/playerbot/strategy/triggers/GenericTriggers.h` |
 | `AiPlayerbot.LootDelayDelay` | `1000` | int | yes | `ai/playerbot/strategy/actions/LootAction.cpp` |
 | `AiPlayerbot.FarDistance` | `20.0` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp`, `ai/playerbot/strategy/actions/EmoteAction.cpp`, `ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp` +2 more |
-| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +62 more |
+| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +63 more |
 | `AiPlayerbot.SpellDistance` | `26.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +12 more |
 | `AiPlayerbot.ShootDistance` | `26.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistance` | `30.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/PlayerbotAI.cpp` |
@@ -613,7 +613,7 @@ relates_to:
 | `AiPlayerbot.RandomBotNonCombatStrategies` | `+grind,+loot,+custom::say,+wander` | string | yes | `forever/src/slice/SliceAiFactory.cpp` |
 | `AiPlayerbot.RandomBotReactStrategies` | *(empty)* | string | yes | `forever/src/slice/SliceAiFactory.cpp` |
 | `AiPlayerbot.RandomBotDeadStrategies` | *(empty)* | string | yes | `forever/src/slice/SliceAiFactory.cpp` |
-| `AiPlayerbot.CombatStrategies` | *(empty)* | string | yes | `forever/src/TbDashboard.cpp`, `forever/src/host/TbEngineBrain.cpp`, `forever/src/host/TbEngineBrain.h` +1 more |
+| `AiPlayerbot.CombatStrategies` | *(empty)* | string | yes | `forever/src/TbDashboard.cpp`, `forever/src/host/TbEngineBrain.cpp`, `forever/src/host/TbEngineBrain.h` +2 more |
 | `AiPlayerbot.NonCombatStrategies` | `+return,+delayed roll,+loot` | string | yes | `forever/src/slice/SliceAiFactory.cpp` |
 | `AiPlayerbot.ReactStrategies` | *(empty)* | string | yes | `forever/src/slice/SliceAiFactory.cpp` |
 | `AiPlayerbot.DeadStrategies` | *(empty)* | string | yes | `forever/src/slice/SliceAiFactory.cpp` |
