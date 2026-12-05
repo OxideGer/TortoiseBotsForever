@@ -20,7 +20,7 @@ relates_to:
 
 **Gear progression table.** `AiPlayerbot.GearProgressionSystem.<phase>.<class>.<spec>.<slot>` and the per-phase `MinItemLevel`/`MaxItemLevel` keys are read through a computed key, so the census cannot list them one by one. They ship at the end of `forever/conf/aiplayerbot.conf.dist`, generated from `forever/data/gear/progression.csv`; `GearProgressionSystem.Enable` is the switch (default off).
 
-**Notable keys.** `AiPlayerbot.XPRate`: a free pool bot's kill earns this multiple of the server's experience (`3.0` by default); a hire, an owned alt, an autonomous alt and a bot with a player master stay at the server rate, and `1` turns it off. `AiPlayerbot.DungeonRunBetweenRunsVendor`: off: known quest-item gap, see issue (a completed quest's turn-in stack can be sold); 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs.
+**Notable keys.** `AiPlayerbot.XPRate`: a free pool bot's kill earns this multiple of the server's experience (`3.0` by default); a hire, an owned alt, an autonomous alt and a bot with a player master stay at the server rate, and `1` turns it off. `AiPlayerbot.DungeonRunBetweenRunsVendor`: off by default; 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs, but never the copies a quest in its log still awaits a turn-in for (unfinished or ready to turn in, counted per stack), a quest-starting item, soulbound gear, or stock the other keep rules protect.
 
 ## Every advertised key
 
