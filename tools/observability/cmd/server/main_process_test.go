@@ -9,6 +9,16 @@ import (
 	"time"
 )
 
+// TestMain lets the test binary act as the daemon for the process-level startup test: the child re-executes itself with
+// this variable set and parses only the arguments the test hands it.
+func TestMain(m *testing.M) {
+	if os.Getenv("TBDASH_TEST_RUN_DAEMON") == "1" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
 // envWithout returns env without every entry of key.
 func envWithout(env []string, key string) []string {
 	kept := make([]string, 0, len(env))
@@ -21,23 +31,12 @@ func envWithout(env []string, key string) []string {
 	return kept
 }
 
-// TestStopOnStdinEOFFlagAloneStopsAtStartup runs the built daemon with stdin at its end and only the command-line flag (the
+// TestStopOnStdinEOFFlagAloneStopsAtStartup runs the daemon with stdin at its end and only the command-line flag (the
 // environment variable is removed): a flag read after parsing reaches the reader, so the daemon takes the startup stop and
 // exits cleanly. Read before parsing it would ignore the flag, keep serving, and this test would time out.
 func TestStopOnStdinEOFFlagAloneStopsAtStartup(t *testing.T) {
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("no go toolchain to build the daemon")
-	}
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "tortoise-observability")
-	build := exec.Command(goBin, "build", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build the daemon: %v\n%s", err, out)
-	}
-
-	cmd := exec.Command(bin,
+	cmd := exec.Command(os.Args[0],
 		"-stop-on-stdin-eof",
 		"-http-port", "0",
 		"-udp-port", "0",
@@ -46,6 +45,7 @@ func TestStopOnStdinEOFFlagAloneStopsAtStartup(t *testing.T) {
 	)
 	cmd.Env = append(
 		envWithout(envWithout(os.Environ(), "TBDASH_STOP_ON_STDIN_EOF"), "TBDASH_READY_HANDLE"),
+		"TBDASH_TEST_RUN_DAEMON=1",
 		"ICON_CACHE_DIR="+filepath.Join(dir, "icons"),
 	)
 	cmd.Stdin = nil // the null device: stdin is at its end before the reader starts
