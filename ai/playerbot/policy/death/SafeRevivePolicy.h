@@ -61,13 +61,26 @@ inline bool ShouldEscapeReviveSpot(std::uint32_t aggroUnits)
     return aggroUnits > 0;
 }
 
+// Whether a hostile scan of a revive point is worth acting on. The bot's own
+// target list answers for a point in its sight. A farther point (a yard the
+// ghost may be sent to, the body it walked away from) is answered by one grid
+// query, and the grid reader skips a grid whose object data is not loaded:
+// such a query returns no creature at all, reading exactly like a quiet yard.
+// An unloaded grid is "unknown", never "quiet" (Flame Crest read quiet with
+// four Blackrock Soldiers standing on the healer for every one of 13 revives).
+inline bool ReviveSpotScanTrusted(bool pointInSight, bool pointGridLoaded)
+{
+    return pointInSight || pointGridLoaded;
+}
+
 // Where the spirit-healer revive itself should happen when the graveyard the
 // ghost was released at has hostiles on its revive point. The healer revives in
 // place, so the same camp that killed the bot is used: the body is the first
-// answer when it has stayed quiet (no sickness, no relocation), otherwise the
-// ghost walks to the next graveyard whose revive point is quiet, and only when
-// there is none does it revive at the hostile yard (the escape walk above then
-// moves the fresh bot out of reach).
+// answer when it has stayed quiet, then the next graveyard whose revive point
+// is quiet. With none, the body is still preferred over reviving on the pack;
+// only a ghost with no body on this map, or one whose safe-revive wait has
+// already been spent at an unsafe body, revives at the hostile yard (the escape
+// walk above then moves the fresh bot out of reach).
 enum class GraveyardReviveChoice
 {
     ReviveHere,
@@ -76,13 +89,17 @@ enum class GraveyardReviveChoice
 };
 
 inline GraveyardReviveChoice ChooseGraveyardRevive(std::uint32_t graveyardAggro, bool corpseKnown,
-    std::uint32_t corpseAggro, bool nextGraveyardFound)
+    std::uint32_t corpseAggro, bool nextGraveyardFound, bool reviveWaitExpired = false)
 {
     if (graveyardAggro == 0)
         return GraveyardReviveChoice::ReviveHere;
     if (corpseKnown && corpseAggro == 0)
         return GraveyardReviveChoice::CorpseRun;
-    return nextGraveyardFound ? GraveyardReviveChoice::NextGraveyard : GraveyardReviveChoice::ReviveHere;
+    if (nextGraveyardFound)
+        return GraveyardReviveChoice::NextGraveyard;
+    if (corpseKnown && !reviveWaitExpired)
+        return GraveyardReviveChoice::CorpseRun;
+    return GraveyardReviveChoice::ReviveHere;
 }
 
 // How far from the corpse the next quiet graveyard may be. A ghost walks this;

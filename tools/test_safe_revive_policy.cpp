@@ -29,6 +29,14 @@ int main()
     CHECK(ShouldEscapeReviveSpot(4));
     CHECK(kReviveEscapeYd > 0.0f);
 
+    // A revive point is only judged when it could be surveyed: in sight, or
+    // far away with its grid loaded (an unloaded grid reads exactly like a
+    // quiet one, which is how Flame Crest's soldiers stayed invisible).
+    CHECK(ReviveSpotScanTrusted(true, false));
+    CHECK(ReviveSpotScanTrusted(true, true));
+    CHECK(ReviveSpotScanTrusted(false, true));
+    CHECK(!ReviveSpotScanTrusted(false, false));
+
     // A quiet graveyard is used as picked.
     CHECK(ChooseGraveyardRevive(0, true, 0, false) == GraveyardReviveChoice::ReviveHere);
     CHECK(ChooseGraveyardRevive(0, false, 9, true) == GraveyardReviveChoice::ReviveHere);
@@ -38,9 +46,17 @@ int main()
     // A hostile graveyard and a hostile body walk to the next quiet yard.
     CHECK(ChooseGraveyardRevive(1, true, 2, true) == GraveyardReviveChoice::NextGraveyard);
     CHECK(ChooseGraveyardRevive(1, false, 0, true) == GraveyardReviveChoice::NextGraveyard);
-    // No quiet yard: revive where it is and let the escape walk take the bot out.
-    CHECK(ChooseGraveyardRevive(1, true, 2, false) == GraveyardReviveChoice::ReviveHere);
+    // No quiet body and no quiet yard: the body is still shorter and safer
+    // than reviving on the pack.
+    CHECK(ChooseGraveyardRevive(1, true, 2, false) == GraveyardReviveChoice::CorpseRun);
+    // The body's safe-revive wait is spent: revive where it is and let the
+    // escape walk take the bot out (a quiet body is still preferred).
+    CHECK(ChooseGraveyardRevive(1, true, 2, false, true) == GraveyardReviveChoice::ReviveHere);
+    CHECK(ChooseGraveyardRevive(1, true, 0, false, true) == GraveyardReviveChoice::CorpseRun);
+    CHECK(ChooseGraveyardRevive(1, true, 2, true, true) == GraveyardReviveChoice::NextGraveyard);
+    // No body on this map: the hostile yard is the only revive point.
     CHECK(ChooseGraveyardRevive(1, false, 0, false) == GraveyardReviveChoice::ReviveHere);
+    CHECK(ChooseGraveyardRevive(1, false, 0, false, true) == GraveyardReviveChoice::ReviveHere);
 
     CHECK(kNextGraveyardSearchYd > kGraveyardMinSeparationYd);
     CHECK(kGraveyardMinSeparationYd > 0.0f);

@@ -24,6 +24,7 @@ def read(rel):
         text = text.replace("if (FindReviveEscapePoint(ai, bot, escapeX, escapeY, escapeZ))", "if (false)")
         text = text.replace(", false, false, false, true, \"move_revive_escape\")",
                             ", false, false, false, false, \"move_revive_escape\")")
+        text = text.replace("TortoiseBots::ReviveSpotScanTrusted(inSight, gridLoaded)", "true")
     return text
 
 
@@ -99,6 +100,11 @@ class TestReviveSafety(unittest.TestCase):
         self.assertIn("ClosestGraveyardSafe(bot,", src)
         self.assertIn("GetUnitsAggro(units, bot)", src)
         self.assertIn('logEvent(ai, "ReviveGraveyardAvoided"', src)
+        # A yard is only judged quiet when it could be surveyed: the bounded
+        # grid query reads an unloaded grid as empty (Flame Crest's four
+        # soldiers on the healer read quiet for every round-11 revive).
+        self.assertIn("TortoiseBots::ReviveSpotScanTrusted(inSight, gridLoaded)", src)
+        self.assertIn("IsGridLoaded(point.getX(), point.getY())", src)
         pick = src.index('AI_VALUE(GuidPosition, "best graveyard")')
         resolve = src.index("ResolveHealerGraveyard(ai, bot, corpse, graveEntry, grave)")
         healer = src.index("if (grave && grave.fDist(bot) < sPlayerbotAIConfig.sightDistance)")
