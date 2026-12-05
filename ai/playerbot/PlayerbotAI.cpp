@@ -5096,7 +5096,7 @@ void PlayerbotAI::ReleasePullHold()
     }
 }
 
-void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 minSeconds, bool fightStart, uint64_t pullerGuid, uint32 pullSerial)
+void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 minSeconds, bool fightStart, uint64_t pullerGuid)
 {
     if (!aiObjectContext)
         return;
@@ -5125,7 +5125,7 @@ void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 min
     }
 
     waitTime->Set(windowSeconds);
-    pullWindow_.Start(time(0), added, previousSeconds, leadKeyed, minSeconds, fightStart, pullerGuid, pullSerial);
+    pullWindow_.Start(time(0), added, previousSeconds, leadKeyed, minSeconds, fightStart, pullerGuid);
 }
 
 void PlayerbotAI::StartEngageWindow(uint64_t requesterGuid, uint32 delaySeconds, uint32 timeoutSeconds)

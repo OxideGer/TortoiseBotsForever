@@ -387,10 +387,7 @@ public:
     // those copies and puts the old delay back when it ends.
     // pullerGuid: the bot whose pull opened the window (StartPullWindow). A live mob on that bot is the pull landing, not a party
     // add, so a hunter's or rogue's own pull is not ended at once by PullHoldExpiredTrigger.
-    // pullSerial: which of the puller's pulls placed the hold (PullStrategy::GetPullSerial); only that pull's reports reach
-    // the window (ai::ApplyPullReport).
-    void StartPullWindow(uint8 windowSeconds, bool leadKeyed = false, uint8 minSeconds = 0, bool fightStart = false, uint64_t pullerGuid = 0,
-        uint32 pullSerial = 0);
+    void StartPullWindow(uint8 windowSeconds, bool leadKeyed = false, uint8 minSeconds = 0, bool fightStart = false, uint64_t pullerGuid = 0);
     void StartEngageWindow(uint64_t requesterGuid, uint32 delaySeconds = ai::kEngageDefaultDelaySeconds, uint32 timeoutSeconds = ai::kEngageTimeoutSeconds);
     bool HasEngagePullWindow() const { return pullWindow_.Running() && pullWindow_.engage; }
     uint64_t EngageRequesterGuid() const { return pullWindow_.engageRequesterGuid; }
@@ -409,14 +406,6 @@ public:
     void SetPullReleaseReason(const char* reason) { pullReleaseReason_ = reason ? reason : ""; }
     std::string const& PullReleaseReason() const { return pullReleaseReason_; }
     void RestampPullWindow(bool landedNow) { pullWindow_.Restamp(time(0), landedNow); }
-    // A report of the pull that placed this window (RestampPullParty); false when the window is not that pull's or
-    // does not take it (ai::ApplyPullReport).
-    bool ApplyPullReport(uint64_t pullerGuid, uint32 pullSerial, ai::PullPartyReport report, time_t engagedAt)
-    {
-        return ai::ApplyPullReport(pullWindow_, pullerGuid, pullSerial, report, time(0), engagedAt);
-    }
-    // The puller let the party go (ReleaseHeldPartyNow): no later report of its pull holds this window again.
-    void MarkPullWindowReleased() { if (pullWindow_.Running()) pullWindow_.released = true; }
     bool HasPullWindow() const { return pullWindow_.Running(); }
     // The run leader (.bot run) keeps a healer to heals while a run is going:
     // its off-spec damage rows (healer should attack / healer should wand) and
@@ -431,8 +420,6 @@ public:
     bool PullWindowLanded() const { return pullWindow_.landed; }
     uint8 PullWindowMinSeconds() const { return static_cast<uint8>(pullWindow_.minSeconds); }
     uint32 PullWindowElapsed() const { return pullWindow_.start ? uint32(time(0) - pullWindow_.start) : 0; }
-    // The lead rule's clock: from the landing once landed (back-dated when the pull end saw it first).
-    uint32 PullWindowLeadElapsed() const { return pullWindow_.LeadElapsed(time(0)); }
     // The player's own "wait for attack time": set now, or kept for the end
     // of a running pull window, which puts it in place then.
     void SetPlayerWaitForAttackTime(uint8 seconds);

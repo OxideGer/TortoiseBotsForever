@@ -24,11 +24,10 @@ namespace
 // the tank - and with it the party's join window - at the pull spot.
 constexpr uint32 kPullShotWaitMs = 4000;
 
-// True once the pulled target has actually come for the party: the arrow's
-// damage put the bot or a party member on its threat list, it picked one of us
-// as its victim, or the bot is attacking it. This is the landing the held party
-// counts from; a target merely in combat (with somebody outside the party) is not.
-bool PullTargetEngagedByParty(Unit* target, Player* bot)
+// True once the pulled target has actually come for us: the arrow's damage put
+// the bot or a party member on its threat list, it picked one of us as its
+// victim, or it is in combat at all.
+bool PullTargetEngaged(Unit* target, Player* bot)
 {
     if (!target || !bot)
         return false;
@@ -60,36 +59,17 @@ bool PullTargetEngagedByParty(Unit* target, Player* bot)
                 return true;
         }
     }
-    return false;
+
+    return target->IsInCombat();
 }
 
-// The pull's own "did it land" for the tank: engaged by the party, or in combat at all.
-bool PullTargetEngaged(Unit* target, Player* bot)
-{
-    if (!target || !bot)
-        return false;
-    return PullTargetEngagedByParty(target, bot) || target->IsInCombat();
-}
-
-// Tell the bots this pull holds what the pull did (ai::PullPartyReport). Only
-// the windows this very pull placed take it (ai::ApplyPullReport: the same
-// puller and the same pull serial): an engage order's window, a fight-start
-// hold, another tank's pull and an earlier pull of this tank are left alone,
-// and a window the pull already let go stays let go. The wait value follows
-// the report: a pullback back narrows it to the join delay, a live landing
-// raises a lead-keyed one to the lead cap, a landing first seen at the pull end
-// changes neither the delay nor the clock (the window ends no later than it
-// would have without it).
-void RestampPullParty(Player* tank, ai::PullPartyReport report, uint32 waitSeconds = 0, time_t engagedAt = 0)
+// Re-stamp every held party bot's combat-start clock, optionally narrowing
+// its wait window. Shared by the pull landing (once the cast lands) and the
+// pull end (when a pullback's tank is back and takes the fight over).
+void RestampPullParty(Player* tank, uint32 waitSeconds, bool narrowWindow, bool landedNow)
 {
     if (!tank)
         return;
-    PlayerbotAI* tankAi = PlayerbotAIStorage::Instance().GetAI(tank);
-    PullStrategy* strategy = tankAi ? PullStrategy::Get(tankAi) : nullptr;
-    if (!strategy || !strategy->GetPullSerial())
-        return;
-    uint64 const puller = GuidKeyCompat(tank->GetGUID());
-    uint32 const serial = strategy->GetPullSerial();
     for (Player* member : LiveGroupMembers(tank->GetGroup()))
     {
         if (!member || member == tank || !TortoiseBots::BotManager::Instance().IsBot(member->GetGUID()))
@@ -97,25 +77,27 @@ void RestampPullParty(Player* tank, ai::PullPartyReport report, uint32 waitSecon
         PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(member);
         if (!memberAi || !memberAi->GetAiObjectContext())
             continue;
-        if (!memberAi->ApplyPullReport(puller, serial, report, engagedAt))
+        // Only the bots this pull holds: a "wait for attack" of the player's
+        // own on a bot the pull did not park keeps its own delay and clock.
+        if (!memberAi->HasPullWindow())
             continue;
-        AiObjectContext* context = memberAi->GetAiObjectContext();
-        if (report == ai::PullPartyReport::PullbackBack)
-            context->GetValue<uint8>("wait for attack time")->Set(
+        if (narrowWindow)
+            memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Set(
                 memberAi->PullWindowLeadKeyed()
                     ? static_cast<uint8>(std::min<uint32>(std::max<uint32>(waitSeconds, ai::kPullLeadCapSeconds), 255))
                     : static_cast<uint8>(waitSeconds));
-        else if (report == ai::PullPartyReport::LandedLive && memberAi->PullWindowLeadKeyed())
+        else if (landedNow && memberAi->PullWindowLeadKeyed())
         {
             // The landed window's ceiling is the lead cap, but never shorter
             // than the configured join delay: a raised setting must still be
             // waited out.
             uint32 const floor = std::min<uint32>(std::max<uint32>(ai::kPullLeadCapSeconds, memberAi->PullWindowMinSeconds()), 255);
-            if (context->GetValue<uint8>("wait for attack time")->Get() < floor)
-                context->GetValue<uint8>("wait for attack time")->Set(static_cast<uint8>(floor));
+            if (memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Get() < floor)
+                memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Set(static_cast<uint8>(floor));
         }
-        if (report != ai::PullPartyReport::LandedAtPullEnd)
-            context->GetValue<time_t>("combat start time")->Set(time(0));
+        memberAi->GetAiObjectContext()->GetValue<time_t>("combat start time")->Set(time(0));
+        // The window's own clock ("pull hold expired").
+        memberAi->RestampPullWindow(landedNow);
     }
 }
 } // namespace
@@ -142,9 +124,6 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
         requester->GetMapId() == tank->GetMapId()) ? requester : tank);
     uint32 windowSeconds = windowSecondsOverride ? std::min<uint32>(255, windowSecondsOverride) : std::min<uint32>(255,
         sPlayerbotAIConfig.pullBackMaxReturnTime + joinDelaySeconds);
-    // The hold belongs to the tank's pull just requested: only that pull's reports reach these windows (RestampPullParty).
-    PullStrategy* tankStrategy = tankAi ? PullStrategy::Get(tankAi) : nullptr;
-    uint32 const pullSerial = tankStrategy ? tankStrategy->GetPullSerial() : 0;
     for (Player* member : LiveGroupMembers(tank->GetGroup()))
     {
         if (!member || member == tank)
@@ -170,7 +149,7 @@ void ai::PausePartyPullHold(Player* tank, uint32 joinDelaySeconds, bool leadKeye
             posMap["pull hold"] = holdPos;
         }
         memberAi->StartPullWindow(static_cast<uint8>(windowSeconds), leadKeyed, leadKeyed ? static_cast<uint8>(std::min<uint32>(joinDelaySeconds, 255)) : 0,
-            false, GuidKeyCompat(tank->GetGUID()), pullSerial);
+            false, GuidKeyCompat(tank->GetGUID()));
         memberAi->GetAiObjectContext()->GetValue<time_t>("combat start time")->Set(time(0));
         // Member-owned stance (PlayerbotAI::ParkPetForPullHold): saved on the
         // member's own AI and restored by its own EndPullWindow, so a member
@@ -570,7 +549,7 @@ bool PullAction::Execute(Event& event)
                 // N3 (package N): only where the helper says (ForeverCore: a commanded party); on Turtle it is always false, so a Turtle body pull is
                 // exactly what it was.
                 if (TortoiseBots::BotCommands::IsInCommandedGroup(bot))
-                    RestampPullParty(bot, strategy->IsCommandPullback() ? ai::PullPartyReport::ClockOnly : ai::PullPartyReport::LandedLive);
+                    RestampPullParty(bot, 0, false, !strategy->IsCommandPullback());
                 return true;
             }
             else if (strategy->HasPullActionCast())
@@ -585,23 +564,15 @@ bool PullAction::Execute(Event& event)
                 // this poll queued every tick while the tank stands still.
                 strategy->RequestPull(target, false);
 
-                bool const engaged = PullTargetEngagedByParty(target, bot);
-                bool const shotWaitOver = strategy->GetPullActionCastAgeMs() >= kPullShotWaitMs;
-                if (engaged || shotWaitOver || PullTargetEngaged(target, bot))
+                if (PullTargetEngaged(target, bot) || strategy->GetPullActionCastAgeMs() >= kPullShotWaitMs)
                 {
                     strategy->OnPullActionCompleted();
                     // Anchor the DPS join delay to the landing, not to the
-                    // command: an ordinary pull holds for the full delay after
-                    // the shot engaged the party. The shot's wait running out
-                    // is no landing (ai::ShotPollReport): the pull end may
-                    // still see one. Pullbacks keep the wide return-covering
+                    // command: re-stamp every held party bot's combat-start
+                    // clock so an ordinary pull holds for the full delay after
+                    // the shot lands. Pullbacks keep the wide return-covering
                     // window here; the pull end narrows it to the join delay.
-                    // A shot that engaged nobody: a later landing (seen at the pull end) is not back-dated to it.
-                    if (!engaged)
-                        strategy->ForgetPullActionCastTime();
-                    ai::PullPartyReport report;
-                    if (ai::ShotPollReport(engaged, shotWaitOver, strategy->IsCommandPullback(), report))
-                        RestampPullParty(bot, report);
+                    RestampPullParty(bot, 0, false, !strategy->IsCommandPullback());
                 }
                 return true;
             }
@@ -736,19 +707,13 @@ bool PullEndAction::Execute(Event& event)
             pullTarget->IsAlive() && pullTarget->IsInWorld() &&
             pullTarget->GetMapId() == bot->GetMapId() && bot->IsValidAttackTarget(pullTarget);
 
-        // The held party hears how the pull ended (ai::PullEndReport), from
-        // this pull only (RestampPullParty). A command pullback's tank is back:
-        // this is the moment its join window counts from, narrowed to the join
-        // delay. Any other pull that engaged the party has landed: an instant
-        // pull (a paladin's Judgement) engages at its cast and the tank's own
-        // fight takes the next tick, so the shot poll never sees it and this is
-        // the first report. Its landing is back-dated to the cast and moves no
-        // clock; a window that already counted a landing keeps it.
-        bool const partyEngaged = pullTarget && PullTargetEngagedByParty(pullTarget, bot) &&
-            pullTarget->IsAlive() && pullTarget->IsInWorld() && pullTarget->GetMapId() == bot->GetMapId();
-        ai::PullPartyReport endReport;
-        if (ai::PullEndReport(partyEngaged, wasCommand, wasPullback, endReport))
-            RestampPullParty(bot, endReport, strategy->GetCommandJoinDelay(), strategy->GetPullActionCastTime());
+        // The tank is back and takes the fight over here: this is the moment a
+        // pullback's join window counts from. Narrow every held party bot's
+        // wait window to the join delay and restart its clock, so the DPS
+        // arrive joinDelay after the tank is back instead of after the wide
+        // return-covering window placed at the command.
+        if (landed && wasCommand && wasPullback)
+            RestampPullParty(bot, strategy->GetCommandJoinDelay(), true, true);
 
         // Remove the saved pull position
         AiObjectContext* context = ai->GetAiObjectContext();

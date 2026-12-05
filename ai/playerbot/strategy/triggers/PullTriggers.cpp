@@ -356,7 +356,7 @@ bool PullHoldExpiredTrigger::IsActive()
     // the tank drops under 60 %.
     ai::PullLeadFacts facts;
     facts.landed = ai->PullWindowLanded();
-    facts.elapsedSeconds = ai->PullWindowLeadElapsed();
+    facts.elapsedSeconds = ai->PullWindowElapsed();
     facts.minSeconds = ai->PullWindowMinSeconds();
     Player* tank = PartyTank(bot);
     facts.tankAlive = tank != nullptr;
