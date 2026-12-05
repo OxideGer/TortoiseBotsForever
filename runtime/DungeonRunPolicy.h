@@ -1048,6 +1048,11 @@ constexpr std::uint32_t kRouteReturnResendMs = 10000;
 // `bring` teleports of one member a step (the route return's, the far bring's) before the run pauses naming it: a
 // teleport the glue refuses (a fight, a teleport already under way) gets another budget to clear, never an endless retry.
 constexpr std::uint32_t kRouteReturnBringTries = 2;
+// The steps of the run that may need a far bring for one member: a teleport on this many steps in a row, or on this many
+// steps of the run, stops the teleports. The run pauses naming the member (it keeps falling behind) instead of carrying
+// it with teleports step after step, which would hide why it lags.
+constexpr std::uint32_t kFarBringStepsInARow = 3;
+constexpr std::uint32_t kFarBringStepsInRun = 5;
 // Progress is measured against the closest the member came: it must better it by this much to restart the stall clock.
 constexpr float kRouteReturnProgressYd = 1.0f;
 // "At the instance entrance": this close to the plan's first cleared point. A release comes back at the entrance, which the plan's own first point
@@ -3254,6 +3259,12 @@ struct Run
     std::unordered_set<std::string> farBringDue;
     std::unordered_map<std::string, std::uint32_t> farBringTries;
     std::unordered_map<std::string, std::uint32_t> farBringMs;
+    // The steps of the run that needed a far bring for a member (each once), the last one counted and the run of
+    // consecutive ones: kFarBringStepsInARow steps in a row or kFarBringStepsInRun steps of the run pause naming the
+    // member rather than teleporting it again (FarBringStepLimit). Per run: ResetStep keeps them.
+    std::unordered_map<std::string, std::unordered_set<std::size_t>> farBringSteps;
+    std::unordered_map<std::string, std::size_t> farBringStepLast;
+    std::unordered_map<std::string, std::uint32_t> farBringStreak;
     // The living party held where it won the fight while the lead bot (and
     // the bots revived with it at the entrance) walk the plan's way back to
     // it (LeadRevivedAway): the glue keeps each named bot on stay at its spot,
@@ -24845,8 +24856,9 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                         ": the regroup gathers it" : " (a real player is in the party: no teleport): the regroup gathers it");
                     r.routeReturnFailed.insert(who);
                     // The route's teleport tries are the step's: a member still out of one walk's reach keeps its count
-                    // and its far bring pauses for it, instead of starting the tries over.
-                    if (f.players.empty() && (f.moveReachYd <= 0.0f || yd > f.moveReachYd))
+                    // and its far bring pauses for it, instead of starting the tries over. The same m->yd the other
+                    // failure sites read; a reach the host did not read (0) takes no member as beyond it.
+                    if (f.players.empty() && f.moveReachYd > 0.0f && m->yd > f.moveReachYd)
                     {
                         r.farBringTries[who] = it->second.brings;
                         r.farBringDue.insert(who);
@@ -24900,7 +24912,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                     std::to_string(point.idx + 1) + ", " + Num(yd) + " yd from it, beyond the walk's " +
                     Num(f.moveReachYd) + " yd reach): the regroup gathers it";
                 r.routeReturnFailed.insert(who);
-                if (m->yd > f.moveReachYd)
+                if (f.players.empty() && f.moveReachYd > 0.0f && m->yd > f.moveReachYd)
                 {
                     r.farBringTries[who] = it->second.brings;
                     r.farBringDue.insert(who);
@@ -24943,8 +24955,10 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 continue;
             }
             // No point of the cleared route leads it back: the teleport brings it, as the lead walk's stall does
-            // (kRouteReturnBringTries), when a bot-only party may be teleported at all.
-            if (f.players.empty() && !f.leadOffFloor && it->second.brings < kRouteReturnBringTries)
+            // (kRouteReturnBringTries), when a bot-only party may be teleported at all and no walk reaches the member
+            // (within one walk's reach the gather's own follow gets its try first, as before).
+            if (f.players.empty() && !f.leadOffFloor && it->second.brings < kRouteReturnBringTries &&
+                f.moveReachYd > 0.0f && m->yd > f.moveReachYd)
             {
                 ++it->second.brings;
                 it->second.ms = r.runMs;
@@ -24955,7 +24969,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             }
             r.note = "route return: " + reason + ": the regroup gathers it";
             r.routeReturnFailed.insert(who);
-            if (f.players.empty() && (f.moveReachYd <= 0.0f || m->yd > f.moveReachYd))
+            if (f.players.empty() && f.moveReachYd > 0.0f && m->yd > f.moveReachYd)
             {
                 r.farBringTries[who] = it->second.brings;
                 r.farBringDue.insert(who);
@@ -24999,6 +25013,21 @@ inline bool FarBringPending(const Run& r, const Facts& f)
         return true;
     }
     return false;
+}
+
+// Counts the step as one that needed a far bring for the member (once each), and says whether the run pauses instead of
+// teleporting it again: kFarBringStepsInARow steps in a row or kFarBringStepsInRun steps of the run.
+inline bool FarBringStepLimit(Run& r, const std::string& name)
+{
+    auto& steps = r.farBringSteps[name];
+    if (!steps.insert(r.step).second)
+        return false; // this step already counted (a second try is the same step)
+    auto const prev = r.farBringStepLast.find(name);
+    bool const inRow = prev != r.farBringStepLast.end() && prev->second + 1 == r.step;
+    r.farBringStepLast[name] = r.step;
+    std::uint32_t& streak = r.farBringStreak[name];
+    streak = inRow ? streak + 1 : 1;
+    return streak >= kFarBringStepsInARow || steps.size() >= kFarBringStepsInRun;
 }
 
 // The far bring: a member no walk reaches (a summon refused beyond ReactDistance with no route to start, a route return
@@ -25052,6 +25081,16 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         }
         if (!spaced)
             continue;
+        // A member brought on step after step keeps falling behind: no further teleport, the run pauses naming it and
+        // says so, so the cause is looked at (teleporting it each step would hide it).
+        if (FarBringStepLimit(r, m.name))
+        {
+            Pause(r, m.name + " is " + Num(m.yd) + " yd from the lead bot and keeps falling behind (" +
+                std::to_string(r.farBringStreak[m.name]) + " steps in a row, " +
+                std::to_string(r.farBringSteps[m.name].size()) + " of this run needed a bring): find why it lags, then " +
+                ".bot run resume");
+            return true;
+        }
         ++tries;
         r.farBringMs[m.name] = r.runMs;
         r.note = m.name + " is " + Num(m.yd) + " yd from the lead bot, out of one walk's reach: bringing it to the lead bot";

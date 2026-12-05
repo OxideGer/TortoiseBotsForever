@@ -2070,6 +2070,19 @@ void TickRun(RunRec& rec, uint32 nowMs)
                 Note(rec, nowMs, "revive", at, order);
             else if (order.compare(0, 3, "cc ") == 0)
                 Note(rec, nowMs, "cc", at, order);
+            else if (order.compare(0, 6, "bring ") == 0)
+            {
+                // The event's own step and the distance the teleport took the member from: the run line shows both.
+                std::string const name = order.substr(6);
+                std::string why = order;
+                for (DungeonRun::MemberFact const& m : facts.members)
+                    if (m.name == name)
+                    {
+                        why = name + " at " + std::to_string(int(m.yd + 0.5f)) + " yd from the lead bot";
+                        break;
+                    }
+                Note(rec, nowMs, "bring", at, why);
+            }
         }
         else if (!DungeonRun::StallDirectRefused(run, order, answer.text))
         {
