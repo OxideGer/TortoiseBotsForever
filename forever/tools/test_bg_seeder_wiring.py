@@ -95,6 +95,12 @@ class AutonomousSeederWiring(unittest.TestCase):
         self.assertIn("BgSeedInstances(s.maxInstances, std::uint32_t(autonomousMax))", self.host)
         self.assertIn("`TortoiseBots.Bg.AutonomousMaxInstances`", self.docs)
 
+    def test_human_fill_keeps_the_full_cap(self):
+        fill = self.host[self.host.index("void FillHumanQueues("):]
+        fill = fill[:fill.index("\nvoid SeedAutonomousQueues(")]
+        self.assertIn("BgCapsOfTracks(tracks, s.maxInstances, s.maxBots, listId, bracket)", fill,
+                      "the seeder's budget must not shrink the human fill's instance cap")
+
     def test_seeded_entry_yields_to_a_human(self):
         self.assertIn(
             "BgSeededQueueYields(track.autonomous, s.autonomous, track.invited, track.inside, !humanBuckets.empty())",
