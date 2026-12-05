@@ -220,6 +220,26 @@ int main()
     CHECK(plan.seed);
     CHECK(plan.side[0] == 2 && plan.side[1] == 4);
 
+    // Seeds already waiting cannot start when the cap no longer pays even their remaining floor: the plan says so, so the caller
+    // releases them; with no held bots the same cap pays both minimums again.
+    bg::BgAutonomousSeedFacts waiting = Wsg();
+    waiting.minimum = 10;
+    waiting.target = 11;
+    waiting.held[0] = 4;
+    waiting.held[1] = 4;
+    waiting.available[0] = 20;
+    waiting.available[1] = 20;
+    waiting.opening = true;
+    waiting.budget = 11;
+    plan = bg::BgPlanAutonomousSeed(waiting);
+    CHECK(!plan.seed);
+    CHECK(plan.budgetShort);
+    waiting.held[0] = 0;
+    waiting.held[1] = 0;
+    waiting.budget = 20;
+    plan = bg::BgPlanAutonomousSeed(waiting);
+    CHECK(plan.seed && plan.side[0] == 10 && plan.side[1] == 10);
+
     // A queued seed opens a new bot-only match only while the seeder's own budget has room for one more.
     CHECK(bg::BgSeedMayOpen(0, 0, 1));
     CHECK(!bg::BgSeedMayOpen(1, 0, 1));
