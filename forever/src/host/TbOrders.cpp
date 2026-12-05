@@ -1045,6 +1045,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         RoleSpecWrite write;
         write.roleSet = true;
         write.role = uint8(std::atoi(o.arg.c_str()));
+        write.lasting = true;   // only `.tb role` queues a role order: the bot's own role
         bool engineNow = false;
         std::string code, detail;
         return ApplyRoleSpec(bot, write, engineNow, code, detail) ? std::string("ok") : ("fail:" + code);
@@ -2066,6 +2067,8 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     if (write.roleSet)
     {
         PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, write.role);
+        if (write.lasting)
+            PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, write.role);
         if (hostBot)
         {
             if (write.role)
@@ -2683,6 +2686,7 @@ bool HandleRole(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         {
             // No engine yet: the role is stored for the brain that is built later (BeforeEngineTick compares it with the AI's), and that is true now.
             PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), role);
+            PlayerbotAIStorage::Instance().SetPlayerLastingRole(bot->GetGUID(), role);
             if (role)
                 Roles()[bot->GetGUID()] = role;
             else

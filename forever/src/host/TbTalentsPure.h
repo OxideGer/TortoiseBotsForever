@@ -25,11 +25,11 @@ struct TalentStep
 };
 
 // The druid's Feral tab is a cat build and a bear build: the feral rows are the cat's (variant 0), the bear's are variant 1
-// (Wowhead Forever's dungeon and raid "Mono Bear", talent-builds.csv spec "bear"): Thick Hide and Feral Instinct where the
-// cat takes Furor, Predatory Discipline and Shifting Power.
+// (Wowhead Forever's dungeon and raid "Mono Bear", talent-builds.csv spec "bear"): Thick Hide where the cat takes Predatory
+// Discipline, Shifting Power and a second Blood Frenzy rank.
 inline constexpr uint8_t kBuildVariantTank = 1;
 
-// The build variant a bot spends its points on: the tank build for a feral druid whose role is tank, else the tab's own.
+// The build variant a role asks for: the tank build for a feral druid whose role is tank, else the tab's own.
 inline uint8_t BuildVariantFor(uint8_t classId, int tab, bool tankRole)
 {
     return classId == 11 && tab == 1 && tankRole ? kBuildVariantTank : 0;
@@ -700,6 +700,52 @@ inline std::vector<uint32_t> PlanNextSteps(uint8_t classId, int tab, std::unorde
         }
     }
     return out;
+}
+
+// The build of a two-build tab a bot spends its points on. The points already spent decide first, as they decide the tab
+// (PickSpecTabForBot): a rank one build takes and the other does not (Thick Hide for the bear; Predatory Discipline,
+// Shifting Power or a second Blood Frenzy rank for the cat) keeps the bot on that build, so a role change never adds a
+// second build's talents on top of the first; the other build needs a reset. Ranks both builds take decide nothing. Only
+// with no such rank (a fresh bot, a reset, a low level spent only on the shared talents), or as many on each side, the
+// bot's own lasting role picks: `lastingTankRole` is the role it was hired with or ordered to (`.bot role`, `.tb role`),
+// never a role a dungeon run, the dungeon finder or a group fill holds for a while.
+inline uint8_t PickBuildVariant(uint8_t classId, int tab, bool lastingTankRole,
+    std::unordered_map<uint32_t, uint8_t> const& currentRanks)
+{
+    if (tab < 0 || tab > 2 || !BuildStepCount(classId, tab, kBuildVariantTank))
+        return 0;
+    std::unordered_map<uint32_t, uint32_t> own, tank;
+    for (TalentStep const& step : kBuildSteps)
+    {
+        if (step.classId != classId || int(step.tab) != tab)
+            continue;
+        (step.variant == kBuildVariantTank ? tank : own)[step.talentId] += step.ranks;
+    }
+    auto target = [](std::unordered_map<uint32_t, uint32_t> const& build, uint32_t id) -> uint32_t
+    {
+        auto it = build.find(id);
+        return it == build.end() ? 0 : it->second;
+    };
+    uint32_t ownOnly = 0, tankOnly = 0;
+    auto weigh = [&](uint32_t id)
+    {
+        auto it = currentRanks.find(id);
+        if (it == currentRanks.end())
+            return;
+        uint32_t const held = it->second, o = target(own, id), t = target(tank, id);
+        ownOnly += std::min(held, o) > t ? std::min(held, o) - t : 0;
+        tankOnly += std::min(held, t) > o ? std::min(held, t) - o : 0;
+    };
+    // Every talent either build names, once (a rank is keyed by both its Talent.db2 id and its node id in currentRanks, a
+    // step by one of them).
+    for (auto const& [id, ranks] : own)
+        weigh(id);
+    for (auto const& [id, ranks] : tank)
+        if (own.find(id) == own.end())
+            weigh(id);
+    if (tankOnly != ownOnly)
+        return tankOnly > ownOnly ? kBuildVariantTank : 0;
+    return BuildVariantFor(classId, tab, lastingTankRole);
 }
 
 // A respec keeps only the class-granted ranks. A spent entry has to leave the config list, not stay at rank 0:

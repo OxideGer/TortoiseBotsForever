@@ -191,11 +191,12 @@ int8 ForcedSpecTab(ObjectGuid guid)
 #endif
 }
 
-// The role the store holds for the bot (a hire's role, `.bot role`/`.tb role`): 1 = tank (PlayerbotAI::SetForcedRole).
-bool StoredTankRole(ObjectGuid guid)
+// The bot's own role (a hire's, `.bot role`/`.tb role`), never one a run, the dungeon finder or a group fill holds for a while:
+// a level-up during a run must not spend on the run's role. 1 = tank (PlayerbotAI::SetForcedRole).
+bool LastingTankRole(ObjectGuid guid)
 {
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-    return PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid) == 1;
+    return PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid) == 1;
 #else
     (void)guid;
     return false;
@@ -264,8 +265,6 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
 
     countTabs(working);
     report.free = std::max<int32>(0, expectedTotal - report.spent);
-    if (report.free <= 0)
-        return report;
 
     std::unordered_map<uint32, uint8> currentRanks;
     for (WorldPackets::Traits::TraitEntry const& e : working.Entries)
@@ -279,8 +278,12 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
         currentRanks[uint32(e.TraitNodeID)] = rank;
     }
 
-    // A feral druid tank spends on the bear build (Thick Hide, Feral Instinct), not the cat's.
-    report.variant = BuildVariantFor(bot->GetClass(), report.tab, StoredTankRole(bot->GetGUID()));
+    // A feral druid tank spends on the bear build (Thick Hide), not the cat's: the points already spent pick the build, the bot's
+    // lasting role only when they do not tell (TbTalentsPure.h PickBuildVariant), so the two builds never mix.
+    report.variant = PickBuildVariant(bot->GetClass(), report.tab, LastingTankRole(bot->GetGUID()), currentRanks);
+    // Picked before a fully spent bot returns, so `.bot talents` on it still names the build it is on.
+    if (report.free <= 0)
+        return report;
     std::vector<uint32> const plan = PlanNextSteps(bot->GetClass(), report.tab, currentRanks, report.variant);
     uint32 firstUnmapped = 0;
     int32 lastFailResult = 0;
@@ -482,19 +485,22 @@ void LogStartupSelfCheck()
     {
         uint8 const cls = kClasses[i];
         ClassTalentCache const& cache = CacheForClass(cls);
-        size_t mapped = 0;
-        size_t total = 0;
+        // The three tab builds (variant 0) give 3 x 51; a second build of a tab (the druid's bear) is counted on its own.
+        size_t mapped = 0, total = 0, variantMapped = 0, variantTotal = 0;
         for (TalentStep const& step : kBuildSteps)
         {
             if (step.classId != cls)
                 continue;
-            total += step.ranks;
-            if (FindStepNode(cache, step.talentId))
-                mapped += step.ranks;
+            bool const found = FindStepNode(cache, step.talentId) != nullptr;
+            (step.variant ? variantTotal : total) += step.ranks;
+            if (found)
+                (step.variant ? variantMapped : mapped) += step.ranks;
         }
         if (i)
             ss << ' ';
         ss << "cls" << unsigned(cls) << '=' << mapped << '/' << total;
+        if (variantTotal)
+            ss << " cls" << unsigned(cls) << "-tank=" << variantMapped << '/' << variantTotal;
     }
     TC_LOG_INFO("server.loading", "TortoiseBots: talents self-check: {}", ss.str());
 }

@@ -130,28 +130,184 @@ int main()
         check(std::count(rem.begin(), rem.end(), 105944u) == 0, "a filled node-id step is not planned again");
     }
 
-    // 5d. A feral druid tank spends on the bear build (Wowhead Forever "Mono Bear"): Thick Hide and Feral Instinct, and none
-    //     of the cat's Furor, Predatory Discipline or Shifting Power; every other bot keeps its tab's own build.
+    // 5d. A feral druid tank spends on the bear build (Wowhead Forever "Mono Bear"); the feral build is the cat's. They differ
+    //     in four talents: the bear takes Thick Hide 3/3 and one Blood Frenzy rank, the cat a second Blood Frenzy rank,
+    //     Predatory Discipline and Shifting Power. Both take Feral Instinct 3/3, neither takes Furor.
+    auto has = [](std::vector<uint32_t> const& v, uint32_t id) { return uint32_t(std::count(v.begin(), v.end(), id)); };
+    std::vector<uint32_t> const bear = PlanNextSteps(11, 1, {}, kBuildVariantTank);
+    std::vector<uint32_t> const cat = PlanNextSteps(11, 1, {});
     {
         check(BuildVariantFor(11, 1, true) == kBuildVariantTank, "a feral druid tank takes the tank build");
         check(BuildVariantFor(11, 1, false) == 0, "a feral cat keeps the feral build");
         check(BuildVariantFor(11, 2, true) == 0 && BuildVariantFor(1, 2, true) == 0 && BuildVariantFor(2, 1, true) == 0,
             "a resto druid, a warrior and a paladin keep their tab's build whatever their role");
-        auto bear = PlanNextSteps(11, 1, {}, kBuildVariantTank);
-        auto cat = PlanNextSteps(11, 1, {});
-        auto has = [](std::vector<uint32_t> const& v, uint32_t id) { return std::count(v.begin(), v.end(), id); };
-        check(bear.size() == 51, "the bear build spends 51 points");
-        check(has(bear, 794) == 3 && has(bear, 799) == 3, "the bear takes Thick Hide 3/3 and Feral Instinct 3/3");
-        check(has(bear, 822) == 0 && has(bear, 104951) == 0 && has(bear, 113563) == 0,
-            "the bear takes no Furor, Predatory Discipline or Shifting Power");
+        check(bear.size() == 51 && cat.size() == 51, "the bear and the cat build each spend 51 points");
+        check(has(bear, 794) == 3 && has(cat, 794) == 0, "Thick Hide: bear 3/3, cat none");
+        check(has(bear, 801) == 1 && has(cat, 801) == 2, "Blood Frenzy: bear 1, cat 2");
+        check(has(cat, 104951) == 1 && has(cat, 113563) == 1 && has(bear, 104951) == 0 && has(bear, 113563) == 0,
+            "Predatory Discipline and Shifting Power: cat only");
+        check(has(bear, 799) == 3 && has(cat, 799) == 3, "both builds take Feral Instinct 3/3");
+        check(has(bear, 822) == 0 && has(cat, 822) == 0, "neither build takes Furor");
         check(has(bear, 104949) == 1 && has(bear, 104956) == 1, "the bear takes Lacerate and Primal Bite");
-        check(has(cat, 113563) == 1 && has(cat, 794) == 0, "the feral (cat) build is unchanged");
-        check(bear != cat, "bear and cat plans differ");
         check(PlanNextSteps(1, 2, {}, kBuildVariantTank) == PlanNextSteps(1, 2, {}),
             "a variant the table has no rows for falls back to the tab's own build");
         // Points spent at a low level: the first 13 go to Ferocity, Feral Swiftness, Thick Hide and Feral Charge (row gates).
         std::vector<uint32_t> first(bear.begin(), bear.begin() + 13);
         check(has(first, 796) == 5 && has(first, 794) == 3 && has(first, 104944) == 1, "a level 22 bear has Thick Hide");
+    }
+
+    // 5e. Which build a feral druid spends on (PickBuildVariant): the points already spent decide, the bot's own lasting role
+    //     only when they do not. The model keeps the two role stores the host has: `stored` (PlayerbotAIStorage forced role:
+    //     a hire, `.bot role`/`.tb role`, and also every temporary write: a run's start and end, #331's extra tank set dps, the
+    //     group finder, the LFG fill and the bot LFG setting a role and clearing it) and `lasting` (written only by a hire and
+    //     `.bot role`/`.tb role`). The spend reads `lasting` only (TbTalents.cpp LastingTankRole, pinned by
+    //     test_talents_wiring.py); both stores are memory only and empty after a restart. One sync per level, as the level hook.
+    {
+        using Ranks = std::unordered_map<uint32_t, uint8_t>;
+        struct Druid
+        {
+            int level = 10;
+            Ranks ranks;
+            int spent = 0;
+            uint8_t stored = 0;
+            uint8_t lasting = 0;
+        };
+        auto sync = [&](Druid& d)   // ApplyTalents' plan part for tab 1, every planned point valid
+        {
+            uint8_t const variant = PickBuildVariant(11, 1, d.lasting == 1, d.ranks);
+            for (uint32_t id : PlanNextSteps(11, 1, d.ranks, variant))
+            {
+                if (d.spent >= d.level - 9)
+                    break;
+                ++d.ranks[id];
+                ++d.spent;
+            }
+        };
+        auto levelTo = [&](Druid& d, int level)
+        {
+            while (d.level < level)
+            {
+                ++d.level;
+                sync(d);
+            }
+        };
+        auto reset = [&](Druid& d)
+        {
+            d.ranks.clear();
+            d.spent = 0;
+            sync(d);
+        };
+        auto ranksOf = [](std::vector<uint32_t> const& build)
+        {
+            Ranks r;
+            for (uint32_t id : build)
+                ++r[id];
+            return r;
+        };
+        Ranks const catRanks = ranksOf(cat), bearRanks = ranksOf(bear);
+        auto hire = [](uint8_t role) { Druid d; d.stored = d.lasting = role; return d; };
+
+        // A level-up while holding a temporary tank role does not mix trees (the review's case).
+        {   // The group finder / LFG fill takes a pool cat as its tank at 40; it gains two levels in the dungeon and is released.
+            Druid d;
+            levelTo(d, 40);
+            d.stored = 1;   // h3::SetBotRole(bot, tank): temporary
+            levelTo(d, 42);
+            check(d.ranks.count(794) == 0, "a level-up as an LFG fill's tank spends no bear talent");
+            d.stored = 0;   // h3::SetBotRole(bot, 0) at the release
+            levelTo(d, 60);
+            check(d.ranks == catRanks, "a cat that tanked a dungeon fill while levelling ends with the cat build");
+        }
+        {   // `.tb run start <druid>` names an automatic-role cat as the run's tank at 30; the run's end restores the role.
+            Druid d;
+            levelTo(d, 30);
+            d.stored = 1;
+            levelTo(d, 31);
+            d.stored = 0;
+            levelTo(d, 60);
+            check(d.ranks == catRanks, "a cat named a run's tank for a level ends with the cat build");
+        }
+        {   // #331: a run sets a hired bear dps for three levels (another member is the tank), then puts tank back.
+            Druid d = hire(1);
+            levelTo(d, 35);
+            d.stored = 3;
+            levelTo(d, 38);
+            d.stored = 1;
+            levelTo(d, 60);
+            check(d.ranks == bearRanks, "a bear a run set dps for three levels ends with the bear build");
+        }
+        {   // `.bot talents <cat> reset` while a fill holds it as tank re-spends the cat build.
+            Druid d;
+            levelTo(d, 50);
+            d.stored = 1;
+            reset(d);
+            check(d.ranks.count(794) == 0 && d.spent == 41, "a reset during a fill's tank window re-spends the cat build");
+        }
+
+        // A restart empties both stores (a hire does not survive one: its character is deleted; a pool bot or an alt given
+        // `.bot role` does): the points already spent keep the bot on its build.
+        {
+            Druid d = hire(1);
+            levelTo(d, 20);   // Thick Hide is in by points 8-10 (level 17-19)
+            d.stored = d.lasting = 0;
+            levelTo(d, 60);
+            check(d.ranks == bearRanks, "a bear ordered tank keeps the bear build after a restart from level 20");
+        }
+        {   // Before level 17 the two builds have spent the same talents (Ferocity, Feral Swiftness): nothing tells them apart, so
+            // a bear whose role the restart dropped levels as a cat, as its kit then fights, until a role order. The build stays whole.
+            Druid d = hire(1);
+            levelTo(d, 15);
+            d.stored = d.lasting = 0;
+            levelTo(d, 60);
+            check(d.ranks == catRanks, "a bear whose role a restart dropped at 15 levels on one whole build (the cat's), never both");
+        }
+
+        // The bot's own role changes (`.bot role <cat> tank`): kept on the cat build until a reset, then the bear build whole.
+        {
+            Druid d;
+            levelTo(d, 40);
+            d.stored = d.lasting = 1;
+            levelTo(d, 45);
+            check(d.ranks.count(794) == 0, "`.bot role tank` on a levelled cat adds no bear talent at the next level-ups");
+            levelTo(d, 60);
+            check(d.ranks == catRanks, "a cat ordered tank without a reset keeps the cat build whole");
+            reset(d);
+            check(d.ranks == bearRanks, "after `.bot talents reset` it is a whole bear");
+        }
+        {   // At a low level, with only shared talents spent, the bot's own new role picks at once.
+            Druid d;
+            levelTo(d, 14);
+            d.stored = d.lasting = 1;
+            levelTo(d, 60);
+            check(d.ranks == bearRanks, "a cat ordered tank at 14 (only shared talents spent) levels as a whole bear");
+        }
+
+        // The rule itself: build-only ranks decide, shared ranks do not, a tie falls back to the lasting role.
+        check(PickBuildVariant(11, 1, false, {}) == 0 && PickBuildVariant(11, 1, true, {}) == kBuildVariantTank,
+            "no points: the lasting role picks");
+        check(PickBuildVariant(11, 1, false, { { 794, 1 } }) == kBuildVariantTank, "one Thick Hide rank: bear, whatever the role");
+        check(PickBuildVariant(11, 1, true, { { 113563, 1 } }) == 0, "Shifting Power: cat, whatever the role");
+        check(PickBuildVariant(11, 1, true, { { 801, 2 } }) == 0 && PickBuildVariant(11, 1, false, { { 801, 1 } }) == 0,
+            "a second Blood Frenzy rank is the cat's; the first is shared");
+        check(PickBuildVariant(11, 1, true, { { 796, 5 }, { 799, 3 }, { 807, 2 } }) == kBuildVariantTank,
+            "shared ranks (Ferocity, Feral Instinct, Feral Swiftness) leave it to the lasting role");
+        check(PickBuildVariant(11, 1, false, { { 794, 3 }, { 104951, 1 } }) == kBuildVariantTank,
+            "a mixed bot follows the side with more build-only ranks");
+        check(PickBuildVariant(11, 1, true, { { 794, 1 }, { 104951, 1 } }) == kBuildVariantTank &&
+            PickBuildVariant(11, 1, false, { { 794, 1 }, { 104951, 1 } }) == 0, "a tie falls back to the lasting role");
+        check(PickBuildVariant(11, 2, true, {}) == 0 && PickBuildVariant(1, 2, true, {}) == 0 && PickBuildVariant(2, 1, true, {}) == 0,
+            "a tab with one build ignores the role");
+    }
+
+    // 5f. The startup self-check's totals: every class's three tab builds come to 3 x 51 ranks, the druid's bear counted apart.
+    for (uint8_t cls : classes)
+    {
+        unsigned own = 0, other = 0;
+        for (TalentStep const& step : kBuildSteps)
+            if (step.classId == cls)
+                (step.variant ? other : own) += step.ranks;
+        check(own == 153, "every class's three tab builds come to 153 ranks");
+        check(other == (cls == 11 ? 51u : 0u), "only the druid has a second build (the bear's 51 ranks)");
     }
 
     // 6. SpecName returns known names and "none" for unset/out-of-range tab.
