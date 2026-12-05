@@ -1498,9 +1498,9 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
 // combat with its pet, its queued run work dropped, its motion and target cleared, so it stops attacking a unit the
 // party cannot finish. A flag nothing fights is only cleared: the bot has no victim there, an in-flight cast (a
 // bandage) stands, and a bot that engaged since the policy's read keeps its fight.
-// Run::heldCombatDue (HeldCombatDropTick) drops every party bot, the leader included: a member whose flag a unit only
-// holds on its threat list has no engaged read to be named by, and the rest gate must not wait on it. The drop is a
-// run event (combat-drop) naming the held unit, not only a debug line.
+// Run::heldCombatDue (HeldCombatDropTick) drops every party bot in combat, the leader included, and no bot out of it:
+// a member whose flag a unit only holds on its threat list has no engaged read to be named by, and the rest gate must
+// not wait on it. The drop is a run event (combat-drop) naming the held unit, not only a debug line.
 void ApplyCombatDrops(RunRec& rec, DungeonRun::Facts const& facts, uint32 nowMs)
 {
     DungeonRun::Run const& run = rec.run;
@@ -1524,21 +1524,32 @@ void ApplyCombatDrops(RunRec& rec, DungeonRun::Facts const& facts, uint32 nowMs)
         return true;
     };
     bool dropped = false;
+    std::vector<std::string> stopped;
     for (std::string const& name : DungeonRun::DropCombatNames(run, facts))
-        dropped = dropBot(ObjectAccessor::FindPlayerByName(name.c_str()),
-            DungeonRun::DropKindOf(run, name) != DungeonRun::Run::CombatDropKind::Unengaged) || dropped;
-    if (run.heldCombatDue)
-        for (ObjectGuid guid : PartyGuids(rec))
-            dropped = dropBot(InWorld(guid), true) || dropped;
+    {
+        if (!dropBot(ObjectAccessor::FindPlayerByName(name.c_str()),
+            DungeonRun::DropKindOf(run, name) != DungeonRun::Run::CombatDropKind::Unengaged))
+            continue;
+        dropped = true;
+        stopped.push_back(name);
+    }
+    // The whole-party drop stops only the bots in the fight (HeldCombatSweepNames), and never one this tick's per-bot
+    // drop already stopped.
+    for (std::string const& name : DungeonRun::HeldCombatSweepNames(run, facts))
+    {
+        if (std::find(stopped.begin(), stopped.end(), name) != stopped.end())
+            continue;
+        dropped = dropBot(ObjectAccessor::FindPlayerByName(name.c_str()), true) || dropped;
+    }
     if (!dropped)
         return;
-    // The held unit the drop was for: every engaged unit the group cannot attack, or one the watch proved held
-    // (HpHeldLow, the same band CannotDieTick watches). No engaged read at all (a threat-list-only flag): the shape.
+    // The units the drop really was for: the engaged units the group cannot attack, or ones the no-kill watch proved
+    // held (CannotDieNow). A unit merely at 1 % hp is a fight until the watch proves it, and is never named held.
     std::string why;
     bool held = false;
     auto const nameUnit = [&](DungeonRun::UnitFact const& u)
     {
-        if (u.attackable && !DungeonRun::HpHeldLow(u))
+        if (u.attackable && !DungeonRun::CannotDieNow(run, u.guid))
             return;
         std::string const one = "entry " + std::to_string(u.entry) +
             (u.attackable ? " (held at low health)" : " (cannot be attacked)");
@@ -1554,10 +1565,14 @@ void ApplyCombatDrops(RunRec& rec, DungeonRun::Facts const& facts, uint32 nowMs)
         nameUnit(u);
     if (!held)
     {
+        // A named bot whose unit this tick's read no longer lists (the glue re-checked it) still names its drop, but a
+        // fight nothing fights (Unengaged) is no held unit: the event is for a held or unattackable unit only.
         for (std::string const& name : run.combatDrops)
             if (DungeonRun::DropKindOf(run, name) != DungeonRun::Run::CombatDropKind::Unengaged)
                 held = true;
-        why = held ? "the units the group cannot finish" : "a combat flag nothing fights";
+        if (!held)
+            return;
+        why = "the units the group cannot finish";
     }
     if (rec.combatDropNoteMs == 0 || nowMs - rec.combatDropNoteMs >= DungeonRun::kCombatDropRepeatMs)
     {

@@ -48,11 +48,17 @@ class CombatDropsReachTheHost(unittest.TestCase):
         self.assertIn("BotMgr::Instance().IsBot(bot->GetGUID())", drop)
         self.assertIn("bot->CombatStopWithPets(true);", drop)
         self.assertLess(drop.index("BotMgr::Instance().IsBot"), drop.index("CombatStopWithPets"))
-        # The 30 s bound drops every party bot (the leader included): a flag only held on a threat list has no name.
-        self.assertIn("if (run.heldCombatDue)", drop)
-        self.assertIn("PartyGuids(rec)", drop)
-        # The drop is a run event naming the held unit, not a debug-only trace.
+        # The 30 s bound stops only the bots in the fight (a flag only held on a threat list has no name), never one
+        # out of it, and never one the per-bot pass already stopped this tick.
+        self.assertIn("DungeonRun::HeldCombatSweepNames(run, facts)", drop)
+        self.assertIn("stopped.push_back(name);", drop)
+        self.assertIn("std::find(stopped.begin(), stopped.end(), name)", drop)
+        self.assertNotIn("PartyGuids(rec)", drop)
+        # The drop is a run event naming the held unit, not a debug-only trace; a unit merely at low hp is not held
+        # (the no-kill watch proves it), and a flag nothing fights writes no event.
         self.assertIn('Note(rec, nowMs, "combat-drop"', drop)
+        self.assertIn("DungeonRun::CannotDieNow(run, u.guid)", drop)
+        self.assertNotIn("a combat flag nothing fights", drop)
         self.assertNotIn("sLog.outDebug", drop)
 
     def test_the_held_fight_bound_reaches_the_rest_gate(self):
@@ -61,7 +67,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
         self.assertIn("HeldCombatDropTick(r, in, dt);", tick)
         self.assertIn("constexpr std::uint32_t kHeldCombatDropMs = 30000;", policy)
         self.assertIn("constexpr std::uint32_t kHpHeldMs = 30000;", policy)
-        self.assertIn("CombatLetGo(r) && !r.heldCombatDue", policy)
+        self.assertIn("CombatLetGo(r) && !r.heldCombatDue && !r.heldCombatDropped", policy)
 
     def test_the_policy_lookup_carries_the_recheck(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
