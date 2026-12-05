@@ -5120,9 +5120,10 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // kept with its run clock, pruned to the last kRunDeathWindowMs (5 min), whichever pack or area killed it: kRunDeaths
 // (8) of them pause the run even while that fight still goes on (SM Library, 2026-12-05: 13 deaths over three packs
 // in 11.5 min, an area-scoped window reset at every pack, so no pause until the wipe rule). The lead bot's death and
-// the deaths of a staggered collapse count: they are member deaths, and the rate is the party's. A party dead all at
-// once is a wipe event, which the wipe rules own (wipes 1-2 rest to full; 3 in the area pause), so a death seen while
-// every member is down is not counted here. A member out of the world is not dead, as above. A skip taken at this
+// the deaths of a staggered collapse count: they are member deaths, and the rate is the party's. A party that drops
+// all at once (several new deaths on one tick with every member down) is a wipe event, which the wipe rules own
+// (wipes 1-2 rest to full; 3 in the area pause), so those deaths are not counted here; the last death of a stagger
+// is. A member out of the world is not dead, as above, and its slot is no proof of a wipe. A skip taken at this
 // pause and a resume clear the window, so the deaths that pause already answered do not pause the next tick again.
 // True: the run paused.
 inline std::string LegText(const Run& r, std::uint8_t leg);
@@ -5223,8 +5224,15 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
     bool const newWipe = partyWipe && !r.deathRoundWipeSeen;
     r.deathRoundWipeSeen = partyWipe;
     // A whole party dead at once is the wipe rules' event (3 wipes in the area pause, wipes 1-2 rest to full): its
-    // deaths are not the rate's. Every other member death counts, the lead bot's and a staggered collapse's too.
-    bool const allDeadAtOnce = PartyAllDead(f);
+    // deaths are not the rate's. Every other member death counts, the lead bot's and a staggered collapse's too. A
+    // member out of the world after a late tick rides in deadNames but is no corpse (absentNames): it is skipped
+    // below and no proof of a wipe, and the last death of a stagger (one new death on an all-dead tick) counts as
+    // the member death it is, or a wipe that would have paused the run just under the threshold would slip through.
+    std::uint32_t newDeaths = 0;
+    for (const std::string& name : f.deadNames)
+        if (!absent.count(name) && !r.deadLastTick.count(name))
+            ++newDeaths;
+    bool const simultaneousWipe = newDeaths > 1 && f.absentNames.empty() && PartyAllDead(f);
     bool newRealDead = false;
     for (const std::string& name : f.deadNames)
     {
@@ -5233,7 +5241,7 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
         if (r.deadLastTick.count(name))
             continue;
         newRealDead = true;
-        if (!allDeadAtOnce)
+        if (!simultaneousWipe)
             r.runDeathMs.push_back(r.runMs);
         NoteDeathRoundAreaAnchor(r);
         if (!wipeForMember)

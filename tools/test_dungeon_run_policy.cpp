@@ -6841,6 +6841,61 @@ static void TestPackDeathBackOff()
             diesInFight(r, f, names[i]);
         CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
     }
+    {
+        // The last death of a staggered collapse is the eighth: four members are already down and the fifth dies on
+        // a tick with every member dead. It is one member death, not the wipe rules' event, so it counts and pauses.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 3; ++i)
+            diesInFight(r, f, names[i]);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 3);
+        f.anyInCombat = true;
+        f.dead = 4;
+        f.alive = 1;
+        f.deadNames = {"Healer", "Rogue", "Paladin", "Mage"};
+        Tick(r, f); // four deaths with a member still alive: they count
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Healer", "Rogue", "Paladin", "Mage", "Tanky"};
+        Tick(r, f); // the last one, all dead: counted, the eighth
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+        CHECK(r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // A member out of the world (teleporting, loading) rides in deadNames but is no corpse: a death seen with such
+        // a slot down counts, and the absent slot is no proof the party wiped.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 4; ++i)
+            diesInFight(r, f, names[i]);
+        f.anyInCombat = true;
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        f.total = 6;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Mage", "Healer", "Rogue", "Paladin", "Tanky"};
+        f.absentNames = {"Loader"};
+        Tick(r, f); // two member deaths, a living teammate absent: both count (the ninth reaches the rate)
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 9);
+        CHECK(r.note.find("a back-off: 9 member deaths") == 0);
+    }
+    {
+        // Five members dead in one tick is a wipe event: its deaths stay the wipe rules' and do not feed the rate.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.anyInCombat = true;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.runDeathMs.empty());
+    }
 }
 
 // Synthetic replay of the Cathedral 18-19 wipe loop: wipes 1-2 across nearby steps in the same leg regroup and rest
