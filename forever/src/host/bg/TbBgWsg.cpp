@@ -2,6 +2,7 @@
 // instance per second, and the events in `.tb bg events` only when a bot's step changes.
 #include "host/bg/TbBgWsg.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iterator>
@@ -43,6 +44,23 @@ std::size_t SideIndex(BgSide side)
     return side == BgSide::Alliance ? 0 : 1;
 }
 
+// The module's free bots present in this instance on `side`, dead or alive, by guid counter: the role split is over a bot's
+// stay, so a death must not move a role. A bound bot gets no objective from the policy, so it takes no carrier or defender
+// slot; a bot that is not in the match's own player list still plays as its side's only bot.
+void WsgRoster(Player* player, Battleground const* battleground, BgSide side, std::vector<std::uint64_t>& roster)
+{
+    roster.clear();
+    std::uint32_t const team = side == BgSide::Alliance ? ALLIANCE : HORDE;
+    for (auto const& [guid, data] : battleground->GetPlayers())
+        if (data.Team == team && BotMgr::Instance().IsFreeBot(guid))
+            roster.push_back(guid.GetCounter());
+    std::uint64_t const own = player->GetGUID().GetCounter();
+    if (player->GetBGTeam() == team && BotMgr::Instance().IsFreeBot(player->GetGUID()) &&
+        std::find(roster.begin(), roster.end(), own) == roster.end())
+        roster.push_back(own);
+    std::sort(roster.begin(), roster.end());
+}
+
 // The match's two flags and the two carriers, read once per instance per second and shared by every bot of the match. The array
 // is indexed by the side that owns the flag: [0] Alliance, [1] Horde. A side's carrier point is where one of that side's players
 // carries the OTHER side's flag.
@@ -55,6 +73,8 @@ struct InstanceFlags
     std::array<bool, 2> droppedKnown{};
     std::array<WsgPoint, 2> droppedPoint{};
     std::array<bool, 2> droppedSearched{};   // the fallback grid search ran for the current drop
+    // Each side's roles, kept for the bots' whole stay: a death does not move a role, a leaver's role is refilled.
+    std::array<std::vector<WsgRoleSlot>, 2> roles;
 };
 
 struct Lane
@@ -173,6 +193,14 @@ InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, M
                 break;
             }
         }
+
+        // Roles are sticky per stay: the last answer is the input, so only an entering or a leaving bot changes them.
+        std::vector<std::uint64_t> roster;
+        for (std::size_t index = 0; index < 2; ++index)
+        {
+            WsgRoster(sample, battleground, index == 0 ? BgSide::Alliance : BgSide::Horde, roster);
+            entry.roles[index] = WsgStickyRoles(roster, entry.roles[index]);
+        }
     }
     return entry;
 }
@@ -188,29 +216,6 @@ void Prune(std::uint32_t now)
         itr = now - itr->second.lastTickMs > kLaneStaleMs ? Lanes().erase(itr) : std::next(itr);
     for (auto itr = InstanceCache().begin(); itr != InstanceCache().end();)
         itr = now - itr->second.atMs > kInstanceStaleMs ? InstanceCache().erase(itr) : std::next(itr);
-}
-
-// The role split counts the module's free bots of the bot's own side that are alive in this instance, ranked by guid counter: a
-// bound bot gets no objective from the policy, so it must not take a carrier or defender slot from a bot that does, and a dead
-// bot's slot passes to a living teammate until it stands up again. A bot that is not in the match's own player list still plays
-// as its side's only bot.
-void TeamRoster(Player* player, Battleground const* battleground, std::uint32_t& teamBots, std::uint32_t& rank)
-{
-    teamBots = 0;
-    rank = 0;
-    std::uint64_t const qid = player->GetGUID().GetCounter();
-    for (auto const& [guid, data] : battleground->GetPlayers())
-    {
-        Player* member = ObjectAccessor::GetPlayer(*player, guid);
-        if (!WsgCountsInRoster(data.Team == player->GetBGTeam(), BotMgr::Instance().IsFreeBot(guid),
-                member && member->IsAlive()))
-            continue;
-        ++teamBots;
-        if (guid.GetCounter() < qid)
-            ++rank;
-    }
-    if (teamBots == 0)
-        teamBots = 1;
 }
 
 // `.tb bg events` once per change of step: a bot that keeps its step is silent.
@@ -260,16 +265,12 @@ void TickWsgTactics(Player* player, std::uint32_t now)
     std::size_t const own = SideIndex(side);
     std::size_t const enemy = SideIndex(BgOtherSide(side));
 
-    std::uint32_t teamBots = 0;
-    std::uint32_t rank = 0;
-    TeamRoster(player, battleground, teamBots, rank);
-
     InstanceFlags const& flags = FlagsOf(player, battleground, player->GetMap(), now);
 
     WsgObjectiveFacts facts;
     facts.inProgress = battleground->GetStatus() == STATUS_IN_PROGRESS;
     facts.bound = !BotMgr::Instance().IsFreeBot(player->GetGUID());
-    facts.role = WsgRoleOf(teamBots, rank);
+    facts.role = WsgRoleInRoster(flags.roles[own], guid);
     facts.ownFlag = flags.flagState[own];
     facts.enemyFlag = flags.flagState[enemy];
     facts.carriesEnemyFlag = player->HasAura(WsgOwnCarrierAura(side));
@@ -299,6 +300,10 @@ void TickWsgTactics(Player* player, std::uint32_t now)
 
     BgObjectiveStep step;
     step.point = { objective.point.x, objective.point.y, objective.point.z };
+    // The carrier's route home and the defender's run at the enemy carrier outrank the fight: stopping to fight would
+    // otherwise leave the flag in the enemy flag room.
+    step.movesInCombat = objective.why == WsgWhy::CarryHome ||
+        (objective.why == WsgWhy::Chase && facts.role == WsgRole::Defender);
     switch (objective.click)
     {
         case WsgClick::EnemyFlag:

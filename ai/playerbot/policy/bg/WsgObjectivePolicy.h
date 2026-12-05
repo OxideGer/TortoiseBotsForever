@@ -5,8 +5,9 @@
 // the bot does with `point` (stand near it, walk to it) and with `click` (use the flag object at that point).
 //
 // The roles are a roster split: about four bots in ten carry, three in ten defend, the rest play midfield, and a team of one
-// still has a carrier. Rank is the bot's order by guid among its own team's free bots that are alive in the match (WsgCountsInRoster),
-// so the split is stable while the roster is and moves up when a bot dies or leaves.
+// still has a carrier. A bot's role is its own for its whole stay in the match: WsgStickyRoles keeps it through death and
+// resurrection, a bot that enters takes a role whose quota is short, and a role whose holder leaves is refilled. Ranks within
+// the split are the bot's guid order among its team's free bots present in the instance.
 //
 // The rules, in order:
 //   0 a bound bot (a human commands it) has no objective: its human's orders win;
@@ -25,8 +26,10 @@
 // a flag stand is never blocked by one bot standing on it.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include "BgIds.h"
 #include "BgLimits.h"
@@ -72,23 +75,104 @@ inline constexpr WsgRoleCounts WsgRoleSplit(std::uint32_t teamBots)
     return { std::max<std::uint32_t>(1, (teamBots * 4 + 5) / 10), (teamBots * 3 + 5) / 10 };
 }
 
-// The role of the bot whose guid counter is `rank`-th among its team's bots (0 is the lowest).
-inline constexpr WsgRole WsgRoleOf(std::uint32_t teamBots, std::uint32_t rank)
+// A bot's role for its stay in the match.
+struct WsgRoleSlot
 {
-    WsgRoleCounts const counts = WsgRoleSplit(teamBots);
-    if (rank < counts.carriers)
-        return WsgRole::Carrier;
-    if (rank < counts.carriers + counts.defenders)
-        return WsgRole::Defender;
-    return WsgRole::Midfielder;
+    std::uint64_t guid = 0;
+    WsgRole role = WsgRole::Midfielder;
+};
+
+// The roles of a team, sticky for each bot's stay. `roster` is the guids of the team's free bots present in the instance,
+// dead or alive, ascending; `previous` is the last answer for the same match. A present bot keeps the role it had, a bot the
+// roster has just gained takes a role whose quota is short, and a role whose holder left is refilled from a role over its
+// quota. A death or a resurrection changes nothing: the bot is still in the match.
+inline std::vector<WsgRoleSlot> WsgStickyRoles(std::vector<std::uint64_t> const& roster,
+    std::vector<WsgRoleSlot> const& previous)
+{
+    std::vector<WsgRoleSlot> roles;
+    roles.reserve(roster.size());
+    std::vector<char> assigned(roster.size(), 0);
+    std::array<std::uint32_t, 3> counts{};
+    for (std::size_t i = 0; i < roster.size(); ++i)
+    {
+        WsgRole role = WsgRole::Midfielder;
+        for (WsgRoleSlot const& slot : previous)
+            if (slot.guid == roster[i])
+            {
+                role = slot.role;
+                assigned[i] = 1;
+                break;
+            }
+        roles.push_back({ roster[i], role });
+        if (assigned[i])
+            ++counts[std::size_t(role)];
+    }
+
+    WsgRoleCounts const split = WsgRoleSplit(std::uint32_t(roster.size()));
+    std::uint32_t const teamBots = std::uint32_t(roster.size());
+    auto const quotaOf = [&](WsgRole role) -> std::uint32_t
+    {
+        return role == WsgRole::Carrier ? split.carriers
+            : role == WsgRole::Defender ? split.defenders
+            : teamBots - split.carriers - split.defenders;
+    };
+
+    // Fill one role up to its quota: a newcomer first, otherwise promote a holder of a role over its own quota (the largest
+    // surplus, lowest guid wins), which is what refills a role whose holder left.
+    auto const fill = [&](WsgRole want)
+    {
+        while (counts[std::size_t(want)] < quotaOf(want))
+        {
+            int pick = -1;
+            for (std::size_t i = 0; i < roles.size(); ++i)
+                if (!assigned[i])
+                {
+                    pick = int(i);
+                    break;
+                }
+            if (pick < 0)
+            {
+                std::uint32_t bestSurplus = 0;
+                for (std::size_t i = 0; i < roles.size(); ++i)
+                {
+                    if (!assigned[i])
+                        continue;
+                    WsgRole const role = roles[i].role;
+                    if (role == want)
+                        continue;
+                    std::uint32_t const surplus = counts[std::size_t(role)] > quotaOf(role)
+                        ? counts[std::size_t(role)] - quotaOf(role) : 0;
+                    if (surplus > bestSurplus)
+                    {
+                        bestSurplus = surplus;
+                        pick = int(i);
+                    }
+                }
+            }
+            if (pick < 0)
+                return;
+            if (assigned[std::size_t(pick)])
+                --counts[std::size_t(roles[std::size_t(pick)].role)];
+            roles[std::size_t(pick)].role = want;
+            assigned[std::size_t(pick)] = 1;
+            ++counts[std::size_t(want)];
+        }
+    };
+    fill(WsgRole::Carrier);
+    fill(WsgRole::Defender);
+    for (std::size_t i = 0; i < roles.size(); ++i)
+        if (!assigned[i])
+            roles[i].role = WsgRole::Midfielder;
+    return roles;
 }
 
-// A member the split counts: a free bot of the bot's own team that is alive in the match. A dead bot's slot passes to a living
-// teammate until it is back on its feet, so a dropped flag or a carrier job never waits on a corpse; a bot that leaves stops
-// counting at once, and the ranks behind it move up.
-inline constexpr bool WsgCountsInRoster(bool sameTeam, bool freeBot, bool alive)
+// The role a bot holds in the last answer, and midfielder when it is not in it (a bound bot, or a lane that has not ticked).
+inline WsgRole WsgRoleInRoster(std::vector<WsgRoleSlot> const& roles, std::uint64_t guid)
 {
-    return sameTeam && freeBot && alive;
+    for (WsgRoleSlot const& slot : roles)
+        if (slot.guid == guid)
+            return slot.role;
+    return WsgRole::Midfielder;
 }
 
 inline constexpr char const* WsgRoleWord(WsgRole role)

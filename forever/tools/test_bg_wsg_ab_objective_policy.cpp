@@ -6,12 +6,14 @@
 // steps, a carried, a dropped and a returned flag, and the AB role split, both attack orders, both sides' defence, a flipped node,
 // the assault hold window and the bounded click retries.
 #include "ai/playerbot/policy/bg/AbObjectivePolicy.h"
+#include "ai/playerbot/policy/bg/BgObjectiveMove.h"
 #include "ai/playerbot/policy/bg/WsgObjectivePolicy.h"
 
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 
 namespace bg = TortoiseBots::bg;
 
@@ -64,33 +66,66 @@ int main()
     {
         bg::WsgRoleCounts const one = bg::WsgRoleSplit(1);
         CHECK(one.carriers == 1 && one.defenders == 0);
-        CHECK(bg::WsgRoleOf(1, 0) == bg::WsgRole::Carrier);
-
         bg::WsgRoleCounts const two = bg::WsgRoleSplit(2);
         CHECK(two.carriers == 1 && two.defenders == 1);
-        CHECK(bg::WsgRoleOf(2, 0) == bg::WsgRole::Carrier);
-        CHECK(bg::WsgRoleOf(2, 1) == bg::WsgRole::Defender);
 
         bg::WsgRoleCounts const three = bg::WsgRoleSplit(3);
         CHECK(three.carriers == 1 && three.defenders == 1);
-        CHECK(bg::WsgRoleOf(3, 0) == bg::WsgRole::Carrier);
-        CHECK(bg::WsgRoleOf(3, 1) == bg::WsgRole::Defender);
-        CHECK(bg::WsgRoleOf(3, 2) == bg::WsgRole::Midfielder);
 
         bg::WsgRoleCounts const ten = bg::WsgRoleSplit(10);
         CHECK(ten.carriers == 4 && ten.defenders == 3);
-        for (std::uint32_t rank = 0; rank < 10; ++rank)
-            CHECK(bg::WsgRoleOf(10, rank) == (rank < 4 ? bg::WsgRole::Carrier
-                : rank < 7 ? bg::WsgRole::Defender : bg::WsgRole::Midfielder));
+    }
 
-        // A dead bot leaves the roster, and the slot moves up to a living teammate; a bound bot and another team never count.
-        CHECK(bg::WsgCountsInRoster(true, true, true));
-        CHECK(!bg::WsgCountsInRoster(true, true, false));
-        CHECK(!bg::WsgCountsInRoster(true, false, true));
-        CHECK(!bg::WsgCountsInRoster(false, true, true));
-        CHECK(bg::WsgRoleOf(2, 0) == bg::WsgRole::Carrier);
-        CHECK(bg::WsgRoleOf(2, 1) == bg::WsgRole::Defender);
-        CHECK(bg::WsgRoleOf(1, 0) == bg::WsgRole::Carrier);   // the carrier died: the defender carries
+    // ---- WSG: the roles are sticky for a bot's stay ----
+    {
+        std::vector<std::uint64_t> ten;
+        for (std::uint64_t guid = 1; guid <= 10; ++guid)
+            ten.push_back(guid);
+        std::vector<bg::WsgRoleSlot> const first = bg::WsgStickyRoles(ten, {});
+        CHECK(first.size() == 10);
+        for (std::size_t i = 0; i < first.size(); ++i)
+        {
+            bg::WsgRole const expected = i < 4 ? bg::WsgRole::Carrier
+                : i < 7 ? bg::WsgRole::Defender : bg::WsgRole::Midfielder;
+            CHECK(first[i].guid == ten[i]);
+            CHECK(first[i].role == expected);
+        }
+
+        // A carrier dies: it is still in the match, so no other bot's role moves; it keeps its role after the resurrection.
+        std::vector<bg::WsgRoleSlot> const afterDeath = bg::WsgStickyRoles(ten, first);
+        CHECK(afterDeath.size() == first.size());
+        for (std::size_t i = 0; i < first.size(); ++i)
+            CHECK(afterDeath[i].role == first[i].role);
+        CHECK(bg::WsgRoleInRoster(afterDeath, 1) == bg::WsgRole::Carrier);
+
+        // A bot entering gets a role; the bots already in the match keep theirs.
+        std::vector<std::uint64_t> eleven = ten;
+        eleven.push_back(11);
+        std::vector<bg::WsgRoleSlot> const joined = bg::WsgStickyRoles(eleven, first);
+        CHECK(joined.size() == 11);
+        for (std::size_t i = 0; i < ten.size(); ++i)
+            CHECK(joined[i].role == first[i].role);
+
+        // A carrier leaves: a role is empty because its holder left, so a teammate is promoted; every other role stands.
+        std::vector<std::uint64_t> const nine(ten.begin() + 1, ten.end());
+        std::vector<bg::WsgRoleSlot> const left = bg::WsgStickyRoles(nine, first);
+        CHECK(left.size() == 9);
+        CHECK(bg::WsgRoleInRoster(left, 1) == bg::WsgRole::Midfielder);   // the leaver is gone
+        CHECK(bg::WsgRoleInRoster(left, 2) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleInRoster(left, 3) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleInRoster(left, 4) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleInRoster(left, 8) == bg::WsgRole::Carrier);      // a surplus midfielder takes the empty slot
+        CHECK(bg::WsgRoleInRoster(left, 5) == bg::WsgRole::Defender);
+        CHECK(bg::WsgRoleInRoster(left, 6) == bg::WsgRole::Defender);
+        CHECK(bg::WsgRoleInRoster(left, 7) == bg::WsgRole::Defender);
+        CHECK(bg::WsgRoleInRoster(left, 9) == bg::WsgRole::Midfielder);
+        CHECK(bg::WsgRoleInRoster(left, 10) == bg::WsgRole::Midfielder);
+
+        // A three-bot team loses its carrier: a teammate carries, so the role is never vacant.
+        std::vector<bg::WsgRoleSlot> const threeRoles = bg::WsgStickyRoles({ 1, 2, 3 }, {});
+        std::vector<bg::WsgRoleSlot> const twoLeft = bg::WsgStickyRoles({ 2, 3 }, threeRoles);
+        CHECK(bg::WsgRoleInRoster(twoLeft, 2) == bg::WsgRole::Defender);
+        CHECK(bg::WsgRoleInRoster(twoLeft, 3) == bg::WsgRole::Carrier);
     }
 
     // ---- WSG: flag state decode and world-state scoping ----
@@ -418,6 +453,26 @@ int main()
         click.blockedAtMs[0] = 1000;
         bg::AbPrepareClickFacts(click, nodes, 1000 + bg::kAbClickBlockMs, facts);
         CHECK(!facts.clickBlocked[0]);
+    }
+
+    // ---- The shared layer's movement gate: a step that must survive combat walks, a normal step waits ----
+    {
+        // A carrier hit in the enemy flag room is in combat, far from its own stand, and its walk must start.
+        CHECK(bg::BgStepWantsMove(false, true, true, false, 100.0f));
+        // A normal assault step in combat is unchanged: it does not start a walk the fight would cancel.
+        CHECK(!bg::BgStepWantsMove(false, true, false, false, 100.0f));
+        // Out of combat both step kinds walk; a bot already at its point walks in neither.
+        CHECK(bg::BgStepWantsMove(false, false, false, false, 100.0f));
+        CHECK(!bg::BgStepWantsMove(true, true, true, false, 100.0f));
+        // Closer than the move distance: no walk in either kind.
+        CHECK(!bg::BgStepWantsMove(false, false, false, false, bg::kAvObjectiveMoveYd));
+
+        // In combat on the walk this layer launched to the same point, the tick neither stops nor restarts it.
+        CHECK(!bg::BgStepEndsOtherWalk(false, false, true, 1.0f));
+        // A step whose point differs still ends the old walk when it starts none.
+        CHECK(bg::BgStepEndsOtherWalk(false, false, true, 100.0f));
+        CHECK(!bg::BgStepEndsOtherWalk(true, false, true, 100.0f));
+        CHECK(!bg::BgStepEndsOtherWalk(false, true, true, 100.0f));
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

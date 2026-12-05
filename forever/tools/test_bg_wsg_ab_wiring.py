@@ -29,6 +29,8 @@ AB = "forever/src/host/bg/TbBgAb.cpp"
 AB_H = "forever/src/host/bg/TbBgAb.h"
 PWSG = "ai/playerbot/policy/bg/WsgObjectivePolicy.h"
 PAB = "ai/playerbot/policy/bg/AbObjectivePolicy.h"
+PMOVE = "ai/playerbot/policy/bg/BgObjectiveMove.h"
+MOVEMENT = "ai/playerbot/strategy/actions/MovementActions.cpp"
 
 
 def read(path):
@@ -83,7 +85,8 @@ def check_status_roles(src):
     for rel in (WSG, AB):
         assert "BotActivity(" in src[rel], f"{rel} answers its own status question"
         assert '"human"' in src[rel] and '"orders"' in src[rel], f"{rel} names a human-commanded bot instead of a dash"
-    assert "WsgCountsInRoster(" in src[WSG], "the WSG split counts only an alive free bot of the team"
+    assert "WsgStickyRoles(" in src[WSG] and "WsgRoleInRoster(" in src[WSG], \
+        "the WSG role comes from the sticky roster, not a living rank that shifts on every death"
 
 
 def check_av_default(src, conf):
@@ -116,8 +119,9 @@ def check_shared_layer(src):
 
 def check_policies(src):
     wsg = src[PWSG]
-    assert "enum class WsgRole" in wsg and "WsgRoleOf(" in wsg, "the WSG role split is pure"
-    assert "WsgCountsInRoster(" in wsg, "a dead, bound or enemy member does not hold a roster slot"
+    assert "enum class WsgRole" in wsg and "WsgRoleSplit(" in wsg, "the WSG role split is pure"
+    assert "WsgStickyRoles(" in wsg and "WsgRoleInRoster(" in wsg, \
+        "a role is kept through death and refilled only when its holder leaves"
     assert "if (facts.bound)" in wsg and "return WsgObjective();" in wsg, "a bound bot has no WSG objective"
     assert "carriesEnemyFlag" in wsg and "WsgWhy::CarryHome" in wsg, "a carrier runs the flag home"
     assert "WsgFlagState::Dropped" in wsg and "WsgClick::OwnDroppedFlag" in wsg, "a dropped flag is picked up or returned"
@@ -128,6 +132,9 @@ def check_policies(src):
     assert "kAbAllianceOrder" in ab and "kAbHordeOrder" in ab, "both sides have their own node order"
     assert "kAbAssaultHoldMs" in ab and "holdExpired" in ab, "an attacker holds a node it assaulted"
     assert "AbPrepareClickFacts(" in ab and "AbRecordClickAttempt(" in ab, "bounded click retries are tracked"
+    move = src[PMOVE]
+    assert "BgStepWantsMove(" in move and "movesInCombat" in move, "the combat gate is a pure rule"
+    assert "BgStepEndsOtherWalk(" in move, "a walk to the step's own point is never ended"
 
 
 def check_both_sides_in_host(src):
@@ -144,6 +151,19 @@ def check_both_sides_in_host(src):
     ab = src[AB]
     assert "map->nodes[index]" in ab, "AB node points are the loaded spawn data"
     assert "AbDefends(guid)" in ab, "the AB role split reads the bot's guid counter"
+
+    # H1: the carrier's walk home and the defender's chase outrank the fight, and the engine keeps off that walk.
+    assert "objective.why == WsgWhy::CarryHome" in wsg and "step.movesInCombat" in wsg, \
+        "the carrier's route home may start and keep its walk in combat"
+    assert "facts.role == WsgRole::Defender" in wsg, "only the defender's chase of the enemy carrier moves in combat"
+    objective = src["forever/src/host/bg/TbBgObjective.cpp"]
+    assert "BgStepWantsMove(atTarget, bot->IsInCombat(), step.movesInCombat" in objective, \
+        "the shared layer reads the step's move-in-combat flag"
+    assert "BgObjectiveWalkHolds(Player* bot)" in objective, "the layer answers whether its walk outranks a chase"
+    movement = read(ROOT / MOVEMENT)
+    assert "BgObjectiveWalkHolds(bot)" in movement, "the engine's own chase and point walks stay off the carrier's walk"
+    reach = read(ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h")
+    assert "!TortoiseBots::bg::BgObjectiveWalkHolds(bot)" in reach, "a ranged stop to cast does not end the carrier's walk"
 
 
 class BgWsgAbWiringTest(unittest.TestCase):

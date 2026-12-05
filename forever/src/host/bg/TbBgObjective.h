@@ -5,9 +5,11 @@
 // World thread only. The click is `tbhost::UseGameObject` (the core's own game object use handler, which runs the banner's
 // gossip hook), never a spell or a hand-built click. Movement is a path this layer computes with the core's path search and
 // launches itself, only when that search found a complete route on the terrain: a point move would fall back to a direct line
-// through whatever stands between the bot and an unreachable target. The walk never starts in combat (the engine's own fight
-// movement is not overridden), a bot already following its objective walk is not re-pathed every second, and it takes up its
-// next point when that walk ends or another layer's point walk takes over.
+// through whatever stands between the bot and an unreachable target. A walk normally does not start in combat (the engine's own
+// fight movement keeps the bot), unless the step says it moves in combat: a flag carrier running the flag home keeps its walk
+// through the fight, and `BgObjectiveWalkHolds` keeps the engine's chase off it until the walk ends. A bot already following its
+// objective walk is not re-pathed every second, and it takes up its next point when that walk ends or another layer's point walk
+// takes over.
 #pragma once
 
 #include <cstdint>
@@ -55,6 +57,9 @@ struct BgObjectiveStep
     BgPoint point;
     BgClickSpec click;
     BgObjectiveResult* result = nullptr;
+    // The step's walk outranks the combat engine's chase: it starts and keeps its walk while the bot is in combat (a flag
+    // carrier running the flag home, a defender returning a stolen flag). The engine's chase is held for that walk.
+    bool movesInCombat = false;
 };
 
 // Whether a step that cannot walk to its own point (no route, or backing off the last failed search) keeps the walk this layer
@@ -84,6 +89,10 @@ GameObject* NearestAbNodeBanner(Player* bot, std::int32_t node);
 // The nearest ready game object of `entry` within `searchYd` of the bot, or nullptr. Warsong Gulch's flag stands and dropped
 // flags are used through the core's object handler, not clicked directly.
 GameObject* NearestGameObjectEntry(Player* bot, std::uint32_t entry, float searchYd);
+
+// True while this layer's walk is a step that moves in combat (BgObjectiveStep::movesInCombat). The legacy engine asks this
+// before its own chase or point walk would cancel the carrier's route home.
+bool BgObjectiveWalkHolds(Player* bot);
 
 // Forgets the leash position and cancels any active AV-owned objective MovePoint, leaving unrelated movement untouched.
 void ClearBgObjective(Player* bot);

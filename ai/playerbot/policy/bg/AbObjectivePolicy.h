@@ -4,8 +4,9 @@
 // side, role, position and the map's five node points, and gets back one step of the match. The step's action is what the bot
 // does with `point` (stand near it, walk to it) and with `node` (use that node's banner when close).
 //
-// The roles are a guid split: one bot in five defends, the rest attack. A defender answers the first node of its side an enemy
-// has assaulted, otherwise it stands at the nearest node its side still holds, and with none it takes its home node back. An
+// The roles are a guid split: one bot in five defends, the rest attack. A defender answers the nearest node an enemy is taking
+// (also a neutral node the enemy has claimed), otherwise it stands at the nearest node its side still holds, and with none it
+// takes its home node back. An
 // attacker walks its side's order and uses the banner of the first node its side neither holds nor is already taking; a node it
 // took stays held beside until it flips or the core's one-minute capture window passes. With every node of the order ours, it
 // garrisons the nearest one.
@@ -330,7 +331,8 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts)
         return AbMake(AbAction::Hold, AbWhy::Start, -1, facts.start);
     }
 
-    // Rule 2: a defender saves the nearest node its side has that an enemy is assaulting.
+    // Rule 2: a defender saves the nearest node an enemy is taking. The node state does not say who held it before, so a
+    // neutral node the enemy has just claimed counts too: contesting it is the defender's job either way.
     std::int32_t best = -1;
     float bestDistance = 0;
     for (std::int32_t node = 0; node < std::int32_t(kAbNodeBannerCount); ++node)
