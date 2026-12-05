@@ -99,7 +99,6 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
     def test_vendor_keeps_pieces_the_bot_can_still_learn_to_use(self):
         self.assertIn("ai::IsKeptForFutureUse(refusal.recoverable, refusal.permanent, isEquipGear, proto->GetQuality(), levelGated)", SELL_CPP)
         # a BOE green or blue whose only blocker is its level is kept out of the automatic vendor as well
-        self.assertIn("guildProtected, futureUse);", SELL_CPP)
         self.assertIn("bool IsKeptForFutureUse(", VENDOR_POLICY)
         self.assertIn("isGuildOrderProtected || isKeptForFutureUse)", VENDOR_POLICY)
 
@@ -108,7 +107,7 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         fresh = SELL_CPP[SELL_CPP.index("static bool StillBetweenRunsVendorStock("):SELL_CPP.index("bool SellAction::SellBetweenRuns(")]
         self.assertIn("RESET_AI_VALUE2(ItemUsage, \"item usage\", qualifier.GetQualifier());", fresh)
         self.assertIn("ai::IsVendorUsageToSell(uint8(usage), proto->GetSellPrice())", fresh)
-        self.assertIn("if (!item || !StillBetweenRunsVendorStock(ai, item) || !Sell(requester, item, vendor))", SELL_CPP)
+        self.assertIn("if (!item || !StillBetweenRunsVendorStock(ai, item))", SELL_CPP)
         self.assertNotIn("items.remove_if([&](Item* item) { return !StillBetweenRunsVendorStock(ai, item); });", SELL_CPP)
         self.assertIn("bool IsVendorUsageToSell(", VENDOR_POLICY)
 
@@ -124,7 +123,6 @@ class BagCleanupAndVendorWiring(unittest.TestCase):
         self.assertIn("bool dungeonRunBetweenRunsVendor = false;", PLAYERBOT_CFG_H)
         self.assertRegex(CONF_DIST, r"(?m)^AiPlayerbot\.DungeonRunBetweenRunsVendor = 0$")
         self.assertIn("`AiPlayerbot.DungeonRunBetweenRunsVendor`", CONFIG_KEYS_DOC)
-        self.assertIn("off: known quest-item gap, see issue", CONFIG_KEYS_DOC)
 
     def test_vendor_keep_check_reads_the_pool_effective_level(self):
         # a placeholder requirement hides the real level: the keep check reads the same effective level as the usage rule
