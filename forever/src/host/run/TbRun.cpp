@@ -2036,7 +2036,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     (void)DungeonRun::TakeLinkedEvents(run);
     // The run's own named events (#904: the dead lead's corpse regroup and the revival hold): into the event ring.
     for (DungeonRun::Run::EventNote const& event : DungeonRun::TakeRunEvents(run))
-        Note(rec, nowMs, event.name, run.step < plan->steps.size() ? int32(run.step) : -1, event.why);
+        Note(rec, nowMs, event.name.c_str(), run.step < plan->steps.size() ? int32(run.step) : -1, event.why);
     // An approach skip the run refused (its guard, the spent count): into the event ring, so a live run shows why a
     // skip did not go even when the step defers instead of pausing.
     for (std::string const& refused : DungeonRun::TakeSkipRefusals(run))
