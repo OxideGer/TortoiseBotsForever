@@ -158,7 +158,7 @@ constexpr float kApproachStandMinYd = 15.0f;      // ... and at least this far f
 constexpr float kApproachStandPullMarginYd = 5.0f; // ... and the pull radius plus this from every unit of the target
 constexpr float kApproachStandHostileYd = 20.0f;  // ... with no other hostile this close to it
 constexpr std::size_t kUnreachableSkipsInARow = 3; // moves skipped for want of a path in a row, then pause
-constexpr std::uint32_t kUnreachableMovePauses = 3; // identical unreachable own-move pauses at one step: the third stops the resumes
+constexpr std::uint32_t kUnreachableMovePauses = 3; // identical unreachable own-move pauses at one step: the third stops the run's own resumes
 constexpr float kDetourCloseMaxDz = 4.0f;         // a stand-in within kArriveYd of the point: at most this far above or below it
 constexpr float kDetourMaxPathYd = 40.0f;         // ... and the lead bot's navmesh path to it at most this much longer than the straight line
 constexpr float kDetourEndYd = 5.0f;              // ... whose navmesh path ends this close to it (DetourPointReachable)
@@ -2637,9 +2637,10 @@ struct Run
     std::size_t moveRefusedStep = static_cast<std::size_t>(-1);
     std::uint32_t moveRefusals = 0;
     // An unreachable own move whose path ended at the lead bot's own spot (LeadNoProgressRefusal) pauses instead of
-    // skipping. The same step and point paused this many times: the third pause stops the resumes (UnreachableMoveStopNote)
-    // until the step advances or another pause ends this one. The point is the plan's, not a detour's, so a detour retry
-    // counts against the step it belongs to.
+    // skipping. The same step and point paused this many times: the third pause stops the run's own resumes
+    // (UnreachableMoveStopNote); a player's resume is always accepted and starts the count over. The point is the
+    // plan's, not a detour's, so a detour retry counts against the step it belongs to; the count also starts over when
+    // the step is done, left, or entered again (NextStep, ForgetMoveRefusals).
     std::size_t unreachableMoveStep = static_cast<std::size_t>(-1);
     std::string unreachableMovePoint;
     std::uint32_t unreachableMovePauses = 0;
@@ -7492,6 +7493,8 @@ inline void NextStep(Run& r, const std::string& note)
         return;
     r.pendingMissing = 0;
     r.unreachableSkips.clear(); // a step done (MoveRefusedUnreachable puts its own skips back)
+    r.unreachableMovePauses = 0; // a step done: a later return to it (a wipe go-back) starts its count over
+    r.unreachableMovePaused = false;
     ClearApproachStand(r);
     std::string full = note;
     r.step = StepAfter(r, full);
@@ -8150,6 +8153,10 @@ inline void ForgetMoveRefusals(Run& r)
     r.moveRefusedStep = static_cast<std::size_t>(-1);
     r.moveRefusals = 0;
     r.unreachableSkips.clear();
+    // The unreachable-pause count goes with them: the run went back to an earlier step, or resumes a step it never
+    // skips, so a pause on the step after that is a fresh first one.
+    r.unreachableMovePauses = 0;
+    r.unreachableMovePaused = false;
 }
 
 // A step that is not a plain move the run may skip when its point is
@@ -8246,9 +8253,10 @@ enum class ResumeKind
 };
 
 // The stop note of an unreachable own move retried too often at one step: after kUnreachableMovePauses identical pauses
-// no resume retries it, and the note names the step (the status line's 0-based index) and the plan's point. A `.tb run
-// skip` advances the step (a new key) and a player's own order pauses the run first (clearing the latch), so neither is
-// locked out. See MoveUnreachablePauseDue where the pause is written.
+// no automatic resume retries it, and the note names the step (the status line's 0-based index) and the plan's point. A
+// player's `.tb run resume` is always accepted and starts the count over, a `.tb run skip` advances the step (a new key),
+// and a step done or left starts the count over too, so nothing is locked out. See MoveUnreachablePauseDue where the
+// pause is written.
 inline bool UnreachableMoveRetriesSpent(const Run& r)
 {
     return r.state == State::Paused && r.unreachableMovePaused && r.unreachableMoveStep == r.step &&
@@ -8265,10 +8273,11 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
 {
     if (r.state != State::Paused)
         return false;
-    // The same unreachable own move has paused this step kUnreachableMovePauses times already: a resume would send the
-    // same order from the same spot and pause again (the live SFK loop paused 88 times in 30 minutes). The pause stands,
-    // named, until a skip or the player's own move changes the situation.
-    if (UnreachableMoveRetriesSpent(r))
+    // The same unreachable own move has paused this step kUnreachableMovePauses times already: the run's own resume would
+    // send the same order from the same spot and pause again (the live SFK loop paused 88 times in 30 minutes). It stands,
+    // named, until a skip, a go-back or the player changes the situation; the player's resume is always accepted (a person
+    // saw the spot) and starts the count over, so the next identical pause is the first.
+    if (kind == ResumeKind::Automatic && UnreachableMoveRetriesSpent(r))
     {
         r.note = UnreachableMoveStopNote(r);
         return false;
@@ -8279,6 +8288,11 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     bool const wait = r.escortWait;
     if (!wait && !Current(r))
         return false;
+    if (kind == ResumeKind::Player)
+    {
+        r.unreachableMovePaused = false;
+        r.unreachableMovePauses = 0;
+    }
     bool const backOff = r.backOffPaused;
     r.state = State::Running;
     r.ceilingPaused = false;
@@ -8431,11 +8445,6 @@ inline bool ResumeCheckedPath(Run& r, const LeadSpot& lead, std::string& refusal
                 " yd away from the run: bring it to the party first, then .bot run resume";
             return false;
         }
-    }
-    if (UnreachableMoveRetriesSpent(r))
-    {
-        refusal = UnreachableMoveStopNote(r) + ": .tb run skip goes on past it, or .tb run stop ends the run";
-        return false;
     }
     bool const resumed = Resume(r);
     // The player answered the healer mana pause: the gate does not hold this pull again. An automatic resume (a wipe's
@@ -9866,9 +9875,10 @@ inline bool SkipIsMemberOrder(const std::string& order)
 }
 
 // The same unreachable own move paused at one step: count it and answer whether this pause is the one that stops the
-// resumes (kUnreachableMovePauses). The plan's own point is the key, so a detour retry counts against its step; a new
-// step starts the count over. Called for the generic pause only, after MoveRefusedUnreachable left the move to it (a
-// no-progress path, LeadNoProgressRefusal, where a skip would not help).
+// run's own resumes (kUnreachableMovePauses). The plan's own point is the key, so a detour retry counts against its step;
+// a new step, a step done or left, and a player's resume start the count over (NextStep, ForgetMoveRefusals, Resume).
+// Called for the generic pause only, after MoveRefusedUnreachable left the move to it (a no-progress path,
+// LeadNoProgressRefusal, where a skip would not help).
 inline bool MoveUnreachablePauseDue(Run& r, const std::string& order, const std::string& answer)
 {
     const PlanStep* s = Current(r);
