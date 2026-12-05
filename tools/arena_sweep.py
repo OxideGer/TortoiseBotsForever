@@ -611,7 +611,8 @@ def tool_checks(spec, rows):
         return []
     checks = []
     if spec.class_name in ("hunter", "warlock"):
-        checks.append(("pet", all(row.get("pet") == 1 for row in rows)))
+        # A pet can die in the fight; the spec fails only when most fights had none.
+        checks.append(("pet", sum(row.get("pet") == 1 for row in rows) * 2 > len(rows)))
     if spec.form == "bear":
         checks.append(("bear", any(cast_ids(row) & BEAR_FORM_IDS for row in rows)))
     elif spec.form == "cat":

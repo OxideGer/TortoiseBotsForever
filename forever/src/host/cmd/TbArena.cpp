@@ -26,6 +26,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Pet.h"
+#include "PathGenerator.h"
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "SpellAuraDefines.h"
@@ -64,6 +65,7 @@ struct Slot
     float y = 0.0f;
     float z = 0.0f;
     bool taken = false;
+    bool bad = false;   // no direction gave a spawn the bot can walk to: never offered again
 };
 
 struct Home
@@ -89,6 +91,7 @@ struct Fight
     int count = 1;
     uint32 levelWanted = 0;
     int slot = -1;
+    float spawnAngle = 0.0f;
     Phase phase = Phase::Travel;
     uint32 phaseMs = 0;
     uint32 travelMs = 0;
@@ -139,7 +142,7 @@ int FreeSlot()
 {
     std::vector<Slot>& slots = Slots();
     for (std::size_t i = 0; i < slots.size(); ++i)
-        if (!slots[i].taken)
+        if (!slots[i].taken && !slots[i].bad)
             return int(i);
     return -1;
 }
@@ -225,8 +228,41 @@ void SetSpawnLevel(Creature* creature, uint8 level)
     creature->SetHealth(creature->GetMaxHealth());
 }
 
+// A spawn the bot cannot walk to (across water, up a cliff) never meets it: both stand still until the fight is called broke.
+bool WalkableSpawnPoint(Player* bot, float angle, float& x, float& y, float& z)
+{
+    bot->GetNearPoint(nullptr, x, y, z, kSpawnDistanceYd, angle);
+    if (std::fabs(z - bot->GetPositionZ()) > 6.0f)
+        return false;
+    PathGenerator path(bot);
+    path.CalculatePath(x, y, z);
+    return (path.GetPathType() & PATHFIND_NORMAL) != 0;
+}
+
+// The first of eight directions around the bot where a spawn can walk to it; false when there is none.
+bool PickSpawnAngle(Player* bot, Fight& fight)
+{
+    for (int i = 0; i < 8; ++i)
+    {
+        float const angle = bot->GetOrientation() + float(i) * float(M_PI) / 4.0f;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        if (WalkableSpawnPoint(bot, angle, x, y, z))
+        {
+            fight.spawnAngle = angle;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SpawnAndEngage(Player* bot, Fight& fight)
 {
+    if (!PickSpawnAngle(bot, fight))
+    {
+        Slots()[std::size_t(fight.slot)].bad = true;
+        TC_LOG_INFO("tortoisebots", "[ARENA] slot={} dropped: no walkable spawn point", fight.slot);
+        return false;
+    }
     uint32 mobLevel = 0;
     for (int i = 0; i < fight.count; ++i)
     {
@@ -234,7 +270,8 @@ bool SpawnAndEngage(Player* bot, Fight& fight)
         float const spread = fight.count == 1 ? 0.0f
             : (float(i) / float(fight.count - 1) - 0.5f) * float(M_PI) / 2.0f;
         float x = 0.0f, y = 0.0f, z = 0.0f;
-        bot->GetNearPoint(nullptr, x, y, z, kSpawnDistanceYd, bot->GetOrientation() + spread);
+        if (!WalkableSpawnPoint(bot, fight.spawnAngle + spread, x, y, z))
+            continue;
 
         TempSummon* summon = bot->SummonCreature(fight.entry, Position(x, y, z, bot->GetOrientation()),
             TEMPSUMMON_TIMED_OR_DEAD_DESPAWN, Milliseconds(kSpawnDespawnMs));
@@ -260,6 +297,13 @@ bool SpawnAndEngage(Player* bot, Fight& fight)
     TC_LOG_INFO("tortoisebots", "[ARENA] start bot={} class={} level={} entry={} mob={} moblevel={} count={}",
         fight.botName, fight.classId, fight.level, fight.entry, fight.mobName, fight.mobLevel, fight.count);
     return true;
+}
+
+// Bots on their way home: the pet comes back once the bot has landed (see the resummon on the island).
+std::map<uint64, uint32>& Returning()
+{
+    static std::map<uint64, uint32> returning;
+    return returning;
 }
 
 void Finish(Fight& fight, Outcome outcome)
@@ -294,8 +338,9 @@ void Finish(Fight& fight, Outcome outcome)
         if (bot->IsAlive())
             bot->SetHealth(bot->GetMaxHealth());
         if (!bot->IsBeingTeleported())
-            bot->TeleportTo(WorldLocation(fight.home.mapId, fight.home.x, fight.home.y, fight.home.z, fight.home.o),
-                TELE_TO_NOT_UNSUMMON_PET);
+            if (bot->TeleportTo(WorldLocation(fight.home.mapId, fight.home.x, fight.home.y, fight.home.z, fight.home.o),
+                TELE_TO_NOT_UNSUMMON_PET))
+                Returning()[fight.botGuid.GetCounter()] = 0;
     }
     FreeSlot(fight.slot);
 }
@@ -333,6 +378,8 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
             return;
 
         bot->RemoveAurasByType(SPELL_AURA_MOUNTED);
+        // A far teleport puts the pet away until the client's world-port answer, which a bot session never sends.
+        bot->ResummonPetTemporaryUnSummonedIfAny();
         FillHealthAndPower(bot);
         fight.phase = Phase::Ready;
         fight.phaseMs = 0;
@@ -438,6 +485,18 @@ bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 
 void Update(uint32 diff)
 {
+    for (auto it = Returning().begin(); it != Returning().end();)
+    {
+        it->second += diff;
+        Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(it->first));
+        bool const landed = bot && bot->IsInWorld() && !bot->IsBeingTeleported();
+        if (landed)
+            bot->ResummonPetTemporaryUnSummonedIfAny();
+        if (landed || !bot || it->second >= kTravelTimeoutMs)
+            it = Returning().erase(it);
+        else
+            ++it;
+    }
     for (auto it = Fights().begin(); it != Fights().end();)
     {
         bool done = false;
