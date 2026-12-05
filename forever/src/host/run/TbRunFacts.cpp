@@ -1574,16 +1574,15 @@ public:
     }
 
     // wait_clear: its guard spawns by spawn id (the constructor listed them). A spawn that walks its own waypoint path
-    // (the creature_addon row's path, or its template's: the index's `path != 0`) leaves the row as it walks and guards
+    // (the spawn's own creature_addon PathId != 0) leaves the row as it walks and guards
     // nothing; every other movement type, a follower of a waypoint leader included, stays bound to its spawn.
     bool WaitClearSpawns(ai::PlanStep const& /*step*/, std::vector<DungeonRun::PackSpawnFact>& out) override
     {
         for (StepPackSpawn const& row : _waitRows)
         {
-            CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(row.spawnId);
-            if (!addon || !addon->PathId)
-                if (CreatureData const* data = sObjectMgr->GetCreatureData(row.spawnId))
-                    addon = sObjectMgr->GetCreatureTemplateAddon(data->id);
+            // The spawn's own creature_addon path, as the core reads it for the spawn (the template's addon is no
+            // spawn's own path).
+            CreatureAddon const* const addon = sObjectMgr->GetCreatureAddon(row.spawnId);
             if (addon && addon->PathId)
                 continue;
             DungeonRun::PackSpawnFact fact;

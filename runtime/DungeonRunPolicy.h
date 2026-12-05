@@ -2727,9 +2727,17 @@ struct Run
     // read alone is no cleared pack (Gnomeregan's wall, 6234 at 8 %). A step change starts it over. Any hostile
     // attackable unit the step's fight engaged goes in (StepFightRecordsOwn), also on a cut read.
     std::unordered_set<std::uint64_t> stepOwnFought;
+    // The units the step's fight record has judged (StepFightRecordsOwn decides each once, the first tick it is seen
+    // engaged) and those it judged foreign: never the row's survivors, whatever they do afterwards. A step change
+    // starts both over.
+    std::unordered_set<std::uint64_t> stepFightJudged;
+    std::unordered_set<std::uint64_t> stepFightForeign;
     // What holds the current step out of combat this tick (StepHoldText, set at the start of the step's tick, empty:
     // nothing holds it) and the step it was computed for: the run's `hold` events start and end on its changes.
     std::string holdText;
+    // The note the last NextStep ended a step with, kept for the run's `step` event (its why=): the same tick can go on
+    // and write the new step's own note into Run::note. The event reads it and clears it.
+    std::string stepEndNote;
     std::size_t holdStep = static_cast<std::size_t>(-1);
     bool ownFightCleared = false; // the own fight ended over the ceiling and the combat went on: the rows after it do too
     bool fightReentry = false;    // that end left the combat running: the next fight-block entry keeps the fight's start
@@ -7460,6 +7468,7 @@ inline void NextStep(Run& r, const std::string& note)
     ResetStep(r);
     r.fightMs = 0; // a fight that goes on into the next step starts its ceiling over (the hold's 400 s were the wait step's)
     r.note = full;
+    r.stepEndNote = full; // the `step` event's why=: the tick may go on and overwrite r.note for the new step
     if (StopAtUntil(r))
         return;
     if (!Current(r))
@@ -10642,26 +10651,29 @@ inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
 // movement type decides nothing here (the host reads a creature that follows a waypoint leader as roaming, and the
 // Gnomeregan wall's 6232 was dropped as one, 12-05): the glue already left out a creature's own waypoint path, and a
 // pull row's patrol-role spawn never guards a wait.
-inline bool WaitClearSpawnHolds(const PackSpawnFact& s)
+inline bool WaitClearSpawnHolds(const Run& r, const PackSpawnFact& s)
 {
-    return s.role != "patrol" && s.alive && s.guid && s.hostile && s.attackable;
+    // A spawn the run gave up on (the pull row's pullback refused it unreachable, or its re-pulls left it for the step:
+    // the run-wide sets) never holds the wait either: that row went on without it, and so does this one.
+    return s.role != "patrol" && s.alive && s.guid && s.hostile && s.attackable && !r.unreachable.count(s.guid) &&
+        !r.residueOutOfReach.count(s.guid);
 }
 
-inline std::uint32_t WaitClearSpawnLeft(const PlanStep& s, const Facts& f)
+inline std::uint32_t WaitClearSpawnLeft(const Run& r, const PlanStep& s, const Facts& f)
 {
     std::uint32_t n = 0;
     for (const HostileSpot& h : f.clearUnits)
         if (WaitClearSpotIsSpawnBound(s, h))
             ++n;
     for (const PackSpawnFact& w : f.waitClearSpawns)
-        if (WaitClearSpawnHolds(w))
+        if (WaitClearSpawnHolds(r, w))
             ++n;
     return n;
 }
 
 // What a wait_clear row's guard is waiting for, "6232 spawn 20030255" for a spawn read by id, the entry alone for a
 // hostile only the scan saw: for the pause and the hold's note.
-inline std::string WaitClearGuardList(const PlanStep& s, const Facts& f)
+inline std::string WaitClearGuardList(const Run& r, const PlanStep& s, const Facts& f)
 {
     std::string list;
     std::set<std::uint32_t> named;
@@ -10672,7 +10684,7 @@ inline std::string WaitClearGuardList(const PlanStep& s, const Facts& f)
         list += text;
     };
     for (const PackSpawnFact& w : f.waitClearSpawns)
-        if (WaitClearSpawnHolds(w))
+        if (WaitClearSpawnHolds(r, w))
         {
             named.insert(w.entry);
             add(std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId));
@@ -19306,7 +19318,9 @@ inline std::string StepHoldText(const Run& r, const Facts& f)
                 units += (units.empty() ? "" : ", ") + std::to_string(u.entry) + " " + GuidArg(u.guid);
         rule("fight-units", units);
         std::string spawns;
-        if (!r.spawnHoldSpent)
+        // The spawn hold is the row's end rule only once the row's own read lists nothing open (FightStepEnd): at the
+        // row's start its pack stands in the read and the pull is the row's work, no hold.
+        if (!r.spawnHoldSpent && OpenUnits(r, f.units) == 0)
             for (PackSpawnFact const& p : f.stepPackSpawns)
                 if (StepPackSpawnHolds(r, p))
                     spawns += (spawns.empty() ? "" : ", ") + std::to_string(p.entry) + " spawn " + std::to_string(p.spawnId);
@@ -19316,7 +19330,7 @@ inline std::string StepHoldText(const Run& r, const Facts& f)
     {
         std::string spawns;
         for (PackSpawnFact const& w : f.waitClearSpawns)
-            if (WaitClearSpawnHolds(w))
+            if (WaitClearSpawnHolds(r, w))
                 spawns += (spawns.empty() ? "" : ", ") + std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId);
         rule("wait-clear-spawns", spawns);
     }
@@ -26615,18 +26629,38 @@ inline bool LaterStepOwnsEngagedUnit(const Run& r, const Facts& f, const UnitFac
 
 // Whether a hostile attackable unit this step's fight engaged goes into the step's OWN fight record (Run::stepOwnFought,
 // resolved every tick by one object lookup into Facts::stepFightUnits, so it stays alive for the row after it leashed
-// out of every scan). On a pull or boss row any such unit does, wherever it stood when it engaged: a survivor of the
-// pack put out of the row's lists by the party's stand (6234, 148) is the row's to kill. Not one a LATER row owns by its
-// place (a stray pack of the next stand, the pit's respawning adds) unless the row's own lists name it. On any other
-// row only a guid of the pack the step's own pull took.
-inline bool StepFightRecordsOwn(const Run& r, const Facts& f, const UnitFact& u)
+// out of every scan). A unit the row's own lists or the pack its pull took name (StepOwnEngagedUnit) is always the
+// row's. On a pull or boss row any other unit is judged ONCE, the first tick it is seen engaged, and the verdict holds
+// for the step (Run::stepFightJudged / stepFightForeign, cleared with the step): it is foreign when a LATER row owns it
+// by the place it stands at that moment (a later pack's member at its own spot), or when it stands more than
+// kPullRowAliveYd from the step's point and from the step's fight anchor (a stray of another pack). A later row's pack
+// member that chain-aggros and runs to the party's stand is therefore never the row's survivor, however far it runs:
+// the hold would pull it from its home, i.e. pull the later pack early. On any other row only a guid of the pack the
+// step's own pull took.
+inline bool StepFightRecordsOwn(Run& r, const Facts& f, const UnitFact& u)
 {
     if (StepOwnEngagedUnit(r, f, u))
         return true;
     const PlanStep* const s = Current(r);
     if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss))
         return false;
-    return !LaterStepOwnsEngagedUnit(r, f, u);
+    if (r.stepFightJudged.insert(u.guid).second)
+    {
+        // First sight: judge it here. A position at exactly the origin was not read (a policy test's default) and
+        // says nothing about where it stands.
+        bool const placed = u.x != 0.0f || u.y != 0.0f || u.z != 0.0f;
+        bool foreign = LaterStepOwnsEngagedUnit(r, f, u);
+        if (!foreign && placed)
+        {
+            bool near = ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= kPullRowAliveYd;
+            if (!near && r.fightAnchorKnown && r.fightAnchorStep == r.step)
+                near = ai::PlanDistance(u.x, u.y, u.z, r.fightAnchorX, r.fightAnchorY, r.fightAnchorZ) <= kPullRowAliveYd;
+            foreign = !near;
+        }
+        if (foreign)
+            r.stepFightForeign.insert(u.guid);
+    }
+    return !r.stepFightForeign.count(u.guid);
 }
 
 // Whether a unit is running at a health where finishing it is the fight's work (FleeFinishTarget): fleeing (the
@@ -27787,6 +27821,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         r.stepFoughtGuids.clear();
         r.stepOwnFought.clear();
+        r.stepFightJudged.clear();
+        r.stepFightForeign.clear();
         r.stepFoughtStep = r.step;
     }
     // What holds this step (the run's `hold` events start and end on its changes).
@@ -29632,7 +29668,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (r.phase != Phase::Wait)
                 EnterPhase(r, Phase::Wait);
             std::uint32_t const nearCount = WaitClearCount(*s, f);
-            std::uint32_t const spawnLeft = WaitClearSpawnLeft(*s, f);
+            std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
             if (nearCount == 0 && spawnLeft == 0)
                 NextStep(r, "no hostile left near the spot");
             else if (r.phaseMs >= s->timeoutS * 1000)
@@ -29641,7 +29677,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 {
                     // The spawn this row guards is still alive: never advance to the next stand on it (the old
                     // boundary dropped an unengaged survivor as a bystander and the next pull met it).
-                    std::string const entries = WaitClearGuardList(*s, f);
+                    std::string const entries = WaitClearGuardList(r, *s, f);
                     Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " +
                         (entries.empty() ? std::string("a hostile") : entries) +
                         " still alive at the spawn this wait guards: clear it, then .bot run resume, or .bot run skip");
@@ -29658,7 +29694,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             }
             else
             {
-                std::string const guard = WaitClearGuardList(*s, f);
+                std::string const guard = WaitClearGuardList(r, *s, f);
                 r.note = guard.empty() ? std::string("waiting for the spot to clear")
                                        : "waiting for the spot to clear: " + guard + " alive at the spawn this wait guards";
             }

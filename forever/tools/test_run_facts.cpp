@@ -930,7 +930,7 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         DungeonRun::MoveProbeCache probe;
         fx::ReadStepFacts(f, r, lead, probe, w);
         NoteChanged(f);
-        if (!f.clearUnits.empty() || WaitClearSpawnLeft(clearPlan.steps[0], f) != 0)
+        if (!f.clearUnits.empty() || WaitClearSpawnLeft(r, clearPlan.steps[0], f) != 0)
             failures.push_back("wait_clear: a waypoint patroller outside the radius guards the row by its spawn");
         else
             std::printf("wait_clear: a waypoint patroller outside the radius guards nothing: ok\n");
@@ -961,7 +961,7 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         fx::ReadStepFacts(f, r, lead, probe, w);
         NoteChanged(f);
         if (f.clearUnits.size() != 1 || f.clearUnits[0].entry != 6232 ||
-            WaitClearSpawnLeft(clearPlan.steps[0], f) != 1)
+            WaitClearSpawnLeft(r, clearPlan.steps[0], f) != 1)
             failures.push_back("wait_clear: a random-movement guard outside the radius loses its spawn");
         else
             std::printf("wait_clear: a random-movement guard keeps its spawn: ok\n");

@@ -6,7 +6,7 @@ cannot be a standalone test).
     and ends (DungeonRun::StepHoldText: the rule and the unit or spawn ids), so a live run's events show why a row did or did not advance.
 (e) A wait_clear row's guard is read by spawn id: the pure glue asks the world (StepWorld::WaitClearSpawns), the core world answers from the
     preceding pull row's exact matches and the spawn index's spawns inside the radius (SpawnsAroundOnMap), and drops a spawn on its own
-    waypoint path (the creature_addon / template addon PathId).
+    waypoint path (the spawn's own creature_addon PathId).
 """
 import pathlib
 import unittest
@@ -30,8 +30,11 @@ def body(text, start, end):
 class RunEventsExplainTheStep(unittest.TestCase):
     def test_step_event_carries_the_note(self):
         observe = body(RUN, "void Observe(RunRec& rec", "\n}\n")
-        self.assertIn('Note(rec, nowMs, "step", int32(run.step), run.note);', observe)
+        self.assertIn('Note(rec, nowMs, "step", int32(run.step), ended);', observe)
+        self.assertIn("rec.run.stepEndNote.empty() ? run.note : rec.run.stepEndNote", observe)
         self.assertNotIn('Note(rec, nowMs, "step", int32(run.step));', observe)
+        # the note is the one NextStep ended the step with, kept apart from Run::note
+        self.assertIn("r.stepEndNote = full;", body(POLICY, "inline void NextStep(Run& r, const std::string& note)", "\n}\n"))
 
     def test_hold_event_starts_and_ends(self):
         observe = body(RUN, "void Observe(RunRec& rec", "\n}\n")
@@ -39,7 +42,7 @@ class RunEventsExplainTheStep(unittest.TestCase):
         self.assertIn('Note(rec, nowMs, "hold", int32(run.step), "start: " + holdNow);', observe)
         self.assertIn("run.holdStep == run.step ? run.holdText", observe)
         # the end of a hold is written before the step event it goes with
-        self.assertLess(observe.index('"hold"'), observe.index('"step", int32(run.step), run.note'))
+        self.assertLess(observe.index('"hold"'), observe.index('"step", int32(run.step), ended'))
         self.assertIn("std::string seenHold;", RUN_HEADER)
         self.assertIn("hold |", RUN_HEADER)
         self.assertIn("`hold` (", COMMANDS_DOC)
