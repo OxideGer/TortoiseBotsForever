@@ -94,6 +94,11 @@ namespace ai
     BEGIN_TRIGGER(PetHasAggroTrigger, Trigger)
     END_TRIGGER()
 
+    // Out of combat while its pet fights a hostile creature: the owner rejoins
+    // (runtime/PetEngagePolicy.h ShouldOwnerRejoinPetFight).
+    BEGIN_TRIGGER(PetFightingTrigger, Trigger)
+    END_TRIGGER()
+
     BEGIN_TRIGGER(HuntersPetMediumHealthTrigger, Trigger)
     END_TRIGGER()
 

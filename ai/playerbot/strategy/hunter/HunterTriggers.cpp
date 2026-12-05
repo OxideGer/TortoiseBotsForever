@@ -259,6 +259,31 @@ bool PetHasAggroTrigger::IsActive()
     return TortoiseBots::ShouldPetCower(cower);
 }
 
+// Out of combat while its pet fights: the owner rejoins that fight
+// (runtime/PetEngagePolicy.h ShouldOwnerRejoinPetFight). Feign Death drops the
+// hunter's combat and wipes its threat, the pet keeps the mobs, and the
+// non-combat kit had no row that picked the fight back up. Cheap-first: the
+// combat read, then the pet read.
+bool PetFightingTrigger::IsActive()
+{
+    if (sServerFacade.IsInCombat(bot))
+        return false;
+
+    Unit* pet = AI_VALUE(Unit*, "pet target");
+    if (!pet || !pet->IsAlive())
+        return false;
+
+    Unit* target = pet->GetVictim();
+    TortoiseBots::PetFightRejoinInputs rejoin;
+    rejoin.ownerInCombat = false;
+    rejoin.petAlive = true;
+    rejoin.petVictimAlive = target && target->IsAlive() && target->IsInWorld() && target->IsCreature();
+    rejoin.victimHostile = target && bot->IsHostileTo(target);
+    rejoin.withinSight = target && target->GetMapId() == bot->GetMapId() &&
+        sServerFacade.GetDistance2d(bot, target) <= sPlayerbotAIConfig.sightDistance;
+    return TortoiseBots::ShouldOwnerRejoinPetFight(rejoin);
+}
+
 // PET-4 (donor GenericHunterStrategy.cpp:72-73): the medium band below
 // MediumHealth (70) — heals chip damage before it becomes the low band.
 // Overlaps low below 40; the low node outranks it so low wins there.
