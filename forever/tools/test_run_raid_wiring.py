@@ -279,9 +279,11 @@ def check_boundaries():
                "ai/playerbot/policy/combat/AttackerOfNonTankPolicy.h", "ai/playerbot/policy/combat/DpsTargetPolicy.h",
                "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp",
                # The battleground objective play is that feature's own code: its Warsong Gulch and Arathi Basin policies,
-               # and the id and distance tables the three battleground rounds share.
+               # the id and distance tables the three battleground rounds share, the shared move gate, and the reach stop
+               # that lets a flag carrier's walk survive the fight.
                "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
-               "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h"}
+               "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
+               "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
