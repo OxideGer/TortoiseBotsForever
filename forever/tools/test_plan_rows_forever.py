@@ -463,6 +463,115 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
     return problems
 
 
+def test_blackfathom_entry_walk(shipped_files, work):
+    """The BFD plan starts at the instance entrance and walks in.
+
+    The exported plan opened on the pool's floor 203 yd from the entrance, so a start at the entrance was refused
+    (AiPlayerbot.ReactDistance) and a live run had to be teleported onto the pool. The per-plan fix writes the world's
+    mesh route (every hop a complete `path-check` on map 48) as leg-0 move rows, ending on the surface above the pool
+    point; the plan's own move to the pool point then follows.
+    """
+    problems = []
+    path = shipped_files.get('blackfathom_deeps')
+    if not path:
+        return ['blackfathom_deeps: no shipped file']
+    new = read_plan(path[0])
+    previous = os.path.join(ROOT, 'sql', 'world', '2026_11_23_11_tortoisebots_plan_blackfathom_deeps.sql')
+    if not os.path.exists(previous):
+        return ['blackfathom_deeps: the previous migration is gone (the fix needs it as its input)']
+    old = read_plan(previous)
+    steps = [dict(s) for s in old['ai_dungeon_step'][1]]
+    units = [dict(u) for u in old.get('ai_dungeon_step_unit', (None, []))[1]]
+    log = []
+    P.fix_blackfathom_deeps(steps, units, log)
+    if not any('26 entry walk moves' in l for l in log):
+        problems.append(f'blackfathom_deeps: the fix did not run: {log}')
+    key = lambda r: (int(r['leg']), int(r['seq']), r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3),
+                     round(float(r['z']), 3), str(r['comment']))
+    got = sorted(key(r) for r in steps)
+    want = sorted(key(r) for r in new['ai_dungeon_step'][1])
+    if got != want:
+        problems.append('blackfathom_deeps: the shipped steps are not the fix applied to the previous migration')
+    ukey = lambda r: (int(r['leg']), int(r['seq']), int(r['idx']), int(r['entry']), round(float(r['x']), 3),
+                      round(float(r['y']), 3), round(float(r['z']), 3), r['role'])
+    if sorted(ukey(u) for u in units) != sorted(ukey(u) for u in new.get('ai_dungeon_step_unit', (None, []))[1]):
+        problems.append('blackfathom_deeps: the unit rows of the fix differ from the shipped ones')
+
+    leg0 = sorted((s for s in new['ai_dungeon_step'][1] if int(s['leg']) == 0), key=lambda s: int(s['seq']))
+    first = leg0[0]
+    if not (first['kind'] == 'move' and abs(float(first['x']) + 150.234) < 0.01 and abs(float(first['y']) - 106.594) < 0.01):
+        problems.append(f'blackfathom_deeps: leg 0 seq 0 is not the instance entrance: {first}')
+    pool = next((i for i, s in enumerate(leg0) if s['kind'] == 'move' and abs(float(s['x']) + 323.85) < 0.01
+                 and abs(float(s['y']) - 193.84) < 0.01 and abs(float(s['z']) + 64.68) < 0.01), None)
+    if pool is None:
+        return problems + ['blackfathom_deeps: the pool point move is gone']
+    entry = leg0[:pool]
+    walk = [s for s in entry if s['kind'] == 'move']
+    if any(s['kind'] not in ('move', 'pull') for s in entry):
+        problems.append('blackfathom_deeps: the entry walk carries a row that is neither a move nor a pack pull')
+    if not (abs(float(entry[-1]['x']) - float(leg0[pool]['x'])) < 0.01 and abs(float(entry[-1]['y']) - float(leg0[pool]['y'])) < 0.01
+            and abs(float(entry[-1]['z']) - float(leg0[pool]['z'])) > 5.0):
+        problems.append('blackfathom_deeps: the entry walk does not end on the surface above the pool point')
+    hops = [math.dist((float(a['x']), float(a['y']), float(a['z'])), (float(b['x']), float(b['y']), float(b['z'])))
+            for a, b in zip(walk, walk[1:])]
+    if not hops or max(hops) > 32.0:
+        problems.append(f'blackfathom_deeps: an entry hop is {max(hops or [0.0]):.1f} yd (the mesh route is at most 31)')
+
+    # Every pack that stands within the check's near radius (15 yd) of a walk point is pulled on the way in: its own
+    # pull row (same stand, radius and entries) sits before the nearest walk point, its unit rows are on that row, and
+    # the leg it came from keeps its row without unit rows (it finds them gone). The packs come from the fix's own
+    # input (the previous migration, which still has every unit row), so the rule is checked against the data it read.
+    shipped_steps = new['ai_dungeon_step'][1]
+    shipped_units = new.get('ai_dungeon_step_unit', (None, []))[1]
+    by_step = {}
+    for u in shipped_units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    old_units = {}
+    for u in old.get('ai_dungeon_step_unit', (None, []))[1]:
+        old_units.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    walk_pts = [(float(s['x']), float(s['y']), float(s['z'])) for s in walk]
+    entry_pulls = [s for s in entry if s['kind'] == 'pull']
+    expected = 0
+    for s in old['ai_dungeon_step'][1]:
+        leg, seq = int(s['leg']), int(s['seq'])
+        if s['kind'] != 'pull' or leg == 0 or (leg, seq) not in old_units:
+            continue
+        us = old_units[(leg, seq)]
+        near = min(math.dist((float(u['x']), float(u['y']), float(u['z'])), p) for u in us for p in walk_pts)
+        if near > 15.0:
+            continue
+        expected += 1
+        row = next((p for p in entry_pulls if str(p['comment']) == f"cleared on the way in: leg {leg} {s['comment']}"), None)
+        if row is None:
+            problems.append(f"blackfathom_deeps: the pack of leg {leg} {s['comment']} ({s['entries']}, {near:.1f} yd off "
+                            f"the walk) is not pulled on the way in")
+            continue
+        if (round(float(row['x']), 3), round(float(row['y']), 3), round(float(row['z']), 3),
+                float(row['radius']), str(row['entries'])) != (round(float(s['x']), 3), round(float(s['y']), 3),
+                                                               round(float(s['z']), 3), float(s['radius']), str(s['entries'])):
+            problems.append(f"blackfathom_deeps: the entry-walk pull of leg {leg} {s['comment']} is not the pack's own row")
+        moved = by_step.get((0, int(row['seq'])), [])
+        if sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in moved) != \
+                sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in us):
+            problems.append(f"blackfathom_deeps: the unit rows of leg {leg} {s['comment']} did not move with its entry-walk pull")
+        if by_step.get((leg, seq)):
+            problems.append(f"blackfathom_deeps: leg {leg} {s['comment']} kept its unit rows")
+    if expected != len(entry_pulls):
+        problems.append(f'blackfathom_deeps: {len(entry_pulls)} entry-walk pulls for {expected} packs near the walk')
+
+    # The fix is idempotent: a plan that already carries the walk is left alone.
+    steps2 = [dict(s) for s in new['ai_dungeon_step'][1]]
+    units2 = [dict(u) for u in new.get('ai_dungeon_step_unit', (None, []))[1]]
+    before_steps, before_units = sorted(key(r) for r in steps2), sorted(ukey(u) for u in units2)
+    log2 = []
+    P.fix_blackfathom_deeps(steps2, units2, log2)
+    if sorted(key(r) for r in steps2) != before_steps or sorted(ukey(u) for u in units2) != before_units:
+        problems.append('blackfathom_deeps: the fix runs twice and duplicates the walk')
+    if not any('already in the plan' in l for l in log2):
+        problems.append(f'blackfathom_deeps: the second run is silent: {log2}')
+    return problems
+
+
 def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     """The shipped Zul'Farrak plan's walk-in move names trigger 962 after every migration.
 
@@ -551,6 +660,11 @@ def main():
             bad += 1
         problems = test_unfightable_boss(files, work)
         print('unfightable boss:', 'PASS' if not problems else 'FAIL')
+        for problem in problems:
+            print('   ', problem)
+        bad += bool(problems)
+        problems = test_blackfathom_entry_walk(files, work)
+        print('blackfathom entry walk:', 'PASS' if not problems else 'FAIL')
         for problem in problems:
             print('   ', problem)
         bad += bool(problems)

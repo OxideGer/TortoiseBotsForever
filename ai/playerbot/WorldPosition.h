@@ -52,6 +52,9 @@ namespace ai
         float y = 0.0f;
         float z = 0.0f;
         float o = 0.0f;
+        // The route lowering marked this point (SwimPathPolicy.h LowerSwimRoute): its z is the swim z the lowering gave it, so
+        // the move dispatch keeps it against the core's clamp, which would put the bot back on top of the pool.
+        bool swimLowered = false;
 
         //Constructors
         WorldPosition() = default;
@@ -84,7 +87,7 @@ namespace ai
         }
 
         //Setters
-        void set(const WorldPosition& pos) { mapId = pos.mapId; x = pos.x; y = pos.y; z = pos.z; o = pos.o; }
+        void set(const WorldPosition& pos) { mapId = pos.mapId; x = pos.x; y = pos.y; z = pos.z; o = pos.o; swimLowered = pos.swimLowered; }
         void set(const WorldObject* wo) { set(WorldPosition(wo->GetMapId(), wo->GetPositionX(), wo->GetPositionY(), wo->GetPositionZ(), wo->GetOrientation())); }
         void set(const ObjectGuid& guid, const uint32 mapId, const uint32 instanceId);
         void setMapId(const uint32 id) { this->mapId = id; }

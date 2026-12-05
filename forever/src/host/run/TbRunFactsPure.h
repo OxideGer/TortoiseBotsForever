@@ -106,6 +106,8 @@ struct Config
     bool autoCc = false;
     std::uint32_t autoCcAbove = 2;
     bool autoCcRisky = false;
+    // AiPlayerbot.DungeonRunSwim: the run's moves may swim (MoveMaySwim, the swim rule of TbRunLiquid.h).
+    bool swim = false;
     // The pull's healer mana gate (AiPlayerbot.DungeonRunPullHealerMana / ...AfterDeath / ...WaitSec / ...Floor):
     // the line a healer must reach before a pull, the higher line after a death, how long the rest is held and the floor
     // under which the run pauses instead of pulling.
@@ -135,6 +137,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.linkedDeath = c.linkedDeath;
     f.nearWipeStopCount = DungeonRun::NearWipeStopCount(false, c.nearWipeStopParty, c.nearWipeStop);
     f.nearWipeStopWindowMs = c.nearWipeStopMinutes * 60000u;
+    f.swim = c.swim;
     // on here: the pull's healer gate (WC run 8: the tank died first, out of its healer's reach) and the respawn-aware walk back's pull cap
     f.healerPullGate = true;
     f.pullHealerMana = c.pullHealerMana;
@@ -445,6 +448,9 @@ struct CreatureObs
     bool engaged = false;
     bool victimLead = false;
     bool victimHealer = false;
+    // Its victim's handle (Ctx::H), 0 for none: a hold unit whose victim is the escort NPC (Facts::eventNpcGuid) is the
+    // escort's attacker.
+    std::uint64_t victim = 0;
     std::uint32_t creatureType = 0;
     // G8 crowd control: a run crowd-control aura on it (polymorph family), its soonest-ending remaining time (0: none or not read) and the families it is immune to (CcBit).
     bool polymorphed = false;
@@ -1032,9 +1038,11 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
     for (int i = 0; i < 8; ++i)
         f.raidIcons[i] = l.icons[i];
     f.raidIconsRead = l.iconsRead;
+    // The lead's role is a plain read, not the fight's: it is what the escort guard and follow key on while the party is
+    // out of combat. The guard block below is a fight read (its stay and its own mob).
+    f.leadIsTank = l.isTank;
     if (l.guardRead)
     {
-        f.leadIsTank = l.isTank;
         f.leadStaying = l.staying;
         f.leadStayKnown = l.stayKnown;
         f.leadStayX = l.stayX;
@@ -1387,12 +1395,19 @@ inline bool ReadGossipFacts(Facts& f, DungeonRun::Run const& run, std::string co
 
 // A units hold (a wave of the Naralex event): the living ones of the step's entries within its radius, the friendly, still dormant ones too
 // (the policy's EventUnitCounts decides which count), and the dead ones counted in `eventDown` (EventProgress "2 of 4 down").
+// An escort hold's party follows its NPC: a unit within the row's radius of him is the hold's too, wherever he walks (a
+// wave chasing him past the point's radius still counts, and still holds the event open).
 inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<CreatureObs> const& creatures)
 {
     using namespace DungeonRun;
+    bool const npc = f.eventNpcGuid != 0 && f.eventNpcAlive;
     for (CreatureObs const& c : creatures)
     {
-        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > step.radius)
+        bool const onNpc = npc && Dist3(c.x, c.y, c.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= step.radius;
+        // A live attacker of the escort is the event's wherever it stands (a ranged one can hold its ground far from
+        // both centers): it keeps the hold open, not just the row's units around the spot or of the NPC.
+        bool const attacker = npc && c.victim == f.eventNpcGuid;
+        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > step.radius && !onNpc && !attacker)
             continue;
         if (!c.alive)
         {
@@ -1434,6 +1449,7 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.engaged = c.engaged;
         u.victimLead = c.victimLead;
         u.victimHealer = c.victimHealer;
+        u.victimNpc = f.eventNpcGuid != 0 && c.victim == f.eventNpcGuid;
         f.units.push_back(u);
     }
 }
@@ -1496,6 +1512,12 @@ public:
         return ObjectObs();
     }
     virtual void ClearHostiles(float /*range*/, std::vector<ClearObs>& /*out*/) { NotKnown("clearUnits"); }
+    // The living creatures attacking one creature (by its handle): an escort NPC's own attackers, whatever their entry (the
+    // wave rows list the wave's units, and any unit on him is his death). The default answers nothing: a world that does not
+    // model it leaves only the rows' entries.
+    virtual void CreatureAttackers(std::uint64_t /*handle*/, std::vector<CreatureObs>& /*out*/) {}
+    // A creature template's name by entry (the escort NPC's, for the notes): "" when the entry is not known. No scan.
+    virtual std::string EntryName(std::uint32_t /*entry*/) { return std::string(); }
     virtual bool TaskBags(ai::PlanStep const& /*step*/, TaskView& /*out*/) { NotKnown("carrier"); return false; }
     // WC: a hold step done by instance data (the row's `entry` is the data id: CWC_TYPE_DISCIPLE and the like).
     virtual bool InstanceData(std::uint32_t /*id*/, long long& /*out*/) { NotKnown("eventData"); return false; }
@@ -1504,6 +1526,92 @@ public:
     // A fact the world could not answer this tick (the "do less" value stands).
     virtual void NotKnown(char const* /*field*/) {}
 };
+
+// An escort hold's start NPC (the gossip row before it): alive around the lead bot, or dead and gone. Read before the
+// spot's visibility gate, because the hold follows him (HoldStep) and a follow may take the party past the point's window.
+// True when he is alive within the read's own reach of the lead bot, or read dead at all: the hold's facts are read there
+// though the point is out of sight; false with him alive and too far (the ordinary gate then holds).
+inline bool ReadEscortNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, LeadView const& lead)
+{
+    std::size_t const start = DungeonRun::EventGossipStartStep(run);
+    if (start == static_cast<std::size_t>(-1) || !run.plan || start >= run.plan->steps.size() ||
+        run.plan->steps[start].kind != ai::PlanStepKind::Gossip || !run.plan->steps[start].entry)
+        return false;
+    bool alive = false;
+    f.eventNpcCorpse = false;
+    f.eventNpcHealthPct = -1.0f;
+    for (CreatureObs const& c : w.CreaturesOfEntry(run.plan->steps[start].entry, DungeonRun::kEscortNpcRangeYd))
+    {
+        if (!c.alive)
+            f.eventNpcCorpse = true;
+        if (c.alive && !alive)
+        {
+            alive = true;
+            f.eventNpcX = c.x;
+            f.eventNpcY = c.y;
+            f.eventNpcZ = c.z;
+            f.eventNpcGuid = c.handle;
+            f.eventNpcHealthPct = c.healthPct;
+        }
+    }
+    f.eventNpcRead = true;
+    f.eventNpcAlive = alive;
+    // His name, from the gossip row's own entry: the death and gone notes name him, and a gone NPC has no creature to
+    // read it from. Read only when he is not alive, which is when those notes are built.
+    if (!alive)
+        f.eventNpcName = w.EntryName(run.plan->steps[start].entry);
+    // Dead or gone: read wherever the party stands, so the run's own tick names him there (a corpse far from the point
+    // must not send the party walking back before the stop).
+    return f.eventNpcRead && (!alive || (f.eventNpcGuid != 0 &&
+        Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= DungeonRun::kSeeYd));
+}
+
+// The living units on an escort event's NPC, whatever their entry and wherever they stand: the event's walk legs and the
+// pull beside him read them apart from the step's own units (a pull's list is its pack's, never a stranger's), so the
+// run's guard can send the party at the unit on him on every step of the event. One read a tick while the event is on.
+inline void ReadEscortAttackers(Facts& f, StepWorld& w)
+{
+    f.escortAttackers.clear();
+    if (f.eventNpcGuid == 0 || !f.eventNpcAlive)
+        return;
+    std::vector<CreatureObs> attackers;
+    w.CreatureAttackers(f.eventNpcGuid, attackers);
+    f.escortAttackersRead = true;
+    for (CreatureObs const& c : attackers)
+    {
+        if (!c.alive || c.victim != f.eventNpcGuid || f.escortAttackers.size() >= kMaxListed)
+            continue;
+        bool known = false;
+        for (UnitFact const& have : f.escortAttackers)
+            known = known || have.guid == c.handle;
+        if (known)
+            continue;
+        UnitFact u;
+        u.guid = c.handle;
+        u.entry = c.entry;
+        u.formOf = c.formOf;
+        u.distLead = c.distLead;
+        u.x = c.x;
+        u.y = c.y;
+        u.z = c.z;
+        u.hostile = c.hostile;
+        u.stealthed = c.stealthed;
+        u.evading = c.evading;
+        u.creatureType = c.creatureType;
+        u.normalRank = c.normalRank;
+        u.caster = c.caster;
+        u.level = c.level;
+        u.polymorphed = c.polymorphed;
+        u.ccRemainMs = c.ccRemainMs;
+        u.ccImmune = c.ccImmune;
+        u.attackable = c.attackable;
+        u.engaged = c.engaged;
+        u.victimLead = c.victimLead;
+        u.victimHealer = c.victimHealer;
+        u.victimNpc = true;
+        f.escortAttackers.push_back(u);
+    }
+}
 
 inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& lead, DungeonRun::MoveProbeCache& probe, StepWorld& w)
 {
@@ -1520,11 +1628,28 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         // RemoteCommander::kMaxMoveEndOffset is 3 yd; a path that could not be read is "not reachable".
         f.anchorReachable = path.valid && !path.noPath && (path.incomplete || offset <= 3.0f);
     }
+    // A run holding in escort mode past its plan (DungeonRun::EscortWaitDue) has no step left to read: the event's NPC
+    // and the units on him are its whole read (no step row to match, no approach to walk, no pack to find).
+    if (run.escortWait)
+    {
+        ReadEscortNpc(f, run, w, lead);
+        ReadEscortAttackers(f, w);
+        return;
+    }
     ai::PlanStep const* const step = FactStep(run);
     if (!step)
         return;
     float const toPoint = Dist3(lead.x, lead.y, lead.z, step->x, step->y, step->z);
     f.seen = toPoint <= kSeeYd;
+    // An escort event's NPC is read on every step of it, its walk legs too: his death stops the run on that tick (the
+    // run's own check), a member far from him is walked back, and the units on him are the party's to take off him on
+    // every step (a pull's fight beside him too, where the step's own list holds only its pack). One entry scan, only
+    // while the event is on.
+    if (EscortEventOn(run))
+    {
+        ReadEscortNpc(f, run, w, lead);
+        ReadEscortAttackers(f, w);
+    }
     bool const wantsApproach = !f.seen && run.phase != Phase::Walk && !run.regroup && lead.mapId == run.plan->map;
     f.approachRead = f.seen || wantsApproach;
     bool const ownStep = run.step < run.plan->steps.size() && step == &run.plan->steps[run.step];
@@ -1717,10 +1842,25 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // What ends the event: the instance's data (the row's `entry` is the data id), an object's state, or every unit of it dead.
             bool const byData = (step->flags & ai::kPlanFlagDoneData) != 0;
             bool const byObject = (step->flags & ai::kPlanFlagDoneObject) != 0;
+            // An escort hold's NPC is read before the spot's visibility gate (with the whole event's, above): the hold
+            // follows him (HoldStep), and a follow may take the lead bot past the point's window while he still walks.
+            // `escortNear`: he is alive within the read's own reach of the lead bot, so his hold is read there though the
+            // point is out of sight.
+            bool const escortNear = (step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcRead &&
+                (!f.eventNpcAlive || Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= kSeeYd);
             // The approach is read for every hold (data, object and units): a wipe or a resume with the lead far from the spot must not find
             // "no walkable path toward the event spot" while the data is all the hold needs.
-            if (!f.seen)
+            if (!f.seen && !escortNear)
             {
+                // An escort NPC read alive but out of the lead bot's sight, the spot too (a fight pinned the party off
+                // both): his attackers are still the event's, and the run sends the party at them. Only they are read;
+                // the row's own units are not looked for here, so the list stays an unread one (holdUnitsRead).
+                if ((step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcGuid && run.eventStarted)
+                {
+                    std::vector<CreatureObs> attackers;
+                    w.CreatureAttackers(f.eventNpcGuid, attackers);
+                    ReadHoldUnits(f, *step, attackers);
+                }
                 if (wantsApproach)
                     approach(step->x, step->y, step->z, true, false);
                 break;
@@ -1737,27 +1877,16 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                 ReadWaitObject(f, w.ObjectAt(*step));
             if (byData || byObject)
                 break;
-            if (step->flags & ai::kPlanFlagEscortNpc)
+            float range = std::min(toPoint + step->radius + kPatrolSeeYd, 2.0f * kSeeYd);
+            // An escort hold's units count around the spot OR around the NPC (ReadHoldUnits): the one scan centered on
+            // the lead bot has to reach both, or a wave unit left at the spot (a pet pull) is out of the scan once the
+            // party followed him away, and an empty list would end the hold as if the wave were dead.
+            if ((step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcGuid && f.eventNpcAlive)
             {
-                // The NPC that started the event (the gossip row before this hold): alive around the lead, or dead and gone.
-                std::size_t const start = DungeonRun::EventGossipStartStep(run);
-                if (start != static_cast<std::size_t>(-1) && run.plan && start < run.plan->steps.size() &&
-                    run.plan->steps[start].kind == ai::PlanStepKind::Gossip && run.plan->steps[start].entry)
-                {
-                    bool alive = false;
-                    for (CreatureObs const& c : w.CreaturesOfEntry(run.plan->steps[start].entry, DungeonRun::kEscortNpcRangeYd))
-                        if (c.alive && !alive)
-                        {
-                            alive = true;
-                            f.eventNpcX = c.x;
-                            f.eventNpcY = c.y;
-                            f.eventNpcZ = c.z;
-                        }
-                    f.eventNpcRead = true;
-                    f.eventNpcAlive = alive;
-                }
+                float const npcYd = Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
+                range = std::min(std::max(range, std::max(toPoint, npcYd) + step->radius + kPatrolSeeYd),
+                    kEscortNpcRangeYd);
             }
-            float const range = std::min(toPoint + step->radius + kPatrolSeeYd, 2.0f * kSeeYd);
             std::vector<CreatureObs> creatures;
             for (std::uint32_t entry : step->entries)
                 for (CreatureObs const& c : w.CreaturesOfEntry(entry, range))
@@ -1768,7 +1897,20 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                     if (!dup && creatures.size() < 4 * kMaxListed)
                         creatures.push_back(c);
                 }
+            // Whatever attacks the escort NPC, whatever its entry: the rows list the wave's own units, and any unit on him is
+            // his death. Only once the event is on: before the wave comes, a stray attacker must not pass for its start (the
+            // rows' own units decide that).
+            if (f.eventNpcGuid && run.eventStarted)
+                w.CreatureAttackers(f.eventNpcGuid, creatures);
             ReadHoldUnits(f, *step, creatures);
+            // An escort's units are the row's around his road, and the entry scan is centered on the lead bot: with the
+            // NPC far he may be outside it (a fight keeps the party at the spot while he walks on), so units near him
+            // were never looked for. The list is no full one then: an empty one must not end the hold (a wave unit that
+            // switched to a pet and stayed there is alive and out of the scan).
+            float const npcReach = (step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcGuid && f.eventNpcAlive
+                ? Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) + step->radius
+                : 0.0f;
+            f.holdUnitsRead = range + 0.01f >= npcReach && range + 0.01f >= toPoint + step->radius;
             break;
         }
         default:

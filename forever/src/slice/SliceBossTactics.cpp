@@ -4,6 +4,11 @@
 #include "playerbot/BossStandReaderPolicy.h"
 #include "playerbot/BossTacticsFiveManPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
+#include "playerbot/policy/move/BotSwimPolicy.h"
+#include <cstdio>
+#include "SpellAuraDefines.h"
 #include "playerbot/RaidStrategyPolicy.h"
 #include "playerbot/strategy/generic/BossTacticsStrategy.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
@@ -54,6 +59,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
 #include <tuple>
 #include <vector>
 #include <atomic>
@@ -2450,6 +2456,11 @@ BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)
     return ownerMemo.Get(ai,bot,scanScopeEpoch,[&]{ return BossMovementOwner(ReadBossMoverClaims(ai,bot)); });
 }
 
+bool BossMovementOwnedByTactics(PlayerbotAI* ai,Player* bot)
+{
+    return BossMovementOwnerOf(ai,bot)!=BossMover::None;
+}
+
 bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
 {
     if (!ai || !bot || !OwnershipOn()) return false;
@@ -2598,6 +2609,8 @@ bool BossTacticsStandTrigger::IsActive()
 float BossTacticsFreezeMultiplier::GetValue(Action* action)
 {
     if (!action || !sPlayerbotAIConfig.dungeonRunAuraTactics) return 1.0f;
+    // The breath watchdog is not the bot's own movement: a frozen bot under water still comes up.
+    if (action->getName() == "surface for breath") return 1.0f;
     if (!GetBossTactics().HasAuraTacticMap(bot->GetMapId())) return 1.0f;
     uint32 const aura=FreezeAuraOnBot(ai,bot,ScanBossTactics(ai,bot));
     if (!aura) return 1.0f;
@@ -2607,6 +2620,8 @@ float BossTacticsFreezeMultiplier::GetValue(Action* action)
 float BossTacticsSeekHoldMultiplier::GetValue(Action* action)
 {
     if (!action || !sPlayerbotAIConfig.dungeonRunSeekAura) return 1.0f;
+    // The breath watchdog owns the bot's movement while it surfaces: a hold never keeps it under water.
+    if (action->getName() == "surface for breath") return 1.0f;
     // With the owner rule on, the hold follows the owner (BossMovementOwnerPolicy.h): a gathering bot is held in place
     // at the source too, and a survival owner's step behind is never held.
     if (OwnershipOn())
@@ -2767,6 +2782,10 @@ void BossTacticsStrategy::InitReactionMultipliers(std::list<Multiplier*>& multip
 }
 void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
+    // The breath watchdog is in both engines: an idle party, a follower and a fighting bot all run the dungeon
+    // strategy, so whichever engine is ticking surfaces a bot whose breath runs low; it owns the movement while it does.
+    triggers.push_back(new TriggerNode("breath low",
+        NextAction::array(0, new NextAction("surface for breath", ACTION_EMERGENCY + 5), nullptr)));
     triggers.push_back(new TriggerNode("enter boss tactics",NextAction::array(0,new NextAction("enable boss tactics strategy",100),nullptr)));
     // A bot summoned straight into a raid goes to combat without a non-combat tick, so the map switch lives here too.
     triggers.push_back(new TriggerNode("enter raid dungeon",NextAction::array(0,new NextAction("enable raid dungeon strategy",100),nullptr)));
@@ -2777,6 +2796,80 @@ void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode("leave raid dungeon",NextAction::array(0,new NextAction("disable raid dungeon strategy",100),nullptr)));
 }
 void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>&) { }
+
+bool BreathWatchTrigger::IsActive()
+{
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    // A surfacing already under way stays owned until the action ends it (breath full or the minute spent): the trigger must keep
+    // feeding it even on a tick where the timer has not started yet.
+    if (lastMove.breathSurfaceSinceMs)
+        return true;
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() ||
+        bot->IsFlying())
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    if (!bot->IsUnderWater())
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    float level = 0.0f, groundZ = 0.0f;
+    bool const deep = ai::DeepWaterUnder(bot, level, groundZ);
+    uint32 const nowMs = WorldTimer::getMSTime();
+    // The live run's question -- is the watch evaluated for a run member at all? -- answers itself here: one bot event row per
+    // bot per 30 s whenever the trigger reaches it under water, whatever the breath and whether the water is deep enough for the
+    // surfacing rule. No row in a run's bot_events.csv means the trigger did not run, not that the bot had air. The row also
+    // carries the liquid read (surface, floor, lava/slime) and the fatigue timer, so a bot that dies with no Due row can be
+    // told apart: a wrong depth read, a dark-water fatigue death, or a trigger that did not run.
+    if (ai::BotSwimPolicy::BreathSeenDue(true, nowMs, lastMove.breathSeenLogMs))
+    {
+        lastMove.breathSeenLogMs = nowMs ? nowMs : 1;
+        float seenLevel = 0.0f, seenFloor = 0.0f;
+        bool seenHazard = false;
+        bool const read = ai::BotLiquidRead(bot, seenLevel, seenFloor, seenHazard);
+        char liquidText[128];
+        std::snprintf(liquidText, sizeof(liquidText), " read=%d level=%.1f floor=%.1f z=%.1f hazard=%d fatigue=%dms",
+            read ? 1 : 0, seenLevel, seenFloor, bot->GetPositionZ(), seenHazard ? 1 : 0,
+            bot->GetMirrorTimerLeft(FATIGUE_TIMER));
+        sPlayerbotAIConfig.logEvent(ai, "BreathWatchSeen",
+            "breath=" + std::to_string(bot->GetMirrorTimerLeft(BREATH_TIMER)) + "ms",
+            std::string(deep ? "deep=1" : "deep=0") + liquidText);
+    }
+    // No depth gate: the bot is under water by the core's own state (checked above), which is what runs the breath timer. The
+    // deep-water probe is only the surface level for the move (the live run read it false for bots at 0 ms of breath).
+    int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    // Water breathing disables the core timer: the bot cannot drown, so the unknown-timer fallback must not surface it.
+    if (breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING))
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    // The action reads the same clock (a disabled breath timer has no other countdown); starting it here means the first surfacing
+    // is due after kBreathUnknownMs under water, not one more wait after the trigger first fired.
+    if (!lastMove.breathUnderwaterSinceMs)
+        lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;
+    bool const due = ai::BotSwimPolicy::BreathWatchDue(true, breathLeft, nowMs, lastMove.breathUnderwaterSinceMs,
+        lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
+    if (due)
+    {
+        // The live round's one question -- was the watch ever needed? -- had no answer while the action's own line was detail-only
+        // and nothing here spoke. The count rides a bot event row (one per bot per 30 s), so it is there whether or not the action
+        // could start.
+        ++lastMove.breathDueCount;
+        if (!lastMove.breathDueLogMs || nowMs - lastMove.breathDueLogMs >= 30000)
+        {
+            lastMove.breathDueLogMs = nowMs ? nowMs : 1;
+            sPlayerbotAIConfig.logEvent(ai, "BreathWatchDue", "breath=" + std::to_string(breathLeft) + "ms",
+                "due=" + std::to_string(lastMove.breathDueCount));
+        }
+    }
+    return due;
+}
 
 void RaidDungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {

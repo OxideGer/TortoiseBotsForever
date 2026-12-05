@@ -73,6 +73,7 @@
 #include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/strategy/Value.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/actions/PullActions.h"
 #include "playerbot/strategy/values/RtiTargetValue.h"
@@ -1569,6 +1570,15 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     if (rec->second.queue.empty())
         return;
     uint32 const now = NowMs();
+    // The breath watchdog owns the bot's movement while it surfaces (SurfaceForBreath). Every queued order waits here
+    // instead of pulling the bot back down; refreshing queuedAt stops the order age timer from expiring an order the watchdog
+    // made wait, and the queue (the bot's engine is ticking) is the same one the run reads as pending.
+    if (ai::SurfacingForBreath(ai))
+    {
+        for (Order& pending : rec->second.queue)
+            pending.queuedAt = now;
+        return;
+    }
     while (!rec->second.queue.empty())
     {
         Order order = std::move(rec->second.queue.front());

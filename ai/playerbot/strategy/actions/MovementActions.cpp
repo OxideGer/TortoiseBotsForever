@@ -36,6 +36,8 @@
 #include "playerbot/JumpPolicy.h"
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
 #include "playerbot/SwimPathPolicy.h"
+#include "playerbot/policy/move/BotSwimPolicy.h"
+#include "SpellAuraDefines.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h" // the isolation probe's nearest-poly ceiling
@@ -1234,8 +1236,13 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     bool botMagmaChecked = false;
     bool botInMagma = false;
 
-    for (auto& p : pointPath)
+    // Only a point the route lowering moved (WorldPosition::swimLowered, AiPlayerbot.DungeonRunSwim) is kept against the core's
+    // clamp: a shallow waypoint the clamp raised from under the floor is no lowered point and takes the floor.
+    bool const swimKnob = sPlayerbotAIConfig.dungeonRunSwim;
+    for (std::size_t i = 0; i < pointPath.size(); ++i)
     {
+        G3D::Vector3& p = pointPath[i];
+        bool const swimLowered = swimKnob && i < path.size() && path[i].swimLowered;
         if (Transport* botTransport = dynamic_cast<Transport*>(bot->GetTransport()))
         {
             Position const world = botTransport->GetPositionWithOffset(Position(p.x, p.y, p.z));
@@ -1246,10 +1253,23 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         float const navmeshZ = p.z;
         bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
         // ORIGINAL clamp, before either restore path below: the magma/slime
-        // classification must see what the core produced, not what the
-        // stair workaround already restored.
+        // classification must see what the core produced, not what the stair
+        // workaround already restored.
         float const clampedZ = p.z;
-        bool const magmaFloorLowered = clampedZ < navmeshZ;
+        // A lowered swim point sits a body's depth under the surface; the clamp raises some water points (a WMO deck's liquid
+        // level), which would put the bot back on top of the pool. Keep the lowered z; wet water is no stair floor either, so
+        // the two restores below are not for it.
+        bool navmeshWetWater = false;
+        if (swimLowered && !bot->GetTransport() && clampedZ > navmeshZ)
+            p.z = navmeshZ;
+        bool const magmaFloorLowered = p.z < navmeshZ;
+        bool const waypointBigDrop = navmeshZ - clampedZ > kMaxWaypointDrop;
+        if (swimLowered && !bot->GetTransport() && magmaFloorLowered && waypointBigDrop)
+        {
+            WorldPosition const point(bot->GetMapId(), p.x, p.y, navmeshZ);
+            navmeshWetWater = !point.isInMagma(dispatchTerrain) && !point.isInSlime(dispatchTerrain) &&
+                (point.isInWater() || point.isUnderWater());
+        }
         // Cheap first: the clamped point's liquid status is usually dry, so
         // it gates the navmesh lookup and the vmap query behind it. Both
         // WorldPosition overloads are null-terrain safe.
@@ -1279,7 +1299,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         // drop into magma/slime (an unconfirmed polygon over a hole or an
         // open liquid pool) needs the confirmed-floor path below instead.
         bool const stairRestore = ai::KeepStairNavmeshZ(magmaFloorLowered,
-            navmeshZ - clampedZ > kMaxWaypointDrop, magmaFloorClampedWet);
+            navmeshZ - clampedZ > kMaxWaypointDrop, magmaFloorClampedWet || navmeshWetWater);
         if (stairRestore)
             p.z = navmeshZ;
         // Thin floor over magma (specs/dmr-step453.md Fix B): over a WMO
@@ -1394,6 +1414,186 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     return true;
 }
 
+
+bool ai::BotLiquidRead(Player* bot, float& level, float& floorZ, bool& hazard)
+{
+    level = 0.0f;
+    floorZ = 0.0f;
+    hazard = false;
+    Map* const map = bot ? bot->GetMap() : nullptr;
+    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+    if (!terrain)
+        return false;
+    // The liquid under the bot's own point, read the way the core reads it for the bot's own IsUnderWater (vmap liquid first, then
+    // the map grid). The earlier read asked the terrain's water-or-ground level, which answers only where the map GRID is loaded: a
+    // dungeon built of models alone (Blackfathom Deeps) has no grid, so it answered "invalid height" with the ground left at 0 and
+    // every bot there read as "not in deep water", whatever the core said (live: 38 BreathWatchSeen rows, all deep=0, breath 0 ms).
+    LiquidData liquid;
+    ZLiquidStatus const status = const_cast<TerrainInfo*>(terrain)->GetLiquidStatus(bot->GetPhaseShift(), terrain->GetId(),
+        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), Optional<map_liquidHeaderTypeFlags>(), &liquid,
+        bot->GetCollisionHeight());
+    if (status == LIQUID_MAP_NO_WATER || status == LIQUID_MAP_ABOVE_WATER)
+        return false;
+    level = liquid.level;
+    floorZ = liquid.depth_level;
+    // Lava and slime are no water to settle onto (the liquid status bits do not say which liquid it is).
+    hazard = liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) || liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Slime);
+    return true;
+}
+
+bool ai::DeepWaterUnder(Player* bot, float& level, float& groundZ)
+{
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport())
+        return false;
+    // Only a bot whose cached liquid read says it stands in, under or on water is probed: walking on top of a deep pool is the
+    // case the settle exists for, and IsInWater() alone does not report it (WATER_WALK is no IN_WATER bit).
+    ZLiquidStatus const liquid = bot->GetLiquidStatus();
+    if (!(liquid & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK)))
+        return false;
+    bool hazard = false;
+    if (!BotLiquidRead(bot, level, groundZ, hazard) || hazard)
+        return false;
+    return level > groundZ + 0.01f && BotSwimPolicy::IsDeep(level, groundZ, bot->GetCollisionHeight());
+}
+
+bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange)
+{
+    if (!ai || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() || bot->IsFlying())
+        return false;
+    float level = 0.0f, groundZ = 0.0f;
+    if (!DeepWaterUnder(bot, level, groundZ))
+        return false;
+    // In combat only a bot under water whose breath timer runs out is surfaced (a melee chase under an underwater boss would
+    // drown otherwise); every other combat tick keeps the fight's own movement. The breath is the core's mirror timer; -1 means
+    // it cannot drown (water breathing, dead).
+    int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    if (!BotSwimPolicy::CombatSettleAllowed(bot->IsInCombat(), bot->IsUnderWater(), breathLeft))
+        return false;
+    if (sServerFacade.isMoving(bot) || !bot->movespline->Finalized())
+        return false;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (BossMovementOwnedByTactics(ai, bot))
+        return false;
+#endif
+    float const swimZ = BotSwimPolicy::SwimZ(level, bot->GetCollisionHeight());
+    float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+    if (anchor && anchor != bot)
+    {
+        dx = anchor->GetPositionX() - bot->GetPositionX();
+        dy = anchor->GetPositionY() - bot->GetPositionY();
+        dz = anchor->GetPositionZ() - bot->GetPositionZ();
+    }
+    if (!BotSwimPolicy::ShouldSettle(true, false, bot->GetPositionZ(), swimZ, dx, dy, dz, followRange,
+            bot->IsUnderWater()))
+        return false;
+    // Bounded: three orders in each window, so a bot that cannot surface is not ordered up every tick.
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (!lastMove.swimSettleWindowMs ||
+        WorldTimer::getMSTimeDiff(lastMove.swimSettleWindowMs, nowMs) >= BotSwimPolicy::kSettleWindowMs)
+    {
+        lastMove.swimSettleWindowMs = nowMs;
+        lastMove.swimSettleTries = 0;
+    }
+    if (lastMove.swimSettleTries >= BotSwimPolicy::kSettleTriesPerWindow)
+        return false;
+    ++lastMove.swimSettleTries;
+    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), swimZ, false);
+    return true;
+}
+
+bool ai::SurfacingForBreath(PlayerbotAI* ai)
+{
+    if (!ai || !ai->GetAiObjectContext())
+        return false;
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    if (!lastMove.breathSurfaceSinceMs)
+        return false;
+    Player* const bot = ai->GetBot();
+    // The action that owns the flag does not run while the bot is dead or its move is refused, so a surfacing can outlive the bot
+    // or the water. Dropping it here lets the queued orders flow and the run's pending orders fail instead of waiting forever.
+    bool const alive = bot && bot->IsAlive();
+    bool const inWater = bot && bot->GetLiquidStatus() != LIQUID_MAP_NO_WATER;
+    if (BotSwimPolicy::BreathSurfaceStale(alive, inWater, WorldTimer::getMSTime(), lastMove.breathSurfaceSinceMs))
+    {
+        lastMove.breathSurfaceSinceMs = 0;
+        return false;
+    }
+    return true;
+}
+
+bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
+{
+    if (!ai || !ai->GetAiObjectContext())
+        return false;
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() ||
+        bot->IsFlying())
+    {
+        lastMove.breathSurfaceSinceMs = 0;
+        return false;
+    }
+    float level = 0.0f, groundZ = 0.0f;
+    bool const deep = DeepWaterUnder(bot, level, groundZ);
+    // The core's own word on drowning is its under-water state, not the deep-water probe: a bot whose head is under any liquid
+    // runs the breath timer, so the rule needs no depth, no liquid type and no ground read to start (live: the probe said "not
+    // deep" for bots at 0 ms of breath). The probe only gives the surface level to swim to.
+    bool const submerged = bot->IsUnderWater();
+    if (!deep && !submerged && !lastMove.breathSurfaceSinceMs)
+        return false;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    // A disabled timer from water breathing is not a countdown: the bot cannot drown and keeps its fight or follow (the dead are
+    // refused above). Only a disabled timer with no breathing aura is the unknown case the rule waits out.
+    if (breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING))
+    {
+        lastMove.breathSurfaceSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    if (!submerged)
+    {
+        // Surfaced: the head is out of the water. While the bot is still over the pool (ABOVE_WATER), hold it there until the
+        // breath is full or the minute is spent; over dry land the surfacing ends.
+        if (bot->GetLiquidStatus() == LIQUID_MAP_NO_WATER)
+        {
+            lastMove.breathSurfaceSinceMs = 0;
+            lastMove.breathRetrySinceMs = 0;
+            return false;
+        }
+        BotSwimPolicy::BreathWatch const held = BotSwimPolicy::BreathWatchStep(false, breathLeft, nowMs,
+            lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
+        return held == BotSwimPolicy::BreathWatch::Hold;
+    }
+    BotSwimPolicy::BreathWatch const step = BotSwimPolicy::BreathWatchStep(true, breathLeft, nowMs,
+        lastMove.breathUnderwaterSinceMs, lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
+    if (step == BotSwimPolicy::BreathWatch::None || step == BotSwimPolicy::BreathWatch::End)
+        return false;
+    if (step == BotSwimPolicy::BreathWatch::Surface)
+    {
+        TB_LOG_DETAIL("TortoiseBots: surface for breath: %s breath %d s", bot->GetName().c_str(),
+            breathLeft > 0 ? breathLeft / 1000 : 0);
+        // The detail line needs TB_LOG_DETAIL; the bot event row is the one a live run can always read.
+        sPlayerbotAIConfig.logEvent(ai, "BreathWatchSurface", "surface",
+            "breath=" + std::to_string(breathLeft) + "ms");
+    }
+    // The surface to swim to: the deep-water read when it holds, else the bot's own liquid read (a lava or slime pool, or a pool
+    // the deep rule refuses), else a point well above the bot (the move ends at the surface).
+    bool haveLevel = deep;
+    if (!haveLevel)
+    {
+        float lvl = 0.0f, floorZ = 0.0f;
+        bool hazard = false;
+        if (BotLiquidRead(bot, lvl, floorZ, hazard) && lvl > bot->GetPositionZ())
+        {
+            level = lvl;
+            haveLevel = true;
+        }
+    }
+    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(),
+        BotSwimPolicy::SurfaceTargetZ(haveLevel, level, bot->GetPositionZ()), false);
+    return true;
+}
 
 Unit* MovementAction::GetMover(Player* bot)
 {
@@ -2235,9 +2435,18 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
     if (!map || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->GetTransport() || bot->IsInFlight())
         return false;
 
-    // Its master: the player or bot it answers to, else the group's master (a bot leader it follows).
+    // Its master: a live bot-led run's lead for a member, and nobody for the lead itself: the `.tb master` commander is never
+    // the rescue's landing spot. Otherwise the player or bot it answers to, else the group's master.
     Player* master = ai->GetMaster();
-    if (!master || master == bot)
+    ObjectGuid const runLead = TortoiseBots::BotCommands::BotLedRunLead(bot);
+    if (!runLead.IsEmpty())
+    {
+        master = nullptr;
+        if (runLead != bot->GetGUID())
+            if (Unit* lead = ai->GetUnit(runLead); lead && lead->IsPlayer())
+                master = static_cast<Player*>(lead);
+    }
+    else if (!master || master == bot)
         master = ai->GetGroupMaster();
     bool const hasMaster = master && master != bot && master->IsInWorld() && !master->IsBeingTeleported() &&
         master->GetMapId() == bot->GetMapId() && master->GetInstanceId() == bot->GetInstanceId() &&
