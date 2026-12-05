@@ -61,6 +61,7 @@ struct Lane
 {
     std::uint32_t instanceId = 0;
     std::uint32_t lastTickMs = 0;
+    bool bound = false;
     WsgRole role = WsgRole::Midfielder;
     WsgWhy why = WsgWhy::None;
 };
@@ -189,9 +190,10 @@ void Prune(std::uint32_t now)
         itr = now - itr->second.atMs > kInstanceStaleMs ? InstanceCache().erase(itr) : std::next(itr);
 }
 
-// The role split counts the module's free bots of the bot's own side in this instance, ranked by guid counter: a bound bot gets
-// no objective from the policy, so it must not take a carrier or defender slot from a bot that does. A bot that is not in the
-// match's own player list still plays as its side's only bot.
+// The role split counts the module's free bots of the bot's own side that are alive in this instance, ranked by guid counter: a
+// bound bot gets no objective from the policy, so it must not take a carrier or defender slot from a bot that does, and a dead
+// bot's slot passes to a living teammate until it stands up again. A bot that is not in the match's own player list still plays
+// as its side's only bot.
 void TeamRoster(Player* player, Battleground const* battleground, std::uint32_t& teamBots, std::uint32_t& rank)
 {
     teamBots = 0;
@@ -199,7 +201,9 @@ void TeamRoster(Player* player, Battleground const* battleground, std::uint32_t&
     std::uint64_t const qid = player->GetGUID().GetCounter();
     for (auto const& [guid, data] : battleground->GetPlayers())
     {
-        if (data.Team != player->GetBGTeam() || !BotMgr::Instance().IsFreeBot(guid))
+        Player* member = ObjectAccessor::GetPlayer(*player, guid);
+        if (!WsgCountsInRoster(data.Team == player->GetBGTeam(), BotMgr::Instance().IsFreeBot(guid),
+                member && member->IsAlive()))
             continue;
         ++teamBots;
         if (guid.GetCounter() < qid)
@@ -283,6 +287,7 @@ void TickWsgTactics(Player* player, std::uint32_t now)
     facts.enemyDroppedPoint = flags.droppedPoint[enemy];
 
     WsgObjective const objective = WsgChooseObjective(facts);
+    lane.bound = facts.bound;
     LogStep(lane, player, facts.role, objective.why);
     if (objective.action == WsgAction::None)
     {
@@ -322,8 +327,9 @@ bool WsgBotActivity(std::uint32_t guid, char const*& role, char const*& objectiv
     auto const found = Lanes().find(guid);
     if (found == Lanes().end())
         return false;
-    role = WsgRoleWord(found->second.role);
-    objective = WsgWhyWord(found->second.why);
+    // A bot a human commands follows its orders, not the round: the line says so instead of a dash.
+    role = found->second.bound ? "human" : WsgRoleWord(found->second.role);
+    objective = found->second.bound ? "orders" : WsgWhyWord(found->second.why);
     return true;
 }
 

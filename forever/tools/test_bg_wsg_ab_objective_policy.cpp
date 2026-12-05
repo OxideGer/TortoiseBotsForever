@@ -82,6 +82,15 @@ int main()
         for (std::uint32_t rank = 0; rank < 10; ++rank)
             CHECK(bg::WsgRoleOf(10, rank) == (rank < 4 ? bg::WsgRole::Carrier
                 : rank < 7 ? bg::WsgRole::Defender : bg::WsgRole::Midfielder));
+
+        // A dead bot leaves the roster, and the slot moves up to a living teammate; a bound bot and another team never count.
+        CHECK(bg::WsgCountsInRoster(true, true, true));
+        CHECK(!bg::WsgCountsInRoster(true, true, false));
+        CHECK(!bg::WsgCountsInRoster(true, false, true));
+        CHECK(!bg::WsgCountsInRoster(false, true, true));
+        CHECK(bg::WsgRoleOf(2, 0) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleOf(2, 1) == bg::WsgRole::Defender);
+        CHECK(bg::WsgRoleOf(1, 0) == bg::WsgRole::Carrier);   // the carrier died: the defender carries
     }
 
     // ---- WSG: flag state decode and world-state scoping ----

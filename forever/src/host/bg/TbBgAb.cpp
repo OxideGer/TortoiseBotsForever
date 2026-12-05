@@ -64,6 +64,7 @@ struct Lane
 {
     std::uint32_t instanceId = 0;
     std::uint32_t lastTickMs = 0;
+    bool bound = false;
     std::int32_t node = -1;
     bool logged = false;
     AbKind kind = AbKind::None;
@@ -235,6 +236,7 @@ void TickAbTactics(Player* player, std::uint32_t now)
     AbPrepareClickFacts(lane.click, instance.nodes, now, facts);
 
     AbObjective const objective = AbChooseObjective(facts);
+    lane.bound = facts.bound;
     if (objective.action == AbAction::None)
     {
         // A bot that just got a master stops walking its old objective; the human's orders take over.
@@ -271,8 +273,9 @@ bool AbBotActivity(std::uint32_t guid, char const*& role, char const*& objective
     auto const found = Lanes().find(guid);
     if (found == Lanes().end())
         return false;
-    role = AbRoleWord(AbDefends(guid) ? AbRole::Defender : AbRole::Attacker);
-    objective = AbWhyWord(found->second.why);
+    // A bot a human commands follows its orders, not the round: the line says so instead of a dash.
+    role = found->second.bound ? "human" : AbRoleWord(AbDefends(guid) ? AbRole::Defender : AbRole::Attacker);
+    objective = found->second.bound ? "orders" : AbWhyWord(found->second.why);
     return true;
 }
 

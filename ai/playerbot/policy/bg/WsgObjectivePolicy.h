@@ -5,7 +5,8 @@
 // the bot does with `point` (stand near it, walk to it) and with `click` (use the flag object at that point).
 //
 // The roles are a roster split: about four bots in ten carry, three in ten defend, the rest play midfield, and a team of one
-// still has a carrier. Rank is the bot's order by guid among its own team's bots, so the split is stable while the roster is.
+// still has a carrier. Rank is the bot's order by guid among its own team's free bots that are alive in the match (WsgCountsInRoster),
+// so the split is stable while the roster is and moves up when a bot dies or leaves.
 //
 // The rules, in order:
 //   0 a bound bot (a human commands it) has no objective: its human's orders win;
@@ -80,6 +81,14 @@ inline constexpr WsgRole WsgRoleOf(std::uint32_t teamBots, std::uint32_t rank)
     if (rank < counts.carriers + counts.defenders)
         return WsgRole::Defender;
     return WsgRole::Midfielder;
+}
+
+// A member the split counts: a free bot of the bot's own team that is alive in the match. A dead bot's slot passes to a living
+// teammate until it is back on its feet, so a dropped flag or a carrier job never waits on a corpse; a bot that leaves stops
+// counting at once, and the ranks behind it move up.
+inline constexpr bool WsgCountsInRoster(bool sameTeam, bool freeBot, bool alive)
+{
+    return sameTeam && freeBot && alive;
 }
 
 inline constexpr char const* WsgRoleWord(WsgRole role)

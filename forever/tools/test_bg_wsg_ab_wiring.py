@@ -76,10 +76,14 @@ def check_status_roles(src):
     text = src[QUEUE]
     assert "WsgBotActivity(guid, role, objective);" in text, "status asks the WSG round for the bot's role and objective"
     assert "AbBotActivity(guid, role, objective);" in text, "status asks the AB round for the bot's role and objective"
+    assert "matchMap->kind == BgMapKind::Wsg" in text, "the map the bot is in picks the round, not the list it queued in"
+    assert "matchMap->kind == BgMapKind::Ab" in text, "a random-queue WSG or AB match still reports its role"
     assert '"bg bot={} role={} objective={} ' in text, "the status line prints the computed role and objective"
     assert "role=- objective=-" not in text, "the old dash line is gone"
     for rel in (WSG, AB):
         assert "BotActivity(" in src[rel], f"{rel} answers its own status question"
+        assert '"human"' in src[rel] and '"orders"' in src[rel], f"{rel} names a human-commanded bot instead of a dash"
+    assert "WsgCountsInRoster(" in src[WSG], "the WSG split counts only an alive free bot of the team"
 
 
 def check_av_default(src, conf):
@@ -101,6 +105,7 @@ def check_shared_layer(src):
 def check_policies(src):
     wsg = src[PWSG]
     assert "enum class WsgRole" in wsg and "WsgRoleOf(" in wsg, "the WSG role split is pure"
+    assert "WsgCountsInRoster(" in wsg, "a dead, bound or enemy member does not hold a roster slot"
     assert "if (facts.bound)" in wsg and "return WsgObjective();" in wsg, "a bound bot has no WSG objective"
     assert "carriesEnemyFlag" in wsg and "WsgWhy::CarryHome" in wsg, "a carrier runs the flag home"
     assert "WsgFlagState::Dropped" in wsg and "WsgClick::OwnDroppedFlag" in wsg, "a dropped flag is picked up or returned"
@@ -117,6 +122,13 @@ def check_both_sides_in_host(src):
     wsg = src[WSG]
     assert "map->flags[side == BgSide::Alliance ? 0 : 1]" in wsg, "a side's own flag stand is its own base's"
     assert "map->flags[side == BgSide::Alliance ? 1 : 0]" in wsg, "the enemy flag stand is the other base's"
+    assert "side == BgSide::Alliance ? kWsgWarsongFlag : kWsgSilverwingFlag" in wsg, \
+        "the Alliance takes the Horde's flag and the Horde the Alliance's"
+    assert "side == BgSide::Alliance ? kWsgSilverwingFlagDropped : kWsgWarsongFlagDropped" in wsg, \
+        "a side returns its OWN dropped flag"
+    assert "side == BgSide::Alliance ? kWsgWarsongFlagDropped : kWsgSilverwingFlagDropped" in wsg, \
+        "a side picks up the ENEMY's dropped flag"
+    assert "WsgCarrierAuraOf(side)" in wsg, "a carrier is read from its side's carrier aura"
     ab = src[AB]
     assert "map->nodes[index]" in ab, "AB node points are the loaded spawn data"
     assert "AbDefends(guid)" in ab, "the AB role split reads the bot's guid counter"
