@@ -493,11 +493,12 @@ std::uint32_t BracketOfSlot(Player* player, std::uint32_t listId, std::uint32_t 
 // the bots go back to the pool for a queue that can still form. Only the fill's own waiting bots are taken back; an invited bot
 // already has an instance that exists, and a leftover whose humans are inside the running match stays for its free-slot fill, as
 // the caps count treats it. `perSide` limits the take to a side's waiting margin, which is what a cap lowered under the bucket's
-// reservations may take back; null takes every waiting reservation of the bucket. A track whose queue entry is gone is dropped at
+// reservations may take back; null takes every waiting reservation of the bucket. `autonomousOnly` limits the take to the
+// bot-only seeder's entries, so the seeder never returns a human-fill reservation. A track whose queue entry is gone is dropped at
 // once (TickBots would erase it on its next pass), so the caps the rest of this fill pass reads no longer count a bot that holds
 // nothing.
 void ReleaseBucketReservations(std::uint32_t listId, std::uint32_t bracket, char const* why,
-    std::uint32_t const perSide[2] = nullptr)
+    std::uint32_t const perSide[2] = nullptr, bool autonomousOnly = false)
 {
     std::uint32_t take[2] = { perSide ? perSide[0] : std::numeric_limits<std::uint32_t>::max(),
         perSide ? perSide[1] : std::numeric_limits<std::uint32_t>::max() };
@@ -505,6 +506,8 @@ void ReleaseBucketReservations(std::uint32_t listId, std::uint32_t bracket, char
     for (auto const& [guid, track] : S().bots)
     {
         if (track.inside || track.invited || !track.ours || !track.weQueued)
+            continue;
+        if (autonomousOnly && !track.autonomous)
             continue;
         if (track.listId != listId || track.bracket != bracket || DemandInInstance(track.serves, listId))
             continue;
@@ -1312,6 +1315,48 @@ BgBucketFacts BucketFacts(std::uint32_t listId, std::uint32_t bracket, std::uint
     return facts;
 }
 
+// Seed entries queued for this bucket may open a new bot-only match only while the seeder's own instance budget has room for one
+// more: a budget lowered after the entries were queued, or two buckets queued under a bigger one, must not start a second
+// bot-only match past Bg.AutonomousMaxInstances. Running bot-only matches are counted by their instance; another bucket still
+// waiting is one more match, unless that bucket already has a running match (its entries are top-ups, not a new instance).
+bool SeedCreateAllowed(std::uint32_t listId, std::uint8_t bracketId)
+{
+    State& s = S();
+    bool seedQueued = false;
+    std::set<std::uint32_t> instances;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> running;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> queued;
+    for (auto const& [guid, track] : s.bots)
+    {
+        if (!track.autonomous || !track.ours)
+            continue;
+        if (track.instance)
+        {
+            instances.insert(track.instance);
+            running.emplace(track.listId, track.bracket);
+            continue;
+        }
+        if (track.invited)
+            continue;
+        if (track.listId == listId && track.bracket == bracketId)
+        {
+            seedQueued = true;
+            continue;
+        }
+        queued.emplace(track.listId, track.bracket);
+    }
+    if (!seedQueued)
+        return true;
+    // Queued buckets after this one are not committed yet: if the budget is short, the lower (list, bracket) wins, so one of
+    // them still starts instead of all of them being held back.
+    std::pair<std::uint32_t, std::uint32_t> const self{ listId, bracketId };
+    std::uint32_t queuedMatches = 0;
+    for (auto const& bucket : queued)
+        if (!running.count(bucket) && bucket < self)
+            ++queuedMatches;
+    return BgSeedMayOpen(std::uint32_t(instances.size()), queuedMatches, s.autonomousMaxInstances);
+}
+
 // True when the core may not create an instance for this list and bracket yet (WorldScript::CanCreateBattleground). A 1v1 made
 // from a batch of bots is exactly what this stops: the queue starts once both sides reach the target, or once the pool has proven
 // it cannot fill them for the deficit window.
@@ -1320,11 +1365,20 @@ bool CanCreate(std::uint32_t listId, std::uint8_t bracketId)
     State& s = S();
     if (!s.configured)
         LoadConfig();
-    // A cap of 0 turns the fill off on purpose: holding humans for bots that may never be queued is not this hook's business.
-    if (!s.enabled || !s.fillHumanQueues || !s.maxBots || !s.maxInstances)
+    if (!s.enabled)
         return true;
     // A map this round does not play (config Bg.Maps, arena, random) is never held back: the module has no bots for it.
     if (!PlayedMap(listId))
+        return true;
+    // A queued seed opens a new bot-only match only within the seeder's own instance budget.
+    if (s.autonomous && s.autonomousMaxInstances && !SeedCreateAllowed(listId, bracketId))
+    {
+        TC_LOG_DEBUG("tortoisebots", "TortoiseBots bg: holding {} bracket {} back from another bot-only match", BgMapName(listId),
+            uint32(bracketId));
+        return false;
+    }
+    // A cap of 0 turns the fill off on purpose: holding humans for bots that may never be queued is not this hook's business.
+    if (!s.fillHumanQueues || !s.maxBots || !s.maxInstances)
         return true;
     bool const veto = BgVetoCreate(BucketFacts(listId, bracketId, NowMs()));
     if (veto)
@@ -1625,6 +1679,38 @@ struct SeedBucket
     bool running = false;
 };
 
+// The physical room a running bucket has per side: everyone inside and every outstanding invitation counts, humans and module bots
+// alike (the core's own free-slot gate), so a match already at its team size never takes a top-up that would open a second
+// instance. Every instance the bucket's tracked bots name is summed (a bracket normally has one).
+struct SeedRoom
+{
+    std::uint32_t free[2] = { 0, 0 };
+};
+
+SeedRoom SeedRoomOf(std::uint32_t listId, std::uint32_t bracket)
+{
+    SeedRoom room;
+    std::set<std::uint32_t> instances;
+    for (auto const& [guid, track] : S().bots)
+        if (track.ours && track.listId == listId && track.bracket == bracket && track.instance)
+            instances.insert(track.instance);
+    BattlegroundQueueTypeId const queueId = QueueIdOf(listId);
+    for (std::uint32_t const instance : instances)
+    {
+        Battleground* battleground = sBattlegroundMgr->GetBattleground(instance, queueId);
+        if (!battleground)
+            continue;
+        for (std::uint32_t side = 0; side < 2; ++side)
+        {
+            Team const team = side == 0 ? ALLIANCE : HORDE;
+            std::uint32_t const taken = std::max(battleground->GetInvitedCount(team),
+                battleground->GetPlayersCountByTeam(team));
+            room.free[side] += Battleground::PhysicalRoom(taken, battleground->GetMaxPlayersPerTeam());
+        }
+    }
+    return room;
+}
+
 // Autonomous (bot-only) seeding: see BgPlanAutonomousSeed. With Bg.Autonomous on and no human waiting, one bracket per played map is
 // kept at the fill target: the bracket the module already holds bots in first (so a running match is topped up), otherwise the
 // bracket with the most free, ungrouped bots on both sides. Five bots a side per pass, the same pace as the human fill, and every
@@ -1734,11 +1820,28 @@ void SeedAutonomousQueues(std::uint32_t now)
         facts.target = target;
         facts.held[0] = bucket.held[0];
         facts.held[1] = bucket.held[1];
+        facts.opening = !bucket.running;
+        facts.budget = caps.maxBots > caps.botsInBattlegrounds ? caps.maxBots - caps.botsInBattlegrounds : 0;
+        if (bucket.running)
+        {
+            SeedRoom const room = SeedRoomOf(listId, bracket);
+            facts.freeSeats[0] = room.free[0];
+            facts.freeSeats[1] = room.free[1];
+        }
         for (std::uint32_t side = 0; side < 2; ++side)
             facts.available[side] = AvailableBots(guids, map, entry, caps, side, true);
         BgAutonomousSeedPlan const plan = BgPlanAutonomousSeed(facts);
         if (!plan.seed)
+        {
+            // A new match whose combined floor no longer fits Bg.MaxBots cannot start: its waiting seeds go back to the pool
+            // instead of holding the cap for the queue timeout.
+            if (plan.budgetShort)
+            {
+                ReleaseBucketReservations(listId, bracket, "max-bots", nullptr, true);
+                tracks = TrackFacts();
+            }
             continue;
+        }
 
         BattlegroundQueueTypeId const queueId = QueueIdOf(listId);
         bool queuedAny = false;

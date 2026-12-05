@@ -441,8 +441,10 @@ def check_fill_minimum(src):
     release = text[text.index("void ReleaseBucketReservations("):]
     release = release[:release.index("\n}")]
     assert "void ReleaseBucketReservations(std::uint32_t listId, std::uint32_t bracket, char const* why," in release and \
-        "std::uint32_t const perSide[2] = nullptr)" in release, \
-        "the release takes at most a margin per side, and everything without one"
+        "std::uint32_t const perSide[2] = nullptr, bool autonomousOnly = false)" in release, \
+        "the release takes at most a margin per side, everything without one, and can be limited to the seeder's entries"
+    assert "if (autonomousOnly && !track.autonomous)" in release, \
+        "the seeder never returns a human fill's reservation"
     assert "if (track.inside || track.invited || !track.ours || !track.weQueued)" in release, \
         "only the fill's own waiting bots are released"
     assert "DemandInInstance(track.serves, listId)" in release, \
@@ -623,8 +625,11 @@ def check_create_veto(src):
     assert "BgVetoCreate(" in text, "the decision is the pure BgVetoCreate"
     body = text[text.index("bool CanCreate("):]
     body = body[:body.index("\n}")]
-    assert "if (!s.enabled || !s.fillHumanQueues || !s.maxBots || !s.maxInstances)" in body and "return true;" in body, \
-        "a disabled module (or fill, or a zero cap) must never veto"
+    assert "if (!s.enabled)" in body and "return true;" in body, "a disabled module must never veto"
+    assert "if (!s.fillHumanQueues || !s.maxBots || !s.maxInstances)" in body and "return true;" in body, \
+        "a turned-off fill (or a zero cap) must never hold a human's queue back"
+    assert "if (s.autonomous && s.autonomousMaxInstances && !SeedCreateAllowed(listId, bracketId))" in body, \
+        "a queued seed opens a match only within the seeder's own instance budget"
     assert "bool const veto = BgVetoCreate(BucketFacts(" in body, "the veto reads the same bucket view as the fill"
     assert "if (!PlayedMap(listId))" in body, "a map this round does not play is never held back"
 
@@ -1007,12 +1012,16 @@ class Bg1Mutations(unittest.TestCase):
 
     def test_veto_zero_cap_mutation(self):
         self.assertFails(check_create_veto, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
-            "if (!s.enabled || !s.fillHumanQueues || !s.maxBots || !s.maxInstances)",
-            "if (!s.enabled || !s.fillHumanQueues)"))
+            "if (!s.fillHumanQueues || !s.maxBots || !s.maxInstances)",
+            "if (!s.fillHumanQueues)"))
 
     def test_veto_body_mutation(self):
         self.assertFails(check_create_veto, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
             "bool const veto = BgVetoCreate(BucketFacts(", "bool const veto = false && BgVetoCreate(BucketFacts("))
+
+    def test_seed_budget_veto_mutation(self):
+        self.assertFails(check_create_veto, self.mutate("forever/src/host/bg/TbBgQueue.cpp",
+            "!SeedCreateAllowed(listId, bracketId)", "false"))
 
     def test_schedule_mutation(self):
         self.assertFails(check_schedule_updates, self.mutate("forever/src/host/bg/TbBgQueue.cpp",

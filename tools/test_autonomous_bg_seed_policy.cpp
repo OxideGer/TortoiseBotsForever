@@ -172,6 +172,63 @@ int main()
     CHECK(!bg::BgSeededQueueYields(true, false, false, false, true));   // switch off: the orphan rule takes it
     CHECK(!bg::BgSeededQueueYields(false, true, false, false, true));   // a human-fill bot follows its human
 
+    // A new match is seeded only when both teams' combined floor fits what Bg.MaxBots leaves: one seat short of ten a side (AV)
+    // seeds nothing, and the plan names the reason so the caller can release what is already waiting.
+    bg::BgAutonomousSeedFacts avBudget = Wsg();
+    avBudget.minimum = 10;
+    avBudget.target = 11;
+    avBudget.available[0] = 20;
+    avBudget.available[1] = 20;
+    avBudget.opening = true;
+    avBudget.budget = 19;
+    plan = bg::BgPlanAutonomousSeed(avBudget);
+    CHECK(!plan.seed);
+    CHECK(plan.budgetShort);
+    avBudget.budget = 20;
+    plan = bg::BgPlanAutonomousSeed(avBudget);
+    CHECK(plan.seed);
+    CHECK(plan.side[0] == 10 && plan.side[1] == 10);
+    CHECK(!plan.budgetShort);
+
+    // The floor is paid on both sides before any margin: eleven seats seed six and five, not six and six with a missing horde bot.
+    bg::BgAutonomousSeedFacts tight = Wsg();
+    tight.available[0] = 20;
+    tight.available[1] = 20;
+    tight.opening = true;
+    tight.budget = 11;
+    plan = bg::BgPlanAutonomousSeed(tight);
+    CHECK(plan.seed);
+    CHECK(plan.side[0] == 6 && plan.side[1] == 5);
+    tight.budget = 10;
+    plan = bg::BgPlanAutonomousSeed(tight);
+    CHECK(plan.side[0] == 5 && plan.side[1] == 5);
+    CHECK(!plan.budgetShort);
+
+    // A running mixed match takes top-ups only up to the room its own instance has per faction: everyone inside and every
+    // outstanding invitation counts, so a full side wants no bot even though the module holds only one there.
+    bg::BgAutonomousSeedFacts mixed = Wsg();
+    mixed.held[0] = 1;
+    mixed.held[1] = 1;
+    mixed.available[0] = 20;
+    mixed.available[1] = 20;
+    mixed.freeSeats[0] = 0;
+    mixed.freeSeats[1] = 0;
+    CHECK(!bg::BgPlanAutonomousSeed(mixed).seed);
+    mixed.freeSeats[0] = 2;
+    mixed.freeSeats[1] = 4;
+    plan = bg::BgPlanAutonomousSeed(mixed);
+    CHECK(plan.seed);
+    CHECK(plan.side[0] == 2 && plan.side[1] == 4);
+
+    // A queued seed opens a new bot-only match only while the seeder's own budget has room for one more.
+    CHECK(bg::BgSeedMayOpen(0, 0, 1));
+    CHECK(!bg::BgSeedMayOpen(1, 0, 1));
+    CHECK(!bg::BgSeedMayOpen(0, 1, 1));
+    CHECK(bg::BgSeedMayOpen(1, 0, 2));
+    CHECK(bg::BgSeedMayOpen(0, 1, 2));
+    CHECK(!bg::BgSeedMayOpen(1, 1, 2));
+    CHECK(!bg::BgSeedMayOpen(2, 0, 2));
+
     // A commanded bot is never picked: its facts refuse it (Bound), and a queued, inside, run-bound, out-of-bracket or capped bot
     // is refused the same way before the seeder's available count sees it.
     bg::BgQueueFacts bot = FreeBot();

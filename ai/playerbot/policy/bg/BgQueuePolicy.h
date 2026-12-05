@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <set>
 #include <utility>
 #include <vector>
@@ -408,11 +409,18 @@ struct BgAutonomousSeedFacts
     std::uint32_t target = 0;       // HumanBgSideTarget for the map
     std::uint32_t held[2] = {};     // module bots the bracket holds: queued, invited and inside (0 = alliance, 1 = horde)
     std::uint32_t available[2] = {}; // further free, ungrouped, eligible pool bots of the bracket
+    // A bracket with no running match: the bots queue for a new one, so both teams' floor must fit what Bg.MaxBots still pays for.
+    bool opening = false;
+    std::uint32_t budget = std::numeric_limits<std::uint32_t>::max();   // bots the shared cap can still pay for (Bg.MaxBots minus held)
+    // A running match: the physical room its own instance has per side, everyone inside and every outstanding invitation counted.
+    std::uint32_t freeSeats[2] = { std::numeric_limits<std::uint32_t>::max(),
+        std::numeric_limits<std::uint32_t>::max() };
 };
 
 struct BgAutonomousSeedPlan
 {
     bool seed = false;
+    bool budgetShort = false;       // the combined floor does not fit Bg.MaxBots: the bucket's waiting seeds cannot start a match
     std::uint32_t side[2] = {};     // bots to queue now per side (0 = alliance, 1 = horde)
 };
 
@@ -424,13 +432,36 @@ inline BgAutonomousSeedPlan BgPlanAutonomousSeed(BgAutonomousSeedFacts const& fa
     for (std::uint32_t side = 0; side < 2; ++side)
         if (facts.held[side] + facts.available[side] < facts.minimum)
             return plan;
+    std::uint32_t floor[2] = { 0, 0 };
+    for (std::uint32_t side = 0; side < 2; ++side)
+        floor[side] = facts.held[side] >= facts.minimum ? 0 : facts.minimum - facts.held[side];
+    if (facts.opening && floor[0] + floor[1] > facts.budget)
+    {
+        plan.budgetShort = true;
+        return plan;
+    }
+    // A new match pays both sides' floor first and only then the target's margin, so a tight cap never queues one side alone while
+    // the other stays below the floor. A running match already started: its cap was paid when it was created.
+    std::uint32_t left = facts.opening ? facts.budget - floor[0] - floor[1] : std::numeric_limits<std::uint32_t>::max();
     for (std::uint32_t side = 0; side < 2; ++side)
     {
         std::uint32_t const need = facts.held[side] >= facts.target ? 0 : facts.target - facts.held[side];
-        plan.side[side] = std::min(need, facts.available[side]);
+        std::uint32_t const first = std::min(need, floor[side]);
+        std::uint32_t const extra = std::min(need - first, left);
+        left -= extra;
+        plan.side[side] = std::min(facts.available[side], first + extra);
+        plan.side[side] = std::min(plan.side[side], facts.freeSeats[side]);
     }
     plan.seed = plan.side[0] != 0 || plan.side[1] != 0;
     return plan;
+}
+
+// A queued seed may open a new bot-only match only while the seeder's own budget has room for one more: `matches` counts bot-only
+// matches already running, `queued` the other buckets waiting for one, and a cap lowered under entries already queued must not
+// start the second match.
+inline bool BgSeedMayOpen(std::uint32_t matches, std::uint32_t queued, std::uint32_t budget)
+{
+    return matches + queued < budget;
 }
 
 // A seeded queue entry with no invitation yet gives its instance slot back the moment a real player waits in any queue: the

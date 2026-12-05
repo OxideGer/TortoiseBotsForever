@@ -230,7 +230,12 @@ seeder after the human fill (`SeedAutonomousQueues`, one bracket per map in `Bg.
 - **Target and pace:** free, ungrouped pool bots are queued through `WorldSession::JoinBattlegroundQueue` on both teams up to the
   same per-side target the human fill uses (`HumanBgSideTarget`, module minimum plus one), five a side per 5 s pass, under
   `Bg.AutonomousMaxInstances` (default 1, always clamped below `Bg.MaxInstancesWithBots` so the last slot stays with a human's
-  fill) and `Bg.MaxBots`. The held count is queued + invited + inside, so a running match is not over-queued.
+  fill) and `Bg.MaxBots`. The held count is queued + invited + inside, so a running match is not over-queued. A bucket with no
+  running match must fit both teams' floor under what `Bg.MaxBots` leaves before one bot is queued, and pays that floor before
+  the margin; waiting seeds are released when it no longer fits. A running match is topped up only into the physical room its own
+  instance has per faction (`SeedRoomOf`: everyone inside and every invitation, humans included), never behind a full side. At
+  the core's creation hook (`CanCreateBattleground` → `SeedCreateAllowed`) a queued seed opens a new bot-only match only while
+  `Bg.AutonomousMaxInstances` still has room for one, so a budget lowered after the entries were queued does not start a second.
 - **Predicate:** every candidate goes through `BgQueueRefusalOf`, so a commanded, grouped, already queued, inside, run-bound, in-LFG,
   deserter, out-of-bracket or capped bot is never picked. `BgQueueCaps.ownBucketRunning` lets a top-up of the bucket's own running
   match pass the instance cap: the core's free-slot fill takes the bot, so no new instance is created.
@@ -246,10 +251,12 @@ seeder after the human fill (`SeedAutonomousQueues`, one bracket per map in `Bg.
 
 Tests: `tools/test_autonomous_bg_seed_policy.cpp` (switch off/on, empty bracket to the per-side target, floor, top-up, a
 single leaver replaced on its own side, caps and their exemptions, the seeder's own instance budget and the human slot it leaves,
-the uninvited-entry yield, every candidate refusal — commanded, hired, queued, inside, run-bound, out-of-bracket, deserter — and
-no-human accept); `forever/tools/test_bg_seeder_wiring.py` builds and runs it and pins the gate, both teams, the shared candidate
-predicate, track flag and resets, default, the instance budget and the yield; the `botOnlySeeded` cases live in
-`test_bg_join_leave_policy.cpp`. `test_bg1_wiring.py` pins the new cap condition and the invite argument.
+the uninvited-entry yield, the combined floor against `Bg.MaxBots` with the floor paid before the margin, the live room a top-up is
+bounded by, the creation budget, every candidate refusal — commanded, hired, queued, inside, run-bound, out-of-bracket, deserter —
+and no-human accept); `forever/tools/test_bg_seeder_wiring.py` builds and runs it and pins the gate, both teams, the shared
+candidate predicate, track flag and resets, default, the instance budget, the yield, the room read and the creation budget; the
+`botOnlySeeded` cases live in `test_bg_join_leave_policy.cpp`. `test_bg1_wiring.py` pins the cap condition, the invite argument,
+the release filter and the creation hook's seed check.
 
 There was no live run in this round.
 

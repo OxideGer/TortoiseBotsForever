@@ -11,7 +11,10 @@ The pure decision is `BgPlanAutonomousSeed` (tools/test_autonomous_bg_seed_polic
   5 the human fill and the group/bound tracking reset the flag, so a reused track is never mistaken for a seed
   6 Bg.Autonomous's code fallback is the template's 0, and the seeder's own instance budget (Bg.AutonomousMaxInstances,
     default 1) always stays below Bg.MaxInstancesWithBots so a human's fill keeps the last slot
-  7 the pure decision test (tools/test_autonomous_bg_seed_policy.cpp) builds and passes
+  7 a top-up is bounded by the live instance's physical room per faction (everyone inside and every invitation, humans
+    included), and a new match is seeded only when both teams' combined floor fits what Bg.MaxBots leaves; a queued seed
+    opens a match at the core's creation hook only within the seeder's own instance budget
+  8 the pure decision test (tools/test_autonomous_bg_seed_policy.cpp) builds and passes
 """
 import pathlib
 import shutil
@@ -106,6 +109,52 @@ class AutonomousSeederWiring(unittest.TestCase):
             "BgSeededQueueYields(track.autonomous, s.autonomous, track.invited, track.inside, !humanBuckets.empty())",
             self.host, "an uninvited seeded entry gives its slot back as soon as a human waits")
         self.assertIn('LogEvent("leave", track, "human-waiting"', self.host)
+
+    def test_top_up_bounded_by_live_room(self):
+        seeder = self.seeder()
+        self.assertIn("facts.opening = !bucket.running;", seeder)
+        self.assertIn("SeedRoom const room = SeedRoomOf(listId, bracket);", seeder)
+        self.assertIn("facts.freeSeats[0] = room.free[0];", seeder)
+        self.assertIn("facts.freeSeats[1] = room.free[1];", seeder)
+        room = self.host[self.host.index("SeedRoom SeedRoomOf("):]
+        room = room[:room.index("\n}")]
+        self.assertIn("sBattlegroundMgr->GetBattleground(instance, queueId)", room,
+                      "the room comes from the live instance, not the module's own tracks")
+        self.assertIn("GetInvitedCount(team)", room)
+        self.assertIn("GetPlayersCountByTeam(team)", room)
+        self.assertIn("Battleground::PhysicalRoom(taken, battleground->GetMaxPlayersPerTeam())", room,
+                      "every player inside and every outstanding invitation counts")
+        self.assertIn("std::min(plan.side[side], facts.freeSeats[side])", self.policy)
+
+    def test_new_match_fits_the_bot_budget(self):
+        seeder = self.seeder()
+        self.assertIn(
+            "facts.budget = caps.maxBots > caps.botsInBattlegrounds ? caps.maxBots - caps.botsInBattlegrounds : 0;", seeder)
+        self.assertIn("if (plan.budgetShort)", seeder)
+        self.assertIn('ReleaseBucketReservations(listId, bracket, "max-bots", nullptr, true);', seeder)
+        self.assertIn("tracks = TrackFacts();", seeder, "a released batch gives its cap back for the rest of the pass")
+        self.assertIn("if (facts.opening && floor[0] + floor[1] > facts.budget)", self.policy,
+                      "both teams' floor, combined, must fit what Bg.MaxBots leaves")
+        self.assertIn("plan.budgetShort = true;", self.policy)
+        self.assertIn("std::uint32_t const first = std::min(need, floor[side]);", self.policy,
+                      "both minimums are paid before any margin")
+
+    def test_seed_matches_do_not_pass_the_budget_at_creation(self):
+        create = self.host[self.host.index("bool SeedCreateAllowed("):]
+        create = create[:create.index("\n}")]
+        self.assertIn("if (!track.autonomous || !track.ours)", create)
+        self.assertIn("if (track.listId == listId && track.bracket == bracketId)", create)
+        self.assertIn("if (!running.count(bucket) && bucket < self)", create,
+                      "a bucket's top-ups in a running match are that match, and the lower bucket wins a short budget")
+        self.assertIn("BgSeedMayOpen(std::uint32_t(instances.size()), queuedMatches, s.autonomousMaxInstances)", create)
+        body = self.host[self.host.index("bool CanCreate("):]
+        body = body[:body.index("\n}")]
+        self.assertIn("if (s.autonomous && s.autonomousMaxInstances && !SeedCreateAllowed(listId, bracketId))", body)
+        self.assertLess(body.index("SeedCreateAllowed(listId, bracketId)"), body.index("BgVetoCreate("),
+                        "the seeder's budget is checked before the human fill's veto")
+        self.assertLess(body.index("SeedCreateAllowed(listId, bracketId)"),
+                        body.index("if (!s.fillHumanQueues || !s.maxBots || !s.maxInstances)"),
+                        "the seeder runs with the human fill off, so its budget must still be enforced")
 
     def test_flags_reset(self):
         for marker in (
