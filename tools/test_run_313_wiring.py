@@ -136,6 +136,9 @@ class Run313WiringTest(unittest.TestCase):
         self.assertLess(body_of_tick.index("if (ReviveBringTick(r, f, dt, order))"), body_of_tick.index("if (RouteReturnTick(r, f, dt, order))"))
         self.assertIn("m.resting = e.eating || bot->GetStandState() != UNIT_STAND_STATE_STAND;", FACTS)
         self.assertIn("run.bringWhy", RUN)
+        # A released ghost is not a member the run's revive raised (it is left alone), so the covered set skips it.
+        self.assertIn("e.ghost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);", FACTS)
+        self.assertIn("f.ghostNames.push_back(e.name);", FACTS_PURE)
         # The host's own self-recover revive goes out through the executor too: it arms the same covered set.
         self.assertIn("DungeonRun::RevivePartySent(run, facts);", RUN)
         # A walk that cannot move does not pause the run: the point is passed, then the gather takes the member.

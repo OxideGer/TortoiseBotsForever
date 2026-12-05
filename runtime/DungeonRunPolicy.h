@@ -1945,6 +1945,9 @@ struct Facts
     // legacy caller, keep the ground rule alone when it is not read).
     bool directJoinSupported = false;
     std::vector<std::string> deadNames; // the dead bots (ghosts too), the lead bot too
+    // The dead bots that are ghosts (they already released, so the run's `revive party` leaves them alone): the revive
+    // bring covers only the members that revive raised (RevivePartySent).
+    std::vector<std::string> ghostNames;
     // The members in deadNames only because they are not in the world on a map (logging in or out, teleporting,
     // loading): MemberDeathLoopTick does not count them as deaths.
     std::vector<std::string> absentNames;
@@ -10005,7 +10008,15 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // The run leader's walk of one bot (the straggler ladder, a rogue back from a failed Sap): help, never a pause.
     if (StragglerWalkRefused(r, order, answer, facts))
         return;
-    if (order == "rest" || order == "revive party" || order.compare(0, 7, "summon ") == 0 ||
+    // A refused `revive party` raised nobody: no member is the revive bring's from that order (the next accepted one
+    // arms them again).
+    if (order == "revive party")
+    {
+        r.reviveCovered.clear();
+        r.note = order + " refused: " + answer;
+        return;
+    }
+    if (order == "rest" || order.compare(0, 7, "summon ") == 0 ||
         order.compare(0, 3, "cc ") == 0 || order.compare(0, 7, "attack ") == 0)
     {
         // The rest gate, the regroup and the gather have their own ceilings;
@@ -17025,8 +17036,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             return false;
         }
         // A member the summon still has not brought at half the wait: the far bring owns it from here (its own tries,
-        // kRouteReturnBringTries), so the rest of the wait is not spent on a summon that is not landing.
-        if (pending && r.strandSummonMs >= kStrandSummonWaitMs / 2)
+        // kRouteReturnBringTries), so the rest of the wait is not spent on a summon that is not landing. A route or the
+        // revive bring that still owns the member keeps it (a walk that is making progress is not interrupted).
+        if (pending && f.reviveRouteReturn && r.strandSummonMs >= kStrandSummonWaitMs / 2 &&
+            !r.routeReturn.count(pending->name) && !r.routeReturnResumeFromSummon.count(pending->name) &&
+            !r.reviveBring.count(pending->name))
             r.farBringDue.insert(pending->name);
         const MemberFact* const late = busy ? busy : pending;
         if (r.strandSummonMs >= kStrandSummonWaitMs && !FarBringPending(r, f))
@@ -24586,11 +24600,17 @@ inline void PauseKeepsFallingBehind(Run& r, const std::string& name, float yd)
 }
 
 // The run's own `revive party` went out: the members dead now are the ones that revive may raise (a release puts a
-// member at the instance entrance, the graveyard). ReviveBringTick reads them when they are alive again.
+// member at the instance entrance, the graveyard). ReviveBringTick reads them when they are alive again. A ghost that
+// already released is left alone by the order (the core revives only the dead that have not released), so it is not
+// covered; a refused order unmakes the whole set (OrderRefused).
 inline void RevivePartySent(Run& r, const Facts& f)
 {
+    auto ghost = [&f](const std::string& name)
+    {
+        return std::find(f.ghostNames.begin(), f.ghostNames.end(), name) != f.ghostNames.end();
+    };
     for (const std::string& name : f.deadNames)
-        if (!name.empty())
+        if (!name.empty() && !ghost(name))
             r.reviveCovered.insert(name);
 }
 
@@ -25326,7 +25346,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
 // strand's ceilings wait for the bring instead of pausing.
 inline bool FarBringPending(const Run& r, const Facts& f)
 {
-    if (r.farBringDue.empty() || r.state != State::Running || !r.plan)
+    if (r.farBringDue.empty() || r.state != State::Running || !r.plan || !f.reviveRouteReturn)
         return false;
     if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
         return false;
@@ -25375,6 +25395,12 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     (void)dt;
     if (r.farBringDue.empty())
         return false;
+    // The revive return off: no teleport of a member back (the old follow and summon walk), as the route return reads it.
+    if (!f.reviveRouteReturn)
+    {
+        r.farBringDue.clear();
+        return false;
+    }
     if (r.state != State::Running || !r.plan)
     {
         r.farBringDue.clear();
@@ -25395,8 +25421,11 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         return false;
     for (const MemberFact& m : f.members)
     {
-        if (m.name.empty() || !r.farBringDue.count(m.name) || r.reviveBring.count(m.name))
-            continue; // the revive path owns the dead, and its bring owns the member it waits for
+        // One movement owner: the route return and the revive bring keep their members (a route that is still walking is
+        // making progress; only one that failed is handed to the far bring).
+        if (m.name.empty() || !r.farBringDue.count(m.name) || r.reviveBring.count(m.name) ||
+            r.routeReturn.count(m.name) || r.routeReturnResumeFromSummon.count(m.name))
+            continue;
         // A fight, a freeze, a hold, another map or copy holds the rest.
         if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
             continue;

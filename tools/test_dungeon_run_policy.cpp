@@ -15748,6 +15748,7 @@ static void TestStrandedLeadIsTeleportedToTheLastReachedPoint()
     };
     Facts f = StrandFacts(-448.0f, 103.2f, -191.0f);
     Facts atPoint = StrandFacts(-422.4f, 82.4f, -172.9f);
+    atPoint.reviveRouteReturn = true; // the far bring is the revive return's (AiPlayerbot.DungeonRunReviveRouteReturn on)
     // The four others still on the island, 30 yd below and away from the point.
     for (const char* name : {"Yssia", "Beardinator", "Wendrick", "Bowjangles"})
     {
@@ -23905,6 +23906,129 @@ static void TestReviveBringNeverWithAPlayerInTheParty()
     CHECK(order.rfind("bring", 0) != 0);
     CHECK(r.reviveBring.empty());
     CHECK(order.rfind("walk Rqpri ", 0) == 0); // the walk back the player kept
+    CHECK(r.state == State::Running);
+}
+
+// #898 review: a `revive party` the host refused raised nobody: no member is the revive bring's from it, even when the
+// member turns up far later through its own recovery (the old walk, as before the revive bring).
+static void TestRevivePartyRefusedClaimsNobody()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -203.0f, 2205.0f, 79.0f), PullStep(-182.7f, {4275}),
+        Step(PlanStepKind::Move, -160.0f, 2190.0f, 124.0f)};
+    Run r = Start(&p, 1);
+    Facts dead = Party(-180.0f);
+    dead.reviveRouteReturn = true;
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    BeginRegroup(r);
+    CHECK(Tick(r, dead) == "revive party");
+    CHECK(r.reviveCovered.count("Rqpri") == 1);
+    OrderRefused(r, "revive party", "not-bound: Rqpri is not bound to the lead bot as its commander", &dead);
+    CHECK(r.reviveCovered.empty());
+    // It comes back far on its own: the old walk, no revive bring and no false event.
+    Facts alive = GraveyardParty();
+    alive.routeReturnFarYd = 30.0f;
+    std::string const order = Tick(r, alive);
+    CHECK(order.rfind("bring", 0) != 0);
+    CHECK(r.reviveBring.empty());
+    CHECK(order.rfind("walk Rqpri ", 0) == 0);
+}
+
+// #898 review: a ghost that already released is left alone by the run's `revive party`: it is no member that revive
+// raised, so its own recovery at the graveyard keeps the old walk (no bring, no false event).
+static void TestReviveBringLeavesAReleasedGhost()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -203.0f, 2205.0f, 79.0f), PullStep(-182.7f, {4275}),
+        Step(PlanStepKind::Move, -160.0f, 2190.0f, 124.0f)};
+    Run r = Start(&p, 1);
+    Facts dead = Party(-180.0f);
+    dead.reviveRouteReturn = true;
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    dead.ghostNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    BeginRegroup(r);
+    CHECK(Tick(r, dead) == "revive party");
+    CHECK(r.reviveCovered.empty());
+    Facts alive = GraveyardParty();
+    alive.routeReturnFarYd = 30.0f;
+    std::string const order = Tick(r, alive);
+    CHECK(order.rfind("bring", 0) != 0);
+    CHECK(r.reviveBring.empty());
+    CHECK(order.rfind("walk Rqpri ", 0) == 0);
+}
+
+// #898 review: the revive return off (`DungeonRunReviveRouteReturn = 0`) is the old follow and summon walk: no far-bring
+// teleport is dispatched, and the pending set is dropped.
+static void TestFarBringRespectsTheReviveReturnKey()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(100, {11322})};
+    Run r = Start(&p, 1);
+    Facts f = Party(0);
+    f.reviveRouteReturn = false;
+    f.moveReachYd = 150.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    MemberFact priest = Mem("Rhpri", 234.0f);
+    priest.x = -234.0f;
+    f.members = {tanky, priest};
+    f.maxMemberYd = 234.0f;
+    r.farBringDue.insert("Rhpri");
+    std::string order;
+    CHECK(!FarBringTick(r, f, kTickMs, order));
+    CHECK(order.empty());
+    CHECK(r.farBringDue.empty());
+    CHECK(!FarBringPending(r, f));
+    CHECK(r.state == State::Running);
+}
+
+// #898 review: an active route return owns its member: the far bring never interrupts a walk that is making progress,
+// even when the member was queued for it from the strand's half wait.
+static void TestFarBringNeverTakesARouteOwner()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Move, 20, 0, 0),
+        Step(PlanStepKind::Move, 30, 0, 0), Step(PlanStepKind::Move, 40, 0, 0), PullStep(50, {11322})};
+    Run r = Start(&p, 3);
+    Facts f = Party(30);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 30.0f;
+    f.moveReachYd = 150.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 30.0f;
+    MemberFact healer = Mem("Healer", 140.0f);
+    healer.x = -110.0f;
+    f.members = {tanky, healer};
+    f.maxMemberYd = 140.0f;
+    r.waitFor.insert("Healer");
+    std::string order;
+    (void)RouteReturnTick(r, f, kTickMs, order);
+    CHECK(order.rfind("walk Healer ", 0) == 0);
+    CHECK(r.routeReturn.count("Healer") == 1);
+    r.farBringDue.insert("Healer");
+    order.clear();
+    CHECK(!FarBringTick(r, f, kTickMs, order));
+    CHECK(order.empty());
+    CHECK(r.routeReturn.count("Healer") == 1); // its walk goes on
     CHECK(r.state == State::Running);
 }
 
@@ -47422,6 +47546,10 @@ int main()
     TestReviveBringWaitsForTheLeadBotsFight();
     TestReviveBringPausesAfterTwoBrings();
     TestReviveBringNeverWithAPlayerInTheParty();
+    TestRevivePartyRefusedClaimsNobody();
+    TestReviveBringLeavesAReleasedGhost();
+    TestFarBringRespectsTheReviveReturnKey();
+    TestFarBringNeverTakesARouteOwner();
     TestRouteReturnBringCountsTowardTheStepCap();
     TestFarBringStepCapResumeOnTheSameStep();
     TestFarBringStreakResetsAfterAGap();
