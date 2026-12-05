@@ -14289,7 +14289,9 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
     // said that nothing of the row dies, and the pause is the bound. Waiting for a pack the glue does not read is the
     // loop this count exists against (a fight that drags the party from the point, or a pack that flees: Razorfen
     // Kraul 4442, 9 fight ends and no pause).
-    if (OpenUnits(r, f.units) == 0 && f.seen && FightStepEnd(r, f, s) != FightEnd::NotYet)
+    // Without the unfought-spawn hold: an exact-matched spawn the party never fought is no fight round's business, and
+    // it must not turn dev's cleared row into this pause before the bounded spawn hold can run (StepFightHoldTick).
+    if (OpenUnits(r, f.units) == 0 && f.seen && FightStepEnd(r, f, s, false) != FightEnd::NotYet)
         return false;
     // The third round spends the step's one re-pull on the row's first unit it can still pull (the body-pull retry
     // sends it). Nothing pullable now (the pack evades, or it leashed home) leaves the count to run to its pause.

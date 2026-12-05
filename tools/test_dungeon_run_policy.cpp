@@ -24635,6 +24635,23 @@ static void TestUnfoughtSpawnDoesNotBlockTheFightExit()
     CHECK(r.step == 0 && r.spawnHoldMs == kTickMs); // the row holds on its spawn in the pull path now
 }
 
+// The fruitless-fight count must not pause a row whose only remaining evidence is an unfought spawn: the count reads
+// the row's end without the spawn hold, and the bounded spawn hold then runs in the pull path.
+static void TestUnfoughtSpawnDoesNotPreemptTheFruitlessPause()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    r.fightRoundStep = r.step;
+    r.fruitlessFights = kFruitlessFightPause;
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.stepPackSpawns = {Spawn(0x201, 6212)};
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(Has(r.note, "of its own spawn stand alive") && Has(r.note, "6212 spawn 513"));
+}
+
 // A patrol-role matched spawn the patroller read never lists (its loop runs beyond kPatrolSeeYd) and a spawn the pull
 // read classifies as Left never hold the row: dev clears both at once.
 static void TestPatrolAndLeftSpawnsNeverHold()
@@ -46898,6 +46915,7 @@ int main()
     TestHoldPullRefusedUnreachableLeavesItForTheStep();
     TestUnengagedSpawnHoldIsBounded();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();
+    TestUnfoughtSpawnDoesNotPreemptTheFruitlessPause();
     TestPatrolAndLeftSpawnsNeverHold();
     TestFoughtSurvivorKeepsThePauseWithItsSpawnNamed();
     TestIdleCeilingPauseNamesTheHold();
