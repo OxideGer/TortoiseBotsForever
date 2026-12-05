@@ -260,6 +260,23 @@ int main()
         auto sCastWait = prof::StepGatherErrand(casting);
         CHECK(sCastWait.action == prof::GatherErrandAction::Wait && std::strcmp(sCastWait.stateLabel, "pending:casting") == 0, "mid-cast waits as pending:casting");
 
+        // A cast the core ended without loot (cancelled on a step away, or the node taken mid-cast) is not
+        // the node's verdict: the node is still ready, so it is cast on again.
+        prof::GatherErrandFacts castEnded = casting;
+        castEnded.isCasting = false;
+        auto sRecast = prof::StepGatherErrand(castEnded);
+        CHECK(sRecast.action == prof::GatherErrandAction::CastGather && sRecast.nextPhase == prof::GatherPhase::Casting,
+            "cast ended, node still ready: cast again");
+        castEnded.castAttempts = castEnded.castMaxAttempts;
+        auto sCastFailed = prof::StepGatherErrand(castEnded);
+        CHECK(sCastFailed.action == prof::GatherErrandAction::FinishFail && std::strcmp(sCastFailed.failCode, "cast-failed") == 0,
+            "cast ended past the attempts: fail cast-failed");
+        castEnded.castAttempts = 0;
+        castEnded.nodeReady = false;
+        auto sCastGone = prof::StepGatherErrand(castEnded);
+        CHECK(sCastGone.action == prof::GatherErrandAction::FinishFail && std::strcmp(sCastGone.failCode, "node-gone") == 0,
+            "cast ended, node no longer ready: node-gone");
+
         prof::GatherErrandFacts castLoot = casting;
         castLoot.isCasting = false;
         castLoot.lootAvailable = true;
@@ -283,6 +300,24 @@ int main()
         castTo.phaseElapsedMs = 10000;
         auto sCastTo = prof::StepGatherErrand(castTo);
         CHECK(sCastTo.action == prof::GatherErrandAction::FinishFail && std::strcmp(sCastTo.failCode, "timeout") == 0, "cast timeout -> code=timeout");
+    }
+
+    // 5b. A failed node's per-bot cooldown: the policy is wrap-safe, and only a failure the node can answer
+    // for puts it on the cooldown.
+    {
+        CHECK(!prof::GatherNodeOnCooldown(0, 1000), "no cooldown entry is not on cooldown");
+        CHECK(prof::GatherNodeOnCooldown(1000 + prof::kGatherNodeCooldownMs, 1000), "a fresh failure is on cooldown");
+        CHECK(!prof::GatherNodeOnCooldown(1000 + prof::kGatherNodeCooldownMs, 1000 + prof::kGatherNodeCooldownMs),
+            "the cooldown ends at its stamp");
+        CHECK(prof::GatherNodeOnCooldown(10, 0xFFFFFFF0u), "the cooldown survives a clock wrap");
+        CHECK(prof::GatherFailureBlamesNode("timeout"), "a timeout blames the node");
+        CHECK(prof::GatherFailureBlamesNode("no-loot"), "a loot-less window blames the node");
+        CHECK(prof::GatherFailureBlamesNode("cast-failed"), "a cast that never lands blames the node");
+        CHECK(prof::GatherFailureBlamesNode("cast-refused"), "a refused cast blames the node");
+        CHECK(!prof::GatherFailureBlamesNode("node-gone"), "a node taken by somebody else is not the node's fault");
+        CHECK(!prof::GatherFailureBlamesNode("dead"), "a dead bot is not the node's fault");
+        CHECK(!prof::GatherFailureBlamesNode("danger"), "an endless fight says nothing about the node");
+        CHECK(!prof::GatherFailureBlamesNode(nullptr), "no code blames no node");
     }
 
     // 6. Multi-tick craft errand: ok only when crafted item count rose.

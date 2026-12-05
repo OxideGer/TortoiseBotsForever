@@ -22,13 +22,25 @@ int main()
     g = BagGainSince({}, {});
     Check(g.gained == 0 && g.itemId == 0, "empty bags stay empty");
 
-    // The errand: the live case (Silverleaf in the bags, no loot window, node still "ready", 1.5 s after the cast).
+    // The errand: the live case (no loot window, node still "ready", 1.5 s after the cast) — a cast the
+    // core ended without loot is not a verdict on the node, so it is cast on again while attempts remain.
     GatherErrandFacts f;
     f.phase = GatherPhase::Casting;
     f.inWorld = f.alive = f.nodeExists = f.nodeReady = true;
     f.phaseElapsedMs = 1600;
     GatherErrandStep st = StepGatherErrand(f);
-    Check(st.action == GatherErrandAction::FinishFail && std::string(st.failCode) == "timeout", "no window, no bag rise: still a timeout");
+    Check(st.action == GatherErrandAction::CastGather && st.nextPhase == GatherPhase::Casting,
+        "no window, no bag rise, node still ready: cast again");
+    f.castAttempts = f.castMaxAttempts;
+    st = StepGatherErrand(f);
+    Check(st.action == GatherErrandAction::FinishFail && std::string(st.failCode) == "cast-failed",
+        "a node that never takes the cast is failed after the attempts");
+    f.castAttempts = 0;
+    f.nodeReady = false;
+    st = StepGatherErrand(f);
+    Check(st.action == GatherErrandAction::FinishFail && std::string(st.failCode) == "node-gone",
+        "no window, no bag rise, node not ready: node-gone");
+    f.nodeReady = true;
     f.bagItemsGained = 3;
     st = StepGatherErrand(f);
     Check(st.action == GatherErrandAction::FinishOk && st.nextPhase == GatherPhase::Done, "bag rise after the cast: ok, not timeout");
