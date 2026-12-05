@@ -20,7 +20,6 @@
 #include "ai/playerbot/policy/bg/WsgObjectivePolicy.h"
 
 #include "Battleground.h"
-#include "GameObject.h"
 #include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
@@ -123,7 +122,7 @@ bool WsgWorldStatesScoped()
 // The flags, the carriers and the dropped flags of one instance. The flag state only says a flag is on the ground: the live
 // dropped object is confirmed every second and its own position answers, so a knockback or a fall cannot leave bots walking to
 // where the carrier last stood. The carrier point is a one-update hint for a drop the map has not spawned yet.
-InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, Map const* map, std::uint32_t now)
+InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, Map* map, std::uint32_t now)
 {
     InstanceFlags& entry = InstanceCache()[battleground->GetInstanceID()];
     if (entry.atMs != now)
@@ -171,7 +170,7 @@ InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, M
                 previousCarrierPoint[carrierIndex].y, previousCarrierPoint[carrierIndex].z };
             std::uint32_t const dropped =
                 index == 0 ? kWsgSilverwingFlagDropped : kWsgWarsongFlagDropped;
-            RefreshDroppedFlag(map, dropped, track, dropJustSeen, carrierPoint);
+            RefreshDroppedFlag(sample, map, dropped, track, dropJustSeen, carrierPoint);
         }
 
         // Roles are sticky per stay: the last answer is the input, so only an entering or a leaving bot changes them.

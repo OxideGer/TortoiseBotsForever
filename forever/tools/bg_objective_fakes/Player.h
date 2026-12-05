@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "GameObject.h"
 #include "MoveSpline.h"
 #include "MotionMaster.h"
 #include "ObjectGuid.h"
@@ -58,9 +59,12 @@ public:
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    void GetGameObjectListWithEntryInGrid(std::vector<GameObject*>& found, uint32_t, float) const
+    void GetGameObjectListWithEntryInGrid(std::vector<GameObject*>& found, uint32_t entry, float) const
     {
         found.clear();
+        for (GameObject* object : nearbyGameObjects)
+            if (object && object->GetEntry() == entry)
+                found.push_back(object);
     }
 
     uint32_t guidLow = 1;
@@ -78,4 +82,5 @@ public:
     std::unique_ptr<Movement::MoveSpline> movespline;
     MotionMaster motionMaster;
     Movement::PointsArray lastLaunchedPath;
+    std::vector<GameObject*> nearbyGameObjects;   // what the grid search around this bot returns
 };

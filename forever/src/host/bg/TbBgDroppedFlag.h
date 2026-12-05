@@ -4,30 +4,34 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "host/bg/TbBgMapData.h"
 
+#include "ai/playerbot/policy/bg/BgLimits.h"
+
 #include "GameObject.h"
 #include "Map.h"
+#include "Player.h"
 
 namespace TortoiseBots
 {
 namespace bg
 {
 
-// The dropped flag of one side as this match last confirmed it. `spawnId` is the map's index of the live object; 0 means the
-// point is the carrier's last position, which answers this update only.
+// The dropped flag of one side as this match last confirmed it. `guid` names the live object; an empty guid means the point is
+// the carrier's last position, which answers this update only.
 struct DroppedFlagTrack
 {
     bool known = false;
     float x = 0;
     float y = 0;
     float z = 0;
-    std::uint32_t spawnId = 0;
+    ObjectGuid guid;
 
-    void Set(GameObject* flag, std::uint32_t id)
+    void Set(GameObject* flag)
     {
-        spawnId = id;
+        guid = flag->GetGUID();
         x = flag->GetPositionX();
         y = flag->GetPositionY();
         z = flag->GetPositionZ();
@@ -37,42 +41,35 @@ struct DroppedFlagTrack
     void Clear()
     {
         known = false;
-        spawnId = 0;
+        guid = ObjectGuid();
     }
 };
 
-// The live dropped flag of `entry` anywhere in the map, with its spawn id. The spawn-id store is the map's own index of every
-// spawned object, so a flag knocked far from its carrier's last point is still found; a grid search around one bot only finds
-// what stands near it.
-inline GameObject* FindDroppedFlag(Map const* map, std::uint32_t entry, std::uint32_t* spawnId)
-{
-    if (!map)
-        return nullptr;
-    for (auto const& itr : map->GetGameObjectBySpawnIdStore())
-        if (itr.second && itr.second->GetEntry() == entry)
-        {
-            if (spawnId)
-                *spawnId = itr.first;
-            return itr.second;
-        }
-    return nullptr;
-}
-
-// Confirms the tracked drop against the live object, or finds the object anywhere in the map and updates the track to where it
-// really lies. When there is no object, the track is cleared, and only a drop first seen this update answers with the carrier's
-// last point: the next update either confirms the object or keeps no point at all. True when a live object answered.
-inline bool RefreshDroppedFlag(Map const* map, std::uint32_t entry, DroppedFlagTrack& track, bool dropJustSeen,
+// Confirms the tracked drop against its live object, or searches the whole map for the flag of `entry` and updates the track to
+// where it really lies. The search radius covers the gulch from any bot in it, so a flag carried by a knockback or a fall away
+// from its carrier's last point is still found. When no object exists, the track is cleared, and only a drop first seen this
+// update answers with the carrier's last point: the next update either confirms the object or keeps no point at all. True when a
+// live object answered.
+inline bool RefreshDroppedFlag(Player* sample, Map* map, std::uint32_t entry, DroppedFlagTrack& track, bool dropJustSeen,
     BgPoint const& carrierPoint)
 {
-    GameObject* flag = track.spawnId == 0 ? nullptr : map->GetGameObjectBySpawnId(track.spawnId);
+    GameObject* flag = track.guid.IsEmpty() ? nullptr : map->GetGameObject(track.guid);
     if (flag && flag->GetEntry() != entry)
         flag = nullptr;
-    std::uint32_t spawnId = flag ? track.spawnId : 0;
     if (!flag)
-        flag = FindDroppedFlag(map, entry, &spawnId);
+    {
+        std::vector<GameObject*> found;
+        sample->GetGameObjectListWithEntryInGrid(found, entry, kWsgDroppedSearchYd);
+        for (GameObject* candidate : found)
+            if (candidate && candidate->GetEntry() == entry)
+            {
+                flag = candidate;
+                break;
+            }
+    }
     if (flag)
     {
-        track.Set(flag, spawnId);
+        track.Set(flag);
         return true;
     }
 

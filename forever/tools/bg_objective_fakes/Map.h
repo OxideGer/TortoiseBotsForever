@@ -1,24 +1,21 @@
 #pragma once
 
+// The dropped-flag locator searches the grid around a bot and confirms a tracked object by guid; this is only the map half of
+// that lookup.
 #include <cstdint>
 #include <map>
 
 #include "GameObject.h"
+#include "ObjectGuid.h"
 
-// Just enough of the core's map to answer the dropped-flag locator: the spawn-id index it scans, and a lookup by spawn id.
 class Map
 {
 public:
-    using GameObjectBySpawnIdContainer = std::map<std::uint32_t, GameObject*>;
-
-    GameObject* GetGameObjectBySpawnId(std::uint32_t spawnId) const
+    GameObject* GetGameObject(ObjectGuid const& guid) const
     {
-        auto const found = store.find(spawnId);
-        return found == store.end() ? nullptr : found->second;
+        auto const found = objects.find(guid.GetCounter());
+        return found == objects.end() ? nullptr : found->second;
     }
 
-    GameObjectBySpawnIdContainer& GetGameObjectBySpawnIdStore() { return store; }
-    GameObjectBySpawnIdContainer const& GetGameObjectBySpawnIdStore() const { return store; }
-
-    GameObjectBySpawnIdContainer store;
+    std::map<std::uint32_t, GameObject*> objects;   // by guid counter
 };
