@@ -167,6 +167,17 @@ bool FeedPetAction::Execute(Event& event)
     return true;
 }
 
+Unit* DefendPetAction::GetTarget()
+{
+    Unit* pet = AI_VALUE(Unit*, "pet target");
+    if (!pet || !pet->IsAlive())
+        return nullptr;
+    Unit* victim = pet->GetVictim();
+    if (!victim || victim->IsPlayer() || !victim->IsInWorld() || !victim->IsAlive())
+        return nullptr;
+    return victim;
+}
+
 bool CastAutoShotAction::isUseful()
 {
     if (!ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT))
