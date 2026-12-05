@@ -268,7 +268,7 @@ BossTacticsScanScope::~BossTacticsScanScope() { if (cache.depth && !--cache.dept
 constexpr uint32 kAq40MapId = 531;
 constexpr uint32 kViscidusEntry = 15299;
 constexpr uint32 kViscidusGlobEntry = 15667;
-constexpr uint32 kViscidusEncounterType = 7;   // classic_temple_of_ahnqiraj.h TYPE_VISCIDUS
+constexpr uint32 kViscidusEncounterType = 7;   // pinned classic_temple_of_ahnqiraj.h:48 TYPE_VISCIDUS=7; TYPE_OURO=8 (not the Wrath enum)
 
 bool PassiveKillFirstAdd(uint32 map,uint32 bossEntry,uint32 targetEntry)
 {

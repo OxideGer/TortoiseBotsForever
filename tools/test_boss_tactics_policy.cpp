@@ -2222,6 +2222,22 @@ static void AddCrewMember_Roles()
 
 int main()
 {
+    // Fankriss priority=1: repeated forward/back swaps never leave two post records.
+    // SQL slot=0 is unrelated to this selector; param=30 is arrival radius.
+    {
+        bool record[2] = {false, true};
+        for (int bossHolder : {0, 1, 1, 0, 0, 1, 0})
+        {
+            int holder = TankPostHolderIndex(1, bossHolder);
+            for (int bot = 0; bot < 2; ++bot)
+                if (TankPostHandoffDropsRecord(1, bot, holder, record[bot])) record[bot] = false;
+            record[holder] = true;
+            CHECK(record[holder]);
+            CHECK(!record[bossHolder]);
+            CHECK(int(record[0]) + int(record[1]) == 1);
+        }
+    }
+
     std::cout << "Starting TortoiseBots boss tactics policy tests...\n";
     TestCarrierPicksItsShadeAt35Yd();
     TestCarrierNoSwitchReasonAndDirectOnly();

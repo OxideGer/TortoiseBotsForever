@@ -154,6 +154,8 @@ chains crowd control on the focus Spawn and the no-area-damage rule while Fankri
 counter with the rank-one Frostbolt, the melee ring that follows the shrinking boss and the retreat that reads its live
 melee reach, stay out until their own movement rules land. The static seat ring and the hazard dodge are what runs today.
 
+Viscidus spread is a fallback for unseated ranged bots: a valid 18-yard stand seat owns movement before the 10-yard spread rule. Fankriss uses priority 1 (first assist), with `param=30` as its radius; the row's `slot=0` is not its tank selector. a boss swap in either direction releases the outgoing holder.
+
 ## Not on ForeverCore yet
 
 The other raids' boss rows (they arrive per raid), `add_crew`, pull gates, the seek walk-out and meet ladder, spread
