@@ -830,9 +830,33 @@ static void TestRitualRetryFromFail()
     CHECK(R::Advance(other, x, 3, 250).action == R::Action::Fail);
 }
 
+// PR #893 review: the gather walk's combat 'stay' is released on every ritual end while the walk is still the bot's last
+// order, owned or not; only the spell interrupt needs ownership and the same command.
+static void TestRitualEndReleasesTheWalk()
+{
+    namespace R = tk::ritual;
+    // A bad end: the participant died, was stunned or moved away (not owned), its last order is still the walk.
+    R::EndCleanup bad = R::EndRelease(false, true, 7, 7);
+    CHECK(bad.releaseWalk && !bad.interruptCast);
+    // The same with a newer command since (only the cast interrupt cares about that).
+    bad = R::EndRelease(false, false, 7, 7);
+    CHECK(bad.releaseWalk && !bad.interruptCast);
+    // A good end, owned, same command, walk still last.
+    R::EndCleanup good = R::EndRelease(true, true, 7, 7);
+    CHECK(good.releaseWalk && good.interruptCast);
+    // A newer order owns the bot: its stay is not the ritual's to clear.
+    CHECK(!R::EndRelease(true, true, 7, 8).releaseWalk);
+    CHECK(!R::EndRelease(false, true, 7, 8).releaseWalk);
+    // No walk was ordered (the bot stood in range): nothing to release.
+    CHECK(!R::EndRelease(true, true, 0, 0).releaseWalk);
+    // Owned but on another command: no interrupt of a replacement order's spell.
+    CHECK(!R::EndRelease(true, false, 7, 7).interruptCast);
+}
+
 int main()
 {
     TestRunRitual();
+    TestRitualEndReleasesTheWalk();
     TestRitualRetryFromFail();
     TestGrammar();
     TestGossip();

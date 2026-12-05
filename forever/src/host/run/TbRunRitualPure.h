@@ -99,6 +99,21 @@ inline void ObserveEvent(Observation& o, std::uint32_t data, std::uint32_t doneV
     o.eventReset = EventAtRest(data);
 }
 
+// What EndRitual may undo for one member, whatever ended the task (PR #893 review). The gather walk is a `come` order, which
+// also puts a combat 'stay' on a bot that is in combat. That stay is the walk's own while the bot's last order is still that
+// walk, whether the bot still counts as the ritual's (alive, not stunned or feared, on the lead's map) or not; leaving it to
+// ownership left a combat 'stay' nothing ever released after a ritual that ended badly. Only the ritual's own spell
+// interrupt needs the bot to be the ritual's and still on the ritual's command.
+struct EndCleanup
+{
+    bool releaseWalk;
+    bool interruptCast;
+};
+inline EndCleanup EndRelease(bool owned, bool sameCommand, std::uint32_t walkSeq, std::uint32_t lastOrderSeq)
+{
+    return {walkSeq != 0 && lastOrderSeq == walkSeq, owned && sameCommand};
+}
+
 inline void Used(State& s, std::size_t required)
 {
     ++s.used;

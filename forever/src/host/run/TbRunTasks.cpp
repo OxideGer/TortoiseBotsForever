@@ -660,22 +660,27 @@ void EndRitual(ObjectGuid owner, RunTasks& rt, bool ok, std::string const& reaso
         if (RC::RitualHolds().ReservedBy(key, task.token))
         {
             Player* bot = ObjectAccessor::FindPlayer(m.guid);
-            if (rec && RitualOwns(*rec, bot, lead) && h3::LastCommandSeq(m.guid) == m.commandSeq)
-            {
-                // Never interrupt a replacement order or an unrelated spell.
+            ritual::EndCleanup const cleanup = ritual::EndRelease(rec && RitualOwns(*rec, bot, lead),
+                h3::LastCommandSeq(m.guid) == m.commandSeq, m.walkSeq, h3::LastOrder(m.guid).seq);
+            // Never interrupt a replacement order or an unrelated spell.
+            if (bot && cleanup.interruptCast)
                 for (CurrentSpellTypes type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
                     if (Spell* spell = bot->GetCurrentSpell(type))
                         if (spell->GetSpellInfo() &&
                             ((task.animSpell && spell->GetSpellInfo()->Id == task.animSpell) ||
                              (task.ritualSpell && spell->GetSpellInfo()->Id == task.ritualSpell)))
                             bot->InterruptNonMeleeSpells(false, spell->GetSpellInfo()->Id);
-                if (m.walkSeq && h3::LastOrder(m.guid).seq == m.walkSeq)
+            // The gather walk's own stay and passive go with the task on every end, the bad ones too (a fight first, a
+            // participant stunned, dead or moved away): the release helpers match the walk's order sequence themselves.
+            if (bot && cleanup.releaseWalk)
+            {
+                h3::ReleasePlacePassive(bot, m.walkSeq);
+                h3::ReleasePlaceStay(bot, m.walkSeq);
+                h3::CancelRunOrders(m.guid);
+                if (PlayerbotAI* ai = AiOf(bot))
                 {
-                    h3::ReleasePlacePassive(bot, m.walkSeq);
-                    h3::ReleasePlaceStay(bot, m.walkSeq);
-                    h3::CancelRunOrders(m.guid);
-                    AiOf(bot)->DropQueuedMovementOrders();
-                    if (!AiOf(bot)->IsJumping()) AiOf(bot)->StopMoving();
+                    ai->DropQueuedMovementOrders();
+                    if (!ai->IsJumping()) ai->StopMoving();
                 }
             }
             RC::RitualHolds().ReleaseReserved(key, task.token);

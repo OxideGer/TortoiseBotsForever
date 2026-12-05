@@ -69,6 +69,18 @@ class RitualWiring(unittest.TestCase):
         self.assertNotIn('!= NOT_STARTED', begin)
         self.assertIn('ritual::kEventFail == FAIL', tasks)
 
+    def test_end_releases_the_gather_walk_outside_ownership(self):
+        # PR #893 review: a ritual that ends badly (a fight first, a participant stunned, dead or moved) must still
+        # release the gather walk's combat 'stay'. The decision is the tested rule ritual::EndRelease
+        # (test_run_tasks.cpp TestRitualEndReleasesTheWalk); only the spell interrupt needs ownership.
+        body = re.sub(r'//[^\n]*', '', function(read('TbRunTasks.cpp'), 'void EndRitual('))
+        self.assertIn('ritual::EndRelease(rec && RitualOwns(*rec, bot, lead)', body)
+        self.assertNotRegex(body, r'if \(rec && RitualOwns\(')
+        release = body.index('if (bot && cleanup.releaseWalk)')
+        self.assertLess(release, body.index('h3::ReleasePlaceStay(bot, m.walkSeq)'))
+        self.assertLess(release, body.index('h3::ReleasePlacePassive(bot, m.walkSeq)'))
+        self.assertLess(body.index('if (bot && cleanup.interruptCast)'), body.index('InterruptNonMeleeSpells('))
+
     def test_readiness_is_the_core_use_rule_without_line_of_sight(self):
         # The core's CMSG_GAME_OBJ_USE asks only GetGameObjectIfCanInteractWith, and a ritual's Use checks no
         # line of sight. A LOS test against the altar aims at its own origin, inside its collision model, so it
