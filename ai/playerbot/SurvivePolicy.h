@@ -241,6 +241,19 @@ namespace ai
         return !fightingSomebodyElse;
     }
 
+    // The order's movement half. Attack() arms the core victim but carries no
+    // movement of its own: the bot keeps the travel/follow spline it was on, so
+    // its cast is refused while moving and a swing never gets in range, and the
+    // attacker keeps its full health. The reach stops the bot inside its kit's
+    // range or walks it there, the same movement every other attack order
+    // carries. An evading creature is walking home invulnerable, where damage
+    // is dropped; the reach refuses that chase on purpose, so the order is not
+    // walked.
+    inline bool SelfDefenceOrderCarriesWalk(bool targetEvading)
+    {
+        return !targetEvading;
+    }
+
     // Hard-mob ignore (AttackersValue::IgnoreTarget): a +6 mob on a long
     // trip is walked past - unless it is already fighting the bot (victim
     // or threat), in which case it stays a valid attacker so combat state

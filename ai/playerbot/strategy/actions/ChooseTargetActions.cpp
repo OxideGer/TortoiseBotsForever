@@ -184,7 +184,7 @@ bool ai::AttackAnythingAction::Execute(Event& event)
         else if (selfTarget->IsCreature() && static_cast<Creature*>(selfTarget)->CanNotReachTarget())
             gate = "unreachable";
         ai->NoteNoAnswer(selfTarget, gate);
-        if (!evading)
+        if (ai::SelfDefenceOrderCarriesWalk(evading))
         {
             const bool rangedKit = ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
                 !ai->HasStrategy("close", BotState::BOT_STATE_COMBAT);
@@ -323,9 +323,39 @@ bool DefendSelfAction::Execute(Event& event)
     if (!target)
         return false;
 
+    bool const evading = target->IsCreature() && static_cast<Creature*>(target)->IsInEvadeMode();
+    auto const reachName = [this]()
+    {
+        bool const rangedKit = ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
+            !ai->HasStrategy("close", BotState::BOT_STATE_COMBAT);
+        return rangedKit ? "reach spell" : "reach melee";
+    };
+
     if (AttackAction::Execute(event))
     {
         LogTarget(target);
+
+        // A self-defence order is a fight, not one swing. Commit it the way the
+        // grind and enemy-player orders do: "attack target" is what the target
+        // reselect and the no-answer watchdog read, and the core victim alone
+        // is cleared by the next "select new target". Then carry the order's
+        // movement - without it the bot keeps the travel/follow spline it was
+        // on, its cast is refused while moving and a swing never gets in range,
+        // so the attacker keeps its full health while the bot dies.
+        context->GetValue<ObjectGuid>("explicit attack target")->Set(ObjectGuid());
+        context->GetValue<ObjectGuid>("attack target")->Set(target->GetGUID());
+        if (ai::SelfDefenceOrderCarriesWalk(evading) && ai->DoSpecificAction(reachName(), event, true))
+        {
+            // Carry the wait the reach booked: the engine applies this outer
+            // action's duration after Execute returns, and the default
+            // reactDelay would tick the bot again and relaunch the spline.
+            SetDuration(ai->GetAIInternalUpdateDelay());
+        }
+        else
+        {
+            ai->StopMoving();
+            SetDuration(sPlayerbotAIConfig.reactDelay);
+        }
         return true;
     }
 
@@ -333,15 +363,9 @@ bool DefendSelfAction::Execute(Event& event)
     // same reasons the grind order reports. An attacking creature that cannot be
     // hit is still worth closing on (the reach gives up after 15 s), an evading
     // one walks home invulnerable and is left alone.
-    bool const evading = target->IsCreature() && static_cast<Creature*>(target)->IsInEvadeMode();
     ai->NoteNoAnswer(target, evading ? "evading" : "attack-refused");
-    if (!evading)
-    {
-        bool const rangedKit = ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
-            !ai->HasStrategy("close", BotState::BOT_STATE_COMBAT);
-        if (ai->DoSpecificAction(rangedKit ? "reach spell" : "reach melee", event, true))
-            SetDuration(ai->GetAIInternalUpdateDelay());
-    }
+    if (ai::SelfDefenceOrderCarriesWalk(evading) && ai->DoSpecificAction(reachName(), event, true))
+        SetDuration(ai->GetAIInternalUpdateDelay());
     return false;
 }
 

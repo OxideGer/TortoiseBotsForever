@@ -268,6 +268,15 @@ bool PossibleAttackTargetsValue::IsTapped(Unit* target, Player* player)
              if (!victim) //Target is not attacking anything.
                 return true;
 
+            // The tap list is a loot rule, not a reason to stand in a mob's
+            // melee: a creature attacking this player is answerable whoever
+            // tagged it first. A grouped victim passes the group test below
+            // either way; a solo bot was refused here, and the self-defence
+            // order on such a mob was dropped by "invalid target" on the next
+            // tick - the bot stood still and died without a swing.
+            if (victim == player) //Target is attacking this player.
+                return true;
+
             if (master && victim == master) //Target is attacking master.
                 return true;
 

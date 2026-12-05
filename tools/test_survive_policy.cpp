@@ -20,6 +20,7 @@ using ai::AttackerAnswerWindowMs;
 using ai::AttackedBotRecently;
 using ai::ShouldAnswerAttacker;
 using ai::SelfDefenceOrderDue;
+using ai::SelfDefenceOrderCarriesWalk;
 using ai::ShouldDrinkAtManaPct;
 using ai::ShouldResumeDrink;
 using ai::ShouldFleeAtCriticalHealth;
@@ -159,6 +160,12 @@ int main()
     CHECK(!SelfDefenceOrderDue(true, true, false, false));    // player damager
     CHECK(!SelfDefenceOrderDue(true, false, true, false));    // already the victim
     CHECK(!SelfDefenceOrderDue(true, false, false, true));    // fighting another mob
+
+    // The order's movement half: a reachable attacker is walked into the kit's
+    // range (or stopped there); an evading one is invulnerable walking home and
+    // the reach refuses that chase, so the order must not be walked.
+    CHECK(SelfDefenceOrderCarriesWalk(false));
+    CHECK(!SelfDefenceOrderCarriesWalk(true));
 
     // Hard-mob ignore keeps the old +5 line, but never for a mob already
     // fighting the bot: that one stays valid so revenge can answer.
