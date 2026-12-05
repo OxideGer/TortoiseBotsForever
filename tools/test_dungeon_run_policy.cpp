@@ -22344,7 +22344,7 @@ static void TestLeadOffMapRenameOnlyForSelfResumingPauses()
     // The pauses that need a human keep their own note and are never resumed by the lead coming back.
     char const* const human[] = {
         "wipe loop at the gate: 2 wipes (4 death rounds) in this area (the party is not clearing it)",
-        "a death loop: Karg died 3 times at this step (revived away from the party, it dies again on its way back)",
+        "a death loop: a healer died 3 times at this step (revived away from the party, it dies again on its way back)",
         "a back-off: 4 death rounds at the gate",
         "step 2 (pull) took more than 300 s out of combat",
         "the teleport to the point of step 2 failed (no path)",
