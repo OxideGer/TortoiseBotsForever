@@ -474,7 +474,7 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbDefendMemo
     return objective;
 }
 
-// A one-off defender choice, with no memory behind it.
+// A one-off choice with no memory behind it.
 inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts)
 {
     AbDefendMemory memory;
