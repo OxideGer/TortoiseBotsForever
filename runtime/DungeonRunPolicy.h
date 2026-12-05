@@ -5128,13 +5128,16 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // in 11.5 min, an area-scoped window reset at every pack, so no pause until the wipe rule). A raid scales the
 // threshold with its size (RunDeaths: one wipe level of its members, 16 for 40 bots), a party stays at 8. The lead
 // bot's death and the deaths of a staggered collapse count: they are member deaths, and the rate is the party's. A
-// party that drops all at once (several new deaths on one tick with every member down), or loses a wipe level of its
-// members on one tick (a 20-bot raid losing 8 with the rest alive), is a wipe event, which the wipe rules own (wipes
-// 1-2 rest to full; 3 in the area pause), so those deaths are not counted here; the last death of a stagger is. A
-// living real player in the party means it has not wiped: a burst counts. A member out of the world is not dead, as
-// above, and its slot is no proof of a wipe. A skip taken at this pause and a resume clear the window, so the deaths
-// that pause already answered do not pause the next tick again, and the next tick takes the dead list it finds as
-// its baseline (members who died during the pause are no new deaths). True: the run paused.
+// party that drops all at once (every member's death on one tick), or a raid that loses its wipe level on one tick
+// (a 20-bot raid losing 8 with the rest alive), is a wipe event, which the wipe rules own (wipes 1-2 rest to full; 3
+// in the area pause), so those deaths are not counted here; the last death of a stagger is. A party's smaller burst
+// counts: 5-man members dying together with the rest alive are deaths the rate saw. A living real player in the
+// party means it has not wiped: a raid's burst then counts and may pause the run, and the player resumes it. In a
+// raid a burst of exactly RunDeaths is skipped (a regroup follows) while the same number one at a time pauses. A
+// member out of the world is not dead, as above, and its slot is no proof of a wipe. A skip taken at this pause and
+// a resume clear the window, so the deaths that pause already answered do not pause the next tick again, and the
+// next tick takes the dead list it finds as its baseline (members who died during the pause are no new deaths).
+// True: the run paused.
 inline std::string LegText(const Run& r, std::uint8_t leg);
 inline void RearmRescueAfterDeath(Run& r);
 inline void NoteLeadDeath(Run& r, const Facts& f);
@@ -5232,13 +5235,16 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
     bool const wipeForMember = !f.leadAlive || partyWipe;
     bool const newWipe = partyWipe && !r.deathRoundWipeSeen;
     r.deathRoundWipeSeen = partyWipe;
-    // A whole party dead at once is the wipe rules' event (3 wipes in the area pause, wipes 1-2 rest to full): its
-    // deaths are not the rate's. So is a one-tick burst at the wipe level (a 20-bot raid losing 8 at once with the
-    // rest alive is a collapse the raid rules regroup, not a rate pause). Every other member death counts, the lead
-    // bot's and a staggered collapse's too. A member out of the world after a late tick rides in deadNames but is no
-    // corpse (absentNames): it is skipped below and no proof of a wipe, and the last death of a stagger (one new
-    // death on an all-dead tick) counts as the member death it is, or a wipe that would have paused the run just
-    // under the threshold would slip through. A living player in the party means it has not wiped: bursts count.
+    // A tick where every member died is the party's wipe event (3 wipes in the area pause, wipes 1-2 rest to full):
+    // its deaths are not the rate's, and the wipe rules regroup the party anyway. So is a raid's one-tick burst at
+    // its wipe level (a 20-bot raid losing 8 at once with the rest alive is a collapse the raid rules regroup, not a
+    // rate pause); a party's burst is not, whatever the wipe level: a 5-man losing 3 with 2 alive counts all 3,
+    // because the rest still fight what the rate regulates. Every other member death counts, the lead bot's and a
+    // staggered collapse's too. A member out of the world after a late tick rides in deadNames but is no corpse
+    // (absentNames): it is skipped below and no proof of a wipe, and the last death of a stagger (one new death on an
+    // all-dead tick) counts as the member death it is, or a wipe that would have paused the run just under the
+    // threshold would slip through. A living player in the party means it has not wiped: a raid's burst counts even
+    // at the wipe level.
     // A skip or a resume that cleared the window takes the dead it finds as its baseline: members that died during
     // the pause are not new deaths of the tick that resumes (deadLastTick is from before the pause).
     bool const adoptDead = r.deathBaselineDue;
@@ -5248,8 +5254,11 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
         for (const std::string& name : f.deadNames)
             if (!absent.count(name) && !r.deadLastTick.count(name))
                 ++newDeaths;
-    bool const simultaneousWipe = newDeaths > 1 && f.absentNames.empty() && PartyAllDead(f);
-    bool const burstWipe = newDeaths >= WipeDead(f) && !LivingPlayer(f);
+    // Every dead member is a death of this tick (players and absent slots included in the count): one corpse left
+    // from an earlier tick means the party did not drop all at once, and the new deaths are the rate's.
+    bool const simultaneousWipe = newDeaths > 1 && f.absentNames.empty() && PartyAllDead(f) &&
+        newDeaths == PartyDead(f);
+    bool const burstWipe = f.raid.on && newDeaths >= WipeDead(f) && !LivingPlayer(f);
     bool const wipeDeaths = simultaneousWipe || burstWipe;
     bool newRealDead = false;
     for (const std::string& name : f.deadNames)

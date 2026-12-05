@@ -6923,22 +6923,57 @@ static void TestPackDeathBackOff()
         // a slot down counts, and the absent slot is no proof the party wiped.
         Run r = Start(&plan);
         Facts f = Party(0);
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 2; ++i)
             diesInFight(r, f, names[i]);
         f.anyInCombat = true;
-        // Three deaths on one tick are a burst at the party's wipe level: the wipe rules own them, the rate keeps 4.
+        // A party's burst counts: three members on one tick with two alive are deaths the rate saw (only the tick
+        // that leaves every member dead is the wipe rules').
         f.dead = 3;
         f.alive = 2;
         f.deadNames = {"Mage", "Healer", "Rogue"};
         Tick(r, f);
-        CHECK(r.state == State::Running && r.runDeathMs.size() == 4);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 5);
         f.total = 6;
         f.dead = 5;
         f.alive = 0;
         f.deadNames = {"Mage", "Healer", "Rogue", "Paladin", "Tanky"};
         f.absentNames = {"Loader"};
-        Tick(r, f); // two member deaths beside a living teammate out of the world: under the burst level, both count
+        Tick(r, f); // two member deaths beside a living teammate out of the world: both count
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+    }
+    {
+        // A 5-man loses 3 on one tick and the 2 left regroup; then 3 fall on one tick again and the last 2 one at a
+        // time (both on the tick that leaves the party all dead would be the wipe rules' event): the eighth death of
+        // the window pauses.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.anyInCombat = true;
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 3);
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        Tick(r, f);
+        f.dead = 3;
+        f.alive = 2;
+        f.deadNames = {"Mage", "Healer", "Rogue"};
+        Tick(r, f);
         CHECK(r.state == State::Running && r.runDeathMs.size() == 6);
+        f.dead = 4;
+        f.alive = 1;
+        f.deadNames = {"Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        f.dead = 5;
+        f.alive = 0;
+        f.leadAlive = false;
+        f.deadNames = {"Mage", "Healer", "Rogue", "Paladin", "Tanky"};
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 8);
+        CHECK(r.note.find("a back-off: 8 member deaths") == 0);
     }
     {
         // Five members dead in one tick is a wipe event: its deaths stay the wipe rules' and do not feed the rate.
@@ -36621,6 +36656,27 @@ static void TestRaidDeathRateScales()
             raidDies(q, g, "Bot" + std::to_string(i));
         CHECK(q.state == State::Paused && q.runDeathMs.size() == 8);
         CHECK(q.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // A raid with a living real player has not wiped: its burst counts even at the wipe level. The 21 members
+        // scale the rate to 9, so the nine bots down on one tick pause the run, and the player's resume goes on.
+        Run r = Start(&plan);
+        Facts f = Raid(0.0f, 20);
+        PlayerFact p;
+        p.name = "Player";
+        p.alive = true;
+        f.players.push_back(p);
+        CHECK(RunDeaths(f) == 9);
+        f.anyInCombat = true;
+        for (int i = 0; i < 9; ++i)
+            f.deadNames.push_back("Bot" + std::to_string(i));
+        f.dead = 9;
+        f.alive = 11;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.runDeathMs.size() == 9);
+        CHECK(r.note.find("a back-off: 9 member deaths") == 0);
+        CHECK(Resume(r));
+        CHECK(r.state == State::Running && r.runDeathMs.empty());
     }
 }
 
