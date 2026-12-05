@@ -1495,6 +1495,25 @@ public:
 
     fx::PathObs PathFromLead(float x, float y, float z) override { return QueryPath(_c, _c.lead, x, y, z); }
 
+    bool PackSpawns(std::uint32_t& read, std::uint32_t& alive) override
+    {
+        read = 0;
+        alive = 0;
+        for (auto const& authored : _authored)
+            for (std::uint32_t spawnId : authored.second)
+            {
+                if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
+                {
+                    ++read;
+                    if (creature->IsAlive())
+                        ++alive;
+                }
+                else if (_c.map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
+                    ++read; // dead, its body gone: the respawn is pending
+            }
+        return read > 0;
+    }
+
     bool LeadSees(float x, float y, float z) override
     {
         ++_c.R().losQueries;
@@ -1985,6 +2004,30 @@ void ReadStep(Ctx& c, Facts& f)
     lead.alive = c.lead->IsAlive();
     lead.mapId = c.lead->GetMapId();
     lead.name = c.lead->GetName();
+    // The step's OWN fight record (Run::stepOwnFought), one object lookup per recorded guid on the run's map: ReadStep
+    // runs every tick, in and out of combat, so a pull row sees a survivor that left the pull scan. A handle past the
+    // lookup cap stays Unknown, which never reads as gone.
+    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
+    {
+        f.stepFightRead = true;
+        std::size_t lookups = 0;
+        for (std::uint64_t handle : run.stepOwnFought)
+        {
+            DungeonRun::OwnUnitFact fact;
+            fact.guid = handle;
+            if (lookups++ < fx::kStepFightLookups)
+            {
+                ObjectGuid guid;
+                if (c.state->handles.Resolve(handle, guid))
+                {
+                    Unit* unit = ObjectAccessor::GetUnit(*c.lead, guid);
+                    fact.state = !unit ? DungeonRun::OwnUnitState::Gone
+                        : !unit->IsAlive() ? DungeonRun::OwnUnitState::Dead : DungeonRun::OwnUnitState::Alive;
+                }
+            }
+            f.stepFightUnits.push_back(fact);
+        }
+    }
     CoreStepWorld world(c, f);
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
 }

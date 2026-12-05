@@ -412,6 +412,22 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         }
         fx::ReadFightFacts(f, r.plan, engaged, &own, nullptr, true, fx::CritterOnlyCombat(partners));
     }
+    // The glue resolves the step's own fight record every tick, in and out of combat (ReadStep); the scripted world
+    // answers it from its mobs the same way.
+    if (!r.stepOwnFought.empty())
+    {
+        f.stepFightRead = true;
+        for (std::uint64_t h : r.stepOwnFought)
+        {
+            OwnUnitFact o;
+            o.guid = h;
+            o.state = OwnUnitState::Alive;
+            for (Mob const& m : w.mobs)
+                if (m.handle == h)
+                    o.state = m.alive ? OwnUnitState::Alive : OwnUnitState::Dead;
+            f.stepFightUnits.push_back(o);
+        }
+    }
     fx::ReadLeadFacts(f, lo);
 }
 

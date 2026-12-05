@@ -283,3 +283,7 @@ walkSwimX	1914	A	filled	2	the walk point the swim read was made for (Run::walkX)
 walkSwimY	1914	A	filled	2	the walk point the swim read was made for (Run::walkY)
 walkSwimZ	1914	A	filled	2	the surface z of that point (BotSwimPolicy::SwimGoalZ)
 walkSwimPointZ	1915	A	filled	2	the walk point's own z, the walk identity the read is matched by (Run::walkZ)
+stepFightUnits	1897	check	filled	1	one ObjectAccessor::GetUnit per guid of the step's own fight record (Run::stepOwnFought; Alive/Dead/Gone, a handle past the cap stays Unknown)
+stepFightRead	1898	A	filled	1	one ObjectAccessor::GetUnit per guid of the step's own fight record (Run::stepOwnFought; Alive/Dead/Gone, a handle past the cap stays Unknown)
+stepPackSpawns	1903	A	filled	1	the current pull row's own spawns: Map::GetCreatureBySpawnId and GetCreatureRespawnTime on the plan check's matched spawns
+stepPackSpawnsAlive	1904	A	filled	1	the current pull row's own spawns: Map::GetCreatureBySpawnId and GetCreatureRespawnTime on the plan check's matched spawns

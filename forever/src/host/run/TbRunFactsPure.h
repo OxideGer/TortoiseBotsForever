@@ -43,6 +43,9 @@ constexpr std::size_t kMaxHopPaths = 4;         // path queries for them (the re
 constexpr std::uint32_t kWalkBackPullCap = 40;  // pulls a walk back may make on its way before it pauses (the policy's own cap is 8: ForeverCore respawns the dungeon's packs, 7200 s in WC)
 constexpr float kWalkBackSeeYd = 30.0f;          // a walk back pulls the hostile that stands this close to the lead bot (see ReadHopUnits)
 constexpr std::size_t kHandleCap = 4096;        // guid handles kept per run
+// The step's OWN fight record (Run::stepOwnFought) resolved per tick, one object lookup each; a guid past it stays Unknown (alive until
+// proven gone), so a long fight's record can never grow the read without bound.
+constexpr std::size_t kStepFightLookups = 64;
 
 // #351: the fight read's own budget. `engagedUnits` keeps kMaxListed units, and the glue visits at most this many candidates (an attacker set entry,
 // a victim, a PvE combat reference) to find them: four a kept unit, enough to meet a pack's units more than once. Without it a raid in a dense pull
@@ -1517,6 +1520,10 @@ public:
     virtual bool BossSpawns(ai::PlanStep const& step, std::vector<BossSpawnObs>& out) = 0;
     // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
     virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
+    // The current pull row's own spawns (its unit rows, matched to the map's spawns by the plan check): how many the
+    // map resolved (`read`: a creature stands on it, or its respawn is pending) and how many of those are alive. False
+    // = not read. A spawn the map does not know is left out (unread, never dead).
+    virtual bool PackSpawns(std::uint32_t& /*read*/, std::uint32_t& /*alive*/) { return false; }
     // Hostile creatures within `range` of the lead that may be hop-pulled around (cx,cy,cz): the world applies the budget (line of sight, at most
     // kMaxHopPaths path queries) and leaves `pathRead` false on the rest.
     virtual void HopCandidates(float range, float cx, float cy, float cz, std::vector<HopObs>& out) = 0;
@@ -1693,6 +1700,17 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         case ai::PlanStepKind::Boss:
         {
             bool const boss = step->kind == ai::PlanStepKind::Boss;
+            // The pull row's own spawns, read every tick of the row (a few map lookups): its pack is alive until the
+            // map says the spawn is dead, so a row whose pack stands behind geometry is no empty row.
+            if (!boss)
+            {
+                std::uint32_t spawnsRead = 0, spawnsAlive = 0;
+                if (w.PackSpawns(spawnsRead, spawnsAlive))
+                {
+                    f.stepPackSpawns = spawnsRead;
+                    f.stepPackSpawnsAlive = spawnsAlive;
+                }
+            }
             if (boss && ownStep && !run.bossPatrolRead && !run.bossSearchWanted)
             {
                 std::uint32_t cycleMs = 0;

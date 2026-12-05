@@ -24269,6 +24269,98 @@ static void TestAFightJoinerAndATrapInTheStepFightRecord()
     CHECK(ClassifyPullRead(read, 10.0f, 10.0f) == PullRead::Residue);
 }
 
+// Gnomeregan's wall, step 148 (live 2026-12-05): the step's own pack (6212, 6234) dropped combat at 8-9 %, leashed
+// home and fell out of the pull read, while a mine (8035) stood in the fight shape at 100 %. The empty read used to
+// clear the row. The step's own record holds it until the glue proves each of its units dead or gone; the mine never
+// joins the record.
+static void TestFoughtSurvivorOutsideTheReadHoldsTheRow()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    UnitFact agent = Unit(0x101, 6212, 12.0f);
+    agent.health = 9;
+    agent.maxHealth = 100;
+    UnitFact guardian = Unit(0x102, 6234, 10.0f);
+    guardian.health = 8;
+    guardian.maxHealth = 100;
+    f.units = {agent, guardian};
+    CHECK(Tick(r, f).compare(0, 9, "pullback ") == 0);
+    UnitFact mine = Unit(0x103, 8035, 5.0f);
+    mine.attackable = false;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {agent, guardian, mine};
+    Tick(r, f);
+    CHECK(r.stepOwnFought.count(0x101));
+    CHECK(r.stepOwnFought.count(0x102));
+    CHECK(!r.stepOwnFought.count(0x103)); // a mine cannot be attacked and is no fight
+    // Out of combat: the two leashed home, out of the pull read. The glue still resolves them alive.
+    f = Party(0);
+    f.stepFightRead = true;
+    f.stepFightUnits = {{0x101, OwnUnitState::Alive}, {0x102, OwnUnitState::Alive}};
+    f.stepPackSpawns = 2;
+    f.stepPackSpawnsAlive = 2;
+    Tick(r, f);
+    CHECK(r.step == 0 && r.state == State::Running);
+    CHECK(Has(r.note, "still alive"));
+    // One dies: the row goes on holding on the other.
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}, {0x102, OwnUnitState::Alive}};
+    f.stepPackSpawnsAlive = 1;
+    Tick(r, f);
+    CHECK(r.step == 0 && r.state == State::Running);
+    // Both proven dead and the row's own spawns dead: now the row clears.
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}, {0x102, OwnUnitState::Dead}};
+    f.stepPackSpawnsAlive = 0;
+    Tick(r, f);
+    CHECK(r.step == 1 && r.note == "pack cleared");
+}
+
+// Gnomeregan's wall, try 2: the pull drew no fight at all and the pull read listed nothing (the pack stood behind
+// geometry), yet the row went on as cleared while its pack was alive. Its own spawns alive are positive evidence: the
+// row waits, and only their death clears it.
+static void TestUnengagedPullPackIsNotCleared()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212, 6234}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.stepPackSpawns = 2;
+    f.stepPackSpawnsAlive = 2;
+    for (int i = 0; i < 5; ++i)
+        Tick(r, f);
+    CHECK(r.step == 0 && r.state == State::Running);
+    CHECK(Has(r.note, "own spawns stand alive"));
+    // The pack dies (here or by an earlier fight): positive dead evidence clears the row.
+    f.stepPackSpawnsAlive = 0;
+    Tick(r, f);
+    CHECK(r.step == 1 && r.note == "pack cleared");
+}
+
+// The mine alone: an unattackable unit and no own spawn is no pack, so it never holds a row.
+static void TestATrapAloneDoesNotHoldThePullRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {8035}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    UnitFact mine = Unit(0x103, 8035, 5.0f);
+    mine.attackable = false;
+    f.units = {mine};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {mine};
+    Tick(r, f);
+    CHECK(r.stepOwnFought.empty());
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.step == 1 && r.note == "pack cleared");
+}
+
 // The wait cap: kPatrolWaitMs (60 s), or the row's timeout_s when that is shorter.
 static void WaitOut(std::uint32_t timeoutS, std::uint32_t expectS)
 {
@@ -41723,6 +41815,8 @@ static void TestClearedPullEndsWhileUnrelatedUnitsFight()
     f.engagedUnits = {Unit(0x900, 14826, 10)};
     f.ownFightRead = true;
     f.ownFightUnits = {{0x101, OwnUnitState::Dead}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}};
     r.fightMs = kFightCapMs + 5000;
     Tick(r, f);
     CHECK(r.state == State::Running && r.step == 1 && r.note == "pack cleared");
@@ -41864,6 +41958,8 @@ static void TestNewPullIsNotBypassedByTheEarlierFight()
     f.engagedUnits = {Unit(0x900, 14826, 10)};
     f.ownFightRead = true;
     f.ownFightUnits = {{0x101, OwnUnitState::Dead}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}};
     r.fightMs = kFightCapMs + 5000;
     Tick(r, f);
     CHECK(r.step == 1 && r.state == State::Running);
@@ -41980,6 +42076,8 @@ static void TestOwnFightHoldsAndTheRestRunsAfterIt(bool stale)
     f.units.clear();
     f.ownFightRead = true;
     f.ownFightUnits = {{0x101, OwnUnitState::Dead}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}};
     f.minHealerManaPct = 10;
     f.minHealthPct = 30;
     if (stale)
@@ -42024,6 +42122,8 @@ static void TestClearedPullPastTheCeilingStillRests()
     f.engagedUnits = {Unit(0x900, 14826, 10)};
     f.ownFightRead = true;
     f.ownFightUnits = {{0x101, OwnUnitState::Dead}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}};
     f.minHealerManaPct = 10;
     f.minHealthPct = 30;
     r.fightMs = kFightCapMs + 5000;
@@ -42154,6 +42254,8 @@ static void TestMidFightReEntryKeepsTheFightStart()
     f.engagedUnits = {Unit(0x900, 14826, 10)};
     f.ownFightRead = true;
     f.ownFightUnits = {{0x101, OwnUnitState::Dead}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}};
     r.fightMs = kFightCapMs + 5000;
     Tick(r, f);
     CHECK(r.step == 1 && r.state == State::Running);
@@ -42229,6 +42331,8 @@ static void TestBossDownEndsTheRowThoughTrollsKeepFighting()
     f.engagedUnits = {Unit(0x900, 14826, 10)};
     f.ownFightRead = true;
     f.ownFightUnits = {{0x101, OwnUnitState::Dead}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {{0x101, OwnUnitState::Dead}};
     r.fightMs = kFightCapMs + 5000;
     Tick(r, f);
     CHECK(r.step == 1 && r.state == State::Running);
@@ -43009,6 +43113,8 @@ static void TestFruitlessFightsEndTheRow()
     CHECK(c.step == 0 && c.phase == Phase::Rest);
     k.units.clear(); // the last unit died as the fight broke off
     k.engagedUnits.clear();
+    k.stepFightRead = true;
+    k.stepFightUnits = {{42, OwnUnitState::Dead}};
     k.minHealthPct = 100;
     for (int i = 0; i < 10 && c.step == 0; ++i)
         Tick(c, k);
@@ -45778,6 +45884,9 @@ int main()
     TestFlyingUnitOverAnotherFloorIsNotResidue();
     TestFoughtSurvivorPastTheRowRingHoldsTheStep();
     TestAFightJoinerAndATrapInTheStepFightRecord();
+    TestFoughtSurvivorOutsideTheReadHoldsTheRow();
+    TestUnengagedPullPackIsNotCleared();
+    TestATrapAloneDoesNotHoldThePullRow();
     TestGroundUnitAboveTheBandIsUnchanged();
     TestAirborneFloorAskedOnlyAboveTheBand();
     TestPullStepWaitsForItsOwnPatrolAtTheFarEnd();
