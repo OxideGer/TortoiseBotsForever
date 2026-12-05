@@ -388,6 +388,41 @@ static void TestFarHoldIsApproached()
 // after a wipe at a placed run's own start step: no walk back, no rescue)
 // approaches it first; the module's task refuses `too-far` from there and only
 // gathers from near the altar. The order goes out once the lead bot is near.
+// PR #893 live check (Dec 5 2026): the Stone Keepers' event failed and the script keeps data 1 at FAIL (2) for good.
+// The run goes back to the altar; after resume the ritual waits a bounded time for a reset that never comes and then
+// sends the order (the module now accepts FAIL as at rest, TbRunRitualPure.h EventAtRest), instead of pausing at it.
+static void TestKeepersFailRetrySendsTheRitual()
+{
+    DungeonPlan plan;
+    plan.name = "uldaman";
+    plan.steps = {KeepersRitual(), KeepersHold()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.eventData = 1;
+    f.units = {Keeper(1, true)};
+    Tick(r, f);
+    f.eventData = 2;
+    f.units = {Keeper(1, false)};
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0 && Has(r.note, "reads 2, fail"));
+    CHECK(Resume(r));
+    std::string order;
+    int ticks = 0;
+    while (order.empty() && r.state == State::Running && ticks < 2000)
+    {
+        order = Tick(r, f);
+        ++ticks;
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(order.compare(0, 23, "ritual entry:130511@104") == 0);
+    CHECK(static_cast<std::uint32_t>(ticks) * kTickMs >= kEventResetWaitMs);
+    // The retry starts the event: the hold comes next and fights it.
+    f.taskReply = 1;
+    f.eventData = 1;
+    Tick(r, f);
+    CHECK(r.step == 1 && r.state == State::Running);
+}
+
 static void TestFarRitualIsApproached()
 {
     DungeonPlan plan;
@@ -1078,6 +1113,7 @@ int main()
     TestHoldDoneByObject();
     TestFarHoldIsApproached();
     TestFarRitualIsApproached();
+    TestKeepersFailRetrySendsTheRitual();
     TestFightAtTheRitualIsTheHolds();
     TestInterruptedReplyWhileEventRunsStillReachesTheHold();
     TestRetryWaitsForTheEncounterToReset();

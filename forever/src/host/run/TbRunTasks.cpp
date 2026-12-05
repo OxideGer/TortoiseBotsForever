@@ -692,6 +692,9 @@ void EndRitual(ObjectGuid owner, RunTasks& rt, bool ok, std::string const& reaso
     if (rec) NoteTaskEvent(*rec, nowMs, "ritual", int32(task.entry), (ok ? "done: " : "failed: ") + reason);
 }
 
+static_assert(ritual::kEventNotStarted == NOT_STARTED && ritual::kEventInProgress == IN_PROGRESS &&
+    ritual::kEventFail == FAIL, "TbRunRitualPure.h mirrors the core's EncounterState");
+
 OrderAnswer BeginRitualTask(RunRec& rec, Player* lead, std::vector<Player*> const& bots,
     RC::RitualOrder const& order, uint32 nowMs)
 {
@@ -708,8 +711,8 @@ OrderAnswer BeginRitualTask(RunRec& rec, Player* lead, std::vector<Player*> cons
     RunTasks& rt = Table()[rec.leader];
     if (rt.ritual.active || !rt.byBot.empty())
         return Refuse("busy", "The run already has an active task.");
-    if (RitualScript(lead)->GetData(hold->entry) != NOT_STARTED)
-        return Refuse("busy", "The ritual encounter has not reset; no altar use was sent.");
+    if (char const* notReset = ritual::StartRefusal(RitualScript(lead)->GetData(hold->entry)))
+        return Refuse("busy", notReset);
     uint32 const required = step->param ? step->param : ai::kPlanDefaultRitualBots;
     if (order.bots.size() != required || required < 2 || required > RC::kRitualMaxBotNames)
         return Refuse("invalid", "The ritual participant count does not match the plan.");
@@ -800,8 +803,7 @@ void LookRitual(ObjectGuid owner, RunTasks& rt, uint32 dt, uint32 nowMs)
     ritual::Observation o;
     o.allReady = true;
     uint32 const event = script->GetData(task.eventId);
-    o.eventStarted = event == IN_PROGRESS || event == task.doneValue;
-    o.eventReset = event == NOT_STARTED;
+    ritual::ObserveEvent(o, event, task.doneValue);
     if (!go && !o.eventStarted)
     {
         EndRitual(owner, rt, false, "ritual altar disappeared before event confirmation", nowMs);

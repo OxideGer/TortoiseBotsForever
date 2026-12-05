@@ -456,6 +456,10 @@ Gathering is bounded to 60 seconds and event confirmation to 15 seconds (75 tota
 Changed ownership, a missing member, combat before event confirmation, a refused
 use or an ambiguous/partly used altar pauses the run. It does not clear altar users
 or skip the event. Inspect/reset the encounter before resuming a partial failure.
+The ritual starts only from an encounter at rest: not started, or failed when the
+script keeps it failed (Uldaman's Stone Keepers stay at FAIL, frozen again, until
+the altar is used). Before the order the run waits up to 60 seconds for a failed
+encounter to settle, for a boss walking home.
 This supports run orders, not the standalone `.tb cmd ritual` command or summoned
 portals. Item-use support is a separate task path.
 

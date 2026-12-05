@@ -780,9 +780,60 @@ static void TestRunRitual()
     CHECK(holds.Empty() && !holds.Claimed(11));
 }
 
+// PR #893 live check (Dec 5 2026): the Stone Keepers' event failed, the script put every keeper back
+// frozen and left instance data 1 at FAIL (2) for good, and BeginRitualTask refused each retry `busy`
+// because it accepted only NOT_STARTED: the run looped between the altar (step 121) and the hold (122).
+static void TestRitualRetryFromFail()
+{
+    namespace R = tk::ritual;
+    CHECK(R::EventAtRest(R::kEventNotStarted));
+    CHECK(R::EventAtRest(R::kEventFail));
+    CHECK(R::StartRefusal(R::kEventFail) == nullptr);
+    CHECK(R::StartRefusal(R::kEventNotStarted) == nullptr);
+    // An event under way or done is never started again.
+    CHECK(R::StartRefusal(R::kEventInProgress) != nullptr);
+    CHECK(R::StartRefusal(3) != nullptr);
+
+    // The retry itself: gathered at FAIL, three uses, then the altar sets IN_PROGRESS.
+    R::State s;
+    R::Observation o;
+    R::ObserveEvent(o, R::kEventFail, 3);
+    CHECK(o.eventReset && !o.eventStarted);
+    o.allReady = true;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        o.uniqueUsers = i;
+        CHECK(R::Advance(s, o, 3, 250).action == R::Action::Use);
+        R::Used(s, 3);
+    }
+    o.uniqueUsers = 0;
+    CHECK(R::Advance(s, o, 3, 250).action == R::Action::Wait); // still FAIL: waiting, not "not reset"
+    R::ObserveEvent(o, R::kEventInProgress, 3);
+    CHECK(o.eventStarted && !o.eventReset);
+    CHECK(R::Advance(s, o, 3, 250).action == R::Action::Done);
+
+    // A boss back home mid-gather (FAIL, then NOT_STARTED) is still at rest.
+    R::State home;
+    R::Observation h;
+    h.allReady = true;
+    R::ObserveEvent(h, R::kEventFail, 3);
+    CHECK(R::Advance(home, h, 3, 250).action == R::Action::Use);
+    R::Used(home, 3);
+    h.uniqueUsers = 1;
+    R::ObserveEvent(h, R::kEventNotStarted, 3);
+    CHECK(R::Advance(home, h, 3, 250).action == R::Action::Use);
+    // Someone else started it meanwhile: not ours.
+    R::State other;
+    R::Observation x;
+    x.allReady = true;
+    R::ObserveEvent(x, R::kEventInProgress, 3);
+    CHECK(R::Advance(other, x, 3, 250).action == R::Action::Fail);
+}
+
 int main()
 {
     TestRunRitual();
+    TestRitualRetryFromFail();
     TestGrammar();
     TestGossip();
     TestMethod();

@@ -69,6 +69,36 @@ inline Decision Advance(State& s, Observation const& o, std::size_t required, st
     return {Action::Use, "use next participant"};
 }
 
+// The core's EncounterState values a ritual reads (InstanceScript.h: NOT_STARTED 0, IN_PROGRESS 1, FAIL 2, DONE 3);
+// the host static_asserts them against the core's enum.
+constexpr std::uint32_t kEventNotStarted = 0;
+constexpr std::uint32_t kEventInProgress = 1;
+constexpr std::uint32_t kEventFail = 2;
+
+// An encounter at rest: a ritual may start it. FAIL counts: a script may keep a failed event at FAIL
+// for good once it has put it back (Uldaman's Stone Keepers: on FAIL the script respawns every keeper
+// frozen and the data stays 2 until the altar sets IN_PROGRESS again). Only accepting NOT_STARTED
+// refused every retry of that event as `busy`, and the run looped between the altar and the hold
+// (PR #893 live check, Dec 5 2026). A boss still walking home at FAIL (Archaedas) is the run
+// policy's to wait out first (RitualStep, kEventResetWaitMs) before it sends the order.
+inline bool EventAtRest(std::uint32_t data)
+{
+    return data == kEventNotStarted || data == kEventFail;
+}
+
+// Why BeginRitualTask must not send an altar use for the hold's encounter data, or nullptr.
+inline char const* StartRefusal(std::uint32_t data)
+{
+    return EventAtRest(data) ? nullptr : "The ritual encounter has not reset; no altar use was sent.";
+}
+
+// What LookRitual reads from the encounter data each tick.
+inline void ObserveEvent(Observation& o, std::uint32_t data, std::uint32_t doneValue)
+{
+    o.eventStarted = data == kEventInProgress || data == doneValue;
+    o.eventReset = EventAtRest(data);
+}
+
 inline void Used(State& s, std::size_t required)
 {
     ++s.used;

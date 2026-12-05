@@ -42,7 +42,7 @@ class RitualWiring(unittest.TestCase):
         body = function(read('TbRunTasks.cpp'), 'OrderAnswer BeginRitualTask(')
         reserve = body.index('RitualHolds().Reserve(')
         for guard in ('PlanStepKind::Ritual', 'kPlanFlagDoneData', 'kPlanFlagEncounter',
-                      'order.spec.entry != step->entry', 'GetData(hold->entry) != NOT_STARTED',
+                      'order.spec.entry != step->entry', 'ritual::StartRefusal(RitualScript(lead)->GetData(hold->entry))',
                       'GetUniqueUseCount() != 0', 'ritual.casters != required',
                       'RitualOwns(rec, bot, lead)', 'RitualHolds().Claimed(', 'Busy(run.first,'):
             self.assertLess(body.index(guard), reserve, guard)
@@ -56,6 +56,18 @@ class RitualWiring(unittest.TestCase):
                       'GetGameObjectIfCanInteractWith(', 'ritual::Advance('):
             self.assertLess(body.index(guard), use, guard)
         self.assertLess(use, body.index('ritual::Used('))
+
+    def test_event_state_read_through_the_tested_rules(self):
+        # The encounter rules are the executable ones in TbRunRitualPure.h (test_run_tasks.cpp
+        # TestRitualRetryFromFail): a FAIL the script keeps is at rest, so a retry is not refused `busy`.
+        tasks = read('TbRunTasks.cpp')
+        look = re.sub(r'//[^\n]*', '', function(tasks, 'void LookRitual('))
+        self.assertIn('ritual::ObserveEvent(o, event, task.doneValue)', look)
+        self.assertNotIn('o.eventReset =', look)
+        self.assertNotIn('o.eventStarted =', look)
+        begin = re.sub(r'//[^\n]*', '', function(tasks, 'OrderAnswer BeginRitualTask('))
+        self.assertNotIn('!= NOT_STARTED', begin)
+        self.assertIn('ritual::kEventFail == FAIL', tasks)
 
     def test_readiness_is_the_core_use_rule_without_line_of_sight(self):
         # The core's CMSG_GAME_OBJ_USE asks only GetGameObjectIfCanInteractWith, and a ritual's Use checks no
@@ -85,7 +97,9 @@ class RitualWiring(unittest.TestCase):
         self.assertEqual(pure.count('Action::Done'), 1)
         host = function(read('TbRunTasks.cpp'), 'void LookRitual(')
         self.assertIn('script->GetData(task.eventId)', host)
-        self.assertIn('event == IN_PROGRESS || event == task.doneValue', host)
+        self.assertIn('ritual::ObserveEvent(o, event, task.doneValue)', host)
+        observe = function(read('TbRunRitualPure.h'), 'inline void ObserveEvent(')
+        self.assertIn('o.eventStarted = data == kEventInProgress || data == doneValue', observe)
         self.assertNotRegex(host, r'->(?:SetData|SetGoState|AddUniqueUse)\(')
 
     def test_pause_and_finished_task_release_only_own_reservations(self):
