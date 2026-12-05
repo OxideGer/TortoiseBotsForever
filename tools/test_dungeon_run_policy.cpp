@@ -24211,42 +24211,169 @@ static void TestReviveBringFiresAfterTheDrinkCap()
     CHECK(r.state == State::Running);
 }
 
-// #898: the lead bot in a fight. The revived priest never walks and no teleport lands: it waits where it stands, and
-// after 120 s the run pauses naming it and the lead bot's fight.
-static void TestReviveBringWaitsForTheLeadBotsFight()
+// #898 r4: a boss the lead bot fights holds the revive bring back, but never for a fixed time: the member waits where
+// it stands through a 200 s fight (far past the member's own 120 s pause) and the bring goes out once it is over.
+// The run's fight has its own ceilings; the revive bring has none of its own for it.
+static void TestReviveBringWaitsOutTheLeadBotsFight()
 {
     DungeonPlan p;
-    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(100, {11322})};
-    Run r = Start(&p, 1);
-    Facts f = GraveyardParty();
-    f.dead = 1;
-    f.alive = 4;
-    f.deadNames = {"Rqpri"};
-    RevivePartySent(r, f);
-    f.dead = 0;
-    f.alive = 5;
-    f.deadNames.clear();
-    f.leadInCombat = true;
-    f.anyInCombat = true;
+    PlanStep boss = Step(PlanStepKind::Boss, -180.0f, 2186.9f, 123.4f);
+    boss.entry = 11322;
+    ai::NormalizePlanStep(boss);
+    p.steps = {boss};
+    Run r = Start(&p);
+    Facts dead = Party(-180.0f);
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    BeginRegroup(r);
+    CHECK(Tick(r, dead) == "revive party");
+    // The lead bot fights the boss: the party is in that fight, the revived priest stands at the graveyard.
+    Facts fight = GraveyardParty();
+    fight.anyInCombat = true;
+    fight.leadInCombat = true;
+    fight.engagedRead = true;
+    std::uint32_t const maxHp = 1000000;
     std::string order;
-    CHECK(ReviveBringTick(r, f, kTickMs, order));
-    CHECK(order == "stay Rqpri");
-    CHECK(r.state == State::Running);
-    for (int i = 0; i < 119; ++i)
+    bool waited = false;
+    for (int i = 0; i < 200; ++i)
     {
-        r.runMs += kTickMs;
-        order.clear();
-        (void)ReviveBringTick(r, f, kTickMs, order);
+        UnitFact u = Engaged(Unit(0xF1300011220001ull, 11322, 12));
+        u.health = maxHp - static_cast<std::uint32_t>(i / 20) * (maxHp / 100); // the fight keeps losing hp
+        u.maxHealth = maxHp;
+        u.partyHits = true;
+        fight.engagedUnits = {u};
+        order = Tick(r, fight);
         CHECK(r.state == State::Running);
         CHECK(order.rfind("bring", 0) != 0);
-        CHECK(order.empty() || order == "stay Rqpri");
+        waited = waited || r.note.find("waits where it stands while the lead bot fights") != std::string::npos;
     }
-    r.runMs += kTickMs;
-    order.clear();
-    (void)ReviveBringTick(r, f, kTickMs, order);
+    CHECK(waited);
+    CHECK(r.reviveBring.count("Rqpri") == 1);
+    // The fight ends: the bring goes out at once, the member never walked anywhere on its own.
+    Facts over = GraveyardParty();
+    over.engagedRead = true;
+    order = Tick(r, over);
+    CHECK(order == "bring Rqpri");
+    CHECK(r.state == State::Running);
+}
+
+// #898 r4: the member's own fight keeps its 120 s pause, naming the member, and a resume starts that clock over: the
+// pause already answered the time the member spent fighting.
+static void TestReviveBringPausesOnTheMemberOwnFight()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -203.0f, 2205.0f, 79.0f), PullStep(-182.7f, {4275}),
+        Step(PlanStepKind::Move, -160.0f, 2190.0f, 124.0f)};
+    Run r = Start(&p, 1);
+    Facts dead = Party(-180.0f);
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    BeginRegroup(r);
+    CHECK(Tick(r, dead) == "revive party");
+    // A patrol at the graveyard attacks it: it waits in place, and 120 s of that pauses the run naming it.
+    Facts f = GraveyardParty();
+    f.anyInCombat = true;
+    f.members[1].inCombat = true;
+    std::string order;
+    bool waited = false;
+    for (int i = 0; i < 120; ++i)
+    {
+        order = Tick(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(order.rfind("bring", 0) != 0);
+        waited = waited || r.note.find("waits where it stands while Rqpri fights") != std::string::npos;
+    }
+    CHECK(waited);
+    (void)Tick(r, f);
     CHECK(r.state == State::Paused);
-    CHECK(r.note.find("Rqpri") != std::string::npos);
-    CHECK(r.note.find("cannot be brought back: the lead bot is in combat") != std::string::npos);
+    CHECK(r.note.find("revived at the graveyard") != std::string::npos);
+    CHECK(r.note.find("Rqpri is in combat") != std::string::npos);
+    // A resume gives the fight a fresh wait: 30 s more is no second pause on the same 120 s.
+    CHECK(Resume(r));
+    waited = false;
+    for (int i = 0; i < 30; ++i)
+    {
+        order = Tick(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(order.rfind("bring", 0) != 0);
+        waited = waited || r.note.find("waits where it stands while Rqpri fights") != std::string::npos;
+    }
+    CHECK(waited);
+}
+
+// #898 r4, the review's HIGH: two members died. The run's revive raised the priest at the graveyard, where it drinks,
+// and the second member is still down past the first minute, so the run's regroup sends `revive party` again while the
+// priest is the revive bring's. That second revive must leave the drinking priest alone (the glue's `follow` would walk
+// it through the packs the way out of the entrance crosses): no `bring` goes out before it stands up, and the bring is
+// the only order that moves it.
+static void TestRevivePartyRepeatLeavesTheDrinkingMemberHeld()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -203.0f, 2205.0f, 79.0f), PullStep(-182.7f, {4275}),
+        Step(PlanStepKind::Move, -160.0f, 2190.0f, 124.0f)};
+    Run r = Start(&p, 1);
+    // Two dead: the priest and a second member the graveyard revive cannot raise (a ghost held for a rez).
+    Facts dead = Party(-180.0f);
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 3;
+    dead.dead = 2;
+    dead.deadNames = {"Rqpri", "Awbo"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    dead.reviveRouteReturn = true;
+    BeginRegroup(r);
+    CHECK(Tick(r, dead) == "revive party");
+    // The revive lands a few seconds into the regroup, so the minute's revive falls inside the priest's drink.
+    for (int i = 0; i < 5; ++i)
+        (void)Tick(r, dead);
+    // The priest is up and drinking; the second member still down. The minute's revive goes out with the priest held.
+    Facts alive = GraveyardParty();
+    alive.alive = 4;
+    alive.dead = 1;
+    alive.deadNames = {"Awbo"};
+    alive.members[1].resting = true;
+    std::string order;
+    bool repeated = false;
+    // The 60 s of the drink: the minute's revive falls inside it, the bring's own cap just after.
+    for (int i = 0; i < 60; ++i)
+    {
+        order = Tick(r, alive);
+        CHECK(r.state == State::Running);
+        CHECK(order.rfind("bring", 0) != 0); // still drinking, and the entry is the bring's own
+        if (order == "revive party")
+        {
+            repeated = true;
+            CHECK(r.reviveBring.count("Rqpri") == 1); // the revive the glue now has to keep off the priest
+        }
+    }
+    CHECK(repeated);
+    // It stands up: the bring takes it to the lead bot, never a walk back.
+    alive.members[1].resting = false;
+    CHECK(Tick(r, alive) == "bring Rqpri");
+    CHECK(r.state == State::Running);
 }
 
 // #898: two brings a revive, then the run pauses naming the member instead of a third; the revive brings never count
@@ -48055,7 +48182,9 @@ int main()
     TestSummonRefusedOutOfReachIsBrought();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();
-    TestReviveBringWaitsForTheLeadBotsFight();
+    TestReviveBringWaitsOutTheLeadBotsFight();
+    TestReviveBringPausesOnTheMemberOwnFight();
+    TestRevivePartyRepeatLeavesTheDrinkingMemberHeld();
     TestReviveBringPausesAfterTwoBrings();
     TestReviveBringNeverWithAPlayerInTheParty();
     TestRevivePartyRefusedClaimsNobody();

@@ -116,8 +116,10 @@ bool IsRouteOrWalkOwned(Party const& ctx, Player* bot)
         return false;
     std::string const name = NameOf(bot);
     DungeonRun::Run const& run = ctx.runRec->run;
+    // The run's own second `revive party` must not turn a member held where it stands for its revive bring into a
+    // follower: the follow is the navmesh's shortest path, straight through the packs the party never cleared.
     return run.routeReturn.count(name) > 0 || run.summonRouteDue.count(name) > 0 ||
-        DungeonRun::HasActiveSummonWalk(run, name);
+        run.reviveBring.count(name) > 0 || DungeonRun::HasActiveSummonWalk(run, name);
 }
 
 OrderAnswer Refuse(std::string const& code, std::string const& message)

@@ -1531,6 +1531,11 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         // move, and neither is a bound bot whose master was changed under it.
         if (!rec.bound.count(slot.guid) || BotMgr::Instance().MasterOf(slot.guid) != rec.leader)
             continue;
+        // A member held where it stands for its revive bring makes no progress on purpose (it waits for its drink or
+        // for the lead bot's fight): the revive bring owns its move, so it is left out of this watch (and of `inParty`,
+        // which drops the watch at the end).
+        if (rec.run.reviveBring.count(member->GetName()))
+            continue;
         inParty.insert(slot.guid);
         PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
         ai::revwater::Gate gate;

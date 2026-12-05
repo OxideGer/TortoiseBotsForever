@@ -215,5 +215,21 @@ class Run313WiringTest(unittest.TestCase):
                       body(POLICY, "inline bool StrandedTeleportTick(", "\n}\n"))
 
 
+    def test_a_revive_bring_member_keeps_its_move_against_the_runs_own_orders(self):
+        # The run's own second `revive party` (a member still dead, the lead down) must leave a member held where it
+        # stands for its graveyard bring alone, and so must the lead's come batch: a `follow` would walk it through the
+        # packs the way out of the entrance crosses, past the `stay` that holds it.
+        owned = body(RUN_ORDERS, "bool IsRouteOrWalkOwned(Party const& ctx, Player* bot)", "\n}\n")
+        self.assertIn("run.reviveBring.count(name) > 0", owned)
+        self.assertIn("IsRouteOrWalkOwned(ctx, bot)", body(RUN_ORDERS, "OrderAnswer DoReviveParty(", "\n}\n"))
+        self.assertIn("IsRouteOrWalkOwned(ctx, bot)", body(RUN_ORDERS, "OrderAnswer DoMove(", "\n}\n"))
+        # The swim mode's revived-member watcher leaves it alone too: it makes no progress on purpose (the drink, the
+        # lead bot's fight) and its `bring` is the only order that moves it.
+        watcher = body(RUN, "void TeleportStuckRevived(", "\n}\n")
+        self.assertIn("if (rec.run.reviveBring.count(member->GetName()))", watcher)
+        self.assertLess(watcher.index("if (rec.run.reviveBring.count(member->GetName()))"),
+                        watcher.index("ai::revwater::Tick(watch"))
+
+
 if __name__ == "__main__":
     unittest.main()

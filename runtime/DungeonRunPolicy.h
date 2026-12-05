@@ -1068,10 +1068,11 @@ constexpr float kReviveBringOutYd = 40.0f;
 constexpr float kReviveBringOutDzYd = 15.0f;
 // Its drink has this long at most before the bring goes out anyway (the bring usually fires on the tick it stands up).
 constexpr std::uint32_t kReviveBringStandMs = 60000;
-// A lead bot in a fight: the revived member waits where it stands this long, then the run pauses naming it.
-constexpr std::uint32_t kReviveBringLeadCombatMs = 120000;
-// `bring` teleports of one member for one revive: the third time pauses naming it (kReviveBringLeadCombatMs bounds the
-// other waits). These are not the far bring's, so they count neither toward its step cap nor a step's budget.
+// The revived member's own fight: it waits where it stands this long, then the run pauses naming it. The lead bot's
+// fight has no wait limit here: no teleport lands in it, and the fight has its own ceilings.
+constexpr std::uint32_t kReviveBringMemberCombatMs = 120000;
+// `bring` teleports of one member for one revive: the third time pauses naming it (kReviveBringMemberCombatMs bounds the
+// member's own fight). These are not the far bring's, so they count neither toward its step cap nor a step's budget.
 constexpr std::uint32_t kReviveBringTries = 2;
 constexpr float kRegroupWalkYdPerS = 3.0f;        // the regroup's gather ceiling allows this pace (fights on the way)
 constexpr std::uint32_t kRegroupGatherMaxMs = 180000; // ... from the farthest walker, up to this long
@@ -3313,8 +3314,8 @@ struct Run
         bool stayed = false;         // a `stay` went out (its clock reads 0 on the run's first tick otherwise)
         std::uint32_t triedMs = 0;   // ... of the last `bring` sent
         std::uint32_t tries = 0;     // `bring` teleports sent this revive
-        std::uint32_t waitMs = 0;    // a fight of the lead bot's or its own: the wait's start
-        bool waiting = false;        // ... its clock runs (the run's own clock may read 0 on its first tick)
+        std::uint32_t waitMs = 0;    // the member's own fight: the wait's start (the run's clock may read 0 on its first tick)
+        bool waiting = false;        // ... its clock runs, until the fight ends or the run resumes
     };
     std::map<std::string, ReviveBring> reviveBring;
     // The members dead when the run's own `revive party` went out: one seen alive again from this set was raised by
@@ -8256,6 +8257,12 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.offMapReturnTries.clear();
     r.rejoinTries.clear();
     r.offMapNoted.clear();
+    // A resumed run gives a revived member's own fight a fresh wait: the pause already answered the time it spent.
+    for (auto& entry : r.reviveBring)
+    {
+        entry.second.waiting = false;
+        entry.second.waitMs = 0;
+    }
     if (wait)
     {
         // The player's pause answered: the wait holds with the NPC again, the run's own guard and follow (EscortWaitTick),
@@ -24763,8 +24770,10 @@ constexpr char const* kReviveBringWhy = "revived at the graveyard";
 // only the run's revive arms it: Run::reviveCovered), alive again and outside the lead bot's area (kReviveBringOutYd, or
 // kReviveBringOutDzYd above or below it).
 // - The drink: the bring goes out on the tick it stands up (MemberFact::resting), or kReviveBringStandMs after the revive.
-// - The lead bot (or the member) in a fight: no teleport lands, and the member never walks through packs. It waits where
-//   it stands, kReviveBringLeadCombatMs at most, then the run pauses naming it.
+// - The lead bot in a fight: no teleport lands, and the member never walks through packs. It waits where it stands for
+//   as long as that fight lasts (the fight has its own ceilings), and the bring goes out once it is over.
+// - The member's own fight: the same wait, kReviveBringMemberCombatMs at most, then the run pauses naming it. A resume
+//   starts that clock over.
 // - kReviveBringTries brings a revive, kRouteReturnResendMs apart, the last with its budget to land (or its refusal to be
 //   read); a third pauses naming the member. These are not the far bring's: no step cap, no step budget. A new death
 //   starts over.
@@ -24884,33 +24893,42 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             ++it;
             continue;
         }
-        // The lead bot's fight (or the member's own): no teleport lands, and the member never walks through packs.
-        // It waits where it stands, kReviveBringLeadCombatMs at most, then the run pauses naming it.
-        bool const leadCombat = f.leadInCombat;
+        // The member's own fight: no teleport lands, and the member never walks through packs. It waits where it
+        // stands, kReviveBringMemberCombatMs at most, then the run pauses naming it.
         bool const memberCombat = m->inCombat || m->attackers > 0;
-        if (leadCombat || memberCombat)
+        if (memberCombat)
         {
             if (!st.waiting)
             {
                 st.waiting = true;
                 st.waitMs = r.runMs;
             }
-            if (r.runMs - st.waitMs >= kReviveBringLeadCombatMs)
+            if (r.runMs - st.waitMs >= kReviveBringMemberCombatMs)
             {
-                Pause(r, name + " was revived at the graveyard and cannot be brought back: " +
-                    (leadCombat ? "the lead bot is in combat" : name + " is in combat"));
+                Pause(r, name + " was revived at the graveyard and cannot be brought back: " + name + " is in combat");
                 return true;
             }
-            r.note = "revived at the graveyard: " + name + " waits where it stands while " +
-                (leadCombat ? std::string("the lead bot fights") : name + " fights") + " (" + Num(m->yd) +
-                " yd from the lead bot)";
+            r.note = "revived at the graveyard: " + name + " waits where it stands while " + name + " fights (" +
+                Num(m->yd) + " yd from the lead bot)";
             if (!m->held)
                 stay();
             ++it;
             continue;
         }
+        // No fight of its own: its clock starts over on the next one.
         st.waiting = false;
         st.waitMs = 0;
+        // The lead bot's own fight: the member waits for it to end, however long it lasts (the fight has its own
+        // ceilings), and the bring goes out once it is over.
+        if (f.leadInCombat)
+        {
+            r.note = "revived at the graveyard: " + name + " waits where it stands while the lead bot fights (" +
+                Num(m->yd) + " yd from the lead bot)";
+            if (!m->held)
+                stay();
+            ++it;
+            continue;
+        }
         // The teleport's own gates (DoBring and the glue's teleport refuse the rest). The lead bot's own rules deal
         // with a dead or off-the-floor lead bot meanwhile.
         if (!f.leadAlive || f.leadOffFloor || EngagedPlanBoss(r, f) || m->frozen || m->held)
