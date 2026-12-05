@@ -1836,6 +1836,14 @@ public:
             o.x = unit->GetPositionX();
             o.y = unit->GetPositionY();
             o.z = unit->GetPositionZ();
+            o.entry = unit->GetEntry();
+            if (CreatureData const* data = static_cast<Creature*>(unit)->GetCreatureData())   // the DB row's spawn point
+            {
+                o.hasSpawn = true;
+                o.spawnX = data->spawnPoint.GetPositionX();
+                o.spawnY = data->spawnPoint.GetPositionY();
+                o.spawnZ = data->spawnPoint.GetPositionZ();
+            }
             if (unit->IsInCombat())
             {
                 if (Unit* victim = unit->GetVictim())

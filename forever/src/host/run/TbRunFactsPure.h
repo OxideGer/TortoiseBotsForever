@@ -1228,29 +1228,39 @@ inline void ReadWaitObject(Facts& f, ObjectObs const& o)
         f.objectState = PlanObjectState(o.coreState);
 }
 
-// A hostile creature near the lead, for wait_clear: where it stands and whether it is engaged with the party.
+// A hostile creature near the lead, for wait_clear: where it stands, whether it is engaged with the party, its entry
+// and its own DB spawn (the spawn identity the row guards: a creature that walked off its spawn is still read).
 struct ClearObs
 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
     bool engaged = false;
+    std::uint32_t entry = 0;
+    bool hasSpawn = false;
+    float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
 };
 
 // Commander.cpp:12651-12672: the living hostiles within the step's 2D radius of its point; the wait counts every one (WaitClearCount); the engaged flag and
-// the z are for the timeout boundary only.
+// the z are for the timeout boundary only. A hostile whose own spawn lies in the radius is kept too, wherever the creature has walked: the row guards that
+// spawn (the Gnomeregan wall's group 10 6232).
 inline void ReadWaitClear(Facts& f, ai::PlanStep const& step, std::vector<ClearObs> const& hostiles)
 {
     for (ClearObs const& h : hostiles)
     {
-        float const dx = h.x - step.x, dy = h.y - step.y;
-        if (std::sqrt(dx * dx + dy * dy) > step.radius)
-            continue;
-        if (f.clearUnits.size() >= kMaxListed)
-            break;
         DungeonRun::HostileSpot spot;
         spot.x = h.x;
         spot.y = h.y;
         spot.z = h.z;
         spot.engaged = h.engaged;
+        spot.entry = h.entry;
+        spot.hasSpawn = h.hasSpawn;
+        spot.spawnX = h.spawnX;
+        spot.spawnY = h.spawnY;
+        spot.spawnZ = h.spawnZ;
+        float const dx = h.x - step.x, dy = h.y - step.y;
+        if (std::sqrt(dx * dx + dy * dy) > step.radius && !DungeonRun::WaitClearSpotIsSpawnBound(step, spot))
+            continue;
+        if (f.clearUnits.size() >= kMaxListed)
+            break;
         f.clearUnits.push_back(spot);
     }
 }

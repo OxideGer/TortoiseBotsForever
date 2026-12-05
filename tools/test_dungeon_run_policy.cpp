@@ -12945,6 +12945,64 @@ static void TestWaitClearEngagedPausesAtTimeout()
     CHECK(!WaitClearUnfoughtOnly(plan.steps[0], f3));
 }
 
+// Gnomeregan wall (2026-12-04): the group 10 6232 Nullifier survived the bounded wait out of combat; the timeout
+// dropped it as an unfought bystander and the party advanced to the group 11 stand 11 yd from it, the two-pack
+// fight the row exists to prevent. A wait_clear row never advances while a hostile whose own spawn lies in its
+// radius lives, wherever that creature has walked; a bystander with no spawn of its own still finishes the step.
+static void TestWaitClearBoundToTheSpawnSurvivor()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, -762.840f, 625.100f, -299.980f);
+        clear.radius = 12.0f;
+        clear.timeoutS = 2;
+        plan.steps = {clear, Step(PlanStepKind::Move, 9)};
+        return plan;
+    };
+    auto Guarded = [](float x, float y, float z) {
+        HostileSpot h{x, y, z};
+        h.entry = 6232;
+        h.hasSpawn = true;
+        h.spawnX = -762.840f;
+        h.spawnY = 625.100f;
+        h.spawnZ = -299.980f;
+        return h;
+    };
+    auto AtTimeout = [](Run& r, const Facts& f) {
+        CHECK(Tick(r, f).empty());
+        CHECK(Tick(r, f).empty()); // 1 s in, still waiting
+        CHECK(Tick(r, f).empty()); // 2 s: the wait runs out here
+    };
+    // (a) the 6232 walked off its spawn: the count sees nothing in the radius, the spawn gate holds the step.
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.seen = true;
+    f.clearUnits = {Guarded(-752.0f, 625.1f, -299.98f)};
+    AtTimeout(r, f);
+    CHECK(r.step == 0 && r.state == State::Paused);
+    CHECK(r.note.find("6232") != std::string::npos);
+    // (b) the 6232 standing on its spawn, out of combat: the same pause (the old boundary advanced).
+    DungeonPlan planB = Plan();
+    Run rb = Start(&planB);
+    Facts fb = Party(0);
+    fb.seen = true;
+    fb.clearUnits = {Guarded(-762.840f, 625.100f, -299.980f)};
+    AtTimeout(rb, fb);
+    CHECK(rb.step == 0 && rb.state == State::Paused);
+    CHECK(rb.note.find("6232") != std::string::npos);
+    // (c) a bystander with no spawn of its own (a patrol that walked in) still finishes the step at the timeout.
+    DungeonPlan planC = Plan();
+    Run rc = Start(&planC);
+    Facts fc = Party(0);
+    fc.seen = true;
+    HostileSpot stray{-760.0f, 625.1f, -299.98f};
+    fc.clearUnits = {stray};
+    AtTimeout(rc, fc);
+    CHECK(rc.state == State::Running && rc.step == 1);
+    CHECK(rc.note.find("none fighting the party") != std::string::npos);
+}
+
 static void TestTeamFlags()
 {
     DungeonPlan plan;
@@ -45599,6 +45657,7 @@ int main()
     TestWaitClearCountsEveryHostileInRadius();
     TestWaitClearTimeoutDropsUnfoughtHostiles();
     TestWaitClearEngagedPausesAtTimeout();
+    TestWaitClearBoundToTheSpawnSurvivor();
     TestTeamFlags();
     TestOtherTeamBossIsLookedAtAndFoughtUnlessFriendly();
     TestRefusedGatherIsRetriedOnceThenLeftOut();

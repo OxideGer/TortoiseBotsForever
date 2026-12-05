@@ -1622,6 +1622,12 @@ struct HostileSpot
     // EngagedWithParty: a party bot is its victim or attacks it): at the
     // timeout such a hostile still pauses the step, whatever its dz.
     bool engaged = false;
+    // Its entry and its own DB spawn (the plan rows' spawn identity): a wait_clear row that guards a specific spawn
+    // (the Gnomeregan wall's group 10 6232) never advances while a hostile whose spawn lies in its radius lives,
+    // wherever the creature has walked.
+    std::uint32_t entry = 0;
+    bool hasSpawn = false;
+    float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
 };
 // One tank of the raid order (GetRaidTankRoles), as the assigning row's `priority` slot counts it, and the state the
 // guard's assignment grace reads: a tank that is dead or charmed holds nothing. The order already drops a dead tank,
@@ -9900,6 +9906,27 @@ inline std::uint32_t WaitClearCount(const PlanStep& s, const Facts& f)
             ++nearCount;
     }
     return nearCount;
+}
+
+// Whether a wait_clear spot is one whose own DB spawn lies in the step's radius (the spawn the row guards).
+inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
+{
+    if (!h.hasSpawn)
+        return false;
+    float const dx = h.spawnX - s.x, dy = h.spawnY - s.y;
+    return std::sqrt(dx * dx + dy * dy) <= s.radius + kSpawnOwnTolYd;
+}
+
+// The living hostiles whose own spawn lies in the wait's radius: a wait_clear never advances while one lives,
+// wherever it has walked (the Gnomeregan wall's group 10 6232, left alive at spawn out of combat, was dropped as an
+// unfought bystander and the party walked to the group 11 stand 11 yd from it, the two-pack fight the row prevents).
+inline std::uint32_t WaitClearSpawnLeft(const PlanStep& s, const Facts& f)
+{
+    std::uint32_t n = 0;
+    for (const HostileSpot& h : f.clearUnits)
+        if (WaitClearSpotIsSpawnBound(s, h))
+            ++n;
+    return n;
 }
 
 // Whether every remaining hostile in the radius is one the party has not fought:
@@ -27319,14 +27346,35 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (r.phase != Phase::Wait)
                 EnterPhase(r, Phase::Wait);
             std::uint32_t const nearCount = WaitClearCount(*s, f);
-            if (nearCount == 0)
+            std::uint32_t const spawnLeft = WaitClearSpawnLeft(*s, f);
+            if (nearCount == 0 && spawnLeft == 0)
                 NextStep(r, "no hostile left near the spot");
             else if (r.phaseMs >= s->timeoutS * 1000)
             {
+                if (spawnLeft)
+                {
+                    // The spawn this row guards is still alive: never advance to the next stand on it (the old
+                    // boundary dropped an unengaged survivor as a bystander and the next pull met it).
+                    std::string entries;
+                    for (HostileSpot const& h : f.clearUnits)
+                    {
+                        if (!WaitClearSpotIsSpawnBound(*s, h))
+                            continue;
+                        std::string const e = std::to_string(h.entry);
+                        if (entries.find(e) != std::string::npos)
+                            continue;
+                        if (!entries.empty())
+                            entries += ", ";
+                        entries += e;
+                    }
+                    Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " +
+                        (entries.empty() ? std::string("a hostile") : entries) +
+                        " still alive at the spawn this wait guards: clear it, then .bot run resume, or .bot run skip");
+                }
                 // The wait ran out: hostiles left that do not fight the party (a
                 // bystander on any floor, a patrol that walked in) finish the step
                 // instead of pausing it. Anything engaged with the party pauses.
-                if (WaitClearUnfoughtOnly(*s, f))
+                else if (WaitClearUnfoughtOnly(*s, f))
                     NextStep(r, "waited " + std::to_string(s->timeoutS) + " s: " + std::to_string(nearCount) +
                         (nearCount == 1 ? " hostile" : " hostiles") + " left near the spot, none fighting the party");
                 else
