@@ -200,19 +200,24 @@ int main()
     CHECK(!DR::MoveMaySwim(true, true, false));                               // the knob off: the dry rule everywhere
     CHECK(!DR::MoveMaySwim(false, true, true));                               // a player's `.tb cmd move`
     CHECK(!DR::MoveMaySwim(true, false, true));                               // no live plan step
-    // A point: water and ocean pass at any depth (the destination may be deep water); magma, slime and dark water refuse.
+    // A point: water and ocean pass at any depth (the destination may be deep water); magma, dark water and a liquid that
+    // names a damage spell refuse.
     CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater) == L::SwimWay::Swim);
     CHECK(L::SwimPointOf(0x04 | 0x10, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater) == L::SwimWay::Swim);  // OCEAN_FLOOR ORed in
     CHECK(L::SwimPointOf(0x01, 10.0f, 9.0f, 10.0f, L::kWadeTypeOcean) == L::SwimWay::Swim);
-    CHECK(L::SwimPointOf(0x01, 10.0f, 9.0f, 10.0f, 0x01) == L::SwimWay::Refused);
-    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, 0x04) == L::SwimWay::Refused);
-    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater | 0x10) == L::SwimWay::Refused);  // dark water
+    CHECK(L::SwimPointOf(0x01, 10.0f, 9.0f, 10.0f, L::kWadeTypeMagma) == L::SwimWay::Refused);
+    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeSlime) == L::SwimWay::Swim);          // slime, no damage spell
+    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeSlime, true) == L::SwimWay::Refused);  // a damaging slime
+    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater, true) == L::SwimWay::Refused);  // a damaging water
+    CHECK(L::SwimPointOf(0x04, 10.0f, 1.0f, 9.0f, L::kWadeTypeWater | L::kWadeTypeDarkWater) == L::SwimWay::Refused);  // dark water
     CHECK(L::SwimPointOf(0, 99.0f, 0.0f, 0.0f, 0) == L::SwimWay::Dry);       // no liquid: walked
     // Deep water at a point: the bed more than a body height under the surface (2.03 yd); shallower is waded.
     CHECK(L::SwimDeepPointOf(0x04, 10.0f, 7.0f, L::kWadeTypeWater, 2.03f));
     CHECK(!L::SwimDeepPointOf(0x04, 10.0f, 8.5f, L::kWadeTypeWater, 2.03f));
-    CHECK(!L::SwimDeepPointOf(0x04, 10.0f, 7.0f, 0x01, 2.03f));  // lava is no swim water
-    // A route: every sample wet passes, the wet destination included; lava or slime on it refuses.
+    CHECK(!L::SwimDeepPointOf(0x04, 10.0f, 7.0f, L::kWadeTypeMagma, 2.03f));  // lava is no swim water
+    CHECK(L::SwimDeepPointOf(0x04, 10.0f, 7.0f, L::kWadeTypeSlime, 2.03f));   // a harmless slime swims
+    CHECK(!L::SwimDeepPointOf(0x04, 10.0f, 7.0f, L::kWadeTypeSlime, 2.03f, true));  // a damaging one does not
+    // A route: every sample wet passes, the wet destination included; lava or a damaging liquid on it refuses.
     std::vector<P> pool = { {0, 0, -1.0f}, {10, 0, -1.0f}, {40, 0, -1.0f} };   // a 40 yd pool, swim z 1 yd under the surface
     auto wetAll = [](float, float, float) { return L::SwimWay::Swim; };
     auto dryAll = [](float, float, float) { return L::SwimWay::Dry; };
@@ -232,20 +237,27 @@ int main()
     CHECK(state.decided && state.atX >= 32.5f && state.atX <= 34.5f && state.samples > 20);
 
     // ---- issue #908: a wet end point of the run's own move, with the swim mode on ----
-    // Blackfathom Deeps leg 2's deep pool is a WMO liquid: the core reports its status, level and depth, but type_flags 0 when
-    // the liquid type has no record (TerrainInfo::GetLiquidStatus fills them from the record). The old flags test read that as
-    // a hazard, so every sample of the run's route refused and the move answered "unreachable ... crosses or ends in liquid".
-    CHECK(L::SwimWaterOf(0));                                        // NEW: a liquid with no type flag is water
-    CHECK(L::SwimWaterOf(L::kWadeTypeWater) && L::SwimWaterOf(L::kWadeTypeOcean));
-    CHECK(!L::SwimWaterOf(L::kWadeTypeHazard));                      // magma | slime | dark water is no swim water
+    // Blackfathom Deeps leg 2's deep pool is a cave WMO liquid, and the module was told a **slime** there while the core gives
+    // it a breath bar and applies no slime damage (Player.cpp's slime branch is commented out): the old flags test read the
+    // slime material as a hazard, so every sample of the run's route refused and the move answered "unreachable ... crosses
+    // or ends in liquid". A pool the core gives no type flag at all (a liquid type with no record) was refused the same way.
+    CHECK(L::SwimWaterOf(0, false));                                 // NEW: a liquid with no type flag is water
+    CHECK(L::SwimWaterOf(L::kWadeTypeWater, false) && L::SwimWaterOf(L::kWadeTypeOcean, false));
+    CHECK(L::SwimWaterOf(L::kWadeTypeSlime, false));                 // NEW: the cave pool's slime material, no damage spell
+    CHECK(!L::SwimWaterOf(L::kWadeTypeSlime, true));                 // a slime that names a damage spell
+    CHECK(!L::SwimWaterOf(L::kWadeTypeMagma, false) && !L::SwimWaterOf(L::kWadeTypeDarkWater, false));
     CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0) == L::SwimWay::Swim);   // NEW: today Refused
-    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0x08) == L::SwimWay::Swim);
-    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0x01) == L::SwimWay::Refused);
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, L::kWadeTypeSlime) == L::SwimWay::Swim);      // NEW: today Refused
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, L::kWadeTypeSlime, true) == L::SwimWay::Refused);
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, L::kWadeTypeWater) == L::SwimWay::Swim);
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, L::kWadeTypeMagma) == L::SwimWay::Refused);
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, L::kWadeTypeDarkWater) == L::SwimWay::Refused);
     // The surface goal: the pool is 6.5 yd deep, so the row on its floor swims at the surface; an untyped liquid used to give
     // no goal at all and the bot walked to the floor.
     CHECK(L::SwimDeepPointOf(0x08, -31.3f, -37.8f, 0, 2.03f));       // NEW: today false
-    CHECK(L::SwimDeepPointOf(0x08, -31.3f, -37.8f, 0x08, 2.03f));
-    CHECK(!L::SwimDeepPointOf(0x08, -31.3f, -37.8f, 0x10, 2.03f));
+    CHECK(L::SwimDeepPointOf(0x08, -31.3f, -37.8f, L::kWadeTypeSlime, 2.03f));   // NEW: today false
+    CHECK(L::SwimDeepPointOf(0x08, -31.3f, -37.8f, L::kWadeTypeWater, 2.03f));
+    CHECK(!L::SwimDeepPointOf(0x08, -31.3f, -37.8f, L::kWadeTypeDarkWater, 2.03f));
     CHECK(!L::SwimDeepPointOf(0x08, -31.3f, -30.8f, 0, 2.03f));      // 0.5 yd deep: a wade, no surface goal
     // The route to the wet row: every sample untyped water passes (the lead's way and a member's way, one rule).
     auto untyped = [](float, float, float) { return L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0); };

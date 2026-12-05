@@ -35,6 +35,7 @@
 #include "Unit.h"
 
 #include "host/TbUnitHelpers.h"
+#include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/WorldPosition.h"
 
 namespace TortoiseBots
@@ -83,8 +84,8 @@ bool InLiquid(Map* map, float x, float y, float z)
 }
 
 // AiPlayerbot.DungeonRunSwim: a stand and a route over water are allowed to the swim rule (TbRunLiquid.h: water, ocean or a
-// liquid the core gives no damaging type; magma, slime and dark water refuse), so a pull of a pack standing in a pool finds a
-// wet stand instead of none and the run swims the hop. Off: every stand stays dry.
+// liquid the core gives no damage; magma, dark water and a damaging liquid refuse), so a pull of a pack standing in a pool
+// finds a wet stand instead of none and the run swims the hop. Off: every stand stays dry.
 bool SwimStand(Map* map, float x, float y, float z)
 {
     return liquid::SwimPointOnMap(map, x, y, z) == liquid::SwimWay::Swim;

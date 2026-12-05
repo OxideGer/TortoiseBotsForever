@@ -57,7 +57,10 @@ constexpr float kSwimDepthYd = 2.03128f;
 // MAP_LIQUID_TYPE_*). Lava, slime and dark water keep the RFC refusal at any depth: a run's move never wades them.
 constexpr std::uint32_t kWadeTypeWater = 0x08;
 constexpr std::uint32_t kWadeTypeOcean = 0x02;
-constexpr std::uint32_t kWadeTypeHazard = 0x01 | 0x04 | 0x10; // MAGMA | SLIME | DARK_WATER: any of them in the flags refuses the point
+constexpr std::uint32_t kWadeTypeMagma = 0x01;
+constexpr std::uint32_t kWadeTypeSlime = 0x04;
+constexpr std::uint32_t kWadeTypeDarkWater = 0x10;
+constexpr std::uint32_t kWadeTypeHazard = kWadeTypeMagma | kWadeTypeSlime | kWadeTypeDarkWater; // any of them in the flags refuses the point
 
 // What a wade move sees at one sample: dry (no liquid at the walked height, so nothing to wade), shallow (liquid up to
 // kSwimDepthYd deep and the sample not under its surface), or refused (swimming water, a non-water liquid, or deeper
@@ -117,8 +120,9 @@ inline bool PathWadeRefused(Points const& p, std::size_t n, Read&& read)
 
 // ---- swimming (AiPlayerbot.DungeonRunSwim: a run-issued move may cross and end in deep water) ----
 // One swim sample: Dry (no liquid at the walked height, so the bot walks it), Swim (a liquid the core does not name as
-// damaging: water, ocean, or a liquid with no type flag at all) or Refused (magma, slime or dark water: the run never swims
-// those, whatever the depth). The destination may be deep water: unlike a wade, the end is judged by this same rule.
+// damaging: water, ocean, a slime without a damage spell, or a liquid with no type flag at all) or Refused (magma, dark
+// water, or a liquid that names a damage spell: the run never swims those, whatever the depth). The destination may be
+// deep water: unlike a wade, the end is judged by this same rule.
 enum class SwimWay : std::uint8_t
 {
     Dry,
@@ -126,24 +130,26 @@ enum class SwimWay : std::uint8_t
     Refused,
 };
 
-// The liquid types a swim may enter. The damaging ones are named: magma and slime hurt, and dark water starts the core's
-// lethal fatigue timer (Player.cpp, UNDERWATER_INDARKWATER). Any other liquid is the water the core's own swim test
-// (IsSwimmable) already treats it as: a cave pool whose WMO liquid type has no record in the liquid type store comes back with
-// the right status, level and depth but type_flags 0 (TerrainInfo::GetLiquidStatus fills them from the record), and requiring
-// a WATER or OCEAN bit refused every row of Blackfathom Deeps' deep pool.
-inline bool SwimWaterOf(std::uint32_t typeFlags)
+// The liquid types a swim may enter. Magma hurts (the core's own lava damage) and dark water starts its lethal fatigue timer
+// (Player.cpp, UNDERWATER_INDARKWATER); any other liquid that names a damage spell is refused too (damageSpell: the liquid
+// type record's own SpellID). A slime carries no damage of its own in this core (Player.cpp's slime branch is commented out),
+// and a cave WMO's water is stored as slime material (Blackfathom Deeps' deep pool: the module was told slime and refused
+// every row of it), so a slime without a damage spell is water. So is a liquid with no type flag at all: the flag comes from
+// the liquid type record, and the core's own swim test (IsSwimmable) already reads any such liquid as water.
+inline bool SwimWaterOf(std::uint32_t typeFlags, bool damageSpell)
 {
-    return (typeFlags & kWadeTypeHazard) == 0;
+    return (typeFlags & (kWadeTypeMagma | kWadeTypeDarkWater)) == 0 && !damageSpell;
 }
 
-inline SwimWay SwimPointOf(std::uint32_t status, float level, float depthLevel, float z, std::uint32_t typeFlags)
+inline SwimWay SwimPointOf(std::uint32_t status, float level, float depthLevel, float z, std::uint32_t typeFlags,
+    bool damageSpell = false)
 {
     (void)level;
     (void)depthLevel;
     (void)z;
     if (status == 0)
         return SwimWay::Dry;
-    if (!SwimWaterOf(typeFlags))
+    if (!SwimWaterOf(typeFlags, damageSpell))
         return SwimWay::Refused;
     return SwimWay::Swim;
 }
@@ -238,13 +244,15 @@ inline bool PathSwimRefused(Points const& p, std::size_t n, Read&& read, SwimSta
     return s.refused;
 }
 
-// Deep water at a point: a liquid SwimWaterOf (any the core does not name as damaging) and its bed more than a body height
-// under the surface (BotSwimPolicy.h IsDeep): shallower water is waded. The caller substitutes the swim z for a plan point.
-inline bool SwimDeepPointOf(std::uint32_t status, float level, float depthLevel, std::uint32_t typeFlags, float collisionHeight)
+// Deep water at a point: a liquid SwimWaterOf (water, ocean, a slime without a damage spell, or no type flag when the core
+// names no damage) and its bed more than a body height under the surface (BotSwimPolicy.h IsDeep): shallower water is waded.
+// The caller substitutes the swim z for a plan point.
+inline bool SwimDeepPointOf(std::uint32_t status, float level, float depthLevel, std::uint32_t typeFlags, float collisionHeight,
+    bool damageSpell = false)
 {
     if (status == 0)
         return false;
-    if (!SwimWaterOf(typeFlags))
+    if (!SwimWaterOf(typeFlags, damageSpell))
         return false;
     return level - depthLevel > collisionHeight;
 }
@@ -422,6 +430,8 @@ struct LiquidProbe
     bool known = false;
     std::uint32_t status = 0;
     std::uint32_t typeFlags = 0;        // the answer's liquid type flags (WATER, OCEAN, MAGMA, SLIME, DARK_WATER)
+    std::uint32_t entry = 0;            // the liquid type id the core named (0: none)
+    bool damageSpell = false;           // that liquid type names a damage spell (its SpellID): a damaging liquid
     float level = 0.0f;
     float depthLevel = 0.0f;
     float Depth() const { return status != 0 ? level - depthLevel : 0.0f; }
