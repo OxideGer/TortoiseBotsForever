@@ -56,6 +56,24 @@ inline Outcome Judge(bool botDead, int mobsAlive, std::uint32_t elapsedMs, std::
     return Outcome::Running;
 }
 
+// One spawn's side of the contact test. Either unit naming the other is a fight; so is the bot's living pet, in
+// either direction. A hunter that switches to ranged calls AttackStop, which clears its victim and selection, so a
+// pet-tanked fight has no contact of the hunter's own while it shoots: counting the pet keeps that a fight.
+struct ContactState
+{
+    bool botVictimIsSpawn = false;
+    bool spawnVictimIsBot = false;
+    bool petAlive = false;
+    bool petVictimIsSpawn = false;
+    bool spawnVictimIsPet = false;
+};
+
+inline bool IsFightContact(ContactState const& state)
+{
+    return state.botVictimIsSpawn || state.spawnVictimIsBot ||
+        (state.petAlive && (state.petVictimIsSpawn || state.spawnVictimIsPet));
+}
+
 inline bool ParseU32(std::string_view text, std::uint32_t& out)
 {
     if (text.empty() || text.size() > 10)

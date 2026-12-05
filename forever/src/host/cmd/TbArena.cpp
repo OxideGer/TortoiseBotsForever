@@ -4,6 +4,7 @@
 #include "host/TbCoreGlue.h"
 #include "host/cmd/TbArena.h"
 
+#include "CharmInfo.h"
 #include "Chat.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -37,6 +38,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <map>
 #include <string>
 #include <utility>
@@ -195,12 +197,60 @@ std::string CombatStrategies(Player* bot)
     return std::string();
 }
 
+// The arena runs fight after fight with about a second between them, but a hunter's
+// Revive Pet is a 10 s channel and the class keeps Call Pet off a dead pet on purpose.
+// A pet that died in fight N therefore loaded back from its saved corpse is cleared
+// here the way EffectResurrectPet does it, so fight N+1 measures the class in combat
+// instead of a petless hunter the class had no downtime to fix.
+void RestorePet(Player* bot)
+{
+    Pet* pet = bot->GetPet();
+    if (!pet)
+    {
+        if (PetStable const* stable = bot->GetPetStable())
+        {
+            // The stable remembers the pet's dead body when it is not out; summoning slot 0 loads it for the revive.
+            auto const dead = std::find_if(stable->ActivePets.begin(), stable->ActivePets.end(),
+                [](Optional<PetStable::PetInfo> const& info) { return info && !info->Health; });
+            if (dead != stable->ActivePets.end())
+            {
+                bot->SummonPet(0, PetSaveMode(std::distance(stable->ActivePets.begin(), dead)), 0.0f, 0.0f, 0.0f, 0.0f, 0);
+                pet = bot->GetPet();
+            }
+        }
+    }
+    if (!pet)
+        return;
+    if (!pet->IsAlive())
+    {
+        float x, y, z;
+        bot->GetClosePoint(x, y, z, pet->GetCombatReach(), PET_FOLLOW_DIST, pet->GetFollowAngle());
+        pet->NearTeleportTo(x, y, z, bot->GetOrientation());
+        pet->Relocate(x, y, z, bot->GetOrientation());
+        pet->ReplaceAllDynamicFlags(UNIT_DYNFLAG_NONE);
+        pet->RemoveUnitFlag(UNIT_FLAG_SKINNABLE);
+        pet->setDeathState(ALIVE);
+        pet->ClearUnitState(UNIT_STATE_ALL_ERASABLE);
+        if (CharmInfo* ci = pet->GetCharmInfo())
+        {
+            ci->SaveStayPosition();
+            ci->SetIsAtStay(ci->HasStayCommand());
+            ci->SetIsFollowing(false);
+            ci->SetIsCommandAttack(false);
+            ci->SetIsCommandFollow(false);
+            ci->SetIsReturning(false);
+        }
+    }
+    pet->SetHealth(pet->GetMaxHealth());
+}
+
 void FillHealthAndPower(Player* bot)
 {
     bot->SetHealth(bot->GetMaxHealth());
     for (int power = POWER_MANA; power < MAX_POWERS; ++power)
         bot->SetFullPower(Powers(power));
     bot->GetSpellHistory()->ResetAllCooldowns();
+    RestorePet(bot);
 }
 
 Creature* SpawnCreature(Player* bot, ObjectGuid guid)
@@ -408,13 +458,28 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
     int alive = 0;
     bool contact = false;
     Unit* const victim = bot->GetVictim();
+    // A guardian's slot reads through the guid: GetGuardianPet() clears a normal pet's slot it does not recognise.
+    Unit* pet = bot->GetPet();
+    if (!pet)
+        if (ObjectGuid const guid = bot->GetPetGUID(); !guid.IsEmpty())
+            if (Creature* minion = ObjectAccessor::GetCreatureOrPetOrVehicle(*bot, guid))
+                if (minion->HasUnitTypeMask(UNIT_MASK_GUARDIAN))
+                    pet = minion;
+    bool const petAlive = pet && pet->IsAlive();
+    Unit* const petVictim = petAlive ? pet->GetVictim() : nullptr;
     for (ObjectGuid guid : fight.spawns)
     {
         Creature* creature = SpawnCreature(bot, guid);
         if (!creature || !creature->IsAlive())
             continue;
         ++alive;
-        if (creature->GetVictim() == bot || victim == creature)
+        ContactState state;
+        state.botVictimIsSpawn = victim == creature;
+        state.spawnVictimIsBot = creature->GetVictim() == bot;
+        state.petAlive = petAlive;
+        state.petVictimIsSpawn = petVictim == creature;
+        state.spawnVictimIsPet = petAlive && creature->GetVictim() == pet;
+        if (IsFightContact(state))
             contact = true;
     }
     if (contact)

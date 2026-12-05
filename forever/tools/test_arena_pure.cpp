@@ -31,6 +31,33 @@ int main()
     // A win beats the clock and the broke window.
     CHECK(ar::Judge(false, 0, ar::kTimeoutMs, ar::kBrokeMs) == ar::Outcome::Won);
 
+    // Contact: either side naming the other is a fight, and so is the bot's living pet in either direction —
+    // the ranged kit switch drops the hunter's own victim, so a pet tank is what keeps a shooting fight alive.
+    {
+        ar::ContactState s;
+        CHECK(!ar::IsFightContact(s));
+        s.botVictimIsSpawn = true;
+        CHECK(ar::IsFightContact(s));
+        s = {};
+        s.spawnVictimIsBot = true;
+        CHECK(ar::IsFightContact(s));
+        s = {};
+        s.petAlive = true;
+        s.petVictimIsSpawn = true;
+        CHECK(ar::IsFightContact(s));
+        s = {};
+        s.petAlive = true;
+        s.spawnVictimIsPet = true;
+        CHECK(ar::IsFightContact(s));
+        // A dead pet is not contact, whichever direction its stale victim field points.
+        s = {};
+        s.petVictimIsSpawn = true;
+        CHECK(!ar::IsFightContact(s));
+        s = {};
+        s.spawnVictimIsPet = true;
+        CHECK(!ar::IsFightContact(s));
+    }
+
     CHECK(std::strcmp(ar::OutcomeName(ar::Outcome::Won), "won") == 0);
     CHECK(std::strcmp(ar::OutcomeName(ar::Outcome::Broke), "broke") == 0);
     CHECK(std::strcmp(ar::OutcomeName(ar::Outcome::Gone), "gone") == 0);
