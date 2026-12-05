@@ -107,6 +107,17 @@ namespace ai
             areaLevel > static_cast<std::int32_t>(botLevel) + TRAVEL_ROUTE_LEVEL_MARGIN;
     }
 
+    // A guild-order leg may fly, so it never walks ground rated above the
+    // bot's own level. The pool's +5 margin lets a level-55 bot cross level-60
+    // Silithus and a level-57 bot cross level-60 Winterspring - the corridors
+    // that killed Gwen (7), Ravenblade (7) and Dreadward (3) in the 2026-12-05
+    // w11 run. Farm destinations are already held to zone level <= bot level
+    // (FarmZoneSafe); this is the same rule for the walk between them.
+    inline bool TravelRouteAreaTooHighForOrder(std::int32_t areaLevel, std::uint32_t botLevel)
+    {
+        return areaLevel > 0 && areaLevel > static_cast<std::int32_t>(botLevel);
+    }
+
     // Number of samples on a leg of this length: the two endpoints plus one
     // per step between them, never fewer than two (a leg shorter than a step
     // still gets both ends checked) and never more than the cap.

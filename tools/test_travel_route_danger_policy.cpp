@@ -119,6 +119,7 @@ int main()
     }
     std::cout << "  [PASS] Test 5: sample fractions cover 0..1\n";
 
+
     // -------------------------------------------------------------
     // Test 6: already-there waypoint exemptions (stranded escape)
     // -------------------------------------------------------------
@@ -169,6 +170,31 @@ int main()
     }
     std::cout << "  [PASS] Test 7: walk-out state with no re-entry\n";
 
-    std::cout << "\nAll 7 TortoiseBots Travel Route Danger Policy tests PASSED!\n";
+    // -------------------------------------------------------------
+    // Test 8: order-trip margin refuses ground above the bot's level
+    // -------------------------------------------------------------
+    {
+        // The two live corridors from the 2026-12-05 w11 run: the pool +5
+        // margin admits Silithus (60) for level 55 and Winterspring (60) for
+        // level 57, which is how the farm leg walked bots into the camps that
+        // killed them. The order margin rejects both.
+        CHECK(!TravelRouteAreaTooHigh(60, 55));
+        CHECK(TravelRouteAreaTooHighForOrder(60, 55));
+        CHECK(!TravelRouteAreaTooHigh(60, 57));
+        CHECK(TravelRouteAreaTooHighForOrder(60, 57));
+
+        // Boundary and failure-open behavior match the pool rule otherwise.
+        CHECK(!TravelRouteAreaTooHighForOrder(0, 55));
+        CHECK(!TravelRouteAreaTooHighForOrder(-1, 55));
+        CHECK(!TravelRouteAreaTooHighForOrder(55, 55));
+        CHECK(!TravelRouteAreaTooHighForOrder(60, 60));
+        CHECK(TravelRouteAreaTooHighForOrder(56, 55));
+        CHECK(!TravelRouteAreaTooHighForOrder(45, 55));
+        CHECK(TravelRouteAreaTooHighForOrder(46, 45));
+        CHECK(!TravelRouteAreaTooHighForOrder(30, 30));
+    }
+    std::cout << "  [PASS] Test 8: order-trip route margin\n";
+
+    std::cout << "\nAll 8 TortoiseBots Travel Route Danger Policy tests PASSED!\n";
     return 0;
 }

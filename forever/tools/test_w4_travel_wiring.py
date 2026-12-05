@@ -188,7 +188,7 @@ class StandIns(unittest.TestCase):
         # idle out as a leisure stay and let another purpose pre-empt it.
         farm = read("forever/src/host/TbHostGuildOrderFarm.cpp")
         self.assertIn('target->SetConditions({ "has guild travel order" })', farm)
-        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target)", farm)
+        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight)", farm)
         # The zone is held while the bot travels to it; a path failure counts
         # only once the bot stands in the zone it farms, while deaths count
         # wherever the leg killed the bot (grouped by the place).
