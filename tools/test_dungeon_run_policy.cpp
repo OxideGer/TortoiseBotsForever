@@ -13165,6 +13165,27 @@ static void TestWaitClearBoundToTheSpawnSurvivor()
     AtTimeout(rd, fd);
     CHECK(rd.state == State::Running && rd.step == 1);
     CHECK(rd.note.find("none fighting the party") != std::string::npos);
+    // (e) Shadowfang Keep's wait (35 yd at z 128.6): the 3859 patrol's spawn 27.1 yd out and 9.7 yd up in the next
+    // room is no guard, and the unfought-bystander rule finishes the row as it did before the spawn binding.
+    DungeonPlan planE;
+    PlanStep clearE = Step(PlanStepKind::WaitClear, -147.100f, 2171.600f, 128.600f);
+    clearE.radius = 35.0f;
+    clearE.timeoutS = 2;
+    planE.steps = {clearE, Step(PlanStepKind::Move, 9)};
+    Run re = Start(&planE);
+    Facts fe = Party(0);
+    fe.seen = true;
+    HostileSpot patrol{-164.460f, 2192.410f, 138.290f};
+    patrol.entry = 3859;
+    patrol.hasSpawn = true;
+    patrol.spawnX = -164.460f;
+    patrol.spawnY = 2192.410f;
+    patrol.spawnZ = 138.290f;
+    fe.clearUnits = {patrol};
+    CHECK(!WaitClearSpotIsSpawnBound(planE.steps[0], patrol));
+    AtTimeout(re, fe);
+    CHECK(re.state == State::Running && re.step == 1);
+    CHECK(re.note.find("none fighting the party") != std::string::npos);
 }
 
 static void TestTeamFlags()

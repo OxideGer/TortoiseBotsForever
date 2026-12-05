@@ -760,6 +760,10 @@ constexpr std::uint32_t kPatrolPullCycleMs = 90000;
 // the far end of its leader's loop said "pack cleared" in 1 s and the next
 // move walked into it).
 constexpr float kPackResidueZYd = 10.0f;          // the band's height around the step point: a unit on another floor is no residue
+// A wait_clear row's guarded spawn must be on the row's floor: the residue band's 10 yd calls nearly stacked floors one
+// (a flier, a ramp), but the wait pauses the run, so it takes the tighter "another floor" line (Shadowfang Keep's wait
+// at z 128.6 guards its room, not the 3859 patrol's spawn 9.7 yd above it in the next room).
+constexpr float kWaitGuardZYd = 8.0f;
 constexpr float kSpawnOwnTolYd = 1.0f;            // a DB spawn this close to the radius still belongs to the step
 constexpr float kSpawnPatrolSeeYd = 60.0f;        // ... and a spawn-owned patroller is listed this far out (any movement type)
 // A stand-pull pull row lists its waypoint patrollers this far outside its radius (kPatrolSeeYd otherwise): a
@@ -10490,7 +10494,7 @@ inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
         return false;
     float const dx = h.spawnX - s.x, dy = h.spawnY - s.y;
     return std::sqrt(dx * dx + dy * dy) <= s.radius + kSpawnOwnTolYd &&
-        std::fabs(h.spawnZ - s.z) <= kPackResidueZYd;
+        std::fabs(h.spawnZ - s.z) <= kWaitGuardZYd;
 }
 
 // The living hostiles whose own spawn lies in the wait's radius: a wait_clear never advances while one lives,
