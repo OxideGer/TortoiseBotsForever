@@ -234,10 +234,11 @@ def check_boundaries():
     # The paladin pull is the paladin kit's own strategy: its context registration and the strategy file change with it.
     # The run leader's step machine is the run feature's own engine code: a run
     # fix changes it with its policy test and its documentation; a rule of its
-    # gates changes inside it. Its decision capture header is generated from that
-    # struct: it changes with it. The runner finish is the bot AI's own policy: a
-    # runner's chase is bounded where its movement is decided, so it changes with
-    # its policy, its value glue and the fight anchor.
+    # gates changes inside it. Its decision capture header is generated from those
+    # structs (tools/gen_decision_capture.py), so a policy field changes it too. The
+    # runner finish is the bot AI's own policy: a runner's chase is bounded where its
+    # movement is decided, so it changes with its policy, its value glue and the fight
+    # anchor.
     settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
@@ -262,9 +263,13 @@ def check_boundaries():
                "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h",
                "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinPullStrategy.h",
-               # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the sell and
-               # loot-roll actions, the maintenance strategy and the triggers it registers change with it.
+               # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the quest-log
+               # keep policies its sale consults, the usage verdict that answers them, the sell and loot-roll actions,
+               # the maintenance strategy and the triggers it registers change with it.
                "ai/playerbot/policy/gear/BetweenRunsVendorPolicy.h", "ai/playerbot/policy/loot/LootRollPolicy.h",
+               "ai/playerbot/policy/loot/QuestLogKeepPolicy.h", "ai/playerbot/policy/loot/QuestSourceItemPolicy.h",
+               "ai/playerbot/policy/loot/QuestStockPassPolicy.h",
+               "ai/playerbot/strategy/values/ItemUsageValue.cpp", "ai/playerbot/strategy/values/ItemUsageValue.h",
                "ai/playerbot/strategy/actions/LootRollAction.cpp", "ai/playerbot/strategy/actions/LootRollAction.h",
                "ai/playerbot/strategy/actions/SellAction.cpp", "ai/playerbot/strategy/actions/SellAction.h",
                "ai/playerbot/strategy/generic/MaintenanceStrategy.cpp",
@@ -277,7 +282,23 @@ def check_boundaries():
                "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
                "ai/playerbot/strategy/actions/PullActions.cpp", "ai/playerbot/strategy/triggers/PullTriggers.cpp",
                "ai/playerbot/policy/combat/AttackerOfNonTankPolicy.h", "ai/playerbot/policy/combat/DpsTargetPolicy.h",
-               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp"}
+               "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp",
+               # A live run's crew is its own engine case: the master-target value (the follow target a bound bot
+               # takes) and the navmesh rescue's landing choice read the run's lead, and the engine-side query
+               # header carries that one question.
+               "ai/playerbot/strategy/values/MasterTargetValue.h", "ai/playerbot/strategy/actions/MovementActions.cpp",
+               # The escort guard is the run leader's own code in the tank kit: its taunt value reads the run's NPC
+               # (BotCommands::RunEscortNpc), and the question the AI asks the host lives beside the other run questions.
+               "ai/playerbot/strategy/values/AttackerOfNonTankTargetValue.cpp", "runtime/CommandedGroupQuery.h",
+               # The bot-only battleground seeder is the battleground feature's own code: the queue policy and the
+               # join/leave policy change with it.
+               "ai/playerbot/policy/bg/BgJoinLeavePolicy.h", "ai/playerbot/policy/bg/BgQueuePolicy.h",
+               # The battleground objective play is that feature's own code: its Warsong Gulch and Arathi Basin policies,
+               # the id and distance tables the three battleground rounds share, the shared move gate, and the reach stop
+               # that lets a flag carrier's walk survive the fight.
+               "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
+               "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
+               "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
@@ -316,16 +337,19 @@ def check_boundaries():
         if not name.startswith("forever/src/host/"):
             continue
         text = read(ROOT / name)
+        # A host file may pass the core's database connection strings to a child program; naming those config keys is
+        # not a database touch, so they do not count as one.
+        code = re.sub(r'"(?:Character|World)Database(?:\.Info|Info)"', '""', text)
         # A host file reaches the world only through the module's schema guard: TbSqlNames::Query for a read and
         # TbWorldWrite's ExecuteIfSchema for the one guarded write. The characters DB goes through its own guard
         # (TbCharStore), whose stores are the only host code that also commits a direct CharacterDatabase transaction:
         # the async item-durability commit. tools/test_forever_no_direct_queries.py counts every raw pool call
         # repo-wide; these tokens keep the other host files off the database entirely.
-        if "WorldDatabase" in text:
+        if "WorldDatabase" in code:
             raise AssertionError("%s reads the database directly (WorldDatabase)" % name)
-        if "CharacterDatabase" in text and "host/TbCharStore.h" not in text:
+        if "CharacterDatabase" in code and "host/TbCharStore.h" not in code:
             raise AssertionError("%s reads the database directly (CharacterDatabase)" % name)
-        if "QueryResult" in text and "host/TbSqlNames.h" not in text and "host/TbCharStore.h" not in text:
+        if "QueryResult" in code and "host/TbSqlNames.h" not in code and "host/TbCharStore.h" not in code:
             raise AssertionError("%s reads a query result without the schema guard" % name)
     return None
 

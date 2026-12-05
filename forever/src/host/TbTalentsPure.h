@@ -619,7 +619,33 @@ inline int RoleTreeTab(uint8_t classId, uint8_t lastingRole)
     return -1;
 }
 
-// The tab a bot spends in: its forced tab (a spec word, a hire's spec) first; then the tab its points are in, so a bot keeps the spec
+// The tab a spend is forced into. A forced spec tab (the owner's spec) always; else a role hire's starting tree
+// (`.bot hire paladin tank`) for as long as none of the bot's points sit in it; else none (PickSpecTabForBot reads the points, then
+// the guid). Every build in kBuildSteps puts its first point in its own tree and keeps that tree ahead at every point to 51, so
+// from the first point on the points alone keep the hire in its role's tree, whichever sync spends first.
+inline int SpendForcedTab(int forcedSpecTab, int roleTreeTab, int tab0Spent, int tab1Spent, int tab2Spent)
+{
+    if (forcedSpecTab >= 0 && forcedSpecTab <= 2)
+        return forcedSpecTab;
+    if (roleTreeTab < 0 || roleTreeTab > 2)
+        return -1;
+    int const counts[3] = { tab0Spent, tab1Spent, tab2Spent };
+    return counts[roleTreeTab] > 0 ? -1 : roleTreeTab;
+}
+
+// The role tree has done its job once a point sits in it, and is moot once a spec is forced: the sync forgets it then.
+inline bool RoleTreeDone(int forcedSpecTab, int roleTreeTab, int tab0Spent, int tab1Spent, int tab2Spent)
+{
+    if (roleTreeTab < 0 || roleTreeTab > 2 || (forcedSpecTab >= 0 && forcedSpecTab <= 2))
+        return true;
+    int const counts[3] = { tab0Spent, tab1Spent, tab2Spent };
+    return counts[roleTreeTab] > 0;
+}
+
+// Order of the two role mechanisms: a fresh role hire's starting tree (SpendForcedTab, from TbHireProvision) arrives here as
+// `forcedSpecTab` and wins for the first spend, even over a respec; once RoleTreeDone clears it, `roleTab` (the lasting role,
+// RoleTreeTab) steers the later spends and respecs.
+// The tab a bot spends in: its forced tab (a spec word, a hire's spec, a role hire's starting tree) first; then the tab its points are in, so a bot keeps the spec
 // it plays; then its own role's tree (`roleTab`, RoleTreeTab); then a roll from its guid. A respec (`respec`) has no points to
 // keep, so there the role's tree comes before the points it had: a role order followed by `.bot talents reset` takes the role's tree.
 inline int PickSpecTabForBot(uint8_t classId, uint32_t guidLow, int forcedSpecTab, int tab0Spent, int tab1Spent, int tab2Spent,

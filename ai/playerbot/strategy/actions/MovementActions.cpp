@@ -25,6 +25,7 @@
 #include "host/TbGuidKey.h"
 #include "host/TbGameObjectUse.h"
 #include "host/TbPerfGuard.h"
+#include "host/bg/TbBgObjective.h"
 #include "playerbot/GrindSpotPolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/TravelRouteCachePolicy.h"
@@ -1943,6 +1944,11 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
+    // A battleground step that must move in combat owns the bot's movement (a flag carrier running the flag home, a defender
+    // returning a stolen flag): a point walk would cancel its route. It still attacks whatever comes into reach.
+    if (TortoiseBots::bg::BgObjectiveWalkHolds(bot))
+        return true;
+
     // Magma guard (MagmaHazardPolicy.h, RFC r3-19z20): on an instance map no
     // move ends in magma and no route walks into it (a bot already in magma
     // may walk out). The refusal memory is checked first: a destination
@@ -2435,9 +2441,18 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
     if (!map || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->GetTransport() || bot->IsInFlight())
         return false;
 
-    // Its master: the player or bot it answers to, else the group's master (a bot leader it follows).
+    // Its master: a live bot-led run's lead for a member, and nobody for the lead itself: the `.tb master` commander is never
+    // the rescue's landing spot. Otherwise the player or bot it answers to, else the group's master.
     Player* master = ai->GetMaster();
-    if (!master || master == bot)
+    ObjectGuid const runLead = TortoiseBots::BotCommands::BotLedRunLead(bot);
+    if (!runLead.IsEmpty())
+    {
+        master = nullptr;
+        if (runLead != bot->GetGUID())
+            if (Unit* lead = ai->GetUnit(runLead); lead && lead->IsPlayer())
+                master = static_cast<Player*>(lead);
+    }
+    else if (!master || master == bot)
         master = ai->GetGroupMaster();
     bool const hasMaster = master && master != bot && master->IsInWorld() && !master->IsBeingTeleported() &&
         master->GetMapId() == bot->GetMapId() && master->GetInstanceId() == bot->GetInstanceId() &&
@@ -3504,6 +3519,10 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
         sLog.outDetail("[BOT CHASE] %s: CanMove() blocked", (bot->GetName().c_str()));
         return false;
     }
+
+    // The carrier's route home outranks a chase: moving would cancel the walk (host/bg/TbBgObjective.h).
+    if (TortoiseBots::bg::BgObjectiveWalkHolds(bot))
+        return true;
 
     if (!ai->IsSafe(obj))
     {
