@@ -39,7 +39,7 @@ class CorpsePackGlue(unittest.TestCase):
         read = block(facts, "void ReadCorpseFacts(", "fx::Config ReadConfig()")
         self.assertIn("for (Player* bot : c.bots)", read)
         self.assertIn("bot->IsAlive()", read)
-        self.assertIn("ReadRunnerPacksImpl(searcher, ObjectGuid(), x, y, z, packs)", read)
+        self.assertIn("ReadRunnerPacksImpl(searcher, ObjectGuid(), x, y, z, DungeonRun::kCorpseScanYd, packs)", read)
         self.assertIn("reach.guid = c.H(p.guid);", read)
         self.assertIn("f.corpseReach.push_back(reach);", read)
         self.assertIn("f.corpseRead = true;", read)

@@ -800,19 +800,42 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     }
     if (corpseWalk)
     {
-        // The whole way must lie inside the pack read around the body: beyond kFleeScanYd no creature was read, so a
-        // walk there would be sent blind.
+        // The whole way must lie inside the walk's own envelope around the body: the run only walks members read end
+        // to end, and a way that leaves it is not the run's regroup any more. The read itself reaches kCorpseScanYd, so
+        // a pack that could hold a point of that envelope near its edge is in it.
         if (!check.pathRead)
             return Refuse("unread", NameOf(bot) + "'s way to the lead bot's body was not read.");
         for (G3D::Vector3 const& p : check.way)
             if (ai::PlanDistance(p.x, p.y, p.z, ctx.runRec->run.corpseScanX, ctx.runRec->run.corpseScanY,
                     ctx.runRec->run.corpseScanZ) > DungeonRun::kFleeScanYd)
-                return Refuse("unread", NameOf(bot) + "'s way to the lead bot's body leaves the pack read around it.");
+                return Refuse("unread", NameOf(bot) + "'s way to the lead bot's body leaves the walk's envelope around it.");
         auto const none = [](std::uint64_t) { return false; };
-        for (G3D::Vector3 const& p : check.way)
-            if (ai::RunnerBesidePack(0, p.x, p.y, p.z, ctx.runRec->run.corpseWayPacks, none,
-                    DungeonRun::kLiveHostileMarginYd))
+        auto const beside = [&](float x, float y, float z)
+        {
+            return ai::RunnerBesidePack(0, x, y, z, ctx.runRec->run.corpseWayPacks, none,
+                DungeonRun::kLiveHostileMarginYd);
+        };
+        for (std::size_t i = 0; i < check.way.size(); ++i)
+        {
+            G3D::Vector3 const& p = check.way[i];
+            if (beside(p.x, p.y, p.z))
                 return Refuse("pack", NameOf(bot) + "'s way to the lead bot's body passes a live, unpulled pack.");
+            // The vertices alone can straddle a pack's reach on a long leg: each leg is sampled like the policy's
+            // straight-line test (kLiveHostileMarginYd steps), so a pack beside the middle of a detour is seen.
+            if (i == 0)
+                continue;
+            G3D::Vector3 const& q = check.way[i - 1];
+            float const dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z;
+            float const leg = std::sqrt(dx * dx + dy * dy + dz * dz);
+            std::uint32_t const steps =
+                leg > 0.0f ? static_cast<std::uint32_t>(leg / DungeonRun::kLiveHostileMarginYd) : 0;
+            for (std::uint32_t s = 1; s < steps; ++s)
+            {
+                float const t = static_cast<float>(s) / static_cast<float>(steps);
+                if (beside(q.x + dx * t, q.y + dy * t, q.z + dz * t))
+                    return Refuse("pack", NameOf(bot) + "'s way to the lead bot's body passes a live, unpulled pack.");
+            }
+        }
     }
     Batch batch(ctx.fromRun);
     batch.Add(bot, "come", true, true);

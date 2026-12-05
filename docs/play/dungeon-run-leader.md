@@ -391,8 +391,8 @@ The run protects itself with these rules:
   chasing heal targets away from it and the resurrector stands by the corpse when the fight ends. Members still in a fight finish it: the run's walk is a
   hold the fight lifts, and the out-of-combat gather and the regroup take their return afterwards. A member another walk or a crowd-control hold already
   owns is left out, and no walk goes out while a live unpulled pack stands within its aggro reach of the body or of the way to it (the walk's real
-  route is checked against that pack read, so a staircase detour cannot pass one the straight line misses, and a way that leaves that read around the
-  body is not walked). A walk the game refuses rests that member ten seconds before its next try. A `lead-corpse` event
+  route is checked against that pack read, every leg of it, so a staircase detour cannot pass one the straight line misses, and a way that leaves the
+  body's own area is not walked). A walk the game refuses rests that member ten seconds before its next try. A `lead-corpse` event
   names that step, and out of combat the regroup's resurrection hold takes the body from there. The recovery is bounded at 120 s and then pauses the run
   naming the dead lead bot. A run with a real player, a raid and an event keep today's rules.
 - It applies the player-led rules below.

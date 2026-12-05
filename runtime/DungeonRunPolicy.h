@@ -1003,9 +1003,10 @@ constexpr float kKillFirstMaxYd = 15.0f;
 // line is no finish yet: it is a runner the bots' own AI may take.
 constexpr float kFleeFinishHealthPct = 30.0f;
 constexpr float kFleeFinishLeashYd = 30.0f;
-// How far around the fleeing unit (Run::fleeScanWanted) or the dead lead bot's body (Run::corpseScanWanted) the glue
-// reads the live packs: enough for any unit whose aggro reach plus kLiveHostileMarginYd could hold the runner or the
-// walk to the body, and bounded like the rescue's own read.
+// How far around the fleeing unit (Run::fleeScanWanted) the glue reads the live packs: enough for any unit whose
+// aggro reach plus kLiveHostileMarginYd could hold the runner, and bounded like the rescue's own read. The corpse
+// regroup (Run::corpseScanWanted) reads wider (kCorpseScanYd): its walk may be checked along a route near this
+// envelope's edge, where a pack just outside a read of this size could still hold the walker.
 constexpr float kFleeScanYd = 60.0f;
 // A fight that ended with such a unit is no round of the row's yet: its round is settled (a kill clears the count, a
 // fruitless one counts) once the chase is over, and at most this long after the fight ended. One order per unit, never
@@ -2043,9 +2044,9 @@ struct Facts
     // never starts on an unread one, and stops when the read puts a live unpulled pack by its way.
     std::uint64_t fleeReadGuid = 0;
     std::vector<StandPackReach> fleeReach;
-    // The corpse regroup's own pack read (Run::corpseScanWanted): the live, not friendly creatures within kFleeScanYd
-    // of the dead lead bot's body, with their aggro reach, and whether it answered. A walk waits for that read (the
-    // 120 s cap bounds the wait); a read that puts a pack by the body or the way to it stops it.
+    // The corpse regroup's own pack read (Run::corpseScanWanted): the live, not friendly creatures within
+    // kCorpseScanYd of the dead lead bot's body, with their aggro reach, and whether it answered. A walk waits for
+    // that read (the 120 s cap bounds the wait); a read that puts a pack by the body or the way to it stops it.
     bool corpseRead = false;
     std::vector<StandPackReach> corpseReach;
     std::vector<ai::ApproachPoint> fetchSpots;
@@ -3035,6 +3036,7 @@ struct Run
         std::uint64_t sentMs = 0;   // the run's clock of the member's last corpse walk (the round-robin)
         float bestYd = 0.0f;        // the closest it came to the body since that walk
         std::uint32_t stallMs = 0;  // since it last made way toward the body
+        std::string order;          // the walk text sent (OrderRefused tells a late failure of it apart)
     };
     std::uint32_t leadCorpseMs = 0;
     std::map<std::string, CorpseWalk> leadCorpseWalk;
@@ -6339,6 +6341,10 @@ constexpr float kFetchClearMarginYd = 3.0f;      // a return point stands this f
 // teleports that must not happen; ZG walk 32: the pack spread 50 yd wider than its plan radius and engaged the lead
 // bot 0.6 yd after a "safe" teleport).
 constexpr float kLiveHostileMarginYd = 8.0f;
+// The corpse regroup's own pack read around the body (Facts::corpseReach) reaches this far: the walk stays within
+// kFleeScanYd of the body, and the core caps a creature's aggro radius at 45 yd (Creature::GetAttackDistance), so a
+// pack within its reach plus kLiveHostileMarginYd of any point on that walk is read.
+constexpr float kCorpseScanYd = kFleeScanYd + 45.0f + kLiveHostileMarginYd;
 // The glue's scan around a rescue point for those hostiles: a pack's units stand a few tens of yards off it, and the
 // widest aggro reach stays inside this.
 constexpr float kRescueScanYd = 80.0f;
@@ -9811,20 +9817,37 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         return;
     }
     // The dead lead's corpse walk (LeadCorpseTick) the host refused: that member rests before its next try, so one
-    // walk the navmesh cannot make does not take every tick from the rest of the regroup.
-    if (!r.leadCorpseOrder.empty() && order == r.leadCorpseOrder)
+    // walk the navmesh cannot make does not take every tick from the rest of the regroup. The executor reports an
+    // accepted walk's failure on a later tick, after the next member's walk may have replaced leadCorpseOrder, so the
+    // text each member was sent is kept with its progress record and matched there too.
     {
-        std::string const rest = order.substr(5);
-        std::string const name = rest.substr(0, rest.find(' '));
+        std::string name;
+        bool current = false;
+        if (!r.leadCorpseOrder.empty() && order == r.leadCorpseOrder)
+        {
+            std::string const after = order.substr(5);
+            name = after.substr(0, after.find(' '));
+            current = true;
+        }
+        else
+        {
+            for (auto const& [member, walk] : r.leadCorpseWalk)
+                if (walk.order == order)
+                {
+                    name = member;
+                    break;
+                }
+        }
         if (!name.empty())
         {
             r.leadCorpseRest[name] = r.runMs + kLeadCorpseRefusedMs;
             r.leadCorpseWalk.erase(name); // the refused walk is not one under way: the next goes out fresh
+            if (current)
+                r.leadCorpseOrder.clear();
+            r.note = "the lead bot is dead: " + name + "'s walk to its body was refused (" + answer +
+                "): tried again shortly";
+            return;
         }
-        r.leadCorpseOrder.clear();
-        r.note = "the lead bot is dead: " + name + "'s walk to its body was refused (" + answer +
-            "): tried again shortly";
-        return;
     }
     // A member's catch-up walk the host refused (no path to the escort): its stored point is dropped and it is tried
     // again after the order spacing, whatever the NPC does (a standstill would otherwise hold the retry off for good).
@@ -27429,6 +27452,7 @@ inline bool LeadCorpseTick(Run& r, const Facts& f, std::uint32_t dt, std::string
     walk.bestYd = ai::PlanDistance(pick->x, pick->y, pick->z, f.leadX, f.leadY, f.leadZ);
     walk.stallMs = 0;
     order = WalkOrder(pick->name, f.leadX, f.leadY, f.leadZ);
+    walk.order = order;
     r.leadCorpseOrder = order;
     r.note = "the lead bot is dead: the party regroups on its body (" + pick->name + " walks to it, " +
         Num(pick->yd) + " yd)";

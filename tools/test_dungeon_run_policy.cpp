@@ -11064,6 +11064,39 @@ static void TestDeadLeadCorpseWalkRefusalRests()
     CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
 }
 
+// #904 (review r5): the executor can report a walk's failure on a later tick, after another member's walk replaced
+// the run's last order. The refused member still rests and its stale progress record is dropped, so its failing walk
+// is not re-sent every five seconds without the refusal cooldown, and the other member's walk is left alone.
+static void TestDeadLeadCorpseWalkLateRefusalRests()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    f.members = {Mem("Mage", 49), Mem("Rogue", 51)};
+    f.corpseRead = true;
+    for (int s = 1; s < 30; ++s)
+        CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
+    CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0"); // Rogue's walk is no longer the run's last order
+    OrderRefused(r, "walk Rogue 10.0 0.0 0.0", "failed: the walk did not start");
+    CHECK(r.leadCorpseWalk.find("Rogue") == r.leadCorpseWalk.end());
+    CHECK(r.leadCorpseWalk.count("Mage") == 1);
+    CHECK(r.leadCorpseOrder == "walk Mage 10.0 0.0 0.0");
+    // Rogue rests ten seconds: Mage's walk is left alone while it makes no way for five, then re-sent.
+    for (int s = 0; s < 4; ++s)
+        CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
+    for (int s = 0; s < 4; ++s)
+        CHECK(Tick(r, f).empty());
+    // The rest over, the refused member is due again.
+    CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
+}
+
 // Review round 1: the leash walk never takes a member the cleared route return owns (one movement owner per bot per
 // tick), and the cap clock counts the out-of-combat hold only: a long fight cannot pause the run at its end.
 static void TestHealerLeashLeavesRouteReturnsAlone()
@@ -47884,6 +47917,7 @@ int main()
     TestDeadLeadWalksOutOfCombatMembersEveryTick();
     TestDeadLeadDoesNotDragMembersOutOfAFight();
     TestDeadLeadCorpseWalkRefusalRests();
+    TestDeadLeadCorpseWalkLateRefusalRests();
     TestDeadLeadRegroupLeavesRouteWalkersAlone();
     TestDeadLeadRegroupWaitsOutAWipeAndPacks();
     TestDeadLeadRegroupWaitsForItsOwnPackRead();

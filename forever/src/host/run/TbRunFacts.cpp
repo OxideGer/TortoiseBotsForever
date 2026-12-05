@@ -286,16 +286,17 @@ struct RunnerPackObs
     float reachYd = 0.0f;
 };
 
-bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackObs>& out)
+bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
+    std::vector<RunnerPackObs>& out)
 {
     out.clear();
     Map* const map = lead ? lead->FindMap() : nullptr;
-    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kFleeScanYd))
+    if (!map || !GridsLoadedAround(map, x, y, range))
         return false;
     std::list<Creature*> found;
-    FleePackHostileNear check{lead, skip, x, y, z, DungeonRun::kFleeScanYd};
+    FleePackHostileNear check{lead, skip, x, y, z, range};
     Trinity::CreatureListSearcher<FleePackHostileNear> searcher(lead, found, check);
-    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kFleeScanYd);
+    Cell::VisitAllObjects(x, y, map, searcher, range);
     if (found.size() > 4 * fx::kMaxListed)
         return false; // a cut list could have dropped the near one: not read
     for (Creature* creature : found)
@@ -320,7 +321,7 @@ void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, Dungeo
     if (!skip || !c.state->handles.Resolve(skip, runner))
         return;
     std::vector<RunnerPackObs> packs;
-    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, packs))
+    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, DungeonRun::kFleeScanYd, packs))
         return;
     for (RunnerPackObs const& p : packs)
     {
@@ -337,8 +338,8 @@ void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, Dungeo
 }
 
 // The corpse regroup's own pack read (Run::corpseScanWanted, DungeonRunPolicy.h LeadCorpseTick): the flee read's scan
-// around the dead lead bot's body, with a living member as the searcher (the lead is dead: the scan is keyed to a
-// living member's map and attack distance). A read that does not answer sends no walk.
+// around the dead lead bot's body at kCorpseScanYd, with a living member as the searcher (the lead is dead: the scan is
+// keyed to a member's map and attack distance). A read that does not answer sends no walk.
 void ReadCorpseFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
 {
     Player* searcher = nullptr;
@@ -351,7 +352,7 @@ void ReadCorpseFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
     if (!searcher || !searcher->FindMap())
         return;
     std::vector<RunnerPackObs> packs;
-    if (!ReadRunnerPacksImpl(searcher, ObjectGuid(), x, y, z, packs))
+    if (!ReadRunnerPacksImpl(searcher, ObjectGuid(), x, y, z, DungeonRun::kCorpseScanYd, packs))
         return;
     for (RunnerPackObs const& p : packs)
     {
@@ -2017,7 +2018,7 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
 {
     out.clear();
     std::vector<RunnerPackObs> packs;
-    if (!ReadRunnerPacksImpl(lead, skip, x, y, z, packs))
+    if (!ReadRunnerPacksImpl(lead, skip, x, y, z, DungeonRun::kFleeScanYd, packs))
         return false;
     for (RunnerPackObs const& p : packs)
     {
