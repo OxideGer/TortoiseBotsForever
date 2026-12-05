@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 524288 (8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). The next free bit: 1048576 (8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
     // boss only: the boss may stand out of the party's reach by design (Stormwrought Ruins' Eldermaw 62661 swims a
@@ -196,6 +196,10 @@ namespace ai
     // his death). kPlanFlagSkipUnreachable is the old explicit skip and keeps that meaning on the rows that carry it;
     // both on one row is refused (BadParam). Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoSkip = 262144;
+    // move, pull or boss only: the row's own point may lie in deep water; the run swims it at the surface (DungeonRunSwim). Plan data
+    // only, the swim counterpart of kPlanFlagWadeOk: the engine infers the water from the liquid read, and the bit gates nothing.
+    // Any other kind with this flag is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagSwimOk = 524288;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -629,6 +633,9 @@ namespace ai
         if ((step.flags & kPlanFlagEscortNpc) && step.kind != PlanStepKind::Hold)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWadeOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
+            step.kind != PlanStepKind::Boss)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagSwimOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
             step.kind != PlanStepKind::Boss)
             return PlanStepRefusal::BadParam;
         if (step.exactLaunch && step.kind != PlanStepKind::MoveDirect)
