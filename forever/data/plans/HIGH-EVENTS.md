@@ -23,3 +23,6 @@ The dedicated tests use the existing Python row/spawn/reference checks and byte-
 Provenance: module base `0b6ab7e902da8cf942ab9c8169c97cc1f0d0c3bc`, pinned core `909a69a07dc19bec30bbe5729f566aee2a34fe3f`, `src/server/scripts/Custom/Classic/instances/{scholomance,stratholme,dire_maul}` and the core's `2026_11_21_18_world_forever_dire_maul_old_ironbark.sql`. Static creature/object coordinates come from the committed `spawns-map289/329/429.tsv` inventories. No external donor code is copied.
 
 Before runtime acceptance: validate every floor/link/liquid transition, the new acquisition points and pylon approaches, transformed/ported NPC behavior, delayed-wave timing, both-team door/key readiness and the final replayed creature templates. Gandling's portal isolation and the finite Scholomance corpse resurrection remain existing combat behavior to verify, not new AI implemented here. No core or host seam changes are included. North remains a kill route, untouched by these corrections.
+
+The [event boss stand follow-up](../../docs/event-boss-stands.md) records the plain
+Timmy/Ramstein coverage and the explicitly retained Gandling room-teleport gap.
