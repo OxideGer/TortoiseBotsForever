@@ -23944,8 +23944,9 @@ static void TestRevivePartyRefusedClaimsNobody()
     CHECK(order.rfind("walk Rqpri ", 0) == 0);
 }
 
-// #898 review: a ghost that already released is left alone by the run's `revive party`: it is no member that revive
-// raised, so its own recovery at the graveyard keeps the old walk (no bring, no false event).
+// #898 review: a ghost that already released and a member out of the world are left alone by the run's `revive party`:
+// they are no members that revive raised, so the ghost's own recovery at the graveyard keeps the old walk (no bring, no
+// false event).
 static void TestReviveBringLeavesAReleasedGhost()
 {
     DungeonPlan p;
@@ -23957,10 +23958,11 @@ static void TestReviveBringLeavesAReleasedGhost()
     dead.leadX = -180.0f;
     dead.leadY = 2186.9f;
     dead.leadZ = 123.4f;
-    dead.alive = 4;
-    dead.dead = 1;
-    dead.deadNames = {"Rqpri"};
+    dead.alive = 3;
+    dead.dead = 2;
+    dead.deadNames = {"Rqpri", "Awol"};
     dead.ghostNames = {"Rqpri"};
+    dead.absentNames = {"Awol"};
     MemberFact tanky = Mem("Tanky", 0);
     tanky.x = dead.leadX;
     tanky.y = dead.leadY;

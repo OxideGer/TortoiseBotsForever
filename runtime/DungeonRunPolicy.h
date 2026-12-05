@@ -24601,16 +24601,17 @@ inline void PauseKeepsFallingBehind(Run& r, const std::string& name, float yd)
 
 // The run's own `revive party` went out: the members dead now are the ones that revive may raise (a release puts a
 // member at the instance entrance, the graveyard). ReviveBringTick reads them when they are alive again. A ghost that
-// already released is left alone by the order (the core revives only the dead that have not released), so it is not
-// covered; a refused order unmakes the whole set (OrderRefused).
+// already released and a member out of the world are left alone by the order (the core revives only the dead that have
+// not released, and no order reaches an offline bot), so they are not covered; a refused order unmakes the whole set
+// (OrderRefused).
 inline void RevivePartySent(Run& r, const Facts& f)
 {
-    auto ghost = [&f](const std::string& name)
+    auto listed = [](const std::vector<std::string>& names, const std::string& name)
     {
-        return std::find(f.ghostNames.begin(), f.ghostNames.end(), name) != f.ghostNames.end();
+        return std::find(names.begin(), names.end(), name) != names.end();
     };
     for (const std::string& name : f.deadNames)
-        if (!name.empty() && !ghost(name))
+        if (!name.empty() && !listed(f.ghostNames, name) && !listed(f.absentNames, name))
             r.reviveCovered.insert(name);
 }
 
