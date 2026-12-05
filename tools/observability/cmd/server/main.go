@@ -185,13 +185,24 @@ func writeIconFile(dir, name string, data []byte) bool {
 
 func main() {
 	acknowledgeStopRequest()
+	// A container restart sends SIGTERM (Ctrl+C, SIGINT), and the Windows auto-start closes this process's stdin: both
+	// must be readable before the first startup step that can block, or a stop during startup is missed and ingestion
+	// may accept a fight no shutdown will flush.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Windows has no SIGTERM; the worldserver's auto-start holds the write end of this process's stdin and closes it to
+	// ask for a clean stop. Off by default, so a hand-started daemon keeps its console input.
+	stopOnStdinEOF := flag.Bool("stop-on-stdin-eof", getEnv("TBDASH_STOP_ON_STDIN_EOF", "") == "1", "Treat the end of stdin as a stop request, then drain HTTP and flush queued fights (the worldserver's auto-start sets it; env TBDASH_STOP_ON_STDIN_EOF=1)")
+	if *stopOnStdinEOF {
+		// Windows has no SIGTERM to deliver, so the worldserver's auto-start closes the stdin pipe it gave the child.
+		var stopStdin context.CancelFunc
+		ctx, stopStdin = stopOnStdinEnd(ctx, os.Stdin)
+		defer stopStdin()
+	}
 	httpPort := flag.Int("http-port", getEnvInt("HTTP_PORT", 8095), "HTTP server port")
 	// The worldserver's auto-start picks a free port that is none of its own (world, RA, SOAP, status) and passes it with
 	// this flag: moving to a higher port here could land on a port the worldserver opens right after.
 	httpPortExact := flag.Bool("http-port-exact", getEnv("TBDASH_HTTP_PORT_EXACT", "") == "1", "Listen on -http-port only and exit if it is taken, never on a higher port (the worldserver's auto-start sets it; env TBDASH_HTTP_PORT_EXACT=1)")
-	// Windows has no SIGTERM; the worldserver's auto-start holds the write end of this process's stdin and closes it to
-	// ask for a clean stop. Off by default, so a hand-started daemon keeps its console input.
-	stopOnStdinEOF := flag.Bool("stop-on-stdin-eof", getEnv("TBDASH_STOP_ON_STDIN_EOF", "") == "1", "Treat the end of stdin as a stop request, then drain HTTP and flush queued fights (the worldserver's auto-start sets it; env TBDASH_STOP_ON_STDIN_EOF=1)")
 	// 127.0.0.1 by default: the dashboard is a management surface, so it must
 	// not silently listen on all interfaces. Containers and LAN setups set
 	// 0.0.0.0 (HTTP_HOST) to make the port publishable.
@@ -692,9 +703,6 @@ func main() {
 	}
 	if len(forwards) > 0 {
 		log.Printf("[UDP] Forwarding every telemetry datagram to %s", strings.Join(forwards, ", "))
-	}
-	if err := udpListener.Start(); err != nil {
-		log.Fatalf("Failed to start UDP listener: %v", err)
 	}
 
 	// The live stream's gauge and dropped counter for Prometheus; a once-a-
@@ -1378,6 +1386,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("HTTP server failed: %v", err)
 	}
+	if stopDuringStartup(ctx, httpListener, historyStore) {
+		return
+	}
 	if port != *httpPort {
 		log.Printf("[HTTP] Port %d is used by another program; the dashboard uses port %d instead", *httpPort, port)
 	}
@@ -1392,15 +1403,10 @@ func main() {
 		IdleTimeout:  60 * time.Second,
 	}
 
-	// A container restart sends SIGTERM (Ctrl+C, SIGINT): without a handler the process would die and lose the fights still
-	// waiting in the history writer.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if *stopOnStdinEOF {
-		// Windows has no SIGTERM to deliver, so the worldserver's auto-start closes the stdin pipe it gave the child.
-		var stopStdin context.CancelFunc
-		ctx, stopStdin = stopOnStdinEnd(ctx, os.Stdin)
-		defer stopStdin()
+	// Ingestion starts last: every step above can block on the database, the icon cache or the web port, and a stop that
+	// arrived during it already left through stopDuringStartup. A fight the daemon could not flush is never accepted.
+	if err := udpListener.Start(); err != nil {
+		log.Fatalf("Failed to start UDP listener: %v", err)
 	}
 	if err := serve(ctx, server, httpListener, udpListener, historyStore); err != nil {
 		log.Fatalf("HTTP server failed: %v", err)
@@ -1418,6 +1424,23 @@ func stopOnStdinEnd(parent context.Context, in io.Reader) (context.Context, cont
 		cancel()
 	}()
 	return ctx, cancel
+}
+
+// stopDuringStartup reports whether a stop arrived while the daemon was still initialising and, if so, releases what
+// startup had already opened: the web port and the history writer, whose Close writes what it holds. The caller then
+// returns without ingesting, so a stop the launcher sent is never answered by starting to accept fights.
+func stopDuringStartup(ctx context.Context, ln net.Listener, fights *history.Store) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	log.Printf("[HTTP] Stopping before ingestion: %v", ctx.Err())
+	if ln != nil {
+		_ = ln.Close()
+	}
+	deadline, cancel := context.WithTimeout(context.Background(), historyShutdownTimeout)
+	defer cancel()
+	fights.Close(deadline)
+	return true
 }
 
 // shutdownTimeout bounds the HTTP drain (an open SSE stream may never go idle; the rest of the shutdown still runs), and

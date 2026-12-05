@@ -130,6 +130,26 @@ class DashboardAutostartWiring(unittest.TestCase):
         self.assertIn("TestAcknowledgeStopHandleWritesOneByte", handshake)
         self.assertNotIn("no stop request can reach it on Windows", text(DOC))
 
+    def test_stop_is_armed_before_ingestion(self):
+        # A stop that arrives during startup must never be missed: the signal and stdin handling are armed before the
+        # blocking startup work, ingestion starts after all of it, and a stop seen before then flushes instead of ingesting.
+        main_go = text(MAIN_GO)
+        armed = main_go.index("signal.NotifyContext(")
+        stdin_armed = main_go.index("stopOnStdinEnd(ctx, os.Stdin)")
+        icon_cache = main_go.index("iconCache := iconCacheDir()")
+        self.assertLess(armed, icon_cache, "the stop signal must be armed before the blocking startup work")
+        self.assertLess(stdin_armed, icon_cache, "the stdin stop must be armed before the blocking startup work")
+        start = main_go.index("udpListener.Start()")
+        gate = main_go.index("stopDuringStartup(")
+        self.assertLess(main_go.index("httpListener, port, err := listenHTTP("), start,
+                        "the web port is settled before ingestion can accept a fight")
+        self.assertLess(gate, start, "a stop seen during startup must be handled before ingestion starts")
+        self.assertLess(main_go.index("history.Open("), start)
+        helper = main_go[main_go.index("func stopDuringStartup("):]
+        self.assertIn("fights.Close(deadline)", helper)
+        shutdown = text(ROOT / "tools/observability/cmd/server/startupstop_test.go")
+        self.assertIn("TestStopDuringStartupFlushesQueuedHistory", shutdown)
+
     def test_stop_aborts_the_port_scan(self):
         # Stop() joins the worker, which may sit in the ten-port probe loop; the flag check keeps the join short.
         cpp = text(LAUNCHER_CPP)
