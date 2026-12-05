@@ -65,6 +65,19 @@ class CorpsePackGlue(unittest.TestCase):
         self.assertIn("HasActiveSummonWalk(r, name)", owner)
         self.assertIn("r.routeReturnResume.count(name) > 0", owner)
 
+    def test_the_walk_executor_checks_the_corpse_route_against_the_read(self):
+        # The policy's straight-line test cannot see a stair's detour: the corpse read's live, unpulled packs travel to
+        # the executor (Run::corpseWayPacks), which checks the route it really walks before queuing the `come`.
+        policy = repo("runtime/DungeonRunPolicy.h")
+        tick = block(policy, "inline bool LeadCorpseTick(", "// The run's named events of this tick")
+        self.assertIn("r.corpseWayPacks.push_back(pack);", tick)
+        self.assertIn("if (!FightPackPulled(r, f, pack.guid))", tick)
+        orders = text("host/run/TbRunOrders.cpp")
+        walk = block(orders, "OrderAnswer DoWalk(", "// One member's teleport of an approach skip")
+        self.assertIn("ctx.runRec->run.corpseWayPacks", walk)
+        self.assertIn("ai::RunnerBesidePack(", walk)
+        self.assertIn('Refuse("pack"', walk)
+
 
 if __name__ == "__main__":
     unittest.main()

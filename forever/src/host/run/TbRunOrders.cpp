@@ -200,6 +200,9 @@ struct MoveCheck
     liquid::SwimState swimTrace;    // a swim move's first refused sample (or its long wet stretch), empty on any other order
     liquid::LiquidProbe liquidProbe; // the refusal's sample: the core's status, level and depth there (the live log line)
     float liquidX = 0.0f, liquidY = 0.0f, liquidZ = 0.0f;
+    // The walked route's points, only when the caller asked (keepWay): the dead lead's corpse walk checks them against
+    // the run's own pack read, since the policy's straight-line test cannot see a stair or corridor detour.
+    std::vector<G3D::Vector3> way;
 };
 
 // The one line every liquid refusal writes: the core's sampled depth, status and position at the point the move was
@@ -244,7 +247,8 @@ bool SwimOrder(Party const& ctx)
 // water, it is lifted to the surface like any point with no floor under it, and then judged by its path), and the path is one query with no steep-slope
 // exclusion and no permissive retry (ExcludeSteepSlopes is not ported: the path may use a slope Turtle excludes, the verdict is never stricter than
 // the mesh).
-MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gather, bool wade, bool swim)
+MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gather, bool wade, bool swim,
+    bool keepWay = false)
 {
     MoveCheck check;
     Map* map = mover->GetMap();
@@ -296,6 +300,8 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         // of TbRunLiquid.h: wet samples only as the contiguous prefix that holds the origin, the destination dry. A path that is not a real path (fewer than two
         // points: no route at all) falls back to the straight line, which is what a shortcut walks.
         Movement::PointsArray const& way = PathPointsCompat(path);
+        if (keepWay)
+            check.way.assign(way.begin(), way.end());
         auto const wet = [map](float x, float y, float z) { return liquid::PointRefusedOnMap(map, x, y, z); };
         if (swim)
         {
@@ -779,7 +785,10 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     // origin gate and the same shallow rule.
     bool const wade = WadeOrder(ctx);
     bool const swim = SwimOrder(ctx);
-    MoveCheck const check = CheckLeadMove(bot, wanted, ctx.fromRun, false, wade, swim);
+    // The dead lead's corpse walk (DungeonRun::LeadCorpseTick) is checked along the route the member really walks
+    // against the run's read of live, unpulled packs: the policy's straight-line test cannot see a stair's detour.
+    bool const keepWay = ctx.runRec && !ctx.runRec->run.corpseWayPacks.empty();
+    MoveCheck const check = CheckLeadMove(bot, wanted, ctx.fromRun, false, wade, swim, keepWay);
     od::Judged const judged = od::JudgeMove(check.facts);
     if (!judged.ok)
         return Refuse(judged);
@@ -787,6 +796,14 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     {
         LogLiquidRefusal(ctx, NameOf(bot), check.liquidProbe, check.liquidX, check.liquidY, check.liquidZ);
         return Refuse("unreachable", NameOf(bot) + "'s way to that point crosses or ends in liquid (lava or water): no walkable path avoids it.");
+    }
+    if (keepWay)
+    {
+        auto const none = [](std::uint64_t) { return false; };
+        for (G3D::Vector3 const& p : check.way)
+            if (ai::RunnerBesidePack(0, p.x, p.y, p.z, ctx.runRec->run.corpseWayPacks, none,
+                    DungeonRun::kLiveHostileMarginYd))
+                return Refuse("pack", NameOf(bot) + "'s way to the lead bot's body passes a live, unpulled pack.");
     }
     Batch batch(ctx.fromRun);
     batch.Add(bot, "come", true, true);

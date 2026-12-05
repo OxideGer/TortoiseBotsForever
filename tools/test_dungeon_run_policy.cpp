@@ -10800,10 +10800,10 @@ static void TestHealerLeashHoldsTheStep()
     CHECK(q.step == 1);
 }
 
-// #904 (cause A, live #911 step 281): the leash's walk is re-issued on every tick the fight goes on, to the lead
-// bot's spot of that tick, never to a snapshot: one order every 10 s left the healer walking to where the lead bot
-// had stood while it fought away. Back over the mana line the leash lets go.
-static void TestHealerLeashReissuedEveryTick()
+// #904 (cause A, live #911 step 281): the leash re-aims the walk at the lead bot's spot, never at a snapshot, but
+// it leaves a walk that is carrying the healer alone: every fresh `come` resets the bot's engine, so a walk under
+// way is only replaced once it makes no way. Back over the mana line the leash lets go, and a refused walk rests.
+static void TestHealerLeashReaimsWithoutResetting()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(10, {1}), Step(PlanStepKind::Rest)};
@@ -10815,14 +10815,26 @@ static void TestHealerLeashReissuedEveryTick()
     healer.manaPct = 5;
     f.members = {healer};
     CHECK(Tick(r, f) == "walk Healy 10.0 0.0 0.0");
-    // The fight carries the lead bot on: the very next tick's walk is aimed there, not 10 s later.
+    // The healer walks toward that point: no fresh order (a fresh `come` would reset its engine).
+    f.members[0].x = 50;
+    CHECK(Tick(r, f).empty());
+    f.members[0].x = 20;
+    CHECK(Tick(r, f).empty());
+    // It arrives; the lead bot fought on to 24: four ticks of no way, then the walk is aimed at the lead bot now.
+    f.members[0].x = 10;
+    CHECK(Tick(r, f).empty());
     f.leadX = 24;
+    for (int i = 0; i < 4; ++i)
+        CHECK(Tick(r, f).empty());
     CHECK(Tick(r, f) == "walk Healy 24.0 0.0 0.0");
-    f.leadX = 31;
-    CHECK(Tick(r, f) == "walk Healy 31.0 0.0 0.0");
-    // The healer drinks back over the line: no leash order.
+    // A walk the host refused rests: no new order on the next ticks.
+    std::string const refused = "walk Healy 24.0 0.0 0.0";
+    OrderRefused(r, refused, "unreachable: no path");
+    CHECK(Tick(r, f).empty());
+    // The healer drinks back over the line: no leash order and no hold.
     f.members[0].manaPct = 65;
     CHECK(Tick(r, f).empty());
+    CHECK(!r.healerLeashHold);
 }
 
 // #904 (cause C): the dead lead's recovery. The lead bot dead 30 s into a fight, no plan boss engaged and its body
@@ -10965,6 +10977,30 @@ static void TestDeadLeadDoesNotDragMembersOutOfAFight()
     for (int s = 0; s < 80; ++s)
         CHECK(Tick(r, f).empty());
     CHECK(TakeRunEvents(r).empty());
+}
+
+// #904 (review): a corpse walk the host refused rests that member, so a body no path reaches from it does not take
+// every tick from the rest of the regroup; the other out-of-combat member keeps the ticks meanwhile.
+static void TestDeadLeadCorpseWalkRefusalRests()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    f.members = {Mem("Mage", 49), Mem("Rogue", 51)};
+    f.corpseRead = true;
+    for (int s = 1; s < 30; ++s)
+        CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
+    OrderRefused(r, "walk Rogue 10.0 0.0 0.0", "unreachable: no path to the lead bot");
+    // The refused member rests: the other takes the ticks until the rest is over, then the refused one is due.
+    for (int s = 0; s < 9; ++s)
+        CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
+    CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
 }
 
 // Review round 1: the leash walk never takes a member the cleared route return owns (one movement owner per bot per
@@ -47778,12 +47814,13 @@ int main()
     TestNearWipeLatchHoldsThroughTheWipe();
     TestLeadDiesFirstThenTheWipeRegroups();
     TestHealerLeashHoldsTheStep();
-    TestHealerLeashReissuedEveryTick();
+    TestHealerLeashReaimsWithoutResetting();
     TestHealerLeashLeavesRouteReturnsAlone();
     TestHealerLeashClockIsOutOfCombatOnly();
     TestDeadLeadRegroupsOnTheCorpse();
     TestDeadLeadWalksOutOfCombatMembersEveryTick();
     TestDeadLeadDoesNotDragMembersOutOfAFight();
+    TestDeadLeadCorpseWalkRefusalRests();
     TestDeadLeadRegroupLeavesRouteWalkersAlone();
     TestDeadLeadRegroupWaitsOutAWipeAndPacks();
     TestDeadLeadRegroupWaitsForItsOwnPackRead();
