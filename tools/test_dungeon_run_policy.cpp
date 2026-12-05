@@ -22351,7 +22351,7 @@ static void TestCeilingPauseResumesByItself()
     // Any other pause after the ceiling's clears it.
     Run o = Start(&plan);
     ceilingPause(o);
-    Pause(o, "the lead bot is not on the plan's map (70)");
+    Pause(o, "lead off the plan map: the lead bot is not on the plan's map (70)");
     CHECK(!o.ceilingPaused);
     CHECK(!CeilingFightOverWhilePaused(o, false, kCeilingQuietMs * 2) && o.state == State::Paused);
     // A manual resume and a skip clear it as well.
@@ -22367,9 +22367,9 @@ static void TestCeilingPauseResumesByItself()
     CHECK(!CeilingFightOverWhilePaused(u, false, kCeilingQuietMs * 2) && u.state == State::Running);
 }
 
-// pip S2 Deadmines 2026-10-26: the lead bot left map 36, the run paused on "the
-// lead bot is not on the plan's map", and nothing resumed it (> 2 min with the
-// lead back beside the player). The pause goes on by itself once the lead bot
+// pip S2 Deadmines 2026-10-26: the lead bot left map 36, the run paused on "lead off
+// the plan map", and nothing resumed it (> 2 min with the lead back beside the
+// player). The pause goes on by itself once the lead bot
 // is alive, in world, not teleporting and on the plan's map for
 // kLeadBackSettleMs, once per step; a player's pause never resumes by itself.
 static void TestLeadOffMapPauseResumesByItself()
@@ -22382,7 +22382,13 @@ static void TestLeadOffMapPauseResumesByItself()
     Run r = Start(&plan);
     PauseLeadOffMap(r, 36);
     CHECK(r.state == State::Paused && r.leadOffMapPaused &&
-        r.note == "the lead bot is not on the plan's map (36)");
+        r.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    // The paused tick's watch: a readable lead on another map renames any pause at once, while a lead that is
+    // out of the world or mid-teleport (a release, a resurrection) keeps the pause it caused.
+    CHECK(LeadStandsOffPlanMap(true, true, false, 0, 36));
+    CHECK(!LeadStandsOffPlanMap(true, true, false, 36, 36));
+    CHECK(!LeadStandsOffPlanMap(false, false, false, 0, 36));
+    CHECK(!LeadStandsOffPlanMap(true, true, true, 0, 36));
     // Off the map (or not back long enough): still paused.
     CHECK(!LeadBackWhilePaused(r, false, 10000) && r.state == State::Paused);
     CHECK(!LeadBackWhilePaused(r, true, 3000) && r.state == State::Paused);
@@ -22409,7 +22415,7 @@ static void TestLeadOffMapPauseResumesByItself()
     // Any other pause after the lead-back one clears it.
     Run o = Start(&plan);
     PauseLeadOffMap(o, 36);
-    Pause(o, "the lead bot is not on the plan's map (70)");
+    Pause(o, "lead off the plan map: the lead bot is not on the plan's map (70)");
     CHECK(!o.leadOffMapPaused);
     CHECK(!LeadBackWhilePaused(o, true, 10000) && o.state == State::Paused);
     // A manual resume and a skip clear it as well.
@@ -22423,6 +22429,97 @@ static void TestLeadOffMapPauseResumesByItself()
     // A running run is untouched.
     Run u = Start(&plan);
     CHECK(!LeadBackWhilePaused(u, true, 10000) && u.state == State::Running);
+}
+
+// A closed-door hold that the lead's own trip off the plan map renames keeps its resume condition: the door read
+// open is still what ends it. The lead coming back does not resume a run that stands at a closed door.
+static void TestDoorHoldSurvivesLeadOffMap()
+{
+    DungeonPlan plan = DoorPlan();
+    plan.map = 36;
+    Run r = Start(&plan);
+    Facts closed = DoorFacts("Hypeer", true);
+    CHECK(GlueDoorTick(r, closed).empty());
+    CHECK(r.state == State::Paused && r.doorPaused);
+    std::string const doorNote = r.note;
+    CHECK(RenamePauseToLeadOffMap(r, true, true, false, 0, plan.map));
+    CHECK(r.state == State::Paused && r.leadOffMapPaused && r.doorPaused);
+    CHECK(r.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    // Back on the plan's map, the door still closed: the off-map name goes on, the door's reason is what stands.
+    CHECK(!LeadBackWhilePaused(r, true, kLeadBackSettleMs * 2) && r.state == State::Paused);
+    CHECK(r.doorPaused && r.leadOffMapPaused);
+    CHECK(r.note == doorNote);
+    // The door reads open: the hold ends, and the off-map name with it.
+    Facts open = DoorFacts("Hypeer", false);
+    CHECK(DoorOpenWhilePaused(r, open));
+    CHECK(r.state == State::Running && !r.doorPaused && !r.leadOffMapPaused);
+}
+
+// The paused tick renames a pause to `lead-off-map` only when that pause goes on by itself: the name brings the
+// automatic resume with it (LeadBackWhilePaused). A pause that needs a human (a wipe loop, a death loop, a back-off,
+// a step's ceiling, a player's order) keeps its note and its stop.
+static void TestLeadOffMapRenameOnlyForSelfResumingPauses()
+{
+    DungeonPlan plan;
+    PlanStep wait = Step(PlanStepKind::WaitObject, 1, 2, 3);
+    wait.entry = 124369;
+    wait.param = 1;
+    plan.steps = {wait, Step(PlanStepKind::Move, 9)};
+    std::uint32_t const planMap = 36;
+    // The lead stands on another map and can be read.
+    auto const leadOffMap = [](Run& r)
+    {
+        return RenamePauseToLeadOffMap(r, true, true, false, 0, 36);
+    };
+    // The fight ceiling's own pause (an automatic one).
+    auto const ceilingPause = [&](Run& r)
+    {
+        r.fighting = true;
+        r.fightMs = kFightCapMs + 1000;
+        Facts g = Party(0);
+        g.anyInCombat = true;
+        Tick(r, g);
+    };
+    // The pauses that need a human keep their own note and are never resumed by the lead coming back.
+    char const* const human[] = {
+        "wipe loop at the gate: 2 wipes (4 death rounds) in this area (the party is not clearing it)",
+        "a death loop: a healer died 3 times at this step (revived away from the party, it dies again on its way back)",
+        "a back-off: 4 death rounds at the gate",
+        "step 2 (pull) took more than 300 s out of combat",
+        "the teleport to the point of step 2 failed (no path)",
+    };
+    for (char const* note : human)
+    {
+        Run r = Start(&plan);
+        Pause(r, note);
+        std::string const kept = r.note;
+        CHECK(!r.resumesByItself && !leadOffMap(r));
+        CHECK(r.state == State::Paused && r.note == kept && !r.leadOffMapPaused);
+        CHECK(!LeadBackWhilePaused(r, true, 60000) && r.state == State::Paused);
+    }
+    // A player's pause stays as well.
+    Run p = Start(&plan);
+    PausePlayer(p, "paused by .bot run pause");
+    std::string const playerNote = p.note;
+    CHECK(!p.resumesByItself && !leadOffMap(p) && p.state == State::Paused && p.note == playerNote && !p.leadOffMapPaused);
+    CHECK(!LeadBackWhilePaused(p, true, 60000) && p.state == State::Paused);
+    // A fight-ceiling pause goes on by itself: the rename names the lead at once, and the lead coming back resumes it.
+    Run c = Start(&plan);
+    ceilingPause(c);
+    CHECK(c.state == State::Paused && c.ceilingPaused && c.resumesByItself);
+    CHECK(leadOffMap(c));
+    CHECK(c.state == State::Paused && c.leadOffMapPaused && !c.ceilingPaused && c.resumesByItself &&
+        c.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    CHECK(!LeadBackWhilePaused(c, true, 3000) && c.state == State::Paused);
+    CHECK(LeadBackWhilePaused(c, true, 6000) && c.state == State::Running && !c.resumesByItself);
+    // A lead that cannot be read (out of the world, mid-teleport) or that is back on the plan's map is never renamed.
+    Run u = Start(&plan);
+    ceilingPause(u);
+    CHECK(!RenamePauseToLeadOffMap(u, false, false, false, 0, planMap));
+    CHECK(!RenamePauseToLeadOffMap(u, true, false, false, 0, planMap));
+    CHECK(!RenamePauseToLeadOffMap(u, true, true, true, 0, planMap));
+    CHECK(!RenamePauseToLeadOffMap(u, true, true, false, planMap, planMap));
+    CHECK(u.state == State::Paused && u.ceilingPaused && !u.leadOffMapPaused);
 }
 
 // #313 point 2, as reworked: which lead-bot states are the off-map pause (LeadCountsOffMap). The first #313 rule counted a dead lead bot as back
@@ -45769,6 +45866,8 @@ int main()
     TestWalkBackResendBound();
     TestCeilingPauseResumesByItself();
     TestLeadOffMapPauseResumesByItself();
+    TestDoorHoldSurvivesLeadOffMap();
+    TestLeadOffMapRenameOnlyForSelfResumingPauses();
     TestLeadCountsOffMapStates();
     TestDeadLeadOffPlanMapStaysPaused();
     TestPullHoldsHealerInPlace();
