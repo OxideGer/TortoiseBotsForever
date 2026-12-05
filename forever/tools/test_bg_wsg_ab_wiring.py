@@ -12,7 +12,8 @@ What it pins:
   5 the pure policies' cases (both maps, both sides, a flipped node, a dropped flag) pass in a standalone C++ test
   6 the dropped-flag locator follows the live game object, not the carrier's last point, in a standalone C++ test
   7 the AB attacker's contest clock runs across the flickering column and gives the node up at the give-up window
-  8 the AB roles are kept for each bot's stay (the guid rank on the first sight, joiners fill a short defender slot), the host
+  8 the AB roles are kept for each bot's stay (the guid rank on the first sight, joiners fill a short defender slot, an attacker
+    is promoted after 30 s short of a defender, a bot the match's list lacks keeps its place), the host
     passes each node's last owner, the attacker's rank, the nodes a live defender guards and whether the bot is one of the
     side's two call responders
 """
@@ -142,6 +143,10 @@ def check_policies(src):
     assert "AbStickyRoles(" in ab and "AbRoleOf(" in ab, "the AB roles are kept for a bot's stay"
     assert "AbGuardedNodes(" in ab and "AbAtGraveyard(" in ab, "a node is guarded by a live defender not at its graveyard"
     assert "AbCallResponders(" in ab and "kAbCallResponders = 2" in ab, "an unguarded call sends the two lowest-ranked attackers"
+    assert "kAbRefillMs = 30000" in ab and "AbRefillDefender(" in ab and "AbCarryRoster(" in ab and "AbStampDeath(" in ab, \
+        "the AB role refill, the roster carry and the graveyard clock are pure"
+    assert "AbCallKept(" in ab and "lastContestedMs" in ab, \
+        "a held call is kept without asking the responder set, and the contest clock runs through held seconds"
     assert "kAbCaptureMs + kAbCaptureEdgeSlackMs" in ab and "kAbCaptureEdgeSlackMs = 1500" in ab, \
         "the capture edge allows for the sampling slack"
     assert "AbPrepareClickFacts(" in ab and "AbRecordClickAttempt(" in ab, "bounded click retries are tracked"
@@ -188,11 +193,18 @@ def check_both_sides_in_host(src):
         "entry.guarded[index] = AbGuardedNodes(entry.roles[index], bots, points, now);" in ab, \
         "the nodes a live defender guards are passed to the policy"
     assert "facts.answersCall = AbAnswersCall(instance.responders[SideIndex(side)], guid);" in ab and \
-        "entry.responders[index] = AbCallResponders(entry.roles[index], bots);" in ab, \
+        "entry.responders[index] = AbCallResponders(entry.roles[index], bots, now);" in ab, \
         "whether the bot is one of the side's call responders is passed to the policy"
-    assert "lastDeadMs[counter] = now != 0 ? now : 1;" in ab, "a bot's last dead sample is kept for the graveyard window"
-    assert "AbRoster(sample, battleground, side, entry.rosters[index]);" in ab, \
+    assert "AbStampDeath(lastDeadMs, counter, player == nullptr || bot.alive, now)" in ab and \
+        "AbPruneDeaths(entry.lastDeadMs, now);" in ab, \
+        "a bot's last dead sample is kept for the graveyard window and pruned after it"
+    assert "AbRoster(sample, battleground, side, entry.roles[index], entry.lastSeenMs, now, entry.rosters[index]);" in ab, \
         "the roster lists the side's free bots in the match, dead or alive"
+    assert "AbCarryRoster(roster, previous, lastSeenMs," in ab, \
+        "a rostered bot the match's player list lacks this second stays by the carried roles"
+    assert "AbRefillDefender(entry.roles[index], entry.shortSinceMs[index], callHolders, now);" in ab and \
+        "lane.memory.call >= 0" in ab, \
+        "a side short of a defender for 30 s promotes an attacker that holds no call"
 
     # H1: the carrier's walk home outranks the fight, and the engine keeps off that walk.
     assert "objective.why == WsgWhy::CarryHome" in wsg and "step.movesInCombat" in wsg, \
@@ -256,6 +268,17 @@ class BgWsgAbWiringTest(unittest.TestCase):
         mutated[AB] = mutated[AB].replace(
             "entry.roles[index] = AbStickyRoles(entry.rosters[index], entry.roles[index]);",
             "entry.roles[index] = AbStickyRoles(entry.rosters[index], {});", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_refill_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "AbRefillDefender(entry.roles[index], entry.shortSinceMs[index], callHolders, now);", "", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_carry_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace("AbCarryRoster(roster, previous, lastSeenMs,", "(void)(previous, lastSeenMs,", 1)
         self.assertFails(check_both_sides_in_host, mutated)
 
     def test_ab_guard_mutation(self):

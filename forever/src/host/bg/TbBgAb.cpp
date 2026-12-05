@@ -48,6 +48,8 @@ struct InstanceNodes
     std::array<std::array<bool, kAbNodeBannerCount>, 2> guarded{};   // per side and node: AbGuardedNodes
     std::array<std::vector<std::uint64_t>, 2> responders;   // per side: the attackers that answer an unguarded call
     std::map<std::uint64_t, std::uint32_t> lastDeadMs;      // per bot: the last sample it was dead (its graveyard clock)
+    std::map<std::uint64_t, std::uint32_t> lastSeenMs;      // per bot: the last sample it was seen in the match (AbCarryRoster)
+    std::array<std::uint32_t, 2> shortSinceMs{};            // per side: since when it lacks a defender (AbRefillDefender)
 };
 
 std::size_t SideIndex(BgSide side)
@@ -123,8 +125,11 @@ bool AbNodeWorldStatesScoped()
 }
 
 // The module's free bots present in this instance on `side`, dead or alive, by guid counter: a death must not move a role or an
-// attacker's rank. A bound bot gets no objective, so it takes no slot; a bot not yet in the match's own player list still plays.
-void AbRoster(Player* player, Battleground const* battleground, BgSide side, std::vector<std::uint64_t>& roster)
+// attacker's rank. A bound bot gets no objective, so it takes no slot. A bot not yet in the match's own player list still plays:
+// the sampling bot is added to the list, and a rostered bot the list lacks stays by the carried roles (AbCarryRoster), so it does
+// not drop out on the seconds another bot is the sample and come back as a joiner with a new order.
+void AbRoster(Player* player, Battleground const* battleground, BgSide side, std::vector<AbRoleEntry> const& previous,
+    std::map<std::uint64_t, std::uint32_t>& lastSeenMs, std::uint32_t now, std::vector<std::uint64_t>& roster)
 {
     roster.clear();
     std::uint32_t const team = side == BgSide::Alliance ? ALLIANCE : HORDE;
@@ -135,7 +140,14 @@ void AbRoster(Player* player, Battleground const* battleground, BgSide side, std
     if (player->GetBGTeam() == team && BotMgr::Instance().IsFreeBot(player->GetGUID()) &&
         std::find(roster.begin(), roster.end(), own) == roster.end())
         roster.push_back(own);
-    std::sort(roster.begin(), roster.end());
+    AbCarryRoster(roster, previous, lastSeenMs, [&](std::uint64_t counter)
+    {
+        Player* other = ObjectAccessor::GetPlayer(*player, ObjectGuid::Create<HighGuid::Player>(counter));
+        if (!other)
+            return AbPresence::Unknown;
+        return other->GetBattleground() == battleground && other->GetBGTeam() == team &&
+            BotMgr::Instance().IsFreeBot(other->GetGUID()) ? AbPresence::Here : AbPresence::Elsewhere;
+    }, now);
 }
 
 // The side's rostered bots as this second's sample sees them: alive, the last sample each was dead (kept per instance, so a bot
@@ -153,12 +165,9 @@ void SideBots(Player* sample, std::vector<std::uint64_t> const& roster, std::map
         if (player)
         {
             bot.alive = player->IsAlive();
-            if (!bot.alive)
-                lastDeadMs[counter] = now != 0 ? now : 1;
             bot.position = { player->GetPositionX(), player->GetPositionY(), player->GetPositionZ() };
         }
-        auto const dead = lastDeadMs.find(counter);
-        bot.lastDeadMs = dead != lastDeadMs.end() ? dead->second : 0;
+        bot.lastDeadMs = AbStampDeath(lastDeadMs, counter, player == nullptr || bot.alive, now);
         bots.push_back(bot);
     }
 }
@@ -191,17 +200,21 @@ InstanceNodes const& NodesOf(Player* sample, Battleground const* battleground, B
         for (std::size_t node = 0; node < kAbNodeBannerCount; ++node)
             points[node] = { mapInfo.nodes[node].x, mapInfo.nodes[node].y, mapInfo.nodes[node].z };
         // A death older than the graveyard window no longer matters (AbAtGraveyard), so its stamp goes.
-        for (auto itr = entry.lastDeadMs.begin(); itr != entry.lastDeadMs.end();)
-            itr = now - itr->second >= kAbRisenMs ? entry.lastDeadMs.erase(itr) : std::next(itr);
+        AbPruneDeaths(entry.lastDeadMs, now);
+        std::vector<std::uint64_t> callHolders;          // the bots of this match that hold a call (AbMemory::call)
+        for (auto const& [counter, lane] : Lanes())
+            if (lane.instanceId == battleground->GetInstanceID() && lane.memory.call >= 0)
+                callHolders.push_back(counter);
         std::vector<AbSideBot> bots;
         for (BgSide const side : { BgSide::Alliance, BgSide::Horde })
         {
             std::size_t const index = SideIndex(side);
-            AbRoster(sample, battleground, side, entry.rosters[index]);
+            AbRoster(sample, battleground, side, entry.roles[index], entry.lastSeenMs, now, entry.rosters[index]);
             entry.roles[index] = AbStickyRoles(entry.rosters[index], entry.roles[index]);
+            AbRefillDefender(entry.roles[index], entry.shortSinceMs[index], callHolders, now);
             SideBots(sample, entry.rosters[index], entry.lastDeadMs, now, bots);
             entry.guarded[index] = AbGuardedNodes(entry.roles[index], bots, points, now);
-            entry.responders[index] = AbCallResponders(entry.roles[index], bots);
+            entry.responders[index] = AbCallResponders(entry.roles[index], bots, now);
         }
     }
     return entry;

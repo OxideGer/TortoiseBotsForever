@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <algorithm>
+#include <map>
 #include <vector>
 
 namespace bg = TortoiseBots::bg;
@@ -565,7 +566,7 @@ int main()
         CHECK(leftOnEnemyTick);
     }
 
-    // ---- AB: a node that settles restarts its contest clock ----
+    // ---- AB: a node that stays settled for kAbDefendHoldMs restarts its contest clock ----
     {
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, true);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
@@ -574,17 +575,19 @@ int main()
         for (std::uint32_t tick = 1; tick <= 200; ++tick)
         {
             std::uint32_t const now = tick * 1000;
-            if (tick == 80)
-                f.nodes[1] = bg::AbNodeState::AllianceOccupied;      // the Alliance takes it for one tick: the fight settled
+            if (tick >= 80 && tick <= 91)
+                f.nodes[1] = bg::AbNodeState::AllianceOccupied;      // the Alliance takes it for 12 s: the fight settled
             else
                 f.nodes[1] = tick % 6 == 0 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested;
             track = bg::AbNextNodeTrack(track, f.nodes[1], now);
             f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
             bg::AbObjective const step = bg::AbChooseObjective(f, memory, now);
-            if (tick == 80)
-                CHECK(track.contestedSinceMs == 0);
-            // Ticks 1-79 count from 1 s, ticks 81 on from 81 s: the order stays on Blacksmith until 171 s, then walks on.
-            CHECK(step.node == (tick < 81 + bg::kAbContestGiveUpMs / 1000 ? 1 : 4));
+            if (tick == 80 || tick == 88)
+                CHECK(track.contestedSinceMs == 1000);              // r13 M1: a held second keeps the clock running
+            if (tick == 89 || tick == 91)
+                CHECK(track.contestedSinceMs == 0);                 // settled for a full kAbDefendHoldMs (79 s + 10 s)
+            // Ticks 1-79 count from 1 s, ticks 92 on from 92 s: the order stays on Blacksmith until 182 s, then walks on.
+            CHECK(step.node == (tick < 92 + bg::kAbContestGiveUpMs / 1000 ? 1 : 4));
         }
     }
 
@@ -604,7 +607,8 @@ int main()
             CHECK(tickAt(tick * 1000, tick % 6 == 0 ? bg::AbNodeState::HordeContested
                                                     : bg::AbNodeState::AllianceContested).node == 1);
         CHECK(tickAt(41000, bg::AbNodeState::HordeOccupied).node == 4);   // captured: the next node on the same tick
-        CHECK(track.contestedSinceMs == 0);
+        CHECK(track.owner == bg::AbNodeState::HordeOccupied);
+        CHECK(track.contestedSinceMs == 1000);                    // the clock rides through the held second (r13 M1)
 
         // Contested again and given up; then the Alliance takes it: the clock clears, but the attacker keeps the node it is
         // committed to (Gold Mine) until that one is ours, and only then takes Blacksmith back.
@@ -614,7 +618,10 @@ int main()
         CHECK(tickAt(140000, bg::AbNodeState::AllianceContested).node == 4);
         CHECK(tickAt(141000, bg::AbNodeState::AllianceOccupied).node == 4);
         f.nodes[4] = bg::AbNodeState::HordeOccupied;
-        CHECK(tickAt(142000, bg::AbNodeState::AllianceOccupied).node == 1);
+        for (std::uint32_t tick = 142; tick <= 149; ++tick)       // settled for less than kAbDefendHoldMs: still given up
+            track = bg::AbNextNodeTrack(track, bg::AbNodeState::AllianceOccupied, tick * 1000);
+        CHECK(track.contestedSinceMs != 0);
+        CHECK(tickAt(150000, bg::AbNodeState::AllianceOccupied).node == 1);   // a full hold settled: the clock cleared
     }
 
     // ---- AB: the contest clock runs across column changes and clears only when the node settles ----
@@ -630,13 +637,21 @@ int main()
         track = at(track, AbNodeState::AllianceContested, 61000);    // the Horde column stood 55 s: no capture in between
         CHECK(track.contestedSinceMs == 5000);
         track = at(track, AbNodeState::HordeOccupied, 62000);
-        CHECK(track.contestedSinceMs == 0);
+        CHECK(track.contestedSinceMs == 5000);                       // a held second keeps the clock (r13 M1)
         CHECK(track.owner == AbNodeState::HordeOccupied);
         track = at(track, AbNodeState::Neutral, 63000);
-        CHECK(track.contestedSinceMs == 0);
+        CHECK(track.contestedSinceMs == 5000);
         CHECK(track.owner == AbNodeState::Neutral);
-        track = at(track, AbNodeState::HordeContested, 70000);
-        CHECK(track.contestedSinceMs == 70000);
+        track = at(track, AbNodeState::Neutral, 70999);              // 9.999 s after the last contested sample (61 s)
+        CHECK(track.contestedSinceMs == 5000);
+        track = at(track, AbNodeState::Neutral, 71000);              // kAbDefendHoldMs settled: cleared
+        CHECK(track.contestedSinceMs == 0);
+        track = at(track, AbNodeState::HordeContested, 72000);
+        CHECK(track.contestedSinceMs == 72000);
+        // Contested again inside the hold: the clock goes on instead of restarting.
+        track = at(track, AbNodeState::HordeOccupied, 73000);
+        track = at(track, AbNodeState::AllianceContested, 75000);
+        CHECK(track.contestedSinceMs == 72000);
     }
 
     // ---- AB: the answer turns into a click only after the enemy column has been live the whole window ----
@@ -1365,7 +1380,7 @@ int main()
         f.position = { 300.0f, 30.0f, 0.0f };
         f.guarded = bg::AbGuardedNodes(roles, bots, f.nodePoints, 1000);
         CHECK(!f.guarded[0]);
-        std::vector<std::uint64_t> responders = bg::AbCallResponders(roles, bots);
+        std::vector<std::uint64_t> responders = bg::AbCallResponders(roles, bots, 3000);
         CHECK(responders.size() == bg::kAbCallResponders);
         std::array<bg::AbMemory, 7> memories{};
         for (std::uint64_t guid : roster)
@@ -1404,7 +1419,7 @@ int main()
 
         // The lowest-ranked attacker is dead: the next live one answers in its place.
         bots[1].alive = false;                                    // guid 12, attacker rank 0
-        responders = bg::AbCallResponders(roles, bots);
+        responders = bg::AbCallResponders(roles, bots, 3000);
         CHECK(responders.size() == 2);
         CHECK(!bg::AbAnswersCall(responders, 12));
         CHECK(bg::AbAnswersCall(responders, 13) && bg::AbAnswersCall(responders, 14));
@@ -1716,6 +1731,260 @@ int main()
         for (std::uint8_t attempt = 0; attempt < bg::kAbMaxClickAttempts; ++attempt)
             bg::AbRecordClickAttempt(enemyClick, 0, nodes, bg::BgSide::Alliance, true, false, 2000);
         CHECK(enemyClick.blocked[0]);
+    }
+
+    // ---- AB (r13 M1): a node both teams keep clicking back is given up at 90 s, and a settled hold restarts the clock ----
+    {
+        // r12 M1: the enemy clicks our node, our responder clicks it back, the node reads ours-held and enemy-contested on
+        // alternate seconds. The clock cleared on every held second, so neither side's give-up ever fired and the attackers
+        // stood on it forever. Fed the way the host feeds it; an attacker standing on the node and a call responder walking to
+        // it (both on the node, call kept through the held seconds) must both leave at 90 s.
+        for (int scenario = 0; scenario < 2; ++scenario)
+        {
+            bg::AbObjectiveFacts base = AbFacts(bg::BgSide::Alliance, true);
+            base.nodes[0] = bg::AbNodeState::AllianceOccupied;
+            bg::AbMemory standing;
+            bg::AbMemory responder;
+            standing.target = 3;
+            responder.target = 3;
+            bg::AbNodeTrack track = bg::AbNextNodeTrack({}, bg::AbNodeState::AllianceOccupied, 500);
+            std::uint32_t leftAtMs = 0;
+            for (std::uint32_t tick = 1; tick <= 140; ++tick)
+            {
+                std::uint32_t const now = tick * 1000;
+                // Scenario 1: ticks 31-42 the node stays ours (a settled hold of 12 s), then the clicking resumes at tick 43.
+                bool const quiet = scenario == 1 && tick >= 31 && tick <= 42;
+                bool const clicking = scenario == 0 ? tick <= 95 : (tick <= 30 || tick >= 43);
+                base.nodes[1] = !quiet && clicking && tick % 2 == 1 ? bg::AbNodeState::HordeContested
+                                                                    : bg::AbNodeState::AllianceOccupied;
+                track = bg::AbNextNodeTrack(track, base.nodes[1], now);
+                base.wasOurs[1] = bg::AbOursHeld(track.owner, base.side);
+                base.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
+                std::uint32_t const started = scenario == 0 ? 1000 : 43000;   // the clock's start of the last fight
+                if (scenario == 1 && tick == 43)
+                    CHECK(track.contestedSinceMs == started);
+                if (scenario == 1 && tick == 100)
+                    CHECK(track.contestedSinceMs == started);   // past 91 s: the first fight's clock would have expired
+                bg::AbObjectiveFacts a = base;
+                a.position = { 100.0f, 9.0f, 0.0f };           // standing on the node
+                bg::AbObjectiveFacts r = base;
+                r.position = { 400.0f, 30.0f, 0.0f };
+                r.answersCall = true;
+                r.attackerRank = 0;
+                std::int32_t const stepA = bg::AbChooseObjective(a, standing, now).node;
+                std::int32_t const stepR = bg::AbChooseObjective(r, responder, now).node;
+                if (scenario == 0)
+                {
+                    // Every second up to the give-up (tick 90) both are on the node; from tick 91 on both walk on to node 3.
+                    CHECK(stepA == (tick <= 90 ? 1 : 3));
+                    CHECK(stepR == (tick <= 90 ? 1 : 3));
+                    if (stepA != 1 && leftAtMs == 0)
+                        leftAtMs = now;
+                }
+                else if (tick >= 43)
+                {
+                    bool const given = now - started >= bg::kAbContestGiveUpMs;
+                    CHECK(stepA == (given ? 3 : 1));
+                    CHECK(stepR == (given ? 3 : 1));
+                }
+            }
+            if (scenario == 0)
+                CHECK(leftAtMs == 1000 + bg::kAbContestGiveUpMs);
+        }
+    }
+
+    // ---- AB (r13 M2): a responder's death does not flip the responders back and forth ----
+    {
+        // r12 M2: responder rank 0 dies, rank 2 takes the call and walks to it; rank 0 rises at its graveyard (alive again) and
+        // rank 2 stopped being a responder and walked back while the node still read enemy-contested. Seven Alliance bots:
+        // guid 11 defends, 12-17 attack with ranks 0-5.
+        std::vector<std::uint64_t> const roster = { 11, 12, 13, 14, 15, 16, 17 };
+        std::vector<bg::AbRoleEntry> const roles = bg::AbStickyRoles(roster, {});
+        std::vector<bg::AbSideBot> bots;
+        for (std::uint64_t guid : roster)
+        {
+            bg::AbSideBot bot;
+            bot.guid = guid;
+            bot.alive = true;
+            bot.position = { 300.0f, 0.0f, 0.0f };
+            bots.push_back(bot);
+        }
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[0] = bg::AbNodeState::HordeContested;                // the Horde is taking Stables, nobody guards it
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        f.wasOurs[0] = true;
+        f.position = { 300.0f, 30.0f, 0.0f };
+        std::array<bg::AbMemory, 7> memories{};
+        for (bg::AbMemory& memory : memories)
+            memory.target = 3;
+        auto stepOf = [&](std::uint64_t guid, std::uint32_t now, std::vector<std::uint64_t> const& responders)
+        {
+            f.attackerRank = bg::AbRoleOf(roles, guid).attackerRank;
+            f.answersCall = bg::AbAnswersCall(responders, guid);
+            return bg::AbChooseObjective(f, memories[guid - 11], now).node;
+        };
+
+        std::vector<std::uint64_t> responders = bg::AbCallResponders(roles, bots, 1000);
+        CHECK(responders.size() == 2 && bg::AbAnswersCall(responders, 12) && bg::AbAnswersCall(responders, 13));
+        CHECK(stepOf(12, 1000, responders) == 0);
+        CHECK(stepOf(13, 1000, responders) == 0);
+        CHECK(stepOf(14, 1000, responders) == 3);                    // not a responder: keeps its target
+
+        // Rank 0 (guid 12) dies: guid 14 takes the call.
+        bots[1].alive = false;
+        bots[1].lastDeadMs = 2000;
+        responders = bg::AbCallResponders(roles, bots, 3000);
+        CHECK(bg::AbAnswersCall(responders, 13) && bg::AbAnswersCall(responders, 14) && !bg::AbAnswersCall(responders, 12));
+        CHECK(stepOf(14, 3000, responders) == 0);
+
+        // It rises 30 s later at its graveyard: still out of the responders (it guards and answers nothing there yet), so
+        // guid 14 is not replaced, and it keeps its call although it is no longer a responder.
+        bots[1].alive = true;
+        bots[1].lastDeadMs = 30000;                                  // last sample it was dead
+        responders = bg::AbCallResponders(roles, bots, 31000);
+        CHECK(!bg::AbAnswersCall(responders, 12));
+        CHECK(bg::AbAnswersCall(responders, 14));
+        // Ten seconds on it counts again; the lowest two are 12 and 13 and guid 14 is out of the set, but keeps the call while
+        // the enemy column shows, also on the seconds our own column does.
+        responders = bg::AbCallResponders(roles, bots, 41000);
+        CHECK(bg::AbAnswersCall(responders, 12) && bg::AbAnswersCall(responders, 13) && !bg::AbAnswersCall(responders, 14));
+        CHECK(stepOf(14, 41000, responders) == 0);
+        f.nodes[0] = bg::AbNodeState::AllianceContested;             // our own click turned the column
+        CHECK(stepOf(14, 42000, responders) == 0);
+        f.nodes[0] = bg::AbNodeState::HordeContested;
+        CHECK(stepOf(14, 43000, responders) == 0);
+        // A guid that was never on the call still does not join it: the cap holds for new responders.
+        CHECK(stepOf(15, 43000, responders) == 3);
+        // The call ends: the node is ours and quiet for the hold, and guid 14 walks back to its target.
+        f.nodes[0] = bg::AbNodeState::AllianceOccupied;
+        CHECK(stepOf(14, 43000 + bg::kAbDefendHoldMs - 1000, responders) == 0);
+        CHECK(stepOf(14, 43000 + bg::kAbDefendHoldMs, responders) == 3);
+        // The graveyard window itself: a responder dead 5 s ago is not one, a risen one 10 s on is.
+        bots[1].lastDeadMs = 50000;
+        CHECK(!bg::AbAnswersCall(bg::AbCallResponders(roles, bots, 55000), 12));
+        CHECK(bg::AbAnswersCall(bg::AbCallResponders(roles, bots, 50000 + bg::kAbRisenMs), 12));
+    }
+
+    // ---- AB (r13 L1): a side short of a defender for 30 s promotes its lowest-ranked attacker that holds no call ----
+    {
+        // Ten bots (guids 10-100, defenders 10 and 20); both defenders leave and nobody joins: the quota of the eight left is one.
+        std::vector<std::uint64_t> roster = { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
+        std::vector<bg::AbRoleEntry> roles = bg::AbStickyRoles(roster, {});
+        std::uint32_t shortSince = 0;
+        bg::AbRefillDefender(roles, shortSince, {}, 1000);
+        CHECK(shortSince == 0);                                      // at quota: nothing runs
+        roster.erase(roster.begin(), roster.begin() + 2);
+        roles = bg::AbStickyRoles(roster, roles);
+        CHECK(!bg::AbRoleOf(roles, 30).defender);
+        bg::AbRefillDefender(roles, shortSince, { 30 }, 2000);       // the clock starts, guid 30 holds a call
+        CHECK(shortSince == 2000);
+        bg::AbRefillDefender(roles, shortSince, { 30 }, 2000 + bg::kAbRefillMs - 1);
+        CHECK(!bg::AbRoleOf(roles, 30).defender && !bg::AbRoleOf(roles, 40).defender);
+        bg::AbRefillDefender(roles, shortSince, { 30 }, 2000 + bg::kAbRefillMs);
+        CHECK(!bg::AbRoleOf(roles, 30).defender);                    // holds a call: skipped
+        CHECK(bg::AbRoleOf(roles, 40).defender);                     // the next lowest-ranked attacker defends
+        CHECK(shortSince == 0);
+        std::size_t defenders = 0;
+        for (bg::AbRoleEntry const& entry : roles)
+            defenders += entry.defender ? 1 : 0;
+        CHECK(defenders == 1);
+        bg::AbRefillDefender(roles, shortSince, {}, 40000);          // at quota again: no second promotion
+        bg::AbRefillDefender(roles, shortSince, {}, 90000);
+        CHECK(!bg::AbRoleOf(roles, 30).defender && !bg::AbRoleOf(roles, 50).defender);
+        // The promotion is kept through the next samples (roles are sticky).
+        roles = bg::AbStickyRoles(roster, roles);
+        CHECK(bg::AbRoleOf(roles, 40).defender);
+
+        // Every attacker holds a call: nobody is promoted, and the clock keeps running for the next second.
+        std::vector<bg::AbRoleEntry> busy = bg::AbStickyRoles({ 1, 2, 3, 4, 5, 6 }, {});
+        busy[0].defender = false;                                    // the lone defender is gone
+        std::uint32_t busySince = 0;
+        bg::AbRefillDefender(busy, busySince, { 1, 2, 3, 4, 5, 6 }, 1000);
+        bg::AbRefillDefender(busy, busySince, { 1, 2, 3, 4, 5, 6 }, 1000 + bg::kAbRefillMs);
+        CHECK(busySince == 1000);
+        for (bg::AbRoleEntry const& entry : busy)
+            CHECK(!entry.defender);
+        bg::AbRefillDefender(busy, busySince, { 1, 2, 3, 4, 5 }, 2000 + bg::kAbRefillMs);
+        CHECK(bg::AbRoleOf(busy, 6).defender);
+
+        // A death does not count as short: the roster keeps the dead, so the defender stays in the count.
+        std::vector<bg::AbRoleEntry> alive = bg::AbStickyRoles({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, {});
+        std::uint32_t aliveSince = 0;
+        bg::AbRefillDefender(alive, aliveSince, {}, 1000);
+        bg::AbRefillDefender(alive, aliveSince, {}, 100000);
+        CHECK(aliveSince == 0);
+        CHECK(bg::AbRoleOf(alive, 1).defender && bg::AbRoleOf(alive, 2).defender && !bg::AbRoleOf(alive, 3).defender);
+    }
+
+    // ---- AB (r13 L2): a bot not in the match's player list keeps its place on the seconds it is not the sample ----
+    {
+        std::vector<std::uint64_t> full = { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
+        std::vector<bg::AbRoleEntry> roles = bg::AbStickyRoles(full, {});
+        bg::AbRoleSlot const before = bg::AbRoleOf(roles, 70);
+        std::map<std::uint64_t, std::uint32_t> lastSeen;
+        for (std::uint64_t guid : full)
+            lastSeen[guid] = 1000;
+        // Guid 50 is not in GetPlayers this second and is not the sample: it is found in the match, so it stays.
+        std::vector<std::uint64_t> listed = { 10, 20, 30, 40, 60, 70, 80, 90, 100 };
+        bg::AbCarryRoster(listed, roles, lastSeen,
+            [](std::uint64_t) { return bg::AbPresence::Here; }, 2000);
+        CHECK(listed.size() == 10 && std::find(listed.begin(), listed.end(), 50) != listed.end());
+        CHECK(std::is_sorted(listed.begin(), listed.end()));
+        std::vector<bg::AbRoleEntry> const carried = bg::AbStickyRoles(listed, roles);
+        CHECK(bg::AbRoleOf(carried, 50).attackerRank == bg::AbRoleOf(roles, 50).attackerRank);
+        CHECK(bg::AbRoleOf(carried, 70).attackerRank == before.attackerRank);
+        CHECK(lastSeen[50] == 2000);
+        // Without the carry it would have dropped out and come back last, moving every attacker after it.
+        std::vector<bg::AbRoleEntry> const dropped = bg::AbStickyRoles({ 10, 20, 30, 40, 60, 70, 80, 90, 100 }, roles);
+        std::vector<bg::AbRoleEntry> const back = bg::AbStickyRoles(full, dropped);
+        CHECK(bg::AbRoleOf(back, 50).attackerRank != bg::AbRoleOf(roles, 50).attackerRank);
+
+        // Not found at all (loading, between maps): kept for kAbRosterCarryMs of not being seen, then dropped.
+        listed = { 10, 20, 30, 40, 60, 70, 80, 90, 100 };
+        bg::AbCarryRoster(listed, roles, lastSeen,
+            [](std::uint64_t guid) { return guid == 50 ? bg::AbPresence::Unknown : bg::AbPresence::Here; },
+            2000 + bg::kAbRosterCarryMs - 1);
+        CHECK(std::find(listed.begin(), listed.end(), 50) != listed.end());
+        listed = { 10, 20, 30, 40, 60, 70, 80, 90, 100 };
+        bg::AbCarryRoster(listed, roles, lastSeen,
+            [](std::uint64_t guid) { return guid == 50 ? bg::AbPresence::Unknown : bg::AbPresence::Here; },
+            2000 + bg::kAbRosterCarryMs);
+        CHECK(std::find(listed.begin(), listed.end(), 50) == listed.end());
+
+        // A bot found elsewhere (left the match, changed side, now commanded) is dropped at once.
+        lastSeen[50] = 100000;
+        listed = { 10, 20, 30, 40, 60, 70, 80, 90, 100 };
+        bg::AbCarryRoster(listed, roles, lastSeen,
+            [](std::uint64_t guid) { return guid == 50 ? bg::AbPresence::Elsewhere : bg::AbPresence::Here; }, 100500);
+        CHECK(std::find(listed.begin(), listed.end(), 50) == listed.end());
+        CHECK(lastSeen.find(50) == lastSeen.end());
+    }
+
+    // ---- AB (r13 L3): the graveyard clock is the last sample a bot was seen dead ----
+    {
+        std::map<std::uint64_t, std::uint32_t> dead;
+        CHECK(bg::AbStampDeath(dead, 5, true, 1000) == 0);           // a live bot is never stamped
+        CHECK(dead.empty());
+        CHECK(bg::AbStampDeath(dead, 5, false, 1000) == 1000);
+        CHECK(bg::AbStampDeath(dead, 5, false, 9000) == 9000);       // each dead sample moves it: the window runs from the rise
+        CHECK(bg::AbStampDeath(dead, 5, true, 10000) == 9000);       // risen: the stamp stays
+        bg::AbSideBot bot;
+        bot.guid = 5;
+        bot.alive = true;
+        bot.lastDeadMs = dead[5];
+        CHECK(bg::AbAtGraveyard(bot, 9000 + bg::kAbRisenMs - 1));
+        CHECK(!bg::AbAtGraveyard(bot, 9000 + bg::kAbRisenMs));
+        bg::AbPruneDeaths(dead, 9000 + bg::kAbRisenMs - 1);
+        CHECK(dead.size() == 1);
+        bg::AbPruneDeaths(dead, 9000 + bg::kAbRisenMs);              // older than the window: erased
+        CHECK(dead.empty());
+        CHECK(bg::AbStampDeath(dead, 5, true, 20000) == 0);
+        CHECK(bg::AbStampDeath(dead, 6, false, 0) == 1);             // 0 means "not seen dead": a stamp at t=0 is 1
+        // Several bots are pruned independently.
+        bg::AbStampDeath(dead, 7, false, 4000);
+        bg::AbStampDeath(dead, 8, false, 12000);
+        bg::AbPruneDeaths(dead, 14000);
+        CHECK(dead.find(7) == dead.end() && dead.find(6) == dead.end() && dead.find(8) != dead.end());
     }
 
     // ---- The shared layer's movement gate: a step that must survive combat walks, a normal step waits ----
