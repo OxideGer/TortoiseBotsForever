@@ -3295,7 +3295,9 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
     // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
     // A bare combat flag holds no skip (a pet's alone included, #806); the run's counted fight and a fighting member
     // or pet do (PartyFighting). A fight the run let go is no fight to the skip (DungeonRun::CombatLetGoAllowsSkip).
-    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)))
+    // A run paused on a death or wipe back-off skips its pack out even while that fight goes on: the pause is there
+    // because the pack is not clearing, so the fight must not hold the skip.
+    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)) && !DungeonRun::BackOffSkipAllowed(rec.run))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";
