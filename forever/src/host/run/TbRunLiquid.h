@@ -10,6 +10,7 @@
 // No terrain to ask = refused (do less). The pure part is core-free (tools/test_run_liquid.cpp); the core part is in TbRunLiquid.cpp.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -112,6 +113,130 @@ inline bool PathWadeRefused(Points const& p, std::size_t n, Read&& read)
         if (SegmentWadeRefused(p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, read))
             return true;
     return false;
+}
+
+// ---- swimming (AiPlayerbot.DungeonRunSwim: a run-issued move may cross and end in deep water) ----
+// One swim sample: Dry (no liquid at the walked height, so the bot walks it), Swim (water or ocean, shallow or deep) or Refused
+// (magma, slime or dark water: the run never swims those, whatever the depth). The destination may be deep water: unlike a wade,
+// the end is judged by this same rule.
+enum class SwimWay : std::uint8_t
+{
+    Dry,
+    Swim,
+    Refused,
+};
+
+inline SwimWay SwimPointOf(std::uint32_t status, float level, float depthLevel, float z, std::uint32_t typeFlags)
+{
+    (void)level;
+    (void)depthLevel;
+    (void)z;
+    if (status == 0)
+        return SwimWay::Dry;
+    if (!(typeFlags & (kWadeTypeWater | kWadeTypeOcean)) || (typeFlags & (kWadeTypeHazard)))
+        return SwimWay::Refused;
+    return SwimWay::Swim;
+}
+
+// The longest single wet stretch of a route: a swim line (the core's straight answer) is bounded at 80 yd, and a route that runs
+// wet for longer than this refuses too (the bot would be in the water for an unbounded swim, patches of dry land in a lake count
+// as a break).
+constexpr float kSwimMaxLineYd = 80.0f;
+
+struct SwimState
+{
+    bool refused = false;
+    float wetYd = 0.0f;                 // the current contiguous wet stretch
+    float longestWetYd = 0.0f;          // the longest one sampled
+    bool decided = false;               // a sample refused
+    float atX = 0.0f, atY = 0.0f, atZ = 0.0f;   // the first refused sample
+    std::uint32_t samples = 0;
+    void Sample(SwimWay way, float spacing, float x, float y, float z)
+    {
+        ++samples;
+        if (way == SwimWay::Refused)
+        {
+            if (!decided)
+            {
+                decided = true;
+                atX = x;
+                atY = y;
+                atZ = z;
+            }
+            refused = true;
+            wetYd = 0.0f;
+            return;
+        }
+        if (way == SwimWay::Dry)
+        {
+            wetYd = 0.0f;
+            return;
+        }
+        wetYd += spacing;
+        longestWetYd = std::max(longestWetYd, wetYd);
+        if (wetYd > kSwimMaxLineYd)
+        {
+            refused = true;
+            if (!decided)
+            {
+                decided = true;
+                atX = x;
+                atY = y;
+                atZ = z;
+            }
+        }
+    }
+};
+
+// A straight line a -> b, sampled like SegmentRefused (every <= kSegmentSampleYd, both ends, in order).
+template <class Read>
+inline bool SegmentSwimRefused(float ax, float ay, float az, float bx, float by, float bz, Read&& read, SwimState* state = nullptr)
+{
+    float const dx = bx - ax, dy = by - ay, dz = bz - az;
+    float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
+    std::size_t const steps = length > kSegmentSampleYd ? static_cast<std::size_t>(std::ceil(length / kSegmentSampleYd)) : 1;
+    SwimState local;
+    SwimState& s = state ? *state : local;
+    float prevX = ax, prevY = ay, prevZ = az;
+    for (std::size_t i = 0; i <= steps; ++i)
+    {
+        float const t = static_cast<float>(i) / static_cast<float>(steps);
+        float const px = ax + t * dx, py = ay + t * dy, pz = az + t * dz;
+        float const spacing = i == 0 ? 0.0f : std::sqrt((px - prevX) * (px - prevX) + (py - prevY) * (py - prevY) +
+            (pz - prevZ) * (pz - prevZ));
+        s.Sample(read(px, py, pz), spacing, px, py, pz);
+        prevX = px;
+        prevY = py;
+        prevZ = pz;
+    }
+    return s.refused;
+}
+
+// A swim path p[0..n) walked in order (vertices and legs), sampled into one state so a wet stretch that spans vertices is
+// measured whole.
+template <class Points, class Read>
+inline bool PathSwimRefused(Points const& p, std::size_t n, Read&& read, SwimState* state = nullptr)
+{
+    SwimState local;
+    SwimState& s = state ? *state : local;
+    if (n == 0)
+        return false;
+    if (n == 1)
+        s.Sample(read(p[0].x, p[0].y, p[0].z), 0.0f, p[0].x, p[0].y, p[0].z);
+    for (std::size_t i = 1; i < n; ++i)
+        SegmentSwimRefused(p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, read, &s);
+    return s.refused;
+}
+
+// Deep water at a point: water or ocean, no magma, slime or dark water, and its bed more than a body height under the surface
+// (BotSwimPolicy.h IsDeep): shallower water is waded. The caller substitutes the swim z for a plan point.
+inline bool SwimDeepPointOf(std::uint32_t status, float level, float depthLevel, std::uint32_t typeFlags, float collisionHeight)
+{
+    if (status == 0)
+        return false;
+    if (!(typeFlags & (kWadeTypeWater | kWadeTypeOcean)) || (typeFlags & (kWadeTypeHazard)))
+        return false;
+    return level - depthLevel > collisionHeight;
 }
 
 // A wade hop's samples, with the deepest wet one kept: the live log line of a wet hop (the sampled depth and the core's
@@ -286,6 +411,7 @@ struct LiquidProbe
 {
     bool known = false;
     std::uint32_t status = 0;
+    std::uint32_t typeFlags = 0;        // the answer's liquid type flags (WATER, OCEAN, MAGMA, SLIME, DARK_WATER)
     float level = 0.0f;
     float depthLevel = 0.0f;
     float Depth() const { return status != 0 ? level - depthLevel : 0.0f; }
@@ -294,6 +420,15 @@ LiquidProbe ProbeOnMap(Map* map, float x, float y, float z);
 bool SegmentRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz);
 WadeWay WadePointOnMap(Map* map, float x, float y, float z);
 bool SegmentWadeRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz);
+// The swim rule over the map's terrain: water and ocean pass, magma, slime and dark water refuse, and a wet stretch longer than
+// kSwimMaxLineYd refuses. The destination may be deep water.
+SwimWay SwimPointOnMap(Map* map, float x, float y, float z);
+bool SegmentSwimRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz, SwimState* state = nullptr);
+template <class Points>
+inline bool PathSwimRefusedOnMap(Map* map, Points const& p, std::size_t n, SwimState* state = nullptr)
+{
+    return PathSwimRefused(p, n, [map](float x, float y, float z) { return SwimPointOnMap(map, x, y, z); }, state);
+}
 // A diagnostic for `.tb where`: the liquid at (x, y, z) itself and the nearest wet floor cells on a grid of `step` yd within `radius` (the floor under each cell asked
 // with the run rule): one line each, at most `maxLines`. For live checks near lava; no state, one terrain read per cell.
 std::vector<std::string> DescribeAround(Map* map, float x, float y, float z, float radius, float step, std::size_t maxLines);
