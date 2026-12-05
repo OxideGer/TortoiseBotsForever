@@ -144,7 +144,7 @@ func TestStdinEndFlushesQueuedFight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stdinRead.Close()
-	ctx, cancel := stopOnStdinEnd(context.Background(), stdinRead)
+	ctx, cancel, _ := stopOnStdinEnd(context.Background(), stdinRead)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, f.server, f.ln, f.listener, f.fights) }()
@@ -163,4 +163,42 @@ func TestStdinEndFlushesQueuedFight(t *testing.T) {
 	}
 
 	assertFightOnDisk(t, dir, start)
+}
+
+// TestStopOnStdinEndReportsItsFirstRead guards the startup wait: a quiet pipe keeps the signal open (the daemon may then
+// only wait its bound), data closes it without stopping, and the end of file still cancels the context.
+func TestStopOnStdinEndReportsItsFirstRead(t *testing.T) {
+	stdinRead, stdinWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdinRead.Close()
+	defer func() { _ = stdinWrite.Close() }()
+	ctx, cancel, firstRead := stopOnStdinEnd(context.Background(), stdinRead)
+	defer cancel()
+
+	select {
+	case <-firstRead:
+		t.Fatal("the first read was reported while stdin was quiet")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := stdinWrite.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstRead:
+	case <-time.After(5 * time.Second):
+		t.Fatal("data on stdin did not report the first read")
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("data on stdin stopped the daemon: %v", ctx.Err())
+	}
+	if err := stdinWrite.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the end of stdin did not stop the daemon")
+	}
 }

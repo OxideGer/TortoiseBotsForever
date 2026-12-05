@@ -280,10 +280,19 @@ func main() {
 	flag.Parse()
 	// After Parse: the value carries the environment default, so an explicit -stop-on-stdin-eof wins either way. Still
 	// before the first blocking startup step, and the pipe keeps its end of file until the reader starts.
+	var stdinFirstRead <-chan struct{}
 	if *stopOnStdinEOF {
 		var stopStdin context.CancelFunc
-		ctx, stopStdin = stopOnStdinEnd(ctx, os.Stdin)
+		ctx, stopStdin, stdinFirstRead = stopOnStdinEnd(ctx, os.Stdin)
 		defer stopStdin()
+		// Wait (bounded) for the watcher's first read before any startup step that could block: an end of file that was
+		// already there is then always seen before HTTP and ingestion come up, instead of whenever the goroutine happens
+		// to be scheduled. A live pipe that is merely quiet only costs the bound once per process.
+		select {
+		case <-stdinFirstRead:
+		case <-ctx.Done():
+		case <-time.After(stdinFirstReadBound):
+		}
 	}
 	*core = strings.ToLower(strings.TrimSpace(*core))
 	if *core == "" {
@@ -1425,17 +1434,38 @@ func main() {
 	}
 }
 
-// stopOnStdinEnd cancels the returned context when in reaches its end. The worldserver's auto-start asks its dashboard
-// child to stop this way on Windows: it holds the write end of the child's stdin and closes it, and the daemon then takes
-// the same shutdown path as SIGTERM (HTTP drain, then the history flush) before the server's hard stop.
-func stopOnStdinEnd(parent context.Context, in io.Reader) (context.Context, context.CancelFunc) {
+// stdinFirstReadBound bounds how long startup waits for the stdin watcher's first read. An end of file that was already
+// there returns at once, so a stop sent before start is seen before startup continues; a quiet, live pipe costs the bound
+// once per process.
+const stdinFirstReadBound = 250 * time.Millisecond
+
+// stopOnStdinEnd cancels the returned context when in reaches its end, and the returned channel is closed once the
+// watcher's first read returned (an end of file or data), so startup can wait for it. The worldserver's auto-start asks
+// its dashboard child to stop this way on Windows: it holds the write end of the child's stdin and closes it, and the
+// daemon then takes the same shutdown path as SIGTERM (HTTP drain, then the history flush) before the server's hard stop.
+func stopOnStdinEnd(parent context.Context, in io.Reader) (context.Context, context.CancelFunc, <-chan struct{}) {
 	ctx, cancel := context.WithCancel(parent)
+	firstRead := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(io.Discard, in)
-		log.Printf("[HTTP] Stopping on stdin end of file")
-		cancel()
+		buf := make([]byte, 32*1024)
+		first := true
+		for {
+			_, err := in.Read(buf)
+			if err != nil {
+				log.Printf("[HTTP] Stopping on stdin end of file")
+				cancel()
+				if first {
+					close(firstRead)
+				}
+				return
+			}
+			if first {
+				close(firstRead)
+				first = false
+			}
+		}
 	}()
-	return ctx, cancel
+	return ctx, cancel, firstRead
 }
 
 // stopDuringStartup reports whether a stop arrived while the daemon was still initialising and, if so, releases what
