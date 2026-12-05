@@ -1486,6 +1486,50 @@ int main()
         }
     }
 
+    // ---- AB: a node both teams keep clicking flips ours-held / enemy-contested each second: no 1 s target flip ----
+    {
+        // bg6 (838617d59): the Horde attackers flipped Blacksmith <-> Gold Mine every second in bursts (Sazi 11:49:07 eight
+        // switches in one sample). Our own re-click returns a node we held to occupied at once, so the Blacksmith read
+        // HordeOccupied and AllianceContested on alternate seconds. Fed the way the host feeds it (the owner from AbNextNodeTrack):
+        // an attacker standing on it, a call responder walking to it and a far attacker with a guard there each keep one node.
+        for (int kind = 0; kind < 3; ++kind)
+        {
+            bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, true);
+            f.nodes[2] = bg::AbNodeState::HordeOccupied;
+            f.nodes[4] = bg::AbNodeState::AllianceOccupied;
+            f.nodes[0] = bg::AbNodeState::AllianceOccupied;
+            f.nodes[3] = bg::AbNodeState::AllianceOccupied;
+            f.position = kind == 0 ? bg::AbPoint{ 100.0f, 9.0f, 0.0f } : bg::AbPoint{ 400.0f, 30.0f, 0.0f };
+            f.answersCall = kind == 1;
+            f.guarded[1] = kind == 2;
+            std::int32_t const expected = kind == 2 ? 4 : 1;
+            bg::AbMemory memory;
+            memory.target = 4;
+            bg::AbNodeTrack track = bg::AbNextNodeTrack({}, bg::AbNodeState::HordeOccupied, 500);
+            std::uint32_t switches = 0;
+            std::int32_t previous = -1;
+            for (std::uint32_t tick = 1; tick <= 60; ++tick)
+            {
+                std::uint32_t const now = tick * 1000;
+                f.nodes[1] = tick % 2 == 1 ? bg::AbNodeState::AllianceContested : bg::AbNodeState::HordeOccupied;
+                track = bg::AbNextNodeTrack(track, f.nodes[1], now);
+                f.wasOurs[1] = bg::AbOursHeld(track.owner, f.side);
+                f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
+                bg::AbObjective const step = bg::AbChooseObjective(f, memory, now);
+                CHECK(step.node == expected);
+                if (previous >= 0 && step.node != previous)
+                    ++switches;
+                previous = step.node;
+            }
+            CHECK(switches == 0);
+            CHECK(memory.target == 4);
+            // Quiet: the node stays ours; the call ends kAbDefendHoldMs after the enemy's last click and the attacker walks back.
+            f.nodes[1] = bg::AbNodeState::HordeOccupied;
+            CHECK(bg::AbChooseObjective(f, memory, 59000 + bg::kAbDefendHoldMs - 1000).node == expected);
+            CHECK(bg::AbChooseObjective(f, memory, 59000 + bg::kAbDefendHoldMs).node == 4);
+        }
+    }
+
     // ---- AB: the guarded nodes: a live defender of ours near a node, not one just risen at its graveyard ----
     {
         // r11 L3: HomeGuarded counted any live defender within reach, also one standing at the graveyard it just rose at.

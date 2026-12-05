@@ -448,6 +448,7 @@ struct AbMemory
     std::int32_t post = -1;
     std::int32_t target = -1;
     std::int32_t call = -1;
+    std::uint32_t callEnemyMs = 0;   // the last tick the enemy was taking the call node
 };
 
 // Clears a click block whose node changed since it was set, or whose retry cooldown expired, and fills facts.clickBlocked.
@@ -841,10 +842,22 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& me
         // chosen node's own memory is touched.
         auto const& order = facts.side == BgSide::Alliance ? kAbAllianceOrder : kAbHordeOrder;
         std::int32_t chosen = -1;
-        if (memory.call >= 0 && memory.call < std::int32_t(kAbNodeBannerCount) && AbAttackOpen(facts, memory.call) &&
-            (AbOursContested(facts.nodes[std::size_t(memory.call)], facts.side) || AbTakenFromUs(facts, memory.call)))
-            chosen = memory.call;
-        else
+        // The call is kept while the fight there lasts, and for kAbDefendHoldMs after the enemy's last attempt while the node
+        // reads ours again: our own re-click returns a node we held to occupied at once, so a node both teams keep clicking
+        // reads ours-held and enemy-contested on alternate seconds, and an attacker that dropped the call on the held second
+        // walked to its target and back once a second (the bg6 Horde attackers flipped 1<->4 and 1<->0 in bursts).
+        if (memory.call >= 0 && memory.call < std::int32_t(kAbNodeBannerCount))
+        {
+            std::size_t const callIndex = std::size_t(memory.call);
+            AbNodeState const callState = facts.nodes[callIndex];
+            bool const fighting = AbAttackOpen(facts, memory.call) &&
+                (AbOursContested(callState, facts.side) || AbTakenFromUs(facts, memory.call));
+            bool const settling = AbOursHeld(callState, facts.side) && !facts.routeBlocked[callIndex] &&
+                nowMs - memory.callEnemyMs < kAbDefendHoldMs;
+            if (fighting || settling)
+                chosen = memory.call;
+        }
+        if (chosen < 0)
             memory.call = -1;
         if (chosen < 0)
             for (std::int32_t node : order)
@@ -861,7 +874,11 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& me
                     break;
                 }
         if (chosen >= 0)
+        {
+            if (memory.call != chosen || AbTakenFromUs(facts, chosen))
+                memory.callEnemyMs = nowMs;
             memory.call = chosen;
+        }
         if (chosen < 0 && memory.target >= 0 && memory.target < std::int32_t(kAbNodeBannerCount) &&
             AbAttackOpen(facts, memory.target))
             chosen = memory.target;
