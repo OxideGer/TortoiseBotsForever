@@ -752,13 +752,21 @@ bool SelfDefenceNeededTrigger::IsActive()
     // A bot already fighting somebody else keeps that fight: switching between
     // two attackers spreads the damage and kills neither. The core victim is
     // the fight actually in progress; a held "current target" the bot cannot
-    // act on (the unreachable/LoS anomaly) is not one, so it must not veto the
-    // answer. A live attack order elsewhere does count - it is a deliberate
-    // order the bot is walking to.
+    // act on (the unreachable/LoS anomaly, or a mob walking home in evade) is
+    // not one, so it must not veto the answer. A live attack order elsewhere
+    // does count - it is a deliberate order the bot is walking to.
     auto fightingElsewhere = [&](Unit* unit)
     {
-        return unit && unit != bot && unit != damager && unit->IsInWorld() && unit->IsAlive() &&
-            !sServerFacade.IsFriendlyTo(bot, unit);
+        if (!unit || unit == bot || unit == damager || !unit->IsInWorld() || !unit->IsAlive() ||
+            sServerFacade.IsFriendlyTo(bot, unit))
+            return false;
+        if (unit->IsCreature())
+        {
+            Creature* creature = static_cast<Creature*>(unit);
+            if (creature->IsInEvadeMode() || creature->CanNotReachTarget())
+                return false;
+        }
+        return true;
     };
 
     Unit* victim = bot->GetVictim();

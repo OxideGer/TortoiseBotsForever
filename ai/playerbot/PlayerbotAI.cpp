@@ -16,6 +16,8 @@
 #include "host/TbBackpackSlots.h"
 #include "host/TbSpellHelpers.h"
 #include "host/TbItemTemplateHelpers.h"
+#include "host/TbGridHelpers.h"
+#include "playerbot/policy/combat/CombatIdlePolicy.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "../../runtime/CommandedGroupQuery.h"
 #include <stdarg.h>
@@ -1992,7 +1994,36 @@ Unit* PlayerbotAI::SelfDefenceTarget()
         if (attacker->GetVictim() == bot)
             return attacker;
     }
-    return RecentHostileDamager();
+    if (Unit* damager = RecentHostileDamager())
+        return damager;
+
+    // A hostile fighting a unit the bot controls is fighting the bot's fight,
+    // but it is in neither getAttackers() nor the damage memory: a mob chews a
+    // totem while the owner stands flagged, targetless and idle. Answer it
+    // only from where the bot stands - a totem left behind on a travel must
+    // not walk the bot back.
+    Unit* controlledFight = nullptr;
+    TortoiseBots::units::ForEachControlledUnit(bot, [&](Unit* controlled)
+    {
+        if (controlledFight || !controlled || controlled == bot || !controlled->IsInWorld() ||
+            !controlled->IsAlive() || controlled->GetMapId() != bot->GetMapId())
+            return;
+        for (Unit* attacker : controlled->getAttackers())
+        {
+            if (!attacker || attacker == bot || attacker == controlled || !attacker->IsInWorld() ||
+                attacker->GetMapId() != bot->GetMapId() || !attacker->IsAlive() ||
+                !attacker->IsCreature() || sServerFacade.IsFriendlyTo(bot, attacker))
+                continue;
+            Creature* creature = static_cast<Creature*>(attacker);
+            if (creature->IsInEvadeMode() || creature->CanNotReachTarget())
+                continue;
+            if (!bot->IsWithinDistInMap(attacker, sPlayerbotAIConfig.reactDistance))
+                continue;
+            controlledFight = attacker;
+            return;
+        }
+    });
+    return controlledFight;
 }
 
 void PlayerbotAI::NoteNoAnswer(Unit* attacker, char const* gate)
@@ -3476,9 +3507,39 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             aiObjectContext->GetValue<ObjectGuid>("explicit attack target")->Get() != ObjectGuid() ||
             aiObjectContext->GetValue<Unit*>("dps target")->Get() != NULL)
         {
+            staleCombatSinceMs_ = 0;
             Reset();
         }
+        else
+        {
+            // Nothing is fighting the bot but the core flag still stands: a
+            // mob only holds it on its threat list, or fights its totem. Every
+            // IsInCombat waiter (travel, host order, movement) then parks the
+            // bot. A live attacker is answered by self defence; past the
+            // window the stale flag is ended the way a normal combat end does.
+            bool const realFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr ||
+                IsGroupMemberNearInCombat();
+            bool const combatHeld = bot->IsInFlight() || bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) ||
+                (bot->GetMap() && bot->GetMap()->IsDungeon()) ||
+                bot->InBattleground() || (bot->duel && bot->duel->Opponent);
+            uint32 const now = WorldTimer::getMSTime();
+            if (realFight || combatHeld)
+                staleCombatSinceMs_ = 0;
+            else if (!staleCombatSinceMs_)
+                staleCombatSinceMs_ = now;
+            uint32 const staleSeconds = staleCombatSinceMs_
+                ? WorldTimer::getMSTimeDiff(staleCombatSinceMs_, now) / 1000
+                : 0;
+            if (ai::StaleCombatFlagDropDue(sServerFacade.IsInCombat(bot),
+                    IsStateActive(BotState::BOT_STATE_COMBAT), realFight, combatHeld, staleSeconds))
+            {
+                bot->CombatStop();
+                staleCombatSinceMs_ = 0;
+            }
+        }
     }
+    else
+        staleCombatSinceMs_ = 0;
 
     bool minimal = !AllowActivity();
 

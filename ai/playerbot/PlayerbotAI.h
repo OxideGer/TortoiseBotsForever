@@ -1304,6 +1304,10 @@ protected:
     ObjectGuid noAnswerSeenGuid_;
     uint32 noAnswerSeenMs_ = 0;
     uint32 lastSelfDefenceProbeMs_ = 0;
+    // WorldTimer ms when the core combat flag was first seen with the engine
+    // out of combat and nothing fighting the bot; 0 = not timing (see
+    // StaleCombatFlagDropDue). DoNextAction ends the flag past the window.
+    uint32 staleCombatSinceMs_ = 0;
     void UpdateSelfDefenceProbe();
     bool deathHandled_ = false; // this death was logged and counted; cleared when the bot is seen alive again
     ai::PullJoinWindow pullWindow_; // see StartPullWindow

@@ -41,7 +41,8 @@ void ClassStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     // A travelling bot is hit as often as a fighting one. The grind row that
     // carries revenge sits at 5.0 and loses to every travel request (6.3-6.99);
-    // this order wins instead, and still answers only a unit that hit the bot.
+    // this order wins instead, and answers a unit that hit the bot or is
+    // fighting the bot's totem/pet (neither enters the bot's attacker set).
     triggers.push_back(new TriggerNode(
         "self defence needed",
         NextAction::array(0, new NextAction("defend self", ACTION_EMERGENCY + 2), NULL)));
