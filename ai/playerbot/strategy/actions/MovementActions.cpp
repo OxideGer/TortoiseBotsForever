@@ -2435,9 +2435,18 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
     if (!map || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->GetTransport() || bot->IsInFlight())
         return false;
 
-    // Its master: the player or bot it answers to, else the group's master (a bot leader it follows).
+    // Its master: a live bot-led run's lead for a member, and nobody for the lead itself: the `.tb master` commander is never
+    // the rescue's landing spot. Otherwise the player or bot it answers to, else the group's master.
     Player* master = ai->GetMaster();
-    if (!master || master == bot)
+    ObjectGuid const runLead = TortoiseBots::BotCommands::BotLedRunLead(bot);
+    if (!runLead.IsEmpty())
+    {
+        master = nullptr;
+        if (runLead != bot->GetGUID())
+            if (Unit* lead = ai->GetUnit(runLead); lead && lead->IsPlayer())
+                master = static_cast<Player*>(lead);
+    }
+    else if (!master || master == bot)
         master = ai->GetGroupMaster();
     bool const hasMaster = master && master != bot && master->IsInWorld() && !master->IsBeingTeleported() &&
         master->GetMapId() == bot->GetMapId() && master->GetInstanceId() == bot->GetInstanceId() &&
