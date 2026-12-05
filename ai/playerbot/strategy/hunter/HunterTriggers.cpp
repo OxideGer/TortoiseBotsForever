@@ -206,6 +206,31 @@ bool HuntersPetDeadTrigger::IsActive()
     return AI_VALUE(bool, "pet dead") && !AI_VALUE2(bool, "mounted", "self target");
 }
 
+// The load window starts when the pet leaves or the slot changes, not when
+// the trigger is first asked: a pet that stood beside the hunter for an hour
+// and then vanished must still get the grace.
+bool HunterNoPet::IsActive()
+{
+    ObjectGuid const slot = bot->GetPetGUID();
+    bool const hasPet = bot->GetPet() != nullptr;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (slot != m_slot || hasPet != m_hadPet)
+    {
+        m_slot = slot;
+        m_hadPet = hasPet;
+        m_slotSinceMs = nowMs;
+    }
+
+    TortoiseBots::HunterPetCallInputs call;
+    call.petOut = hasPet;
+    call.petDead = AI_VALUE(bool, "pet dead");
+    call.slotNamesPet = !slot.IsEmpty() && slot.IsPet();
+    call.slotNamesMinion = !slot.IsEmpty() && !slot.IsPet();
+    call.mounted = AI_VALUE2(bool, "mounted", "self target");
+    call.slotAgeMs = nowMs - m_slotSinceMs;
+    return TortoiseBots::ShouldCallPet(call);
+}
+
 // PET-5: dead pet plus nobody hitting the bot — the 10s Revive channel only
 // starts when it won't be interrupted on the first tick. Cheap-first: pet
 // state and attacker count are scalar reads; mounted last.
