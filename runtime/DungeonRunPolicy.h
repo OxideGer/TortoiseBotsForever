@@ -3133,6 +3133,10 @@ struct Run
     // The plan step the wedged budget belongs to: the same rule as the runaway's.
     std::size_t wedgedStep = static_cast<std::size_t>(-1);
     std::unordered_map<std::string, std::uint64_t> deadSeenMs; // the run clock a bot was last seen dead (NoteDeadSeen), the whole run
+    // The members seen dead in the world (a corpse or a released ghost) whose turn back alive has not been judged yet: an
+    // absent member (loading, teleporting, logged out) is no death here. ReviveBringTick takes the name out on the turn, so
+    // one death gives one bring decision, whoever raised the member (#909).
+    std::unordered_set<std::string> deadCorpse;
     bool directRefusedOn = false;     // this step's direct step was refused too-far (or its gather hit the ceiling) ...
     std::uint64_t directRefusedMs = 0; // ... first at this run clock (DirectPauseDue)
     std::size_t directRefusedIdx = 0;  // ... at this plan point (DirectTroublePoint)
@@ -5264,11 +5268,17 @@ inline void MarkSummoned(Run& r, const std::string& name)
 }
 
 // The run clock a bot was last seen dead (every tick): a bot that died and came back after its last summon is
-// a new case for a direct step's summon (DirectSummonAllowed).
+// a new case for a direct step's summon (DirectSummonAllowed). A corpse or a released ghost is also kept for its
+// dead-to-alive turn (Run::deadCorpse, #909): an absent member is no death, it only left the world for a moment.
 inline void NoteDeadSeen(Run& r, const Facts& f)
 {
+    std::unordered_set<std::string> const absent(f.absentNames.begin(), f.absentNames.end());
     for (const std::string& name : f.deadNames)
+    {
         r.deadSeenMs[name] = r.runMs;
+        if (!absent.count(name))
+            r.deadCorpse.insert(name);
+    }
 }
 
 // A member revived away from the party (at the entrance after a release) that walks back alone through the same
@@ -24724,6 +24734,31 @@ inline void PauseKeepsFallingBehind(Run& r, const std::string& name, float yd)
         ".bot run resume");
 }
 
+// Where a member the revive bring owns stands, for the notes: an off-map member (alive outside the instance) has no
+// distance to the lead bot that means anything, the facts give it kOtherMapYd.
+inline std::string ReviveWhere(const MemberFact& m)
+{
+    return m.offPlanMap ? std::string("outside the instance") : Num(m.yd) + " yd from the lead bot";
+}
+
+// Takes a member that comes back alive outside the lead bot's area over as the revive bring's (#898, #909): no summon,
+// teleport return, walk or fetch moves it meanwhile, and the run waits for it where it stands. One owner for the
+// member's move; the bring's clock starts now.
+inline void ArmReviveBring(Run& r, const std::string& name, const MemberFact& m)
+{
+    Run::ReviveBring st;
+    st.revivedMs = r.runMs;
+    r.reviveBring[name] = st;
+    r.farBringDue.erase(name);
+    r.reviveSummons.erase(name);
+    r.reviveSummonYd.erase(name);
+    r.summonWalks.erase(name);
+    r.fetch.erase(name);
+    r.returnHold.erase(name);
+    r.waitFor.insert(name);
+    r.note = "revived at the graveyard: " + name + " is " + ReviveWhere(m);
+}
+
 // The run's own `revive party` went out: the members dead now are the ones that revive may raise (a release puts a
 // member at the instance entrance, the graveyard). ReviveBringTick reads them when they are alive again. A ghost that
 // already released and a member out of the world are left alone by the order (the core revives only the dead that have
@@ -24752,7 +24787,7 @@ inline bool ReviveBringPending(const Run& r, const Facts& f)
     for (auto const& entry : r.reviveBring)
     {
         const MemberFact* m = MemberNamed(f, entry.first);
-        if (!m || m->offPlanMap || m->otherCopy || m->frozen || m->held)
+        if (!m || m->otherCopy || m->frozen || m->held)
             continue;
         if (entry.second.tries < kReviveBringTries)
             return true;
@@ -24763,12 +24798,14 @@ inline bool ReviveBringPending(const Run& r, const Facts& f)
 // The reason a revive bring's `bring` order carries into the glue's run event (Run::bringWhy, TbRun.cpp).
 constexpr char const* kReviveBringWhy = "revived at the graveyard";
 
-// A member the run's own `revive party` raised at the graveyard: it waits where it stands for its drink (a `stay` keeps
-// it there; a stay does not stop a drink), then the `bring` teleport takes it to the lead bot instead of a walk back
-// through packs the party never cleared (Shadowfang Keep: the entrance 101 yd from the Fenrus pull spot, 44 yd below it,
-// the way back crossing the courtyard's worgs and Razorclaw). The member is one the run waits for (Run::waitFor, and
-// only the run's revive arms it: Run::reviveCovered), alive again and outside the lead bot's area (kReviveBringOutYd, or
-// kReviveBringOutDzYd above or below it).
+// A member that comes back alive at the graveyard outside the lead bot's area: it waits where it stands for its drink
+// (a `stay` keeps it there; a stay does not stop a drink), then the `bring` teleport takes it to the lead bot instead of
+// a walk back through packs the party never cleared (Shadowfang Keep: the entrance 101 yd from the Fenrus pull spot,
+// 44 yd below it, the way back crossing the courtyard's worgs and Razorclaw). The member is one the run waits for
+// (Run::waitFor), seen dead and now alive again outside that area (kReviveBringOutYd, or kReviveBringOutDzYd above or
+// below it): the run's own `revive party` raised it (Run::reviveCovered) or it came back by itself (its release, a
+// spirit healer, a priest's resurrection), the dead-to-alive turn is the same (#909). A member alive outside the
+// instance (MemberFact::offPlanMap) is the same bring: `DoBring`'s teleport crosses the instance entrance.
 // - The drink: the bring goes out on the tick it stands up (MemberFact::resting), or kReviveBringStandMs after the revive.
 // - The lead bot in a fight: no teleport lands, and the member never walks through packs. It waits where it stands for
 //   as long as that fight lasts (the fight has its own ceilings), and the bring goes out once it is over. Combat the
@@ -24789,6 +24826,7 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
     {
         r.reviveBring.clear();
         r.reviveCovered.clear();
+        r.deadCorpse.clear();
         return false;
     }
     if (!f.reviveRouteReturn)
@@ -24796,12 +24834,38 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
         // The revive return off: the old follow, summon and route (RouteReturnTick's own key gates the walk) as before.
         r.reviveBring.clear();
         r.reviveCovered.clear();
+        r.deadCorpse.clear();
         return false;
     }
     auto listed = [](const std::vector<std::string>& names, const std::string& name)
     {
         return std::find(names.begin(), names.end(), name) != names.end();
     };
+    // #909: a member that turns from dead to alive outside the lead bot's area gets the same bring, whoever raised it
+    // (its own release and spirit healer, the run's revive, a priest's). One decision per death: the edge is taken out
+    // here; a member the run's revive covered is armed by the pass below on the same tick.
+    for (auto it = r.deadCorpse.begin(); it != r.deadCorpse.end();)
+    {
+        std::string const name = *it;
+        const MemberFact* m = MemberNamed(f, name);
+        if (!m)
+        {
+            if (listed(f.deadNames, name) || listed(f.absentNames, name))
+            {
+                ++it; // still down or out of the world: judged when it is alive in the world again
+                continue;
+            }
+            it = r.deadCorpse.erase(it); // left the party
+            continue;
+        }
+        it = r.deadCorpse.erase(it); // alive again: this death's one decision
+        if (name == f.carrier || !f.players.empty() || m->otherCopy)
+            continue;
+        if (!m->offPlanMap && m->yd <= kReviveBringOutYd && std::fabs(m->dz) <= kReviveBringOutDzYd)
+            continue;
+        if (!r.reviveBring.count(name))
+            ArmReviveBring(r, name, *m);
+    }
     // A member of the run's revive seen alive again: outside the lead bot's area the revive bring owns it (the walk and
     // the follow stay off it); beside it, or with a real player in the party (who would see a teleport), the old walk does.
     for (auto it = r.reviveCovered.begin(); it != r.reviveCovered.end();)
@@ -24823,25 +24887,15 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             it = r.reviveCovered.erase(it);
             continue;
         }
-        bool const outside = m->yd > kReviveBringOutYd || std::fabs(m->dz) > kReviveBringOutDzYd;
-        if (name == f.carrier || !f.players.empty() || !outside || m->offPlanMap || m->otherCopy)
+        bool const outside = m->offPlanMap || m->yd > kReviveBringOutYd || std::fabs(m->dz) > kReviveBringOutDzYd;
+        if (name == f.carrier || !f.players.empty() || !outside || m->otherCopy)
         {
             it = r.reviveCovered.erase(it);
             continue;
         }
-        Run::ReviveBring st;
-        st.revivedMs = r.runMs;
-        r.reviveBring[name] = st;
-        // One movement owner: the revive bring (its own teleport, cap and pause) takes the member over from any summon,
-        // teleport return or walk the death left behind.
-        r.farBringDue.erase(name);
-        r.reviveSummons.erase(name);
-        r.reviveSummonYd.erase(name);
-        r.summonWalks.erase(name);
-        r.fetch.erase(name);
-        r.returnHold.erase(name);
-        r.waitFor.insert(name); // the run waits for it where it stands
-        r.note = "revived at the graveyard: " + name + " is " + Num(m->yd) + " yd from the lead bot";
+        // The dead-to-alive pass above may have armed it on this same tick already: its clock stands.
+        if (!r.reviveBring.count(name))
+            ArmReviveBring(r, name, *m); // the run waits for it where it stands
         it = r.reviveCovered.erase(it);
     }
     if (r.reviveBring.empty())
@@ -24868,9 +24922,10 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
             it = r.reviveBring.erase(it); // left the party or the world
             continue;
         }
-        // Back beside the lead bot, or the old walk owns it now (a real player joined, another map or copy).
-        if (!f.players.empty() || m->offPlanMap || m->otherCopy ||
-            (m->yd <= kReviveBringOutYd && std::fabs(m->dz) <= kReviveBringOutDzYd))
+        // Back beside the lead bot, or the old walk owns it now (a real player joined, another copy of the instance).
+        // Outside the instance the bring still owns it: its teleport crosses the entrance (an alive member there).
+        if (!f.players.empty() || m->otherCopy ||
+            (!m->offPlanMap && m->yd <= kReviveBringOutYd && std::fabs(m->dz) <= kReviveBringOutDzYd))
         {
             it = r.reviveBring.erase(it);
             continue;
@@ -24889,8 +24944,9 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
         // Its drink first: the bring goes out when it stands up, or at the 60 s cap.
         if (m->resting && r.runMs - st.revivedMs < kReviveBringStandMs)
         {
-            r.note = "revived at the graveyard: " + name + " is drinking where it stands (" + Num(m->yd) +
-                " yd from the lead bot): it is brought once it stands up";
+            r.note = "revived at the graveyard: " + name + " is drinking " +
+                (m->offPlanMap ? "outside the instance" : "where it stands (" + ReviveWhere(*m) + ")") +
+                ": it is brought once it stands up";
             stay();
             ++it;
             continue;
@@ -24914,7 +24970,7 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 return true;
             }
             r.note = "revived at the graveyard: " + name + " waits where it stands while " + name + " fights (" +
-                Num(m->yd) + " yd from the lead bot)";
+                ReviveWhere(*m) + ")";
             if (!m->held)
                 stay();
             ++it;
@@ -24928,7 +24984,7 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
         if (f.leadInCombat)
         {
             r.note = "revived at the graveyard: " + name + " waits where it stands while the lead bot fights (" +
-                Num(m->yd) + " yd from the lead bot)";
+                ReviveWhere(*m) + ")";
             if (!m->held)
                 stay();
             ++it;
@@ -24938,8 +24994,7 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
         // with a dead or off-the-floor lead bot meanwhile.
         if (!f.leadAlive || f.leadOffFloor || EngagedPlanBoss(r, f) || m->frozen || m->held)
         {
-            r.note = "revived at the graveyard: " + name + " waits where it stands (" + Num(m->yd) +
-                " yd from the lead bot)";
+            r.note = "revived at the graveyard: " + name + " waits where it stands (" + ReviveWhere(*m) + ")";
             if (!m->held)
                 stay();
             ++it;
@@ -24956,6 +25011,11 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 ++it;
                 continue;
             }
+            if (m->offPlanMap)
+            {
+                Pause(r, name + " released outside the instance: summon or bring it, then .bot run resume");
+                return true;
+            }
             Pause(r, name + " was revived at the graveyard and is still " + Num(m->yd) + " yd from the lead bot after " +
                 std::to_string(kReviveBringTries) + " brings: bring it to the lead bot, then .bot run resume");
             return true;
@@ -24971,8 +25031,8 @@ inline bool ReviveBringTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
         st.stayMs = 0;
         st.stayed = false; // the next wait holds it again at once
         r.bringWhy = kReviveBringWhy;
-        r.note = "revived at the graveyard: " + name + " stands " + Num(m->yd) + " yd from the lead bot" +
-            (std::fabs(m->dz) >= kReviveBringOutDzYd ? " and " + Num(std::fabs(m->dz)) + " yd " +
+        r.note = "revived at the graveyard: " + name + " stands " + ReviveWhere(*m) +
+            (!m->offPlanMap && std::fabs(m->dz) >= kReviveBringOutDzYd ? " and " + Num(std::fabs(m->dz)) + " yd " +
                 (m->dz < 0.0f ? "below" : "above") : std::string()) +
             ": bringing it to the lead bot";
         order = "bring " + name;

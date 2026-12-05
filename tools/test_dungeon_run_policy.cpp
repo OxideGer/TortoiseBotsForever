@@ -23900,7 +23900,8 @@ static void TestRouteReturnFightCeilingWithoutAnEnemy()
 
 // #313 x death loop pause (MemberDeathLoopTick): a member revived at the entrance that walks the route back is not a repeated death. Its walk
 // adds nothing to the step's count (one death counted, however long the walk), the run stays running, and a real second death on the way back
-// is counted once as the loop pause counts it (2 of 3: no pause yet).
+// is counted once as the loop pause counts it (2 of 3: no pause yet). A real player in the party keeps the walk: with bots only a member
+// back from the dead that far is brought by `bring` (#909), and the walk the counting rules over is the player party's.
 static void TestRouteReturnIsNoRepeatedDeath()
 {
     DungeonPlan p;
@@ -23910,6 +23911,7 @@ static void TestRouteReturnIsNoRepeatedDeath()
     r.step = 3;
     Facts f = Party(30);
     f.reviveRouteReturn = true;
+    f.players = {PlayerFact()};
     f.routeReturnFarYd = 60.0f;
     MemberFact tanky = Mem("Tanky", 0);
     tanky.x = 30.0f;
@@ -24507,8 +24509,9 @@ static void TestReviveBringNeverWithAPlayerInTheParty()
     CHECK(r.state == State::Running);
 }
 
-// #898 review: a `revive party` the host refused raised nobody: no member is the revive bring's from it, even when the
-// member turns up far later through its own recovery (the old walk, as before the revive bring).
+// #898/#909 review: a `revive party` the host refused raised nobody: no member is the revive bring's from that order
+// (reviveCovered empty). The member that comes back far on its own still gets the bring, from its dead-to-alive turn
+// (#909), not from the refused order, and never a walk.
 static void TestRevivePartyRefusedClaimsNobody()
 {
     DungeonPlan p;
@@ -24533,18 +24536,19 @@ static void TestRevivePartyRefusedClaimsNobody()
     CHECK(r.reviveCovered.count("Rqpri") == 1);
     OrderRefused(r, "revive party", "not-bound: Rqpri is not bound to the lead bot as its commander", &dead);
     CHECK(r.reviveCovered.empty());
-    // It comes back far on its own: the old walk, no revive bring and no false event.
+    // It comes back far on its own: the dead-to-alive turn brings it (the refused order claimed nobody).
     Facts alive = GraveyardParty();
     alive.routeReturnFarYd = 30.0f;
     std::string const order = Tick(r, alive);
-    CHECK(order.rfind("bring", 0) != 0);
-    CHECK(r.reviveBring.empty());
-    CHECK(order.rfind("walk Rqpri ", 0) == 0);
+    CHECK(order == "bring Rqpri");
+    CHECK(r.reviveBring.count("Rqpri") == 1);
+    CHECK(r.bringWhy == std::string(kReviveBringWhy));
+    CHECK(order.rfind("walk ", 0) != 0);
 }
 
-// #898 review: a ghost that already released and a member out of the world are left alone by the run's `revive party`:
-// they are no members that revive raised, so the ghost's own recovery at the graveyard keeps the old walk (no bring, no
-// false event).
+// #898/#909 review: a ghost that already released and a member out of the world are left alone by the run's `revive
+// party` (no claim from that order: reviveCovered empty). The ghost's own recovery at the graveyard is the
+// dead-to-alive turn and gets the bring (#909); the member out of the world is no death at all.
 static void TestReviveBringLeavesAReleasedGhost()
 {
     DungeonPlan p;
@@ -24569,12 +24573,162 @@ static void TestReviveBringLeavesAReleasedGhost()
     BeginRegroup(r);
     CHECK(Tick(r, dead) == "revive party");
     CHECK(r.reviveCovered.empty());
+    // Rqpri is up at the graveyard on its own; Awol is still out of the world (no death, no bring for it).
     Facts alive = GraveyardParty();
+    alive.routeReturnFarYd = 30.0f;
+    alive.alive = 4;
+    alive.dead = 1;
+    alive.deadNames = {"Awol"};
+    alive.absentNames = {"Awol"};
+    std::string const order = Tick(r, alive);
+    CHECK(order == "bring Rqpri");
+    CHECK(r.reviveBring.count("Rqpri") == 1);
+    CHECK(order.find("Awol") == std::string::npos);
+}
+
+// #909 SFK: a member that releases by itself at the graveyard (the run sent no `revive party` for it) comes back alive
+// far from the lead bot. The dead-to-alive turn gets the same bring as the run's own revive: held where it stands
+// through its drink, then teleported beside the lead bot instead of walking back through the courtyard.
+static void TestSelfReleasedMemberFarIsBrought()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -203.0f, 2205.0f, 79.0f), Step(PlanStepKind::Move, -180.0f, 2184.5f, 125.2f),
+        PullStep(-182.7f, {4275}), Step(PlanStepKind::Move, -160.0f, 2190.0f, 124.0f)};
+    Run r = Start(&p, 2);
+    Facts dead = Party(-180.0f);
+    dead.reviveRouteReturn = true;
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    dead.ghostNames = {"Rqpri"}; // released by itself: the run's revive leaves it alone
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    (void)Tick(r, dead);
+    CHECK(r.reviveCovered.empty());
+    // Up at the entrance and drinking: held where it stands, no route walk and no gather.
+    Facts alive = GraveyardParty();
+    alive.members[1].resting = true;
+    std::string order = Tick(r, alive);
+    CHECK(order == "stay Rqpri");
+    CHECK(r.reviveBring.count("Rqpri") == 1);
+    CHECK(r.routeReturn.empty());
+    CHECK(r.note.find("revived at the graveyard") != std::string::npos);
+    // It stands up: the bring goes out with the same reason as #899's.
+    alive.members[1].resting = false;
+    order = Tick(r, alive);
+    CHECK(order == "bring Rqpri");
+    CHECK(r.bringWhy == std::string(kReviveBringWhy));
+    // It lands beside the lead bot: the entry ends and the run goes on.
+    alive.members[1].x = alive.leadX;
+    alive.members[1].y = alive.leadY;
+    alive.members[1].z = alive.leadZ;
+    alive.members[1].yd = 3.0f;
+    alive.members[1].dz = 0.0f;
+    alive.maxMemberYd = 3.0f;
+    (void)Tick(r, alive);
+    CHECK(r.reviveBring.empty());
+    CHECK(r.state == State::Running);
+}
+
+// #909: a member back from the dead within walk reach of the lead bot gets no bring: the ordinary follow takes it.
+static void TestSelfReleasedMemberNearGetsNoBring()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), PullStep(20, {11322})};
+    Run r = Start(&p, 2);
+    Facts dead = Party(20);
+    dead.reviveRouteReturn = true;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 20.0f;
+    dead.members = {tanky};
+    (void)Tick(r, dead);
+    Facts alive = Party(20);
+    alive.reviveRouteReturn = true;
+    MemberFact healer = Mem("Rqpri", 25.0f); // inside kReviveBringOutYd, outside the gather
+    alive.members = {tanky, healer};
+    alive.maxMemberYd = 25.0f;
+    std::string const order = Tick(r, alive);
+    CHECK(order.rfind("bring", 0) != 0);
+    CHECK(r.reviveBring.empty());
+}
+
+// #909: a real player in the party would see the teleport: the member back from the dead keeps the old walk.
+static void TestSelfReleasedMemberWithAPlayerGetsNoBring()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -203.0f, 2205.0f, 79.0f), PullStep(-182.7f, {4275}),
+        Step(PlanStepKind::Move, -160.0f, 2190.0f, 124.0f)};
+    Run r = Start(&p, 1);
+    Facts dead = Party(-180.0f);
+    dead.reviveRouteReturn = true;
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    dead.players = {PlayerFact()};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    (void)Tick(r, dead);
+    Facts alive = GraveyardParty();
+    alive.players = {PlayerFact()};
     alive.routeReturnFarYd = 30.0f;
     std::string const order = Tick(r, alive);
     CHECK(order.rfind("bring", 0) != 0);
     CHECK(r.reviveBring.empty());
     CHECK(order.rfind("walk Rqpri ", 0) == 0);
+}
+
+// #909: a member alive outside the instance (it released and ran out) is brought too: the `bring` teleport enters the
+// lead bot's instance. Still outside after its two brings, the run pauses naming it instead of walking it.
+static void TestSelfReleasedOutsideTheInstanceIsBrought()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(20, {11322})};
+    Run r = Start(&p, 1);
+    Facts dead = Party(0);
+    dead.reviveRouteReturn = true;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    dead.members = {tanky};
+    (void)Tick(r, dead);
+    Facts alive = Party(0);
+    alive.reviveRouteReturn = true;
+    MemberFact outside = Mem("Rqpri", 1000.0f); // the facts' distance for another map (kOtherMapYd)
+    outside.offPlanMap = true;
+    alive.members = {tanky, outside};
+    alive.maxMemberYd = 1000.0f;
+    std::string order = Tick(r, alive);
+    CHECK(order == "bring Rqpri");
+    CHECK(r.reviveBring.count("Rqpri") == 1);
+    CHECK(r.note.find("outside the instance") != std::string::npos);
+    // It did not land (still outside): the second bring, then the pause names it.
+    bool second = false;
+    for (int i = 0; i < 40 && r.state == State::Running; ++i)
+    {
+        order = Tick(r, alive);
+        if (order == "bring Rqpri")
+            second = true;
+    }
+    CHECK(second);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("Rqpri released outside the instance: summon or bring it") != std::string::npos);
+    CHECK(order.rfind("walk", 0) != 0);
 }
 
 // #898 review: the revive return off (`DungeonRunReviveRouteReturn = 0`) is the old follow and summon walk: no far-bring
@@ -48247,6 +48401,10 @@ int main()
     TestReviveBringNeverWithAPlayerInTheParty();
     TestRevivePartyRefusedClaimsNobody();
     TestReviveBringLeavesAReleasedGhost();
+    TestSelfReleasedMemberFarIsBrought();
+    TestSelfReleasedMemberNearGetsNoBring();
+    TestSelfReleasedMemberWithAPlayerGetsNoBring();
+    TestSelfReleasedOutsideTheInstanceIsBrought();
     TestFarBringRespectsTheReviveReturnKey();
     TestFarBringNeverTakesARouteOwner();
     TestRouteReturnBringCountsTowardTheStepCap();
