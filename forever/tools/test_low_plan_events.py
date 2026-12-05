@@ -6,8 +6,11 @@ Run: python3 forever/tools/test_low_plan_events.py
 """
 from collections import Counter
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import low_plan_events as low
 import test_plan_rows_forever as generic
 
@@ -104,6 +107,26 @@ class LowEvents(unittest.TestCase):
         # Demonstrate the original regression, not merely new-file formatting.
         old = steps(low.source('sunken_temple'))
         self.assertLess(index(old, 'boss', 5710), next(i for i, s in enumerate(old) if '5716' in s['entries']))
+
+    def test_st_growth_is_only_cleared_route_walks_and_barrier(self):
+        original = low.source('sunken_temple')
+        current = self.plans['sunken_temple']
+        old, new = steps(original), steps(current)
+        self.assertEqual((len(old), len(new)), (2348, 4328))
+        retraces = [s for s in new if s['comment'] == 'retrace cleared route']
+        self.assertEqual(len(retraces), 1979)
+        self.assertTrue(all(s['kind'] == 'move' for s in retraces))
+        original_moves = {low.xyz(s) for s in old if s['kind'] == 'move'}
+        self.assertTrue(all(low.xyz(s) in original_moves for s in retraces))
+        self.assertEqual(units(original), units(current))
+        old_kinds, new_kinds = Counter(s['kind'] for s in old), Counter(s['kind'] for s in new)
+        expected = old_kinds.copy()
+        expected.update(move=1979, wait_object=1, boss=1, hold=-1)
+        self.assertEqual(new_kinds, +expected)
+        by_leg = {leg['name']: leg['leg'] for leg in current['ai_dungeon_leg'][1]}
+        self.assertEqual(Counter(s['leg'] for s in retraces),
+                         Counter({by_leg['jammalan']: 990, by_leg['weaver']: 495,
+                                  by_leg['dreamscythe']: 494}))
 
     def test_no_baseline_only_units_hold_for_resumed_boss(self):
         # Source regression: the inherited Atal'alarion hold used preexisting

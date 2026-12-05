@@ -3,9 +3,13 @@
 import copy
 import math
 import re
+import sqlite3
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import high_plan_events as H
 import plan_rows_forever as P
 import regenerate_high_plans as R
@@ -36,6 +40,21 @@ class Events(unittest.TestCase):
             R.generate(tmp)
             for f in Path(tmp).glob('*.sql'):
                 self.assertEqual(f.read_bytes(), (R.ROOT/'forever/sql/world'/f.name).read_bytes())
+
+    def test_additive_requirement_cleanup_is_scoped_and_repeatable(self):
+        sql = (R.ROOT / 'forever/sql/world/2026_12_05_90_tortoisebots_high_plan_needs.sql').read_text()
+        with sqlite3.connect(':memory:') as db:
+            db.execute('CREATE TABLE ai_dungeon_leg_need (plan TEXT, leg INTEGER, item INTEGER)')
+            for name, table in self.tables.items():
+                self.assertFalse(table.get('ai_dungeon_leg_need', (None, []))[1], name)
+                db.execute('INSERT INTO ai_dungeon_leg_need VALUES (?, 0, 123)', (name,))
+                db.execute('INSERT INTO ai_dungeon_leg_need VALUES (?, 1, 456)', (name,))
+            db.execute("INSERT INTO ai_dungeon_leg_need VALUES ('uldaman', 0, 999)")
+            db.commit()
+            for _ in range(2):
+                db.executescript(sql.replace('START TRANSACTION;', 'BEGIN;'))
+                self.assertEqual(db.execute('SELECT * FROM ai_dungeon_leg_need').fetchall(),
+                                 [('uldaman', 0, 999)])
 
     def test_correction_is_idempotent(self):
         for table in self.tables.values():

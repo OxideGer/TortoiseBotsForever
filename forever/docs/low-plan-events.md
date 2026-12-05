@@ -13,7 +13,7 @@ python3 -W ignore::ResourceWarning forever/tools/test_low_plan_events.py
 ```
 
 The warning filter suppresses unclosed-read ResourceWarnings in the existing generic
-Python checks; it does not suppress test failures. Eleven tests cover byte reproducibility,
+Python checks; it does not suppress test failures. Twelve tests cover byte reproducibility,
 all shipped plans' Python row/spawn checks, the original Turtle exports, original boss
 and companion preservation, new row constraints, and the four event dependency graphs.
 They do not execute the C++ loader, policy or host. The regular generic test runner still
@@ -74,3 +74,24 @@ hook. A cherry-pick should not collide in the writer or migrations. Regenerate a
 and run the Python checks after combining branches, since a writer hook can still alter
 output without a textual merge conflict. Do not replace the new ST export with the old
 Turtle `--from-steps` output.
+
+## Sunken Temple route accounting
+
+The original export has 2,348 steps; the replacement has 4,328. The extra 1,980
+are 494 reversed Dreamscythe move anchors, 496 reversed Weaver anchors (including
+the shared junction), 495 forward Weaver anchors, 494 forward Dreamscythe anchors,
+and one barrier check. The first two walks return from the protector circuits to
+Jammal'an; the last two revisit the cleared circuits after he releases the dragons.
+Atal'alarion's hold becomes a boss step one-for-one. All original combat and all
+342 companion rows remain once; the retraces add neither combat nor companions.
+
+The pinned Classic instance script at core `fed11fd51575fec66f5a15aa431d5c22491b6823`,
+`classic_instance_sunken_temple.cpp:492–547`, requires all six protector deaths
+before opening barrier 149431 and releasing Jammal'an/Ogom; Jammal'an's death
+releases Weaver, Dreamscythe and Eranikus. That file is byte-identical to the
+original audit's core `909a69a07dc19bec30bbe5729f566aee2a34fe3f`.
+Thus moving complete dragon legs before Jammal'an would not fix the dependency.
+This conservative retrace is deliberate, not an accidental doubled combat route.
+It is not an optimized route or proof of reverse-path walkability; step counts
+also do not establish elapsed run time. Floor transitions still need matching
+navmesh/live validation before claiming autonomous completion.
