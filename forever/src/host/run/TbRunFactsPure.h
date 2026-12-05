@@ -633,6 +633,10 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.fleeing = c.fleeing;
         u.spawnOwned = spawnOwned;
         u.spawnYd = read.spawnYd;
+        u.hasSpawn = c.hasSpawn;
+        u.spawnX = c.spawnX;
+        u.spawnY = c.spawnY;
+        u.spawnZ = c.spawnZ;
         f.patrollers.push_back(u);
     };
     for (CreatureObs const& c : creatures)
@@ -677,8 +681,9 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
             read.authoredSpawn = c.authoredSpawn;
             read.airborne = c.airborne;
             read.fleeing = c.fleeing;
-            read.engagedFight = c.engaged;
-            read.healthPct = c.healthPct;
+            // Did this step fight it: its handle was recorded in combat on the step (Run::stepFoughtGuids), whatever
+            // its health is now and whether it disengaged.
+            read.foughtThisStep = run.stepFoughtStep == run.step && run.stepFoughtGuids.count(c.handle) != 0;
             if (AirborneFloorAsked(read, step.radius, marginYd) && ground)
             {
                 float groundZ = 0.0f;
@@ -729,6 +734,10 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.x = c.x;              // the side the event comes from (HoldStands), and where the tank is sent
         u.y = c.y;
         u.z = c.z;
+        u.hasSpawn = c.hasSpawn;
+        u.spawnX = c.spawnX;
+        u.spawnY = c.spawnY;
+        u.spawnZ = c.spawnZ;
         u.hostile = c.hostile;
         u.stealthed = c.stealthed;
         u.evading = c.evading;

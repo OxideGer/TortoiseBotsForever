@@ -85,10 +85,14 @@ group 7's stand, not group 8's: pulled later it joined pull group 7's fight (try
 2026-12-04 live runs. It also goes before the rest row, not after it: the rest is what group 7 opens the wall on, and a
 7849 fight after it spent the party's health and mana again (the rest row happens where the patrol died). The pull's 70 yd radius keeps the whole loop inside the step's patroller listing (radius + 30 =
 100 yd, the farthest point 98.6 yd), so the stand-pull gate always sees the patrol and waits for it; a patrol that misses one loop is
-fetched by the straggler pull. The other wall patrol (guid 20030143, its path 800301430) stays 109 yd from that stand,
-outside the gate's clearance. A `wait_clear` row right after pull group 10, at that pack's own centre with 12 yd, holds
+fetched by the straggler pull. The row's unit row is the spawn the row owns: another 7849 spawn's loop is also
+inside that range (20030141's path reaches about 71 yd from the stand), and the run binds the row to 20030144's
+spawn rather than to the entry, so a live 20030141 never holds or is fetched by it. The other wall patrol (guid
+20030143, its path 800301430) stays 109 yd from that stand, outside the gate's clearance. A `wait_clear` row right after pull group 10, at that pack's own centre with 12 yd, holds
 the party on the cleared ground until the 6232 there is dead: pull group 11's stand stands 10.9 yd from its spawn, and
-the 6232 joined pull group 11 as a second pack. Pull group 11's own pack is 16.5 yd from the wait's point, outside its
+the 6232 joined pull group 11 as a second pack. The row guards the 6232's own spawn: a 6232 left alive there out of
+combat (the 2026-12-04 run advanced at the timeout and opened group 11 beside it) pauses the row with its entry
+instead of letting the party walk on. Pull group 11's own pack is 16.5 yd from the wait's point, outside its
 radius. Dark Iron Land Mine 8035 has no spawn row on map 90 in the pinned TDB because the wall's Dark Iron Agent 6212
 summons it in combat: its SmartAI casts spell 11802 (Dark Iron Land Mine) on itself every 20-24 s (`smart_scripts`
 entry 6212, id 1, target self), and the spell summons 8035 at the agent's feet for 1 min. No row can pull or wait for

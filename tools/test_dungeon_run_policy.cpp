@@ -24284,16 +24284,23 @@ static void TestClassifyPullRead()
     in.ownWaypoint = true;
     CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Patroller);
     // A unit of the step's own entry within kPullRowAliveYd (40) of the pull point, not fled, that the step fought
-    // (hurt, engaged, or spawned in the step's radius) is the row's own pack: residue, so the step waits for it. The
-    // rule is no key's (the band off leaves it standing), and a unit past 40 yd, one that fled, or one on another
-    // floor is left as before.
+    // (a handle recorded in combat on this step, or spawn-owned by the step) is the row's own pack: residue, so the
+    // step waits for it. The rule is no key's (the band off leaves it standing), and a unit past 40 yd, one that
+    // fled, or one on another floor is left as before.
     in = PullReadIn();
     in.fromPoint = 35.0f;
     in.fromPoint2d = 33.0f;
     in.dz = 2.0f;
-    in.healthPct = 40.0f; // it lost health in this step's fight
+    in.foughtThisStep = true; // the step recorded it in combat
     CHECK(ClassifyPullRead(in, 20.5f, 10.0f) == PullRead::Residue);
     CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Residue);
+    // ... a damaged unit the step never fought (an earlier row's survivor) is no residue: a fight is recorded by its
+    // handle, not by its health, so a skipped pack's damaged body is not re-pulled.
+    in = PullReadIn();
+    in.fromPoint = 30.0f;
+    in.fromPoint2d = 30.0f;
+    in.dz = 2.0f;
+    CHECK(ClassifyPullRead(in, 10.0f, 0.0f) == PullRead::Left);
     // ... a full-health unit the step never fought, 30 yd out (past the band, inside the 40 yd row band), is a pack
     // it skipped, not residue.
     in = PullReadIn();
@@ -24302,8 +24309,8 @@ static void TestClassifyPullRead()
     in.dz = 2.0f;
     CHECK(ClassifyPullRead(in, 10.0f, 5.0f) == PullRead::Left);
     CHECK(ClassifyPullRead(in, 10.0f, 0.0f) == PullRead::Left);
-    // ... engaged with the party at full health, or spawn-owned by the step (its spawn in the radius), still counts.
-    in.engagedFight = true;
+    // ... fought on this step at full health, or spawn-owned by the step (its spawn in the radius), still counts.
+    in.foughtThisStep = true;
     CHECK(ClassifyPullRead(in, 10.0f, 5.0f) == PullRead::Residue);
     CHECK(ClassifyPullRead(in, 10.0f, 0.0f) == PullRead::Residue);
     in = PullReadIn();
@@ -25074,6 +25081,64 @@ static void TestPullRowLeftAliveBlocksTheStep()
     CHECK(r.state == State::Paused);
     CHECK(r.note == "pack left alive: 11368 13% 0x000000000000abc1 35.0 yd (1 left within 40.0 yd of the pull centre; "
         "3 re-pulls did not clear it): clear it, then .bot run resume, or .bot run skip");
+}
+
+// An earlier row's survivor, damaged and dragged out of its own row's radius: the plan's ownership is its spawn's,
+// not where the fight left it, so the current pull row neither re-pulls it nor pauses over it. A unit with no spawn
+// of its own keeps the old (current position) answer.
+static void TestDisplacedSurvivorOwnedBySpawn()
+{
+    DungeonPlan plan;
+    PlanStep p0 = PullStep(0.0f, {11368});
+    p0.y = 0.0f;
+    p0.z = 0.0f;
+    p0.radius = 5.0f;
+    PlanStep m1 = Step(PlanStepKind::Move, 50.0f, 0.0f, 0.0f);
+    PlanStep p2 = PullStep(100.0f, {11368});
+    p2.y = 0.0f;
+    p2.z = 0.0f;
+    p2.radius = 5.0f;
+    plan.steps = {p0, m1, p2};
+    Run r = Start(&plan, 2);
+    Facts f = Party(0);
+    UnitFact u = Residue(0xd001, 11368, 20.0f, 20.0f, 60.0f, 0.0f, 0.0f); // displaced to x 60
+    u.health = 13;
+    u.maxHealth = 100;
+    u.hasSpawn = true;
+    u.spawnX = 0.0f; // spawned in step 0's own radius
+    u.spawnY = 0.0f;
+    u.spawnZ = 0.0f;
+    f.packResidue = {u};
+    CHECK(!PackResidueOpenUnit(r, f, u));
+    // The same body with no spawn of its own: nothing authored owns it, so it is open as before.
+    u.hasSpawn = false;
+    CHECK(PackResidueOpenUnit(r, f, u));
+}
+
+// The handles recorded in combat are kept for the whole step (the glue's pull read needs them as the "this step
+// fought it" evidence), not dropped with the fight; a step change starts the record over.
+static void TestStepFoughtHandlesAreKeptForTheStep()
+{
+    DungeonPlan plan = ZgPlateauPlan();
+    Run r = Start(&plan);
+    Facts f = ZgParty();
+    f.seen = true;
+    UnitFact u = Unit(0xe001, 11368, 12.0f);
+    u.x = -12150.0f;
+    u.y = -1470.0f;
+    u.z = 130.9f;
+    f.units = {u};
+    f.engagedUnits = {u};
+    f.engagedRead = true;
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    Tick(r, f);
+    CHECK(r.stepFoughtGuids.count(0xe001) == 1);
+    // The combat drops: the fight's own set clears, the step's record stays.
+    Facts calm = ZgParty();
+    calm.seen = true;
+    Tick(r, calm);
+    CHECK(r.stepFoughtGuids.count(0xe001) == 1);
 }
 
 // A residue unit no pull can pick (stealthed) is named in the settle note: a bare count left a live run waiting out
@@ -45434,6 +45499,8 @@ int main()
     TestSpawnOwnedPatrollerGateOffUsesTheOldRule();
     TestFightStepEndWaitsOnResidue();
     TestPullRowLeftAliveBlocksTheStep();
+    TestDisplacedSurvivorOwnedBySpawn();
+    TestStepFoughtHandlesAreKeptForTheStep();
     TestSettleNoteNamesTheUnpullableResidue();
     TestZeroPullClearNamesNearestLeft();
     TestNoPatrollerWaitWithoutALivingHostilePatroller();

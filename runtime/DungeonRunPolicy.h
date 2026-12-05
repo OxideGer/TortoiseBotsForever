@@ -1115,6 +1115,10 @@ struct UnitFact
     // (-1: not read).
     bool spawnOwned = false;
     float spawnYd = -1.0f;
+    // Its DB spawn point (CreatureData; hasSpawn false: no spawn of its own). The plan's authorship is resolved on
+    // the spawn, not where the fight left the unit (PackResidueOpenUnit, PassedResidueNote).
+    bool hasSpawn = false;
+    float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
     // Residue only by the flier rule (PullReadIn::airborne over the centre's floor, above kPackResidueZYd): a flier the
     // re-pulls did not bring down is left for the step at the re-pull cap, not paused for (PackResidueTick).
     bool aloft = false;
@@ -1694,11 +1698,10 @@ struct PullReadIn
     bool followsWaypointLeader = false; // formation member (not the leader), its living leader on WAYPOINT
     bool airborne = false;    // the creature flies (Creature::CanFly: InhabitType air, or flying/levitating now)
     bool fleeing = false;     // it runs at low health: it has left the pack (PullRowLeft)
-    // The fight that makes it the row's own pack (PullRowLeft): it is in combat with a party member or pet now
-    // (CreatureObs::engaged), and its hit points in percent (CreatureObs::healthPct; 100 or more full, -1 not read).
-    // A full-health unit the step never fought and does not spawn is a pack the run chose to skip, not residue.
-    bool engagedFight = false;
-    float healthPct = 100.0f;
+    // The fight that makes it the row's own pack (PullRowLeft): its handle was recorded in combat on THIS step
+    // (Run::stepFoughtGuids, the run's own units of the step's fight). A unit the step never fought, damaged or not,
+    // is a pack the run chose to skip, not residue.
+    bool foughtThisStep = false;
     // The step's authored spawn identity (the plan's unit rows, matched to the map's spawns): `stepAuthoredSpawn`
     // the step has a resolved unit row of this creature's entry, `authoredSpawn` this creature's spawn row is one
     // of the step's rows. A patroller of another spawn of the same entry (its loop passes inside the scan range)
@@ -2544,6 +2547,11 @@ struct Run
     std::unordered_set<std::uint64_t> ownFightGuids;
     bool ownFightSeen = false; // an own unit of this fight was seen (the set empties as units are proven gone)
     std::size_t ownFightStep = static_cast<std::size_t>(-1);
+    // The handles the step's own units had in combat on THIS step (StepOwnEngagedUnit, the run cc holds), kept for the
+    // whole step: the glue's pull read answers "did this step fight it" from them (PullReadIn::foughtThisStep), so a
+    // survivor that disengaged is still the step's pack. `stepFoughtStep` is the step they belong to.
+    std::unordered_set<std::uint64_t> stepFoughtGuids;
+    std::size_t stepFoughtStep = static_cast<std::size_t>(-1);
     bool ownFightCleared = false; // the own fight ended over the ceiling and the combat went on: the rows after it do too
     bool fightReentry = false;    // that end left the combat running: the next fight-block entry keeps the fight's start
     std::uint32_t restRepeatMs = 0;
@@ -17219,14 +17227,13 @@ inline bool SameFloorUnder(bool groundFound, float groundZ, float centreZ)
     return groundFound && std::fabs(groundZ - centreZ) <= kPackResidueZYd;
 }
 // A unit of the step's entry left alive within kPullRowAliveYd of the pull point is the row's own pack when this step
-// fought it: it is engaged with the party now, it is below full health, or its own spawn lies in the step's radius
-// (a pack member that walked out of the radius). A full-health unit of the same entry that the step never fought and
-// that spawns elsewhere is a deliberately skipped pack, not residue: re-pulling it drags in a second pack. Not one that
-// fled at low health (it left the pack) and not one on another floor.
+// fought it (its handle was recorded in combat on this step) or its own spawn lies in the step's radius (a pack member
+// that walked out of the radius). A unit of the same entry that the step never fought and that spawns elsewhere is a
+// deliberately skipped pack, not residue: re-pulling it drags in a second pack. Not one that fled at low health (it
+// left the pack) and not one on another floor.
 inline bool PullRowLeft(const PullReadIn& in, float radius)
 {
-    bool const fought = in.engagedFight || (in.healthPct >= 0.0f && in.healthPct < 100.0f) ||
-        SpawnOwned(in, radius);
+    bool const fought = in.foughtThisStep || SpawnOwned(in, radius);
     return !in.fleeing && fought && in.fromPoint <= kPullRowAliveYd && std::fabs(in.dz) <= kPackResidueZYd;
 }
 // `patrolSeeYd`: how far outside the radius a waypoint patroller is listed (kStandPullSeeYd on a stand-pull pull row).
@@ -17264,7 +17271,13 @@ inline bool PackResidueOpenUnit(const Run& r, const Facts& f, const UnitFact& u)
     if (!u.hostile || !u.attackable || r.passed.count(u.guid) || r.unreachable.count(u.guid) ||
         r.residueOutOfReach.count(u.guid))
         return false;
-    return u.spawnOwned || !(r.plan && ai::OwnedByOtherStep(*r.plan, r.step, u.entry, u.x, u.y, u.z, f.team));
+    if (!r.plan)
+        return true;
+    // The plan's authored ownership is the spawn's: a body dragged out of its own row's radius is still that row's.
+    float const x = u.hasSpawn ? u.spawnX : u.x;
+    float const y = u.hasSpawn ? u.spawnY : u.y;
+    float const z = u.hasSpawn ? u.spawnZ : u.z;
+    return u.spawnOwned || !ai::OwnedByOtherStep(*r.plan, r.step, u.entry, x, y, z, f.team);
 }
 
 // The open residue of a pull step (the band, plus the row's own unit within kPullRowAliveYd); 0 on another kind.
@@ -17293,8 +17306,14 @@ inline std::string PassedResidueNote(const Run& r, const Facts& f, const PlanSte
         bool const left = out != r.residueOutOfReach.end();
         if (!u.hostile || !(left || r.passed.count(u.guid) || r.unreachable.count(u.guid)))
             continue;
-        if (!u.spawnOwned && r.plan && ai::OwnedByOtherStep(*r.plan, r.step, u.entry, u.x, u.y, u.z, f.team))
-            continue;
+        if (!u.spawnOwned && r.plan)
+        {
+            float const x = u.hasSpawn ? u.spawnX : u.x;
+            float const y = u.hasSpawn ? u.spawnY : u.y;
+            float const z = u.hasSpawn ? u.spawnZ : u.z;
+            if (ai::OwnedByOtherStep(*r.plan, r.step, u.entry, x, y, z, f.team))
+                continue;
+        }
         std::string& to = left ? reach : list;
         ++(left ? nReach : n);
         if (!to.empty())
@@ -25778,6 +25797,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.note = DoneNote(r);
         return order;
     }
+    // The step's fight record (Run::stepFoughtGuids) belongs to the step: a step change starts it over.
+    if (r.stepFoughtStep != r.step)
+    {
+        r.stepFoughtGuids.clear();
+        r.stepFoughtStep = r.step;
+    }
     // A door or object row for the other team is skipped before any order stands (a plan holds one row per team for a
     // door, as Shadowfang Keep's courtyard does). Pull and boss rows keep their own team handling in FightStep.
     switch (s->kind)
@@ -26301,6 +26326,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (StepOwnEngagedUnit(r, f, u))
             {
                 r.ownFightGuids.insert(u.guid);
+                r.stepFoughtGuids.insert(u.guid);
                 r.ownFightStep = r.step;
             }
             else if (LaterStepOwnsEngagedUnit(r, f, u))
@@ -26314,7 +26340,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 if (!u.guid)
                     continue;
                 if (StepOwnEngagedUnit(r, f, u))
+                {
                     r.ownFightStep = r.step;
+                    r.stepFoughtGuids.insert(u.guid);
+                }
                 r.ownFightGuids.insert(u.guid);
             }
         r.ownFightSeen = r.ownFightSeen || !r.ownFightGuids.empty();
