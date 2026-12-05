@@ -1,3 +1,4 @@
+#include "playerbot/TankPostLifetime.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/BossStandMgr.h"
@@ -2267,15 +2268,10 @@ bool BossTacticsSpreadSlotTrigger::IsActive()
 
 namespace
 {
-struct TankPostRecord
+struct TankPostRecord : TankPostLifetime
 {
-    std::uint64_t latched=0;
     ObjectGuid latchedGuid;
-    std::uint32_t startedMs=0;
-    std::uint32_t readMs=0;
     std::uint8_t healers=0;
-    std::uint32_t bossEntry=0;
-    bool done=false;
 };
 std::mutex g_tankPostMutex;
 std::map<std::uint64_t,TankPostRecord> g_tankPosts;
@@ -2334,50 +2330,53 @@ static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTactics
             continue;
         }
         if (!boss && !mainSlot) continue;
-        // The awaited unit: the nearest living one of its entry to the spot, then to the boss.
-        std::list<Creature*> creatures;
-        Trinity::AllCreaturesOfEntryInRange check(bot,row->targetEntry,kTankPostSearchYd);
-        Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(bot,creatures,check);
-        Cell::VisitGridObjects(bot,searcher,kTankPostSearchYd);
-        Unit* subject=nullptr;
-        float bestYd=0.0f;
-        for (Creature* c:creatures)
-        {
-            if (!c || !c->IsAlive()) continue;
-            float const yd=std::sqrt((c->GetPositionX()-row->spotX)*(c->GetPositionX()-row->spotX)+
-                (c->GetPositionY()-row->spotY)*(c->GetPositionY()-row->spotY));
-            if (!subject || yd<bestYd) { subject=c;bestYd=yd; }
-        }
-        float const botToSpot=std::sqrt((bot->GetPositionX()-row->spotX)*(bot->GetPositionX()-row->spotX)+
-            (bot->GetPositionY()-row->spotY)*(bot->GetPositionY()-row->spotY));
+        // Reset identity before selecting a latch, so an old encounter cannot supply a subject.
         TankPostRecord record;
         {
             std::lock_guard<std::mutex> lock(g_tankPostMutex);
             TankPostRecord& entry=g_tankPosts[TortoiseBots::guid::Key(bot->GetGUID())];
-            entry.readMs=now;
+            if (BeginTankPostRead(entry,now,kTankPostLiveMs,bot->GetMapId(),row->bossEntry,
+                row->targetEntry,boss?TortoiseBots::guid::Key(boss->GetGUID()):0))
+                entry.latchedGuid=ObjectGuid();
             entry.healers=row->healers;
-            entry.bossEntry=row->bossEntry;
-            if (entry.startedMs==0) entry.startedMs=now;
-            // A post that ended restarts when its awaited unit is back (a new band or a second unit): a done record
-            // without a living subject would else block the post for the rest of the instance.
-            if (entry.done)
-            {
-                if (subject) continue;
-                entry=TankPostRecord();
-                entry.startedMs=now;
-            }
-            bool const arrived=subject && TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param);
-            if (arrived && entry.latched==0) { entry.latched=TortoiseBots::guid::Key(subject->GetGUID());entry.latchedGuid=subject->GetGUID(); }
-            if (now-entry.startedMs>=uint32(row->windowSec*1000.0f)) { entry.done=true;continue; }
-            // A record latched in an earlier read keeps its unit while that unit lives.
             record=entry;
         }
-        if (!subject && record.latched)
+        Unit* subject=record.latched?ai->GetUnit(record.latchedGuid):nullptr;
+        bool const latchAlive=subject && subject->IsAlive() && subject->GetMapId()==bot->GetMapId() &&
+            subject->GetEntry()==row->targetEntry;
+        if (!latchAlive) subject=nullptr;
+        auto spotDistance=[&](Unit* unit) {
+            return std::hypot(unit->GetPositionX()-row->spotX,unit->GetPositionY()-row->spotY);
+        };
+        float bestYd=subject?spotDistance(subject):0.0f;
+        // A living latched Spawn wins over a closer new Spawn: fight, reservation and healer focus agree.
+        if (!subject)
         {
-            Unit* latched=ai->GetUnit(record.latchedGuid);
-            if (latched && latched->IsAlive()) subject=latched;
+            std::list<Creature*> creatures;
+            Trinity::AllCreaturesOfEntryInRange check(bot,row->targetEntry,kTankPostSearchYd);
+            Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(bot,creatures,check);
+            Cell::VisitGridObjects(bot,searcher,kTankPostSearchYd);
+            for (Creature* c:creatures)
+            {
+                if (!c || !c->IsAlive()) continue;
+                float const yd=spotDistance(c);
+                if (!subject || yd<bestYd) { subject=c;bestYd=yd; }
+            }
         }
-        bool const arrived=subject && TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param);
+        float const botToSpot=spotDistance(bot);
+        {
+            std::lock_guard<std::mutex> lock(g_tankPostMutex);
+            TankPostRecord& entry=g_tankPosts[TortoiseBots::guid::Key(bot->GetGUID())];
+            bool const arrived=subject && TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param);
+            UpdateTankPostWave(entry,now,uint32(row->windowSec*1000.0f),latchAlive,
+                subject?TortoiseBots::guid::Key(subject->GetGUID()):0,arrived);
+            entry.latchedGuid=entry.latched && subject?subject->GetGUID():ObjectGuid();
+            record=entry;
+        }
+        if (record.done) continue;
+        // Arrival is latched: a Spawn dragged out of the initial radius is still this post's subject.
+        bool const arrived=subject && (record.latched!=0 ||
+            TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param));
         task.valid=true;
         task.boss=boss;
         task.subject=subject;
@@ -2618,14 +2617,17 @@ bool BossTacticsTankPostAction::Execute(Event&)
     if (task.step==TankPostDecision::Walk || task.step==TankPostDecision::Hold ||
         task.step==TankPostDecision::Leash)
     {
-        if (lastX==task.x && lastY==task.y) return false;
-        lastX=task.x;
-        lastY=task.y;
-        hasLast=true;
+        if (task.step==TankPostDecision::Hold && bot->GetExactDist2dSq(task.x,task.y)<=4.0f) return false;
+        if (hasLast && lastX==task.x && lastY==task.y && !bot->movespline->Finalized()) return true;
         float x=task.x,y=task.y,z=task.z;
         if (!ClampMoveToBossAnchor(ai,bot,x,y,z)) return false;
         CheckedMove move(ai);
-        return move.Run(x,y,z);
+        if (!move.Run(x,y,z)) return false;
+        // Remember only a successful launch. Refused launches and completed splines can retry.
+        lastX=task.x;
+        lastY=task.y;
+        hasLast=true;
+        return true;
     }
     if (!task.subject || !task.subject->IsAlive()) return false;
     if (sPlayerbotAIConfig.dungeonRunTankPostTaunts &&

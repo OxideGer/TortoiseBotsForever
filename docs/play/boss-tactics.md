@@ -163,6 +163,10 @@ ring slots, and the `BossStandEvents`/`BossStandOutranksBreathDodge` read-outs.
 
 ## Checks
 
+- `tools/test_boss_movement_owner_runtime.py` compiles the actual claim reader and memo with controlled world queries across repeated updates.
+- `tools/test_tank_post_runtime.py` checks the actual post action's rejected launches, in-flight guard and displacement retry, plus the wave lifetime state machine.
+- `tools/test_tank_post_reader_runtime.py` compiles the actual post reader: a living Spawn remains its subject beyond the wait deadline, death releases its reservation, later waves restart the post, and swaps or stale/changed encounters release the old record. These tests do not exercise core pathfinding or a live raid.
+
 - `forever/tools/test_boss_tactics_data.py` holds the RFC and WC rows to their exported facts.
 - `forever/tools/test_boss_tactics_five_mans.py` holds the five-mans' spell ids to the Forever data, makes every
   shipped five-man plan boss have a row, and checks every stand row the table would load.
