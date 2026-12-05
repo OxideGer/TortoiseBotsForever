@@ -251,6 +251,7 @@ def check_boundaries():
                # the maintenance strategy and the triggers it registers change with it.
                "ai/playerbot/policy/gear/BetweenRunsVendorPolicy.h", "ai/playerbot/policy/loot/LootRollPolicy.h",
                "ai/playerbot/policy/loot/QuestLogKeepPolicy.h", "ai/playerbot/policy/loot/QuestSourceItemPolicy.h",
+               "ai/playerbot/policy/loot/QuestStockPassPolicy.h",
                "ai/playerbot/strategy/values/ItemUsageValue.cpp", "ai/playerbot/strategy/values/ItemUsageValue.h",
                "ai/playerbot/strategy/actions/LootRollAction.cpp", "ai/playerbot/strategy/actions/LootRollAction.h",
                "ai/playerbot/strategy/actions/SellAction.cpp", "ai/playerbot/strategy/actions/SellAction.h",

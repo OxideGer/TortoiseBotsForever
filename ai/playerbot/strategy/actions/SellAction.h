@@ -4,6 +4,8 @@
 
 namespace ai
 {
+    class QuestStockPass;
+
     class SellAction : public ChatCommandAction
     {
     public:
@@ -37,7 +39,7 @@ namespace ai
 
         // Between-runs auto-vendor when standing next to a vendor with < 12 free plain slots:
         // sells grey + non-soulbound unneeded items (including AH-tagged greens/blues).
-        static std::list<Item*> BetweenRunsVendorStock(PlayerbotAI* ai);
+        static std::list<Item*> BetweenRunsVendorStock(PlayerbotAI* ai, QuestStockPass& pass);
         static bool BetweenRunsVendorReady(PlayerbotAI* ai);
         // The config gate (AiPlayerbot.DungeonRunBetweenRunsVendor, default off): every between-runs entry point checks it first.
         static bool BetweenRunsVendorEnabled();
