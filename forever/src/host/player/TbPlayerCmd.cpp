@@ -748,9 +748,6 @@ bool HandleRoleVerb(Player* player, Caller const& caller, OwnerScope const& scop
 
     Player* bot = nullptr;
     bool const self = Lower(targetWord) == "self" || (player && Lower(targetWord) == Lower(player->GetName()));
-    // Whether this order is the bot's own lasting role (its talents follow it): yes for the caller's own character and for the bot's
-    // owner, hirer or claimer; a guild officer's order sets the role it plays only (MaySetLastingRole).
-    bool lasting = self;
     if (self)
         bot = player;
     else
@@ -761,14 +758,12 @@ bool HandleRoleVerb(Player* player, Caller const& caller, OwnerScope const& scop
             Refuse(player, "role", code.c_str(), code == "not-found" ? "no such online bot" : "that character is not a bot");
             return true;
         }
-        BotFacts const facts = FactsOf(player, bot, scope);
-        Verdict const verdict = DecideOwnerOrHirer(caller, facts);
+        Verdict const verdict = DecideOwnerOrHirer(caller, FactsOf(player, bot, scope));
         if (verdict != Verdict::Allowed)
         {
             Refuse(player, "role", CodeOf(verdict), "you may not set that bot's role");
             return true;
         }
-        lasting = MaySetLastingRole(caller, facts);
     }
     if (!bot)
     {
@@ -789,7 +784,7 @@ bool HandleRoleVerb(Player* player, Caller const& caller, OwnerScope const& scop
     h3::RoleSpecWrite write;
     write.roleSet = true;
     write.role = static_cast<uint8>(parsed.role);
-    write.lasting = lasting;
+    write.lasting = true;
     // The last `.bot role` word owns the spec: a bare role (or clear) drops the tab an earlier spec word set, so the
     // role's own tree applies again instead of being shadowed by it.
     write.specTab = parsed.isSpec ? parsed.specTab : std::int8_t(-1);
@@ -2019,8 +2014,6 @@ BotFacts FactsOf(Player* requester, Player* bot, OwnerScope const& scope)
     // running run and the run pauses itself on the outside order; off keeps the refusal. Read per command, so a config reload counts.
     facts.runOrders = sPlayerbotAIConfig.dungeonRunBotKeysForPlayers;
     facts.guildControl = ClaimLifecycle::Instance().MayControl(std::uint32_t(bot->GetGUID().GetCounter()), requester);
-    facts.claimedByCaller = requester &&
-        ClaimLifecycle::Instance().GetClaimer(std::uint32_t(guid.GetCounter())) == std::uint32_t(requester->GetGUID().GetCounter());
     if (HireLifecycle::Instance().IsHired(guid))
         facts.hirer = HireLifecycle::Instance().GetMaster(guid).GetCounter();
     return facts;

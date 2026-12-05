@@ -779,27 +779,6 @@ inline uint8_t PickBuildVariantForRespec(uint8_t classId, int tab, uint8_t lasti
     return PickBuildVariant(classId, tab, false, ranksBeforeReset);
 }
 
-// The most ranks the spend's fallback pass (points the build could not place) may put in a talent: a talent the tab's other build
-// takes more of stops at this build's own count (a cat never gets Thick Hide, a bear never Predatory Discipline, Shifting Power or a
-// second Blood Frenzy rank), so even the fallback keeps the two builds apart. 255 = no cap.
-inline uint8_t FallbackRankCap(uint8_t classId, int tab, uint8_t variant, uint32_t talentOrNodeId)
-{
-    if (tab < 0 || tab > 2 || !BuildStepCount(classId, tab, kBuildVariantTank))
-        return 255;
-    uint8_t const other = variant == kBuildVariantTank ? 0 : kBuildVariantTank;
-    uint32_t own = 0, theirs = 0;
-    for (TalentStep const& step : kBuildSteps)
-    {
-        if (step.classId != classId || int(step.tab) != tab || step.talentId != talentOrNodeId)
-            continue;
-        if (step.variant == variant)
-            own += step.ranks;
-        else if (step.variant == other)
-            theirs += step.ranks;
-    }
-    return theirs > own ? uint8_t(own) : uint8_t(255);
-}
-
 // A respec keeps only the class-granted ranks. A spent entry has to leave the config list, not stay at rank 0:
 // TraitMgr::ValidateConfig checks every entry against its row's spent-points gate and its parent edges whether its rank
 // is 0 or not, so a list of rank-0 entries rejects every candidate build. The core's own commit handler erases an entry

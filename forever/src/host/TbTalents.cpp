@@ -376,16 +376,8 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
                 {
                     if ((fn.tab == report.tab) != mainTabOnly)
                         continue;
-                    // A talent the tab's other build takes more of stops at this build's own count (FallbackRankCap).
-                    uint8 cap = FallbackRankCap(bot->GetClass(), report.tab, report.variant, uint32(fn.traitNodeId));
-                    if (auto tit = cache.nodeToTalent.find(fn.traitNodeId); tit != cache.nodeToTalent.end())
-                        cap = std::min(cap, FallbackRankCap(bot->GetClass(), report.tab, report.variant, tit->second));
                     while (report.spent < expectedTotal)
                     {
-                        auto const held = std::find_if(working.Entries.begin(), working.Entries.end(),
-                            [&](WorldPackets::Traits::TraitEntry const& e) { return e.TraitNodeID == fn.traitNodeId; });
-                        if (held != working.Entries.end() && held->Rank >= int32(cap))
-                            break;
                         bool outOfPoints = false;
                         if (!tryAddPoint(fn.traitNodeId, fn.traitNodeEntryId, fn.maxRanks, 0, outOfPoints))
                             break;
@@ -610,9 +602,9 @@ bool HandleTalentsCommand(ChatHandler* handler, Trinity::ChatCommands::Tail args
     }
     else
     {
-        handler->PSendSysMessage("TortoiseBots: %s (level %u): spec=%s%s (tab %d) spent=%d (%d/%d/%d) free=%d applied=%u.",
+        handler->PSendSysMessage("TortoiseBots: %s (level %u): spec=%s (tab %d) spent=%d (%d/%d/%d) free=%d applied=%u.",
             bot->GetName().c_str(), uint32(bot->GetLevel()),
-            SpecName(bot->GetClass(), r.tab), r.variant ? " (tank build)" : "", r.tab,
+            SpecName(bot->GetClass(), r.tab), r.tab,
             r.spent, r.tabCounts[0], r.tabCounts[1], r.tabCounts[2],
             r.free, r.applied);
     }

@@ -55,20 +55,14 @@ inline bool ShouldRestore(Change const& c, uint8_t storedNow) { return storedNow
 // the one its talents follow.
 inline uint8_t RoleAfterTemporary(uint8_t requested, uint8_t lasting) { return requested != kNone ? requested : lasting; }
 
-// A run's end for one change. `lastingAtStart` and `lastingNow` are the bot's own lasting role when the run set the change and now.
-// The owner's role order during the run is their newest decision, even one that gives the very role the run set: the end writes it
-// (true, `out` = lastingNow). Otherwise the old rule: a stored role someone changed during the run is left (false), and the run's
-// own change goes back to the role it replaced, "none" read as the lasting role (RoleAfterTemporary).
-inline bool RunEndRole(Change const& c, uint8_t storedNow, uint8_t lastingAtStart, uint8_t lastingNow, uint8_t& out)
+// A run's end for one change: a stored role someone changed during the run is left as it is (false: ShouldRestore); otherwise the bot
+// goes back to its own lasting role (`out`, RoleAfterTemporary of "none"), never to the role the run replaced: that may be another
+// temporary holder's (a group fill's dps), which lets go on its own and must not be written back after it did.
+inline bool RunEndRole(Change const& c, uint8_t storedNow, uint8_t lastingNow, uint8_t& out)
 {
-    if (lastingNow != lastingAtStart)
-    {
-        out = lastingNow;
-        return true;
-    }
     if (!ShouldRestore(c, storedNow))
         return false;
-    out = RoleAfterTemporary(c.previous, lastingNow);
+    out = RoleAfterTemporary(kNone, lastingNow);
     return true;
 }
 }

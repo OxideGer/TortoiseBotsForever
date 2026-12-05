@@ -27,7 +27,6 @@ def load():
         "playercmd": (FOREVER / "src" / "host" / "player" / "TbPlayerCmd.cpp").read_text(encoding="utf-8"),
         "hire": (FOREVER / "src" / "host" / "hire" / "TbHireProvision.cpp").read_text(encoding="utf-8"),
         "run": (FOREVER / "src" / "host" / "run" / "TbRun.cpp").read_text(encoding="utf-8"),
-        "claim": (FOREVER / "src" / "host" / "claim" / "TbClaimLifecycle.cpp").read_text(encoding="utf-8"),
         "temporary": "\n".join((FOREVER / "src" / "host" / f).read_text(encoding="utf-8") for f in TEMPORARY_ROLE_WRITERS),
     }
 
@@ -87,10 +86,6 @@ def check(files):
         "ApplyTalents must pick the build from the points already spent, and a respec from the own role or the points before it")
     pin("RoleTreeTab(bot->GetClass(), lastingRole)" in apply and re.search(r"RoleTreeTab\(bot->GetClass\(\), lastingRole\),\s*reset\);", apply),
         "ApplyTalents must give the tab pick the own role's tree and say whether it is a respec")
-    pin("FallbackRankCap(" in apply and "held->Rank >= int32(cap)" in apply,
-        "the fallback pass must stop a talent at the build's own count (FallbackRankCap)")
-    handle = body(t, "bool HandleTalentsCommand(")
-    pin('r.variant ? " (tank build)" : ""' in handle, "`.tb talents` must name the tank build")
     pin(0 <= pick < early, "ApplyTalents must pick the build before a fully spent bot returns (Describe names it)")
     o = files["orders"]
     apply_role = body(o, "bool ApplyRoleSpec(")
@@ -107,18 +102,9 @@ def check(files):
     pin(re.search(r'o\.verb == "role"\)[\s\S]{0,400}write\.lasting = true;', o) is not None,
         "the `.tb role` order must write the lasting role")
     pin("SetPlayerLastingRole(bot->GetGUID(), role);" in o, "`.tb role` on a bot without an engine must store the lasting role")
-    pc = files["playercmd"]
-    pin("write.lasting = lasting;" in pc and "lasting = MaySetLastingRole(caller, facts);" in pc and "bool lasting = self;" in pc,
-        "`.bot role` must write the lasting role for the bot's owner, hirer or claimer (MaySetLastingRole), not for an officer")
-    pin("facts.claimedByCaller = requester &&" in pc, "FactsOf must say whether the caller claimed the bot")
-    r = files["run"]
-    pin("PlayerbotAIStorage::Instance().GetPlayerLastingRole(bot->GetGUID()) });" in r,
-        "a run start must record the bot's own role with each change (lastingAtStart)")
-    pin("roles::RunEndRole(plan, storedNow, change.lastingAtStart, lastingNow, target)" in body(r, "void RestoreRoleChange("),
-        "a run's end must restore through RunEndRole (an owner's order during the run wins)")
-    unclaim = body(files["claim"], "bool ClaimLifecycle::Unclaim(")
-    pin("SetPlayerLastingRole(guid, 0);" in unclaim and "h3::RestoreBotRole(guid, 0, how);" in unclaim,
-        "an unclaimed bot (it left its guild) must lose the claimer's role")
+    pin("write.lasting = true;" in files["playercmd"], "`.bot role` must write the lasting role")
+    pin("roles::RunEndRole(plan, storedNow, lastingNow, target)" in body(files["run"], "void RestoreRoleChange("),
+        "a run's end must put the bot's own role back through RunEndRole, never the role the start replaced")
     pin("SetPlayerLastingRole(guid, pending.role);" in files["hire"], "a hire must store its role as the lasting role")
     pin("SetPlayerLastingRole" not in files["temporary"] and "lasting = true" not in files["temporary"],
         "a run or a finder (temporary roles) must not write the lasting role")
@@ -144,15 +130,12 @@ def mutate_check(files):
         ("lasting_on_every_write", "orders", "        if (write.lasting)\n            PlayerbotAIStorage::Instance().SetPlayerLastingRole",
          "            PlayerbotAIStorage::Instance().SetPlayerLastingRole"),
         ("tb_role_order_not_lasting", "orders", "        write.lasting = true;   // only `.tb role`", "        // only `.tb role`"),
-        ("bot_role_not_lasting", "playercmd", "write.lasting = lasting;", ""),
-        ("officer_writes_lasting", "playercmd", "lasting = MaySetLastingRole(caller, facts);", "lasting = true;"),
+        ("bot_role_not_lasting", "playercmd", "write.lasting = true;", ""),
         ("release_clears_own_role", "orders", "    role = run::roles::RoleAfterTemporary(role, PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid));\n", ""),
-        ("run_end_old_rule", "run", "roles::RunEndRole(plan, storedNow, change.lastingAtStart, lastingNow, target)", "roles::ShouldRestore(plan, storedNow)"),
+        ("run_end_old_rule", "run", "roles::RunEndRole(plan, storedNow, lastingNow, target)", "roles::ShouldRestore(plan, storedNow)"),
         ("respec_variant_from_empty", "talents_cpp", "PickBuildVariantForRespec(bot->GetClass(), report.tab, lastingRole, ranksBeforeReset)",
          "PickBuildVariant(bot->GetClass(), report.tab, lastingRole == 1, currentRanks)"),
         ("no_role_tree", "talents_cpp", "RoleTreeTab(bot->GetClass(), lastingRole),", "-1,"),
-        ("fallback_uncapped", "talents_cpp", "held->Rank >= int32(cap)", "false"),
-        ("unclaim_keeps_role", "claim", "PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, 0);", ""),
         ("hire_not_lasting", "hire", "SetPlayerLastingRole(guid, pending.role);", ""),
         ("selfcheck_sums_all", "talents_cpp", "(step.variant ? variantTotal : total) += step.ranks;", "total += step.ranks;"),
         ("run_writes_lasting", "temporary", "RestoreBotRole(", "SetPlayerLastingRole("),

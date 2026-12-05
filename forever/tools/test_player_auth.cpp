@@ -263,27 +263,6 @@ int main()
         CHECK(p::Decide(Stranger, other, p::Tier::Owner) == p::Verdict::NotYours);
     }
 
-    // #825: the bot's own lasting role (its talents follow it for good) is its owner's, hirer's or claimer's, or a GM's; a guild officer's
-    // control of a claimed bot sets the role it plays, not that one.
-    // case: lasting_role_is_the_owners
-    {
-        p::BotFacts officerView;
-        officerView.isBot = true;
-        officerView.guildControl = true;   // an officer of the bot's guild, not its claimer
-        CHECK(p::DecideOwnerOrHirer(Stranger, officerView) == p::Verdict::Allowed);
-        CHECK(!p::MaySetLastingRole(Stranger, officerView));
-        p::BotFacts claimerView = officerView;
-        claimerView.claimedByCaller = true;
-        CHECK(p::MaySetLastingRole(Stranger, claimerView));
-        CHECK(p::MaySetLastingRole(Owner, OwnerBot()));
-        CHECK(p::MaySetLastingRole(GameMaster, officerView));
-        p::BotFacts hire;
-        hire.isBot = true;
-        hire.hirer = 200;
-        CHECK(p::MaySetLastingRole(Stranger, hire));
-        CHECK(!p::MaySetLastingRole(Owner, hire));
-    }
-
     // `revive` is an owner-tier word: it moves a bot's life, so a master or commander may not use it.
     // case: revive_is_owner_tier
     {

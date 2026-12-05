@@ -89,7 +89,6 @@ struct BotFacts
     bool runOrders = false;    // AiPlayerbot.DungeonRunBotKeysForPlayers: a tactical order may reach a bot in a running run (the run pauses itself)
     std::uint64_t hirer = 0;   // the recorded hirer of a hired companion (HireLifecycle::GetMaster), 0 = not a hire
     bool guildControl = false; // a guild bot the caller claimed, or one of the caller's guild when the caller's rank may edit officer notes
-    bool claimedByCaller = false; // a guild bot the caller's own character claimed (guildControl without the officer's way in)
 };
 
 enum class Verdict
@@ -153,17 +152,6 @@ inline Verdict DecideOwnerOrHirer(Caller const& caller, BotFacts const& bot)
     if (bot.isBot && !bot.inRun && OwnsBot(caller, bot))
         return Verdict::Allowed;
     return Decide(caller, bot, Tier::Owner);
-}
-
-// Who may set a bot's own lasting role, the one its talents follow for good (`.bot role`): a GM, its owner (its Battle.net account), its
-// hirer, or the character that claimed it. A guild officer controls a claimed bot like its claimer for orders and for the role it plays,
-// but the bot's talents stay the claimer's: an officer's `.bot role` is not lasting (a run's end or a finder's release puts the
-// claimer's role back).
-inline bool MaySetLastingRole(Caller const& caller, BotFacts const& bot)
-{
-    if (caller.gm || OwnsBnet(caller.account, bot.account) || bot.claimedByCaller)
-        return true;
-    return bot.hirer != 0 && bot.hirer == caller.guid;
 }
 
 // The owner tier of the chat words (R5 fix, ADR 0005: ownership is the Battle.net account). The legacy whisper gate

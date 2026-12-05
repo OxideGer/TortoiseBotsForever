@@ -93,17 +93,19 @@ static void TestTemporaryEndKeepsOwnRole()
     CHECK(rr::RoleAfterTemporary(rr::kDps, rr::kTank) == rr::kDps);     // a named role is written as named
     uint8_t out = 99;
     rr::Change const named{ 0, rr::kNone, rr::kTank };
-    // The owner gives `.bot role <bot> tank` during the run (the role the run set): the end keeps tank in the store too.
-    CHECK(rr::RunEndRole(named, rr::kTank, rr::kNone, rr::kTank, out) && out == rr::kTank);
-    // The owner gives another role during the run: the end writes it (the store already holds it).
-    CHECK(rr::RunEndRole(named, rr::kDps, rr::kNone, rr::kDps, out) && out == rr::kDps);
-    // The owner clears its own role during the run: back to automatic.
-    CHECK(rr::RunEndRole(rr::Change{ 0, rr::kTank, rr::kDps }, rr::kDps, rr::kTank, rr::kNone, out) && out == rr::kNone);
-    // Nobody changed the bot's own role: the run's change goes back to what it replaced, "none" read as the own role.
-    CHECK(rr::RunEndRole(named, rr::kTank, rr::kNone, rr::kNone, out) && out == rr::kNone);
-    CHECK(rr::RunEndRole(rr::Change{ 1, rr::kNone, rr::kDps }, rr::kDps, rr::kTank, rr::kTank, out) && out == rr::kTank);
-    // Somebody else (an officer's `.bot role`, a finder) changed the stored role during the run and the own role did not change: left.
-    CHECK(!rr::RunEndRole(named, rr::kDps, rr::kNone, rr::kNone, out));
+    // The owner gives `.bot role <bot> tank` during the run (the role the run set): the end writes the own role, tank.
+    CHECK(rr::RunEndRole(named, rr::kTank, rr::kTank, out) && out == rr::kTank);
+    // Nobody changed the stored role: the bot goes back to its own role, automatic for a bot with none.
+    CHECK(rr::RunEndRole(named, rr::kTank, rr::kNone, out) && out == rr::kNone);
+    // A group fill held the bot as dps when the run named it tank (previous = the fill's dps), and let go during the run: the end
+    // writes the own role (tank), never the fill's dps back after the fill is gone.
+    rr::Change const overFill{ 0, rr::kDps, rr::kTank };
+    CHECK(rr::RunEndRole(overFill, rr::kTank, rr::kTank, out) && out == rr::kTank);
+    // #331's demoted extra tank goes back to its own role.
+    CHECK(rr::RunEndRole(rr::Change{ 1, rr::kNone, rr::kDps }, rr::kDps, rr::kTank, out) && out == rr::kTank);
+    // Somebody changed the stored role during the run (an order, a fill taking the bot): left as it is.
+    CHECK(!rr::RunEndRole(named, rr::kDps, rr::kDps, out));
+    CHECK(!rr::RunEndRole(named, rr::kDps, rr::kNone, out));
 }
 
 int main()

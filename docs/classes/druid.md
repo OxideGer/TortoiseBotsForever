@@ -125,12 +125,12 @@ The bear build is Wowhead's Forever dungeon and raid "Mono Bear" (guide by L0uki
 A feral druid plays Bear only when it holds the tank role (`.bot role <bot> tank` or `bear`, `.tb role` or `.bot lfg`); otherwise it fights as Cat DPS.
 
 Which tree and build it spends its talent points on:
-- Its own role is the role it was hired with or given by its owner, hirer or claimer (`.bot role <bot> tank` or `bear`, `.tb role <bot> tank`). A guild officer's `.bot role` on someone else's claimed bot changes how it fights, not its talents. A role it holds only for a while never counts: a dungeon run's tank or dps, the dungeon finder's or a group fill's role, or the stand-in tank of a party without one. When such a hold ends, the bot goes back to its own role, so the way it fights and its talents agree again. A claimed bot that leaves its guild loses the claimer's role.
+- Its own role is the role it was hired with or given with `.bot role <bot> tank` or `bear`, or `.tb role <bot> tank`. A role it holds only for a while never counts: a dungeon run's tank or dps, the dungeon finder's or a group fill's role, or the stand-in tank of a party without one. When such a hold ends, the bot goes back to its own role, so the way it fights and its talents agree again.
 - The points it already spent decide first. A rank that only one build takes counts for it: Thick Hide for the bear; Predatory Discipline, Shifting Power or a second Blood Frenzy rank for the cat. The build with more such ranks is kept, so a role change never adds the other build's talents. Ranks both builds take (Ferocity, Feral Swiftness, Feral Instinct and the rest a cat holds below level 29) decide nothing.
 - When its points do not tell (none spent yet, or only shared talents), its own role picks: a tank druid takes the Feral tree and the bear build, a healer the Restoration tree; a druid with no own role takes the tree and build its points or its roll give.
 - `.bot talents <bot> reset` re-spends by its own role: a cat ordered tank becomes a whole bear, a bear ordered `cat` or `dps` a whole cat. Without an own role (after a restart) the reset keeps the build its old points were.
 - A druid already levelled as a cat (level 29 and up) that you make a tank keeps the cat build until that reset.
-- The role is not kept through a server restart: a druid whose points already tell keeps its build; one below level 17 needs its `.bot role` again.
+- The role is not kept through a server restart. A druid that already has Thick Hide stays a bear. A bear below level 17 has only talents both builds take, so after a restart it needs `.bot role <bot> tank` again before its next level-up, or it goes on as a cat.
 ---
 
 ## Class settings

@@ -351,18 +351,6 @@ int main()
         check(PickSpecTabForBot(11, 7, -1, 0, 20, 0, false, -1, true) == 1, "a respec with no role tree keeps the old points' tree");
     }
 
-    // 5h. The fallback pass (points the build could not place) never puts the other build's own talents on a bot.
-    {
-        check(FallbackRankCap(11, 1, 0, 794) == 0, "a cat's fallback takes no Thick Hide");
-        check(FallbackRankCap(11, 1, kBuildVariantTank, 104951) == 0 && FallbackRankCap(11, 1, kBuildVariantTank, 113563) == 0,
-            "a bear's fallback takes no Predatory Discipline or Shifting Power");
-        check(FallbackRankCap(11, 1, kBuildVariantTank, 801) == 1, "a bear's fallback stops Blood Frenzy at 1");
-        check(FallbackRankCap(11, 1, 0, 801) == 255 && FallbackRankCap(11, 1, 0, 799) == 255 && FallbackRankCap(11, 1, kBuildVariantTank, 794) == 255,
-            "the build's own and shared talents are not capped");
-        check(FallbackRankCap(11, 1, 0, 822) == 255 && FallbackRankCap(1, 2, 0, 794) == 255 && FallbackRankCap(11, 2, 0, 794) == 255,
-            "a talent neither build names, another class and a one-build tab are not capped");
-    }
-
     // 5f. The startup self-check's totals: every class's three tab builds come to 3 x 51 ranks, the druid's bear counted apart.
     for (uint8_t cls : classes)
     {
