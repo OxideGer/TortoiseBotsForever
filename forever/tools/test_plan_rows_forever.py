@@ -361,6 +361,69 @@ def check(path, map_id):
                 errs.append('gnomeregan: the wait_clear after pull group 10 is not at its pack centre with 12 yd')
             elif min(math.dist(pos(row), q) for q in pack[4]) <= 12.0:
                 errs.append('gnomeregan: the wait_clear after pull group 10 reaches pull group 11\'s own pack')
+    if plan['plan'] == 'razorfen_kraul':
+        # The z 80 platform pack (pull group 10) is pulled from the plan's own platform stand: the 'pull group 20
+        # approach' move at 2110.0 1600.0 82.1, 6.2 yd from the row's point and 1.4 yd above the pack's floor, which
+        # the plan's route walks up to after the lower floor's packs. Its old place after pull group 9 has no walk up
+        # there, so the pull picked the strays of the same entries below the platform (#877).
+        platform = [(l, q) for (l, q), t in steps.items() if t['kind'] == 'pull'
+                    and str(t['entries']) == '4442,4519,4516' and abs(float(t['x']) - 2104.14) < 0.01
+                    and abs(float(t['y']) - 1601.53) < 0.01 and abs(float(t['z']) - 80.71) < 0.01]
+        stand = [(l, q) for (l, q), t in steps.items() if l == 0 and t['kind'] == 'move'
+                 and str(t['comment']) == 'pull group 20 approach']
+        if len(platform) != 1:
+            errs.append(f'razorfen_kraul: the z 80 platform pack is not exactly one pull row ({platform})')
+        elif len(stand) != 1 or platform[0][0] != 0 or platform[0][1] != stand[0][1] + 1:
+            errs.append('razorfen_kraul: the z 80 platform pack is not pulled right after the platform stand move '
+                        '(pull group 20 approach at 2110.0 1600.0 82.1)')
+        else:
+            # Pull group 11's 4516 (2115.3 1580.9) is one pack with the platform pack (19.3 yd from its 4442, same
+            # floor): its unit row is the platform row's, and no pull row of its own stands there (live 12-04: pulled
+            # alone it woke the platform pack and wiped the party). The row's radius covers the merged spawn.
+            lg, ps = platform[0]
+            row = steps[platform[0]]
+            merged = [(u['leg'], u['seq']) for u in units if u['leg'] == lg and u['seq'] == ps
+                      and abs(float(u['x']) - 2115.27) < 0.01 and abs(float(u['y']) - 1580.91) < 0.01
+                      and int(u['entry']) == 4516]
+            if merged != [(lg, ps)]:
+                errs.append('razorfen_kraul: pull group 11\'s 4516 at 2115.3 1580.9 is not one unit row of the '
+                            'platform pull (the pack is pulled as one)')
+            if any(t['kind'] == 'pull' and abs(float(t['x']) - 2115.27) < 0.01 and abs(float(t['y']) - 1580.91) < 0.01
+                   for t in steps.values()):
+                errs.append('razorfen_kraul: pull group 11 still has a pull row of its own at 2115.3 1580.9')
+            if float(row['radius']) + 0.01 < 23.4:
+                errs.append(f"razorfen_kraul: the platform pull's radius {row['radius']} does not reach pull group "
+                            f"11's 4516 (23.4 yd from its point)")
+            if not any((u['leg'], u['seq']) == platform[0] for u in units):
+                errs.append('razorfen_kraul: the z 80 platform pull row carries no unit row')
+        # Every move point between the row's old place (after pull group 9) and the stand keeps 15 yd from each pack a
+        # later step owns: a walk that passes an unpulled pack aggroes it mid-move. The stand is the platform pack's
+        # own pull's, so its distance is the exception.
+        if platform:
+            lg, ps = platform[0]
+            for (l, q), t in sorted(steps.items()):
+                if l != 0 or t['kind'] not in ('move', 'move_direct') or not 17 <= q < ps:
+                    continue
+                later = {(l2, q2) for (l2, q2), u in steps.items()
+                         if l2 == l and q2 > q and u['kind'] in ('pull', 'boss')}
+                near = [u for u in units if (u['leg'], u['seq']) in later
+                        and math.dist((float(t['x']), float(t['y']), float(t['z'])),
+                                      (float(u['x']), float(u['y']), float(u['z']))) < 15.0]
+                if any((u['leg'], u['seq']) != (lg, ps) for u in near):
+                    errs.append(f'razorfen_kraul: leg 0 move seq {q} stands under 15 yd from a pack a later step owns '
+                                f'(the walk would aggro an unpulled pack)')
+        # The early detour round the lower floor and the east ramp is gone (its moves passed leg 1-3 packs), and the
+        # plan's own staircase rows are back.
+        if any(t['kind'] in ('move', 'move_direct') and 'pull group 10 approach' in str(t['comment']) for t in steps.values()):
+            errs.append('razorfen_kraul: the early platform approach walk is still in the plan')
+        for c in ('approach path', 'pull group 20 approach', 'pull group 23 approach'):
+            if not any(t['leg'] == 0 and t['kind'] == 'move' and str(t['comment']) == c for t in steps.values()):
+                errs.append(f"razorfen_kraul: leg 0 lost the plan's own walk row {c!r}")
+        # The stray 4442 at 2036.8 1475.8 keeps its own pull step in leg 1: no walk passes it any more.
+        stray = [(l, q) for (l, q), t in steps.items() if t['kind'] == 'pull' and str(t['entries']) == '4442'
+                 and abs(float(t['x']) - 2036.76) < 0.1 and abs(float(t['y']) - 1475.77) < 0.1]
+        if len(stray) != 1 or stray[0][0] != 1:
+            errs.append(f'razorfen_kraul: the stray 4442 at 2036.8 1475.8 is not exactly one leg-1 pull row ({stray})')
     return name, len(units), errs
 
 

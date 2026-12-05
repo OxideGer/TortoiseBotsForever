@@ -575,6 +575,14 @@ struct Run
   fruitlessPulls: std::uint32_t
   fightRoundStep: std::size_t
   fightOpen: std::set<std::uint64_t>
+  fightPackGuids: std::set<std::uint64_t>
+  fightEngagedGuids: std::set<std::uint64_t>
+  fightEngagedHpPct: std::unordered_map<std::uint64_t, std::int32_t>
+  fightGraceOn: bool
+  fightGraceStep: std::size_t
+  fightGraceMs: std::uint32_t
+  fightGraceKilled: bool
+  fightGraceGuids: std::set<std::uint64_t>
   fightFled: std::set<std::uint64_t>
   fightOwnEngaged: bool
   fightWipe: bool
@@ -1187,6 +1195,7 @@ struct Run::FightShape::Unit
   entry: std::uint32_t
   hpPct: std::int32_t
   victim: bool
+  fled: bool
 struct Run::HealerGuardMark
   name: std::string
   atMs: std::uint64_t

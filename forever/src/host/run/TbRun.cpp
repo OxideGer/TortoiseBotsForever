@@ -1179,19 +1179,46 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         // The fight's shape: what it engaged, the party's lowest hp and its kills, so a run's events prove the
         // shape the fight had. The policy latched it over the fight's ticks (the fight-end tick reads nothing
         // engaged); a fight it did not see end (a paused or a player-led run) takes this tick's reads instead.
-        std::string why;
-        if (rec.run.fightShapeReady)
+        auto fightEndLine = [&]()
         {
-            why = DungeonRun::FightShapeText(rec.run.fightShape);
-            rec.run.fightShapeReady = false;
+            if (rec.run.fightShapeReady)
+            {
+                rec.run.fightShapeReady = false;
+                return DungeonRun::FightShapeText(rec.run.fightShape);
+            }
+            if (rec.fightEndPending)
+                return rec.fightEndWhy;
+            DungeonRun::Run::FightShape shape;
+            DungeonRun::NoteFightShapeFacts(shape, *f);
+            return DungeonRun::FightShapeText(shape);
+        };
+        // A fight whose round the kill grace still holds has not ended in the run's eyes: an enemy at 3 % dies a
+        // second later, so the line waits for the grace and names the kill. One line per fight, unchanged format.
+        bool const graceHoldsFightEnd = rec.run.fightGraceOn && rec.run.state == DungeonRun::State::Running;
+        if (graceHoldsFightEnd)
+        {
+            rec.fightEndPending = true;
+            rec.fightEndWhy = DungeonRun::FightShapeText(rec.run.fightShape);
         }
         else
         {
-            DungeonRun::Run::FightShape shape;
-            DungeonRun::NoteFightShapeFacts(shape, *f);
-            why = DungeonRun::FightShapeText(shape);
+            Note(rec, nowMs, "fight-end", current, fightEndLine());
+            rec.fightEndPending = false;
+            rec.fightEndWhy.clear();
         }
-        Note(rec, nowMs, "fight-end", current, why);
+    }
+    else if (rec.fightEndPending)
+    {
+        // The held line's fight had its grace; the deaths it waited for are in the shape now.
+        if (rec.run.fightShapeReady)
+            rec.fightEndWhy = DungeonRun::FightShapeText(rec.run.fightShape);
+        if (!rec.run.fightGraceOn || rec.run.state != DungeonRun::State::Running)
+        {
+            Note(rec, nowMs, "fight-end", current, rec.fightEndWhy);
+            rec.fightEndPending = false;
+            rec.fightEndWhy.clear();
+            rec.run.fightShapeReady = false;
+        }
     }
     rec.seenCombat = f->anyInCombat;
     // #809: a member out of the world is not dead (the facts list it among the dead so the run waits for it): it is written once as left,
