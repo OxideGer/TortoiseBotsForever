@@ -42794,6 +42794,628 @@ static void TestFruitlessFightsEndTheRow()
     CHECK(c.unreachable.count(42) == 0);
 }
 
+// #877 (Razorfen Kraul step 17): the row's own pack (the z 80 platform) never engaged, while the party fought
+// strays of the same entries on the lower floor; the kills counted only the row's own open read, so every fight
+// ended "kills 0" and #813 paused the run. A unit of the row's entry list on the row's floor inside its pack
+// radius, or any engaged unit within that radius, is the row's now: its proven death is a kill, and a dead unit
+// reads 0 % in the shape (the last living read is not a still-standing enemy).
+static void TestStrayOfTheRowsPackCountsAsKill()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    UnitFact p2 = Unit(0x102, 4519, 10);
+    p2.x = 2103.36f; p2.y = 1601.37f; p2.z = 80.88f; p2.maxHealth = 100; p2.health = 100;
+    f.units = {p1, p2};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // The party fights a stray spawn of the row's own entry in its pack area: the row's pack itself never engages.
+    UnitFact stray = Unit(0x200, 4516, 40);
+    stray.x = 2110.00f; stray.y = 1590.00f; stray.z = 80.50f;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {stray};
+    Tick(r, f);
+    CHECK(r.fightPackGuids.count(0x200) == 1);  // the row's entry joins the fight
+    CHECK(r.ownFightGuids.count(0x200) == 1);  // ... and the glue's own-unit lookup proves its death
+    // It dies; an unrelated unit keeps the party in combat.
+    f.engagedUnits = {Unit(0x900, 11373, 10)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x200, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    // The fight ends: the kill starts the #813 count over, and the dead unit reads 0 %, not its last living hp.
+    r.fruitlessFights = kFruitlessFights;
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.ownFightUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(FightShapeText(r.fightShape).find("4516 0%") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("kills 1") != std::string::npos);
+}
+
+// The stray as the fight's LAST unit: combat drops on the tick it dies, so no in-combat tick reads the death and
+// nothing else keeps the party fighting. The kill is still the row's: it counts, the #813 rounds start over, and
+// the row is not paused for a fight that killed something.
+static void TestStrayKilledLastCountsAtFightEnd()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    p1.hostile = true; p1.attackable = true;
+    f.units = {p1};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // Three fruitless rounds with the stray engaged, then it is the fight's last unit and dies on the tick combat
+    // drops: the fight-end tick itself reads it dead.
+    UnitFact stray = Unit(0x200, 4516, 40);
+    stray.x = 2110.00f; stray.y = 1590.00f; stray.z = 80.50f;
+    for (int i = 0; i < 3; ++i)
+    {
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {stray};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        if (i == 0)
+        {
+            Tick(r, f);
+            continue;
+        }
+        if (i == 1)
+        {
+            Tick(r, f);
+            CHECK(r.fruitlessFights == 2);
+            continue;
+        }
+        // The third fight ends on the stray's death, with nothing else engaged. The row's own pack unit stays in
+        // the read (alive), so the step itself goes on: only the stray's kill is at stake here.
+        r.fruitlessPulls = 0;
+        r.openAtLastPull = 1;
+        f.ownFightRead = true;
+        f.ownFightUnits = {{0x200, OwnUnitState::Dead}};
+        Tick(r, f);
+    }
+    CHECK(r.state == State::Running);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(FightShapeText(r.fightShape).find("4516 0%") != std::string::npos);
+}
+
+// A unit of the row's entry list, or an engaged unit, outside the row's pack area is another spawn: overhead or
+// under the row's floor, or past its pack radius, it is no kill of this fight even if it dies in it.
+static void TestPackMatchStaysOnTheRowsFloorAndRadius()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    f.units = {p1};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    // Same entry, same floor, 40 yd from the point: outside the 18.3 yd pack radius.
+    UnitFact far = Unit(0x201, 4516, 10);
+    far.x = 2144.14f; far.y = 1601.53f; far.z = 80.71f;
+    // Same entry, within the radius on the ground plane, but a floor below.
+    UnitFact below = Unit(0x202, 4516, 10);
+    below.x = 2104.14f; below.y = 1601.53f; below.z = 68.71f;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {far, below};
+    Tick(r, f);
+    CHECK(r.fightPackGuids.empty());
+    CHECK(r.ownFightGuids.count(0x201) == 0);
+    CHECK(r.ownFightGuids.count(0x202) == 0);
+}
+
+// Any engaged unit within the row's pack radius of its point is the row's too, whatever its entry (a linked add
+// standing in the pack): its death is a kill.
+static void TestEngagedUnitWithinTheRowsRadiusCountsAsKill()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(100, {14825});
+    pull.radius = 12.0f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 200)};
+    Run r = Start(&plan);
+    Facts f = Party(100);
+    UnitFact own = Unit(0x101, 14825, 5);
+    own.x = 102.0f; own.y = 0.0f; own.z = 0.0f;
+    f.units = {own};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    UnitFact add = Unit(0x200, 14900, 5);
+    add.x = 105.0f; add.y = 0.0f; add.z = 0.0f; // 5 yd from the step's point, inside its 12 yd radius
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    Tick(r, f);
+    CHECK(r.fightPackGuids.count(0x200) == 1);
+    f.engagedUnits = {Unit(0x900, 11373, 10)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x200, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+}
+
+// A unit of the row's entry that only leaves the read while it runs (the glue reads it alive) is no kill: joining
+// the fight's own units is not the same as dying.
+static void TestStrayThatLeavesTheReadAliveIsNoKill()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(100, {4516});
+    pull.radius = 18.0f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 200)};
+    Run r = Start(&plan);
+    Facts f = Party(100);
+    UnitFact own = Unit(0x101, 4516, 5);
+    own.x = 101.0f;
+    f.units = {own};
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "pullback 257");
+    UnitFact stray = Unit(0x200, 4516, 40);
+    stray.x = 108.0f; stray.fleeing = true; // inside the row's pack radius, alive at every read
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {stray};
+    Tick(r, f);
+    CHECK(r.ownFightGuids.count(0x200) == 1);
+    f.engagedUnits = {Unit(0x900, 11373, 10)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x200, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+}
+
+// #877 live 12-04 (Razorfen Kraul steps 15-18): fight after fight ended "kills 0" while the engaged units stood at
+// 1-28 % and died a second or two later (the fight-end tick reads nothing engaged, and none of them was the row's own
+// pack), so #813 counted four rounds and paused the run. A death of ANY unit the fight engaged, whatever killed it,
+// counts for the step: the round waits up to 10 s for it instead of counting at the fight-end.
+static void TestEngagedDeathsAfterTheFightEndCountAsKills()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.units = {PackUnit(0x100, 4511, 5)}; // the row's pack, alive through every fight (never engaged)
+    for (int round = 0; round < 4; ++round)
+    {
+        std::vector<UnitFact> engaged;
+        for (int i = 0; i < 4; ++i)
+        {
+            UnitFact u = Unit(0x200 + round * 4 + i, (i == 3) ? 4436 : (i == 0 ? 4514 : i == 1 ? 4512 : 4541), 10);
+            u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 3 + i * 3; // 3-12 %
+            engaged.push_back(u);
+        }
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = engaged;
+        f.ownFightRead = true;
+        f.ownFightUnits.clear();
+        for (UnitFact const& u : engaged)
+            f.ownFightUnits.push_back({u.guid, OwnUnitState::Alive});
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f); // the fight ends with them alive at 3-12 %: the round is held for the kill, not counted yet
+        CHECK(r.state == State::Running);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+        f.ownFightUnits.clear();
+        for (UnitFact const& u : engaged)
+            f.ownFightUnits.push_back({u.guid, OwnUnitState::Dead});
+        Tick(r, f); // they die right after the fight-end: the step's kills, and no fruitless round
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(FightShapeText(r.fightShape).find("kills 4") != std::string::npos);
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// A unit that runs at low health and stays alive is no kill: its fight-end line says `fled` (not a last living hp
+// that reads like a still-standing enemy), the round waits the 10 s kill grace and then counts as a fruitless one.
+static void TestFightEndNamesAFledLowUnit()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact runner = Unit(0x300, 4519, 10);
+    runner.hostile = true; runner.attackable = true; runner.maxHealth = 100; runner.health = 11;
+    runner.fleeing = true;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(FightShapeText(r.fightShape).find("4519 11% fled") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+    CHECK(r.fruitlessFights == 0); // held for the kill grace
+    // It stays alive (out of reach) past the grace: only then is the round a fruitless one.
+    for (int i = 0; i < 45 && r.fruitlessFights == 0; ++i)
+        Tick(r, f, kTickMs);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.state == State::Running);
+}
+
+// A unit still alive at the fight-end with a whole-health last read is no fled one: the line keeps its plain hp.
+static void TestFightEndDoesNotCallAWholeUnitFled()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact add = Unit(0x301, 4519, 10);
+    add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 100;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x301, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(FightShapeText(r.fightShape).find("4519 100%") != std::string::npos);
+    CHECK(FightShapeText(r.fightShape).find("fled") == std::string::npos);
+}
+
+// A fight the party re-enters before the grace's clock settles the held round at the opening (a fruitless one when
+// nothing died), and the row's own unit the opening tick re-read stays in the run's own-fight set.
+static void TestFightOpeningDuringTheGraceSettlesTheRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 20;
+    UnitFact other = Unit(0x101, 4511, 8);
+    other.hostile = true; other.attackable = true; other.maxHealth = 100; other.health = 100;
+    f.units = {own, other};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    // The party goes back in before the wait is over: the held round is settled at the opening, and the step's own
+    // unit (re-read by the same tick) is still its own.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.ownFightGuids.count(0x100) == 1);
+}
+
+// A death the glue proves for a unit the party never fought (no engaged read, no row unit, no pack, no grace) is no
+// kill of the fight: only watched units count.
+static void TestADyingUnitThePartyNeverFoughtIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    // The glue proves a guid dead that no read of this fight names (not engaged, no row unit, no pack, no grace).
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}, {0x900, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+}
+
+// Three fight-end rounds that count at once: their engaged unit lost health and ends the fight alive over the low
+// line, so the next fight is the fourth.
+static void ThreeFruitlessRounds(Run& r, Facts& f)
+{
+    for (int round = 0; round < 3; ++round)
+    {
+        UnitFact add = Unit(0x200 + round, 4519, 10);
+        add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 60;
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {add};
+        f.ownFightRead = true;
+        f.ownFightUnits = {{add.guid, OwnUnitState::Alive}};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        Tick(r, f);
+    }
+    CHECK(r.fruitlessFights == kFruitlessFights);
+    CHECK(!r.fightGraceOn);
+}
+
+// The fourth fight ends with its engaged unit at 20 %: the round waits for the kill and is not counted yet.
+static void FourthRoundWaitsForItsKill(Run& r, Facts& f)
+{
+    UnitFact low = Unit(0x300, 4519, 10);
+    low.hostile = true; low.attackable = true; low.maxHealth = 100; low.health = 20;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {low};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fruitlessFights == kFruitlessFights);
+}
+
+// The fourth fight ends with a low-health enemy still alive: its round stays pending for the kill grace, so no new
+// pull goes out and the row is not paused before it settles. A death inside the window is the round's kill: no
+// fruitless round, and the streak resets.
+static void TestAGraceRoundKillHoldsThePullAndResetsTheStreak()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    ThreeFruitlessRounds(r, f);
+    FourthRoundWaitsForItsKill(r, f);
+    // The next tick would pull for the row's own unit: it holds, the pending round not counted yet.
+    std::string const order = Tick(r, f);
+    CHECK(r.state == State::Running);
+    CHECK(order.compare(0, 5, "pull ") != 0);
+    CHECK(r.fruitlessFights == kFruitlessFights);
+    // The delayed kill lands inside the grace: the round is a kill, no fruitless round, and the streak is reset.
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(r.state == State::Running);
+}
+
+// A runner that outlives the whole grace: the fourth round is confirmed only when the window ends, and the row
+// pauses then, naming it. Before that the run neither pulls nor pauses.
+static void TestAGraceRoundPausesOnlyAfterTheGraceExpires()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    ThreeFruitlessRounds(r, f);
+    FourthRoundWaitsForItsKill(r, f);
+    // The runner stays alive: while the grace waits, the run neither pulls nor pauses.
+    for (std::uint32_t waited = 0; waited + kTickMs < kFightKillGraceMs; waited += kTickMs)
+    {
+        std::string const order = Tick(r, f, kTickMs);
+        CHECK(r.state == State::Running);
+        CHECK(order.compare(0, 5, "pull ") != 0);
+        CHECK(r.fruitlessFights == kFruitlessFights);
+    }
+    // The window is over: the fourth fight end is confirmed fruitless and the row pauses before a fifth pull.
+    std::string const order = Tick(r, f, kTickMs);
+    CHECK(order.compare(0, 5, "pull ") != 0);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("4 fight ends kill nothing") != std::string::npos);
+}
+
+// A watched unit that despawns alive (an encounter reset) is no kill: the kill total needs positive death evidence
+// (a corpse on the map), and the missing object resets no fruitless round.
+static void TestADespawnedAliveRowUnitIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 60;
+    f.units = {own};
+    // One round ends with the row's unit alive: a fruitless round.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.fightShape.kills == 0);
+    // The next fight's same unit leaves the map alive (the encounter reset): no kill, and the streak goes on.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    f.ownFightUnits = {{0x100, OwnUnitState::Gone}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(r.fruitlessFights == 2);
+}
+
+// The grace is for the low-health runner only: an engaged unit alive at 40 % at the fight-end (over
+// kFleeFinishHealthPct) holds nothing, and the round counts at once.
+static void TestAUnitOverTheLowLineHoldsNoGrace()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    UnitFact add = Unit(0x300, 4519, 10);
+    add.hostile = true; add.attackable = true; add.maxHealth = 100; add.health = 40;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {add};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 1);
+}
+
+// A kill in a re-entered fight ends the stale grace the opening carried over: the count reset must not be undone by
+// the grace's clock adding a fruitless round later.
+static void TestAKillAtTheFightEndEndsStaleGrace()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.fighting = true;
+    r.fightReentry = true; // the opening did not settle it
+    r.fightRoundStep = r.step;
+    r.fightOpen = {0x100};
+    r.fightGraceOn = true;
+    r.fightGraceStep = r.step;
+    r.fightGraceMs = 0;
+    r.fightGraceGuids = {0x777};
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}};
+    Tick(r, f); // the row's own unit dies in the fight: a kill
+    f.ownFightUnits.clear();
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f); // the fight ends: the kill clears the count and the stale grace
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    for (int i = 0; i < 15; ++i)
+        Tick(r, f, kTickMs); // past the grace's clock: it adds nothing
+    CHECK(r.fruitlessFights == 0);
+}
+
+// The fruitless-fight pause names the row's own pack and where it stands against the party, so a pack that was
+// never reached is told from a fight the party keeps losing.
+static void TestFruitlessPauseNamesTheRowsPackAndHeights()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(2104.14f, {4442, 4519, 4516});
+    pull.y = 1601.53f;
+    pull.z = 80.71f;
+    pull.radius = 18.3f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 2200, 1600, 80)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(2065);
+    f.leadZ = 68.0f;
+    UnitFact p1 = Unit(0x101, 4442, 10);
+    p1.x = 2101.38f; p1.y = 1594.22f; p1.z = 80.49f; p1.maxHealth = 100; p1.health = 100;
+    UnitFact p2 = Unit(0x102, 4519, 10);
+    p2.x = 2103.36f; p2.y = 1601.37f; p2.z = 80.88f; p2.maxHealth = 100; p2.health = 100;
+    UnitFact p3 = Unit(0x103, 4516, 10);
+    p3.x = 2107.68f; p3.y = 1609.01f; p3.z = 80.77f; p3.maxHealth = 100; p3.health = 100;
+    f.units = {p1, p2, p3};
+    f.seen = true;
+    f.engagedRead = true;
+    f.engagedUnits = {PackUnit(0x900, 11373, 10)}; // the lower floor's strays, none of the row's
+    for (int i = 0; i < 10 && r.state == State::Running && r.step == 0; ++i)
+        FightRound(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
+    CHECK(r.note.find("row pack 4442 100%, 4519 100%, 4516 100%") != std::string::npos);
+    CHECK(r.note.find("party at z 68") != std::string::npos);
+    CHECK(r.note.find("not engaged in the last fight") != std::string::npos);
+}
+
 // A boss row pauses for the party at the fourth fruitless round, whatever its flags: a boss the run cannot kill is a
 // pause's, never a skip's (leaving him out for good is worse than stopping).
 static void TestFruitlessFightsBossPauses()
@@ -43260,6 +43882,33 @@ static void TestFleeReadThatNeverAnswersFallsThrough()
     order.clear();
     FleeChaseTick(q, g, order);
     CHECK(!q.fleeRoundPending && q.fruitlessFights == 1); // the ceiling settles it
+}
+
+// A chased runner that despawned alive on a reset is no kill: the chase's round counts as a fruitless one, and only
+// a corpse clears the streak.
+static void TestAChasedRunnerDespawnedAliveCountsTheRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x500, OwnUnitState::Gone}};
+    r.fleeRoundPending = true;
+    r.fleeRoundStep = r.step;
+    r.fleeRoundGuid = 0x500;
+    r.fruitlessFights = 1;
+    SettleFleeRound(r, f);
+    CHECK(!r.fleeRoundPending);
+    CHECK(r.fruitlessFights == 2);
+    // A corpse on the same read is the kill that clears it.
+    f.ownFightUnits = {{0x500, OwnUnitState::Dead}};
+    r.fleeRoundPending = true;
+    r.fleeRoundStep = r.step;
+    r.fleeRoundGuid = 0x500;
+    r.fruitlessFights = 2;
+    SettleFleeRound(r, f);
+    CHECK(r.fruitlessFights == 0);
 }
 
 // The healer guard goes first while a unit flees: its pick-up is not held back by the runner, and the runner is the
@@ -46599,6 +47248,22 @@ int main()
     TestRaidTrashSwarmLatchedAfterThreeTries();
     TestHopUnitReachable();
     TestFruitlessFightsEndTheRow();
+    TestStrayOfTheRowsPackCountsAsKill();
+    TestStrayKilledLastCountsAtFightEnd();
+    TestPackMatchStaysOnTheRowsFloorAndRadius();
+    TestEngagedUnitWithinTheRowsRadiusCountsAsKill();
+    TestStrayThatLeavesTheReadAliveIsNoKill();
+    TestEngagedDeathsAfterTheFightEndCountAsKills();
+    TestFightEndNamesAFledLowUnit();
+    TestFightEndDoesNotCallAWholeUnitFled();
+    TestFightOpeningDuringTheGraceSettlesTheRound();
+    TestADyingUnitThePartyNeverFoughtIsNoKill();
+    TestAGraceRoundKillHoldsThePullAndResetsTheStreak();
+    TestAGraceRoundPausesOnlyAfterTheGraceExpires();
+    TestADespawnedAliveRowUnitIsNoKill();
+    TestAUnitOverTheLowLineHoldsNoGrace();
+    TestAKillAtTheFightEndEndsStaleGrace();
+    TestFruitlessPauseNamesTheRowsPackAndHeights();
     TestFruitlessFightsBossPauses();
     TestFruitlessFightsLeaveMoveStepsAlone();
     TestFruitlessFightsPauseAwayFromTheStepPoint();
@@ -46607,6 +47272,7 @@ int main()
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();
     TestFleeReadThatNeverAnswersFallsThrough();
+    TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();
     TestFruitlessFightsReadAnyEngagedList();
     TestFruitlessFightsRePullThenPause();
