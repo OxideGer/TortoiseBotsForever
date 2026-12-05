@@ -23955,6 +23955,58 @@ static void TestRouteReturnIsNoRepeatedDeath()
     CHECK(r.state == State::Running);
 }
 
+// #313 x death loop pause, bots only: without a real player the member back from the dead is brought by `bring` (#909)
+// rather than walking the route. The bring counts no death either (one step death, however long the bring takes), so the
+// loop pause still counts only real deaths.
+static void TestRouteReturnBotOnlyIsNoRepeatedDeath()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 10, 0, 0), Step(PlanStepKind::Move, 20, 0, 0),
+        Step(PlanStepKind::Pull, 30, {11322})};
+    Run r = Start(&p);
+    r.step = 3;
+    Facts f = Party(30);
+    f.reviveRouteReturn = true;
+    f.routeReturnFarYd = 60.0f;
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = 30.0f;
+    // The healer dies at the pull step: counted once.
+    f.alive = 4;
+    f.dead = 1;
+    f.deadNames = {"Healer"};
+    f.members = {tanky};
+    (void)Tick(r, f, 1000);
+    CHECK(r.stepDeaths["Healer"] == 1);
+    // Revived at the entrance (far behind the party): the revive bring teleports it instead of the route walk.
+    MemberFact healer = Mem("Healer", 430.0f);
+    healer.x = -400.0f;
+    f.alive = 5;
+    f.dead = 0;
+    f.deadNames.clear();
+    f.members = {tanky, healer};
+    f.maxMemberYd = 430.0f;
+    bool brought = false;
+    for (int i = 0; i < 40 && !brought && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, f, 1000);
+        if (order == "bring Healer")
+            brought = true;
+        CHECK(r.stepDeaths["Healer"] == 1);
+    }
+    CHECK(brought);
+    CHECK(r.state == State::Running);
+    CHECK(r.reviveBring.count("Healer") == 1); // the bring owns it: no walk started for it
+    // A real second death while the bring waits counts as one more, the loop pause's own rule; two of three does not
+    // pause.
+    f.alive = 4;
+    f.dead = 1;
+    f.deadNames = {"Healer"};
+    f.members = {tanky};
+    (void)Tick(r, f, 1000);
+    CHECK(r.stepDeaths["Healer"] == 2);
+    CHECK(r.state == State::Running);
+}
+
 // #898 SFK: a priest left at the entrance after a death, still in waitFor and with its route return failed, is summoned by
 // the strand's own tick (the failed route used to count as pending, so nothing moved it) and, when the summon does not
 // bring it at half the strand wait, the far bring teleports it; the strand's 120 s pause does not fire while that bring
@@ -24157,7 +24209,7 @@ static void TestRevivePartyBringsThePriestFromTheGraveyard()
     CHECK(order == "stay Rqpri");
     CHECK(r.reviveBring.count("Rqpri") == 1);
     CHECK(r.routeReturn.empty());
-    CHECK(r.note.find("revived at the graveyard") != std::string::npos);
+    CHECK(r.note.find("revived away from the lead") != std::string::npos);
     // It stands up: the bring goes out at once, with its reason for the run event.
     alive.members[1].resting = false;
     order = Tick(r, alive);
@@ -24363,7 +24415,7 @@ static void TestReviveBringPausesOnTheMemberOwnFight()
     CHECK(waited);
     (void)Tick(r, f);
     CHECK(r.state == State::Paused);
-    CHECK(r.note.find("revived at the graveyard") != std::string::npos);
+    CHECK(r.note.find("revived away from the lead") != std::string::npos);
     CHECK(r.note.find("Rqpri is in combat") != std::string::npos);
     // A resume gives the fight a fresh wait: 30 s more is no second pause on the same 120 s.
     CHECK(Resume(r));
@@ -24618,7 +24670,7 @@ static void TestSelfReleasedMemberFarIsBrought()
     CHECK(order == "stay Rqpri");
     CHECK(r.reviveBring.count("Rqpri") == 1);
     CHECK(r.routeReturn.empty());
-    CHECK(r.note.find("revived at the graveyard") != std::string::npos);
+    CHECK(r.note.find("revived away from the lead") != std::string::npos);
     // It stands up: the bring goes out with the same reason as #899's.
     alive.members[1].resting = false;
     order = Tick(r, alive);
@@ -24717,6 +24769,18 @@ static void TestSelfReleasedOutsideTheInstanceIsBrought()
     CHECK(order == "bring Rqpri");
     CHECK(r.reviveBring.count("Rqpri") == 1);
     CHECK(r.note.find("outside the instance") != std::string::npos);
+    // Its drink and the lead bot's fight: a `stay` goes out once per kRouteReturnResendMs, so a tick inside that
+    // spacing sends nothing of its own. The off-map return must not take the member over meanwhile: the revive bring
+    // is its one movement owner.
+    alive.members[1].resting = true;
+    CHECK(Tick(r, alive) == "stay Rqpri");
+    CHECK(Tick(r, alive).rfind("return ", 0) != 0);
+    CHECK(r.offMapReturnTries.empty());
+    alive.members[1].resting = false;
+    alive.leadInCombat = true;
+    CHECK(Tick(r, alive).rfind("return ", 0) != 0);
+    CHECK(r.offMapReturnTries.empty());
+    alive.leadInCombat = false;
     // It did not land (still outside): the second bring, then the pause names it.
     bool second = false;
     for (int i = 0; i < 40 && r.state == State::Running; ++i)
@@ -24729,6 +24793,40 @@ static void TestSelfReleasedOutsideTheInstanceIsBrought()
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("Rqpri released outside the instance: summon or bring it") != std::string::npos);
     CHECK(order.rfind("walk", 0) != 0);
+}
+
+// #909 review: a member that dies and comes back while the run is paused is still noted, so the resume brings it to
+// the lead bot instead of leaving it the old walk.
+static void TestDeathDuringAPauseIsStillNoted()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -203.0f, 2205.0f, 79.0f), PullStep(-182.7f, {4275}),
+        Step(PlanStepKind::Move, -160.0f, 2190.0f, 124.0f)};
+    Run r = Start(&p, 1);
+    Facts dead = Party(-180.0f);
+    dead.reviveRouteReturn = true;
+    dead.leadX = -180.0f;
+    dead.leadY = 2186.9f;
+    dead.leadZ = 123.4f;
+    dead.alive = 4;
+    dead.dead = 1;
+    dead.deadNames = {"Rqpri"};
+    MemberFact tanky = Mem("Tanky", 0);
+    tanky.x = dead.leadX;
+    tanky.y = dead.leadY;
+    tanky.z = dead.leadZ;
+    dead.members = {tanky};
+    // The paused tick reads the death, the pause then ends it.
+    r.state = State::Paused;
+    (void)Tick(r, dead);
+    // Alive again at the graveyard while the pause goes on: nothing runs, the death stays noted.
+    Facts alive = GraveyardParty();
+    CHECK(Tick(r, alive).empty());
+    CHECK(r.reviveBring.empty());
+    // The resume judges it: the member is the revive bring's at once.
+    r.state = State::Running;
+    CHECK(Tick(r, alive) == "bring Rqpri");
+    CHECK(r.reviveBring.count("Rqpri") == 1);
 }
 
 // #898 review: the revive return off (`DungeonRunReviveRouteReturn = 0`) is the old follow and summon walk: no far-bring
@@ -48388,6 +48486,7 @@ int main()
     TestRouteReturnFightCeilingWithoutAnEnemy();
     TestRegroupRevivesWhileAMemberWalks();
     TestRouteReturnIsNoRepeatedDeath();
+    TestRouteReturnBotOnlyIsNoRepeatedDeath();
     TestFailedRouteStrandSummonsThenBrings();
     TestRouteReturnReachIsThreeDimensionalAndTooFarIsNoPause();
     TestSummonRefusedOutOfReachIsBrought();
@@ -48405,6 +48504,7 @@ int main()
     TestSelfReleasedMemberNearGetsNoBring();
     TestSelfReleasedMemberWithAPlayerGetsNoBring();
     TestSelfReleasedOutsideTheInstanceIsBrought();
+    TestDeathDuringAPauseIsStillNoted();
     TestFarBringRespectsTheReviveReturnKey();
     TestFarBringNeverTakesARouteOwner();
     TestRouteReturnBringCountsTowardTheStepCap();

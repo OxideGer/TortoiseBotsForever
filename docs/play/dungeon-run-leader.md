@@ -340,7 +340,7 @@ The run protects itself with these rules:
   pauses the run, naming the enemy and whether the member is losing (`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`). A pause drops the walk: after a
   resume the member starts the walk again with a fresh clock, even if a revive or a summon holds it for a moment after the resume. A member still dead is
   revived meanwhile.
-- A member that comes back alive at the graveyard outside the lead bot's area (more than 40 yd from it, or more than 15 yd above or below it) is not walked back at
+- A member that comes back alive away from the lead bot (more than 40 yd from it, or more than 15 yd above or below it) is not walked back at
   all, whether the run's own `revive party` raised it or it came back by itself (its own release and spirit healer, a priest's resurrection): it waits where it
   stands for the drink it took up (the run holds it still; a drink is never cut) and the run then brings it beside the lead bot with the same `bring` teleport the
   route return uses — at most 60 s after it was first seen alive again if it stays seated — so a release at the entrance cannot send it through the packs
@@ -352,7 +352,7 @@ The run protects itself with these rules:
   there (it is attacked, or it is in combat while the lead bot is not), the run pauses after 120 s
   naming it and saying `cannot be brought back: <member> is in combat`, and a resume starts that wait over. Two brings a revive, 10 s apart (the last gets its budget to land), then the run pauses naming
   the member instead of a third; these brings are not the far bring's (no 3-steps-in-a-row / 5-a-run cap, no step budget) and a new death starts the two over.
-  Each accepted bring is a `bring` run event saying the member was `revived at the graveyard`, with its distance (or that it is outside the instance). A real player
+  Each accepted bring is a `bring` run event saying the member was `revived away from the lead`, with its distance (or that it is outside the instance). A real player
   in the party keeps the old walk (the player would see a teleport), and so does `AiPlayerbot.DungeonRunReviveRouteReturn = 0`; a member in another copy of the
   instance keeps the old walk (the run rejoins that copy), while a lead bot dead or off its floor, or a plan boss engaged only make it wait where it stands until
   that gate passes.
