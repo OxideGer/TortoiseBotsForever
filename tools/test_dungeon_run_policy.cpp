@@ -42642,19 +42642,10 @@ static void TestADyingUnitThePartyNeverFoughtIsNoKill()
     CHECK(r.fightShape.kills == 0);
 }
 
-// The fourth round is held by the grace and still pauses the row before a fifth pull: the count reads a waiting
-// round as one, so the pull never goes out.
-static void TestHeldGraceRoundPausesBeforeTheNextPull()
+// Three fight-end rounds that count at once: their engaged unit lost health and ends the fight alive over the low
+// line, so the next fight is the fourth.
+static void ThreeFruitlessRounds(Run& r, Facts& f)
 {
-    DungeonPlan plan;
-    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
-    Run r = Start(&plan);
-    r.restDue = false;
-    Facts f = Party(0);
-    UnitFact own = Unit(0x100, 4511, 5);
-    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
-    f.units = {own};
-    // Three rounds that count at once: their engaged unit lost health and ends the fight alive over the low line.
     for (int round = 0; round < 3; ++round)
     {
         UnitFact add = Unit(0x200 + round, 4519, 10);
@@ -42672,7 +42663,11 @@ static void TestHeldGraceRoundPausesBeforeTheNextPull()
     }
     CHECK(r.fruitlessFights == kFruitlessFights);
     CHECK(!r.fightGraceOn);
-    // The fourth ends with its engaged unit at 20 %: the round waits for the kill, not counted yet.
+}
+
+// The fourth fight ends with its engaged unit at 20 %: the round waits for the kill and is not counted yet.
+static void FourthRoundWaitsForItsKill(Run& r, Facts& f)
+{
     UnitFact low = Unit(0x300, 4519, 10);
     low.hostile = true; low.attackable = true; low.maxHealth = 100; low.health = 20;
     f.anyInCombat = true;
@@ -42687,11 +42682,107 @@ static void TestHeldGraceRoundPausesBeforeTheNextPull()
     Tick(r, f);
     CHECK(r.fightGraceOn);
     CHECK(r.fruitlessFights == kFruitlessFights);
-    // The next tick would pull: it pauses the row first, naming the held round.
+}
+
+// The fourth fight ends with a low-health enemy still alive: its round stays pending for the kill grace, so no new
+// pull goes out and the row is not paused before it settles. A death inside the window is the round's kill: no
+// fruitless round, and the streak resets.
+static void TestAGraceRoundKillHoldsThePullAndResetsTheStreak()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    ThreeFruitlessRounds(r, f);
+    FourthRoundWaitsForItsKill(r, f);
+    // The next tick would pull for the row's own unit: it holds, the pending round not counted yet.
     std::string const order = Tick(r, f);
-    CHECK(r.state == State::Paused);
+    CHECK(r.state == State::Running);
     CHECK(order.compare(0, 5, "pull ") != 0);
+    CHECK(r.fruitlessFights == kFruitlessFights);
+    // The delayed kill lands inside the grace: the round is a kill, no fruitless round, and the streak is reset.
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x300, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(r.state == State::Running);
+}
+
+// A runner that outlives the whole grace: the fourth round is confirmed only when the window ends, and the row
+// pauses then, naming it. Before that the run neither pulls nor pauses.
+static void TestAGraceRoundPausesOnlyAfterTheGraceExpires()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 100;
+    f.units = {own};
+    ThreeFruitlessRounds(r, f);
+    FourthRoundWaitsForItsKill(r, f);
+    // The runner stays alive: while the grace waits, the run neither pulls nor pauses.
+    for (std::uint32_t waited = 0; waited + kTickMs < kFightKillGraceMs; waited += kTickMs)
+    {
+        std::string const order = Tick(r, f, kTickMs);
+        CHECK(r.state == State::Running);
+        CHECK(order.compare(0, 5, "pull ") != 0);
+        CHECK(r.fruitlessFights == kFruitlessFights);
+    }
+    // The window is over: the fourth fight end is confirmed fruitless and the row pauses before a fifth pull.
+    std::string const order = Tick(r, f, kTickMs);
+    CHECK(order.compare(0, 5, "pull ") != 0);
+    CHECK(r.fruitlessFights == kFruitlessFightPause);
+    CHECK(r.state == State::Paused);
     CHECK(r.note.find("4 fight ends kill nothing") != std::string::npos);
+}
+
+// A watched unit that despawns alive (an encounter reset) is no kill: the kill total needs positive death evidence
+// (a corpse on the map), and the missing object resets no fruitless round.
+static void TestADespawnedAliveRowUnitIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 60;
+    f.units = {own};
+    // One round ends with the row's unit alive: a fruitless round.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.fightShape.kills == 0);
+    // The next fight's same unit leaves the map alive (the encounter reset): no kill, and the streak goes on.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    Tick(r, f);
+    f.ownFightUnits = {{0x100, OwnUnitState::Gone}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(r.fruitlessFights == 2);
 }
 
 // The grace is for the low-health runner only: an engaged unit alive at 40 % at the fight-end (over
@@ -43258,6 +43349,33 @@ static void TestFleeReadThatNeverAnswersFallsThrough()
     order.clear();
     FleeChaseTick(q, g, order);
     CHECK(!q.fleeRoundPending && q.fruitlessFights == 1); // the ceiling settles it
+}
+
+// A chased runner that despawned alive on a reset is no kill: the chase's round counts as a fruitless one, and only
+// a corpse clears the streak.
+static void TestAChasedRunnerDespawnedAliveCountsTheRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x500, OwnUnitState::Gone}};
+    r.fleeRoundPending = true;
+    r.fleeRoundStep = r.step;
+    r.fleeRoundGuid = 0x500;
+    r.fruitlessFights = 1;
+    SettleFleeRound(r, f);
+    CHECK(!r.fleeRoundPending);
+    CHECK(r.fruitlessFights == 2);
+    // A corpse on the same read is the kill that clears it.
+    f.ownFightUnits = {{0x500, OwnUnitState::Dead}};
+    r.fleeRoundPending = true;
+    r.fleeRoundStep = r.step;
+    r.fleeRoundGuid = 0x500;
+    r.fruitlessFights = 2;
+    SettleFleeRound(r, f);
+    CHECK(r.fruitlessFights == 0);
 }
 
 // The healer guard goes first while a unit flees: its pick-up is not held back by the runner, and the runner is the
@@ -46596,7 +46714,9 @@ int main()
     TestFightEndDoesNotCallAWholeUnitFled();
     TestFightOpeningDuringTheGraceSettlesTheRound();
     TestADyingUnitThePartyNeverFoughtIsNoKill();
-    TestHeldGraceRoundPausesBeforeTheNextPull();
+    TestAGraceRoundKillHoldsThePullAndResetsTheStreak();
+    TestAGraceRoundPausesOnlyAfterTheGraceExpires();
+    TestADespawnedAliveRowUnitIsNoKill();
     TestAUnitOverTheLowLineHoldsNoGrace();
     TestAKillAtTheFightEndEndsStaleGrace();
     TestFruitlessPauseNamesTheRowsPackAndHeights();
@@ -46608,6 +46728,7 @@ int main()
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();
     TestFleeReadThatNeverAnswersFallsThrough();
+    TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();
     TestFruitlessFightsReadAnyEngagedList();
     TestFruitlessFightsRePullThenPause();

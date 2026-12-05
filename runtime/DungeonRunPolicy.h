@@ -1710,7 +1710,8 @@ struct LeadAttackerFact
 
 // How the glue resolved one of the fight's remembered own guids (Run::ownFightGuids): one object lookup on the
 // run's map. Unknown: not read (the lead bot off the run's map). Only Dead and Gone are positive evidence; Alive
-// and Unknown never end a step.
+// and Unknown never end a step. A kill is a corpse only (Dead): Gone ends a step, but the unit may have despawned
+// alive on an encounter reset.
 enum class OwnUnitState : std::uint8_t
 {
     Unknown = 0,
@@ -2632,7 +2633,7 @@ struct Run
     // rounds ended with none of the row's open units gone (whatever held them), the guids of those units, and whether
     // this fight engaged the pack's own units or hit a wipe / near-wipe. ResetStep and any wiping fight or kill clear
     // the count, so a row is never paused for after wiping fights or a kill. A round whose fight-end grace still
-    // waits is not in it yet: FruitlessRoundCount adds it.
+    // waits is not in it yet: it holds the next pull until the grace settles it (GraceRoundPending).
     std::size_t fightRoundStep = static_cast<std::size_t>(-1);
     std::set<std::uint64_t> fightOpen;
     // The fight's pack beyond the row's own read: engaged units of the row's entry list (a stray spawn of the same
@@ -2651,8 +2652,9 @@ struct Run
     std::unordered_map<std::uint64_t, std::int32_t> fightEngagedHpPct;
     // The fight-end kill grace: the step's round whose fight ended with its engaged units still alive or unproven
     // (a unit at 0-5 %, a runner), so the round waits kFightKillGraceMs for their deaths instead of counting at once.
-    // A death among fightGraceGuids is that round's kill (kills, the #813 count reset); past the wait a runner that
-    // stayed alive makes it a fruitless round. Settled at the next fight open or the step's end.
+    // A corpse among fightGraceGuids is that round's kill (kills, the #813 count reset); past the wait a runner that
+    // stayed alive makes it a fruitless round. No new pull goes out while it waits (GraceRoundPending). Settled at the
+    // next fight open or the step's end.
     bool fightGraceOn = false;
     std::size_t fightGraceStep = static_cast<std::size_t>(-1);
     std::uint32_t fightGraceMs = 0;
@@ -2674,7 +2676,7 @@ struct Run
     bool fightFullRead = false;         // an engaged read of the fight was full: the phantom can be told from a cut read
     std::uint32_t fightStartHealthPct = 100;
     // The fight-end event's compact shape (FightShapeText): what the fight engaged, the party's lowest hp and the
-    // units it killed (the step's: any engaged unit proven dead or gone, whatever killed it). The tick that ends a
+    // units it killed (the step's: any engaged unit the game proves dead, whatever killed it). The tick that ends a
     // fight reads nothing engaged, so it is latched while the fight goes on; fightShapeReady marks it as the fight that
     // just ended, for the host's `fight-end` event, and every fight open clears it.
     struct FightShape
@@ -2691,7 +2693,7 @@ struct Run
         };
         std::vector<Unit> units;      // at most kFightShapeUnits, first engaged first
         std::uint32_t minHpPct = 100; // the party's lowest over the fight
-        std::uint32_t kills = 0;      // the fight's engaged units proven dead or gone for this step
+        std::uint32_t kills = 0;      // the fight's engaged units the game proves dead for this step
     };
     FightShape fightShape;
     bool fightShapeReady = false;
@@ -3830,7 +3832,7 @@ inline void NoteFightShapeUnit(Run::FightShape& shape, std::uint64_t guid, std::
 }
 
 // One tick's fight reads into the shape: every engaged unit and the party's lowest hp. The kills are the run's own count
-// (a unit of the row's open set proven dead or gone), never a tick read.
+// (a unit of the row's open set proven dead), never a tick read.
 inline void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f)
 {
     auto note = [&shape](const UnitFact& u)
@@ -3892,11 +3894,13 @@ inline void EndFightKillGrace(Run& r, bool countRound)
     r.fightGraceKilled = false;
 }
 
-// The row's fruitless rounds: the settled ones plus a fight-end grace still waiting. The grace's round counts as one
-// from the fight-end, so the fourth round pauses the row before the next pull instead of after it.
-inline std::uint32_t FruitlessRoundCount(const Run& r)
+// Whether a fight-end grace still holds this step's round outcome (a low-health enemy or a runner the death loop has
+// not settled): the round is no fruitless one yet, and no new pull goes out before it settles. A grace an earlier
+// step left (its pack cleared while a low-health add still lived) counts no round here; its clock or the next fight
+// open settles it.
+inline bool GraceRoundPending(const Run& r)
 {
-    return r.fruitlessFights + ((r.fightGraceOn && !r.fightGraceKilled) ? 1u : 0u);
+    return r.fightGraceOn && r.fightGraceStep == r.step && !r.fightGraceKilled;
 }
 
 // One tick of the grace: the death loop's kill ends the wait at once (no round), and the wait's own end makes the
@@ -13610,15 +13614,15 @@ inline bool UnitStillRead(const Facts& f, std::uint64_t guid)
 // that went out) never saw them, and only the step's 300 s out-of-combat ceiling ended it, ten minutes into the loop.
 // Every non-wipe fight that killed nothing of the row's open set counts a round, whatever held it (the row's own pack,
 // an other-step, leashed or pet-target unit, an empty engaged list) and whether or not the party was hurt
-// (Run::fruitlessFights, counted where the fight ends; a round a fight-end grace still holds, Run::fightGrace*, counts
-// from the fight-end too, FruitlessRoundCount). Only a fight that hit nothing at all is no round: that is the
-// phantom a threat list holds (#830 lets it go), and the stall's idle count (kIdleFightEnds) takes it. kFruitlessFights
-// rounds spend the step's one re-pull (StalledPullRoundTick shares it); the next one pauses the run with the step, its
-// unit and what the fight engaged (FightShapeText), because a skip would leave a pack that may be out of reach out for
-// good. Wiping fights (wiped or near-wiped) belong to the wipe-escalation path and clear the count so a pack is never
-// paused for after wiping fights. The row's own end is read first: a pack cleared, or a boss's death confirmed, during
-// the rest after a round is that end, not a pause. A row the lead bot cannot see is not judged here (the split-party
-// rules own that state): only a row in the read counts.
+// (Run::fruitlessFights, counted where the fight ends; a round a fight-end grace still holds, Run::fightGrace*, is
+// not counted yet and holds the next pull until the grace settles it). Only a fight that hit nothing at all is no
+// round: that is the phantom a threat list holds (#830 lets it go), and the stall's idle count (kIdleFightEnds)
+// takes it. kFruitlessFights rounds spend the step's one re-pull (StalledPullRoundTick shares it); the next one
+// pauses the run with the step, its unit and what the fight engaged (FightShapeText), because a skip would leave a
+// pack that may be out of reach out for good. Wiping fights (wiped or near-wiped) belong to the wipe-escalation
+// path and clear the count so a pack is never paused for after wiping fights. The row's own end is read first: a
+// pack cleared, or a boss's death confirmed, during the rest after a round is that end, not a pause. A row the lead
+// bot cannot see is not judged here (the split-party rules own that state): only a row in the read counts.
 inline bool StepOwnEngagedUnit(const Run& r, const Facts& f, const UnitFact& u);
 inline bool FightEngagedOwnPack(const Run& r, const Facts& f)
 {
@@ -13714,7 +13718,7 @@ inline std::string RowPackText(const Run& r, const Facts& f, const PlanStep& s)
 
 inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
 {
-    if (r.fightRoundStep != r.step || FruitlessRoundCount(r) < kFruitlessFights)
+    if (r.fightRoundStep != r.step || r.fruitlessFights < kFruitlessFights)
         return false;
     if (BossDownEvidence(r, f))
         return false;
@@ -13728,7 +13732,7 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
         return false;
     // The third round spends the step's one re-pull on the row's first unit it can still pull (the body-pull retry
     // sends it). Nothing pullable now (the pack evades, or it leashed home) leaves the count to run to its pause.
-    if (FruitlessRoundCount(r) < kFruitlessFightPause)
+    if (r.fruitlessFights < kFruitlessFightPause)
     {
         if (!r.stallRepulled)
             for (const UnitFact& u : f.units)
@@ -13752,9 +13756,8 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
     if (!unit && !s.entries.empty())
         unit = s.entries.front();
     Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s.kind) +
-        (unit ? ", unit " + std::to_string(unit) : std::string()) + "): " +
-        std::to_string(FruitlessRoundCount(r)) + " fight ends kill nothing; " + FightShapeText(r.fightShape) + "; " +
-        RowPackText(r, f, s) + ": bring the party where it can kill them, then .bot run resume, or .bot run skip");
+        (unit ? ", unit " + std::to_string(unit) : std::string()) + "): " + std::to_string(r.fruitlessFights) +
+        " fight ends kill nothing; " + FightShapeText(r.fightShape) + "; " + RowPackText(r, f, s) + ": bring the party where it can kill them, then .bot run resume, or .bot run skip");
     return true;
 }
 
@@ -18450,10 +18453,15 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     {
         AwaitPull(r);
         // The fourth fruitless round pauses the row now, not after the re-pull's no-fight wait: the count reads the
-        // pull counter and the fights (a grace-held round included), never the phase.
-        if (r.phase == Phase::AwaitPull && FruitlessRoundCount(r) < kFruitlessFightPause)
+        // pull counter and the fights, never the phase.
+        if (r.phase == Phase::AwaitPull && r.fruitlessFights < kFruitlessFightPause)
             return;
     }
+    // The last fight ended with its outcome still pending (the grace watches a low-health enemy or a runner): no new
+    // pull goes out, the count's own re-pull included, until the grace settles it (a kill, or the round it holds).
+    // A count already at the pause is no pending round: the row pauses.
+    if (GraceRoundPending(r) && r.fruitlessFights < kFruitlessFightPause)
+        return;
     // The pull/rest/fight-end loop ended the row's patience: the pack is left (FruitlessFightsTick).
     if (FruitlessFightsTick(r, f, s))
         return;
@@ -24892,15 +24900,16 @@ inline bool FleeChaseIntoPack(const Run& r, const Facts& f, const UnitFact& u)
     return ai::RunnerBesidePack(u.guid, u.x, u.y, u.z, f.fleeReach, pulled, kLiveHostileMarginYd);
 }
 
-// Whether the glue's own read proves the chased unit dead or gone (Run::fleeRoundGuid): the chase's round is a killed
-// one then, not a fruitless one. Without that read nothing is proven: the round counts.
+// Whether the glue's own read proves the chased unit dead (Run::fleeRoundGuid): the chase's round is a killed one
+// then, not a fruitless one. A guid missing from the map is no corpse (a runner may despawn alive on a reset), and
+// without that read nothing is proven: the round counts.
 inline bool FleeRoundKilled(const Run& r, const Facts& f)
 {
     if (!r.fleeRoundGuid || !f.ownFightRead)
         return false;
     for (const OwnUnitFact& u : f.ownFightUnits)
         if (u.guid == r.fleeRoundGuid)
-            return u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone;
+            return u.state == OwnUnitState::Dead;
     return false;
 }
 
@@ -26358,9 +26367,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         for (const OwnUnitFact& u : f.ownFightUnits)
             if (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone)
             {
+                // Only a corpse is a kill: an object missing from the map (an add despawned alive on an encounter
+                // reset) is no death evidence for the kill totals and resets no fruitless round. It still ends a step
+                // (ownFightGuids below), where the missing object is the answer.
+                bool const dead = u.state == OwnUnitState::Dead;
                 bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
-                if (watched && (graced || r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) ||
+                if (dead && watched && (graced || r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) ||
                         r.fightEngagedGuids.count(u.guid)))
                 {
                     ++r.fightShape.kills;
@@ -26371,7 +26384,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                             shapeUnit.fled = false;
                         }
                 }
-                if (graced)
+                if (dead && graced)
                 {
                     r.fightGraceKilled = true;
                     if (r.fightGraceStep == r.step)
@@ -26598,7 +26611,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             for (const UnitFact& u : m.engaged)
                 noteEngaged(u);
         // The fight-end event's shape (FightShapeText): the units the fight engaged, the party's lowest hp and the
-        // fight's units proven dead or gone (the kill count above, whatever tick proved the death).
+        // fight's units proven dead (the kill count above, whatever tick proved the death).
         NoteFightShapeFacts(r.fightShape, f);
         // A row's unit read running (fleeing at low health, or evading home) is alive at that sight: its leaving the
         // read afterwards is no kill (the fight-end count below). Standing still again clears it.
@@ -26952,10 +26965,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (f.ownFightRead)
             {
                 // A kill is proven by the glue's own read of the row's units (PullStallTick's progress): a unit that
-                // only left the read (it leashed home) is no kill and no round reset. The fight's pack counts too: a
-                // stray of the row's entries that died last drops combat on its own death tick.
+                // only left the read (it leashed home, or an add despawned alive on a reset) is no kill and no round
+                // reset. The fight's pack counts too: a stray of the row's entries that died last drops combat on its
+                // own death tick.
                 for (const OwnUnitFact& u : f.ownFightUnits)
-                    if ((u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone) &&
+                    if (u.state == OwnUnitState::Dead &&
                         (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid)))
                         lost = true;
             }
@@ -26995,13 +27009,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // alive is named `fled` in the shape and makes it fruitless when the wait ends.
             {
                 // The fight's engaged units still alive or unproven at its end (the next reads either prove them dead
-                // — the count above — or leave them running).
+                // — a corpse, the count above — or leave them running; a guid only missing from the map is no death).
                 std::set<std::uint64_t> pending;
                 for (std::uint64_t guid : r.fightEngagedGuids)
                 {
                     bool dead = false;
                     for (const OwnUnitFact& u : f.ownFightUnits)
-                        if (u.guid == guid && (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone))
+                        if (u.guid == guid && u.state == OwnUnitState::Dead)
                             dead = true;
                     if (!dead)
                         pending.insert(guid);
