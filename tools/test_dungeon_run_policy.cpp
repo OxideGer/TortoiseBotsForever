@@ -13188,6 +13188,62 @@ static void TestWaitClearBoundToTheSpawnSurvivor()
     CHECK(re.note.find("none fighting the party") != std::string::npos);
 }
 
+// A patroller that moves on its own never guards the wait: its DB spawn lies in the row's radius, but its walk
+// stands outside the radius at the timeout, so the row clears as it does when the patroller's spawn is not read. A
+// standing guard whose spawn lies in the radius and which a leash or a chase took 30 yd out still holds the row.
+static void TestWaitClearRoamingPatrollerDoesNotHold()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 12.0f;
+        clear.timeoutS = 2;
+        plan.steps = {clear, Step(PlanStepKind::Move, 9)};
+        return plan;
+    };
+    auto PatrolAt = [](float x) {
+        HostileSpot h{x, 0.0f, 0.0f};
+        h.entry = 641;
+        h.hasSpawn = true; // spawnX/Y/Z 0: the row's own point
+        h.roams = true;
+        return h;
+    };
+    auto GuardAt = [](float x) {
+        HostileSpot h{x, 0.0f, 0.0f};
+        h.entry = 6232;
+        h.hasSpawn = true; // spawnX/Y/Z 0: the row's own point, and it does not move on its own
+        return h;
+    };
+    // (a) a standing guard spawned in the radius that a chase took 30 yd out still holds: the round-3 behaviour.
+    DungeonPlan planB = Plan();
+    Run rb = Start(&planB);
+    Facts fb = Party(0);
+    fb.clearUnits = {GuardAt(30.0f)};
+    CHECK(WaitClearSpotIsSpawnBound(planB.steps[0], fb.clearUnits[0]));
+    CHECK(WaitClearSpawnLeft(planB.steps[0], fb) == 1);
+    CHECK(Tick(rb, fb).empty());
+    CHECK(Tick(rb, fb).empty()); // 1 s in, still waiting
+    CHECK(Tick(rb, fb).empty()); // 2 s: the wait runs out and the spawn still holds
+    CHECK(rb.step == 0 && rb.state == State::Paused);
+    CHECK(rb.note.find("6232") != std::string::npos);
+    // (b) a waypoint patroller walks through the row and stands 40 yd out at the timeout: the row clears, as on dev
+    // (the wider scan lists it past the radius, but its spawn guards nothing).
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.clearUnits = {PatrolAt(8.0f)};
+    CHECK(Tick(r, f).empty()); // in the radius: the wait goes on
+    CHECK(r.step == 0 && r.state == State::Running);
+    CHECK(Tick(r, f).empty()); // 1 s in, still waiting
+    CHECK(r.step == 0 && r.state == State::Running);
+    f.clearUnits = {PatrolAt(40.0f)}; // 2 s: the wait runs out with the patroller away
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.note.find("no hostile left near the spot") != std::string::npos);
+    CHECK(!WaitClearSpotIsSpawnBound(plan.steps[0], PatrolAt(40.0f)));
+    CHECK(WaitClearSpawnLeft(plan.steps[0], f) == 0);
+}
+
 static void TestTeamFlags()
 {
     DungeonPlan plan;
@@ -47198,6 +47254,7 @@ int main()
     TestWaitClearTimeoutDropsUnfoughtHostiles();
     TestWaitClearEngagedPausesAtTimeout();
     TestWaitClearBoundToTheSpawnSurvivor();
+    TestWaitClearRoamingPatrollerDoesNotHold();
     TestTeamFlags();
     TestOtherTeamBossIsLookedAtAndFoughtUnlessFriendly();
     TestRefusedGatherIsRetriedOnceThenLeftOut();

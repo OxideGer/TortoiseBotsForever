@@ -148,7 +148,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `use_item` | Entry, item, param | Uses the item from the bags and the made item must appear, `param` is a second item in the same bags. |
 | `use_on` | Object, near point (required), item | The carrier's item is used ON the object. |
 | `wait_object` | Entry, near point, state, timeout | Waits until the object reads the wanted state, with flag 256 counting gone as done. |
-| `wait_clear` | Point, radius, timeout | Waits until no living hostile stands in the radius. Past the timeout the remaining hostiles finish it with a note when none of them fights the party (a bystander on any floor, a patrol that walked in); a hostile that targets the party still pauses the step. A hostile whose own spawn lies in the radius within 8 yd of the step's height holds the row wherever it has walked, and past the timeout the row pauses naming it instead of advancing (the Gnomeregan wall's group 10 6232), so the next stand is never taken with it alive; a spawn on another floor that only overlaps the radius on the map is no guard and finishes the row as a bystander. |
+| `wait_clear` | Point, radius, timeout | Waits until no living hostile stands in the radius. Past the timeout the remaining hostiles finish it with a note when none of them fights the party (a bystander on any floor, a patrol that walked in); a hostile that targets the party still pauses the step. A hostile whose own spawn lies in the radius within 8 yd of the step's height holds the row wherever it has walked, and past the timeout the row pauses naming it instead of advancing (the Gnomeregan wall's group 10 6232), so the next stand is never taken with it alive; a spawn on another floor that only overlaps the radius on the map is no guard and finishes the row as a bystander. A creature that moves on its own (waypoint or random movement, or a member following a waypoint leader) never holds the row by its spawn: a patroller clears the row as it walks away, as it did before the spawn rule. |
 | `rest` | Flags (1048576) | Rests even when nobody is low; with flag 1048576 it holds to 95 % health and mana for every member (the 60 s cap still ends it). |
 | `ritual` | Entry, near point, bot count | Several bots use the object together, and its answer starts the event or pauses. |
 | `hold` | Spot, radius, units, done condition, timeout | Stands on the spot and fights what comes until the done condition reads true (see Events). |
@@ -493,7 +493,7 @@ A plan whose map, creature, object or item this world's database does not have, 
 
 ### Cost
 
-A running run ticks once per second with at most one local grid search near the lead bot, within 60 yd (a `wait_clear` row's own scan reaches past its radius, up to 120 yd, so a guarded spawn that walked off is still found by its spawn point).
+A running run ticks once per second with at most one local grid search near the lead bot, within 60 yd (a `wait_clear` row's own scan reaches past its radius, up to 120 yd, so a standing guard that walked off is still found by its spawn point).
 A hold done by data reads one value a tick, attacker sets come from the core, and nothing touches the database after startup.
 The item check reads the party's bags once at a start, then once a tick only while the current leg has door or optional item rows (and while the run still gives items). The rescue's own read is one grid scan at the point the policy asks about, never per tick.
 Not supported:

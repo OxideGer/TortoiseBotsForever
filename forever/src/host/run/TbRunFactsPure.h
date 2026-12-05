@@ -1267,11 +1267,12 @@ struct ClearObs
     std::uint32_t entry = 0;
     bool hasSpawn = false;
     float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
+    bool roams = false;             // moves on its own (a patroller): its spawn never guards the wait
 };
 
 // Commander.cpp:12651-12672: the living hostiles within the step's 2D radius of its point; the wait counts every one (WaitClearCount); the engaged flag and
 // the z are for the timeout boundary only. A hostile whose own spawn lies in the radius is kept too, wherever the creature has walked: the row guards that
-// spawn (the Gnomeregan wall's group 10 6232).
+// spawn (the Gnomeregan wall's group 10 6232). A creature that moves on its own is not kept by its spawn: its walk takes it out of the row.
 inline void ReadWaitClear(Facts& f, ai::PlanStep const& step, std::vector<ClearObs> const& hostiles)
 {
     for (ClearObs const& h : hostiles)
@@ -1286,6 +1287,7 @@ inline void ReadWaitClear(Facts& f, ai::PlanStep const& step, std::vector<ClearO
         spot.spawnX = h.spawnX;
         spot.spawnY = h.spawnY;
         spot.spawnZ = h.spawnZ;
+        spot.roams = h.roams;
         float const dx = h.x - step.x, dy = h.y - step.y;
         if (std::sqrt(dx * dx + dy * dy) > step.radius && !DungeonRun::WaitClearSpotIsSpawnBound(step, spot))
             continue;

@@ -1909,13 +1909,22 @@ public:
             o.y = unit->GetPositionY();
             o.z = unit->GetPositionZ();
             o.entry = unit->GetEntry();
-            if (CreatureData const* data = static_cast<Creature*>(unit)->GetCreatureData())   // the DB row's spawn point
+            Creature* const creature = static_cast<Creature*>(unit);
+            if (CreatureData const* data = creature->GetCreatureData())   // the DB row's spawn point
             {
                 o.hasSpawn = true;
                 o.spawnX = data->spawnPoint.GetPositionX();
                 o.spawnY = data->spawnPoint.GetPositionY();
                 o.spawnZ = data->spawnPoint.GetPositionZ();
             }
+            // A creature that moves on its own (a patroller) leaves the step's radius as it walks, so its spawn never
+            // guards the wait: the row clears while it is away. A standing guard's spawn holds the row wherever a leash
+            // or a chase took it. Same read as ObserveCreature's patrol role.
+            o.roams = creature->GetDefaultMovementType() != IDLE_MOTION_TYPE;
+            if (CreatureGroup* group = creature->GetFormation())
+                if (Creature* leader = group->GetLeader())
+                    if (leader != creature && leader->IsAlive() && leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE)
+                        o.roams = true;
             if (unit->IsInCombat())
             {
                 if (Unit* victim = unit->GetVictim())

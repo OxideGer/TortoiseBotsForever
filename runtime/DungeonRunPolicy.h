@@ -1722,6 +1722,10 @@ struct HostileSpot
     std::uint32_t entry = 0;
     bool hasSpawn = false;
     float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
+    // It moves on its own (a waypoint or random movement type, or a formation member following a waypoint leader):
+    // a patroller leaves the row as it walks, so its spawn never guards the wait; the row clears once the creature
+    // stands outside the radius, as it did before the spawn binding. A standing guard's spawn still holds the row.
+    bool roams = false;
 };
 // One tank of the raid order (GetRaidTankRoles), as the assigning row's `priority` slot counts it, and the state the
 // guard's assignment grace reads: a tank that is dead or charmed holds nothing. The order already drops a dead tank,
@@ -10487,10 +10491,11 @@ inline std::uint32_t WaitClearCount(const PlanStep& s, const Facts& f)
 
 // Whether a wait_clear spot is one whose own DB spawn lies in the step's radius (the spawn the row guards). The spawn
 // must be on the row's floor too: another floor's spawn overlaps the radius in 2D only, and a hostile there is the
-// bystander the timeout rule finishes the step with, not the pack this row guards.
+// bystander the timeout rule finishes the step with, not the pack this row guards. A creature that moves on its own
+// guards nothing: its walk takes it out of the row and the row clears as it did before the spawn binding.
 inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
 {
-    if (!h.hasSpawn)
+    if (!h.hasSpawn || h.roams)
         return false;
     float const dx = h.spawnX - s.x, dy = h.spawnY - s.y;
     return std::sqrt(dx * dx + dy * dy) <= s.radius + kSpawnOwnTolYd &&
@@ -10500,6 +10505,7 @@ inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
 // The living hostiles whose own spawn lies in the wait's radius: a wait_clear never advances while one lives,
 // wherever it has walked (the Gnomeregan wall's group 10 6232, left alive at spawn out of combat, was dropped as an
 // unfought bystander and the party walked to the group 11 stand 11 yd from it, the two-pack fight the row prevents).
+// A creature that moves on its own guards no spawn (WaitClearSpotIsSpawnBound).
 inline std::uint32_t WaitClearSpawnLeft(const PlanStep& s, const Facts& f)
 {
     std::uint32_t n = 0;
