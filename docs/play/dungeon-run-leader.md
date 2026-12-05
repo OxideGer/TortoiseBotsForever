@@ -311,7 +311,8 @@ The run protects itself with these rules:
   tank in.
 - A reaching pull ends once any creature has a party victim.
 - In a fight, a healer that runs low keeps a leash to the lead bot: one below the run's own drink threshold (`AiPlayerbot.DungeonRunPullHealerMana`, 40
-  percent, 70 after a death) and more than 40 yd from the lead bot is walked back to it by its own path, again every 10 s, and the run does not go on to
+  percent, 70 after a death) and more than 40 yd from the lead bot is walked back to it by its own path on every tick, aimed at the lead bot's spot of
+  that tick (never at where it stood 10 s ago), and the run does not go on to
   the next step (nor pull the next pack) while that healer is still below the line and more than 40 yd away. The wait is bounded: 120 s out of combat
   (the fight's own time does not count), then the run pauses naming the healer. A run with a real player keeps the bots' own healer rules.
 - An add that lands on a party member who is not the tank ends the careful pull at once, before or after the pull lands: the held damage bots join the
@@ -378,8 +379,10 @@ The run protects itself with these rules:
   that pauses the run for `lead-unreadable` (a `.tb run resume` goes on once the lead bot is back, `.tb run stop` ends the run). A dead lead bot that can be
   read keeps the run fighting on with the others; the run says so once, as a `lead-dead` event, after 30 s of it.
 - A lead bot dead 30 s into a fight is not left lying while the party fights on: with no plan boss engaged and its body reachable from the living (a member
-  within 60 yd of it on its floor), the living members within 52 yd of it (the pack scan's reach) are walked to its body by their own paths, one order a tick and again every 10 s, so the healers stop
-  chasing heal targets away from it and the resurrector stands by the corpse when the fight ends. A member another walk or a crowd-control hold already
+  within 60 yd of it, on any floor), the living members within 52 yd of it (the pack scan's reach), out of a fight and farther than the resurrection spell's
+  range (30 yd), are walked to its body by their own paths, one order a tick, the member walked longest ago first and the walk re-issued on every tick, so the healers stop
+  chasing heal targets away from it and the resurrector stands by the corpse when the fight ends. Members still in a fight finish it: the run's walk is a
+  hold the fight lifts, and the out-of-combat gather and the regroup take their return afterwards. A member another walk or a crowd-control hold already
   owns is left out, and no walk goes out while a live unpulled pack stands within its aggro reach of the body or of the way to it. A `lead-corpse` event
   names that step, and out of combat the regroup's resurrection hold takes the body from there. The recovery is bounded at 120 s and then pauses the run
   naming the dead lead bot. A run with a real player, a raid and an event keep today's rules.

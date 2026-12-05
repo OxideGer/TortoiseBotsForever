@@ -10800,6 +10800,31 @@ static void TestHealerLeashHoldsTheStep()
     CHECK(q.step == 1);
 }
 
+// #904 (cause A, live #911 step 281): the leash's walk is re-issued on every tick the fight goes on, to the lead
+// bot's spot of that tick, never to a snapshot: one order every 10 s left the healer walking to where the lead bot
+// had stood while it fought away. Back over the mana line the leash lets go.
+static void TestHealerLeashReissuedEveryTick()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1}), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    MemberFact healer = Mem("Healy", 60);
+    healer.healer = true;
+    healer.manaPct = 5;
+    f.members = {healer};
+    CHECK(Tick(r, f) == "walk Healy 10.0 0.0 0.0");
+    // The fight carries the lead bot on: the very next tick's walk is aimed there, not 10 s later.
+    f.leadX = 24;
+    CHECK(Tick(r, f) == "walk Healy 24.0 0.0 0.0");
+    f.leadX = 31;
+    CHECK(Tick(r, f) == "walk Healy 31.0 0.0 0.0");
+    // The healer drinks back over the line: no leash order.
+    f.members[0].manaPct = 65;
+    CHECK(Tick(r, f).empty());
+}
+
 // #904 (cause C): the dead lead's recovery. The lead bot dead 30 s into a fight, no plan boss engaged and its body
 // reachable: the living walk to the body (a `move` is refused with a dead lead). Out of combat the regroup's rez hold
 // takes it: a resurrector with the spell's mana raises the lead before any drink (no `rest`, no `revive party`), and
@@ -10814,7 +10839,7 @@ static void TestDeadLeadRegroupsOnTheCorpse()
     f.leadAlive = false;
     f.dead = 1;
     f.alive = 4;
-    MemberFact healer = Mem("Healy", 30);
+    MemberFact healer = Mem("Healy", 45);
     healer.healer = true;
     healer.manaPct = 80;
     f.members = {healer};
@@ -10875,6 +10900,71 @@ static void TestDeadLeadRegroupsOnTheCorpse()
     for (int s = 1; s < 32; ++s)
         CHECK(Tick(q, g).empty());
     CHECK(TakeRunEvents(q).empty());
+}
+
+// #904 (cause B, live #911 try 2): the lead bot died on a ledge 18 yd above the party. The corpse regroup must
+// still start with no member standing on the body's own floor band, and every out-of-combat member farther than the
+// resurrection spell's range is walked to the body on every tick (one a tick, the longest-waiting first), while a
+// member in a fight is left to finish it.
+static void TestDeadLeadWalksOutOfCombatMembersEveryTick()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    MemberFact mage = Mem("Mage", 49, 18);
+    MemberFact rogue = Mem("Rogue", 51, 18);
+    MemberFact hunter = Mem("Hunter", 45, 18); // in a fight on the party's floor, 18 yd under the body: not dragged out of it
+    hunter.inCombat = true;
+    f.members = {mage, rogue, hunter};
+    f.corpseRead = true;
+    for (int s = 1; s < 30; ++s)
+        CHECK(Tick(r, f).empty());
+    // 30 s in: the regroup starts with the farthest member, and the event names it.
+    CHECK(Tick(r, f) == "walk Rogue 10.0 0.0 0.0");
+    CHECK(r.note.find("regroups on its body") != std::string::npos);
+    {
+        auto const events = TakeRunEvents(r);
+        CHECK(events.size() == 1 && events[0].name == "lead-corpse");
+        CHECK(events[0].why.find("Rogue") != std::string::npos);
+    }
+    // Every tick walks: the other member, then the first again. The hunter is never named.
+    for (int s = 0; s < 6; ++s)
+    {
+        std::string const order = Tick(r, f);
+        CHECK(!order.empty());
+        CHECK(order.find("Hunter") == std::string::npos);
+    }
+    CHECK(Tick(r, f) == "walk Mage 10.0 0.0 0.0");
+}
+
+// #904 (cause B, live #911 try 1): every living member was in the fight when the lead bot died. A run walk is a
+// hold the fight lifts, so no walk goes to a member in a fight and no `lead-corpse` event claims it sent the party;
+// a member out of the fight within the resurrection spell's range is already at the body and needs none either.
+static void TestDeadLeadDoesNotDragMembersOutOfAFight()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    MemberFact mage = Mem("Mage", 28);
+    mage.inCombat = true;
+    MemberFact rogue = Mem("Rogue", 50);
+    rogue.inCombat = true;
+    MemberFact healer = Mem("Healy", 22); // out of the fight, inside the spell's range
+    f.members = {mage, rogue, healer};
+    f.corpseRead = true;
+    for (int s = 0; s < 80; ++s)
+        CHECK(Tick(r, f).empty());
+    CHECK(TakeRunEvents(r).empty());
 }
 
 // Review round 1: the leash walk never takes a member the cleared route return owns (one movement owner per bot per
@@ -10942,7 +11032,7 @@ static void TestDeadLeadRegroupLeavesRouteWalkersAlone()
     f.dead = 1;
     f.alive = 4;
     f.reviveRouteReturn = true;
-    f.members = {Mem("Routey", 30)};
+    f.members = {Mem("Routey", 40)};
     r.routeReturn["Routey"] = Run::RouteReturn{};
     for (int s = 0; s < 35; ++s)
     {
@@ -10966,7 +11056,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     f.leadAlive = false;
     f.dead = 3;
     f.alive = 2;
-    f.members = {Mem("Healy", 30)};
+    f.members = {Mem("Healy", 40)};
     f.corpseRead = true;
     for (int s = 0; s < 35; ++s)
         Tick(w, f);
@@ -10980,7 +11070,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     g.leadAlive = false;
     g.dead = 1;
     g.alive = 4;
-    g.members = {Mem("Healy", 30)};
+    g.members = {Mem("Healy", 40)};
     StandPackReach byBody;
     byBody.guid = 777;
     byBody.x = 10.0f;
@@ -11014,7 +11104,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     k.leadAlive = false;
     k.dead = 1;
     k.alive = 4;
-    k.members = {Mem("Ccer", 30)};
+    k.members = {Mem("Ccer", 40)};
     k.units = {Unit(90, 1, 10)};
     k.corpseRead = true;
     h.ccHolds[90] = Run::CcHold{"Ccer", "moon", CcFamily::Polymorph};
@@ -11036,7 +11126,7 @@ static void TestDeadLeadRegroupWaitsForItsOwnPackRead()
     f.leadAlive = false;
     f.dead = 1;
     f.alive = 4;
-    f.members = {Mem("Healy", 30)};
+    f.members = {Mem("Healy", 40)};
     // The read never answers: no walk, only the request around the body.
     for (int s = 0; s < 35; ++s)
     {
@@ -11060,7 +11150,7 @@ static void TestDeadLeadRegroupWaitsForItsOwnPackRead()
     g.leadAlive = false;
     g.dead = 1;
     g.alive = 4;
-    g.members = {Mem("Healy", 30)};
+    g.members = {Mem("Healy", 40)};
     for (int s = 1; s < 30; ++s)
         Tick(q, g);
     g.corpseRead = true;
@@ -11079,7 +11169,7 @@ static void TestDeadLeadRegroupLeavesSummonWalkersAlone()
     f.leadAlive = false;
     f.dead = 1;
     f.alive = 4;
-    f.members = {Mem("Summonee", 30)};
+    f.members = {Mem("Summonee", 40)};
     f.corpseRead = true; // the read is clear: only the summon walk keeps the member out of the corpse walk
     r.summonWalks["Summonee"] = Run::SummonWalk{0, 300.0f};
     for (int s = 0; s < 35; ++s)
@@ -11106,7 +11196,7 @@ static void TestDeadLeadRegroupWalksOnlyTheScannedReach()
     f.leadAlive = false;
     f.dead = 1;
     f.alive = 4;
-    f.members = {Mem("Tanky", 30), Mem("Fary", 100)}; // Tanky is the carrier; Fary is past the scanned reach
+    f.members = {Mem("Tanky", 40), Mem("Fary", 100)}; // Tanky is the carrier; Fary is past the scanned reach
     f.corpseRead = true;
     for (int s = 0; s < 35; ++s)
         Tick(r, f);
@@ -11124,7 +11214,7 @@ static void TestDeadLeadRegroupWalksOnlyTheScannedReach()
     g.leadAlive = false;
     g.dead = 1;
     g.alive = 4;
-    g.members = {Mem("Near", 30)};
+    g.members = {Mem("Near", 40)};
     g.corpseRead = true;
     for (int s = 1; s < 30; ++s)
         CHECK(Tick(q, g).empty());
@@ -47085,9 +47175,12 @@ int main()
     TestNearWipeLatchHoldsThroughTheWipe();
     TestLeadDiesFirstThenTheWipeRegroups();
     TestHealerLeashHoldsTheStep();
+    TestHealerLeashReissuedEveryTick();
     TestHealerLeashLeavesRouteReturnsAlone();
     TestHealerLeashClockIsOutOfCombatOnly();
     TestDeadLeadRegroupsOnTheCorpse();
+    TestDeadLeadWalksOutOfCombatMembersEveryTick();
+    TestDeadLeadDoesNotDragMembersOutOfAFight();
     TestDeadLeadRegroupLeavesRouteWalkersAlone();
     TestDeadLeadRegroupWaitsOutAWipeAndPacks();
     TestDeadLeadRegroupWaitsForItsOwnPackRead();
