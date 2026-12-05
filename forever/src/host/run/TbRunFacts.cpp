@@ -336,6 +336,37 @@ void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, Dungeo
     f.fleeReadGuid = skip;
 }
 
+// The corpse regroup's own pack read (Run::corpseScanWanted, DungeonRunPolicy.h LeadCorpseTick): the flee read's scan
+// around the dead lead bot's body, with a living member as the searcher (the lead is dead: the scan is keyed to a
+// living member's map and attack distance). A read that does not answer sends no walk.
+void ReadCorpseFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
+{
+    Player* searcher = nullptr;
+    for (Player* bot : c.bots)
+        if (bot->IsAlive() && !bot->IsCharmed())
+        {
+            searcher = bot;
+            break;
+        }
+    if (!searcher || !searcher->FindMap())
+        return;
+    std::vector<RunnerPackObs> packs;
+    if (!ReadRunnerPacksImpl(searcher, ObjectGuid(), x, y, z, packs))
+        return;
+    for (RunnerPackObs const& p : packs)
+    {
+        DungeonRun::StandPackReach reach;
+        reach.guid = c.H(p.guid);
+        reach.entry = p.entry;
+        reach.x = p.x;
+        reach.y = p.y;
+        reach.z = p.z;
+        reach.reachYd = p.reachYd;
+        f.corpseReach.push_back(reach);
+    }
+    f.corpseRead = true;
+}
+
 fx::Config ReadConfig()
 {
     fx::Config c;
@@ -2089,6 +2120,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ, f);
+    // The corpse regroup's own pack read around the dead lead bot's body (Run::corpseScanWanted).
+    if (rec.run.corpseScanWanted && c.lead->IsInWorld())
+        ReadCorpseFacts(c, rec.run.corpseScanX, rec.run.corpseScanY, rec.run.corpseScanZ, f);
     NotKnownField(c, "leadShotYd");
     NotKnownField(c, "members.actedMs(exact)");
     return finish(true);

@@ -10818,6 +10818,7 @@ static void TestDeadLeadRegroupsOnTheCorpse()
     healer.healer = true;
     healer.manaPct = 80;
     f.members = {healer};
+    f.corpseRead = true; // the glue's read around the body: nothing by it
     for (int s = 1; s < 30; ++s)
         CHECK(Tick(r, f).empty());
     CHECK(r.step == 0 && r.leadCorpseMs == 29000);
@@ -10870,6 +10871,7 @@ static void TestDeadLeadRegroupsOnTheCorpse()
     qHealer.healer = true;
     qHealer.manaPct = 80;
     g.members = {qHealer};
+    g.corpseRead = true;
     for (int s = 1; s < 32; ++s)
         CHECK(Tick(q, g).empty());
     CHECK(TakeRunEvents(q).empty());
@@ -10965,6 +10967,7 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     f.dead = 3;
     f.alive = 2;
     f.members = {Mem("Healy", 30)};
+    f.corpseRead = true;
     for (int s = 0; s < 35; ++s)
         Tick(w, f);
     CHECK(w.leadCorpseWalks.empty());
@@ -10983,7 +10986,8 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     byBody.x = 10.0f;
     byBody.y = 5.0f;
     byBody.reachYd = 20.0f;
-    g.fleeReach = {byBody};
+    g.corpseRead = true;
+    g.corpseReach = {byBody};
     for (int s = 0; s < 35; ++s)
         Tick(r, g);
     CHECK(r.leadCorpseWalks.empty());
@@ -10994,12 +10998,12 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     byWay.x = 20.0f;
     byWay.y = 0.0f;
     byWay.reachYd = 1.0f;
-    g.fleeReach = {byWay};
+    g.corpseReach = {byWay};
     for (int s = 0; s < 35; ++s)
         Tick(r, g);
     CHECK(r.leadCorpseWalks.empty());
     // The read clean: the walk goes out.
-    g.fleeReach.clear();
+    g.corpseReach.clear();
     CHECK(Tick(r, g) == "walk Healy 10.0 0.0 0.0");
     CHECK(r.note.find("regroups on its body") != std::string::npos);
 
@@ -11012,11 +11016,81 @@ static void TestDeadLeadRegroupWaitsOutAWipeAndPacks()
     k.alive = 4;
     k.members = {Mem("Ccer", 30)};
     k.units = {Unit(90, 1, 10)};
+    k.corpseRead = true;
     h.ccHolds[90] = Run::CcHold{"Ccer", "moon", CcFamily::Polymorph};
     for (int s = 0; s < 35; ++s)
         Tick(h, k);
     CHECK(h.leadCorpseWalks.empty());
     CHECK(!h.leadCorpseEvent);
+}
+
+// Review round 2 (MEDIUM): the corpse regroup asks for its own pack read around the body, and no walk goes out while
+// it is unanswered (unread is not clear); kLeadCorpseCapMs bounds that wait and pauses the run instead of walking blind.
+static void TestDeadLeadRegroupWaitsForItsOwnPackRead()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    f.members = {Mem("Healy", 30)};
+    // The read never answers: no walk, only the request around the body.
+    for (int s = 0; s < 35; ++s)
+    {
+        CHECK(Tick(r, f).empty());
+        CHECK(r.corpseScanWanted);
+        CHECK(r.corpseScanX == 10.0f && r.corpseScanY == 0.0f && r.corpseScanZ == 0.0f);
+    }
+    CHECK(r.leadCorpseWalks.empty());
+    CHECK(!r.leadCorpseEvent);
+    // The cap: the run pauses by hand, no walk went out first.
+    for (std::uint32_t s = 0; s < kLeadCorpseCapMs / kTickMs && r.state == State::Running; ++s)
+        Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("revive it by hand") != std::string::npos);
+    CHECK(r.leadCorpseWalks.empty());
+
+    // The read answers on the tick after it was asked: the walk goes out.
+    Run q = Start(&plan);
+    Facts g = Party(10);
+    g.anyInCombat = true;
+    g.leadAlive = false;
+    g.dead = 1;
+    g.alive = 4;
+    g.members = {Mem("Healy", 30)};
+    for (int s = 1; s < 30; ++s)
+        Tick(q, g);
+    g.corpseRead = true;
+    CHECK(Tick(q, g) == "walk Healy 10.0 0.0 0.0");
+}
+
+// Review round 2 (LOW): the movement owner the corpse regroup reads also covers a summon-turned walk
+// (HasActiveSummonWalk), not only a started route return.
+static void TestDeadLeadRegroupLeavesSummonWalkersAlone()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    f.members = {Mem("Summonee", 30)};
+    f.corpseRead = true; // the read is clear: only the summon walk keeps the member out of the corpse walk
+    r.summonWalks["Summonee"] = Run::SummonWalk{0, 300.0f};
+    for (int s = 0; s < 35; ++s)
+    {
+        Tick(r, f);
+        CHECK(r.leadCorpseWalks.empty());
+    }
+    CHECK(!r.leadCorpseEvent);
+    // Its summon walk over: the corpse walk takes the member.
+    r.summonWalks.clear();
+    CHECK(Tick(r, f) == "walk Summonee 10.0 0.0 0.0");
 }
 
 // 19z5 step 80 (15:43): 4 dead and the tank alone past the fight ceiling
@@ -46944,6 +47018,8 @@ int main()
     TestDeadLeadRegroupsOnTheCorpse();
     TestDeadLeadRegroupLeavesRouteWalkersAlone();
     TestDeadLeadRegroupWaitsOutAWipeAndPacks();
+    TestDeadLeadRegroupWaitsForItsOwnPackRead();
+    TestDeadLeadRegroupLeavesSummonWalkersAlone();
     TestFightCeilingWithFourDeadRegroups();
     TestPastCeilingRegroupRearmsTheRescue();
     TestStragglerOnAnotherFloorIsSummoned();
