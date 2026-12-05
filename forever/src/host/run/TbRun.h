@@ -111,8 +111,10 @@ struct RunRec
     uint32 stopDropNextMs = 0;                   // #879: the clock of that next pass (the stop's own runs at once, then kStopDropRecheckMs on)
     stoppolicy::LeadWatch leadWatch;             // #805: how long the lead bot could not be read / has been dead (TbRunStopPure.h)
     uint32 instanceId = 0;                       // R6 (review item 4): the leader's instance of the plan's map at the start; the lead in another instance ends the run
-    std::string pauseCode;                       // the machine word of the next pause event's `why=` (outside-order, player-in-group, player-away, lead-off-map, command, bags-full, loot-method); empty: the run's own note
+    std::string pauseCode;                       // the machine word of the next pause event's `why=` (outside-order, player-in-group, lead-off-map, command, bags-full, loot-method); empty: the run's own note
     bool pausedForPlayer = false;                // the system run's join flag (SystemRun::JoinFlagAfterScan)
+    ObjectGuid bindingPlayer;                    // a bot-led run started on a player's binding: that player (the lead bot's commander at the start)
+    bool bindingPlayerInParty = false;           // he was a member of the party when it was last read (TbRunPartyPlayersPure.h BindingEnded)
     // What the last tick saw, to name the events (start .. stop) of the next one.
     bool seenInit = false;
     DungeonRun::State seenState = DungeonRun::State::Running;
@@ -272,7 +274,7 @@ StopOutcome StopRun(RunRec& rec, uint32 nowMs, std::string const& reason);
 
 struct StateOutcome
 {
-    std::string code;           // empty = done; else not-running | not-paused | stopping | player-in-group | player-away | refused
+    std::string code;           // empty = done; else not-running | not-paused | stopping | player-in-group | refused
     std::string detail;
 };
 StateOutcome PauseRun(RunRec& rec, uint32 nowMs);

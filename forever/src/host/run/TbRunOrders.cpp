@@ -1392,6 +1392,12 @@ void ForgetRunOrders(ObjectGuid leader)
     PendingByRun().erase(leader);
 }
 
+ObjectGuid BindingPlayerOf(ObjectGuid leader)
+{
+    ObjectGuid const commander = h3::CommanderGuid(leader);
+    return commander.IsEmpty() || BotMgr::Instance().IsBot(commander) ? ObjectGuid::Empty : commander;
+}
+
 partyplayers::LeadCommander ReadLeadCommander(ObjectGuid leader)
 {
     ObjectGuid const commander = h3::CommanderGuid(leader);
@@ -1401,11 +1407,11 @@ partyplayers::LeadCommander ReadLeadCommander(ObjectGuid leader)
     return out;
 }
 
-partyplayers::RealMember ReadRealMember(ObjectGuid leader, ObjectGuid member, std::string const& name)
+partyplayers::Member ReadMember(ObjectGuid bindingPlayer, ObjectGuid member, std::string const& name)
 {
-    partyplayers::RealMember out;
+    partyplayers::Member out;
     out.name = name;
-    out.isCommander = !member.IsEmpty() && member == h3::CommanderGuid(leader);
+    out.isBindingPlayer = !member.IsEmpty() && member == bindingPlayer;
     // FindPlayer answers only for a player in the world; a loading screen keeps the character loaded, a logout does not.
     Player* const player = ObjectAccessor::FindConnectedPlayer(member);
     out.presence = !player ? partyplayers::Presence::LoggedOut
@@ -1415,12 +1421,13 @@ partyplayers::RealMember ReadRealMember(ObjectGuid leader, ObjectGuid member, st
 
 partyplayers::PartyVerdict JudgeRunParty(ObjectGuid leader, Group const* group)
 {
-    std::vector<partyplayers::RealMember> realMembers;
+    ObjectGuid const bindingPlayer = BindingPlayerOf(leader);
+    std::vector<partyplayers::Member> members;
     if (group)
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
             if (!BotMgr::Instance().IsBot(slot.guid))
-                realMembers.push_back(ReadRealMember(leader, slot.guid, slot.name));
-    return partyplayers::JudgeParty(ReadLeadCommander(leader), realMembers);
+                members.push_back(ReadMember(bindingPlayer, slot.guid, slot.name));
+    return partyplayers::JudgeParty(ReadLeadCommander(leader), members);
 }
 
 bool StartCheck(ObjectGuid leader, std::string& code, std::string& message)
@@ -1472,7 +1479,7 @@ bool StartCheck(ObjectGuid leader, std::string& code, std::string& message)
             continue;
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
         if (!BotMgr::Instance().IsBot(slot.guid) &&
-            partyplayers::Judge(ReadLeadCommander(leader), ReadRealMember(leader, slot.guid, slot.name)) == partyplayers::Verdict::Carried)
+            partyplayers::Judge(ReadLeadCommander(leader), ReadMember(BindingPlayerOf(leader), slot.guid, slot.name)) == partyplayers::Verdict::Carried)
             continue;                               // the binding's own player: never ordered, no engine
         if (!Usable(member) || !IsHostBot(member))
         {

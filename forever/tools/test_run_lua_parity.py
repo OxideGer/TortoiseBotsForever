@@ -121,7 +121,7 @@ class RunParity(unittest.TestCase):
                       "foreign-bot": "PreflightRunControl"},
             "resume": {"no-run": "PreflightRunControl", "not-running": "ResumeRun",
                        "not-paused": "ResumeRun",
-                       "player-in-group": "ResumeRun", "player-away": "ResumeRun", "loot-method": "ResumeRun",
+                       "player-in-group": "ResumeRun", "loot-method": "ResumeRun",
                        "foreign-bot": "PreflightRunControl"},
         }
         bodies = {

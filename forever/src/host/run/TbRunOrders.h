@@ -97,10 +97,11 @@ bool StartCheck(ObjectGuid leader, std::string& code, std::string& message);
 // a tank kit that carries `pull`, in a party, and every bot of that party has a running engine (the real players are not ordered). Codes: not-bot no-engine no-tank not-grouped.
 bool PlayerLedStartCheck(ObjectGuid tank, std::string& code, std::string& message);
 
-// The real players of a bot-led run's party, read for the pure rule (TbRunPartyPlayersPure.h): the lead bot's commander, one real member (is he that
-// commander; in the world, between maps or logged out), and the verdict over every real member of `group` (BotMgr's bots are skipped).
+// The members of a bot-led run's party, read for the pure rule (TbRunPartyPlayersPure.h): the lead bot's commander when it is a real player (Empty
+// otherwise), that commander, one slot that is no live host bot, and the verdict over every such slot of `group`.
+ObjectGuid BindingPlayerOf(ObjectGuid leader);
 partyplayers::LeadCommander ReadLeadCommander(ObjectGuid leader);
-partyplayers::RealMember ReadRealMember(ObjectGuid leader, ObjectGuid member, std::string const& name);
+partyplayers::Member ReadMember(ObjectGuid bindingPlayer, ObjectGuid member, std::string const& name);
 partyplayers::PartyVerdict JudgeRunParty(ObjectGuid leader, Group const* group);
 }
 }
