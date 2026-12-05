@@ -27423,13 +27423,21 @@ inline bool PartyAllDead(const Facts& f)
 // bot down and no living member within kSeeYd of it. A member up at the instance entrance after its own release (the
 // live `tb kill party` that left the hunter there, "running back") is no survivor of the fight, so the one-tick
 // all-dead latch never sees the party all down and the recovery owes nothing: this shape owes the wipe's return too.
+// A member still in its fight is no survivor of the wipe either: the latch sets on the first quiet tick, and the
+// regroup already waits for the party's fight to end, so survivors who win theirs never owe a return. A raid or a
+// living real player decides by its own rules (the scaled wipe level, the player's own orders), and the return
+// refuses both downstream: the wipe is not this rule's to claim.
 inline bool WipePartyCollapsed(const Facts& f)
 {
-    if (f.leadAlive || f.total == 0 || f.alive == 0 || !WipeLevel(f, PartyDead(f)))
+    if (f.leadAlive || f.total == 0 || f.alive == 0 || f.raid.on || LivingPlayer(f) || !WipeLevel(f, PartyDead(f)))
         return false;
     for (const MemberFact& m : f.members)
+    {
         if (m.yd <= kSeeYd)
             return false;
+        if (m.inCombat || m.attackers > 0)
+            return false;
+    }
     return true;
 }
 
@@ -28730,15 +28738,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             Pause(r, "wipe return refused: " + r.wipeReturnRefused + " (the party does not walk back into it)");
             return order;
         }
+        // A wipe that still owes the return here was given up with no walk back to carry it (a deferred pull's
+        // retry, an approach resumed in place): the run's events say so, never a silent drop. Read before the walk
+        // back goes: one that finds nothing to walk (the lead bot already stands on its point) drops nothing.
+        bool const wipeReturnDropped = wipeReturn && !r.walkBackDue;
         if (r.walkBackDue)
         {
             StartWalkBack(r, f, abandoned);
             if (r.walkBack)
                 return order; // the next tick reads the facts for the first point
         }
-        // A wipe that still owes the return here was given up with no walk back to carry it (a deferred pull's
-        // retry, an approach resumed in place): the run's events say so, never a silent drop.
-        if (wipeReturn && !r.walkBackDue)
+        if (wipeReturnDropped)
             NoteWipeReturnRefused(r, "the regroup ended without a walk back to return over");
         r.wipeReturnDue = false; // the return is settled: armed, paused with its reason, or given up to the walk back
         r.wipeReturnOwed = false;

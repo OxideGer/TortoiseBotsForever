@@ -10677,6 +10677,135 @@ static void TestWipeReturnAfterAKillThatMissesAMember()
     CHECK(TakeWipeReturnRefusals(r).empty()); // the landing went: no refusal to report
 }
 
+// Issue #828 (review round 3): a kill that leaves a member standing far away is the full party's wipe only once that
+// member's own fight is over: a survivor still fighting (or still held by its attackers) may win it and owes no
+// return, the latch sets on the first quiet tick and the regroup waits for that fight anyway. A raid and a party
+// with a living real player decide by their own rules, and the return refuses both, so neither owes this wipe.
+static void TestWipeReturnAwaitsAQuietParty()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40.0f), Step(PlanStepKind::Move, 80.0f), Step(PlanStepKind::Move, 120.0f),
+        PullStep(160.0f, {3851})}; // the pull the party died at
+    plan.steps[3].radius = 5.0f;
+    auto collapsed = []()
+    {
+        Facts f = Party(120.0f);
+        f.seen = false;
+        f.dead = 4;
+        f.alive = 1;
+        f.leadAlive = false;
+        f.deadNames = {"Tanky", "Ann", "Bo", "Cy"};
+        f.members = {Mem("Di", 240.0f)};
+        f.maxMemberYd = 240.0f;
+        return f;
+    };
+    auto wipeRun = [&]()
+    {
+        Run r = Start(&plan, 0);
+        r.step = 3;
+        r.checkpoint = 2;
+        r.routeKnown = true;
+        return r;
+    };
+    // The far survivor still in its fight: not owed yet.
+    {
+        Run r = wipeRun();
+        Facts f = collapsed();
+        f.anyInCombat = true;
+        f.members[0].inCombat = true;
+        Tick(r, f);
+        CHECK(!r.wipeReturnOwed && !r.wipeReturnDue && !r.regroup);
+        // The fight over: the quiet tick latches the wipe, and the regroup starts owing the return.
+        f.anyInCombat = false;
+        f.members[0].inCombat = false;
+        Tick(r, f);
+        CHECK(r.regroup && r.autoRegroups == 1 && r.wipeReturnDue && r.wipeReturnOwed);
+    }
+    // Its attacker set alone keeps it in the fight, even with the combat flag dropped.
+    {
+        Facts f = collapsed();
+        f.members[0].attackers = 1;
+        CHECK(!WipePartyCollapsed(f));
+    }
+    // A raid decides by its scaled wipe level: the return refuses a raid, so the collapsed-party rule never claims it.
+    {
+        Run r = wipeRun();
+        Facts f = collapsed();
+        f.raid.on = true;
+        CHECK(WipeLevel(f, PartyDead(f))); // this many deaths are a wipe level even for the raid
+        Tick(r, f);
+        CHECK(!r.wipeReturnOwed && !r.wipeReturnDue);
+    }
+    // A living real player is no bot survivor: the player decides, and the return refuses his party.
+    {
+        Run r = wipeRun();
+        Facts f = collapsed();
+        PlayerFact visitor;
+        visitor.name = "Visitor";
+        visitor.yd = 5.0f;
+        f.players.push_back(visitor);
+        Tick(r, f);
+        CHECK(!r.wipeReturnOwed && !r.wipeReturnDue);
+    }
+}
+
+// Issue #828 (review round 3): the "regroup ended without a walk back" line names a return the regroup really gave
+// up, read before the walk back goes. A walk back that finds nothing to walk (the lead bot already on its point)
+// needed no walk back and dropped no return: no line.
+static void TestWipeReturnNoteOnlyNamesADroppedReturn()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), Step(PlanStepKind::Move, 40.0f), PullStep(80.0f, {1})};
+    plan.steps[2].radius = 5.0f;
+    auto regrouped = [&]()
+    {
+        Run r = Start(&plan, 0);
+        r.step = 2;
+        r.checkpoint = 1;
+        r.routeKnown = true;
+        BeginRegroup(r);
+        r.walkBackDue = true;
+        r.wipeReturnOwed = true;
+        return r;
+    };
+    auto gathered = [](float x)
+    {
+        Facts f = Party(x);
+        f.seen = false;
+        f.members = {Mem("Ann", 0), Mem("Bo", 0), Mem("Cy", 0), Mem("Di", 0)};
+        f.maxMemberYd = 0;
+        return f;
+    };
+    // A party with a living player also refuses the return, and the walk back carries it from where it stands: the
+    // walk back finds nothing to walk, so nothing was dropped.
+    {
+        Run r = regrouped();
+        Facts f = gathered(40.0f);
+        PlayerFact visitor;
+        visitor.name = "Visitor";
+        visitor.yd = 0.0f;
+        f.players.push_back(visitor);
+        Tick(r, f);
+        std::vector<std::string> const refusals = TakeWipeReturnRefusals(r);
+        CHECK(refusals.size() == 1 && refusals[0] == "wipe return refused: a real player is in the party");
+        CHECK(!r.regroup && !r.walkBackDue && !r.walkBack && !r.wipeReturnOwed && !r.wipeReturnDue);
+    }
+    // An approach resumed in place gives the walk back up before it goes: the return has nothing to carry it, and the
+    // run's events say so.
+    {
+        Run r = regrouped();
+        r.approachStandResumed = true;
+        r.approachStandStep = 2;
+        r.approachPauseKnown = true;
+        r.approachPauseX = 40.0f;
+        Tick(r, gathered(40.0f));
+        std::vector<std::string> const refusals = TakeWipeReturnRefusals(r);
+        CHECK(refusals.size() == 1 &&
+            refusals[0] == "wipe return refused: the regroup ended without a walk back to return over");
+        CHECK(!r.regroup && !r.walkBackDue && !r.walkBack);
+    }
+}
+
 // Issue #828 (live, round 6): a run placed inside a leg reaches two points, both by the pack that wiped the party. The
 // return's candidates are the newest reached points clear of live packs, then the current leg's start point, read live
 // by the landing guard when it goes out; the plan's own entrance (step 0) is no candidate any more (live Shadowfang
@@ -48228,6 +48357,8 @@ int main()
     TestWipeReturnHeldByNamesTheUnitAndItsPack();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnAfterAKillThatMissesAMember();
+    TestWipeReturnAwaitsAQuietParty();
+    TestWipeReturnNoteOnlyNamesADroppedReturn();
     TestWipeReturnFallsBackToTheLegStart();
     TestWipeReturnRefusalNamesItsCandidates();
     TestWipeReturnLandsWhereThePartyStands();
