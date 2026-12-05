@@ -168,9 +168,10 @@ namespace ai
 		virtual bool IsActive() override;
 	};
 
-    // A mob is on a non-tank group member, the healer's attacker first:
-    // fires when the "attacker of non-tank target" value picks a mob. Only
-    // tank strategies arm a row for it; every class context registers it.
+    // A mob is on a non-tank group member, the healer's attacker first, or on
+    // the running escort event's NPC (whose death ends the event): fires when
+    // the "attacker of non-tank target" value picks a mob. Only tank
+    // strategies arm a row for it; every class context registers it.
     class PartyMemberAttackedTrigger : public Trigger
     {
     public:
