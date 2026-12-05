@@ -27173,35 +27173,18 @@ inline const MemberFact* HealerLeashTarget(const Run& r, const Facts& f)
     return pick;
 }
 
-// One fight tick of the healer leash: the healer HealerLeashTarget names is walked back to the lead bot with a fresh
-// walk whenever the walk under way is no longer carrying it (it made no way for kHealerLeashStallMs) and whenever the
-// lead bot's spot has moved enough that the old point is no longer useful (the walk arrives and the walk is sent again
-// at the lead bot's spot now). A walk still making way is left alone: every fresh `come` resets the healer's engine,
-// which a healer in a fight would feel every second. A walk the host refused rests kHealerLeashRefusedMs first. True
-// when the walk went out (the caller sends it and skips the tick's other fight orders: the caller only asks when they
-// had none, so a fight's own guard and focus are not starved).
-inline bool HealerLeashTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+// One walk of the healer the leash names, in a fight or out of one (the step's hold): a fresh walk whenever the walk
+// under way is no longer carrying it (it made no way for kHealerLeashStallMs) and whenever the lead bot's spot has
+// moved enough that the old point is no longer useful (the walk arrives and is sent again at the lead bot's spot now).
+// A walk still making way is left alone: every fresh `come` resets the healer's engine, which a healer in a fight
+// would feel every second. A walk the host refused rests kHealerLeashRefusedMs first. True when the walk went out.
+inline bool HealerLeashWalk(Run& r, const Facts& f, std::uint32_t dt, const MemberFact& healer, std::string& order)
 {
-    if (!f.anyInCombat)
-        return false;
-    const MemberFact* const healer = HealerLeashTarget(r, f);
-    if (!healer)
-    {
-        // The healer is back or over the line: the walk and its rest are over with the leash.
-        r.healerLeashHold = false;
-        r.healerLeashOrder.clear();
-        r.healerLeashToPointYd = 0.0f;
-        r.healerLeashStallMs = 0;
-        r.healerLeashBlockedMs = 0;
-        return false;
-    }
-    r.healerLeashHold = true;
-    r.healerLeashMs = 0; // the cap clock is out-of-combat time: HealerLeashHold counts it
     if (!r.healerLeashOrder.empty())
     {
         // The point the walk under way goes to: while the healer gets closer to it the walk is carrying it and a fresh
         // order would only reset its engine (DoWalk -> PlanCome).
-        float const toPoint = ai::PlanDistance(healer->x, healer->y, healer->z, r.healerLeashX, r.healerLeashY,
+        float const toPoint = ai::PlanDistance(healer.x, healer.y, healer.z, r.healerLeashX, r.healerLeashY,
             r.healerLeashZ);
         if (toPoint <= r.healerLeashToPointYd - 0.5f)
         {
@@ -27220,19 +27203,44 @@ inline bool HealerLeashTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
     r.healerLeashX = f.leadX;
     r.healerLeashY = f.leadY;
     r.healerLeashZ = f.leadZ;
-    r.healerLeashToPointYd = ai::PlanDistance(healer->x, healer->y, healer->z, f.leadX, f.leadY, f.leadZ);
-    r.healerLeashOrder = WalkOrder(healer->name, f.leadX, f.leadY, f.leadZ);
+    r.healerLeashToPointYd = ai::PlanDistance(healer.x, healer.y, healer.z, f.leadX, f.leadY, f.leadZ);
+    r.healerLeashOrder = WalkOrder(healer.name, f.leadX, f.leadY, f.leadZ);
     order = r.healerLeashOrder;
-    r.note = "fighting: the healer " + healer->name + " is at " + std::to_string(healer->manaPct) + "% mana " +
-        Num(healer->yd) + " yd from the lead bot: " + healer->name + " walks back to it";
+    r.note = (f.anyInCombat ? std::string("fighting: the healer ") : std::string("the step waits for the healer ")) +
+        healer.name + " is at " + std::to_string(healer.manaPct) + "% mana " + Num(healer.yd) +
+        " yd from the lead bot: " + healer.name + " walks back to it";
     return true;
 }
 
+// One fight tick of the healer leash: the healer HealerLeashTarget names is walked back to the lead bot (HealerLeashWalk).
+// True when the walk went out (the caller sends it and skips the tick's other fight orders: the caller only asks when
+// they had none, so a fight's own guard and focus are not starved).
+inline bool HealerLeashTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    if (!f.anyInCombat)
+        return false;
+    const MemberFact* const healer = HealerLeashTarget(r, f);
+    if (!healer)
+    {
+        // The healer is back or over the line: the walk and its rest are over with the leash.
+        r.healerLeashHold = false;
+        r.healerLeashOrder.clear();
+        r.healerLeashToPointYd = 0.0f;
+        r.healerLeashStallMs = 0;
+        r.healerLeashBlockedMs = 0;
+        return false;
+    }
+    r.healerLeashHold = true;
+    r.healerLeashMs = 0; // the cap clock is out-of-combat time: HealerLeashHold counts it
+    return HealerLeashWalk(r, f, dt, *healer, order);
+}
+
 // The step's hold of the healer leash (#904): a step whose fight set the leash does not go on to the next one while
-// the healer is still below the mana line and beyond kHealerLeashYd. Bounded: kHealerLeashCapMs of out-of-combat hold
-// pauses the run naming the healer (a fight's own time never counts). True: the step waits this tick (the caller
-// returns before the step rules).
-inline bool HealerLeashHold(Run& r, const Facts& f, std::uint32_t dt)
+// the healer is still below the mana line and beyond kHealerLeashYd. Out of the fight the hold walks the healer itself
+// (HealerLeashWalk, same progress and refusal rest): a fight that ended during a refusal would otherwise wait out the
+// cap with nothing walking it. Bounded: kHealerLeashCapMs of out-of-combat hold pauses the run naming the healer (a
+// fight's own time never counts). True: the step waits this tick (the caller returns before the step rules).
+inline bool HealerLeashHold(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     if (!r.healerLeashHold)
         return false;
@@ -27256,6 +27264,8 @@ inline bool HealerLeashHold(Run& r, const Facts& f, std::uint32_t dt)
             " s: the step waits for it (bring the healer back, then .bot run resume)");
         return true;
     }
+    if (!f.anyInCombat && HealerLeashWalk(r, f, dt, *healer, order))
+        return true;
     r.note = "the step waits for the healer " + healer->name + " (" + std::to_string(healer->manaPct) + "% mana, " +
         Num(healer->yd) + " yd from the lead bot)";
     return true;
@@ -27289,6 +27299,7 @@ inline bool LeadCorpseTick(Run& r, const Facts& f, std::uint32_t dt, std::string
     {
         r.corpseScanWanted = false; // NoteLeadDeath starts the next death's recovery over
         r.corpseWayPacks.clear();
+        r.leadCorpseOrder.clear();
         return false;
     }
     if (!f.players.empty() || f.raid.on || r.leadCorpsePaused || InEvent(r))
@@ -29721,7 +29732,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
 
     // The healer the fight's leash sent back is not back yet: the step does not go on to the next one, nor pull the
     // next pack, while the healer is still below the mana line and out of reach (#904, bounded).
-    if (HealerLeashHold(r, f, dt))
+    if (HealerLeashHold(r, f, dt, order))
         return order;
 
     // After a won fight: the next pack pulled from where the tank stands (FightForwardTick), else the step's rules.

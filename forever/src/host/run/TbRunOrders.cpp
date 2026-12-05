@@ -785,10 +785,11 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     // origin gate and the same shallow rule.
     bool const wade = WadeOrder(ctx);
     bool const swim = SwimOrder(ctx);
-    // The dead lead's corpse walk (DungeonRun::LeadCorpseTick) is checked along the route the member really walks
-    // against the run's read of live, unpulled packs: the policy's straight-line test cannot see a stair's detour.
-    bool const keepWay = ctx.runRec && !ctx.runRec->run.corpseWayPacks.empty();
-    MoveCheck const check = CheckLeadMove(bot, wanted, ctx.fromRun, false, wade, swim, keepWay);
+    // The dead lead's corpse walk (DungeonRun::LeadCorpseTick) is the run's own order to the body, and the only one
+    // checked along the route it really walks against the read of live, unpulled packs: the policy's straight-line
+    // test cannot see a stair's detour, and a snapshot left behind by an earlier tick must not jail another walk.
+    bool const corpseWalk = ctx.runRec && order == ctx.runRec->run.leadCorpseOrder;
+    MoveCheck const check = CheckLeadMove(bot, wanted, ctx.fromRun, false, wade, swim, corpseWalk);
     od::Judged const judged = od::JudgeMove(check.facts);
     if (!judged.ok)
         return Refuse(judged);
@@ -797,8 +798,16 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
         LogLiquidRefusal(ctx, NameOf(bot), check.liquidProbe, check.liquidX, check.liquidY, check.liquidZ);
         return Refuse("unreachable", NameOf(bot) + "'s way to that point crosses or ends in liquid (lava or water): no walkable path avoids it.");
     }
-    if (keepWay)
+    if (corpseWalk)
     {
+        // The whole way must lie inside the pack read around the body: beyond kFleeScanYd no creature was read, so a
+        // walk there would be sent blind.
+        if (!check.pathRead)
+            return Refuse("unread", NameOf(bot) + "'s way to the lead bot's body was not read.");
+        for (G3D::Vector3 const& p : check.way)
+            if (ai::PlanDistance(p.x, p.y, p.z, ctx.runRec->run.corpseScanX, ctx.runRec->run.corpseScanY,
+                    ctx.runRec->run.corpseScanZ) > DungeonRun::kFleeScanYd)
+                return Refuse("unread", NameOf(bot) + "'s way to the lead bot's body leaves the pack read around it.");
         auto const none = [](std::uint64_t) { return false; };
         for (G3D::Vector3 const& p : check.way)
             if (ai::RunnerBesidePack(0, p.x, p.y, p.z, ctx.runRec->run.corpseWayPacks, none,

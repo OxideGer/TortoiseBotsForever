@@ -313,7 +313,8 @@ The run protects itself with these rules:
 - In a fight, a healer that runs low keeps a leash to the lead bot: one below the run's own drink threshold (`AiPlayerbot.DungeonRunPullHealerMana`, 40
   percent, 70 after a death) and more than 40 yd from the lead bot is walked back to it by its own path, aimed at the lead bot's spot of the moment
   (never at where it stood 10 s ago): the walk is re-aimed whenever the one under way stops making way, and a walk the game refuses rests ten seconds
-  before the next try (a walk still carrying the healer is left alone, since every fresh order restarts its AI). The run does not go on to
+  before the next try (a walk still carrying the healer is left alone, since every fresh order restarts its AI). A fight that ends while the healer
+  is still short keeps the walk going while the step waits. The run does not go on to
   the next step (nor pull the next pack) while that healer is still below the line and more than 40 yd away. The wait is bounded: 120 s out of combat
   (the fight's own time does not count), then the run pauses naming the healer. A run with a real player keeps the bots' own healer rules.
 - A pull with an instant opener (a paladin's Judgement) counts as landed for the held damage bots at the pull's end when the shot poll never saw it: the
@@ -388,8 +389,8 @@ The run protects itself with these rules:
   chasing heal targets away from it and the resurrector stands by the corpse when the fight ends. Members still in a fight finish it: the run's walk is a
   hold the fight lifts, and the out-of-combat gather and the regroup take their return afterwards. A member another walk or a crowd-control hold already
   owns is left out, and no walk goes out while a live unpulled pack stands within its aggro reach of the body or of the way to it (the walk's real
-  route is checked against that pack read, so a staircase detour cannot pass one the straight line misses). A walk the game refuses rests that member
-  ten seconds before its next try. A `lead-corpse` event
+  route is checked against that pack read, so a staircase detour cannot pass one the straight line misses, and a way that leaves that read around the
+  body is not walked). A walk the game refuses rests that member ten seconds before its next try. A `lead-corpse` event
   names that step, and out of combat the regroup's resurrection hold takes the body from there. The recovery is bounded at 120 s and then pauses the run
   naming the dead lead bot. A run with a real player, a raid and an event keep today's rules.
 - It applies the player-led rules below.

@@ -10837,6 +10837,29 @@ static void TestHealerLeashReaimsWithoutResetting()
     CHECK(!r.healerLeashHold);
 }
 
+// #904 (review): a fight that ends during the leash's refusal rest still walks the healer: the step hold keeps the
+// walk going under the same progress and rest rules, instead of waiting out the cap with nothing moving.
+static void TestHealerLeashHoldWalksOutOfCombat()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1}), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    MemberFact healer = Mem("Healy", 60);
+    healer.healer = true;
+    healer.manaPct = 5;
+    f.members = {healer};
+    CHECK(Tick(r, f) == "walk Healy 10.0 0.0 0.0");
+    OrderRefused(r, "walk Healy 10.0 0.0 0.0", "unreachable: no path");
+    // The fight ends while the walk rests: the hold waits it out, then walks the healer itself.
+    f.anyInCombat = false;
+    for (int s = 0; s < 9; ++s)
+        CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "walk Healy 10.0 0.0 0.0");
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
 // #904 (cause C): the dead lead's recovery. The lead bot dead 30 s into a fight, no plan boss engaged and its body
 // reachable: the living walk to the body (a `move` is refused with a dead lead). Out of combat the regroup's rez hold
 // takes it: a resurrector with the spell's mana raises the lead before any drink (no `rest`, no `revive party`), and
@@ -47815,6 +47838,7 @@ int main()
     TestLeadDiesFirstThenTheWipeRegroups();
     TestHealerLeashHoldsTheStep();
     TestHealerLeashReaimsWithoutResetting();
+    TestHealerLeashHoldWalksOutOfCombat();
     TestHealerLeashLeavesRouteReturnsAlone();
     TestHealerLeashClockIsOutOfCombatOnly();
     TestDeadLeadRegroupsOnTheCorpse();

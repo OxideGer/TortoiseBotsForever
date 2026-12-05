@@ -74,9 +74,13 @@ class CorpsePackGlue(unittest.TestCase):
         self.assertIn("if (!FightPackPulled(r, f, pack.guid))", tick)
         orders = text("host/run/TbRunOrders.cpp")
         walk = block(orders, "OrderAnswer DoWalk(", "// One member's teleport of an approach skip")
+        self.assertIn("order == ctx.runRec->run.leadCorpseOrder", walk)  # only the corpse walk itself, never a stale read
         self.assertIn("ctx.runRec->run.corpseWayPacks", walk)
         self.assertIn("ai::RunnerBesidePack(", walk)
         self.assertIn('Refuse("pack"', walk)
+        # And its way must stay inside the read around the body, or no walk goes out blind.
+        self.assertIn("DungeonRun::kFleeScanYd", walk)
+        self.assertIn('Refuse("unread"', walk)
 
 
 if __name__ == "__main__":
