@@ -2155,6 +2155,7 @@ void ReadStep(Ctx& c, Facts& f)
                         fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
                         fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
                         fact.fleeing = IsFleeingMob(unit);
+                        fact.summon = unit->IsSummon();
                     }
                 }
             }

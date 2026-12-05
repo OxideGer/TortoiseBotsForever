@@ -1880,6 +1880,7 @@ struct OwnUnitFact
     bool hostile = false;
     bool attackable = false;
     bool fleeing = false;        // running from the fight (UnitFact::fleeing's rule)
+    bool summon = false;         // a summoned creature (the core's IsSummon): one that leaves the map is never held
 };
 
 // One spawn of the current pull row: an ai_dungeon_step_unit row matched exactly to a spawn on the map (UnitResult::
@@ -2778,6 +2779,9 @@ struct Run
     // How long each fled survivor has stood out of the run's reach without a break (kFledHoldWaitMs): one clock per unit,
     // dropped when it comes back into reach, dies or stops holding.
     std::unordered_map<std::uint64_t, std::uint32_t> fledHoldMs;
+    // The runners a "pack left alive" runner pause named on this step: the player saw them and chose to go on, so after the
+    // resume they no longer hold the row as runners (a unit that comes back alive is fought as any). A step change clears it.
+    std::unordered_set<std::uint64_t> fledPaused;
     // What holds the current step out of combat this tick (StepHoldText, set at the start of the step's tick, empty:
     // nothing holds it) and the step it was computed for: the run's `hold` events start and end on its changes.
     std::string holdText;
@@ -4249,7 +4253,8 @@ inline void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f)
 }
 
 // The shape as the fight-end event's text: the engaged entries, their hp and victim flag, the party's lowest hp and the
-// kills. Four units of ten-digit entries stay far under the event text's 400-byte cap.
+// kills, then the step's fight record (FightRecordEndText, cut at kFightRecordEndChars). Four units of ten-digit entries and
+// the record stay under the event text's 400-byte cap.
 inline std::string FightShapeText(const Run::FightShape& shape)
 {
     std::string text = "engaged ";
@@ -19396,10 +19401,15 @@ inline bool StepFightUnitRan(Run const& r, std::uint64_t guid)
 // not hold.
 inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
 {
-    if (!u.guid || (u.state != OwnUnitState::Gone && u.state != OwnUnitState::Unknown))
+    if (!u.guid || (u.state != OwnUnitState::Gone && u.state != OwnUnitState::Unknown) || r.fledPaused.count(u.guid))
         return false;
     OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
-    if (!last || !last->hostile || !last->attackable || FightRecordIgnoresEntry(last->entry) || !StepFightUnitRan(r, u.guid))
+    if (!last || !last->hostile || !last->attackable || last->summon || FightRecordIgnoresEntry(last->entry) ||
+        !StepFightUnitRan(r, u.guid))
+        return false;
+    // Gone (the map did not find it) holds only a unit a read saw fleeing: a unit killed between two ticks whose corpse
+    // left the map at once (a summon, a despawn on death) also last read low, and is no runner.
+    if (u.state == OwnUnitState::Gone && !r.stepFightFled.count(u.guid))
         return false;
     return !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
 }
@@ -19425,6 +19435,8 @@ inline bool StepFightUnitOutOfReach(Run const& r, Facts const& f, OwnUnitFact co
 {
     if (StepFightUnreadHolds(r, u))
         return true;
+    if (r.fledPaused.count(u.guid))
+        return false; // named in a runner pause and resumed: fought as any survivor
     // Read alive: by what it does now. Fleeing now, or still at low health after a low-health flee (a runner standing with
     // the pack it ran to); one that reset whole at its spawn is a leashed survivor and is pulled again as before.
     bool const runner = (u.fleeing || r.stepFightFled.count(u.guid)) && StepFightLowHealth(u.health);
@@ -19615,13 +19627,18 @@ inline std::string FightRecordNote(Run const& r, Facts const& f)
 // not say whether its 6212 was read, lost by the map or held): per unit its entry, handle, the lookup's state (alive, dead,
 // gone = the map did not find it, unknown = not read), its health (the last alive read where the lookup found none) and
 // whether it holds the row. Bounded like the other notes.
+constexpr std::size_t kFightRecordEndChars = 150; // the record's share of the fight-end line (see FightShapeText)
 inline std::string FightRecordEndText(Run const& r, Facts const& f)
 {
     std::string text;
+    std::size_t left = 0;
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
-        if (text.size() >= 200)
-            break;
+        if (text.size() >= kFightRecordEndChars)
+        {
+            ++left; // named as "…+N" after the cut
+            continue;
+        }
         OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
         bool const alive = u.state == OwnUnitState::Alive;
         std::uint32_t const entry = alive || !last ? u.entry : last->entry;
@@ -19633,6 +19650,13 @@ inline std::string FightRecordEndText(Run const& r, Facts const& f)
             text += " " + std::to_string(health) + "%" + (r.stepFightFled.count(u.guid) ? " fleeing" : "") +
                 (StepFightRecordHolds(r, u) ? " holds" : " no hold");
     }
+    if (text.size() > kFightRecordEndChars)
+    {
+        text.resize(kFightRecordEndChars);
+        ++left; // the unit the cut went through
+    }
+    if (left)
+        text += "\u2026+" + std::to_string(left);
     return text;
 }
 
@@ -19744,6 +19768,7 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
         std::unordered_map<std::uint64_t, std::uint32_t> clocks;
         std::string fled;
         std::size_t fledN = 0;
+        std::vector<std::uint64_t> named;
         bool anyOut = false;
         for (OwnUnitFact const& u : f.stepFightUnits)
             if (StepFightRecordHolds(r, u) && StepFightUnitOutOfReach(r, f, u))
@@ -19755,6 +19780,7 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
                 if (ms < kFledHoldWaitMs)
                     continue;
                 ++fledN;
+                named.push_back(u.guid);
                 if (fled.size() < 200)
                     fled += (fled.empty() ? "" : ", ") + StepFightHeldText(r, f, u);
             }
@@ -19767,9 +19793,11 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
                     Num(kFleeFinishLeashYd) + " yd";
                 return true;
             }
+            // A resume goes on past the units named here (Run::fledPaused): no second pause for the same runner.
+            r.fledPaused.insert(named.begin(), named.end());
             Pause(r, "pack left alive: " + fled + " (" + std::to_string(fledN) + (fledN == 1 ? " unit" : " units") +
                 " ran out of the run's reach and did not come back in " + std::to_string(kFledHoldWaitMs / 1000) +
-                " s): clear it, then .bot run resume, or .bot run skip");
+                " s): clear it, then .bot run resume (the run goes on without waiting for it), or .bot run skip");
             return true;
         }
         r.note = StepFightHoldNote(r, f);
@@ -28969,6 +28997,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.stepFightForeign.clear();
         r.stepFightLast.clear();
         r.stepFightFled.clear();
+        r.fledPaused.clear();
         r.stepFoughtStep = r.step;
     }
     // What holds this step (the run's `hold` events start and end on its changes).

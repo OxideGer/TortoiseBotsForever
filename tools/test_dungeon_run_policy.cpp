@@ -26853,6 +26853,11 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         CHECK(r.step == 0);
         CHECK(r.state == State::Paused);
         CHECK(Has(r.note, "pack left alive: 6212 8% 0x0000000000000101"));
+        // Round 10: the player resumes past the named runner: no second pause for the same guid, the row clears.
+        CHECK(Resume(r));
+        for (int i = 0; i < 40 && r.step == 0 && r.state == State::Running; ++i)
+            Tick(r, after);
+        CHECK(r.step == 1 && r.state == State::Running);
         // It comes back into the lookup alive within the flee finish's reach: the hold pulls it as before.
         Run back = Start(&plan);
         fought(back, 8, true);
@@ -26932,6 +26937,64 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         for (std::uint32_t ms = 2 * kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
             Tick(r, next);
         CHECK(r.state == State::Paused && Has(r.note, "6234 9% 0x0000000000000202") && !Has(r.note, "6212"));
+    }
+    // Round 10: Gone holds only a unit seen fleeing. Engaged at 20 %, never fleeing, then not found: it died and its corpse
+    // left at once; the row clears and the note names it.
+    {
+        Run r = Start(&plan);
+        fought(r, 20, false);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        after.stepFightUnits = {gone};
+        Tick(r, after);
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(Has(r.note, "6212 0x0000000000000101 last 20% (not found by the map)"));
+    }
+    // A fled summon that leaves the map is never held.
+    {
+        Run r = Start(&plan);
+        fought(r, 8, true);
+        Facts near = Party(0);
+        near.packClearRepulls = 3;
+        near.stepFightRead = true;
+        near.anyInCombat = true;
+        OwnUnitFact summoned = Held(0x101, 6212, 8);
+        summoned.summon = true;
+        summoned.fleeing = true;
+        near.stepFightUnits = {summoned};
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        near.engagedRead = true;
+        near.engagedUnits = {agent};
+        Tick(r, near);
+        CHECK(r.stepFightLast.count(0x101) && r.stepFightLast[0x101].summon);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        after.stepFightUnits = {gone};
+        for (int i = 0; i < 5 && r.step == 0; ++i)
+            Tick(r, after);
+        CHECK(r.step == 1 && r.state == State::Running);
+    }
+    // The fight-end record is cut at kFightRecordEndChars and says how many units the cut left out.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.stepFightRead = true;
+        for (std::uint64_t g = 1; g <= 10; ++g)
+            f.stepFightUnits.push_back(Held(0x1000 + g, 6212, 50));
+        std::string const text = FightRecordEndText(r, f);
+        CHECK(text.size() <= kFightRecordEndChars + 8 && Has(text, "\u2026+"));
     }
     // A fear on a whole unit is no runner: read alive 80 yd out at 90 %, it is pulled again as before.
     {
