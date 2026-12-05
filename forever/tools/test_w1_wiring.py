@@ -84,10 +84,10 @@ class FreeHost(unittest.TestCase):
         self.assertIn("BotMgr::Instance().Login(guid, master, free, false, false, false, true)", func(SCRIPTS, "static bool HandleLogin("))
         self.assertIn("BotMgr::Instance().IsFreeBot(ObjectGuid::Create<HighGuid::Player>(guid))", HOSTBOTS)
 
-    def test_the_free_kit_is_the_class_spec_plus_the_world(self):
+    def test_the_free_kit_is_the_class_kit_plus_the_world(self):
         body = func(FACTORY, "void AiFactory::AddDefaultNonCombatStrategies(")
         kit = func(body, "if (player && sRandomBotFacade.IsFreeBot(player)")
-        self.assertIn("TortoiseBots::world::FreeSpecStrategy(player->GetClass())", kit)
+        self.assertIn("AddClassNonCombatKit(player, facade, nonCombatEngine, KitSpecTab(player, facade), nullptr)", kit)
         self.assertIn("TortoiseBots::world::FreeWorldKit()", kit)
         self.assertIn("for (char const* const* kit = TortoiseBots::world::FreeWorldKit(); *kit; ++kit)", kit)
         policy = (ROOT / "ai/playerbot/policy/world/FreeKitPolicy.h").read_text()

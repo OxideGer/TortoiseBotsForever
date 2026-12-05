@@ -203,6 +203,18 @@ namespace ai
         return (ungrouped || !hasRealPlayerMaster) && ShouldGrantPoolFlee(meleeHoldGround, true);
     }
 
+    // A flee only gains ground when nothing chasing the bot can keep up: every
+    // attacker that has the bot as its victim is held (rooted, stunned, feared,
+    // confused) or slower than the bot. Otherwise the mob runs as fast, hits the
+    // bot's back and the bot stops dealing damage: live 2026-12-05, a flee was the
+    // last action in 34% of pool deaths (warriors 22 of 26, rogues 29 of 31).
+    // The class kits make the flee real first (Frost Nova, Wing Clip, Fear,
+    // Hamstring, the pet's taunt, Feign Death), and the bot fights on until then.
+    inline bool FleeCanGainDistance(int chasersOnBot, int chasersHeldOrSlower)
+    {
+        return chasersHeldOrSlower >= chasersOnBot;
+    }
+
     // Self-defence memory: a unit that dealt damage to the bot this recently is
     // still attacking it for target choice, even after the core dropped the fight
     // from getAttackers() (evade / not-reachable reset) and every attacker scan

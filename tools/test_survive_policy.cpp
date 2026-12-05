@@ -276,5 +276,12 @@ int main()
     CHECK(!ShouldResumeDrink(true, true, 70, 85, true));
     CHECK(!ShouldResumeDrink(true, false, 70, 85, false));
 
+    // A flee runs only when nothing on the bot can keep up with it.
+    CHECK(ai::FleeCanGainDistance(0, 0));
+    CHECK(ai::FleeCanGainDistance(1, 1));
+    CHECK(ai::FleeCanGainDistance(2, 2));
+    CHECK(!ai::FleeCanGainDistance(1, 0));
+    CHECK(!ai::FleeCanGainDistance(2, 1));
+
     return 0;
 }

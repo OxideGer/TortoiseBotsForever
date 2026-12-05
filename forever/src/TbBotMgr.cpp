@@ -2523,11 +2523,38 @@ void BotMgr::Update(uint32 diff)
         if (auto it = _bots.find(guid); it != _bots.end())
             updateOne(guid, it->second);
 
-    // Pass 2: the pool, in the order the last pass left. The budget is checked
-    // before each bot, so a pass never starts new work over budget; whoever is
-    // left is first next pass (RotateToFirst), so no bot waits two rounds.
-    if (!_nextPoolTurn.IsEmpty())
-        tickbudget::RotateToFirst(_turnOrder, _nextPoolTurn);
+    // Pass 2: the pool, by due time (runtime/BotTurnScheduler.h, TB's turn queue). A bot is due again when its AI asked to
+    // think, but never later than its situation allows (combat 400 ms, dead 1 s, otherwise 3 s); a change of situation makes
+    // it due at once. Due bots run most overdue first relative to that tolerance, so under load a fight never waits behind a
+    // questing walk, and a bot the budget did not reach only gets later and climbs the order.
+    auto const situationOf = [](Bot const& bot)
+    {
+        Player* player = bot.session ? bot.session->GetPlayer() : nullptr;
+        if (!player)
+            return TurnSituation::Normal;
+        TurnFacts facts;
+        facts.teleporting = player->IsBeingTeleported();
+        facts.alive = player->IsAlive();
+        facts.coreCombat = player->IsInCombat();
+        facts.aiCombat = engine::InCombatEngine(bot.brain.get());
+        facts.battleground = player->InBattleground();
+        return TurnSituationFrom(facts);
+    };
+    uint32 const turnNowMs = getMSTime();
+    _dueTurns.clear();
+    for (ObjectGuid const& guid : _turnOrder)
+    {
+        Bot& bot = _bots.at(guid);
+        TurnSituation const situation = situationOf(bot);
+        if (situation != bot.turnSituation || bot.turnDueMs == 0)
+        {
+            bot.turnSituation = situation;
+            bot.turnDueMs = turnNowMs;
+        }
+        if (TurnIsDue(turnNowMs, bot.turnDueMs))
+            _dueTurns.push_back({ static_cast<uint32>(guid.GetCounter()), bot.turnDueMs, situation });
+    }
+    OrderDueTurns(_dueTurns, turnNowMs);
 
     bool const budgetActive = tickbudget::PassIsBudgeted(_budgetUs, _budgetGateMs, diff);
     auto const nowUs = []()
@@ -2537,19 +2564,26 @@ void BotMgr::Update(uint32 diff)
     };
     uint64 const turnsStartUs = nowUs();
     uint32 processed = 0;
-    _nextPoolTurn.Clear();
-    for (ObjectGuid const& guid : _turnOrder)
+    _poolCut = false;
+    for (DueTurn const& turn : _dueTurns)
     {
         if (budgetActive && nowUs() - turnsStartUs >= _budgetUs)
         {
-            _nextPoolTurn = guid;
+            _poolCut = true;
             break;
         }
+        ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(turn.guidLow);
         auto it = _bots.find(guid);
         if (it == _bots.end())
             continue;
         updateOne(guid, it->second);
         ++processed;
+        if (it = _bots.find(guid); it != _bots.end())
+        {
+            Bot& bot = it->second;
+            bot.turnSituation = situationOf(bot);
+            bot.turnDueMs = TurnNextDueMs(getMSTime(), engine::NextThinkMs(bot.brain.get()), bot.turnSituation);
+        }
     }
     // The cuttable share of this tick, fed to the controller next pass.
     _lastPoolTurnsMs = static_cast<uint32>((nowUs() - turnsStartUs) / 1000);
@@ -2563,7 +2597,7 @@ void BotMgr::Update(uint32 diff)
     stats.held = _adaptiveBudget.Held();
     stats.poolBots = static_cast<uint32>(_turnOrder.size());
     stats.processed = processed;
-    stats.cut = !_nextPoolTurn.IsEmpty();
+    stats.cut = _poolCut;
     _lastBudget = stats;
 
     for (ObjectGuid const& guid : finished)

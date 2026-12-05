@@ -15,6 +15,7 @@
 #include "World.h"
 #include "CellImpl.h"
 #include "ObjectAccessor.h"
+#include "playerbot/policy/death/SafeRevivePolicy.h"
 #include "Transport.h"
 
 #include "MMapManager.h"
@@ -1992,10 +1993,13 @@ uint32 WorldPosition::getUnitsAggro(const std::list<ObjectGuid>& units, const Pl
         // A hostile, aggressive creature pulls from its aggro radius, not from
         // melee range: counting only melee range let a ghost revive inside the
         // camp that killed it and die again within seconds.
+        // The core measures aggro edge to edge, so both bodies are added, plus the revive slack for a mob
+        // that wanders in while the fresh bot stands at half health (SafeRevivePolicy.h).
         float attackDistance = unit->GetMeleeRange(bot);
         if (Creature const* creature = unit->ToCreature())
             if (creature->HasReactState(REACT_AGGRESSIVE) && creature->IsHostileTo(bot))
-                attackDistance = std::max(attackDistance, creature->GetAttackDistance(bot) + 2.0f);
+                attackDistance = std::max(attackDistance, creature->GetAttackDistance(bot) + creature->GetCombatReach() +
+                    bot->GetCombatReach() + TortoiseBots::kReviveAggroMarginYd);
         if (this->sqDistance(unit) > attackDistance * attackDistance)
             continue;
 

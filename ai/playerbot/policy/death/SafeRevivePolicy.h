@@ -49,6 +49,13 @@ inline bool SafeReviveWaitExpired(std::uint32_t unsafeSinceMs, std::uint32_t now
 // their reach before the ordinary AI can park it on the spot again.
 inline constexpr float kReviveEscapeYd = 60.0f;
 
+// Slack added to a hostile's aggro radius when a revive spot is judged. A bot
+// revived just outside the radius stands there at half health buffing while
+// the mob wanders the few yards in: live 2026-12-05, 31% of pool deaths came
+// within 90 s of a corpse revive, the nearest hostile 10-15 yd off with a 9-13
+// yd radius, and every one of those spots had counted as safe.
+inline constexpr float kReviveAggroMarginYd = 10.0f;
+
 inline bool ShouldEscapeReviveSpot(std::uint32_t aggroUnits)
 {
     return aggroUnits > 0;

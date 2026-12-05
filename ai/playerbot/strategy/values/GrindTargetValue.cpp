@@ -363,6 +363,9 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         }
     }
 
+    // A solo pool bot with nobody to share a pull with: the pack rule below applies to it alone.
+    bool const soloPool = !group && sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster() && !bot->InBattleground();
+
     std::unordered_map<uint32, bool> needForQuestCache;
     std::unordered_map<uint32, bool> orderPreyCache;
 
@@ -570,7 +573,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         if (!bot->InBattleground() && GetTargetingPlayerCount(unit) > assistCount)
         {
             logGrind(unit, std::to_string(GetTargetingPlayerCount(unit)) + " bots already targeting).");
-            newdistance =+ GetTargetingPlayerCount(unit) * 5;
+            newdistance += GetTargetingPlayerCount(unit) * 5;
         }
 
         // Elite camps: same data-only gate as the idle fallback below — a
@@ -602,6 +605,30 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
                 logGrind(unit, "ignored (roaming elite near).");
                 continue;
             }
+        }
+
+        // Packs (ai::PackPullVerdict): the idle hostiles beside the mob join the pull. Counted from the candidate
+        // list already in hand, so no extra world search; only a mob that could still win pays the count.
+        if (soloPool && (!result || newdistance < distance))
+        {
+            int idleNear = 0;
+            for (ObjectGuid const& otherGuid : targets)
+            {
+                if (otherGuid == *tIter)
+                    continue;
+                Unit* other = ai->GetUnit(otherGuid);
+                if (other && other->IsCreature() && sServerFacade.IsAlive(other) && !other->IsInCombat() &&
+                    other->IsHostileTo(bot) && unit->IsWithinDist(other, ai::PACK_RADIUS_YD))
+                    ++idleNear;
+            }
+            ai::PackVerdict const pack = ai::PackPullVerdict(idleNear, (int)unit->GetLevel(), bot->GetLevel(), needForQuest);
+            if (pack == ai::PackVerdict::Skip)
+            {
+                logGrind(unit, "ignored (pack of " + std::to_string(idleNear + 1) + ").");
+                continue;
+            }
+            if (pack == ai::PackVerdict::Penalize)
+                newdistance += ai::PACK_NEIGHBOUR_PENALTY_YD;
         }
 
         if (group)

@@ -72,10 +72,17 @@ class OffSpecKitsWiringTest(unittest.TestCase):
         self.assertEqual(block.count(CALL), 3)
         leveling = block[block.index("if (player->GetLevel() < 10)"):block.index("if (tab == 1)")]
         self.assertNotIn(CALL, leveling)
-        bear = block[block.index("if (EffectiveRole(player, facade) == static_cast<uint8>(BOT_ROLE_TANK))"):
+        bear = block[block.index("if (DruidFightsAsBear(player, facade))"):
                       block.index("dps feral")]
         self.assertIn("return;", bear)
         self.assertNotIn(CALL, bear)
+
+    def test_feral_druid_without_cat_form_fights_as_bear(self):
+        # Cat Form (768) is trained at 20; until then the feral druid takes the bear kit in all three engines.
+        helper = SOURCE[SOURCE.index("bool DruidFightsAsBear("):]
+        helper = helper[:helper.index("\n}")]
+        self.assertIn("!player->HasSpell(768)", helper)
+        self.assertEqual(SOURCE.count("DruidFightsAsBear(player, facade)"), 3)
 
     def test_warrior_tank_has_no_off_spec_case(self):
         warrior = class_block("WARRIOR")
