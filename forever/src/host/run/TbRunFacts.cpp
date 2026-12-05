@@ -1491,27 +1491,35 @@ public:
                 continue;
             _authored[u.entry].insert(u.spawnId);
         }
+        // The pack-clear hold's spawns: exact matches only. A Near match is another pack's or a skipped pack's spawn
+        // within 15 yd, never the row's own.
+        _packSpawnRows = MatchedSpawnsOfStep(*held, step->leg, step->seq);
     }
 
     fx::PathObs PathFromLead(float x, float y, float z) override { return QueryPath(_c, _c.lead, x, y, z); }
 
-    bool PackSpawns(std::uint32_t& read, std::uint32_t& alive) override
+    bool PackSpawns(std::vector<DungeonRun::PackSpawnFact>& out) override
     {
-        read = 0;
-        alive = 0;
-        for (auto const& authored : _authored)
-            for (std::uint32_t spawnId : authored.second)
+        for (StepPackSpawn const& row : _packSpawnRows)
+        {
+            DungeonRun::PackSpawnFact fact;
+            fact.spawnId = row.spawnId;
+            fact.entry = row.entry;
+            fact.role = row.role;
+            if (Creature* creature = _c.map->GetCreatureBySpawnId(row.spawnId))
             {
-                if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
-                {
-                    ++read;
-                    if (creature->IsAlive())
-                        ++alive;
-                }
-                else if (_c.map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
-                    ++read; // dead, its body gone: the respawn is pending
+                fact.guid = _c.H(creature->GetGUID());
+                fact.alive = creature->IsAlive();
+                fact.hostile = !sServerFacade.IsFriendlyTo(creature, _c.lead);
+                fact.attackable = !_c.judge || _c.judge->IsValidAttackTarget(creature);
             }
-        return read > 0;
+            else if (_c.map->GetCreatureRespawnTime(row.spawnId) > GameTime::GetGameTime())
+                fact.alive = false; // dead, its body gone: the respawn is pending
+            else
+                continue; // the map does not know it (unloaded, never spawned): unread, never dead
+            out.push_back(fact);
+        }
+        return !out.empty();
     }
 
     bool LeadSees(float x, float y, float z) override
@@ -1990,6 +1998,8 @@ private:
     Facts const& _f;
     // The current step's authored unit rows by entry: entry -> its spawn ids (see the constructor).
     std::map<std::uint32_t, std::unordered_set<std::uint32_t>> _authored;
+    // ... and the exact matches alone, with entry and role, for the pack-clear hold.
+    std::vector<StepPackSpawn> _packSpawnRows;
 };
 
 void ReadStep(Ctx& c, Facts& f)
@@ -2023,6 +2033,18 @@ void ReadStep(Ctx& c, Facts& f)
                     Unit* unit = ObjectAccessor::GetUnit(*c.lead, guid);
                     fact.state = !unit ? DungeonRun::OwnUnitState::Gone
                         : !unit->IsAlive() ? DungeonRun::OwnUnitState::Dead : DungeonRun::OwnUnitState::Alive;
+                    // What the hold needs to pull and name a survivor out of every read; a unit the lookup did not
+                    // find keeps none of it.
+                    if (unit)
+                    {
+                        fact.entry = unit->GetEntry();
+                        fact.x = unit->GetPositionX();
+                        fact.y = unit->GetPositionY();
+                        fact.z = unit->GetPositionZ();
+                        fact.health = std::uint32_t(unit->GetHealthPct());
+                        fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
+                        fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
+                    }
                 }
             }
             f.stepFightUnits.push_back(fact);

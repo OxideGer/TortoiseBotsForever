@@ -121,6 +121,37 @@ static UnitFact Unit(std::uint64_t guid, std::uint32_t entry, float dist)
     return u;
 }
 
+// A unit of the step's own fight record as the glue's lookup read it: its state, entry, place, health and flags.
+static OwnUnitFact Held(std::uint64_t guid, std::uint32_t entry, std::uint32_t health = 50,
+    OwnUnitState state = OwnUnitState::Alive)
+{
+    OwnUnitFact u;
+    u.guid = guid;
+    u.state = state;
+    u.entry = entry;
+    u.x = 50.0f;
+    u.y = 0.0f;
+    u.z = 0.0f;
+    u.health = health;
+    u.hostile = true;
+    u.attackable = true;
+    return u;
+}
+
+// One spawn of the row's own unit rows, exactly matched on the map.
+static PackSpawnFact Spawn(std::uint64_t guid, std::uint32_t entry, bool alive = true, const char* role = "pack")
+{
+    PackSpawnFact s;
+    s.spawnId = std::uint32_t(guid);
+    s.guid = guid;
+    s.entry = entry;
+    s.role = role;
+    s.alive = alive;
+    s.hostile = true;
+    s.attackable = true;
+    return s;
+}
+
 static void TestMove()
 {
     DungeonPlan plan;
@@ -24272,7 +24303,8 @@ static void TestAFightJoinerAndATrapInTheStepFightRecord()
 // Gnomeregan's wall, step 148 (live 2026-12-05): the step's own pack (6212, 6234) dropped combat at 8-9 %, leashed
 // home and fell out of the pull read, while a mine (8035) stood in the fight shape at 100 %. The empty read used to
 // clear the row. The step's own record holds it until the glue proves each of its units dead or gone; the mine never
-// joins the record.
+// joins the record. The hold acts: the survivor out of every read is pulled again from its own place, bounded by the
+// pack-clear repulls, and only the record's and the row's own spawns' deaths clear the row.
 static void TestFoughtSurvivorOutsideTheReadHoldsTheRow()
 {
     DungeonPlan plan;
@@ -24298,46 +24330,161 @@ static void TestFoughtSurvivorOutsideTheReadHoldsTheRow()
     CHECK(r.stepOwnFought.count(0x101));
     CHECK(r.stepOwnFought.count(0x102));
     CHECK(!r.stepOwnFought.count(0x103)); // a mine cannot be attacked and is no fight
-    // Out of combat: the two leashed home, out of the pull read. The glue still resolves them alive.
+    // Out of combat: the two leashed home, out of the pull read. The glue still resolves them alive, and the hold
+    // pulls the nearest again instead of only noting it.
     f = Party(0);
+    f.packClearRepulls = 3;
     f.stepFightRead = true;
-    f.stepFightUnits = {{0x101, OwnUnitState::Alive}, {0x102, OwnUnitState::Alive}};
-    f.stepPackSpawns = 2;
-    f.stepPackSpawnsAlive = 2;
-    Tick(r, f);
-    CHECK(r.step == 0 && r.state == State::Running);
-    CHECK(Has(r.note, "still alive"));
-    // One dies: the row goes on holding on the other.
-    f.stepFightUnits = {{0x101, OwnUnitState::Dead}, {0x102, OwnUnitState::Alive}};
-    f.stepPackSpawnsAlive = 1;
-    Tick(r, f);
-    CHECK(r.step == 0 && r.state == State::Running);
-    // Both proven dead and the row's own spawns dead: now the row clears.
-    f.stepFightUnits = {{0x101, OwnUnitState::Dead}, {0x102, OwnUnitState::Dead}};
-    f.stepPackSpawnsAlive = 0;
-    Tick(r, f);
+    f.stepFightUnits = {Held(0x101, 6212, 8), Held(0x102, 6234, 9)};
+    f.stepPackSpawns = {Spawn(0x101, 6212), Spawn(0x102, 6234)};
+    CHECK(Tick(r, f).compare(0, 9, "pullback ") == 0);
+    CHECK(r.step == 0 && r.state == State::Running && r.packRepulls == 1);
+    CHECK(Has(r.note, "still alive") && Has(r.note, "8%") && Has(r.note, "0x0000000000000101"));
+    // One dies: the row goes on holding on the other while the re-pull waits out its no-fight window.
+    f.stepFightUnits = {Held(0x101, 6212, 8), Held(0x102, 6234, 9, OwnUnitState::Dead)};
+    f.stepPackSpawns[1].alive = false;
+    for (int i = 0; i < 40 && r.packRepulls < 2; ++i)
+        Tick(r, f);
+    CHECK(r.step == 0 && r.state == State::Running && r.packRepulls == 2);
+    // Both proven dead and the row's own spawns dead: the row clears as it did before the hold.
+    f.stepFightUnits = {Held(0x101, 6212, 8, OwnUnitState::Dead), Held(0x102, 6234, 9, OwnUnitState::Dead)};
+    f.stepPackSpawns[0].alive = false;
+    for (int i = 0; i < 40 && r.step == 0; ++i)
+        Tick(r, f);
     CHECK(r.step == 1 && r.note == "pack cleared");
 }
 
 // Gnomeregan's wall, try 2: the pull drew no fight at all and the pull read listed nothing (the pack stood behind
 // geometry), yet the row went on as cleared while its pack was alive. Its own spawns alive are positive evidence: the
-// row waits, and only their death clears it.
+// row waits (there is no unit to pull), and only their death clears it.
 static void TestUnengagedPullPackIsNotCleared()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(50.0f, {6212, 6234}), Step(PlanStepKind::Move, 60.0f)};
     Run r = Start(&plan);
     Facts f = Party(0);
-    f.stepPackSpawns = 2;
-    f.stepPackSpawnsAlive = 2;
+    f.packClearRepulls = 3;
+    f.stepPackSpawns = {Spawn(0x201, 6212), Spawn(0x202, 6234)};
     for (int i = 0; i < 5; ++i)
         Tick(r, f);
-    CHECK(r.step == 0 && r.state == State::Running);
+    CHECK(r.step == 0 && r.state == State::Running && r.packRepulls == 0);
     CHECK(Has(r.note, "own spawns stand alive"));
     // The pack dies (here or by an earlier fight): positive dead evidence clears the row.
-    f.stepPackSpawnsAlive = 0;
+    f.stepPackSpawns[0].alive = false;
+    f.stepPackSpawns[1].alive = false;
     Tick(r, f);
     CHECK(r.step == 1 && r.note == "pack cleared");
+}
+
+// The row's own spawns and fight record hold it only while they are still the row's to kill: a patroller the wait gave
+// up on, a unit pulls passed, one out of reach, a neutral body and an unattackable one clear the row as before the hold.
+static void TestGivenUpOrUnpullableOwnUnitsDoNotHold()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    auto clears = [&](Run& r, Facts& f)
+    {
+        Tick(r, f);
+        CHECK(r.step == 1 && r.note == "pack cleared" && r.state == State::Running);
+    };
+    {
+        // A spawn-owned patroller the wait gave up on: the row no longer waits for it.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        r.spawnPatrolGaveUp.insert(0x201);
+        f.stepPackSpawns = {Spawn(0x201, 6212, true, "patrol")};
+        clears(r, f);
+    }
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        r.patrolGaveUp.insert(0x201);
+        f.stepPackSpawns = {Spawn(0x201, 6212, true, "patrol")};
+        clears(r, f);
+    }
+    {
+        // A unit its pulls passed, and one given up as unreachable: neither holds the row.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        r.passed.insert(0x101);
+        r.unreachable.insert(0x102);
+        r.passed.insert(0x201);
+        r.unreachable.insert(0x202);
+        f.stepFightRead = true;
+        f.stepFightUnits = {Held(0x101, 6212), Held(0x102, 6212)};
+        f.stepPackSpawns = {Spawn(0x201, 6212), Spawn(0x202, 6212)};
+        clears(r, f);
+    }
+    {
+        // A neutral body (no longer hostile) and one the party cannot attack: neither is a fight.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        OwnUnitFact neutral = Held(0x101, 6212);
+        neutral.hostile = false;
+        OwnUnitFact unattackable = Held(0x102, 6212);
+        unattackable.attackable = false;
+        f.stepFightRead = true;
+        f.stepFightUnits = {neutral, unattackable};
+        PackSpawnFact neutralSpawn = Spawn(0x201, 6212);
+        neutralSpawn.hostile = false;
+        PackSpawnFact unattackableSpawn = Spawn(0x202, 6212);
+        unattackableSpawn.attackable = false;
+        f.stepPackSpawns = {neutralSpawn, unattackableSpawn};
+        clears(r, f);
+    }
+}
+
+// A unit whose own lookup failed (or that is past the lookup cap) reads Unknown: it is gone for the hold, not a
+// reason to wait to the step's ceiling.
+static void TestUnresolvedOwnUnitIsGoneForTheHold()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    r.stepOwnFought.insert(0x101);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x101, 6212, 20, OwnUnitState::Unknown)};
+    Tick(r, f);
+    CHECK(r.step == 1 && r.note == "pack cleared" && r.state == State::Running);
+}
+
+// The hold acts on a survivor out of every read (a leashed-home unit): it is pulled from its own place, and once the
+// pack-clear repulls are spent the pause names its entry, handle and health so a human sees what is left.
+static void TestHoldPullsTheSurvivorThenPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212, 6234}), Step(PlanStepKind::Move, 60.0f)};
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.stepFightRead = true;
+        f.stepFightUnits = {Held(0x101, 6212, 8)};
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 9, "pullback ") == 0);
+        CHECK(Has(order, "257")); // the handle of 0x101, the command's own form
+        CHECK(r.step == 0 && r.packRepulls == 1);
+        CHECK(Has(r.note, "8%") && Has(r.note, "0x0000000000000101") && Has(r.note, "still alive"));
+    }
+    {
+        Run r = Start(&plan);
+        r.stepOwnFought.insert(0x101);
+        r.packRepulls = 2;
+        Facts f = Party(0);
+        f.packClearRepulls = 2;
+        f.stepFightRead = true;
+        f.stepFightUnits = {Held(0x101, 6212, 8)};
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "pack left alive"));
+        CHECK(Has(r.note, "6212") && Has(r.note, "0x0000000000000101") && Has(r.note, "8%"));
+    }
 }
 
 // The mine alone: an unattackable unit and no own spawn is no pack, so it never holds a row.
@@ -45886,6 +46033,9 @@ int main()
     TestAFightJoinerAndATrapInTheStepFightRecord();
     TestFoughtSurvivorOutsideTheReadHoldsTheRow();
     TestUnengagedPullPackIsNotCleared();
+    TestGivenUpOrUnpullableOwnUnitsDoNotHold();
+    TestUnresolvedOwnUnitIsGoneForTheHold();
+    TestHoldPullsTheSurvivorThenPauses();
     TestATrapAloneDoesNotHoldThePullRow();
     TestGroundUnitAboveTheBandIsUnchanged();
     TestAirborneFloorAskedOnlyAboveTheBand();

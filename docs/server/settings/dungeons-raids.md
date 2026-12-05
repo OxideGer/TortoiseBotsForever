@@ -362,7 +362,7 @@ The extra band around a pull step's radius in which one of its living units stil
 <details>
 <summary>How it works in detail</summary>
 
-A pull step is done only when none of its creatures stands within the step's radius plus this band (a unit hovering above the centre counts at any height). A unit of the step's own entry left alive within 40 yd of the pull point and not fled counts whatever this key says: it is the row's own pack, not another row's. A leftover is pulled again up to [`AiPlayerbot.DungeonRunPackClearRepulls`](#aiplayerbotdungeonrunpackclearrepulls), otherwise the run pauses and names it with its health percentage (`pack left alive: 6212 13% ...`) so a human sees what was skipped.
+A pull step is done only when none of its creatures stands within the step's radius plus this band (a unit hovering above the centre counts at any height), and none of its own plan spawns stands alive, hostile and attackable; a patroller the wait gave up on, a unit pulls passed and one given up as out of reach never hold the row. A unit of the step's own entry left alive within 40 yd of the pull point and not fled counts whatever this key says: it is the row's own pack, not another row's. A leftover is pulled again up to [`AiPlayerbot.DungeonRunPackClearRepulls`](#aiplayerbotdungeonrunpackclearrepulls), otherwise the run pauses and names it with its health percentage (`pack left alive: 6212 13% ...`) so a human sees what was skipped.
 
 </details>
 
@@ -370,7 +370,7 @@ A pull step is done only when none of its creatures stands within the step's rad
 How many residue pulls a pull step may send before it pauses for a human.
 **Default:** `3` · **Values:** `1`-`10` pulls · **Restart:** needed
 
-Read on every pull step: the row's own 40 yd rule holds with [`AiPlayerbot.DungeonRunPackClearMarginYd`](#aiplayerbotdungeonrunpackclearmarginyd) at `0` too.
+Read on every pull step: the row's own 40 yd rule holds with [`AiPlayerbot.DungeonRunPackClearMarginYd`](#aiplayerbotdungeonrunpackclearmarginyd) at `0` too. The same budget covers a survivor of the step's own fight that the pull read no longer lists (one that leashed home): each re-pull goes to it where it stands, and at the cap the run pauses naming its entry, handle and health.
 
 ### `AiPlayerbot.DungeonRunPlaceUnstick`
 Puts a bot whose path is cut off beside its master instead of leaving it stuck.

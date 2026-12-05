@@ -140,6 +140,9 @@ struct Mob
     bool boss = false;
     bool critter = false;
     bool spectator = false; // stands near the pull but never joins the fight: the skipped pack of the same entry
+    bool packSpawn = false; // one of the step's own unit rows matched to a spawn: the pack-clear hold reads it
+    bool spawnLoaded = true; // false: no creature stands on the spawn (its body is gone)
+    bool respawnPending = false; // ... and the map says it is waiting to respawn
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -186,6 +189,7 @@ public:
             m.entry = e;
             m.x = step->x + float(n) * 2.0f; m.y = step->y; m.z = step->z;
             m.boss = step->kind == ai::PlanStepKind::Boss;
+            m.packSpawn = step->kind == ai::PlanStepKind::Pull;
             mobs.push_back(m);
             ++n;
         }
@@ -277,6 +281,26 @@ public:
             return false;
         cycleMs = 60000;
         return true;
+    }
+    bool PackSpawns(std::vector<fx::PackSpawnFact>& out) override
+    {
+        for (Mob const& m : mobs)
+        {
+            if (!m.packSpawn)
+                continue;
+            if (!m.spawnLoaded && !m.respawnPending)
+                continue; // the map does not know this spawn: unread, never dead
+            fx::PackSpawnFact s;
+            s.spawnId = std::uint32_t(m.handle);
+            s.entry = m.entry;
+            s.role = "pack";
+            s.alive = m.spawnLoaded && m.alive;
+            s.guid = m.spawnLoaded ? m.handle : 0;
+            s.hostile = m.spawnLoaded;
+            s.attackable = m.spawnLoaded;
+            out.push_back(s);
+        }
+        return !out.empty();
     }
     void HopCandidates(float range, float cx, float cy, float, std::vector<fx::HopObs>& out) override
     {
@@ -404,7 +428,7 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         {
             OwnUnitFact o;
             o.guid = h;
-            o.state = OwnUnitState::Alive;
+            o.state = OwnUnitState::Unknown; // a handle the glue cannot resolve stays unknown, never alive
             for (Mob const& m : w.mobs)
                 if (m.handle == h)
                     o.state = m.alive ? OwnUnitState::Alive : OwnUnitState::Dead;
@@ -421,7 +445,7 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         {
             OwnUnitFact o;
             o.guid = h;
-            o.state = OwnUnitState::Alive;
+            o.state = OwnUnitState::Unknown; // a handle the glue cannot resolve stays unknown, never alive
             for (Mob const& m : w.mobs)
                 if (m.handle == h)
                     o.state = m.alive ? OwnUnitState::Alive : OwnUnitState::Dead;
@@ -730,6 +754,40 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
             ok = ok && f.bossSearchDead && !f.bossSearchOwnDead && f.bossSearchCorpseGuid == 9 && f.bossSearchCorpseX == w.x + 40.0f;
         if (!ok)
             failures.push_back("boss search variant " + std::to_string(variant));
+    }
+    // the pull row's own spawns (PackSpawns): an alive creature is read, a dead one whose body is gone with its
+    // respawn pending is read dead (never alive), and a spawn the map does not know is unread (never counted dead)
+    {
+        ScriptWorld w;
+        Run r = Start(plan);
+        r.step = firstPull;
+        w.Prepare(r);
+        w.x = plan->steps[firstPull].x; w.y = plan->steps[firstPull].y; w.z = plan->steps[firstPull].z;
+        std::uint32_t const entry = plan->steps[firstPull].entries.empty() ? 11318 : plan->steps[firstPull].entries.front();
+        Mob alive;
+        alive.handle = 5001; alive.entry = entry; alive.x = w.x; alive.y = w.y; alive.z = w.z;
+        alive.packSpawn = true;
+        Mob pending = alive;
+        pending.handle = 5002; pending.alive = false; pending.spawnLoaded = false; pending.respawnPending = true;
+        Mob unloaded = alive;
+        unloaded.handle = 5003; unloaded.alive = false; unloaded.spawnLoaded = false;
+        w.mobs = { alive, pending, unloaded };
+        Facts f;
+        fx::LeadView lead; lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = plan->map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        NoteChanged(f);
+        bool ok = f.stepPackSpawns.size() == 2;
+        if (ok)
+        {
+            PackSpawnFact const& a = f.stepPackSpawns[0];
+            PackSpawnFact const& b = f.stepPackSpawns[1];
+            ok = a.alive && a.guid == 5001 && a.entry == entry && !b.alive && b.guid == 0 && b.entry == entry;
+        }
+        if (!ok)
+            failures.push_back("pack spawns: a respawn-pending spawn reads dead, an unloaded spawn stays unread");
+        else
+            std::printf("pack spawns: alive read, respawn pending read dead, unloaded spawn unread: ok\n");
     }
     // the lead floor and the lead's facts
     {

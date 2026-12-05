@@ -32,6 +32,7 @@ namespace facts
 {
 using DungeonRun::Facts;
 using DungeonRun::MemberFact;
+using DungeonRun::PackSpawnFact;
 using DungeonRun::UnitFact;
 
 // ---- the bounded work of one read (the per-bot budget of the spec, section 5.3) ----
@@ -1520,10 +1521,10 @@ public:
     virtual bool BossSpawns(ai::PlanStep const& step, std::vector<BossSpawnObs>& out) = 0;
     // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
     virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
-    // The current pull row's own spawns (its unit rows, matched to the map's spawns by the plan check): how many the
-    // map resolved (`read`: a creature stands on it, or its respawn is pending) and how many of those are alive. False
-    // = not read. A spawn the map does not know is left out (unread, never dead).
-    virtual bool PackSpawns(std::uint32_t& /*read*/, std::uint32_t& /*alive*/) { return false; }
+    // The current pull row's own spawns, exactly matched to its unit rows by the plan check, each resolved with its
+    // creature (alive, hostile, attackable, role). False = not read. A spawn the map does not know (unloaded, no
+    // respawn pending) is left out (unread, never dead); one whose body is gone with a respawn pending is listed dead.
+    virtual bool PackSpawns(std::vector<DungeonRun::PackSpawnFact>& /*out*/) { return false; }
     // Hostile creatures within `range` of the lead that may be hop-pulled around (cx,cy,cz): the world applies the budget (line of sight, at most
     // kMaxHopPaths path queries) and leaves `pathRead` false on the rest.
     virtual void HopCandidates(float range, float cx, float cy, float cz, std::vector<HopObs>& out) = 0;
@@ -1704,12 +1705,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // map says the spawn is dead, so a row whose pack stands behind geometry is no empty row.
             if (!boss)
             {
-                std::uint32_t spawnsRead = 0, spawnsAlive = 0;
-                if (w.PackSpawns(spawnsRead, spawnsAlive))
-                {
-                    f.stepPackSpawns = spawnsRead;
-                    f.stepPackSpawnsAlive = spawnsAlive;
-                }
+                std::vector<DungeonRun::PackSpawnFact> spawns;
+                if (w.PackSpawns(spawns))
+                    f.stepPackSpawns = std::move(spawns);
             }
             if (boss && ownStep && !run.bossPatrolRead && !run.bossSearchWanted)
             {
