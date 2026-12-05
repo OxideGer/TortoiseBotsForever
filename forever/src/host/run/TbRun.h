@@ -31,7 +31,7 @@ namespace run
 {
 constexpr size_t kEventRing = 1024;   // a 63-minute run overflowed 200 events; `events since=` names the oldest seq kept
 
-// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt | skip-refused | bag-clear, and since
+// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt | skip-refused | bag-clear | event-hp, and since
 // slice 9 (package C9) open | object | loot | item | clear (a task or a wait step of the plan ended: `unit` = the object's or boss's entry, `why` = what it saw).
 // `step`, `leg` and `unit` are -1 when the event has none (the record then omits the key: an unknown number is never written as a number).
 struct RunEvent
@@ -146,6 +146,9 @@ struct RunRec
     std::map<ObjectGuid, uint32> reviveRefusedNoteMs;
     // The last hold note a pending revive teleport wrote (gather::kHoldNoteMs): the gather's hold is a record, not a per-tick line.
     uint32 reviveHoldNoteMs = 0;
+    // The run clock (Run::runMs) of the last `event-hp` event: an escort event's NPC health is logged every
+    // kEscortHpEventMs, so a live run shows its damage curve. 0 = none logged yet.
+    uint32 escortHpNoteMs = 0;
 
     // ---- S9 (package C9): what the run keys and the step-end events read. Plain data from the last tick's facts: the facts the policy decided on. ----
     std::string carrier;                         // the bot a loot / open / use_item step goes to (empty on any other step)
