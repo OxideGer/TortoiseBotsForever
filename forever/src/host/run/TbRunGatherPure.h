@@ -38,6 +38,19 @@ inline bool IsRegroupGatherPause(std::string const& note)
     return note.compare(0, sizeof prefix - 1, prefix) == 0;
 }
 
+// The revive-teleport hold's note: a member a teleport is bringing in leaves the gather's ceilings alone for the teleport's
+// whole window, and the hold says why once per this many ms (the note is a record, not a per-tick log line).
+constexpr uint32_t kHoldNoteMs = 10000;
+
+// True (and `lastMs` moves) once per kHoldNoteMs: 0 means never said. The caller passes the run's own clock.
+inline bool HoldNoteDue(uint32_t nowMs, uint32_t& lastMs)
+{
+    if (lastMs != 0 && nowMs - lastMs < kHoldNoteMs)
+        return false;
+    lastMs = nowMs ? nowMs : 1;
+    return true;
+}
+
 struct Extension
 {
     uint64_t step = ~uint64_t(0);   // the plan step the count is for
