@@ -57,9 +57,11 @@ inline TankOrderStep PlanTankOrder(unsigned classId, bool tankOrder, bool stored
     return TankOrderStep{ true, storedTank, aiTank };
 }
 
-// A run's lead tank: the warrior tank, the bear druid and the protection paladin. The paladin was recorded only (live test decision D1:
-// no taunt at 18, spec row i); on ForeverCore its taunt is Judgement under Seal of Fury (Judgement of Fury, learned at 10), which the
-// protection kit keeps up and uses on a lost mob and as its pull. Every other class has no tank kit at all.
+// A run's lead tank: the warrior tank, the bear druid and the protection paladin. The caller tests the tank role first (the run reads
+// `PlayerbotAI::IsTank` for the warrior and the druid the same way); the tank role picks the class's tanking tree, and the paladin's
+// protection kit taunts with Judgement while Seal of Fury is up (Judgement of Fury). The talents are not read here: a tank role with
+// no ordered spec plays the protection kit whatever the points say, and an ordered non-protection spec fails the start's `pull` kit
+// test instead of passing on the class alone. Every other class has no tank kit at all.
 inline bool CanLeadRun(unsigned classId)
 {
     return classId == ClassWarrior || classId == ClassDruid || classId == ClassPaladin;
