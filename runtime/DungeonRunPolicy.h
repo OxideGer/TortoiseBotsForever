@@ -4856,7 +4856,9 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // when the party moves past the area, enters a new leg, clears the pack, or gets a player's resume) pause the run:
 // `'wipe loop at <area>'` when wipes hit the cap (or finish it), or `'a back-off'` for non-wipe death rounds.
 // Wipes 1-2 in the same area regroup and rest to full before the re-pull. An automatic resume keeps the count (it is
-// the run's own retry, not a fresh one). `combatForRounds` is the raw plan-instance fight flag before Tick's quiet view:
+// the run's own retry, not a fresh one); a resume from one of these pauses, and a skip taken there, start the area
+// over, because that pause already answered those deaths and a nearby step would pause again on them at once.
+// `combatForRounds` is the raw plan-instance fight flag before Tick's quiet view:
 // a round does not close while that fight is still on.
 //
 // A party that loses one member at a time while the rest keep the fight going can hold the same fight open for many
@@ -7670,6 +7672,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
 {
     if (r.state != State::Paused || !Current(r))
         return false;
+    bool const backOff = r.backOffPaused;
     r.state = State::Running;
     r.ceilingPaused = false;
     r.ceilingQuietMs = 0;
@@ -7688,7 +7691,9 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.stallIdleEnds = 0;
     r.stallIdleSinceMs = 0;
     // An automatic resume is a retry of the same area, not a player's fresh attempt: its death and wipe rounds stay.
-    if (kind == ResumeKind::Player)
+    // A resume from the back-off pause is the exception, whichever kind it is: that pause already answered those
+    // deaths, and keeping them would pause the first tick again on the same ones.
+    if (kind == ResumeKind::Player || backOff)
         ClearDeathRoundArea(r);
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
@@ -7849,7 +7854,12 @@ inline bool Skip(Run& r)
     r.leadOffMapPaused = false;
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
+    // The back-off pause's deaths and rounds belong to the pack this skip leaves out. Kept, a next step inside the
+    // area (the same leg within kDeathRoundAreaYd) would pause the very next tick on the pack already skipped.
+    bool const backOff = wasPaused && r.backOffPaused;
     r.backOffPaused = false;
+    if (backOff)
+        ClearDeathRoundArea(r);
     NextStep(r, "skipped step " + std::to_string(skipped));
     if (wasPaused && r.state == State::Running)
         BeginRegroup(r);

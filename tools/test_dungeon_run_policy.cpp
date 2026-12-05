@@ -6699,6 +6699,42 @@ static void TestPackDeathBackOff()
         CHECK(Skip(r));
         CHECK(r.state != State::Paused && r.step == 1);
         CHECK(!BackOffSkipAllowed(r));
+        CHECK(r.areaDeathMs.empty() && r.stepDeathRounds == 0);
+        // The step skipped to is 15 yd on, inside the same area: the first tick after the skip goes on instead of
+        // pausing again on the same eight deaths.
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.areaDeathMs.empty());
+        // Eight NEW deaths on the spot pause it again.
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // A resume from that pause, a player's or the run's own, goes on the same way: the deaths it already
+        // answered do not pause the first tick again; eight new ones do.
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && BackOffSkipAllowed(r));
+        CHECK(Resume(r));
+        CHECK(r.areaDeathMs.empty() && r.stepDeathRounds == 0);
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(r, f, names[i % 4]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+
+        Run a = Start(&plan);
+        Facts g = Party(0);
+        for (int i = 0; i < 8; ++i)
+            diesInFight(a, g, names[i % 4]);
+        CHECK(a.state == State::Paused);
+        CHECK(Resume(a, ResumeKind::Automatic));
+        CHECK(a.areaDeathMs.empty() && a.stepDeathRounds == 0);
+        Tick(a, g);
+        CHECK(a.state == State::Running);
     }
     {
         // A walk back and a re-pull of the same pack do not start the count over.
