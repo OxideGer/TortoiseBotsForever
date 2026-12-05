@@ -262,6 +262,12 @@ uint32_t BoundRunPlanMap(Player* bot)
     return run::BotRunPlanMap(bot);
 }
 
+// Empty = "no run, no escort event, or its NPC is dead or gone".
+ObjectGuid RunEscortNpc(Player* bot)
+{
+    return run::BotRunEscortNpc(bot);
+}
+
 // Empty = "no bot-led run" (none, an ended one, or a player-led one the player drives).
 ObjectGuid BotLedRunLead(Player* bot)
 {
