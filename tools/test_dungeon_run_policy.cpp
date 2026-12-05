@@ -10350,7 +10350,7 @@ static void TestWipeReturnWaitsInsteadOfWalkingBack()
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 20),
         PullStep(30, {1}), Step(PlanStepKind::Move, 40)};
-    plan.steps[3].radius = 20.0f; // its reach holds every point the party reached (10 + 20 yd)
+    plan.steps[3].radius = 30.0f; // its own reach holds every point the party reached (10 + 20 yd), the leg start too
     Run r = Start(&plan, 3);
     Facts dead = Party(20);
     dead.dead = 5;
@@ -10806,6 +10806,89 @@ static void TestWipeReturnNoteOnlyNamesADroppedReturn()
     }
 }
 
+// Issue #828 (live Shadowfang Keep 2026-12-06, TRY 1): the kill leaves four bots dead and the priest alive far away
+// (running back, out of sight of the bodies), at a pull step whose own pack is still alive. The regroup held for the
+// priest's resurrection, the party never came up together and the run paused in a wipe loop with the return still
+// owed and no event about it. A full party's wipe is the return's own: the run revives the party itself, and the
+// return lands on the earlier point the wipe step's own pack does not really hold (its authored outline reaches back
+// over it, its aggro reach does not).
+static void TestWipeReturnAfterACollapsedKillHeldByAResurrection()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 38.0f), Step(PlanStepKind::Move, 36.0f), Step(PlanStepKind::Move, 34.0f),
+        Step(PlanStepKind::Move, 32.0f), PullStep(0.0f, {3851})}; // the pull the party died on, its pack alive
+    plan.steps[4].radius = 30.0f; // its authored outline covers the approach points (32-38 yd out)
+    Run r = Start(&plan, 0);
+    r.step = 4;
+    r.checkpoint = 3;
+    r.routeKnown = true;
+    // The kill: four bots dead (the lead among them), the priest alive 200 yd away, running back.
+    Facts dead = Party(0);
+    dead.seen = false;
+    dead.dead = 4;
+    dead.alive = 1;
+    dead.leadAlive = false;
+    dead.deadNames = {"Sfwar", "Sfmag", "Sfrog", "Sfhun"};
+    dead.members = {Mem("Sfpri", 200.0f)};
+    dead.maxMemberYd = 200.0f;
+    // The glue's resurrection roster: the four bodies and the living priest, a resurrection away with no sight.
+    dead.rezHold = true;
+    dead.rezMembers.clear();
+    for (char const* name : {"Sfwar", "Sfmag", "Sfrog", "Sfhun"})
+    {
+        TortoiseBots::RezHold::Member m;
+        m.dead = true;
+        m.name = name;
+        m.corpseYd = 5.0f;
+        m.placed = true;
+        m.bodyX = 0.0f;
+        m.bodyY = 0.0f;
+        m.bodyZ = 0.0f;
+        m.tank = std::string(name) == "Sfwar"; // the lead bot
+        dead.rezMembers.push_back(m);
+    }
+    TortoiseBots::RezHold::Member priest;
+    priest.name = "Sfpri";
+    priest.rez = TortoiseBots::RezHold::RezClass::Priest;
+    priest.healer = true;
+    priest.mana = 10000;
+    priest.rezCost = 100;
+    priest.placed = true;
+    priest.x = 200.0f;
+    priest.seesBody = false;
+    dead.rezMembers.push_back(priest);
+    // The collapsed kill latches the return, and the regroup revives the party itself: not a hold for the priest.
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.wipeReturnOwed && r.regroup && r.wipeReturnDue);
+    CHECK(Tick(r, dead) == "revive party");
+    // The party up at the entrance (the core's revive), together: the return lands one point back, on the earlier
+    // point the wipe step's own pack only covered by its authored outline.
+    Facts up = Party(100.0f);
+    up.seen = false;
+    up.dead = 0;
+    up.alive = 5;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Sfpri", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(WipeReturnTarget(r, up) == 3); // 32 yd out: past the pack's own 30 yd reach, clear
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 3);
+    CHECK(TakeWipeReturnRefusals(r).empty()); // a return, not a refusal
+    // A pause with the return still owed names it in the run's events, and a settled return adds nothing.
+    {
+        Run p = Start(&plan);
+        p.wipeReturnOwed = true;
+        Pause(p, "wipe loop at leg fenrus_the_devourer, step 253: 3 wipes");
+        std::vector<std::string> const refusals = TakeWipeReturnRefusals(p);
+        CHECK(refusals.size() == 1 &&
+            refusals[0] == "wipe return refused: the run paused with the party's wipe return still owed");
+        p.wipeReturnOwed = false;
+        Pause(p, "again");
+        CHECK(TakeWipeReturnRefusals(p).empty());
+    }
+}
+
 // Issue #828 (live, round 6): a run placed inside a leg reaches two points, both by the pack that wiped the party. The
 // return's candidates are the newest reached points clear of live packs, then the current leg's start point, read live
 // by the landing guard when it goes out; the plan's own entrance (step 0) is no candidate any more (live Shadowfang
@@ -11061,7 +11144,7 @@ static void TestWipeReturnPausesInsteadOfWalkingBack()
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 20),
         PullStep(30, {1}), Step(PlanStepKind::Move, 40)};
-    plan.steps[3].radius = 20.0f; // its reach holds every point the party reached
+    plan.steps[3].radius = 30.0f; // its own reach holds every point the party reached, the leg start too
     Run r = Start(&plan, 3);
     Facts dead = Party(20);
     dead.dead = 5;
@@ -11170,7 +11253,7 @@ static void TestWipeReturnDoesNotLandInPlaceOnAHostile()
     }
 }
 
-// Issue #828 (live, round 6): the return lands four steps behind the wipe's step. The run is placed on the landed step
+// Issue #828 (live, round 6): the return lands behind the wipe's step. The run is placed on the landed step
 // and the pull or boss steps between run as steps, after the usual rest; the walk back's move-only replay is never its
 // way (the pulls and bosses between were skipped by it).
 static void TestWipeReturnContinuesFromTheLandedStep()
@@ -11179,26 +11262,26 @@ static void TestWipeReturnContinuesFromTheLandedStep()
     plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 20), Step(PlanStepKind::Move, 30),
         Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 60),
         Step(PlanStepKind::Move, 70), Step(PlanStepKind::Move, 80), PullStep(80, {1}), PullStep(100, {1})};
-    plan.steps[9].radius = 20.0f; // the wipe's own pack (100) reaches 70-80: the two reached points, not 60
+    plan.steps[9].radius = 20.0f; // the wipe's own pack (100) holds 80 (20 yd), not 70: the point one step back
     Run r = Start(&plan, 9);
     Facts f = Party(0);
     f.seen = false;
     CHECK(WipeReturnReached(r) == 7);
-    CHECK(WipeReturnTarget(r, f) == 5); // four steps back: step 5's point (60), clear of the pack
+    CHECK(WipeReturnTarget(r, f) == 6); // one step back: step 6's point (70), clear of its own pack
     r.wipeReturnDue = true;
     CHECK(WipeReturnRescue(r, f));
-    CHECK(r.strandIdx == 5 && r.strandApproach && r.strandWipe && r.walkBack);
+    CHECK(r.strandIdx == 6 && r.strandApproach && r.strandWipe && r.walkBack);
     // The lead bot lands on the point: the run takes the landed step up, not the walk back.
-    f.leadX = 60.0f;
+    f.leadX = 70.0f;
     f.seen = true;
     r.strandOn = true;
     r.strandMs = kStrandSettleMs - kTickMs;
     Tick(r, f);
     CHECK(!r.strandOn && !r.strandApproach && !r.strandWipe && !r.walkBack && !r.wipeReturnOwed);
-    CHECK(r.step == 5 && r.note.find("the run goes on from there") != std::string::npos);
+    CHECK(r.step == 6 && r.note.find("the run goes on from there") != std::string::npos);
     CHECK(r.phase == Phase::Begin && r.restDue); // the usual rest of a step
     // The steps between run as steps; the pull at step 9 (index 8) is reached as a step, never replayed as a move.
-    for (std::size_t i = 5; i < 8 && r.state == State::Running; ++i)
+    for (std::size_t i = 6; i < 8 && r.state == State::Running; ++i)
     {
         f.leadX = plan.steps[i].x;
         Tick(r, f);
@@ -48359,6 +48442,7 @@ int main()
     TestWipeReturnAfterAKillThatMissesAMember();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();
+    TestWipeReturnAfterACollapsedKillHeldByAResurrection();
     TestWipeReturnFallsBackToTheLegStart();
     TestWipeReturnRefusalNamesItsCandidates();
     TestWipeReturnLandsWhereThePartyStands();

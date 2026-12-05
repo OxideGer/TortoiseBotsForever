@@ -2469,6 +2469,8 @@ inline bool LivingPlayer(const Facts& f);
 struct Run;
 inline bool WindowWipe(const Run& r, const Facts& f);
 inline bool PartyGathered(const Facts& f);
+inline bool WipeReturnDecided(const Run& r);
+inline void NoteWipeReturnRefused(Run& r, std::string const& why);
 
 // A bot's own stand point in a hold (HoldStands): the glue walks it there and
 // keeps it on "stay" until the list changes.
@@ -4577,6 +4579,10 @@ inline void Pause(Run& r, const std::string& why)
     r.summonRouteDue.clear();
     r.summonWalks.clear();
     r.routeReturnFailed.clear(); // a resume walks the route again with a fresh clock
+    // A full wipe's return still owed when the run stops is never dropped silently (#828): the run's events name it,
+    // and a resume pays it. The pause's own note still says why it stopped.
+    if (r.wipeReturnOwed || r.wipeReturnDue)
+        NoteWipeReturnRefused(r, "the run paused with the party's wipe return still owed");
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.note = why;
@@ -10708,7 +10714,7 @@ inline bool StallFallback(Run& r, const Facts& f, float x, float y, float z, boo
 }
 
 inline std::size_t SafePointAtOrBefore(const Run& r, std::uint32_t team, std::size_t last, const Facts* live = nullptr,
-    std::vector<std::size_t>* tried = nullptr);
+    std::vector<std::size_t>* tried = nullptr, const PlanStep* ownPack = nullptr);
 inline bool ApproachWalkStuck(Run& r, const Facts& f, float dist, float x, float y, float z);
 
 // A party in combat only by left-over flags: every member (or the lead bot) flagged in combat has a complete
@@ -16443,8 +16449,11 @@ struct PackHold
 // WalkBackPackLive counts, its radius plus kPackClearanceYd around its own point. The footprint is a floor's outline,
 // not a sphere: a pack more than kAggroFloorDz above or below holds nothing (Shadowfang Keep's lower-courtyard pack
 // lay 13 yd under the upper courtyard's landing points and held them all). A pack is named by where it stands, never
-// by the entry of a unit elsewhere. `clearYd` (optional): the radius the hold used.
-inline const PlanStep* PackFootprintAt(const Run& r, std::uint32_t team, float x, float y, float z, float* clearYd = nullptr)
+// by the entry of a unit elsewhere. `clearYd` (optional): the radius the hold used. `ownPack` (optional, the wipe
+// step's own pack): that pack holds only within its radius, its aggro reach, never the clearance past it: its
+// authored outline runs back over the points the party walked in on, and those are the wipe return's way back.
+inline const PlanStep* PackFootprintAt(const Run& r, std::uint32_t team, float x, float y, float z, float* clearYd = nullptr,
+    const PlanStep* ownPack = nullptr)
 {
     if (!r.plan)
         return nullptr;
@@ -16457,7 +16466,7 @@ inline const PlanStep* PackFootprintAt(const Run& r, std::uint32_t team, float x
         if ((g.kind != PlanStepKind::Pull && g.kind != PlanStepKind::Boss) || !ai::StepForTeam(g, team) ||
             !WalkBackPackLive(r, i) || std::fabs(g.z - z) > ai::kAggroFloorDz)
             continue;
-        float const clear = g.radius + kPackClearanceYd;
+        float const clear = g.radius + (&g == ownPack ? 0.0f : kPackClearanceYd);
         float const d = ai::PlanDistance(x, y, z, g.x, g.y, g.z);
         if (d <= clear && (!nearest || d < best))
         {
@@ -16475,9 +16484,10 @@ inline const PlanStep* PackFootprintAt(const Run& r, std::uint32_t team, float x
 // reach), for the party's team. `live` (the facts, whose rescue read is for this point): a live hostile within its
 // aggro reach of the point holds it too — the plan's radius says where the pack was authored to stand, not where its
 // units are (ZG walk 32: step 573 lay "clear" of the 574 pack and the lead bot was engaged 0.6 yd after the teleport).
-// `hold` (optional): the nearest thing that holds it, for the refusal note.
+// `hold` (optional): the nearest thing that holds it, for the refusal note. `ownPack` (optional): the wipe step's own
+// pack (PackFootprintAt).
 inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y, float z,
-    const Facts* live = nullptr, PackHold* hold = nullptr)
+    const Facts* live = nullptr, PackHold* hold = nullptr, const PlanStep* ownPack = nullptr)
 {
     if (live)
         if (const std::vector<StandPackReach>* const read = RescueLiveReach(*live, x, y, z))
@@ -16506,7 +16516,7 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
             }
         }
     float packClear = 0.0f;
-    if (const PlanStep* const pack = PackFootprintAt(r, team, x, y, z, hold ? &packClear : nullptr))
+    if (const PlanStep* const pack = PackFootprintAt(r, team, x, y, z, hold ? &packClear : nullptr, ownPack))
     {
         if (hold)
         {
@@ -16544,7 +16554,7 @@ inline void TraceHeldCandidate(std::vector<std::size_t>* tried, std::size_t idx)
 // party, so a search from it found nothing and the rescue teleported there); a direct step still ends the search,
 // so no point behind a navmesh hole is chosen.
 inline std::size_t ClearPointBefore(const Run& r, std::uint32_t team, std::size_t from, float minYd,
-    const Facts* live = nullptr, std::vector<std::size_t>* tried = nullptr)
+    const Facts* live = nullptr, std::vector<std::size_t>* tried = nullptr, const PlanStep* ownPack = nullptr)
 {
     if (!r.plan || from >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
@@ -16561,7 +16571,7 @@ inline std::size_t ClearPointBefore(const Run& r, std::uint32_t team, std::size_
             continue;
         if (PointInLiquid(live, p.x, p.y, p.z))
             continue; // never a point in liquid: the next dry one back
-        if (!PointNearLivePack(r, team, p.x, p.y, p.z, live))
+        if (!PointNearLivePack(r, team, p.x, p.y, p.z, live, nullptr, ownPack))
             return j;
         TraceHeldCandidate(tried, j);
     }
@@ -16580,17 +16590,17 @@ inline std::size_t ClearPointBeforeExclusive(const Run& r, std::uint32_t team, s
 // A safe point at or before `last`: `last` when no live pack is near it, else the latest plain move point before it
 // that is clear (ClearPointBefore); npos when there is none. `tried`: the candidates a pack held (TraceHeldCandidate).
 inline std::size_t SafePointAtOrBefore(const Run& r, std::uint32_t team, std::size_t last, const Facts* live,
-    std::vector<std::size_t>* tried)
+    std::vector<std::size_t>* tried, const PlanStep* ownPack)
 {
     if (!r.plan || last >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
     const PlanStep& p = r.plan->steps[last];
     if (PointInLiquid(live, p.x, p.y, p.z))
-        return ClearPointBefore(r, team, last, 0.0f, live, tried);
-    if (!PointNearLivePack(r, team, p.x, p.y, p.z, live))
+        return ClearPointBefore(r, team, last, 0.0f, live, tried, ownPack);
+    if (!PointNearLivePack(r, team, p.x, p.y, p.z, live, nullptr, ownPack))
         return last;
     TraceHeldCandidate(tried, last);
-    return ClearPointBefore(r, team, last, 0.0f, live, tried);
+    return ClearPointBefore(r, team, last, 0.0f, live, tried, ownPack);
 }
 
 // The straight walk back's target: the safe point (SafePointAtOrBefore), or `last` itself when there is none (the walk
@@ -17193,17 +17203,29 @@ inline std::size_t WipeReturnLegStart(const Run& r)
     return before;
 }
 
+// The wipe step's own plan pack: the pull or boss step the run is on when the party goes down (the pack that killed
+// them). Its authored footprint runs back over the points the party walked in on, so the return treats it as holding
+// only within its radius (the pack's aggro reach); a live unit's reach still holds a point. Null on a plain move.
+inline const PlanStep* WipeOwnPack(const Run& r)
+{
+    if (!r.plan || r.step >= r.plan->steps.size())
+        return nullptr;
+    const PlanStep& s = r.plan->steps[r.step];
+    return (s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) ? &s : nullptr;
+}
+
 // A fallback point of the wipe's return (the leg's start, the plan's entrance) as the plan's own read judges it: dry
 // and out of every live pack's authored reach. The landing guard reads it live again before any teleport. `packHeld`:
 // a pack, not liquid, refused it.
-inline bool WipeReturnFallbackClear(const Run& r, const Facts& f, std::size_t idx, bool* packHeld = nullptr)
+inline bool WipeReturnFallbackClear(const Run& r, const Facts& f, std::size_t idx, bool* packHeld = nullptr,
+    const PlanStep* ownPack = nullptr)
 {
     if (packHeld)
         *packHeld = false;
     if (!r.plan || idx >= r.plan->steps.size())
         return false;
     const PlanStep& p = r.plan->steps[idx];
-    if (PointNearLivePack(r, f.team, p.x, p.y, p.z, &f))
+    if (PointNearLivePack(r, f.team, p.x, p.y, p.z, &f, nullptr, ownPack))
     {
         if (packHeld)
             *packHeld = true;
@@ -17223,13 +17245,16 @@ inline std::size_t WipeReturnTarget(const Run& r, const Facts& f, std::vector<st
     std::size_t const last = WipeReturnReached(r);
     if (!r.plan || last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
-    std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f, tried);
+    // The pack the party died on holds only within its own radius: the points the party walked in on are the return's
+    // way back (lead decision, live Shadowfang Keep 2026-12-06: an authored 40 yd footprint held two clear points).
+    const PlanStep* const ownPack = WipeOwnPack(r);
+    std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f, tried, ownPack);
     if (target != static_cast<std::size_t>(-1))
         return target;
     std::size_t const legStart = WipeReturnLegStart(r);
     bool legPackHeld = false;
     if (legStart != static_cast<std::size_t>(-1) && legStart < last &&
-        WipeReturnFallbackClear(r, f, legStart, &legPackHeld))
+        WipeReturnFallbackClear(r, f, legStart, &legPackHeld, ownPack))
         return legStart;
     if (legPackHeld)
         TraceHeldCandidate(tried, legStart);
@@ -17303,7 +17328,8 @@ inline std::string WipeReturnHeldBy(const Run& r, const Facts& f, std::uint32_t 
                 out += " in the pack of step " + std::to_string(pack - r.plan->steps.data() + 1);
             return out;
         }
-        if (const PlanStep* const pack = PackFootprintAt(r, team, f.rescueReadX, f.rescueReadY, f.rescueReadZ))
+        if (const PlanStep* const pack = PackFootprintAt(r, team, f.rescueReadX, f.rescueReadY, f.rescueReadZ, nullptr,
+                WipeOwnPack(r)))
             return "the pack of step " + std::to_string(pack - r.plan->steps.data() + 1);
     }
     // No read to name: the nearest pack on the last reached point's own storey.
@@ -28410,6 +28436,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // and the return arms from inside the fight (WipeGraveyardFight: its teleports may leave it), so a fight that
     // starts before the first quiet tick does not hold the return's clock or keep it from arming.
     bool const graveyardReturn = r.regroup && WipeGraveyardFight(r, f) && f.dead == 0 && PartyGathered(f);
+    // A full party's wipe is the return's to settle: the whole-party teleport needs no resurrection in the party
+    // first, and holding for one left a wiped party down (the priest running back out of sight) and the return
+    // undecided until a wipe-loop pause (live Shadowfang Keep, #828). The return's own revive brings every member up
+    // at the entrance, and the return (or its named refusal) follows.
+    bool const wipeReturnOwns = r.regroup && WipeReturnDecided(r) && f.players.empty() && !f.raid.on &&
+        f.walkBackRescue && !LeadInOtherPart(r, f);
     if (r.regroup && !runBackWait && (!f.anyInCombat || graveyardReturn))
     {
         r.regroupMs += dt;
@@ -28420,7 +28452,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // naming who blocks it, instead of walking the plan's way back for minutes under a "regroup" note. A released
         // member running back as a ghost is no blocker: it is waited for and, only past its own bound, fetched
         // (WipeGhostReturn), and the 60 s starts once every member is alive.
-        if (WipeReturnDecided(r) && f.players.empty() && !f.raid.on && f.walkBackRescue && !LeadInOtherPart(r, f))
+        if (wipeReturnOwns)
         {
             if (f.dead > 0 || !f.leadAlive)
             {
@@ -28527,7 +28559,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // A living priest, paladin or shaman raises the dead where they
             // lie: `revive party` (a release and a corpse run) waits for it.
             // A nudge the module answered as unwalkable (OrderRefused) ends the wait: the revive goes out now.
-            if (f.rezHold && !r.rezBodyUnreachable)
+            if (f.rezHold && !r.rezBodyUnreachable && !wipeReturnOwns)
             {
                 // The rez hold decides (RezHoldPolicy.h): hold for a resurrection,
                 // wait for the resurrector's mana, or fall through to the revive.
@@ -28596,7 +28628,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     return order;
                 }
             }
-            else if (f.rezzer && !r.reviveSent && !r.rezBodyUnreachable && r.regroupMs < kPartyRezWaitMs)
+            else if (f.rezzer && !r.reviveSent && !r.rezBodyUnreachable && r.regroupMs < kPartyRezWaitMs &&
+                !wipeReturnOwns)
             {
                 r.note = "regroup: " + WaitNote(r, f) + ", a resurrection in the party first";
                 SummonRevived(r, f, order);

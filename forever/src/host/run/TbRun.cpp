@@ -1568,7 +1568,8 @@ std::string WipeRefusalNote(Player* lead, RunRec& rec, std::uint32_t team, std::
         c.y = p.y;
         c.z = p.z;
         DungeonRun::PackHold hold;
-        if (DungeonRun::PointNearLivePack(run, team, p.x, p.y, p.z, nullptr, &hold) && !hold.unit)
+        if (DungeonRun::PointNearLivePack(run, team, p.x, p.y, p.z, nullptr, &hold, DungeonRun::WipeOwnPack(run)) &&
+            !hold.unit)
         {
             c.planHeld = true;
             c.planStep = hold.step;
