@@ -3,18 +3,26 @@
 #include "SellAction.h"
 #include "ServiceNpcsInReach.h"
 #include "host/TbTownHelpers.h"
+#include "host/TbItemTemplateHelpers.h"
+#include "runtime/GearEffectiveLevelPolicy.h"
+#include "runtime/PoolGearTopUpPolicy.h"
 #include "playerbot/strategy/ItemVisitors.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
+#include "playerbot/strategy/actions/LootRollAction.h"
 #include "playerbot/policy/gear/SellRefusalPolicy.h"
+#include "playerbot/policy/gear/BetweenRunsVendorPolicy.h"
 #include "../../../runtime/ClaimLifecycle.h"
+#include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/ClaimedBotPolicy.h"
 #include "../../../../runtime/AltBotService.h"
 #include "../../../../runtime/AltBotPolicy.h"
+#include "../../../../runtime/CommandedGroupQuery.h"
 #include "../../../../runtime/RunGivenItemRegistry.h"
 #include "../../../../runtime/GuildOrderStore.h"
 #include "../../../../runtime/GuildOrderProtectedItems.h"
 #include "playerbot/GuildOrderCraft.h"
+#include "TradeData.h"
 #include "TbBotMgr.h"
 
 using namespace ai;
@@ -74,6 +82,9 @@ bool SellAction::Execute(Event& event)
 
 
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
+
+    if (event.getSource() == "vendor between runs")
+        return SellAction::BetweenRunsVendorEnabled() && SellBetweenRuns(requester);
 
     std::string text = event.GetParam();
 
@@ -265,6 +276,150 @@ std::list<Item*> SellAction::VendorSaleStock(PlayerbotAI* ai, bool includeAH)
     });
 
     return stock;
+}
+
+// The level the bot must reach before it can wear the piece, read the way the usage and equip rules read it: the instance's
+// own required level, and for a pool bot under the pool top-up gate the effective level that hides a placeholder 0 or 1.
+static bool BetweenRunsLevelGated(PlayerbotAI* ai, Player* bot, Item* item, ItemTemplate const* proto)
+{
+    bool const poolGate = (proto->GetClass() == ITEM_CLASS_WEAPON || proto->GetClass() == ITEM_CLASS_ARMOR) &&
+        TortoiseBots::PoolGearTopUpEligible(sPlayerbotAIConfig.autoEquipUpgradeRespectsRequiredLevel,
+            TortoiseBots::BotMgr::Instance().IsPoolBot(bot->GetGUID()),
+            TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()),
+            TortoiseBots::ClaimLifecycle::Instance().IsClaimed(bot->GetGUID().GetCounter()),
+            ai->HasRealPlayerMaster());
+    std::int32_t const effective = poolGate
+        ? static_cast<std::int32_t>(TortoiseBots::GearEffectiveRequiredLevel(tbhost::GetItemRequiredLevel(proto), proto->GetBaseItemLevel()))
+        : 0;
+    return ai::LevelGatedFor(item->GetRequiredLevel(), effective, bot->GetLevel());
+}
+
+std::list<Item*> SellAction::BetweenRunsVendorStock(PlayerbotAI* ai)
+{
+    std::list<Item*> stock = VendorSaleStock(ai, true);
+    Player* bot = ai->GetBot();
+    TradeData* trade = bot ? bot->GetTradeData() : nullptr;
+    uint32 const guildId = bot ? bot->GetGuildId() : 0;
+
+    stock.remove_if([&](Item* item)
+    {
+        ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+        if (!proto)
+            return true;
+        bool const inTrade = trade && trade->HasItem(item->GetGUID());
+        bool const runGiven = TortoiseBots::RunGivenItems::Has(item->GetGUID().GetCounter());
+        bool const guildProtected = guildId != 0 && GuildOrderConsumesItem(bot, item->GetEntry());
+        // A piece the bot can still use later stays (see IsKeptForFutureUse in the vendor policy).
+        bool futureUse = false;
+        if (bot)
+        {
+            ai::EquipRefusalFacts const refusal = ai::EquipRefusalOf(bot, item);
+            bool const isEquipGear = proto->GetClass() == ITEM_CLASS_ARMOR || proto->GetClass() == ITEM_CLASS_WEAPON;
+            bool const levelGated = BetweenRunsLevelGated(ai, bot, item, proto);
+            futureUse = ai::IsKeptForFutureUse(refusal.recoverable, refusal.permanent, isEquipGear, proto->GetQuality(), levelGated);
+        }
+        return !IsBetweenRunsVendorItem(proto->GetQuality(), proto->GetSellPrice(),
+            item->IsSoulBound(), inTrade, runGiven, guildProtected, futureUse);
+    });
+
+    return stock;
+}
+
+bool SellAction::BetweenRunsVendorReady(PlayerbotAI* ai)
+{
+    Player* bot = ai ? ai->GetBot() : nullptr;
+    if (!bot)
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (!context)
+        return false;
+
+    bool const cooldownActive = AI_VALUE2(time_t, "manual time", "between runs vendor cooldown") > time(0);
+    bool const inRunningRun = TortoiseBots::BotCommands::IsInRunningDungeonRun(bot);
+    bool const isHired = TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
+    uint32 const freeSlots = ai::FreePlainBagSlots(bot);
+
+    // The state, ownership, cooldown and bag-floor rules run first, with the vendor check standing in as true:
+    // FindSellVendor walks the map, so it runs only for a bot the rules let sell.
+    if (!ShouldVendorBetweenRuns(bot->IsInWorld(), bot->IsAlive(), bot->IsInCombat(), bot->InBattleground(),
+            ai->HasRealPlayerMaster(), isHired, inRunningRun, freeSlots,
+            true, cooldownActive))
+        return false;
+    if (!FindSellVendor(bot))
+        return false;
+
+    return !BetweenRunsVendorStock(ai).empty();
+}
+
+// A cached usage verdict can predate a level-up or a trained proficiency, so each automatic sale takes a fresh one and
+// sells the piece only when that verdict is one the vendor takes.
+static bool StillBetweenRunsVendorStock(PlayerbotAI* ai, Item* item)
+{
+    ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+    if (!ai || !proto)
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (!context)
+        return false;
+    ItemQualifier qualifier(item);
+    RESET_AI_VALUE2(ItemUsage, "item usage", qualifier.GetQualifier());
+    ItemUsage const usage = AI_VALUE2_LAZY(ItemUsage, "item usage", qualifier.GetQualifier());
+    return ai::IsVendorUsageToSell(uint8(usage), proto->GetSellPrice());
+}
+
+bool SellAction::BetweenRunsVendorEnabled()
+{
+    return ai::BetweenRunsVendorStepAllowed(sPlayerbotAIConfig.dungeonRunBetweenRunsVendor);
+}
+
+bool SellAction::SellBetweenRuns(Player* requester)
+{
+    // Off unless AiPlayerbot.DungeonRunBetweenRunsVendor is set: nothing past this gate runs for a bot with the step off.
+    if (!BetweenRunsVendorEnabled() || !BetweenRunsVendorReady(ai))
+        return false;
+
+    Creature* const vendor = FindSellVendor(bot);
+    if (!vendor)
+        return false;
+
+    std::list<Item*> items = BetweenRunsVendorStock(ai);
+    items.sort([](Item* i, Item* j)
+    {
+        return i->GetTemplate()->GetSellPrice() * i->GetCount() < j->GetTemplate()->GetSellPrice() * j->GetCount();
+    });
+
+    std::vector<ObjectGuid> itemGuids;
+    itemGuids.reserve(items.size());
+    for (Item* item : items)
+        if (item)
+            itemGuids.push_back(item->GetGUID());
+
+    AiObjectContext* context = ai->GetAiObjectContext();
+    uint32 soldItems = 0;
+    for (ObjectGuid const& guid : itemGuids)
+    {
+        Item* item = bot->GetItemByGuid(guid);
+        // Each stack takes its own fresh verdict against the bags as they are after the sales so far: a sold stack can change
+        // the surplus a quest objective leaves for the next one. A sale also clears the bag-space value the verdicts read.
+        if (!item || !StillBetweenRunsVendorStock(ai, item) || !Sell(requester, item, vendor))
+            continue;
+        ++soldItems;
+        RESET_AI_VALUE(uint8, "bag space");
+    }
+
+    if (soldItems)
+    {
+        RESET_AI_VALUE(uint8, "bag space");
+        RESET_AI_VALUE2(time_t, "manual time", "vendor trip since");
+        RESET_AI_VALUE(bool, "can sell");
+        RESET_AI_VALUE(bool, "should sell");
+        RESET_AI_VALUE(bool, "vendor trip needed");
+        return true;
+    }
+
+    SET_AI_VALUE2(time_t, "manual time", "between runs vendor cooldown",
+        time(0) + kBetweenRunsVendorCooldownSec);
+    return false;
 }
 
 bool SellAction::Sell(Player* requester, Item* item)
