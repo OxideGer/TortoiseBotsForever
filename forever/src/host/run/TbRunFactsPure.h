@@ -311,7 +311,10 @@ struct PartyEntry
     bool dps = false;               // not a tank, not a healer
     bool tank = false;              // IsTankMember: read on a dead member too, for the raid's tank totals
     bool eating = false;            // a seated meal or drink
-    bool ghost = false;             // dead and already released (the run's revive leaves it alone)
+    // Dead and released already, running back to its corpse (PLAYER_FLAGS_GHOST; dead rows only): its own resurrection,
+    // not the run's revive, brings it back, so the revive bring covers only the members revive raised (RevivePartySent),
+    // and a full wipe's return waits for it (WipeGhostReturn).
+    bool ghost = false;
     bool canResurrect = false;      // priest, paladin or shaman
     std::uint32_t healthPct = 100;
     std::uint32_t manaPct = 100;
@@ -329,7 +332,10 @@ inline void RollUpParty(Facts& f, std::vector<PartyEntry> const& party)
             ++f.dead;
             f.deadNames.push_back(e.name);
             if (e.present && e.ghost)
+            {
+                ++f.ghosts;
                 f.ghostNames.push_back(e.name);
+            }
             if (!e.present)
             {
                 f.absentNames.push_back(e.name);
