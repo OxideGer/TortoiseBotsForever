@@ -2621,6 +2621,7 @@ struct Run
     std::uint32_t playerGatherMs = 0; // a regroup's wait for a living player (RegroupPlayerWait)
     std::uint32_t playerHoldMs = 0;   // a hold for a player (PlayerHoldNote) or a regroup's wait for a dead one, kPlayerHoldCapMs
     bool restDue = true;     // check the rest lines before the step
+    std::size_t floorRestStep = static_cast<std::size_t>(-1); // the step whose walk-floor rest ran (once a step)
     int regroupDead = -1;    // the dead when the regroup was first read (-1 not yet): more than that is a new wipe
     std::uint32_t eatWaitMs = 0; // meal wait used since the last fight (kRestCapMs per fight: it cannot loop)
     // The current `rest` row's own clock, every Rest stint on it counted (the meal hold's too): its 60 s cap is the
@@ -10366,6 +10367,8 @@ constexpr RestLines kLightRestLines{60, 35, 25, 75, 60, 45};
 // mana and the other mana users' too), never the ordinary lines. It starts at once (the row is forced) and the phase
 // cap kRestCapMs bounds it like any rest.
 constexpr RestLines kFullRestLines{95, 95, 95, 95, 95, 95};
+// A member under this health never starts a walk step: it rests first (see the walk floor in TickBody).
+constexpr std::uint32_t kWalkFloorHealthPct = 50;
 
 inline RestLines LightLines(const RestLines& full)
 {
@@ -18044,6 +18047,17 @@ inline bool BigPackWalkGate(Run& r, const Facts& f, std::uint32_t dt, std::strin
     return true;
 }
 
+// A creature the fight's end rules never wait for or pull, by entry: Dark Iron Land Mine 8035, which the wall's Dark
+// Iron Agent 6212 summons at its feet in combat (spell 11802 from its SmartAI every 20-24 s, 1 minute, no spawn row on the
+// map: forever/docs/PLANS-159-NOTES.md). It goes off on whoever stands near it, so a pull on it is the one order the
+// run must not give, and it despawns by itself; the agent that summons it is the unit the row waits for (the fight
+// record holds 6212 like any survivor). Named here, not guessed: a unit of another entry is the row's like any other.
+constexpr std::uint32_t kDarkIronLandMine = 8035;
+inline bool FightRecordIgnoresEntry(std::uint32_t entry)
+{
+    return entry == kDarkIronLandMine;
+}
+
 inline bool SpawnOwned(const PullReadIn& in, float radius)
 {
     return in.hasSpawn && in.spawnYd >= 0.0f && in.spawnYd <= radius + kSpawnOwnTolYd;
@@ -18115,8 +18129,8 @@ inline PullRead ClassifyPullRead(const PullReadIn& in, float radius, float margi
 // not standing where another step fights it (unless it spawned in this step's radius).
 inline bool PackResidueOpenUnit(const Run& r, const Facts& f, const UnitFact& u)
 {
-    if (!u.hostile || !u.attackable || r.passed.count(u.guid) || r.unreachable.count(u.guid) ||
-        r.residueOutOfReach.count(u.guid))
+    if (!u.hostile || !u.attackable || FightRecordIgnoresEntry(u.entry) || r.passed.count(u.guid) ||
+        r.unreachable.count(u.guid) || r.residueOutOfReach.count(u.guid))
         return false;
     if (!r.plan)
         return true;
@@ -19147,7 +19161,7 @@ inline bool BossDownEvidence(const Run& r, const Facts& f)
 // the repulls did not bring down) is one dev clears, so it never holds either.
 inline bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u)
 {
-    return u.state == OwnUnitState::Alive && u.guid && u.hostile && u.attackable &&
+    return u.state == OwnUnitState::Alive && u.guid && u.hostile && u.attackable && !FightRecordIgnoresEntry(u.entry) &&
         !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
 }
 
@@ -19269,6 +19283,40 @@ inline std::string StepFightHoldNote(Run const& r, Facts const& f)
     }
     if (!list.empty())
         note += " (" + list + ")";
+    return note;
+}
+
+// What the step's fight record left out of the hold when the row clears, for the clear note (Gnomeregan row 148, 12-06:
+// "pack cleared" with the survivors alive and no word why): the record's units the lookup finds alive that the hold did
+// not take, each with the rule that dropped it (not hostile, not attackable, a named summon, passed, unreachable, left
+// for the step), and the units the first-sight judgement ruled not the row's (StepFightRecordsOwn). Empty when the record
+// holds nothing back: dead and gone units are the normal end and stay out.
+inline std::string FightRecordNote(Run const& r, Facts const& f)
+{
+    std::string list;
+    for (OwnUnitFact const& u : f.stepFightUnits)
+    {
+        if (u.state != OwnUnitState::Alive || StepFightUnitHolds(r, u))
+            continue;
+        std::string const why = !u.hostile ? "not hostile"
+            : !u.attackable ? "not attackable"
+            : FightRecordIgnoresEntry(u.entry) ? "a summon the row never waits for"
+            : r.passed.count(u.guid) ? "passed"
+            : r.unreachable.count(u.guid) ? "unreachable"
+            : "left for the step";
+        if (list.size() < 200)
+            list += (list.empty() ? "" : ", ") + std::to_string(u.entry) + " " + GuidArg(u.guid) + " " +
+                std::to_string(u.health) + "% (" + why + ")";
+    }
+    std::string foreign;
+    for (std::uint64_t guid : r.stepFightForeign)
+        if (r.stepFoughtGuids.count(guid) && foreign.size() < 120)
+            foreign += (foreign.empty() ? "" : ", ") + GuidArg(guid);
+    std::string note;
+    if (!list.empty())
+        note += "; its fight record left alive: " + list;
+    if (!foreign.empty())
+        note += "; engaged but judged not the row's: " + foreign;
     return note;
 }
 
@@ -19886,7 +19934,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         std::string const passedNote = PassedResidueNote(r, f, s);
         std::string const nearestNote = NearestLeftNote(r, f, s);
         std::string const spawnNote = SpawnHoldExpiredNote(r, f);
-        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote);
+        std::string const recordNote = FightRecordNote(r, f);
+        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote + recordNote);
         r.fightForwardDue = fought; // FightForwardTick
     }
     else if (end == FightEnd::BossDown)
@@ -26653,8 +26702,19 @@ inline bool StepFightRecordsOwn(Run& r, const Facts& f, const UnitFact& u)
         if (!foreign && placed)
         {
             bool near = ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= kPullRowAliveYd;
-            if (!near && r.fightAnchorKnown && r.fightAnchorStep == r.step)
-                near = ai::PlanDistance(u.x, u.y, u.z, r.fightAnchorX, r.fightAnchorY, r.fightAnchorZ) <= kPullRowAliveYd;
+            if (!near)
+            {
+                // Where the step's fight stands: its anchor once the fight opened on this step, and on the tick that opens it
+                // (the anchor is set after the record) the lead bot's own stand. A row is pulled from where the party
+                // stands, which can be farther than kPullRowAliveYd from the row's point (Gnomeregan row 148, 12-06: the
+                // stand 45 yd from the point), so a pack member that comes to the stand was judged foreign at first sight
+                // and never held.
+                bool const anchored = r.fightAnchorKnown && r.fightAnchorStep == r.step;
+                float const ax = anchored ? r.fightAnchorX : f.leadX;
+                float const ay = anchored ? r.fightAnchorY : f.leadY;
+                float const az = anchored ? r.fightAnchorZ : f.leadZ;
+                near = ai::PlanDistance(u.x, u.y, u.z, ax, ay, az) <= kPullRowAliveYd;
+            }
             foreign = !near;
         }
         if (foreign)
@@ -28410,7 +28470,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         auto const record = [&](const UnitFact& u)
         {
-            if (!u.guid || !u.hostile || !u.attackable)
+            if (!u.guid || !u.hostile || !u.attackable || FightRecordIgnoresEntry(u.entry))
                 return;
             r.stepFoughtGuids.insert(u.guid);
             if (StepFightRecordsOwn(r, f, u))
@@ -29419,6 +29479,27 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             order = "rest";
             return order;
         }
+    }
+    // The walk floor: a walk step never starts with a member under kWalkFloorHealthPct. The rest gate above this is owed
+    // once a step (restDue) and judged on the light lines before a small pull; a rest it let go (a fight the run let go,
+    // an escort's stand) or one that ended on its cap left the party to walk on at 22 % into the wall (Gnomeregan, 12-06).
+    // Once a step, to the ordinary end lines, bounded by the rest cap like any rest.
+    if (r.phase == Phase::Begin && (s->kind == PlanStepKind::Move || s->kind == PlanStepKind::MoveDirect) && f.seen &&
+        !f.anyInCombat && !InEvent(r) && !combatLetGo && f.minHealthPct < kWalkFloorHealthPct &&
+        r.floorRestStep != r.step && !EscortRestHolds(r, f))
+    {
+        r.floorRestStep = r.step;
+        r.restDue = false;
+        EnterPhase(r, Phase::Rest);
+        r.restForEating = false;
+        r.restLight = false;
+        r.restForJoiners = false;
+        r.restForPullMana = false;
+        r.restRepeatMs = 0;
+        r.note = "resting: the party is at " + std::to_string(f.minHealthPct) + " % health, under the walk floor of " +
+            std::to_string(kWalkFloorHealthPct) + " %";
+        order = "rest";
+        return order;
     }
     if (r.phase == Phase::Begin &&
         (r.restDue || (r.wipeFullRestDue && !InEvent(r)) || (s->kind == PlanStepKind::Rest && !r.stepRested)))
