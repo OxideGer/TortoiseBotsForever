@@ -285,7 +285,10 @@ def check_boundaries():
                "ai/playerbot/strategy/values/DpsTargetValue.cpp", "ai/playerbot/strategy/values/TankTargetValue.cpp",
                # The escort guard is the run leader's own code in the tank kit: its taunt value reads the run's NPC
                # (BotCommands::RunEscortNpc), and the question the AI asks the host lives beside the other run questions.
-               "ai/playerbot/strategy/values/AttackerOfNonTankTargetValue.cpp", "runtime/CommandedGroupQuery.h"}
+               "ai/playerbot/strategy/values/AttackerOfNonTankTargetValue.cpp", "runtime/CommandedGroupQuery.h",
+               # The bot-only battleground seeder is the battleground feature's own code: the queue policy and the
+               # join/leave policy change with it.
+               "ai/playerbot/policy/bg/BgJoinLeavePolicy.h", "ai/playerbot/policy/bg/BgQueuePolicy.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
