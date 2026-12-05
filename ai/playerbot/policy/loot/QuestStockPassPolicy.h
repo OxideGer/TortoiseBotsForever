@@ -38,10 +38,14 @@ namespace ai
         }
 
         // A confirmed sale leaves the bags, so the cached total drops by the copies that left.
+        // A total never read (no waiting quest needed the item) stays unread: no inventory scan.
         void RecordSale(std::uint32_t itemId, std::uint32_t sold)
         {
-            std::uint32_t const held = Held(itemId);
-            m_held[itemId] = held > sold ? held - sold : 0;
+            auto const found = m_held.find(itemId);
+            if (found == m_held.end())
+                return;
+
+            found->second = found->second > sold ? found->second - sold : 0;
         }
 
     private:

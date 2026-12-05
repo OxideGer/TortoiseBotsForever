@@ -26,9 +26,12 @@ int main()
             [&](std::uint32_t) { ++needCalls; return 0u; },
             [&](std::uint32_t) { ++heldCalls; return 0u; });
 
-        CHECK(pass.SellCount(/*startsQuest*/false, /*itemId*/100, /*stack*/7) == 7);
+        CHECK(pass.SellCount(false, /*itemId*/100, /*stack*/7) == 7);
         CHECK(pass.SellCount(false, 100, 5) == 5);
         CHECK(pass.SellCount(false, 200, 4) == 4);
+        // a sale of an item whose total was never read updates nothing and reads nothing
+        pass.RecordSale(200, 4);
+        CHECK(pass.SellCount(false, 200, 2) == 2);
         CHECK(needCalls == 2);
         CHECK(heldCalls == 0);
     }
