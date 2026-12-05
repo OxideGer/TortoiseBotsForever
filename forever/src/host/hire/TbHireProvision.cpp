@@ -97,6 +97,8 @@ struct Pending
     uint8_t role = 0;
     int specIndex = -1;
     int specTab = -1;
+    bool roleGiven = false;   // a role word or a raid slot: the role's tree is picked at creation (RoleHireSpecIndex)
+    bool tabFromRole = false; // that pick's tab is stored only for the first talent spend, then cleared
     uint8_t gearTier = 0;
     uint8_t level = 1;
     bool raidSlot = false;
@@ -244,6 +246,9 @@ void Provision(Player* bot, Pending const& pending)
     // The forced tab was stored before the login, so the level's own talent sync already spent the
     // points on it; this pass is the idempotent catch-up.
     talents::Sync(bot, "hire");
+    // A tab picked from the role was only for that spend: from here the points name the tree, and the role names the kit.
+    if (pending.tabFromRole)
+        PlayerbotAIStorage::Instance().ClearPlayerForcedSpecTab(bot->GetGUID());
     std::string const specArg = GearSpecWord(bot->GetClass(), pending.specTab, pending.role);
     // A just-created character has no player history behind it: the outfit it arrived in and the levelled kit this
     // pass generates are both throwaway, so the tier kit below does not file them in its bags.
@@ -336,6 +341,18 @@ bool StepCreate(Pending& pending)
 
     // The brain the login builds reads the forced role and spec tab from the store.
     PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, pending.role);
+    // A role with no spec: the role's tree, picked by the guid among the class's rows for that role. Stored only until the first
+    // talent spend (Provision clears it), so a later role write (`.tb role`, a run's named tank, the LFG fill) still moves the kit.
+    if (pending.specTab < 0 && pending.roleGiven)
+    {
+        int const row = RoleHireSpecIndex(pending.classId, pending.role, static_cast<uint32_t>(guid.GetCounter()));
+        if (row >= 0)
+        {
+            pending.specIndex = row;
+            pending.specTab = SpecTabForIndex(pending.classId, row);
+            pending.tabFromRole = pending.specTab >= 0;
+        }
+    }
     if (pending.specTab >= 0)
         PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, static_cast<int8>(pending.specTab));
 
@@ -587,8 +604,7 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
             return outcome;
         }
     }
-    int const specIndex = selection.specIndex >= 0 ? selection.specIndex : DefaultHireSpecIndex(classId, role);
-    int const specTab = SpecTabForIndex(classId, specIndex);
+    int const specTab = SpecTabForIndex(classId, selection.specIndex);
 
     HireLevelResult const levelChoice = ResolveHireLevel(hirer->GetLevel(), selection.level,
         sPlayerbotAIConfig.hireMaxLevelAboveHirer, IsGm(hirer));
@@ -685,8 +701,9 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     pending.race = selection.race;
     pending.gender = selection.gender;
     pending.role = role;
-    pending.specIndex = specIndex;
+    pending.specIndex = selection.specIndex;
     pending.specTab = specTab;
+    pending.roleGiven = selection.roleGiven;
     pending.gearTier = tier;
     pending.level = static_cast<uint8_t>(level);
     pending.raidSlot = selection.raidSlot;

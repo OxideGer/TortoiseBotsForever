@@ -215,6 +215,7 @@ struct HireCommandParse
     uint8_t gender = 0;
     bool genderGiven = false;   // gender 0 is "male", so absence needs its own bit
     uint8_t role = 0;
+    bool roleWordGiven = false; // `tank`/`healer`/`dps` was typed; role alone may be the class default
     uint8_t gearTier = 0;
     uint32_t requestedLevel = 0;
     int specIndex = -1;      // a row of HireSpecOptions (the recruiter menu's order)
@@ -383,12 +384,31 @@ inline int HireSpecIndexForTab(uint8_t classId, int tab, uint8_t role)
     }
 }
 
-// The spec a hire gets when it names a role and no spec (`.bot hire paladin tank`): the first menu row of that role, for a class
-// whose rows fill more than one role. Without it the talent sync picked the tree from the character's guid, so a hired tank
-// fought with the tank kit (the kit follows the role) on Holy or Retribution points. A class whose rows are all one role keeps -1:
-// its tree stays the varied guid pick.
+// The menu row a role with no spec stores as the hire's forced spec (a tab that then outlives any later role write). Only the druid's
+// role-only shapes do (TortoiseBots' bear tank and cat DPS: the feral tab carries both, so the row picks the kit); every other class
+// and role answers -1 and the role's tree comes from RoleHireSpecIndex at creation, not stored. One rule for `.bot hire` and the
+// `.bot hire raid` slots.
 inline int DefaultHireSpecIndex(uint8_t classId, uint8_t role)
 {
+    if (classId != kHireClassDruid)
+        return -1;
+    if (role == kHireRoleTank)
+        return 0;   // Feral Bear
+    if (role == kHireRoleDps)
+        return 3;   // Feral Cat
+    return -1;
+}
+
+// The menu row whose tree a hire named with a role and no spec spends its first talent points on (`.bot hire paladin tank`, a
+// `.bot hire raid` slot): one of the class's rows that fill that role, picked by the character's guid with the same hash the talent
+// sync's own tree pick uses, so a role with two trees (warrior Arms/Fury, priest Holy/Discipline, shaman Elemental/Enhancement) keeps
+// its variety. The experimental shaman tank row is never picked here (the parser names it). -1: no row fills the role, or the class
+// has one role only (its tree stays the talent sync's own pick).
+inline int RoleHireSpecIndex(uint8_t classId, uint8_t role, uint32_t guidLow)
+{
+    int const stored = DefaultHireSpecIndex(classId, role);
+    if (stored >= 0)
+        return stored;
     uint32_t count = 0;
     HireSpecOption const* options = HireSpecOptions(classId, count);
     if (!options || !count)
@@ -398,10 +418,18 @@ inline int DefaultHireSpecIndex(uint8_t classId, uint8_t role)
         mixed = mixed || options[i].role != options[0].role;
     if (!mixed)
         return -1;
-    for (uint32_t i = 0; i < count; ++i)
-        if (options[i].role == role)
-            return static_cast<int>(i);
-    return -1;
+    int rows[4] = { -1, -1, -1, -1 };
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count && n < 4; ++i)
+        if (options[i].role == role && !(classId == kHireClassShaman && i == 3))
+            rows[n++] = static_cast<int>(i);
+    if (!n)
+        return -1;
+    uint32_t h = guidLow * 0x9E3779B1u;
+    h ^= h >> 16;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    return rows[h % n];
 }
 
 // The inverse: the tab a recruiter menu row asks the talent sync for.
@@ -578,6 +606,7 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
             {
                 out.role = parsed;
                 roleWordGiven = true;
+                out.roleWordGiven = true;
                 continue;
             }
         }
@@ -599,6 +628,21 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
         out.specTab = tab;
         if (!out.role)
             out.role = RoleForSpecTab(out.classId, tab, word);
+        else
+        {
+            // A role word and a spec word that disagree (`paladin tank ret`): refused, so the hire never plays one role's kit on
+            // another role's tree.
+            uint32_t count = 0;
+            HireSpecOption const* options = HireSpecOptions(out.classId, count);
+            int const row = HireSpecIndexForTab(out.classId, tab, out.role);
+            if (options && row >= 0 && static_cast<uint32_t>(row) < count && options[row].role != out.role)
+            {
+                out.errorCode = "bad-choice";
+                out.message = "\"" + word + "\" is not a " + (out.role == kHireRoleTank ? "tank" : out.role == kHireRoleHealer ? "healer" : "dps") +
+                    " spec: give the role or the spec, or both that match.";
+                return out;
+            }
+        }
         break;
     }
     if (!out.role)
@@ -628,18 +672,14 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
     }
     if (out.specIndex < 0 && out.specTab >= 0)
         out.specIndex = HireSpecIndexForTab(out.classId, out.specTab, out.role);
-    // TortoiseBots' role-only shapes: a druid DPS is the cat (feral) row, a druid tank the bear row.
-    if (out.classId == kHireClassDruid && out.specIndex < 0)
+    // TortoiseBots' role-only shapes: a druid DPS is the cat (feral) row, a druid tank the bear row (DefaultHireSpecIndex).
+    if (out.specIndex < 0)
     {
-        if (out.role == kHireRoleDps)
+        int const row = DefaultHireSpecIndex(out.classId, out.role);
+        if (row >= 0)
         {
-            out.specIndex = 3;
-            out.specTab = 1;
-        }
-        else if (out.role == kHireRoleTank)
-        {
-            out.specIndex = 0;
-            out.specTab = 1;
+            out.specIndex = row;
+            out.specTab = SpecTabForIndex(out.classId, row);
         }
     }
     out.ok = true;

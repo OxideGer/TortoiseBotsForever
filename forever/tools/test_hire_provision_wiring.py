@@ -80,5 +80,28 @@ class HireProvisionWiring(unittest.TestCase):
         self.assertIn("EquipTierSet(bot, pending.gearTier, pending.specIndex, variety)", self.provision)
 
 
+    def test_role_tree_is_not_a_lasting_forced_tab(self):
+        """A role with no spec spends its first talents on the role's tree, then the forced tab is cleared (#823 review)."""
+        raid = read(HOST / "hire" / "TbHireRaid.cpp")
+        # Only a typed role word or a raid slot asks for the role's tree; a bare class keeps the talent sync's own pick.
+        self.assertIn("selection.roleGiven = parse.roleWordGiven;", self.cmd)
+        self.assertIn("selection.roleGiven = true;", raid)
+        self.assertIn("selection.specIndex = DefaultHireSpecIndex(slot.classId, slot.role);", raid)
+        # Hire() stores only the explicit row; the role's row is picked at creation, by the guid.
+        self.assertIn("int const specTab = SpecTabForIndex(classId, selection.specIndex);", self.provision)
+        self.assertNotIn("DefaultHireSpecIndex(classId, role)", self.provision)
+        create = self.provision.split("bool StepCreate(Pending& pending)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("if (pending.specTab < 0 && pending.roleGiven)", create)
+        self.assertIn("RoleHireSpecIndex(pending.classId, pending.role,", create)
+        self.assertIn("pending.tabFromRole = pending.specTab >= 0;", create)
+        self.assertLess(create.index("RoleHireSpecIndex("), create.index("SetPlayerForcedSpecTab("))
+        # Provision clears that tab right after the hire's talent spend, so a later role write moves the kit again.
+        provision = self.provision.split("void Provision(Player* bot, Pending const& pending)", 1)[1].split("\n}\n", 1)[0]
+        sync = provision.index('talents::Sync(bot, "hire");')
+        clear = provision.index("ClearPlayerForcedSpecTab(bot->GetGUID())")
+        self.assertLess(sync, clear)
+        self.assertIn("if (pending.tabFromRole)", provision[sync:clear])
+
+
 if __name__ == "__main__":
     unittest.main()
