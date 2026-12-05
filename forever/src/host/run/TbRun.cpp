@@ -1179,19 +1179,46 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         // The fight's shape: what it engaged, the party's lowest hp and its kills, so a run's events prove the
         // shape the fight had. The policy latched it over the fight's ticks (the fight-end tick reads nothing
         // engaged); a fight it did not see end (a paused or a player-led run) takes this tick's reads instead.
-        std::string why;
-        if (rec.run.fightShapeReady)
+        auto fightEndLine = [&]()
         {
-            why = DungeonRun::FightShapeText(rec.run.fightShape);
-            rec.run.fightShapeReady = false;
+            if (rec.run.fightShapeReady)
+            {
+                rec.run.fightShapeReady = false;
+                return DungeonRun::FightShapeText(rec.run.fightShape);
+            }
+            if (rec.fightEndPending)
+                return rec.fightEndWhy;
+            DungeonRun::Run::FightShape shape;
+            DungeonRun::NoteFightShapeFacts(shape, *f);
+            return DungeonRun::FightShapeText(shape);
+        };
+        // A fight whose round the kill grace still holds has not ended in the run's eyes: an enemy at 3 % dies a
+        // second later, so the line waits for the grace and names the kill. One line per fight, unchanged format.
+        bool const graceHoldsFightEnd = rec.run.fightGraceOn && rec.run.state == DungeonRun::State::Running;
+        if (graceHoldsFightEnd)
+        {
+            rec.fightEndPending = true;
+            rec.fightEndWhy = DungeonRun::FightShapeText(rec.run.fightShape);
         }
         else
         {
-            DungeonRun::Run::FightShape shape;
-            DungeonRun::NoteFightShapeFacts(shape, *f);
-            why = DungeonRun::FightShapeText(shape);
+            Note(rec, nowMs, "fight-end", current, fightEndLine());
+            rec.fightEndPending = false;
+            rec.fightEndWhy.clear();
         }
-        Note(rec, nowMs, "fight-end", current, why);
+    }
+    else if (rec.fightEndPending)
+    {
+        // The held line's fight had its grace; the deaths it waited for are in the shape now.
+        if (rec.run.fightShapeReady)
+            rec.fightEndWhy = DungeonRun::FightShapeText(rec.run.fightShape);
+        if (!rec.run.fightGraceOn || rec.run.state != DungeonRun::State::Running)
+        {
+            Note(rec, nowMs, "fight-end", current, rec.fightEndWhy);
+            rec.fightEndPending = false;
+            rec.fightEndWhy.clear();
+            rec.run.fightShapeReady = false;
+        }
     }
     rec.seenCombat = f->anyInCombat;
     // #809: a member out of the world is not dead (the facts list it among the dead so the run waits for it): it is written once as left,
@@ -1248,6 +1275,21 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
             NoteSpot(rec.wipeSpots, rec, nowMs, x / fallen, y / fallen, z / fallen, firstRole);
     }
     rec.seenWipe = wipe;
+    // An escort event's NPC health, every kEscortHpEventMs: the run's own fights are what protect him (a healer cannot
+    // heal him), so a live run's events show the damage curve. The event's first read logs at once.
+    if (f->eventNpcRead && f->eventNpcAlive && f->eventNpcHealthPct >= 0.0f && plan)
+    {
+        if (rec.escortHpNoteMs == 0 || run.runMs - rec.escortHpNoteMs >= DungeonRun::kEscortHpEventMs)
+        {
+            rec.escortHpNoteMs = run.runMs ? run.runMs : 1;
+            std::size_t const start = DungeonRun::EventGossipStartStep(run);
+            std::string why = "the escort's NPC";
+            if (start != static_cast<std::size_t>(-1) && start < plan->steps.size() && plan->steps[start].entry)
+                why += " (" + std::to_string(plan->steps[start].entry) + ")";
+            why += " " + std::to_string(int(f->eventNpcHealthPct + 0.5f)) + " %";
+            Note(rec, nowMs, "event-hp", current, why);
+        }
+    }
     // The boss the run stands at: read dead or alive only from what the facts really read (a boss never read is not listed).
     if (current >= 0 && plan->steps[current].kind == ai::PlanStepKind::Boss && plan->steps[current].entry)
     {
@@ -1792,6 +1834,16 @@ void TickRun(RunRec& rec, uint32 nowMs)
             if (DungeonRun::CeilingFightOverWhilePaused(run, PartyInCombat(rec), dt))
                 BaselineOrders(rec);
         }
+        else if (DungeonRun::RenamePauseToLeadOffMap(run, lead != nullptr, lead && lead->IsInWorld(),
+                     lead && lead->IsBeingTeleported(), lead ? lead->GetMapId() : 0u, plan->map))
+        {
+            // A pause that goes on by itself must not hide the lead leaving the plan's map for the rest of it: the real
+            // cause is named at once instead of after the next resume. A pause that needs a human keeps its own note and
+            // stop, and is never resumed by the lead coming back.
+            PauseWith(rec, "lead-off-map");
+            Observe(rec, nowMs, nullptr);
+            return;
+        }
         Observe(rec, nowMs, nullptr);
         return;
     }
@@ -1837,7 +1889,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
         anchor = PlayerLedPick(rec, lead);
 
     // A pull step none of whose members the unit rows matched to a spawn of this map is skipped as not cleared, never guessed (spec 5.3 "Pack lookup").
-    if (ai::PlanStep const* step = DungeonRun::Current(run); step && step->kind == ai::PlanStepKind::Pull &&
+    // A run holding in escort mode past its plan (DungeonRun::EscortWaitDue) has no step left to skip: its step is the
+    // stop it ended at, shown only so the facts have a row to read.
+    if (ai::PlanStep const* step = DungeonRun::Current(run); !run.escortWait && step && step->kind == ai::PlanStepKind::Pull &&
         (rec.pullChecked != run.step || rec.pullCheckedPass != run.stepPass))
     {
         rec.pullChecked = run.step;
@@ -3190,7 +3244,9 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
     // A pull that is fighting is not cut under the bots: the skipped step's fight plays out first, as a stop's does.
     // A bare combat flag holds no skip (a pet's alone included, #806); the run's counted fight and a fighting member
     // or pet do (PartyFighting). A fight the run let go is no fight to the skip (DungeonRun::CombatLetGoAllowsSkip).
-    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)))
+    // A run paused on a death or wipe back-off skips its pack out even while that fight goes on: the pause is there
+    // because the pack is not clearing, so the fight must not hold the skip.
+    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)) && !DungeonRun::BackOffSkipAllowed(rec.run))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";
@@ -3281,6 +3337,26 @@ uint32_t BotRunPlanMap(Player* bot)
 {
     RunRec* rec = RunOfBot(bot);
     return rec && rec->run.plan ? rec->run.plan->map : 0;
+}
+
+ObjectGuid BotRunEscortNpc(Player* bot)
+{
+    RunRec* rec = RunOfBot(bot);
+    if (!rec || rec->run.state != State::Running || !rec->run.escortNpcGuid)
+        return ObjectGuid::Empty;
+    ObjectGuid guid;
+    if (!ResolveHandle(rec->leader, rec->run.escortNpcGuid, guid) || !bot)
+        return ObjectGuid::Empty;
+    Unit* npc = ObjectAccessor::GetUnit(*bot, guid);
+    return npc && npc->IsAlive() && npc->IsInWorld() ? guid : ObjectGuid::Empty;
+}
+
+ObjectGuid BotLedRunLead(Player* bot)
+{
+    // A bot-led run is keyed by its leader, which is the party's group leader: one table find, no scan of the runs.
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    RunRec* rec = group ? Find(group->GetLeaderGUID()) : nullptr;
+    return rec && !Ended(*rec) && !IsPlayerLed(*rec) ? rec->leader : ObjectGuid::Empty;
 }
 
 std::string LootMethodWord(Group const* group)
