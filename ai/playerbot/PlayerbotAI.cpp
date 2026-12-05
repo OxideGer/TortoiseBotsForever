@@ -1360,12 +1360,13 @@ bool PlayerbotAI::CanEnterArea(const AreaTrigger* area)
     if (bot->GetMapId() == mapId)
         return true;
 
+    // The instance's own admission answers: the capacity the config may have raised (Instance.MaxPlayers.Dungeon/Raid),
+    // and the encounter check that also asks the scripts (OnInstanceEncounterCheck).
     InstanceMap* instance = map->ToInstanceMap();
-    if (instance->GetPlayersCountExceptGMs() >= instance->GetMaxPlayers())
+    if (instance->GetPlayersCountExceptGMs() >= instance->GetPlayerCapacity())
         return false;
 
-    // An encounter in progress closes the instance.
-    if (InstanceScript* script = instance->GetInstanceScript(); script && script->IsEncounterInProgress())
+    if (instance->IsEncounterInProgress())
         return false;
 
     // A player locked to another instance of the same map may not join this one.
