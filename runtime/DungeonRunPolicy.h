@@ -1810,6 +1810,12 @@ struct Facts
     bool leadInWater = false;
     bool leadMoveFailed = false;
     std::string leadMoveFailReason;
+    // AiPlayerbot.DungeonRunSwim (default 0): the run's moves may swim (MoveMaySwim), and a walk to a point over deep water is
+    // judged at the swim z the glue read for it (walkSwim, walkSwimX/Y/Z: the walk point the read was made for).
+    bool swim = false;
+    bool walkSwim = false;
+    float walkSwimX = 0.0f, walkSwimY = 0.0f, walkSwimZ = 0.0f;
+    float walkSwimPointZ = 0.0f;  // the z of the walk point the read was made for (the walk's identity, Run::walkZ)
     // Its stay walk rests after failed walks (StayArrivalPolicy.h StayWalkBackingOff), and
     // how many failed in a row: the stuck note names that rather than an older fail reason.
     bool leadStayWalkResting = false;
@@ -2566,8 +2572,10 @@ struct Run
     // still there searches the stand from that spot, with no walk back (ApproachResumeInPlace).
     bool approachPauseKnown = false;
     float approachPauseX = 0.0f, approachPauseY = 0.0f, approachPauseZ = 0.0f;
-    // Walk.
+    // Walk. The point the walk was asked for (its identity: every "am I walking point P" test compares these), and the z its
+    // order and arrival judge (the swim z over deep water, WalkGoalZ).
     float walkX = 0.0f, walkY = 0.0f, walkZ = 0.0f;
+    float walkGoalZ = 0.0f;
     std::uint32_t walkTries = 0;
     std::uint32_t walkStillMs = 0;
     // The core PathFinder's type for the last plain `cmd move` the run sent
@@ -4341,7 +4349,7 @@ inline void ResetStep(Run& r)
     r.walkTries = 0;
     r.walkStillMs = 0;
     r.walkBestYd = 0.0f;
-    r.walkX = r.walkY = r.walkZ = 0.0f;
+    r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
     // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
     // a dropped goal belongs to the walk that paused, not to the one that goes out now.
     r.noMotion = ai::stall::NoMotionGuard{};
@@ -10281,13 +10289,38 @@ inline bool MoveMayWade(bool runIssued, bool liveStep)
     return runIssued && liveStep;
 }
 
+// The swim permission of an order (TbRunOrders.cpp SwimOrder): with AiPlayerbot.DungeonRunSwim on, a move the run issues for itself
+// and a live plan step may cross and end in deep water: the goal is lowered to the surface (BotSwimPolicy.h SwimGoalZ) and the route
+// is judged by the swim rule (TbRunLiquid.h SwimPointOf: water and ocean pass, lava, slime and dark water still refuse). A player's
+// `.tb cmd move` and a run with no live step keep the dry rule, and the knob off keeps it everywhere.
+inline bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn)
+{
+    return swimOn && runIssued && liveStep;
+}
+
+// The ground-plane distance (WalkTo's swim read names its point with it).
+inline float GroundDistance(float ax, float ay, float bx, float by);
+
+// The z a walk to point x y z goes to: over deep water the surface (AiPlayerbot.DungeonRunSwim), where the glue read the swim
+// z for this walk point (Facts::walkSwim). The read names its point, so a walk just started still carries the previous point's
+// answer. A walk keeps the caller's z as its identity (Run::walkZ) and this z as its goal (Run::walkGoalZ): every "am I walking
+// point P" test compares the identity, the order and the arrival judge the goal.
+inline float WalkGoalZ(const Facts& f, float x, float y, float z)
+{
+    // The read names the walk point it was made for, z included: a nearby point on another floor (a ledge over the pool, the pool
+    // floor under it) keeps its own z instead of taking the sampled swim surface.
+    return f.swim && f.walkSwim && std::fabs(z - f.walkSwimPointZ) <= 0.05f &&
+        GroundDistance(f.walkSwimX, f.walkSwimY, x, y) <= kArriveYd ? f.walkSwimZ : z;
+}
+
 // Walks the party to a point. True once the lead bot is there; otherwise
 // `order` may hold the move to send. Pauses after kWalkTries moves without
 // progress.
 inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direct, std::uint32_t dt,
     std::string& order)
 {
-    float const dist = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, x, y, z);
+    float const goalZ = WalkGoalZ(f, x, y, z);
+    float const dist = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, x, y, goalZ);
     // The anchor is where the lead bot actually stands on arrival: the point,
     // or, for a stalled arrival short of it (a point off the mesh), its own spot.
     auto arrived = [&](float ax, float ay, float az)
@@ -10304,14 +10337,15 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         return true;
     };
     if (dist <= kArriveYd)
-        return arrived(x, y, z);
-    bool const fresh = r.phase != Phase::Walk || r.walkX != x || r.walkY != y || r.walkZ != z;
+        return arrived(x, y, goalZ);
+    bool const fresh = r.phase != Phase::Walk || r.walkX != x || r.walkY != y || r.walkZ != z || r.walkGoalZ != goalZ;
     if (fresh)
     {
         EnterPhase(r, Phase::Walk);
         r.walkX = x;
         r.walkY = y;
         r.walkZ = z;
+        r.walkGoalZ = goalZ;
         r.walkTries = 1;
         r.walkStillMs = 0;
         r.walkBestYd = dist;
@@ -10332,17 +10366,17 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.walkMovingMs = 0;
         r.speedLeash = false;
         r.speedLeashMs = 0;
-        if (SpeedLeashTick(r, f, x, y, z, direct, dist, dt, order))
+        if (SpeedLeashTick(r, f, x, y, goalZ, direct, dist, dt, order))
             return false; // a straggler already 25 yd off: hold before the walk goes out
-        order = MoveOrder(x, y, z, direct);
+        order = MoveOrder(x, y, goalZ, direct);
         return false;
     }
-    if (SpeedLeashTick(r, f, x, y, z, direct, dist, dt, order))
+    if (SpeedLeashTick(r, f, x, y, goalZ, direct, dist, dt, order))
         return false;
     // A goal re-sent without motion (AiPlayerbot.DungeonRunStallGuards): the guard's clock runs here, but its answer is only
     // recorded. Acting on it at once cut the engine's own recovery short (the dry stand-in search, the third try, the rescues);
     // the pause below is raised from it only once that chain has run out.
-    if (std::string stallWhy; !StallNoMotionAllowsRun(r, f, x, y, z, stallWhy))
+    if (std::string stallWhy; !StallNoMotionAllowsRun(r, f, x, y, goalZ, stallWhy))
     {
         r.noMotionDue = true;
         r.noMotionWhy = stallWhy;
@@ -10396,8 +10430,8 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.legOn = false;
         r.walkStillMs = 0;
         r.note = "the leg " + Num(r.legX) + " " + Num(r.legY) + " " + Num(r.legZ) + " walked: on to " + Num(x) + " " +
-            Num(y) + " " + Num(z) + " (" + Num(dist) + " yd)";
-        order = MoveOrder(x, y, z, direct);
+            Num(y) + " " + Num(goalZ) + " (" + Num(dist) + " yd)";
+        order = MoveOrder(x, y, goalZ, direct);
         return false;
     }
     // A plain walk to a point close by (kStalledArriveYd) that gains nothing at
@@ -10408,7 +10442,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     // checkpoint.
     // A plain walk judges the stalled arrival by StandDistance (a stand on a ledge);
     // a direct step keeps the 3D distance.
-    float const stallYd = direct ? dist : StandDistance(f.leadX, f.leadY, f.leadZ, x, y, z);
+    float const stallYd = direct ? dist : StandDistance(f.leadX, f.leadY, f.leadZ, x, y, goalZ);
     if (!direct && r.walkStillMs >= kShortStallMs && stallYd <= kStalledArriveYd)
         return arrived(f.leadX, f.leadY, f.leadZ);
     if (r.walkStillMs >= kWalkRetryMs && stallYd <= kStalledArriveYd)
@@ -10420,34 +10454,34 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.restWalkDue = false;
         r.leadWalkReset = true;
         r.walkStillMs = 0;
-        order = MoveOrder(x, y, z, direct);
+        order = MoveOrder(x, y, goalZ, direct);
         r.note = "the lead bot did not take the walk after the rest: the walk again, the lead bot stood up";
         return false;
     }
     if (r.walkStillMs >= kWalkRetryMs)
     {
-        if (StallFallback(r, f, x, y, z, direct, order))
+        if (StallFallback(r, f, x, y, goalZ, direct, order))
             return false;
         if (r.walkTries >= kWalkTries)
         {
-            if (WalkBackStuckRescue(r, f, dist, x, y, z))
+            if (WalkBackStuckRescue(r, f, dist, x, y, goalZ))
                 return false;
             if (ApproachWalkStuck(r, f, dist, x, y, z))
                 return false;
             // The engine's recovery chain is spent. A partial route whose guard budget still has room is re-sent past the
             // walk's own tries, so the loop gets the nine answers the guard needs instead of the three the pause allows.
-            if (f.stallGuards && r.walkPathPartial && StallPartialBudgetLeft(r, x, y, z) &&
+            if (f.stallGuards && r.walkPathPartial && StallPartialBudgetLeft(r, x, y, goalZ) &&
                 r.walkPartialSeen != r.walkPartialSeenAtLastResend)
             {
                 r.walkPartialSeenAtLastResend = r.walkPartialSeen; // one extra try per answer: a refused resend cannot loop
                 r.walkStillMs = 0;
-                order = MoveOrder(x, y, z, direct);
+                order = MoveOrder(x, y, goalZ, direct);
                 return false;
             }
-            if (f.stallGuards && r.walkPathPartial && StallPartialGoalSeen(r, x, y, z) &&
+            if (f.stallGuards && r.walkPathPartial && StallPartialGoalSeen(r, x, y, goalZ) &&
                 r.partialStall.stalled >= ai::stall::kPartialRouteMaxPartials)
             {
-                Pause(r, PartialStallPauseNote(x, y, z, dist));
+                Pause(r, PartialStallPauseNote(x, y, goalZ, dist));
                 return false;
             }
             // The no-motion guard dropped this goal and nothing in the chain moved the lead bot: the pause names that cause.
@@ -10456,13 +10490,13 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
                 Pause(r, r.noMotionWhy);
                 return false;
             }
-            Pause(r, "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
+            Pause(r, "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(goalZ) +
                 StuckNote(r, f));
             return false;
         }
         ++r.walkTries;
         r.walkStillMs = 0;
-        order = MoveOrder(x, y, z, direct);
+        order = MoveOrder(x, y, goalZ, direct);
     }
     return false;
 }
@@ -10527,6 +10561,7 @@ inline bool ExactWalkTo(Run& r, const Facts& f, std::size_t idx, std::uint32_t d
         r.walkX = p.x;
         r.walkY = p.y;
         r.walkZ = p.z;
+        r.walkGoalZ = WalkGoalZ(f, p.x, p.y, p.z);
     }
     r.exactMs += dt;
     float const dist = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z);
@@ -14761,7 +14796,7 @@ inline bool WetStandRefused(bool dryWalk, bool dryPack, bool wetCandidate)
 inline bool DryWalkWanted(const Run& r, const Facts& f, const std::string& order)
 {
     return f.dryWalk && r.state == State::Running && r.phase == Phase::Walk &&
-        order == MoveOrder(r.walkX, r.walkY, r.walkZ, false) && r.walkDryLegs < kMaxDryLegs;
+        order == MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false) && r.walkDryLegs < kMaxDryLegs;
 }
 
 // The first dry leg toward the walk's point: the 40, 20 and 10 yd points along `dry` (its end when it is
@@ -14837,7 +14872,7 @@ inline bool DryLegTaken(Run& r, const Facts& f, float lx, float ly, float lz)
 inline bool TooFarLegWanted(const Run& r, const std::string& order, const std::string& answer)
 {
     return r.state == State::Running && r.phase == Phase::Walk && ReactTooFarAnswer(answer) &&
-        order == MoveOrder(r.walkX, r.walkY, r.walkZ, false) && r.walkLegs < kMaxTooFarLegs;
+        order == MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false) && r.walkLegs < kMaxTooFarLegs;
 }
 
 // The 0-based leg index whose end (legEnds[3k..3k+2]) lies within kLegRepeatYd of
@@ -19087,7 +19122,7 @@ inline bool StallStandIn(Run& r, bool found, float dx, float dy, float dz)
 inline bool StallDirectRefused(Run& r, const std::string& order, const std::string& answer)
 {
     if (r.state != State::Running || r.phase != Phase::Walk || r.stallFallback != 1 ||
-        order != MoveOrder(r.walkX, r.walkY, r.walkZ, true))
+        order != MoveOrder(r.walkX, r.walkY, r.walkGoalZ, true))
         return false;
     r.walkStillMs = kWalkRetryMs;
     r.note = "the straight move (direct) to " + Num(r.walkX) + " " + Num(r.walkY) + " " + Num(r.walkZ) +

@@ -454,7 +454,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (197 of its keys)
+    // the registry of ActionContext (198 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -613,6 +613,7 @@ namespace slice
             creators["attack enemy player"] = [](PlayerbotAI* ai) { return new AttackEnemyPlayerAction(ai); };
             creators["enable raid dungeon strategy"] = [](PlayerbotAI* ai) { return new RaidDungeonEnterStrategyAction(ai); };
             creators["disable raid dungeon strategy"] = [](PlayerbotAI* ai) { return new RaidDungeonLeaveStrategyAction(ai); };
+            creators["surface for breath"] = [](PlayerbotAI* ai) { return new SurfaceForBreathAction(ai); };
             creators["enable raid boss fight strategy"] = [](PlayerbotAI* ai) { return new RaidBossFightEnableStrategyAction(ai); };
             creators["disable raid boss fight strategy"] = [](PlayerbotAI* ai) { return new RaidBossFightDisableStrategyAction(ai); };
             creators["enable boss tactics strategy"] = [](PlayerbotAI* ai) { return new BossTacticsEnableStrategyAction(ai); };
@@ -804,7 +805,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (214 of its keys)
+    // the registry of TriggerContext (215 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -983,6 +984,7 @@ namespace slice
             creators["resist gear release"] = [](PlayerbotAI* ai) { return new ResistGearReleaseTrigger(ai); };
             creators["enemy player near"] = [](PlayerbotAI* ai) { return new EnemyPlayerNear(ai); };
             creators["enter raid dungeon"] = [](PlayerbotAI* ai) { return new RaidDungeonEnterTrigger(ai); };
+            creators["breath low"] = [](PlayerbotAI* ai) { return new BreathWatchTrigger(ai); };
             creators["leave raid dungeon"] = [](PlayerbotAI* ai) { return new RaidDungeonLeaveTrigger(ai); };
             creators["raid boss fight start"] = [](PlayerbotAI* ai) { return new RaidBossFightStartTrigger(ai); };
             creators["raid boss fight end"] = [](PlayerbotAI* ai) { return new RaidBossFightEndTrigger(ai); };
@@ -1477,7 +1479,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 110, kActions = 323, kTriggers = 349, kValues = 287;
+    constexpr unsigned kStrategies = 110, kActions = 324, kTriggers = 350, kValues = 287;
 }
 }
 
