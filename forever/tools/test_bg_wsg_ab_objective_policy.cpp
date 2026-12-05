@@ -641,22 +641,56 @@ int main()
         CHECK(changes == 0);
         CHECK(previous.why == bg::AbWhy::AssaultHold);
 
-        // Starting on the enemy's column settles on the click, and the flicker never takes it back either.
+        // Starting on the enemy's column clicks while that column is live, then waits as soon as our own column shows: the
+        // refused clicks of the old sticky answer never count, so a click-first start no longer blocks the node mid-fight.
         f = AbFacts(bg::BgSide::Alliance, true);
         f.position = { -520.0f, 0.0f, 0.0f };
         f.nodePoints[0] = { -500.0f, 0.0f, 0.0f };
         bg::AbMemory enemyFirst;
+        bg::AbClickState click;
         changes = 0;
+        std::uint32_t clicks = 0;
+        std::uint32_t refused = 0;
         for (std::uint32_t tick = 0; tick <= 12; ++tick)
         {
             f.nodes[0] = tick % 2 == 0 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested;
+            bg::AbPrepareClickFacts(click, f.nodes, tick * 1000, f);
             bg::AbObjective const step = bg::AbChooseObjective(f, enemyFirst, tick * 1000);
+            bool const send = step.action == bg::AbAction::Click;
+            bool const lands = send && !bg::AbOurs(f.nodes[0], f.side);
+            if (send)
+                ++clicks;
+            if (send && !lands)
+                ++refused;
+            std::int32_t const recordNode = send ? step.node : -1;   // the host records only a click step
+            bg::AbRecordClickAttempt(click, recordNode, f.nodes, f.side, true, lands, tick * 1000);
             if (tick > 0 && (step.why != previous.why || step.node != previous.node))
                 ++changes;
             previous = step;
         }
-        CHECK(changes == 0);
-        CHECK(previous.why == bg::AbWhy::Assault);
+        CHECK(clicks == 1);                    // the first tick's click lands, the flicker waits after it
+        CHECK(refused == 0);                   // no click is sent while our own column is live
+        CHECK(!click.blocked[0]);
+        CHECK(changes == 1);                   // click, then one switch to wait; the answer holds after that
+        CHECK(previous.why == bg::AbWhy::AssaultHold);
+    }
+
+    // ---- AB: a skipped node does not reset the chosen node's click/wait answer ----
+    {
+        // The order passes a blocked node to reach the chosen one. The skipped node must not take the contest memory over:
+        // the chosen node keeps its hold window instead of clicking on the first enemy tick after ours.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[0] = bg::AbNodeState::HordeContested;          // blocked below, so passed
+        f.clickBlocked[0] = true;
+        f.nodes[1] = bg::AbNodeState::AllianceContested;       // chosen: our contest
+        bg::AbMemory memory;
+        CHECK(bg::AbChooseObjective(f, memory, 0).why == bg::AbWhy::AssaultHold);
+        CHECK(memory.contest.node == 1);
+
+        f.nodes[1] = bg::AbNodeState::HordeContested;          // the enemy's column turns live
+        CHECK(bg::AbChooseObjective(f, memory, 1000).why == bg::AbWhy::AssaultHold);
+        CHECK(bg::AbChooseObjective(f, memory, bg::kAbContestHoldMs - 1).why == bg::AbWhy::AssaultHold);
+        CHECK(bg::AbChooseObjective(f, memory, bg::kAbContestHoldMs + 1000).why == bg::AbWhy::Assault);
     }
 
     // ---- AB: a defender's click/stand answer is held while its node's column flickers ----
@@ -667,15 +701,27 @@ int main()
         f.nodes[2] = bg::AbNodeState::HordeOccupied;           // Farm ours
         f.nodes[1] = bg::AbNodeState::AllianceContested;       // the enemy is taking the Blacksmith
         bg::AbMemory memory;
+        bg::AbClickState click;
         std::uint32_t changes = 0;
         std::uint32_t actions = 0;
+        std::uint32_t clicks = 0;
+        std::uint32_t refused = 0;
         bg::AbObjective previous;
         for (std::uint32_t tick = 0; tick <= 12; ++tick)
         {
             f.nodes[1] = tick % 2 == 0 ? bg::AbNodeState::AllianceContested : bg::AbNodeState::HordeOccupied;
+            bg::AbPrepareClickFacts(click, f.nodes, tick * 1000, f);
             bg::AbObjective const step = bg::AbChooseObjective(f, memory, tick * 1000);
             CHECK(step.why == bg::AbWhy::Defend);
             CHECK(step.node == 1);
+            bool const send = step.action == bg::AbAction::Click;
+            bool const lands = send && !bg::AbOurs(f.nodes[1], f.side);
+            if (send)
+                ++clicks;
+            if (send && !lands)
+                ++refused;
+            std::int32_t const recordNode = send ? step.node : -1;   // the host records only a click step
+            bg::AbRecordClickAttempt(click, recordNode, f.nodes, f.side, true, lands, tick * 1000);
             if (tick > 0)
             {
                 if (step.action != previous.action)
@@ -686,21 +732,36 @@ int main()
             previous = step;
         }
         CHECK(changes == 0);
-        CHECK(actions == 0);
+        CHECK(actions == 1);                   // the enemy's live column is clicked once, then ours waits
+        CHECK(clicks == 1);
+        CHECK(refused == 0);
+        CHECK(!click.blocked[1]);
 
         // The two contested columns flickering are held the same way.
         f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         f.nodes[1] = bg::AbNodeState::AllianceContested;
         bg::AbMemory contested;
+        bg::AbClickState contestedClick;
         actions = 0;
         changes = 0;
+        clicks = 0;
+        refused = 0;
         for (std::uint32_t tick = 0; tick <= 12; ++tick)
         {
             f.nodes[1] = tick % 2 == 0 ? bg::AbNodeState::AllianceContested : bg::AbNodeState::HordeContested;
+            bg::AbPrepareClickFacts(contestedClick, f.nodes, tick * 1000, f);
             bg::AbObjective const step = bg::AbChooseObjective(f, contested, tick * 1000);
             CHECK(step.why == bg::AbWhy::Defend);
             CHECK(step.node == 1);
+            bool const send = step.action == bg::AbAction::Click;
+            bool const lands = send && !bg::AbOurs(f.nodes[1], f.side);
+            if (send)
+                ++clicks;
+            if (send && !lands)
+                ++refused;
+            std::int32_t const recordNode = send ? step.node : -1;   // the host records only a click step
+            bg::AbRecordClickAttempt(contestedClick, recordNode, f.nodes, f.side, true, lands, tick * 1000);
             if (tick > 0)
             {
                 if (step.action != previous.action)
@@ -711,7 +772,10 @@ int main()
             previous = step;
         }
         CHECK(changes == 0);
-        CHECK(actions == 0);
+        CHECK(actions == 1);
+        CHECK(clicks == 1);
+        CHECK(refused == 0);
+        CHECK(!contestedClick.blocked[1]);
     }
 
     // ---- AB: a captured node still moves the order on at once ----
@@ -723,9 +787,17 @@ int main()
         CHECK(bg::AbChooseObjective(f, memory, 0).why == bg::AbWhy::AssaultHold);
 
         f.nodes[0] = bg::AbNodeState::AllianceOccupied;      // captured while the hold is up
-        bg::AbObjective const next = bg::AbChooseObjective(f, memory, 1000);
-        CHECK(next.node == 1);
-        CHECK(next.why == bg::AbWhy::Assault);
+        for (std::int32_t node = 1; node < std::int32_t(bg::kAbNodeBannerCount); ++node)
+            f.nodes[std::size_t(node)] = bg::AbNodeState::AllianceOccupied;
+        bg::AbObjective const garrison = bg::AbChooseObjective(f, memory, 1000);
+        CHECK(garrison.why == bg::AbWhy::Garrison);
+        CHECK(memory.contest.node == -1);                    // the captured node's answer is done
+
+        // The enemy takes that node again later: the fresh contest clicks at once instead of inheriting the old hold.
+        f.nodes[0] = bg::AbNodeState::HordeContested;
+        bg::AbObjective const fresh = bg::AbChooseObjective(f, memory, 2000);
+        CHECK(fresh.node == 0);
+        CHECK(fresh.why == bg::AbWhy::Assault);
 
         // A node the enemy takes is a clean click target at once too.
         f = AbFacts(bg::BgSide::Alliance, true);
@@ -766,21 +838,72 @@ int main()
         }
         CHECK(changes == 0);
 
-        // Starting on the neutral tick settles on the click instead, and the flicker never takes it back.
+        // Starting on the neutral tick clicks once; when our own contest shows, the answer waits instead of clicking our banner.
         f = AbFacts(bg::BgSide::Horde, false);
         bg::AbMemory neutralFirst;
+        bg::AbClickState neutralClick;
         changes = 0;
+        std::uint32_t refused = 0;
+        std::uint32_t clicks = 0;
         for (std::uint32_t tick = 0; tick <= 12; ++tick)
         {
             f.nodes[2] = tick % 2 == 0 ? bg::AbNodeState::Neutral : bg::AbNodeState::HordeContested;
+            bg::AbPrepareClickFacts(neutralClick, f.nodes, tick * 1000, f);
             bg::AbObjective const step = bg::AbChooseObjective(f, neutralFirst, tick * 1000);
             CHECK(step.node == 2);
-            CHECK(step.why == bg::AbWhy::Assault);
+            bool const send = step.action == bg::AbAction::Click;
+            bool const lands = send && !bg::AbOurs(f.nodes[2], f.side);
+            if (send)
+                ++clicks;
+            if (send && !lands)
+                ++refused;
+            std::int32_t const recordNode = send ? step.node : -1;   // the host records only a click step
+            bg::AbRecordClickAttempt(neutralClick, recordNode, f.nodes, f.side, true, lands, tick * 1000);
             if (tick > 0 && (step.why != previous.why || step.node != previous.node))
                 ++changes;
             previous = step;
         }
-        CHECK(changes == 0);
+        CHECK(changes == 1);
+        CHECK(clicks == 1);
+        CHECK(refused == 0);
+        CHECK(!neutralClick.blocked[2]);
+        CHECK(previous.why == bg::AbWhy::AssaultHold);
+    }
+
+    // ---- AB: the fallback nearest node is kept until another is clearly nearer ----
+    {
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, false);
+        for (std::int32_t node = 0; node < std::int32_t(bg::kAbNodeBannerCount); ++node)
+            f.routeBlocked[std::size_t(node)] = true;
+        f.routeBlocked[1] = false;                    // the home node (0) stays refused, so the fallback pick answers
+        f.routeBlocked[3] = false;
+        f.nodePoints[1] = { 0.0f, 0.0f, 0.0f };
+        f.nodePoints[3] = { 100.0f, 0.0f, 0.0f };
+        bg::AbMemory memory;
+        f.position = { 0.0f, 0.0f, 0.0f };
+        CHECK(bg::AbChooseObjective(f, memory, 0).node == 1);
+        CHECK(memory.fallbackNode == 1);
+
+        // A few yards of walking do not move it: node 3 is only 10 yd nearer here.
+        f.position = { 55.0f, 0.0f, 0.0f };
+        CHECK(bg::AbChooseObjective(f, memory, 1000).node == 1);
+        CHECK(memory.fallbackNode == 1);
+
+        // Clearly nearer (more than kAbNearestSwitchYd) takes over.
+        f.position = { 60.0f, 0.0f, 0.0f };
+        CHECK(bg::AbChooseObjective(f, memory, 2000).node == 3);
+        CHECK(memory.fallbackNode == 3);
+
+        // A current node that stopped answering is resolved, so the other is taken even from further away.
+        f.position = { 0.0f, 0.0f, 0.0f };
+        f.routeBlocked[3] = true;
+        CHECK(bg::AbChooseObjective(f, memory, 3000).node == 1);
+
+        // The fallback pick is forgotten once the home node answers again.
+        f.routeBlocked[0] = false;
+        bg::AbObjective const home = bg::AbChooseObjective(f, memory, 4000);
+        CHECK(home.node == 0);
+        CHECK(memory.fallbackNode == -1);
     }
 
     // ---- AB: a node our own attackers are taking is not a defence while no enemy is there ----
@@ -810,7 +933,7 @@ int main()
         CHECK(!facts.clickBlocked[0]);
 
         for (std::uint8_t attempt = 0; attempt < bg::kAbMaxClickAttempts; ++attempt)
-            bg::AbRecordClickAttempt(click, 0, nodes, true, false, 1000);
+            bg::AbRecordClickAttempt(click, 0, nodes, bg::BgSide::Alliance, true, false, 1000);
         CHECK(click.blocked[0]);
 
         bg::AbPrepareClickFacts(click, nodes, 1000, facts);
@@ -825,6 +948,25 @@ int main()
         click.blockedAtMs[0] = 1000;
         bg::AbPrepareClickFacts(click, nodes, 1000 + bg::kAbClickBlockMs, facts);
         CHECK(!facts.clickBlocked[0]);
+
+        // A click the core refused on our own banner (ours contested or occupied) is not counted: a click-first answer that
+        // keeps trying our banner must not block the node mid-fight.
+        for (bg::AbNodeState ours : { bg::AbNodeState::AllianceContested, bg::AbNodeState::AllianceOccupied })
+        {
+            std::array<bg::AbNodeState, bg::kAbNodeBannerCount> refusedNodes{};
+            refusedNodes[0] = ours;
+            bg::AbClickState refusedClick;
+            for (std::uint8_t attempt = 0; attempt < 2 * bg::kAbMaxClickAttempts; ++attempt)
+                bg::AbRecordClickAttempt(refusedClick, 0, refusedNodes, bg::BgSide::Alliance, true, false, 2000);
+            CHECK(!refusedClick.blocked[0]);
+        }
+
+        // The same refused clicks away from ours still block the node.
+        nodes[0] = bg::AbNodeState::HordeContested;
+        bg::AbClickState enemyClick;
+        for (std::uint8_t attempt = 0; attempt < bg::kAbMaxClickAttempts; ++attempt)
+            bg::AbRecordClickAttempt(enemyClick, 0, nodes, bg::BgSide::Alliance, true, false, 2000);
+        CHECK(enemyClick.blocked[0]);
     }
 
     // ---- The shared layer's movement gate: a step that must survive combat walks, a normal step waits ----

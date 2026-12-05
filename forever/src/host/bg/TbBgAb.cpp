@@ -266,17 +266,20 @@ void TickAbTactics(Player* player, std::uint32_t now)
         lane.routeRefusedAtMs[std::size_t(objective.node)] = now;
 
     bool const attemptedAtNode = stepResult.atNode && (stepResult.clickSent || !player->IsInCombat());
-    AbRecordClickAttempt(lane.click, step.click.node, instance.nodes, attemptedAtNode, stepResult.clickSent, now);
+    AbRecordClickAttempt(lane.click, step.click.node, instance.nodes, side, attemptedAtNode, stepResult.clickSent, now);
 }
 
-bool AbBotActivity(std::uint32_t guid, char const*& role, char const*& objective)
+bool AbBotActivity(std::uint32_t guid, char const*& role, char const*& objective, char const*& why, std::int32_t& node)
 {
     auto const found = Lanes().find(guid);
     if (found == Lanes().end())
         return false;
+    Lane const& lane = found->second;
     // A bot a human commands follows its orders, not the round: the line says so instead of a dash.
-    role = found->second.bound ? "human" : AbRoleWord(AbDefends(guid) ? AbRole::Defender : AbRole::Attacker);
-    objective = found->second.bound ? "orders" : AbWhyWord(found->second.why);
+    role = lane.bound ? "human" : AbRoleWord(AbDefends(guid) ? AbRole::Defender : AbRole::Attacker);
+    objective = lane.bound ? "orders" : AbWhyWord(lane.why);
+    why = AbWhyWord(lane.why);
+    node = lane.bound ? -1 : lane.node;
     return true;
 }
 

@@ -306,7 +306,7 @@ void TickWsgTactics(Player* player, std::uint32_t now)
     ApplyBgObjective(player, step);
 }
 
-bool WsgBotActivity(std::uint32_t guid, char const*& role, char const*& objective)
+bool WsgBotActivity(std::uint32_t guid, char const*& role, char const*& objective, char const*& why, std::int32_t& node)
 {
     auto const found = Lanes().find(guid);
     if (found == Lanes().end())
@@ -314,6 +314,8 @@ bool WsgBotActivity(std::uint32_t guid, char const*& role, char const*& objectiv
     // A bot a human commands follows its orders, not the round: the line says so instead of a dash.
     role = found->second.bound ? "human" : WsgRoleWord(found->second.role);
     objective = found->second.bound ? "orders" : WsgWhyWord(found->second.why);
+    why = WsgWhyWord(found->second.why);
+    node = -1;
     return true;
 }
 

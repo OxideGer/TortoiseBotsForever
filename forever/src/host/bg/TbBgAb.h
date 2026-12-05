@@ -18,8 +18,9 @@ namespace bg
 // One second of the AB objective round for one bot. Called only inside an Arathi Basin match; inert for any other map.
 void TickAbTactics(Player* player, std::uint32_t now);
 
-// The role and objective the round last gave this bot, for `.tb bg status`. False when the round has no lane for it yet.
-bool AbBotActivity(std::uint32_t guid, char const*& role, char const*& objective);
+// The role, objective, step why word and node the round last gave this bot, for `.tb bg status`. False when the round has no
+// lane for it yet.
+bool AbBotActivity(std::uint32_t guid, char const*& role, char const*& objective, char const*& why, std::int32_t& node);
 
 } // namespace bg
 } // namespace TortoiseBots

@@ -2353,18 +2353,20 @@ std::vector<std::string> Status()
             std::string const age = track.lastMoveMs ? std::to_string((now - track.lastMoveMs) / 1000) + "s" : "-";
             char const* role = "-";
             char const* objective = "-";
+            char const* why = "-";
+            std::int32_t node = -1;
             // The round that plays the match the bot is in answers, not the list it queued in: a WSG or AB match a random queue
             // handed out plays its objectives too.
             BgMapInfo const* matchMap = BgMapByMapId(player->GetMapId());
             if (s.enabled && matchMap && matchMap->kind == BgMapKind::Wsg)
-                WsgBotActivity(guid, role, objective);
+                WsgBotActivity(guid, role, objective, why, node);
             else if (s.enabled && matchMap && matchMap->kind == BgMapKind::Ab)
-                AbBotActivity(guid, role, objective);
+                AbBotActivity(guid, role, objective, why, node);
+            std::string const nodeWord = node >= 0 ? std::to_string(node) : "-";
             lines.push_back(Trinity::StringFormat(
-                "bg bot={} role={} objective={} map={} instance={} team={} alive={} move_age={}", player->GetName(), role,
-                objective, matchMap ? matchMap->name : "-", track.instance, TeamWord(player->GetBGTeam()),
-                player->IsAlive() ? 1 : 0,
-                age));
+                "bg bot={} role={} objective={} map={} instance={} team={} alive={} move_age={} why={} node={}",
+                player->GetName(), role, objective, matchMap ? matchMap->name : "-", track.instance,
+                TeamWord(player->GetBGTeam()), player->IsAlive() ? 1 : 0, age, why, nodeWord));
         }
         else
         {

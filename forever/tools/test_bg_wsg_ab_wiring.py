@@ -77,8 +77,8 @@ def check_dispatch(src):
 
 def check_status_roles(src):
     text = src[QUEUE]
-    assert "WsgBotActivity(guid, role, objective);" in text, "status asks the WSG round for the bot's role and objective"
-    assert "AbBotActivity(guid, role, objective);" in text, "status asks the AB round for the bot's role and objective"
+    assert "WsgBotActivity(guid, role, objective, why, node);" in text, "status asks the WSG round for the bot's role and objective"
+    assert "AbBotActivity(guid, role, objective, why, node);" in text, "status asks the AB round for the bot's role and objective"
     assert "matchMap->kind == BgMapKind::Wsg" in text, "the map the bot is in picks the round, not the list it queued in"
     assert "matchMap->kind == BgMapKind::Ab" in text, "a random-queue WSG or AB match still reports its role"
     assert '"bg bot={} role={} objective={} ' in text, "the status line prints the computed role and objective"
@@ -231,7 +231,7 @@ class BgWsgAbWiringTest(unittest.TestCase):
 
     def test_status_mutation(self):
         mutated = sources()
-        mutated[QUEUE] = mutated[QUEUE].replace("WsgBotActivity(guid, role, objective);", "role = \"-\";", 1)
+        mutated[QUEUE] = mutated[QUEUE].replace("WsgBotActivity(guid, role, objective, why, node);", "role = \"-\";", 1)
         self.assertFails(check_status_roles, mutated)
 
     def test_av_default_mutation(self):
