@@ -126,6 +126,27 @@ int main()
         std::vector<bg::WsgRoleSlot> const twoLeft = bg::WsgStickyRoles({ 2, 3 }, threeRoles);
         CHECK(bg::WsgRoleInRoster(twoLeft, 2) == bg::WsgRole::Defender);
         CHECK(bg::WsgRoleInRoster(twoLeft, 3) == bg::WsgRole::Carrier);
+
+        // Five bots lose their only midfielder: the four-bot split has one, so a defender over its quota fills it; every other
+        // role stands.
+        std::vector<bg::WsgRoleSlot> const five = bg::WsgStickyRoles({ 1, 2, 3, 4, 5 }, {});
+        std::vector<bg::WsgRoleSlot> const four = bg::WsgStickyRoles({ 1, 2, 3, 4 }, five);
+        CHECK(bg::WsgRoleInRoster(four, 1) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleInRoster(four, 2) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleInRoster(four, 3) == bg::WsgRole::Midfielder);   // the longest-held surplus defender
+        CHECK(bg::WsgRoleInRoster(four, 4) == bg::WsgRole::Defender);
+
+        // A surplus move never takes the bot carrying the flag: the next-longest holder of the over-quota role goes instead.
+        std::vector<std::uint64_t> const eight = { 1, 2, 3, 4, 6, 7, 9, 10 };
+        std::vector<bg::WsgRoleSlot> const shrunk = bg::WsgStickyRoles(eight, first, 1);
+        CHECK(bg::WsgRoleInRoster(shrunk, 1) == bg::WsgRole::Carrier);     // the flag carrier keeps its role
+        CHECK(bg::WsgRoleInRoster(shrunk, 2) == bg::WsgRole::Midfielder);  // a surplus carrier fills the midfield
+        CHECK(bg::WsgRoleInRoster(shrunk, 3) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleInRoster(shrunk, 4) == bg::WsgRole::Carrier);
+        CHECK(bg::WsgRoleInRoster(shrunk, 6) == bg::WsgRole::Defender);
+        CHECK(bg::WsgRoleInRoster(shrunk, 7) == bg::WsgRole::Defender);
+        CHECK(bg::WsgRoleInRoster(shrunk, 9) == bg::WsgRole::Midfielder);
+        CHECK(bg::WsgRoleInRoster(shrunk, 10) == bg::WsgRole::Midfielder);
     }
 
     // ---- WSG: flag state decode and world-state scoping ----
@@ -440,6 +461,23 @@ int main()
         CHECK(homeContested.why == bg::AbWhy::AssaultHold);
         CHECK(homeContested.node == 0);
         CHECK_NEAR(homeContested.point.x, -bg::kAbHoldYd);
+
+        // A home node the host reported unreachable takes no walk while the cooldown lasts: the defender takes the nearest
+        // reachable node instead of re-pathing to the same contested point every retry window.
+        f = AbFacts(bg::BgSide::Alliance, false);
+        f.nodes[0] = bg::AbNodeState::AllianceContested;
+        f.routeBlocked[0] = true;
+        bg::AbObjective const fallback = bg::AbChooseObjective(f);
+        CHECK(fallback.node == 1);                      // nearest reachable node from the bot at -500
+        CHECK(fallback.action == bg::AbAction::Click);
+        CHECK(fallback.why == bg::AbWhy::Assault);
+
+        // A reachable contested node is still held rather than clicked.
+        f.nodes[1] = bg::AbNodeState::AllianceContested;
+        bg::AbObjective const fallbackHold = bg::AbChooseObjective(f);
+        CHECK(fallbackHold.node == 1);
+        CHECK(fallbackHold.action == bg::AbAction::Hold);
+        CHECK(fallbackHold.why == bg::AbWhy::AssaultHold);
 
         f = AbFacts(bg::BgSide::Horde, false);
         bg::AbObjective const hordeHome = bg::AbChooseObjective(f);

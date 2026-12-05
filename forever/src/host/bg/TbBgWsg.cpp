@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "host/bg/TbBgMapData.h"
+#include "host/bg/TbBgDroppedFlag.h"
 #include "host/bg/TbBgObjective.h"
 #include "host/bg/TbBgQueue.h"
 #include "TbBotMgr.h"
@@ -69,10 +70,9 @@ struct InstanceFlags
     std::uint32_t atMs = 0;
     std::array<WsgFlagState, 2> flagState{};
     std::array<bool, 2> carrierKnown{};
+    std::array<std::uint64_t, 2> carrierGuid{};   // the bot carrying it, kept off a surplus-role move
     std::array<WsgPoint, 2> carrierPoint{};
-    std::array<bool, 2> droppedKnown{};
-    std::array<WsgPoint, 2> droppedPoint{};
-    std::array<bool, 2> droppedSearched{};   // the fallback grid search ran for the current drop
+    std::array<DroppedFlagTrack, 2> dropped;
     // Each side's roles, kept for the bots' whole stay: a death does not move a role, a leaver's role is refilled.
     std::array<std::vector<WsgRoleSlot>, 2> roles;
 };
@@ -120,9 +120,9 @@ bool WsgWorldStatesScoped()
     return scoped;
 }
 
-// The flags, the carriers and the dropped flags of one instance. A drop is normally located from where its carrier stood on the
-// second it dropped; only a drop whose carrier was never seen falls back to one wide grid search for the flag object. A normal
-// round therefore never runs a wide search.
+// The flags, the carriers and the dropped flags of one instance. The flag state only says a flag is on the ground: the live
+// dropped object is confirmed every second and its own position answers, so a knockback or a fall cannot leave bots walking to
+// where the carrier last stood. The carrier point is a one-update hint for a drop the map has not spawned yet.
 InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, Map const* map, std::uint32_t now)
 {
     InstanceFlags& entry = InstanceCache()[battleground->GetInstanceID()];
@@ -149,49 +149,28 @@ InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, M
             if (!carrier || !carrier->HasAura(WsgCarrierAuraOf(side)))
                 continue;
             entry.carrierKnown[index] = true;
+            entry.carrierGuid[index] = guid.GetCounter();
             entry.carrierPoint[index] = { carrier->GetPositionX(), carrier->GetPositionY(), carrier->GetPositionZ() };
         }
 
-        std::vector<GameObject*> found;
         for (std::size_t index = 0; index < 2; ++index)
         {
+            DroppedFlagTrack& track = entry.dropped[index];
             if (entry.flagState[index] != WsgFlagState::Dropped)
             {
-                entry.droppedKnown[index] = false;
-                entry.droppedSearched[index] = false;
+                track.Clear();
                 continue;
             }
-            // A new drop starts a fresh lookup: one wide search at most, and the carrier's last position is the better answer.
             // The carrier of this flag plays for the OTHER side, so the carrier arrays are indexed by that side.
-            if (previousState[index] != WsgFlagState::Dropped)
-            {
-                entry.droppedKnown[index] = false;
-                entry.droppedSearched[index] = false;
-            }
             std::size_t const carrierIndex =
                 SideIndex(BgOtherSide(index == 0 ? BgSide::Alliance : BgSide::Horde));
-            if (!entry.droppedKnown[index] && previousState[index] == WsgFlagState::Carried &&
-                previousCarrierKnown[carrierIndex])
-            {
-                entry.droppedKnown[index] = true;
-                entry.droppedPoint[index] = previousCarrierPoint[carrierIndex];
-            }
-            if (entry.droppedKnown[index] || entry.droppedSearched[index])
-                continue;
-
-            entry.droppedSearched[index] = true;
+            bool const dropJustSeen = previousState[index] == WsgFlagState::Carried &&
+                previousCarrierKnown[carrierIndex];
+            BgPoint const carrierPoint = { previousCarrierPoint[carrierIndex].x,
+                previousCarrierPoint[carrierIndex].y, previousCarrierPoint[carrierIndex].z };
             std::uint32_t const dropped =
                 index == 0 ? kWsgSilverwingFlagDropped : kWsgWarsongFlagDropped;
-            found.clear();
-            sample->GetGameObjectListWithEntryInGrid(found, dropped, kWsgDroppedSearchYd);
-            for (GameObject* flag : found)
-            {
-                if (!flag)
-                    continue;
-                entry.droppedKnown[index] = true;
-                entry.droppedPoint[index] = { flag->GetPositionX(), flag->GetPositionY(), flag->GetPositionZ() };
-                break;
-            }
+            RefreshDroppedFlag(map, dropped, track, dropJustSeen, carrierPoint);
         }
 
         // Roles are sticky per stay: the last answer is the input, so only an entering or a leaving bot changes them.
@@ -199,7 +178,7 @@ InstanceFlags const& FlagsOf(Player* sample, Battleground const* battleground, M
         for (std::size_t index = 0; index < 2; ++index)
         {
             WsgRoster(sample, battleground, index == 0 ? BgSide::Alliance : BgSide::Horde, roster);
-            entry.roles[index] = WsgStickyRoles(roster, entry.roles[index]);
+            entry.roles[index] = WsgStickyRoles(roster, entry.roles[index], entry.carrierGuid[index]);
         }
     }
     return entry;
@@ -282,10 +261,10 @@ void TickWsgTactics(Player* player, std::uint32_t now)
     facts.teamCarrierPoint = flags.carrierPoint[own];
     facts.enemyCarrierKnown = flags.carrierKnown[enemy];
     facts.enemyCarrierPoint = flags.carrierPoint[enemy];
-    facts.ownDroppedKnown = flags.droppedKnown[own];
-    facts.ownDroppedPoint = flags.droppedPoint[own];
-    facts.enemyDroppedKnown = flags.droppedKnown[enemy];
-    facts.enemyDroppedPoint = flags.droppedPoint[enemy];
+    facts.ownDroppedKnown = flags.dropped[own].known;
+    facts.ownDroppedPoint = { flags.dropped[own].x, flags.dropped[own].y, flags.dropped[own].z };
+    facts.enemyDroppedKnown = flags.dropped[enemy].known;
+    facts.enemyDroppedPoint = { flags.dropped[enemy].x, flags.dropped[enemy].y, flags.dropped[enemy].z };
 
     WsgObjective const objective = WsgChooseObjective(facts);
     lane.bound = facts.bound;

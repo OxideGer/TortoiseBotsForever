@@ -10,6 +10,7 @@ What it pins:
   3 Alterac Valley's tactics ship on, and the code fallback is the template's 1
   4 no float literal lives outside BgLimits.h: positions come from the core's spawn data and distances from the named constants
   5 the pure policies' cases (both maps, both sides, a flipped node, a dropped flag) pass in a standalone C++ test
+  6 the dropped-flag locator follows the live game object, not the carrier's last point, in a standalone C++ test
 """
 import pathlib
 import re
@@ -200,6 +201,22 @@ class BgWsgAbWiringTest(unittest.TestCase):
             exe = pathlib.Path(tmp) / "test_bg_wsg_ab_objective_policy"
             build = subprocess.run(
                 ["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT),
+                 "-I", str(ROOT / "forever" / "src"), str(source), "-o", str(exe)],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("0 failed", run.stdout)
+
+    def test_dropped_flag_lookup(self):
+        if shutil.which("g++") is None:
+            self.skipTest("no g++")
+        source = ROOT / "forever/tools/test_bg_dropped_flag.cpp"
+        fakes = ROOT / "forever" / "tools" / "bg_objective_fakes"
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = pathlib.Path(tmp) / "test_bg_dropped_flag"
+            build = subprocess.run(
+                ["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(fakes), "-I", str(ROOT),
                  "-I", str(ROOT / "forever" / "src"), str(source), "-o", str(exe)],
                 capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)

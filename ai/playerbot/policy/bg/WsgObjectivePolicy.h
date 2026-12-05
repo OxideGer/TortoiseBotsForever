@@ -75,35 +75,43 @@ inline constexpr WsgRoleCounts WsgRoleSplit(std::uint32_t teamBots)
     return { std::max<std::uint32_t>(1, (teamBots * 4 + 5) / 10), (teamBots * 3 + 5) / 10 };
 }
 
-// A bot's role for its stay in the match.
+// A bot's role for its stay in the match. `order` is when it last took that role (bigger is newer): a role move always picks
+// the holder who has held its surplus role longest, so the same bots are not shuffled back and forth.
 struct WsgRoleSlot
 {
     std::uint64_t guid = 0;
     WsgRole role = WsgRole::Midfielder;
+    std::uint32_t order = 0;
 };
 
 // The roles of a team, sticky for each bot's stay. `roster` is the guids of the team's free bots present in the instance,
 // dead or alive, ascending; `previous` is the last answer for the same match. A present bot keeps the role it had, a bot the
-// roster has just gained takes a role whose quota is short, and a role whose holder left is refilled from a role over its
-// quota. A death or a resurrection changes nothing: the bot is still in the match.
+// roster has just gained takes a role whose quota is short, and every role whose holder left is refilled from a role over its
+// quota, midfield included. `flagCarrier` is the bot carrying the flag, kept out of those moves: it stays in its role while it
+// runs. A death or a resurrection changes nothing: the bot is still in the match.
 inline std::vector<WsgRoleSlot> WsgStickyRoles(std::vector<std::uint64_t> const& roster,
-    std::vector<WsgRoleSlot> const& previous)
+    std::vector<WsgRoleSlot> const& previous, std::uint64_t flagCarrier = 0)
 {
     std::vector<WsgRoleSlot> roles;
     roles.reserve(roster.size());
     std::vector<char> assigned(roster.size(), 0);
     std::array<std::uint32_t, 3> counts{};
+    std::uint32_t nextOrder = 1;
+    for (WsgRoleSlot const& slot : previous)
+        nextOrder = std::max(nextOrder, slot.order + 1);
     for (std::size_t i = 0; i < roster.size(); ++i)
     {
         WsgRole role = WsgRole::Midfielder;
+        std::uint32_t order = 0;
         for (WsgRoleSlot const& slot : previous)
             if (slot.guid == roster[i])
             {
                 role = slot.role;
+                order = slot.order;
                 assigned[i] = 1;
                 break;
             }
-        roles.push_back({ roster[i], role });
+        roles.push_back({ roster[i], role, order });
         if (assigned[i])
             ++counts[std::size_t(role)];
     }
@@ -118,7 +126,7 @@ inline std::vector<WsgRoleSlot> WsgStickyRoles(std::vector<std::uint64_t> const&
     };
 
     // Fill one role up to its quota: a newcomer first, otherwise promote a holder of a role over its own quota (the largest
-    // surplus, lowest guid wins), which is what refills a role whose holder left.
+    // surplus, then the longest-held role), which is what refills a role whose holder left. The flag carrier is not moved.
     auto const fill = [&](WsgRole want)
     {
         while (counts[std::size_t(want)] < quotaOf(want))
@@ -135,14 +143,17 @@ inline std::vector<WsgRoleSlot> WsgStickyRoles(std::vector<std::uint64_t> const&
                 std::uint32_t bestSurplus = 0;
                 for (std::size_t i = 0; i < roles.size(); ++i)
                 {
-                    if (!assigned[i])
+                    if (!assigned[i] || roles[i].guid == flagCarrier)
                         continue;
                     WsgRole const role = roles[i].role;
                     if (role == want)
                         continue;
                     std::uint32_t const surplus = counts[std::size_t(role)] > quotaOf(role)
                         ? counts[std::size_t(role)] - quotaOf(role) : 0;
-                    if (surplus > bestSurplus)
+                    if (surplus == 0)
+                        continue;
+                    if (surplus > bestSurplus ||
+                        (surplus == bestSurplus && (pick < 0 || roles[i].order < roles[std::size_t(pick)].order)))
                     {
                         bestSurplus = surplus;
                         pick = int(i);
@@ -154,15 +165,20 @@ inline std::vector<WsgRoleSlot> WsgStickyRoles(std::vector<std::uint64_t> const&
             if (assigned[std::size_t(pick)])
                 --counts[std::size_t(roles[std::size_t(pick)].role)];
             roles[std::size_t(pick)].role = want;
+            roles[std::size_t(pick)].order = nextOrder++;
             assigned[std::size_t(pick)] = 1;
             ++counts[std::size_t(want)];
         }
     };
     fill(WsgRole::Carrier);
     fill(WsgRole::Defender);
+    fill(WsgRole::Midfielder);
     for (std::size_t i = 0; i < roles.size(); ++i)
         if (!assigned[i])
+        {
             roles[i].role = WsgRole::Midfielder;
+            roles[i].order = nextOrder++;
+        }
     return roles;
 }
 

@@ -43,8 +43,7 @@ inline constexpr std::uint32_t kAvObjectiveRouteBlockMs = 60000; // a node whose
 
 // BG3/BG4 (WsgObjectivePolicy.h, AbObjectivePolicy.h): the Warsong Gulch flag round and the Arathi Basin node round.
 inline constexpr float kBgClickSearchYd = 12.0f;           // a flag or node banner is searched this far around the bot
-inline constexpr float kWsgDroppedSearchYd = 800.0f;       // fallback grid search when a drop has no cached carrier point (the gulch is about 650 yd long)
-inline constexpr float kWsgDroppedPickupYd = 20.0f;        // a dropped flag is found around the cached drop point inside this (a second of carrier movement plus margin)
+inline constexpr float kWsgDroppedPickupYd = 20.0f;        // a dropped flag is clicked within this of where it lies on the ground
 inline constexpr float kWsgDefendStandYd = 12.0f;          // a defender with nothing to do stands this far from its own flag stand
 inline constexpr float kWsgEscortYd = 8.0f;                // an escort walks to within this of its carrier
 inline constexpr float kWsgAssistYd = 60.0f;               // a flag on the ground is picked up or returned by a non-specialist only inside this

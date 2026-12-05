@@ -368,14 +368,44 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts)
         return AbMake(AbAction::Hold, AbWhy::Garrison, best,
             detail::AbHoldPoint(facts.nodePoints[std::size_t(best)], facts.position, kAbDefendStandYd));
 
-    // Holding nothing yet: hold a home node we already contest, otherwise take it back.
+    // Holding nothing yet: hold a home node we already contest, otherwise take it back. A home node whose route the host
+    // refused takes no walk for the shared retry window, so the defender takes the nearest reachable node instead of re-pathing
+    // to the same point every few seconds.
     std::int32_t const home = AbHomeNode(facts.side);
     std::size_t const homeIndex = std::size_t(home);
-    if (AbOursContested(facts.nodes[homeIndex], facts.side))
-        return detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, home,
-            detail::AbHoldPoint(facts.nodePoints[homeIndex], facts.position, kAbHoldYd));
-    if (!facts.clickBlocked[homeIndex] && !facts.routeBlocked[homeIndex])
-        return AbMake(AbAction::Click, AbWhy::Assault, home, facts.nodePoints[homeIndex]);
+    if (!facts.routeBlocked[homeIndex])
+    {
+        if (AbOursContested(facts.nodes[homeIndex], facts.side))
+            return detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, home,
+                detail::AbHoldPoint(facts.nodePoints[homeIndex], facts.position, kAbHoldYd));
+        if (!facts.clickBlocked[homeIndex])
+            return AbMake(AbAction::Click, AbWhy::Assault, home, facts.nodePoints[homeIndex]);
+    }
+
+    best = -1;
+    float bestDistance2d = 0;
+    bool bestContested = false;
+    for (std::int32_t node = 0; node < std::int32_t(kAbNodeBannerCount); ++node)
+    {
+        std::size_t const index = std::size_t(node);
+        if (facts.routeBlocked[index])
+            continue;
+        bool const holdContested = AbOursContested(facts.nodes[index], facts.side);
+        if (!holdContested && facts.clickBlocked[index])
+            continue;
+        float const distance = detail::AbDistance(facts.position, facts.nodePoints[index]);
+        if (best < 0 || distance < bestDistance2d)
+        {
+            best = node;
+            bestDistance2d = distance;
+            bestContested = holdContested;
+        }
+    }
+    if (best >= 0)
+        return bestContested
+            ? detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, best,
+                detail::AbHoldPoint(facts.nodePoints[std::size_t(best)], facts.position, kAbHoldYd))
+            : AbMake(AbAction::Click, AbWhy::Assault, best, facts.nodePoints[std::size_t(best)]);
     return AbMake(AbAction::Hold, AbWhy::Start, -1, facts.start);
 }
 
