@@ -91,6 +91,13 @@ TEMPLATE_NOTES = {
         "0: the walk to the next point keeps its own retry rule. 1: a walk re-sent without motion is named at its pause "
         "(the retries, the stand-in search and the rescues run first), and a partial route driven nine times without "
         "closing in 5 yd pauses with stall:partial instead of the stuck pause",
+    "AiPlayerbot.DungeonRunSwim":
+        "0: a run-issued move over deep water keeps the liquid rule and pauses. 1: the move, pull or boss point swims at "
+        "the surface (the plan point on a pool floor included), the route is judged by the swim rule (water and ocean pass, "
+        "lava, slime and dark water refuse, a wet stretch over 80 yd refuses), and the walk to it is judged at the swim z. "
+        "Off by default; turn it on for Blackfathom Deeps",
+    "AiPlayerbot.DungeonRunBetweenRunsVendor":
+        "off: known quest-item gap, see issue. 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs.",
 }
 
 # Keys whose behaviour the census cannot show in a "consumed by" column, and that a reader needs in words.
@@ -98,6 +105,8 @@ DOC_NOTES = {
     "AiPlayerbot.XPRate": "a free pool bot's kill earns this multiple of the server's experience (`3.0` by default); "
                           "a hire, an owned alt, an autonomous alt and a bot with a player master stay at the server "
                           "rate, and `1` turns it off",
+    "AiPlayerbot.DungeonRunBetweenRunsVendor": "off: known quest-item gap, see issue (a completed quest's turn-in stack can be sold); "
+                                               "1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs",
 }
 
 # Wired keys that can still stay idle because the server data does not supply what they act on. Kept in a section under

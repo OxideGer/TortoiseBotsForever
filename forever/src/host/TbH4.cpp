@@ -14,6 +14,8 @@
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
+#include "host/run/TbRun.h"
+
 #include "AreaTriggerDataStore.h"
 #include "AreaTriggerTemplate.h"
 #include "ConditionMgr.h"
@@ -883,8 +885,15 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
     // Player::TeleportTo does not end a taxi flight: a character in flight would keep its flight state at the new place.
     if (source->IsInFlight() || dest->IsInFlight())
         return refuse("in-flight", "one of the two is on a taxi");
-    if (!allowCombat && (source->IsInCombat() || dest->IsInCombat()))
-        return refuse("in-combat", "one of the two is in combat");
+    // A run that let its whole fight go (a unit the party cannot attack holds it) is no fight: the setup teleport
+    // goes ahead and is a way out of the stall (Run::CombatLetGo).
+    if (!allowCombat)
+    {
+        bool const sourceQuiet = run::CombatLetGoFor(source->GetGUID());
+        bool const destQuiet = run::CombatLetGoFor(dest->GetGUID());
+        if ((source->IsInCombat() && !sourceQuiet) || (dest->IsInCombat() && !destQuiet))
+            return refuse("in-combat", "one of the two is in combat");
+    }
     if (!allowDeadDestination && !dest->IsAlive())
         return refuse("dead", dest->GetName() + " is dead");
     if (!source->IsAlive() && !revive)
@@ -942,6 +951,24 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
     rec.S("status", "started").N("map", destMapId).N("inst", instanceId).S("tag", revive ? "PRACTICE" : "SETUP");
     result.started = true;
     return result;
+}
+
+// #879: what a refused in-combat test teleport is standing in. The bot's own victim, else the first unit attacking it (its pet's when the bot has
+// neither), named with the entry and guid a tester looks up in the world: "in-combat" alone left the tester to guess which mob held the party.
+std::string CombatWithText(Player* bot)
+{
+    Unit* unit = bot->GetVictim();
+    Pet* pet = bot->GetPet();
+    bool const petLive = pet && pet->IsAlive() && pet->IsInWorld();
+    if (!unit && petLive)
+        unit = pet->GetVictim();
+    if (!unit && !bot->getAttackers().empty())
+        unit = *bot->getAttackers().begin();
+    if (!unit && petLive && !pet->getAttackers().empty())
+        unit = *pet->getAttackers().begin();
+    if (!unit)
+        return "the bot is in combat with no unit it can name (the flag is held without a fight)";
+    return "the bot is in combat with " + unit->GetName() + " (entry " + std::to_string(unit->GetEntry()) + ", guid " + unit->GetGUID().ToString() + ")";
 }
 
 bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
@@ -1029,8 +1056,8 @@ bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         std::string code, text;
         if (bot->IsBeingTeleported())
             code = "teleporting", text = "the bot is being teleported";
-        else if (bot->IsInCombat())
-            code = "in-combat", text = "the bot is in combat";
+        else if (bot->IsInCombat() && !run::CombatLetGoFor(bot->GetGUID()))
+            code = "in-combat", text = CombatWithText(bot);
         else if (!bot->IsAlive() && !revive)
             code = "dead", text = "the bot is dead (add `revive`)";
         else if (bot->GetMapId() != mapId)

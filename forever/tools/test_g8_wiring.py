@@ -38,7 +38,7 @@ class G8Wiring(unittest.TestCase):
     def test_run_tells_the_policy_and_clears_at_the_end(self):
         run = text("forever/src/host/run/TbRun.cpp")
         self.assertIn("DungeonRun::CcOrderTaken(run, order, answer.accepted)", run)
-        finish = run[run.index("uint32 Finish("):]
+        finish = run[run.index("uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)\n{"):]
         finish = finish[:finish.index("\n}\n")]
         self.assertIn("ClearRunCc(rec, nowMs);", finish)
         self.assertLess(finish.index("ClearRunCc(rec, nowMs);"), finish.index("ForgetRun(rec.leader);"))   # the handles still resolve
@@ -88,7 +88,7 @@ class G8Wiring(unittest.TestCase):
     def test_gather_extension(self):
         run = text("forever/src/host/run/TbRun.cpp")
         self.assertIn("gather::Decide(rec.gatherExt", run)
-        self.assertIn("DungeonRun::Resume(run)", run)
+        self.assertIn("DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic)", run)
         # the order of the calls: the extension sits right after the policy's tick, before the executor and before Observe sees the pause
         self.assertLess(run.index("DungeonRun::Tick(run, facts, dt)"), run.index("gather::Decide(rec.gatherExt"))
         self.assertLess(run.index("gather::Decide(rec.gatherExt"), run.index("Issue(rec, order, nowMs"))

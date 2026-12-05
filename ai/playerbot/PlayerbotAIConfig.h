@@ -1265,6 +1265,10 @@ public:
     // The run leader's route picks stay off deep water (DungeonRunPolicy.h DryWalkWanted, the glue's DryWayPath;
     // default off).
     bool dungeonRunDryWalk;
+    // 0 (default): the run's moves keep the liquid rule (deep water pauses). 1: a run-issued move, pull or boss point over
+    // deep water swims at the surface (DungeonRunPolicy.h MoveMaySwim, BotSwimPolicy.h SwimGoalZ), and the route is judged
+    // by the swim rule (TbRunLiquid.h): water and ocean pass, lava, slime and dark water still refuse.
+    bool dungeonRunSwim;
     // A member a run brings back from farther than this is teleported with its combat dropped (0: the old summon).
     float runTeleportReturnYd;
     // A run's bot revived farther than this from the lead bot, and any bot the run brings back, stands still
@@ -1275,10 +1279,18 @@ public:
     // A run's own pull keeps each healer where it stands (TbOrders.cpp HoldRunPullHealers: on "stay" under the pull window,
     // heals only) while the tank is within the pull healer's reach and in its sight; 0: the healer follows as before.
     bool dungeonRunPullHoldHealer;
-    // A member revived away from the party walks the plan's cleared points back instead of following the lead through the
+    // A pull waits while the party's lowest living healer is under this mana percent, and the party rests to the line
+    // (DungeonRunPolicy.h HealerManaShort). After a tick with a dead party member the after-death line holds the next pull.
+    uint32 dungeonRunPullHealerMana;
+    uint32 dungeonRunPullHealerManaAfterDeath;
+    // ... for at most this long; then the pull goes out with a note when the healer is at or above the floor, and the
+    // run pauses naming the healer when it is below.
+    uint32 dungeonRunPullHealerWaitSec;
+    uint32 dungeonRunPullHealerFloor;
+    // A member revived away from the party walks to the lead bot instead of the plan's earlier points or a follow through the
     // packs the party never cleared (DungeonRunPolicy.h RouteReturnTick); 0: the old follow.
     bool dungeonRunReviveRouteReturn;
-    // ... and no progress to its next point for this long stops the member where it stands and pauses the run naming it.
+    // ... and no progress toward the lead bot for this long brings it there by teleport (bots only).
     uint32 dungeonRunRouteReturnStallSec;
     // ... and starts only for a member this far from the lead bot (or at the instance entrance): a resurrection near the party just follows.
     float dungeonRunRouteReturnFarYd;
@@ -1467,6 +1479,8 @@ public:
     // item-level-derived required level is above the bot. Restores what the
     // Turtle item data does through the core's own required-level check.
     bool autoEquipUpgradeRespectsRequiredLevel = true;
+    // Between-runs automatic vendor of a dungeon run: off by default (a known quest-item gap, see the issue).
+    bool dungeonRunBetweenRunsVendor = false;
     bool claimedBotSelfEquip = true;
     // Equip-upgrade score threshold (AG-1): a new item must beat the old
     // stat weight by this factor to count as an upgrade. Stops epsilon
