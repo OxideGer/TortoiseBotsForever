@@ -2775,7 +2775,9 @@ struct Run
     // A step change starts both over.
     std::unordered_map<std::uint64_t, OwnUnitFact> stepFightLast;
     std::unordered_set<std::uint64_t> stepFightFled; // seen fleeing at kFleeFinishHealthPct or under
-    std::uint32_t fledHoldMs = 0; // how long a fled survivor out of reach has held the row (kFledHoldWaitMs)
+    // How long each fled survivor has stood out of the run's reach without a break (kFledHoldWaitMs): one clock per unit,
+    // dropped when it comes back into reach, dies or stops holding.
+    std::unordered_map<std::uint64_t, std::uint32_t> fledHoldMs;
     // What holds the current step out of combat this tick (StepHoldText, set at the start of the step's tick, empty:
     // nothing holds it) and the step it was computed for: the run's `hold` events start and end on its changes.
     std::string holdText;
@@ -5012,7 +5014,7 @@ inline void ResetStep(Run& r)
     r.residueOutOfReach.clear();
     r.spawnHoldMs = 0;
     r.spawnHoldSpent = false;
-    r.fledHoldMs = 0;
+    r.fledHoldMs.clear();
     r.patrolSeen.clear();
     EndBigWalk(r);
     r.joinerSeen.clear();
@@ -19423,8 +19425,10 @@ inline bool StepFightUnitOutOfReach(Run const& r, Facts const& f, OwnUnitFact co
 {
     if (StepFightUnreadHolds(r, u))
         return true;
-    return StepFightUnitHolds(r, u) && r.stepFightFled.count(u.guid) &&
-        StepFightLeashYd(r, f, u.x, u.y, u.z) > kFleeFinishLeashYd;
+    // Read alive: by what it does now. Fleeing now, or still at low health after a low-health flee (a runner standing with
+    // the pack it ran to); one that reset whole at its spawn is a leashed survivor and is pulled again as before.
+    bool const runner = (u.fleeing || r.stepFightFled.count(u.guid)) && StepFightLowHealth(u.health);
+    return StepFightUnitHolds(r, u) && runner && StepFightLeashYd(r, f, u.x, u.y, u.z) > kFleeFinishLeashYd;
 }
 
 // A held record unit as the notes name it: entry, health and handle, from its last alive read when the lookup found none,
@@ -19735,19 +19739,29 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
         // A held survivor out of the run's reach (it fled out of the map's lookup, or farther than the flee finish goes):
         // no pull from there and no walk on. The row waits kFledHoldWaitMs for it to come back or die, then pauses
         // naming it (Gnomeregan row 148, 12-06).
+        // Each runner keeps its own clock: one that comes back into reach, dies or stops holding drops it, so a second
+        // runner never inherits the first one's wait.
+        std::unordered_map<std::uint64_t, std::uint32_t> clocks;
         std::string fled;
         std::size_t fledN = 0;
+        bool anyOut = false;
         for (OwnUnitFact const& u : f.stepFightUnits)
             if (StepFightRecordHolds(r, u) && StepFightUnitOutOfReach(r, f, u))
             {
+                anyOut = true;
+                auto const was = r.fledHoldMs.find(u.guid);
+                std::uint32_t const ms = (was == r.fledHoldMs.end() ? 0u : was->second) + dt;
+                clocks[u.guid] = ms;
+                if (ms < kFledHoldWaitMs)
+                    continue;
                 ++fledN;
                 if (fled.size() < 200)
                     fled += (fled.empty() ? "" : ", ") + StepFightHeldText(r, f, u);
             }
-        if (fledN)
+        r.fledHoldMs = std::move(clocks);
+        if (anyOut)
         {
-            r.fledHoldMs += dt;
-            if (r.fledHoldMs < kFledHoldWaitMs)
+            if (!fledN)
             {
                 r.note = StepFightHoldNote(r, f) + "; the run does not chase a runner past " +
                     Num(kFleeFinishLeashYd) + " yd";
@@ -19765,6 +19779,7 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
         r.spawnHoldSpent = true; // the caller clears the row this tick (SpawnHoldExpiredNote names what stood)
         return false;
     }
+    r.fledHoldMs.clear(); // a re-pull goes on: a runner's wait starts over once nothing else can be pulled
     r.note = StepFightHoldNote(r, f);
     auto const heldList = [&]()
     {
@@ -29543,10 +29558,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (f.stepFightRead)
         for (const OwnUnitFact& u : f.stepFightUnits)
         {
-            if (u.state == OwnUnitState::Dead)
+            if (u.state == OwnUnitState::Dead || (u.state == OwnUnitState::Gone && !StepFightUnreadHolds(r, u)))
             {
+                // A Gone unit that did not run (an add despawned whole, a summon's end) leaves as before; a runner stays.
                 r.stepOwnFought.erase(u.guid);
-                r.stepFightLast.erase(u.guid);
+                if (u.state == OwnUnitState::Dead)
+                    r.stepFightLast.erase(u.guid); // a Gone one keeps it for this tick's clear note
             }
             else if (u.state == OwnUnitState::Alive && r.stepOwnFought.count(u.guid))
             {

@@ -26879,6 +26879,60 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         Tick(r, after);
         CHECK(r.state == State::Paused && Has(r.note, "6212 8% 0x0000000000000101") && Has(r.note, "yd from the fight"));
     }
+    // A runner that reset whole at its spawn 70 yd out is a leashed survivor again: pulled as before (review round 9).
+    {
+        Run r = Start(&plan);
+        fought(r, 8, true);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        after.stepFightUnits = {Held(0x101, 6212, 100)};
+        after.stepFightUnits[0].x = 120.0f;
+        CHECK(Tick(r, after).compare(0, 9, "pullback ") == 0);
+    }
+    // Each runner has its own clock: a second runner lost after the first died does not inherit its wait.
+    {
+        Run r = Start(&plan);
+        fought(r, 8, true);
+        UnitFact other = Unit(0x202, 6234, 3.0f);
+        other.x = 3.0f;
+        other.health = 9;
+        other.maxHealth = 100;
+        other.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {other};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x202));
+        OwnUnitFact gone1;
+        gone1.guid = 0x101;
+        gone1.state = OwnUnitState::Gone;
+        Facts after = Party(0);
+        after.packClearRepulls = 0; // no re-pull of the near one: only the runner rule acts
+        after.stepFightRead = true;
+        after.stepFightUnits = {gone1, Held(0x202, 6234, 9)};
+        after.stepFightUnits[1].x = 120.0f;
+        after.stepFightUnits[1].fleeing = true;
+        after.stepFightUnits[1].state = OwnUnitState::Dead;
+        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            Tick(r, after);
+        CHECK(r.state == State::Running && r.step == 0);
+        // 0x101 dies just before its wait ends and 0x202 is lost now (it was dead above only as a test device: revive it)
+        r.stepOwnFought.insert(0x202);
+        r.stepFightLast[0x202] = Held(0x202, 6234, 9);
+        Facts next = after;
+        OwnUnitFact gone2;
+        gone2.guid = 0x202;
+        gone2.state = OwnUnitState::Gone;
+        next.stepFightUnits = {Held(0x101, 6212, 0, OwnUnitState::Dead), gone2};
+        Tick(r, next);
+        Tick(r, next);
+        CHECK(r.state == State::Running && r.step == 0);
+        for (std::uint32_t ms = 2 * kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            Tick(r, next);
+        CHECK(r.state == State::Paused && Has(r.note, "6234 9% 0x0000000000000202") && !Has(r.note, "6212"));
+    }
     // A fear on a whole unit is no runner: read alive 80 yd out at 90 %, it is pulled again as before.
     {
         Run r = Start(&plan);

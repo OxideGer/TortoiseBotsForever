@@ -2121,7 +2121,17 @@ void ReadStep(Ctx& c, Facts& f)
     {
         f.stepFightRead = true;
         std::size_t lookups = 0;
+        // Runners first (DungeonRun::StepFightUnitRan): a unit that holds the row while the map does not find it must be
+        // looked up within the budget every tick, never left Unknown behind the cap while it lies dead.
+        std::vector<std::uint64_t> order;
+        order.reserve(run.stepOwnFought.size());
         for (std::uint64_t handle : run.stepOwnFought)
+            if (DungeonRun::StepFightUnitRan(run, handle))
+                order.push_back(handle);
+        for (std::uint64_t handle : run.stepOwnFought)
+            if (!DungeonRun::StepFightUnitRan(run, handle))
+                order.push_back(handle);
+        for (std::uint64_t handle : order)
         {
             DungeonRun::OwnUnitFact fact;
             fact.guid = handle;
