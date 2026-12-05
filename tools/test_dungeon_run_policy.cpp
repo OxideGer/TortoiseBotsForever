@@ -22430,6 +22430,30 @@ static void TestLeadOffMapPauseResumesByItself()
     CHECK(!LeadBackWhilePaused(u, true, 10000) && u.state == State::Running);
 }
 
+// A closed-door hold that the lead's own trip off the plan map renames keeps its resume condition: the door read
+// open is still what ends it. The lead coming back does not resume a run that stands at a closed door.
+static void TestDoorHoldSurvivesLeadOffMap()
+{
+    DungeonPlan plan = DoorPlan();
+    plan.map = 36;
+    Run r = Start(&plan);
+    Facts closed = DoorFacts("Hypeer", true);
+    CHECK(GlueDoorTick(r, closed).empty());
+    CHECK(r.state == State::Paused && r.doorPaused);
+    std::string const doorNote = r.note;
+    CHECK(RenamePauseToLeadOffMap(r, true, true, false, 0, plan.map));
+    CHECK(r.state == State::Paused && r.leadOffMapPaused && r.doorPaused);
+    CHECK(r.note == "lead off the plan map: the lead bot is not on the plan's map (36)");
+    // Back on the plan's map, the door still closed: the off-map name goes on, the door's reason is what stands.
+    CHECK(!LeadBackWhilePaused(r, true, kLeadBackSettleMs * 2) && r.state == State::Paused);
+    CHECK(r.doorPaused && r.leadOffMapPaused);
+    CHECK(r.note == doorNote);
+    // The door reads open: the hold ends, and the off-map name with it.
+    Facts open = DoorFacts("Hypeer", false);
+    CHECK(DoorOpenWhilePaused(r, open));
+    CHECK(r.state == State::Running && !r.doorPaused && !r.leadOffMapPaused);
+}
+
 // The paused tick renames a pause to `lead-off-map` only when that pause goes on by itself: the name brings the
 // automatic resume with it (LeadBackWhilePaused). A pause that needs a human (a wipe loop, a death loop, a back-off,
 // a step's ceiling, a player's order) keeps its note and its stop.
@@ -45841,6 +45865,7 @@ int main()
     TestWalkBackResendBound();
     TestCeilingPauseResumesByItself();
     TestLeadOffMapPauseResumesByItself();
+    TestDoorHoldSurvivesLeadOffMap();
     TestLeadOffMapRenameOnlyForSelfResumingPauses();
     TestLeadCountsOffMapStates();
     TestDeadLeadOffPlanMapStaysPaused();

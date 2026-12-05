@@ -1,4 +1,4 @@
-"""Wiring pins: a commander binding never moves a live bot-led run's lead, and the party follows the lead.
+"""Wiring pins: a commander binding never moves a live bot-led run's party, and the party follows the lead.
 
 The decision is pure (forever/src/host/run/TbRunFollowPure.h) and
 forever/tools/test_834_run_lead_follow.cpp exercises it standalone. These pins prove the decision is reached from the
@@ -58,7 +58,7 @@ class RunLeadFollow(unittest.TestCase):
     def test_the_pure_rule_is_the_acceptance(self):
         self.assertIn("return MasterTarget::Nobody;\n    return leadReadable ? MasterTarget::RunLead : MasterTarget::LeadUnreadable;", PURE)
         self.assertIn("return groupMasterReadable && !groupMasterIsCommander ? LeadFallbackChoice::GroupMaster : LeadFallbackChoice::StandStill;", PURE)
-        self.assertIn("return !(botLedRun && isLead);", PURE)
+        self.assertIn("return !botLedRun;", PURE)
         build = pathlib.Path(tempfile.mkdtemp(prefix="tbf834-follow-"))
         try:
             ran = compile_and_run(TEST_CPP, build / "pure", [ROOT / "forever/src"])
@@ -113,12 +113,14 @@ class RunLeadFollow(unittest.TestCase):
         self.assertIn("if (!runLeadHeld)", update)
         self.assertIn("if (!runLeadHeld && group", update)
 
-    def test_no_master_move_for_the_run_lead(self):
-        # The catch-up teleport: the run's gate sits before every reason and before TeleportTo(master...).
+    def test_no_master_move_for_the_run_party(self):
+        # The catch-up teleport: the run's gate sits before every reason and before TeleportTo(master...), and it
+        # covers every member, not only the lead (a commander outside the instance pulls nobody out).
         think = func(MANAGER, "void BotMgr::Think(")
         gate = think.index("MasterMoveAllowed(")
         teleport = think.index("TeleportTo(master->GetWorldLocation())")
         self.assertIn("BotLedRunLead(me)", think[gate - 200:gate + 200])
+        self.assertIn("MasterMoveAllowed(!runLead.IsEmpty())", think)
         self.assertLess(gate, teleport)
 
         # The navmesh rescue beside the master: a run's crew uses the lead, and the lead itself no master at all.
@@ -148,6 +150,12 @@ class RunLeadFollow(unittest.TestCase):
         self.assertIn("lead off the plan map: the lead bot is not on the plan's map (", policy)
         # The pauses that need a human never take the name: their note and their stop stay.
         self.assertIn("leadOffMapPaused = false; // PauseLeadOffMap sets it after", policy)
+        # A door hold renamed to the off-map name keeps its own resume condition, so the lead's return does not resume
+        # a run still at a closed door.
+        lead_pause = func(policy, "inline void PauseLeadOffMap(")
+        self.assertIn("r.doorPaused = true;", lead_pause)
+        lead_back = func(policy, "inline bool LeadBackWhilePaused(")
+        self.assertIn("if (r.doorPaused)", lead_back)
 
 
 if __name__ == "__main__":

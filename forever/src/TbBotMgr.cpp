@@ -2776,11 +2776,11 @@ void BotMgr::Think(Bot& bot, Player* me)
             }
         }
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-        else if (ObjectGuid const runLead = TortoiseBots::run::BotLedRunLead(me);
-                 !TortoiseBots::run::MasterMoveAllowed(!runLead.IsEmpty(), runLead == me->GetGUID()))
+        else if (ObjectGuid const runLead = TortoiseBots::run::BotLedRunLead(me); !TortoiseBots::run::MasterMoveAllowed(!runLead.IsEmpty()))
         {
-            // A live bot-led run's lead is never put next to its master. The `.tb master` commander may stand outside the
-            // instance; the run's plan map is where the lead belongs, and its own rescue and regroup handle it.
+            // A live bot-led run's party is never put next to its master, and the brake comes before the instanceExit
+            // lift above: the `.tb master` commander may stand outside the instance, and the run regroups its own
+            // party (the lead on the plan map, a member beside the lead) instead.
             wanted = false;
             bot.followBlocked = false;
         }

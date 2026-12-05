@@ -2545,10 +2545,13 @@ struct Run
     // door read open ends it (DoorOpenWhilePaused, then the run goes on by
     // itself); `.bot run resume` keeps it while the door reads closed
     // (ResumeChecked); `.bot run skip` walks the party past it by hand (the leg
-    // is decided). Pause and Resume clear it.
+    // is decided). Pause and Resume clear it, except that PauseLeadOffMap keeps
+    // it alongside the off-map condition: the hold's resume condition survives a
+    // lead trip off the plan map, and the lead's return does not resume it.
     bool doorPaused = false;
     std::uint8_t doorPausedLeg = 0;
     std::string doorPausedAsk; // the hold's ask (what opens the door), for the resume's refusal
+    std::string doorPausedNote; // the hold's own pause note, restored when the lead returns to a still-closed door
     std::string say;           // what the bots say on /s this tick (TakeSay); "" none
     // DoorKeyOpen: the leg whose door a carrier bot is opening (-1 none), the
     // open orders sent for it and the time since the last one.
@@ -3546,7 +3549,9 @@ struct Run
     std::uint32_t ceilingQuietMs = 0;
     // The pause is the lead bot's off the plan's map (PauseLeadOffMap): once the
     // lead bot is back on it for kLeadBackSettleMs the run goes on by itself,
-    // once per step (LeadBackWhilePaused). Any other pause, Resume and Skip clear it.
+    // once per step (LeadBackWhilePaused). A door hold renamed into this pause
+    // keeps its own condition (doorPaused), which still has to allow the resume.
+    // Any other pause, Resume and Skip clear it.
     bool leadOffMapPaused = false;
     std::uint32_t leadBackMs = 0;
     // The pause is the 5 min player hold's (PausePlayerHold): once the player is
@@ -7876,7 +7881,21 @@ inline void TrackRouteWhilePaused(Run& r, bool leadAlive, float x, float y, floa
 // beside the player).
 inline void PauseLeadOffMap(Run& r, unsigned planMap)
 {
+    // A door hold the lead's trip renames keeps its own resume condition (the door read open) alongside the off-map
+    // one: Pause clears it, so it is put back after. Without it, the lead's return would resume a run still at a
+    // closed door (LeadBackWhilePaused's gate).
+    bool const doorHeld = r.state == State::Paused && r.doorPaused;
+    std::uint8_t const doorLeg = r.doorPausedLeg;
+    std::string const doorAsk = r.doorPausedAsk;
+    std::string const doorNote = r.doorPausedNote;
     Pause(r, "lead off the plan map: the lead bot is not on the plan's map (" + std::to_string(planMap) + ")");
+    if (doorHeld)
+    {
+        r.doorPaused = true;
+        r.doorPausedLeg = doorLeg;
+        r.doorPausedAsk = doorAsk;
+        r.doorPausedNote = doorNote;
+    }
     r.leadOffMapPaused = true;
     r.resumesByItself = true;
 }
@@ -7911,7 +7930,8 @@ inline bool LeadStandsOffPlanMap(bool present, bool inWorld, bool teleporting, s
 // The paused tick's rename: a pause that goes on by itself, whose lead can be read on another map, becomes the
 // lead-off-map pause at once, so the real cause is named without waiting for the pause's own resume. Renaming a pause
 // that needs a human would lose its note and let LeadBackWhilePaused resume it by itself: those keep the pause they
-// made. A player's pause is never renamed. True when it renamed.
+// made. A door hold keeps its resume condition through the rename (PauseLeadOffMap). A player's pause is never
+// renamed. True when it renamed.
 inline bool RenamePauseToLeadOffMap(Run& r, bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap)
 {
     if (r.state != State::Paused || PausedByPlayer(r) || !PauseGoesOnByItself(r) ||
@@ -7922,6 +7942,8 @@ inline bool RenamePauseToLeadOffMap(Run& r, bool present, bool inWorld, bool tel
 }
 // leadBack: the lead bot is no longer off the plan's map (!LeadCountsOffMap: a dead one ON the plan's map counts as back, its
 // regroup runs next; a dead one away from it stays off the map, so the pause holds). Once per step; never a player's pause.
+// A pause that also carries a door hold (PauseLeadOffMap kept it through the rename) does not resume here while the door
+// still reads closed: the hold's own note stands, and DoorOpenWhilePaused ends it.
 inline bool LeadBackWhilePaused(Run& r, bool leadBack, std::uint32_t dt)
 {
     if (r.state != State::Paused || !r.leadOffMapPaused || PausedByPlayer(r) || r.leadBackResumedStep == r.step)
@@ -7934,6 +7956,14 @@ inline bool LeadBackWhilePaused(Run& r, bool leadBack, std::uint32_t dt)
     r.leadBackMs += dt;
     if (r.leadBackMs <= kLeadBackSettleMs)
         return false;
+    if (r.doorPaused)
+    {
+        // The pause the lead's trip renamed also waits on the door: a closed one keeps the hold (and says so) even
+        // with the lead back; the door read open ends it through DoorOpenWhilePaused.
+        r.leadBackMs = 0;
+        r.note = r.doorPausedNote;
+        return false;
+    }
     r.leadBackResumedStep = r.step;
     if (!Resume(r, ResumeKind::Automatic))
         return false;
@@ -8174,6 +8204,7 @@ inline void PauseDoor(Run& r, std::uint8_t leg, const std::string& ask, const st
     r.doorPaused = true;
     r.doorPausedLeg = leg;
     r.doorPausedAsk = ask;
+    r.doorPausedNote = note;
     r.resumesByItself = true;
 }
 

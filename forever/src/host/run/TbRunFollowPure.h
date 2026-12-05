@@ -50,12 +50,13 @@ inline LeadFallbackChoice ChooseLeadFallback(bool groupMasterReadable, bool grou
     return groupMasterReadable && !groupMasterIsCommander ? LeadFallbackChoice::GroupMaster : LeadFallbackChoice::StandStill;
 }
 
-// The catch-up teleport (BotMgr::Think) and the navmesh rescue (MovementAction::TryPlaceUnstick) put a bot beside its
-// master. A live bot-led run's lead is never moved to its master: the plan map is where it belongs, and the run's own
-// rescue and regroup handle it.
-inline bool MasterMoveAllowed(bool botLedRun, bool isLead)
+// The catch-up teleport (BotMgr::Think) puts a bot beside its durable master, the `.tb master` commander. While a
+// bot-led run is live NO member of its party is moved there, the lead no more than any other: the lead belongs on the
+// plan map, and a member belongs wherever the run's plan put it (its `master target` is the run's lead; the navmesh
+// rescue already lands a member beside that lead). Cross-map regrouping is the run's, never the commander's.
+inline bool MasterMoveAllowed(bool botLedRun)
 {
-    return !(botLedRun && isLead);
+    return !botLedRun;
 }
 }
 }
