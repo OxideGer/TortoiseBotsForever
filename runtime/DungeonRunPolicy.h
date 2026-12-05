@@ -3802,7 +3802,9 @@ struct Run
 
 // The row's own end (FightStepEnd): the fruitless-round count reads it before it pauses, so a row the step has really
 // cleared is its own end and no pause. An empty unit list on a step point out of the lead bot's sight is no cleared
-// pack (NotYet): the glue does not read a step's creatures from there.
+// pack (NotYet): the glue does not read a step's creatures from there. The row's residue includes every unit its own
+// fight engaged and left alive, wherever it stands (ClassifyPullRead's fought rule), so a survivor of the fight past
+// the read's bands still holds the step.
 enum class FightEnd : std::uint8_t { NotYet, OutOfReach, Friendly, Cleared, BossDown };
 inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s);
 
@@ -17261,21 +17263,30 @@ inline bool SameFloorUnder(bool groundFound, float groundZ, float centreZ)
 {
     return groundFound && std::fabs(groundZ - centreZ) <= kPackResidueZYd;
 }
-// A unit of the step's entry left alive within kPullRowAliveYd of the pull point is the row's own pack when this step
-// fought it (its handle was recorded in combat on this step) or its own spawn lies in the step's radius (a pack member
-// that walked out of the radius). A unit of the same entry that the step never fought and that spawns elsewhere is a
+// A unit whose own spawn lies in the step's radius, left alive within kPullRowAliveYd of the pull point, is the row's
+// own pack (a pack member that walked out of the radius). A unit of the same entry that spawns elsewhere is a
 // deliberately skipped pack, not residue: re-pulling it drags in a second pack. Not one that fled at low health (it
-// left the pack) and not one on another floor.
+// left the pack) and not one on another floor. A unit the step FOUGHT is settled by ClassifyPullRead before this,
+// wherever it stands.
 inline bool PullRowLeft(const PullReadIn& in, float radius)
 {
-    bool const fought = in.foughtThisStep || SpawnOwned(in, radius);
-    return !in.fleeing && fought && in.fromPoint <= kPullRowAliveYd && std::fabs(in.dz) <= kPackResidueZYd;
+    return SpawnOwned(in, radius) && !in.fleeing && in.fromPoint <= kPullRowAliveYd &&
+        std::fabs(in.dz) <= kPackResidueZYd;
 }
 // `patrolSeeYd`: how far outside the radius a waypoint patroller is listed (kStandPullSeeYd on a stand-pull pull row).
 inline PullRead ClassifyPullRead(const PullReadIn& in, float radius, float marginYd, float patrolSeeYd = kPatrolSeeYd)
 {
     if (in.fromPoint <= radius)
         return PullRead::Unit;
+    // A unit this step's fight engaged is the row's own wherever it now stands: the bands below (the radius, the 40 yd
+    // row ring, the height, the spawn the unit rows name) tell a pack the step never fought from one it did, and a
+    // fight is proof enough. A row is pulled from where the party stands, not from its own point, so its pack walks
+    // over and fights at the party's stand; a survivor of that fight can stand past every band (Gnomeregan's wall,
+    // 12-05: the row cleared with a hostile at 8 % left at the stand, and the walk re-pulled it a step later).
+    // Residue here means the step is not over (FightStepEnd) and the survivor is pulled again (PackResidueTick);
+    // one that cannot be attacked is not open (PackResidueOpenUnit), by its flag, never by its health.
+    if (in.foughtThisStep)
+        return PullRead::Residue;
     // The step's unit rows bind its patrollers (and its residue band) to the spawns they name: a creature of the
     // entry spawned elsewhere (another patrol's loop inside the scan range) is no unit of this step's.
     if (in.stepAuthoredSpawn && !in.authoredSpawn)
@@ -17356,11 +17367,15 @@ inline std::string PassedResidueNote(const Run& r, const Facts& f, const PlanSte
         to += std::to_string(u.entry) + " " + GuidArg(u.guid) + (left ? ": " + out->second : std::string());
     }
     std::string note;
-    std::string const band = Num(s.radius + f.packClearMarginYd);
+    // The band the listed units are in: the row's own ring, or how far past it one the step fought stands.
+    float band = s.radius + f.packClearMarginYd;
+    for (const UnitFact& u : f.packResidue)
+        if (u.hostile && (r.residueOutOfReach.count(u.guid) || r.passed.count(u.guid) || r.unreachable.count(u.guid)))
+            band = std::max(band, u.distSpot);
     if (n)
-        note += "; " + std::to_string(n) + " left within " + band + " yd that pulls drew no fight (" + list + ")";
+        note += "; " + std::to_string(n) + " left within " + Num(band) + " yd that pulls drew no fight (" + list + ")";
     if (nReach)
-        note += "; " + std::to_string(nReach) + " left within " + band + " yd out of the party's reach (" + reach + ")";
+        note += "; " + std::to_string(nReach) + " left within " + Num(band) + " yd out of the party's reach (" + reach + ")";
     return note;
 }
 
@@ -17392,7 +17407,12 @@ inline bool PackResidueTick(Run& r, const Facts& f, const PlanStep& s, std::uint
     std::size_t const open = PackResidueOpen(r, f, s);
     if (open == 0)
         return false;
-    float const band = std::max(s.radius + f.packClearMarginYd, kPullRowAliveYd);
+    // The band the survivors are in: the row's own ring, or how far past it one the step fought stands (that unit is
+    // the row's wherever it is, and the note says how far).
+    float band = std::max(s.radius + f.packClearMarginYd, kPullRowAliveYd);
+    for (const UnitFact& u : f.packResidue)
+        if (PackResidueOpenUnit(r, f, u))
+            band = std::max(band, u.distSpot);
     std::string const left = std::to_string(open) + " left within " + Num(band) + " yd of the pull centre";
     if (r.packRepulls >= f.packClearRepulls)
     {
@@ -26358,15 +26378,30 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         for (const UnitFact& u : f.engagedUnits)
         {
+            // The step's fight record: every hostile unit the fight engaged, whichever read listed it. The step's end
+            // reads it back through each unit's last position (pull read: a handle recorded in combat on the step,
+            // PullReadIn::foughtThisStep), so a survivor that this step's fight put at the party's stand is the
+            // row's own there, whatever band or spawn row the read's rules would give it; only one that cannot be
+            // attacked is no fight (never its health). A unit that never engaged here stays out: a deliberately
+            // skipped pack of the same entry is not dragged in.
+            if (u.guid && u.hostile && u.attackable)
+                r.stepFoughtGuids.insert(u.guid);
             if (StepOwnEngagedUnit(r, f, u))
             {
                 r.ownFightGuids.insert(u.guid);
-                r.stepFoughtGuids.insert(u.guid);
                 r.ownFightStep = r.step;
             }
             else if (LaterStepOwnsEngagedUnit(r, f, u))
                 r.ownFightGuids.insert(u.guid);
         }
+        // An add that attacks a party member or its pet is the fight's too, and latched the same way.
+        for (const UnitFact& u : f.partyAttackers)
+            if (u.guid && u.hostile && u.attackable)
+                r.stepFoughtGuids.insert(u.guid);
+        for (const MemberFact& m : f.members)
+            for (const UnitFact& u : m.engaged)
+                if (u.guid && u.hostile && u.attackable)
+                    r.stepFoughtGuids.insert(u.guid);
         // A unit of the run's own crowd control stands in the fight (one object lookup a hold) but neither attacks
         // nor is attacked: it drops out of the engaged read, and the row is no cleared one while the hold lasts.
         if (f.ccHeldRead)

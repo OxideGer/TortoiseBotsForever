@@ -24142,6 +24142,35 @@ static void TestPatrollerOutsideTheRadiusIsWaitedForThenPulled()
     CHECK(r.step == 1 && r.note == "pack cleared");
 }
 
+// A hostile unit that joins a pull step's fight is the step's fight even when the step's own reads never listed it
+// (a neighbour pack's unit, a row's spawn whose plan row resolved elsewhere): the record is what the pull read asks
+// back ("did this step fight it"), so a survivor of the fight is the row's own wherever it stands. A unit that cannot
+// be attacked is no fight and is never recorded: the row summoner's mine must not hold the step.
+static void TestAFightJoinerAndATrapInTheStepFightRecord()
+{
+    DungeonPlan plan = StewardPlan();
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    UnitFact joiner = Unit(0x7a01, 4860, 8.0f);
+    joiner.x = -20.0f;
+    joiner.y = 260.0f;
+    UnitFact trap = Unit(0x7a02, 8035, 6.0f);
+    trap.attackable = false;
+    f.engagedUnits = {joiner, trap};
+    Tick(r, f);
+    CHECK(r.stepFoughtGuids.count(0x7a01));
+    CHECK(!r.stepFoughtGuids.count(0x7a02));
+    CHECK(!r.ownFightGuids.count(0x7a01)); // not the row's own by its reads: only the step's fight record
+    // The read's own answer for it once it stands past every band: the row's, as residue.
+    PullReadIn read;
+    read.fromPoint = 44.6f;
+    read.fromPoint2d = 44.0f;
+    read.foughtThisStep = r.stepFoughtStep == r.step && r.stepFoughtGuids.count(0x7a01) != 0;
+    CHECK(ClassifyPullRead(read, 10.0f, 10.0f) == PullRead::Residue);
+}
+
 // The wait cap: kPatrolWaitMs (60 s), or the row's timeout_s when that is shorter.
 static void WaitOut(std::uint32_t timeoutS, std::uint32_t expectS)
 {
@@ -24397,10 +24426,12 @@ static void TestClassifyPullRead()
     in.fromPoint2d = 40.0f;
     in.ownWaypoint = true;
     CHECK(ClassifyPullRead(in, 20.5f, 0.0f) == PullRead::Patroller);
-    // A unit of the step's own entry within kPullRowAliveYd (40) of the pull point, not fled, that the step fought
-    // (a handle recorded in combat on this step, or spawn-owned by the step) is the row's own pack: residue, so the
-    // step waits for it. The rule is no key's (the band off leaves it standing), and a unit past 40 yd, one that
-    // fled, or one on another floor is left as before.
+    // A unit the step fought (a handle recorded in combat on this step) is the row's own pack wherever it now
+    // stands: residue, so the step waits for it and pulls it again. The rule is no key's (the band off leaves it
+    // standing), and the pull read's bands do not take it back out: a row is pulled from where the party stands,
+    // not from its own point, so its pack fights at the party's stand and the survivor of that fight may stand past
+    // the radius, past kPullRowAliveYd (40), a floor down the ramp, or running at low health. A unit the step never
+    // fought keeps the old rings (spawn-owned within them).
     in = PullReadIn();
     in.fromPoint = 35.0f;
     in.fromPoint2d = 33.0f;
@@ -24446,6 +24477,29 @@ static void TestClassifyPullRead()
     fled.dz = 2.0f;
     fled.fleeing = true;
     CHECK(ClassifyPullRead(fled, 20.5f, 10.0f) == PullRead::Left);
+    // ... the same runner the step fought is residue at 35 yd, or past the 40 yd ring: it fought here, and a
+    // fight-end must not pass while it stands alive and attackable.
+    PullReadIn foughtFled = fled;
+    foughtFled.foughtThisStep = true;
+    CHECK(ClassifyPullRead(foughtFled, 20.5f, 10.0f) == PullRead::Residue);
+    foughtFled.fromPoint = 44.6f;
+    foughtFled.fromPoint2d = 44.0f;
+    CHECK(ClassifyPullRead(foughtFled, 13.7f, 10.0f) == PullRead::Residue);
+    CHECK(ClassifyPullRead(foughtFled, 13.7f, 0.0f) == PullRead::Residue);
+    // ... on the ramp's next floor (the wall's fight drags a unit down), and past the spawn its unit rows name.
+    PullReadIn foughtBelow = foughtFled;
+    foughtBelow.dz = 12.0f;
+    CHECK(ClassifyPullRead(foughtBelow, 13.7f, 10.0f) == PullRead::Residue);
+    foughtBelow.stepAuthoredSpawn = true;   // the step's rows name a 6234 spawn
+    foughtBelow.authoredSpawn = false;      // this one's spawn is another's: no unit of this step's, but it fought
+    CHECK(ClassifyPullRead(foughtBelow, 13.7f, 10.0f) == PullRead::Residue);
+    // ... and untouched: the same unit the step never fought, at the same spot, is a skipped pack's and stays left.
+    foughtBelow.foughtThisStep = false;
+    CHECK(ClassifyPullRead(foughtBelow, 13.7f, 10.0f) == PullRead::Left);
+    PullReadIn unfoughtFar = PullReadIn();
+    unfoughtFar.fromPoint = 44.6f;
+    unfoughtFar.fromPoint2d = 44.0f;
+    CHECK(ClassifyPullRead(unfoughtFar, 13.7f, 10.0f) == PullRead::Left);
     PullReadIn above = PullReadIn();
     above.fromPoint = 35.0f;
     above.fromPoint2d = 35.0f;
@@ -24529,6 +24583,45 @@ static void TestFlyingUnitOverAnotherFloorIsNotResidue()
     CHECK(r.step == 1);
     CHECK(r.note == "pack cleared; nearest of its units left: 11368 0x000000000000c001 6.7 yd from the centre, "
                     "21.1 yd in 3D, 20.0 yd above (flying over another floor)");
+}
+
+// --- Gnomeregan's wall (12-05, live): a row is pulled from where the party stands, not from its own point, so its
+// pack walked ~45 yd and fought at the party's stand. The fight ended with one hostile at 8 % beside the party; it
+// stood past the 40 yd row ring and past the radius, was no unit and no residue, and the step cleared ("fight-end
+// engaged 6212 0 %, 6234 8 %, 8035 100 %; kills 1") while the walk after it re-pulled the same pack. A unit the
+// step fought is residue wherever it stands: the step is not over and the pull goes out again.
+
+static void TestFoughtSurvivorPastTheRowRingHoldsTheStep()
+{
+    DungeonPlan plan = ZgPlateauPlan();
+    Run r = Start(&plan);
+    Facts f = ZgParty();
+    f.packResidue = {Residue(0xc002, 11368, 12.0f, 44.6f, -12160.4f, -1484.6f, 130.9f)};
+    CHECK(Tick(r, f) == "pullback 49154");
+    CHECK(r.step == 0);
+    CHECK(r.note == "pack not cleared: 1 left within 44.6 yd of the pull centre (re-pull 1 of 3); pulling 11368");
+    // The step waits for a survivor it cannot pull (a runner at low health, one settling home): its own repull cap
+    // and the step's idle ceiling bound the wait.
+    DungeonPlan plan2 = ZgPlateauPlan();
+    Run r2 = Start(&plan2);
+    Facts f2 = ZgParty();
+    UnitFact settling = Residue(0xc003, 11368, 12.0f, 44.6f, -12160.4f, -1484.6f, 130.9f);
+    settling.evading = true;
+    f2.packResidue = {settling};
+    CHECK(Tick(r2, f2).empty());
+    CHECK(r2.step == 0);
+    CHECK(r2.note == "waiting for the pack to settle (1 left within 44.6 yd of the pull centre: 11368 0x000000000000c003)");
+    // One the row's summoner left that cannot be attacked is no fight of the step's: the step clears, so a trap (a
+    // mine) never holds it to the idle ceiling. Health plays no part.
+    DungeonPlan plan3 = ZgPlateauPlan();
+    Run r3 = Start(&plan3);
+    Facts f3 = ZgParty();
+    UnitFact trap = Residue(0xc004, 8035, 5.0f, 10.0f, -12160.0f, -1484.0f, 130.9f);
+    trap.attackable = false;
+    f3.packResidue = {trap};
+    CHECK(Tick(r3, f3).empty());
+    CHECK(r3.step == 1);
+    CHECK(r3.note.compare(0, 12, "pack cleared") == 0);
 }
 
 static void TestGroundUnitAboveTheBandIsUnchanged()
@@ -45585,6 +45678,8 @@ int main()
     TestClassifyPullRead();
     TestFlyingUnitOverTheCentresFloorIsResidue();
     TestFlyingUnitOverAnotherFloorIsNotResidue();
+    TestFoughtSurvivorPastTheRowRingHoldsTheStep();
+    TestAFightJoinerAndATrapInTheStepFightRecord();
     TestGroundUnitAboveTheBandIsUnchanged();
     TestAirborneFloorAskedOnlyAboveTheBand();
     TestPullStepWaitsForItsOwnPatrolAtTheFarEnd();

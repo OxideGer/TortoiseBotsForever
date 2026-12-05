@@ -139,6 +139,7 @@ struct Mob
     bool ownWaypoint = false;
     bool boss = false;
     bool critter = false;
+    bool spectator = false; // stands near the pull but never joins the fight: the skipped pack of the same entry
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -190,7 +191,8 @@ public:
         }
         if (scn == "pack" && step->kind == ai::PlanStepKind::Pull)
         {
-            // a patroller 25 yd out, a unit of the pack 12 yd out (residue band), one 40 yd out of the same entries (left), a flier above
+            // a patroller 25 yd out, a unit of the pack 12 yd out (residue band), a unit of the same entry 40 yd out
+            // that never joins the fight (a skipped pack's: left alone, spawned elsewhere)
             for (int k = 0; k < 3; ++k)
             {
                 Mob m;
@@ -198,6 +200,7 @@ public:
                 m.entry = entries.front();
                 m.x = step->x + (k == 0 ? 25.0f : k == 1 ? step->radius + 5.0f : step->radius + 45.0f); m.y = step->y; m.z = step->z;
                 m.ownWaypoint = k == 0;
+                m.spectator = k == 2;
                 mobs.push_back(m);
             }
         }
@@ -382,7 +385,7 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
     if (f.anyInCombat)
     {
         for (Mob const& m : w.mobs)
-            if (m.alive)
+            if (m.alive && !m.spectator)
             {
                 fx::EngagedObs e;
                 e.handle = m.handle; e.entry = m.entry; e.x = m.x; e.y = m.y; e.z = m.z; e.distLead = Dist2(w.x, w.y, m.x, m.y);
