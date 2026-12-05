@@ -1498,25 +1498,67 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
 // combat with its pet, its queued run work dropped, its motion and target cleared, so it stops attacking a unit the
 // party cannot finish. A flag nothing fights is only cleared: the bot has no victim there, an in-flight cast (a
 // bandage) stands, and a bot that engaged since the policy's read keeps its fight.
-void ApplyCombatDrops(DungeonRun::Run const& run, DungeonRun::Facts const& facts)
+// Run::heldCombatDue (HeldCombatDropTick) drops every party bot, the leader included: a member whose flag a unit only
+// holds on its threat list has no engaged read to be named by, and the rest gate must not wait on it. The drop is a
+// run event (combat-drop) naming the held unit, not only a debug line.
+void ApplyCombatDrops(RunRec& rec, DungeonRun::Facts const& facts, uint32 nowMs)
 {
-    for (std::string const& name : DungeonRun::DropCombatNames(run, facts))
+    DungeonRun::Run const& run = rec.run;
+    auto const dropBot = [](Player* bot, bool stopped)
     {
-        Player* bot = ObjectAccessor::FindPlayerByName(name.c_str());
         if (!bot || !bot->IsInWorld() || !bot->IsAlive() || !BotMgr::Instance().IsBot(bot->GetGUID()))
-            continue;
-        if (DungeonRun::DropKindOf(run, name) == DungeonRun::Run::CombatDropKind::Unengaged)
+            return false;
+        if (stopped)
+        {
+            bot->CombatStopWithPets(true);
+            if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot); ai && ai->GetAiObjectContext())
+                ai->Reset(false);
+            bot->GetMotionMaster()->Clear();
+        }
+        else
         {
             if (combat::InFight(FightReadOf(bot)))
-                continue;
-            bot->CombatStopWithPets(false);
-            continue;
+                return false;
+            bot->CombatStopWithPets(false);       // the flag only: an in-flight cast (a bandage) stands
         }
-        bot->CombatStopWithPets(true);
-        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot); ai && ai->GetAiObjectContext())
-            ai->Reset(false);
-        bot->GetMotionMaster()->Clear();
-        sLog.outDebug("TortoiseBots run: dropped %s's combat (a unit it cannot finish)", name.c_str());
+        return true;
+    };
+    bool dropped = false;
+    for (std::string const& name : DungeonRun::DropCombatNames(run, facts))
+        dropped = dropBot(ObjectAccessor::FindPlayerByName(name.c_str()),
+            DungeonRun::DropKindOf(run, name) != DungeonRun::Run::CombatDropKind::Unengaged) || dropped;
+    if (run.heldCombatDue)
+        for (ObjectGuid guid : PartyGuids(rec))
+            dropped = dropBot(InWorld(guid), true) || dropped;
+    if (!dropped)
+        return;
+    // The held unit the drop was for: every engaged unit the group cannot attack, or one the watch proved held
+    // (HpHeldLow, the same band CannotDieTick watches). No engaged read at all (a threat-list-only flag): the shape.
+    std::string why;
+    bool held = false;
+    for (DungeonRun::MemberFact const& m : facts.members)
+        for (DungeonRun::UnitFact const& u : m.engaged)
+            if (!u.attackable || DungeonRun::HpHeldLow(u))
+            {
+                std::string const one = "entry " + std::to_string(u.entry) +
+                    (u.attackable ? " (held at low health)" : " (cannot be attacked)");
+                if (why.find(one) == std::string::npos)
+                    why += (why.empty() ? "" : ", ") + one;
+                held = true;
+            }
+    if (!held)
+    {
+        for (std::string const& name : run.combatDrops)
+            if (DungeonRun::DropKindOf(run, name) != DungeonRun::Run::CombatDropKind::Unengaged)
+                held = true;
+        why = held ? "the units the group cannot finish" : "a combat flag nothing fights";
+    }
+    if (rec.combatDropNoteMs == 0 || nowMs - rec.combatDropNoteMs >= DungeonRun::kCombatDropRepeatMs)
+    {
+        rec.combatDropNoteMs = nowMs ? nowMs : 1;
+        Note(rec, nowMs, "combat-drop",
+            run.step < (run.plan ? run.plan->steps.size() : 0) ? int32(run.step) : -1,
+            "the party's combat with " + why + " is dropped (the run goes on)");
     }
 }
 
@@ -1971,13 +2013,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
         DecisionCaptureService::Instance().BeforeTick(captureKey, run, facts, dt);
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
-    {
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
-        // The policy's combat drops (Run::combatDrops): bots the run named for a combat the party cannot finish (an
-        // unfought flag, a unit the watch proved held, far units, another floor). The host carries them out at once,
-        // bots only; DropCombatNames re-checks each name for the kind it was named for.
-        ApplyCombatDrops(run, facts);
-    }
+    // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
+    // cannot finish (an unfought flag, a unit the watch proved held, far units, another floor), and every party bot
+    // when the held fight's bound is due. Both drivers carry them out at once, bots only (a player-led run's real
+    // player is never touched); DropCombatNames re-checks each name for the kind it was named for.
+    ApplyCombatDrops(rec, facts, nowMs);
     // G8 (item 5): the regroup's gather ceiling ended in a pause. A revived member that is still walking back (or drinking first) is waited for a bounded time more
     // by the policy's own resume (a fresh regroup, its gather ceiling sized by the farthest bot), instead of a pause nobody asked for; the host has no `summon`
     // (decision D3), this is the choice that does less.

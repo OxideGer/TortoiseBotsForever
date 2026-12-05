@@ -32,8 +32,10 @@ class CombatDropsReachTheHost(unittest.TestCase):
         run = text("host/run/TbRun.cpp")
         tick = block(run, "std::string const order = playerLed", "G8 (item 5)")
         self.assertIn("DungeonRun::Tick(run, facts, dt)", tick)
-        self.assertIn("ApplyCombatDrops(run, facts);", tick)
-        self.assertLess(tick.index("DungeonRun::Tick(run, facts, dt)"), tick.index("ApplyCombatDrops(run, facts);"))
+        self.assertIn("ApplyCombatDrops(rec, facts, nowMs);", tick)
+        self.assertLess(tick.index("DungeonRun::Tick(run, facts, dt)"), tick.index("ApplyCombatDrops(rec, facts, nowMs);"))
+        # Both drivers: a player-led run's bots drop too (only the real player is never touched).
+        self.assertGreater(tick.index("ApplyCombatDrops(rec, facts, nowMs);"), tick.index("DecisionCaptureService::Instance().AfterTick"))
 
     def test_the_drop_rechecks_the_read_and_stops_a_bot_only(self):
         run = text("host/run/TbRun.cpp")
@@ -42,6 +44,20 @@ class CombatDropsReachTheHost(unittest.TestCase):
         self.assertIn("BotMgr::Instance().IsBot(bot->GetGUID())", drop)
         self.assertIn("bot->CombatStopWithPets(true);", drop)
         self.assertLess(drop.index("BotMgr::Instance().IsBot"), drop.index("CombatStopWithPets"))
+        # The 30 s bound drops every party bot (the leader included): a flag only held on a threat list has no name.
+        self.assertIn("if (run.heldCombatDue)", drop)
+        self.assertIn("PartyGuids(rec)", drop)
+        # The drop is a run event naming the held unit, not a debug-only trace.
+        self.assertIn('Note(rec, nowMs, "combat-drop"', drop)
+        self.assertNotIn("sLog.outDebug", drop)
+
+    def test_the_held_fight_bound_reaches_the_rest_gate(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        tick = block(policy, "inline std::string Tick(Run& r, const Facts& raw", "inline std::string TickBody(")
+        self.assertIn("HeldCombatDropTick(r, in, dt);", tick)
+        self.assertIn("constexpr std::uint32_t kHeldCombatDropMs = 30000;", policy)
+        self.assertIn("constexpr std::uint32_t kHpHeldMs = 30000;", policy)
+        self.assertIn("CombatLetGo(r) && !r.heldCombatDue", policy)
 
     def test_the_policy_lookup_carries_the_recheck(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()

@@ -30869,6 +30869,94 @@ static void TestCombatDropNamesKeepTheHeldUnit()
     CHECK(DropCombatNames(r, f).empty());
 }
 
+// Shadowfang Keep (live 2026-12-05): the PR's acceptance is a step cleared within 30 s of every hostile being dead or
+// held. Vincent 4444 at 1 hp is proven held after kHpHeldMs (30 s), and that same tick is the one the run may let the
+// fight go and drop the party's combat: no second grace waits on top of the hold. 31 ticks (one more than 30 s) must
+// have the hold proven and the pull step gone; the old 60 s watch left it fighting at this point.
+static void TestHeldUnitClearsTheStepWithinThirtySeconds()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 500)};
+    auto vincent = []()
+    {
+        UnitFact u = Engaged(Unit(0xF13000115C0022ull, 4444, 20));
+        u.hostile = true;
+        u.attackable = true;
+        u.health = 5;
+        u.maxHealth = 500;
+        u.partyHits = true;
+        return u;
+    };
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {vincent()};
+    MemberFact tank = Mem("Tanky", 0);
+    MemberFact mage = Mem("Varcus", 5);
+    for (MemberFact* m : {&tank, &mage})
+    {
+        m->inCombat = true;
+        m->engagedRead = true;
+        m->engaged = {vincent()};
+    }
+    f.members = {tank, mage};
+    f.maxMemberYd = 5;
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = 10000;
+    std::uint32_t const thirty = 30000 / kTickMs;
+    // The watch's first tick opens it; the 30 s stand is complete on the tick after the thirty.
+    for (std::uint32_t i = 0; i <= thirty; ++i)
+        Tick(r, f);
+    CHECK(CannotDieNow(r, vincent().guid));
+    // The pull step clears with Vincent still standing there, within the same 30 s bound (a few ticks of read).
+    for (int i = 0; i < 15 && r.step == 0 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1 && r.note.find("pack cleared") != std::string::npos);
+    // The event ends: the unit is a normal fight again, so the watch lets go of it (nothing is blacklisted).
+    Facts open = f;
+    open.engagedUnits[0].health = 500;
+    for (MemberFact& m : open.members)
+        m.engaged[0].health = 500;
+    Tick(r, open);
+    CHECK(!CannotDieNow(r, vincent().guid));
+}
+
+// The "rest waits for the flags" path must be bounded (live 2026-12-05: the leader's flag was held on a threat list
+// with no engaged read, no per-bot drop could name it, and the rest waited 260+ s into the step pause). An
+// only-unattackable fight that stands 30 s drops the party's combat then; the rest runs, the run goes on, no pause.
+static void TestUnattackableRestIsBoundedAtThirtySeconds()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {6206}), Step(PlanStepKind::Move, 9)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {Bomb()};
+    f.minHealthPct = 40; // under the light start lines: a rest is due
+    Run r = Start(&plan);
+    std::uint32_t const thirty = 30000 / kTickMs;
+    std::string order;
+    // Inside the bound the rest still waits for the flags (the grace drops the fight first).
+    for (std::uint32_t i = 0; i + 1 < thirty; ++i)
+    {
+        order = Tick(r, f);
+        CHECK(r.phase != Phase::Rest && order != "rest");
+    }
+    // 30 s of the same only-unattackable fight: the bound is due and the rest is no longer held.
+    order = Tick(r, f);
+    CHECK(order == "rest" && r.phase == Phase::Rest);
+    CHECK(r.state == State::Running && r.note.find("rest skipped") == std::string::npos);
+    // ... and it stays a rest: the flags standing no longer send the gate back to the wait.
+    for (int i = 0; i < 2; ++i)
+    {
+        order = Tick(r, f);
+        CHECK(r.phase == Phase::Rest && r.note.find("rest skipped") == std::string::npos);
+    }
+}
+
 // The glue's re-check of the run's combat drops (DropCombatNames): a named bot is kept only while the member's own
 // read still shows the shape the run named it for; the host then stops that bot's combat (bots only).
 static void TestCombatDropNamesRecheckTheRead()
@@ -46982,6 +47070,8 @@ int main()
     TestUnitThatCannotDieNowPauses();
     TestHeldUnitOnAPullStepIsIgnored();
     TestHeldUnitIsRecognisedAfterTheCombatDrop();
+    TestHeldUnitClearsTheStepWithinThirtySeconds();
+    TestUnattackableRestIsBoundedAtThirtySeconds();
     TestCombatDropNamesKeepTheUnfoughtPhantom();
     TestCombatDropNamesKeepTheHeldUnit();
     TestCombatDropNamesRecheckTheRead();
