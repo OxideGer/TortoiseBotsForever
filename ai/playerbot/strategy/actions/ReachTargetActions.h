@@ -104,7 +104,9 @@ namespace ai
                 float maxSpellRange;
                 if (ai->GetSpellRange(spellName, &maxSpellRange))
                 {
-                    range = maxSpellRange;
+                    // A spell centred on the caster (Psychic Scream, range 0) hits within melee reach; a 0 yd reach
+                    // is never met, so two priests stood 1 yd apart re-running the walk and never cast (live 2026-12-05).
+                    range = maxSpellRange > 0.0f ? maxSpellRange : ATTACK_DISTANCE;
                 }
             }
         }
