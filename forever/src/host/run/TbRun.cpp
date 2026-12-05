@@ -27,6 +27,7 @@
 #include "host/run/TbRunRelogPure.h"
 #include "host/run/TbRunStartPure.h"
 #include "host/TbOrdersApi.h"
+#include "host/TbH4.h"
 #include "host/run/TbRunStands.h"
 #include "host/run/TbRunTasks.h"
 #include "runtime/DecisionCapture.h"
@@ -44,11 +45,13 @@
 #include "Player.h"
 
 #include "TbBotMgr.h"
+#include "playerbot/BossTacticsStand.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/strategy/Event.h"
 #include "playerbot/strategy/actions/LootRollAction.h"
 #include "playerbot/policy/gear/BetweenRunsVendorPolicy.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/BotManager.h"
 
@@ -1380,6 +1383,197 @@ bool BagsFullForStep(RunRec const& rec, DungeonRun::Facts const& f, std::string&
     return true;
 }
 
+// A revived member walks back the way the run walks: its follow uses the same swim route lowering (WorldPosition::getPathStepFrom). A follow
+// through water can still find no route (a follow never hands its move to the core's swim), and the party then waits for a bot that cannot come
+// back: the regroup's gather ceiling pauses the run. The teleport is a last resort (ReviveWaterPolicy.h): a bot that was revived
+// (BotMgr::RunningBack) and whose distance to the lead has not shrunk by 5 yd in 30 s, in the water or on land (a cliff, the mouth of
+// a flooded cave), is put beside the lead once, and
+// never while it is in a fight, holds a boss tactic's movement or is surfacing for breath. Bots only: never the commander, a real player,
+// or the lead itself.
+void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
+{
+    if (!lead || !lead->IsAlive() || !group)
+        return;
+    std::set<ObjectGuid> inParty;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        Player* const member = ObjectAccessor::FindPlayer(slot.guid);
+        if (!member || member == lead || !member->IsInWorld() || member->IsBeingTeleported() ||
+            !BotMgr::Instance().IsBot(slot.guid))
+            continue;
+        // Only the run's own members: a joiner the run does not hold (another commander, another live run) is not the run's to
+        // move, and neither is a bound bot whose master was changed under it.
+        if (!rec.bound.count(slot.guid) || BotMgr::Instance().MasterOf(slot.guid) != rec.leader)
+            continue;
+        inParty.insert(slot.guid);
+        PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
+        ai::revwater::Gate gate;
+        gate.swimOn = sPlayerbotAIConfig.dungeonRunSwim;
+        gate.runningBack = BotMgr::Instance().RunningBack(slot.guid);
+        gate.sameMap = member->GetMap() == lead->GetMap();
+        gate.inWater = member->IsInWater() || member->IsUnderWater();
+        gate.inCombat = InCombatWithPet(member) || PartyInCombat(rec);
+        gate.bossMovementOwner = ai && ai::BossMovementOwnedByTactics(ai, member);
+        gate.surfacingForBreath = ai && ai::SurfacingForBreath(ai);
+        auto const watching = rec.reviveStuck.find(slot.guid);
+        if (!ai || !ai::revwater::Tracked(gate))
+        {
+            if (watching != rec.reviveStuck.end())
+                rec.reviveStuck.erase(watching);
+            continue;
+        }
+        ai::revwater::Watch& watch = watching != rec.reviveStuck.end() ? watching->second : rec.reviveStuck[slot.guid];
+        // The clock runs through a fight, a boss claim or a surfacing; only MayFire keeps the teleport back this tick.
+        if (ai::revwater::Tick(watch, member->GetDistance(lead), nowMs) != ai::revwater::Step::Fire)
+            continue;
+        if (!ai::revwater::MayFire(gate))
+        {
+            // Due and held back: say which condition holds it (a run with no teleport and no line cannot be told from a rule that
+            // never ran), once per kBlockedNoteMs per member.
+            if (ai::revwater::BlockedNoteDue(watch, nowMs))
+                Note(rec, nowMs, "revive-teleport", rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1,
+                    std::string("revived member ") + member->GetName() + " made no 5 yd of progress toward the lead in 30 s (" +
+                    std::to_string(int(member->GetDistance(lead))) + " yd, " + (gate.inWater ? "in water" : "on land") +
+                    "): teleport held back, " + ai::revwater::BlockerName(ai::revwater::BlockedBy(gate)));
+            continue;
+        }
+        h3::Rec answer("tele");
+        h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, answer, nullptr, false, true, true);
+        int32 const at = rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1;
+        Note(rec, nowMs, "revive-teleport", at, result.started
+            ? std::string("revived member made no 5 yd of progress toward the lead in 30 s (") + (gate.inWater ? "in water" : "on land") + "): " +
+                member->GetName() + " is put beside the lead"
+            : std::string("revived member made no 5 yd of progress toward the lead in 30 s (") + (gate.inWater ? "in water" : "on land") +
+                "): teleport refused (" + result.code + ") " + result.text);
+        if (result.started)
+            rec.revivePending[slot.guid] = nowMs ? nowMs : 1;
+        rec.reviveStuck.erase(slot.guid);
+    }
+    // A member that left the party stops being watched; an ineligible or teleported one was dropped above.
+    for (auto it = rec.reviveStuck.begin(); it != rec.reviveStuck.end();)
+        if (inParty.count(it->first))
+            ++it;
+        else
+            it = rec.reviveStuck.erase(it);
+}
+
+// A revive teleport's pending window: the teleport helper lands the member within a tick or two, and the member's own run-back flag
+// drops once it is within 20 yd, so this only bounds a teleport that never lands.
+constexpr uint32 kReviveTeleportPendingMs = 15000;
+
+// A revived member's run-back order the server refused `unreachable` (no navmesh route reaches the point): the policy would wait out
+// its stall budget before the `bring` teleport, and the regroup's gather would pause on the member meanwhile. The run puts the member
+// beside the lead now instead, under the #860 r4 terms: the swim mode on and a bot-led run (AiPlayerbot.DungeonRunSwim = 0 keeps the
+// old behaviour; a player-led run summons its own members), only the run's own bound bots, only out of combat (its pet's fight counts),
+// never the lead, never a bot under a boss tactic's movement or a breath surfacing, never a member on another map.
+void TeleportRevivedRefused(RunRec& rec, Player* lead, std::string const& order, std::string const& answer, uint32 nowMs)
+{
+    if (!ai::revwater::MayReviveTeleport(sPlayerbotAIConfig.dungeonRunSwim, IsPlayerLed(rec)))
+        return;
+    if (!lead || !lead->IsAlive() || !lead->IsInWorld() || answer.compare(0, 11, "unreachable") != 0)
+        return;
+    std::string name;
+    if (order.compare(0, 5, "walk ") == 0)
+    {
+        std::string const rest = order.substr(5);
+        name = rest.substr(0, rest.find(' '));
+    }
+    else if (order.compare(0, 7, "summon ") == 0)
+        name = order.substr(7);
+    if (name.empty())
+        return;
+    Player* const member = ObjectAccessor::FindPlayerByName(name);
+    if (!member || member == lead || !member->IsAlive() || !member->IsInWorld() || member->IsBeingTeleported() ||
+        member->GetMap() != lead->GetMap() || !BotMgr::Instance().IsBot(member->GetGUID()))
+        return;
+    // A refused run-back that is not taken says why, once per note window per member: the live run had a refusal ("the lead bot has no
+    // walkable path") and no teleport and no line, so the held condition could not be told.
+    auto const held = [&](char const* why)
+    {
+        uint32& last = rec.reviveRefusedNoteMs[member->GetGUID()];
+        if (!ai::revwater::NoteDue(last, nowMs))
+            return;
+        Note(rec, nowMs, "revive-teleport", rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1,
+            std::string("revived member ") + name + "'s run-back was refused (" + answer + "): teleport held back, " + why);
+    };
+    // Not the run's member, or not on a run-back: an ordinary refused order, not a revive the teleport holds back, so no note.
+    if (!rec.bound.count(member->GetGUID()))
+        return;
+    if (BotMgr::Instance().MasterOf(member->GetGUID()) != rec.leader)
+        return held("its master is not the run's leader");
+    if (!BotMgr::Instance().RunningBack(member->GetGUID()))
+        return;
+    if (InCombatWithPet(member))
+        return held("it (or its pet) is in combat");
+    if (PartyInCombat(rec))
+        return held("the party is in combat");
+    PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
+    if (ai && ai::BossMovementOwnedByTactics(ai, member))
+        return held("a boss tactic holds its movement");
+    if (ai && ai::SurfacingForBreath(ai))
+        return held("it is surfacing for breath");
+    h3::Rec needed("tele");
+    h4::TeleportResult const result = h4::TeleportBotNextTo(member, lead, false, needed, nullptr, false, true, true);
+    int32 const at = rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1;
+    Note(rec, nowMs, "revive-teleport", at, result.started
+        ? std::string("revived member ") + name + "'s run-back was refused (" + answer + "): put beside the lead"
+        : std::string("revived member ") + name + "'s run-back was refused (" + answer + "): teleport refused (" +
+            result.code + ") " + result.text);
+    if (result.started)
+        rec.revivePending[member->GetGUID()] = nowMs ? nowMs : 1;
+}
+
+// The pending revive teleports that still need the gather to wait: one that landed (the member is back), left the world or died
+// drops; one still flying past kReviveTeleportPendingMs drops too, so a teleport that never lands cannot hold a gather for ever.
+void PruneRevivePending(RunRec& rec, uint32 nowMs)
+{
+    for (auto it = rec.revivePending.begin(); it != rec.revivePending.end();)
+    {
+        Player* const member = ObjectAccessor::FindPlayer(it->first);
+        if (!member || !member->IsAlive() || !member->IsInWorld() || !BotMgr::Instance().RunningBack(it->first) ||
+            nowMs - it->second >= kReviveTeleportPendingMs)
+            it = rec.revivePending.erase(it);
+        else
+            ++it;
+    }
+}
+
+// A revive teleport is the run's own summon, and the policy does not count a bot being summoned against a gather's ceiling
+// (Run::reviveSummons: "A bot being summoned does not count against the ceiling"). The host's teleport must not either: on every
+// tick the policy is about to decide, a member a teleport is still bringing in reads at the lead bot's spot (where the teleport
+// lands it) and is left out of the farthest member, so no gather ceiling pauses the run for it. The note says so once per
+// gather::kHoldNoteMs. Never a resume: a resume clears the death-loop and wipe counts, so a death -> refused run-back ->
+// teleport -> resume loop would never reach the stops those counts exist for.
+void HoldGatherForReviveTeleport(RunRec& rec, DungeonRun::Facts& facts, uint32 nowMs)
+{
+    if (rec.revivePending.empty())
+        return;
+    bool straggler = false;
+    for (auto const& entry : rec.revivePending)
+    {
+        Player* const member = ObjectAccessor::FindPlayer(entry.first);
+        if (!member)
+            continue;
+        for (DungeonRun::MemberFact& m : facts.members)
+            if (m.name == member->GetName())
+            {
+                straggler = straggler || m.yd > DungeonRun::kGatherYd;
+                m.yd = 0.0f;
+                m.dz = 0.0f;
+            }
+    }
+    if (!straggler)
+        return;
+    // RollUpParty's own rule for the farthest member: the living members' distances, 1000 yd for one out of the world.
+    float farthest = 0.0f;
+    for (DungeonRun::MemberFact const& m : facts.members)
+        farthest = std::max(farthest, m.yd);
+    facts.maxMemberYd = facts.absentNames.empty() ? farthest : std::max(farthest, 1000.0f);
+    if (gather::HoldNoteDue(nowMs, rec.reviveHoldNoteMs))
+        Note(rec, nowMs, "gather-wait", rec.run.step < (rec.run.plan ? rec.run.plan->steps.size() : 0) ? int32(rec.run.step) : -1,
+            "a revived member is being put beside the lead: the gather does not count it");
+}
+
 // ---- one second of one run ----
 void TickRun(RunRec& rec, uint32 nowMs)
 {
@@ -1462,6 +1656,11 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // ---- paused: only the pauses that end by themselves are watched ----
     if (run.state == State::Paused)
     {
+        // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
+        // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
+        rec.reviveStuck.clear();
+        rec.revivePending.clear();
+        rec.reviveRefusedNoteMs.clear();
         if (run.leadOffMapPaused)
         {
             // #313: a dead lead bot on the plan's map counts as back (it is a corpse or a ghost there, the policy's death rules deal with it), so a
@@ -1509,6 +1708,11 @@ void TickRun(RunRec& rec, uint32 nowMs)
         Observe(rec, nowMs, nullptr);
         return;
     }
+
+    // A member the player just ordered by hand is not moved by the run's own automation: the outside-order pause above runs first.
+    if (group && !playerLed)
+        TeleportStuckRevived(rec, lead, group, nowMs);
+    PruneRevivePending(rec, nowMs);
 
     // Player-led: where the player stands picks the step before its facts are read (PlayerLed::Pick); the anchor is what Tick reads too.
     PlayerLed::Anchor anchor;
@@ -1590,7 +1794,14 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::vector<LateFailure> late;
     TakeLateFailures(rec, nowMs, late);
     for (LateFailure const& failure : late)
+    {
+        // A revived member's run-back refused `unreachable`: beside the lead now, not after the policy's stall budget.
+        TeleportRevivedRefused(rec, lead, failure.order, failure.text, nowMs);
         DungeonRun::OrderRefused(run, failure.order, failure.text);
+    }
+    // A revived member a teleport is still bringing in is no straggler for this tick's gather (and a water rescue's teleport
+    // started above counts too): the policy decides on facts that do not count it, and no resume is needed to undo a pause.
+    HoldGatherForReviveTeleport(rec, facts, nowMs);
     if (run.state != State::Running)
     {
         Observe(rec, nowMs, &facts);
@@ -1723,7 +1934,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
                 Note(rec, nowMs, "cc", at, order);
         }
         else if (!DungeonRun::StallDirectRefused(run, order, answer.text))
+        {
+            TeleportRevivedRefused(rec, lead, order, answer.text, nowMs);
             DungeonRun::OrderRefused(run, order, answer.text);
+        }
         // Everything the executor queued above is the run's own: the baseline of the outside-order check moves past it.
         BaselineOrders(rec);
     }
