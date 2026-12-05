@@ -140,22 +140,48 @@ def check(bot_mgr, bot_mgr_h, brain, context, generator, slice_list, host_guild,
     if len(party) != 2:
         raise AssertionError("TbHostGuildJoin.cpp lacks TickPartyBotGuild")
     party_body = party[1].split("\nvoid ", 1)[0]
-    take = party_body.find("tbhost::altguild::TakeGuildInvite(bot->GetGUID(), inviterName)")
+    take = party_body.find("tbhost::altguild::TakeGuildInvite(bot->GetGUID(), inviterName, &capturedGuild)")
     if take < 0 or take > party_body.find("GetGuildIdInvited()"):
         raise AssertionError("the party leg must consume the captured sender before it looks at the invite")
-    for fact in ("facts.sameGroup = inviter && group && inviter->GetGroup() == group;",
-                 "facts.inviterIsBot = inviter && TortoiseBots::BotMgr::Instance().IsBot(inviter->GetGUID());",
+    for fact in ("CaptureMatchesInvite(captured, capturedGuild, invited)",
+                 "Player* inviter = captureMatches ? ObjectAccessor::FindConnectedPlayerByName(inviterName) : nullptr;",
+                 "facts.sameGroup = inviter && party && RealParty(inviter) == party;",
+                 "Group const* party = RealParty(bot);",
+                 "facts.inviterIsBot = inviter && mgr.IsBot(inviter->GetGUID());",
+                 "facts.botIsHire = isHire;",
+                 "TortoiseBots::HireLifecycle::Instance().GetMaster(bot->GetGUID())",
+                 "facts.inviterIsHirer = inviter && !hirer.IsEmpty() && hirer == inviter->GetGUID();",
+                 "facts.inviterIsMaster = inviter && !master.IsEmpty() && master == inviter->GetGUID();",
+                 "HireMayJoinGuild(invited, sCharacterCache->GetCharacterGuildIdByGuid(hirer))",
                  "facts.inviterInGuild = inviter && inviter->GetGuildId() == invited;",
-                 "DecidePartyBotInvite(facts)"):
+                 "DecidePartyBotInvite(facts)",
+                 "AnswerPartyInvite(verdict, approver != nullptr)",
+                 "ApprovalWindowOver(nowMs, timers.heldSinceMs)"):
         if fact not in party_body:
             raise AssertionError("the party leg must decide with " + fact)
+    if "group->isBGGroup()" not in code_host_join or "player->GetOriginalGroup()" not in code_host_join:
+        raise AssertionError("RealParty must read the original group in a battleground")
     if "tbhost::guild::DeclineInvite(bot, &declineWhy);" not in party_body:
-        raise AssertionError("the party leg must decline every invite it does not accept (none may stand)")
-    for verdict in ("NoInviter", "InviterIsBot", "NotInBotsParty", "WrongGuild", "Unacceptable"):
+        raise AssertionError("the party leg must decline every invite it does not accept or hold (none may stand)")
+    if party_body.count("tbhost::guild::DeclineInvite(") != 2:
+        raise AssertionError("a held invite must be declined when its approval window is over")
+    for verdict in ("NoInviter", "StaleCapture", "InviterIsBot", "NotInBotsParty", "NotMaster", "NotHirer",
+                    "NotHirersGuild", "WrongGuild", "Unacceptable"):
         if "PartyInviteVerdict::" + verdict not in code_only(pure_h):
             raise AssertionError("TbHostGuildJoinPure.h lost the verdict " + verdict)
-    if "if (!f.botInGroup || !f.sameGroup)" not in code_only(pure_h):
-        raise AssertionError("DecidePartyBotInvite must refuse a sender outside the bot's own party")
+    if "if (!f.inviterIsHirer)" not in code_only(pure_h) or "else if (!f.inviterIsMaster)" not in code_only(pure_h):
+        raise AssertionError("DecidePartyBotInvite must accept only the bot's owner (a hire's hirer, a pool bot's master)")
+    # The free leg answers by guild alone: it drops the captured sender on every visit, so none is left behind.
+    free_tick = code_host_join.split("void TickFreeBotGuild(Player* bot, bool formingEnabled)", 1)[1].split("\nvoid ", 1)[0]
+    if free_tick.find("tbhost::altguild::ForgetGuildInvite(bot->GetGUID());") < 0 or \
+            free_tick.find("tbhost::altguild::ForgetGuildInvite(bot->GetGUID());") > free_tick.find("IsInWorld()"):
+        raise AssertionError("the free leg must drop the captured sender on every visit, before any early return")
+    # The owner whisper: a hire's owner is its hirer, and `guild join` takes only the hirer's guild for a hire.
+    if "GuildWhisperOwner(isHire," not in code_host_join:
+        raise AssertionError("the guild whispers must take a hire's hirer as its owner")
+    join = code_host_join.split("bool RunWhisperCommand(", 1)[1].split("case Command::Join:", 1)[1].split("case Command::Leave:", 1)[0]
+    if "HireMayJoinGuild(invited," not in join:
+        raise AssertionError("`guild join` must keep a hire out of any guild but its hirer's")
 
     # ---- the rank-on-join hook now has its caller ----
     if "ApplyBotRankOnJoin(invitee, static_cast<uint32_t>(guildId));" not in code_host_guild:
@@ -254,14 +280,26 @@ class GuildJoinWiring(unittest.TestCase):
             (0, BOTMGR.replace("else if (_guildsEnabled && !bot.owned)", "else if (_guildsEnabled)")),
             # the sender is never captured for a pool bot
             (0, BOTMGR.replace("SetGuildOfferSink(_guildsEnabled)", "SetGuildOfferSink(false)")),
-            # anybody's party will do
-            (8, HOST_JOIN.replace("facts.sameGroup = inviter && group && inviter->GetGroup() == group;", "facts.sameGroup = true;")),
+            # the battleground raid taken for the party
+            (8, HOST_JOIN.replace("facts.sameGroup = inviter && party && RealParty(inviter) == party;", "facts.sameGroup = inviter && party && inviter->GetGroup() == party;")),
             # a bot may recruit a party bot
-            (8, HOST_JOIN.replace("facts.inviterIsBot = inviter && TortoiseBots::BotMgr::Instance().IsBot(inviter->GetGUID());", "facts.inviterIsBot = false;")),
+            (8, HOST_JOIN.replace("facts.inviterIsBot = inviter && mgr.IsBot(inviter->GetGUID());", "facts.inviterIsBot = false;")),
+            # any party member counts as the hirer
+            (8, HOST_JOIN.replace("facts.inviterIsHirer = inviter && !hirer.IsEmpty() && hirer == inviter->GetGUID();", "facts.inviterIsHirer = inviter != nullptr;")),
+            # a stale capture paired with a later invite
+            (8, HOST_JOIN.replace("CaptureMatchesInvite(captured, capturedGuild, invited)", "captured")),
+            # the free leg keeps the sender
+            (8, HOST_JOIN.replace("    tbhost::altguild::ForgetGuildInvite(bot->GetGUID());\n    if (!bot->IsInWorld()", "    if (!bot->IsInWorld()")),
+            # a held invite never declined (it stands again)
+            (8, HOST_JOIN.replace("        timers.heldGuild = 0;\n        std::string why;\n        bool const declined = tbhost::guild::DeclineInvite(bot, &why);", "        timers.heldGuild = 0;\n        std::string why;\n        bool const declined = true;")),
+            # `guild join` puts a hire in any guild
+            (8, HOST_JOIN.replace("if (hirer.IsEmpty() || !HireMayJoinGuild(invited, sCharacterCache->GetCharacterGuildIdByGuid(hirer)))", "if (false)")),
+            # the pure rule takes a party member for the master
+            (10, PURE_H.replace("else if (!f.inviterIsMaster)", "else if (!f.inviterIsMaster && !f.sameGroup)")),
             # a refused party invite left standing
             (8, HOST_JOIN.replace("tbhost::guild::DeclineInvite(bot, &declineWhy);", ";")),
-            # the pure rule forgets the party
-            (10, PURE_H.replace("if (!f.botInGroup || !f.sameGroup)", "if (false)")),
+            # the pure rule forgets the hirer
+            (10, PURE_H.replace("if (!f.inviterIsHirer)", "if (false)")),
             # the speak action out of the build list
             (5, SLICE.replace("ai/playerbot/strategy/actions/SayAction.cpp\n", "")),
             # the speak key gone from the generated context

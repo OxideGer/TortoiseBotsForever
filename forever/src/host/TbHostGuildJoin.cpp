@@ -9,6 +9,7 @@
 #include "host/TbHostGuildJoinPure.h"
 #include "host/TbHostGuildRequestPure.h"
 #include "host/TbText.h"
+#include "runtime/HireLifecycle.h"
 #include "TbBotMgr.h"
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 #include "playerbot/PlayerbotAIConfig.h"
@@ -66,6 +67,8 @@ struct BotTimers
 {
     uint32_t acceptRetryMs = 0;
     uint32_t nextFoundingMs = 0;
+    uint32_t heldGuild = 0;    // the party leg holds this guild's invite for the approver's `guild join`
+    uint32_t heldSinceMs = 0;
 };
 
 std::unordered_map<uint32_t, BotTimers>& Timers()
@@ -338,6 +341,16 @@ bool RunWhisperCommand(Player* bot, Whisper const& whisper, std::string& reason,
                 reason = "no-invite";
                 return false;
             }
+            // A hire joins only its hirer's guild, whoever approves (TbHostGuildJoinPure.h HireMayJoinGuild).
+            if (TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()))
+            {
+                ObjectGuid const hirer = TortoiseBots::HireLifecycle::Instance().GetMaster(bot->GetGUID());
+                if (hirer.IsEmpty() || !HireMayJoinGuild(invited, sCharacterCache->GetCharacterGuildIdByGuid(hirer)))
+                {
+                    reason = "not-hirers-guild";
+                    return false;
+                }
+            }
             return tbhost::guild::AcceptInvite(bot, invited, &reason);
         }
         case Command::Leave:
@@ -515,7 +528,12 @@ void WhisperInviteRefusal(Player* bot, Player* asker, tbhost::guild::InviteOutco
 
 void TickFreeBotGuild(Player* bot, bool formingEnabled)
 {
-    if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported())
+    if (!bot)
+        return;
+    // The free leg answers by the guild alone, never by the sender: the captured sender is dropped on every visit, so
+    // none is left for the party leg to pair with a later invite once the bot plays for a master.
+    tbhost::altguild::ForgetGuildInvite(bot->GetGUID());
+    if (!bot->IsInWorld() || bot->IsBeingTeleported())
         return;
     if (bot->GetGuildId() != 0)
     {
@@ -527,29 +545,73 @@ void TickFreeBotGuild(Player* bot, bool formingEnabled)
         FoundGuild(bot);
 }
 
+// The party a bot or a player really belongs to: in a battleground GetGroup() is the battleground raid and the party
+// waits in the original group (the hire lifecycle's HireParty and the addon roster read it the same way).
+static Group const* RealParty(Player const* player)
+{
+    if (!player)
+        return nullptr;
+    Group const* group = player->GetGroup();
+    return PickRealParty<Group const>(group, group && group->isBGGroup(), player->GetOriginalGroup());
+}
+
 void TickPartyBotGuild(Player* bot)
 {
     if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported())
         return;
     // The capture is consumed first, whatever happens below, so a sender recorded long ago is never paired with a
-    // later invite.
+    // later invite; it is read only for the guild it named (CaptureMatchesInvite). While the bot is out of the world
+    // or teleporting the capture waits for the invite it came with: the next invite the bot receives replaces it.
     std::string inviterName;
-    bool const captured = tbhost::altguild::TakeGuildInvite(bot->GetGUID(), inviterName);
-    if (bot->GetGuildId() != 0)
-        return;
-    uint32_t const invited = static_cast<uint32_t>(bot->GetGuildIdInvited());
+    std::uint64_t capturedGuild = 0;
+    bool const captured = tbhost::altguild::TakeGuildInvite(bot->GetGUID(), inviterName, &capturedGuild);
+    BotTimers& timers = TimersOf(bot);
+    uint32_t const invited = bot->GetGuildId() != 0 ? 0 : static_cast<uint32_t>(bot->GetGuildIdInvited());
     if (!invited)
+    {
+        timers.heldGuild = 0; // answered (a `guild join`, a decline, the core) or nothing standing
         return;
+    }
 
-    Player* inviter = captured ? ObjectAccessor::FindConnectedPlayerByName(inviterName) : nullptr;
+    uint32_t const nowMs = GameTime::GetGameTimeMS();
+    // An invite held for the approver: the core refuses a second invite while one stands, so this is the same one
+    // unless a new capture for it arrived (the old one was answered and a new invite sent between two visits: that one
+    // is judged afresh). `guild join` from the approver accepts it (HandleWhisper); otherwise it is declined when the
+    // window is over.
+    if (timers.heldGuild == invited && !captured)
+    {
+        if (!ApprovalWindowOver(nowMs, timers.heldSinceMs))
+            return;
+        timers.heldGuild = 0;
+        std::string why;
+        bool const declined = tbhost::guild::DeclineInvite(bot, &why);
+        TC_LOG_INFO("tortoisebots", "[W9] party-guild-decline bot={} guild={} reason=approval-timeout{}", bot->GetName(),
+            invited, declined ? std::string() : " decline-failed:" + why);
+        return;
+    }
+    timers.heldGuild = 0;
+
+    bool const captureMatches = CaptureMatchesInvite(captured, capturedGuild, invited);
+    Player* inviter = captureMatches ? ObjectAccessor::FindConnectedPlayerByName(inviterName) : nullptr;
     Guild const* guild = sGuildMgr->GetGuildById(invited);
-    Group const* group = bot->GetGroup();
+    Group const* party = RealParty(bot);
+    auto& mgr = TortoiseBots::BotMgr::Instance();
+    // A hire answers its own hirer only: the hire ledger's record, never the current master (a binding can change it).
+    bool const isHire = TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
+    ObjectGuid const hirer = isHire ? TortoiseBots::HireLifecycle::Instance().GetMaster(bot->GetGUID()) : ObjectGuid::Empty;
+    ObjectGuid const master = mgr.MasterOf(bot->GetGUID());
 
     PartyInviteFacts facts;
+    facts.captured = captured;
+    facts.captureMatches = captureMatches;
     facts.inviterOnline = inviter != nullptr;
-    facts.inviterIsBot = inviter && TortoiseBots::BotMgr::Instance().IsBot(inviter->GetGUID());
-    facts.botInGroup = group != nullptr;
-    facts.sameGroup = inviter && group && inviter->GetGroup() == group;
+    facts.inviterIsBot = inviter && mgr.IsBot(inviter->GetGUID());
+    facts.botInGroup = party != nullptr;
+    facts.sameGroup = inviter && party && RealParty(inviter) == party;
+    facts.botIsHire = isHire;
+    facts.inviterIsHirer = inviter && !hirer.IsEmpty() && hirer == inviter->GetGUID();
+    facts.inviterIsMaster = inviter && !master.IsEmpty() && master == inviter->GetGUID();
+    facts.hirersGuild = isHire && !hirer.IsEmpty() && HireMayJoinGuild(invited, sCharacterCache->GetCharacterGuildIdByGuid(hirer));
     facts.inviterInGuild = inviter && inviter->GetGuildId() == invited;
     if (guild)
     {
@@ -559,9 +621,16 @@ void TickPartyBotGuild(Player* bot)
         facts.acceptable = InviteAcceptable(false, true, sameTeam, twoSideGuilds, guild->GetMembersCount());
     }
 
+    // The approver of an invite the bot does not take on its own: a hire's hirer, else its master; a real player online.
+    ObjectGuid const approverGuid = isHire ? hirer : master;
+    Player* approver = approverGuid.IsEmpty() ? nullptr : ObjectAccessor::FindConnectedPlayer(approverGuid);
+    if (approver && mgr.IsBot(approver->GetGUID()))
+        approver = nullptr;
+
     PartyInviteVerdict const verdict = DecidePartyBotInvite(facts);
+    PartyInviteAnswer const answer = AnswerPartyInvite(verdict, approver != nullptr);
     std::string why;
-    if (verdict == PartyInviteVerdict::Accept)
+    if (answer == PartyInviteAnswer::Accept)
     {
         if (tbhost::guild::AcceptInvite(bot, invited, &why))
         {
@@ -572,11 +641,23 @@ void TickPartyBotGuild(Player* bot)
         }
         // The core refused after the checks: decline below rather than leave the invite standing.
     }
+    else if (answer == PartyInviteAnswer::Hold)
+    {
+        timers.heldGuild = invited;
+        timers.heldSinceMs = nowMs;
+        TC_LOG_INFO("tortoisebots", "[W9] party-guild-hold bot={} from={} guild={} reason={} approver={}", bot->GetName(),
+            captureMatches ? inviterName : std::string("-"), invited, PartyInviteCode(verdict), approver->GetName());
+        tbtext::Whisper(bot, approver, "tb_guild_invite_held",
+            { captureMatches ? inviterName : std::string("?"), guild ? guild->GetName() : std::string(),
+              std::to_string(kInviteApprovalWindowMs / 1000) });
+        return;
+    }
     std::string declineWhy;
-    tbhost::guild::DeclineInvite(bot, &declineWhy);
-    TC_LOG_INFO("tortoisebots", "[W9] party-guild-decline bot={} from={} guild={} reason={}", bot->GetName(),
-        captured ? inviterName : std::string("-"), invited,
-        verdict == PartyInviteVerdict::Accept ? (why.empty() ? "core-refused" : why.c_str()) : PartyInviteCode(verdict));
+    bool const declined = tbhost::guild::DeclineInvite(bot, &declineWhy);
+    TC_LOG_INFO("tortoisebots", "[W9] party-guild-decline bot={} from={} guild={} reason={}{}", bot->GetName(),
+        captureMatches ? inviterName : std::string("-"), invited,
+        verdict == PartyInviteVerdict::Accept ? (why.empty() ? "core-refused" : why.c_str()) : PartyInviteCode(verdict),
+        declined ? std::string() : " decline-failed:" + declineWhy);
 }
 
 void ForgetBot(ObjectGuid const& botGuid)
@@ -595,7 +676,11 @@ bool HandleWhisper(Player* bot, Player* sender, std::string const& text)
         return false;
 
     ObjectGuid const master = TortoiseBots::BotMgr::Instance().MasterOf(bot->GetGUID());
-    bool const owner = !master.IsEmpty() && master == sender->GetGUID();
+    // A hire's owner is its recorded hirer, never whoever is its master now (GuildWhisperOwner).
+    bool const isHire = TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
+    ObjectGuid const hirer = isHire ? TortoiseBots::HireLifecycle::Instance().GetMaster(bot->GetGUID()) : ObjectGuid::Empty;
+    bool const owner = GuildWhisperOwner(isHire, !hirer.IsEmpty() && hirer == sender->GetGUID(),
+        !master.IsEmpty() && master == sender->GetGUID());
     WorldSession* const senderSession = sender->GetSession();
     bool const gm = senderSession && senderSession->GetSecurity() >= SEC_GAMEMASTER;
     if (!WhisperAuthorized(owner, gm))

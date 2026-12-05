@@ -269,12 +269,12 @@ The item is a link, a name from the bags or bank, or a bag/bank search; a bare `
 <a id="guild-management"></a>
 ### Guild management
 
-The module's guild driver answers these whispers itself, before the AI command list. They work only while `TortoiseBots.World.Guilds` is on (default `1`), and only the bot's master or a GameMaster may use them:
+The module's guild driver answers these whispers itself, before the AI command list. They work only while `TortoiseBots.World.Guilds` is on (default `1`), and only the bot's master (for a hire, its hirer) or a GameMaster may use them:
 
 | Word | What it does |
 | :--- | :--- |
 | `guild invite <player>` | Invites the named character to the bot's guild. |
-| `guild join` | Accepts an outstanding guild invite. |
+| `guild join` | Accepts an outstanding guild invite. A pool bot or hire that plays for you holds an invite it did not take on its own for 60 seconds and whispers you about it; a hire joins only its hirer's guild. |
 | `guild leave` | Leaves the bot's guild. |
 | `guild promote <player>` / `guild demote <player>` | Moves a member one rank up or down. |
 | `guild remove <player>` | Kicks the member. |
