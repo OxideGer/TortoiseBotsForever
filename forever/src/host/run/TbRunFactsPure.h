@@ -106,6 +106,8 @@ struct Config
     bool autoCc = false;
     std::uint32_t autoCcAbove = 2;
     bool autoCcRisky = false;
+    // AiPlayerbot.DungeonRunSwim: the run's moves may swim (MoveMaySwim, the swim rule of TbRunLiquid.h).
+    bool swim = false;
     // The pull's healer mana gate (AiPlayerbot.DungeonRunPullHealerMana / ...AfterDeath / ...WaitSec / ...Floor):
     // the line a healer must reach before a pull, the higher line after a death, how long the rest is held and the floor
     // under which the run pauses instead of pulling.
@@ -135,6 +137,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.linkedDeath = c.linkedDeath;
     f.nearWipeStopCount = DungeonRun::NearWipeStopCount(false, c.nearWipeStopParty, c.nearWipeStop);
     f.nearWipeStopWindowMs = c.nearWipeStopMinutes * 60000u;
+    f.swim = c.swim;
     // on here: the pull's healer gate (WC run 8: the tank died first, out of its healer's reach) and the respawn-aware walk back's pull cap
     f.healerPullGate = true;
     f.pullHealerMana = c.pullHealerMana;

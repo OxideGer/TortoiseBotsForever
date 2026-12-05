@@ -42,4 +42,8 @@ namespace ai
 
     // The same for the melee reach (MeleeReachHeld), which AttackAction and the target choosers also run directly.
     bool BossOwnerHoldsMeleeReach(PlayerbotAI* ai, Player* bot, Unit* target);
+
+    // Whether any boss tactic's movement owner holds this bot this tick (BossMovementOwnerOf, BossMovementOwnerPolicy.h): a
+    // post, the seek, the kill-pick reach, a seat or the spread. The run's water teleport leaves such a bot alone.
+    bool BossMovementOwnedByTactics(PlayerbotAI* ai, Player* bot);
 }

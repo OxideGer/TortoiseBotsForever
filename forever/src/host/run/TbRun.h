@@ -13,6 +13,7 @@
 #include "host/run/TbRunStopPure.h"
 #include "host/run/TbRunHooks.h"
 #include "ai/playerbot/policy/dungeon/TankStillPolicy.h"
+#include "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h"
 #include "runtime/DungeonRunPolicy.h"
 #include "runtime/PlayerLedPolicy.h"
 
@@ -106,6 +107,8 @@ struct RunRec
     uint32 ticks = 0;
     bool releasePending = false;                 // #805: the run has ended in a fight, its party release (stay, hold, roles, bindings, cleanup) waits for the fight to end
     uint32 releasePendingSinceMs = 0;            // the clock of that stop; kReleasePendingMaxMs later the release runs whatever the fight does
+    uint8 stopDropPasses = stoppolicy::kStopDropPasses;   // #879: the combat-drop passes since the run ended (kStopDropPasses: none pending); a deferred stop starts it at 0
+    uint32 stopDropNextMs = 0;                   // #879: the clock of that next pass (the stop's own runs at once, then kStopDropRecheckMs on)
     stoppolicy::LeadWatch leadWatch;             // #805: how long the lead bot could not be read / has been dead (TbRunStopPure.h)
     uint32 instanceId = 0;                       // R6 (review item 4): the leader's instance of the plan's map at the start; the lead in another instance ends the run
     std::string pauseCode;                       // the machine word of the next pause event's `why=` (outside-order, player-in-group, lead-off-map, command, bags-full, loot-method); empty: the run's own note
@@ -132,6 +135,17 @@ struct RunRec
     // to explain bots leaving the instance.
     std::set<std::string> offPlanSeen;
     size_t wadeLoggedStep = size_t(-1);          // the step whose wet wade hop was logged (one line per wet hop, not per order)
+    // A revived member still walking back that is stuck on its way (in water or not): its distance to the lead when the stall window opened and
+    // since when (ReviveWaterPolicy.h), so the run can put it beside the lead instead of waiting for the regroup's gather pause.
+    std::map<ObjectGuid, ai::revwater::Watch> reviveStuck;
+    // Revived members the run put beside the lead because their run-back walk was refused `unreachable`, and when: the gather
+    // does not pause on one while its teleport is in flight (bounded by kReviveTeleportPendingMs).
+    std::map<ObjectGuid, uint32> revivePending;
+    // The last "run-back refused, teleport held back" note per member (ai::revwater::kBlockedNoteMs apart), so a refusal with no
+    // teleport says which condition held it without a line per refused order.
+    std::map<ObjectGuid, uint32> reviveRefusedNoteMs;
+    // The last hold note a pending revive teleport wrote (gather::kHoldNoteMs): the gather's hold is a record, not a per-tick line.
+    uint32 reviveHoldNoteMs = 0;
 
     // ---- S9 (package C9): what the run keys and the step-end events read. Plain data from the last tick's facts: the facts the policy decided on. ----
     std::string carrier;                         // the bot a loot / open / use_item step goes to (empty on any other step)

@@ -1,6 +1,9 @@
 #pragma once
+#include "policy/move/BotSwimPolicy.h"
+
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 // Pure policy: which core PathFinder answers a bot's own route keeps
 // (WorldPosition::getPathStepFrom), and the water test a straight swim line
@@ -250,5 +253,29 @@ namespace ai
     inline bool SwimOutNeedsRise(float botZ, float waterLevel)
     {
         return (waterLevel - kSwimOutSurfaceDepthYd) - botZ > 1.0f;
+    }
+
+    // Lowers every route point over deep water to the swim z: the core's navmesh puts deep water on its surface, so a route over a
+    // pool runs on top of the water and the bot walks there until it drowns. `levelFloorAt(x, y, z, level, floorZ)` answers the
+    // liquid surface and the floor at a point (false: no liquid there, or it is not water); `collisionHeight` is the bot's.
+    // A lowered point whose swim z would run under the ground there (a shore between two samples) keeps its own z, and a point
+    // already at its swim z is left alone: a second pass changes nothing. Route points are lowered only, never raised.
+    template <class Point, class LevelFloorAt>
+    inline void LowerSwimRoute(std::vector<Point>& points, LevelFloorAt&& levelFloorAt, float collisionHeight)
+    {
+        for (Point& p : points)
+        {
+            float level = 0.0f, floorZ = 0.0f;
+            if (!levelFloorAt(p.getX(), p.getY(), p.getZ(), level, floorZ))
+                continue;
+            if (!BotSwimPolicy::IsDeep(level, floorZ, collisionHeight))
+                continue;
+            float const swimZ = BotSwimPolicy::SwimZ(level, collisionHeight);
+            if (!BotSwimPolicy::RoutePointNeedsLowering(p.getZ(), swimZ))
+                continue;
+            if (BotSwimPolicy::UnderGround(swimZ, floorZ))
+                continue;
+            p.setZ(swimZ);
+        }
     }
 }
