@@ -4,6 +4,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <string>
+#include <vector>
 
 namespace ar = TortoiseBots::arena;
 
@@ -30,6 +33,69 @@ int main()
 
     CHECK(std::strcmp(ar::OutcomeName(ar::Outcome::Won), "won") == 0);
     CHECK(std::strcmp(ar::OutcomeName(ar::Outcome::Broke), "broke") == 0);
+    CHECK(std::strcmp(ar::OutcomeName(ar::Outcome::Gone), "gone") == 0);
+    CHECK(std::strcmp(ar::OutcomeName(ar::Outcome::Running), "running") == 0);
+
+    // The command words: bot, entry, then an optional count and level= in either order.
+    {
+        ar::Args a = ar::ParseArgs({ "Bot", "1234" });
+        CHECK(a.ok);
+        CHECK(a.bot == "Bot" && a.entry == 1234 && a.count == 1 && a.level == 0);
+
+        a = ar::ParseArgs({ "Bot", "1234", "5", "level=60" });
+        CHECK(a.ok && a.count == 5 && a.level == 60);
+
+        a = ar::ParseArgs({ "Bot", "1234", "level=60", "3" });
+        CHECK(a.ok && a.count == 3 && a.level == 60);
+    }
+    CHECK(!ar::ParseArgs({}).ok);
+    CHECK(!ar::ParseArgs({ "Bot" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "0" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "1234", "0" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "1234", "6" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "1234", "1", "2" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "1234", "level=" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "1234", "level=0" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "1234", "level=256" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "1234", "level=60", "level=60" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "12x4" }).ok);
+
+    // The result line's strings.
+    CHECK(ar::KitText("tank assist, heal, frost") == "tank_assist,heal,frost");
+    CHECK(ar::KitText("(none)") == "");
+    CHECK(ar::KitText("") == "");
+    CHECK(ar::KitText(" single ") == "single");
+    CHECK(ar::NameWithUnderscores("Angry Earth Elemental") == "Angry_Earth_Elemental");
+
+    {
+        std::map<std::uint32_t, std::uint32_t> casts;
+        CHECK(ar::CastsText(casts) == "");
+        casts[133] = 2;
+        casts[12294] = 1;
+        CHECK(ar::CastsText(casts) == "133:2;12294:1");
+    }
+
+    CHECK(ar::HealthPct(50, 100) == 50);
+    CHECK(ar::HealthPct(100, 100) == 100);
+    CHECK(ar::HealthPct(0, 100) == 0);
+    CHECK(ar::HealthPct(10, 0) == 0);
+    CHECK(ar::HealthPct(200, 100) == 100);
+
+    // The GM Island grid: 50 yd spacing, 200 yd radius, 49 points (corners are outside the circle).
+    {
+        std::vector<ar::Spot> spots = ar::GridSpots(1000.0f, 2000.0f);
+        CHECK(spots.size() == 49);
+        bool centre = false, inside = true;
+        for (ar::Spot const& s : spots)
+        {
+            float const dx = s.x - 1000.0f, dy = s.y - 2000.0f;
+            inside = inside && (dx * dx + dy * dy <= ar::kSlotRadiusYd * ar::kSlotRadiusYd);
+            centre = centre || (dx == 0.0f && dy == 0.0f);
+        }
+        CHECK(centre);
+        CHECK(inside);
+        CHECK(ar::GridSpots(0.0f, 0.0f, 0.0f).empty());
+    }
 
     std::printf("%s: %d checks, %d failed\n", g_fail ? "FAIL" : "PASS", g_checks, g_fail);
     return g_fail ? 1 : 0;
