@@ -2,9 +2,10 @@
 // ForeverCore host bot. Built only with TORTOISEBOTS_SLICE1 (CMakeLists.txt). The hired-companion lifecycle has its own
 // owner now (host/hire/TbHireLifecycle.cpp).
 //
-// A host bot (forever/src/TbBotMgr.h) is no pool bot, no hire, holds no activity lease, belongs to no
-// commanded group and has no guild order. Each function below keeps the legacy name and signature and answers that; the
-// "not on this host" ones also count under a feature of the unported list, so `.tb unported` shows how often the engine asked.
+// A host bot (forever/src/TbBotMgr.h) is no pool bot, no hire, holds no activity lease and belongs to no
+// commanded group. Its guild orders live in the host store; the queries below answer from it and keep
+// the legacy name and signature. The "not on this host" ones also count under a feature of the unported
+// list, so `.tb unported` shows how often the engine asked.
 // Every answer is listed in forever/docs/SLICE1-R6B-NOTES.md (section 3, choice c). The real owners of these names
 // (BotActivityLease.cpp, AhBotSellerAccount.cpp, RandomBotAccountRegistry.cpp,
 // GuildOrderStore.cpp, commands/Commander.cpp) are not part of the slice: if one is ported, its
@@ -144,14 +145,17 @@ RegistryLoadResult RandomBotAccountRegistry::LoadValidatedAccounts()
     return RegistryLoadResult{};
 }
 
-// ---- GuildOrders (runtime/GuildOrderStore.cpp): the guild order store's rows live in host/TbHostGuildOrders.cpp;
-// ---- the engine's older queries here still answer "no order". ----
+// ---- GuildOrders (runtime/GuildOrderStore.cpp): the guild order store's rows live in host/TbHostGuildOrders.cpp. ----
 namespace GuildOrders
 {
-std::optional<OrderRecord> Find(uint32_t /*botGuidLow*/)
+// The engine's order gates (skin only the order's prey, the bag-pressure
+// vendor valve, the rescue's own-continent rule, the fishing pole grant) read
+// the row through this query. Answering "no order" left every one of them
+// open: a working farm order's bot skinned and looted every corpse around its
+// camp for an hour instead of walking to its zone.
+std::optional<OrderRecord> Find(uint32_t botGuidLow)
 {
-    tbcompat::Unported(tbcompat::Feature::PoolServices);
-    return std::nullopt;
+    return tbhost::guild_orders::FindOrder(botGuidLow);
 }
 
 EnchantTradeSession GetEnchantTrade(uint32_t /*botGuidLow*/)

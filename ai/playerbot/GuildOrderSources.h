@@ -93,6 +93,13 @@ bool GuildOrderCraftWaiting(Player* bot);
 // (an attacker that already holds the bot) is unaffected.
 bool GuildOrderRecovering(Player* bot);
 
+// True while a live order leg drives the bot (working or delivering): it picks
+// the bot's fights, so the free-will grind starts none of its own. Self-defence
+// and the order's own prey are answered elsewhere; only a new, optional pull is
+// refused. Without it a farm bot stopped at every camp beside the road, killed
+// and skinned it dry, and never reached its zone.
+bool GuildOrderLegOwnsBot(Player* bot);
+
 // A gather node or skinning corpse stayed unqueued because the bags are full
 // while the bot already carries some of its Working order's item: the order
 // hands in what it has instead of waiting for the amount. World thread only.

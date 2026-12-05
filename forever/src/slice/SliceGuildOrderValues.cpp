@@ -70,4 +70,11 @@ bool GuildOrderRecovering(Player* bot)
         return false;
     return bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS) || bot->GetHealthPct() < 50.0f;
 }
+
+// Working or delivering: the order store's own definition, so the engine's
+// free-will gate and the host's errand stand-down agree on what an active leg is.
+bool GuildOrderLegOwnsBot(Player* bot)
+{
+    return bot && tbhost::guild_orders::OrderLegDrivesBot(bot->GetGUID().GetCounter());
+}
 } // namespace ai

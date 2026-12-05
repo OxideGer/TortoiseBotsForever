@@ -267,10 +267,26 @@ class TestGuildOrderSubOrderWiring(unittest.TestCase):
         self.assertLess(pick.index('logGrind(unit, "(hostile) selected.");'), pick.index(gate))
         self.assertLess(pick.index(gate),
                         pick.index('context->GetValue<std::list<ObjectGuid> >("possible targets")'))
+
+    def test_order_leg_bot_starts_no_optional_fight(self):
+        # Any live order leg (working or delivering) owns the bot's walk: the
+        # free-will grind must start no new pull, or a farm bot stops at every
+        # camp beside the road and never reaches its zone. Self-defence and the
+        # order's own prey come first.
+        grind = read("ai/playerbot/strategy/values/GrindTargetValue.cpp")
+        pick = grind[grind.index("Unit* GrindTargetValue::FindTargetForGrinding"):]
+        self.assertLess(pick.index("FindOrderPrey()"), pick.index("if (ai::GuildOrderLegOwnsBot(bot))"))
+        self.assertLess(pick.index("if (ai::GuildOrderLegOwnsBot(bot))"),
+                        pick.index('context->GetValue<std::list<ObjectGuid> >("possible targets")'))
         # The wider idle fallback is another way to start a fight.
         calc = grind[grind.index("Unit* GrindTargetValue::Calculate"):
                      grind.index("Unit* GrindTargetValue::FindTargetForGrinding")]
-        self.assertIn("if (!target && !ai::GuildOrderCraftWaiting(bot) && !ai::GuildOrderRecovering(bot))", calc)
+        self.assertIn("if (!target && !ai::GuildOrderLegOwnsBot(bot))", calc)
+        # The rule is the order store's own: working or delivering.
+        values = read("forever/src/slice/SliceGuildOrderValues.cpp")
+        leg = between(values, "bool GuildOrderLegOwnsBot(Player* bot)", "} // namespace ai")
+        self.assertIn("OrderLegDrivesBot", leg)
+        self.assertNotIn("GuildOrderLegOwnsBot", read("forever/src/slice/SliceLinkStubs.cpp"))
 
     def _compile_and_run(self, source, name, expect):
         gxx = shutil.which("g++")

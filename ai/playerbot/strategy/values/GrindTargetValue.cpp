@@ -134,8 +134,10 @@ Unit* GrindTargetValue::Calculate()
     // Idle-starter fallback: the normal scan found nothing and the bot holds
     // no travel destination, so without this it idles until a mob wanders
     // into the 60 yd scan. A low-level masterless bot then walks to the
-    // nearest in-cap XP mob instead of gossip-touring the camp.
-    if (!target && !ai::GuildOrderCraftWaiting(bot) && !ai::GuildOrderRecovering(bot))
+    // nearest in-cap XP mob instead of gossip-touring the camp. An order leg
+    // picks the bot's fights (craft waiting and recovering are order states
+    // too), and this fallback is another way to start one.
+    if (!target && !ai::GuildOrderLegOwnsBot(bot))
         target = FindIdleFallbackTarget();
 
     return target;
@@ -321,6 +323,14 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
     // to do.
     if (Unit* orderPrey = FindOrderPrey())
         return orderPrey;
+
+    // An order leg owns the bot's time and walk: a fresh pull beside the road
+    // held it at the camp it was fighting in, and the leg never moved (live: a
+    // herb order spent its hour skinning bears in Ashenvale, never reaching
+    // Darkshore). Self-defence and the order's own prey are answered above;
+    // this only refuses a new, optional fight.
+    if (ai::GuildOrderLegOwnsBot(bot))
+        return nullptr;
 
     std::list<ObjectGuid> targets = *context->GetValue<std::list<ObjectGuid> >("possible targets");
 
