@@ -1762,6 +1762,216 @@ void TestEscortWaitPastThePlan(ai::DungeonPlan const* plan)
     }
 }
 
+// The escort event does not end with its last hold: the boss row right after it (WC: Mutanus comes after the ritual waves)
+// still reads and guards its NPC, so a Disciple who draws a unit during the boss fight is defended there, and his death
+// fails the event instead of leaving a later wait to mistake a missing corpse for his despawn.
+void TestEscortTrackedOnTheBossRow(ai::DungeonPlan const* plan)
+{
+    auto readNow = [](World& w, Run& at)
+    {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    std::size_t lastHold = plan->steps.size();
+    for (std::size_t i = plan->steps.size(); i-- > 0;)
+        if (plan->steps[i].kind == PlanStepKind::Hold && (plan->steps[i].flags & ai::kPlanFlagEscortNpc))
+        {
+            lastHold = i;
+            break;
+        }
+    CHECK(lastHold < plan->steps.size());
+    std::size_t bossRow = plan->steps.size();
+    for (std::size_t i = lastHold + 1; i < plan->steps.size(); ++i)
+        if (plan->steps[i].kind == PlanStepKind::Boss)
+        {
+            bossRow = i;
+            break;
+        }
+    CHECK(bossRow < plan->steps.size());
+
+    // The party walks the escort to its last hold (the tick there has the event on), whose end hands the run to the boss row.
+    auto toTheBossRow = [&plan, &readNow, lastHold, bossRow](World& w, Run& at)
+    {
+        PlanStep const& hold = plan->steps[lastHold];
+        at = Start(plan, lastHold);
+        w.x = hold.x;
+        w.y = hold.y;
+        w.z = hold.z;
+        w.mobs.clear();
+        Mob npc;
+        npc.handle = 8601;
+        npc.entry = 3678;
+        npc.x = w.x + 2.0f;
+        npc.y = w.y;
+        npc.z = w.z;
+        w.mobs.push_back(npc);
+        Tick(at, readNow(w, at), 1000);
+        CHECK(at.state == State::Running);
+        if (at.step == lastHold)
+            NextStep(at, "the wave's units are down");
+        CHECK(at.step == bossRow);
+    };
+
+    // A unit on the Disciple during the boss row is still the guard's: he is read there and the party goes at it.
+    {
+        World w;
+        Run at;
+        toTheBossRow(w, at);
+        Mob attacker;
+        attacker.handle = 8602;
+        attacker.entry = 3636;
+        attacker.x = w.mobs[0].x + 1.0f;
+        attacker.y = w.mobs[0].y;
+        attacker.z = w.mobs[0].z;
+        attacker.engaged = true;
+        attacker.victim = 8601;
+        w.mobs.push_back(attacker);
+        Facts f = readNow(w, at);
+        CHECK(f.eventNpcRead && f.eventNpcAlive);
+        std::string const order = Tick(at, f, 1000);
+        CHECK(order.rfind("attack ", 0) == 0);
+        CHECK(order.find("8602") != std::string::npos);
+        CHECK(at.state == State::Running);
+    }
+
+    // His death there fails the event as on any of its own steps: a pause that names him, never the run's own end.
+    {
+        World w;
+        Run at;
+        toTheBossRow(w, at);
+        w.mobs[0].alive = false; // his corpse
+        Tick(at, readNow(w, at), 1000);
+        CHECK(at.state == State::Paused);
+        CHECK(!at.escortWait);
+        CHECK(at.note.find("event failed") != std::string::npos);
+    }
+
+    // The follow stays the event's own rows': the NPC 40 yd on does not take the lead off the boss row (its own walk to
+    // the boss is not the escort's).
+    {
+        World w;
+        Run at;
+        toTheBossRow(w, at);
+        w.mobs[0].x = w.x + 40.0f;
+        w.mobs[0].y = w.y;
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        CHECK(!at.escortWalkOn);
+        std::istringstream os(order);
+        std::string verb;
+        float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+        if (os >> verb >> tx >> ty >> tz && verb == "move")
+            CHECK(ai::PlanDistance(tx, ty, tz, w.mobs[0].x, w.mobs[0].y, w.mobs[0].z) > DungeonRun::kEscortStopYd + 0.5f);
+    }
+}
+
+// A wait past the plan (EscortWaitDue: no plan row left, Current(r) null) is a pause like any other, and `.bot run resume`
+// goes on from it: the wait has no row to reset and no route to regroup, so it resumes where it stands (Running, the
+// event's guard on its NPC again). Without it a pause during the wait left the escort script running unprotected with no
+// way back; a skip still ends it by hand.
+void TestEscortWaitResumesFromAPause(ai::DungeonPlan const* plan)
+{
+    auto readNow = [](World& w, Run& at)
+    {
+        Facts f;
+        BuildPartyFacts(f, w);
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = 43; lead.name = "Mtank";
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, at, lead, probe, w);
+        return f;
+    };
+    World w;
+    Run at = Start(plan, plan->steps.size() - 1);
+    NextStep(at, "the plan's last step is done");
+    CHECK(at.escortWait);
+    CHECK(at.state == State::Running);
+    PlanStep const& row = plan->steps[plan->steps.size() - 1];
+    w.x = row.x;
+    w.y = row.y;
+    w.z = row.z;
+    w.mobs.clear();
+    Mob npc;
+    npc.handle = 8701;
+    npc.entry = 3678;
+    npc.x = w.x + 10.0f;
+    npc.y = w.y;
+    npc.z = w.z;
+    w.mobs.push_back(npc);
+    Mob attacker;
+    attacker.handle = 8702;
+    attacker.entry = 3636;
+    attacker.x = npc.x + 1.0f;
+    attacker.y = npc.y;
+    attacker.z = npc.z;
+    attacker.engaged = true;
+    attacker.victim = 8701;
+    w.mobs.push_back(attacker);
+    {
+        std::string const order = Tick(at, readNow(w, at), 1000);
+        CHECK(order.rfind("attack ", 0) == 0);
+        CHECK(order.find("8702") != std::string::npos);
+    }
+    // The player's pause holds the wait, and its own ticks send nothing.
+    PausePlayer(at, "player order (cmd follow): .bot run resume to go on");
+    CHECK(at.state == State::Paused && at.escortWait);
+    CHECK(Tick(at, readNow(w, at), 1000).empty());
+    // The resume: Running again, no row to reset, no regroup, and the guard's order goes out on the next tick.
+    LeadSpot spot;
+    spot.read = true;
+    spot.alive = true;
+    spot.onPlanMap = true;
+    spot.x = w.x;
+    spot.y = w.y;
+    spot.z = w.z;
+    std::string refusal;
+    CHECK(ResumeChecked(at, spot, refusal));
+    CHECK(refusal.empty());
+    CHECK(at.state == State::Running && at.escortWait);
+    CHECK(!at.regroup);
+    CHECK(!at.walkBackDue);
+    CHECK(!Current(at));
+    // The guard's order goes out again: the pause dropped its focus, so the damage line takes the unit on him.
+    std::string const order = Tick(at, readNow(w, at), 1000);
+    CHECK(order.rfind("focus ", 0) == 0 || order.rfind("attack ", 0) == 0);
+    CHECK(order.find("8702") != std::string::npos);
+    // A skip still ends the wait (and the run) by hand.
+    CHECK(Skip(at));
+    CHECK(at.state == State::Done && !at.escortWait);
+
+    // A wait entered at the `until` stop keeps its row (StopAtUntil -> BeginEscortWait): a resume is the wait's all the
+    // same, the row stays and nothing regroups.
+    {
+        std::size_t holdAt = 0;
+        for (std::size_t i = 0; i < plan->steps.size(); ++i)
+            if (plan->steps[i].kind == PlanStepKind::Hold && (plan->steps[i].flags & ai::kPlanFlagEscortNpc))
+            {
+                holdAt = i;
+                break;
+            }
+        Run at2 = Start(plan, holdAt);
+        at2.untilStep = holdAt;
+        at2.untilText = "step " + std::to_string(holdAt + 1);
+        DungeonRun::BeginEscortWait(at2);
+        CHECK(at2.escortWait && at2.step == holdAt);
+        PausePlayer(at2, "player order (cmd follow): .bot run resume to go on");
+        CHECK(at2.state == State::Paused && at2.escortWait);
+        LeadSpot spot2;
+        spot2.read = true;
+        spot2.alive = true;
+        spot2.onPlanMap = true;
+        std::string refusal2;
+        CHECK(ResumeChecked(at2, spot2, refusal2) && refusal2.empty());
+        CHECK(at2.state == State::Running && at2.escortWait);
+        CHECK(at2.step == holdAt);
+        CHECK(!at2.regroup);
+    }
+}
+
 // A member still far behind when the escort's last walk row ends is brought in at the wave hold too: the row before the
 // hold is reached (the party stands beside the NPC), and the healer, then 40 yd out, still gets its own walk.
 void TestEscortMemberCatchUpAtWave(ai::DungeonPlan const* plan)
@@ -3963,6 +4173,8 @@ int main(int argc, char** argv)
     TestEscortFollowsOnTheWalk(plan);
     TestEscortAnchorBeatsTheRow(plan);
     TestEscortWaitPastThePlan(plan);
+    TestEscortTrackedOnTheBossRow(plan);
+    TestEscortWaitResumesFromAPause(plan);
     TestEscortNpcAttackerOnTheWalk(plan);
     TestEscortGuardOutOfCombat();
     TestEscortGuardHoldsAPull();

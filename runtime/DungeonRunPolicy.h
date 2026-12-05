@@ -3851,6 +3851,11 @@ struct Run
     std::uint32_t escortWalkRetryMs = 0;
     // The row before a wave hold: how long it has waited for a member still out of the escort's reach.
     std::uint32_t escortHoldWaitMs = 0;
+    // The escort event was on one of its own steps (EscortEventStep) and is not over for the run: its last hold may be
+    // behind it while the event goes on (WC's Mutanus boss row right after the ritual waves), so the event's NPC is still
+    // read and guarded there (EscortEventOn). Latched by the event's own ticks; cleared only by the run's `done`, a failed
+    // event or a skip past the wait, never merely by the last hold.
+    bool escortTracked = false;
     // The run's plan ended (or its until stop was reached) with the escort event still on: the run holds in escort mode,
     // its guard and follow on the NPC, until he is gone (his despawn, the event's own end; kEscortWaitMaxMs bounds one
     // that never comes), then is done. `goneMs` counts the reads that do not find him (kEscortNpcGoneMs ends the wait).
@@ -4040,15 +4045,11 @@ inline const PlanStep* Current(const Run& r)
     return r.plan && r.step < r.plan->steps.size() ? &r.plan->steps[r.step] : nullptr;
 }
 
-// The run is on an escort event (Wailing Caverns' Disciple of Naralex): a gossip row before the current step starts it
-// and one of its escort holds (kPlanFlagEscortNpc) still lies at or after it. The event runs from the move after the
-// gossip through its last escort hold, so its walk legs are the escort's too: the NPC is read and followed there, and his
-// death is seen there, not only at a hold.
-inline bool EscortEventOn(const Run& r)
+// The run stands on an escort event's own rows (Wailing Caverns' Disciple of Naralex): a gossip row before the current
+// step started it and one of its escort holds (kPlanFlagEscortNpc) still lies at or after it. The event's walk legs are
+// the escort's too: the NPC is followed there, and his death is seen there, not only at a hold.
+inline bool EscortEventStep(const Run& r)
 {
-    // The run's plan is over and the event is still on: the wait (EscortWaitTick) is the event's own span then.
-    if (r.escortWait)
-        return true;
     if (!r.plan || r.step >= r.plan->steps.size())
         return false;
     std::size_t gossip = static_cast<std::size_t>(-1);
@@ -4064,6 +4065,14 @@ inline bool EscortEventOn(const Run& r)
         if (r.plan->steps[i].kind == PlanStepKind::Hold && (r.plan->steps[i].flags & ai::kPlanFlagEscortNpc))
             return true;
     return false;
+}
+
+// The run is on an escort event: on its own rows (EscortEventStep), past their last hold while the event still goes on
+// (Run::escortTracked: WC's boss row right after the waves), and in the wait past the plan (Run::escortWait). Its NPC is
+// read and guarded on all three: his death ends the event there too.
+inline bool EscortEventOn(const Run& r)
+{
+    return r.escortWait || r.escortTracked || EscortEventStep(r);
 }
 
 // The event a run that is about to end still has on: the plan carries an escort event, the run began at or before its
@@ -7088,6 +7097,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
         NoteGivenUp(r, idx);
     r.deferredPulls.clear();
     r.state = State::Done;
+    r.escortTracked = false; // the run is over: the escort event is not its any more (its wait's end included)
     std::string const left = DeferredReport(r);
     std::string const skipped = SkippedLegsReport(r);
     std::string with = left.empty() ? skipped : skipped.empty() ? left : left + "; " + skipped;
@@ -7142,6 +7152,7 @@ inline void NextStep(Run& r, const std::string& note)
         else
         {
             r.state = State::Done;
+            r.escortTracked = false;
             r.note = DoneNote(r);
         }
     }
@@ -7876,7 +7887,13 @@ enum class ResumeKind
 
 inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
 {
-    if (r.state != State::Paused || !Current(r))
+    if (r.state != State::Paused)
+        return false;
+    // A run holding in escort mode (Run::escortWait, EscortWaitDue) has no row of its own: the wait goes on where it
+    // stands (EscortWaitTick), the party at the event's NPC, with no step to reset and no route to regroup (the plan's
+    // last point would walk it away from him). Every other pause needs its row.
+    bool const wait = r.escortWait;
+    if (!wait && !Current(r))
         return false;
     r.state = State::Running;
     r.ceilingPaused = false;
@@ -7903,6 +7920,14 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.offMapReturnTries.clear();
     r.rejoinTries.clear();
     r.offMapNoted.clear();
+    if (wait)
+    {
+        // The player's pause answered: the wait holds with the NPC again, the run's own guard and follow (EscortWaitTick),
+        // no row reset and no regroup. Its clock runs on: the pause does not extend kEscortWaitMaxMs.
+        r.pausedByPlayer = false;
+        r.note = "resumed: the escort event goes on: the party holds with its NPC until it ends";
+        return true;
+    }
     ResetStep(r);
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
     // A step that is never skipped starts its refusals over: the next one may
@@ -19151,7 +19176,7 @@ inline bool EscortNpcAttacked(const Facts& f)
 // party back to him. False: nothing left out.
 inline bool EscortClearAheadTick(Run& r, const Facts& f)
 {
-    if (!r.plan || !EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive || !f.leadAlive || f.anyInCombat ||
+    if (!r.plan || !EscortEventStep(r) || !f.eventNpcRead || !f.eventNpcAlive || !f.leadAlive || f.anyInCombat ||
         f.dead > 0 || r.regroup || r.walkBack || r.phase != Phase::Begin)
         return false;
     // A unit on the NPC is the event's first, and clearing the road takes the party at a pack 25-40 yd off instead:
@@ -19250,7 +19275,7 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     // escort has walked past with the party beside him is reached there and then (walking back to it would take the
     // party away from him); while he is ahead the follow's bounded moves take the lead after him, and a member he left
     // behind walks to him (EscortMemberWalkTick, inside EscortFollowTick).
-    if (EscortEventOn(r) && f.eventNpcRead && f.eventNpcAlive)
+    if (EscortEventStep(r) && f.eventNpcRead && f.eventNpcAlive)
     {
         float const leadToNpc = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ);
         bool const npcAtPoint =
@@ -20671,6 +20696,7 @@ inline void EventFailedAt(Run& r, std::size_t start, const std::string& why)
     }
     r.fighting = false;
     r.eventRetry = true;
+    r.escortTracked = false; // the event failed: its NPC is no row's to guard any more until the gossip starts it again
     Pause(r, "event failed (" + why + ")" + again);
 }
 
@@ -20709,6 +20735,7 @@ inline bool EscortNpcGoneTick(Run& r, const Facts& f, std::uint32_t dt)
     if (r.eventNpcGoneMs < kEscortNpcGoneMs)
         return false;
     std::string const why = EscortNpcName(f) + " is dead or gone";
+    r.escortTracked = false; // the event is over for the run, a retry at its gossip or a plain pause alike
     std::size_t const start = EventGossipStartStep(r);
     if (start != static_cast<std::size_t>(-1) && !r.eventRearmed.count(start))
     {
@@ -20725,7 +20752,7 @@ inline bool EscortNpcGoneTick(Run& r, const Facts& f, std::uint32_t dt)
 // hold), never beside him on his road.
 inline void EscortNpcStandTick(Run& r, const Facts& f, std::uint32_t dt)
 {
-    if (!EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive)
+    if (!EscortEventStep(r) || !f.eventNpcRead || !f.eventNpcAlive)
     {
         r.escortNpcStandKnown = false;
         r.escortNpcStandMs = 0;
@@ -20749,7 +20776,7 @@ inline void EscortNpcStandTick(Run& r, const Facts& f, std::uint32_t dt)
 // on the move), so the rest waits for his next stand (his scripted pauses and holds) or the event's end.
 inline bool EscortRestHolds(const Run& r, const Facts& f)
 {
-    if (!EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive)
+    if (!EscortEventStep(r) || !f.eventNpcRead || !f.eventNpcAlive)
         return false;
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, f.eventNpcX, f.eventNpcY, f.eventNpcZ) > kEscortRestYd)
         return true;
@@ -22686,12 +22713,14 @@ inline const UnitFact* HoldNpcAttacker(const Run& r, const Facts& f, bool partyM
 }
 
 // The escort's follow is the run's while its event is on and its NPC is read alive, whatever the step: its holds
-// (EscortHoldStep) and the walk legs between them. The lead bot has to be a living tank: the move names it.
+// (EscortHoldStep), the walk legs between them, and the wait past the plan. The lead bot has to be a living tank: the move
+// names it. Not on the event's steps that no walk follows (WC's Mutanus boss row): the lead fights there, it does not
+// walk back to the NPC.
 inline bool EscortFollowOn(const Run& r, const Facts& f)
 {
     if (!f.eventNpcRead || !f.eventNpcAlive || !f.leadAlive || !f.leadIsTank || f.carrier.empty())
         return false;
-    return EscortHoldStep(r, f) != nullptr || EscortEventOn(r);
+    return r.escortWait || EscortHoldStep(r, f) != nullptr || EscortEventStep(r);
 }
 
 // Whether this tick's walk belongs to the escort: the lead bot more than kEscortFollowYd from the NPC once a follow is
@@ -22714,7 +22743,7 @@ inline bool EscortFollowWanted(const Run& r, const Facts& f)
 // whose walk the host refused kEscortMemberWalkTries times this step is left behind (OrderRefused's note).
 inline bool EscortMemberWalkTick(Run& r, const Facts& f, std::string& order)
 {
-    if (!order.empty() || !EscortEventOn(r) || !f.eventNpcRead || !f.eventNpcAlive || f.carrier.empty())
+    if (!order.empty() || !EscortEventStep(r) || !f.eventNpcRead || !f.eventNpcAlive || f.carrier.empty())
         return false;
     const PlanStep* s = Current(r);
     if (!s || (s->kind != PlanStepKind::Move && s->kind != PlanStepKind::MoveDirect))
@@ -26842,9 +26871,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (!s)
     {
         r.state = State::Done;
+        r.escortTracked = false; // the plan is over without a wait: the escort event is not the run's any more
         r.note = DoneNote(r);
         return order;
     }
+    // The escort event stays the run's past its own rows while it goes on (WC: the Mutanus boss row right after the ritual
+    // waves): its NPC is read and guarded there too, until the run's end, a failed event or a skip past the wait.
+    if (EscortEventStep(r))
+        r.escortTracked = true;
     // A door or object row for the other team is skipped before any order stands (a plan holds one row per team for a
     // door, as Shadowfang Keep's courtyard does). Pull and boss rows keep their own team handling in FightStep.
     switch (s->kind)
