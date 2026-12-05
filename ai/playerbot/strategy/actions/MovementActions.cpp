@@ -135,6 +135,47 @@ namespace
         return true;
     }
 
+    // Whether a creature hostile to the bot whose own combat reach touches the line, or a hazard whose range covers it, stands
+    // on the line from -> to: the rules ClipPath applies to a route point (TravelNode.cpp ClipPath), read at every 1.5-yd
+    // sample. ClipPath itself cannot screen this line: its window start skips the bot's own spot, so a two-point line keeps
+    // only its end and every hostile or hazard on the way would go unseen.
+    bool RunLeadLineBlocked(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets, WorldPosition const& from,
+        WorldPosition const& to)
+    {
+        AiObjectContext* context = ai->GetAiObjectContext();
+        std::list<ObjectGuid> targets;
+        if (!ai->IsStateActive(BotState::BOT_STATE_COMBAT) && !ai->GetBot()->isDead() && !ignoreEnemyTargets)
+            targets = AI_VALUE_LAZY(std::list<ObjectGuid>, "possible attack targets");
+        std::list<HazardPosition> const hazards = AI_VALUE(std::list<HazardPosition>, "hazards");
+        constexpr float kStepYd = 1.5f;
+        float const dx = to.getX() - from.getX(), dy = to.getY() - from.getY(), dz = to.getZ() - from.getZ();
+        float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
+        std::uint32_t const steps = static_cast<std::uint32_t>(std::ceil(length / kStepYd));
+        for (std::uint32_t i = 0; i <= steps; ++i)
+        {
+            float const t = steps == 0 ? 0.0f : static_cast<float>(i) / static_cast<float>(steps);
+            WorldPosition const p(mover->GetMapId(), from.getX() + dx * t, from.getY() + dy * t, from.getZ() + dz * t);
+            for (HazardPosition const& hazard : hazards)
+                if (p.sqDistance(hazard.first) <= hazard.second * hazard.second)
+                    return true;
+            for (ObjectGuid const& guid : targets)
+            {
+                if (!guid.IsCreature())
+                    continue;
+                Unit* const unit = ai->GetUnit(guid);
+                if (!unit || unit->isDead() || unit->GetLevel() > mover->GetLevel() + 5)
+                    continue;
+                float const range = unit->GetCombatReach();
+                if (WorldPosition(unit).sqDistance(p) > range * range)
+                    continue;
+                if (!unit->IsHostileTo(mover) || !unit->IsWithinLOSInMap(mover))
+                    continue;
+                return true;
+            }
+        }
+        return false;
+    }
+
     // A member's run lead: the bot-led run's leader when it is another player in the world. No lead for the lead itself.
     Player* RunLeadOf(Player* bot, PlayerbotAI* ai)
     {
@@ -1815,35 +1856,47 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             if (kept.size() < 2)
             {
                 // The clip cut the core's route to nothing (an enemy or a hazard near the follower, which starts behind the lead).
-                // A member of a bot-led run swims the lead's live line instead: the lead is already swimming it, the line is
-                // bounded by the hand-off cap and every sample of it must lie in the run's swim water. The line is short and in
-                // the same pool, so it is not re-clipped against the pack the lead has entered; the hazard samples are read.
+                // A member of a bot-led run swims the lead's live line instead, with the swim mode on: the lead is already
+                // swimming it, the line is bounded by the hand-off cap and every sample of it must lie in the run's swim water.
+                // The line is a straight server spline, so it takes the core line's own checks: it must be in sight, and no
+                // hostile's reach or hazard's range may touch it. A blocked or touched line keeps the old clipped refusal,
+                // named after the check.
                 Player* const lead = RunLeadOf(bot, ai);
                 TerrainInfo const* const terrain = map->GetTerrain();
                 WorldPosition const leadPos(lead ? lead->GetMapId() : bot->GetMapId(), lead ? lead->GetPositionX() : 0.0f,
                     lead ? lead->GetPositionY() : 0.0f, lead ? lead->GetPositionZ() : 0.0f);
                 float const leadYd = lead ? startPos.distance(leadPos) : 0.0f;
-                if (lead && lead->IsAlive() && !lead->IsBeingTeleported() && !lead->GetTransport() && !lead->IsFlying() &&
-                    !lead->IsInFlight() && lead->GetMap() == map && lead->GetInstanceId() == bot->GetInstanceId() &&
+                char const* refusal = "clipped";
+                if (sPlayerbotAIConfig.dungeonRunSwim && lead && lead->IsAlive() && !lead->IsBeingTeleported() &&
+                    !lead->GetTransport() && !lead->IsFlying() && !lead->IsInFlight() && lead->GetMap() == map &&
+                    lead->GetInstanceId() == bot->GetInstanceId() &&
                     ai::SwimHandoffLeadRouteAllowed(true, leadYd, RunSwimWaterAt(terrain, startPos.getX(), startPos.getY(), startPos.getZ()),
                         RunSwimWaterAt(terrain, leadPos.getX(), leadPos.getY(), leadPos.getZ())) &&
                     RunSwimLineInWater(terrain, startPos, leadPos))
                 {
-                    std::vector<WorldPosition> const leadLine{ startPos, leadPos };
-                    std::vector<G3D::Vector3> const pointPath = WorldPosition().toPointsArray(leadLine);
-                    bot->GetMotionMaster()->Clear();
-                    Movement::MoveSplineInit init(bot);
-                    init.MovebyPath(pointPath);
-                    init.SetWalk(false);
-                    init.Launch();
-                    lastMove.setPath(TravelPath());
-                    lastMove.movePathType = f.coreType;
-                    lastMove.moveFailReason = MOVE_FAIL_NONE;
-                    WaitForReach(leadYd);
-                    LogSwimHandoff(bot, lastMove, "lead route", endPos, leadYd, f.coreType, route.size(), f.routeEndFromBot, "-");
-                    return SwimHandoffResult::Moving;
+                    if (!MapLineOfSight(map, startPos.getX(), startPos.getY(), startPos.getZ(), leadPos.getX(),
+                            leadPos.getY(), leadPos.getZ(), false))
+                        refusal = "clipped (lead line blocked)";
+                    else if (RunLeadLineBlocked(ai, bot, ignoreEnemyTargets, startPos, leadPos))
+                        refusal = "clipped (lead line clipped)";
+                    else
+                    {
+                        std::vector<WorldPosition> const leadLine{ startPos, leadPos };
+                        std::vector<G3D::Vector3> const pointPath = WorldPosition().toPointsArray(leadLine);
+                        bot->GetMotionMaster()->Clear();
+                        Movement::MoveSplineInit init(bot);
+                        init.MovebyPath(pointPath);
+                        init.SetWalk(false);
+                        init.Launch();
+                        lastMove.setPath(TravelPath());
+                        lastMove.movePathType = f.coreType;
+                        lastMove.moveFailReason = MOVE_FAIL_NONE;
+                        WaitForReach(leadYd);
+                        LogSwimHandoff(bot, lastMove, "lead route", endPos, leadYd, f.coreType, route.size(), f.routeEndFromBot, "-");
+                        return SwimHandoffResult::Moving;
+                    }
                 }
-                LogSwimHandoffRefused(bot, lastMove, "core path", "clipped", endPos, f.coreType, route.size(),
+                LogSwimHandoffRefused(bot, lastMove, "core path", refusal, endPos, f.coreType, route.size(),
                     f.routeEndFromBot);
                 return SwimHandoffResult::Refused;
             }

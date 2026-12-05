@@ -25,6 +25,7 @@ namespace run
 {
 namespace liquid
 {
+constexpr std::uint32_t kWaterWalkBit = 0x02;       // ZLiquidStatus WATER_WALK: in the liquid, shallow enough to walk
 constexpr std::uint32_t kInWaterBit = 0x04;         // ZLiquidStatus: ABOVE_WATER 0x01, WATER_WALK 0x02, IN_WATER 0x04, UNDER_WATER 0x08, OCEAN_FLOOR 0x10
 constexpr std::uint32_t kUnderWaterBit = 0x08;      // (common/Collision/Maps/MapDefines.h:135-139)
 constexpr float kLevelSlackYd = 0.6f;               // JUMP_HEIGHT of T's IsSwimmable (GridMap.cpp:1057)
@@ -139,6 +140,14 @@ enum class SwimWay : std::uint8_t
 inline bool SwimWaterOf(std::uint32_t typeFlags, bool damageSpell)
 {
     return (typeFlags & (kWadeTypeMagma | kWadeTypeDarkWater)) == 0 && !damageSpell;
+}
+
+// A run move's destination counts as wet only when the point itself lies in the liquid (WATER_WALK, IN_WATER or UNDER_WATER,
+// whatever else is ORed in, e.g. OCEAN_FLOOR) and the liquid is one a swim may enter. ABOVE_WATER is a point over the surface
+// -- a bridge across a pool, the pool seen from above -- and keeps the land rule, so the 80-yd wet-stretch cap still bounds it.
+inline bool WetTargetOf(std::uint32_t status, std::uint32_t typeFlags, bool damageSpell)
+{
+    return (status & (kWaterWalkBit | kInWaterBit | kUnderWaterBit)) != 0 && SwimWaterOf(typeFlags, damageSpell);
 }
 
 inline SwimWay SwimPointOf(std::uint32_t status, float level, float depthLevel, float z, std::uint32_t typeFlags,

@@ -246,6 +246,16 @@ int main()
     CHECK(L::SwimWaterOf(L::kWadeTypeSlime, false));                 // NEW: the cave pool's slime material, no damage spell
     CHECK(!L::SwimWaterOf(L::kWadeTypeSlime, true));                 // a slime that names a damage spell
     CHECK(!L::SwimWaterOf(L::kWadeTypeMagma, false) && !L::SwimWaterOf(L::kWadeTypeDarkWater, false));
+    // The wet destination of a run move: the point must lie in the liquid, not merely over it (ABOVE_WATER, a bridge across
+    // the pool): only an in-liquid point takes the swim move's rule and its exemption from the 80-yd wet-stretch cap.
+    CHECK(!L::WetTargetOf(0x01, 0, false));                          // above the surface: a land target, the cap stays
+    CHECK(!L::WetTargetOf(0x01 | 0x10, 0, false));                   // above the surface over an ocean floor
+    CHECK(!L::WetTargetOf(0, 0, false));                             // no liquid at all
+    CHECK(L::WetTargetOf(0x02, 0, false));                           // in the shallows, walking
+    CHECK(L::WetTargetOf(0x04, 0, false) && L::WetTargetOf(0x08 | 0x10, 0, false));
+    CHECK(L::WetTargetOf(0x08, L::kWadeTypeSlime, false));          // the cave pool's slime material, no damage spell
+    CHECK(!L::WetTargetOf(0x08, L::kWadeTypeMagma, false));          // a hazard is no swim target, wet or not
+    CHECK(!L::WetTargetOf(0x08, 0, true));                           // a damaging liquid either
     CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0) == L::SwimWay::Swim);   // NEW: today Refused
     CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, L::kWadeTypeSlime) == L::SwimWay::Swim);      // NEW: today Refused
     CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, L::kWadeTypeSlime, true) == L::SwimWay::Refused);

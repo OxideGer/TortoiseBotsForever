@@ -332,11 +332,12 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         {
             // A swim move (SwimOrder): water and ocean pass at any depth (the destination included), the route is refused by
             // magma, dark water or a damaging liquid, and a single wet stretch longer than kSwimMaxLineYd refuses. A move whose
-            // destination is itself a non-damaging liquid walks its land part and swims the rest (RunMoveToWetRefused): the plan's
-            // own route and the order's distance cap bound it, not the straight-swim line's 80 yd, so a wet point 100+ yd down a
-            // pool is still the run's own move.
-            bool const wetTarget = check.pointProbed && check.pointProbe.status != 0 &&
-                liquid::SwimWaterOf(check.pointProbe.typeFlags, check.pointProbe.damageSpell);
+            // destination itself lies in a non-damaging liquid (the wet read: the point in the liquid, not above it) walks its
+            // land part and swims the rest (RunMoveToWetRefused): the plan's own route and the order's distance cap bound it,
+            // not the straight-swim line's 80 yd, so a wet point 100+ yd down a pool is still the run's own move. A point above
+            // a pool, such as a bridge across it, is no wet target and keeps the land rule and that cap.
+            bool const wetTarget = check.pointProbed &&
+                liquid::WetTargetOf(check.pointProbe.status, check.pointProbe.typeFlags, check.pointProbe.damageSpell);
             if (wetTarget)
             {
                 auto const wadeAt = [map](float x, float y, float z) { return liquid::WadePointOnMap(map, x, y, z); };
