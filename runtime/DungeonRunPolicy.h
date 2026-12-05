@@ -27419,6 +27419,20 @@ inline bool PartyAllDead(const Facts& f)
     return true;
 }
 
+// The full party's wipe as the run sees it when the kill misses a member: the party at the wipe level with the lead
+// bot down and no living member within kSeeYd of it. A member up at the instance entrance after its own release (the
+// live `tb kill party` that left the hunter there, "running back") is no survivor of the fight, so the one-tick
+// all-dead latch never sees the party all down and the recovery owes nothing: this shape owes the wipe's return too.
+inline bool WipePartyCollapsed(const Facts& f)
+{
+    if (f.leadAlive || f.total == 0 || f.alive == 0 || !WipeLevel(f, PartyDead(f)))
+        return false;
+    for (const MemberFact& m : f.members)
+        if (m.yd <= kSeeYd)
+            return false;
+    return true;
+}
+
 // A living real player in the bound party: the party has not wiped and the player decides, so a one-tick burst of bot
 // deaths always counts for the death rate (MemberDeathLoopTick).
 inline bool LivingPlayer(const Facts& f)
@@ -27636,7 +27650,8 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // The full wipe is latched on any tick that reads the whole party dead, whatever the run is doing (paused for its
     // regroups that did not hold, in a death loop, in a route return): the party the host revives a second later must
     // still owe the return when the regroup ends (live Shadowfang Keep: wipe, revive at +1 s, no decision, the walk back).
-    if (r.state != State::Done && PartyAllDead(raw))
+    // A wipe that leaves one member out of the fight (WipePartyCollapsed) is latched the same way.
+    if (r.state != State::Done && (PartyAllDead(raw) || WipePartyCollapsed(raw)))
         r.wipeReturnOwed = true;
     // A bot outside the instance is no part of the party's fight (PlanMapFightView: Dire Maul West r38 slot B).
     Facts view;
@@ -28322,8 +28337,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A wipe also ends the run's own fight below (the bots' all-dead: a dead player cannot be revived by the run).
     bool const allDead = f.total > 0 && f.alive == 0;
     // The return is the wipe's decision, never the revive's order (live Shadowfang Keep: the revive at t=215, the
-    // last two deaths and the wipe event after it): a party brought up before the regroup runs out still owes it.
-    if (PartyAllDead(f))
+    // last two deaths and the wipe event after it): a party brought up before the regroup runs out still owes it. A
+    // wipe that leaves one member out of the fight (WipePartyCollapsed) owes it too.
+    if (PartyAllDead(f) || WipePartyCollapsed(f))
     {
         r.wipeReturnOwed = true;
         r.wipeReturnDue = true; // a regroup already running ends with the return
@@ -28720,6 +28736,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (r.walkBack)
                 return order; // the next tick reads the facts for the first point
         }
+        // A wipe that still owes the return here was given up with no walk back to carry it (a deferred pull's
+        // retry, an approach resumed in place): the run's events say so, never a silent drop.
+        if (wipeReturn && !r.walkBackDue)
+            NoteWipeReturnRefused(r, "the regroup ended without a walk back to return over");
         r.wipeReturnDue = false; // the return is settled: armed, paused with its reason, or given up to the walk back
         r.wipeReturnOwed = false;
         // The pause's walk back is settled here even when none was needed (an in-place resume): a later

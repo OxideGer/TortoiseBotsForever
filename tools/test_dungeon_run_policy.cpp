@@ -10607,6 +10607,76 @@ static void TestWipeReturnDecidesOnTheWipeNotTheRevive()
     CHECK(r.strandIdx == 2); // the last reached point (90)
 }
 
+// Issue #828 (live, 2026-12-06): `tb kill party` killed four bots in the upper courtyard and missed the hunter, which
+// was up at the instance entrance a floor below ("running back" in the regroup note). No tick read every member dead,
+// so the one-tick latch never set the return; the regroup (the party at the wipe level) revived them at the entrance,
+// rested to full there and walked the lower courtyard back with no wipe-return decision at all: no landing, no refusal,
+// no pause. The party at the wipe level with its lead bot down and no living member within kSeeYd of it is the full
+// party's wipe too: its recovery owes the return and lands at the newest clear point on the wipe's floor.
+static void TestWipeReturnAfterAKillThatMissesAMember()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f, 0.0f, -20.0f),             // 0: the entrance, one floor below
+        PullStep(0.0f, {3851}),                                             // 1: the lower courtyard's pack
+        Step(PlanStepKind::Move, 40.0f), Step(PlanStepKind::Move, 60.0f),   // 2-3: up in the courtyard
+        Step(PlanStepKind::Move, 80.0f), Step(PlanStepKind::Move, 100.0f),  // 4-5
+        Step(PlanStepKind::Move, 120.0f),                                   // 6: the newest point the party reached
+        PullStep(140.0f, {3875})};                                          // 7: the pull the party died at
+    plan.steps[1].y = 5.0f;
+    plan.steps[1].z = -20.0f;
+    plan.steps[7].radius = 5.0f;
+    Run r = Start(&plan, 2);
+    r.step = 7;
+    r.checkpoint = 6;
+    // The kill: four bots dead (the lead bot among them), the hunter alive 240 yd away at the entrance, running back.
+    Facts dead = Party(120.0f);
+    dead.dead = 4;
+    dead.alive = 1;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy"};
+    dead.members = {Mem("Di", 240.0f)};
+    dead.maxMemberYd = 240.0f;
+    CHECK(Tick(r, dead).empty());
+    // The wipe is owed although no tick read every member dead (the regression: both flags stayed false).
+    CHECK(r.regroup && r.autoRegroups == 1 && r.wipeReturnDue && r.wipeReturnOwed);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 5; ++i)
+        Tick(r, dead);
+    // The revive puts the party at the entrance, one floor below the wipe's own points; the hunter came in. The party
+    // is hurt: a rest to full at the entrance must not run before the return.
+    Facts up = Party(0.0f);
+    up.leadY = 0.0f;
+    up.leadZ = -20.0f;
+    up.seen = false;
+    up.dead = 0;
+    up.alive = 5;
+    up.minHealthPct = 60;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    // The gather ends the regroup with the return armed to the newest reached point on the wipe's floor, not a walk back.
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.walkBackDue && !r.wipeReturnOwed);
+    CHECK(r.strandIdx == 6);
+    CHECK(r.note == "the party is back at the entrance after the full wipe: every bot is teleported to the last reached "
+                     "point (step 7)");
+    // The point is clear (the lower courtyard's pack is a floor below it): every bot gets its landing, the lead bot last.
+    RescueReadClear(up, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 8 && sent.size() < 5; ++i)
+    {
+        std::string const o = Tick(r, up);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5);
+    CHECK(sent[0].find("rescue Ann from ") == 0 && sent[1].find("rescue Bo from ") == 0 &&
+        sent[2].find("rescue Cy from ") == 0 && sent[3].find("rescue Di from ") == 0);
+    CHECK(sent[4] == "rescue from 0.0 0.0 -20.0 to 120.0 0.0 0.0 skip");
+    CHECK(TakeWipeReturnRefusals(r).empty()); // the landing went: no refusal to report
+}
+
 // Issue #828 (live, round 6): a run placed inside a leg reaches two points, both by the pack that wiped the party. The
 // return's candidates are the newest reached points clear of live packs, then the current leg's start point, read live
 // by the landing guard when it goes out; the plan's own entrance (step 0) is no candidate any more (live Shadowfang
@@ -48157,6 +48227,7 @@ int main()
     TestWipeReturnRefusalNamesTheHoldingUnit();
     TestWipeReturnHeldByNamesTheUnitAndItsPack();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
+    TestWipeReturnAfterAKillThatMissesAMember();
     TestWipeReturnFallsBackToTheLegStart();
     TestWipeReturnRefusalNamesItsCandidates();
     TestWipeReturnLandsWhereThePartyStands();
