@@ -13,7 +13,9 @@
 #include "PetDefines.h"
 #include "PetPackets.h"
 #include "Player.h"
+#include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "CharmInfo.h"
 #include "WorldSession.h"
 
 namespace tbhost
