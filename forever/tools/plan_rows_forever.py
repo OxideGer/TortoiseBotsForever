@@ -454,10 +454,91 @@ def fix_razorfen_kraul(steps, units, log):
                    f"the walk passes 5.2 and 6.6 yd from the spawns, so the pack is cleared on the way in, not aggroed mid-move")
 
 
+def fix_blackfathom_deeps(steps, units, log):
+    """The instance entrance to the first pool: the route the world's own mesh walks.
+
+    The exported leg 0 opens on the Ghamoo-ra pool's floor (-323.85 193.84 -64.68), 203 yd from the instance entrance
+    (-150.234 106.594 -39.779): a start there refused the run (AiPlayerbot.ReactDistance) and the party had to be
+    teleported onto the pool. The mesh's walk from the entrance to the pool's surface is the entrance corridor, the
+    south cave, the west tunnel and back east over the water, 401.5 yd; every hop below is one `forever path-check`
+    complete on map 48's ForeverCore mesh (the points are the mesh route's own corners, at most 31 yd apart). The walk
+    ends on the surface straight above the pool point, and the plan's own move to the pool point follows: with the swim
+    mode its z is lifted to the surface, so the last hop is the 4 yd swim onto the point.
+
+    The entrance row is what a start at the entrance measures against (0 yd), so `.tb run start ... blackfathom_deeps`
+    now walks the party in instead of requiring a teleport.
+
+    The mesh has one route in, and it runs through the gallery leg 2 pulls: seven of leg 2's pull groups (0, 5, 6, 40, 41,
+    43 and 44: the packs of 4815, 4818 and 4821) leave a unit row 1.3-12.4 yd from a walk point, so the party would walk
+    into them with no pull order. The walk stays the mesh's own corners (the gallery is a cave corridor with no floor 15
+    yd to the side); instead each of those packs is cleared on the way in: the pack's own leg 2 pull row (same stand,
+    same radius, same entries) goes before the walk point nearest it, and its unit rows move with it."""
+    first = step_at(steps, 0, 0)
+    if first['kind'] == 'move' and abs(first['x'] + 150.234) < 0.01 and abs(first['y'] - 106.594) < 0.01:
+        log.append("  fix: the entry walk is already in the plan (leg 0 seq 0 is the instance entrance)")
+    else:
+        assert first['kind'] == 'move' and abs(first['x'] + 323.85) < 0.01 and abs(first['y'] - 193.84) < 0.01 \
+            and abs(first['z'] + 64.68) < 0.01, 'leg 0 seq 0 is not the pool point'
+        walk = [
+            (-150.234, 106.594, -39.779), (-164.14, 87.04, -44.58), (-173.33, 74.40, -45.11),
+            (-190.13, 56.53, -50.98), (-202.40, 47.20, -52.04), (-221.33, 39.73, -53.11),
+            (-227.19, 39.77, -53.18), (-231.18, 40.07, -50.18), (-235.17, 40.37, -53.30),
+            (-239.20, 40.80, -53.11), (-255.62, 52.21, -53.35), (-276.80, 66.93, -57.91),
+            (-296.94, 66.40, -57.91), (-317.07, 65.87, -57.91), (-328.53, 82.40, -57.91),
+            (-335.58, 86.19, -57.91), (-344.80, 87.47, -50.44), (-345.33, 93.87, -47.78),
+            (-341.33, 106.67, -50.44), (-356.09, 130.46, -51.44), (-368.74, 150.86, -49.29),
+            (-373.33, 165.33, -55.24), (-370.40, 180.00, -55.78), (-350.40, 194.93, -55.78),
+            (-320.00, 192.00, -55.78), (-323.85, 193.84, -55.78),
+        ]
+        for i, (x, y, z) in enumerate(walk):
+            where = 'the instance entrance' if i == 0 else (
+                'the pool edge above the pool point' if i == len(walk) - 1 else 'entry walk')
+            insert_step(steps, units, 0, i, dict(kind='move', x=x, y=y, z=z, comment=where))
+        log.append(f"  fix: leg 0: {len(walk)} entry walk moves from the instance entrance to the pool edge above the pool "
+                   f"point (the mesh route, 401.5 yd)")
+
+    # Each pack the walk passes is pulled on the way in. The pull row keeps its own stand, radius and entries (tuned in game
+    # for leg 2), so nothing is invented; only its place in the route changes, and its unit rows move with it (a spawn is
+    # one row of the plan). Leg 2's row stays and finds its units gone: it clears at once.
+    marker = "cleared on the way in"
+    if any(str(s['comment']).startswith(marker) and s['leg'] == 0 for s in steps):
+        log.append("  fix: the entry walk already pulls the packs it passes")
+        return
+    walk_pts = sorted((s for s in steps if s['leg'] == 0 and s['kind'] == 'move'), key=lambda s: s['seq'])
+    by_step = defaultdict(list)
+    for u in units:
+        by_step[(u['leg'], u['seq'])].append(u)
+    picks = []
+    for s in sorted((s for s in steps if s['kind'] == 'pull' and s['leg'] != 0), key=lambda s: (s['leg'], s['seq'])):
+        us = by_step.get((s['leg'], s['seq']))
+        if not us:
+            continue
+        i, yd = min(((i, math.dist((u['x'], u['y'], u['z']), (p['x'], p['y'], p['z'])))
+                     for i, p in enumerate(walk_pts) for u in us), key=lambda t: t[1])
+        if yd <= NEAR_YD:
+            picks.append((i, yd, s))
+    picks.sort(key=lambda t: (t[0], t[1]))
+    for i, yd, s in picks:
+        point = walk_pts[i]
+        # The walk point's seq moves with every pull inserted before it: look it up again for each one.
+        seq = next(p['seq'] for p in steps if p['leg'] == 0 and p['kind'] == 'move'
+                   and abs(p['x'] - point['x']) < 0.01 and abs(p['y'] - point['y']) < 0.01 and abs(p['z'] - point['z']) < 0.01)
+        row = {c: v for c, v in s.items() if c not in ('plan', 'leg', 'seq')}
+        row['comment'] = f"{marker}: leg {s['leg']} {s['comment']}"
+        insert_step(steps, units, 0, seq, row)
+        moved = [u for u in units if (u['leg'], u['seq']) == (s['leg'], s['seq'])]
+        for u in moved:
+            units.remove(u)
+            units.append(dict(u, leg=0, seq=seq))
+        log.append(f"  fix: leg 0: leg {s['leg']} {s['comment']} ({s['entries']}) goes before the entry walk point "
+                   f"{point['x']:.1f} {point['y']:.1f}, {yd:.1f} yd from its pack, with its {len(moved)} unit rows")
+
+
 PLAN_FIXES = {
     'razorfen_kraul': fix_razorfen_kraul,
     'deadmines': fix_deadmines,
     'shadowfang_keep': fix_shadowfang_keep,
+    'blackfathom_deeps': fix_blackfathom_deeps,
 }
 
 # Turtle custom content this world does not have. A no-spawn entry alone is not proof (a script may summon it), so this
