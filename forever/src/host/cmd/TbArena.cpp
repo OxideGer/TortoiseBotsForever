@@ -121,7 +121,7 @@ std::vector<Slot>& Slots()
     if (map)
     {
         PhaseShift const& phase = PhasingHandler::GetEmptyPhaseShift();
-        for (pure::Spot const& spot : pure::GridSpots(kIslandX, kIslandY))
+        for (Spot const& spot : GridSpots(kIslandX, kIslandY))
         {
             if (!MapManager::IsValidMapCoord(kIslandMapId, spot.x, spot.y))
                 continue;
@@ -188,7 +188,7 @@ std::string CombatStrategies(Player* bot)
     static std::string const prefix = "combat strategies: ";
     for (std::string const& line : BotMgr::Instance().DescribeBrain(bot->GetGUID()))
         if (line.compare(0, prefix.size(), prefix) == 0)
-            return pure::KitText(std::string_view(line).substr(prefix.size()));
+            return KitText(std::string_view(line).substr(prefix.size()));
     return std::string();
 }
 
@@ -262,7 +262,7 @@ bool SpawnAndEngage(Player* bot, Fight& fight)
     return true;
 }
 
-void Finish(Fight& fight, pure::Outcome outcome)
+void Finish(Fight& fight, Outcome outcome)
 {
     Player* bot = ObjectAccessor::FindPlayer(fight.botGuid);
     uint32 alive = 0, mobhp = 0;
@@ -270,15 +270,15 @@ void Finish(Fight& fight, pure::Outcome outcome)
         if (Creature* creature = SpawnCreature(bot, guid); creature && creature->IsAlive())
         {
             ++alive;
-            mobhp = std::max(mobhp, pure::HealthPct(uint32(creature->GetHealth()), uint32(creature->GetMaxHealth())));
+            mobhp = std::max(mobhp, HealthPct(uint32(creature->GetHealth()), uint32(creature->GetMaxHealth())));
         }
-    uint32 const hp = bot ? pure::HealthPct(uint32(bot->GetHealth()), uint32(bot->GetMaxHealth())) : 0;
+    uint32 const hp = bot ? HealthPct(uint32(bot->GetHealth()), uint32(bot->GetMaxHealth())) : 0;
     uint32 const killed = uint32(fight.spawns.size()) - alive;
     TC_LOG_INFO("tortoisebots",
         "[ARENA] result bot={} class={} level={} entry={} mob={} moblevel={} count={} outcome={} secs={:.1f} hp={} mobhp={} killed={} pet={} kit={} casts={} slot={}",
         fight.botName, fight.classId, fight.level, fight.entry, fight.mobName, fight.mobLevel, fight.count,
-        pure::OutcomeName(outcome), fight.fightMs / 1000.0, hp, mobhp, killed, fight.pet ? 1 : 0, fight.kit,
-        pure::CastsText(fight.casts), fight.slot);
+        OutcomeName(outcome), fight.fightMs / 1000.0, hp, mobhp, killed, fight.pet ? 1 : 0, fight.kit,
+        CastsText(fight.casts), fight.slot);
 
     for (ObjectGuid guid : fight.spawns)
         if (Creature* creature = SpawnCreature(bot, guid); creature && creature->IsAlive())
@@ -306,7 +306,7 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
     Player* bot = ObjectAccessor::FindPlayer(fight.botGuid);
     if (!bot)
     {
-        Finish(fight, pure::Outcome::Gone);
+        Finish(fight, Outcome::Gone);
         done = true;
         return;
     }
@@ -317,9 +317,9 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
     if (fight.phase == Phase::Travel)
     {
         fight.travelMs += diff;
-        if (fight.travelMs >= pure::kTravelTimeoutMs)
+        if (fight.travelMs >= kTravelTimeoutMs)
         {
-            Finish(fight, pure::Outcome::Gone);
+            Finish(fight, Outcome::Gone);
             done = true;
             return;
         }
@@ -342,11 +342,11 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
     if (fight.phase == Phase::Ready)
     {
         fight.phaseMs += diff;
-        if (fight.phaseMs < pure::kReadyMs)
+        if (fight.phaseMs < kReadyMs)
             return;
         if (!SpawnAndEngage(bot, fight))
         {
-            Finish(fight, pure::Outcome::Gone);
+            Finish(fight, Outcome::Gone);
             done = true;
             return;
         }
@@ -374,8 +374,8 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
     else
         fight.noContactMs += diff;
 
-    pure::Outcome const outcome = pure::Judge(!bot->IsAlive(), alive, fight.fightMs, fight.noContactMs);
-    if (outcome != pure::Outcome::Running)
+    Outcome const outcome = Judge(!bot->IsAlive(), alive, fight.fightMs, fight.noContactMs);
+    if (outcome != Outcome::Running)
     {
         Finish(fight, outcome);
         done = true;
@@ -386,7 +386,7 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
 bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
     Words const args = Split(tail);
-    pure::Args const parsed = pure::ParseArgs(args.w);
+    Args const parsed = ParseArgs(args.w);
     if (!parsed.ok || parsed.level > MAX_LEVEL)
         return Say(handler, "usage: .tb arena <bot> <creature entry> [count 1-5] [level=<n>]");
 
@@ -421,7 +421,7 @@ bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     fight.classId = bot->GetClass();
     fight.level = bot->GetLevel();
     fight.entry = parsed.entry;
-    fight.mobName = pure::NameWithUnderscores(tmpl->Name);
+    fight.mobName = NameWithUnderscores(tmpl->Name);
     fight.count = parsed.count;
     fight.levelWanted = parsed.level;
     fight.slot = slot;
