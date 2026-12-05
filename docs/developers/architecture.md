@@ -91,14 +91,6 @@ Player-facing entry points:
 
 ## Lifecycle and shutdown
 
-Run rituals keep only GUIDs, run/step identity and plain observations between
-world ticks. Participant reservations exclude player autofill while allowing
-approach movement; the AI hold starts only at the altar. A token identifies the
-reservation, so cancellation cannot release a newer owner's hold. Every tick
-rechecks roster ownership, instance and explicit-order sequence. Pause, stop or
-step change releases the task's reservations and its own movement/casts. A newer
-explicit order wins. No core changes or background world access are involved.
-
 `BotMgr` owns every bot record and session. Logout paths drop the engine brain before the `Player` is deleted, because the legacy engine holds a `Player` pointer. At server shutdown the module saves and logs out every bot while the world is still up. A bot whose master logs out waits for the configured grace period, then logs out; an owned bot leaves with its owner instead of waiting. The dead-to-alive transition in `BotMgr::TrackLife` is also where the post-revive rescue runs (`relocate::PostRevive`, rules in `ai/playerbot/policy/death/RelocationPolicy.h`): it moves a masterless bot that keeps dying where it cannot survive, and sends a stranded sub-10 bot home.
 
 ## Policy headers by domain
@@ -112,6 +104,10 @@ The opt-in Onyxia observer is a module host service (`forever/src/host/TbOnyxia`
 ## Raid groups
 
 Forever raid groups are module-only: the host converts and seats through the core's public `Group` API, and the raid layout reuses the plain-data `runtime/RaidLayoutPolicy.h` unchanged (`forever/docs/RAID-GROUPS.md`).
+
+## Run rituals
+
+A run's `ritual` step (summoning-ritual altars such as Uldaman's, #872) is a module host task in the slice build (`forever/src/host/run/TbRunTasks.cpp`, rules in `TbRunRitualPure.h`, covered by `forever/tools/test_run_tasks.cpp`). Between world ticks it keeps only GUIDs, run/step identity and plain observations. Participant reservations exclude player autofill while allowing approach movement; the AI hold starts only at the altar. A token identifies the reservation, so cancellation cannot release a newer owner's hold. Every tick rechecks roster ownership, instance and explicit-order sequence. Pause, stop or step change releases the task's reservations and its own movement/casts, and a newer explicit order wins. The task starts only from an encounter at rest (NOT_STARTED, or a FAIL the script keeps), and only the instance event starting counts as success. No core changes or background world access are involved.
 
 ## Related boundaries
 

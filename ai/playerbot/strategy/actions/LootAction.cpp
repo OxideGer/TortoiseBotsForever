@@ -89,6 +89,8 @@ enum ProfessionSpells
 
 bool OpenLootAction::Execute(Event& event)
 {
+    // First, before any early return: LastRefusal() names this call's refusal or none, never an earlier call's.
+    refusal = nullptr;
     // mod-playerbots parity (OpenLootAction::Execute): never re-issue the
     // gather cast while one is running. The failure count below must not see
     // this tick either, or the three-strike abandon wedged the node before
@@ -120,7 +122,6 @@ bool OpenLootAction::Execute(Event& event)
     }
 
     stoppedForCast = false;
-    refusal = nullptr;
     // The duration is a member: a corpse open set it to lootDelay, and a cast
     // must not inherit that (or any earlier value) as its sleep.
     SetDuration(sPlayerbotAIConfig.reactDelay);
@@ -157,12 +158,13 @@ bool OpenLootAction::Execute(Event& event)
 
     // An object the bot cannot loot (IsLootPossible named why) is dropped like a finished open, but the action reports the
     // refusal: it used to answer true with no cast and no window, and an ordered chest read that as an open under way (#874).
-    if (result || refusal)
+    ai::OpenLootEnd const end = ai::DecideOpenLootEnd(result, refusal != nullptr);
+    if (end.dropTarget)
     {
         if (lootStack)
             lootStack->Remove(lootGuid);
         context->GetValue<LootObject>("loot target")->Set(LootObject());
-        return result;
+        return end.answer;
     }
 
     if (!lootGuid.IsEmpty() && lootStack && lootStack->IsAbandoned(lootGuid))

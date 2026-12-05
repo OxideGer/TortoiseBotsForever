@@ -67,11 +67,15 @@ class LootRefusalTruthful(unittest.TestCase):
 
     def test_execute_drops_a_refused_target_but_returns_the_result(self):
         execute = body(LOOT_ACTION, "bool OpenLootAction::Execute(")
-        self.assertIn("refusal = nullptr;", execute)
-        self.assertLess(execute.index("refusal = nullptr;"), execute.index("DoLoot(lootObject)"))
-        drop = body(execute, "if (result || refusal)")
+        # Cleared first, before any early return, so LastRefusal() never names an earlier call's refusal.
+        first = execute[execute.index("{") + 1:].strip()
+        self.assertTrue(first.startswith("refusal = nullptr;"), first[:80])
+        self.assertEqual(execute.count("refusal = nullptr;"), 1)
+        # The outcome is the executable rule (tools/test_loot_window_policy.cpp, DecideOpenLootEnd).
+        self.assertIn("ai::DecideOpenLootEnd(result, refusal != nullptr)", execute)
+        drop = body(execute, "if (end.dropTarget)")
         self.assertIn("lootStack->Remove(lootGuid)", drop)
-        self.assertIn("return result;", drop)
+        self.assertIn("return end.answer;", drop)
         self.assertIn("LastRefusal()", LOOT_ACTION_H)
 
     def test_begin_loot_act_reports_the_condition(self):
