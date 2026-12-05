@@ -53,10 +53,23 @@ int main()
     CHECK(plan.seed);
     CHECK(plan.side[0] == 6 && plan.side[1] == 6);      // one WSG match: six a side at the default minimum
 
-    // A human waiting owns the queue: the human fill runs, not the seeder.
+    // A human waiting owns the queue: the human fill runs, not the seeder. With the switch off nothing is seeded even then;
+    // the human fill's own path is unchanged (the plan reads no state the human fill does).
     facts.humanWaiting = true;
     CHECK(!bg::BgPlanAutonomousSeed(facts).seed);
+    facts.autonomous = false;
+    CHECK(!bg::BgPlanAutonomousSeed(facts).seed);
+    facts.autonomous = true;
     facts.humanWaiting = false;
+
+    // The per-side target caps the seed: a pool far larger than one match queues one match's worth a side, never the pool.
+    facts.available[0] = 20;
+    facts.available[1] = 20;
+    plan = bg::BgPlanAutonomousSeed(facts);
+    CHECK(plan.seed);
+    CHECK(plan.side[0] == 6 && plan.side[1] == 6);
+    facts.available[0] = 6;
+    facts.available[1] = 6;
 
     // A map the round does not play (AV not in Bg.Maps, arena, random) is not seeded.
     facts.mapPlayed = false;
@@ -96,6 +109,16 @@ int main()
     CHECK(plan.seed);
     CHECK(plan.side[0] == 0 && plan.side[1] == 1);      // Horde still has five held, so its floor is met
 
+    // One bot left a full match: exactly that side is replaced, the full side is left alone.
+    bg::BgAutonomousSeedFacts leaver = Wsg();
+    leaver.held[0] = 5;
+    leaver.held[1] = 6;
+    leaver.available[0] = 3;
+    leaver.available[1] = 3;
+    plan = bg::BgPlanAutonomousSeed(leaver);
+    CHECK(plan.seed);
+    CHECK(plan.side[0] == 1 && plan.side[1] == 0);
+
     // AV's floor is the core's ten a side, and its target eleven: ten available a side seeds ten, not a failed plan. Nine a
     // side cannot start an AV and seeds nothing.
     bg::BgAutonomousSeedFacts av = Wsg();
@@ -123,6 +146,11 @@ int main()
     bot.free = false;
     CHECK(bg::BgQueueRefusalOf(bot) == bg::BgRefusal::Bound);
     CHECK(!bg::BgQueueEligible(bot));
+    // A hired companion has no pool record at all, and a hire is bound to its master: both refusals keep it out.
+    bot = FreeBot();
+    bot.pool = false;
+    CHECK(bg::BgQueueRefusalOf(bot) == bg::BgRefusal::NotPool);
+    CHECK(!bg::BgQueueEligible(bot));
     bot = FreeBot();
     bot.inQueue = true;
     CHECK(bg::BgQueueRefusalOf(bot) == bg::BgRefusal::InQueue);
@@ -145,6 +173,15 @@ int main()
     CHECK(bg::BgQueueEligible(bot));
     bot.caps.botsInBattlegrounds = 51;                  // the shared bot cap still applies
     CHECK(bg::BgQueueRefusalOf(bot) == bg::BgRefusal::MaxBots);
+    bot = FreeBot();
+    bot.caps.instancesWithBots = 2;
+    bot.caps.ownBucketCounted = true;                   // the bucket's own queued reservation (the human fill's bucket)
+    CHECK(bg::BgQueueEligible(bot));
+    bot.caps.botsInBattlegrounds = 50;                  // at the cap, not over it
+    CHECK(bg::BgQueueRefusalOf(bot) == bg::BgRefusal::MaxBots);
+    bot = FreeBot();
+    bot.caps.maxInstances = 0;                          // Bg.MaxInstancesWithBots 0 turns the fill off
+    CHECK(bg::BgQueueRefusalOf(bot) == bg::BgRefusal::MaxInstances);
 
     // A bot the seeder queued accepts its own bot-only match without a human; a human-fill bot still waits for one and declines
     // at the window. An unusable bot declines either way.

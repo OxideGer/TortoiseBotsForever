@@ -240,9 +240,11 @@ seeder after the human fill (`SeedAutonomousQueues`, one bracket per map in `Bg.
   AB another twelve, AV twenty-two) and is documented as such on the queue settings page. `FillHumanQueues` is independent: with
   the seeder on and a human waiting, the human fill still owns queueing.
 
-Tests: `tools/test_autonomous_bg_seed_policy.cpp` (switch, empty bracket, floor, top-up, caps, commanded refusal, no-human accept),
-the `botOnlySeeded` cases in `test_bg_join_leave_policy.cpp`, and `forever/tools/test_bg_seeder_wiring.py` (gate, both teams,
-candidate refusals, track flag and resets, default). `test_bg1_wiring.py` pins the new cap condition and the invite argument.
+Tests: `tools/test_autonomous_bg_seed_policy.cpp` (switch off/on, empty bracket to the per-side target, floor, top-up, a
+single leaver replaced on its own side, caps and their exemptions, every candidate refusal — commanded, hired, queued, inside,
+run-bound, out-of-bracket, deserter — and no-human accept); `forever/tools/test_bg_seeder_wiring.py` builds and runs it and pins
+the gate, both teams, the shared candidate predicate, track flag and resets, default; the `botOnlySeeded` cases live in
+`test_bg_join_leave_policy.cpp`. `test_bg1_wiring.py` pins the new cap condition and the invite argument.
 
 There was no live run in this round.
 

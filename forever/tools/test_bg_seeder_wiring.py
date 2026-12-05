@@ -9,8 +9,12 @@ The pure decision is `BgPlanAutonomousSeed` (tools/test_autonomous_bg_seed_polic
   4 a seeded bot is marked autonomous: its invitation does not wait for a human and its queue entry is not an orphan
   5 the human fill and the group/bound tracking reset the flag, so a reused track is never mistaken for a seed
   6 Bg.Autonomous's code fallback is the template's 0
+  7 the pure decision test (tools/test_autonomous_bg_seed_policy.cpp) builds and passes
 """
 import pathlib
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -90,6 +94,29 @@ class AutonomousSeederWiring(unittest.TestCase):
         self.assertIn("!facts.caps.ownBucketCounted && !facts.caps.ownBucketRunning", self.policy)
         self.assertIn('GetIntDefault("TortoiseBots.Bg.Autonomous", 0)', self.host)
         self.assertIn("TortoiseBots.Bg.Autonomous = 0", self.conf)
+
+    def test_candidate_count_uses_the_same_predicate(self):
+        text = self.host[self.host.index("std::uint32_t AvailableBots("):]
+        text = text[:text.index("\n}")]
+        self.assertIn("if (ungroupedOnly && player->GetGroup())", text)
+        self.assertIn("FillFacts(player, map, demandBracket, caps, facts);", text)
+        self.assertIn("BgQueueRefusalOf(facts) == BgRefusal::None", text)
+        self.assertEqual(self.seeder().count("AvailableBots(guids, map, entry, caps, side, true)"), 2,
+                         "the bracket pick and the plan both count free, ungrouped bots under the caps")
+
+    def test_seeder_decision_policy(self):
+        if shutil.which("g++") is None:
+            self.skipTest("no g++")
+        source = ROOT / "tools/test_autonomous_bg_seed_policy.cpp"
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = pathlib.Path(tmp) / "test_autonomous_bg_seed_policy"
+            build = subprocess.run(
+                ["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT), str(source), "-o", str(exe)],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("0 failed", run.stdout)
 
 
 if __name__ == "__main__":
