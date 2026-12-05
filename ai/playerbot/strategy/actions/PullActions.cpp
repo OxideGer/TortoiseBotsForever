@@ -81,6 +81,8 @@ void RestampPullParty(Player* tank, uint32 waitSeconds, bool narrowWindow, bool 
         // own on a bot the pull did not park keeps its own delay and clock.
         if (!memberAi->HasPullWindow())
             continue;
+        if (ai::RestampKeepsFirstLanding(landedNow, narrowWindow, memberAi->PullWindowLanded()))
+            continue;
         if (narrowWindow)
             memberAi->GetAiObjectContext()->GetValue<uint8>("wait for attack time")->Set(
                 memberAi->PullWindowLeadKeyed()
@@ -712,8 +714,16 @@ bool PullEndAction::Execute(Event& event)
         // wait window to the join delay and restart its clock, so the DPS
         // arrive joinDelay after the tank is back instead of after the wide
         // return-covering window placed at the command.
-        if (landed && wasCommand && wasPullback)
+        // An ordinary pull that landed tells the held party here too, if the
+        // shot poll or the body pull did not (an instant Judgement pull never
+        // reaches the poll again): ai::PullEndRestampsParty. Commanded
+        // parties only, as the body pull (N3).
+        ai::PullEndPartyRestamp const restamp = ai::PullEndRestampsParty(landed, wasCommand, wasPullback,
+            !wasPullback && TortoiseBots::BotCommands::IsInCommandedGroup(bot));
+        if (restamp == ai::PullEndPartyRestamp::PullbackBack)
             RestampPullParty(bot, strategy->GetCommandJoinDelay(), true, true);
+        else if (restamp == ai::PullEndPartyRestamp::Landed)
+            RestampPullParty(bot, 0, false, true);
 
         // Remove the saved pull position
         AiObjectContext* context = ai->GetAiObjectContext();

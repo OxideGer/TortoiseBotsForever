@@ -307,6 +307,9 @@ The run protects itself with these rules:
   left farther away cannot heal from there. `AiPlayerbot.DungeonRunPullHoldHealer` (default `1`) turns this off: `0` is the old free healer that follows the
   tank in.
 - A reaching pull ends once any creature has a party victim.
+- The held damage bots count their join delay from the moment the pull lands, whatever the pull was: an instant pull (a
+  paladin's Judgement) lands at once and the tank's fight starts the next moment, and the damage bots join once every mob
+  near the tank is on it, after the join delay, instead of standing out the whole wait.
 - An add that lands on a party member who is not the tank ends the careful pull at once, before or after the pull lands: the held damage bots join the
   fight instead of waiting out their clock, the tank takes the add (a mob on the healer before one on a damage dealer, then the nearest), and the party
   assists the tank's target. The damage bots' skull mark gives way to the tank's fight: they assist the tank's target and only pick the skull while the

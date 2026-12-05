@@ -176,5 +176,37 @@ class TheSkullDefersToTheTanksFight(unittest.TestCase):
         self.assertIn("if (!skullAllowed)", snap)
 
 
+
+class ThePullNeverClearsAMark(unittest.TestCase):
+    # #847 review: a party add must not clear a player's own skull or attack order (a manual pull included). The pull
+    # code never writes a raid icon or a bot's explicit attack order; the skull only stands down in the DPS pick while
+    # the tank fights another mob (SkullYieldsToTank), and stands again on its own.
+    def test_the_pull_code_writes_no_mark_and_no_order(self):
+        pull = ROOT / "ai" / "playerbot" / "strategy"
+        for rel in ("triggers/PullTriggers.cpp", "actions/PullActions.cpp", "values/DpsTargetValue.cpp"):
+            source = (pull / rel).read_text()
+            self.assertNotIn("SetTargetIcon(", source, rel)
+            self.assertNotIn('"explicit attack target")->Set(', source, rel)
+
+
+class ThePullEndLandsAnOrdinaryPull(unittest.TestCase):
+    # An instant pull (a paladin's Judgement) is seen landing only at the pull end; the end tells the held party
+    # (ai::PullEndRestampsParty, proven in tools/test_pull_join_window_policy.cpp), and a landing already seen keeps
+    # its first clock (ai::RestampKeepsFirstLanding).
+    def test_the_pull_end_asks_the_rule_and_restamps_both_cases(self):
+        actions = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
+        end = block(actions, "bool PullEndAction::Execute(", "// Remove the saved pull position")
+        self.assertIn("ai::PullEndRestampsParty(landed, wasCommand, wasPullback,", end)
+        self.assertIn("TortoiseBots::BotCommands::IsInCommandedGroup(bot)", end)
+        self.assertIn("RestampPullParty(bot, strategy->GetCommandJoinDelay(), true, true);", end)
+        self.assertIn("RestampPullParty(bot, 0, false, true);", end)
+
+    def test_the_restamp_keeps_the_first_landing(self):
+        actions = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
+        restamp = block(actions, "void RestampPullParty(", "} // namespace")
+        self.assertIn("ai::RestampKeepsFirstLanding(landedNow, narrowWindow, memberAi->PullWindowLanded())", restamp)
+        self.assertLess(restamp.index("HasPullWindow()"), restamp.index("RestampKeepsFirstLanding"))
+
+
 if __name__ == "__main__":
     unittest.main()

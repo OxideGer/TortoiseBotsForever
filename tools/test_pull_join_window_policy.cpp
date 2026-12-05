@@ -772,6 +772,97 @@ int main()
     }
     std::cout << "  [PASS] chain_run_leader_onto_fight_start_takes_the_latest_kind\n";
 
+    // instant_pull_lands_at_pull_end: a paladin's Judgement pull puts the mob
+    // on the tank at once and the shot poll never runs again; the pull end is
+    // the only place that sees the landing. Before, it told the party only for
+    // a command pullback: the lead-keyed window never counted as landed and
+    // the lead rule held the DPS for the whole window with every mob on the
+    // tank (live, Ragefire, 2026-12-05).
+    {
+        ai::PullJoinWindow w;
+        w.Start(100, 1, 10, true, 5);
+        ai::PullLeadFacts f;
+        f.tankAlive = true; f.minSeconds = 5;
+        f.packUnits = 1; f.packOnTank = 1;
+        // Not landed: nothing but a party add or the window's own clock ends it.
+        f.landed = w.landed; f.elapsedSeconds = 30;
+        CHECK(ai::PullLeadReleaseReason(f) == nullptr);
+        // The pull end of a landed ordinary pull in a commanded party lands it.
+        CHECK(ai::PullEndRestampsParty(true, true, false, true) == ai::PullEndPartyRestamp::Landed);
+        CHECK(!ai::RestampKeepsFirstLanding(true, false, w.landed));
+        w.Restamp(101, true);
+        f.landed = w.landed;
+        f.elapsedSeconds = static_cast<unsigned>(104 - w.start);
+        CHECK(ai::PullLeadReleaseReason(f) == nullptr); // the join delay still runs
+        f.elapsedSeconds = static_cast<unsigned>(106 - w.start);
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "tank-first");
+        // An automatic (non-command) ordinary pull lands the same way.
+        CHECK(ai::PullEndRestampsParty(true, false, false, true) == ai::PullEndPartyRestamp::Landed);
+    }
+    std::cout << "  [PASS] instant_pull_lands_at_pull_end\n";
+
+    // pull_end_restamp_table: a pull that never landed tells nobody; a
+    // command pullback narrows (the tank is back); a pullback that was not a
+    // command keeps its old behaviour (none); outside a commanded party an
+    // ordinary pull's end changes nothing (N3, as the body pull).
+    {
+        CHECK(ai::PullEndRestampsParty(false, true, false, true) == ai::PullEndPartyRestamp::None);
+        CHECK(ai::PullEndRestampsParty(false, true, true, true) == ai::PullEndPartyRestamp::None);
+        CHECK(ai::PullEndRestampsParty(true, true, true, true) == ai::PullEndPartyRestamp::PullbackBack);
+        CHECK(ai::PullEndRestampsParty(true, true, true, false) == ai::PullEndPartyRestamp::PullbackBack);
+        CHECK(ai::PullEndRestampsParty(true, false, true, true) == ai::PullEndPartyRestamp::None);
+        CHECK(ai::PullEndRestampsParty(true, true, false, false) == ai::PullEndPartyRestamp::None);
+    }
+    std::cout << "  [PASS] pull_end_restamp_table\n";
+
+    // landing_seen_twice_keeps_the_first_clock: the shot poll landed the pull
+    // at 101; the pull end at 104 must not restart the join delay (the DPS
+    // would wait 3 s longer). A pullback's narrowing always restamps.
+    {
+        ai::PullJoinWindow w;
+        w.Start(100, 1, 10, true, 5);
+        CHECK(!ai::RestampKeepsFirstLanding(true, false, w.landed));
+        w.Restamp(101, true);
+        CHECK(ai::RestampKeepsFirstLanding(true, false, w.landed));
+        // RestampPullParty skips this bot: its clock stays at the first landing.
+        ai::PullLeadFacts f;
+        f.tankAlive = true; f.minSeconds = 5; f.landed = w.landed;
+        f.packUnits = 2; f.packOnTank = 2;
+        f.elapsedSeconds = static_cast<unsigned>(106 - w.start);
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "tank-first");
+        CHECK(!ai::RestampKeepsFirstLanding(true, true, true));   // pullback narrowing
+        CHECK(!ai::RestampKeepsFirstLanding(false, false, true)); // a command pullback's poll (not a landing)
+    }
+    std::cout << "  [PASS] landing_seen_twice_keeps_the_first_clock\n";
+
+    // party_add_release_survives_a_later_restamp (#847 review, high): an add
+    // after a landed pullback, then the pull end narrows and restamps the
+    // windows still open. A bot that already released has no window to
+    // restamp; a bot whose release has not run yet still reads the add on
+    // its next tick, whatever its clock says, so no delay comes back.
+    {
+        Bot released;
+        released.Hold(100, 13, true, 5);
+        released.Land(102);
+        ai::PullLeadFacts f;
+        f.landed = true; f.tankAlive = true; f.minSeconds = 5;
+        f.partyMemberHit = true; f.packUnits = 2; f.packOnTank = 1;
+        f.elapsedSeconds = 0;
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "party-add");
+        released.End(); // ReleasePullHoldAction -> EndPullWindow("party-add")
+        CHECK(!released.window.Running());
+        released.Land(104); // RestampPullParty: HasPullWindow() is false, nothing restarts
+        CHECK(!released.window.Running() && released.window.start == 0);
+
+        ai::PullJoinWindow pending;
+        pending.Start(100, 1, 13, true, 5);
+        pending.Restamp(102, true);
+        pending.Restamp(104, true); // the pull end's narrowing restamp, after the add
+        f.elapsedSeconds = 0;       // a fresh clock
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "party-add");
+    }
+    std::cout << "  [PASS] party_add_release_survives_a_later_restamp\n";
+
     std::cout << "All TortoiseBots pull join window policy tests passed.\n";
     return 0;
 }

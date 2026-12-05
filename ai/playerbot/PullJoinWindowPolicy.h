@@ -221,6 +221,34 @@ namespace ai
     }
     inline bool PullLeadReleases(PullLeadFacts const& f) { return PullLeadReleaseReason(f) != nullptr; }
 
+    // What the pull end (PullEndAction) tells the held party. A landed command
+    // pullback: the tank is back, the window narrows to the join delay and
+    // counts from now. A landed ordinary pull in a commanded party: the
+    // landing itself, for the bots the shot poll or the body pull did not
+    // already tell. An instant pull (a paladin's Judgement) puts the mob on
+    // the tank at once; the tank's own fight takes the next tick and the shot
+    // poll never runs again, so the pull end is the only place that sees the
+    // landing. Without it a lead-keyed window never counted as landed, the
+    // lead rule (every mob near the tank on it) could not release, and the
+    // held DPS stood out the whole window while the tank fought.
+    enum class PullEndPartyRestamp { None, PullbackBack, Landed };
+    inline PullEndPartyRestamp PullEndRestampsParty(bool landed, bool wasCommand, bool wasPullback, bool commandedGroup)
+    {
+        if (!landed)
+            return PullEndPartyRestamp::None;
+        if (wasPullback)
+            return wasCommand ? PullEndPartyRestamp::PullbackBack : PullEndPartyRestamp::None;
+        return commandedGroup ? PullEndPartyRestamp::Landed : PullEndPartyRestamp::None;
+    }
+
+    // RestampPullParty: a landing reported twice (the shot poll, then the
+    // pull end) keeps the first landing's clock; restarting it would hold the
+    // DPS longer. A pullback's narrowing is its own restamp and always runs.
+    inline bool RestampKeepsFirstLanding(bool landedNow, bool narrowWindow, bool windowLanded)
+    {
+        return landedNow && !narrowWindow && windowLanded;
+    }
+
     struct FightStartHoldFacts
     {
         bool runningRun = false;       // TortoiseBots::BotCommands::IsInRunningDungeonRun(bot)
