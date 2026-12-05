@@ -51,11 +51,13 @@ inline constexpr float kWsgAssistYd = 60.0f;               // a flag on the grou
 inline constexpr float kAbHoldYd = 8.0f;                   // a bot waits this close to a node it is taking until it flips
 inline constexpr float kAbDefendStandYd = 10.0f;           // a defender with nothing to save stands this far from the node it guards
 inline constexpr float kAbNearestSwitchYd = 15.0f;        // the fallback pick keeps its node until another reachable one is this much nearer
+inline constexpr float kAbDefendReachYd = 60.0f;           // a defender answers a node its side never held only this close to its post; a defender
+                                                           // this close to the home node counts as guarding it
 inline constexpr float kAbBannerMatchYd = 10.0f;           // the core identifies a faction banner by this distance from the node's neutral banner point
 inline constexpr std::uint32_t kAbObjectiveRouteBlockMs = 60000;   // a node whose objective could not be routed is skipped for this long
 inline constexpr std::uint32_t kAbClickBlockMs = 60000;    // a node whose banner did not change the node's state after the retries is skipped for this long
 inline constexpr std::uint8_t kAbMaxClickAttempts = 6;     // seconds a bot stands at a banner before the node counts as unusable
-inline constexpr std::uint32_t kAbDefendHoldMs = 10000;    // a defender keeps its chosen objective at least this long before it re-picks
+inline constexpr std::uint32_t kAbDefendHoldMs = 10000;    // a defence outlives the enemy's last contest at its node by this long
 inline constexpr std::uint32_t kAbContestHoldMs = 4000;     // a node both teams fight on names one team, then the other, every second; the step
                                                            // at it keeps one answer until the other column has stood this long
 

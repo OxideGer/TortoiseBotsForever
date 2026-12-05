@@ -2,10 +2,12 @@
 // events in `.tb bg events` only when a bot's step changes.
 #include "host/bg/TbBgAb.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iterator>
 #include <map>
+#include <vector>
 
 #include "host/bg/TbBgMapData.h"
 #include "host/bg/TbBgObjective.h"
@@ -19,6 +21,7 @@
 #include "Battleground.h"
 #include "Log.h"
 #include "Map.h"
+#include "ObjectAccessor.h"
 #include "Player.h"
 #include "WorldStateDefines.h"
 #include "WorldStateMgr.h"
@@ -39,8 +42,15 @@ struct InstanceNodes
 {
     std::uint32_t atMs = 0;
     std::array<AbNodeState, kAbNodeBannerCount> nodes{};
-    std::array<std::uint32_t, kAbNodeBannerCount> contestedSinceMs{};  // the first tick this node read contested (either side)
+    std::array<AbNodeTrack, kAbNodeBannerCount> tracks{};   // per node: last owner and contest clock (AbNextNodeTrack)
+    std::array<std::vector<std::uint64_t>, 2> rosters;      // each side's free bots, dead or alive, by guid counter
+    std::array<bool, 2> homeGuarded{};                      // a live defender of the side stands at its home node
 };
+
+std::size_t SideIndex(BgSide side)
+{
+    return side == BgSide::Alliance ? 0 : 1;
+}
 
 // The `.tb bg events` kind of a step: a node under assault or defence, or a plain objective (start, garrison).
 enum class AbKind : std::uint8_t
@@ -71,6 +81,7 @@ struct Lane
     AbWhy why = AbWhy::None;
     AbClickState click;
     AbMemory memory;
+    bool defender = false;
     std::array<std::uint32_t, kAbNodeBannerCount> routeRefusedAtMs{};
 };
 
@@ -108,10 +119,47 @@ bool AbNodeWorldStatesScoped()
     return scoped;
 }
 
+// The module's free bots present in this instance on `side`, dead or alive, by guid counter: a death must not move a role or an
+// attacker's rank. A bound bot gets no objective, so it takes no slot; a bot not yet in the match's own player list still plays.
+void AbRoster(Player* player, Battleground const* battleground, BgSide side, std::vector<std::uint64_t>& roster)
+{
+    roster.clear();
+    std::uint32_t const team = side == BgSide::Alliance ? ALLIANCE : HORDE;
+    for (auto const& [guid, data] : battleground->GetPlayers())
+        if (data.Team == team && BotMgr::Instance().IsFreeBot(guid))
+            roster.push_back(guid.GetCounter());
+    std::uint64_t const own = player->GetGUID().GetCounter();
+    if (player->GetBGTeam() == team && BotMgr::Instance().IsFreeBot(player->GetGUID()) &&
+        std::find(roster.begin(), roster.end(), own) == roster.end())
+        roster.push_back(own);
+    std::sort(roster.begin(), roster.end());
+}
+
+// Whether a live defender of `side` stands within kAbDefendReachYd of the side's home node: with none there, the side's attackers
+// answer the home node being taken (AbHomeCall).
+bool HomeGuarded(Player* sample, Battleground const* battleground, BgMapInfo const& mapInfo, BgSide side,
+    std::vector<std::uint64_t> const& roster)
+{
+    BgPoint const& home = mapInfo.nodes[std::size_t(AbHomeNode(side))];
+    std::uint32_t const team = side == BgSide::Alliance ? ALLIANCE : HORDE;
+    for (auto const& [guid, data] : battleground->GetPlayers())
+    {
+        if (data.Team != team || !AbRoleInRoster(roster, guid.GetCounter()).defender)
+            continue;
+        Player* defender = ObjectAccessor::GetPlayer(*sample, guid);
+        if (defender && defender->IsAlive() && defender->GetExactDist(home.x, home.y, home.z) <= kAbDefendReachYd)
+            return true;
+    }
+    return false;
+}
+
 // The instance's five node states, decoded from the twenty node world states; one read per instance per second, shared by every
-// bot of the match. A node's contest clock starts on the first tick it read contested in either column and ends only when the
-// node settles (occupied by either side or neutral), so the give-up window measures the fight, not the last column change.
-InstanceNodes const& NodesOf(Battleground const* battleground, Map const* map, std::uint32_t now)
+// bot of the match. Each node's track (AbNextNodeTrack) keeps its last owner and its contest clock: the clock starts on the
+// first tick it read contested in either column and ends when the node settles (occupied by either side or neutral) or when the
+// samples show a capture and a re-click inside one second, so the give-up window measures the fight, not the last column change.
+// The sides' rosters and whether a defender stands at each home node are read with it.
+InstanceNodes const& NodesOf(Player* sample, Battleground const* battleground, BgMapInfo const& mapInfo, Map const* map,
+    std::uint32_t now)
 {
     InstanceNodes& entry = InstanceCache()[battleground->GetInstanceID()];
     if (entry.atMs != now)
@@ -123,13 +171,17 @@ InstanceNodes const& NodesOf(Battleground const* battleground, Map const* map, s
                 values[std::size_t(node) * 4 + std::size_t(column)] =
                     WorldStateMgr::GetValue(kAbNodeStateWorldStates[node] + column, map);
 
-        std::array<AbNodeState, kAbNodeBannerCount> const previous = entry.nodes;
         entry.nodes = AbDecodeNodes(values);
         for (std::int32_t node = 0; node < std::int32_t(kAbNodeBannerCount); ++node)
         {
             std::size_t const index = std::size_t(node);
-            entry.contestedSinceMs[index] =
-                AbNextContestedSinceMs(previous[index], entry.nodes[index], entry.contestedSinceMs[index], now);
+            entry.tracks[index] = AbNextNodeTrack(entry.tracks[index], entry.nodes[index], now);
+        }
+        for (BgSide const side : { BgSide::Alliance, BgSide::Horde })
+        {
+            std::size_t const index = SideIndex(side);
+            AbRoster(sample, battleground, side, entry.rosters[index]);
+            entry.homeGuarded[index] = HomeGuarded(sample, battleground, mapInfo, side, entry.rosters[index]);
         }
     }
     return entry;
@@ -210,13 +262,18 @@ void TickAbTactics(Player* player, std::uint32_t now)
     lane.lastTickMs = now;
 
     BgSide const side = player->GetBGTeam() == ALLIANCE ? BgSide::Alliance : BgSide::Horde;
-    InstanceNodes const& instance = NodesOf(battleground, player->GetMap(), now);
+    InstanceNodes const& instance = NodesOf(player, battleground, *map, player->GetMap(), now);
+    // The role split ranks the side's bots in the match by guid (AbRoleInRoster) instead of a guid modulo.
+    AbRoleSlot const role = AbRoleInRoster(instance.rosters[SideIndex(side)], guid);
+    lane.defender = role.defender;
 
     AbObjectiveFacts facts;
     facts.side = side;
     facts.inProgress = battleground->GetStatus() == STATUS_IN_PROGRESS;
     facts.bound = !BotMgr::Instance().IsFreeBot(player->GetGUID());
-    facts.attacker = !AbDefends(guid);
+    facts.attacker = !role.defender;
+    facts.attackerRank = role.attackerRank;
+    facts.homeGuarded = instance.homeGuarded[SideIndex(side)];
     facts.position = { player->GetPositionX(), player->GetPositionY(), player->GetPositionZ() };
     facts.start = PointOf(map->start[side == BgSide::Alliance ? 0 : 1]);
     facts.nodes = instance.nodes;
@@ -226,7 +283,9 @@ void TickAbTactics(Player* player, std::uint32_t now)
         facts.nodePoints[index] = PointOf(map->nodes[index]);
         // The node has read contested in either column for the give-up window: the fight has not settled, so standing beside it
         // no longer takes it and the order walks on.
-        facts.holdExpired[index] = AbContestGivenUp(instance.contestedSinceMs[index], now);
+        facts.holdExpired[index] = AbContestGivenUp(instance.tracks[index].contestedSinceMs, now);
+        // The node's last owner is our side: the enemy taking it is the defenders' to answer, not the attackers'.
+        facts.wasOurs[index] = AbOursHeld(instance.tracks[index].owner, side);
         // The layer could not walk this bot to the node: the step takes another node for a while instead of standing off this
         // one until its state changes.
         facts.routeBlocked[index] = lane.routeRefusedAtMs[index] != 0 &&
@@ -275,7 +334,7 @@ bool AbBotActivity(std::uint32_t guid, char const*& role, char const*& objective
         return false;
     Lane const& lane = found->second;
     // A bot a human commands follows its orders, not the round: the line says so instead of a dash.
-    role = lane.bound ? "human" : AbRoleWord(AbDefends(guid) ? AbRole::Defender : AbRole::Attacker);
+    role = lane.bound ? "human" : AbRoleWord(lane.defender ? AbRole::Defender : AbRole::Attacker);
     objective = lane.bound ? "orders" : AbWhyWord(lane.why);
     why = AbWhyWord(lane.why);
     node = lane.bound ? -1 : lane.node;

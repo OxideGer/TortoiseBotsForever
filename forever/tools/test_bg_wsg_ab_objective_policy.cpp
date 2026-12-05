@@ -320,13 +320,37 @@ int main()
         CHECK_NEAR(mid.point.x, 250.0f);
     }
 
-    // ---- AB: the role split ----
+    // ---- AB: the role split ranks each team's bots by guid: max(1, n/5) defend ----
     {
-        CHECK(bg::AbDefends(0));
-        CHECK(!bg::AbDefends(1));
-        CHECK(!bg::AbDefends(4));
-        CHECK(bg::AbDefends(5));
-        CHECK(bg::AbDefends(10));
+        // The bg5 match: `guid % 5` gave the Alliance three defenders of seven and the Horde one. Seven guids with three of
+        // them divisible by five, and seven with none, both give exactly one defender now.
+        std::vector<std::vector<std::uint64_t>> const teams = {
+            { 3, 5, 10, 15, 21, 22, 23 },
+            { 1, 2, 4, 6, 7, 8, 9 },
+        };
+        for (std::vector<std::uint64_t> const& roster : teams)
+        {
+            std::uint32_t defenders = 0;
+            std::vector<std::uint32_t> ranks;
+            for (std::uint64_t guid : roster)
+            {
+                bg::AbRoleSlot const slot = bg::AbRoleInRoster(roster, guid);
+                if (slot.defender)
+                    ++defenders;
+                else
+                    ranks.push_back(slot.attackerRank);
+            }
+            CHECK(defenders == 1);
+            CHECK(ranks.size() == 6);
+            for (std::size_t rank = 0; rank < ranks.size(); ++rank)
+                CHECK(ranks[rank] == rank);                      // the attackers' ranks follow the guid order, 0 first
+        }
+        CHECK(bg::AbDefenderCount(0) == 0);
+        CHECK(bg::AbDefenderCount(1) == 1);
+        CHECK(bg::AbDefenderCount(9) == 1);
+        CHECK(bg::AbDefenderCount(10) == 2);
+        CHECK(bg::AbDefenderCount(15) == 3);
+        CHECK(!bg::AbRoleInRoster({ 4, 9 }, 7).defender);      // a bot the roster does not list attacks
     }
 
     // ---- AB: decode and world-state scoping ----
@@ -477,8 +501,7 @@ int main()
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, true);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;                 // Farm taken: Blacksmith is the order's first node
         bg::AbMemory memory;
-        bg::AbNodeState last = bg::AbNodeState::Neutral;
-        std::uint32_t since = 0;
+        bg::AbNodeTrack track;
         std::uint32_t movedAtMs = 0;
         bool leftOnOursTick = false;
         bool leftOnEnemyTick = false;
@@ -486,11 +509,10 @@ int main()
         {
             std::uint32_t const now = tick * 1000;
             f.nodes[1] = tick % 6 == 0 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested;
-            since = bg::AbNextContestedSinceMs(last, f.nodes[1], since, now);
-            last = f.nodes[1];
-            f.holdExpired[1] = bg::AbContestGivenUp(since, now);
+            track = bg::AbNextNodeTrack(track, f.nodes[1], now);
+            f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
             bg::AbObjective const step = bg::AbChooseObjective(f, memory, now);
-            CHECK(since == 1000);                                    // the clock never restarts under the flicker
+            CHECK(track.contestedSinceMs == 1000);                  // the clock never restarts under the flicker
             CHECK(step.node == (now - 1000 < bg::kAbContestGiveUpMs ? 1 : 4));   // Gold Mine: the next node of the order
             if (step.node != 1 && movedAtMs == 0)
                 movedAtMs = now;
@@ -509,8 +531,7 @@ int main()
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, true);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         bg::AbMemory memory;
-        bg::AbNodeState last = bg::AbNodeState::Neutral;
-        std::uint32_t since = 0;
+        bg::AbNodeTrack track;
         for (std::uint32_t tick = 1; tick <= 200; ++tick)
         {
             std::uint32_t const now = tick * 1000;
@@ -518,12 +539,11 @@ int main()
                 f.nodes[1] = bg::AbNodeState::AllianceOccupied;      // the Alliance takes it for one tick: the fight settled
             else
                 f.nodes[1] = tick % 6 == 0 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested;
-            since = bg::AbNextContestedSinceMs(last, f.nodes[1], since, now);
-            last = f.nodes[1];
-            f.holdExpired[1] = bg::AbContestGivenUp(since, now);
+            track = bg::AbNextNodeTrack(track, f.nodes[1], now);
+            f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
             bg::AbObjective const step = bg::AbChooseObjective(f, memory, now);
             if (tick == 80)
-                CHECK(since == 0);
+                CHECK(track.contestedSinceMs == 0);
             // Ticks 1-79 count from 1 s, ticks 81 on from 81 s: the order stays on Blacksmith until 171 s, then walks on.
             CHECK(step.node == (tick < 81 + bg::kAbContestGiveUpMs / 1000 ? 1 : 4));
         }
@@ -534,40 +554,50 @@ int main()
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, true);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         bg::AbMemory memory;
-        bg::AbNodeState last = bg::AbNodeState::Neutral;
-        std::uint32_t since = 0;
+        bg::AbNodeTrack track;
         auto tickAt = [&](std::uint32_t now, bg::AbNodeState state) {
             f.nodes[1] = state;
-            since = bg::AbNextContestedSinceMs(last, state, since, now);
-            last = state;
-            f.holdExpired[1] = bg::AbContestGivenUp(since, now);
+            track = bg::AbNextNodeTrack(track, state, now);
+            f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
             return bg::AbChooseObjective(f, memory, now);
         };
         for (std::uint32_t tick = 1; tick <= 40; ++tick)
             CHECK(tickAt(tick * 1000, tick % 6 == 0 ? bg::AbNodeState::HordeContested
                                                     : bg::AbNodeState::AllianceContested).node == 1);
         CHECK(tickAt(41000, bg::AbNodeState::HordeOccupied).node == 4);   // captured: the next node on the same tick
-        CHECK(since == 0);
+        CHECK(track.contestedSinceMs == 0);
 
-        // Contested again and given up; then the Alliance takes it: the clock clears and the order takes Blacksmith back at once.
+        // Contested again and given up; then the Alliance takes it: the clock clears, but the attacker keeps the node it is
+        // committed to (Gold Mine) until that one is ours, and only then takes Blacksmith back.
         for (std::uint32_t tick = 42; tick <= 139; ++tick)
             tickAt(tick * 1000, tick % 6 == 0 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested);
         CHECK(f.holdExpired[1]);
         CHECK(tickAt(140000, bg::AbNodeState::AllianceContested).node == 4);
-        CHECK(tickAt(141000, bg::AbNodeState::AllianceOccupied).node == 1);
+        CHECK(tickAt(141000, bg::AbNodeState::AllianceOccupied).node == 4);
+        f.nodes[4] = bg::AbNodeState::HordeOccupied;
+        CHECK(tickAt(142000, bg::AbNodeState::AllianceOccupied).node == 1);
     }
 
     // ---- AB: the contest clock runs across column changes and clears only when the node settles ----
     {
         using bg::AbNodeState;
-        std::uint32_t const since =
-            bg::AbNextContestedSinceMs(AbNodeState::Neutral, AbNodeState::AllianceContested, 0, 5000);
-        CHECK(since == 5000);
-        CHECK(bg::AbNextContestedSinceMs(AbNodeState::AllianceContested, AbNodeState::HordeContested, since, 6000) == 5000);
-        CHECK(bg::AbNextContestedSinceMs(AbNodeState::HordeContested, AbNodeState::AllianceContested, since, 61000) == 5000);
-        CHECK(bg::AbNextContestedSinceMs(AbNodeState::AllianceContested, AbNodeState::HordeOccupied, since, 62000) == 0);
-        CHECK(bg::AbNextContestedSinceMs(AbNodeState::HordeOccupied, AbNodeState::Neutral, 0, 63000) == 0);
-        CHECK(bg::AbNextContestedSinceMs(AbNodeState::Neutral, AbNodeState::HordeContested, 0, 70000) == 70000);
+        auto at = [](bg::AbNodeTrack track, AbNodeState state, std::uint32_t now) {
+            return bg::AbNextNodeTrack(track, state, now);
+        };
+        bg::AbNodeTrack track = at({}, AbNodeState::AllianceContested, 5000);
+        CHECK(track.contestedSinceMs == 5000);
+        track = at(track, AbNodeState::HordeContested, 6000);
+        CHECK(track.contestedSinceMs == 5000);
+        track = at(track, AbNodeState::AllianceContested, 61000);    // the Horde column stood 55 s: no capture in between
+        CHECK(track.contestedSinceMs == 5000);
+        track = at(track, AbNodeState::HordeOccupied, 62000);
+        CHECK(track.contestedSinceMs == 0);
+        CHECK(track.owner == AbNodeState::HordeOccupied);
+        track = at(track, AbNodeState::Neutral, 63000);
+        CHECK(track.contestedSinceMs == 0);
+        CHECK(track.owner == AbNodeState::Neutral);
+        track = at(track, AbNodeState::HordeContested, 70000);
+        CHECK(track.contestedSinceMs == 70000);
     }
 
     // ---- AB: the answer turns into a click only after the enemy column has been live the whole window ----
@@ -630,6 +660,8 @@ int main()
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, false);
         f.nodes[3] = bg::AbNodeState::HordeContested;   // Lumber Mill assaulted
         f.nodes[4] = bg::AbNodeState::HordeContested;   // Gold Mine assaulted
+        f.wasOurs[3] = true;                            // both were ours before
+        f.wasOurs[4] = true;
         bg::AbObjective const defend = bg::AbChooseObjective(f);
         CHECK(defend.action == bg::AbAction::Click);
         CHECK(defend.why == bg::AbWhy::Defend);
@@ -688,6 +720,7 @@ int main()
         // names one team, then the other, every second. One pick per tick walked the defender to its home and back.
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;     // Farm: home, ours
+        f.wasOurs[1] = true;                             // the Blacksmith was ours before the fight
         bg::AbMemory memory;
         std::uint32_t changes = 0;
         bg::AbObjective previous;
@@ -725,7 +758,6 @@ int main()
         bg::AbMemory garrison;
         garrison.defence.why = bg::AbWhy::Garrison;
         garrison.defence.node = 0;
-        garrison.defence.sinceMs = 0;
         garrison.fallbackNode = 1;                        // an earlier fallback pick while home was unreachable
         CHECK(bg::AbChooseObjective(f, garrison, 1000).why == bg::AbWhy::Garrison);
         CHECK(garrison.fallbackNode == -1);
@@ -740,42 +772,41 @@ int main()
         CHECK(defence.fallbackNode == -1);
     }
 
-    // ---- AB: a garrisoned node answers an attack on itself at once, and anything else after the dwell ----
+    // ---- AB: a garrisoned node answers an attack on itself at once, and keeps its garrison through anything else ----
     {
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         bg::AbMemory memory;
         CHECK(bg::AbChooseObjective(f, memory, 0).why == bg::AbWhy::Garrison);
 
-        // Its own node is being taken: the next tick answers it instead of waiting out the dwell.
+        // Its own node is being taken: the next tick answers it.
         f.nodes[2] = bg::AbNodeState::AllianceContested;
+        f.wasOurs[2] = true;
         bg::AbObjective const own = bg::AbChooseObjective(f, memory, 1000);
         CHECK(own.why == bg::AbWhy::Defend);
         CHECK(own.node == 2);
 
-        // Back to a quiet garrison: an attack elsewhere waits for the dwell to pass, then is answered.
+        // A quiet garrison is kept while an attack goes on elsewhere, even on a node of ours: no timer re-picks it.
         f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         bg::AbMemory quiet;
         CHECK(bg::AbChooseObjective(f, quiet, 0).why == bg::AbWhy::Garrison);
         f.nodes[1] = bg::AbNodeState::AllianceContested;
-        CHECK(bg::AbChooseObjective(f, quiet, 1000).why == bg::AbWhy::Garrison);
-        CHECK(bg::AbChooseObjective(f, quiet, bg::kAbDefendHoldMs - 1).why == bg::AbWhy::Garrison);
-        bg::AbObjective const late = bg::AbChooseObjective(f, quiet, bg::kAbDefendHoldMs);
-        CHECK(late.why == bg::AbWhy::Defend);
-        CHECK(late.node == 1);
+        f.wasOurs[1] = true;
+        for (std::uint32_t tick = 1; tick <= 60; ++tick)
+        {
+            bg::AbObjective const step = bg::AbChooseObjective(f, quiet, tick * 1000);
+            CHECK(step.why == bg::AbWhy::Garrison);
+            CHECK(step.node == 2);
+        }
+        CHECK(quiet.post == 2);
 
-        // The garrison dwell is per choice: the picker picking the same node again arms it again.
-        f = AbFacts(bg::BgSide::Horde, false);
-        f.nodes[2] = bg::AbNodeState::HordeOccupied;
-        bg::AbMemory rearmed;
-        CHECK(bg::AbChooseObjective(f, rearmed, 0).why == bg::AbWhy::Garrison);
-        CHECK(bg::AbChooseObjective(f, rearmed, bg::kAbDefendHoldMs).why == bg::AbWhy::Garrison);
-        f.nodes[1] = bg::AbNodeState::AllianceContested;
-        CHECK(bg::AbChooseObjective(f, rearmed, bg::kAbDefendHoldMs + 1).why == bg::AbWhy::Garrison);
-        bg::AbObjective const afterRearm = bg::AbChooseObjective(f, rearmed, 2 * bg::kAbDefendHoldMs);
-        CHECK(afterRearm.why == bg::AbWhy::Defend);
-        CHECK(afterRearm.node == 1);
+        // A defender with no garrison yet answers that node of ours at once.
+        bg::AbMemory fresh;
+        f.nodes[2] = bg::AbNodeState::Neutral;
+        bg::AbObjective const answer = bg::AbChooseObjective(f, fresh, 0);
+        CHECK(answer.why == bg::AbWhy::Defend);
+        CHECK(answer.node == 1);
     }
 
     // ---- AB: a defence outlives the enemy's last contest by the dwell, not the whole capture window ----
@@ -783,6 +814,8 @@ int main()
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         f.nodes[1] = bg::AbNodeState::AllianceContested;
+        f.wasOurs[1] = true;
+        f.wasOurs[3] = true;
         bg::AbMemory memory;
         CHECK(bg::AbChooseObjective(f, memory, 0).node == 1);
 
@@ -800,6 +833,7 @@ int main()
         f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         f.nodes[1] = bg::AbNodeState::AllianceContested;
+        f.wasOurs[1] = true;
         bg::AbMemory blocked;
         CHECK(bg::AbChooseObjective(f, blocked, 0).node == 1);
         f.clickBlocked[1] = true;
@@ -815,6 +849,7 @@ int main()
         // OursHeld <-> EnemyContested. With the enemy-recency the answer stays "defend" throughout.
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        f.wasOurs[1] = true;
         bg::AbMemory memory;
         std::uint32_t changes = 0;
         bg::AbObjective previous;
@@ -920,6 +955,7 @@ int main()
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;           // Farm ours
         f.nodes[1] = bg::AbNodeState::AllianceContested;       // the enemy is taking the Blacksmith
+        f.wasOurs[1] = true;                                   // ours before
         bg::AbMemory memory;
         bg::AbClickState click;
         std::uint32_t changes = 0;
@@ -961,6 +997,7 @@ int main()
         f = AbFacts(bg::BgSide::Horde, false);
         f.nodes[2] = bg::AbNodeState::HordeOccupied;
         f.nodes[1] = bg::AbNodeState::AllianceContested;
+        f.wasOurs[1] = true;
         bg::AbMemory contested;
         bg::AbClickState contestedClick;
         actions = 0;
@@ -1168,6 +1205,218 @@ int main()
         bg::AbObjective const home = bg::AbChooseObjective(f, none, 0);
         CHECK(home.why == bg::AbWhy::Assault);
         CHECK(home.node == 2);
+    }
+
+    // ---- AB: the attackers spread over the first two open nodes, and the split holds through a 5 min contest ----
+    {
+        // bg5: every Alliance attacker walked the same order and stood on the Blacksmith together for 14 minutes while the
+        // Lumber Mill and the Gold Mine sat free. Four Alliance attackers, all nodes neutral: two on Stables, two on the
+        // Blacksmith; then the Blacksmith is contested by both teams for 5 minutes (the clock fed the way the host feeds it).
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        std::array<bg::AbMemory, 4> memories{};
+        bg::AbNodeTrack track;
+        for (std::uint32_t tick = 0; tick <= 300; ++tick)
+        {
+            std::uint32_t const now = 1000 + tick * 1000;
+            if (tick > 0)
+                f.nodes[1] = tick % 2 == 0 ? bg::AbNodeState::AllianceContested : bg::AbNodeState::HordeContested;
+            track = bg::AbNextNodeTrack(track, f.nodes[1], now);
+            f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
+            std::array<std::uint32_t, bg::kAbNodeBannerCount> on{};
+            for (std::uint32_t rank = 0; rank < 4; ++rank)
+            {
+                f.attackerRank = rank;
+                bg::AbObjective const step = bg::AbChooseObjective(f, memories[rank], now);
+                CHECK(step.node >= 0);
+                if (step.node >= 0)
+                    ++on[std::size_t(step.node)];
+                if (now - 2000 < bg::kAbContestGiveUpMs)
+                    CHECK(step.node == (rank % 2 == 0 ? 0 : 1));   // odd ranks on the second open node of the order
+            }
+            std::uint32_t nodesUsed = 0;
+            for (std::uint32_t count : on)
+            {
+                if (count != 0)
+                {
+                    ++nodesUsed;
+                    CHECK(count == 2);
+                }
+            }
+            CHECK(nodesUsed == 2);                                // never all four on one node
+        }
+        // After the give-up the Blacksmith pair took the next open node (Lumber Mill); the Stables pair stayed.
+        f.attackerRank = 1;
+        CHECK(bg::AbChooseObjective(f, memories[1], 302000).node == 3);
+        f.attackerRank = 0;
+        CHECK(bg::AbChooseObjective(f, memories[0], 302000).node == 0);
+    }
+
+    // ---- AB: no yo-yo: a node the enemy keeps taking from us does not pull an attacker off its target ----
+    {
+        // bg5: after the Alliance took the Blacksmith, its attackers swung Lumber Mill -> Blacksmith -> Lumber Mill each time
+        // the Horde clicked it. Node 1 alternates ours-held / enemy-contested every 20 s for 3 minutes, its owner tracked the
+        // way the host tracks it: the attacker heading for the Lumber Mill stays on it.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[0] = bg::AbNodeState::AllianceOccupied;
+        f.homeGuarded = true;
+        bg::AbMemory memory;
+        bg::AbNodeTrack track;
+        for (std::uint32_t tick = 0; tick <= 180; ++tick)
+        {
+            std::uint32_t const now = 1000 + tick * 1000;
+            f.nodes[1] = (tick / 20) % 2 == 0 ? bg::AbNodeState::AllianceOccupied : bg::AbNodeState::HordeContested;
+            track = bg::AbNextNodeTrack(track, f.nodes[1], now);
+            f.wasOurs[1] = bg::AbOursHeld(track.owner, f.side);
+            f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
+            bg::AbObjective const step = bg::AbChooseObjective(f, memory, now);
+            CHECK(step.node == 3);
+        }
+
+        // Without any commitment too: a fresh attacker skips the node the enemy is taking from us.
+        f.nodes[1] = bg::AbNodeState::HordeContested;
+        f.wasOurs[1] = true;
+        bg::AbMemory fresh;
+        CHECK(bg::AbChooseObjective(f, fresh, 1000).node == 3);
+        // A node the enemy takes that was never ours is still the order's.
+        f.wasOurs[1] = false;
+        bg::AbMemory neutral;
+        CHECK(bg::AbChooseObjective(f, neutral, 1000).node == 1);
+    }
+
+    // ---- AB: an attacker keeps its target until it is ours or given up ----
+    {
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, true);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        f.attackerRank = 1;                                       // the second open node: Gold Mine (order 2, 1, 4, 0, 3)
+        bg::AbMemory memory;
+        CHECK(bg::AbChooseObjective(f, memory, 1000).node == 4);
+        f.nodes[1] = bg::AbNodeState::HordeOccupied;              // the Blacksmith falls to the other half: Gold Mine stays
+        CHECK(bg::AbChooseObjective(f, memory, 2000).node == 4);
+        f.nodes[4] = bg::AbNodeState::HordeContested;
+        CHECK(bg::AbChooseObjective(f, memory, 3000).node == 4);
+        f.nodes[4] = bg::AbNodeState::HordeOccupied;              // ours: the next pick (open: 0, 3 -> rank 1 takes 3)
+        CHECK(bg::AbChooseObjective(f, memory, 4000).node == 3);
+    }
+
+    // ---- AB: our home node taken with no live defender at it: the attackers go home ----
+    {
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        bg::AbMemory memory;
+        f.nodes[0] = bg::AbNodeState::AllianceOccupied;
+        CHECK(bg::AbChooseObjective(f, memory, 1000).node == 3);  // heading for the Lumber Mill
+        f.nodes[0] = bg::AbNodeState::HordeContested;             // the Horde takes Stables
+        f.wasOurs[0] = true;
+        f.homeGuarded = true;                                     // a defender of ours is alive there: its job
+        for (std::uint32_t tick = 2; tick <= 30; ++tick)
+            CHECK(bg::AbChooseObjective(f, memory, tick * 1000).node == 3);
+        f.homeGuarded = false;                                    // the defender died: every attacker answers home
+        for (std::uint32_t rank = 0; rank < 4; ++rank)
+        {
+            f.attackerRank = rank;
+            bg::AbMemory committed = memory;
+            bg::AbObjective const home = bg::AbChooseObjective(f, committed, 31000);
+            CHECK(home.node == 0);
+            CHECK(home.action == bg::AbAction::Click);
+        }
+    }
+
+    // ---- AB: a defender keeps its garrison while a node it never held flickers between the two contested states ----
+    {
+        // bg5: the defenders commuted between their home and the Blacksmith 24-26 times a match, every ten seconds, and once
+        // all three Alliance defenders ran to the Horde's own Farm. Node 0 ours, node 1 flickering HordeContested /
+        // AllianceContested for 3 minutes (never ours, as the host's owner track says): the defender stays garrison 0.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, false);
+        f.position = f.nodePoints[0];
+        f.nodes[0] = bg::AbNodeState::AllianceOccupied;
+        bg::AbMemory memory;
+        bg::AbNodeTrack track;
+        std::uint32_t changes = 0;
+        bg::AbObjective previous;
+        for (std::uint32_t tick = 0; tick <= 180; ++tick)
+        {
+            std::uint32_t const now = 1000 + tick * 1000;
+            f.nodes[1] = tick % 2 == 0 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested;
+            track = bg::AbNextNodeTrack(track, f.nodes[1], now);
+            f.wasOurs[1] = bg::AbOursHeld(track.owner, f.side);
+            bg::AbObjective const step = bg::AbChooseObjective(f, memory, now);
+            CHECK(step.why == bg::AbWhy::Garrison);
+            CHECK(step.node == 0);
+            if (tick > 0 && (step.why != previous.why || step.node != previous.node))
+                ++changes;
+            previous = step;
+        }
+        CHECK(changes == 0);
+
+        // A node near its post (within kAbDefendReachYd) is answered even if it was never ours.
+        bg::AbObjectiveFacts near = AbFacts(bg::BgSide::Alliance, false);
+        near.nodePoints[3] = { near.nodePoints[0].x + bg::kAbDefendReachYd - 1.0f, 0.0f, 0.0f };
+        near.nodes[3] = bg::AbNodeState::HordeContested;
+        bg::AbMemory nearMemory;
+        CHECK(bg::AbChooseObjective(near, nearMemory, 1000).node == 3);
+        near.nodePoints[3] = { near.nodePoints[0].x + bg::kAbDefendReachYd + 1.0f, 0.0f, 0.0f };
+        bg::AbMemory farMemory;
+        CHECK(bg::AbChooseObjective(near, farMemory, 1000).node == 0);   // too far: it takes its home node instead
+    }
+
+    // ---- AB: an attacker holding nothing, with every other node given up or blocked, takes the first given-up node ----
+    {
+        // The r10 LOW: the attacker walked back to its start for up to a minute.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[0] = bg::AbNodeState::HordeContested;
+        f.nodes[1] = bg::AbNodeState::AllianceContested;
+        f.holdExpired[0] = true;
+        f.holdExpired[1] = true;
+        f.clickBlocked[2] = f.clickBlocked[3] = f.clickBlocked[4] = true;
+        bg::AbMemory memory;
+        bg::AbObjective const step = bg::AbChooseObjective(f, memory, 1000);
+        CHECK(step.why != bg::AbWhy::Start);
+        CHECK(step.node == 0);                                    // Stables: the first of the order
+        CHECK(step.point.x != f.start.x);
+
+        f = AbFacts(bg::BgSide::Horde, true);
+        for (std::int32_t node = 0; node < std::int32_t(bg::kAbNodeBannerCount); ++node)
+        {
+            f.nodes[std::size_t(node)] = bg::AbNodeState::AllianceContested;
+            f.holdExpired[std::size_t(node)] = true;
+        }
+        bg::AbMemory horde;
+        CHECK(bg::AbChooseObjective(f, horde, 1000).node == 2);   // Farm: the first of the Horde order
+    }
+
+    // ---- AB: a capture and a re-click inside one sample restart the contest clock (the capture edge) ----
+    {
+        // The r10 LOW: the Blacksmith flickers for 30 s, then the Alliance column stands until it captures at about 90 s and
+        // the Horde clicks it inside the same 1 s sample. The samples show Alliance-contested -> Horde-contested only; the old
+        // clock kept its 1 s start and gave the new contest up at once.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, true);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        bg::AbMemory memory;
+        bg::AbNodeTrack track;
+        for (std::uint32_t tick = 1; tick <= 91; ++tick)
+        {
+            std::uint32_t const now = tick * 1000;
+            if (tick < 30)
+                f.nodes[1] = tick % 2 == 0 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested;
+            else if (tick < 91)
+                f.nodes[1] = bg::AbNodeState::AllianceContested;
+            else
+                f.nodes[1] = bg::AbNodeState::HordeContested;     // captured at 89 s, re-clicked before the 91 s sample
+            track = bg::AbNextNodeTrack(track, f.nodes[1], now);
+            f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
+            CHECK(bg::AbChooseObjective(f, memory, now).node == 1);
+        }
+        CHECK(track.contestedSinceMs == 91000);
+        CHECK(track.owner == bg::AbNodeState::AllianceOccupied);
+        CHECK(!f.holdExpired[1]);
+
+        // A column that changes before the capture time is the flicker, not a capture: the clock keeps running.
+        bg::AbNodeTrack flicker = bg::AbNextNodeTrack({}, bg::AbNodeState::AllianceContested, 1000);
+        flicker = bg::AbNextNodeTrack(flicker, bg::AbNodeState::AllianceContested, 1000 + bg::kAbCaptureMs - 1000);
+        flicker = bg::AbNextNodeTrack(flicker, bg::AbNodeState::HordeContested, 1000 + bg::kAbCaptureMs - 1);
+        CHECK(flicker.contestedSinceMs == 1000);
+        CHECK(flicker.owner == bg::AbNodeState::Neutral);
     }
 
     // ---- AB: bounded click retries confirm on a state change and expire on the cooldown ----

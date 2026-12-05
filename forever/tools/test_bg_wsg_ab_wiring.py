@@ -12,6 +12,8 @@ What it pins:
   5 the pure policies' cases (both maps, both sides, a flipped node, a dropped flag) pass in a standalone C++ test
   6 the dropped-flag locator follows the live game object, not the carrier's last point, in a standalone C++ test
   7 the AB attacker's contest clock runs across the flickering column and gives the node up at the give-up window
+  8 the AB roles rank each side's bots by guid, the host passes each node's last owner, the attacker's rank and whether a
+    defender guards the home node
 """
 import pathlib
 import re
@@ -130,9 +132,12 @@ def check_policies(src):
     ab = src[PAB]
     assert "enum class AbNodeState" in ab and "AbDecodeNodes(" in ab, "the AB node states are decoded from the world states"
     assert "if (facts.bound)" in ab and "return AbObjective();" in ab, "a bound bot has no AB objective"
-    assert "enum class AbRole" in ab and "AbDefends(" in ab, "the AB role split is pure"
+    assert "enum class AbRole" in ab and "AbRoleInRoster(" in ab and "AbDefenderCount(" in ab, "the AB role split is pure"
     assert "kAbAllianceOrder" in ab and "kAbHordeOrder" in ab, "both sides have their own node order"
     assert "kAbContestGiveUpMs" in ab and "holdExpired" in ab, "an attacker gives up a node contested too long"
+    assert "wasOurs" in ab and "AbAttackOpen(" in ab and "AbHomeCall(" in ab, \
+        "an attacker skips a node the enemy is taking from us, except an unguarded home node"
+    assert "AbDefenderAnswers(" in ab, "a defender answers only a node its side held or one near its post"
     assert "AbPrepareClickFacts(" in ab and "AbRecordClickAttempt(" in ab, "bounded click retries are tracked"
     move = src[PMOVE]
     assert "BgStepWantsMove(" in move and "movesInCombat" in move, "the combat gate is a pure rule"
@@ -142,14 +147,14 @@ def check_policies(src):
 def check_ab_hold_window(src):
     ab = src[AB]
     assert "contestedSinceMs" in ab, "the AB node contest clock is kept per instance and node"
-    assert "AbNextContestedSinceMs(previous[index], entry.nodes[index], entry.contestedSinceMs[index], now)" in ab, \
-        "the contest clock runs across column changes and clears only when the node settles"
-    assert "facts.holdExpired[index] = AbContestGivenUp(instance.contestedSinceMs[index], now);" in ab, \
+    assert "entry.tracks[index] = AbNextNodeTrack(entry.tracks[index], entry.nodes[index], now);" in ab, \
+        "the contest clock runs across column changes and clears when the node settles or a capture edge shows"
+    assert "facts.holdExpired[index] = AbContestGivenUp(instance.tracks[index].contestedSinceMs, now);" in ab, \
         "the attacker gives up a node contested for the give-up window"
     policy = src[PAB]
     assert "kAbContestGiveUpMs = 90000" in policy, "the give-up window is 90 s in milliseconds"
-    assert "AbEnemyContested(state, facts.side) && facts.holdExpired[index]" in policy, \
-        "the expiry also leaves a node the enemy's contested column names"
+    assert "AbOursHeld(state, facts.side) || facts.routeBlocked[index] || facts.holdExpired[index]" in policy, \
+        "the expiry leaves a node whichever contested column is live"
 
 
 def check_both_sides_in_host(src):
@@ -165,7 +170,16 @@ def check_both_sides_in_host(src):
     assert "WsgCarrierAuraOf(side)" in wsg, "a carrier is read from its side's carrier aura"
     ab = src[AB]
     assert "map->nodes[index]" in ab, "AB node points are the loaded spawn data"
-    assert "AbDefends(guid)" in ab, "the AB role split reads the bot's guid counter"
+    assert "AbRoleInRoster(instance.rosters[SideIndex(side)], guid)" in ab, \
+        "the AB role split ranks the side's bots in the match by guid"
+    assert "% 5" not in ab, "no guid-modulo role split is left"
+    assert "facts.attackerRank = role.attackerRank;" in ab, "the attacker's rank spreads the side over two nodes"
+    assert "facts.wasOurs[index] = AbOursHeld(instance.tracks[index].owner, side);" in ab, \
+        "each node's last owner is passed to the policy"
+    assert "facts.homeGuarded = instance.homeGuarded[SideIndex(side)];" in ab, \
+        "whether a live defender guards the home node is passed to the policy"
+    assert "AbRoster(sample, battleground, side, entry.rosters[index]);" in ab, \
+        "the roster lists the side's free bots in the match, dead or alive"
 
     # H1: the carrier's walk home outranks the fight, and the engine keeps off that walk.
     assert "objective.why == WsgWhy::CarryHome" in wsg and "step.movesInCombat" in wsg, \
@@ -205,12 +219,24 @@ class BgWsgAbWiringTest(unittest.TestCase):
     def test_ab_hold_window_mutation(self):
         mutated = sources()
         mutated[AB] = mutated[AB].replace(
-            "AbNextContestedSinceMs(previous[index], entry.nodes[index], entry.contestedSinceMs[index], now)",
-            "entry.contestedSinceMs[index]", 1)
+            "entry.tracks[index] = AbNextNodeTrack(entry.tracks[index], entry.nodes[index], now);",
+            "entry.tracks[index].state = entry.nodes[index];", 1)
         self.assertFails(check_ab_hold_window, mutated)
 
     def test_both_sides_in_host(self):
         check_both_sides_in_host(sources())
+
+    def test_ab_owner_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "facts.wasOurs[index] = AbOursHeld(instance.tracks[index].owner, side);", "", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_role_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "AbRoleInRoster(instance.rosters[SideIndex(side)], guid)", "AbRoleSlot{ guid % 5 == 0, 0 }", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
 
     def test_no_float_literal(self):
         check_no_float_literal(sources())
