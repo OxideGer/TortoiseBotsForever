@@ -270,7 +270,8 @@ bool SpawnAndEngage(Player* bot, Fight& fight)
         float const spread = fight.count == 1 ? 0.0f
             : (float(i) / float(fight.count - 1) - 0.5f) * float(M_PI) / 2.0f;
         float x = 0.0f, y = 0.0f, z = 0.0f;
-        if (!WalkableSpawnPoint(bot, fight.spawnAngle + spread, x, y, z))
+        // A spread point on unwalkable ground falls back to the direction already found walkable.
+        if (!WalkableSpawnPoint(bot, fight.spawnAngle + spread, x, y, z) && !WalkableSpawnPoint(bot, fight.spawnAngle, x, y, z))
             continue;
 
         TempSummon* summon = bot->SummonCreature(fight.entry, Position(x, y, z, bot->GetOrientation()),
