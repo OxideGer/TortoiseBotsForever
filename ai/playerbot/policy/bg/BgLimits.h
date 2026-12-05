@@ -55,6 +55,8 @@ inline constexpr std::uint32_t kAbObjectiveRouteBlockMs = 60000;   // a node who
 inline constexpr std::uint32_t kAbClickBlockMs = 60000;    // a node whose banner did not change the node's state after the retries is skipped for this long
 inline constexpr std::uint8_t kAbMaxClickAttempts = 6;     // seconds a bot stands at a banner before the node counts as unusable
 inline constexpr std::uint32_t kAbDefendHoldMs = 10000;    // a defender keeps its chosen objective at least this long before it re-picks
+inline constexpr std::uint32_t kAbContestHoldMs = 4000;     // a node both teams fight on names one team, then the other, every second; the step
+                                                           // at it keeps one answer until the other column has stood this long
 
 
 } // namespace bg

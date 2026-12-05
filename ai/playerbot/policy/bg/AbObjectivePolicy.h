@@ -10,10 +10,12 @@
 // the state between the two contested columns, so there is no stable answer without the memory the host passes in), but only
 // up to one dwell after the enemy's last contest there, and it gives the node up at once when its banner is blocked or the
 // enemy holds it; the node's own point is the step's point both while it clicks the enemy's contested banner and while it
-// stands by. An
-// attacker walks its side's order and uses the banner of the first node its side neither holds nor is already taking; a node it
-// took stays held beside until it flips or the core's one-minute capture window passes. With every node of the order ours, it
-// garrisons the nearest one.
+// stands by. An attacker walks its side's order and uses the banner of the first node its side neither holds nor is already
+// taking; a node it took stays held beside until it flips or the core's one-minute capture window passes. With every node of
+// the order ours, it garrisons the nearest one. Whether an attacker's step clicks or waits at a node both teams contest is
+// held the same way a defender's fallback to its home node is (AbContestClick): the column flickers once a second, so the
+// answer changes only when the other has been the live one for kAbContestHoldMs; a node captured still moves the order on,
+// and a node the enemy holds answers at once.
 //
 // The node state is the one state world state that reads 1 (BgIds.h kAbNodeStateWorldStates: +0 alliance held, +1 horde held,
 // +2 alliance contested, +3 horde contested). Neutral is all four at 0. A node the host could not walk to (routeBlocked) and a
@@ -208,6 +210,57 @@ struct AbDefendMemory
     std::uint32_t lastEnemyMs = 0;
 };
 
+// The answer at a node both teams' attackers fight on. The core's column names one team, then the other, every second there,
+// so a fresh pick each tick made the step click, stand, click again. This holds the answer while the state flickers: `node`
+// names the node it belongs to, `click` the answer (use the banner or stand by), `flipSinceMs` the tick the live answer first
+// disagreed with it.
+struct AbContestMemory
+{
+    std::int32_t node = -1;
+    bool click = false;
+    std::uint32_t flipSinceMs = 0;
+};
+
+// Whether the step at `node` clicks this tick, held so a flickering column does not re-decide it every second. A different
+// node, and a node the enemy now holds (`lost`, where no contest is left to wait out), answer at once; otherwise the other
+// answer is taken only after it has been the live one for kAbContestHoldMs.
+inline bool AbContestClick(AbContestMemory& memory, std::int32_t node, bool click, bool lost, std::uint32_t nowMs)
+{
+    if (memory.node != node)
+    {
+        memory = AbContestMemory{};
+        memory.node = node;
+        memory.click = click;
+        return click;
+    }
+    if (click == memory.click)
+    {
+        memory.flipSinceMs = 0;
+        return memory.click;
+    }
+    if (lost)
+    {
+        memory.click = click;
+        memory.flipSinceMs = 0;
+        return click;
+    }
+    if (!memory.flipSinceMs)
+        memory.flipSinceMs = nowMs;
+    if (nowMs - memory.flipSinceMs >= kAbContestHoldMs)
+    {
+        memory.click = click;
+        memory.flipSinceMs = 0;
+    }
+    return memory.click;
+}
+
+// One bot's step memory: the defender's answer, and the answer at a node both teams contest.
+struct AbMemory
+{
+    AbDefendMemory defence;
+    AbContestMemory contest;
+};
+
 // Clears a click block whose node changed since it was set, or whose retry cooldown expired, and fills facts.clickBlocked.
 inline void AbPrepareClickFacts(AbClickState& click, std::array<AbNodeState, kAbNodeBannerCount> const& nodes,
     std::uint32_t now, AbObjectiveFacts& facts)
@@ -299,19 +352,22 @@ inline AbObjective AbMake(AbAction action, AbWhy why, std::int32_t node, AbPoint
 
 } // namespace detail
 
-// The defender's step at the node it answers: the banner is used while the enemy is taking it (the core refuses that click on
-// our own contested banner), otherwise the bot stands by the node. Both steps keep the node's own point, so the walk does not
-// change with the alternating contested column.
-inline AbObjective AbDefendStep(AbObjectiveFacts const& facts, std::int32_t node)
+// The defender's step at the node it answers: the banner is used while the enemy's column is the answer (the core refuses
+// that click on our own contested banner), otherwise the bot stands by the node. Both steps keep the node's own point, and the
+// click/stand answer is held like an attacker's at the node (AbContestClick): on a node both teams fight on the answer also
+// flipped every second, walking the bot to the live banner and back to the point.
+inline AbObjective AbDefendStep(AbObjectiveFacts const& facts, AbContestMemory& contest, std::int32_t node,
+    std::uint32_t nowMs)
 {
     std::size_t const index = std::size_t(node);
-    bool const click = AbEnemyContested(facts.nodes[index], facts.side) && !facts.clickBlocked[index];
+    bool const click = AbContestClick(contest, node, AbEnemyContested(facts.nodes[index], facts.side),
+        AbEnemyHeld(facts.nodes[index], facts.side), nowMs) && !facts.clickBlocked[index];
     return detail::AbMake(click ? AbAction::Click : AbAction::Hold, AbWhy::Defend, node, facts.nodePoints[index]);
 }
 
 // Rule 2 without the defender's memory: the nearest node an enemy is taking, then the nearest node our side still holds, then
 // the home node.
-inline AbObjective AbChooseDefenderStep(AbObjectiveFacts const& facts)
+inline AbObjective AbChooseDefenderStep(AbObjectiveFacts const& facts, AbContestMemory& contest, std::uint32_t nowMs)
 {
     using detail::AbMake;
 
@@ -333,7 +389,7 @@ inline AbObjective AbChooseDefenderStep(AbObjectiveFacts const& facts)
         }
     }
     if (best >= 0)
-        return AbMake(AbAction::Click, AbWhy::Defend, best, facts.nodePoints[std::size_t(best)]);
+        return AbDefendStep(facts, contest, best, nowMs);
 
     // With nothing to save, stand at the nearest node our side still holds.
     for (std::int32_t node = 0; node < std::int32_t(kAbNodeBannerCount); ++node)
@@ -359,7 +415,8 @@ inline AbObjective AbChooseDefenderStep(AbObjectiveFacts const& facts)
     std::size_t const homeIndex = std::size_t(home);
     if (!facts.routeBlocked[homeIndex])
     {
-        if (AbOursContested(facts.nodes[homeIndex], facts.side))
+        if (!AbContestClick(contest, home, !AbOursContested(facts.nodes[homeIndex], facts.side),
+            AbEnemyHeld(facts.nodes[homeIndex], facts.side), nowMs))
             return detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, home,
                 detail::AbHoldPoint(facts.nodePoints[homeIndex], facts.position, kAbHoldYd));
         if (!facts.clickBlocked[homeIndex])
@@ -368,48 +425,49 @@ inline AbObjective AbChooseDefenderStep(AbObjectiveFacts const& facts)
 
     best = -1;
     float bestDistance2d = 0;
-    bool bestContested = false;
     for (std::int32_t node = 0; node < std::int32_t(kAbNodeBannerCount); ++node)
     {
         std::size_t const index = std::size_t(node);
         if (facts.routeBlocked[index])
             continue;
-        bool const holdContested = AbOursContested(facts.nodes[index], facts.side);
-        if (!holdContested && facts.clickBlocked[index])
+        if (!AbOursContested(facts.nodes[index], facts.side) && facts.clickBlocked[index])
             continue;
         float const distance = detail::AbDistance(facts.position, facts.nodePoints[index]);
         if (best < 0 || distance < bestDistance2d)
         {
             best = node;
             bestDistance2d = distance;
-            bestContested = holdContested;
         }
     }
     if (best >= 0)
-        return bestContested
-            ? detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, best,
-                detail::AbHoldPoint(facts.nodePoints[std::size_t(best)], facts.position, kAbHoldYd))
-            : AbMake(AbAction::Click, AbWhy::Assault, best, facts.nodePoints[std::size_t(best)]);
+    {
+        bool const click = AbContestClick(contest, best, !AbOursContested(facts.nodes[std::size_t(best)], facts.side),
+            AbEnemyHeld(facts.nodes[std::size_t(best)], facts.side), nowMs);
+        return click
+            ? AbMake(AbAction::Click, AbWhy::Assault, best, facts.nodePoints[std::size_t(best)])
+            : detail::AbMake(AbAction::Hold, AbWhy::AssaultHold, best,
+                detail::AbHoldPoint(facts.nodePoints[std::size_t(best)], facts.position, kAbHoldYd));
+    }
     return AbMake(AbAction::Hold, AbWhy::Start, -1, facts.start);
 }
 
 // Adopts the defender's answer into its memory, restarting the dwell of the choice it just picked, and forgets it for any
 // other step.
-inline void AbRememberDefence(AbDefendMemory& memory, std::uint32_t nowMs, AbObjective const& objective)
+inline void AbRememberDefence(AbMemory& memory, std::uint32_t nowMs, AbObjective const& objective)
 {
     if (objective.why != AbWhy::Defend && objective.why != AbWhy::Garrison)
     {
-        memory = AbDefendMemory{};
+        memory.defence = AbDefendMemory{};
         return;
     }
-    memory.why = objective.why;
-    memory.node = objective.node;
-    memory.sinceMs = nowMs;
+    memory.defence.why = objective.why;
+    memory.defence.node = objective.node;
+    memory.defence.sinceMs = nowMs;
     if (objective.why == AbWhy::Defend)
-        memory.lastEnemyMs = nowMs;
+        memory.defence.lastEnemyMs = nowMs;
 }
 
-inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbDefendMemory& memory, std::uint32_t nowMs)
+inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& memory, std::uint32_t nowMs)
 {
     using detail::AbMake;
 
@@ -423,14 +481,17 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbDefendMemo
 
     if (facts.attacker)
     {
-        // Rule 3: the side's order; ours are skipped, a node our team already assaulted is held until it flips.
+        // Rule 3: the side's order; ours are skipped, a node our team already assaulted is held until it flips. Both teams'
+        // attackers on one node flip its column every second, so the click or the hold the order picked there is kept
+        // (AbContestClick) instead of re-deciding it every tick.
         for (std::int32_t node : (facts.side == BgSide::Alliance ? kAbAllianceOrder : kAbHordeOrder))
         {
             std::size_t const index = std::size_t(node);
             AbNodeState const state = facts.nodes[index];
             if (AbOursHeld(state, facts.side) || facts.routeBlocked[index])
                 continue;
-            if (AbOursContested(state, facts.side))
+            if (!AbContestClick(memory.contest, node, !AbOursContested(state, facts.side), AbEnemyHeld(state, facts.side),
+                nowMs))
             {
                 if (facts.holdExpired[index])
                     continue;
@@ -468,26 +529,27 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbDefendMemo
     // between that node and its home. A defend choice outlives the enemy's last contest by kAbDefendHoldMs only: after that
     // the picker answers a newer assault, and a node the enemy holds, one whose route is refused or whose banner is blocked
     // ends it at once. A garrisoned node ends it as soon as it is contested, and after kAbDefendHoldMs.
-    if (memory.node >= 0 && memory.node < std::int32_t(kAbNodeBannerCount))
+    AbDefendMemory& defence = memory.defence;
+    if (defence.node >= 0 && defence.node < std::int32_t(kAbNodeBannerCount))
     {
-        std::size_t const index = std::size_t(memory.node);
+        std::size_t const index = std::size_t(defence.node);
         AbNodeState const state = facts.nodes[index];
-        if (memory.why == AbWhy::Defend)
+        if (defence.why == AbWhy::Defend)
         {
             bool const enemy = AbEnemyContested(state, facts.side);
             if (enemy)
-                memory.lastEnemyMs = nowMs;
+                defence.lastEnemyMs = nowMs;
             if (!facts.routeBlocked[index] && !facts.clickBlocked[index] &&
-                (enemy || (!AbEnemyHeld(state, facts.side) && nowMs - memory.lastEnemyMs < kAbDefendHoldMs)))
-                return AbDefendStep(facts, memory.node);
+                (enemy || (!AbEnemyHeld(state, facts.side) && nowMs - defence.lastEnemyMs < kAbDefendHoldMs)))
+                return AbDefendStep(facts, memory.contest, defence.node, nowMs);
         }
-        if (memory.why == AbWhy::Garrison && !facts.routeBlocked[index] && AbOursHeld(state, facts.side) &&
-            nowMs - memory.sinceMs < kAbDefendHoldMs)
-            return AbMake(AbAction::Hold, AbWhy::Garrison, memory.node,
+        if (defence.why == AbWhy::Garrison && !facts.routeBlocked[index] && AbOursHeld(state, facts.side) &&
+            nowMs - defence.sinceMs < kAbDefendHoldMs)
+            return AbMake(AbAction::Hold, AbWhy::Garrison, defence.node,
                 detail::AbHoldPoint(facts.nodePoints[index], facts.position, kAbDefendStandYd));
     }
 
-    AbObjective const objective = AbChooseDefenderStep(facts);
+    AbObjective const objective = AbChooseDefenderStep(facts, memory.contest, nowMs);
     AbRememberDefence(memory, nowMs, objective);
     return objective;
 }
@@ -495,7 +557,7 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbDefendMemo
 // A one-off choice with no memory behind it.
 inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts)
 {
-    AbDefendMemory memory;
+    AbMemory memory;
     return AbChooseObjective(facts, memory, 0);
 }
 
