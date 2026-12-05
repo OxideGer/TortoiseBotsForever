@@ -3,12 +3,12 @@ name: Build
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       core_ref:
         description: 'Karrz1/ForeverCore branch, tag or commit'
-        default: 'forever-bots'
+        default: 'forever'
       module_ref:
         description: 'TortoiseBotsForever ref to build (empty = the selected branch)'
         default: ''
@@ -22,7 +22,7 @@ permissions:
 
 env:
   CORE_REPO: Karrz1/ForeverCore
-  CORE_REF: ${{ inputs.core_ref || 'forever-bots' }}
+  CORE_REF: ${{ inputs.core_ref || 'forever' }}
 
 jobs:
   dashboard:
@@ -136,13 +136,6 @@ jobs:
         with:
           path: core/build
           key: forever-win-core-build-${{ steps.core-info.outputs.sha }}-v1
-
-      - name: Avoid NTFS clash between module VERSION file and C++20 <version>
-        shell: pwsh
-        run: |
-          if (Test-Path core/src/modules/TortoiseBots/VERSION) {
-            Remove-Item -Force core/src/modules/TortoiseBots/VERSION
-          }
 
       - name: Verify preinstalled OpenSSL 3.x
         shell: pwsh
