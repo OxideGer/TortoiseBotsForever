@@ -81,26 +81,32 @@ class HireProvisionWiring(unittest.TestCase):
 
 
     def test_role_tree_is_not_a_lasting_forced_tab(self):
-        """A role with no spec spends its first talents on the role's tree, then the forced tab is cleared (#823 review)."""
+        """A role with no spec gives the talent sync a starting tree, never a forced spec tab the kit would read."""
         raid = read(HOST / "hire" / "TbHireRaid.cpp")
+        talents = read(HOST / "TbTalents.cpp")
         # Only a typed role word or a raid slot asks for the role's tree; a bare class keeps the talent sync's own pick.
         self.assertIn("selection.roleGiven = parse.roleWordGiven;", self.cmd)
         self.assertIn("selection.roleGiven = true;", raid)
         self.assertIn("selection.specIndex = DefaultHireSpecIndex(slot.classId, slot.role);", raid)
-        # Hire() stores only the explicit row; the role's row is picked at creation, by the guid.
+        # Hire() keeps only the explicit or kept row as a forced tab; the role's row is picked at creation, by the guid.
         self.assertIn("int const specTab = SpecTabForIndex(classId, selection.specIndex);", self.provision)
-        self.assertNotIn("DefaultHireSpecIndex(classId, role)", self.provision)
         create = self.provision.split("bool StepCreate(Pending& pending)", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("if (pending.specTab < 0 && pending.roleGiven)", create)
-        self.assertIn("RoleHireSpecIndex(pending.classId, pending.role,", create)
-        self.assertIn("pending.tabFromRole = pending.specTab >= 0;", create)
-        self.assertLess(create.index("RoleHireSpecIndex("), create.index("SetPlayerForcedSpecTab("))
-        # Provision clears that tab right after the hire's talent spend, so a later role write moves the kit again.
-        provision = self.provision.split("void Provision(Player* bot, Pending const& pending)", 1)[1].split("\n}\n", 1)[0]
-        sync = provision.index('talents::Sync(bot, "hire");')
-        clear = provision.index("ClearPlayerForcedSpecTab(bot->GetGUID())")
-        self.assertLess(sync, clear)
-        self.assertIn("if (pending.tabFromRole)", provision[sync:clear])
+        forced = create.index("SetPlayerForcedSpecTab(guid, static_cast<int8>(pending.specTab));")
+        pick = create.index("RoleHireSpecIndex(pending.classId, pending.role,")
+        self.assertLess(forced, pick)
+        self.assertIn("else if (pending.roleGiven)", create[forced:pick])
+        self.assertIn("talents::SetRoleTree(guid.GetCounter(), tab);", create[pick:])
+        self.assertNotIn("SetPlayerForcedSpecTab", create[pick:])
+        self.assertNotIn("ClearPlayerForcedSpecTab", self.provision)
+        # The sync spends into the role tree until a point sits there, then forgets it; it reads no other store for it.
+        apply = talents.split("TalentsReport ApplyTalents(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("int const roleTree = RoleTree(bot->GetGUID().GetCounter());", apply)
+        self.assertIn("SpendForcedTab(forced, roleTree, report.tabCounts[0], report.tabCounts[1], report.tabCounts[2])", apply)
+        self.assertIn("RoleTreeDone(forced, roleTree,", apply)
+        self.assertLess(apply.index("UpdateTraitConfig("), apply.index("RoleTreeDone("))
+        # The kit reads the forced spec tab only, never the role tree.
+        factory = read(SRC / "slice" / "SliceAiFactory.cpp")
+        self.assertNotIn("RoleTree", factory)
 
 
 if __name__ == "__main__":
