@@ -41,6 +41,20 @@ INSERT INTO ai_boss_stand
             "SELECT count(*) FROM ai_boss_stand WHERE boss_entry=15989 AND window_spell=28542").fetchone()[0], 0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM ai_boss_stand").fetchone()[0], before - 3)
 
+    def test_neighbour_keys_survive(self):
+        columns = [r[1] for r in self.db.execute('PRAGMA table_info(ai_boss_stand)')]
+        seed = list(self.db.execute("SELECT * FROM ai_boss_stand WHERE boss_entry=15989 AND role='ranged' AND window_spell=28542").fetchone())
+        neighbours = []
+        for column, value in [('map',531),('boss_entry',15990),('anchor',2),('role','tank'),('window_spell',28524),('side',2),('seq',1)]:
+            row = seed.copy()
+            row[columns.index(column)] = value
+            neighbours.append(tuple(row))
+            self.db.execute('INSERT INTO ai_boss_stand VALUES('+','.join('?' for _ in row)+')',row)
+        self.db.executescript(FIX.read_text())
+        remaining = list(self.db.execute('SELECT * FROM ai_boss_stand'))
+        for row in neighbours:
+            self.assertIn(row,remaining)
+
     def test_reapplication_is_idempotent(self):
         self.db.executescript(FIX.read_text())
         once = list(self.db.execute("SELECT * FROM ai_boss_stand ORDER BY map,boss_entry,anchor,role,side,seq"))

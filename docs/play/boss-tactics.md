@@ -62,7 +62,7 @@ fire no rule until their rows land.
 
 A map without a row plays exactly as before. The five-mans' rows are
 `forever/sql/world/2026_11_29_00_tortoisebots_boss_tactics_five_mans.sql`; RFC's and WC's are their own migrations.
-Naxxramas' base rows are `forever/sql/world/2026_11_30_00_tortoisebots_boss_tactics_naxxramas.sql`; apply `2026_12_04_00_tortoisebots_naxxramas_review.sql` afterwards. The correction keys all four Kel'Thuzad add priorities to the encounter and removes the Life Drain interrupt. Loatheb's 29234 cycle is unused by the classic script; spores spawn on its own timer.
+Naxxramas' base rows are `forever/sql/world/2026_11_30_00_tortoisebots_boss_tactics_naxxramas.sql`; apply `2026_12_04_00_tortoisebots_naxxramas_review.sql`, then `2026_12_05_00_tortoisebots_naxxramas_sapphiron_hide_fix.sql` and `2026_12_05_01_tortoisebots_kelthuzad_add_keys.sql`. These remove the Life Drain interrupt and obsolete fixed hide seats, and restore each Kel'Thuzad add priority to that add's own entry. Kel'Thuzad is untargetable in phase one, so encounter-keyed rows cannot activate then; the living adds' rows keep their relative priorities as types die out. Loatheb's 29234 cycle is unused by the classic script; spores spawn on its own timer.
 
 ### The Stockade, Shadowfang Keep and Blackfathom Deeps
 
