@@ -6658,10 +6658,10 @@ static void TestDeathRoundBackOff()
 
 // A party that loses a member at a time while the rest keep the fight going holds that fight open: no round closes,
 // so kDeathRoundsPerStep's back-off never sees the deaths (SM Library steps 52-54, 58 and 77, 2026-12-05: 15 deaths
-// in a 16-minute loop, the pause only after the 4th round). The deaths are counted on the area as they happen;
-// kPackDeaths (8) in kPackDeathWindowMs (5 min) pause the run even in that fight, and `skip` is taken there though
-// the party still fights. A walk back and a re-pull of the same pack keep the count; moving past the pack starts it
-// over.
+// in a 16-minute loop, the pause only after the 4th round). Every member death in the run is counted as it happens:
+// kRunDeaths (8) in kRunDeathWindowMs (5 min) pause the run even in that fight, whichever pack or area killed them,
+// and `skip` is taken there though the party still fights. A walk back, a re-pull of the same pack and moving to
+// another pack keep the count; a skip from that pause and a resume start it over.
 static void TestPackDeathBackOff()
 {
     DungeonPlan plan;
@@ -6689,7 +6689,7 @@ static void TestPackDeathBackOff()
         for (int i = 0; i < 7; ++i)
             diesInFight(r, f, names[i % 4]);
         CHECK(r.state == State::Running && r.stepDeathRounds == 0);
-        CHECK(r.areaDeathMs.size() == 7);
+        CHECK(r.runDeathMs.size() == 7);
         CHECK(!BackOffSkipAllowed(r)); // a running step takes no skip for the back-off
         diesInFight(r, f, names[7 % 4]);
         CHECK(r.state == State::Paused);
@@ -6700,12 +6700,12 @@ static void TestPackDeathBackOff()
         CHECK(Skip(r));
         CHECK(r.state != State::Paused && r.step == 1);
         CHECK(!BackOffSkipAllowed(r));
-        CHECK(r.areaDeathMs.empty() && r.stepDeathRounds == 0);
+        CHECK(r.runDeathMs.empty() && r.stepDeathRounds == 0);
         // The step skipped to is 15 yd on, inside the same area: the first tick after the skip goes on instead of
         // pausing again on the same eight deaths.
         Tick(r, f);
         CHECK(r.state == State::Running);
-        CHECK(r.areaDeathMs.empty());
+        CHECK(r.runDeathMs.empty());
         // Eight NEW deaths on the spot pause it again.
         for (int i = 0; i < 8; ++i)
             diesInFight(r, f, names[i % 4]);
@@ -6720,7 +6720,7 @@ static void TestPackDeathBackOff()
             diesInFight(r, f, names[i % 4]);
         CHECK(r.state == State::Paused && BackOffSkipAllowed(r));
         CHECK(Resume(r));
-        CHECK(r.areaDeathMs.empty() && r.stepDeathRounds == 0);
+        CHECK(r.runDeathMs.empty() && r.stepDeathRounds == 0);
         Tick(r, f);
         CHECK(r.state == State::Running);
         for (int i = 0; i < 8; ++i)
@@ -6733,7 +6733,7 @@ static void TestPackDeathBackOff()
             diesInFight(a, g, names[i % 4]);
         CHECK(a.state == State::Paused);
         CHECK(Resume(a, ResumeKind::Automatic));
-        CHECK(a.areaDeathMs.empty() && a.stepDeathRounds == 0);
+        CHECK(a.runDeathMs.empty() && a.stepDeathRounds == 0);
         Tick(a, g);
         CHECK(a.state == State::Running);
     }
@@ -6747,12 +6747,12 @@ static void TestPackDeathBackOff()
         r.walkBack = true;
         r.walkBackIdx = 0;
         Tick(r, f);
-        CHECK(r.areaDeathMs.size() == 7);
+        CHECK(r.runDeathMs.size() == 7);
         r.walkBack = false;
         // The run's own retry of the pack is no fresh attempt either.
         Pause(r, "test pause");
         CHECK(Resume(r, ResumeKind::Automatic));
-        CHECK(r.areaDeathMs.size() == 7);
+        CHECK(r.runDeathMs.size() == 7);
         diesInFight(r, f, names[3]);
         CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
     }
@@ -6762,26 +6762,84 @@ static void TestPackDeathBackOff()
         Facts f = Party(0);
         for (int i = 0; i < 4; ++i)
             diesInFight(r, f, names[i]);
-        CHECK(r.areaDeathMs.size() == 4);
-        r.runMs += kPackDeathWindowMs + 1000; // past the window: the next tick prunes them
+        CHECK(r.runDeathMs.size() == 4);
+        r.runMs += kRunDeathWindowMs + 1000; // past the window: the next tick prunes them
         Tick(r, f);
-        CHECK(r.areaDeathMs.empty());
+        CHECK(r.runDeathMs.empty());
         for (int i = 0; i < 4; ++i)
             diesInFight(r, f, names[i]);
-        CHECK(r.state == State::Running && r.areaDeathMs.size() == 4);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 4);
     }
     {
-        // Moving past the area (>40 yd) starts the window over, as it does the rounds.
+        // SM Library, 2026-12-05: 13 member deaths over three packs in 11.5 min, uneven, the lead bot first in each
+        // pack. The area's rounds start over at every pack (each a new area); the rate must not: it pauses on the
+        // eighth death inside the 5-minute window, while the party is still in the fight.
+        DungeonPlan packs;
+        packs.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 150), Step(PlanStepKind::Move, 300),
+            Step(PlanStepKind::Move, 450), Step(PlanStepKind::Move, 600), Step(PlanStepKind::Move, 750),
+            Step(PlanStepKind::Move, 900), Step(PlanStepKind::Move, 1050)};
+        Run r = Start(&packs);
+        Facts f = Party(40);
+        char const* const live[] = {"Tanky", "Healer", "Rogue", "Mage", "Paladin"};
+        struct Death
+        {
+            std::uint8_t step;
+            std::uint32_t gapMs;
+            const char* name;
+            bool lead;
+        } const deaths[] = {
+            {0, 0, live[0], true}, {0, 6000, live[1], false}, {0, 7000, live[2], false},
+            {0, 6000, live[3], false}, {0, 15000, live[4], false},
+            {1, 221000, live[1], false}, {1, 4000, live[0], true}, {1, 7000, live[3], false},
+            {1, 7000, live[2], false}, {1, 14000, live[4], false},
+            {2, 271000, live[0], true}, {2, 20000, live[1], false}, {2, 10000, live[4], false},
+        };
+        int seen = 0;
+        for (Death const& d : deaths)
+        {
+            r.runMs += d.gapMs;
+            r.step = d.step;
+            f.anyInCombat = true;
+            f.leadAlive = !d.lead;
+            f.deadNames = {d.name};
+            f.dead = 1;
+            f.alive = 4;
+            Tick(r, f);
+            ++seen;
+            if (seen < 8)
+                CHECK(r.state == State::Running);
+            f.deadNames.clear();
+            f.dead = 0;
+            f.alive = 5;
+            f.leadAlive = true;
+            if (r.state == State::Running)
+                Tick(r, f);
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(r.runDeathMs.size() == 8);
+        CHECK(r.stepDeathRounds == 0); // no round closed: the rate is what paused it
+        CHECK(r.note.find("a back-off: 8 member deaths in the last 5 min at leg ") == 0);
+        // The skip leaves those deaths behind: the next steps go on, and only eight NEW deaths pause.
+        CHECK(Skip(r));
+        CHECK(r.runDeathMs.empty());
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        for (int i = 0; i < 7; ++i)
+            diesInFight(r, f, live[i % 5]);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
+        diesInFight(r, f, live[2]);
+        CHECK(r.state == State::Paused && r.note.find("a back-off: 8 member deaths") == 0);
+    }
+    {
+        // Seven deaths in 5 min, even across two packs, are under the rate: no pause.
         Run r = Start(&plan);
         Facts f = Party(0);
-        for (int i = 0; i < 7; ++i)
-            diesInFight(r, f, names[i % 4]);
+        for (int i = 0; i < 4; ++i)
+            diesInFight(r, f, names[i]);
         r.step = 2; // 60 yd from the anchor: a new area
-        f.anyInCombat = false;
-        Tick(r, f);
-        CHECK(r.areaDeathMs.empty());
-        diesInFight(r, f, names[0]);
-        CHECK(r.state == State::Running && r.areaDeathMs.size() == 1);
+        for (int i = 0; i < 3; ++i)
+            diesInFight(r, f, names[i]);
+        CHECK(r.state == State::Running && r.runDeathMs.size() == 7);
     }
 }
 
@@ -6923,14 +6981,14 @@ static void TestCathedralWipeLoop()
     reviveAndRest(kill, kf);
     setPos(kf, 1087.1f, 1382.6f, 30.5f);
     CHECK(kill.phase == Phase::AwaitPull); // the rest tick already sent the pull order; the pack is being pulled
-    kill.areaDeathMs.assign(kPackDeaths - 1, kill.runMs); // member deaths on the pack, under the back-off's count
+    kill.runDeathMs.assign(kRunDeaths - 1, kill.runMs); // member deaths on the pack, under the back-off's count
     kf.anyInCombat = true;
     Tick(kill, kf);
     kf.anyInCombat = false;
     kf.units.clear();
     Tick(kill, kf);
     CHECK(kill.step == 4 && kill.stepWipeRounds == 0 && kill.stepDeathRounds == 0 && !kill.deathRoundAreaOn);
-    CHECK(kill.areaDeathMs.empty()); // the pack is dead: its member deaths go with the area's rounds
+    CHECK(kill.runDeathMs.size() == kRunDeaths - 1); // the pack's rounds go; the run's death rate does not
 
     // Skipping to a nearby step keeps the count; moving >40 yd away or to a new leg resets it.
     Run sk = Start(&plan, 1);
@@ -36769,9 +36827,10 @@ static void TestRaidHoldRegroupGathers()
     f.anyInCombat = true;
     Tick(r, f);
     f.leadAlive = false;
-    f.dead = 8;
-    f.alive = 12;
-    f.deadNames = {"Bot0", "Bot1", "Bot2", "Bot3", "Bot4", "Bot5", "Bot6", "Bot7"};
+    // Seven deaths stay under the run's death-rate back-off (TestPackDeathBackOff): this test checks the regroup.
+    f.dead = 7;
+    f.alive = 13;
+    f.deadNames = {"Bot0", "Bot1", "Bot2", "Bot3", "Bot4", "Bot5", "Bot6"};
     f.members.clear();
     for (int i = 8; i < 20; ++i)
     {
