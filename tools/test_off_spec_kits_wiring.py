@@ -14,6 +14,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "forever/src/slice/SliceAiFactory.cpp").read_text()
+ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 
 
 def combat_kit():
@@ -82,7 +83,9 @@ class OffSpecKitsWiringTest(unittest.TestCase):
         helper = SOURCE[SOURCE.index("bool DruidFightsAsBear("):]
         helper = helper[:helper.index("\n}")]
         self.assertIn("!player->HasSpell(768)", helper)
-        self.assertEqual(SOURCE.count("DruidFightsAsBear(player, facade)"), 3)
+        # The three engines, plus the role check's BuildsBearKit, so the role check keeps the kit the factory built.
+        self.assertEqual(SOURCE.count("DruidFightsAsBear(player, facade)"), 4)
+        self.assertIn("AiFactory::BuildsBearKit(bot, ai)", ORDERS)
 
     def test_warrior_tank_has_no_off_spec_case(self):
         warrior = class_block("WARRIOR")
