@@ -108,6 +108,8 @@ constexpr std::uint32_t kAutoRegroupsPerStep = 2; // regroups the run does by it
 constexpr std::uint32_t kMemberDeathsPerStep = 3; // one member dead this often at one step: a death loop, the run pauses
 constexpr std::uint32_t kDeathRoundsPerStep = 3;  // death or wipe rounds in one area: the run backs off or pauses
 constexpr float kDeathRoundAreaYd = 40.0f;        // rounds within this distance on the same leg share an area
+constexpr std::uint32_t kPackDeaths = 8;          // member deaths on one area: the back-off, even while the fight goes on
+constexpr std::uint32_t kPackDeathWindowMs = 300000; // the deaths the back-off counts, in the last 5 min of running
 constexpr std::uint32_t kGatherTries = 2;         // a gather refused this often: the run goes on without it
 constexpr std::uint32_t kHeldSummonTries = 3;     // a held bot's summon refused this often: it stays held, the party walks back without it
 // A held bot's accepted summon that never brings it to the lead bot answers nothing: PlayerConvenience drops it
@@ -3075,6 +3077,13 @@ struct Run
     bool deathRoundWipeSeen = false;   // partyWipe was already active on the previous tick
     bool deathRoundCleanFight = false; // a fight ended cleanly since the last death/wipe round in this area
     bool wipeFullRestDue = false;      // a wipe happened in this area: rest to full before the re-pull
+    // Member deaths on the area within kPackDeathWindowMs (MemberDeathLoopTick): the run clock of each, oldest first.
+    // They count as they are seen, not when a fight ends, so a pack that kills a member at a time while the rest keep
+    // fighting still reaches the back-off. Cleared with the area.
+    std::vector<std::uint32_t> areaDeathMs;
+    // The run paused on the death or wipe back-off: `skip` is taken even while the party is still in the fight the
+    // pause found it in. Another pause clears it.
+    bool backOffPaused = false;
 
     // A member revived away from the party walks to the lead bot (AiPlayerbot.DungeonRunReviveRouteReturn):
     // name -> how far it got. Started from Run::waitFor (the member was seen dead and is alive again, farther than
@@ -4187,6 +4196,7 @@ inline void Pause(Run& r, const std::string& why)
     r.pausedByPlayer = false; // PausePlayer sets it after
     r.ceilingPaused = false; // the fight ceiling sets it after
     r.ceilingQuietMs = 0;
+    r.backOffPaused = false; // MemberDeathLoopTick sets it after its own pause
     r.leadOffMapPaused = false; // PauseLeadOffMap sets it after
     r.leadBackMs = 0;
     r.playerHoldPaused = false; // PausePlayerHold sets it after
@@ -4847,7 +4857,15 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
 // `'wipe loop at <area>'` when wipes hit the cap (or finish it), or `'a back-off'` for non-wipe death rounds.
 // Wipes 1-2 in the same area regroup and rest to full before the re-pull. An automatic resume keeps the count (it is
 // the run's own retry, not a fresh one). `combatForRounds` is the raw plan-instance fight flag before Tick's quiet view:
-// a round does not close while that fight is still on. True: the run paused.
+// a round does not close while that fight is still on.
+//
+// A party that loses one member at a time while the rest keep the fight going can hold the same fight open for many
+// deaths: the round it is in does not close, so the back-off above never sees them (SM Library steps 52-54, 58 and 77,
+// 2026-12-05: 15 deaths in a 16-minute loop, the pause only on the 4th round). Every new member death is also kept on
+// the area with its run clock, pruned to the last kPackDeathWindowMs (5 min); kPackDeaths (8) of them pause the run
+// even while that fight still goes on. They are cleared with the area's rounds: a wiped fight's deaths (the lead bot
+// down or the party at the wipe level) are the wipe rules', and a member out of the world is not dead, as above.
+// True: the run paused.
 inline std::string LegText(const Run& r, std::uint8_t leg);
 inline void RearmRescueAfterDeath(Run& r);
 inline void NoteLeadDeath(Run& r, const Facts& f);
@@ -4868,6 +4886,7 @@ inline void ClearDeathRoundArea(Run& r)
     r.deathRoundWipeSeen = false;
     r.deathRoundCleanFight = false;
     r.wipeFullRestDue = false;
+    r.areaDeathMs.clear();
 }
 
 inline void SyncDeathRoundArea(Run& r)
@@ -4931,6 +4950,8 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
     }
     SyncDeathRoundArea(r);
     std::unordered_set<std::string> const absent(f.absentNames.begin(), f.absentNames.end());
+    while (!r.areaDeathMs.empty() && r.runMs - r.areaDeathMs.front() > kPackDeathWindowMs)
+        r.areaDeathMs.erase(r.areaDeathMs.begin());
     // The same death times NoteWipes records, so a wipe the rolling window completes on this tick is known before a
     // round is committed (and the back-off cannot take precedence over it). The edge set is written with the times:
     // a tick that returns before NoteWipes must not see the same corpse as a new death on the next one.
@@ -4952,7 +4973,11 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
             continue;
         newRealDead = true;
         if (!wipeForMember)
+        {
             ++r.stepDeaths[name];
+            r.areaDeathMs.push_back(r.runMs);
+            NoteDeathRoundAreaAnchor(r);
+        }
     }
     r.deadLastTick = std::unordered_set<std::string>(f.deadNames.begin(), f.deadNames.end());
     bool const inCombat = combatForRounds;
@@ -5007,9 +5032,8 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
     r.deathRoundInCombat = inCombat;
     if (committedWipe)
         r.wipeFullRestDue = true;
-    if (combatForRounds)
-        return false;
-    if (r.stepWipeRounds >= kDeathRoundsPerStep || (r.stepDeathRounds >= kDeathRoundsPerStep && committedWipe))
+    if (!combatForRounds &&
+        (r.stepWipeRounds >= kDeathRoundsPerStep || (r.stepDeathRounds >= kDeathRoundsPerStep && committedWipe)))
     {
         NoteWipes(r, f);
         NoteLeadDeath(r, f);
@@ -5020,8 +5044,22 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
             " death rounds) in this area (the party is not clearing it): rest to full, use crowd control or another "
             "pull spot, .bot run skip leaves the step out, or .bot run stop ends the run (.bot run resume tries it "
             "again)");
+        r.backOffPaused = true;
         return true;
     }
+    // Deaths one at a time hold the same fight open for minutes: the round they are in never closes, so this pause
+    // does not wait for that fight to end (the two below still do).
+    if (r.areaDeathMs.size() >= kPackDeaths)
+    {
+        Pause(r, "a back-off: " + std::to_string(r.areaDeathMs.size()) + " member deaths in the last " +
+            std::to_string(kPackDeathWindowMs / 60000) + " min at " + DeathRoundAreaText(r) +
+            " (the party is not clearing it): rest to full, use crowd control or another pull spot, .bot run skip "
+            "leaves the step out, or .bot run stop ends the run (.bot run resume tries it again)");
+        r.backOffPaused = true;
+        return true;
+    }
+    if (combatForRounds)
+        return false;
     if (!f.leadAlive)
         return false;
     if (f.anyInCombat && !(f.staleCombat && r.staleMs > kStaleCombatGraceMs))
@@ -5036,6 +5074,7 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
         Pause(r, "a death loop: " + name + " died " + std::to_string(it->second) + " times at this step (revived away "
             "from the party, it dies again on its way back): bring it to the party (or set "
             "AiPlayerbot.RunTeleportReturnYd), then .bot run resume");
+        r.backOffPaused = true;
         return true;
     }
     if (r.stepDeathRounds >= kDeathRoundsPerStep)
@@ -5043,6 +5082,7 @@ inline bool MemberDeathLoopTick(Run& r, const Facts& f, bool combatForRounds)
         Pause(r, "a back-off: " + std::to_string(r.stepDeathRounds) + " death rounds at " + DeathRoundAreaText(r) +
             " (the party is not clearing it): rest to full, use crowd control or another pull spot, .bot run skip "
             "leaves the step out, or .bot run stop ends the run (.bot run resume tries it again)");
+        r.backOffPaused = true;
         return true;
     }
     return false;
@@ -7637,6 +7677,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
     r.doorPaused = false;
+    r.backOffPaused = false;
     r.fighting = false;
     r.autoRegroups = 0;
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
@@ -7808,6 +7849,7 @@ inline bool Skip(Run& r)
     r.leadOffMapPaused = false;
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
+    r.backOffPaused = false;
     NextStep(r, "skipped step " + std::to_string(skipped));
     if (wasPaused && r.state == State::Running)
         BeginRegroup(r);
@@ -7818,6 +7860,14 @@ inline bool Skip(Run& r)
 inline bool PausedByPlayer(const Run& r)
 {
     return r.state == State::Paused && r.pausedByPlayer;
+}
+
+// A run paused on a death, wipe or pack-death back-off takes `skip` even while the party is still in the fight the
+// pause found it in: the back-off is there because the pack is not clearing, and waiting for that fight to end is
+// what the pause exists to stop. A running step's fight keeps its own rule (skip answers `in-fight`).
+inline bool BackOffSkipAllowed(const Run& r)
+{
+    return r.state == State::Paused && r.backOffPaused;
 }
 
 // A pause from the fight ceiling (kFightCapMs) goes on by itself once the
