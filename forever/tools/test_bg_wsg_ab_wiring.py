@@ -210,6 +210,10 @@ def check_both_sides_in_host(src):
     assert "ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(counter))" in ab and \
         "AbPresence::Elsewhere" in ab, \
         "a rostered bot is looked up among all connected players: one that left the match frees its slot at once"
+    assert "if (!other || !other->IsInWorld())" in ab and "other->GetMap() == player->GetMap() && !other->GetBattleground()" in ab, \
+        "a bot still loading, or in the match's map with no battleground for a moment, reads Unknown (carried), not Elsewhere"
+    assert "AbSampleCall(bot, holder->second.memory.call, nodes, nodePoints, side);" in ab, \
+        "the call a bot holds is sampled, so a risen bot without one does not add a third answerer"
 
     # H1: the carrier's walk home outranks the fight, and the engine keeps off that walk.
     assert "objective.why == WsgWhy::CarryHome" in wsg and "step.movesInCombat" in wsg, \
@@ -296,6 +300,17 @@ class BgWsgAbWiringTest(unittest.TestCase):
         mutated[AB] = mutated[AB].replace(
             "ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(counter))",
             "ObjectAccessor::GetPlayer(*player, ObjectGuid::Create<HighGuid::Player>(counter))", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_presence_loading_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace("if (!other || !other->IsInWorld())", "if (!other)", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_call_holder_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "AbSampleCall(bot, holder->second.memory.call, nodes, nodePoints, side);", "", 1)
         self.assertFails(check_both_sides_in_host, mutated)
 
     def test_ab_guard_mutation(self):

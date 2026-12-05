@@ -1852,6 +1852,7 @@ int main()
                 if (!bots[i].alive)
                     bots[i].lastDeadMs = now;
                 bg::AbForgetCallOfDead(memories[i], bots[i].alive);
+                bg::AbSampleCall(bots[i], bots[i].alive ? memories[i].call : -1, f.nodes, f.nodePoints, f.side);
             }
             std::vector<std::uint64_t> const responders = bg::AbCallResponders(roles, bots, now);
             std::size_t answering = 0;
@@ -1890,6 +1891,117 @@ int main()
             track(now);
         CHECK(most <= bg::kAbCallResponders);                        // never more than two answerers over the three deaths
         CHECK(memories[1].call == -1);
+    }
+
+    // ---- AB (r15 M1): two responders dying together and rising never grow the answerers past two ----
+    {
+        std::vector<std::uint64_t> const roster = { 11, 12, 13, 14, 15, 16, 17 };
+        std::vector<bg::AbRoleEntry> const roles = bg::AbStickyRoles(roster, {});
+        std::vector<bg::AbSideBot> bots;
+        for (std::uint64_t guid : roster)
+        {
+            bg::AbSideBot bot;
+            bot.guid = guid;
+            bot.alive = true;
+            bot.position = { 300.0f, 0.0f, 0.0f };
+            bots.push_back(bot);
+        }
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[0] = bg::AbNodeState::HordeContested;                // Stables taken by the Horde, nobody guards it
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        f.wasOurs[0] = true;
+        f.position = { 300.0f, 30.0f, 0.0f };
+        std::array<bg::AbMemory, 7> memories{};
+        for (bg::AbMemory& memory : memories)
+            memory.target = 3;
+        std::size_t most = 0;
+        std::size_t last = 0;
+        auto second = [&](std::uint32_t now) {
+            for (std::size_t i = 0; i < bots.size(); ++i)
+            {
+                if (!bots[i].alive)
+                    bots[i].lastDeadMs = now;
+                bg::AbForgetCallOfDead(memories[i], bots[i].alive);
+                bg::AbSampleCall(bots[i], bots[i].alive ? memories[i].call : -1, f.nodes, f.nodePoints, f.side);
+            }
+            std::vector<std::uint64_t> const responders = bg::AbCallResponders(roles, bots, now);
+            std::size_t answering = 0;
+            for (std::size_t i = 1; i < bots.size(); ++i)
+            {
+                if (!bots[i].alive)
+                    continue;
+                f.attackerRank = bg::AbRoleOf(roles, bots[i].guid).attackerRank;
+                f.answersCall = bg::AbAnswersCall(responders, bots[i].guid);
+                answering += bg::AbChooseObjective(f, memories[i], now).node == 0 ? 1 : 0;
+            }
+            last = answering;
+            most = std::max(most, answering);
+        };
+        auto run = [&](std::uint32_t from, std::uint32_t to) {
+            for (std::uint32_t now = from; now <= to; now += 1000)
+                second(now);
+        };
+        run(1000, 3000);
+        CHECK(last == 2 && memories[1].call == 0 && memories[2].call == 0);
+        // Wave 1: guids 12 and 13 die within 10 s of each other, 14 and 15 stand in, then 12 and 13 rise and 10 s pass.
+        bots[1].alive = false;
+        bots[2].alive = false;
+        run(4000, 5000);
+        CHECK(memories[3].call == 0 && memories[4].call == 0);
+        run(6000, 19000);
+        bots[1].alive = true;
+        bots[2].alive = true;
+        run(20000, 40000);
+        CHECK(most <= bg::kAbCallResponders);                        // never a third or fourth answerer
+        CHECK(last == 2);
+        CHECK(memories[1].call == -1 && memories[2].call == -1);     // the risen pair holds no call and does not join
+        CHECK(memories[3].call == 0 && memories[4].call == 0);
+        // Wave 2: the stand-ins 14 and 15 die together and rise.
+        bots[3].alive = false;
+        bots[4].alive = false;
+        run(41000, 45000);
+        CHECK(last == 2 && memories[1].call == 0 && memories[2].call == 0);
+        bots[3].alive = true;
+        bots[4].alive = true;
+        run(46000, 70000);
+        CHECK(most <= bg::kAbCallResponders);
+        CHECK(last == 2 && memories[3].call == -1 && memories[4].call == -1);
+        // Wave 3: 12 and 13 again, with 14 and 15 free to answer once more.
+        bots[1].alive = false;
+        bots[2].alive = false;
+        run(71000, 75000);
+        bots[1].alive = true;
+        bots[2].alive = true;
+        run(76000, 100000);
+        CHECK(most <= bg::kAbCallResponders);
+        CHECK(last == 2);
+        // The cap is on the side: a bot standing on the call node is its own node's defender, not an answerer, and a call whose
+        // node is ours again frees its place for the next one.
+        std::vector<bg::AbSideBot> held = bots;
+        for (bg::AbSideBot& bot : held)
+        {
+            bot.alive = true;
+            bot.lastDeadMs = 0;
+            bot.callNode = -1;
+            bot.onCall = false;
+        }
+        held[1].callNode = 0;                                        // 12 stands on node 0
+        held[1].onCall = true;
+        held[2].callNode = 0;                                        // 13 walks to it
+        std::vector<std::uint64_t> const set = bg::AbCallResponders(roles, held, 500000);
+        CHECK(set.size() == 2 && bg::AbAnswersCall(set, 13) && bg::AbAnswersCall(set, 14) && !bg::AbAnswersCall(set, 12));
+        bg::AbSampleCall(held[2], 0, f.nodes, f.nodePoints, f.side);
+        CHECK(held[2].callNode == 0 && !held[2].onCall);
+        std::array<bg::AbNodeState, bg::kAbNodeBannerCount> settled = f.nodes;
+        settled[0] = bg::AbNodeState::AllianceOccupied;
+        bg::AbSampleCall(held[2], 0, settled, f.nodePoints, f.side);
+        CHECK(held[2].callNode == -1);                               // the node is ours again: the place is free
+        bg::AbSampleCall(held[2], -1, f.nodes, f.nodePoints, f.side);
+        CHECK(held[2].callNode == -1);
+        f.position = { 0.0f, 0.0f, 0.0f };
+        held[3].position = { 0.0f, 0.0f, 0.0f };
+        bg::AbSampleCall(held[3], 0, f.nodes, f.nodePoints, f.side);
+        CHECK(held[3].callNode == 0 && held[3].onCall);              // within kAbOwnNodeYd of the node
     }
 
     // ---- AB (r13 M2): a responder's death does not flip the responders back and forth ----

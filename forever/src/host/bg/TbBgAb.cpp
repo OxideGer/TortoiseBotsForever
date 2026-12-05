@@ -144,8 +144,12 @@ void AbRoster(Player* player, Battleground const* battleground, BgSide side, std
     {
         // Connected players of any map: a bot that left the battleground is found (Elsewhere) and frees its slot at once; only a
         // bot found nowhere is Unknown and carried.
+        // A bot not in the world yet (loading, switching map) or in the match's map with no battleground for a moment is Unknown
+        // and carried; only a bot in the world on another map, or on this map as someone else's, is Elsewhere.
         Player* other = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(counter));
-        if (!other)
+        if (!other || !other->IsInWorld())
+            return AbPresence::Unknown;
+        if (other->GetMap() == player->GetMap() && !other->GetBattleground())
             return AbPresence::Unknown;
         return other->GetBattleground() == battleground && other->GetBGTeam() == team &&
             BotMgr::Instance().IsFreeBot(other->GetGUID()) ? AbPresence::Here : AbPresence::Elsewhere;
@@ -156,7 +160,8 @@ void AbRoster(Player* player, Battleground const* battleground, BgSide side, std
 // just risen at its graveyard guards nothing yet; AbAtGraveyard) and its position. The pure helpers turn this into the guarded
 // nodes and the call responders.
 void SideBots(Player* sample, std::vector<std::uint64_t> const& roster, std::map<std::uint64_t, std::uint32_t>& lastDeadMs,
-    std::uint32_t now, std::vector<AbSideBot>& bots)
+    std::uint32_t now, BgSide side, std::array<AbNodeState, kAbNodeBannerCount> const& nodes,
+    std::array<AbPoint, kAbNodeBannerCount> const& nodePoints, std::vector<AbSideBot>& bots)
 {
     bots.clear();
     for (std::uint64_t const counter : roster)
@@ -178,6 +183,11 @@ void SideBots(Player* sample, std::vector<std::uint64_t> const& roster, std::map
             if (lane != Lanes().end())
                 AbForgetCallOfDead(lane->second.memory, false);
         }
+        // The call it holds (a live one, not standing on it) takes one of the answerers' places (AbCallResponders), so a risen bot
+        // without a call does not add a third answerer next to the stand-ins.
+        auto const holder = Lanes().find(std::uint32_t(counter));
+        if (player && bot.alive && holder != Lanes().end())
+            AbSampleCall(bot, holder->second.memory.call, nodes, nodePoints, side);
         bots.push_back(bot);
     }
 }
@@ -222,7 +232,7 @@ InstanceNodes const& NodesOf(Player* sample, Battleground const* battleground, B
             AbRoster(sample, battleground, side, entry.roles[index], entry.lastSeenMs, now, entry.rosters[index]);
             entry.roles[index] = AbStickyRoles(entry.rosters[index], entry.roles[index]);
             AbRefillDefender(entry.roles[index], entry.shortSinceMs[index], callHolders, now);
-            SideBots(sample, entry.rosters[index], entry.lastDeadMs, now, bots);
+            SideBots(sample, entry.rosters[index], entry.lastDeadMs, now, side, entry.nodes, points, bots);
             entry.guarded[index] = AbGuardedNodes(entry.roles[index], bots, points, now);
             entry.responders[index] = AbCallResponders(entry.roles[index], bots, now);
         }

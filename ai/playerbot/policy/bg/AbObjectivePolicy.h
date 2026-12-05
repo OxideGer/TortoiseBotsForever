@@ -18,7 +18,9 @@
 // An attacker walks its side's order over the nodes open to it: not ours, not given up, not blocked, and not a node the enemy
 // is taking from us. Saving such a node is the defenders' job while one guards it (AbGuardedNodes: a live defender of ours
 // within kAbDefendReachYd, not just risen at a graveyard); a node nobody guards is answered by the side's two lowest-ranked
-// live attackers only (AbCallResponders: not a bot dead or just risen), the rest keep their targets; an attacker already on a call
+// live attackers only (AbCallResponders: not a bot dead or just risen), the rest keep their targets; at most two bots answer
+// at once (the bots that already hold a live call come first, so two responders dying together and rising never add two more);
+// an attacker already on a call
 // keeps it while the enemy's or our own contested column shows without being one of the two (AbCallKept). An attacker standing on a node (kAbOwnNodeYd) always
 // answers the enemy taking it, guarded or not, instead of walking off. The attackers are spread by rank: every second one takes the second open node of the order,
 // the others the first. An attacker keeps the node it picked until that node is ours or no longer open (the give-up), so a
@@ -455,7 +457,7 @@ struct AbObjectiveFacts
     bool bound = false;
     bool attacker = true;                           // AbRoleInRoster: not a defender
     std::uint32_t attackerRank = 0;                 // AbRoleInRoster: odd ranks take the second open node of the order
-    bool answersCall = false;                       // AbCallResponders: one of the side's two lowest-ranked live attackers
+    bool answersCall = false;                       // AbCallResponders: one of the (at most two) answerers of the side
     AbPoint position;
     AbPoint start;                                  // the bot's side's start location
     std::array<AbNodeState, kAbNodeBannerCount> nodes{};
@@ -672,7 +674,22 @@ struct AbSideBot
     bool alive = false;
     std::uint32_t lastDeadMs = 0;
     AbPoint position;
+    std::int32_t callNode = -1;   // the node of ours the bot holds a call on while that node is not ours-held yet (AbSampleCall)
+    bool onCall = false;          // it stands on that node (kAbOwnNodeYd): a defender of its own node, not an answerer
 };
+
+// The call a bot holds, as the host samples it: the node (AbMemory::call) while it is still being fought for, and whether the
+// bot already stands on it. A node ours-held again ends the count (the bot only settles there), so a new call finds a slot.
+inline void AbSampleCall(AbSideBot& bot, std::int32_t call, std::array<AbNodeState, kAbNodeBannerCount> const& nodes,
+    std::array<AbPoint, kAbNodeBannerCount> const& nodePoints, BgSide side)
+{
+    bot.callNode = -1;
+    bot.onCall = false;
+    if (call < 0 || call >= std::int32_t(kAbNodeBannerCount) || AbOursHeld(nodes[std::size_t(call)], side))
+        return;
+    bot.callNode = call;
+    bot.onCall = detail::AbDistance(bot.position, nodePoints[std::size_t(call)]) <= kAbOwnNodeYd;
+}
 
 // A bot dead within kAbRisenMs stands at its graveyard, or is still walking from it: it guards nothing yet.
 inline bool AbAtGraveyard(AbSideBot const& bot, std::uint32_t nowMs)
@@ -714,14 +731,19 @@ inline std::array<bool, kAbNodeBannerCount> AbGuardedNodes(std::vector<AbRoleEnt
     return guarded;
 }
 
-// The side's attackers that answer an unguarded node of ours being taken: the kAbCallResponders lowest-ranked live ones (fewer
-// when fewer are alive). A bot dead, or risen at its graveyard within kAbRisenMs (AbAtGraveyard), is left out: it is not near
-// the node, and counting it swapped the responders on every death (a substitute walked to the call, then back when the first
-// rose). The rest keep their targets, so one enemy click no longer pulls the whole side home.
+// The side's attackers that answer an unguarded node of ours being taken: at most kAbCallResponders live answerers in all. The
+// bots that already hold a live call (AbSideBot::callNode, not standing on it) come first, lowest rank first, and only the places
+// they leave are filled with the lowest-ranked live attackers that hold none. A bot standing on its call node defends its own node
+// and is no answerer: it neither takes a place nor is added to the set. A bot dead, or risen at its graveyard within kAbRisenMs
+// (AbAtGraveyard), is left out: it is not near the node, and counting it swapped the responders on every death. A risen bot with
+// no call does not re-enter while the places are held, so two responders dying together and rising never grow the answerers past
+// the cap (the old rank-only set added the two risen low ranks next to the two stand-ins). The rest keep their targets, so one
+// enemy click no longer pulls the whole side home.
 inline std::vector<std::uint64_t> AbCallResponders(std::vector<AbRoleEntry> const& roles, std::vector<AbSideBot> const& bots,
     std::uint32_t nowMs)
 {
-    std::vector<std::pair<std::uint32_t, std::uint64_t>> live;
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> holders;
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> free;
     for (AbSideBot const& bot : bots)
     {
         if (!bot.alive || AbAtGraveyard(bot, nowMs))
@@ -730,12 +752,19 @@ inline std::vector<std::uint64_t> AbCallResponders(std::vector<AbRoleEntry> cons
             [&bot](AbRoleEntry const& entry) { return entry.guid == bot.guid; });
         if (own == roles.end() || own->defender)
             continue;
-        live.emplace_back(AbRoleOf(roles, bot.guid).attackerRank, bot.guid);
+        std::pair<std::uint32_t, std::uint64_t> const ranked(AbRoleOf(roles, bot.guid).attackerRank, bot.guid);
+        if (bot.callNode < 0)
+            free.push_back(ranked);
+        else if (!bot.onCall)
+            holders.push_back(ranked);
     }
-    std::sort(live.begin(), live.end());
+    std::sort(holders.begin(), holders.end());
+    std::sort(free.begin(), free.end());
     std::vector<std::uint64_t> responders;
-    for (std::size_t i = 0; i < live.size() && i < kAbCallResponders; ++i)
-        responders.push_back(live[i].second);
+    for (std::size_t i = 0; i < holders.size() && responders.size() < kAbCallResponders; ++i)
+        responders.push_back(holders[i].second);
+    for (std::size_t i = 0; i < free.size() && responders.size() < kAbCallResponders; ++i)
+        responders.push_back(free[i].second);
     return responders;
 }
 
