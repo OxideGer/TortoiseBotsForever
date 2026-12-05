@@ -9872,7 +9872,7 @@ inline bool SkipIsMemberOrder(const std::string& order)
 inline bool MoveUnreachablePauseDue(Run& r, const std::string& order, const std::string& answer)
 {
     const PlanStep* s = Current(r);
-    if (!s || !OwnMoveOrder(r, order) || !UnreachableAnswer(answer))
+    if (!s || r.state != State::Running || !OwnMoveOrder(r, order) || !UnreachableAnswer(answer))
         return false;
     std::string const point = Num(s->x) + " " + Num(s->y) + " " + Num(s->z);
     if (r.unreachableMoveStep != r.step || r.unreachableMovePoint != point)
