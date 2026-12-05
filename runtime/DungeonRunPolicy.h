@@ -4574,6 +4574,7 @@ inline void Pause(Run& r, const std::string& why)
     r.routeReturnFailed.clear(); // a resume walks the route again with a fresh clock
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
+    r.corpseScanWanted = false; // a paused run holds no read
     r.note = why;
     r.restWalkDue = false; // a resume regroups and walks afresh
     r.pausedByPlayer = false; // PausePlayer sets it after
@@ -7371,6 +7372,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
         NoteGivenUp(r, idx);
     r.deferredPulls.clear();
     r.state = State::Done;
+    r.corpseScanWanted = false; // the run is over: no read is asked for
     r.escortTracked = false; // the run is over: the escort event is not its any more (its wait's end included)
     std::string const left = DeferredReport(r);
     std::string const skipped = SkippedLegsReport(r);
@@ -26901,24 +26903,33 @@ inline bool LeadBodyReachable(const Facts& f)
 }
 
 // The dead lead's recovery, one fight tick: kLeadCorpseMs into a fight the lead bot lies dead, no plan boss is
-// engaged and its body is reachable, the living members are walked to the body, one order a tick, again every
-// kLeadCorpseRepeatMs. A member another walk or a crowd-control hold owns is left out, and so is any walk with a live
-// unpulled pack by the body or by its way. Its pack read is its own (Run::corpseScanWanted, Facts::corpseReach), asked
-// around the body and answered by a living member: no walk goes out while it is unread. A `move` is refused with a dead
-// lead (TbRunOrders DoMove), so this is the run's own come-to-the-lead order. Out of combat the regroup's rez hold
-// takes the body from there: a resurrector with the spell's mana holds the party for the resurrection, before any
-// drink. Bounded: kLeadCorpseCapMs bounds the wait, then pauses the run.
+// engaged and its body is reachable, the living members the scanned reach covers are walked to the body, one order a
+// tick, again every kLeadCorpseRepeatMs. A member another walk or a crowd-control hold owns is left out, and so is any
+// walk with a live unpulled pack by the body or by its way. Its pack read is its own (Run::corpseScanWanted,
+// Facts::corpseReach), asked around the body and answered by a living member: no walk goes out while it is unread. A
+// `move` is refused with a dead lead (TbRunOrders DoMove), so this is the run's own come-to-the-lead order. Out of
+// combat the regroup's rez hold takes the body from there: a resurrector with the spell's mana holds the party for the
+// resurrection, before any drink. Bounded: kLeadCorpseCapMs bounds the wait, then pauses the run.
 inline bool LeadCorpseTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     if (f.leadAlive)
-        return false; // NoteLeadDeath starts the next death's recovery over
+    {
+        r.corpseScanWanted = false; // NoteLeadDeath starts the next death's recovery over
+        return false;
+    }
     if (!f.players.empty() || f.raid.on || r.leadCorpsePaused || InEvent(r))
+    {
+        r.corpseScanWanted = false;
         return false;
+    }
     if (EngagedPlanBoss(r, f) || !LeadBodyReachable(f))
+    {
+        r.corpseScanWanted = false;
         return false;
-    // The regroup's own pack read around the body: every member it walks to the body stands within kSeeYd of it
-    // (LeadBodyReachable), so one read around the body covers the walk's way too. Asked from here, so the answer is in
-    // before the first walk is due; no walk goes out on an unread one.
+    }
+    // The regroup's own pack read around the body: the scan covers kFleeScanYd around it, and only a member inside
+    // that reach minus the pack margin is walked, so the way to the body is read end to end (the pick loop below).
+    // Asked from here, so the answer is in before the first walk is due; no walk goes out on an unread one.
     r.corpseScanWanted = true;
     r.corpseScanX = f.leadX;
     r.corpseScanY = f.leadY;
@@ -26940,6 +26951,10 @@ inline bool LeadCorpseTick(Run& r, const Facts& f, std::uint32_t dt, std::string
     for (const MemberFact& m : f.members)
     {
         if (m.name.empty() || m.name == f.carrier || m.frozen || m.offPlanMap || m.otherCopy || m.yd <= kGatherYd)
+            continue;
+        // Only a member the read covers end to end is walked: it stands within the scan's reach minus the pack
+        // margin of the body, so its whole way to the body was scanned.
+        if (m.yd > kFleeScanYd - kLiveHostileMarginYd)
             continue;
         // Another walk, or a crowd-control hold, already owns the member's movement.
         if (MemberMovedByAnotherRule(r, m.name) || ccHolders.count(m.name))
@@ -27517,13 +27532,13 @@ inline void JoinersTick(Run& r, const Facts& f, std::uint32_t dt)
 inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds)
 {
     std::string order;
-    r.corpseScanWanted = false; // LeadCorpseTick asks it again while the recoverable death lasts
     if (r.state != State::Running)
         return order;
     const PlanStep* s = Current(r);
     if (!s)
     {
         r.state = State::Done;
+        r.corpseScanWanted = false; // the plan is over: no read is asked for
         r.escortTracked = false; // the plan is over without a wait: the escort event is not the run's any more
         r.note = DoneNote(r);
         return order;

@@ -11093,6 +11093,44 @@ static void TestDeadLeadRegroupLeavesSummonWalkersAlone()
     CHECK(Tick(r, f) == "walk Summonee 10.0 0.0 0.0");
 }
 
+// Review round 3 (MEDIUM): only a member the pack scan covers end to end is walked. The read stops at kFleeScanYd
+// around the body, so a member past that reach minus the pack margin is no walk, even on a clear read; one inside it
+// is. The carrier keeps the body reachable while not being a walk itself.
+static void TestDeadLeadRegroupWalksOnlyTheScannedReach()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    f.members = {Mem("Tanky", 30), Mem("Fary", 100)}; // Tanky is the carrier; Fary is past the scanned reach
+    f.corpseRead = true;
+    for (int s = 0; s < 35; ++s)
+        Tick(r, f);
+    CHECK(r.leadCorpseWalks.empty());
+    CHECK(!r.leadCorpseEvent);
+    // The cap still bounds the wait: no walk ever goes out.
+    for (std::uint32_t s = 0; s < kLeadCorpseCapMs / kTickMs && r.state == State::Running; ++s)
+        Tick(r, f);
+    CHECK(r.state == State::Paused);
+
+    // A member inside the scanned reach: the walk goes out.
+    Run q = Start(&plan);
+    Facts g = Party(10);
+    g.anyInCombat = true;
+    g.leadAlive = false;
+    g.dead = 1;
+    g.alive = 4;
+    g.members = {Mem("Near", 30)};
+    g.corpseRead = true;
+    for (int s = 1; s < 30; ++s)
+        CHECK(Tick(q, g).empty());
+    CHECK(Tick(q, g) == "walk Near 10.0 0.0 0.0");
+}
+
 // 19z5 step 80 (15:43): 4 dead and the tank alone past the fight ceiling
 // paused as "a fight lasted more than 180 s". It is a wipe: the run regroups
 // by itself, within the step's budget.
@@ -40897,6 +40935,36 @@ static void TestAutoCcFightCandidateSkipsNormalRank()
     CHECK(r.ccSent.count(1) == 0 && r.ccSent.count(2) == 0);
 }
 
+// Review round 3 (LOW): a tick another rule takes (the automatic crowd control here) does not drop the corpse
+// regroup's pending read: the request stands until LeadCorpseTick itself drops it.
+static void TestDeadLeadRegroupKeepsItsReadAcrossAnotherRulesTick()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = AutoParty(0); // automatic crowd control, smallest threshold: it takes the first tick
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    f.members = {AutoCcMem("Magey", CcFamily::Polymorph), AutoCcMem("Magetwo", CcFamily::Polymorph),
+        AutoCcMem("Magethree", CcFamily::Polymorph), AutoCcMem("Magefour", CcFamily::Polymorph), Mem("Healy", 30)};
+    f.partyAttackers = {AutoHumanoid(3, 10), AutoHumanoid(4, 11), AutoHumanoid(5, 12), AutoHumanoid(6, 13)};
+    // The opening burst takes the first ticks before the recovery asks.
+    for (int s = 0; s < 3; ++s)
+    {
+        CHECK(Tick(r, f).compare(0, 3, "cc ") == 0);
+        CHECK(!r.corpseScanWanted);
+    }
+    // A tick no earlier rule takes: the recovery asks for its read.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.corpseScanWanted);
+    // The gap over, the crowd control takes the tick again: the pending request stands for the glue.
+    CHECK(Tick(r, f).compare(0, 3, "cc ") == 0);
+    CHECK(r.corpseScanWanted);
+}
+
+
 // Facts::autoCc's opening burst (RunAutoCcPrePullOpenTick): a hold on a unit that reads NORMAL-rank, or on a cc_never
 // entry, is not sent again; a plain elite hold is (the control).
 // Mutation: drop RunCcSkipsUnit from the opening tick and the two runs send "cc moon 6 ..."/"cc moon 7 ...".
@@ -47020,6 +47088,8 @@ int main()
     TestDeadLeadRegroupWaitsOutAWipeAndPacks();
     TestDeadLeadRegroupWaitsForItsOwnPackRead();
     TestDeadLeadRegroupLeavesSummonWalkersAlone();
+    TestDeadLeadRegroupWalksOnlyTheScannedReach();
+    TestDeadLeadRegroupKeepsItsReadAcrossAnotherRulesTick();
     TestFightCeilingWithFourDeadRegroups();
     TestPastCeilingRegroupRearmsTheRescue();
     TestStragglerOnAnotherFloorIsSummoned();

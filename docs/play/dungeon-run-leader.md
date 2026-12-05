@@ -378,7 +378,7 @@ The run protects itself with these rules:
   that pauses the run for `lead-unreadable` (a `.tb run resume` goes on once the lead bot is back, `.tb run stop` ends the run). A dead lead bot that can be
   read keeps the run fighting on with the others; the run says so once, as a `lead-dead` event, after 30 s of it.
 - A lead bot dead 30 s into a fight is not left lying while the party fights on: with no plan boss engaged and its body reachable from the living (a member
-  within 60 yd of it on its floor), the living members are walked to its body by their own paths, one order a tick and again every 10 s, so the healers stop
+  within 60 yd of it on its floor), the living members within 52 yd of it (the pack scan's reach) are walked to its body by their own paths, one order a tick and again every 10 s, so the healers stop
   chasing heal targets away from it and the resurrector stands by the corpse when the fight ends. A member another walk or a crowd-control hold already
   owns is left out, and no walk goes out while a live unpulled pack stands within its aggro reach of the body or of the way to it. A `lead-corpse` event
   names that step, and out of combat the regroup's resurrection hold takes the body from there. The recovery is bounded at 120 s and then pauses the run
