@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 #include "GuildOrderContract.h"
 
 namespace TortoiseBots
@@ -109,6 +110,53 @@ inline size_t NextZonePick(bool listed, size_t listedIndex, uint32_t zoneIndex, 
         return 0;
     size_t start = listed ? listedIndex + 1 : zoneIndex;
     return start % zoneCount;
+}
+
+// Which of two farm zones is the safer ground for a death move: a zone the
+// bot can survive beats one it cannot, then the travel layer's verdict, then
+// the lower mob level. An unknown level never wins that key. A tie keeps the
+// plan order (the caller passes the first zone it saw).
+inline bool FarmZoneSaferForDeath(FarmZone const& a, FarmZone const& b)
+{
+    if (a.safe != b.safe)
+        return a.safe;
+    if (a.reachable != b.reachable)
+        return a.reachable;
+    if (a.zoneLevel != b.zoneLevel)
+    {
+        if (a.zoneLevel == 0 || b.zoneLevel == 0)
+            return a.zoneLevel != 0;
+        return a.zoneLevel < b.zoneLevel;
+    }
+    return false;
+}
+
+// The zone a death verdict moves the leg to: the safest of the plan's zones
+// the leg has not already left for deaths (the current one included in the
+// skip). `leftZones` holds the zones earlier death moves took it out of, so a
+// short plan cannot cycle through the same deadly zones. Returns
+// zones.size() when there is no zone left to try: the caller ends the leg
+// noprogress instead of sending the bot back into ground that keeps killing
+// it.
+inline size_t DeathMoveZonePick(std::vector<FarmZone> const& zones, uint32_t leftZoneId,
+    uint32_t const* leftZones, size_t leftCount)
+{
+    size_t best = zones.size();
+    for (size_t i = 0; i < zones.size(); ++i)
+    {
+        FarmZone const& zone = zones[i];
+        if (zone.zoneId == leftZoneId)
+            continue;
+        bool alreadyLeft = false;
+        for (size_t j = 0; j < leftCount; ++j)
+            if (leftZones[j] == zone.zoneId)
+                alreadyLeft = true;
+        if (alreadyLeft)
+            continue;
+        if (best == zones.size() || FarmZoneSaferForDeath(zone, zones[best]))
+            best = i;
+    }
+    return best;
 }
 
 // Consecutive rejected or empty order-leg searches in the planned zone move

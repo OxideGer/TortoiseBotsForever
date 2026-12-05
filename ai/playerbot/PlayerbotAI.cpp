@@ -2360,45 +2360,47 @@ void PlayerbotAI::OnDeath()
                         context->GetValue<std::map<uint32, uint32>&>("unreachable entries")->Get()[clusterEntry] = nowClusterMs + kDeathClusterBlacklistMs;
                         sPlayerbotAIConfig.logEvent(this, "DeathClusterEscape", std::to_string(clusterEntry), WorldPosition(bot).GetAreaName());
                         TellDebug(GetMaster(), "Leaving this hunting ground for a while - it killed me " + std::to_string(kDeathClusterDeaths) + " times", "debug move");
-                        // Rotating killers defeat the kind blacklist above (issue
-                        // #398: median 7 killer kinds per loop bot), so the escape
-                        // escalates to the spot itself at once: grind and
-                        // quest-objective picks inside the camp are refused for
-                        // a while and the bot walks elsewhere. Lowbies (<= 5,
-                        // stuck in their starter valley) avoid a smaller camp
-                        // for a shorter while; a ding clears the list. Owned
-                        // bots and bots with a real player master stay out -
-                        // their player decides where to hunt.
-                        if (!HasRealPlayerMaster())
+                    }
+                    // Rotating killers defeat the kind blacklist above (issue
+                    // #398: median 7 killer kinds per loop bot), so the escape
+                    // escalates to the spot itself at once: grind and
+                    // quest-objective picks inside the camp are refused for
+                    // a while and the bot walks elsewhere. The spot needs no
+                    // killer kind - an Environment death loop has none to
+                    // name - so it is avoided even when clusterEntry is 0.
+                    // Lowbies (<= 5, stuck in their starter valley) avoid a
+                    // smaller camp for a shorter while; a ding clears the
+                    // list. Owned bots and bots with a real player master
+                    // stay out - their player decides where to hunt.
+                    if (!HasRealPlayerMaster())
+                    {
+                        deathEscapeCount_ = ai::NextDeathEscapeCount(deathEscapeCount_, nowClusterMs, deathLastEscapeMs_);
+                        deathLastEscapeMs_ = nowClusterMs;
+                        if (ai::DeathAvoidanceEscalated(deathEscapeCount_))
                         {
-                            deathEscapeCount_ = ai::NextDeathEscapeCount(deathEscapeCount_, nowClusterMs, deathLastEscapeMs_);
-                            deathLastEscapeMs_ = nowClusterMs;
-                            if (ai::DeathAvoidanceEscalated(deathEscapeCount_))
+                            uint32 const botLevel = bot->GetLevel();
+                            ai::AddDeathAvoidSpot(deathAvoidSpots_, ai::kDeathAvoidSpots, bot->GetMapId(),
+                                bot->GetPositionX(), bot->GetPositionY(), nowClusterMs,
+                                ai::DeathAvoidDurationMs(botLevel), ai::DeathAvoidRadiusYd(botLevel));
+                            sPlayerbotAIConfig.logEvent(this, "DeathSpotAvoided", WorldPosition(bot).GetAreaName());
+                            // The bot is standing in the camp it must leave:
+                            // drop the current target now so the corpse run
+                            // and the next pick start from a clean slate
+                            // instead of walking back to the same point.
+                            // SetBestTarget's per-point filter (not the
+                            // whole-destination IsActive gates) decides
+                            // where the next pick lands.
+                            TravelTarget* escapeTarget = AI_VALUE(TravelTarget*, "travel target");
+                            if (escapeTarget && escapeTarget->GetDestination() &&
+                                typeid(*escapeTarget->GetDestination()) != typeid(NullTravelDestination))
                             {
-                                uint32 const botLevel = bot->GetLevel();
-                                ai::AddDeathAvoidSpot(deathAvoidSpots_, ai::kDeathAvoidSpots, bot->GetMapId(),
-                                    bot->GetPositionX(), bot->GetPositionY(), nowClusterMs,
-                                    ai::DeathAvoidDurationMs(botLevel), ai::DeathAvoidRadiusYd(botLevel));
-                                sPlayerbotAIConfig.logEvent(this, "DeathSpotAvoided", WorldPosition(bot).GetAreaName());
-                                // The bot is standing in the camp it must leave:
-                                // drop the current target now so the corpse run
-                                // and the next pick start from a clean slate
-                                // instead of walking back to the same point.
-                                // SetBestTarget's per-point filter (not the
-                                // whole-destination IsActive gates) decides
-                                // where the next pick lands.
-                                TravelTarget* escapeTarget = AI_VALUE(TravelTarget*, "travel target");
-                                if (escapeTarget && escapeTarget->GetDestination() &&
-                                    typeid(*escapeTarget->GetDestination()) != typeid(NullTravelDestination))
+                                WorldPosition* escapePoint = escapeTarget->getPosition();
+                                if (escapePoint && IsDeathSpotAvoided(escapePoint->GetMapId(), escapePoint->getX(),
+                                    escapePoint->getY(), nowClusterMs))
                                 {
-                                    WorldPosition* escapePoint = escapeTarget->getPosition();
-                                    if (escapePoint && IsDeathSpotAvoided(escapePoint->GetMapId(), escapePoint->getX(),
-                                        escapePoint->getY(), nowClusterMs))
-                                    {
-                                        sTravelMgr.SetNullTravelTarget(escapeTarget);
-                                        escapeTarget->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
-                                        escapeTarget->SetExpireIn(1000);
-                                    }
+                                    sTravelMgr.SetNullTravelTarget(escapeTarget);
+                                    escapeTarget->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
+                                    escapeTarget->SetExpireIn(1000);
                                 }
                             }
                         }

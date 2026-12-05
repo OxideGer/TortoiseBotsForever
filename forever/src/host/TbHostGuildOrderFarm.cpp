@@ -796,6 +796,10 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         bool hasNearest = false;
         uint8_t sources = 0;
         uint32_t level = 0;
+        // The zone's own ground level, from the spawn areas: a creature the
+        // bot may kill can stand in a zone far above it (a level 1 rabbit in
+        // the Plaguelands), so the source's level never grades the ground.
+        uint32_t groundLevel = 0;
         uint32_t sampleMapId = 0;
         float sampleX = 0.0f, sampleY = 0.0f, sampleZ = 0.0f;
         bool hasSample = false;
@@ -938,6 +942,8 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
             accum.chance = std::max(accum.chance, source.chance);
             accum.sources |= source.flag;
             accum.level = std::max<uint32_t>(accum.level, sourceLevel);
+            if (slice.zoneLevel > 0)
+                accum.groundLevel = std::max<uint32_t>(accum.groundLevel, uint32_t(slice.zoneLevel));
             // The slice is on the bot's map (another map was skipped above),
             // so it is a candidate for the nearest spawn the leg walks to.
             float const dx = slice.x - botPos.getX();
@@ -1016,8 +1022,14 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         zone.onBotMap = accum.hasNearest;
         zone.distanceSq = accum.hasNearest ? accum.nearest : -1.0f;
         zone.sources = accum.sources;
-        zone.zoneLevel = int32_t(accum.level);
-        zone.safe = FarmZoneSafe(int32_t(accum.level), botLevel);
+        // The ground the bot has to survive is the zone's own: the source
+        // level only names the creature farmed there, not the mobs beside it
+        // (a level 1 critter stands in the Plaguelands too). With the ground
+        // unknown, the source level is the only evidence and stays the
+        // fallback.
+        int32_t const groundLevel = int32_t(accum.groundLevel > 0 ? accum.groundLevel : accum.level);
+        zone.zoneLevel = groundLevel;
+        zone.safe = FarmZoneSafe(groundLevel, botLevel);
         if (auto const spot = bestSpot.find(zoneId); spot != bestSpot.end())
             zone.spotScore = spot->second;
         // Every spot of the zone on the bot's map is dangerous for it: the
@@ -1027,6 +1039,20 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         zone.reachable = FarmZoneTravelPossible(bot, accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
             accum.sampleX, accum.sampleY, accum.sampleZ, accum.nearest, botTaxiNode);
         plan.zones.push_back(zone);
+    }
+
+    // Only zones the bot can survive are offered: a death move may land on
+    // any listed zone, and a zone above the bot's level is a corpse run, not
+    // a farm. An item with no safe zone is refused rather than planned.
+    size_t kept = 0;
+    for (FarmZone const& zone : plan.zones)
+        if (zone.safe)
+            plan.zones[kept++] = zone;
+    plan.zones.resize(kept);
+    if (plan.zones.empty())
+    {
+        plan.verdict = OrderReason::Dangerous;
+        return plan;
     }
 
     uint32_t const nowMs = GameTime::GetGameTimeMS();
@@ -2109,23 +2135,33 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     DropCrossSeaFarmZones(plan.zones);
     if (plan.zones.empty())
         return false;
-    bool listed = false;
-    size_t listedIndex = 0;
-    for (size_t i = 0; i < plan.zones.size(); ++i)
-        if (plan.zones[i].zoneId == zoneId)
-        {
-            listed = true;
-            listedIndex = i;
-            break;
-        }
-    size_t const pick = NextZonePick(listed, listedIndex, row->zoneIndex, plan.zones.size());
-    if (pick >= plan.zones.size())
-        return false;
-    uint32_t const nextZone = plan.zones[pick].zoneId;
+    // Only a plan that lists another zone can move: a one-zone plan changes
+    // the way it travels to the same zone instead (the route branch below).
+    bool const oneZone = plan.zones.size() == 1 && plan.zones.front().zoneId == zoneId;
+    auto giveUpForDeaths = [&](char const* cause)
+    {
+        TC_LOG_INFO("tortoisebots", "[W9] death-zones-exhausted bot={} item={} zone={} deaths={} plan={} cause={} reason=noprogress",
+            bot->GetName(), itemId, zoneId, row->deathsInZone, plan.zones.size(), cause);
+        GiveUpFarmLeg(bot, botGuidLow, itemId);
+    };
+    // Remember the zone the deaths move the leg out of before picking, so the
+    // next death move cannot walk back into it. A full history cannot promise
+    // that any more: the leg ends instead of cycling.
+    if (!oneZone && !NoteFarmDeathZone(botGuidLow, itemId, zoneId))
+    {
+        giveUpForDeaths("history-full");
+        return true;
+    }
+    // The safest zone of the plan the leg has not already left for deaths:
+    // lower ground first, and never a zone a death move left before.
+    size_t const pick = oneZone ? 0
+        : DeathMoveZonePick(plan.zones, zoneId, row->deathLeftZones.data(), row->deathLeftZoneCount);
     // Deaths at one place while the bot stood outside its planned zone are an
     // approach verdict: the road to the zone (or the graveyard on it) keeps
     // killing it. The death memory then refuses the same camp and the
-    // one-zone branch below changes the way it travels there.
+    // one-zone branch below changes the way it travels there. Inside the zone
+    // the same memory refuses the spot too: an Environment death loop has no
+    // killer kind to blacklist, only a place.
     uint32_t deathMapId = 0;
     float deathX = 0.0f;
     float deathY = 0.0f;
@@ -2133,11 +2169,20 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     bool const haveDeathPlace = LastFarmDeathPlace(botGuidLow, deathMapId, deathX, deathY, inFarmZone);
     bool const approach = haveDeathPlace && ApproachDeathsMoveRoute(row->deathsInZone, inFarmZone);
     uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
-    if (approach)
+    if (haveDeathPlace)
     {
         if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
             ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs);
     }
+    if (!oneZone && pick >= plan.zones.size())
+    {
+        // Every other zone of the plan was left for deaths already: no safer
+        // ground is left to walk to, so the leg ends noprogress instead of
+        // cycling the same zones for the rest of the order clock.
+        giveUpForDeaths("all-left");
+        return true;
+    }
+    uint32_t const nextZone = plan.zones[pick].zoneId;
     // The row says why the zone or route changed while the order works; the
     // next arrival clears it.
     NoteFarmReason(botGuidLow, OrderReason::ZoneDeaths);

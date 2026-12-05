@@ -106,6 +106,8 @@ void ResetWorkState(OrderRecord& record)
     record.workedSinceNewItemSec = 0;
     record.workedTotalSec = 0;
     record.workedNoGainSec = 0;
+    record.deathLeftZones.fill(0);
+    record.deathLeftZoneCount = 0;
     record.reportedCarry = 0;
     record.handedOver = false;
     record.readyWhispered = false;

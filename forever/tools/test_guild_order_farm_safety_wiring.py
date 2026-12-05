@@ -115,6 +115,47 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("too dangerous for this bot's level", ADDON)
         self.assertIn("plan.verdict = OrderReason::Dangerous;", FARM)
 
+    def test_a_zone_is_graded_by_its_ground_not_its_farmed_creature(self):
+        # A level 1 critter (skin or drop source) stands in zones far above
+        # the bot; grading the zone by the source's level planned a level 19
+        # bot into Wetlands, Hillsbrad and the Plaguelands. The zone's own
+        # ground level grades it, and unsafe zones never enter the plan.
+        self.assertIn("accum.groundLevel = std::max<uint32_t>(accum.groundLevel, uint32_t(slice.zoneLevel));", FARM)
+        self.assertIn("int32_t const groundLevel = int32_t(accum.groundLevel > 0 ? accum.groundLevel : accum.level);", FARM)
+        self.assertIn("zone.safe = FarmZoneSafe(groundLevel, botLevel);", FARM)
+        self.assertIn("for (FarmZone const& zone : plan.zones)\n        if (zone.safe)", FARM)
+        self.assertIn("plan.zones.resize(kept);", FARM)
+
+    def test_death_moves_prefer_safer_ground_and_never_cycle(self):
+        # Three deaths move the leg to the safest plan zone it has not left
+        # for deaths yet; with every other zone left it ends noprogress
+        # instead of cycling the same deadly zones.
+        self.assertIn("DeathMoveZonePick(plan.zones, zoneId, row->deathLeftZones.data(), row->deathLeftZoneCount)", FARM)
+        self.assertIn("NoteFarmDeathZone(botGuidLow, itemId, zoneId)", FARM)
+        self.assertIn("[W9] death-zones-exhausted", FARM)
+        self.assertIn("cause={} reason=noprogress", FARM)
+        self.assertIn("giveUpForDeaths(\"all-left\")", FARM)
+        self.assertIn("GiveUpFarmLeg(bot, botGuidLow, itemId);", FARM)
+        self.assertIn("std::array<uint32_t, 12> deathLeftZones{};", CONTRACT)
+        self.assertIn("bool FarmStoreNoteDeathZone(uint32_t botGuidLow, uint32_t farmItemId, uint32_t zoneId)", ORDERS)
+        self.assertIn("bool NoteFarmDeathZone(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId);",
+                      (ROOT / "runtime/GuildOrderStore.h").read_text())
+
+    def test_every_death_cluster_avoids_the_place(self):
+        # The death-cluster escape names a creature kind when it can; an
+        # Environment death loop has none, so the spot memory must escalate
+        # whether or not a kind was named.
+        ai = (ROOT / "ai/playerbot/PlayerbotAI.cpp").read_text()
+        start = ai.index("if (deathClusterCount_ >= kDeathClusterDeaths)")
+        block = ai[start:ai.index("// Hostile-town death loop", start)]
+        lastWords = ("TellDebug(GetMaster(), \"Leaving this hunting ground for a while - it killed me \" + "
+                     "std::to_string(kDeathClusterDeaths) + \" times\", \"debug move\");")
+        # The kind-named block closes before the spot escalation, which runs
+        # for every cluster (the Environment loop names no kind).
+        self.assertIn(lastWords + "\n                    }\n", block)
+        self.assertNotIn(lastWords + "\n                        // Rotating killers", block)
+        self.assertIn("sPlayerbotAIConfig.logEvent(this, \"DeathSpotAvoided\"", block)
+
     def test_next_point_by_score_not_distance(self):
         self.assertIn("float const score = FarmSpotScore(yield, std::sqrt(distance));", FARM)
         self.assertIn("if (SpotDangerousFor(spot, bot->GetTeam(), bot->GetLevel()))", FARM)
