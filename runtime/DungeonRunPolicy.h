@@ -2396,8 +2396,8 @@ struct Facts
     // point is liquid (the old behaviour).
     std::function<bool(float, float, float)> pointLiquid;
     // The glue's swim read at a point: true when the point's liquid is one a run move may swim (TbRunLiquid.h
-    // SwimWaterOf: water, ocean, or a liquid the core gives no damaging type), false on dry ground, in magma, slime or
-    // dark water, and when unread. Only the swim mode (Facts::swim) asks it: the skip landings and the approach stand
+    // SwimWaterOf: water, ocean, or a liquid the core gives no damaging type), false on dry ground, in magma, dark water or
+    // a damaging liquid, and when unread. Only the swim mode (Facts::swim) asks it: the skip landings and the approach stand
     // may end in water then, never in a damaging liquid.
     std::function<bool(float, float, float)> pointSwimWater;
     // The glue's floor read at a point: the height of the map's floor under it (GetHeightCompat's search from just above the
@@ -2445,7 +2445,7 @@ inline bool PointSwimWater(const Facts* f, float x, float y, float z)
 }
 
 // The skip's landing in the swim mode (AiPlayerbot.DungeonRunSwim): a stand on its floor that is water may be landed in, so a
-// pull approach to a pack standing in a pool ends at a wet stand instead of the water's edge. Magma, slime and dark water are
+// pull approach to a pack standing in a pool ends at a wet stand instead of the water's edge. Magma, dark water and a damaging liquid are
 // no landing (PointSwimWater is false there), and the landing height the teleport puts the lead bot on is judged the same way.
 inline bool SkipLandingSwim(const Facts& f, float x, float y, float z)
 {
@@ -10903,7 +10903,7 @@ inline bool MoveMayWade(bool runIssued, bool liveStep)
 
 // The swim permission of an order (TbRunOrders.cpp SwimOrder): with AiPlayerbot.DungeonRunSwim on, a move the run issues for itself
 // and a live plan step may cross and end in deep water: the goal is lowered to the surface (BotSwimPolicy.h SwimGoalZ) and the route
-// is judged by the swim rule (TbRunLiquid.h SwimPointOf: water and ocean pass, lava, slime and dark water still refuse). A player's
+// is judged by the swim rule (TbRunLiquid.h SwimPointOf: water and ocean pass, lava, dark water and a damaging liquid still refuse). A player's
 // `.tb cmd move` and a run with no live step keep the dry rule, and the knob off keeps it everywhere.
 inline bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn)
 {

@@ -440,7 +440,7 @@ LiquidProbe ProbeOnMap(Map* map, float x, float y, float z);
 bool SegmentRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz);
 WadeWay WadePointOnMap(Map* map, float x, float y, float z);
 bool SegmentWadeRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz);
-// The swim rule over the map's terrain: water and ocean pass, magma, slime and dark water refuse, and a wet stretch longer than
+// The swim rule over the map's terrain: water and ocean pass, magma, dark water and a damaging liquid refuse, and a wet stretch longer than
 // kSwimMaxLineYd refuses. The destination may be deep water.
 SwimWay SwimPointOnMap(Map* map, float x, float y, float z);
 bool SegmentSwimRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz, SwimState* state = nullptr);

@@ -287,7 +287,7 @@ int main()
     poolFacts.swim = true;
     CHECK(DR::SkipLandingOk(poolFacts, standX, standY, standZ));     // NEW: water on its floor is a landing
     CHECK(!DR::SkipLandingDry(poolFacts, standX, standY, standZ));   // the dry rule itself is unchanged
-    // Lava, slime and dark water are no landing (the glue's swim read is false there), and an unread point is none either.
+    // Lava, dark water and a damaging liquid are no landing (the glue's swim read is false there), and an unread point is none either.
     DR::Facts lavaFacts = poolFacts;
     lavaFacts.pointSwimWater = [](float, float, float) { return false; };
     CHECK(!DR::SkipLandingOk(lavaFacts, standX, standY, standZ));

@@ -5,7 +5,7 @@
 //    Ragefire Chasm has magma next to the floor). Every candidate, every vertex of its path and every leg between two vertices (sampled every <= 1.5 yd) is
 //    refused by the ONE rule of TbRunLiquid.h (the core's IsInWater bits incl. OCEAN_FLOOR ORed in, plus liquid present with its level >= z - 0.6).
 //    With AiPlayerbot.DungeonRunSwim on the swim rule takes its place (SwimStand, PathSwimRefusedOnMap): a stand and a route over water are a pull's way
-//    to a pack in a pool, and magma, slime and dark water still refuse.
+//    to a pack in a pool, and magma, dark water and a damaging liquid still refuse.
 //  * NO STAND OFF THE NAVMESH. A candidate needs a complete path (DetourPointReachable: not partial beyond the slop, not a shortcut, not "not using path"); a point
 //    with no map height is dropped before any path is asked.
 //  * ExcludeSteepSlopes is not ported (TbCompat_Unported.h): the path may use a slope Turtle excludes; the verdict is never stricter than the core's own path.
