@@ -19,6 +19,7 @@
 
 #include "Define.h"
 #include "ObjectGuid.h"
+#include "host/run/TbRunPartyPlayersPure.h"
 
 #include <functional>
 #include <string>
@@ -96,10 +97,12 @@ bool StartCheck(ObjectGuid leader, std::string& code, std::string& message);
 // a tank kit that carries `pull`, in a party, and every bot of that party has a running engine (the real players are not ordered). Codes: not-bot no-engine no-tank not-grouped.
 bool PlayerLedStartCheck(ObjectGuid tank, std::string& code, std::string& message);
 
-// A bot-led run of a player's own binding may carry real players in its party (bind inparty, 1-4 players): the run never orders them and waits
-// for them (PlayerHoldNote, RegroupPlayerWait). True when `leader`'s commander is a real player in the world; a server-owned crew (no commander,
-// or a bot) stays bots only and pauses when a player joins.
-bool RealPlayersMayJoin(ObjectGuid leader);
+// The members of a bot-led run's party, read for the pure rule (TbRunPartyPlayersPure.h): the lead bot's commander when it is a real player (Empty
+// otherwise), that commander, one slot that is no live host bot, and the verdict over every such slot of `group`.
+ObjectGuid BindingPlayerOf(ObjectGuid leader);
+partyplayers::LeadCommander ReadLeadCommander(ObjectGuid leader);
+partyplayers::Member ReadMember(ObjectGuid bindingPlayer, ObjectGuid member, std::string const& name);
+partyplayers::PartyVerdict JudgeRunParty(ObjectGuid leader, Group const* group);
 
 // Who may lead the party of a bot-led run: the lead bot, or the real player whose in-party binding holds the lead bot, so a player who binds
 // his own party need not hand the party's lead to the tank. Decided from the binding (PlayerMayLeadRunParty, host/run/TbRunBindingPure.h),
