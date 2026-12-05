@@ -25296,7 +25296,19 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
     r.heldCombatDue = false;
     bool const letGo = r.state == State::Running && f.anyInCombat && UnattackableLetGoStep(r) &&
         UnattackableOnlyFightOrHeld(r, f) && !EngagedPlanBossOrHold(r, f);
-    if (!letGo)
+    // Every member's own read too: a bot is never stopped in a fight it can win (a unit the party-level read has not
+    // in its list is still in the member's).
+    bool allHeld = letGo;
+    if (allHeld)
+        for (const MemberFact& m : f.members)
+        {
+            if (!m.inCombat || !m.engagedRead)
+                continue;
+            for (const UnitFact& u : m.engaged)
+                if (u.attackable && !CannotDieNow(r, u.guid))
+                    allHeld = false;
+        }
+    if (!allHeld)
     {
         r.heldCombatMs = 0;
         return false;

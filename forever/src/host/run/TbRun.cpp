@@ -1536,16 +1536,22 @@ void ApplyCombatDrops(RunRec& rec, DungeonRun::Facts const& facts, uint32 nowMs)
     // (HpHeldLow, the same band CannotDieTick watches). No engaged read at all (a threat-list-only flag): the shape.
     std::string why;
     bool held = false;
+    auto const nameUnit = [&](DungeonRun::UnitFact const& u)
+    {
+        if (u.attackable && !DungeonRun::HpHeldLow(u))
+            return;
+        std::string const one = "entry " + std::to_string(u.entry) +
+            (u.attackable ? " (held at low health)" : " (cannot be attacked)");
+        if (why.find(one) == std::string::npos)
+            why += (why.empty() ? "" : ", ") + one;
+        held = true;
+    };
     for (DungeonRun::MemberFact const& m : facts.members)
         for (DungeonRun::UnitFact const& u : m.engaged)
-            if (!u.attackable || DungeonRun::HpHeldLow(u))
-            {
-                std::string const one = "entry " + std::to_string(u.entry) +
-                    (u.attackable ? " (held at low health)" : " (cannot be attacked)");
-                if (why.find(one) == std::string::npos)
-                    why += (why.empty() ? "" : ", ") + one;
-                held = true;
-            }
+            nameUnit(u);
+    // The party-level read names the unit even when no member's own list does (a flag held on a threat list).
+    for (DungeonRun::UnitFact const& u : facts.engagedUnits)
+        nameUnit(u);
     if (!held)
     {
         for (std::string const& name : run.combatDrops)
