@@ -299,6 +299,52 @@ int main()
     ledgeFacts.pointFloorZ = [](float, float, float) { return -50.0f; };
     CHECK(!DR::SkipLandingOk(ledgeFacts, standX, standY, standZ));
 
+    // ---- D1 (#908 live step 291): a run move to a wet point walks its land and swims the rest, however long ----
+    // A 130 yd route: 20 yd of dry land, then 110 yd across the pool to the point. The straight-swim line's 80 yd cap refuses
+    // it; the run's own move to a wet point (DungeonRunSwim) must not: the plan's route and the order's distance cap bound it.
+    std::vector<P> longSwim = { {0, 0, 0}, {20, 0, 0}, {130, 0, -3} };
+    auto wetOnly = [](float, float, float) { return L::SwimWay::Swim; };
+    auto landThenWet = [](float x, float, float) { return x < 20.0f ? L::SwimWay::Dry : L::SwimWay::Swim; };
+    auto wadeDry = [](float, float, float) { return L::WadeWay::Dry; };
+    CHECK(L::SegmentSwimRefused(0, 0, 0, 130, 0, -3, wetOnly));     // the old rule: 130 yd of water > kSwimMaxLineYd
+    L::SwimState longState;
+    L::RunWetPart part = L::RunWetPart::None;
+    CHECK(!L::RunMoveToWetRefused(longSwim, longSwim.size(), wadeDry, landThenWet, &longState, &part));
+    CHECK(part == L::RunWetPart::None && longState.longestWetYd > L::kSwimMaxLineYd);   // swum, and it was a long swim
+    CHECK(!L::SegmentRunMoveToWetRefused(0, 0, 0, 130, 0, -3, wadeDry, landThenWet));
+    // A hazard in the swim part refuses there and says so.
+    auto lavaMid = [](float x, float, float)
+    {
+        if (x > 70.0f && x < 72.0f)
+            return L::SwimWay::Refused;
+        return x < 20.0f ? L::SwimWay::Dry : L::SwimWay::Swim;
+    };
+    L::SwimState lavaState;
+    part = L::RunWetPart::None;
+    CHECK(L::RunMoveToWetRefused(longSwim, longSwim.size(), wadeDry, lavaMid, &lavaState, &part));
+    CHECK(part == L::RunWetPart::Water && lavaState.decided && lavaState.atX > 70.0f && lavaState.atX < 72.0f);
+    // A land part the run does not wade refuses on the walk.
+    auto deepRiver = [](float x, float, float) { return x > 5.0f && x < 10.0f ? L::WadeWay::Refused : L::WadeWay::Dry; };
+    L::SwimState landState;
+    part = L::RunWetPart::None;
+    CHECK(L::RunMoveToWetRefused(longSwim, longSwim.size(), deepRiver, landThenWet, &landState, &part));
+    CHECK(part == L::RunWetPart::Land && landState.atX > 5.0f && landState.atX < 10.0f);
+    // A hazard exactly on a wet destination (the goal itself) is refused by the caller's SwimPointOnMap, not this route rule;
+    // here the swim part must still catch it (the sample at the end).
+    auto lavaEnd = [](float x, float, float) { return x >= 129.0f ? L::SwimWay::Refused : L::SwimWay::Swim; };
+    part = L::RunWetPart::None;
+    CHECK(L::SegmentRunMoveToWetRefused(0, 0, 0, 130, 0, -3, wadeDry, lavaEnd, nullptr, &part));
+    CHECK(part == L::RunWetPart::Water);
+
+    // ---- D3 (#908 live step 242): a teleport landing in non-damaging water with the swim mode on ----
+    CHECK(DR::TeleportLandingLiquidOk(false, false, false, false, false));       // dry, swim off: a landing
+    CHECK(!DR::TeleportLandingLiquidOk(false, true, false, true, false));        // swim off: the old dry rule refuses water
+    CHECK(DR::TeleportLandingLiquidOk(true, true, false, true, false));          // water at the point, dry at the landing height
+    CHECK(DR::TeleportLandingLiquidOk(true, true, true, true, true));            // the pool: water at both
+    CHECK(DR::TeleportLandingLiquidOk(true, false, false, false, false));        // dry stays a landing
+    CHECK(!DR::TeleportLandingLiquidOk(true, true, false, false, false));        // a damaging liquid at the point
+    CHECK(!DR::TeleportLandingLiquidOk(true, false, true, false, false));        // ... or at the landing height
+
     if (failures)
         return 1;
     std::printf("RESULT: PASS (test_run_liquid)\n");

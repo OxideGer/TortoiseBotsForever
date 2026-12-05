@@ -255,6 +255,17 @@ namespace ai
         return (waterLevel - kSwimOutSurfaceDepthYd) - botZ > 1.0f;
     }
 
+    // A member's swim hand-off whose core route the clip cut to nothing (MovementActions.cpp "core path: clipped"): swim the
+    // lead's live line instead of standing. The lead is the bot-led run's lead (not the bot), within the same 100-yd hand-off
+    // bound as the core line, and both ends stand in the run's swim water (water, ocean, a slime the game gives no damage). The
+    // line is the one the lead is already swimming, so it needs no new plan; the caller reads its liquid samples (a hazard
+    // refuses) but does not re-clip it against the pack the lead has entered.
+    inline bool SwimHandoffLeadRouteAllowed(bool hasLead, float leadFromBotYd, bool botInSwimWater, bool leadInSwimWater)
+    {
+        return hasLead && leadFromBotYd > kSwimNoProgressYd && leadFromBotYd <= kSwimHandoffMaxLineYd && botInSwimWater &&
+            leadInSwimWater;
+    }
+
     // Lowers every route point over deep water to the swim z: the core's navmesh puts deep water on its surface, so a route over a
     // pool runs on top of the water and the bot walks there until it drowns. `levelFloorAt(x, y, z, level, floorZ)` answers the
     // liquid surface and the floor at a point (false: no liquid there, or it is not water); `collisionHeight` is the bot's.

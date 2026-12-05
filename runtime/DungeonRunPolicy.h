@@ -2464,6 +2464,16 @@ inline bool SkipLandingOk(const Facts& f, float x, float y, float z)
     return SkipLandingDry(f, x, y, z) || SkipLandingSwim(f, x, y, z);
 }
 
+// The liquid of a teleport landing (the run's own rescue orders: a member's skip landing and the lead bot's): dry when the swim
+// mode is off; with it on, a point in non-damaging liquid is a landing at the point and at the height the teleport puts the bot
+// on (it comes up to swim), while a damaging liquid at either stays refused (swimWaterAt* is the glue's swim read there).
+inline bool TeleportLandingLiquidOk(bool swim, bool wetAtPoint, bool wetAtLanding, bool swimWaterAtPoint, bool swimWaterAtLanding)
+{
+    if (!swim)
+        return !wetAtPoint && !wetAtLanding;
+    return (!wetAtPoint || swimWaterAtPoint) && (!wetAtLanding || swimWaterAtLanding);
+}
+
 // A member the run may not move: a bot carrying a freeze_on_aura row's aura is held still by the tactics themselves
 // (every one of its actions is multiplied to 0), and a run order walks it anyway (ExecuteAction applies no multiplier),
 // so every pick that names a bot to walk, attack or be summoned skips it.

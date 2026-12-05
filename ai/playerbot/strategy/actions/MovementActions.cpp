@@ -101,6 +101,52 @@ namespace
         return false;
     }
 
+    // The run swim rule's water at a point (TbRunLiquid.h SwimWaterOf, with DungeonRunSwim on): a liquid present there that is
+    // no magma and no dark water and whose type record names no damage spell. Water, ocean, a cave pool the game stores as slime
+    // without damage and an untyped liquid pass; a damaging one does not.
+    bool RunSwimWaterAt(TerrainInfo const* terrain, float x, float y, float z)
+    {
+        LiquidData data{};
+        ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
+        if (status == LIQUID_MAP_NO_WATER)
+            return false;
+        if (data.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) ||
+            data.type_flags.HasFlag(map_liquidHeaderTypeFlags::DarkWater))
+            return false;
+        if (LiquidTypeEntry const* type = sLiquidTypeStore.LookupEntry(data.entry))
+            return type->SpellID == 0;
+        return true;
+    }
+
+    // Whether every sample of the line from -> to lies in the run's swim water (at most 1.5 yd apart, both ends included): the
+    // lead's line a member follows when its own core route is clipped (SwimHandoffLeadRouteAllowed).
+    bool RunSwimLineInWater(TerrainInfo const* terrain, WorldPosition const& from, WorldPosition const& to)
+    {
+        constexpr float kStepYd = 1.5f;
+        float const dx = to.getX() - from.getX(), dy = to.getY() - from.getY(), dz = to.getZ() - from.getZ();
+        float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
+        std::uint32_t const steps = static_cast<std::uint32_t>(std::ceil(length / kStepYd));
+        for (std::uint32_t i = 0; i <= steps; ++i)
+        {
+            float const t = steps == 0 ? 0.0f : static_cast<float>(i) / static_cast<float>(steps);
+            if (!RunSwimWaterAt(terrain, from.getX() + dx * t, from.getY() + dy * t, from.getZ() + dz * t))
+                return false;
+        }
+        return true;
+    }
+
+    // A member's run lead: the bot-led run's leader when it is another player in the world. No lead for the lead itself.
+    Player* RunLeadOf(Player* bot, PlayerbotAI* ai)
+    {
+        ObjectGuid const guid = TortoiseBots::BotCommands::BotLedRunLead(bot);
+        if (guid.IsEmpty() || guid == bot->GetGUID())
+            return nullptr;
+        Unit* const unit = ai->GetUnit(guid);
+        if (!unit || !unit->IsPlayer() || !unit->IsInWorld() || unit == bot)
+            return nullptr;
+        return unit->ToPlayer();
+    }
+
     // The map's own height with the bot's retry of a vmap miss at the full search distance.
     float MapHeight(Map* map, float x, float y, float z, bool vmap = true, float maxSearchDist = DEFAULT_HEIGHT_SEARCH)
     {
@@ -1768,6 +1814,35 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         {
             if (kept.size() < 2)
             {
+                // The clip cut the core's route to nothing (an enemy or a hazard near the follower, which starts behind the lead).
+                // A member of a bot-led run swims the lead's live line instead: the lead is already swimming it, the line is
+                // bounded by the hand-off cap and every sample of it must lie in the run's swim water. The line is short and in
+                // the same pool, so it is not re-clipped against the pack the lead has entered; the hazard samples are read.
+                Player* const lead = RunLeadOf(bot, ai);
+                TerrainInfo const* const terrain = map->GetTerrain();
+                WorldPosition const leadPos(lead ? lead->GetMapId() : bot->GetMapId(), lead ? lead->GetPositionX() : 0.0f,
+                    lead ? lead->GetPositionY() : 0.0f, lead ? lead->GetPositionZ() : 0.0f);
+                float const leadYd = lead ? startPos.distance(leadPos) : 0.0f;
+                if (lead && lead->IsAlive() && !lead->IsBeingTeleported() && !lead->GetTransport() && !lead->IsFlying() &&
+                    !lead->IsInFlight() && lead->GetMap() == map && lead->GetInstanceId() == bot->GetInstanceId() &&
+                    ai::SwimHandoffLeadRouteAllowed(true, leadYd, RunSwimWaterAt(terrain, startPos.getX(), startPos.getY(), startPos.getZ()),
+                        RunSwimWaterAt(terrain, leadPos.getX(), leadPos.getY(), leadPos.getZ())) &&
+                    RunSwimLineInWater(terrain, startPos, leadPos))
+                {
+                    std::vector<WorldPosition> const leadLine{ startPos, leadPos };
+                    std::vector<G3D::Vector3> const pointPath = WorldPosition().toPointsArray(leadLine);
+                    bot->GetMotionMaster()->Clear();
+                    Movement::MoveSplineInit init(bot);
+                    init.MovebyPath(pointPath);
+                    init.SetWalk(false);
+                    init.Launch();
+                    lastMove.setPath(TravelPath());
+                    lastMove.movePathType = f.coreType;
+                    lastMove.moveFailReason = MOVE_FAIL_NONE;
+                    WaitForReach(leadYd);
+                    LogSwimHandoff(bot, lastMove, "lead route", endPos, leadYd, f.coreType, route.size(), f.routeEndFromBot, "-");
+                    return SwimHandoffResult::Moving;
+                }
                 LogSwimHandoffRefused(bot, lastMove, "core path", "clipped", endPos, f.coreType, route.size(),
                     f.routeEndFromBot);
                 return SwimHandoffResult::Refused;

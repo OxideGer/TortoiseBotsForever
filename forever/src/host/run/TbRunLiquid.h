@@ -167,20 +167,26 @@ struct SwimState
     bool decided = false;               // a sample refused
     float atX = 0.0f, atY = 0.0f, atZ = 0.0f;   // the first refused sample
     std::uint32_t samples = 0;
+    // A run move to a wet point follows the plan's own route, bounded by the order's distance cap, so its swim part sets 0.
+    float capYd = kSwimMaxLineYd;
+    void RefuseAt(float x, float y, float z)
+    {
+        if (!decided)
+        {
+            decided = true;
+            atX = x;
+            atY = y;
+            atZ = z;
+        }
+        refused = true;
+        wetYd = 0.0f;
+    }
     void Sample(SwimWay way, float spacing, float x, float y, float z)
     {
         ++samples;
         if (way == SwimWay::Refused)
         {
-            if (!decided)
-            {
-                decided = true;
-                atX = x;
-                atY = y;
-                atZ = z;
-            }
-            refused = true;
-            wetYd = 0.0f;
+            RefuseAt(x, y, z);
             return;
         }
         if (way == SwimWay::Dry)
@@ -190,17 +196,8 @@ struct SwimState
         }
         wetYd += spacing;
         longestWetYd = std::max(longestWetYd, wetYd);
-        if (wetYd > kSwimMaxLineYd)
-        {
-            refused = true;
-            if (!decided)
-            {
-                decided = true;
-                atX = x;
-                atY = y;
-                atZ = z;
-            }
-        }
+        if (capYd > 0.0f && wetYd > capYd)
+            RefuseAt(x, y, z);
     }
 };
 
@@ -255,6 +252,93 @@ inline bool SwimDeepPointOf(std::uint32_t status, float level, float depthLevel,
     if (!SwimWaterOf(typeFlags, damageSpell))
         return false;
     return level - depthLevel > collisionHeight;
+}
+
+// Which part of a run move to a wet point refused: the land part before the water entry, or the swim part in the water.
+enum class RunWetPart : std::uint8_t
+{
+    None,
+    Land,
+    Water,
+};
+
+// A run move whose destination is non-damaging liquid (DungeonRunSwim): the route walks its dry and shallow part (the wade
+// rule) up to the water entry and swims from there (every sample a SwimWaterOf liquid, the destination included). The 80-yd
+// straight-swim line cap does not apply: the route is the plan's own path and the order's distance cap bounds the move, so a
+// wet point 100+ yd down a pool is still the run's own move. `wadeAt` answers WadePointOf, `swimAt` SwimPointOf. A dry patch
+// inside the pool breaks the swim: the samples after it are read as the walk part again.
+template <class Points, class WadeRead, class SwimRead>
+inline bool RunMoveToWetRefused(Points const& p, std::size_t n, WadeRead&& wadeAt, SwimRead&& swimAt, SwimState* state = nullptr,
+    RunWetPart* part = nullptr)
+{
+    SwimState local;
+    SwimState& s = state ? *state : local;
+    s.capYd = 0.0f;
+    if (part)
+        *part = RunWetPart::None;
+    if (n == 0)
+        return false;
+    bool inWater = false;
+    auto const sample = [&](float x, float y, float z, float spacing) -> bool
+    {
+        SwimWay const wet = swimAt(x, y, z);
+        if (!inWater && wet == SwimWay::Swim)
+            inWater = true;
+        if (!inWater)
+        {
+            if (wet == SwimWay::Refused || wadeAt(x, y, z) == WadeWay::Refused)
+            {
+                s.RefuseAt(x, y, z);
+                if (part)
+                    *part = RunWetPart::Land;
+                return true;
+            }
+            s.Sample(SwimWay::Dry, spacing, x, y, z);
+            return false;
+        }
+        if (wet == SwimWay::Refused)
+        {
+            s.RefuseAt(x, y, z);
+            if (part)
+                *part = RunWetPart::Water;
+            return true;
+        }
+        if (wet == SwimWay::Dry)
+            inWater = false;
+        s.Sample(wet, spacing, x, y, z);
+        return false;
+    };
+    if (n == 1)
+        return sample(p[0].x, p[0].y, p[0].z, 0.0f);
+    for (std::size_t i = 1; i < n; ++i)
+    {
+        float const ax = p[i - 1].x, ay = p[i - 1].y, az = p[i - 1].z;
+        float const bx = p[i].x, by = p[i].y, bz = p[i].z;
+        float const dx = bx - ax, dy = by - ay, dz = bz - az;
+        float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
+        std::size_t const steps = length > kSegmentSampleYd ? static_cast<std::size_t>(std::ceil(length / kSegmentSampleYd)) : 1;
+        for (std::size_t j = 0; j <= steps; ++j)
+        {
+            float const t = static_cast<float>(j) / static_cast<float>(steps);
+            float const spacing = j == 0 ? 0.0f : length / static_cast<float>(steps);
+            if (sample(ax + t * dx, ay + t * dy, az + t * dz, spacing))
+                return true;
+        }
+    }
+    return s.refused;
+}
+
+// The same rule over one straight line (no path points): the caller's start to the wet destination.
+template <class WadeRead, class SwimRead>
+inline bool SegmentRunMoveToWetRefused(float ax, float ay, float az, float bx, float by, float bz, WadeRead&& wadeAt,
+    SwimRead&& swimAt, SwimState* state = nullptr, RunWetPart* part = nullptr)
+{
+    struct Point
+    {
+        float x, y, z;
+    };
+    Point const line[2] = { { ax, ay, az }, { bx, by, bz } };
+    return RunMoveToWetRefused(line, 2, wadeAt, swimAt, state, part);
 }
 
 // A wade hop's samples, with the deepest wet one kept: the live log line of a wet hop (the sampled depth and the core's
