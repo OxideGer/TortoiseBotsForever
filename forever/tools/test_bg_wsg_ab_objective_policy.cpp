@@ -484,6 +484,68 @@ int main()
         CHECK(hordeHome.node == 2);                     // Farm: the Horde home node
     }
 
+    // ---- AB: a defender keeps its node while both teams assault it, so the alternating contested column does not move it ----
+    {
+        // The live round 5 report: the enemy's and the defender's own attackers click the same node, so the core's column
+        // names one team, then the other, every second. One pick per tick walked the defender to its home and back.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;     // Farm: home, ours
+        bg::AbDefendMemory memory;
+        std::uint32_t changes = 0;
+        bg::AbObjective previous;
+        for (std::uint32_t tick = 0; tick <= 10; ++tick)
+        {
+            f.nodes[1] = tick % 2 == 0 ? bg::AbNodeState::AllianceContested : bg::AbNodeState::HordeContested;
+            bg::AbObjective const step = bg::AbChooseObjective(f, memory, tick * 1000);
+            if (tick > 0)
+            {
+                if (step.why != previous.why || step.node != previous.node)
+                    ++changes;
+                float const dx = step.point.x - previous.point.x;
+                float const dy = step.point.y - previous.point.y;
+                float const dz = step.point.z - previous.point.z;
+                CHECK(!bg::BgObjectiveMoved(std::sqrt(dx * dx + dy * dy + dz * dz)));
+            }
+            previous = step;
+        }
+        CHECK(changes <= 1);
+        CHECK(previous.why == bg::AbWhy::Defend);
+        CHECK(previous.node == 1);
+        CHECK(previous.point.x == f.nodePoints[1].x);
+
+        // A node the enemy captured ends the choice: the defence is over and the defender garrisons a node it holds.
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        bg::AbObjective const captured = bg::AbChooseObjective(f, memory, 11000);
+        CHECK(captured.why == bg::AbWhy::Garrison);
+        CHECK(captured.node == 2);
+    }
+
+    // ---- AB: a garrisoned node answers an attack on itself at once, and anything else after the dwell ----
+    {
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        bg::AbDefendMemory memory;
+        CHECK(bg::AbChooseObjective(f, memory, 0).why == bg::AbWhy::Garrison);
+
+        // Its own node is being taken: the next tick answers it instead of waiting out the dwell.
+        f.nodes[2] = bg::AbNodeState::AllianceContested;
+        bg::AbObjective const own = bg::AbChooseObjective(f, memory, 1000);
+        CHECK(own.why == bg::AbWhy::Defend);
+        CHECK(own.node == 2);
+
+        // Back to a quiet garrison: an attack elsewhere waits for the dwell to pass, then is answered.
+        f = AbFacts(bg::BgSide::Horde, false);
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        bg::AbDefendMemory quiet;
+        CHECK(bg::AbChooseObjective(f, quiet, 0).why == bg::AbWhy::Garrison);
+        f.nodes[1] = bg::AbNodeState::AllianceContested;
+        CHECK(bg::AbChooseObjective(f, quiet, 1000).why == bg::AbWhy::Garrison);
+        CHECK(bg::AbChooseObjective(f, quiet, bg::kAbDefendHoldMs - 1).why == bg::AbWhy::Garrison);
+        bg::AbObjective const late = bg::AbChooseObjective(f, quiet, bg::kAbDefendHoldMs);
+        CHECK(late.why == bg::AbWhy::Defend);
+        CHECK(late.node == 1);
+    }
+
     // ---- AB: bounded click retries confirm on a state change and expire on the cooldown ----
     {
         std::array<bg::AbNodeState, bg::kAbNodeBannerCount> nodes{};
@@ -528,6 +590,11 @@ int main()
         CHECK(bg::BgStepEndsOtherWalk(false, false, true, 100.0f));
         CHECK(!bg::BgStepEndsOtherWalk(true, false, true, 100.0f));
         CHECK(!bg::BgStepEndsOtherWalk(false, true, true, 100.0f));
+
+        // A point that moved a couple of yards is the same objective: the walk the layer started continues.
+        CHECK(!bg::BgObjectiveMoved(2.0f));
+        CHECK(!bg::BgObjectiveMoved(bg::kAvObjectiveMoveYd));
+        CHECK(bg::BgObjectiveMoved(bg::kAvObjectiveMoveYd + 1.0f));
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

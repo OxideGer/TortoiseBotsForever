@@ -54,6 +54,7 @@ inline constexpr float kAbBannerMatchYd = 10.0f;           // the core identifie
 inline constexpr std::uint32_t kAbObjectiveRouteBlockMs = 60000;   // a node whose objective could not be routed is skipped for this long
 inline constexpr std::uint32_t kAbClickBlockMs = 60000;    // a node whose banner did not change the node's state after the retries is skipped for this long
 inline constexpr std::uint8_t kAbMaxClickAttempts = 6;     // seconds a bot stands at a banner before the node counts as unusable
+inline constexpr std::uint32_t kAbDefendHoldMs = 10000;    // a defender keeps its chosen objective at least this long before it re-picks
 
 
 } // namespace bg

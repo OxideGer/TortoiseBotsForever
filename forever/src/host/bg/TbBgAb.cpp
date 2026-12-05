@@ -70,6 +70,7 @@ struct Lane
     AbKind kind = AbKind::None;
     AbWhy why = AbWhy::None;
     AbClickState click;
+    AbDefendMemory defence;
     std::array<std::uint32_t, kAbNodeBannerCount> routeRefusedAtMs{};
 };
 
@@ -235,7 +236,7 @@ void TickAbTactics(Player* player, std::uint32_t now)
 
     AbPrepareClickFacts(lane.click, instance.nodes, now, facts);
 
-    AbObjective const objective = AbChooseObjective(facts);
+    AbObjective const objective = AbChooseObjective(facts, lane.defence, now);
     lane.bound = facts.bound;
     if (objective.action == AbAction::None)
     {

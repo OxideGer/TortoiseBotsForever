@@ -15,11 +15,20 @@ namespace TortoiseBots
 namespace bg
 {
 
-// Whether this step starts or keeps its walk this tick. `movesInCombat` is the step's promise that its walk outranks the
+// Whether a step starts or keeps its walk this tick. `movesInCombat` is the step's promise that its walk outranks the
 // combat engine's chase (a flag carrier running the enemy flag home, a defender returning a stolen flag).
 inline constexpr bool BgStepWantsMove(bool atTarget, bool inCombat, bool movesInCombat, bool approachBanner, float distanceYd)
 {
     return !atTarget && (!inCombat || movesInCombat) && (approachBanner || distanceYd > kAvObjectiveMoveYd);
+}
+
+// Whether the step's point is a new objective the layer must walk to: a point that moved no further than the walk's own
+// reach is the same objective, and re-pathing to it every tick would throw away the route the bot is already on. A hold
+// point is recomputed from the bot's own position each tick and a banner ask moves to the live banner, so both drift a few
+// yards without the objective changing.
+inline constexpr bool BgObjectiveMoved(float movedYd)
+{
+    return movedYd > kAvObjectiveMoveYd;
 }
 
 // Whether the layer ends the walk it launched to another point because this step takes no walk of its own. A step that keeps

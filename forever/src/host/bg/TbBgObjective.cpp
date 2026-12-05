@@ -191,8 +191,7 @@ bool CrowdControlled(Player* bot)
     return bot->HasUnitState(UNIT_STATE_CONTROLLED | UNIT_STATE_ROOT) || bot->IsCharmed() || bot->isPossessed();
 }
 
-bool ShouldStartObjectiveMove(Player* bot, BgPoint const& target, bool approachBanner, bool crowdControlled,
-    std::uint32_t now)
+bool ShouldStartObjectiveMove(Player* bot, BgPoint const& target, bool crowdControlled, std::uint32_t now)
 {
     MotionMaster* mm = bot->GetMotionMaster();
     if (!mm || crowdControlled)
@@ -208,8 +207,7 @@ bool ShouldStartObjectiveMove(Player* bot, BgPoint const& target, bool approachB
         return false;
     if (!IsObjectiveWalkActive(bot, *state))
         return true;
-    float const tol = approachBanner ? kMoveSampleYd : kAvObjectiveMoveYd;
-    return Distance2d(state->target, target) > tol;
+    return BgObjectiveMoved(Distance2d(state->target, target));
 }
 
 // There is no walk to this objective for now: remember the failure so the next ticks back off instead of running the same path
@@ -469,7 +467,7 @@ bool ApplyBgObjective(Player* bot, BgObjectiveStep const& step)
     bool routeRefused = refused;
     // One walk at a time: a bot already walking to the same objective keeps its path, unrelated movement stays, and a rejected
     // banner interaction approaches the live banner until the core accepts it.
-    if (wantsMove && !refused && ShouldStartObjectiveMove(bot, moveTarget, approachBanner, crowdControlled, now))
+    if (wantsMove && !refused && ShouldStartObjectiveMove(bot, moveTarget, crowdControlled, now))
     {
         WalkStart const started = StartObjectiveMove(bot, moveTarget, step.movesInCombat, now);
         acted = started == WalkStart::Started;
