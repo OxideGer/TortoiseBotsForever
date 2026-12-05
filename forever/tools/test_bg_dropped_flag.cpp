@@ -51,7 +51,7 @@ int main()
         CHECK(!bg::RefreshDroppedFlag(&map, kDroppedEntry, track, true, carrierPoint));
         CHECK(track.known);
         CHECK(track.x == 60.0f);
-        CHECK(track.guid.IsEmpty());               // a hint, not a confirmed object
+        CHECK(track.spawnId == 0);                 // a hint, not a confirmed object
 
         CHECK(!bg::RefreshDroppedFlag(&map, kDroppedEntry, track, false, carrierPoint));
         CHECK(!track.known);                       // no stale point past that update
@@ -66,7 +66,7 @@ int main()
         track.x = 60.0f;
         CHECK(bg::RefreshDroppedFlag(&map, kDroppedEntry, track, false, carrierPoint));
         CHECK(track.x == 100.0f);
-        CHECK(track.guid.GetCounter() == flag->GetGUID().GetCounter());
+        CHECK(track.spawnId == 1);
 
         // A knockback after the drop moves the object; the next update follows it.
         flag->x = 140.0f;
@@ -85,7 +85,7 @@ int main()
         map.store.clear();                         // picked up and deleted by the core
         CHECK(!bg::RefreshDroppedFlag(&map, kDroppedEntry, track, false, carrierPoint));
         CHECK(!track.known);
-        CHECK(track.guid.IsEmpty());
+        CHECK(track.spawnId == 0);
         (void)flag;
 
         // The other flag's object is never taken for this one.
@@ -98,7 +98,7 @@ int main()
         CHECK(bg::RefreshDroppedFlag(&map, kDroppedEntry, track, false, carrierPoint));
         CHECK(track.known);
         CHECK(track.x == 220.0f);
-        CHECK(track.guid.GetCounter() == 4);
+        CHECK(track.spawnId == 4);
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
