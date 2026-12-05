@@ -145,7 +145,7 @@ class Wiring(unittest.TestCase):
         # The owner change: ownership (or the recorded hire) is the whole permission; no master binding is asked.
         self.assertNotIn('"not-master"', body)
         self.assertNotIn("facts.master", body)
-        self.assertIn("h4::TeleportBotNextTo(bot, player, false, rec)", body)
+        self.assertIn("h4::TeleportBotNextTo(bot, player, false, rec, nullptr, false, false, false, /*joinDestParty*/ true)", body)
         here = function_body(self.cpp, r"bool HereDestinationRefused\(Player\* player, Player\* bot, Caller const& caller, ReviveFacts const& live, std::uint64_t nowMs,\s*std::string& code, std::string& text\)\s*\{")
         self.assertNotIn("not-master", here)
         self.assertNotIn("facts.master", here)

@@ -709,6 +709,65 @@ std::string BotMgr::GroupWith(ObjectGuid botGuid, ObjectGuid masterGuid, bool al
     return {};
 }
 
+std::string BotMgr::JoinPartyStaged(ObjectGuid botGuid, ObjectGuid masterGuid, bool allowRaid, StagedJoin& staged)
+{
+    staged = StagedJoin();
+    if (_bots.find(botGuid) == _bots.end())
+        return "not a logged-in bot";
+    Player* bot = FindBot(botGuid);
+    Player* master = ObjectAccessor::FindPlayer(masterGuid);
+    if (!bot)
+        return "the bot is not in the world yet";
+    if (!master)
+        return "the master is not in the world";
+    if (bot->GetGroup())
+        return "the bot is already in a party";   // never pulled out of one here (TbSummonPartyPure.h: in-other-group)
+    Group* const before = master->GetGroup();
+    bool const wasRaid = before && before->isRaidGroup();
+    std::string const error = JoinParty(bot, master, allowRaid);
+    if (!error.empty())
+        return error;   // JoinParty leaves nothing behind on a refusal (a party it made is disbanded again)
+    staged.bot = botGuid;
+    staged.master = masterGuid;
+    staged.joined = true;
+    staged.createdGroup = !before;
+    staged.wasRaid = wasRaid;
+    return {};
+}
+
+void BotMgr::UndoStagedJoin(StagedJoin& staged)
+{
+    if (!staged.joined)
+        return;
+    staged.joined = false;
+    Player* bot = FindBot(staged.bot);
+    Player* master = ObjectAccessor::FindPlayer(staged.master);
+    if (!bot || !bot->GetGroup())
+        return;
+    Group* const group = bot->GetGroup();
+    bot->RemoveFromGroup();   // a party of two (the one the join made) is disbanded by the core (Group::RemoveMember)
+    if (staged.createdGroup)
+    {
+        if (master && !master->GetGroup())
+            master->RemovePlayerFlag(PLAYER_FLAGS_GROUP_LEADER);   // Group::Create set it; the core clears it only at load (_LoadGroup)
+        return;
+    }
+    if (!staged.wasRaid && master && master->GetGroup() == group && group->isRaidGroup())
+        group->ConvertToGroup();
+}
+
+void BotMgr::CommitStagedJoin(StagedJoin& staged)
+{
+    if (!staged.joined)
+        return;
+    staged.joined = false;
+    auto itr = _bots.find(staged.bot);
+    if (itr == _bots.end())
+        return;
+    BindMaster(itr->second, staged.master);
+    itr->second.wantParty = false;
+}
+
 std::string BotMgr::Ungroup(ObjectGuid botGuid)
 {
     auto itr = _bots.find(botGuid);

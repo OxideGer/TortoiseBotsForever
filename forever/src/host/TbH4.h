@@ -37,8 +37,13 @@ struct TeleportResult
 // summon opens the two gates its condition dials govern: `allowCombat` (a combat summon the operator asked for) and `allowDeadDestination` (a
 // dead master). `movePet` hands a live bot pet to the core's temporary unsummon cache before the teleport, so the landing resummons it there,
 // and gives it back when Player::TeleportTo refuses (ai/playerbot/SummonPetFollowPolicy.h).
+// `joinDestParty` (`.bot summon`, #842): into an instance the party rule is h4::PlanSummonParty (TbSummonPartyPure.h) instead of the plain
+// not-in-group refusal: a bot in no party joins `dest`'s party just before Player::TeleportTo, after every other check, and the join is
+// taken back when the entry check or the teleport refuses; the master binding and the claim of an unowned copy follow only a teleport
+// that started. A bot in another party, or a copy another party owns, is refused before anything changes.
 TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, h3::Rec& rec,
-    WorldLocation const* landing = nullptr, bool allowCombat = false, bool allowDeadDestination = false, bool movePet = false);
+    WorldLocation const* landing = nullptr, bool allowCombat = false, bool allowDeadDestination = false, bool movePet = false,
+    bool joinDestParty = false);
 // `.tb grammar selftest`: one fixed example of every record kind and key this package adds (called by h3::HandleGrammar; defined in the slice build only).
 void SelfTestRecords(h3::Reply& reply);
 

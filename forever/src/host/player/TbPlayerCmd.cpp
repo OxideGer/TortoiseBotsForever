@@ -14,6 +14,7 @@
 #include "host/player/TbPlayerOps.h"
 #include "host/player/TbPlayerReviveRulePure.h"
 #include "host/player/TbPlayerRolePure.h"
+#include "host/TbSummonPartyPure.h"
 #include "host/player/TbUpkeep.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -1004,23 +1005,27 @@ bool HandleSummon(Player* player, Caller const& caller, OwnerScope const& scope,
         return true;
     }
     // Into an instance the bot must be in the caller's party and that party must own the copy (Player::CheckInstanceValidity,
-    // TeleportBotNextTo's not-in-group). Bring the bot into the party first, and let the party claim a copy no group owns (the core
-    // links one only when a group is made inside it, so a copy entered alone stays unowned and the bot is sent out after 60 s).
-    if (Map* const map = player->GetMap(); map && map->Instanceable() && !bot->IsGameMaster())
+    // TeleportBotNextTo's not-in-group). The party change is the shared teleport's (`joinDestParty`): a bot in no party joins the
+    // caller's party just before the teleport, after every check, and a copy no party owns is claimed for it once the teleport
+    // started; any refusal leaves the bot's party, place and binding as they were (h4::PlanSummonParty, TbSummonPartyPure.h). The
+    // same rule is asked here first, so a bot in another party (never pulled out of it) or a copy another party owns is refused
+    // before the summon service touches the bot.
+    if (Map* const map = player->GetMap(); map && map->Instanceable())
     {
-        if (!player->GetGroup() || bot->GetGroup() != player->GetGroup())
+        InstanceMap* const instance = map->ToInstanceMap();
+        h4::SummonPartyFacts party;
+        party.destInstanceable = true;
+        party.botIsGameMaster = bot->IsGameMaster();
+        party.callerHasGroup = player->GetGroup() != nullptr;
+        party.botHasGroup = bot->GetGroup() != nullptr;
+        party.botInCallersGroup = inCallersParty;
+        party.instanceOwned = !instance || instance->GetOwningGroup() != nullptr;
+        party.instanceOwnedByCallersGroup = instance && party.callerHasGroup && instance->GetOwningGroup() == player->GetGroup();
+        if (h4::SummonPartyPlan const plan = h4::PlanSummonParty(party); plan.Refused())
         {
-            if (bot->GetGroup())
-                BotMgr::Instance().Ungroup(bot->GetGUID());
-            std::string const error = BotMgr::Instance().GroupWith(bot->GetGUID(), player->GetGUID(), BotMgr::Instance().RaidsEnabled());
-            if (!error.empty())
-            {
-                Refuse(player, "summon", "not-in-group", "the bot could not join your party: " + error);
-                return true;
-            }
+            Refuse(player, "summon", plan.code, plan.text);
+            return true;
         }
-        if (InstanceMap* const instance = map->ToInstanceMap(); instance && player->GetGroup())
-            instance->TrySetOwningGroup(player->GetGroup());
     }
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     // The one summon service (host/TbHostSummon.cpp): the donor condition dials decide combat, death, revive and repair; the
@@ -1033,7 +1038,8 @@ bool HandleSummon(Player* player, Caller const& caller, OwnerScope const& scope,
     conditions.revive = sPlayerbotAIConfig.ownedBotSummonRevive;
     conditions.repair = sPlayerbotAIConfig.ownedBotSummonRepair;
     TortoiseBots::PlayerConvenience::SummonOutcome const outcome =
-        TortoiseBots::PlayerConvenience::Instance().RequestGroupSummon(player, bot, conditions, /*requireMaster*/ false);
+        TortoiseBots::PlayerConvenience::Instance().RequestGroupSummon(player, bot, conditions, /*requireMaster*/ false,
+            /*joinDestParty*/ true);
     if (!outcome.started)
     {
         Refuse(player, "summon", outcome.code.c_str(),
@@ -1042,7 +1048,8 @@ bool HandleSummon(Player* player, Caller const& caller, OwnerScope const& scope,
     }
 #else
     h3::Rec rec("summon");
-    bool const started = h4::TeleportBotNextTo(bot, player, false, rec);   // no revive for players (D-8)
+    // No revive for players (D-8); `joinDestParty`: the instance party change, made only by a teleport that starts (#842).
+    bool const started = h4::TeleportBotNextTo(bot, player, false, rec, nullptr, false, false, false, /*joinDestParty*/ true).started;
     if (!started)
     {
         std::string refusal, text;

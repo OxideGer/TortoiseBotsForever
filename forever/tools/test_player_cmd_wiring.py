@@ -403,7 +403,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("IsInFlight()", summon)                               # D-8: never from a taxi
         self.assertIn('"in-flight"', summon)
         self.assertLess(summon.index("DecideSummon(caller, facts, inCallersParty)"), summon.index("SummonCooldownLeft("))
-        self.assertIn("h4::TeleportBotNextTo(bot, player, false, rec)", summon)   # no revive for players
+        self.assertIn("h4::TeleportBotNextTo(bot, player, false, rec, nullptr, false, false, false, /*joinDestParty*/ true)", summon)   # no revive for players
 
     def test_summon_clock_is_64_bit_monotonic(self):
         # Review R3: getMSTime() is a 32-bit millisecond count that wraps after 49.7 days of uptime. A stamp taken just before the
@@ -422,7 +422,7 @@ class Wiring(unittest.TestCase):
         # state after the teleport and the cooldown would be spent. The shared rule refuses either side in flight, before the
         # teleport, so `.tb tele` and `.bot summon` both get it (D-8: one copy).
         h4 = read(SRC / "host" / "TbH4.cpp")
-        body = function_body(h4, r"TeleportResult TeleportBotNextTo\(Player\* source, Player\* dest, bool revive, Rec& rec,\s*WorldLocation const\* landing, bool allowCombat, bool allowDeadDestination, bool movePet\)\s*\{")
+        body = function_body(h4, r"TeleportResult TeleportBotNextTo\(Player\* source, Player\* dest, bool revive, Rec& rec,\s*WorldLocation const\* landing, bool allowCombat, bool allowDeadDestination, bool movePet,\s*bool joinDestParty\)\s*\{")
         self.assertIn("source->IsInFlight()", body)
         self.assertIn("dest->IsInFlight()", body)
         self.assertIn('"in-flight"', body)

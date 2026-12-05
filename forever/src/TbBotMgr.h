@@ -92,6 +92,22 @@ public:
     std::string GroupWith(ObjectGuid botGuid, ObjectGuid masterGuid, bool allowRaid = false);
     // `.tb ungroup <bot>`: the bot leaves its party and has no master afterwards. Empty string = done, else the reason.
     std::string Ungroup(ObjectGuid botGuid);
+    // `.bot summon` into an instance (host/TbSummonPartyPure.h, h4::TeleportBotNextTo): GroupWith in two halves, so a teleport the core
+    // refuses after the join can take it back exactly. JoinPartyStaged puts a bot that is in no party into the master's party (a party
+    // is made for a master who has none) and binds nothing; empty string = joined, else the reason and nothing changed. UndoStagedJoin
+    // takes the bot out again: a party made for it is disbanded (the leader flag Group::Create set is cleared), a party the join turned
+    // into a raid is a party again. CommitStagedJoin is GroupWith's binding half (the master, wantParty), for a teleport that started.
+    struct StagedJoin
+    {
+        ObjectGuid bot;
+        ObjectGuid master;
+        bool joined = false;
+        bool createdGroup = false;   // the master had no party: the join made one
+        bool wasRaid = false;        // the master's party was a raid before the join
+    };
+    std::string JoinPartyStaged(ObjectGuid botGuid, ObjectGuid masterGuid, bool allowRaid, StagedJoin& staged);
+    void UndoStagedJoin(StagedJoin& staged);
+    void CommitStagedJoin(StagedJoin& staged);
 
     // W1: a free bot has no master and plays the grind/live kit. `.tb free <bot> on|off`; empty string = done, else the reason.
     std::string SetFree(ObjectGuid characterGuid, bool on);
